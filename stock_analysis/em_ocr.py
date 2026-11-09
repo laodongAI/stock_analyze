@@ -1,0 +1,388 @@
+# -*- coding: utf-8 -*-
+"""RapidOCR 封装 + 东方财富交易面板表格解析。
+
+为什么必须 OCR：
+    东方财富交易面板内部的表格全部是自绘控件，UIA 拿不到任何单元格；
+    Ctrl+A / Ctrl+C、右键菜单、数据导出按钮实测均无效，所以“截图 + OCR”是唯一可读通道。
+
+解析思路（不依赖固定列坐标，换页签也能用）：
+    1. 把 OCR 结果按 y 聚类成“行”；
+    2. 在行中找出表头行（能匹配到最多已知表头词的那一行）；
+    3. 数据行的每个文本块按 x 距离归到最近的表头列，得到 {字段: 文本}。
+    这样「资金持仓 / 当日委托 / 当日成交」三张表可共用同一套解析逻辑。
+"""
+import re
+import threading
+
+import numpy as np
+
+from .log import get_logger
+
+# 模块日志器
+log = get_logger("em_ocr")
+
+# OCR 引擎单例：首次调用才加载模型，避免拖慢 Web 服务启动
+_engine = None
+# 保护引擎初始化的线程锁（模型加载不是线程安全的）
+_engine_lock = threading.Lock()
+
+# 表头识别规则：顺序很重要，长词必须排在短词前面
+# （否则“持仓盈亏比例”会先命中“持仓盈亏”，导致列含义错位）
+_FIELD_RULES = [
+    ("持仓盈亏比例", "pnl_pct"),      # 持仓盈亏比例（%）
+    ("当日盈亏比例", "day_pnl_pct"),  # 当日盈亏比例（%）
+    ("持仓盈亏", "pnl_amt"),          # 持仓盈亏金额
+    ("当日盈亏", "day_pnl"),          # 当日盈亏金额
+    ("证券代码", "code"),             # 证券代码
+    ("证券名称", "name"),             # 证券名称
+    ("持仓数量", "num"),              # 持仓数量
+    ("股票余额", "num"),              # 股票余额（个股页签叫法）
+    ("可用数量", "avail"),            # 可用数量
+    ("可卖数量", "avail"),            # 可卖数量
+    ("成本价", "cost"),               # 成本价
+    ("最新价", "last"),               # 最新价
+    ("买入均价", "buy_price"),        # 买入均价
+    ("成交时间", "time"),             # 成交时间
+    ("委托时间", "time"),             # 委托时间
+    ("成交价格", "price"),            # 成交价格
+    ("委托价格", "price"),            # 委托价格
+    ("成交数量", "num"),              # 成交数量
+    ("委托数量", "num"),              # 委托数量
+    ("成交金额", "amount"),           # 成交金额
+    ("委托编号", "order_no"),         # 委托编号
+    ("买卖标志", "side"),             # 买卖标志
+    ("操作", "side"),                 # 操作（买/卖）
+    ("方向", "side"),                 # 方向
+    ("委托状态", "status"),           # 委托状态
+    ("状态", "status"),               # 状态
+    ("手续费", "fee"),                # 手续费
+    ("备注", "remark"),               # 备注
+    ("序号", "seq"),                  # 序号
+    ("序", "seq"),                    # 序（窄列常被截断）
+]
+
+# 数字提取：允许负号、千分位、百分号、全角负号
+_NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _get_engine():
+    """懒加载 RapidOCR 引擎（进程内单例）。
+
+    返回:
+        RapidOCR 实例；首次调用会加载 onnx 模型（约 1~3 秒）。
+    """
+    global _engine
+    if _engine is None:
+        with _engine_lock:
+            if _engine is None:
+                from rapidocr_onnxruntime import RapidOCR
+                log.info("正在加载 RapidOCR 模型…")
+                _engine = RapidOCR()
+                log.info("RapidOCR 模型加载完成")
+    return _engine
+
+
+def ocr(img) -> list:
+    """对 PIL 图片做一次 OCR。
+
+    参数:
+        img: PIL.Image 对象（RGB 即可，内部转 BGR）。
+    返回:
+        文本块列表，每项为
+        {text: 文本, score: 置信度, x: 中心x, y: 中心y, left: 左边界, right: 右边界}。
+    """
+    engine = _get_engine()
+    # RapidOCR 的 numpy 输入按 BGR 解释，PIL 是 RGB，这里翻转通道
+    arr = np.array(img.convert("RGB"))[:, :, ::-1]
+    out = engine(arr)
+    result = out[0] if isinstance(out, tuple) else out
+    items = []
+    for row in (result or []):
+        # 兼容不同版本：标准结构为 [四点坐标, 文本, 置信度]
+        if not isinstance(row, (list, tuple)) or len(row) < 3:
+            continue
+        box, text, score = row[0], row[1], row[2]
+        try:
+            xs = [float(p[0]) for p in box]
+            ys = [float(p[1]) for p in box]
+        except Exception:
+            continue
+        text = str(text).strip()
+        if not text:
+            continue
+        items.append({
+            "text": text,
+            "score": float(score),
+            "x": sum(xs) / len(xs),
+            "y": sum(ys) / len(ys),
+            "left": min(xs),
+            "right": max(xs),
+        })
+    log.debug("OCR 完成，识别文本块 %d 个", len(items))
+    return items
+
+
+def normalize(text: str) -> str:
+    """去掉空格、全角空格与冒号，便于表头/关键字比对。
+
+    参数:
+        text: 原始文本。
+    返回:
+        归一化后的文本。
+    """
+    return re.sub(r"[\s\u3000:：]+", "", text or "")
+
+
+def all_text(items) -> str:
+    """把 OCR 结果拼成一段连续文本，用于判断当前界面状态。
+
+    参数:
+        items: :func:`ocr` 的返回值。
+    返回:
+        拼接后的归一化文本（无分隔符）。
+    """
+    return "".join(normalize(it["text"]) for it in items)
+
+
+def group_rows(items, y_tol: float = 14.0) -> list:
+    """按 y 坐标把文本块聚成行。
+
+    参数:
+        items: OCR 文本块列表。
+        y_tol: 同一行允许的 y 偏差（像素）。实测同一表头行的文本块 y 最多相差约 11px，
+                而相邻数据行间距约 25px，所以取 14 既不会拆行也不会并行。
+    返回:
+        行列表，每项 {y: 行中心y, cells: 按 x 从左到右排好的文本块}。
+    """
+    rows = []
+    for item in sorted(items, key=lambda d: (d["y"], d["x"])):
+        if rows and abs(item["y"] - rows[-1]["y"]) <= y_tol:
+            rows[-1]["cells"].append(item)
+            # 行 y 用首个文本块的位置代表，避免逐次平均产生漂移
+        else:
+            rows.append({"y": item["y"], "cells": [item]})
+    for row in rows:
+        row["cells"].sort(key=lambda d: d["x"])
+    return rows
+
+
+def field_of(text: str):
+    """把表头文本映射为统一字段名。
+
+    参数:
+        text: 表头单元格文本。
+    返回:
+        统一字段名（如 code/name/num），无法识别时返回 None。
+    """
+    norm = normalize(text)
+    for key, field in _FIELD_RULES:
+        if key in norm:
+            return field
+    return None
+
+
+def parse_table(items) -> dict:
+    """从 OCR 结果中解析一张表格。
+
+    参数:
+        items: :func:`ocr` 的返回值（整块面板）。
+    返回:
+        {fields: 识别到的字段顺序, rows: [{字段: 文本}], header_y: 表头 y 坐标}。
+    """
+    rows = group_rows(items)
+    # 1) 找出表头行：能映射出最多字段的那一行
+    best_idx, best_mapped = None, []
+    for idx, row in enumerate(rows):
+        mapped = [(field_of(c["text"]), c) for c in row["cells"]]
+        mapped = [(f, c) for f, c in mapped if f]
+        if len(mapped) >= 2 and len(mapped) > len(best_mapped):
+            best_idx, best_mapped = idx, mapped
+    if best_idx is None:
+        log.warning("未识别到表头行，OCR 文本=%s", all_text(items)[:120])
+        return {"fields": [], "rows": [], "header_y": None}
+
+    header_row = rows[best_idx]
+    # 2) 表头列按 x 排序；同一字段重复出现时只保留最左侧那列
+    seen = {}
+    for field, cell in sorted(best_mapped, key=lambda p: p[1]["x"]):
+        seen.setdefault(field, cell["x"])
+    fields = sorted(seen.items(), key=lambda p: p[1])
+    log.debug("表头识别：%s", [f for f, _ in fields])
+
+    # 3) 表头以下的行按“最近表头列”归类
+    #    第一列表头左侧是客户端的左侧菜单（历史成交/银证转账…），必须整体排除，
+    #    否则菜单文字会被并进证券代码列。
+    first_col_x = fields[0][1] if fields else 0
+    out_rows = []
+    for row in rows[best_idx + 1:]:
+        if row["y"] - header_row["y"] < 10:
+            continue
+        record = {}
+        for cell in row["cells"]:
+            if cell["x"] < first_col_x - 30:
+                continue
+            field = min(fields, key=lambda p: abs(p[1] - cell["x"]))[0]
+            # 同一列出现多块文本时按顺序拼接（例如名称被拆成两段）
+            record[field] = (record.get(field, "") + cell["text"]).strip()
+        if record:
+            out_rows.append(record)
+    log.debug("表格解析完成，字段=%d 数据行=%d", len(fields), len(out_rows))
+    return {"fields": [f for f, _ in fields], "rows": out_rows,
+            "header_y": header_row["y"]}
+
+
+def to_num(text):
+    """从文本中提取数字。
+
+    参数:
+        text: 形如 ``1,234.56``、``-0.39%``、``--`` 的文本。
+    返回:
+        float 或 None（无法解析时）。
+    """
+    if text is None:
+        return None
+    # OCR 常在数字中间插入空格（如 "-0. 391%"、"212. 788"），必须先全部去掉
+    cleaned = re.sub(r"[\s\u3000]", "", str(text))
+    cleaned = (cleaned.replace(",", "").replace("，", "")
+               .replace("%", "").replace("－", "-").replace("—", "-")
+               .replace("−", "-"))
+    match = _NUM_RE.search(cleaned)
+    return float(match.group()) if match else None
+
+
+def pick_code(text):
+    """从文本中提取 6 位证券代码。
+
+    参数:
+        text: 代码列文本（可能带 OCR 噪声）。
+    返回:
+        6 位代码字符串，或 None。
+    """
+    if not text:
+        return None
+    match = re.search(r"\d{6}", str(text).replace(" ", ""))
+    return match.group() if match else None
+
+
+def parse_positions(items) -> list:
+    """解析「资金持仓」表。
+
+    参数:
+        items: :func:`ocr` 的返回值。
+    返回:
+        持仓行列表，字段：code/name/num/avail/cost/last/pnl_amt/pnl_pct/day_pnl/day_pnl_pct/buy_price。
+    """
+    table = parse_table(items)
+    out = []
+    for rec in table["rows"]:
+        code = pick_code(rec.get("code"))
+        if not code:
+            continue  # 跳过“合计”等汇总行
+        out.append({
+            "code": code,
+            "name": rec.get("name", "").strip(),
+            "num": to_num(rec.get("num")),
+            "avail": to_num(rec.get("avail")),
+            "cost": to_num(rec.get("cost")),
+            "last": to_num(rec.get("last")),
+            "pnl_amt": to_num(rec.get("pnl_amt")),
+            "pnl_pct": to_num(rec.get("pnl_pct")),
+            "day_pnl": to_num(rec.get("day_pnl")),
+            "day_pnl_pct": to_num(rec.get("day_pnl_pct")),
+            "buy_price": to_num(rec.get("buy_price")),
+            "raw": rec,
+        })
+    log.info("解析持仓 %d 条：%s", len(out), [r["code"] for r in out])
+    return out
+
+
+def parse_orders(items) -> list:
+    """解析「当日委托」表。
+
+    参数:
+        items: :func:`ocr` 的返回值。
+    返回:
+        委托行列表，字段：time/code/name/side/price/num/status。
+    """
+    table = parse_table(items)
+    out = []
+    for rec in table["rows"]:
+        code = pick_code(rec.get("code"))
+        if not code:
+            continue
+        out.append({
+            "time": rec.get("time", "").strip(),
+            "code": code,
+            "name": rec.get("name", "").strip(),
+            "side": rec.get("side", "").strip(),
+            "price": to_num(rec.get("price")),
+            "num": to_num(rec.get("num")),
+            "status": rec.get("status", "").strip(),
+            "raw": rec,
+        })
+    log.info("解析委托 %d 条", len(out))
+    return out
+
+
+def parse_deals(items) -> list:
+    """解析「当日成交」表。
+
+    参数:
+        items: :func:`ocr` 的返回值。
+    返回:
+        成交行列表，字段：time/code/name/side/price/num/amount。
+    """
+    table = parse_table(items)
+    out = []
+    for rec in table["rows"]:
+        code = pick_code(rec.get("code"))
+        if not code:
+            continue
+        out.append({
+            "time": rec.get("time", "").strip(),
+            "code": code,
+            "name": rec.get("name", "").strip(),
+            "side": rec.get("side", "").strip(),
+            "price": to_num(rec.get("price")),
+            "num": to_num(rec.get("num")),
+            "amount": to_num(rec.get("amount")),
+            "raw": rec,
+        })
+    log.info("解析成交 %d 条", len(out))
+    return out
+
+
+def pick_metrics(items, labels: dict) -> dict:
+    """在 OCR 结果中按“标签→右侧最近数值”的方式取值（用于资金信息面板）。
+
+    参数:
+        items: :func:`ocr` 的返回值。
+        labels: {字段名: 标签文本}，例如 {"total": "总资产"}。
+    返回:
+        {字段名: float}，未找到的字段不出现在结果里。
+    """
+    out = {}
+    for field, label in labels.items():
+        target = normalize(label)
+        hits = [it for it in items if target in normalize(it["text"])]
+        if not hits:
+            continue
+        for hit in hits:
+            # 先看标签与数值是否被识别在同一个文本块里（OCR 常见）
+            same = to_num(hit["text"])
+            if same is not None:
+                out[field] = same
+                break
+            # 否则在同一行、位于标签右侧的文本块里取最近的一个数字
+            candidates = [it for it in items
+                          if abs(it["y"] - hit["y"]) <= 14 and it["x"] > hit["x"]]
+            candidates.sort(key=lambda it: it["x"])
+            for cell in candidates:
+                value = to_num(cell["text"])
+                if value is not None:
+                    out[field] = value
+                    break
+            if field in out:
+                break
+    log.debug("资金指标解析：%s", out)
+    return out

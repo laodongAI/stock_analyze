@@ -1,0 +1,25 @@
+# 运行时数据：含真实资金账号、DPAPI 密文、行情缓存，永不入库
+data_cache/
+results/
+.screenshots/
+.trae-html-share-packages/
+
+# 日志：含 OCR 原文（真实姓名/持仓），永不入库
+*.log
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 编辑器/系统
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini

@@ -1,0 +1,664 @@
+# -*- coding: utf-8 -*-
+"""东方财富交易面板数据同步。
+
+数据链路：
+    交易面板截图（:mod:`em_client`） → OCR 与表格解析（:mod:`em_ocr`）
+    → 写入 SQLite（em_position / em_order / em_deal / em_account）
+    → Web 前端展示。
+
+盈亏口径：
+    客户端“持仓盈亏比例”的负号在 OCR 中可能丢失，因此本模块统一用
+    :func:`stock_analysis.bonds.fetch_comparison` 的现价重算盈亏，
+    OCR 结果只作为现价缺失时的兜底。
+
+安全边界：
+    只读取、只截图、只切换页签；不做任何下单动作。
+"""
+import json
+import os
+import re
+import threading
+import time
+from datetime import date, datetime
+
+import pandas as pd
+
+from . import em_client, em_ocr, secrets, store
+from .bonds import fetch_comparison
+from .log import get_logger
+# 复用交易模块的线程内 SQLite 连接与配置读写（同一个 store.db，避免重复实现）
+from .trading import _config_get, _config_set, _conn as _trade_conn
+
+# 模块日志器
+log = get_logger("em_sync")
+
+# 面板截图保存目录（随 data_cache 一起清理，不进项目源码目录）
+SNAPSHOT_DIR = os.path.join(store.CACHE_DIR, "em_snapshots")
+# 账号/密码在 trade_config 里的键名
+KEY_ACCOUNT = "em_trade_account"
+KEY_PASSWORD = "em_trade_password"
+KEY_REMEMBER = "em_trade_remember"
+# 自动登录总开关：安全考虑默认关闭，需用户显式开启（重启保持，不随凭据保存而开启）
+KEY_AUTOLOGIN = "em_auto_login_enabled"
+# 每个线程只需建表一次
+_schema_ready = threading.local()
+
+# 建表语句：持仓/资金/委托/成交/同步日志
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS em_position(
+  code TEXT PRIMARY KEY, name TEXT, num INTEGER, avail INTEGER,
+  cost REAL, buy_price REAL, last REAL,
+  pnl_amt REAL, pnl_pct REAL, day_pnl REAL, day_pnl_pct REAL,
+  updated_at TEXT);
+CREATE TABLE IF NOT EXISTS em_account(
+  ts TEXT PRIMARY KEY, total REAL, avail REAL, market_value REAL, raw TEXT);
+CREATE TABLE IF NOT EXISTS em_order(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, trade_date TEXT, ts TEXT,
+  code TEXT, name TEXT, side TEXT, price REAL, num INTEGER, status TEXT, raw TEXT);
+CREATE TABLE IF NOT EXISTS em_deal(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, trade_date TEXT, ts TEXT,
+  code TEXT, name TEXT, side TEXT, price REAL, num INTEGER, amount REAL, raw TEXT);
+CREATE TABLE IF NOT EXISTS em_sync_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, kind TEXT, ok INTEGER, msg TEXT);
+"""
+
+
+def _conn():
+    """获取数据库连接（复用交易模块的线程内连接），并确保 em_* 表存在。
+
+    返回:
+        sqlite3.Connection。
+    """
+    conn = _trade_conn()
+    if not getattr(_schema_ready, "done", False):
+        conn.executescript(_SCHEMA)
+        conn.commit()
+        _schema_ready.done = True
+    return conn
+
+
+def _now() -> str:
+    """当前时间字符串（秒级），用于落库与展示。"""
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _log_sync(kind: str, ok: bool, msg: str):
+    """写一条同步日志。
+
+    参数:
+        kind: 同步类型（credentials/login/positions/orders/deals/account）。
+        ok: 是否成功。
+        msg: 中文说明。
+    """
+    try:
+        with _conn() as c:
+            c.execute("INSERT INTO em_sync_log(ts,kind,ok,msg) VALUES (?,?,?,?)",
+                      (_now(), kind, 1 if ok else 0, msg[:500]))
+    except Exception:
+        log.exception("写同步日志失败 kind=%s", kind)
+    # 同步输出到模块日志，便于排查
+    (log.info if ok else log.warning)("同步[%s] %s：%s", kind, "成功" if ok else "失败", msg)
+
+
+# ---------------- 账号密码配置 ----------------
+
+def set_credentials(account: str, password: str = "", remember: bool = True) -> dict:
+    """保存资金账号与交易密码。
+
+    参数:
+        account: 资金账号（6~20 位数字）。
+        password: 交易密码明文；传空字符串表示“只更新账号，保留原密码”。
+        remember: 是否记住账号（仅影响客户端默认勾选，配置始终落库）。
+    返回:
+        {ok, masked, has_password}。
+    """
+    account = (account or "").strip()
+    if not re.fullmatch(r"\d{6,20}", account):
+        raise ValueError("资金账号需为 6~20 位数字")
+    _config_set(KEY_ACCOUNT, account)
+    if password:
+        # 明文只在这里出现一次，落库的是 DPAPI 密文
+        _config_set(KEY_PASSWORD, secrets.encrypt(password))
+    _config_set(KEY_REMEMBER, bool(remember))
+    info = credential_info()
+    _log_sync("credentials", True, f"已保存资金账号 {info['masked']}，"
+                                   f"{'已更新密码' if password else '密码未变更'}")
+    return {"ok": True, **info}
+
+
+def get_credentials():
+    """读取账号与解密后的密码。
+
+    返回:
+        (account, password)；缺账号或密码时对应位置为 None。
+    """
+    account = _config_get(KEY_ACCOUNT)
+    token = _config_get(KEY_PASSWORD)
+    password = None
+    if token:
+        try:
+            password = secrets.decrypt(token)
+        except Exception as exc:
+            log.error("交易密码解密失败：%s", exc)
+            password = None
+    return account, password
+
+
+def credential_info() -> dict:
+    """返回可安全展示的凭据信息（绝不返回密码明文）。
+
+    返回:
+        {account, masked, has_account, has_password, remember}。
+    """
+    account = _config_get(KEY_ACCOUNT)
+    return {
+        "account": account,
+        "masked": secrets.mask_account(account) if account else None,
+        "has_account": bool(account),
+        "has_password": bool(_config_get(KEY_PASSWORD)),
+        "remember": bool(_config_get(KEY_REMEMBER, True)),
+    }
+
+
+def clear_credentials() -> dict:
+    """清除已保存的资金账号与交易密码密文，并关闭自动登录。
+
+    设计文档要求提供「清除已保存密码」入口：换机器、交还设备、或不再希望
+    密码留存在本机时，必须能一键抹掉。清除后自动登录随之失效。
+    """
+    with _conn() as c:
+        for key in (KEY_ACCOUNT, KEY_PASSWORD, KEY_REMEMBER):
+            c.execute("DELETE FROM trade_config WHERE key=?", (key,))
+        c.execute("INSERT OR REPLACE INTO trade_config VALUES (?,?)",
+                  (KEY_AUTOLOGIN, json.dumps(False)))
+    _log_sync("credentials", True, "已清除保存的资金账号与交易密码，自动登录已关闭")
+    return {"ok": True, "msg": "已清除保存的账号与密码，自动登录已关闭"}
+
+
+# ---------------- 登录辅助 ----------------
+
+def client_status() -> dict:
+    """客户端与交易面板的即时状态（不跑 OCR，供前端轮询）。"""
+    main = em_client.find_main_hwnd()
+    pane = em_client.find_trade_pane(main) if main else None
+    dialog = em_client.find_login_dialog()
+    if dialog:
+        # 交易登录弹窗在，说明交易未登录（无论面板是否已开）
+        state = "login"
+    elif pane:
+        # 只读缓存，避免每次轮询都跑一次很慢的 OCR
+        state = em_client.cached_state()
+    else:
+        state = "closed"
+    pos = _conn().execute("SELECT MAX(updated_at) FROM em_position").fetchone()
+    positions_as_of = pos[0] if pos else None
+    account = latest_account()
+    account_as_of = account["as_of"] if account else None
+    ages = [a for a in (_age_seconds(positions_as_of), _age_seconds(account_as_of)) if a is not None]
+    return {
+        "running": main is not None,
+        "pane_open": pane is not None,
+        "login_dialog": dialog is not None,
+        "rect": list(em_client.pane_rect(pane)) if pane else None,
+        "state": state,
+        "positions_as_of": positions_as_of,
+        "account_as_of": account_as_of,
+        "stale_seconds": max(ages) if ages else None,
+        **em_client.gui_busy(),
+    }
+
+
+def auto_login() -> dict:
+    """用已保存的账号密码自动登录交易（行情登录由客户端自己完成）。
+
+    安全约束：自动登录默认关闭（避免密码经自动化击键输入），必须先通过
+    set_auto_login(True) 显式开启；关闭后引导用户回客户端按 F12 手动登录。
+    """
+    if not _config_get(KEY_AUTOLOGIN, False):
+        raise ValueError("自动登录未启用（默认关闭）：如确需自动登录，请先开启「允许自动登录」开关；"
+                         "或保持关闭，在东方财富客户端按 F12 手动输入交易密码登录")
+    account, password = get_credentials()
+    if not account or not password:
+        raise ValueError("尚未配置资金账号或交易密码，请先在「持仓同步」页保存")
+    result = em_client.auto_login(account, password)
+    _log_sync("login", bool(result.get("ok")), result.get("msg", ""))
+    return result
+
+
+def set_auto_login(enabled: bool) -> dict:
+    """开启/关闭自动登录总开关，并返回当前状态。"""
+    enabled = bool(enabled)
+    _config_set(KEY_AUTOLOGIN, enabled)
+    _log_sync("autologin", True, f"自动登录已{'启用' if enabled else '关闭'}")
+    return auto_login_info()
+
+
+def auto_login_info() -> dict:
+    return {"auto_login_enabled": bool(_config_get(KEY_AUTOLOGIN, False))}
+
+
+# ---------------- 截图与采集 ----------------
+
+def save_snapshot(img=None) -> str:
+    """保存面板截图到 data_cache/em_snapshots。
+
+    参数:
+        img: PIL 图片；不传则现场截图。
+    返回:
+        截图文件名（不含目录）。
+    """
+    if img is None:
+        img, _rect = em_client.capture_pane()
+    os.makedirs(SNAPSHOT_DIR, exist_ok=True)
+    name = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3] + ".png"
+    path = os.path.join(SNAPSHOT_DIR, name)
+    img.save(path)
+    # 只保留最近 200 张截图，避免长期运行把磁盘占满
+    names = sorted(n for n in os.listdir(SNAPSHOT_DIR) if n.lower().endswith(".png"))
+    for old in names[:-200]:
+        try:
+            os.remove(os.path.join(SNAPSHOT_DIR, old))
+        except OSError:
+            pass
+    log.info("面板截图已保存：%s", path)
+    return name
+
+
+def _ocr_pane(check_login: bool = True):
+    """截取面板并 OCR，返回 (items, 截图文件名)。
+
+    参数:
+        check_login: 是否校验“已登录”，未登录直接抛错，避免同步到空表。
+    """
+    img, _rect = em_client.capture_pane()
+    items = em_ocr.ocr(img)
+    if check_login and ("交易密码" in em_ocr.all_text(items)):
+        raise RuntimeError("交易未登录，请先点击「自动登录」或在客户端按 F12 手动登录")
+    name = save_snapshot(img)
+    return items, name
+
+
+def _price_map() -> dict:
+    """取转债现价映射 {代码: 现价}；取不到时返回空字典（不阻断同步）。"""
+    try:
+        comp = fetch_comparison()
+        if comp is None or not len(comp):
+            return {}
+        return {str(r["code"]): float(r["price"])
+                for _, r in comp.iterrows() if pd.notna(r.get("price"))}
+    except Exception as exc:
+        log.warning("获取实时比价表失败，盈亏将使用客户端最新价：%s", exc)
+        return {}
+
+
+# ---------------- 同步：持仓 ----------------
+
+def _check_pane_text(items, expect: tuple[str, ...], label: str) -> str:
+    """校验 OCR 确实读到了目标页签的表头，否则拒绝落库。
+
+    面板是自绘控件，OCR 一旦失焦/被弹窗遮挡就会返回空结果或残缺行。
+    此时若照常写库，会把「读不到」当成「没有」，直接清空真实持仓镜像。
+
+    参数:
+        items: OCR 结果。
+        expect: 表头关键字，命中任意一个即认为页签正确。
+        label: 页签中文名，用于报错。
+    返回:
+        OCR 全文（供后续判断空表标记）。
+    """
+    text = em_ocr.all_text(items)
+    if not any(k in text for k in expect):
+        raise RuntimeError(f"未识别到「{label}」表头，疑似截图被遮挡或 OCR 失败；"
+                           f"本次不落库，本地保留上次同步结果。请确认交易已登录、面板可见后重试")
+    return text
+
+
+_EMPTY_MARKERS = ("无数据", "没有数据", "暂无数据", "暂无记录", "无记录", "没有记录", "空仓")
+
+
+def sync_positions() -> dict:
+    """同步「资金持仓」页签。
+
+    落库前先校验 OCR 完整性：表头未识别、或存在关键字段缺失的行，一律拒绝
+    写入/删除，避免把「读不到」误判成「已清仓」而抹掉真实持仓镜像。
+
+    返回:
+        {ok, count, snapshot, rows, degraded}。
+    """
+    with em_client.gui_session("同步持仓"):
+        em_client.click_tab("position")
+        items, snap = _ocr_pane()
+        text = _check_pane_text(items, ("资金持仓", "证券代码", "持仓数量", "当前持仓"), "资金持仓")
+        rows = em_ocr.parse_positions(items)
+        if not rows and not any(m in text for m in _EMPTY_MARKERS):
+            raise RuntimeError("持仓页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
+                               "本次不落库，本地保留上次同步结果")
+
+        prices = _price_map()
+        now = _now()
+        saved, incomplete = [], []
+        for row in rows:
+            code = row["code"]
+            if not code:
+                incomplete.append("缺少证券代码")
+                continue
+            # num 为 None 表示 OCR 没读到数量，与「客户端显示 0（已清仓）」是两回事，
+            # 不能混为一谈：缺数量时用库里旧值兜底，兜不到就整行跳过并标记降级
+            if row["num"] is None:
+                old = _conn().execute("SELECT num, avail, cost FROM em_position WHERE code=?",
+                                      (code,)).fetchone()
+                if old is None:
+                    incomplete.append(code)
+                    continue
+                num, avail, cost = int(old[0]), old[1], old[2]
+                incomplete.append(code)
+            else:
+                num = int(row["num"])
+                cost = row["cost"]
+                # avail 读不到就留空，绝不臆造「全部可卖」——有在途卖单时可用数小于持仓数
+                avail = int(row["avail"]) if row["avail"] is not None else None
+            price = prices.get(code) or row["last"]
+            # 用系统现价重算盈亏，规避 OCR 丢失负号的问题
+            pnl_pct = round((price / cost - 1) * 100, 2) if price and cost else row["pnl_pct"]
+            pnl_amt = round((price - cost) * num, 2) if price and cost and num else row["pnl_amt"]
+            saved.append({"code": code, "name": row["name"], "num": num,
+                          "avail": avail, "cost": cost, "price": price,
+                          "pnl_pct": pnl_pct, "pnl_amt": pnl_amt,
+                          "day_pnl": row["day_pnl"], "day_pnl_pct": row["day_pnl_pct"],
+                          "buy_price": row["buy_price"], "updated_at": now})
+
+        # 只有「完整读到」才允许删除本地多出的代码；残缺读一律只增不删
+        complete = not incomplete
+        with _conn() as c:
+            for r in saved:
+                c.execute("""INSERT OR REPLACE INTO em_position
+                    (code,name,num,avail,cost,buy_price,last,pnl_amt,pnl_pct,day_pnl,day_pnl_pct,updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                          (r["code"], r["name"], r["num"], r["avail"], r["cost"], r["buy_price"],
+                           r["price"], r["pnl_amt"], r["pnl_pct"], r["day_pnl"], r["day_pnl_pct"],
+                           r["updated_at"]))
+            codes = [r["code"] for r in saved]
+            if complete:
+                if codes:
+                    marks = ",".join("?" * len(codes))
+                    c.execute(f"DELETE FROM em_position WHERE code NOT IN ({marks})", codes)
+                else:
+                    c.execute("DELETE FROM em_position")
+
+        # 日志只记条数，不记真实持仓代码清单
+        msg = f"同步持仓 {len(saved)} 条" + (f"，{len(incomplete)} 行字段残缺已保留旧值/跳过" if incomplete else "")
+        _log_sync("positions", True, msg)
+        return {"ok": True, "count": len(saved), "snapshot": snap, "rows": saved,
+                "degraded": incomplete, "as_of": now,
+                "msg": msg + ("；因读取残缺，本次未删除本地多出的持仓" if incomplete else "")}
+
+
+# ---------------- 同步：委托 / 成交 ----------------
+
+def _sync_records(kind: str) -> dict:
+    """同步「当日委托」或「当日成交」（两者结构相似，共用一套流程）。
+
+    参数:
+        kind: order（当日委托）/ deal（当日成交）。
+    返回:
+        {ok, count, snapshot, rows}。
+    """
+    label = "委托" if kind == "order" else "成交"
+    with em_client.gui_session(f"同步当日{label}"):
+        em_client.click_tab(kind)
+        items, snap = _ocr_pane()
+        text = _check_pane_text(items, (f"当日{label}", "委托编号", "成交编号", "证券代码"), f"当日{label}")
+        rows = em_ocr.parse_orders(items) if kind == "order" else em_ocr.parse_deals(items)
+        if not rows and not any(m in text for m in _EMPTY_MARKERS):
+            raise RuntimeError(f"当日{label}页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
+                               f"本次不落库，保留上次同步结果")
+        today = date.today().isoformat()
+        table = "em_order" if kind == "order" else "em_deal"
+
+        with _conn() as c:
+            # 当日数据每次全量覆盖，天然去重（仅在表头校验通过后才执行）
+            c.execute(f"DELETE FROM {table} WHERE trade_date=?", (today,))
+            for r in rows:
+                raw = json.dumps(r.get("raw", {}), ensure_ascii=False)
+                if kind == "order":
+                    c.execute("""INSERT INTO em_order(trade_date,ts,code,name,side,price,num,status,raw)
+                                 VALUES (?,?,?,?,?,?,?,?,?)""",
+                              (today, r["time"], r["code"], r["name"], r["side"],
+                               r["price"], int(r["num"]) if r["num"] else None, r["status"], raw))
+                else:
+                    c.execute("""INSERT INTO em_deal(trade_date,ts,code,name,side,price,num,amount,raw)
+                                 VALUES (?,?,?,?,?,?,?,?,?)""",
+                              (today, r["time"], r["code"], r["name"], r["side"],
+                               r["price"], int(r["num"]) if r["num"] else None, r["amount"], raw))
+
+        _log_sync(kind, True, f"同步当日{label} {len(rows)} 条")
+        return {"ok": True, "count": len(rows), "snapshot": snap, "rows": rows, "as_of": _now()}
+
+
+def sync_orders() -> dict:
+    """同步「当日委托」。"""
+    return _sync_records("order")
+
+
+def sync_deals() -> dict:
+    """同步「当日成交」。"""
+    return _sync_records("deal")
+
+
+# ---------------- 同步：资金 ----------------
+
+def sync_account() -> dict:
+    """同步资金信息（总资产 / 可用 / 市值）。
+
+    注意：「显示资金信息」按钮只在“资金持仓”页签的工具栏出现，
+    所以在读取资金信息前必须先切回资金持仓页签。
+    """
+    with em_client.gui_session("同步资金"):
+        # 1) 资金信息按钮只在资金持仓页签存在，先切页签
+        em_client.click_tab("position")
+        items, snap = _ocr_pane()
+        text = em_ocr.all_text(items)
+        if "总资产" not in text:
+            # 2) 「显示资金信息」是开关按钮：当前未展开才点击，避免点两次又关掉
+            em_client.click_pane(*em_client.FUND_TOGGLE_XY)
+            time.sleep(0.8)
+            items, snap = _ocr_pane()
+
+        metrics = em_ocr.pick_metrics(items, {"total": "总资产", "avail": "可用",
+                                              "market_value": "总市值"})
+        # 不同版本客户端叫法略有差异，做一组同义词兜底
+        backup = em_ocr.pick_metrics(items, {"total": "资产总值", "avail": "可用资金",
+                                             "market_value": "证券市值"})
+        for key, value in backup.items():
+            metrics.setdefault(key, value)
+
+        # 市值仍缺失时，用持仓行里的“数量 × 最新价”估算
+        if "market_value" not in metrics:
+            rows = list_positions()
+            if rows:
+                metrics["market_value"] = round(sum(
+                    (r["num"] or 0) * (r["last"] or r["cost"] or 0) for r in rows), 2)
+
+        if not metrics:
+            _log_sync("account", False, "未识别到资金信息，请确认交易已登录且资金面板可见")
+            return {"ok": False, "msg": "未识别到资金信息", "snapshot": snap, "metrics": {}}
+        # 总资产与可用资金是盯盘首屏的核心数字，缺任一即视为读取不完整，不落库
+        if metrics.get("total") is None or metrics.get("avail") is None:
+            _log_sync("account", False, "资金信息残缺（总资产或可用未识别），本次不落库")
+            return {"ok": False, "msg": "资金信息读取不完整，已保留上次同步结果",
+                    "snapshot": snap, "metrics": metrics}
+
+        ts = _now()
+        with _conn() as c:
+            c.execute("INSERT OR REPLACE INTO em_account(ts,total,avail,market_value,raw) VALUES (?,?,?,?,?)",
+                      (ts, metrics.get("total"), metrics.get("avail"), metrics.get("market_value"),
+                       json.dumps(metrics, ensure_ascii=False)))
+            # 只保留最近 500 条快照，防止库无限膨胀
+            c.execute("DELETE FROM em_account WHERE ts NOT IN "
+                      "(SELECT ts FROM em_account ORDER BY ts DESC LIMIT 500)")
+        _log_sync("account", True, "同步资金信息成功")
+        return {"ok": True, "snapshot": snap, "metrics": metrics, "ts": ts, "as_of": ts}
+
+
+# ---------------- 一键同步 ----------------
+
+def sync_all() -> dict:
+    """依次同步资金、持仓、委托、成交（整段持 GUI 锁，不被下单流程插队）。
+
+    单个环节失败不影响其它环节，最终汇总返回。
+    ok 的判据是「持仓与资金都成功」——这两个是盯盘与止损的数据源，
+    只成功一个委托同步不能算整体成功。
+
+    返回:
+        {ok, results: {环节: 结果/错误}, failed: [环节名]}。
+    """
+    results = {}
+    with em_client.gui_session("一键同步"):
+        for name, func in (("account", sync_account), ("positions", sync_positions),
+                           ("orders", sync_orders), ("deals", sync_deals)):
+            try:
+                results[name] = func()
+            except Exception as exc:
+                log.exception("同步 %s 失败", name)
+                _log_sync(name, False, str(exc))
+                results[name] = {"ok": False, "msg": str(exc)}
+    failed = [k for k, v in results.items() if not (isinstance(v, dict) and v.get("ok"))]
+    core_ok = all(k not in failed for k in ("account", "positions"))
+    return {"ok": core_ok and not failed, "results": results, "failed": failed,
+            "msg": "同步完成" if not failed else f"部分失败：{'、'.join(failed)}（本地保留上次成功数据）"}
+
+
+# ---------------- 查询 ----------------
+
+def _age_seconds(ts: str | None) -> int | None:
+    """把落库时间字符串换算成「距今多少秒」；解析不了返回 None。"""
+    if not ts:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return max(0, int((datetime.now() - datetime.strptime(ts, fmt)).total_seconds()))
+        except ValueError:
+            continue
+    return None
+
+
+def list_positions() -> list:
+    """读取本地持仓（已含现价重算的盈亏）。
+
+    num==0 的行是「当日已清仓」，客户端仍会显示以保留当日盈亏，
+    这里用 cleared 标记出来，前端不应把它当成在持仓位。
+    """
+    rows = _conn().execute(
+        "SELECT code,name,num,avail,cost,buy_price,last,pnl_amt,pnl_pct,"
+        "day_pnl,day_pnl_pct,updated_at FROM em_position ORDER BY code").fetchall()
+    keys = ["code", "name", "num", "avail", "cost", "buy_price", "last", "pnl_amt",
+            "pnl_pct", "day_pnl", "day_pnl_pct", "updated_at"]
+    out = []
+    for r in rows:
+        d = dict(zip(keys, r))
+        d["cleared"] = not d["num"]
+        d["as_of"] = d["updated_at"]
+        d["stale_seconds"] = _age_seconds(d["updated_at"])
+        out.append(d)
+    return out
+
+
+def latest_account():
+    """读取最近一次资金快照；没有则返回 None。"""
+    row = _conn().execute(
+        "SELECT ts,total,avail,market_value FROM em_account ORDER BY ts DESC LIMIT 1").fetchone()
+    if not row:
+        return None
+    d = dict(zip(["ts", "total", "avail", "market_value"], row))
+    d["as_of"] = d["ts"]
+    d["stale_seconds"] = _age_seconds(d["ts"])
+    return d
+
+
+# 终态关键字：命中任一即视为该委托已结束（成交/撤单/废单）
+_ORDER_DONE = ("已成", "全成", "已撤", "部撤", "全撤", "废单")
+
+
+def _clean_clock(ts: str | None) -> str:
+    """清掉 OCR 在时间里插入的空格（"14: 49:20" -> "14:49:20"）。"""
+    return re.sub(r"\s+", "", ts or "")
+
+
+def pending_orders() -> dict:
+    """当日未结束委托 + 冻结数量估算（挂单会占用可用资金/可用券）。
+
+    返回:
+        {as_of, stale_seconds, orders:[{code,name,side,price,num,status,ts,
+         age_minutes,frozen}], frozen_total, buy_frozen_amount}。
+    """
+    today = date.today().isoformat()
+    rows = _conn().execute(
+        "SELECT ts,code,name,side,price,num,status FROM em_order "
+        "WHERE trade_date=? ORDER BY id DESC", (today,)).fetchall()
+    last = _conn().execute(
+        "SELECT ts FROM em_sync_log WHERE kind='order' AND ok=1 ORDER BY id DESC LIMIT 1").fetchone()
+    as_of = last[0] if last else None
+    orders, frozen_total, buy_amount = [], 0, 0.0
+    now = datetime.now()
+    for ts, code, name, side, price, num, status in rows:
+        status = status or ""
+        if any(k in status for k in _ORDER_DONE):
+            continue
+        clock = _clean_clock(ts)
+        age = None
+        try:
+            age = round((now - datetime.strptime(f"{today} {clock}", "%Y-%m-%d %H:%M:%S")).total_seconds() / 60, 1)
+        except ValueError:
+            pass
+        # 部成时无法从 OCR 得知已成交部分，按全额冻结估算（偏保守，提示用户去客户端核对）
+        frozen = int(num or 0)
+        orders.append({"code": code, "name": name, "side": side, "price": price,
+                       "num": num, "status": status, "ts": clock,
+                       "age_minutes": age, "frozen": frozen})
+        frozen_total += frozen
+        if side and "买" in side and price:
+            buy_amount += frozen * float(price)
+    return {"as_of": as_of, "stale_seconds": _age_seconds(as_of), "orders": orders,
+            "frozen_total": frozen_total, "buy_frozen_amount": round(buy_amount, 2)}
+
+
+def list_orders(limit: int = 100) -> list:
+    """读取当日委托记录（按时间倒序）。"""
+    rows = _conn().execute(
+        "SELECT trade_date,ts,code,name,side,price,num,status FROM em_order "
+        "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "status"]
+    out = []
+    for r in rows:
+        d = dict(zip(keys, r))
+        d["ts"] = _clean_clock(d["ts"])
+        d["pending"] = not any(k in (d["status"] or "") for k in _ORDER_DONE)
+        out.append(d)
+    return out
+
+
+def list_deals(limit: int = 100) -> list:
+    """读取当日成交记录（按时间倒序）。"""
+    rows = _conn().execute(
+        "SELECT trade_date,ts,code,name,side,price,num,amount FROM em_deal "
+        "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "amount"]
+    return [dict(zip(keys, r)) for r in rows]
+
+
+def list_sync_log(limit: int = 50) -> list:
+    """读取同步日志（最新在前）。"""
+    rows = _conn().execute(
+        "SELECT ts,kind,ok,msg FROM em_sync_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [{"ts": r[0], "kind": r[1], "ok": bool(r[2]), "msg": r[3]} for r in rows]
+
+
+def latest_snapshot():
+    """返回最近一张截图文件名；没有则 None。
+
+    直接取目录中文件名最大的 png（文件名带毫秒时间戳，天然有序）。
+    """
+    if not os.path.isdir(SNAPSHOT_DIR):
+        return None
+    names = [n for n in os.listdir(SNAPSHOT_DIR) if n.lower().endswith(".png")]
+    return max(names) if names else None

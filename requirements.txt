@@ -1,0 +1,21 @@
+# Web 服务
+akshare
+pandas
+# 必须 <2：本机 scipy 1.13/numexpr 是按 numpy 1.x 编译的，升到 2.x 会 ImportError
+numpy<2
+matplotlib
+flask
+scipy
+requests
+# 二级缓存（Redis 不可用时自动降级为进程内缓存）
+redis
+# 预警归档（MongoDB 不可用时自动跳过归档）
+pymongo
+# 运维模块：进程/端口探测与启停
+psutil
+# 东方财富客户端 GUI 自动化（实盘下单、行情同步）
+pywinauto
+pyautogui
+pywin32
+# 交易面板截图文字识别（面板为自绘控件，只能 OCR）
+rapidocr-onnxruntime
