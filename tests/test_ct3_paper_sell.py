@@ -22,31 +22,31 @@ class TestPaperSellLotFloor:
         with pytest.raises(ValueError, match="不足一手"):
             trade_manager.place_order("sell", CODE, "1/4")
         # 拒绝后持仓必须原封不动
-        pos = trade_manager._get_position(CODE, "paper")
+        pos = trade_manager.positions.get(CODE, "paper")
         assert pos is not None and pos["num"] == 30
 
     def test_half_of_30_sells_10(self, trade_manager):
         _seed(trade_manager, 30)
         trade_manager.place_order("sell", CODE, "1/2")
-        assert trade_manager._get_position(CODE, "paper")["num"] == 20
+        assert trade_manager.positions.get(CODE, "paper")["num"] == 20
 
     def test_full_of_30_clears_all(self, trade_manager):
         """全仓卖出必须清干净，不受整手折算截断。"""
         _seed(trade_manager, 30)
         trade_manager.place_order("sell", CODE, "1")
-        assert trade_manager._get_position(CODE, "paper") is None
+        assert trade_manager.positions.get(CODE, "paper") is None
 
     def test_quarter_of_130_sells_30(self, trade_manager):
         """130×0.25=32.5 → 截断到 30 张，正常成交。"""
         _seed(trade_manager, 130)
         trade_manager.place_order("sell", CODE, "1/4")
-        assert trade_manager._get_position(CODE, "paper")["num"] == 100
+        assert trade_manager.positions.get(CODE, "paper")["num"] == 100
 
     def test_sell_more_than_held_clamped(self, trade_manager):
         """折算超过持仓时按持仓封顶（130 全仓卖 130，不会卖 140）。"""
         _seed(trade_manager, 130)
         trade_manager.place_order("sell", CODE, "1")
-        assert trade_manager._get_position(CODE, "paper") is None
+        assert trade_manager.positions.get(CODE, "paper") is None
 
 
 class TestPaperBuy:
@@ -55,7 +55,7 @@ class TestPaperBuy:
         r = trade_manager.place_order("buy", CODE, "1/4")
         assert r["ok"] is True
         assert r["estimated_num"] == int(PAPER_CASH * 0.25 / 100.0 / LOT_SIZE) * LOT_SIZE
-        assert trade_manager._get_position(CODE, "paper")["num"] == 20
+        assert trade_manager.positions.get(CODE, "paper")["num"] == 20
 
     def test_buy_amount_too_small_rejected(self, trade_manager):
         """价格极高导致折算不足一手：拒绝而不是买 0 张或回退。"""

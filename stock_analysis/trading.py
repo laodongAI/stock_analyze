@@ -439,12 +439,171 @@ class EMClient:
         return "unverified", "未在客户端当日委托中读到本次下单，可能未提交或 OCR 未识别，请立即人工核对"
 
 
+class PositionRepo:
+    """持仓仓储：trade_position 表的唯一读写入口（审计 C13：从 God Object 拆出）。
+
+    只负责数据存取与基础校验，不涉及行情、不下单、不写审计日志，
+    方便单独测试与复用（实盘仓 live 与模拟仓 paper 以 (code, mode) 隔离）。
+    """
+
+    def get(self, code, mode="live"):
+        """读取单只持仓。
+
+        参数:
+            code: 6 位转债代码。
+            mode: live（实盘）/ paper（模拟）。
+        返回:
+            {code,name,cost,num,mode,source} 或 None。
+        """
+        row = _conn().execute(
+            "SELECT code,name,cost,num,mode,source FROM trade_position WHERE code=? AND mode=?",
+            (code, mode)).fetchone()
+        return store.row_to_dict(["code", "name", "cost", "num", "mode", "source"], row)
+
+    def rows(self, mode=None):
+        """读取持仓原始行（供上层拼装展示字段）。
+
+        参数:
+            mode: None 表示 live/paper 全部返回，否则只返回指定模式。
+        返回:
+            持仓字典列表（按 updated_at 倒序）。
+        """
+        if mode:
+            sql = ("SELECT code,name,cost,num,updated_at,mode,source FROM trade_position "
+                   "WHERE mode=? ORDER BY updated_at DESC")
+            args = (mode,)
+        else:
+            sql = ("SELECT code,name,cost,num,updated_at,mode,source FROM trade_position "
+                   "ORDER BY mode DESC, updated_at DESC")
+            args = ()
+        rows = _conn().execute(sql, args).fetchall()
+        keys = ["code", "name", "cost", "num", "updated_at", "mode", "source"]
+        return [store.row_to_dict(keys, r) for r in rows]
+
+    def upsert(self, code, name, cost, num, mode="live", source="manual",
+               replace=False, updated_at=None):
+        """写入持仓。
+
+        参数:
+            code/name/cost/num: 持仓基本信息。
+            mode: live / paper。
+            source: 数据来源（manual/paper/em_sync）。
+            replace: False=按加权平均成本累加（本地买入）；
+                     True=直接覆盖成本与数量（客户端同步以客户端为准）。
+            updated_at: 自定义更新时间；None 表示取当前时间。
+        """
+        if replace:
+            new_cost, new_num = cost, num
+        else:
+            old = self.get(code, mode)
+            if old:
+                total = old["num"] + num
+                new_cost = (old["cost"] * old["num"] + cost * num) / total
+                new_num = total
+            else:
+                new_cost, new_num = cost, num
+        stamp = updated_at or datetime.now().isoformat(timespec="seconds")
+        with _conn() as c:
+            c.execute("""INSERT INTO trade_position(code,name,cost,num,updated_at,mode,source)
+                         VALUES (?,?,?,?,?,?,?)
+                         ON CONFLICT(code,mode) DO UPDATE SET name=excluded.name,
+                           cost=excluded.cost, num=excluded.num,
+                           updated_at=excluded.updated_at, source=excluded.source""",
+                      (code, name, round(new_cost, 4), new_num, stamp, mode, source))
+
+    def reduce(self, code, num, mode="live"):
+        """减少持仓数量；减到 0 及以下时删除该行。
+
+        参数:
+            code: 转债代码。
+            num: 要减少的张数。
+            mode: live / paper。
+        """
+        old = self.get(code, mode)
+        if not old:
+            return
+        left = old["num"] - num
+        with _conn() as c:
+            if left <= 0:
+                c.execute("DELETE FROM trade_position WHERE code=? AND mode=?", (code, mode))
+            else:
+                c.execute("UPDATE trade_position SET num=?, updated_at=? WHERE code=? AND mode=?",
+                          (left, datetime.now().isoformat(timespec="seconds"), code, mode))
+
+    def delete(self, code, mode=None):
+        """删除持仓（mode 为 None 时删除该代码的全部模式）。"""
+        with _conn() as c:
+            if mode:
+                c.execute("DELETE FROM trade_position WHERE code=? AND mode=?", (code, mode))
+            else:
+                c.execute("DELETE FROM trade_position WHERE code=?", (code,))
+
+
+class PaperBroker:
+    """模拟盘撮合器：只改本地账本，绝不触碰客户端（审计 C13 拆出）。
+
+    依赖 PositionRepo 完成持仓变更；价格与张数由调用方的 estimate 结果提供，
+    保证模拟盘与实盘使用同一套折算口径。
+    """
+
+    def __init__(self, repo: PositionRepo):
+        """构造模拟撮合器。
+
+        参数:
+            repo: 持仓仓储实例。
+        """
+        self.repo = repo
+
+    def execute(self, side, code, name, ratio, est) -> dict:
+        """执行一笔模拟买卖。
+
+        参数:
+            side: buy / sell。
+            code: 转债代码。
+            name: 转债名称（仅用于日志/提示）。
+            ratio: 仓位比例键（1/4、1/3、1/2、1）。
+            est: 下单前估算结果，至少包含 price / num / amount。
+        返回:
+            {msg, num}：成交说明与成交张数。
+        异常:
+            ValueError: 拿不到价格、折算不足一手、卖出无持仓等。
+        """
+        price = est["price"]
+        if price is None or price <= 0:
+            raise ValueError(f"拿不到 {code} 的实时价格，模拟单无法成交")
+        if side == "buy":
+            num = est["num"] or 0
+            if num <= 0:
+                raise ValueError("模拟资金折算后不足一手（10张）")
+            self.repo.upsert(code, name, price, num, mode="paper", source="paper")
+            msg = f"模拟买入 {num} 张 @ {price:.3f}"
+        else:
+            pos = self.repo.get(code, "paper")
+            if not pos:
+                raise ValueError(f"模拟持仓中没有 {code}（真实持仓请在实盘模式下卖出）")
+            num = est["num"] or 0
+            # 折算不足一手时不能回退成「全部卖出」——那会把 1/4 仓变成清仓
+            if num <= 0:
+                if ratio == "1":
+                    num = pos["num"]
+                else:
+                    raise ValueError(f"持仓 {pos['num']} 张按 {ratio} 折算不足一手（10张），"
+                                     f"请改用更大仓位或全仓卖出")
+            num = min(num, pos["num"])
+            self.repo.reduce(code, num, mode="paper")
+            msg = f"模拟卖出 {num} 张 @ {price:.3f}"
+        return {"msg": msg, "num": num}
+
+
 class TradeManager:
     """交易管理：模式开关、下单校验、持仓、止损提醒。"""
 
     def __init__(self):
         self.client = EMClient()
         self.mode = TradeMode.PAPER              # 重启永远回到模拟，不持久化 live
+        # 审计 C13：持仓存取与模拟撮合拆为独立协作者，管理器只做编排
+        self.positions = PositionRepo()
+        self.paper = PaperBroker(self.positions)
         # 止损配置先给默认值，首次真正用到时才读库（审计 C14：import 期不建表/连库）
         self.stoploss_enabled = False
         self.stoploss_pct = 2.0
@@ -526,7 +685,7 @@ class TradeManager:
                 est = int(PAPER_CASH * frac / price / LOT_SIZE) * LOT_SIZE if price else None
                 basis = f"模拟资金 {PAPER_CASH} × {ratio}"
         else:
-            pos = self._get_position(code, str(self.mode))
+            pos = self.positions.get(code, str(self.mode))
             held = pos["num"] if pos else 0
             est = int(held * frac / LOT_SIZE) * LOT_SIZE
             if ratio == "1":
@@ -560,7 +719,12 @@ class TradeManager:
         name = self._bond_name(code)
         est = self.estimate(side, code, ratio, num, price=price)
         if self.mode == "paper":
-            return self._paper_order(side, code, name, ratio, est)
+            # 审计 C13：模拟撮合交给 PaperBroker，管理器只负责记审计与组装返回
+            fill = self.paper.execute(side, code, name, ratio, est)
+            order_id = self._log_order("paper", side, code, name, ratio, "模拟成交", fill["msg"])
+            return {"ok": True, "mode": TradeMode.PAPER.value, "msg": fill["msg"],
+                    "order_id": order_id, "verify_status": "confirmed", "detail": fill["msg"],
+                    "estimated_num": fill["num"], "estimated_amount": est["amount"]}
         from .em_client import gui_session
         try:
             # 点击与读回必须在同一段 GUI 互斥里完成，中间不能被同步流程插队
@@ -586,36 +750,6 @@ class TradeManager:
                 "verify_status": verify_status, "detail": detail,
                 "estimated_num": est["num"], "estimated_amount": est["amount"],
                 "price": price}
-
-    def _paper_order(self, side, code, name, ratio, est) -> OrderResult:
-        price = est["price"]
-        if price is None or price <= 0:
-            raise ValueError(f"拿不到 {code} 的实时价格，模拟单无法成交")
-        if side == "buy":
-            num = est["num"] or 0
-            if num <= 0:
-                raise ValueError("模拟资金折算后不足一手（10张）")
-            self._add_position(code, name, price, num, mode="paper", source="paper")
-            msg = f"模拟买入 {num} 张 @ {price:.3f}"
-        else:
-            pos = self._get_position(code, "paper")
-            if not pos:
-                raise ValueError(f"模拟持仓中没有 {code}（真实持仓请在实盘模式下卖出）")
-            num = est["num"] or 0
-            # 折算不足一手时不能回退成「全部卖出」——那会把 1/4 仓变成清仓
-            if num <= 0:
-                if ratio == "1":
-                    num = pos["num"]
-                else:
-                    raise ValueError(f"持仓 {pos['num']} 张按 {ratio} 折算不足一手（10张），"
-                                     f"请改用更大仓位或全仓卖出")
-            num = min(num, pos["num"])
-            self._reduce_position(code, num, mode="paper")
-            msg = f"模拟卖出 {num} 张 @ {price:.3f}"
-        order_id = self._log_order("paper", side, code, name, ratio, "模拟成交", msg)
-        return {"ok": True, "mode": TradeMode.PAPER.value, "msg": msg, "order_id": order_id,
-                "verify_status": "confirmed", "detail": msg,
-                "estimated_num": num, "estimated_amount": est["amount"]}
 
     def _log_order(self, mode, side, code, name, ratio, status, msg) -> int:
         with _conn() as c:
@@ -649,54 +783,19 @@ class TradeManager:
         except Exception:
             return None
 
-    def _get_position(self, code, mode="live"):
-        row = _conn().execute(
-            "SELECT code,name,cost,num,mode,source FROM trade_position WHERE code=? AND mode=?",
-            (code, mode)).fetchone()
-        return store.row_to_dict(["code", "name", "cost", "num", "mode", "source"], row)
-
-    def _add_position(self, code, name, cost, num, mode="live", source="manual"):
-        old = self._get_position(code, mode)
-        if old:
-            total = old["num"] + num
-            cost = (old["cost"] * old["num"] + cost * num) / total
-            num = total
-        with _conn() as c:
-            c.execute("""INSERT INTO trade_position(code,name,cost,num,updated_at,mode,source)
-                         VALUES (?,?,?,?,?,?,?)
-                         ON CONFLICT(code,mode) DO UPDATE SET name=excluded.name,
-                           cost=excluded.cost, num=excluded.num,
-                           updated_at=excluded.updated_at, source=excluded.source""",
-                      (code, name, round(cost, 4), num,
-                       datetime.now().isoformat(timespec="seconds"), mode, source))
-
-    def _reduce_position(self, code, num, mode="live"):
-        old = self._get_position(code, mode)
-        if not old:
-            return
-        left = old["num"] - num
-        with _conn() as c:
-            if left <= 0:
-                c.execute("DELETE FROM trade_position WHERE code=? AND mode=?", (code, mode))
-            else:
-                c.execute("UPDATE trade_position SET num=?, updated_at=? WHERE code=? AND mode=?",
-                          (left, datetime.now().isoformat(timespec="seconds"), code, mode))
-
     def add_position(self, code, cost, num, mode="live"):
+        """手工添加/加仓一笔持仓（成本>0、数量为整手）。"""
         if not re.fullmatch(r"\d{6}", code):
             raise ValueError("代码需为6位数字")
         if mode not in ("live", "paper"):
             raise ValueError("持仓归属需为 live 或 paper")
         if cost <= 0 or num <= 0 or num % LOT_SIZE != 0:
             raise ValueError("成本需>0，数量需为10的整数倍（转债1手10张）")
-        self._add_position(code, self._bond_name(code), cost, int(num), mode=mode)
+        self.positions.upsert(code, self._bond_name(code), cost, int(num), mode=mode)
 
     def delete_position(self, code, mode=None):
-        with _conn() as c:
-            if mode:
-                c.execute("DELETE FROM trade_position WHERE code=? AND mode=?", (code, mode))
-            else:
-                c.execute("DELETE FROM trade_position WHERE code=?", (code,))
+        """删除持仓（mode 为空表示该代码的全部模式）。"""
+        self.positions.delete(code, mode)
 
     def import_em_positions(self) -> dict:
         """把「持仓同步」页最近一次客户端同步的真实持仓导入止损监控表。
@@ -722,19 +821,14 @@ class TradeManager:
             raise ValueError(f"客户端持仓同步已是 {age // 60} 分钟前的数据，过于陈旧，拒绝导入。"
                              f"请先重新执行一次持仓同步")
         imported = []
-        with _conn() as c:
-            for code, name, cost, num, _updated in rows:
-                if not code or not cost or not num:
-                    continue
-                c.execute("""INSERT INTO trade_position(code,name,cost,num,updated_at,mode,source)
-                             VALUES (?,?,?,?,?,'live','em_sync')
-                             ON CONFLICT(code,mode) DO UPDATE SET name=excluded.name,
-                               cost=excluded.cost, num=excluded.num,
-                               updated_at=excluded.updated_at, source='em_sync'""",
-                          (str(code), str(name or code), round(float(cost), 4), int(num), as_of))
-                imported.append(str(code))
-        local = {r[0] for r in _conn().execute(
-            "SELECT code FROM trade_position WHERE mode='live'").fetchall()}
+        for code, name, cost, num, _updated in rows:
+            if not code or not cost or not num:
+                continue
+            # 以客户端为准：replace=True 直接覆盖成本/数量，updated_at 保留同步时间
+            self.positions.upsert(str(code), str(name or code), float(cost), int(num),
+                                  mode="live", source="em_sync", replace=True, updated_at=as_of)
+            imported.append(str(code))
+        local = {r["code"] for r in self.positions.rows("live")}
         extra = sorted(local - set(imported))
         self._log_order("import", "import", "-", "持仓同步", "-", "导入成功",
                         f"从客户端同步导入 {len(imported)} 只真实持仓（数据时间 {as_of}）")
@@ -749,17 +843,12 @@ class TradeManager:
         参数:
             mode: 只看 live / paper；None 表示两者都返回（前端按 mode 区分展示）。
         """
-        sql = ("SELECT code,name,cost,num,updated_at,mode,source FROM trade_position "
-               "ORDER BY mode DESC, updated_at DESC")
-        args = ()
-        if mode:
-            sql = ("SELECT code,name,cost,num,updated_at,mode,source FROM trade_position "
-                   "WHERE mode=? ORDER BY updated_at DESC")
-            args = (mode,)
-        rows = _conn().execute(sql, args).fetchall()
+        rows = self.positions.rows(mode)
         frozen = self._frozen_map()
         out = []
-        for code, name, cost, num, updated, pmode, source in rows:
+        for r in rows:
+            code, name, cost, num = r["code"], r["name"], r["cost"], r["num"]
+            pmode, source, updated = r["mode"], r["source"], r["updated_at"]
             cached = self.pnl_cache.get(code) or {}
             price = cached.get("price")
             price_as_of = cached.get("ts")
@@ -810,16 +899,17 @@ class TradeManager:
         as_of = max((r["as_of"] or "" for r in client.values()), default="")
         diff = []
         for code in sorted(set(client) | set(local)):
-            c, l = client.get(code), local.get(code)
-            if c and not l:
-                diff.append({"code": code, "name": c["name"], "local_num": 0,
-                             "client_num": c["num"], "kind": "本地缺失"})
-            elif l and not c:
-                diff.append({"code": code, "name": l["name"], "local_num": l["num"],
+            # 客户端行与本地行（避免使用 l 作为变量名，ruff E741）
+            cli, loc = client.get(code), local.get(code)
+            if cli and not loc:
+                diff.append({"code": code, "name": cli["name"], "local_num": 0,
+                             "client_num": cli["num"], "kind": "本地缺失"})
+            elif loc and not cli:
+                diff.append({"code": code, "name": loc["name"], "local_num": loc["num"],
                              "client_num": 0, "kind": "客户端已清仓"})
-            elif c and l and (c["num"] != l["num"] or abs((c["cost"] or 0) - l["cost"]) > 0.01):
-                diff.append({"code": code, "name": l["name"], "local_num": l["num"],
-                             "client_num": c["num"], "kind": "数量或成本不一致"})
+            elif cli and loc and (cli["num"] != loc["num"] or abs((cli["cost"] or 0) - loc["cost"]) > 0.01):
+                diff.append({"code": code, "name": loc["name"], "local_num": loc["num"],
+                             "client_num": cli["num"], "kind": "数量或成本不一致"})
         try:
             age = int((datetime.now() - datetime.strptime(as_of, "%Y-%m-%d %H:%M:%S")).total_seconds())
         except ValueError:
@@ -858,8 +948,10 @@ class TradeManager:
                             self.pnl_cache[code] = {"price": price, "pnl_pct": round(pnl, 2),
                                                     "ts": datetime.now().isoformat(timespec="seconds")}
                             if pnl <= -self.stoploss_pct:
+                                # 拆成多段字符串，避免超长行（ruff E501）
                                 alert_fn(code, name, "止损提醒",
-                                         f"现价{price:.3f} 成本{cost:.3f} 亏{pnl:.2f}% 已达止损线-{self.stoploss_pct:.1f}%"
+                                         f"现价{price:.3f} 成本{cost:.3f} 亏{pnl:.2f}% "
+                                         f"已达止损线-{self.stoploss_pct:.1f}%"
                                          f"（持仓{num}张，仅提醒，请手动决策）",
                                          datetime.now().strftime("%Y-%m-%d"))
                 self.monitor_error = None
