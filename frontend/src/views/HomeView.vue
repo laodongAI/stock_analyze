@@ -90,6 +90,7 @@ async function runScan() {
   setTimeout(loadOverview, 3000);
 }
 
+const homeTab = ref("alerts");
 const kindsOptions = computed(() =>
   ["", ...kinds.value].map((k) => ({ value: k, label: k || "全部" })));
 
@@ -137,25 +138,29 @@ onMounted(() => {
     </template>
   </el-alert>
 
-  <h3>实时预警</h3>
-  <el-select v-model="filterKind" placeholder="全部" size="small" style="width:160px;margin-bottom:8px">
-    <el-option v-for="o in kindsOptions" :key="o.value" :label="o.label" :value="o.value" />
-  </el-select>
-  <el-table :data="filtered" size="small" empty-text="当前暂无该类型预警">
-    <el-table-column prop="time" label="时间" width="90" />
-    <el-table-column prop="code" label="代码" width="80" />
-    <el-table-column prop="name" label="名称" width="110" />
-    <el-table-column prop="kind" label="类型" width="120" />
-    <el-table-column prop="detail" label="详情" min-width="280" show-overflow-tooltip />
-    <el-table-column label="操作" width="140">
-      <template #default="{ row }">
-        <el-button size="small" @click="gotoChart(row.code)">看图</el-button>
-        <el-button size="small" type="primary" plain @click="gotoSell(row.code, row.name)">下单</el-button>
-      </template>
-    </el-table-column>
-  </el-table>
-
-  <h3>全市场转债（共 {{ total }} 只）</h3>
+  <el-tabs v-model="homeTab" style="margin-top:4px">
+    <el-tab-pane label="预警流" name="alerts">
+      <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px">
+        <el-select v-model="filterKind" placeholder="全部分类" size="small" style="width:180px" clearable>
+          <el-option v-for="o in kindsOptions" :key="o.value" :label="o.label" :value="o.value" />
+        </el-select>
+        <span class="hint">{{ alerts.length }} 条 · 分类随预警自动生成</span>
+      </div>
+      <el-table :data="filtered" size="small" empty-text="暂无预警：盘后不自动扫描，可点上方按钮手动扫描">
+        <el-table-column prop="time" label="时间" width="90" />
+        <el-table-column prop="code" label="代码" width="80" />
+        <el-table-column prop="name" label="名称" width="110" />
+        <el-table-column prop="kind" label="类型" width="130" />
+        <el-table-column prop="detail" label="详情" min-width="280" show-overflow-tooltip />
+        <el-table-column label="操作" width="140">
+          <template #default="{ row }">
+            <el-button size="small" @click="gotoChart(row.code)">看图</el-button>
+            <el-button size="small" type="primary" plain @click="gotoSell(row.code, row.name)">下单</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-tab-pane>
+    <el-tab-pane :label="`全市场（${total}）`" name="bonds">
   <el-table :data="tableRows" size="small" @row-click="(b: BondRow) => gotoChart(b.code)"
             @sort-change="onSortChange">
     <el-table-column prop="code" label="代码" width="80" sortable="custom" />
@@ -180,10 +185,12 @@ onMounted(() => {
       <template #default="{ row }">{{ row.halted ? (row.halted === 2 ? "停至14:57" : "临停") : "-" }}</template>
     </el-table-column>
   </el-table>
-  <el-pagination layout="prev, pager, next, total" :total="total"
-                 :page-size="pageSize" :current-page="page"
-                 style="margin-top:8px; justify-content:flex-end"
-                 @current-change="onPageChange" />
+      <el-pagination layout="prev, pager, next, total" :total="total"
+                     :page-size="pageSize" :current-page="page"
+                     style="margin-top:8px; justify-content:flex-end"
+                     @current-change="onPageChange" />
+    </el-tab-pane>
+  </el-tabs>
 </template>
 
 <style scoped>

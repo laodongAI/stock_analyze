@@ -1,0 +1,1 @@
+import{d as n,h as o,c,s as u,t as p,j as t}from"./index-BdSqXDeZ.js";const v=n({__name:"PctText",props:{value:{},digits:{}},setup(a){const e=a,s=t(()=>e.value==null?"-":(e.value>0?"+":"")+Number(e.value).toFixed(e.digits??2)+"%"),l=t(()=>e.value==null?"":e.value>0?"pct-up":e.value<0?"pct-down":"");return(r,i)=>(o(),c("span",{class:u(l.value)},p(s.value),3))}});export{v as _};

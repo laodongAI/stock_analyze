@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 图表详情（四图联动）：转债/正股/上证/创业板 2×2 + 信息卡 + 周期切换。
     数据源 /api/quad（并行抓取）；切换转债/周期/手动刷新触发全量加载。 */
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import { apiGet } from "@/api/http";
@@ -48,6 +48,20 @@ const periods = [
   { v: "30", label: "30分" }, { v: "60", label: "60分" },
   { v: "daily", label: "日线" }, { v: "weekly", label: "周线" },
 ];
+
+// ---- 侧栏筛选与排序（恢复旧版能力，精简版）----
+const sideSort = ref<"chg_pct" | "premium" | "amount" | "double_low" | "price">("chg_pct");
+const filterMaxPrem = ref<number | null>(null);
+const filterMinPrice = ref<number | null>(null);
+const sideList = computed(() => {
+  let rows = market.bonds.filter((b) => b.code !== code.value);
+  if (filterMaxPrem.value != null && rows.some((b) => b.premium != null))
+    rows = rows.filter((b) => b.premium != null && b.premium <= filterMaxPrem.value!);
+  if (filterMinPrice.value != null)
+    rows = rows.filter((b) => b.price != null && b.price >= filterMinPrice.value!);
+  return [...rows].sort((a, b) =>
+    ((a[sideSort.value] ?? -1e18) - (b[sideSort.value] ?? -1e18)) * -1).slice(0, 40);
+});
 
 function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefined,
                    withMa: boolean, withVol: boolean, marks: boolean) {
@@ -116,7 +130,10 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     animation: false,
     tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
     grid: grids, xAxis: xAxes, yAxis: yAxes, series,
-    dataZoom: [{ type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100 }],
+    dataZoom: [
+      { type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100 },
+      { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 16 },
+    ],
   }, true);
 }
 
@@ -147,14 +164,28 @@ function pickBond(code: string) {
 }
 
 watch(period, () => loadQuad());
+
+const autoRefresh = ref(false);
+let pollTimer: number | null = null;
+watch(autoRefresh, (on) => {
+  if (on) pollTimer = window.setInterval(() => { if (!document.hidden) loadQuad(); }, 10000);
+  else if (pollTimer !== null) { window.clearInterval(pollTimer); pollTimer = null; }
+});
+onUnmounted(() => { if (pollTimer !== null) window.clearInterval(pollTimer); });
+
 onMounted(() => {
+  const qc = String(route.query.code || "");
+  if (qc) code.value = qc;
   market.loadBonds();
   loadQuad();
+});
+watch(() => route.query.code, (c) => {
+  if (c) { code.value = String(c); loadQuad(); }
 });
 </script>
 
 <template>
-  <div style="display:flex; gap:12px; height:100%">
+  <div class="view-fill" style="flex-direction:row; gap:12px">
     <el-card shadow="never" style="width:240px; flex-shrink:0; overflow:auto">
       <BondPicker v-model="code" label="代码/名称搜索" @select="() => pickBond(code)" />
       <div v-if="quad" style="margin-top:8px; font-size:12px; line-height:1.9">
@@ -166,7 +197,19 @@ onMounted(() => {
           <PctText v-if="quad.info.sector_chg5 != null" :value="quad.info.sector_chg5" /></div>
       </div>
       <el-divider style="margin:8px 0" />
-      <div v-for="b in market.bonds.slice(0, 40)" :key="b.code" class="side-item"
+      <div style="display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap">
+        <el-select v-model="sideSort" size="small" style="width:110px">
+          <el-option value="chg_pct" label="按涨幅" />
+          <el-option value="premium" label="按溢价率" />
+          <el-option value="double_low" label="按双低" />
+          <el-option value="amount" label="按成交额" />
+        </el-select>
+        <el-input-number v-model="filterMaxPrem" size="small" :min="0" :max="500"
+                         placeholder="溢价上限" style="width:120px" controls-position="right" />
+        <el-input-number v-model="filterMinPrice" size="small" :min="0" :max="1000"
+                         placeholder="价格下限" style="width:120px" controls-position="right" />
+      </div>
+      <div v-for="b in sideList" :key="b.code" class="side-item"
            :class="{ active: b.code === code }" @click="pickBond(b.code)">
         <span>{{ b.name }}</span>
         <span>{{ b.price != null ? b.price.toFixed(3) : "-" }}</span>
@@ -174,12 +217,13 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <div style="flex:1; min-width:0">
+    <div class="right-pane">
       <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px">
         <el-radio-group v-model="period" size="small">
           <el-radio-button v-for="p in periods" :key="p.v" :value="p.v">{{ p.label }}</el-radio-button>
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="loadQuad">刷新</el-button>
+        <el-switch v-model="autoRefresh" active-text="10秒刷新" inline-prompt />
         <span class="hint">转债（信号标记+量）/ 正股 / 上证 / 创业板</span>
       </div>
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
@@ -198,11 +242,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.quad-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.quad-grid { display: grid; grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr; gap: 8px; flex: 1; min-height: 0; }
 .quad-cell { background: var(--el-bg-color); border-radius: 6px;
-  border: 1px solid var(--el-border-color-lighter); padding: 4px; }
-.quad-title { font-size: 11px; color: var(--el-text-color-secondary); padding-left: 8px; }
-.quad-chart { height: 235px; width: 100%; }
+  border: 1px solid var(--el-border-color-lighter); padding: 4px;
+  display: flex; flex-direction: column; min-height: 0; }
+.quad-title { font-size: 11px; color: var(--el-text-color-secondary); padding-left: 8px; flex-shrink: 0; }
+.quad-chart { flex: 1; min-height: 0; width: 100%; }
+.right-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .side-item { display: flex; gap: 8px; padding: 4px 6px; font-size: 12px;
   cursor: pointer; border-radius: 4px; }
 .side-item:hover { background: var(--el-fill-color-light); }

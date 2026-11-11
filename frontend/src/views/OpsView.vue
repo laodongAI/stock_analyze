@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 系统运维（旧 ops tab）：服务卡片启停 + 预警历史 + 日志查看。 */
 import { onMounted, ref } from "vue";
+import { ElMessage } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 import { usePolling } from "@/composables/usePolling";
 
@@ -8,8 +9,21 @@ interface Service { name: string; label: string; running: boolean; detail: strin
 const services = ref<Service[]>([]);
 const alerts = ref<{ time: string; code: string; kind: string; detail: string }[]>([]);
 const alertsAvailable = ref(false);
-const logText = ref("");
-const logName = ref("app");
+interface Feed { name: string; ok: boolean; latency_ms: number;
+                 detail: string; stale_seconds: number | null }
+const feeds = ref<Feed[]>([]);
+const pinging = ref(false);
+
+async function pingFeeds() {
+  pinging.value = true;
+  try {
+    const d = await apiGet<{ feeds: Feed[] }>("/api/ops/datafeeds");
+    feeds.value = d.feeds;
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
+  pinging.value = false;
+}
 
 async function loadAll() {
   try {
@@ -28,6 +42,9 @@ async function toggle(name: string, action: "start" | "stop" | "restart") {
   loadAll();
 }
 
+const logText = ref("");
+const logName = ref("app");
+
 async function viewLog(name: string) {
   logName.value = name;
   try {
@@ -41,6 +58,7 @@ async function viewLog(name: string) {
 onMounted(() => {
   loadAll();
   viewLog("app");
+  pingFeeds();
   usePolling(loadAll, 10000).start();
 });
 </script>
@@ -62,6 +80,30 @@ onMounted(() => {
       </el-card>
     </el-col>
   </el-row>
+
+  <h3>数据采集接口健康</h3>
+  <el-alert type="info" :closable="false" style="margin-bottom:6px"
+            title="对东财快照/比价表/指数分钟做真实探活（3秒超时）；缓存新鲜度为本地沉淀兜底能力的度量" />
+  <el-button size="small" :loading="pinging" style="margin-bottom:8px" @click="pingFeeds">
+    立即测试
+  </el-button>
+  <el-table :data="feeds" size="small" empty-text="点击「立即测试」探测采集接口">
+    <el-table-column prop="name" label="数据源" min-width="180" />
+    <el-table-column label="状态" width="90">
+      <template #default="{ row }">
+        <el-tag :type="row.ok ? 'success' : 'danger'" size="small">{{ row.ok ? "正常" : "失败" }}</el-tag>
+      </template>
+    </el-table-column>
+    <el-table-column label="延迟" width="100">
+      <template #default="{ row }">{{ row.latency_ms }} ms</template>
+    </el-table-column>
+    <el-table-column label="缓存年龄" width="100">
+      <template #default="{ row }">
+        {{ row.stale_seconds != null ? Math.round(row.stale_seconds) + "s" : "-" }}
+      </template>
+    </el-table-column>
+    <el-table-column prop="detail" label="错误详情" show-overflow-tooltip />
+  </el-table>
 
   <h3>预警历史（MongoDB 归档）</h3>
   <el-table :data="alerts" size="small" max-height="300" v-if="alertsAvailable">

@@ -5,10 +5,11 @@ import { onMounted, ref, watch } from "vue";
 import { useECharts } from "@/composables/useECharts";
 
 const props = defineProps<{
-  kline: [string, number, number, number, number, number][];
-  indicators: { ma5: (number | null)[]; ma10: (number | null)[]; ma20: (number | null)[];
+  kline: [string, number, number, number, number, number][] | { times: string[];
+        ohlc: number[][]; volume: number[] };
+  indicators: { ma5?: (number | null)[]; ma10?: (number | null)[]; ma20?: (number | null)[];
                 dif: number[]; dea: number[]; hist: number[];
-                kdj_k: number[]; kdj_d: number[]; kdj_j: number[]; rsi: number[] };
+                kdj_k: number[]; kdj_d: number[]; kdj_j: number[]; rsi: (number | null)[] };
   trades: { entry_time: string; exit_time: string; entry_price: number;
             exit_price: number; ret: number }[];
 }>();
@@ -21,16 +22,34 @@ watch(() => [props.kline, props.trades], render, { deep: true });
 window.addEventListener("resize", resize);
 
 function render() {
-  const times = props.kline.map((k) => k[0]);
-  const candles = props.kline.map((k) => [k[1], k[2], k[4], k[3]]);
-  const ind = props.indicators;
+  let times: string[];
+  let candles: number[][];
+  let vols: number[];
+  if (Array.isArray(props.kline)) {
+    times = props.kline.map((k) => k[0]);
+    candles = props.kline.map((k) => [k[1], k[2], k[4], k[3]]);
+    vols = props.kline.map((k) => k[5]);
+  } else {
+    times = props.kline.times;
+    candles = props.kline.ohlc.map((o) => [o[0], o[1], o[3], o[2]]);
+    vols = props.kline.volume;
+  }
+  const ind = {
+    ma5: props.indicators.ma5 ?? [], ma10: props.indicators.ma10 ?? [],
+    ma20: props.indicators.ma20 ?? [], dif: props.indicators.dif,
+    dea: props.indicators.dea, hist: props.indicators.hist,
+    kdj_k: props.indicators.kdj_k, kdj_d: props.indicators.kdj_d,
+    kdj_j: props.indicators.kdj_j, rsi: props.indicators.rsi,
+  };
   const timeIdx: Record<string, number> = {};
   times.forEach((t, i) => { timeIdx[t] = i; });
+  const locate = (t: string): number | undefined =>
+    timeIdx[t] ?? timeIdx[t.slice(0, 16)] ?? timeIdx[t.slice(0, 10)];
   const buys: { coord: [number, number]; round: number }[] = [];
   const sells: { coord: [number, number]; round: number; ret: number }[] = [];
   props.trades.forEach((t, n) => {
-    const bi = timeIdx[t.entry_time];
-    const si = timeIdx[t.exit_time];
+    const bi = locate(t.entry_time);
+    const si = locate(t.exit_time);
     if (bi !== undefined) buys.push({ coord: [bi, t.entry_price], round: n + 1 });
     if (si !== undefined) sells.push({ coord: [si, t.exit_price], round: n + 1, ret: t.ret });
   });
@@ -78,8 +97,9 @@ function render() {
       { name: "MA10", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma10, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } },
       { name: "MA20", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma20, showSymbol: false, lineStyle: { width: 1, color: "#2f81f7" } },
       { name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
-        data: props.kline.map((k) => ({ value: k[5],
-          itemStyle: { color: k[2] >= k[1] ? "#e74c3c" : "#27ae60" } })) },
+        data: vols.map((v, i) => ({ value: v,
+          itemStyle: { color: (candles[i] as number[])[1] >= (candles[i] as number[])[0]
+                               ? "#e74c3c" : "#27ae60" } })) },
       { name: "DIF", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: ind.dif, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } },
       { name: "DEA", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: ind.dea, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } },
       { name: "MACD柱", type: "bar", xAxisIndex: 2, yAxisIndex: 2,

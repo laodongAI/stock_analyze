@@ -25,7 +25,7 @@ function switchTab(path: string) {
 }
 
 function toggleDark() {
-  prefs.toggleDark();
+  // 注意：v-model 已更新 prefs.dark，这里只同步 <html> class（双重取反是切换失效根因）
   document.documentElement.classList.toggle("dark", prefs.dark);
 }
 

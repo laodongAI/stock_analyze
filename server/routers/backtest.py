@@ -67,12 +67,44 @@ def backtest(body: dict = Body(...)):
         for c in ["entry_time", "exit_time"]:
             if c in tdf.columns:
                 tdf[c] = tdf[c].astype(str)
+        # ---- K线 + 指标 + 买卖点（与 T+0 回放同款多面板，用户需求）----
+        from stock_analysis.indicators import kdj as _kdj, rsi as _rsi, macd as _macd
+        _m = _macd(df["close"])
+        _k = _kdj(df)
+        _r = _rsi(df["close"], (sig_params(period)).rsi_period)
+        closes_full = df["close"].reset_index(drop=True)
+        ma5 = closes_full.rolling(5, min_periods=1).mean().round(4)
+        ma20 = closes_full.rolling(20, min_periods=1).mean().round(4)
+        # 买卖点：trades 的 entry/exit 时间在 times 中定位
+        tlist = df[tcol].dt.strftime("%m-%d %H:%M").tolist() if "datetime" in df.columns             else df["date"].dt.strftime("%Y-%m-%d").tolist()
+        time_idx = {t: i for i, t in enumerate(tlist)}
+        fmt_entry = lambda s: s[:16] if len(s) > 16 else s
+        marks = []
+        for t in tdf.to_dict("records"):
+            bi = time_idx.get(fmt_entry(str(t["entry_time"])))
+            si = time_idx.get(fmt_entry(str(t["exit_time"])))
+            if bi is not None:
+                marks.append({"i": bi, "kind": "buy", "price": t["entry_price"], "ret": t["ret"]})
+            if si is not None:
+                marks.append({"i": si, "kind": "sell", "price": t["exit_price"], "ret": t["ret"]})
         return {"metrics": res.metrics,
                 "equity": {"times": eq.index.astype(str).tolist(),
                            "values": eq.round(2).tolist()},
                 "trades": tdf.round(4).to_dict("records"),
                 "data_range": [str(df[tcol].iloc[0]), str(df[tcol].iloc[-1])],
-                "bars": len(df)}
+                "bars": len(df),
+                "kline": {"times": tlist,
+                          "ohlc": df[["open", "close", "low", "high"]].values.tolist(),
+                          "volume": df["volume"].tolist()},
+                "indicators": {
+                    "ma5": ma5.tolist(), "ma20": ma20.tolist(),
+                    "dif": _m["dif"].round(4).tolist(), "dea": _m["dea"].round(4).tolist(),
+                    "hist": _m["hist"].round(4).tolist(),
+                    "kdj_k": _k["k"].round(2).tolist(), "kdj_d": _k["d"].round(2).tolist(),
+                    "kdj_j": _k["j"].round(2).tolist(),
+                    "rsi": [None if pd.isna(v) else round(float(v), 1) for v in _r.tolist()],
+                },
+                "trade_marks": marks}
     except ValueError as exc:
         return err(f"回测参数不合法：{exc}")
     except Exception:

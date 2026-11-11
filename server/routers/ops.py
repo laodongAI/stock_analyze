@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Query
 
 from ..responses import err
-from stock_analysis import docstore, ops
+from stock_analysis import docstore, ops, store
 from stock_analysis.log import get_logger
 
 log = get_logger("api.ops")
@@ -74,6 +74,42 @@ def logs(name: str, lines: int = Query(default=80)):
     except Exception as exc:
         log.exception("读取日志 %s 失败", name)
         return err(f"读取日志失败：{exc}", 500)
+
+
+@bp.get("/api/ops/datafeeds")
+def datafeeds():
+    """数据采集接口健康监测（用户需求：采集链路的关键保障）。
+
+    对三类采集源各做一次真实轻量探活（3 秒超时），测量延迟并报告最近
+    一次缓存年龄。返回 {feeds: [{name, ok, latency_ms, detail, stale_seconds}]}。
+    """
+    import time as _t
+
+    from stock_analysis import bonds as _bonds
+
+    def _ping(name, fn):
+        t0 = _t.perf_counter()
+        try:
+            fn()
+            return {"name": name, "ok": True,
+                    "latency_ms": round((_t.perf_counter() - t0) * 1000),
+                    "detail": "", "stale_seconds": None}
+        except Exception as exc:
+            return {"name": name, "ok": False,
+                    "latency_ms": round((_t.perf_counter() - t0) * 1000),
+                    "detail": str(exc)[:160], "stale_seconds": None}
+
+    feeds = [
+        _ping("东财·实时快照(bond_spot)", lambda: _bonds.fetch_bond_spot()),
+        _ping("东财·比价表(comparison)", lambda: _bonds.fetch_comparison()),
+        _ping("东财·指数分钟(15)", lambda: _bonds.fetch_index_minute("000001", "15")),
+    ]
+    # 本地缓存年龄（与探活独立：缓存可用时即使网络断也能读本地沉淀）
+    for key, label in [("bond_spot", "快照缓存"), ("bond_comparison", "比价缓存")]:
+        feeds.append({"name": f"{label}新鲜度({key})", "ok": store.ttl_age(key) is not None,
+                      "latency_ms": 0, "detail": "",
+                      "stale_seconds": store.ttl_age(key)})
+    return {"ok": True, "feeds": feeds}
 
 
 @bp.get("/api/ops/alerts")

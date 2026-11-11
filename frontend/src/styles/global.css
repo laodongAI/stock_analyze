@@ -1,6 +1,12 @@
 /* 全局布局：固定导航（用户指出的问题）+ 状态条 + 盯盘主题微调 */
 html, body { margin: 0; padding: 0; height: 100%; }
-#app { height: 100vh; display: flex; flex-direction: column; }
+#app { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+/* 暗色调优（EP dark 基础上压暗背景、降对比噪点） */
+html.dark { --el-bg-color: #14181f; --el-bg-color-page: #0e1116;
+  --el-bg-color-overlay: #1b212b; --el-border-color-lighter: #262d38; }
+html.dark body { background: var(--el-bg-color-page); }
+html.dark .el-card { --el-card-bg-color: #171c24; }
 
 .app-header {
   position: sticky; top: 0; z-index: 100;
@@ -11,7 +17,10 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .app-header .brand { font-weight: 700; font-size: 15px; white-space: nowrap; }
 .app-header .spacer { flex: 1; }
 
-.app-main { flex: 1; overflow-y: auto; padding: 12px 16px; }
+.app-main { flex: 1; overflow: auto; padding: 12px 16px; min-height: 0; }
+
+/* 视图容器撑满剩余高度（配合内部 grid 自适应） */
+.view-fill { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 
 /* 状态条徽章 */
 .freshness { font-size: 12px; color: var(--el-text-color-secondary); }

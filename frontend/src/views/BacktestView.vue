@@ -6,6 +6,19 @@ import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 import type { DaytradeResult } from "@/api/types";
+
+interface SingleResult {
+  metrics: { total_return: number; max_drawdown: number; win_rate: number; trades: number };
+  equity: { times: string[]; values: number[] };
+  trades: { entry_time: string; exit_time: string; entry_price: number; exit_price: number;
+            shares: number; pnl: number; ret: number; reason: string }[];
+  data_range: string[]; bars: number;
+  kline: { times: string[]; ohlc: number[][]; volume: number[] };
+  indicators: { ma5: number[]; ma20: number[]; dif: number[]; dea: number[]; hist: number[];
+                kdj_k: number[]; kdj_d: number[]; kdj_j: number[]; rsi: (number | null)[] };
+  trade_marks: { i: number; kind: "buy" | "sell"; price: number; ret: number }[];
+}
+const single = ref<SingleResult | null>(null);
 import { useMarketStore } from "@/stores/market";
 import BondPicker from "@/components/BondPicker.vue";
 import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
@@ -18,13 +31,30 @@ const code = ref(String(route.query.code || ""));
 onMounted(() => {
   if (!code.value && market.currentBond) code.value = market.currentBond;
 });
-const period = ref("5");
 const dtDate = ref("");
+const dayPeriod = ref("5");
+const period = ref("daily");
 const market = useMarketStore();
 const running = ref(false);
 const dtResult = ref<DaytradeResult | null>(null);
 const strategies = ref<{ key: string; name: string; desc: string }[]>([]);
 
+
+async function runSingle() {
+  if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请先选择转债"); return; }
+  running.value = true;
+  try {
+    single.value = await apiPost<SingleResult>("/api/backtest", {
+      code: code.value, period: period.value,
+      stop_loss: 2, market_mode: "any", entry_mode: "breakout",
+      cash: 100000,
+    });
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    single.value = null;
+  }
+  running.value = false;
+}
 
 async function loadStrategies() {
   try {
@@ -61,7 +91,7 @@ onMounted(loadStrategies);
                 title="固定内置策略（系统每日收盘自动复盘 6 个变体并选用最优）；信号收盘确认、下一根开盘成交、尾盘 14:45 强平不隔夜。" />
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
         <BondPicker v-model="code" style="width:320px" />
-        <el-select v-model="period" style="width:130px">
+        <el-select v-model="dayPeriod" style="width:130px">
           <el-option value="5" label="5分钟（沉淀36天）" />
           <el-option value="1" label="1分钟（仅当日）" />
         </el-select>
@@ -117,8 +147,51 @@ onMounted(loadStrategies);
 
     <!-- ===== 单只回测 ===== -->
     <el-tab-pane label="单只回测" name="single">
-      <el-alert type="info" :closable="false" title="日线放量突破 / 分钟拐点入场；详见 docs/波动规律研究.md" />
-      <el-empty description="使用策略库模式（下一页签）功能更完整；单只回测保留原有参数面板（迁移中）" />
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
+        <BondPicker v-model="code" style="width:320px" />
+        <el-select v-model="period" style="width:120px">
+          <el-option value="daily" label="日线（推荐）" />
+          <el-option value="15" label="15分钟" />
+          <el-option value="5" label="5分钟" />
+        </el-select>
+        <el-button type="primary" :loading="running" @click="runSingle">运行回测</el-button>
+        <span class="hint">放量突破/拐点入场 · 止损止盈 · 信号收盘确认下一根开盘成交</span>
+      </div>
+
+      <template v-if="single">
+        <el-row :gutter="12" style="margin-bottom:8px">
+          <el-col :span="6"><el-card shadow="never"><div class="label">总收益</div>
+            <div class="value" :class="single.metrics.total_return >= 0 ? 'pct-up' : 'pct-down'">
+              {{ pct(single.metrics.total_return) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">最大回撤</div>
+            <div class="value">{{ pct(single.metrics.max_drawdown) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">交易 / 胜率</div>
+            <div class="value">{{ single.metrics.trades }} / {{ pct(single.metrics.win_rate) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">数据范围</div>
+            <div class="sub">{{ single.data_range[0] }} ~ {{ single.data_range[1].slice(5) }}</div></el-card></el-col>
+        </el-row>
+
+        <h4>K线与买卖点</h4>
+        <KLineMultiPanel :kline="single.kline" :indicators="single.indicators"
+                         :trades="single.trades" />
+
+        <h4>详细操作记录</h4>
+        <el-table :data="single.trades" size="small" max-height="260">
+          <el-table-column label="买入" width="150">
+            <template #default="{ row }">{{ row.entry_time }} @{{ row.entry_price }}</template>
+          </el-table-column>
+          <el-table-column label="卖出" width="150">
+            <template #default="{ row }">{{ row.exit_time }} @{{ row.exit_price }}</template>
+          </el-table-column>
+          <el-table-column prop="shares" label="张数" width="80" />
+          <el-table-column label="盈亏" width="100">
+            <template #default="{ row }"><b :class="row.ret >= 0 ? 'pct-up' : 'pct-down'">{{ pct(row.ret) }}</b></template>
+          </el-table-column>
+          <el-table-column prop="pnl" label="盈亏(元)" width="100" />
+          <el-table-column prop="reason" label="退出原因" />
+        </el-table>
+      </template>
+      <el-empty v-else description="选择转债与周期后运行回测" />
     </el-tab-pane>
 
     <!-- ===== 组合回测 ===== -->
