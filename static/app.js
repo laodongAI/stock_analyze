@@ -8,6 +8,9 @@ const fmtAmount = (v) => v >= 1e8 ? (v / 1e8).toFixed(2) + "亿" : (v / 1e4).toF
 let currentBond = null, currentPeriod = "15";
 let quadCharts = {}, eqchart = null;
 let bondsCache = [], sortKey = "chg_pct", sortDir = -1;
+// D8：搜索结果独立缓存——搜索接口返回的行 price 可为 null（本地 universe 口径），
+// 直接写进 bondsCache 会让活跃表 toFixed 崩溃、整页静默停更
+let searchCache = null;
 let activeSortKey = "amount", activeSortDir = -1;
 let alertCache = [], alertSortKey = "time", alertSortDir = -1;
 let seenAlerts = new Set(), alertsInitialized = false;
@@ -38,16 +41,19 @@ function syncSideKindFilter(kind) {
 }
 
 /* ---------- 声音 + 弹窗 ---------- */
+/* D9：单例 AudioContext（每次 new 会泄漏并触达浏览器数量上限）+ 声音偏好持久化 */
+let _audioCtx = null;
 function beep() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (!_audioCtx) _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (_audioCtx.state === "suspended") _audioCtx.resume();
     [0, 0.25].forEach((d, i) => {
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.connect(g); g.connect(ctx.destination);
+      const o = _audioCtx.createOscillator(), g = _audioCtx.createGain();
+      o.connect(g); g.connect(_audioCtx.destination);
       o.frequency.value = i ? 880 : 660;
-      g.gain.setValueAtTime(0.15, ctx.currentTime + d);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + d + 0.2);
-      o.start(ctx.currentTime + d); o.stop(ctx.currentTime + d + 0.2);
+      g.gain.setValueAtTime(0.15, _audioCtx.currentTime + d);
+      g.gain.exponentialRampToValueAtTime(0.001, _audioCtx.currentTime + d + 0.2);
+      o.start(_audioCtx.currentTime + d); o.stop(_audioCtx.currentTime + d + 0.2);
     });
   } catch (e) {}
 }
@@ -73,6 +79,7 @@ function notifyNew(alerts) {
   }
 }
 $("#soundOn").addEventListener("change", (e) => {
+  localStorage.setItem("sa_sound", e.target.checked ? "1" : "0");    // D9：偏好持久化
   if (e.target.checked && Notification.permission === "default") Notification.requestPermission();
   if (e.target.checked) beep();
 });
@@ -105,6 +112,25 @@ function renderKindFilter() {
   const kinds = [...new Set(alertCache.map((a) => a.kind))];
   sel.innerHTML = '<option value="">全部</option>' + kinds.map((k) => `<option ${k === cur ? "selected" : ""}>${k}</option>`).join("");
 }
+/* D14/D18：预警表操作按钮事件委托（止损「立即卖出」直达交易页并回填） */
+$("#alertsWrap").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("button[data-act]");
+  if (!btn) return;
+  if (btn.dataset.act === "goto-chart") gotoDetail(btn.dataset.code, btn.dataset.kind);
+  else if (btn.dataset.act === "stop-sell") stopSell(btn.dataset.code, btn.dataset.name);
+});
+function stopSell(code, name) {
+  // 跳到交易页并预填卖出：仓位由用户显式选择（D3 规则同样生效）
+  document.querySelector('nav button[data-view="trade"]').click();
+  setTimeout(() => {
+    const inp = document.querySelector("#tradeCode");
+    if (inp) inp.value = code;
+    const info = document.querySelector("#tradeCodeInfo");
+    if (info) info.innerHTML = `<b>${name || code}</b> ${code}`;
+    const msg = document.querySelector("#tradeMsg");
+    if (msg) msg.innerHTML = '<span style="color:#c0392b">⛔ 止损卖出：请选择仓位后点击「卖出」确认</span>';
+  }, 150);
+}
 $("#kindFilter").addEventListener("change", renderAlerts);
 function renderAlerts() {
   const filter = $("#kindFilter").value;
@@ -115,13 +141,23 @@ function renderAlerts() {
   });
   if (!rows.length) { $("#alertsWrap").innerHTML = '<div class="empty">当前暂无该类型预警。</div>'; return; }
   const arrow = (k) => alertSortKey === k ? (alertSortDir > 0 ? " ↑" : " ↓") : "";
-  $("#alertsWrap").innerHTML = `<table><thead><tr>
+  /* D14：止损类预警永远置顶 + 红色条带 + 立即卖出直达；D12：显示总数 */
+  const stops = rows.filter((a) => a.kind.includes("止损"));
+  const others = rows.filter((a) => !a.kind.includes("止损"));
+  const stopBanner = stops.length ? `<div style="background:#fdecea;border:2px solid #c0392b;border-radius:8px;padding:10px;margin-bottom:8px">
+    ${stops.map((a) => `<div style="display:flex;align-items:center;gap:10px;justify-content:space-between">
+      <div><b style="color:#c0392b">⛔ 止损警示</b>　<b>${a.name} ${a.code}</b>　${a.detail}
+      <span class="hint">${a.time}</span></div>
+      <button class="btn-sm" data-act="stop-sell" data-code="${a.code}" data-name="${a.name}">立即卖出</button></div>`).join("")}
+  </div>` : "";
+  $("#alertsWrap").innerHTML = stopBanner + `<div class="hint">共 ${rows.length} 条${stops.length ? `（其中止损 ${stops.length} 条已置顶）` : ""}</div>
+    <table><thead><tr>
     <th class="sortable" data-k="time">时间${arrow("time")}</th><th>代码</th>
     <th class="sortable" data-k="name">名称${arrow("name")}</th>
     <th class="sortable" data-k="kind">类型${arrow("kind")}</th><th>详情</th><th>操作</th></tr></thead><tbody>` +
     rows.map((a) => `<tr><td>${a.time}</td><td>${a.code}</td><td>${a.name}</td>
       <td><span class="kind ${a.kind}">${a.kind}</span></td><td>${a.detail}</td>
-      <td><button class="btn-sm" onclick="gotoDetail('${a.code}','${a.kind}')">查看图表</button></td></tr>`).join("") + "</tbody></table>";
+      <td><button class="btn-sm" data-act="goto-chart" data-code="${a.code}" data-kind="${a.kind}">查看图表</button></td></tr>`).join("") + "</tbody></table>";
   $$("#alertsWrap th.sortable").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.k;
     if (alertSortKey === k) alertSortDir *= -1; else { alertSortKey = k; alertSortDir = 1; }
@@ -133,10 +169,17 @@ const COL_DEFS = { premium: ["溢价率", (b) => b.premium == null ? "-" : b.pre
   stock_chg: ["正股涨幅", (b) => `<span class="${cls(b.stock_chg)}">${fmtPct(b.stock_chg)}</span>`],
   speed1: ["1分涨速", (b) => `<span class="${cls(b.speed1)}">${fmtPct(b.speed1)}</span>`],
   speed5: ["5分涨速", (b) => `<span class="${cls(b.speed5)}">${fmtPct(b.speed5)}</span>`] };
+let _activeHash = "";
 async function loadActive() {
   try {
     const r = await fetch("/api/bonds"); bondsCache = await r.json();
-    renderActive();
+    // D7：数据未变化时跳过重建（10 秒轮询不再滚动跳顶/闪烁）
+    const h = JSON.stringify([bondsCache.length, bondsCache[0]?.price, bondsCache[0]?.chg_pct,
+                              bondsCache.map((b) => b.code).join(",")]);
+    if (h !== _activeHash || !$("#activeWrap table")) {
+      _activeHash = h;
+      renderActive();
+    }
   } catch (e) { console.error(e); }
 }
 function visibleCols() { return $$(".colopt:checked").length ? [...$$(".colopt:checked")].map((c) => c.value) : []; }
@@ -150,8 +193,8 @@ function renderActive() {
     <th class="sortable" data-k="chg_pct">涨幅${arrow("chg_pct")}</th>
     ${cols.map((c) => `<th class="sortable" data-k="${c}">${COL_DEFS[c][0]}${arrow(c)}</th>`).join("")}
     <th class="sortable" data-k="amount">成交额${arrow("amount")}</th></tr></thead><tbody>` +
-    rows.map((b) => `<tr class="clickable" onclick="gotoDetail('${b.code}')">
-      <td>${b.code}</td><td>${b.name}</td><td>${b.price.toFixed(2)}</td>
+    rows.map((b) => `<tr class="clickable" tabindex="0" role="button" aria-label="查看${b.name} ${b.code}" data-code="${b.code}" onclick="gotoDetail('${b.code}')">
+      <td>${b.code}</td><td>${b.name}</td><td>${b.price != null ? b.price.toFixed(3) : "-"}</td>
       <td class="${cls(b.chg_pct)}">${fmtPct(b.chg_pct)}</td>
       ${cols.map((c) => `<td>${COL_DEFS[c][1](b)}</td>`).join("")}
       <td>${fmtAmount(b.amount)}</td></tr>`).join("") + "</tbody></table>";
@@ -180,7 +223,9 @@ async function loadSidebar() {
   const q = $("#bondSearch").value.trim();
   try {
     const r = await fetch("/api/bonds?q=" + encodeURIComponent(q));
-    bondsCache = await r.json();
+    const d = await r.json();
+    // D8：兼容分页对象与旧数组两种返回；只进搜索缓存，绝不覆盖 bondsCache
+    searchCache = Array.isArray(d) ? d : (d.rows || []);
     renderSidebar();
   } catch (e) { console.error(e); }
 }
@@ -188,7 +233,7 @@ function alertKindCodes(kind) {
   return new Set(alertCache.filter((a) => a.kind === kind).map((a) => a.code));
 }
 function renderSidebar() {
-  let rows = [...bondsCache];
+  let rows = [...(searchCache ?? bondsCache)];
   const kind = $("#sideKindFilter").value;
   if (kind) {
     // 预警类型过滤：列表接口未覆盖的预警转债也补充展示（价格为空显示"-"）
@@ -206,9 +251,9 @@ function renderSidebar() {
   const spd = sortKey.startsWith("speed") ? sortKey : "speed1";
   const emptyMsg = kind ? "暂无该预警类型的转债（扫描后自动出现）" : "无匹配";
   $("#bondListSide").innerHTML = rows.map((b) => `
-    <div class="bond-item ${b.code === currentBond ? "active" : ""}" data-code="${b.code}" onclick="gotoDetail('${b.code}')">
+    <div class="bond-item ${b.code === currentBond ? "active" : ""}" tabindex="0" role="button" data-code="${b.code}" onclick="gotoDetail('${b.code}')">
       <div class="row1"><span>${b.name}</span><span class="${cls(b.chg_pct)}">${fmtPct(b.chg_pct)}</span></div>
-      <div class="row2"><span>${b.code} · ${b.price != null ? b.price.toFixed(2) : "-"}</span><span>速${fmtPct(b[spd])}</span></div>
+      <div class="row2"><span>${b.code} · ${b.price != null ? b.price.toFixed(3) : "-"}</span><span>速${fmtPct(b[spd])}</span></div>
     </div>`).join("") || `<div class="empty">${emptyMsg}</div>`;
 }
 function updateSidebarActive() {
@@ -528,8 +573,10 @@ function renderQuadChart(key, d, withMarks) {
 $$("#btModeTabs button").forEach((b) => b.addEventListener("click", () => {
   $$("#btModeTabs button").forEach((x) => x.classList.toggle("active", x === b));
   btMode = b.dataset.mode;
-  $("#singleCodeWrap").style.display = btMode === "single" ? "" : "none";
+  // single 与 daytrade 共用代码选择器；portfolio 用 chips
+  $("#singleCodeWrap").style.display = btMode === "portfolio" ? "none" : "";
   $("#multiCodeWrap").style.display = btMode === "portfolio" ? "" : "none";
+  $("#daytradeWrap").style.display = btMode === "daytrade" ? "block" : "none";
 }));
 
 /* 可视化转债选择器：单只回测单选 / 组合回测多选chips */
@@ -587,10 +634,131 @@ function tradesTable(trades, withCode) {
   return `<table><thead><tr>${withCode ? "<th>代码</th>" : ""}<th>买入时间</th><th>卖出时间</th><th>买价</th><th>卖价</th><th>数量</th><th>盈亏</th><th>收益率</th><th>退出原因</th></tr></thead><tbody>` +
     trades.slice(0, 200).map((t) => `<tr>${withCode ? `<td>${t.code}</td>` : ""}<td>${t.entry_time}</td><td>${t.exit_time}</td><td>${t.entry_price}</td><td>${t.exit_price}</td><td>${t.shares}</td><td class="${cls(t.pnl)}">${t.pnl}</td><td class="${cls(t.ret)}">${fmtPct(t.ret * 100)}</td><td>${t.reason}</td></tr>`).join("") + "</tbody></table>";
 }
+
+/* T+0 日内回放多面板图：K线+MA+买卖点 / 成交量 / MACD / KDJ / RSI 五区联动 */
+let dtChart = null;
+function drawDaytradeChart(d) {
+  if (dtChart) dtChart.dispose();
+  const times = d.kline.map((k) => k[0]);
+  const candles = d.kline.map((k) => [k[1], k[2], k[4], k[3]]);   // open close low high
+  const vols = d.kline.map((k) => k[5]);
+  const ind = d.indicators;
+  // 买卖点：按时间对齐到 x 轴索引；标记 label 带该轮收益率
+  const timeIdx = {};
+  times.forEach((t, i) => { timeIdx[t] = i; });
+  const buys = [], sells = [];
+  d.trades.forEach((t, n) => {
+    const bi = timeIdx[t.entry_time], si = timeIdx[t.exit_time];
+    if (bi != null) buys.push({ value: [bi, t.entry_price], round: n + 1 });
+    if (si != null) sells.push({ value: [si, t.exit_price], round: n + 1, ret: t.ret });
+  });
+  const grids = [
+    { left: 64, right: 20, top: 26, height: "34%" },      // K线
+    { left: 64, right: 20, top: "44%", height: "10%" },   // 量
+    { left: 64, right: 20, top: "57%", height: "11%" },   // MACD
+    { left: 64, right: 20, top: "70%", height: "11%" },   // KDJ
+    { left: 64, right: 20, top: "83%", height: "10%" },   // RSI
+  ];
+  const ax = (gi) => ({ gridIndex: gi, type: "category", data: times,
+    axisLabel: { fontSize: 9 }, boundaryGap: true });
+  dtChart = echarts.init($("#dtChart"));
+  dtChart.setOption({
+    axisPointer: { link: [{ xAxisIndex: "all" }] },
+    tooltip: { trigger: "axis", axisPointer: { type: "cross" },
+      backgroundColor: "rgba(255,255,255,.96)", textStyle: { fontSize: 11 } },
+    grid: grids,
+    xAxis: [ax(0), { ...ax(1), axisLabel: { show: false } }, { ...ax(2), axisLabel: { show: false } },
+            { ...ax(3), axisLabel: { show: false } }, ax(4)],
+    yAxis: [
+      { gridIndex: 0, scale: true, axisLabel: { fontSize: 9 } },
+      { gridIndex: 1, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 },
+      { gridIndex: 2, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 },
+      { gridIndex: 3, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 },
+      { gridIndex: 4, min: 0, max: 100, axisLabel: { fontSize: 8 }, splitNumber: 2 },
+    ],
+    dataZoom: [
+      { type: "inside", xAxisIndex: [0, 1, 2, 3, 4], start: 0, end: 100 },
+      { type: "slider", xAxisIndex: [0, 1, 2, 3, 4], bottom: 2, height: 16 },
+    ],
+    series: [
+      { name: "K线", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: candles,
+        itemStyle: { color: "#e74c3c", color0: "#27ae60", borderColor: "#e74c3c", borderColor0: "#27ae60" },
+        markPoint: { symbol: "triangle", symbolSize: 13,
+          data: [
+            ...buys.map((b) => ({ coord: b.value, value: `买${b.round}`, symbolRotate: 0,
+              itemStyle: { color: "#e74c3c" },
+              label: { show: true, position: "bottom", fontSize: 9, color: "#c0392b",
+                       formatter: `{b|${b.value}}\n{r|买${b.round}}`,
+                       rich: { b: { fontSize: 9, color: "#333" }, r: { fontSize: 9, color: "#c0392b", fontWeight: "bold" } } } })),
+            ...sells.map((s) => ({ coord: s.value, symbolRotate: 180, itemStyle: { color: "#27ae60" },
+              label: { show: true, position: "top", fontSize: 9, color: "#1e8449",
+                       formatter: `卖${s.round} ${fmtPct(s.ret * 100)}` } })),
+          ] } },
+      { name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma5, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } },
+      { name: "MA10", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma10, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } },
+      { name: "MA20", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma20, showSymbol: false, lineStyle: { width: 1, color: "#2f81f7" } },
+      { name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
+        data: d.kline.map((k, i) => ({ value: vols[i],
+          itemStyle: { color: k[2] >= k[1] ? "#e74c3c" : "#27ae60" } })) },
+      { name: "DIF", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: ind.dif, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } },
+      { name: "DEA", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: ind.dea, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } },
+      { name: "MACD柱", type: "bar", xAxisIndex: 2, yAxisIndex: 2,
+        data: ind.hist.map((v) => ({ value: v, itemStyle: { color: v >= 0 ? "#e74c3c" : "#27ae60" } })) },
+      { name: "K", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: ind.kdj_k, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } },
+      { name: "D", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: ind.kdj_d, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } },
+      { name: "J", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: ind.kdj_j, showSymbol: false, lineStyle: { width: 1, color: "#2f81f7" } },
+      { name: "RSI", type: "line", xAxisIndex: 4, yAxisIndex: 4, data: ind.rsi, showSymbol: false, lineStyle: { width: 1, color: "#c0392b" },
+        markLine: { silent: true, symbol: "none", label: { fontSize: 8 },
+          data: [{ yAxis: 70 }, { yAxis: 30 }] } },
+    ],
+  });
+}
 $("#btRun").addEventListener("click", async () => {
   const btn = $("#btRun"); btn.disabled = true; btn.textContent = "回测运行中…";
   $("#btResult").innerHTML = "";
   try {
+    /* ---- T+0 日内回放分支（backtest_daytrade）---- */
+    if (btMode === "daytrade") {
+      const singleCode = $("#btCode").value.trim();
+      if (!/^\d{6}$/.test(singleCode)) {
+        $("#btResult").innerHTML = '<div class="empty">请先选择或输入 6 位转债代码。</div>';
+        return;
+      }
+      const r = await fetch("/api/backtest_daytrade", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: singleCode,
+          period: $("#dtPeriod").value,
+          date: $("#dtDate").value,
+          entry_mode: $("#dtMode").value,
+          use_kdj: $("#dtKdj").checked, use_vol: $("#dtVol").checked,
+          use_index: $("#dtIndex").checked,
+          cash: parseFloat($("#btCash").value) || 100000,
+        })});
+      const d = await r.json();
+      if (d.error) { $("#btResult").innerHTML = `<div class="empty">回放失败：${d.error}</div>`; return; }
+      let html = metricsCards({
+        total_return: d.metrics.total_return,
+        max_drawdown: d.metrics.max_drawdown,
+        win_rate: d.metrics.win_rate,
+      });
+      html += `<div class="sig-card"><b>日内回放 ${d.day}（${d.period}分钟，${d.bars}根）</b><br>
+        交易 ${d.metrics.trades} 笔 · 胜率 ${fmtPct(d.metrics.win_rate * 100)} ·
+        单笔均值 ${fmtPct(d.metrics.avg_ret * 100)} · 最大回撤 ${fmtPct(d.metrics.max_drawdown * 100)}<br>
+        <b>策略收益 ${fmtPct(d.metrics.total_return * 100)}</b> vs 当日买入持有 ${fmtPct(d.metrics.buy_hold * 100)}
+        （差额 ${fmtPct((d.metrics.total_return - d.metrics.buy_hold) * 100)}）<br>
+        <span class="hint">${d.rules.note}</span></div>`;
+      // 每一轮操作的收益率明细（回合一览）
+      html += `<h2>每轮操作收益</h2><table><thead><tr><th>轮次</th><th>买入时间</th><th>买入价</th><th>卖出时间</th><th>卖出价</th><th>张数</th><th>本轮收益</th><th>本轮盈亏(元)</th><th>退出原因</th></tr></thead><tbody>` +
+        d.trades.map((t, i) => `<tr><td>第 ${i + 1} 轮</td><td>${t.entry_time.slice(11)}</td><td>${t.entry_price}</td><td>${t.exit_time.slice(11)}</td><td>${t.exit_price}</td><td>${t.shares}</td><td class="${cls(t.ret)}"><b>${fmtPct(t.ret * 100)}</b></td><td class="${cls(t.pnl)}">${t.pnl}</td><td>${t.reason}</td></tr>`).join("") +
+        `</tbody></table>`;
+      html += `<h2>1分钟K线与指标（标记买卖点）</h2><div id="dtChart" style="height:560px"></div>`;
+      html += `<div id="eqchart" style="height:180px"></div><h2>资金曲线与交易明细</h2>${tradesTable(d.trades, false)}`;
+      $("#btResult").innerHTML = html;
+      drawDaytradeChart(d);
+      drawEquity(d.equity);
+      return;
+    }
     const isPortfolio = btMode === "portfolio";
     const url = isPortfolio ? "/api/backtest_portfolio" : "/api/backtest";
     const codes = isPortfolio ? btMultiPicker.getCodes() : null;
@@ -624,6 +792,9 @@ $("#btRun").addEventListener("click", async () => {
     html += `<div id="eqchart"></div><h2>交易明细</h2>${tradesTable(d.trades, isPortfolio)}`;
     $("#btResult").innerHTML = html;
     drawEquity(d.equity);
+  } catch (e) {
+    // D15：网络断开/服务不可达时给可见错误，而不是结果区永久空白
+    $("#btResult").innerHTML = `<div class="empty">回测请求失败：${String(e.message || e)}</div>`;
   } finally { btn.disabled = false; btn.textContent = "运行回测"; }
 });
 
@@ -655,3 +826,79 @@ setInterval(() => {
 }, 10000);
 loadOverview(); loadActive();
 window.addEventListener("resize", () => { Object.values(quadCharts).forEach((c) => c.resize()); if (eqchart) eqchart.resize(); });
+
+/* ---------- D17：clickable 行 Enter 键直达 ---------- */
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter") return;
+  const el = ev.target.closest("tr.clickable, .bond-item");
+  if (el && el.dataset.code) { ev.preventDefault(); gotoDetail(el.dataset.code); }
+});
+
+/* ---------- D13：筛选/列/周期/声音偏好 localStorage 持久化 ---------- */
+(function persistPrefs() {
+  const KEY = "sa_prefs_v1";
+  const save = () => {
+    try {
+      const cols = [...$$(".colopt")].map((c) => [c.value, c.checked]);
+      const periods = [...$$("#periodTabs button")].map((b) => b.classList.contains("active"));
+      localStorage.setItem(KEY, JSON.stringify({
+        cols, periods,
+        sound: $("#soundOn").checked, auto: $("#autoRefresh").checked,
+        kind: $("#kindFilter").value, sideKind: $("#sideKindFilter").value,
+        detailAuto: $("#detailRefresh") ? $("#detailRefresh").checked : null,
+      }));
+    } catch (e) {}
+  };
+  const restore = () => {
+    try {
+      const p = JSON.parse(localStorage.getItem(KEY) || "null");
+      if (!p) return;
+      (p.cols || []).forEach(([v, on]) => {
+        const c = $(`.colopt[value="${v}"]`); if (c) c.checked = on;
+      });
+      if (p.periods) $$("#periodTabs button").forEach((b, i) => b.classList.toggle("active", !!p.periods[i]));
+      if (p.sound != null) $("#soundOn").checked = p.sound;
+      if (p.auto != null) $("#autoRefresh").checked = p.auto;
+      if (p.kind) $("#kindFilter").value = p.kind;
+      if (p.sideKind) $("#sideKindFilter").value = p.sideKind;
+      if (p.detailAuto != null && $("#detailRefresh")) $("#detailRefresh").checked = p.detailAuto;
+    } catch (e) {}
+  };
+  restore();
+  document.addEventListener("change", (ev) => {
+    if (ev.target.closest(".colopt, #soundOn, #autoRefresh, #kindFilter, #sideKindFilter, #detailRefresh")) save();
+  });
+  $$("#periodTabs button").forEach((b) => b.addEventListener("click", save));
+})();
+
+/* ---------- D5：盯盘首屏（资金大数 + 持仓速览 + T+0 状态），预警中心置顶 ---------- */
+let _pulseHash = "";
+async function loadPulse() {
+  try {
+    const [acct, pos, t0s] = await Promise.all([
+      fetch("/api/em/account").then((r) => r.json()).catch(() => ({})),
+      fetch("/api/trade/positions").then((r) => r.json()).catch(() => []),
+      fetch("/api/t0/status").then((r) => r.json()).catch(() => ({})),
+    ]);
+    const a = acct.account;
+    const held = (Array.isArray(pos) ? pos : []).filter((p) => p.num > 0);
+    const sigs = t0s.last_signals || [];
+    const html = `
+      <div class="card"><div class="label">总资产</div>
+        <div class="value">${a && a.total != null ? a.total.toFixed(0) : "-"}</div>
+        <div class="sub">可用 ${a && a.avail != null ? a.avail.toFixed(0) : "-"} · 数据 ${a && a.as_of ? a.as_of.slice(-8) : "-"}</div></div>
+      <div class="card"><div class="label">在持（live）</div>
+        <div class="value">${held.length} 只</div>
+        <div class="sub">${held.slice(0, 4).map((p) => `${p.code}<span class="${cls(p.pnl_pct)}">${fmtPct(p.pnl_pct)}</span>`).join(" · ") || "无"}</div></div>
+      <div class="card"><div class="label">T+0 监控</div>
+        <div class="value">${sigs.length ? sigs.length + " 信号" : "运行中"}</div>
+        <div class="sub">${sigs.slice(0, 2).map((s) => `${s.code} ${s.kind}`).join(" · ") || (t0s.last_scan ? "上次扫描 " + t0s.last_scan : "待首轮扫描")}</div></div>`;
+    const h = JSON.stringify(html);
+    if (h !== _pulseHash) {         // D7：未变化不重建
+      _pulseHash = h;
+      $("#pulseWrap").innerHTML = html;
+    }
+  } catch (e) { console.error(e); }
+}
+$("#pulseWrap") && loadPulse();
+setInterval(() => { if ($("#view-home").classList.contains("active")) loadPulse(); }, 10000);

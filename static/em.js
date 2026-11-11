@@ -1,5 +1,9 @@
 /* 持仓同步 tab：配置交易账号密码、自动登录交易、截图 OCR 同步持仓/委托/成交 */
 const E$ = (s) => document.querySelector(s);
+/* D18：后端文本统一转义（同步日志 msg 可能含任意字符）。
+   注意命名：trade.js 已有全局 function esc，经典脚本同名声明会整体解析失败 */
+const emEsc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let emBusy = false;              // 是否有同步/登录任务在执行，防止重复点击
 let emTimer = null;              // 状态轮询定时器
 let emShotName;                  // 当前展示的截图文件名（undefined=尚未渲染，""=无截图），避免轮询重复加载
@@ -111,6 +115,59 @@ function renderEmPositions(rows) {
       <td><button class="btn-sm" onclick="openInClient('${p.code}')">客户端查看</button></td></tr>`).join("") + "</tbody></table>";
 }
 
+/* 渲染在途委托（A2.7）：挂单时长 + 一键撤销入口 */
+async function loadPendingOrders() {
+  let d;
+  try { d = await eFetch("/api/em/pending-orders"); }
+  catch (e) { E$("#emPendingWrap").innerHTML = `<div class="empty">在途委托读取失败：${emEsc(e.message)}</div>`; return; }
+  const orders = d.orders || [];
+  if (!orders.length) {
+    E$("#emPendingWrap").innerHTML = '<div class="empty">无在途委托（数据时间 ' + emEsc(d.as_of || "-") + '）</div>';
+    return;
+  }
+  const ageText = (m) => m == null ? "-" : (m >= 60 ? Math.floor(m / 60) + "时" + Math.round(m % 60) + "分" : Math.round(m) + "分钟");
+  const rowsHtml = orders.map((o) => `<tr>
+    <td>${emEsc(o.ts || "-")}</td><td>${emEsc(o.code)}</td><td>${emEsc(o.name || "-")}</td>
+    <td class="${o.side && o.side.indexOf("买") >= 0 ? "up" : "down"}">${emEsc(o.side || "-")}</td>
+    <td>${emNum(o.price, 3)}</td><td>${o.num == null ? "-" : o.num}</td>
+    <td>${o.status ? emEsc(o.status) : '<span class="hint">未知·待同步刷新</span>'}</td>
+    <td class="st-err">挂单 ${ageText(o.age_minutes)}</td></tr>`).join("");
+  const frozenNote = orders.some((o) => o.side && o.side.indexOf("买") >= 0)
+    ? `　冻结资金约 ${emNum(d.buy_frozen_amount, 0)} 元` : "";
+  E$("#emPendingWrap").innerHTML = `
+    <table><thead><tr><th>时间</th><th>代码</th><th>名称</th><th>方向</th><th>委托价</th><th>数量</th><th>状态</th><th>挂单时长</th></tr></thead>
+    <tbody>${rowsHtml}</tbody></table>
+    <div style="margin:8px 0">
+      <button class="btn-sm" id="emCancelAllBtn" style="color:#c0392b;border-color:#c0392b">⚠ 一键撤销全部在途委托</button>
+      <span class="hint">　共 ${orders.length} 笔${frozenNote}；执行期间请勿动鼠标键盘</span>
+    </div>`;
+  document.getElementById("emCancelAllBtn").addEventListener("click", cancelAllOrders);
+}
+
+/* 一键撤单（A2.7）：确认框列清单 → POST /api/em/cancel-orders（后端全撤A+是(Y)+双重验证） */
+async function cancelAllOrders() {
+  let d;
+  try { d = await eFetch("/api/em/pending-orders"); }
+  catch (e) { emMsg("读取在途委托失败：" + e.message, false); return; }
+  const orders = d.orders || [];
+  if (!orders.length) { emMsg("当前无在途委托，无需撤销", true); loadPendingOrders(); return; }
+  const list = orders.map((o) => `${o.side || "?"} ${o.code} ${o.num}张 @${o.price ?? "-"}（${o.status || "?"}）`).join("\n");
+  if (!confirm(`撤销以下全部 ${orders.length} 笔在途委托？
+
+${list}
+
+将通过客户端「全撤」执行，执行期间请勿操作鼠标键盘。`)) return;
+  if (typeof guiMask === "function") guiMask(true, "撤销在途委托");
+  setEmBusy(true);
+  try {
+    const r = await ePost("/api/em/cancel-orders", { scope: "all" });
+    emMsg(r.msg || `已撤销 ${r.cancelled} 笔`, !!r.ok);
+  } catch (e) { emMsg("撤单失败：" + e.message, false); }
+  setEmBusy(false);
+  if (typeof guiMask === "function") guiMask(false);
+  loadPendingOrders(); loadEmData();
+}
+
 /* 渲染当日委托 */
 function renderEmOrders(rows) {
   if (!rows.length) { E$("#emOrderWrap").innerHTML = '<div class="empty">暂无当日委托。</div>'; return; }
@@ -138,7 +195,7 @@ function renderEmLogs(rows) {
   if (!rows.length) { E$("#emLogWrap").innerHTML = '<div class="empty">暂无同步日志。</div>'; return; }
   E$("#emLogWrap").innerHTML = `<table><thead><tr><th>时间</th><th>类型</th><th>结果</th><th>说明</th></tr></thead><tbody>` +
     rows.map((r) => `<tr><td>${r.ts}</td><td>${r.kind}</td>
-      <td class="${r.ok ? "up" : "down"}">${r.ok ? "成功" : "失败"}</td><td>${r.msg}</td></tr>`).join("") +
+      <td class="${r.ok ? "st-ok" : "st-err"}">${r.ok ? "成功" : "失败"}</td><td>${emEsc(r.msg)}</td></tr>`).join("") +
     "</tbody></table>";
 }
 
@@ -149,6 +206,7 @@ async function loadEmData() {
       eFetch("/api/em/account"), eFetch("/api/em/positions"),
       eFetch("/api/em/orders"), eFetch("/api/em/deals"), eFetch("/api/em/sync-log"),
     ]);
+    loadPendingOrders();   // 在途委托独立拉取（含挂单时长与撤单入口）
     renderEmAccount(acc.account);
     renderEmPositions(pos || []);
     renderEmOrders(orders || []);
@@ -172,6 +230,23 @@ E$("#emSave").addEventListener("click", async () => {
   } catch (e) {
     emMsg(e.message, false);
   }
+  setEmBusy(false);
+  loadEmStatus();
+});
+
+/* D10：一键清除已保存的账号与密码（换机/交还设备场景），双确认 */
+E$("#emSave").insertAdjacentHTML("afterend",
+  '<button class="btn-sm" id="emClearCred" style="margin-left:8px">清除已保存密码</button>');
+E$("#emClearCred").addEventListener("click", async () => {
+  if (!confirm("清除已保存的资金账号与交易密码密文？\n\n清除后自动登录立即失效，需重新配置。")) return;
+  if (!confirm("再次确认：本机将不再保存任何交易凭据。")) return;
+  setEmBusy(true);
+  try {
+    const d = await eFetch("/api/em/credentials", { method: "DELETE" });
+    emMsg(d.msg || "已清除", true);
+    E$("#emAccount").value = ""; E$("#emPassword").value = "";
+    if (E$("#emAutoLogin")) E$("#emAutoLogin").checked = false;
+  } catch (e) { emMsg(e.message, false); }
   setEmBusy(false);
   loadEmStatus();
 });

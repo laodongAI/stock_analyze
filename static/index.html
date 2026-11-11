@@ -39,6 +39,13 @@
   .card .value { font-size: 20px; font-weight: 600; }
   .card .sub { font-size: 13px; margin-top: 4px; }
   .up { color: #e74c3c; } .down { color: #27ae60; }
+  /* D11/D20：状态色与行情色分离——up/down 只表达涨跌，成功/失败用独立语义色 */
+  .st-ok { color: #1e8449; font-weight: 600; } .st-err { color: #c0392b; font-weight: 600; }
+  /* D2：客户端 GUI 执行遮罩 */
+  #guiMask { display: none; position: fixed; inset: 0; z-index: 9999;
+    background: rgba(20, 26, 34, .72); color: #fff;
+    align-items: center; justify-content: center; text-align: center;
+    font-size: 17px; line-height: 2; cursor: not-allowed; }
   .badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px; }
   .badge.ok { background: #fdecea; color: #c0392b; }
   .badge.no { background: #e8f6ef; color: #1e8449; }
@@ -67,7 +74,22 @@
   .tabs { display: flex; gap: 6px; margin: 10px 0; }
   .tabs button { border: 1px solid #c9d4e0; background: #fff; padding: 6px 20px; border-radius: 6px; cursor: pointer; }
   .tabs button.active { background: #1f2d3d; color: #fff; border-color: #1f2d3d; }
-  .hint { font-size: 12px; color: #8a97a5; margin: 6px 0; }
+  /* D19：.hint 对比度从 ≈3:1 提升到 ≈5:1 */
+  .hint { font-size: 12px; color: #5f6f7d; margin: 6px 0; }
+  /* D4：陈旧数据整行置灰 + 离线横幅 */
+  .stale-row td { color: #b3bcc4 !important; }
+  .stale-row .btn-sm { opacity: .45; pointer-events: none; }
+  #tradeOffline { display: none; margin: 8px 0; padding: 8px 12px; border-radius: 6px;
+    background: #fdecea; color: #c0392b; border: 1px solid #f2b8b5; font-size: 13px; }
+  /* D16：所有数据表格容器横向滚动（窄屏/多列不挤压） */
+  #activeWrap, #posWrap, #orderWrap, #emPosWrap, #emOrderWrap, #emDealWrap,
+  #emPendingWrap, #btResult { overflow-x: auto; }
+  #activeWrap table, #posWrap table, #orderWrap table, #emPosWrap table,
+  #emOrderWrap table, #emDealWrap table, #emPendingWrap table { min-width: 640px; }
+  /* D17：键盘可达性 */
+  tr.clickable:focus-visible, th.sortable:focus-visible, button:focus-visible {
+    outline: 2px solid #2f81f7; outline-offset: 1px; }
+  tr.clickable:focus-visible { background: #eef4fb; }
   .empty { text-align: center; color: #9aa7b4; padding: 30px; background: #fff; border-radius: 8px; }
   /* 详情页：左列表（可收起）+ 中四图 + 右开盘规律 */
   .detail-layout { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
@@ -154,9 +176,9 @@
   <nav>
     <button data-view="home" class="active">预警中心</button>
     <button data-view="detail">图表详情</button>
-    <button data-view="backtest">策略回测</button>
     <button data-view="trade">交易下单</button>
     <button data-view="em">持仓同步</button>
+    <button data-view="backtest">策略回测</button>
     <button data-view="ops">系统运维</button>
   </nav>
   <span id="clientBadge" title="东方财富客户端状态，点击进入交易下单">客户端：…</span>
@@ -166,6 +188,7 @@
 <main>
   <!-- 预警中心 -->
   <section id="view-home" class="view active">
+    <div class="cards" id="pulseWrap"></div>
     <div class="cards" id="indexCards"></div>
     <div class="toolbar">
       <button class="btn-primary" id="scanBtn">立即扫描预警</button>
@@ -259,8 +282,20 @@
     <div class="tabs" id="btModeTabs">
       <button data-mode="single" class="active">单只回测</button>
       <button data-mode="portfolio">组合回测 + 显著性检验</button>
+      <button data-mode="daytrade">T+0 日内回放</button>
     </div>
     <div class="form-grid">
+      <div id="daytradeWrap" style="display:none;grid-column:span 3;">
+        <div class="hint" style="margin-bottom:6px">取一个交易日（默认最近交易日）的分钟数据做日内回放：MACD拐点买入 + KDJ金叉状态/放量/大盘正股MACD改善确认，顶拐/死叉/双恶化/尾盘强平卖出（不隔夜）。信号收盘确认、下一根开盘成交。</div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:end">
+          <div><label>K线周期</label><select id="dtPeriod"><option value="5">5分钟（沉淀36天，任选日）</option><option value="1">1分钟（仅当日）</option></select></div>
+          <div><label>买入模式</label><select id="dtMode"><option value="turn">MACD拐点（确认型，笔少）</option><option value="swing">波段摆动（低点指纹：J<40+价<VWAP+地量+大波段）</option></select></div>
+          <div><label>回放日期（留空=最近交易日）</label><input id="dtDate" type="date"></div>
+          <div><label><input type="checkbox" id="dtKdj" checked> KDJ金叉状态过滤</label></div>
+          <div><label><input type="checkbox" id="dtVol" checked> 放量确认(1.5×)</label></div>
+          <div><label><input type="checkbox" id="dtIndex" checked> 大盘/正股MACD确认</label></div>
+        </div>
+      </div>
       <div id="singleCodeWrap" class="bp-picker">
         <label>转债（输入代码/名称搜索选择）<a id="btUseChart" style="float:right;color:#2f81f7;font-size:12px;cursor:pointer;">用当前图表转债</a></label>
         <input id="btCode">
@@ -390,6 +425,9 @@
     <h2>持仓与盈亏（按系统现价重算，避免 OCR 丢负号）</h2>
     <div id="emPosWrap"></div>
 
+    <h2>在途委托（可撤）</h2>
+    <div id="emPendingWrap"></div>
+
     <h2>当日委托</h2>
     <div id="emOrderWrap"></div>
 
@@ -438,6 +476,8 @@
 </main>
 <script src="/static/picker.js"></script>
 <script src="/static/client.js"></script>
+<div id="guiMask"><div>⚠ 客户端自动化执行中<span id="guiMaskOwner"></span><br>
+    <b>请勿移动鼠标、勿按键盘</b>，执行完成后自动恢复</div></div>
 <script src="/static/app.js"></script>
 <script src="/static/trade.js"></script>
 <script src="/static/em.js"></script>

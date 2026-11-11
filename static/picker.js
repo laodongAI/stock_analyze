@@ -31,7 +31,7 @@ const Picker = (() => {
   }
 
   function itemHtml(b, i, active, picked) {
-    const px = b.price != null ? b.price.toFixed(2) : "-";
+    const px = b.price != null ? b.price.toFixed(3) : "-";
     const prem = b.premium != null ? ` <span class="hint">溢${b.premium.toFixed(0)}%</span>` : "";
     return `<div class="bp-item${active ? " active" : ""}${picked ? " picked" : ""}" data-i="${i}">
       <span class="bp-name"><b>${b.name}</b><span class="hint"> ${b.code}</span></span>
