@@ -97,15 +97,23 @@ async function submitOrder(side) {
   const live = fresh.mode === "live";
   const sideText = side === "buy" ? "买入" : "卖出";
   // D3：确认框带现价/张数/金额/费用——下单前让用户看到真实数字，不盲下
+  // A3.3：确认时的价格会随下单一起回传，后端校验「现价 vs 预估」偏离，超阈值直接拒单
   let estLine = "";
+  let estPrice = null;
+  let slipPct = null;
   try {
     const est = await tPost("/api/trade/estimate", { side, code, ratio });
+    estPrice = est.price;
+    slipPct = est.max_slippage_pct;
     if (est.price != null && est.num != null) {
       estLine = "\n现价 " + est.price.toFixed(3) + " × " + est.num + " 张 ≈ " +
         (est.amount != null ? est.amount.toFixed(0) : "?") + " 元（费用约 " +
         (est.fee != null ? est.fee.toFixed(2) : "?") + " 元）\n依据：" + est.basis;
     } else if (est.basis) {
       estLine = "\n" + est.basis;
+    }
+    if (slipPct != null) {
+      estLine += "\n滑点保护：提交时现价偏离预估超过 " + (slipPct * 100).toFixed(2) + "% 将自动拒单";
     }
   } catch (e) { estLine = "\n（估算不可用：" + e.message + "）"; }
   const ok = confirm(`${live ? "【实盘】" : "【模拟】"}${sideText} ${code}${nameText ? "（" + nameText.split(" ").slice(0, 3).join(" ") + "）" : ""}，仓位 ${ratio}。${estLine}
@@ -116,7 +124,7 @@ ${live ? "将真实操作客户端账户资金！" : "仅模拟成交，不动�
   // D2：提交期间锁 UI——实盘路径后端要动真实鼠标键盘，用户此刻碰键鼠会互相干扰
   guiMask(true, live ? `实盘${sideText}` : "模拟下单");
   try {
-    const d = await tPost("/api/trade/order", { side, code, ratio, confirm: true });
+    const d = await tPost("/api/trade/order", { side, code, ratio, confirm: true, price: estPrice });
     tradeMsg(d.msg, d.ok !== false);
   } catch (e) { tradeMsg(e.message, false); }
   guiMask(false);

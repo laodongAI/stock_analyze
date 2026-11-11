@@ -72,6 +72,7 @@ STOPLOSS_INTERVAL = 10       # 止损监控轮询（秒）
 PAPER_CASH = 10000           # 模拟模式基准资金（元），按仓位比例折算
 LOT_SIZE = 10                # 转债 1 手 = 10 张
 BOND_COMMISSION = 0.00005    # 转债佣金（单边），无印花税
+DEFAULT_MAX_SLIPPAGE = 0.005  # 滑点保护默认阈值：现价相对预估价偏离 0.5% 即拒单（A3.3）
 
 # 客户端确认弹窗里出现这些字样，说明委托被拒绝，不能当成已提交
 _ORDER_REJECT_WORDS = ("失败", "错误", "不足", "超出", "超过", "无效", "禁止", "不允许",
@@ -693,12 +694,21 @@ class TradeManager:
             basis = f"持仓 {held} 张 × {ratio}"
         amount = round(est * price, 2) if est is not None and price else None
         fee = round(max(amount * BOND_COMMISSION, 0), 2) if amount is not None else None
+        # A3.3：把滑点保护阈值一并返回，前端确认框明确展示「偏离超过多少会拒单」
         return {"price": price, "num": est, "amount": amount, "fee": fee,
-                "ratio": ratio, "basis": basis}
+                "ratio": ratio, "basis": basis,
+                "max_slippage_pct": float(config_get("max_slippage_pct", DEFAULT_MAX_SLIPPAGE))}
 
     def place_order(self, side: str, code: str, ratio: str,
-                    num: int | None = None, price: float | None = None) -> OrderResult:
-        """下单入口（模拟/实盘分流，安全校验全部前置）。"""
+                    num: int | None = None, price: float | None = None,
+                    expect_price: float | None = None) -> OrderResult:
+        """下单入口（模拟/实盘分流，安全校验全部前置）。
+
+        参数:
+            side/code/ratio/num/price: 同 estimate。
+            expect_price: 用户在确认框看到的预估价格；传入时启用滑点保护，
+                现价相对它偏离超过 max_slippage_pct 直接拒单（A3.3）。
+        """
         if side not in (OrderSide.BUY, OrderSide.SELL):
             raise ValueError("非法买卖方向")
         if not re.fullmatch(r"\d{6}", code):
@@ -709,6 +719,30 @@ class TradeManager:
             raise ValueError("数量需为10的整数倍（转债1手10张）")
         if price is not None and not 0 < float(price) < 100000:
             raise ValueError("保护价需在 0 ~ 100000 之间")
+        # A3.3 滑点保护：用户确认时看到的预估价格与提交瞬间的现价偏离过大 → 拒单，
+        # 避免「确认的是 100.0，实际按 101.5 成交」这类看不见的滑点损失
+        if expect_price is not None:
+            try:
+                expect = float(expect_price)
+            except (TypeError, ValueError):
+                raise ValueError("预估价格非法") from None
+            if not 0 < expect < 100000:
+                raise ValueError("预估价格需在 0 ~ 100000 之间")
+            try:
+                current = self._bond_price(code)
+            except Exception as exc:
+                log.warning("滑点保护取价失败 %s：%s", code, exc)
+                current = None
+            if current is None:
+                raise ValueError("无法获取现价，滑点保护无法校验，已拒绝下单（请稍后重试）")
+            limit = float(config_get("max_slippage_pct", DEFAULT_MAX_SLIPPAGE))
+            drift = current / expect - 1
+            if abs(drift) > limit:
+                raise ValueError(
+                    f"滑点超限：现价 {current:.3f} 相对预估 {expect:.3f} 偏离 "
+                    f"{drift * 100:+.2f}%，超过阈值 {limit * 100:.2f}%，已拒单（请刷新价格后重试）")
+            log.info("滑点校验通过 %s %s：预估 %.3f / 现价 %.3f / 偏离 %+.3f%%",
+                     side, code, expect, current, drift * 100)
         with self._lock:
             key = (side, code)
             if time.time() - self._last_order.get(key, 0) < ORDER_COOLDOWN:

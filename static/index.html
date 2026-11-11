@@ -79,6 +79,8 @@
   /* D4：陈旧数据整行置灰 + 离线横幅 */
   .stale-row td { color: #b3bcc4 !important; }
   .stale-row .btn-sm { opacity: .45; pointer-events: none; }
+  /* A2.8：资金卡片陈旧时同样置灰（卡片用 div 而非 td） */
+  .cards.stale-row .value, .cards.stale-row .label, .cards.stale-row .sub { color: #b3bcc4 !important; }
   #tradeOffline { display: none; margin: 8px 0; padding: 8px 12px; border-radius: 6px;
     background: #fdecea; color: #c0392b; border: 1px solid #f2b8b5; font-size: 13px; }
   /* D16：所有数据表格容器横向滚动（窄屏/多列不挤压） */
@@ -283,6 +285,7 @@
       <button data-mode="single" class="active">单只回测</button>
       <button data-mode="portfolio">组合回测 + 显著性检验</button>
       <button data-mode="daytrade">T+0 日内回放</button>
+      <button data-mode="lab">策略库（验证 / 自动优化）</button>
     </div>
     <div class="form-grid">
       <div id="daytradeWrap" style="display:none;grid-column:span 3;">
@@ -316,14 +319,29 @@
           <button class="btn-sm" id="btFromChart" type="button">加入图表详情当前转债</button>
         </div>
       </div>
-      <div><label>K线周期</label><select id="btPeriod"><option value="daily">日线（历史完整，推荐）</option><option value="60">60分钟</option><option value="30">30分钟</option><option value="15">15分钟</option><option value="5">5分钟</option><option value="1">1分钟</option></select></div>
-      <div><label>入场模式</label><select id="btEntryMode"><option value="breakout">放量突破（趋势确认）</option><option value="turn">底部拐点（MACD+KDJ+RSI+大盘）</option></select></div>
-      <div><label>止损 %</label><input id="btStop" type="number" value="2" step="0.5"></div>
-      <div><label>止盈 %（0=不启用）</label><input id="btTake" type="number" value="0" step="0.5"></div>
-      <div><label>放量倍数</label><input id="btVol" type="number" value="1.8" step="0.1"></div>
-      <div><label>突破窗口（根）</label><input id="btWindow" type="number" value="32" step="1"></div>
-      <div><label>大盘过滤</label><select id="btMarket"><option value="any">任一指数走好即可</option><option value="both">双指数同时走好</option><option value="off">关闭大盘过滤</option></select></div>
+      <div class="bt-only"><label>K线周期</label><select id="btPeriod"><option value="daily">日线（历史完整，推荐）</option><option value="60">60分钟</option><option value="30">30分钟</option><option value="15">15分钟</option><option value="5">5分钟</option><option value="1">1分钟</option></select></div>
+      <div class="bt-only"><label>入场模式</label><select id="btEntryMode"><option value="breakout">放量突破（趋势确认）</option><option value="turn">底部拐点（MACD+KDJ+RSI+大盘）</option></select></div>
+      <div class="bt-only"><label>止损 %</label><input id="btStop" type="number" value="2" step="0.5"></div>
+      <div class="bt-only"><label>止盈 %（0=不启用）</label><input id="btTake" type="number" value="0" step="0.5"></div>
+      <div class="bt-only"><label>放量倍数</label><input id="btVol" type="number" value="1.8" step="0.1"></div>
+      <div class="bt-only"><label>突破窗口（根）</label><input id="btWindow" type="number" value="32" step="1"></div>
+      <div class="bt-only"><label>大盘过滤</label><select id="btMarket"><option value="any">任一指数走好即可</option><option value="both">双指数同时走好</option><option value="off">关闭大盘过滤</option></select></div>
       <div><label>初始资金（元）</label><input id="btCash" type="number" value="100000" step="10000"></div>
+      <div id="labWrap" style="display:none;grid-column:span 3;">
+        <div class="hint" style="margin-bottom:6px">策略库只收录三份研究文档里被统计验证过的结构性规律（单指标金叉/多指标共振已证伪，不收录）。
+          自动优化 = 参数搜索 + 训练/样本外切分 + 五项过拟合护栏（样本量、样本外收益、参数稳定性、费用敏感性、统计显著性），
+          结果只给建议，不会自动启用。</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:end">
+          <div style="min-width:280px"><label>策略</label><select id="labStrategy"></select></div>
+          <div><label>训练占比</label><input id="labSplit" type="number" value="0.7" step="0.05" min="0.5" max="0.9"></div>
+          <div><label>最大评估次数</label><input id="labEvals" type="number" value="60" step="10" min="10" max="120"></div>
+          <div><label>&nbsp;</label><button class="btn-sm" id="labRun" type="button">验证当前参数</button></div>
+          <div><label>&nbsp;</label><button class="btn-primary btn-sm" id="labOpt" type="button">自动优化（样本外）</button></div>
+        </div>
+        <div class="bp-info" id="labMeta" style="margin-top:8px"></div>
+        <div class="form-grid" id="labParams" style="margin-top:8px"></div>
+        <div id="labResult"></div>
+      </div>
     </div>
     <button class="btn-primary" id="btRun">运行回测</button>
     <span class="hint">规则：筑底/滞跌铺垫 + 放量突破买入；跌破前低/滞涨/止损止盈卖出。转债 T+0、无印花税。信号收盘确认、下一根开盘成交。</span>

@@ -573,10 +573,16 @@ function renderQuadChart(key, d, withMarks) {
 $$("#btModeTabs button").forEach((b) => b.addEventListener("click", () => {
   $$("#btModeTabs button").forEach((x) => x.classList.toggle("active", x === b));
   btMode = b.dataset.mode;
-  // single 与 daytrade 共用代码选择器；portfolio 用 chips
-  $("#singleCodeWrap").style.display = btMode === "portfolio" ? "none" : "";
-  $("#multiCodeWrap").style.display = btMode === "portfolio" ? "" : "none";
+  // single 与 daytrade 共用代码选择器；portfolio / lab 用 chips 多选
+  const multi = btMode === "portfolio" || btMode === "lab";
+  $("#singleCodeWrap").style.display = multi ? "none" : "";
+  $("#multiCodeWrap").style.display = multi ? "" : "none";
   $("#daytradeWrap").style.display = btMode === "daytrade" ? "block" : "none";
+  $("#labWrap").style.display = btMode === "lab" ? "block" : "none";
+  // 单只/组合回测的通用参数在策略库模式下无关，隐藏避免误导
+  $$(".bt-only").forEach((el) => { el.style.display = btMode === "lab" ? "none" : ""; });
+  $("#btRun").style.display = btMode === "lab" ? "none" : "";
+  if (btMode === "lab") loadLabStrategies();
 }));
 
 /* 可视化转债选择器：单只回测单选 / 组合回测多选chips */
@@ -621,9 +627,9 @@ function metricsCards(m) {
     <div class="card"><div class="label">胜率</div><div class="value">${fmtPct(m.win_rate * 100)}</div></div>
     <div class="card"><div class="label">盈亏比</div><div class="value">${m.profit_factor}</div></div></div>`;
 }
-function drawEquity(eq) {
+function drawEquity(eq, sel = "#eqchart") {
   if (eqchart) eqchart.dispose();
-  eqchart = echarts.init($("#eqchart"));
+  eqchart = echarts.init($(sel));
   eqchart.setOption({ tooltip: { trigger: "axis" }, grid: { left: 70, right: 30, top: 20, bottom: 40 },
     xAxis: { type: "category", data: eq.times, axisLabel: { fontSize: 10 } },
     yAxis: { scale: true, axisLabel: { formatter: (v) => (v / 10000).toFixed(1) + "万" } },
@@ -796,6 +802,174 @@ $("#btRun").addEventListener("click", async () => {
     // D15：网络断开/服务不可达时给可见错误，而不是结果区永久空白
     $("#btResult").innerHTML = `<div class="empty">回测请求失败：${String(e.message || e)}</div>`;
   } finally { btn.disabled = false; btn.textContent = "运行回测"; }
+});
+
+/* ---------- 策略库：验证 + 自动优化（数据来自 /api/strategies） ---------- */
+let labStrategies = [];   // 策略注册表缓存（避免每次切换页签都请求）
+
+/** 加载策略注册表并渲染策略下拉框、证据/规则说明与参数输入框。 */
+async function loadLabStrategies() {
+  if (labStrategies.length) return;
+  try {
+    const d = await (await fetch("/api/strategies")).json();
+    labStrategies = d.strategies || [];
+  } catch (e) {
+    $("#labMeta").textContent = "策略注册表加载失败：" + String(e.message || e);
+    return;
+  }
+  $("#labStrategy").innerHTML = labStrategies.map((s) =>
+    `<option value="${s.key}">${s.name}（${s.kind === "event" ? "验证类" : "交易类"} · ${s.timeframe === "daily" ? "日线" : s.timeframe + "分钟"}）</option>`).join("");
+  renderLabMeta();
+}
+
+/** 当前下拉框选中的策略定义。 */
+function currentLabSpec() { return labStrategies.find((s) => s.key === $("#labStrategy").value); }
+
+/** 渲染策略说明（研究证据 + 规则）与参数输入框；验证类策略禁用优化按钮。 */
+function renderLabMeta() {
+  const s = currentLabSpec();
+  if (!s) return;
+  $("#labMeta").innerHTML = `<b>证据：</b>${s.evidence}<br><b>规则：</b>${s.description}` +
+    (s.optimizable ? "" : "<br><span class='hint'>该策略只做统计验证，不支持自动优化。</span>");
+  $("#labParams").innerHTML = s.params.map((p) =>
+    `<div><label>${p.label}</label><input class="lab-param" data-key="${p.key}" type="number" step="any" value="${p.default}"></div>`).join("");
+  $("#labOpt").disabled = !s.optimizable;
+  $("#labResult").innerHTML = "";
+}
+
+/** 读取参数输入框的当前值（全部为数值型参数）。 */
+function labParamValues() {
+  const out = {};
+  $$(".lab-param").forEach((el) => { out[el.dataset.key] = parseFloat(el.value); });
+  return out;
+}
+
+/** 策略库结果区错误提示。 */
+function labError(msg) { $("#labResult").innerHTML = `<div class="empty">${msg}</div>`; }
+
+/** 渲染交易类策略的验证结果：绩效卡 + 逐标的表 + 资金曲线 + 成交明细。 */
+function renderLabTradeResult(d) {
+  const m = d.metrics || {};
+  let html = metricsCards(m);
+  html += `<div class="sig-card"><b>${d.name}</b> · 参数 ${JSON.stringify(d.params)}<br>
+    单笔均值 ${m.mean_ret != null ? fmtPct(m.mean_ret * 100) : "-"} ·
+    单笔 t 统计量 ${m.t_stat != null ? m.t_stat : "-"}（|t|&gt;2 才谈得上显著）
+    ${d.skipped && d.skipped.length ? `<br><span class="hint">样本不足已跳过：${d.skipped.join("、")}</span>` : ""}</div>`;
+  html += `<h2>逐标的</h2><table><thead><tr><th>代码</th><th>总收益</th><th>最大回撤</th><th>夏普</th><th>交易</th><th>胜率</th><th>盈亏比</th></tr></thead><tbody>` +
+    (d.per_code || []).map((r) => `<tr><td>${r.code}</td><td class="${cls(r.total_return)}">${fmtPct(r.total_return * 100)}</td>
+      <td class="down">${fmtPct(r.max_drawdown * 100)}</td><td>${r.sharpe}</td><td>${r.trades}</td>
+      <td>${fmtPct(r.win_rate * 100)}</td><td>${r.profit_factor}</td></tr>`).join("") + "</tbody></table>";
+  html += `<h2>资金曲线</h2><div id="labChart" style="height:220px"></div>`;
+  html += `<h2>交易明细</h2>${tradesTable(d.trades || [], true)}`;
+  $("#labResult").innerHTML = html;
+  if (d.equity && d.equity.times) drawEquity(d.equity, "#labChart");
+}
+
+/** 渲染事件类策略的验证结果：分组统计表 + 组间差异检验结论。 */
+function renderLabEventResult(d) {
+  let html = `<div class="sig-card"><b>${d.name}</b> · 参数 ${JSON.stringify(d.params)}<br><span class="hint">${d.note || ""}</span></div>`;
+  html += `<h2>事件统计（池化 ${(d.per_code || []).length} 只标的）</h2>
+    <table><thead><tr><th>分组</th><th>样本数</th><th>下一根均值</th><th>收涨概率</th><th>回调概率</th></tr></thead><tbody>` +
+    (d.event || []).map((r) => `<tr><td>${r.name}</td><td>${r.n}</td>
+      <td class="${cls(r.mean_next)}">${r.mean_next == null ? "-" : fmtPct(r.mean_next * 100)}</td>
+      <td>${r.win_rate == null ? "-" : fmtPct(r.win_rate * 100)}</td>
+      <td>${r.down_prob == null ? "-" : fmtPct(r.down_prob * 100)}</td></tr>`).join("") + "</tbody></table>";
+  if (d.diff) html += `<div class="sig-card">${d.diff.pair}：t=${d.diff.t_stat}，p=${d.diff.p_value} → ${d.diff.verdict}</div>`;
+  $("#labResult").innerHTML = html;
+}
+
+/** 渲染自动优化结果：护栏结论 + 当前参数 vs 推荐参数 + 训练/样本外对比。 */
+function renderLabOptResult(d) {
+  if (d.error) { labError("优化未完成：" + d.error); return; }
+  if (d.kind === "event") {
+    // 事件类只做参数扫描，不产生交易，逐组合展示主分组统计
+    let html = `<div class="sig-card">${d.verdict}<br><span class="hint">共评估 ${d.evaluated} 组参数</span></div>`;
+    html += `<table><thead><tr><th>参数</th><th>主分组</th><th>样本数</th><th>下一根均值</th><th>回调概率</th></tr></thead><tbody>` +
+      (d.scan || []).map((s) => {
+        const row = (s.event || [])[0] || {};
+        return `<tr><td>${JSON.stringify(s.params)}</td><td>${row.name || "-"}</td><td>${row.n || 0}</td>
+          <td class="${cls(row.mean_next)}">${row.mean_next == null ? "-" : fmtPct(row.mean_next * 100)}</td>
+          <td>${row.down_prob == null ? "-" : fmtPct(row.down_prob * 100)}</td></tr>`;
+      }).join("") + "</tbody></table>";
+    $("#labResult").innerHTML = html;
+    return;
+  }
+  const cur = d.current_params || {};
+  const rec = d.recommended_params || {};
+  const keys = Object.keys(cur);
+  let html = `<div class="sig-card"><b>${d.name}</b> · 训练占比 ${d.split} · 评估 ${d.evaluated} 组参数
+    ${d.run_id ? ` · 已记录 #${d.run_id}` : ""}<br>
+    <span class="${d.passed ? "up" : "down"}">${d.verdict}</span></div>`;
+  html += `<h2>推荐参数 vs 当前参数</h2><table><thead><tr><th>参数</th><th>当前（文档口径）</th><th>推荐</th><th>变化</th></tr></thead><tbody>` +
+    keys.map((k) => `<tr><td>${k}</td><td>${cur[k]}</td><td>${rec[k]}</td>
+      <td class="${rec[k] > cur[k] ? "up" : rec[k] < cur[k] ? "down" : ""}">${rec[k] === cur[k] ? "不变" : (rec[k] > cur[k] ? "↑" : "↓")}</td></tr>`).join("") +
+    "</tbody></table>";
+  html += `<h2>训练段 vs 样本外</h2><table><thead><tr><th>区间</th><th>交易</th><th>胜率</th><th>单笔均值</th><th>单笔 t</th><th>总收益</th></tr></thead><tbody>` +
+    ["train", "test"].map((p) => {
+      const r = d[p] || {};
+      const label = p === "train" ? "训练段（调参）" : "样本外（验证）";
+      return `<tr><td>${label}</td><td>${r.n}</td><td>${r.win_rate == null ? "-" : fmtPct(r.win_rate * 100)}</td>
+        <td class="${cls(r.mean_ret)}">${r.mean_ret == null ? "-" : fmtPct(r.mean_ret * 100)}</td>
+        <td>${r.t_stat}</td><td class="${cls(r.total_return)}">${fmtPct(r.total_return * 100)}</td></tr>`;
+    }).join("") + "</tbody></table>";
+  html += `<h2>过拟合护栏</h2><table><thead><tr><th>检查项</th><th>结果</th><th>说明</th></tr></thead><tbody>` +
+    (d.guards || []).map((g) => `<tr><td>${g.name}</td><td class="${g.ok ? "up" : "down"}">${g.ok ? "通过" : "未通过"}</td><td>${g.detail}</td></tr>`).join("") +
+    "</tbody></table>";
+  html += `<div class="hint" style="margin-top:8px">推荐参数只作建议，不会自动写入策略运行参数；请人工复核后手动调整。</div>`;
+  $("#labResult").innerHTML = html;
+}
+
+// 切换策略时刷新说明与参数框
+$("#labStrategy").addEventListener("change", renderLabMeta);
+
+// 验证当前参数
+$("#labRun").addEventListener("click", async () => {
+  const s = currentLabSpec();
+  if (!s) return;
+  const codes = btMultiPicker.getCodes();
+  if (!codes.length) { labError("请先选择至少 1 只转债"); return; }
+  const btn = $("#labRun");
+  btn.disabled = true;
+  btn.textContent = "验证中…";
+  $("#labResult").innerHTML = '<div class="empty">正在加载数据并回测…</div>';
+  try {
+    const resp = await fetch("/api/strategy/run", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strategy: s.key, codes: codes.join(","),
+        params: labParamValues(), cash: parseFloat($("#btCash").value) || 100000 }),
+    });
+    const d = await resp.json();
+    if (!resp.ok || d.error) { labError(d.error || ("请求失败 HTTP " + resp.status)); return; }
+    if (d.kind === "event") renderLabEventResult(d); else renderLabTradeResult(d);
+  } catch (e) {
+    labError("验证请求失败：" + String(e.message || e));
+  } finally { btn.disabled = false; btn.textContent = "验证当前参数"; }
+});
+
+// 自动优化（参数搜索 + 样本外 + 护栏）
+$("#labOpt").addEventListener("click", async () => {
+  const s = currentLabSpec();
+  if (!s) return;
+  const codes = btMultiPicker.getCodes();
+  if (!codes.length) { labError("请先选择至少 1 只转债"); return; }
+  const btn = $("#labOpt");
+  btn.disabled = true;
+  btn.textContent = "优化中…";
+  $("#labResult").innerHTML = '<div class="empty">正在做参数搜索与样本外验证，标的越多耗时越长…</div>';
+  try {
+    const resp = await fetch("/api/strategy/optimize", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strategy: s.key, codes: codes.join(","),
+        cash: parseFloat($("#btCash").value) || 100000,
+        split: parseFloat($("#labSplit").value) || 0.7,
+        max_evals: parseInt($("#labEvals").value, 10) || 60 }),
+    });
+    const d = await resp.json();
+    if (!resp.ok || d.error) { labError(d.error || ("请求失败 HTTP " + resp.status)); return; }
+    renderLabOptResult(d);
+  } catch (e) {
+    labError("优化请求失败：" + String(e.message || e));
+  } finally { btn.disabled = false; btn.textContent = "自动优化（样本外）"; }
 });
 
 /* ---------- 侧栏收起/展开 ---------- */

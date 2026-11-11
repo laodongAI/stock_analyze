@@ -39,14 +39,15 @@ def set_mode():
 
 @bp.post("/estimate")
 def estimate():
-    """下单前估算（D3）：现价/折算张数/金额/费用，供确认弹窗展示。"""
+    """下单前估算（D3/A3.3）：现价/折算张数/金额/费用/滑点阈值，供确认弹窗展示。"""
     body = request.get_json(silent=True) or {}
     try:
         return jsonify({"ok": True, **manager.estimate(
             str(body.get("side", "buy")),
             str(body.get("code", "")).strip(),
             str(body.get("ratio", "1/4")),
-            int(body["num"]) if body.get("num") else None)})
+            int(body["num"]) if body.get("num") else None,
+            float(body["price"]) if body.get("price") not in (None, "") else None)})
     except ValueError as e:
         return _err(e)
     except Exception as e:
@@ -60,8 +61,10 @@ def order():
     if manager.mode == "live" and req.get("confirm") is not True:
         return _err("实盘下单需显式确认（confirm=true）")
     try:
-        return jsonify(manager.place_order(req.get("side"), str(req.get("code", "")).strip(),
-                                           str(req.get("ratio", "1/4"))))
+        return jsonify(manager.place_order(
+            req.get("side"), str(req.get("code", "")).strip(),
+            str(req.get("ratio", "1/4")),
+            expect_price=(float(req["price"]) if req.get("price") not in (None, "") else None)))
     except ValueError as e:
         log.warning("下单被拒绝：%s %s %s -> %s", req.get("side"), req.get("code"), req.get("ratio"), e)
         return _err(e)

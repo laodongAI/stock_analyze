@@ -92,7 +92,15 @@ async function loadEmStatus() {
 /* 渲染资金信息卡片 */
 function renderEmAccount(acc) {
   if (!acc) { E$("#emAccountWrap").innerHTML = '<div class="empty">暂无资金快照，点「同步资金」。</div>'; return; }
-  E$("#emAccountWrap").innerHTML = `<div class="cards">
+  // A2.8：快照超过 5 分钟未更新时明确标注「非当前值」并整块置灰
+  // （此前 17:18 的资金快照会一直显示成当前数据，容易误判可用资金）
+  const age = acc.stale_seconds;
+  const stale = age != null && age > 300;
+  const ageText = age == null ? "" : (age >= 3600
+    ? `${Math.floor(age / 3600)} 小时` : `${Math.round(age / 60)} 分钟`);
+  E$("#emAccountWrap").innerHTML =
+    (stale ? `<div class="hint down">资金快照已 ${ageText}未更新（最后一次 ${emEsc(acc.as_of || acc.ts || "-")}），以下不是当前值。</div>` : "") +
+    `<div class="cards ${stale ? "stale-row" : ""}">
     <div class="card"><div class="label">总资产</div><div class="value">${emNum(acc.total)}</div><div class="sub">${acc.ts}</div></div>
     <div class="card"><div class="label">可用资金</div><div class="value">${emNum(acc.avail)}</div><div class="sub">可买额度</div></div>
     <div class="card"><div class="label">持仓市值</div><div class="value">${emNum(acc.market_value)}</div><div class="sub">按现价估算</div></div>
@@ -105,14 +113,18 @@ function renderEmPositions(rows) {
   E$("#emPosWrap").innerHTML = `<table><thead><tr>
     <th>代码</th><th>名称</th><th>持仓(张)</th><th>可用</th><th>成本价</th><th>现价</th>
     <th>盈亏%</th><th>盈亏额</th><th>当日盈亏</th><th>更新时间</th><th>操作</th></tr></thead><tbody>` +
-    rows.map((p) => `<tr>
+    rows.map((p) => {
+      // A2.8：单行超过 5 分钟未更新 → 整行置灰 + 时间列标注，避免把旧持仓当成当前持仓
+      const stale = (p.stale_seconds ?? 0) > 300;
+      return `<tr class="${stale ? "stale-row" : ""}">
       <td>${p.code}</td><td>${p.name || "-"}</td><td>${p.num == null ? "-" : p.num}</td>
       <td>${p.avail == null ? "-" : p.avail}</td><td>${emNum(p.cost, 3)}</td><td>${emNum(p.last, 3)}</td>
       <td class="${cls(p.pnl_pct)}">${fmtPct(p.pnl_pct)}</td>
       <td class="${cls(p.pnl_amt)}">${emNum(p.pnl_amt)}</td>
       <td class="${cls(p.day_pnl)}">${emNum(p.day_pnl)}</td>
-      <td>${p.updated_at || "-"}</td>
-      <td><button class="btn-sm" onclick="openInClient('${p.code}')">客户端查看</button></td></tr>`).join("") + "</tbody></table>";
+      <td>${p.updated_at || "-"}${stale ? '<br><span class="hint">已过期</span>' : ""}</td>
+      <td><button class="btn-sm" ${stale ? 'disabled title="数据已过期，请先同步"' : ""} onclick="openInClient('${p.code}')">客户端查看</button></td></tr>`;
+    }).join("") + "</tbody></table>";
 }
 
 /* 渲染在途委托（A2.7）：挂单时长 + 一键撤销入口 */

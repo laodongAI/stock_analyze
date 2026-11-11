@@ -6,6 +6,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timedelta
 
 import pandas as pd
 from flask import Flask, jsonify, request, send_from_directory
@@ -13,7 +14,8 @@ from flask import Flask, jsonify, request, send_from_directory
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis import cache as _cache
-from stock_analysis import docstore, em_client, opening, ops, singleton, store, t0, terms
+from stock_analysis import (docstore, em_client, opening, ops, singleton, store,
+                            strategy_lab, t0, terms)
 from stock_analysis.log import get_logger, setup_logging
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -163,6 +165,19 @@ def bonds_list():
         start = (page - 1) * page_size
         return rows[start:start + page_size], total
 
+    def _freshness(age):
+        """把缓存年龄换算成数据新鲜度字段（审计 B9）。
+
+        参数:
+            age: store.ttl_age 返回的秒数；None 表示本轮没有内存缓存记录。
+        返回:
+            {"as_of": ISO 时间或 None, "stale_seconds": 秒数或 None}。
+        """
+        if age is None:
+            return {"as_of": None, "stale_seconds": None}
+        as_of = (datetime.now() - timedelta(seconds=float(age))).isoformat(timespec="seconds")
+        return {"as_of": as_of, "stale_seconds": age}
+
     if q:
         # 搜索路径：本地universe毫秒级返回（代码/名称包含匹配）；
         # 价格等字段仅当比价表TTL缓存已有值时附带，绝不触发网络抓取，保证选择器即时响应
@@ -170,6 +185,8 @@ def bonds_list():
         hit = uni[uni["code"].str.contains(q, na=False) | uni["name"].str.contains(q, na=False)]
         comp = store.ttl_get("bond_comparison")
         comp = comp.set_index("code") if comp is not None else None
+        # 搜索路径的价格来自比价表缓存，新鲜度按 bond_comparison 的缓存年龄标注
+        comp_fresh = _freshness(store.ttl_age("bond_comparison"))
         rows = []
         # 搜索路径不再静默截断：无 page 参数时全量返回（本地 universe 毫秒级，无网络代价）
         for _, r in hit.iterrows():
@@ -184,12 +201,16 @@ def bonds_list():
                     v = c[col]
                     row[k] = None if pd.isna(v) else _num(v)
                 row["stock_name"] = None if pd.isna(c["stock_name"]) else str(c["stock_name"])
+            row.update(comp_fresh)      # A2.8/B9：每行带数据新鲜度，前端可据此置灰
             rows.append(row)
         rows, total = _apply_page(rows)
         if page is None:
             return jsonify(rows)
-        return jsonify({"rows": rows, "total": total, "page": page, "page_size": page_size})
+        return jsonify({"rows": rows, "total": total, "page": page, "page_size": page_size,
+                        **comp_fresh})
     df = fetch_bond_spot()
+    # 现货快照的新鲜度（TTL=15s；非交易时段可能来自本地快照，此时为 None 表示未知）
+    spot_fresh = _freshness(store.ttl_age("bond_spot"))
     try:
         comp = fetch_comparison().set_index("code")
     except Exception:
@@ -242,11 +263,13 @@ def bonds_list():
             if row["amount"] is not None and t["issue_scale"]:
                 row["turnover_amt_pct"] = round(
                     row["amount"] / (t["issue_scale"] * 1e8) * 100, 3)
+        row.update(spot_fresh)      # B9：每行带现货快照新鲜度（as_of/stale_seconds）
         rows.append(row)
     rows, total = _apply_page(rows)
     if page is None:
         return jsonify(rows)
-    return jsonify({"rows": rows, "total": total, "page": page, "page_size": page_size})
+    return jsonify({"rows": rows, "total": total, "page": page, "page_size": page_size,
+                    **spot_fresh})
 
 
 @app.route("/api/t0/status")
@@ -757,6 +780,177 @@ def backtest_portfolio():
     except Exception:
         log.exception("组合回测失败")
         return jsonify({"error": "组合回测执行失败，请检查代码与周期后重试；详情见服务端日志"}), 500
+
+
+# ---------------- 策略库：验证 + 自动调参 ----------------
+
+def _parse_codes(req: dict, max_n: int = 10) -> tuple[list[str], str | None]:
+    """从请求体解析转债代码列表（支持数组或逗号串，中英文逗号均可）。
+
+    参数:
+        req: 请求 JSON（含 codes 字段）。
+        max_n: 允许的最大标的数（控制网络抓取与回测耗时）。
+    返回:
+        (代码列表, 错误文案)；合法时错误为 None。
+    """
+    raw = req.get("codes", "")
+    if isinstance(raw, (list, tuple)):
+        codes = [str(c).strip() for c in raw if str(c).strip()]
+    else:
+        codes = [c.strip() for c in str(raw).replace("，", ",").split(",") if c.strip()]
+    if not codes:
+        return [], "请至少提供 1 个转债代码"
+    if len(codes) > max_n:
+        return [], f"一次最多 {max_n} 只转债（当前 {len(codes)} 只）"
+    bad = [c for c in codes if not _CODE_RE.match(c)]
+    if bad:
+        return [], f"代码必须是6位数字：{'、'.join(bad)}"
+    return codes, None
+
+
+def _load_strategy_dfs(spec, codes: list[str]) -> tuple[dict, list]:
+    """按策略周期加载回测数据，返回 ({代码: K线}, 跳过列表)。
+
+    参数:
+        spec: 策略定义（决定日线还是分钟K线）。
+        codes: 转债代码列表。
+    返回:
+        (数据字典, 因无数据或样本不足被跳过的代码列表)。
+    """
+    dfs, skipped = {}, []
+    for code in codes:
+        try:
+            if spec.timeframe == "daily":
+                df = fetch_bond_daily(code)
+            else:
+                df = fetch_bond_kline(code, spec.timeframe)
+        except Exception as exc:
+            log.warning("策略 %s：%s 数据获取失败，已跳过：%s", spec.key, code, exc)
+            skipped.append(code)
+            continue
+        if df is None or len(df) < 40:
+            log.info("策略 %s：%s 数据仅 %s 根，样本不足已跳过", spec.key, code,
+                     0 if df is None else len(df))
+            skipped.append(code)
+            continue
+        dfs[code] = df
+    return dfs, skipped
+
+
+def _strategy_ctx_map(spec, codes: list[str], need_stock: bool) -> dict:
+    """构建策略所需的关联行情（T+0 确认用：同周期大盘 + 每只转债的正股）。
+
+    参数:
+        spec: 策略定义。
+        codes: 转债代码列表。
+        need_stock: 是否需要正股分钟线（仅 T+0 拐点策略需要）。
+    返回:
+        {代码: {"index_min": DataFrame|None, "stock_min": DataFrame|None}}。
+    """
+    index_min = None
+    if spec.timeframe != "daily":
+        try:
+            index_min = fetch_index_kline("000001", spec.timeframe)
+        except Exception as exc:
+            log.warning("策略 %s：大盘 %s 线获取失败，关联确认降级：%s",
+                        spec.key, spec.timeframe, exc)
+    ctx = {}
+    for code in codes:
+        stock_min = None
+        if need_stock:
+            try:
+                sc = bond_stock_mapping(code).get("stock_code")
+                stock_min = fetch_stock_kline(sc, spec.timeframe) if sc else None
+            except Exception as exc:
+                log.debug("策略 %s：%s 正股分钟线获取失败：%s", spec.key, code, exc)
+        ctx[code] = {"index_min": index_min, "stock_min": stock_min}
+    return ctx
+
+
+@app.route("/api/strategies")
+def strategies():
+    """策略库注册表：名称/证据/规则/参数候选值（前端策略库页面渲染用）。"""
+    return jsonify({"strategies": strategy_lab.registry_payload()})
+
+
+@app.route("/api/strategy/run", methods=["POST"])
+def strategy_run():
+    """用当前参数验证某条策略（多标的，输出逐标的与组合绩效）。"""
+    try:
+        req = request.get_json(silent=True) or {}
+        key = str(req.get("strategy", "")).strip()
+        if key not in strategy_lab.STRATEGIES:
+            return jsonify({"error": f"未知策略：{key or '（空）'}"}), 400
+        spec = strategy_lab.STRATEGIES[key]
+        codes, err = _parse_codes(req)
+        if err:
+            return jsonify({"error": err}), 400
+        cash = float(req.get("cash", 100000))
+        if cash < 1000:
+            return jsonify({"error": "资金需 >= 1000"}), 400
+        dfs, skipped = _load_strategy_dfs(spec, codes)
+        if not dfs:
+            return jsonify({"error": f"有效数据不足（跳过：{','.join(skipped) or '全部'}）"}), 400
+        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key == "t0_turn"))
+        out = strategy_lab.run_spec_multi(key, dfs, params=req.get("params") or {},
+                                          ctx_map=ctx_map, cash=cash)
+        out["skipped"] = skipped
+        return jsonify(out)
+    except ValueError as exc:
+        return jsonify({"error": f"参数不合法：{exc}"}), 400
+    except Exception:
+        log.exception("策略验证失败 strategy=%s", request.get_json(silent=True, force=True))
+        return jsonify({"error": "策略验证失败，详情见服务端日志"}), 500
+
+
+@app.route("/api/strategy/optimize", methods=["POST"])
+def strategy_optimize():
+    """自动优化：网格/随机搜索 + 样本外验证 + 过拟合护栏（结果落库，仅建议不启用）。"""
+    try:
+        req = request.get_json(silent=True) or {}
+        key = str(req.get("strategy", "")).strip()
+        if key not in strategy_lab.STRATEGIES:
+            return jsonify({"error": f"未知策略：{key or '（空）'}"}), 400
+        spec = strategy_lab.STRATEGIES[key]
+        if not spec.optimizable:
+            return jsonify({"error": f"{spec.name} 只做统计验证，不支持自动优化"}), 400
+        codes, err = _parse_codes(req, max_n=6)
+        if err:
+            return jsonify({"error": err}), 400
+        cash = float(req.get("cash", 100000))
+        split = float(req.get("split", 0.7))
+        if not 0.5 <= split <= 0.9:
+            return jsonify({"error": "训练占比 split 需在 0.5~0.9 之间"}), 400
+        max_evals = int(req.get("max_evals", 60))
+        max_evals = max(10, min(max_evals, 120))
+        dfs, skipped = _load_strategy_dfs(spec, codes)
+        if not dfs:
+            return jsonify({"error": f"有效数据不足（跳过：{','.join(skipped) or '全部'}）"}), 400
+        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key == "t0_turn"))
+        out = strategy_lab.optimize_spec(key, dfs, cash=cash, split=split,
+                                         ctx_map=ctx_map, max_evals=max_evals)
+        out["skipped"] = skipped
+        if not out.get("error"):
+            try:
+                out["run_id"] = strategy_lab.save_opt_run(out, list(dfs))
+            except Exception as exc:      # 落库失败不影响本次结果返回
+                log.warning("优化结果落库失败：%s", exc)
+        return jsonify(out)
+    except ValueError as exc:
+        return jsonify({"error": f"参数不合法：{exc}"}), 400
+    except Exception:
+        log.exception("策略优化失败 strategy=%s", request.get_json(silent=True, force=True))
+        return jsonify({"error": "策略优化失败，详情见服务端日志"}), 500
+
+
+@app.route("/api/strategy/history")
+def strategy_history():
+    """最近的自动优化记录（推荐参数 vs 当前参数 + 护栏结论）。"""
+    try:
+        limit = int(request.args.get("limit", 20))
+    except ValueError:
+        limit = 20
+    return jsonify({"runs": strategy_lab.list_opt_runs(limit)})
 
 
 # ---------------- 健康检查（审计 B14） ----------------

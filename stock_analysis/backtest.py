@@ -324,7 +324,27 @@ def _halt_mask(df: pd.DataFrame, limit_pct: float = 0.20, limit_pct2: float = 0.
 
 def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
                  cost: CostParams | None = None, initial_cash=100_000.0,
-                 bars_per_year=252) -> BacktestResult:
+                 bars_per_year=252, exit_sig: pd.Series | None = None,
+                 max_hold_bars: int = 0, intraday_only: bool = False,
+                 trail_activate: float = 0.0, trail_dd: float = 0.0) -> BacktestResult:
+    """通用事件驱动回测引擎（策略库统一执行口径）。
+
+    参数:
+        df: K线表，至少含 open/close/high/low/date；分钟线还需 datetime。
+            可选列 entry/trend_break/stag_bear：缺省视为全 False（策略自定义信号）。
+        symbol: 标的代码，仅用于结果标识。
+        p: 信号参数（止损/止盈等执行口径）。
+        cost: 成本参数，缺省用股票口径；转债调用方应传 BOND_COST。
+        initial_cash: 初始资金（元）。
+        bars_per_year: 年化折算用的每年 bar 数。
+        exit_sig: 策略自定义离场信号（与 df 等长）；True 且持仓时在下一根开盘卖出。
+        max_hold_bars: 最长持有根数，0=不限制；到期后下一根开盘强制离场。
+        intraday_only: 仅日内持有（T+0）：14:45 后不再开仓，且持仓强制平仓不隔夜。
+        trail_activate: 跟踪止盈激活阈值（浮盈比例），0=不启用。
+        trail_dd: 跟踪止盈回撤阈值（自持仓期最高价回落比例），0=不启用。
+    返回:
+        BacktestResult（资金曲线/成交明细/绩效指标）。
+    """
     cost = cost or CostParams()
     halts = _halt_mask(df).reset_index(drop=True)
     has_time = "datetime" in df.columns
@@ -335,9 +355,23 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
     closes = df["close"].reset_index(drop=True)
     lows = df["low"].reset_index(drop=True)
     highs = df["high"].reset_index(drop=True)
-    entry_sig = df["entry"].fillna(False).reset_index(drop=True)
-    trend_break = df["trend_break"].fillna(False).reset_index(drop=True)
-    stag_bear = df["stag_bear"].fillna(False).reset_index(drop=True)
+    # 信号列容错：策略库的自定义策略只提供 entry/exit_sig，不一定有 trend_break/stag_bear，
+    # 缺失时按「不触发」处理，避免 KeyError（不改变原有调用方的行为）
+    empty_sig = pd.Series(False, index=df.index)
+    entry_sig = (df["entry"] if "entry" in df.columns else empty_sig).fillna(False).reset_index(drop=True)
+    trend_break = (df["trend_break"] if "trend_break" in df.columns else empty_sig).fillna(False).reset_index(drop=True)
+    stag_bear = (df["stag_bear"] if "stag_bear" in df.columns else empty_sig).fillna(False).reset_index(drop=True)
+    # 策略自定义离场信号：缺省为空，保持旧口径不变
+    custom_exit = (exit_sig.fillna(False).reset_index(drop=True)
+                   if exit_sig is not None else pd.Series(False, index=df.index))
+
+    def bar_time_of_day(i):
+        """取第 i 根 bar 的时分（分钟线用 datetime，日线返回 None）。
+
+        返回 None 表示日线：日线不存在「尾盘强平」概念。
+        """
+        tv = times[i]
+        return tv.time() if hasattr(tv, "time") else None
 
     cash = initial_cash
     shares = 0
@@ -345,6 +379,8 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
     entry_time = None
     entry_date = None
     entry_cost_total = 0.0
+    entry_bar_idx = -1        # 建仓所在 bar 下标（最长持有与跟踪止盈的计时锚点）
+    peak_since_entry = 0.0    # 持仓期最高价（跟踪止盈锚点，用盘中 high 更贴近真实回撤）
     pending_entry = False
     pending_exit = None
     trades = []
@@ -370,6 +406,8 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
                 entry_time = times[i]
                 entry_date = dates[i]
                 entry_cost_total = gross + fee
+                entry_bar_idx = i                      # 记录建仓 bar，供最长持有判定
+                peak_since_entry = closes[i]           # 跟踪止盈锚点从建仓 bar 收盘起算
             pending_entry = False
         if (pending_exit and shares > 0 and halts[i]
                 and (not cost.t_plus_1 or dates[i] > entry_date)):
@@ -384,25 +422,44 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
                            "ret": pnl / entry_cost_total, "reason": pending_exit})
             shares = 0
             pending_exit = None
+            entry_bar_idx = -1          # 清仓后重置建仓锚点
+            peak_since_entry = 0.0      # 清仓后重置跟踪止盈锚点
         elif pending_exit and shares > 0:
             pass  # T+1 限制，挂起到下一交易日
 
         equity[i] = cash + shares * closes[i]
 
+        # 当前 bar 的时分（日线为 None）：用于 T+0 尾盘强平与开仓时点限制
+        hm = bar_time_of_day(i)
+        # 14:45 及之后不再开新仓（T+0 规则：不持债过夜，尾盘不追）
+        late_session = bool(intraday_only and hm is not None and hm >= dtime(14, 45))
+
         # 今日收盘生成明日信号
-        if shares == 0 and entry_sig[i]:
+        if shares == 0 and entry_sig[i] and not late_session:
             pending_entry = True
         if shares > 0 and pending_exit is None:
+            # 持仓期最高价（含盘中最高），跟踪止盈按真实回撤而不是收盘回撤
+            peak_since_entry = max(peak_since_entry, float(highs[i]))
             # 止损/止盈按盘中触及判定（审计 A4.4）：收盘价判定会漏掉盘中砸穿止损线
             # 但收盘拉回的真实风险，回测因此系统性低估最大回撤
             if lows[i] <= entry_price * (1 - p.stop_loss):
                 pending_exit = "stop_loss"
             elif p.take_profit > 0 and highs[i] >= entry_price * (1 + p.take_profit):
                 pending_exit = "take_profit"
+            elif (trail_activate > 0 and trail_dd > 0
+                  and closes[i] >= entry_price * (1 + trail_activate)
+                  and closes[i] <= peak_since_entry * (1 - trail_dd)):
+                pending_exit = "trailing_stop"      # 浮盈达标后自最高价回落即落袋
             elif trend_break[i]:
                 pending_exit = "trend_break"
             elif stag_bear[i]:
                 pending_exit = "stag_bear"
+            elif custom_exit[i]:
+                pending_exit = "strategy_exit"      # 策略自定义离场（顶拐/双空头等）
+            elif late_session:
+                pending_exit = "尾盘强平(不隔夜)"    # T+0：14:45 后一律离场
+            elif max_hold_bars > 0 and entry_bar_idx >= 0 and i - entry_bar_idx >= max_hold_bars:
+                pending_exit = "max_hold"           # 最长持有到期
 
     # 数据末尾强制平仓（最后一根收盘价）
     if shares > 0:

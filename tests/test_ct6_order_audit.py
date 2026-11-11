@@ -154,6 +154,29 @@ class TestLiveGuards:
             trade_manager.place_order("buy", CODE, "1/4")
 
 
+class TestSlippageGuard:
+    """A3.3 滑点保护：确认价与提交瞬时现价偏离超过阈值必须拒单。"""
+
+    def test_drift_over_limit_rejected(self, trade_manager, monkeypatch):
+        """现价相对预估偏离 1% > 0.5% 阈值：拒单，避免按看不到的价格成交。"""
+        monkeypatch.setattr(trade_manager, "_bond_price", lambda code: 101.0)
+        with pytest.raises(ValueError, match="滑点超限"):
+            trade_manager.place_order("buy", CODE, "1/4", expect_price=100.0)
+
+    def test_drift_within_limit_accepted(self, trade_manager, monkeypatch):
+        """偏离 0.2% 在阈值内：正常成交。"""
+        trade_manager.add_position(CODE, 100.0, 100, mode="paper")
+        monkeypatch.setattr(trade_manager, "_bond_price", lambda code: 100.2)
+        r = trade_manager.place_order("sell", CODE, "1/4", expect_price=100.0)
+        assert r["ok"] is True
+
+    def test_missing_price_fail_closed(self, trade_manager, monkeypatch):
+        """取不到现价：滑点保护无法校验 → fail-closed 拒单。"""
+        monkeypatch.setattr(trade_manager, "_bond_price", lambda code: None)
+        with pytest.raises(ValueError, match="无法获取现价"):
+            trade_manager.place_order("buy", CODE, "1/4", expect_price=100.0)
+
+
 class TestCooldown:
     def test_second_order_within_cooldown_rejected(self, trade_manager):
         """同代码同方向 10 秒冷却：第二次立即拒绝（防连点重复下单）。"""
