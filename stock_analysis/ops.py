@@ -470,9 +470,13 @@ def ensure_service(name: str) -> bool:
     with _auto_lock:
         if _auto_state[name]["disabled"]:
             return False
-    # 已在运行：顺手重置业务层连接状态，让其立即恢复使用（不做任何启动动作）
+    # 已在运行：仅在业务层连接此前失效时重建连接，让其立即恢复使用。
+    # 每轮无条件 reset 会丢弃连接池，并产生 30 秒一条的重连日志（审计 B8 残留）
     if _service_alive(name):
-        (cache if name == "redis" else docstore).reset()
+        if name == "redis":
+            cache.reset_if_was_down()
+        else:
+            docstore.reset_if_was_down()
         with _auto_lock:
             st = _auto_state[name]
             st["fails"] = 0

@@ -218,3 +218,24 @@ def reset() -> None:
         _client = None
         _fail_at = 0.0
     log.info("MongoDB 连接状态已重置")
+
+
+def reset_if_was_down() -> bool:
+    """仅在归档连接此前不可用时重置（审计 B8 的 Mongo 侧对齐）。
+
+    服务巡检每 30 秒确认存活；若每个周期都无条件 reset，会丢弃已建立的
+    连接（每次重建约 1.5 秒选主）并刷出大量无意义日志。只有此前确实失败
+    进入冷却或从未连上时才需要重建连接。
+
+    返回:
+        True 表示此前不可用、已执行重置；False 表示连接正常、未改动。
+    """
+    global _client, _fail_at
+    with _lock:
+        # 只有确实失败过（进入冷却）才需要重建；_client 为空可能只是尚未连接
+        was_down = _fail_at > 0.0
+        _client = None
+        _fail_at = 0.0
+    if was_down:
+        log.info("MongoDB 此前不可用，连接状态已重置")
+    return was_down

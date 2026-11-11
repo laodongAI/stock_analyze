@@ -302,7 +302,9 @@ def reset_if_was_down() -> bool:
     """
     global _client, _fail_at
     with _lock:
-        was_down = _client is None or _fail_at > 0.0
+        # 只有「确实失败过」（进入冷却）才需要重建；_client 为空可能只是
+        # 进程启动后尚未建立连接（惰性连接），此时 reset 会每 30 秒刷一条噪音日志
+        was_down = _fail_at > 0.0
         _client = None
         _fail_at = 0.0
     if was_down:
