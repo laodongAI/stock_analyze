@@ -1,0 +1,23 @@
+[project]
+name = "stock-analysis"
+version = "1.1.0"
+description = "可转债预警与交易系统（本机个人运行，Flask + SQLite）"
+# 最低 3.10：代码使用 `int | None` 联合类型语法（审计 C21）
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 120          # 审计 C2：247 项告警里 223 是 E501，放宽到 120 后只剩真实问题
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "B"]   # E501 受 line-length 约束；B 专项检查循环变量捕获（C17）
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+# 渐进式采纳：先放开全量检查，只对新增关键模块收紧
+exclude = ["data_cache", "results", "static"]

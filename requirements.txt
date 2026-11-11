@@ -1,21 +1,33 @@
-# Web 服务
-akshare
-pandas
-# 必须 <2：本机 scipy 1.13/numexpr 是按 numpy 1.x 编译的，升到 2.x 会 ImportError
-numpy<2
-matplotlib
-flask
-scipy
-requests
+# 锁定版本（审计 C3）：与本机实测通过的组合一致，换机部署不再"装最新即翻车"。
+# 升级任何一项前先在本地跑通 tests/ 与一轮实盘只读验证。
+
+# Web 服务（B10：生产用 waitress，不用 Werkzeug 开发服务器扛实盘）
+flask==3.0.3
+waitress==3.0.2
+
+# 数据
+akshare==1.15.42
+pandas==2.3.3
+# 必须 1.x：本机 scipy 1.13/numexpr 是按 numpy 1.x 编译的，升到 2.x 会 ImportError
+numpy==1.26.4
+matplotlib==3.8.4
+scipy==1.13.1
+requests==2.33.1
+
 # 二级缓存（Redis 不可用时自动降级为进程内缓存）
-redis
+redis==5.0.1
 # 预警归档（MongoDB 不可用时自动跳过归档）
-pymongo
+pymongo==4.9.1
 # 运维模块：进程/端口探测与启停
-psutil
-# 东方财富客户端 GUI 自动化（实盘下单、行情同步）
-pywinauto
-pyautogui
-pywin32
-# 交易面板截图文字识别（面板为自绘控件，只能 OCR）
-rapidocr-onnxruntime
+psutil==5.9.0
+
+# 东方财富客户端 GUI 自动化（实盘下单、持仓同步、后台截图）
+pywinauto==0.6.8
+pyautogui==0.9.54
+pywin32==311
+
+# 交易面板截图文字识别（面板为自绘控件，只能 OCR；PP-OCR 的 ONNX 移植）
+rapidocr-onnxruntime==1.4.4
+
+# 测试（开发环境）
+pytest==8.4.1
