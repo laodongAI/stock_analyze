@@ -8,6 +8,7 @@
 """
 import logging
 import os
+import re
 from logging.handlers import TimedRotatingFileHandler
 
 # 日志根目录：与 SQLite 缓存同级的 data_cache/logs
@@ -35,16 +36,39 @@ def setup_logging(level: int = logging.INFO) -> None:
     formatter = logging.Formatter(
         "%(asctime)s [%(levelname)s] %(name)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
 
-    # 文件处理器：每天切分一次，保留 7 份
+    # 脱敏过滤器（审计 C5）：资金账号只保留首尾各 2 位，中间打码。
+    # 拦截「账号/账户/account」后紧跟 6~20 位数字的写法；密码类字段整段打码。
+    _ACCOUNT_RE = re.compile(
+        r"(账号|账户|account)[=:：\s]*(\d{2})\d{2,16}(\d{2})", re.IGNORECASE)
+    _PASSWORD_RE = re.compile(r"(密码|password|passwd|pwd)[=:：\s*]+\S+", re.IGNORECASE)
+
+    class _MaskFilter(logging.Filter):
+        def filter(self, record: logging.LogRecord) -> bool:
+            try:
+                msg = record.getMessage()
+                if "密码" in msg or "password" in msg.lower():
+                    msg = _PASSWORD_RE.sub(r"\1=***", msg)
+                if "账号" in msg or "账户" in msg or "account" in msg.lower():
+                    msg = _ACCOUNT_RE.sub(r"\1\2****\3", msg)
+                record.msg, record.args = msg, None
+            except Exception:
+                pass  # 脱敏失败不能阻断日志输出
+            return True
+
+    mask = _MaskFilter()
+
+    # 文件处理器：每天切分一次，保留 7 份；级别 INFO（审计 C20：原 DEBUG 占 56%，排障价值低且膨胀）
     file_handler = TimedRotatingFileHandler(
         LOG_FILE, when="midnight", backupCount=7, encoding="utf-8")
-    file_handler.setLevel(logging.DEBUG)
+    file_handler.setLevel(logging.INFO)
     file_handler.setFormatter(formatter)
+    file_handler.addFilter(mask)
 
     # 控制台处理器
     console_handler = logging.StreamHandler()
     console_handler.setLevel(level)
     console_handler.setFormatter(formatter)
+    console_handler.addFilter(mask)
 
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)

@@ -12,37 +12,71 @@ import pandas as pd
 import requests
 
 from . import store
-from .data import CACHE_DIR, _retry, _normalize, em_kline, resample_minute_from5, resample_weekly
+from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _normalize, _retry,
+                   accumulate_minute, em_get_json, em_kline, em_trends,
+                   resample_minute_from5, resample_weekly)
+from .log import get_logger
 from .store import is_trading_time, ttl as _ttl
+
+log = get_logger("bonds")
 
 _MAP_FILE = os.path.join(CACHE_DIR, "bond_stock_map.json")
 _INDUSTRY_FILE = os.path.join(CACHE_DIR, "stock_industry.json")
 _BOARD_FILE = os.path.join(CACHE_DIR, "board_names.json")
 _spot_history = deque(maxlen=60)  # (timestamp, {code: price})，用于算涨速
 
+# 列表类 TTL（审计 B5）：比价表顺序抓 7 页，P99 可达 20~30s。TTL 必须大于抓取耗时，
+# 否则缓存刚写入就过期，每个请求都在重新全价抓取（线上 /api/bonds 曾达 26.88s）。
+SPOT_TTL = 15
+COMPARISON_TTL = 60
+
 
 def _bond_symbol(code: str) -> str:
     return ("sh" if code.startswith("11") else "sz") + code
 
 
+def _local_comparison() -> pd.DataFrame:
+    """本地比价表沉淀（盘外/失败时用，不走网络）。"""
+    df, _ = store.load_snapshot("bond_comparison")
+    return df
+
+
+def _spot_from_comparison(comp: pd.DataFrame) -> pd.DataFrame:
+    """比价表 -> 实时快照同构表（盘前/盘外/新浪空数据时的统一回退口径）。"""
+    df = comp.rename(columns={"price": "trade", "chg_pct": "changepercent"})
+    df = df[df["trade"] > 0][["code", "name", "trade", "changepercent",
+                             "open", "high", "low", "volume", "amount"]].copy()
+    return df.sort_values("amount", ascending=False).reset_index(drop=True)
+
+
 def fetch_bond_spot() -> pd.DataFrame:
     """全市场转债实时快照（新浪），过滤交易所公募转债，按成交额降序。
-    盘前/接口空数据时回退东财比价表（最近收盘价）。"""
+
+    非交易时段直读本地沉淀（审计 B5）：盘外行情不变，重复走网络只是白付延迟。
+    盘前/接口空数据时回退东财比价表（最近收盘价）。
+    """
     def _fetch():
-        df = _retry(ak.bond_zh_hs_cov_spot)
-        df = df[df["symbol"].str.match(r"^(sh11|sz12)")].copy()
-        for c in ["trade", "changepercent", "open", "high", "low", "volume", "amount"]:
-            df[c] = pd.to_numeric(df[c], errors="coerce")
-        df = df[df["trade"] > 0]
+        if not is_trading_time():
+            local = _local_comparison()
+            if not local.empty:
+                return _spot_from_comparison(local)
+        try:
+            df = _retry(ak.bond_zh_hs_cov_spot)
+            df = df[df["symbol"].str.match(r"^(sh11|sz12)")].copy()
+            for c in ["trade", "changepercent", "open", "high", "low", "volume", "amount"]:
+                df[c] = pd.to_numeric(df[c], errors="coerce")
+            df = df[df["trade"] > 0]
+        except Exception as exc:
+            # 盘中接口瞬断/限流：回退比价表/本地沉淀，绝不因数据源 500 挂掉列表页
+            log.warning("实时快照抓取失败，回退比价表口径：%s", exc)
+            df = pd.DataFrame()
         if len(df) < 50:
-            comp = fetch_comparison()
-            df = comp.rename(columns={"price": "trade", "chg_pct": "changepercent"})
-            df = df[df["trade"] > 0][["code", "name", "trade", "changepercent",
-                                     "open", "high", "low", "volume", "amount"]].copy()
-        df = df.sort_values("amount", ascending=False).reset_index(drop=True)
-        _spot_history.append((time.time(), dict(zip(df["code"], df["trade"]))))
+            df = _spot_from_comparison(fetch_comparison())
+        else:
+            df = df.sort_values("amount", ascending=False).reset_index(drop=True)
+        _spot_history.append((time.time(), dict(zip(df["code"], df["trade"], strict=False))))
         return df
-    return _ttl("bond_spot", 10, _fetch)
+    return _ttl("bond_spot", SPOT_TTL, _fetch)
 
 
 def velocity_pct(code: str, minutes: int = 1):
@@ -65,24 +99,17 @@ def velocity_pct(code: str, minutes: int = 1):
 def fetch_comparison() -> pd.DataFrame:
     """东财可转债比价表（全量分页）：溢价率/转股价值/正股行情，一次刷新全市场。"""
     def _fetch():
-        hosts = ["80.push2.eastmoney.com", "push2.eastmoney.com", "16.push2.eastmoney.com"]
+        if not is_trading_time():
+            local = _local_comparison()
+            if not local.empty:
+                return local
         rows = []
         for pn in range(1, 8):
             params = {"pn": str(pn), "pz": "100", "po": "1", "np": "1",
-                      "ut": "bd1d9ddb04089700cf9c27f6f7426281", "fltt": "2", "invt": "2",
+                      "ut": UT_LIST, "fltt": "2", "invt": "2",
                       "fid": "f243", "fs": "b:MK0354",
                       "fields": "f2,f3,f5,f6,f12,f14,f15,f16,f17,f229,f230,f232,f234,f235,f236,f237"}
-
-            def _get():
-                last = None
-                for host in hosts:
-                    try:
-                        return requests.get(f"https://{host}/api/qt/clist/get",
-                                            params=params, timeout=15).json()
-                    except Exception as e:
-                        last = e
-                raise last
-            j = _retry(_get)
+            j = em_get_json("/api/qt/clist/get", params, hosts=EM_LIST_HOSTS)
             diff = (j.get("data") or {}).get("diff") or []
             if not diff:
                 break
@@ -98,47 +125,46 @@ def fetch_comparison() -> pd.DataFrame:
             df[c] = pd.to_numeric(df[c], errors="coerce")
         df = df.drop_duplicates("code").reset_index(drop=True)
         store.save_universe(df)
+        store.save_snapshot("bond_comparison", df)
         return df
-    return _ttl("bond_comparison", 15, _fetch)
+    return _ttl("bond_comparison", COMPARISON_TTL, _fetch)
 
 
-def _index_minute_raw(code: str, period: str) -> pd.DataFrame:
+def _index_secid(code: str) -> str:
     # 显式 secid：akshare 代码表缺失时按 0.000001 兜底，会把上证指数错认成平安银行
-    secid = ("1." if code == "000001" else "0.") + code
-    if period == "1":
-        r = requests.get("https://push2his.eastmoney.com/api/qt/stock/trends2/get", params={
-            "fields1": "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13",
-            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
-            "ut": "fa5fd1943c7b386f172d6893dbfba10b", "iscr": "0", "ndays": "5",
-            "secid": secid}, timeout=15)
-        rows = [t.split(",")[:7] for t in r.json()["data"]["trends"]]
-    else:
-        r = requests.get("https://push2his.eastmoney.com/api/qt/stock/kline/get", params={
-            "secid": secid, "ut": "7eea3edcaed734bea9cbfc24409ed989",
-            "fields1": "f1,f2,f3,f4,f5,f6",
-            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
-            "klt": period, "fqt": "1", "beg": "0", "end": "20500000"}, timeout=15)
-        rows = [k.split(",")[:7] for k in r.json()["data"]["klines"]]
-    return pd.DataFrame(rows, columns=["datetime", "open", "close", "high", "low", "volume", "amount"])
+    return ("1." if code == "000001" else "0.") + code
 
 
 def fetch_index_minute(code: str, period: str = "15") -> pd.DataFrame:
-    """指数分钟线（东财），code: 000001 / 399006。实时抓取并沉淀，非交易时段读本地。"""
-    def _fetch():
-        local = store.load_minute("index", code, period)
-        if not is_trading_time() and len(local) and local["datetime"].max().date() >= store.last_trading_day():
-            return local
-        try:
-            raw = _retry(lambda: _index_minute_raw(code, period))
-            df = _normalize(raw, "datetime")
-            df["date"] = df["datetime"].dt.normalize()
-            store.merge_minute("index", code, period, df)
-            return store.load_minute("index", code, period)
-        except Exception:
-            if len(local):
-                return local
-            raise
-    return _ttl(f"index_min_{code}_{period}", 10, _fetch)
+    """指数分钟线（东财），code: 000001 / 399006。按所选周期取数，本地沉淀 + 缺口精确回补。"""
+    secid = _index_secid(code)
+
+    def _window(beg: str, end: str) -> pd.DataFrame:
+        if period == "1":
+            df = em_trends(secid)
+            return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
+        return em_kline(secid, str(period), fq="1", beg=beg, end=end)
+
+    return accumulate_minute("index", code, period, _window)
+
+
+def fetch_sector_minute(industry: str, period: str = "1") -> pd.DataFrame:
+    """行业板块分钟线（东财，secid=90.BKxxxx）：1分钟走分时接口，本地沉淀。
+
+    与日线共用 match_sector 归一；板块 secid 的行情结构同个股。
+    """
+    sector = match_sector(industry)
+    if not sector:
+        return pd.DataFrame()
+    secid = f"90.{_board_map()[sector]}"
+
+    def _window(beg: str, end: str) -> pd.DataFrame:
+        if period == "1":
+            df = em_trends(secid)
+            return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
+        return em_kline(secid, str(period), fq="0", beg=beg, end=end)
+
+    return accumulate_minute("sector", sector, period, _window)
 
 
 def fetch_stock_industry(stock_code: str) -> str:
@@ -174,10 +200,9 @@ def _board_map() -> dict:
     rows = []
     for pn in range(1, 8):
         params = {"pn": str(pn), "pz": "100", "po": "1", "np": "1",
-                  "ut": "bd1d9ddb04089700cf9c27f6f7426281", "fltt": "2", "invt": "2",
+                  "ut": UT_LIST, "fltt": "2", "invt": "2",
                   "fid": "f3", "fs": "m:90 t:2 f:!50", "fields": "f12,f14"}
-        j = _retry(lambda: requests.get("https://80.push2.eastmoney.com/api/qt/clist/get",
-                                        params=params, timeout=15).json())
+        j = em_get_json("/api/qt/clist/get", params, hosts=EM_LIST_HOSTS)
         diff = (j.get("data") or {}).get("diff") or []
         if not diff:
             break
@@ -227,18 +252,17 @@ def fetch_sector_daily(industry: str) -> pd.DataFrame:
     if len(df) and store.fetched_today(f"sector_{sector}"):
         return df
     start = (df["date"].max() + timedelta(days=1)).strftime("%Y%m%d") if len(df) else "20240101"
-    params = {"secid": f"90.{_board_map()[sector]}", "ut": "fa5fd1943c7b386f172d6893dbfba10b",
+    params = {"secid": f"90.{_board_map()[sector]}", "ut": UT_TRENDS,
               "fields1": "f1,f2,f3,f4,f5,f6", "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
-              "klt": "101", "fqt": "0", "beg": start, "end": datetime.now().strftime("%Y%m%d"),
-              "smplmt": "10000", "lmt": "1000000"}
+              "klt": "101", "fqt": "0", "beg": start, "end": datetime.now().strftime("%Y%m%d")}
     try:
-        j = _retry(lambda: requests.get("https://push2his.eastmoney.com/api/qt/stock/kline/get",
-                                        params=params, timeout=15).json())
+        j = em_get_json("/api/qt/stock/kline/get", params)
         klines = (j.get("data") or {}).get("klines") or []
         new = pd.DataFrame([item.split(",")[:6] for item in klines],
                            columns=["日期", "开盘", "收盘", "最高", "最低", "成交量"])
         store.merge_daily("sector", sector, _normalize(new, "date"))
-    except Exception:
+    except Exception as exc:
+        log.warning("板块 %s 日线增量抓取失败（beg=%s）：%s", sector, start, exc)
         if df.empty:
             raise
     store.mark_fetched(f"sector_{sector}")
@@ -246,29 +270,24 @@ def fetch_sector_daily(industry: str) -> pd.DataFrame:
 
 
 def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
-    """转债分钟线：东财直连为主（beg=0 可拿**全量历史**，一次沉淀全部），
-    新浪回退（只给最近数日）；交易时段实时抓取并逐日沉淀，非交易时段/失败读本地。"""
-    def _merge_and_load(df):
-        df = df.copy()
-        df["date"] = df["datetime"].dt.normalize()
-        store.merge_minute("bond", code, period, df)
-        return store.load_minute("bond", code, period)
+    """转债分钟线：按所选周期取数，本地沉淀 + 缺口精确回补（见 accumulate_minute）。
 
-    def _fetch():
-        local = store.load_minute("bond", code, period)
-        if not is_trading_time() and len(local) and local["datetime"].max().date() >= store.last_trading_day():
-            return local
+    主源东财直连（beg/end 日期窗口，只拉缺口），失败回退新浪（只给最近数日）。
+    """
+    secid = _bond_secid(code)
+
+    def _window(beg: str, end: str) -> pd.DataFrame:
         try:
-            return _merge_and_load(em_kline(_bond_secid(code), str(period), fq="0"))
-        except Exception:
-            try:
-                raw = _retry(lambda: ak.bond_zh_hs_cov_min(symbol=_bond_symbol(code), period=period, adjust=""))
-                return _merge_and_load(_normalize(raw, "datetime"))
-            except Exception:
-                if len(local):
-                    return local
-                raise
-    return _ttl(f"bond_min_{code}_{period}", 10, _fetch)
+            return em_kline(secid, str(period), fq="0", beg=beg, end=end)
+        except Exception as exc:
+            log.debug("转债 %s %s分钟 东财失败，回退新浪：%s", code, period, exc)
+            span = {} if beg == "0" else {
+                "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
+                "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00")}
+            return _retry(lambda: ak.bond_zh_hs_cov_min(symbol=_bond_symbol(code), period=period,
+                                                      adjust="", **span))
+
+    return accumulate_minute("bond", code, period, _window)
 
 
 def _bond_secid(code: str) -> str:
@@ -346,18 +365,8 @@ def fetch_indices_spot() -> list[dict]:
     """双指数实时报价（东财ulist直连，akshare内置镜像48.push2已失效）。"""
     def _fetch():
         params = {"secids": "1.000001,0.399006", "fields": "f2,f3,f12,f14",
-                  "ut": "bd1d9ddb04089700cf9c27f6f7426281", "fltt": "2", "invt": "2"}
-
-        def _get():
-            last = None
-            for host in ["80.push2.eastmoney.com", "push2.eastmoney.com"]:
-                try:
-                    return requests.get(f"https://{host}/api/qt/ulist.np/get",
-                                        params=params, timeout=10).json()
-                except Exception as e:
-                    last = e
-            raise last
-        j = _retry(_get)
+                  "ut": UT_LIST, "fltt": "2", "invt": "2"}
+        j = em_get_json("/api/qt/ulist.np/get", params, hosts=EM_LIST_HOSTS, timeout=10)
         return [{"code": r["f12"], "name": r["f14"], "price": float(r["f2"]),
                  "chg_pct": float(r["f3"])} for r in (j.get("data") or {}).get("diff") or []]
     return _ttl("indices_spot", 10, _fetch)
@@ -397,7 +406,7 @@ def fetch_index_kline(code: str, period: str) -> pd.DataFrame:
 def fetch_stock_spot(code: str) -> dict:
     def _fetch():
         df = _retry(lambda: ak.stock_bid_ask_em(symbol=code))
-        kv = dict(zip(df["item"], df["value"]))
+        kv = dict(zip(df["item"], df["value"], strict=False))
         return {"code": code, "price": float(kv.get("最新", 0) or 0),
                 "chg_pct": float(kv.get("涨幅", 0) or 0)}
     return _ttl(f"stock_spot_{code}", 10, _fetch)

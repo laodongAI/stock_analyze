@@ -34,9 +34,21 @@ BOND_COMMISSION = 0.00005    # 转债佣金（单边），无印花税
 _ORDER_REJECT_WORDS = ("失败", "错误", "不足", "超出", "超过", "无效", "禁止", "不允许",
                        "未登录", "请先", "不能", "废单", "风险测评", "非交易")
 
-_db_local = threading.local()
 _schema_lock = threading.Lock()
 _schema_done = False
+
+# 交易模块的表结构：连接复用 store 的线程内 WAL 连接（全项目单一连接工厂），
+# 这里只负责确保自己的三张表存在
+_TRADING_SCHEMA = """
+CREATE TABLE IF NOT EXISTS trade_order(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, mode TEXT, side TEXT,
+  code TEXT, name TEXT, ratio TEXT, status TEXT, msg TEXT);
+CREATE TABLE IF NOT EXISTS trade_position(
+  code TEXT NOT NULL, name TEXT, cost REAL, num INTEGER, updated_at TEXT,
+  mode TEXT NOT NULL DEFAULT 'live', source TEXT NOT NULL DEFAULT 'manual',
+  PRIMARY KEY(code, mode));
+CREATE TABLE IF NOT EXISTS trade_config(key TEXT PRIMARY KEY, value TEXT);
+"""
 
 
 def _migrate_position_table(conn: sqlite3.Connection):
@@ -83,25 +95,17 @@ def _migrate_position_table(conn: sqlite3.Connection):
 
 
 def _conn() -> sqlite3.Connection:
+    """交易库连接：复用 store 的线程内 WAL 连接，避免两套连接工厂并存。
+
+    建表与持仓表迁移只在进程内做一次（幂等）。
+    """
     global _schema_done
-    conn = getattr(_db_local, "conn", None)
-    if conn is None:
-        conn = sqlite3.connect(store.DB_PATH, timeout=30)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.executescript("""
-        CREATE TABLE IF NOT EXISTS trade_order(
-          id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, mode TEXT, side TEXT,
-          code TEXT, name TEXT, ratio TEXT, status TEXT, msg TEXT);
-        CREATE TABLE IF NOT EXISTS trade_position(
-          code TEXT NOT NULL, name TEXT, cost REAL, num INTEGER, updated_at TEXT,
-          mode TEXT NOT NULL DEFAULT 'live', source TEXT NOT NULL DEFAULT 'manual',
-          PRIMARY KEY(code, mode));
-        CREATE TABLE IF NOT EXISTS trade_config(key TEXT PRIMARY KEY, value TEXT);
-        """)
-        _db_local.conn = conn
+    conn = store.connect()
     if not _schema_done:
         with _schema_lock:
             if not _schema_done:
+                conn.executescript(_TRADING_SCHEMA)
+                conn.commit()
                 _migrate_position_table(conn)
                 _schema_done = True
     return conn
@@ -163,110 +167,171 @@ class EMClient:
             raise RuntimeError(r.get("msg", "客户端未连接"))
 
     def _win(self):
+        """主窗口 UIA 包装（仅供状态探测；下单流程已改走闪电面板，不依赖此方法）。"""
         if self._app is None:
             raise RuntimeError("客户端未连接：请先在页面顶部客户端引导中启动客户端")
         return self._app.top_window()
 
     def login_state(self) -> str:
-        """login / traded / unknown。只做定向查找，不按键、不输密码。"""
-        win = self._win()
-        for title, kind in [("交易密码", "Text"), ("闪买", "Pane"), ("闪卖", "Pane")]:
-            try:
-                if win.child_window(title=title, control_type=kind).exists(timeout=1):
-                    return "login" if title == "交易密码" else "traded"
-            except Exception as exc:
-                log.debug("登录态探测 %s 失败：%s", title, exc)
+        """login / traded / unknown。窗口级判定（不按键、不输密码）。
+
+        2026-11-10 重写：旧版按主窗口 UIA 找「交易密码 Text / 闪买 Pane」——
+        当前客户端版本这些节点不存在（闪电面板是独立自绘对话框），旧逻辑恒返回
+        unknown。新逻辑：登录弹窗/验证窗口存在即未登录；交易面板在则用带缓存的
+        OCR 状态；面板未开时无法证明已登录，如实返回 unknown（fail-closed）。
+        """
+        from . import em_client as ec
+        if ec.find_login_dialog():
+            return "login"
+        if ec.find_verify_dialog():
+            return "login"      # 验证窗（验证码/短信/证书）视同未登录，需人工
+        if ec.find_trade_pane():
+            raw = ec.detect_state(ttl=20)
+            return {"trade": "traded", "login": "login"}.get(raw, "unknown")
         return "unknown"
 
-    def _read_dialog(self, win):
-        """读取「提示」弹窗的文本与按钮；没有弹窗返回 (None, None)。
+    def _read_confirm_dialog(self, hwnd):
+        """读取「提示」确认对话框的文本与肯定按钮（标准 #32770，UIA 可读）。
 
         弹窗文本是判断委托被拒的唯一即时线索（资金不足/超出涨跌幅/未登录等），
         必须读出来，不能一律点确定后当作成功。
+        按钮标题实测有「确定」「是(Y)」「否(N)」等变体（下单/撤单弹窗），
+        按「确定/是」前缀枚举匹配，不做精确相等比较。
         """
+        from pywinauto.application import Application
+
         try:
-            dlg = win.child_window(title="提示", control_type="Window")
-            if not dlg.exists(timeout=3):
-                return None, None
-            texts = []
+            app = Application(backend="uia").connect(handle=hwnd)
+            dlg = app.window(handle=hwnd)
+            texts, buttons = [], []
             for child in dlg.descendants():
                 try:
                     t = child.window_text()
                 except Exception:
                     continue
-                if t and t not in ("确定", "是", "否", "取消", "提示"):
+                if child.element_info.control_type == "Button":
+                    buttons.append((t, child))
+                elif t and t != "提示":
                     texts.append(t)
-            btn = dlg.child_window(title="确定", control_type="Button")
-            if not btn.exists(timeout=1):
-                btn = dlg.child_window(title="是", control_type="Button")
-            return " ".join(texts)[:300], btn
+            btn = None
+            for t, b in buttons:
+                if t and (t.startswith("确定") or t.startswith("是")):
+                    btn = b
+                    break
+            clean = [t for t in texts if not (t or "").startswith(("是(", "否(", "确定"))]
+            return " ".join(clean)[:300], btn
         except Exception as exc:
             log.warning("读取确认弹窗失败：%s", exc)
             return None, None
 
-    def place_order(self, side: str, code: str, ratio: str) -> dict:
-        """side: buy/sell。调用前 TradeManager 已完成全部校验。无重试。
+    def place_order(self, side: str, code: str, ratio: str, price: float | None = None) -> dict:
+        """闪电面板下单（2026-11-10 重写）。side: buy/sell，无重试。
+
+        price: 可选保护价。传入时改写面板委托价格并 OCR 回读校验——夜间
+        隔夜单/预埋单必须用远离市价的保护价，避免次日开盘按最新价成交。
+
+        实测结论：21/23 打开的闪电面板是独立顶层对话框 FlashTradeDlgDlg（自绘，
+        UIA 无子控件），且**主窗口处于标的行情页时打开面板会自动带出
+        代码/名称/限价/可买(卖)数量**——旧版「主窗口 UIA 找闪买 Pane + 键盘精灵
+        手输代码」的选择器在本版本全部失效，已整体替换。
+
+        新流程（每一步 fail-closed）：
+          1. 关掉已有面板 → 主窗口跳到标的页 → 21/23 开面板（自动带码）；
+          2. OCR 校验：账户信息（登录态）、面板方向、代码一致性——任一不符立即
+             关面板并拒绝；
+          3. 可选改写保护价（OCR 回读校验）；
+          4. 点仓位按钮 → OCR 回读数量：空/0 拒绝（资金或持仓不足一手）；
+          5. 点买入/卖出 → 等待「提示」确认弹窗 → 读文本，命中拒绝词抛错，
+             确定按钮缺失抛错，点确定；无弹窗交给 TradeManager.verify_order 读回判定。
 
         返回:
-            {clicked, rejected, dialog_text}。clicked 只代表「按钮点下去了」，
+            {clicked, rejected, dialog_text, qty, price}。clicked 只代表「按钮点下去了」，
             是否真的进了委托队列由 TradeManager 读回客户端确认。
         """
-        import pyautogui
-        from .em_client import gui_session
+        from . import em_client as ec
         side_text = "买入" if side == "buy" else "卖出"
-        with gui_session(f"实盘{side_text} {code}"):
-            win = self._win()
-            win.set_focus()
-            time.sleep(0.3)
-            state = self.login_state()
-            # unknown 一律拒绝：探测不到交易界面时下单等于盲操作真实资金
-            if state != "traded":
-                raise RuntimeError(
-                    "交易未登录" if state == "login" else
-                    "无法确认交易界面状态（探测不到闪买/闪卖面板）：为免误操作真实资金，已拒绝下单。"
-                    "请在客户端按 F12 确认交易已登录后重试")
-            pane_title = "闪买" if side == "buy" else "闪卖"
-            try:
-                pane = win.child_window(title=pane_title, control_type="Pane")
-                exists = pane.exists(timeout=1)
-            except Exception:
-                exists = False
-            if not exists:
-                pyautogui.write("21" if side == "buy" else "23", interval=0.1)
-                pyautogui.press("enter")
-                time.sleep(1.5)
-                win = self._app.top_window()
-                win.set_focus()
-            kb = win.child_window(title="wnd_smart_key_board", control_type="Pane")
-            edit = kb.child_window(control_type="Edit", found_index=0)
-            edit.set_focus()
-            edit.set_text("")
-            edit.set_text(code)
-            edit.type_keys("{ENTER}")
-            time.sleep(0.8)
-            win.child_window(title=RATIO_BUTTONS[ratio], control_type="Button").click()
-            time.sleep(0.5)
-            win.child_window(title=side_text, control_type="Button").click()
-            time.sleep(1.0)
+        hwnd = ec.open_flash_dialog(side, code)     # 含跳标的页与关旧面板
+        try:
+            # ---- OCR 校验（读不到/对不上都不下单）----
+            text, _items = ec.flash_read_text(hwnd)
+            if "账户选择" not in text:
+                raise RuntimeError("闪电面板未读到账户信息：交易可能未登录，已拒绝下单；"
+                                   "请在客户端按 F12 登录交易后重试")
+            price_label = "买入价格" if side == "buy" else "卖出价格"
+            if price_label not in text:
+                raise RuntimeError(f"打开的面板不是{side_text}面板，已拒绝下单")
+            if code not in text.replace(" ", ""):
+                raise RuntimeError(f"面板带出的代码与目标 {code} 不一致，已拒绝下单"
+                                   "（请检查主窗口当前标的页）")
+            avail_label = "可买数量" if side == "buy" else "可卖数量"
+            if avail_label not in text:
+                raise RuntimeError(f"未读到{avail_label}，面板信息不完整，已拒绝下单")
 
-            # 确认弹窗只点一次，不递归不重试；但必须先读文本判断是不是「拒绝提示」
-            text, btn = self._read_dialog(win)
-            if text and any(w in text for w in _ORDER_REJECT_WORDS):
-                raise RuntimeError(f"客户端拒绝委托：{text}")
-            if btn is not None:
+            # ---- 可选：改写保护价（OCR 回读校验，失败即拒单）----
+            if price is not None:
+                if not 0 < float(price) < 100000:
+                    raise ValueError(f"保护价 {price} 不合法")
+                ec.flash_set_price(hwnd, price)
+
+            # ---- 仓位：点比例按钮并回读数量（空/0 拒绝，资金或持仓不足一手）----
+            ec.click_flash(hwnd, *ec.FLASH_RATIO_XY[ratio])
+            qty = ec.flash_read_qty(hwnd)
+            if qty is None or qty <= 0:
+                raise RuntimeError(f"按 {ratio} 折算后委托数量为空或 0，已拒绝下单"
+                                   "（资金/持仓不足一手时请调整仓位或到客户端手动下单）")
+            log.info("闪电面板就绪：%s %s 仓位=%s 数量=%d 张 价格=%s",
+                     side_text, code, ratio, qty, f"{price:.3f}" if price else "自动带出")
+
+            # ---- 提交：点买入/卖出，确认弹窗只处理一次，不递归不重试 ----
+            ec.click_flash(hwnd, *ec.FLASH_SUBMIT_XY)
+            confirm = ec.find_confirm_dialog(timeout=3.0)
+            dialog_text = ""
+            if confirm is not None:
+                dialog_text, btn = self._read_confirm_dialog(confirm)
+                if dialog_text and any(w in dialog_text for w in _ORDER_REJECT_WORDS):
+                    # 客户端拒绝：点掉弹窗（恢复界面）后抛错
+                    if btn is not None:
+                        try:
+                            btn.click_input()
+                        except Exception:
+                            pass
+                    raise RuntimeError(f"客户端拒绝委托：{dialog_text}")
+                if btn is None:
+                    raise RuntimeError(f"确认弹窗没有可点击的「确定」按钮：{dialog_text or '(无文本)'}。"
+                                       "已停止自动化，请人工处理")
                 try:
-                    btn.click()
+                    btn.click_input()
                 except Exception as exc:
                     # 点不下去就是没提交，绝不能静默当作成功
                     raise RuntimeError(f"确认弹窗点击失败，委托可能未提交，请到客户端核对：{exc}") from exc
                 time.sleep(0.8)
-                text2, btn2 = self._read_dialog(win)
-                if text2 and any(w in text2 for w in _ORDER_REJECT_WORDS):
-                    raise RuntimeError(f"客户端拒绝委托：{text2}")
-                if btn2 is not None:
+                confirm2 = ec.find_confirm_dialog(timeout=1.5)
+                if confirm2 is not None:
+                    text2, btn2 = self._read_confirm_dialog(confirm2)
+                    # 成功回执（实测 2026-11-10）："委托已成功提交,委托编号:xxx"
+                    # 点掉回执弹窗并把编号带回去——这是比 OCR 读回更直接的提交证据
+                    if text2 and ("委托已成功提交" in text2 or "委托编号" in text2):
+                        if btn2 is not None:
+                            try:
+                                btn2.click_input()
+                            except Exception:
+                                pass
+                        log.info("客户端回执：%s", text2)
+                        return {"clicked": True, "rejected": False,
+                                "dialog_text": dialog_text, "receipt": text2,
+                                "qty": qty, "price": price}
                     raise RuntimeError(f"确认后仍有弹窗未处理：{text2 or '(无文本)'}。"
-                                       f"为避免误点，已停止自动化，请到客户端人工核对")
-            return {"clicked": True, "rejected": False, "dialog_text": text}
+                                       "为避免误点，已停止自动化，请到客户端人工核对")
+            # 无确认弹窗：部分场景直接进委托队列，交由 TradeManager.verify_order 读回判定
+            return {"clicked": True, "rejected": False, "dialog_text": dialog_text,
+                    "qty": qty, "price": price}
+        except Exception:
+            # 异常路径尽量把面板关掉，不留一个带预填数量的危险窗口
+            try:
+                ec.close_flash_dialog(hwnd)
+            except Exception:
+                pass
+            raise
 
     def verify_order(self, side: str, code: str) -> tuple[str, str]:
         """读回客户端「当日委托」，确认刚才那一笔是否真的进了队列。
@@ -336,13 +401,62 @@ class TradeManager:
         _config_set("stoploss_pct", self.stoploss_pct)
 
     # ---------- 下单 ----------
-    def place_order(self, side: str, code: str, ratio: str) -> dict:
+    def estimate(self, side: str, code: str, ratio: str, num: int | None = None,
+                 price: float | None = None) -> dict:
+        """下单前估算价格/数量/金额/费用，供确认弹窗展示（避免盲下）。
+
+        参数:
+            side: buy/sell。
+            code: 6 位转债代码。
+            ratio: 仓位比例。
+            num: 显式指定张数；不传则按仓位折算。
+        返回:
+            {price, num, amount, fee, ratio, basis}；价格拿不到时 price 为 None。
+        """
+        price = float(price) if price is not None else self._bond_price(code)
+        frac = RATIO_FRAC[ratio]
+        basis = "指定保护价" if price is not None else "现价"
+        if num is not None:
+            est = int(num)
+        elif side == "buy":
+            if self.mode == "live":
+                # 实盘买入按客户端可用资金折算；拿不到资金就只给比例，不给虚假张数
+                from . import em_sync
+                acct = em_sync.latest_account()
+                avail = acct.get("avail") if acct else None
+                if avail and price:
+                    est = int(float(avail) * frac / price / LOT_SIZE) * LOT_SIZE
+                    basis = f"可用资金 {float(avail):.2f} × {ratio}"
+                else:
+                    est = None
+                    basis = f"客户端可用资金未知，实际张数由客户端按 {ratio} 决定"
+            else:
+                est = int(PAPER_CASH * frac / price / LOT_SIZE) * LOT_SIZE if price else None
+                basis = f"模拟资金 {PAPER_CASH} × {ratio}"
+        else:
+            pos = self._get_position(code, self.mode)
+            held = pos["num"] if pos else 0
+            est = int(held * frac / LOT_SIZE) * LOT_SIZE
+            if ratio == "1":
+                est = held                      # 全仓卖出必须清干净，不受整手折算截断
+            basis = f"持仓 {held} 张 × {ratio}"
+        amount = round(est * price, 2) if est is not None and price else None
+        fee = round(max(amount * BOND_COMMISSION, 0), 2) if amount is not None else None
+        return {"price": price, "num": est, "amount": amount, "fee": fee,
+                "ratio": ratio, "basis": basis}
+
+    def place_order(self, side: str, code: str, ratio: str,
+                    num: int | None = None, price: float | None = None) -> dict:
         if side not in ("buy", "sell"):
             raise ValueError("非法买卖方向")
         if not re.fullmatch(r"\d{6}", code):
             raise ValueError("代码需为6位数字")
         if ratio not in RATIO_BUTTONS:
             raise ValueError("仓位比例需为 1/4、1/3、1/2 或 1")
+        if num is not None and (int(num) <= 0 or int(num) % LOT_SIZE != 0):
+            raise ValueError("数量需为10的整数倍（转债1手10张）")
+        if price is not None and not 0 < float(price) < 100000:
+            raise ValueError("保护价需在 0 ~ 100000 之间")
         with self._lock:
             key = (side, code)
             if time.time() - self._last_order.get(key, 0) < ORDER_COOLDOWN:
@@ -351,44 +465,72 @@ class TradeManager:
                 raise ValueError("非交易时段禁止实盘下单")
             self._last_order[key] = time.time()
         name = self._bond_name(code)
+        est = self.estimate(side, code, ratio, num, price=price)
         if self.mode == "paper":
-            return self._paper_order(side, code, name, ratio)
+            return self._paper_order(side, code, name, ratio, est)
+        from .em_client import gui_session
         try:
-            self.client.ensure_connected()  # 客户端已在运行时无感 attach；未运行给出引导提示
-            self.client.place_order(side, code, ratio)
-            self._log_order("live", side, code, name, ratio, "已提交",
-                            "请到客户端核对委托/成交，并手动维护持仓")
-            return {"ok": True, "mode": "live", "msg": "实盘单已提交，请核对客户端成交结果"}
+            # 点击与读回必须在同一段 GUI 互斥里完成，中间不能被同步流程插队
+            with gui_session(f"实盘下单 {side} {code}"):
+                self.client.ensure_connected()
+                self.client.place_order(side, code, ratio, price=price)
+                verify_status, detail = self.client.verify_order(side, code)
         except Exception as e:
-            self._log_order("live", side, code, name, ratio, "失败", str(e)[:200])
+            self._log_order("live", side, code, name, ratio, "失败", str(e)[:300])
             raise
+        status = {"confirmed": "已确认委托", "failed": "废单",
+                  "unverified": "已点击未确认"}[verify_status]
+        order_id = self._log_order("live", side, code, name, ratio, status, detail)
+        # 只有读回确认才算成功；未确认必须让前端弹强警告，绝不显示绿色成功
+        ok = verify_status == "confirmed"
+        msg = {"confirmed": f"实盘委托已确认：{detail}",
+               "failed": f"实盘委托被拒绝：{detail}",
+               "unverified": f"⚠ 已点击下单但未能确认结果：{detail}"}[verify_status]
+        if verify_status == "failed":
+            raise RuntimeError(msg)
+        log.info("实盘下单 %s %s 结果=%s", side, code, verify_status)
+        return {"ok": ok, "mode": "live", "msg": msg, "order_id": order_id,
+                "verify_status": verify_status, "detail": detail,
+                "estimated_num": est["num"], "estimated_amount": est["amount"],
+                "price": price}
 
-    def _paper_order(self, side, code, name, ratio) -> dict:
-        price = self._bond_price(code)
+    def _paper_order(self, side, code, name, ratio, est) -> dict:
+        price = est["price"]
         if price is None or price <= 0:
             raise ValueError(f"拿不到 {code} 的实时价格，模拟单无法成交")
-        frac = {"1/4": 0.25, "1/3": 1 / 3, "1/2": 0.5, "1": 1.0}[ratio]
         if side == "buy":
-            num = int(PAPER_CASH * frac / price / 10) * 10
+            num = est["num"] or 0
             if num <= 0:
                 raise ValueError("模拟资金折算后不足一手（10张）")
-            self._add_position(code, name, price, num)
+            self._add_position(code, name, price, num, mode="paper", source="paper")
             msg = f"模拟买入 {num} 张 @ {price:.3f}"
         else:
-            pos = self._get_position(code)
+            pos = self._get_position(code, "paper")
             if not pos:
-                raise ValueError(f"模拟持仓中没有 {code}")
-            num = int(pos["num"] * frac / 10) * 10 or pos["num"]
-            self._reduce_position(code, num)
+                raise ValueError(f"模拟持仓中没有 {code}（真实持仓请在实盘模式下卖出）")
+            num = est["num"] or 0
+            # 折算不足一手时不能回退成「全部卖出」——那会把 1/4 仓变成清仓
+            if num <= 0:
+                if ratio == "1":
+                    num = pos["num"]
+                else:
+                    raise ValueError(f"持仓 {pos['num']} 张按 {ratio} 折算不足一手（10张），"
+                                     f"请改用更大仓位或全仓卖出")
+            num = min(num, pos["num"])
+            self._reduce_position(code, num, mode="paper")
             msg = f"模拟卖出 {num} 张 @ {price:.3f}"
-        self._log_order("paper", side, code, name, ratio, "模拟成交", msg)
-        return {"ok": True, "mode": "paper", "msg": msg}
+        order_id = self._log_order("paper", side, code, name, ratio, "模拟成交", msg)
+        return {"ok": True, "mode": "paper", "msg": msg, "order_id": order_id,
+                "verify_status": "confirmed", "detail": msg,
+                "estimated_num": num, "estimated_amount": est["amount"]}
 
-    def _log_order(self, mode, side, code, name, ratio, status, msg):
+    def _log_order(self, mode, side, code, name, ratio, status, msg) -> int:
         with _conn() as c:
-            c.execute("INSERT INTO trade_order(ts,mode,side,code,name,ratio,status,msg) VALUES (?,?,?,?,?,?,?,?)",
-                      (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), mode, side, code,
-                       name, ratio, status, msg))
+            cur = c.execute(
+                "INSERT INTO trade_order(ts,mode,side,code,name,ratio,status,msg) VALUES (?,?,?,?,?,?,?,?)",
+                (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), mode, side, code,
+                 name, ratio, status, msg))
+            return int(cur.lastrowid)
 
     def list_orders(self, limit=100):
         rows = _conn().execute(
@@ -413,90 +555,185 @@ class TradeManager:
         except Exception:
             return None
 
-    def _get_position(self, code):
-        row = _conn().execute("SELECT code,name,cost,num FROM trade_position WHERE code=?", (code,)).fetchone()
-        return dict(zip(["code", "name", "cost", "num"], row)) if row else None
+    def _get_position(self, code, mode="live"):
+        row = _conn().execute(
+            "SELECT code,name,cost,num,mode,source FROM trade_position WHERE code=? AND mode=?",
+            (code, mode)).fetchone()
+        return dict(zip(["code", "name", "cost", "num", "mode", "source"], row)) if row else None
 
-    def _add_position(self, code, name, cost, num):
-        old = self._get_position(code)
+    def _add_position(self, code, name, cost, num, mode="live", source="manual"):
+        old = self._get_position(code, mode)
         if old:
             total = old["num"] + num
             cost = (old["cost"] * old["num"] + cost * num) / total
             num = total
         with _conn() as c:
-            c.execute("INSERT OR REPLACE INTO trade_position VALUES (?,?,?,?,?)",
-                      (code, name, round(cost, 4), num, datetime.now().isoformat(timespec="seconds")))
+            c.execute("""INSERT INTO trade_position(code,name,cost,num,updated_at,mode,source)
+                         VALUES (?,?,?,?,?,?,?)
+                         ON CONFLICT(code,mode) DO UPDATE SET name=excluded.name,
+                           cost=excluded.cost, num=excluded.num,
+                           updated_at=excluded.updated_at, source=excluded.source""",
+                      (code, name, round(cost, 4), num,
+                       datetime.now().isoformat(timespec="seconds"), mode, source))
 
-    def _reduce_position(self, code, num):
-        old = self._get_position(code)
+    def _reduce_position(self, code, num, mode="live"):
+        old = self._get_position(code, mode)
         if not old:
             return
         left = old["num"] - num
         with _conn() as c:
             if left <= 0:
-                c.execute("DELETE FROM trade_position WHERE code=?", (code,))
+                c.execute("DELETE FROM trade_position WHERE code=? AND mode=?", (code, mode))
             else:
-                c.execute("UPDATE trade_position SET num=?, updated_at=? WHERE code=?",
-                          (left, datetime.now().isoformat(timespec="seconds"), code))
+                c.execute("UPDATE trade_position SET num=?, updated_at=? WHERE code=? AND mode=?",
+                          (left, datetime.now().isoformat(timespec="seconds"), code, mode))
 
-    def add_position(self, code, cost, num):
+    def add_position(self, code, cost, num, mode="live"):
         if not re.fullmatch(r"\d{6}", code):
             raise ValueError("代码需为6位数字")
-        if cost <= 0 or num <= 0 or num % 10 != 0:
+        if mode not in ("live", "paper"):
+            raise ValueError("持仓归属需为 live 或 paper")
+        if cost <= 0 or num <= 0 or num % LOT_SIZE != 0:
             raise ValueError("成本需>0，数量需为10的整数倍（转债1手10张）")
-        self._add_position(code, self._bond_name(code), cost, int(num))
+        self._add_position(code, self._bond_name(code), cost, int(num), mode=mode)
 
-    def delete_position(self, code):
+    def delete_position(self, code, mode=None):
         with _conn() as c:
-            c.execute("DELETE FROM trade_position WHERE code=?", (code,))
+            if mode:
+                c.execute("DELETE FROM trade_position WHERE code=? AND mode=?", (code, mode))
+            else:
+                c.execute("DELETE FROM trade_position WHERE code=?", (code,))
 
     def import_em_positions(self) -> dict:
-        """把「持仓同步」页最近一次客户端同步的持仓导入止损监控表。
+        """把「持仓同步」页最近一次客户端同步的真实持仓导入止损监控表。
 
-        语义：以客户端为准覆盖（成本/数量 REPLACE）；本地多出的（同步里没有）
-        不自动删——可能是模拟持仓或已清仓残留，由返回值提示人工处理。
+        语义：以客户端为准覆盖 live 仓（成本/数量 REPLACE）；模拟仓不受影响；
+        本地 live 多出的（同步里没有）不自动删，由返回值提示人工对账。
         """
         try:
             rows = _conn().execute(
-                "SELECT code, name, cost, num FROM em_position WHERE num > 0").fetchall()
-        except Exception:
-            raise ValueError("尚无同步持仓：请先在「持仓同步」页对客户端执行一次同步")
+                "SELECT code, name, cost, num, updated_at FROM em_position WHERE num > 0").fetchall()
+        except Exception as exc:
+            raise ValueError("尚无同步持仓：请先在「持仓同步」页对客户端执行一次同步") from exc
         if not rows:
             raise ValueError("同步持仓为空：请先在「持仓同步」页执行同步")
-        now = datetime.now().isoformat(timespec="seconds")
+        # 同步数据本身可能已过期，导入前必须让用户知道数据是什么时候的
+        as_of = max((r[4] or "" for r in rows), default="")
+        age = None
+        try:
+            age = int((datetime.now() - datetime.strptime(as_of, "%Y-%m-%d %H:%M:%S")).total_seconds())
+        except ValueError:
+            pass
+        if age is not None and age > 1800:
+            raise ValueError(f"客户端持仓同步已是 {age // 60} 分钟前的数据，过于陈旧，拒绝导入。"
+                             f"请先重新执行一次持仓同步")
         imported = []
         with _conn() as c:
-            for code, name, cost, num in rows:
+            for code, name, cost, num, _updated in rows:
                 if not code or not cost or not num:
                     continue
-                c.execute("INSERT OR REPLACE INTO trade_position VALUES (?,?,?,?,?)",
-                          (str(code), str(name or code), round(float(cost), 4),
-                           int(num), now))
+                c.execute("""INSERT INTO trade_position(code,name,cost,num,updated_at,mode,source)
+                             VALUES (?,?,?,?,?,'live','em_sync')
+                             ON CONFLICT(code,mode) DO UPDATE SET name=excluded.name,
+                               cost=excluded.cost, num=excluded.num,
+                               updated_at=excluded.updated_at, source='em_sync'""",
+                          (str(code), str(name or code), round(float(cost), 4), int(num), as_of))
                 imported.append(str(code))
-        local = {r[0] for r in _conn().execute("SELECT code FROM trade_position").fetchall()}
+        local = {r[0] for r in _conn().execute(
+            "SELECT code FROM trade_position WHERE mode='live'").fetchall()}
         extra = sorted(local - set(imported))
         self._log_order("import", "import", "-", "持仓同步", "-", "导入成功",
-                        f"从客户端同步导入 {len(imported)} 只持仓")
-        return {"ok": True, "imported": imported,
-                "extra_local": extra,
-                "msg": f"已导入 {len(imported)} 只真实持仓"
-                       + (f"；本地另有 {len(extra)} 只同步里没有（{','.join(extra[:6])}），如已清仓请手动删除" if extra else "")}
+                        f"从客户端同步导入 {len(imported)} 只真实持仓（数据时间 {as_of}）")
+        return {"ok": True, "imported": imported, "extra_local": extra, "as_of": as_of,
+                "msg": f"已导入 {len(imported)} 只真实持仓（客户端数据时间 {as_of}）"
+                       + (f"；本地另有 {len(extra)} 只 live 持仓同步里没有"
+                          f"（{','.join(extra[:6])}），如已清仓请手动删除" if extra else "")}
 
-    def list_positions(self):
-        rows = _conn().execute("SELECT code,name,cost,num,updated_at FROM trade_position ORDER BY updated_at DESC").fetchall()
+    def list_positions(self, mode=None):
+        """持仓列表（含现价盈亏、止损价、冻结张数、数据新鲜度）。
+
+        参数:
+            mode: 只看 live / paper；None 表示两者都返回（前端按 mode 区分展示）。
+        """
+        sql = ("SELECT code,name,cost,num,updated_at,mode,source FROM trade_position "
+               "ORDER BY mode DESC, updated_at DESC")
+        args = ()
+        if mode:
+            sql = ("SELECT code,name,cost,num,updated_at,mode,source FROM trade_position "
+                   "WHERE mode=? ORDER BY updated_at DESC")
+            args = (mode,)
+        rows = _conn().execute(sql, args).fetchall()
+        frozen = self._frozen_map()
         out = []
-        for code, name, cost, num, updated in rows:
+        for code, name, cost, num, updated, pmode, source in rows:
             cached = self.pnl_cache.get(code) or {}
             price = cached.get("price")
+            price_as_of = cached.get("ts")
             if price is None:
                 price = self._bond_price(code)
+                price_as_of = datetime.now().isoformat(timespec="seconds")
             pnl_pct = round((price / cost - 1) * 100, 2) if price else None
+            age = None
+            try:
+                age = int((datetime.now() - datetime.fromisoformat(updated)).total_seconds())
+            except (ValueError, TypeError):
+                pass
             out.append({"code": code, "name": name, "cost": cost, "num": num,
-                        "price": price, "pnl_pct": pnl_pct,
+                        "mode": pmode, "source": source,
+                        "price": price, "price_as_of": price_as_of, "pnl_pct": pnl_pct,
                         "pnl_amt": round((price - cost) * num, 2) if price else None,
                         "stop_price": round(cost * (1 - self.stoploss_pct / 100), 3),
+                        "frozen_num": frozen.get(code, 0) if pmode == "live" else 0,
+                        "as_of": updated, "stale_seconds": age,
                         "updated_at": updated})
         return out
+
+    def _frozen_map(self) -> dict:
+        """在途卖单冻结的张数（按代码汇总），用于提示「可用少于持仓」。"""
+        try:
+            from . import em_sync
+            out = {}
+            for o in em_sync.pending_orders()["orders"]:
+                if o["side"] and "卖" in o["side"]:
+                    out[o["code"]] = out.get(o["code"], 0) + (o["frozen"] or 0)
+            return out
+        except Exception as exc:
+            log.debug("读取冻结张数失败：%s", exc)
+            return {}
+
+    def reconcile(self) -> dict:
+        """本地 live 持仓与客户端最近一次同步持仓对账。
+
+        返回:
+            {as_of, stale_seconds, matched, diff:[{code,local_num,client_num,kind}], msg}。
+        """
+        from . import em_sync
+        client = {r["code"]: r for r in em_sync.list_positions() if not r["cleared"]}
+        local = {r["code"]: r for r in self.list_positions("live")}
+        if not client:
+            return {"ok": False, "as_of": None, "stale_seconds": None, "diff": [],
+                    "msg": "客户端尚无同步持仓，请先在「持仓同步」页执行同步后再对账"}
+        as_of = max((r["as_of"] or "" for r in client.values()), default="")
+        diff = []
+        for code in sorted(set(client) | set(local)):
+            c, l = client.get(code), local.get(code)
+            if c and not l:
+                diff.append({"code": code, "name": c["name"], "local_num": 0,
+                             "client_num": c["num"], "kind": "本地缺失"})
+            elif l and not c:
+                diff.append({"code": code, "name": l["name"], "local_num": l["num"],
+                             "client_num": 0, "kind": "客户端已清仓"})
+            elif c and l and (c["num"] != l["num"] or abs((c["cost"] or 0) - l["cost"]) > 0.01):
+                diff.append({"code": code, "name": l["name"], "local_num": l["num"],
+                             "client_num": c["num"], "kind": "数量或成本不一致"})
+        try:
+            age = int((datetime.now() - datetime.strptime(as_of, "%Y-%m-%d %H:%M:%S")).total_seconds())
+        except ValueError:
+            age = None
+        return {"ok": True, "as_of": as_of, "stale_seconds": age,
+                "matched": len(local) - sum(1 for d in diff if d["local_num"]),
+                "diff": diff,
+                "msg": "本地与客户端持仓一致" if not diff else f"发现 {len(diff)} 处差异，请核对后决定是否重新导入"}
 
     # ---------- 止损监控（仅提醒） ----------
     def start_monitor(self, alert_fn):
@@ -506,7 +743,10 @@ class TradeManager:
         while True:
             try:
                 if self.stoploss_enabled and store.is_trading_time():
-                    positions = _conn().execute("SELECT code,name,cost,num FROM trade_position").fetchall()
+                    # 只监控真实持仓：模拟仓混进来会对不存在的亏损发止损提醒，
+                    # 更糟的是让用户以为真实持仓已被监控
+                    positions = _conn().execute(
+                        "SELECT code,name,cost,num FROM trade_position WHERE mode='live' AND num>0").fetchall()
                     if positions:
                         comp = fetch_comparison().set_index("code")
                         for code, name, cost, num in positions:
@@ -516,17 +756,21 @@ class TradeManager:
                             if price <= 0:
                                 continue
                             pnl = (price / cost - 1) * 100
-                            self.pnl_cache[code] = {"price": price, "pnl_pct": round(pnl, 2)}
+                            self.pnl_cache[code] = {"price": price, "pnl_pct": round(pnl, 2),
+                                                    "ts": datetime.now().isoformat(timespec="seconds")}
                             if pnl <= -self.stoploss_pct:
                                 alert_fn(code, name, "止损提醒",
-                                         f"现价{price:.3f} 成本{cost:.3f} 亏{pnl:.2f}% 已达止损线-{self.stoploss_pct:.1f}%（仅提醒，请手动决策）",
+                                         f"现价{price:.3f} 成本{cost:.3f} 亏{pnl:.2f}% 已达止损线-{self.stoploss_pct:.1f}%"
+                                         f"（持仓{num}张，仅提醒，请手动决策）",
                                          datetime.now().strftime("%Y-%m-%d"))
                 self.monitor_error = None
             except Exception:
                 self.monitor_error = traceback.format_exc(limit=2)
+                log.error("止损监控异常：%s", self.monitor_error)
             time.sleep(STOPLOSS_INTERVAL)
 
     def status(self) -> dict:
+        from . import singleton
         connected = self.client._app is not None
         state = None
         if connected:
@@ -534,9 +778,32 @@ class TradeManager:
                 state = self.client.login_state()
             except Exception:
                 state = "unknown"
+        try:
+            from . import em_sync
+            pending_count = len(em_sync.pending_orders()["orders"])
+        except Exception:
+            pending_count = 0
+        try:
+            from .bond_terms import terms_ready
+            terms_ok = terms_ready()
+        except Exception:
+            terms_ok = False
+        inst = singleton.instance_info()
         return {"connected": connected, "login_state": state, "mode": self.mode,
                 "stoploss_enabled": self.stoploss_enabled, "stoploss_pct": self.stoploss_pct,
-                "monitor_error": self.monitor_error, "trading": store.is_trading_time()}
+                "monitor_error": self.monitor_error, "trading": store.is_trading_time(),
+                "pending_count": pending_count, "terms_ready": terms_ok,
+                "instance": "single" if inst["owner"] else "duplicate",
+                "instance_pid": inst["pid"], **em_client_busy()}
+
+
+def em_client_busy() -> dict:
+    """GUI 占用状态（客户端模块不可用时降级为「未知」，不阻断状态接口）。"""
+    try:
+        from .em_client import gui_busy
+        return gui_busy()
+    except Exception:
+        return {"busy": False, "owner": None, "seconds": 0.0}
 
 
 manager = TradeManager()

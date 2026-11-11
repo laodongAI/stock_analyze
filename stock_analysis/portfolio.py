@@ -14,12 +14,19 @@ from .signals import build_signals
 
 
 def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
-                  sh_index, cyb_index, bars_per_year: int) -> dict:
+                  sh_index, cyb_index, bars_per_year: int,
+                  index_min_df=None, entry_mode: str = "breakout") -> dict:
     codes = list(dfs.keys())
     per_cash = cash / len(codes)
     equities, all_trades, per_bond, bh_rets = [], [], [], []
     for code, df in dfs.items():
-        sig = build_signals(df, p, sh_index, cyb_index, market_mode)
+        # index_min_df：分钟周期回测必须带同周期大盘分钟线，否则拐点的大盘过滤
+        # 完全失效（审计 A4.2）——与单标的 run_backtest 同口径
+        sig = build_signals(df, p, sh_index, cyb_index, market_mode,
+                            index_min_df=index_min_df)
+        # entry_mode="turn"：底部拐点入场（审计 A4.3），与单标的回测语义一致
+        if entry_mode == "turn":
+            sig["entry"] = sig["turn_up"].fillna(False)
         res = run_backtest(sig, code, p, cost=BOND_COST, initial_cash=per_cash,
                            bars_per_year=bars_per_year)
         equities.append(res.equity)

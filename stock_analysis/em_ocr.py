@@ -15,6 +15,7 @@ import re
 import threading
 
 import numpy as np
+from PIL import Image
 
 from .log import get_logger
 
@@ -181,54 +182,139 @@ def field_of(text: str):
     return None
 
 
-def parse_table(items) -> dict:
+def _recover_header_items(img, header_y: float) -> list:
+    """对表头条带做放大二次 OCR，找回整图 OCR 漏识的表头文字。
+
+    实测（2026-11-09）：「资金持仓」表头“持仓数量↓”带排序箭头，1x 整图
+    RapidOCR 整块漏识，导致该列数据被并入右侧“可用数量”（两张 140 拼成
+    140140）。条带放大 3 倍后可稳定识别。
+
+    参数:
+        img: 整块面板的 PIL 图片。
+        header_y: 首轮解析得到的表头行 y 坐标。
+    返回:
+        回补的文本块列表（坐标已换算回原图），失败返回空列表。
+    """
+    try:
+        scale = 3
+        y0 = max(0, int(header_y - 12))
+        y1 = min(img.height, int(header_y + 14))
+        if y1 - y0 < 8:
+            return []
+        strip = img.crop((0, y0, img.width, y1))
+        strip = strip.resize((strip.width * scale, strip.height * scale),
+                             Image.LANCZOS if hasattr(Image, "LANCZOS") else Image.BICUBIC)
+        found = []
+        for it in ocr(strip):
+            # 置信度过低的条带块不可信（箭头/边框噪声）
+            if it["score"] < 0.8:
+                continue
+            found.append({**it, "x": it["x"] / scale,
+                          "left": it["left"] / scale, "right": it["right"] / scale,
+                          "y": it["y"] / scale + y0})
+        return found
+    except Exception as exc:
+        log.warning("表头条带二次 OCR 失败：%s", exc)
+        return []
+
+
+def parse_table(items, img=None) -> dict:
     """从 OCR 结果中解析一张表格。
 
     参数:
         items: :func:`ocr` 的返回值（整块面板）。
+        img: 对应的原图（可选）。传入时若发现「同一数据行的多块纯数字文本被
+            拼进同一表头列」（典型原因：某表头带排序箭头被 OCR 漏识，其列数据
+            全部落到最近的右侧表头），会对表头条带放大 3 倍做二次 OCR，回补
+            漏识的表头列后重新解析。不传保持原行为（便于单测与低配环境）。
     返回:
         {fields: 识别到的字段顺序, rows: [{字段: 文本}], header_y: 表头 y 坐标}。
     """
-    rows = group_rows(items)
-    # 1) 找出表头行：能映射出最多字段的那一行
-    best_idx, best_mapped = None, []
-    for idx, row in enumerate(rows):
-        mapped = [(field_of(c["text"]), c) for c in row["cells"]]
-        mapped = [(f, c) for f, c in mapped if f]
-        if len(mapped) >= 2 and len(mapped) > len(best_mapped):
-            best_idx, best_mapped = idx, mapped
-    if best_idx is None:
-        log.warning("未识别到表头行，OCR 文本=%s", all_text(items)[:120])
-        return {"fields": [], "rows": [], "header_y": None}
+    def _parse(blocks):
+        rows = group_rows(blocks)
+        # 1) 找出表头行：能映射出最多字段的那一行
+        best_idx, best_mapped = None, []
+        for idx, row in enumerate(rows):
+            mapped = [(field_of(c["text"]), c) for c in row["cells"]]
+            mapped = [(f, c) for f, c in mapped if f]
+            if len(mapped) >= 2 and len(mapped) > len(best_mapped):
+                best_idx, best_mapped = idx, mapped
+        if best_idx is None:
+            log.warning("未识别到表头行，OCR 文本=%s", all_text(blocks)[:120])
+            return {"fields": [], "rows": [], "header_y": None, "numeric_concat": False}
 
-    header_row = rows[best_idx]
-    # 2) 表头列按 x 排序；同一字段重复出现时只保留最左侧那列
-    seen = {}
-    for field, cell in sorted(best_mapped, key=lambda p: p[1]["x"]):
-        seen.setdefault(field, cell["x"])
-    fields = sorted(seen.items(), key=lambda p: p[1])
-    log.debug("表头识别：%s", [f for f, _ in fields])
+        header_row = rows[best_idx]
+        # 2) 表头列按 x 排序；同一字段重复出现时只保留最左侧那列
+        seen = {}
+        for field, cell in sorted(best_mapped, key=lambda p: p[1]["x"]):
+            seen.setdefault(field, cell["x"])
+        fields = sorted(seen.items(), key=lambda p: p[1])
+        log.debug("表头识别：%s", [f for f, _ in fields])
 
-    # 3) 表头以下的行按“最近表头列”归类
-    #    第一列表头左侧是客户端的左侧菜单（历史成交/银证转账…），必须整体排除，
-    #    否则菜单文字会被并进证券代码列。
-    first_col_x = fields[0][1] if fields else 0
-    out_rows = []
-    for row in rows[best_idx + 1:]:
-        if row["y"] - header_row["y"] < 10:
-            continue
-        record = {}
-        for cell in row["cells"]:
-            if cell["x"] < first_col_x - 30:
+        # 3) 表头以下的行按“最近表头列”归类
+        #    第一列表头左侧是客户端的左侧菜单（历史成交/银证转账…），必须整体排除，
+        #    否则菜单文字会被并进证券代码列。
+        first_col_x = fields[0][1] if fields else 0
+        out_rows = []
+        numeric_concat = False
+        for row in rows[best_idx + 1:]:
+            if row["y"] - header_row["y"] < 10:
                 continue
-            field = min(fields, key=lambda p: abs(p[1] - cell["x"]))[0]
-            # 同一列出现多块文本时按顺序拼接（例如名称被拆成两段）
-            record[field] = (record.get(field, "") + cell["text"]).strip()
-        if record:
-            out_rows.append(record)
-    log.debug("表格解析完成，字段=%d 数据行=%d", len(fields), len(out_rows))
-    return {"fields": [f for f, _ in fields], "rows": out_rows,
-            "header_y": header_row["y"]}
+            record = {}
+            hit_fields = {}
+            for cell in row["cells"]:
+                if cell["x"] < first_col_x - 30:
+                    continue
+                field = min(fields, key=lambda p: abs(p[1] - cell["x"]))[0]
+                # 同一列出现多块文本时按顺序拼接（例如名称被拆成两段）
+                record[field] = (record.get(field, "") + cell["text"]).strip()
+                hit_fields.setdefault(field, []).append(cell)
+            # 症状检测：同一字段收到 ≥2 块**纯数字**文本。文字列（名称）拼接是
+            # 正常现象；数字被拼接只有「该列本属一个漏识的表头」一种解释。
+            for field, cells in hit_fields.items():
+                if len(cells) >= 2 and all(to_num(c["text"]) is not None for c in cells):
+                    numeric_concat = True
+            if record:
+                out_rows.append(record)
+        log.debug("表格解析完成，字段=%d 数据行=%d", len(fields), len(out_rows))
+        return {"fields": [f for f, _ in fields], "rows": out_rows,
+                "header_y": header_row["y"], "numeric_concat": numeric_concat}
+
+    result = _parse(items)
+    if img is None or result["header_y"] is None or not result["rows"]:
+        return result
+    if not result.pop("numeric_concat", False):
+        return result
+
+    # ---- 漏识表头回补：条带二次 OCR，只接受「映射出当前缺失字段」的新块 ----
+    existing_fields = {f for f in result["fields"]}
+    existing_x = {x for x in _header_x(items)}
+    extra = []
+    for it in _recover_header_items(img, result["header_y"]):
+        field = field_of(it["text"])
+        if not field or field in existing_fields:
+            continue
+        # 新列必须落在既有表头之外的空白带（距任一既有表头 ≥18px），防误插
+        if any(abs(it["x"] - x) < 18 for x in existing_x):
+            continue
+        extra.append(it)
+    if not extra:
+        return result
+    recovered = _parse(items + extra)
+    recovered.pop("numeric_concat", None)
+    new_fields = [f for f in recovered["fields"] if f not in existing_fields]
+    if new_fields:
+        log.info("表头条带二次 OCR 回补了漏识表头：%s", new_fields)
+        return recovered
+    return result
+
+
+def _header_x(items):
+    """从 OCR 块里提取首行表头各列的 x 坐标（供回补防重判定复用）。"""
+    for row in group_rows(items):
+        mapped = [(field_of(c["text"]), c["x"]) for c in row["cells"]]
+        return [x for f, x in mapped if f]
+    return []
 
 
 def to_num(text):
@@ -264,15 +350,16 @@ def pick_code(text):
     return match.group() if match else None
 
 
-def parse_positions(items) -> list:
+def parse_positions(items, img=None) -> list:
     """解析「资金持仓」表。
 
     参数:
         items: :func:`ocr` 的返回值。
+        img: 对应原图（可选，传入时支持漏识表头回补，见 :func:`parse_table`）。
     返回:
         持仓行列表，字段：code/name/num/avail/cost/last/pnl_amt/pnl_pct/day_pnl/day_pnl_pct/buy_price。
     """
-    table = parse_table(items)
+    table = parse_table(items, img)
     out = []
     for rec in table["rows"]:
         code = pick_code(rec.get("code"))
@@ -292,19 +379,21 @@ def parse_positions(items) -> list:
             "buy_price": to_num(rec.get("buy_price")),
             "raw": rec,
         })
-    log.info("解析持仓 %d 条：%s", len(out), [r["code"] for r in out])
+    # 只记条数不记代码清单：持仓代码属于敏感信息，INFO 日志不落（审计 C5）
+    log.info("解析持仓 %d 条", len(out))
     return out
 
 
-def parse_orders(items) -> list:
+def parse_orders(items, img=None) -> list:
     """解析「当日委托」表。
 
     参数:
         items: :func:`ocr` 的返回值。
+        img: 对应原图（可选，传入时支持漏识表头回补，见 :func:`parse_table`）。
     返回:
         委托行列表，字段：time/code/name/side/price/num/status。
     """
-    table = parse_table(items)
+    table = parse_table(items, img)
     out = []
     for rec in table["rows"]:
         code = pick_code(rec.get("code"))
@@ -324,15 +413,16 @@ def parse_orders(items) -> list:
     return out
 
 
-def parse_deals(items) -> list:
+def parse_deals(items, img=None) -> list:
     """解析「当日成交」表。
 
     参数:
         items: :func:`ocr` 的返回值。
+        img: 对应原图（可选，传入时支持漏识表头回补，见 :func:`parse_table`）。
     返回:
         成交行列表，字段：time/code/name/side/price/num/amount。
     """
-    table = parse_table(items)
+    table = parse_table(items, img)
     out = []
     for rec in table["rows"]:
         code = pick_code(rec.get("code"))

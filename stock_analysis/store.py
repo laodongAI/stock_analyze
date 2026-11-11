@@ -5,6 +5,7 @@
   - 分钟线：交易时段实时抓取并逐日沉淀（数据源只给约4~5天，靠本地累积深度）；
   - 非交易时段分钟线也直接读本地，不再重复抓历史。
 """
+import io
 import os
 import sqlite3
 import threading
@@ -30,6 +31,11 @@ _status_cache = None
 log = get_logger("store")
 
 
+# 同 key 并发取数的等待上限（秒）：持有者的取数有 FETCH_TIMEOUT 兜底，
+# 等待者超时报错而不是无限挂住 HTTP 请求（审计 B6）
+GATE_TIMEOUT = 20.0
+
+
 def ttl(key: str, seconds: float, fn):
     """带过期的取数：L1 内存命中直接返回，否则调用 fn 取数并写回 L1 + L2(Redis)。
 
@@ -39,6 +45,8 @@ def ttl(key: str, seconds: float, fn):
         fn: 无参取数函数，仅在缓存未命中时执行。
     返回:
         fn 的返回值，或缓存中的值。
+    异常:
+        TimeoutError: 等待同 key 的并发取数超过 GATE_TIMEOUT（调用方可降级返回旧值）。
     """
     # 第一层：进程内缓存，避免任何序列化与网络开销
     now = time.time()
@@ -47,7 +55,10 @@ def ttl(key: str, seconds: float, fn):
         if hit and now - hit[0] < seconds:
             return hit[1]
         gate = _inflight.setdefault(key, threading.Lock())
-    with gate:  # 同 key 并发只放一个进来；等锁期间别人可能已回填
+    if not gate.acquire(timeout=GATE_TIMEOUT):
+        # 同 key 并发只放一个进来；等锁超时说明持有者取数异常缓慢，快速失败而非挂死请求
+        raise TimeoutError(f"缓存键 {key} 正在被其它请求刷新，等待 {GATE_TIMEOUT:.0f}s 超时")
+    try:  # 等锁期间别人可能已回填
         with _ttl_lock:
             hit = _ttl_cache.get(key)
             if hit and time.time() - hit[0] < seconds:
@@ -64,6 +75,8 @@ def ttl(key: str, seconds: float, fn):
             _ttl_cache[key] = (time.time(), val)
         _cache.cache_set(key, val, seconds)
         return val
+    finally:
+        gate.release()
 
 
 def ttl_get(key: str):
@@ -83,21 +96,34 @@ def ttl_get(key: str):
     return None if cached is _cache.MISS else cached
 
 
+def ttl_age(key: str) -> float | None:
+    """缓存值的年龄（秒，审计 B9）；无缓存返回 None。
+
+    接口层可用它返回 as_of/stale_seconds，让前端区分「实时数据」与
+    「上次成功抓取的陈旧数据」。
+    """
+    with _ttl_lock:
+        hit = _ttl_cache.get(key)
+        if hit:
+            return round(time.time() - hit[0], 1)
+    return None
+
+
 def is_trading_time(now: datetime | None = None) -> bool:
     now = now or datetime.now()
-    if now.weekday() >= 5:
+    if not is_trading_day(now.date()):
         return False
     t = now.hour * 100 + now.minute
     return (930 <= t <= 1130) or (1300 <= t <= 1500)
 
 
 def last_trading_day(now: datetime | None = None) -> date:
-    """最近一个已收盘的交易日（工作日15:00后算当天，否则回退；不含节假日表）。"""
+    """最近一个已收盘的交易日（15:00 后算当天；有日历时跳过节假日）。"""
     now = now or datetime.now()
     d = now.date()
-    if not (now.weekday() < 5 and now.time() >= dtime(15, 0)):
+    if not (is_trading_day(d) and now.time() >= dtime(15, 0)):
         d -= timedelta(days=1)
-    while d.weekday() >= 5:
+    while not is_trading_day(d):
         d -= timedelta(days=1)
     return d
 
@@ -119,9 +145,80 @@ def _conn() -> sqlite3.Connection:
           asset TEXT, code TEXT, period TEXT, dt TEXT, open REAL, high REAL,
           low REAL, close REAL, volume REAL, PRIMARY KEY(asset, code, period, dt));
         CREATE TABLE IF NOT EXISTS fetch_log(key TEXT PRIMARY KEY, last_date TEXT);
+        CREATE TABLE IF NOT EXISTS snapshot(
+          name TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
         """)
         _local.conn = conn
     return conn
+
+
+def connect() -> sqlite3.Connection:
+    """本线程的沉淀库连接（WAL，建表幂等）。跨模块统一入口。"""
+    return _conn()
+
+
+def checkpoint():
+    """把 WAL 合并回主库并截断 wal 文件（审计 B14：store.db-wal 长期不 checkpoint 会涨到数 MB）。"""
+    try:
+        row = _conn().execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        log.debug("WAL checkpoint 完成：%s", row)
+    except Exception as exc:
+        log.warning("WAL checkpoint 失败：%s", exc)
+
+
+# ---------------- 交易日历（审计 B7） ----------------
+# is_trading_time 原先只判周末：法定节假日会把实盘闸门误放开。
+# 日历从交易所交易日历接口拉一次（进程内缓存，失败自动退化为仅周末判断）。
+_calendar_loaded = False
+_calendar_holidays: set[str] = set()   # 工作日中的休市日（ISO 日期串）
+_calendar_lock = threading.Lock()
+
+
+def refresh_trading_calendar() -> bool:
+    """加载交易日历到进程内（幂等，已在加载直接返回 True）。
+
+    成功返回 True；接口失败/超时返回 False，闸门退化为「仅周末」判断
+    （与旧行为一致，不会比修复前更差）。
+    """
+    global _calendar_loaded, _calendar_holidays
+    if _calendar_loaded:
+        return True
+    with _calendar_lock:
+        if _calendar_loaded:
+            return True
+        try:
+            import akshare as ak
+            df = ak.tool_trade_date_hist_sina()
+            trade_days = {str(d) for d in df["trade_date"]}
+            # 全部工作日 - 交易日 = 节假日调休休市日（含 2024 前后一年，覆盖今天±1年）
+            holidays = set()
+            d = date(2024, 1, 1)
+            end = date.today() + timedelta(days=400)
+            while d <= end:
+                if d.weekday() < 5 and d.isoformat() not in trade_days:
+                    holidays.add(d.isoformat())
+                d += timedelta(days=1)
+            _calendar_holidays = holidays
+            _calendar_loaded = True
+            log.info("交易日历已加载：休市工作日 %d 个", len(holidays))
+            return True
+        except Exception as exc:
+            log.warning("交易日历加载失败，节假日暂时退化为按周末判断：%s", exc)
+            return False
+
+
+def is_trading_day(d: date) -> bool:
+    """某日是否交易日：有日历按日历（周末+节假日），无日历按周末。"""
+    if d.weekday() >= 5:
+        return False
+    if _calendar_loaded and d.isoformat() in _calendar_holidays:
+        return False
+    return True
+
+
+def is_calendar_loaded() -> bool:
+    """交易日历是否已加载成功（供 /health 展示降级状态）。"""
+    return _calendar_loaded
 
 
 def fetched_today(key: str) -> bool:
@@ -211,13 +308,47 @@ def load_minute(asset: str, code: str, period: str) -> pd.DataFrame:
     return df
 
 
+def save_snapshot(name: str, df: pd.DataFrame):
+    """把一次成功抓取的全量结果落库（审计 B5/B9）：盘外直接读它，不走网络；
+    updated_at 同时作为接口 as_of 的来源，让前端能区分实时与陈旧数据。"""
+    if df is None or df.empty:
+        return
+    payload = df.to_json(orient="split", date_format="iso", double_precision=10)
+    with _conn() as c:
+        c.execute("INSERT OR REPLACE INTO snapshot VALUES (?,?,?)",
+                  (name, payload, datetime.now().isoformat(timespec="seconds")))
+
+
+def load_snapshot(name: str) -> tuple[pd.DataFrame, str | None]:
+    """读最近一次落库的全量结果，返回 (DataFrame, updated_at)；无沉淀返回 (空表, None)。"""
+    row = _conn().execute("SELECT payload, updated_at FROM snapshot WHERE name=?", (name,)).fetchone()
+    if not row:
+        return pd.DataFrame(), None
+    try:
+        return pd.read_json(io.StringIO(row[0]), orient="split", convert_dates=False), row[1]
+    except ValueError as exc:
+        log.warning("快照 %s 解析失败，按无沉淀处理：%s", name, exc)
+        return pd.DataFrame(), None
+
+
+def snapshot_age(name: str) -> float | None:
+    """快照年龄（秒，审计 B9）；无沉淀返回 None。"""
+    row = _conn().execute("SELECT updated_at FROM snapshot WHERE name=?", (name,)).fetchone()
+    if not row:
+        return None
+    return round((datetime.now() - datetime.fromisoformat(row[0])).total_seconds(), 1)
+
+
 def status() -> dict:
     global _status_cache
     now = time.time()
     if _status_cache and now - _status_cache[0] < 30:
         return _status_cache[1]
     c = _conn()
-    q = lambda sql: c.execute(sql).fetchone()[0]
+
+    def q(sql):
+        return c.execute(sql).fetchone()[0]
+
     out = {"bonds": q("SELECT COUNT(*) FROM universe"),
            "mapped": q("SELECT COUNT(*) FROM universe WHERE stock_code IS NOT NULL AND stock_code!=''"),
            "industries": q("SELECT COUNT(*) FROM universe WHERE industry IS NOT NULL AND industry!=''"),

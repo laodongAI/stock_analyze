@@ -27,8 +27,7 @@ _action_lock = threading.Lock()
 _busy = {"action": None}
 
 
-def _err(message, code: int = 400):
-    return jsonify({"ok": False, "error": str(message)}), code
+from .http import error_response as _err
 
 
 @bp.get("/status")
@@ -162,3 +161,21 @@ def cancel_orders():
 def hotkeys():
     """快捷指令白名单（供前端渲染指令按钮与说明）。"""
     return jsonify({"ok": True, "commands": em_client.HOTKEY_COMMANDS})
+
+
+@bp.get("/cdp")
+def cdp():
+    """CEF(EMWeb) 远程调试探针（只读诊断）。
+
+    当前客户端版本交易面板是自绘而非 CEF，CDP 读不到持仓；本端点仅用于
+    客户端升级后验证「交易页是否迁到 CEF」（迁移后可评估 CDP 直读 DOM）。
+    端口默认未开放：需以 SA_CLIENT_CDP_PORT=<端口> 环境变量启动服务端并
+    重启客户端才可用，见 stock_analysis/em_cdp.py 模块说明。
+    """
+    try:
+        from . import em_cdp
+
+        return jsonify(em_cdp.probe())
+    except Exception as exc:
+        log.exception("CDP 探测失败")
+        return _err(f"CDP 探测失败：{exc}", 500)

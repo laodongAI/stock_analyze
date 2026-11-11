@@ -37,12 +37,47 @@ MAX_VALUE_BYTES = 16 * 1024 * 1024
 # 未命中哨兵：用于区分“缓存里存的是 None”和“缓存不存在”
 MISS = object()
 
-# 值签名：写入时附带 HMAC（密钥每次启动随机），读取时先验签再反序列化。
-# 防止同机进程向无密码的 Redis 写入恶意 pickle 触发任意代码执行；
-# 重启后密钥轮换，旧缓存验签失败按未命中处理（TTL 本就很短，代价可忽略）。
+# 值签名：写入时附带 HMAC，读取时先验签再反序列化。
+# 防止同机进程向无密码的 Redis 写入恶意 pickle 触发任意代码执行。
+# 密钥用 DPAPI 加密落盘（绑定当前 Windows 用户）：重启不再轮换，L2 缓存跨重启仍有效
+# （审计 B12：原来每次启动随机，重启后 L2 全量失效）；DPAPI 不可用时退化为进程内随机。
 _MAGIC = b"SA1"
 _MAC_LEN = 32
-_MAC_SECRET = _pysecrets.token_bytes(32)
+_MAC_KEY_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data_cache", "cache_mac.key")
+
+
+def _load_or_create_mac_secret() -> bytes:
+    """加载（或首次创建）持久化的 HMAC 密钥。
+
+    落盘内容是 DPAPI 密文的 JSON；任何环节失败（非 Windows/文件损坏）都退化为
+    本次启动随机密钥——功能不变，只是 L2 缓存重启后失效一次。
+    """
+    try:
+        import base64
+        import json
+        from . import secrets as _dpapi
+
+        if os.path.exists(_MAC_KEY_FILE):
+            with open(_MAC_KEY_FILE, encoding="utf-8") as fh:
+                token = (json.load(fh) or {}).get("token", "")
+            raw = _dpapi.decrypt(token)
+            key = base64.b64decode(raw) if raw else b""
+            if len(key) == _MAC_LEN:
+                return key
+        key = _pysecrets.token_bytes(_MAC_LEN)
+        os.makedirs(os.path.dirname(_MAC_KEY_FILE), exist_ok=True)
+        token = _dpapi.encrypt(base64.b64encode(key).decode("ascii"))
+        with open(_MAC_KEY_FILE, "w", encoding="utf-8") as fh:
+            json.dump({"token": token}, fh)
+        log.info("L2 缓存签名密钥已生成并 DPAPI 加密落盘")
+        return key
+    except Exception as exc:
+        log.warning("签名密钥持久化失败（退化为本次启动随机，重启后 L2 失效）：%s", exc)
+        return _pysecrets.token_bytes(_MAC_LEN)
+
+
+_MAC_SECRET = _load_or_create_mac_secret()
 
 
 def _sign(payload: bytes) -> bytes:
@@ -136,7 +171,17 @@ def cache_get(key: str):
             except Exception:
                 pass
             return MISS
-        return pickle.loads(payload)
+        try:
+            return pickle.loads(payload)
+        except Exception as exc:
+            # 坏 key 只删该 key（多进程写入格式冲突/被污染的单条数据），
+            # 绝不能当成连接失败触发整个 Redis 熔断 30 秒（审计 B13）
+            log.warning("缓存值反序列化失败，已删除坏 key=%s：%s", key, exc)
+            try:
+                client.delete(KEY_PREFIX + key)
+            except Exception:
+                pass
+            return MISS
     except Exception as exc:
         _mark_failed(f"get {key}: {type(exc).__name__}")
         return MISS
@@ -166,6 +211,15 @@ def cache_set(key: str, value, ttl_seconds: float) -> bool:
         return True
     except Exception as exc:
         _mark_failed(f"set {key}: {type(exc).__name__}")
+        return False
+
+
+def redis_ping(timeout: float = 1.0) -> bool:
+    """Redis 健康探测（供 /health；不可用属降级而非致命）。"""
+    try:
+        client = _get_client()
+        return bool(client) and bool(client.ping())
+    except Exception:
         return False
 
 
@@ -235,3 +289,22 @@ def reset() -> None:
         _client = None
         _fail_at = 0.0
     log.info("缓存连接状态已重置")
+
+
+def reset_if_was_down() -> bool:
+    """仅在缓存此前不可用时重置连接状态（审计 B8）。
+
+    Redis 本来就健康时反复 reset 会丢弃已建立的连接池，造成上千次无意义的
+    重连循环；服务启动成功后只有在「之前连不上」的情况下才需要重建。
+
+    返回:
+        True 表示此前确实处于不可用状态、已执行重置；False 表示本就健康、未动。
+    """
+    global _client, _fail_at
+    with _lock:
+        was_down = _client is None or _fail_at > 0.0
+        _client = None
+        _fail_at = 0.0
+    if was_down:
+        log.info("缓存此前不可用，连接状态已重置")
+    return was_down

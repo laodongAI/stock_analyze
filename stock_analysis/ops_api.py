@@ -6,21 +6,13 @@
 from flask import Blueprint, jsonify, request
 
 from . import docstore, ops
+from .http import error_response as _err
+from .log import get_logger
+
+log = get_logger("ops_api")
 
 # 蓝图：统一挂在 /api/ops 下
 bp = Blueprint("ops", __name__, url_prefix="/api/ops")
-
-
-def _err(message: str, code: int = 400):
-    """统一的错误返回格式。
-
-    参数:
-        message: 面向用户的中文错误描述。
-        code: HTTP 状态码。
-    返回:
-        (json, status) 元组。
-    """
-    return jsonify({"ok": False, "error": message}), code
 
 
 @bp.get("/overview")
@@ -29,6 +21,7 @@ def overview():
     try:
         return jsonify(ops.overview())
     except Exception as exc:
+        log.exception("读取运维总览失败")
         return _err(f"读取运维状态失败：{exc}", 500)
 
 
@@ -38,6 +31,7 @@ def status():
     try:
         return jsonify({"ok": True, "services": [ops.status(name) for name in ops.SERVICES]})
     except Exception as exc:
+        log.exception("读取服务状态失败")
         return _err(f"读取服务状态失败：{exc}", 500)
 
 
@@ -49,6 +43,7 @@ def service_start(name: str):
     except ValueError as exc:
         return _err(str(exc))
     except Exception as exc:
+        log.exception("启动服务 %s 失败", name)
         return _err(f"启动服务失败：{exc}", 500)
 
 
@@ -60,6 +55,7 @@ def service_stop(name: str):
     except ValueError as exc:
         return _err(str(exc))
     except Exception as exc:
+        log.exception("停止服务 %s 失败", name)
         return _err(f"停止服务失败：{exc}", 500)
 
 
@@ -71,6 +67,7 @@ def service_restart(name: str):
     except ValueError as exc:
         return _err(str(exc))
     except Exception as exc:
+        log.exception("重启服务 %s 失败", name)
         return _err(f"重启服务失败：{exc}", 500)
 
 
@@ -87,6 +84,7 @@ def logs(name: str):
     except ValueError as exc:
         return _err(str(exc))
     except Exception as exc:
+        log.exception("读取日志 %s 失败", name)
         return _err(f"读取日志失败：{exc}", 500)
 
 
@@ -104,4 +102,5 @@ def alerts():
         rows = docstore.recent_alerts(limit, code)
         return jsonify({"ok": True, "available": docstore.available(), "items": rows})
     except Exception as exc:
+        log.exception("读取预警历史失败")
         return _err(f"读取预警历史失败：{exc}", 500)

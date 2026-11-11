@@ -9,6 +9,7 @@
 
 同一转债同一类型30分钟不重复报；坎位按节点时间去重。
 """
+import json
 import threading
 import time
 import traceback
@@ -18,13 +19,14 @@ from datetime import datetime
 
 import pandas as pd
 
-from . import docstore
+from . import docstore, store
 from .bonds import (fetch_bond_kline, fetch_bond_minute, fetch_bond_spot,
-                    fetch_comparison, is_trading_time)
+                    fetch_comparison)
 from .config import BOND_MINUTE_PARAMS
 from .log import get_logger
 from .opening import today_cross
 from .signals import build_signals
+from .store import is_trading_time
 
 # 模块日志器
 log = get_logger("alerts")
@@ -32,6 +34,11 @@ log = get_logger("alerts")
 TOP_N = 20
 SCAN_INTERVAL = 60
 DEDUP_MINUTES = 30
+# 每轮扫描上限：持仓必扫 + 全市场轮转窗口，避免只盯成交额前20只而漏掉持仓
+SCAN_POOL_SIZE = 40
+ROTATE_STEP = 20
+# 单只转债扫描超时：一只卡住不能拖死整轮
+SCAN_BOND_TIMEOUT = 45
 
 
 def _next_node_wait(now=None) -> float:
@@ -45,8 +52,11 @@ def _next_node_wait(now=None) -> float:
     minute = now.minute
     next_node = (minute // 15 + 1) * 15
     if next_node >= 60:
-        target = now.replace(hour=now.hour + 1, minute=0, second=10, microsecond=0) \
-            if now.hour < 23 else now
+        if now.hour >= 23:
+            # 跨天没有「下一个节点」可对齐，退回常规间隔；
+            # 旧实现返回 now 会让 max(1.0, ...) 变成 1 秒空转，23:45 后刷爆 CPU
+            return float(SCAN_INTERVAL)
+        target = now.replace(hour=now.hour + 1, minute=0, second=10, microsecond=0)
     else:
         target = now.replace(minute=next_node, second=10, microsecond=0)
     return max(1.0, (target - now).total_seconds())
@@ -113,9 +123,76 @@ class AlertEngine:
         self.error = None
         self._seen = {}
         self._lock = threading.Lock()
+        # scanning 的 check-then-set 必须原子：手动触发接口与巡检线程会同时进入
+        self._scan_lock = threading.Lock()
         self._thread = None
         # 累计推送条数：deque 有 maxlen，不能用 len() 判断本轮是否有新预警
         self._pushed = 0
+        # 去重状态与近期预警落 SQLite（审计 B11）：重启后不再重复推送、
+        # 预警列表可恢复。恢复失败只降级为空表（与旧行为一致）
+        self._restore_state()
+
+    # ---------------- SQLite 持久化（审计 B11） ----------------
+    _PERSIST_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS alert_seen(
+      key TEXT PRIMARY KEY, ts REAL);
+    CREATE TABLE IF NOT EXISTS recent_alert(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, pushed_at TEXT, code TEXT,
+      name TEXT, kind TEXT, detail TEXT, dedup_extra TEXT);
+    """
+
+    def _persist_db(self):
+        conn = store.connect()
+        conn.executescript(self._PERSIST_SCHEMA)
+        conn.commit()
+        return conn
+
+    def _restore_state(self):
+        """启动时恢复去重状态与近期预警（窗口外的旧 key 顺手清理）。
+
+        注意：清理 DELETE 必须显式提交——python sqlite3 的 DML 会隐式开启事务，
+        忘掉 commit 会让主线程从启动起持有一条永不提交的写事务，锁死整个库的
+        所有其它写入（本机 2026-11-10 实测事故根因）。
+        """
+        try:
+            conn = self._persist_db()
+            horizon = time.time() - DEDUP_MINUTES * 60
+            with conn:
+                conn.execute("DELETE FROM alert_seen WHERE ts < ?", (horizon - 3600,))
+            rows = conn.execute("SELECT key, ts FROM alert_seen WHERE ts >= ?",
+                                (horizon,)).fetchall()
+            for key_json, ts in rows:
+                try:
+                    self._seen[tuple(json.loads(key_json))] = ts
+                except Exception:
+                    continue
+            recent = conn.execute(
+                "SELECT pushed_at, code, name, kind, detail FROM recent_alert "
+                "ORDER BY id DESC LIMIT 200").fetchall()
+            for pushed_at, code, name, kind, detail in reversed(recent):
+                self.alerts.append({"time": (pushed_at or "")[-8:], "code": code,
+                                    "name": name, "kind": kind, "detail": detail})
+            log.info("预警状态已恢复：去重 key %d 个，近期预警 %d 条", len(self._seen), len(recent))
+        except Exception as exc:
+            log.warning("预警状态恢复失败（以空表启动）：%s", exc)
+
+    def _persist_push(self, key, now, record, dedup_extra):
+        """把一条推送写入 SQLite（best-effort：失败只记警告，不影响推送主链路）。"""
+        try:
+            conn = self._persist_db()
+            with conn:
+                conn.execute("INSERT OR REPLACE INTO alert_seen(key, ts) VALUES (?,?)",
+                             (json.dumps(list(key), ensure_ascii=False), now))
+                conn.execute(
+                    "INSERT INTO recent_alert(pushed_at, code, name, kind, detail, dedup_extra) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), record["code"],
+                     record["name"], record["kind"], record["detail"], dedup_extra))
+                # 只保留最近 500 条，防止无限膨胀
+                conn.execute("DELETE FROM recent_alert WHERE id NOT IN "
+                             "(SELECT id FROM recent_alert ORDER BY id DESC LIMIT 500)")
+        except Exception as exc:
+            log.warning("预警落 SQLite 失败（推送不受影响）：%s", exc)
 
     def start(self):
         if self._thread is None:
@@ -125,39 +202,53 @@ class AlertEngine:
     def _loop(self):
         while True:
             try:
-                self.scan_once()
+                # 非交易时段不再自动扫描（收盘后每 60 秒重推盘中旧信号毫无意义）；
+                # 手动触发走 /api/scan -> start_scan_async，不受此闸门限制
+                if is_trading_time():
+                    self.scan_once()
             except Exception:
                 self.error = traceback.format_exc(limit=3)
-            # 交易时段：对齐 15 分钟节点（节点后 10 秒必扫）；非交易时段常规 60 秒
+            # 交易时段：对齐 15 分钟节点（节点后 10 秒必扫）；非交易时段常规 60 秒空转等待
             time.sleep(_next_node_wait() if is_trading_time() else SCAN_INTERVAL)
 
-    def _push(self, code, name, kind, detail, dedup_extra=""):
+    def push(self, code, name, kind, detail, dedup_extra=""):
+        """推送一条预警（公开入口：扫描线程与止损监控共用，内部做原子去重）。"""
         key = (code, kind, dedup_extra)
         now = time.time()
-        if now - self._seen.get(key, 0) < DEDUP_MINUTES * 60:
-            return
-        self._seen[key] = now
         record = {"time": datetime.now().strftime("%H:%M:%S"),
                   "code": code, "name": name, "kind": kind,
                   "detail": detail}
         with self._lock:
+            # 去重判定与写入必须在同一把锁内：6 个扫描线程 + 止损线程会并发推送同一 (code, kind)
+            if now - self._seen.get(key, 0) < DEDUP_MINUTES * 60:
+                return
+            self._seen[key] = now
             self.alerts.appendleft(record)
             self._pushed += 1
-        # 归档到 MongoDB（best-effort，写入失败只记警告，不影响预警推送）
+        # 持久化到 SQLite（重启恢复用，审计 B11）+ 归档到 MongoDB（best-effort）
+        self._persist_push(key, now, record, dedup_extra)
         docstore.insert_alert(dict(record, ts=datetime.now().isoformat(timespec="seconds")))
 
-    def _scan_bond(self, row, comp_map):
+    def _scan_bond(self, row, comp_map, idx_daily=None):
+        """扫描单只转债。
+
+        idx_daily: (上证日线, 创业板日线)。必须与回测同口径传入，否则
+        build_signals 的大盘日线 MACD 过滤被跳过，预警与回测的入场判据不一致。
+        """
         code, name = row["code"], row["name"]
         found = []
+        trading = is_trading_time()
+        sh, cyb = idx_daily if idx_daily else (None, None)
         try:
             df = fetch_bond_kline(code, "15")   # 与图表同口径：5分钟沉淀重采样，历史更深信号更稳
             if len(df) >= 40:
                 from .bonds import fetch_index_kline as _fik
                 try:
                     sh15 = _fik("000001", "15")     # 拐点信号的大盘同周期过滤
-                except Exception:
+                except Exception as exc:
+                    log.warning("%s 大盘15分钟过滤数据获取失败，本轮拐点信号不带大盘过滤：%s", code, exc)
                     sh15 = None
-                sig = build_signals(df, BOND_MINUTE_PARAMS, index_min_df=sh15)
+                sig = build_signals(df, BOND_MINUTE_PARAMS, sh, cyb, "any", index_min_df=sh15)
                 last = sig.iloc[-1]
                 if bool(last["breakout"]):
                     found.append((code, name, "放量突破",
@@ -172,10 +263,12 @@ class AlertEngine:
                 if bool(last.get("turn_dn", False)):
                     found.append((code, name, "高位拐点",
                                   f"现价{row['trade']:.2f} MACD柱峰顶翻转+KDJ高位死叉+RSI回落 考虑减仓", ""))
-                day_label = f"{df['date'].max():%m-%d}"
-                for kind, detail in intraday_patterns(df, day_label):
-                    found.append((code, name, kind, detail, day_label))
-                if is_trading_time():
+                # 盘中形态与坎位是「时点信号」，收盘后再推等于把几小时前的旧事当新预警，
+                # 会刷屏并掩盖真正的新信号；复盘需要时由图表页直接调用这两个函数
+                if trading:
+                    day_label = f"{df['date'].max():%m-%d}"
+                    for kind, detail in intraday_patterns(df, day_label):
+                        found.append((code, name, kind, detail, day_label))
                     oc = today_cross(df)
                     if oc and oc[1]["recent"]:
                         info = oc[1]
@@ -183,57 +276,187 @@ class AlertEngine:
                         found.append((code, name, "开盘上穿",
                                       f"{info['time']}收盘上穿开盘价{info['open_px']:.2f} "
                                       f"放量{info['vol_ratio']:.1f}倍 现价较上穿点{cur:+.1%}", day_label))
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("扫描 %s 结构信号失败：%s", code, exc)
+            self._scan_failed += 1
         try:
-            df5 = fetch_bond_minute(code, "5")
-            flip = boundary_flip(df5)
-            if flip:
-                found.append((code, name, flip[0], flip[1], flip[1][:5]))
-        except Exception:
-            pass
+            if trading:
+                df5 = fetch_bond_minute(code, "5")
+                flip = boundary_flip(df5)
+                if flip:
+                    found.append((code, name, flip[0], flip[1], flip[1][:5]))
+        except Exception as exc:
+            log.warning("扫描 %s 坎位信号失败：%s", code, exc)
+            self._scan_failed += 1
+        # ---- 研究验证过的规律信号（docs/波动规律研究.md Q2/Q5，100 只样本）----
+        # Q2：日线放量突破 20 日前高 → 次日 +1.11%/胜率64%；缩量突破 -1.99%/25%。
+        # 量能是突破有效性的判别核心，缩量突破不提示。
+        try:
+            from .bonds import fetch_bond_daily
+            dd = fetch_bond_daily(code)
+            if len(dd) >= 25:
+                prev_high = dd["high"].rolling(20).max().shift(1)
+                vol_ma = dd["volume"].rolling(20).mean()
+                brk = (dd["close"] > prev_high) & (dd["close"].shift(1) <= prev_high.shift(1))
+                if bool(brk.iloc[-1]) and bool(dd["volume"].iloc[-1] > vol_ma.iloc[-1] * 1.3):
+                    found.append((code, name, "日线放量破前高",
+                                  f"收盘{dd['close'].iloc[-1]:.3f} 放量突破20日高点"
+                                  f"{prev_high.iloc[-1]:.3f}（历史次日+1.1%/胜率64%），"
+                                  "次日早盘回踩即观察买点；缩量突破未验证不提示", ""))
+        except Exception as exc:
+            log.debug("%s 日线破前高检查失败：%s", code, exc)
+        # Q5：15 分钟天量长上影（上影≥40%实体）→ 下一根回调概率 59%（t=-1.99 显著）。
+        # 只在盘中提示，作为短线止盈/不追高依据。
+        try:
+            df15 = fetch_bond_kline(code, "15")
+            if len(df15) >= 25 and trading:
+                b = df15.iloc[-2] if len(df15) > 1 else None   # 最近一根已完成 bar
+                cur = df15.iloc[-1]
+                vol_ma = df15["volume"].rolling(20, min_periods=10).mean()
+                if b is not None and b["volume"] >= vol_ma.iloc[-3] * 1.5:
+                    body_top = max(b["open"], b["close"])
+                    rng = b["high"] - min(b["open"], b["close"])
+                    shadow = (b["high"] - body_top) / rng if rng > 0 else 0
+                    if shadow >= 0.4 and cur["close"] < b["close"]:
+                        found.append((code, name, "15分钟天量上影",
+                                      f"{b['datetime']:%H:%M} 天量阳线长上影（上影占{shadow:.0%}）"
+                                      "且已回落——历史下一根回调概率59%，勿追高、持仓可止盈", ""))
+        except Exception as exc:
+            log.debug("%s 15分钟天量检查失败：%s", code, exc)
         comp = comp_map.get(code)
         if comp is not None and pd.notna(comp.get("stock_chg")):
             b_chg = float(row["changepercent"])
             s_chg = float(comp["stock_chg"])
             if s_chg >= 1.0 and b_chg <= s_chg - 2.0:
                 found.append((code, name, "补涨预期",
-                              f"正股{comp['stock_name']}涨{s_chg:.2f}% 转债仅涨{b_chg:.2f}% 溢价率{comp['premium']:.1f}%", ""))
+                              f"正股{comp['stock_name']}涨{s_chg:.2f}% 转债仅涨{b_chg:.2f}% "
+                              f"溢价率{comp['premium']:.1f}%", ""))
             elif s_chg >= 1.0 and b_chg >= 1.0:
                 found.append((code, name, "股债共振",
                               f"正股涨{s_chg:.2f}% 转债涨{b_chg:.2f}% 同向走强", ""))
         return found
 
+    def _holdings_codes(self) -> set:
+        """真实持仓代码：必须每轮必扫，不能被成交额排名挤掉。"""
+        try:
+            from .trading import manager
+            return {p["code"] for p in manager.list_positions("live") if p["num"] > 0}
+        except Exception as exc:
+            log.warning("读取持仓失败，本轮扫描不含持仓优先：%s", exc)
+            return set()
+
+    def _scan_pool(self, spot: pd.DataFrame):
+        """构造扫描池：持仓优先 + 全市场轮转窗口。
+
+        旧实现固定 head(20)，覆盖率仅 6%，持仓不在成交额前20就完全不被监控。
+        现在持仓必进，剩余名额按成交额排序后滑动轮转，多轮覆盖全市场。
+
+        返回:
+            (池 DataFrame, 全市场只数, 持仓命中只数)。
+        """
+        total = int(len(spot))
+        held_codes = self._holdings_codes()
+        held = spot[spot["code"].isin(held_codes)]
+        rest = spot[~spot["code"].isin(held_codes)]
+        quota = max(0, SCAN_POOL_SIZE - len(held))
+        if len(rest) <= quota:
+            window = rest
+        else:
+            start = self._rotate % len(rest)
+            # 环形取窗：尾段不足时从头补齐，保证每轮名额用满
+            window = pd.concat([rest.iloc[start:], rest.iloc[:start]]).head(quota)
+            self._rotate = (self._rotate + ROTATE_STEP) % len(rest)
+        pool = pd.concat([held, window]).drop_duplicates(subset="code")
+        return pool, total, int(len(held))
+
+    def scan_stats(self) -> dict:
+        """本轮扫描的健康度（供 /api/overview 展示，失败不再静默）。"""
+        with self._lock:
+            return {"total": self._scan_total, "failed": self._scan_failed,
+                    "pool_size": self._pool_size, "universe": self._universe,
+                    "holdings_scanned": self._held_scanned,
+                    "last_scan": self.last_scan, "scanning": self.scanning,
+                    "error": self.error}
+
+    def try_begin_scan(self) -> bool:
+        """原子占用扫描标志；已被占用返回 False（供手动触发接口做 CAS）。"""
+        with self._scan_lock:
+            if self.scanning:
+                return False
+            self.scanning = True
+            return True
+
+    def start_scan_async(self) -> bool:
+        """原子占位后在后台线程扫描，避免接口先判 scanning 再起线程的竞态。"""
+        if not self.try_begin_scan():
+            return False
+        threading.Thread(target=self._scan_locked, daemon=True, name="alert-scan").start()
+        return True
+
     def scan_once(self):
-        if self.scanning:
+        if not self.try_begin_scan():
             return
-        self.scanning = True
+        self._scan_locked()
+
+    def _scan_locked(self):
+        """执行一轮扫描（调用方必须已持有 scanning 标志）。"""
         started = time.time()
         pushed_before = self._pushed
+        failed = 0
         try:
-            spot = fetch_bond_spot().head(TOP_N)
+            spot = fetch_bond_spot()
+            pool, universe, held_n = self._scan_pool(spot)
             try:
                 comp_map = fetch_comparison().set_index("code").to_dict("index")
-            except Exception:
+            except Exception as exc:
+                log.warning("比价表获取失败，本轮跳过股债联动类预警：%s", exc)
                 comp_map = {}
-            with ThreadPoolExecutor(max_workers=6) as pool:
-                futs = [pool.submit(self._scan_bond, r, comp_map) for _, r in spot.iterrows()]
-                for fut in futs:
-                    for item in fut.result():
-                        self._push(*item)
+            # 大盘日线每轮取一次，传给所有标的，保证与回测的大盘过滤同口径
+            try:
+                from .bonds import fetch_index_daily
+                idx_daily = (fetch_index_daily("000001"), fetch_index_daily("399006"))
+            except Exception as exc:
+                log.warning("大盘日线获取失败，本轮预警不带大盘日线过滤（与回测口径出现偏差）：%s", exc)
+                idx_daily = None
+            with ThreadPoolExecutor(max_workers=6) as pool_exec:
+                futs = {pool_exec.submit(self._scan_bond, r, comp_map, idx_daily): str(r["code"])
+                        for _, r in pool.iterrows()}
+                for fut, code in futs.items():
+                    try:
+                        items = fut.result(timeout=SCAN_BOND_TIMEOUT)
+                    except Exception as exc:
+                        failed += 1
+                        log.warning("扫描 %s 超时或异常，已跳过：%s", code, exc)
+                        continue
+                    for item in items:
+                        self.push(*item)
             self.last_scan = datetime.now().strftime("%H:%M:%S")
-            self.error = None
-            # 仅在有新预警时归档扫描快照，避免每 60 秒写一条无意义的文档
+            with self._lock:
+                self._scan_total = int(len(pool))
+                self._scan_failed = failed
+                self._pool_size = int(len(pool))
+                self._universe = universe
+                self._held_scanned = held_n
+            # 失败率过高时不能报「一切正常」：数据源挂了却显示绿灯是最危险的静默故障
+            if failed and failed >= max(1, len(pool) // 2):
+                self.error = f"本轮 {len(pool)} 只中 {failed} 只扫描失败，预警可能不完整，请检查数据源"
+                log.error(self.error)
+            else:
+                self.error = None
             new_alerts = self._pushed - pushed_before
             if new_alerts > 0:
                 docstore.insert_scan_snapshot({
                     "ts": datetime.now().isoformat(timespec="seconds"),
-                    "scanned": int(len(spot)),
+                    "scanned": int(len(pool)),
+                    "universe": universe,
+                    "holdings_scanned": held_n,
+                    "failed": failed,
                     "new_alerts": int(new_alerts),
                     "duration_ms": int((time.time() - started) * 1000),
                 })
         finally:
-            self.scanning = False
+            with self._scan_lock:
+                self.scanning = False
 
     def list_alerts(self):
         with self._lock:

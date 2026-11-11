@@ -7,6 +7,7 @@
     POST /credentials        保存资金账号与交易密码（密码 DPAPI 加密落库）
     POST /login              用已保存凭据自动登录交易
     POST /sync               同步数据，body.target = all|account|positions|orders|deals
+    POST /cancel-orders      撤销全部在途委托（全撤A+是(Y)+双重读回验证）
     GET  /positions          本地持仓（含现价重算盈亏）
     GET  /account            最近一次资金快照
     GET  /orders             当日委托
@@ -33,16 +34,7 @@ log = get_logger("em_api")
 _SNAPSHOT_RE = re.compile(r"^\d{8}_\d{6}_\d{3}\.png$")
 
 
-def _err(message, code: int = 400):
-    """统一的错误返回格式。
-
-    参数:
-        message: 面向用户的中文描述。
-        code: HTTP 状态码。
-    返回:
-        (json, status) 元组。
-    """
-    return jsonify({"ok": False, "error": str(message)}), code
+from .http import error_response as _err
 
 
 @bp.get("/status")
@@ -106,6 +98,16 @@ def credentials():
         return _err(f"保存交易凭据失败：{exc}", 500)
 
 
+@bp.delete("/credentials")
+def credentials_delete():
+    """清除已保存的资金账号与交易密码密文（D10），并关闭自动登录。"""
+    try:
+        return jsonify(em_sync.clear_credentials())
+    except Exception as exc:
+        log.exception("清除凭据失败")
+        return _err(f"清除凭据失败：{exc}", 500)
+
+
 @bp.post("/login")
 def login():
     """使用已保存的凭据自动登录交易（行情登录由客户端自动完成）。"""
@@ -119,6 +121,32 @@ def login():
     except Exception as exc:
         log.exception("自动登录失败")
         return _err(f"自动登录失败：{exc}", 500)
+
+
+@bp.get("/pending-orders")
+def pending_orders_api():
+    """在途委托 + 冻结估算（含挂单时长 age_minutes，A2.7）。"""
+    try:
+        return jsonify({"ok": True, **em_sync.pending_orders()})
+    except Exception as exc:
+        log.exception("读取在途委托失败")
+        return _err(f"读取在途委托失败：{exc}", 500)
+
+
+@bp.post("/cancel-orders")
+def cancel_orders():
+    """撤销全部在途委托（A2.7）。
+
+    走实测链路：撤单页 → 全撤A → 是(Y) → 双重读回验证；每步 fail-closed，
+    任何一步读不到预期立即停止并交人工。请求体可传 {scope:"all"}（当前仅全撤）。
+    """
+    try:
+        return jsonify(em_sync.cancel_all_orders())
+    except RuntimeError as exc:
+        return _err(exc)
+    except Exception as exc:
+        log.exception("撤销在途委托失败")
+        return _err(f"撤销在途委托失败：{exc}", 500)
 
 
 @bp.post("/sync")

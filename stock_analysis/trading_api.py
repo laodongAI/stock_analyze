@@ -1,13 +1,13 @@
 """交易相关 HTTP API（Blueprint，由 app.py 注册）。"""
 from flask import Blueprint, jsonify, request
 
+from .http import error_response as _err
+from .log import get_logger
 from .trading import manager
 
+log = get_logger("trading_api")
+
 bp = Blueprint("trade", __name__, url_prefix="/api/trade")
-
-
-def _err(e, code=400):
-    return jsonify({"error": str(e)}), code
 
 
 @bp.get("/status")
@@ -20,6 +20,7 @@ def connect():
     try:
         return jsonify(manager.client.connect())
     except Exception as e:
+        log.exception("交易客户端连接失败")
         return _err(e, 500)
 
 
@@ -36,6 +37,23 @@ def set_mode():
         return _err(e)
 
 
+@bp.post("/estimate")
+def estimate():
+    """下单前估算（D3）：现价/折算张数/金额/费用，供确认弹窗展示。"""
+    body = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"ok": True, **manager.estimate(
+            str(body.get("side", "buy")),
+            str(body.get("code", "")).strip(),
+            str(body.get("ratio", "1/4")),
+            int(body["num"]) if body.get("num") else None)})
+    except ValueError as e:
+        return _err(e)
+    except Exception as e:
+        log.exception("估算失败 side=%s code=%s", body.get("side"), body.get("code"))
+        return _err(f"估算失败：{e}", 500)
+
+
 @bp.post("/order")
 def order():
     req = request.get_json()
@@ -45,8 +63,11 @@ def order():
         return jsonify(manager.place_order(req.get("side"), str(req.get("code", "")).strip(),
                                            str(req.get("ratio", "1/4"))))
     except ValueError as e:
+        log.warning("下单被拒绝：%s %s %s -> %s", req.get("side"), req.get("code"), req.get("ratio"), e)
         return _err(e)
     except Exception as e:
+        log.exception("下单执行异常 side=%s code=%s ratio=%s mode=%s",
+                      req.get("side"), req.get("code"), req.get("ratio"), manager.mode)
         return _err(f"下单失败：{e}", 500)
 
 

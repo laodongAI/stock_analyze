@@ -243,11 +243,12 @@ def save_snapshot(img=None) -> str:
     """保存面板截图到 data_cache/em_snapshots。
 
     参数:
-        img: PIL 图片；不传则现场截图。
+        img: PIL 图片；不传则现场截图（后台 PrintWindow，不抢焦点）。
     返回:
         截图文件名（不含目录）。
     """
     if img is None:
+        # 默认后台截图：面板可被遮挡，不再把用户的焦点抢到客户端
         img, _rect = em_client.capture_pane()
     os.makedirs(SNAPSHOT_DIR, exist_ok=True)
     name = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3] + ".png"
@@ -265,7 +266,12 @@ def save_snapshot(img=None) -> str:
 
 
 def _ocr_pane(check_login: bool = True):
-    """截取面板并 OCR，返回 (items, 截图文件名)。
+    """截取面板并 OCR，返回 (items, 截图文件名, 原图)。
+
+    截图走后台 PrintWindow（不抢焦点、面板可被遮挡）；调用方此前的
+    click_tab/click_pane 点击仍会短暂置前——点击无法后台化。
+    A/B 实测（2026-11-09）：后台截图与置前截图的 OCR 质量一致。
+    原图随 items 一并返回，供表格解析做漏识表头的放大二次 OCR 回补。
 
     参数:
         check_login: 是否校验“已登录”，未登录直接抛错，避免同步到空表。
@@ -275,7 +281,7 @@ def _ocr_pane(check_login: bool = True):
     if check_login and ("交易密码" in em_ocr.all_text(items)):
         raise RuntimeError("交易未登录，请先点击「自动登录」或在客户端按 F12 手动登录")
     name = save_snapshot(img)
-    return items, name
+    return items, name, img
 
 
 def _price_map() -> dict:
@@ -327,9 +333,9 @@ def sync_positions() -> dict:
     """
     with em_client.gui_session("同步持仓"):
         em_client.click_tab("position")
-        items, snap = _ocr_pane()
+        items, snap, img = _ocr_pane()
         text = _check_pane_text(items, ("资金持仓", "证券代码", "持仓数量", "当前持仓"), "资金持仓")
-        rows = em_ocr.parse_positions(items)
+        rows = em_ocr.parse_positions(items, img)
         if not rows and not any(m in text for m in _EMPTY_MARKERS):
             raise RuntimeError("持仓页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
                                "本次不落库，本地保留上次同步结果")
@@ -406,9 +412,10 @@ def _sync_records(kind: str) -> dict:
     label = "委托" if kind == "order" else "成交"
     with em_client.gui_session(f"同步当日{label}"):
         em_client.click_tab(kind)
-        items, snap = _ocr_pane()
+        items, snap, img = _ocr_pane()
         text = _check_pane_text(items, (f"当日{label}", "委托编号", "成交编号", "证券代码"), f"当日{label}")
-        rows = em_ocr.parse_orders(items) if kind == "order" else em_ocr.parse_deals(items)
+        rows = (em_ocr.parse_orders(items, img) if kind == "order"
+                else em_ocr.parse_deals(items, img))
         if not rows and not any(m in text for m in _EMPTY_MARKERS):
             raise RuntimeError(f"当日{label}页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
                                f"本次不落库，保留上次同步结果")
@@ -456,13 +463,13 @@ def sync_account() -> dict:
     with em_client.gui_session("同步资金"):
         # 1) 资金信息按钮只在资金持仓页签存在，先切页签
         em_client.click_tab("position")
-        items, snap = _ocr_pane()
+        items, snap, _img = _ocr_pane()
         text = em_ocr.all_text(items)
         if "总资产" not in text:
             # 2) 「显示资金信息」是开关按钮：当前未展开才点击，避免点两次又关掉
             em_client.click_pane(*em_client.FUND_TOGGLE_XY)
             time.sleep(0.8)
-            items, snap = _ocr_pane()
+            items, snap, _img = _ocr_pane()
 
         metrics = em_ocr.pick_metrics(items, {"total": "总资产", "avail": "可用",
                                               "market_value": "总市值"})
@@ -498,6 +505,122 @@ def sync_account() -> dict:
                       "(SELECT ts FROM em_account ORDER BY ts DESC LIMIT 500)")
         _log_sync("account", True, "同步资金信息成功")
         return {"ok": True, "snapshot": snap, "metrics": metrics, "ts": ts, "as_of": ts}
+
+
+# ---------------- 撤销全部在途委托（A2.7，2026-11-10 实测链路） ----------------
+# 交互事实（2026-11-10 00:31 撤单 14729 实测）：
+#   - 指令 22 在交易面板打开撤单页：工具栏「撤单C/全撤A/撤买/撤卖/C+刷新」，
+#     表格行首是勾选框；「全撤A」= 撤销全部可撤委托；
+#   - 点全撤A → 弹「您确定要撤销这笔委托吗？」确认框（按钮是(Y)/否(N)，
+#     另有「撤单后继续买入」选项——保持不勾）；
+#   - 撤单成功后刷新撤单页显示「暂无撤单数据」。
+# 安全设计（与旧项目「22+三连回车全撤」的区别）：每一步 OCR/读回校验，
+# 读不到预期立即停止；绝不盲发回车；撤后双重验证（撤单页 + 当日委托读回）。
+
+# 撤单页工具栏/表格区坐标（交易面板 1214x552 基准，OCR 定位优先，坐标兜底）
+CANCEL_TOOLBAR_REFRESH_XY = (563, 66)
+
+
+def cancel_all_orders() -> dict:
+    """撤销全部在途（可撤）委托——走「撤单页 → 全撤A → 是(Y) → 双重读回验证」。
+
+    返回:
+        {ok, cancelled, remaining, msg, orders_before}。
+        ok 判据：撤单页显示「暂无撤单数据」且当日委托读回无未终态单。
+    """
+    before = pending_orders()
+    if not before["orders"]:
+        return {"ok": True, "cancelled": 0, "remaining": 0,
+                "msg": "当前无在途委托，无需撤销", "orders_before": []}
+
+    import pyautogui
+
+    with em_client.gui_session("撤销全部在途委托"):
+        pane = em_client.open_trade_pane()
+        # 1) 指令 22 打开撤单页（send_hotkey 会在主窗口发键盘精灵指令）
+        r = em_client.send_hotkey("22")
+        if not r.get("ok"):
+            raise RuntimeError(r.get("msg", "打开撤单界面失败"))
+        time.sleep(1.5)
+
+        # 2) OCR 定位工具栏「全撤A」按钮（按文本定位，布局变化也稳）
+        em_client.focus_window(pane)
+        img = em_client.print_window_capture(pane)
+        items = em_ocr.ocr(img)
+        text = em_ocr.all_text(items)
+        if "暂无撤单数据" in text:
+            _log_sync("cancel", True, "撤单页无在途委托（可能已被手动撤销）")
+            return {"ok": True, "cancelled": 0, "remaining": 0,
+                    "msg": "撤单页已无在途委托（可能刚被手动撤销），本次未执行",
+                    "orders_before": [o["code"] for o in before["orders"]]}
+        btn = next((it for it in items if "全撤" in it["text"]
+                    and it["y"] < 110), None)      # 工具栏区域（表格上方）
+        if btn is None:
+            raise RuntimeError("撤单页未找到「全撤A」按钮（OCR 未识别），已停止；"
+                               "请到客户端手动撤单")
+        rect = em_client.pane_rect(pane)
+        pyautogui.click(rect[0] + int(btn["x"]), rect[1] + int(btn["y"]))
+        time.sleep(1.2)
+
+        # 3) 确认弹窗：读文本必须像撤单确认，点「是(Y)」；「撤单后继续买入」保持不勾
+        confirm = em_client.find_confirm_dialog(timeout=4.0)
+        if confirm is None:
+            raise RuntimeError("点击全撤后未出现确认弹窗，已停止；请到客户端核对")
+        from pywinauto.application import Application
+        app = Application(backend="uia").connect(handle=confirm)
+        dlg = app.window(handle=confirm)
+        texts, buttons = [], []
+        for child in dlg.descendants():
+            try:
+                t = child.window_text()
+            except Exception:
+                continue
+            if child.element_info.control_type == "Button":
+                buttons.append((t, child))
+            elif t and t != "提示":
+                texts.append(t)
+        dialog_text = " ".join(texts)[:200]
+        if "撤" not in dialog_text:
+            raise RuntimeError(f"确认弹窗文本异常（不含「撤」字）：{dialog_text}，已停止")
+        yes = next((b for t, b in buttons if t and t.startswith("是")), None)
+        if yes is None:
+            raise RuntimeError(f"确认弹窗无「是(Y)」按钮：{dialog_text}，已停止")
+        yes.click_input()
+        time.sleep(1.5)
+
+        # 4) 验证一：刷新撤单页，必须显示「暂无撤单数据」
+        em_client.focus_window(pane)
+        pyautogui.click(rect[0] + CANCEL_TOOLBAR_REFRESH_XY[0],
+                        rect[1] + CANCEL_TOOLBAR_REFRESH_XY[1])
+        time.sleep(1.2)
+        img2 = em_client.print_window_capture(pane)
+        text2 = em_ocr.all_text(em_ocr.ocr(img2))
+        if "暂无撤单数据" not in text2:
+            _log_sync("cancel", False, f"撤单后页面仍显示可撤数据：{text2[:80]}")
+            return {"ok": False, "cancelled": 0,
+                    "msg": "撤单指令已提交，但撤单页仍显示可撤数据，请到客户端人工核对",
+                    "orders_before": [o["code"] for o in before["orders"]]}
+
+    # 5) 验证二：当日委托读回，未终态单必须清零（读回失败如实返回待核对）
+    try:
+        sync_orders()
+        after = pending_orders()
+        remaining = len(after["orders"])
+    except Exception as exc:
+        _log_sync("cancel", False, f"撤单读回验证失败：{exc}")
+        return {"ok": False, "cancelled": len(before["orders"]), "remaining": None,
+                "msg": f"撤单页已确认清空，但委托读回失败（{exc}），请到客户端核对",
+                "orders_before": [o["code"] for o in before["orders"]]}
+    n = len(before["orders"])
+    if remaining:
+        _log_sync("cancel", False, f"撤单后仍有 {remaining} 笔在途")
+        return {"ok": False, "cancelled": n - remaining, "remaining": remaining,
+                "msg": f"部分撤单成功，仍有 {remaining} 笔在途，请到客户端核对",
+                "orders_before": [o["code"] for o in before["orders"]]}
+    _log_sync("cancel", True, f"撤销全部在途委托 {n} 笔")
+    return {"ok": True, "cancelled": n, "remaining": 0,
+            "msg": f"已撤销全部在途委托 {n} 笔（撤单页与当日委托双重验证通过）",
+            "orders_before": [o["code"] for o in before["orders"]]}
 
 
 # ---------------- 一键同步 ----------------

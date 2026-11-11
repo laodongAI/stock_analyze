@@ -1,12 +1,21 @@
 """akshare（东方财富接口）数据抓取 + 本地 CSV 缓存。"""
 import os
+import threading
 import time
 
 import akshare as ak
 import pandas as pd
 import requests
 
+from .log import get_logger
+
+log = get_logger("data")
+
 CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data_cache")
+
+# 单次数据源调用的硬超时（秒）：akshare 内部 requests 多数不带 timeout，
+# TCP 半死会长期挂住调用线程；超时后调用方立即失败，卡死的子线程为 daemon 随进程消亡
+FETCH_TIMEOUT = 30.0
 
 
 class _CodeIdMap(dict):
@@ -16,12 +25,20 @@ class _CodeIdMap(dict):
 
 
 def _patch_code_id_map():
-    import akshare.stock_feature.stock_hist_em as em
-    em.code_id_map_em = lambda: _CodeIdMap()
-    import akshare.stock.stock_ask_bid_em as ab
-    ab.__dict__["__code_id_map_em"] = lambda: _CodeIdMap()
-    import akshare.stock.stock_info_em as info
-    info.code_id_map_em = lambda: _CodeIdMap()
+    """给 akshare 的私有 code_id_map 打补丁（clist 分页上限收紧后的兜底）。
+
+    akshare 版本升级可能改名/移位：失败只告警降级，不让服务起不来（审计 C4）。
+    """
+    try:
+        import akshare.stock_feature.stock_hist_em as em
+        em.code_id_map_em = lambda: _CodeIdMap()
+        import akshare.stock.stock_ask_bid_em as ab
+        ab.__dict__["__code_id_map_em"] = lambda: _CodeIdMap()
+        import akshare.stock.stock_info_em as info
+        info.code_id_map_em = lambda: _CodeIdMap()
+        log.debug("akshare code_id_map 补丁已生效")
+    except Exception as exc:
+        log.warning("akshare code_id_map 补丁失败（版本不匹配时个股名称可能缺失，功能不受影响）：%s", exc)
 
 
 _patch_code_id_map()
@@ -44,30 +61,248 @@ def _normalize(df: pd.DataFrame, time_col: str) -> pd.DataFrame:
     return df
 
 
-def em_kline(secid: str, klt: str, fq: str = "1") -> pd.DataFrame:
-    """东财 push2his K线直连（全量历史）。klt: 101=日 102=周；fq: 1=前复权 0=不复权。"""
-    r = _retry(lambda: requests.get("https://push2his.eastmoney.com/api/qt/stock/kline/get", params={
-        "secid": secid, "ut": "fa5fd1943c7b386f172d6893dbfba10b",
+# 东财行情接口的 ut token：来自东财网页版公开参数（非鉴权凭据，全部页面共用）。
+# 按"实时列表 / 分时 / K线"三类收敛为常量，避免多处硬编码漂移（审计 C7）。
+UT_LIST = "bd1d9ddb04089700cf9c27f6f7426281"      # clist/ulist 实时行情列表
+UT_TRENDS = "fa5fd1943c7b386f172d6893dbfba10b"    # trends2 分时
+UT_KLINE = "7eea3edcaed734bea9cbfc24409ed989"     # stock/kline 历史K线
+
+# 主站会偶发直接重置连接（RemoteDisconnected），编号镜像与主站同源同数据。
+# 逐镜像回退，而不是在同一台死主机上重试三次（审计 C8）。
+EM_HIS_HOSTS = ("push2his.eastmoney.com", "1.push2his.eastmoney.com",
+                "7.push2his.eastmoney.com", "61.push2his.eastmoney.com")
+EM_LIST_HOSTS = ("80.push2.eastmoney.com", "push2.eastmoney.com", "16.push2.eastmoney.com")
+_EM_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+               "Referer": "https://quote.eastmoney.com/"}
+
+
+def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0) -> dict:
+    """东财接口多主机回退的公共实现（K线/分时/列表共用）。"""
+    last = None
+    for host in hosts:
+        try:
+            r = requests.get(f"https://{host}{path}", params=params,
+                             headers=_EM_HEADERS, timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        except Exception as exc:
+            last = exc
+            log.debug("东财 %s%s 失败，切换镜像：%s", host, path, exc)
+    raise last
+
+
+def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0", end: str = "20500000") -> pd.DataFrame:
+    """东财 push2his K线直连。klt: 1/5/15/30/60=分钟 101=日 102=周；fq: 1=前复权 0=不复权。
+
+    beg/end 为 YYYYMMDD 日期窗口（默认 "0"/"20500000" 取数据源全部可得历史）。
+    增量取数只用 beg/end：lmt 单独传会被忽略，smplmt 是"等距抽样"会把K线打散，两者都不可用。
+    """
+    j = em_get_json("/api/qt/stock/kline/get", params={
+        "secid": secid, "ut": UT_KLINE,
         "fields1": "f1,f2,f3,f4,f5,f6",
         "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
-        "klt": klt, "fqt": fq, "beg": "0", "end": "20500000"}, timeout=15))
-    klines = (r.json().get("data") or {}).get("klines") or []
+        "klt": klt, "fqt": fq, "beg": beg, "end": end})
+    klines = (j.get("data") or {}).get("klines") or []
     if not klines:
-        raise ValueError(f"东财K线无数据：secid={secid} klt={klt}")
+        raise ValueError(f"东财K线无数据：secid={secid} klt={klt} beg={beg} end={end}")
     time_col = "date" if klt in ("101", "102", "103") else "datetime"
     df = pd.DataFrame([k.split(",")[:6] for k in klines],
                       columns=[time_col, "open", "close", "high", "low", "volume"])
     return _normalize(df, time_col)
 
 
+def em_trends(secid: str, ndays: int = 5) -> pd.DataFrame:
+    """东财 1 分钟分时（trends2 只支持 ndays，不支持日期窗口，调用方自行裁剪）。"""
+    j = em_get_json("/api/qt/stock/trends2/get", params={
+        "fields1": "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13",
+        "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
+        "ut": UT_TRENDS, "iscr": "0", "ndays": str(ndays), "secid": secid})
+    trends = (j.get("data") or {}).get("trends") or []
+    if not trends:
+        raise ValueError(f"东财分时无数据：secid={secid}")
+    df = pd.DataFrame([t.split(",")[:6] for t in trends],
+                      columns=["datetime", "open", "close", "high", "low", "volume"])
+    return _normalize(df, "datetime")
+
+
+def stock_secid(symbol: str) -> str:
+    """正股 secid：沪/科创/沪市ETF 为 1.，深/创业板/北交所为 0.（不依赖 akshare 私有代码表）。"""
+    return ("1." if symbol.startswith(("6", "9", "5")) else "0.") + symbol
+
+
+def _call_bounded(fn, timeout: float = FETCH_TIMEOUT):
+    """带硬超时的同步调用：超时后调用方立刻拿到 TimeoutError。
+
+    实现：子线程执行 + join(timeout)。超时后子线程成为遗留 daemon 线程
+    （无法强杀），随进程退出回收——宁可泄漏一个卡死的读线程，也不挂死业务线程。
+    """
+    outcome = {}
+
+    def _run():
+        try:
+            outcome["value"] = fn()
+        except BaseException as exc:   # noqa: BLE001 - 原样转交调用方
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=_run, daemon=True, name="fetch-bounded")
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError(f"数据源调用超过 {timeout:.0f}s 未返回，已放弃本次尝试")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
+
+
 def _retry(fn, tries=3, wait=2):
     for i in range(tries):
         try:
-            return fn()
-        except Exception:
+            return _call_bounded(fn)
+        except Exception as exc:
             if i == tries - 1:
+                log.warning("数据源调用连续 %d 次失败，放弃：%s", tries, exc)
                 raise
+            log.debug("数据源调用第 %d 次失败，%.0fs 后重试：%s", i + 1, wait * (i + 1), exc)
             time.sleep(wait * (i + 1))
+
+
+# ---------------- 分钟线增量补缺（交易时段bar网格） ----------------
+_AM_OPEN = 9 * 60 + 30     # 09:30
+_PM_OPEN = 13 * 60         # 13:00
+_SESSION_MINUTES = 120     # 上午/下午各 120 分钟
+
+
+def _now() -> pd.Timestamp:
+    """当前时刻（集中一处，便于测试注入固定时间）。"""
+    return pd.Timestamp.now()
+
+
+def bar_grid(day, period_min: int) -> list[pd.Timestamp]:
+    """某交易日某周期的bar结束时间序列（东财口径，与本地沉淀逐根对齐）。
+
+    5/15/30/60 分钟：上午 09:30+kP、下午 13:00+kP（k=1..120/P），即 09:35..11:30 / 13:05..15:00；
+    1 分钟分时额外含 09:30 集合竞价根，下午从 13:01 起。
+    """
+    day = pd.Timestamp(day).normalize()
+    p = int(period_min)
+    n = _SESSION_MINUTES // p
+    out = []
+    for base, k0 in ((_AM_OPEN, 0 if p == 1 else 1), (_PM_OPEN, 1)):
+        out.extend(day + pd.Timedelta(minutes=base + k * p) for k in range(k0, n + 1))
+    return out
+
+
+def bars_per_day(period_min: int) -> int:
+    """每交易日bar根数：1分钟241、5分钟48、15分钟16、30分钟8、60分钟4。"""
+    n = _SESSION_MINUTES // int(period_min)
+    return (n + 1 if int(period_min) == 1 else n) + n
+
+
+def expected_last_bar(period_min: int, now=None) -> pd.Timestamp:
+    """本地沉淀"已完整"的判据：最近一个已收盘交易日的 15:00。
+
+    只比日期会把"当天只沉淀到 09:40"误判为完整，从而永久丢掉 09:45~15:00 的bar。
+    """
+    from . import store
+    now = pd.Timestamp(now) if now is not None else _now()
+    return pd.Timestamp(store.last_trading_day(now.to_pydatetime())) + pd.Timedelta(hours=15)
+
+
+def count_missing_bars(last_dt, period_min: int, now=None, cap: int | None = None) -> int:
+    """本地最后一根之后、到当前时刻为止应存在的bar根数（跨午休/跨日/节假日精确计数）。
+
+    含"进行中"的那一根（开始时间已到、结束时间未到），否则盘中永远刷不到最新bar。
+    cap：超过该根数立即返回，避免长时间停机后逐日空转。
+    """
+    from . import store
+    now = pd.Timestamp(now) if now is not None else _now()
+    last = pd.Timestamp(last_dt)
+    if now <= last:
+        return 0
+    delta = pd.Timedelta(minutes=int(period_min))
+    count = 0
+    day = last.normalize()
+    while day <= now.normalize():
+        if store.is_trading_day(day.date()):
+            for end in bar_grid(day, period_min):
+                if end > last and end - delta <= now:
+                    count += 1
+                    if cap is not None and count > cap:
+                        return count
+        day += pd.Timedelta(days=1)
+    return count
+
+
+def initial_beg_date(period_min: int, initial_bars: int, now=None) -> str:
+    """首拉窗口起点：回溯足够覆盖 initial_bars 根的交易日（东财只支持整日窗口，向上取整）。"""
+    from . import store
+    now = pd.Timestamp(now) if now is not None else _now()
+    need = max(1, -(-int(initial_bars) // bars_per_day(period_min)))
+    day = now.normalize()
+    found = 0
+    while True:
+        if store.is_trading_day(day.date()):
+            found += 1
+            if found >= need:
+                return day.strftime("%Y%m%d")
+        day -= pd.Timedelta(days=1)
+
+
+def accumulate_minute(asset: str, code: str, period: str, fetch_window, ttl_seconds: float | None = None):
+    """分钟线累计取数统一入口（正股/转债/指数共用，替代三份重复逻辑）。
+
+    参数:
+        fetch_window(beg, end): 取数函数，beg/end 为 YYYYMMDD（beg="0" 表示全量可得历史）。
+    行为:
+        1) 盘外且已完整沉淀到最近收盘 15:00 -> 直接读本地，不走网络；
+        2) 本地无数据 -> 按 FETCH_PARAMS.initial_bars 首拉；
+        3) 本地有数据 -> 对照"最后一根bar时间 vs 当前时间"算出缺口，只拉缺口所在日期窗口
+           （回看 overlap_bars 根，覆盖进行中的最后一根）；盘中即使无缺口也刷新最新bar；
+        4) 缺口超过 max_gap_bars -> 全量回补；
+        5) 抓取失败 -> 退回本地沉淀，无沉淀才抛错。
+    """
+    from . import store
+    from .config import FETCH_PARAMS
+
+    p = int(period)
+    seconds = FETCH_PARAMS.minute_ttl if ttl_seconds is None else ttl_seconds
+
+    def _run():
+        local = store.load_minute(asset, code, period)
+        now = _now()
+        last = None if local.empty else local["datetime"].max()
+        trading = store.is_trading_time(now.to_pydatetime())
+        if last is not None and not trading and last >= expected_last_bar(p, now):
+            return local
+        if last is None:
+            beg = initial_beg_date(p, FETCH_PARAMS.initial_bars, now)
+        else:
+            missing = count_missing_bars(last, p, now, cap=FETCH_PARAMS.max_gap_bars)
+            if missing <= 0 and not trading:
+                return local
+            beg = ("0" if missing > FETCH_PARAMS.max_gap_bars else
+                   (last - pd.Timedelta(minutes=p * FETCH_PARAMS.overlap_bars)).strftime("%Y%m%d"))
+        end = now.strftime("%Y%m%d")
+        try:
+            df = _normalize(fetch_window(beg, end), "datetime")
+        except Exception as exc:
+            if not local.empty:
+                log.warning("%s %s %s分钟 增量抓取失败（beg=%s），退回本地沉淀 %d 根：%s",
+                            asset, code, period, beg, len(local), exc)
+                return local
+            raise
+        if df.empty:
+            return local
+        if last is not None and df["datetime"].min() > last + pd.Timedelta(minutes=p):
+            log.warning("%s %s %s分钟 缺口无法回补：本地最后 %s，数据源最早 %s（源历史深度不足）",
+                        asset, code, period, last, df["datetime"].min())
+        df = df.copy()
+        df["date"] = df["datetime"].dt.normalize()
+        store.merge_minute(asset, code, period, df)
+        return store.load_minute(asset, code, period)
+
+    return store.ttl(f"{asset}_min_{code}_{period}", seconds, _run)
 
 
 def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFrame:
@@ -83,24 +318,19 @@ def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFra
 
 
 def fetch_minute(symbol: str, period: str = "15") -> pd.DataFrame:
-    """东财分钟线：交易时段实时抓取并沉淀本地；非交易时段/失败读本地沉淀。"""
-    from . import store
+    """正股分钟线：按所选周期取数，本地沉淀 + 缺口精确回补（见 accumulate_minute）。
 
-    def _fetch():
-        local = store.load_minute("stock", symbol, period)
-        if not store.is_trading_time() and len(local) and local["datetime"].max().date() >= store.last_trading_day():
-            return local
-        try:
-            raw = _retry(lambda: ak.stock_zh_a_hist_min_em(symbol=symbol, period=period, adjust="qfq"))
-            df = _normalize(raw, "datetime")
-            df["date"] = df["datetime"].dt.normalize()
-            store.merge_minute("stock", symbol, period, df)
-            return store.load_minute("stock", symbol, period)
-        except Exception:
-            if len(local):
-                return local
-            raise
-    return store.ttl(f"stock_min_{symbol}_{period}", 10, _fetch)
+    不再走 akshare 分钟接口——它固定 beg=0 拉全量再本地切片，既无法增量也依赖私有代码表补丁。
+    """
+    secid = stock_secid(symbol)
+
+    def _window(beg: str, end: str) -> pd.DataFrame:
+        if period == "1":
+            df = em_trends(secid)
+            return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
+        return em_kline(secid, str(period), fq="1", beg=beg, end=end)
+
+    return accumulate_minute("stock", symbol, period, _window)
 
 
 def fetch_index_daily(start: str, end: str, use_cache=True) -> pd.DataFrame:
@@ -123,8 +353,7 @@ def fetch_stock_kline(symbol: str, period: str) -> pd.DataFrame:
         return resample_minute_from5(fetch_minute(symbol, "5"), int(period))
     if period in ("daily", "weekly"):
         from .store import ttl as _ttl
-        secid = ("1." if symbol.startswith(("6", "9", "5")) else "0.") + symbol
-        daily = _ttl(f"stock_kl_{symbol}_daily", 60, lambda: em_kline(secid, "101"))
+        daily = _ttl(f"stock_kl_{symbol}_daily", 60, lambda: em_kline(stock_secid(symbol), "101"))
         if period == "daily":
             return daily
         return _ttl(f"stock_kl_{symbol}_weekly", 60, lambda: resample_weekly(daily))

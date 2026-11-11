@@ -301,7 +301,9 @@ def _start_redis() -> dict:
     proc = subprocess.Popen(args, cwd=REDIS_HOME, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             creationflags=flags, close_fds=True)
     ready = _wait_ready(REDIS_PORT, proc, START_TIMEOUT)
-    cache.reset()
+    # 仅在缓存此前不可用时重置连接（审计 B8）：Redis 本就健康时反复 reset
+    # 会丢连接池并触发上千次无意义重连
+    cache.reset_if_was_down()
     if ready:
         return {"ok": True, "message": "Redis 启动成功"}
     # 未就绪时读取 Redis 自身日志末尾，给出可读原因（例如端口占用、配置错误）
@@ -599,6 +601,34 @@ def autostart_state() -> dict:
             "interval_sec": SUPERVISOR_INTERVAL, "services": items}
 
 
+def _audit(action: str, result: dict) -> None:
+    """启停/运维操作审计：先落 SQLite（被停的可能正是 MongoDB），Mongo 仅补充。
+
+    旧实现直接写 Mongo 审计：停止 MongoDB 的操作写进「正被停止的库」必然丢失
+    （审计 B15）。SQLite 是本机永远在场的兜底，Mongo 可用时的副本只用于查询便利。
+    """
+    import json as _json
+    from datetime import datetime as _dt
+
+    try:
+        with store.connect() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS ops_audit(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, action TEXT,
+              ok INTEGER, detail TEXT)""")
+            c.execute("INSERT INTO ops_audit(ts,action,ok,detail) VALUES (?,?,?,?)",
+                      (_dt.now().strftime("%Y-%m-%d %H:%M:%S"), action,
+                       1 if result.get("ok") else 0,
+                       _json.dumps(result, ensure_ascii=False, default=str)[:800]))
+            c.commit()
+    except Exception as exc:
+        log.warning("启停审计写 SQLite 失败 action=%s：%s", action, exc)
+    # Mongo 副本：best-effort，失败不影响主流程
+    try:
+        docstore.insert_audit(action, result)
+    except Exception:
+        pass
+
+
 def start(name: str) -> dict:
     """启动指定服务。
 
@@ -621,7 +651,7 @@ def start(name: str) -> dict:
                 st["next_try"] = 0.0
             st["last_msg"] = result.get("message", "")
         # 启停属于敏感操作，写入 MongoDB 审计（Mongo 自己刚启动时可能尚未就绪，失败无妨）
-        docstore.insert_audit(f"ops.start.{name}", result)
+        _audit(f"ops.start.{name}", result)
         log.info("启动服务 %s 结果：%s", name, result)
         result["status"] = status(name)
         return result
@@ -645,7 +675,7 @@ def stop(name: str) -> dict:
             with _auto_lock:
                 _auto_state[name]["disabled"] = True
                 _auto_state[name]["last_msg"] = "已手动停止，自动拉起暂停"
-        docstore.insert_audit(f"ops.stop.{name}", result)
+        _audit(f"ops.stop.{name}", result)
         log.info("停止服务 %s 结果：%s", name, result)
         result["status"] = status(name)
         return result

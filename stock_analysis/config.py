@@ -1,4 +1,31 @@
-from dataclasses import dataclass, field
+import os
+from dataclasses import dataclass
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ[name]))
+    except (KeyError, ValueError):
+        return default
+
+
+@dataclass(frozen=True)
+class FetchParams:
+    """分钟线抓取参数（环境变量可覆盖，无需改代码）。
+
+    initial_bars 是首拉目标根数：东财 beg/end 只支持整日窗口，实际按交易日向上取整，
+    因此落库根数会略多于该值。调大它可加深新标的的历史（信号需要 breakout_window 根）。
+    """
+    initial_bars: int = 100      # 本地无沉淀时首拉的目标K线根数
+    overlap_bars: int = 2        # 增量抓取回看根数：覆盖"进行中"的最后一根，防边界抖动
+    max_gap_bars: int = 2000     # 缺口超过此根数改走全量回补（beg=0）
+    minute_ttl: int = 10         # 分钟线缓存秒数
+
+
+FETCH_PARAMS = FetchParams(initial_bars=_env_int("STOCK_FETCH_INITIAL_BARS", 100),
+                           overlap_bars=_env_int("STOCK_FETCH_OVERLAP_BARS", 2),
+                           max_gap_bars=_env_int("STOCK_FETCH_MAX_GAP_BARS", 2000),
+                           minute_ttl=_env_int("STOCK_FETCH_MINUTE_TTL", 10))
 
 
 @dataclass
@@ -21,8 +48,9 @@ class SignalParams:
     mkt_turn_filter: bool = True       # 拐点信号是否要求大盘同周期 MACD 同向（实证显著提升胜率）
 
 
-@dataclass
+@dataclass(frozen=True)
 class CostParams:
+    """交易成本参数（不可变：默认实例被共享引用，冻结防止调用方意外改写全局口径）。"""
     commission: float = 0.00025        # 佣金 万2.5（双边）
     stamp_tax_sell: float = 0.0005     # 印花税 万5（仅卖出）
     slippage: float = 0.001            # 滑点 0.1%

@@ -113,6 +113,18 @@ def _safe_insert(collection: str, doc: dict) -> bool:
         return False
 
 
+def ping() -> bool:
+    """MongoDB 健康探测（供 /health；不可用属降级而非致命）。"""
+    try:
+        db = _get_db()
+        if db is None:
+            return False
+        db.client.admin.command("ping")
+        return True
+    except Exception:
+        return False
+
+
 def insert_alert(alert: dict) -> bool:
     """归档一条预警。
 

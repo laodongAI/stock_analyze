@@ -17,6 +17,7 @@
 """
 import ctypes
 import os
+import re
 import subprocess
 import threading
 import time
@@ -24,9 +25,10 @@ from contextlib import contextmanager
 
 import win32con
 import win32gui
-from PIL import ImageGrab
+import win32ui
+from PIL import Image, ImageGrab
 
-from . import em_ocr
+from . import em_cdp, em_ocr
 from .log import get_logger
 
 # 模块日志器
@@ -131,6 +133,27 @@ def ensure_dpi_aware():
 ensure_dpi_aware()
 
 
+def _system_dpi_scale() -> float:
+    """系统 DPI 缩放系数（1.0=100%，1.25=125%，1.5=150%…）。
+
+    用途：窗口「尺寸阈值」判定（闪屏/登录框/面板的最小最大像素）必须按物理
+    像素缩放，否则 125%/150% 屏幕上登录框会被误判成闪屏、验证窗会超出上限。
+    坐标点击不受此影响（_scaled 按实际窗口尺寸换算）。
+    """
+    try:
+        return ctypes.windll.shcore.GetScaleFactorForDevice(0) / 100.0
+    except Exception:
+        try:
+            return ctypes.windll.user32.GetDpiForSystem() / 96.0
+        except Exception:
+            return 1.0
+
+
+# 导入时评估一次（DPI 设置运行中极少变化；进程本身 per-monitor aware，
+# GetWindowRect 返回物理像素，所有阈值按此系数换算）
+DPI_SCALE = _system_dpi_scale()
+
+
 def _window_area(hwnd) -> int:
     """返回窗口面积（用于同名窗口里挑出真正的主窗口）。"""
     try:
@@ -157,7 +180,8 @@ def find_main_hwnd():
         if not win32gui.IsWindowVisible(hwnd) or win32gui.GetWindowText(hwnd) != CLIENT_TITLE:
             return True
         left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-        if (right - left) >= MAIN_MIN_W and (bottom - top) >= MAIN_MIN_H:
+        if ((right - left) >= MAIN_MIN_W * DPI_SCALE
+                and (bottom - top) >= MAIN_MIN_H * DPI_SCALE):
             found.append(hwnd)
         return True
 
@@ -189,7 +213,8 @@ def _is_trade_pane(hwnd) -> bool:
     if win32gui.GetClassName(hwnd) != "#32770":
         return False
     left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-    return (right - left) >= PANE_MIN_W and (bottom - top) >= PANE_MIN_H
+    return ((right - left) >= PANE_MIN_W * DPI_SCALE
+            and (bottom - top) >= PANE_MIN_H * DPI_SCALE)
 
 
 def find_trade_pane(main_hwnd=None):
@@ -233,6 +258,51 @@ def pane_rect(pane_hwnd) -> tuple:
     """取交易面板的屏幕坐标（含边框），格式 (left, top, right, bottom)。"""
     left, top, right, bottom = win32gui.GetWindowRect(pane_hwnd)
     return int(left), int(top), int(right), int(bottom)
+
+
+# PrintWindow 标志：允许捕获 Direct2D/DirectUI 自绘内容（不带它只能截到标题栏）
+PW_RENDERFULLCONTENT = 0x00000002
+
+
+def print_window_capture(hwnd):
+    """后台截取指定窗口的画面（PrintWindow，不需要窗口可见或置前）。
+
+    实测（2026-11-09 A/B 对照）：交易面板被主窗口完全遮挡时，本方式与
+    「置前 + 屏幕截图」的 OCR 质量一致（表头命中 9/10、持仓代码检出完全相同），
+    因此同步持仓/资金/状态轮询可以用它做到不抢用户焦点。
+
+    参数:
+        hwnd: 目标窗口句柄。
+    返回:
+        PIL.Image；窗口暂不可渲染（正在销毁/尺寸为 0）时返回 None，调用方回退。
+    """
+    left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+    width, height = right - left, bottom - top
+    if width <= 0 or height <= 0:
+        return None
+    hwnd_dc = win32gui.GetWindowDC(hwnd)
+    try:
+        mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
+        save_dc = mfc_dc.CreateCompatibleDC()
+        bitmap = win32ui.CreateBitmap()
+        bitmap.CreateCompatibleBitmap(mfc_dc, width, height)
+        save_dc.SelectObject(bitmap)
+        rendered = ctypes.windll.user32.PrintWindow(hwnd, save_dc.GetSafeHdc(),
+                                                    PW_RENDERFULLCONTENT)
+        if rendered != 1:
+            save_dc.DeleteDC()
+            mfc_dc.DeleteDC()
+            win32gui.DeleteObject(bitmap.GetHandle())
+            return None
+        info = bitmap.GetInfo()
+        img = Image.frombuffer("RGB", (info["bmWidth"], info["bmHeight"]),
+                               bitmap.GetBitmapBits(True), "raw", "BGRX", 0, 1).copy()
+        save_dc.DeleteDC()
+        mfc_dc.DeleteDC()
+        win32gui.DeleteObject(bitmap.GetHandle())
+        return img
+    finally:
+        win32gui.ReleaseDC(hwnd, hwnd_dc)
 
 
 def _scaled(hwnd, x: int, y: int, base_w=BASE_W, base_h=BASE_H) -> tuple:
@@ -299,7 +369,7 @@ def find_boot_splash():
             return True
         left, top, right, bottom = win32gui.GetWindowRect(hwnd)
         w, h = right - left, bottom - top
-        if w < LOGIN_MIN_W and h < LOGIN_MIN_H:
+        if w < LOGIN_MIN_W * DPI_SCALE and h < LOGIN_MIN_H * DPI_SCALE:
             found.append(hwnd)
         return True
 
@@ -342,8 +412,10 @@ def find_login_dialog():
             return True
         left, top, right, bottom = win32gui.GetWindowRect(hwnd)
         width, height = right - left, bottom - top
-        # 下限 LOGIN_MIN_W/H 用来排除 480x310 的启动闪屏；上限保证明显小于交易面板
-        if LOGIN_MIN_W <= width <= 820 and LOGIN_MIN_H <= height <= 520:
+        # 下限排除启动闪屏；上限保证明显小于交易面板。阈值按 DPI 缩放：
+        # 125%/150% 屏幕上物理像素等比放大，不缩放会把登录框误判成闪屏
+        if (LOGIN_MIN_W * DPI_SCALE <= width <= 820 * DPI_SCALE
+                and LOGIN_MIN_H * DPI_SCALE <= height <= 520 * DPI_SCALE):
             found.append(hwnd)
         return True
 
@@ -441,13 +513,15 @@ def find_verify_dialog():
         (hwnd, 标题) 或 None。
     """
     for hwnd, title, w, h in _client_dialogs():
-        if not (240 <= w <= 620 and 140 <= h <= 440):
+        if not (240 * DPI_SCALE <= w <= 620 * DPI_SCALE
+                and 140 * DPI_SCALE <= h <= 440 * DPI_SCALE):
             continue
         try:
-            from PIL import ImageGrab
-
-            rect = pane_rect(hwnd)
-            img = ImageGrab.grab(bbox=rect, all_screens=True)
+            # 后台截图：验证窗常被主窗口盖住，屏幕截图会截到覆盖者的内容，
+            # 导致验证关键词漏判（自动化误以为没有验证窗而继续注入按键）
+            img = print_window_capture(hwnd)
+            if img is None:
+                img = ImageGrab.grab(bbox=pane_rect(hwnd), all_screens=True)
             text = em_ocr.all_text(em_ocr.ocr(img))
             if any(kw in text for kw in VERIFY_KEYWORDS):
                 log.error("检测到交易验证窗口：%r 文本片段=%s", title[:20], text[:60])
@@ -535,20 +609,30 @@ def open_trade_pane(timeout: float = 10.0):
     return hwnd
 
 
-def capture_pane(pane_hwnd=None, focus: bool = True):
+def capture_pane(pane_hwnd=None, focus: bool = False):
     """截取交易面板画面。
 
     参数:
         pane_hwnd: 面板句柄；不传则自动查找（未打开会尝试按 F12）。
-        focus: 是否先把交易面板置前（默认 True）。
+        focus: True=置前后屏幕截图（需要所见即所得、或 PrintWindow 不可用时）；
+            False=后台截图（PrintWindow，默认）：不抢焦点、面板可被其它窗口遮挡。
     返回:
         (PIL.Image, (left, top, right, bottom))。
     """
     with gui_session("面板截图"):
         pane = pane_hwnd or open_trade_pane()
-        if focus:
-            # 交易面板是独立顶层窗口，必须单独置前，否则会截到主窗口
-            focus_window(pane)
+        if not focus:
+            # 最小化时 PrintWindow 拿不到自绘内容：只能还原（还原会激活一次，不可避免）
+            if win32gui.IsIconic(pane):
+                win32gui.ShowWindow(pane, win32con.SW_RESTORE)
+                time.sleep(0.5)
+            img = print_window_capture(pane)
+            if img is not None:
+                log.debug("后台截图完成 rect=%s size=%s", pane_rect(pane), img.size)
+                return img, pane_rect(pane)
+            log.warning("PrintWindow 后台截图失败，回退置前屏幕截图")
+        # 交易面板是独立顶层窗口，置前路径必须单独置前，否则会截到主窗口
+        focus_window(pane)
         rect = pane_rect(pane)
         # all_screens=True 才能截到位于副屏（负坐标）的窗口
         img = ImageGrab.grab(bbox=rect, all_screens=True)
@@ -696,6 +780,24 @@ def auto_login(account: str, password: str, timeout: float = 40.0) -> dict:
         kind, hwnd = open_trade_ui()
         # 输入坐标前清掉面板上可能盖着的提示框，避免点击/输入落在提示框里
         dismiss_notice_popups()
+
+        def _ensure_foreground():
+            """密码注入前的强制前台校验（审计 A3.5）。
+
+            置前失败还继续打字 = 交易密码可能被输入到其它窗口，属于不可接受的
+            安全风险；两次置前都失败就中止自动登录，交人工按 F12 登录。
+            """
+            import win32gui as _wg
+            for _attempt in range(2):
+                focus_window(hwnd)
+                time.sleep(0.3)
+                if _wg.GetForegroundWindow() == hwnd:
+                    return
+            raise RuntimeError("无法把交易登录窗口带到前台（可能被其它窗口抢占焦点），"
+                               "已中止自动登录以防止密码被输入到其它窗口；"
+                               "请在客户端按 F12 手动登录")
+
+        _ensure_foreground()
         if kind == "pane":
             state = detect_state(ttl=0)
             if state == "trade":
@@ -835,9 +937,12 @@ def launch_client(timeout: float = 45.0) -> dict:
                 stable_since = None
         return False
 
-    # 方式一：subprocess（带工作目录，独立进程组）
+    # 方式一：subprocess（带工作目录，独立进程组）。
+    # em_cdp.launch_args() 默认为空；仅显式设置 SA_CLIENT_CDP_PORT 时才带
+    # --remote-debugging-port 启动（诊断用，默认关闭以缩小攻击面，见 em_cdp 模块说明）
     try:
-        subprocess.Popen([CLIENT_EXE], cwd=os.path.dirname(CLIENT_EXE),
+        subprocess.Popen([CLIENT_EXE, *em_cdp.launch_args()],
+                         cwd=os.path.dirname(CLIENT_EXE),
                          creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     except Exception as exc:
         log.warning("subprocess 启动失败：%s，改用 ShellExecute", exc)
@@ -861,10 +966,16 @@ def launch_client(timeout: float = 45.0) -> dict:
 
 
 # ---------------- 键盘精灵快捷指令（行情主窗口直接输入+回车） ----------------
-# 指令来源：旧项目 handler/window_handler.py 实测（21/23/22）+ 东方财富终端公开快捷键表。
-# 白名单硬编码：接口层绝不透传任意输入，防止把指令当文本输入到行情界面造成误操作。
+# 指令来源：旧项目 handler/window_handler.py 实测（21/23/22）+ 客户端「交易快捷键说明」
+# 窗口（TradeHotKeyHelpDlg，2026-11-10 实录）。白名单硬编码：接口层绝不透传任意输入，
+# 防止把指令当文本输入到行情界面造成误操作。只收录「打开面板/页面」类指令，
+# 不收录任何一键执行类操作（如撤单三连回车）。
 HOTKEY_COMMANDS = {
     "21": "闪买面板", "23": "闪卖面板", "22": "撤单界面",
+    "24": "买入委托面板", "26": "卖出委托面板",
+    "222": "撤全部面板", "223": "撤买面板", "224": "撤卖面板",
+    "244": "市价买入面板", "266": "市价卖出面板",
+    "CC": "交易资金持仓", "C": "撤单",
     "61": "沪A涨幅排名", "63": "深A涨幅排名", "65": "沪债券排名", "66": "深债券排名",
     "67": "沪深A股涨幅排名", "301": "行业板块", "302": "概念板块", "303": "地区板块",
     "0": "全景图", "1": "上证A股行情",
@@ -924,3 +1035,247 @@ def open_cancel_ui() -> dict:
     界面打开后由用户自己确认全撤/逐笔撤。
     """
     return send_hotkey("22")
+
+
+# ---------------- 闪电交易面板（FlashTradeDlgDlg） ----------------
+# 2026-11-10 实测（关键架构结论）：
+#   - 指令 21/23 打开的闪电面板是**独立顶层对话框**（类名 FlashTradeDlgDlg，365x431），
+#     不在主窗口/交易面板的 UIA 树里——旧版按「主窗口 child_window('闪买')」找控件的
+#     路径在本版本全部失效；
+#   - 面板内部同样自绘（唯一子窗口 ContainerWnd_DC），UIA 读不到字段，
+#     字段校验/按钮定位统一走「PrintWindow 后台截图 + OCR」；
+#   - **自动带码链路**：主窗口处于某标的行情页时按 21/23，面板自动带出
+#     证券代码/名称/限价/可买(卖)数量——不再需要旧流程的键盘精灵手输代码，
+#     从根上消除「代码输错窗口」的风险；
+#   - 实测（118062，可用资金约1.83万）：1/4仓→20张、1/2仓→50张、全仓→110张、
+#     清空→数量为空；卖出面板布局与买入完全一致（可卖140张自动带出）。
+
+# 闪电面板窗口类名（标题与类名同名，且买卖面板共用此类名，方向靠 OCR 区分）
+FLASH_DLG_CLASS = "FlashTradeDlgDlg"
+# 面板基准尺寸（下列坐标在此尺寸下实测）
+FLASH_BASE_W, FLASH_BASE_H = 365, 431
+# 仓位按钮中心（与 RATIO 语义对应：1=全仓）
+FLASH_RATIO_XY = {"1": (62, 338), "1/2": (142, 338), "1/3": (221, 338), "1/4": (301, 338)}
+# 清空按钮 / 提交按钮（买入与卖出按钮位置相同）/ 右上角关闭 X
+FLASH_CLEAR_XY = (102, 386)
+FLASH_SUBMIT_XY = (263, 386)
+FLASH_CLOSE_XY = (352, 16)
+# 委托价格输入框中心（「买入价格/卖出价格」行右侧输入框，与限价委托下拉配套）
+FLASH_PRICE_XY = (185, 221)
+# 数量字段的 OCR 条带（y0, y1, x0, x1）：读「买入数量/卖出数量」右侧数值
+FLASH_QTY_BAND = (290, 312, 85, 250)
+# 价格字段的 OCR 条带（y0, y1, x0, x1）：读「买入价格/卖出价格」右侧数值
+FLASH_PRICE_BAND = (212, 232, 85, 280)
+# 面板出现轮询间隔
+FLASH_POLL_INTERVAL = 0.4
+
+
+def find_flash_dialog():
+    """查找打开中的闪电交易面板（顶层 FlashTradeDlgDlg 对话框）。
+
+    返回:
+        面板句柄 int；未打开返回 None。
+    """
+    found = []
+
+    def _enum(hwnd, _param):
+        if win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd) == FLASH_DLG_CLASS:
+            found.append(hwnd)
+        return True
+
+    win32gui.EnumWindows(_enum, None)
+    return found[0] if found else None
+
+
+def close_flash_dialog(hwnd=None) -> bool:
+    """关闭闪电面板（点右上角 X，等价手工关闭；无面板返回 False）。"""
+    import pyautogui
+
+    hwnd = hwnd or find_flash_dialog()
+    if not hwnd:
+        return False
+    with gui_session("关闭闪电面板"):
+        focus_window(hwnd)
+        left, top, _r, _b = pane_rect(hwnd)
+        sx, sy = _scaled(hwnd, *FLASH_CLOSE_XY, FLASH_BASE_W, FLASH_BASE_H)
+        pyautogui.click(left + sx, top + sy)
+        time.sleep(0.6)
+    return find_flash_dialog() is None
+
+
+def open_flash_dialog(side: str, code: str, timeout: float = 8.0):
+    """跳到标的行情页并打开闪电面板（面板自动带码，无需手输代码）。
+
+    流程：已有面板先关掉（避免旧代码残留）→ 主窗口输入 6 位代码+回车
+    （键盘精灵跳页）→ 输入 21/23+回车 → 轮询等待面板出现。
+
+    参数:
+        side: buy/sell。
+        code: 6 位证券代码。
+        timeout: 等待面板出现的秒数。
+    返回:
+        面板句柄 int。
+    异常:
+        RuntimeError: 主窗口不存在、代码非法或面板未出现。
+    """
+    import pyautogui
+
+    if side not in ("buy", "sell"):
+        raise ValueError("非法买卖方向")
+    if not re.fullmatch(r"\d{6}", str(code)):
+        raise ValueError("代码需为6位数字")
+    # 已开面板先关：面板只在打开瞬间从主窗口当前标的带码，复用旧面板会带出旧代码
+    close_flash_dialog()
+    main = find_main_hwnd()
+    if not main:
+        raise RuntimeError("东方财富客户端未运行：请先启动客户端")
+
+    with gui_session(f"打开闪电{'买' if side == 'buy' else '卖'}面板 {code}"):
+        focus_window(main)
+        time.sleep(0.2)
+        pyautogui.write(str(code), interval=0.06)
+        time.sleep(0.15)
+        pyautogui.press("enter")
+        time.sleep(1.2)          # 等行情页切换完成
+        pyautogui.write("21" if side == "buy" else "23", interval=0.08)
+        time.sleep(0.15)
+        pyautogui.press("enter")
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            time.sleep(FLASH_POLL_INTERVAL)
+            hwnd = find_flash_dialog()
+            if hwnd:
+                log.info("闪电面板已打开 side=%s code=%s hwnd=%s", side, code, hwnd)
+                return hwnd
+    raise RuntimeError("发送 21/23 后闪电面板未出现：请确认客户端交易已登录、"
+                       "主窗口处于行情界面后重试")
+
+
+def flash_capture(hwnd, focus: bool = False):
+    """截取闪电面板画面（默认 PrintWindow 后台截图，不抢焦点）。"""
+    if focus:
+        focus_window(hwnd)
+    img = print_window_capture(hwnd)
+    if img is None:                      # 最小化等场景回退置前截屏
+        focus_window(hwnd)
+        from PIL import ImageGrab
+        img = ImageGrab.grab(bbox=pane_rect(hwnd), all_screens=True)
+    return img
+
+
+def flash_read_text(hwnd):
+    """OCR 闪电面板全文（归一化），供方向/登录态/代码校验。"""
+    img = flash_capture(hwnd)
+    items = em_ocr.ocr(img)
+    return em_ocr.all_text(items), items
+
+
+def _flash_band_scale(hwnd) -> float:
+    """面板物理宽 / 基准宽：OCR 条带坐标按此换算（不同 DPI 屏幕下面板物理尺寸不同）。"""
+    _l, _t, r, b = pane_rect(hwnd)
+    return max(0.5, (r - _l) / FLASH_BASE_W)
+
+
+def flash_read_qty(hwnd) -> int | None:
+    """OCR 读取面板「买入数量/卖出数量」字段值；空/读不到返回 None。
+
+    条带阈值定义在 365 宽基准空间，按面板实际物理尺寸等比换算，
+    100%/125%/150% DPI 屏幕通用。
+    """
+    img = flash_capture(hwnd)
+    k = _flash_band_scale(hwnd)
+    y0, y1, x0, x1 = (v * k for v in FLASH_QTY_BAND)
+    for it in em_ocr.ocr(img):
+        if y0 <= it["y"] <= y1 and x0 <= it["x"] <= x1:
+            num = em_ocr.to_num(it["text"])
+            return int(num) if num is not None else None
+    return None
+
+
+def flash_set_price(hwnd, price: float) -> None:
+    """尝试把面板的委托价格改写为指定值（保护价），并 OCR 回读校验。
+
+    实测（2026-11-10）：当前客户端版本的闪电面板价格字段**不接受键盘输入与
+    粘贴**——键入数字会被面板的键盘精灵路由走、ctrl+v 被忽略（价格锁跟盘口）。
+    本方法保留是为客户端改版后可复用：输入后先 ESC 清场（绝不按回车——
+    面板无焦点字段时回车可能触达提交按钮），再 OCR 校验，不符立即抛错拒单。
+
+    参数:
+        hwnd: 面板句柄。
+        price: 目标委托价格（三位小数）。
+    异常:
+        RuntimeError: 读回价格与目标不符（当前版本必然触发，调用方据此拒单）。
+    """
+    import pyautogui
+
+    text_price = f"{float(price):.3f}"
+    with gui_session("改写委托价格"):
+        click_flash(hwnd, *FLASH_PRICE_XY)
+        pyautogui.hotkey("ctrl", "a")
+        time.sleep(0.15)
+        pyautogui.write(text_price, interval=0.05)
+        time.sleep(0.3)
+        pyautogui.press("esc")            # 清掉可能弹出的键盘精灵，绝不按回车
+        time.sleep(0.4)
+    # 回读校验：价格条带里必须出现目标价（条带按面板实际尺寸换算）
+    img = flash_capture(hwnd)
+    k = _flash_band_scale(hwnd)
+    y0, y1, x0, x1 = (v * k for v in FLASH_PRICE_BAND)
+    for it in em_ocr.ocr(img):
+        if y0 <= it["y"] <= y1 and x0 <= it["x"] <= x1:
+            got = em_ocr.to_num(it["text"])
+            if got is not None and abs(got - float(price)) < 0.0005:
+                log.info("委托价格已改写为 %s", text_price)
+                return
+    raise RuntimeError(
+        f"委托价格改写失败：OCR 读回与目标 {text_price} 不符。"
+        "当前版本闪电面板的价格字段锁跟盘口、不接受键入/粘贴，已拒绝继续下单；"
+        "如需指定委托价格请到客户端手动修改")
+
+
+def click_flash(hwnd, x: int, y: int, focus: bool = True):
+    """在闪电面板内点击（基准坐标自动换算；点击无法后台化，需短暂置前）。"""
+    import pyautogui
+
+    if focus:
+        focus_window(hwnd)
+    left, top, _r, _b = pane_rect(hwnd)
+    sx, sy = _scaled(hwnd, x, y, FLASH_BASE_W, FLASH_BASE_H)
+    pyautogui.click(left + sx, top + sy)
+    log.debug("闪电面板点击 (%d,%d) -> 屏幕 (%d,%d)", x, y, left + sx, top + sy)
+    time.sleep(0.3)
+
+
+def find_confirm_dialog(timeout: float = 0.0):
+    """查找客户端「提示」确认对话框（#32770 顶层窗口，标准控件 UIA 可读）。
+
+    参数:
+        timeout: 大于 0 时轮询等待对话框出现。
+    返回:
+        对话框句柄 int；未出现返回 None。
+    """
+    import win32process
+
+    deadline = time.time() + timeout
+    while True:
+        pids = _client_pids()
+        found = []
+
+        def _enum(hwnd, _param):
+            if not win32gui.IsWindowVisible(hwnd):
+                return True
+            if win32gui.GetClassName(hwnd) != "#32770":
+                return True
+            if win32gui.GetWindowText(hwnd) != "提示":
+                return True
+            if win32process.GetWindowThreadProcessId(hwnd)[1] not in pids:
+                return True
+            found.append(hwnd)
+            return True
+
+        win32gui.EnumWindows(_enum, None)
+        if found:
+            return found[0]
+        if time.time() >= deadline:
+            return None
+        time.sleep(0.2)
