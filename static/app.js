@@ -810,9 +810,6 @@ $("#btRun").addEventListener("click", async () => {
           code: singleCode,
           period: $("#dtPeriod").value,
           date: $("#dtDate").value,
-          entry_mode: $("#dtMode").value,
-          use_kdj: $("#dtKdj").checked, use_vol: $("#dtVol").checked,
-          use_index: $("#dtIndex").checked,
           cash: parseFloat($("#btCash").value) || 100000,
         })});
       const d = await r.json();

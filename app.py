@@ -14,8 +14,8 @@ from flask import Flask, jsonify, request, send_from_directory
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis import cache as _cache
-from stock_analysis import (docstore, em_client, macro, opening, ops, singleton,
-                            store, strategy_lab, t0, terms)
+from stock_analysis import (docstore, em_client, macro, opening, ops, selfopt,
+                            singleton, store, strategy_lab, t0, terms)
 from stock_analysis.log import get_logger, setup_logging
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -648,9 +648,12 @@ def backtest_daytrade():
         period = str(req.get("period", "5"))
         if period not in ("1", "5"):
             return jsonify({"error": "日内回放仅支持 1 或 5 分钟周期"}), 400
-        use_kdj = bool(req.get("use_kdj", True))
-        use_vol = bool(req.get("use_vol", True))
-        use_index = bool(req.get("use_index", True))
+        # 自我优化（用户需求：固定策略、不用用户选参数）：系统按近窗口各内置
+        # 变体的回放账本自动选用最优变体；force_variant 仅供内部调试不暴露前端
+        force_variant = str(req.get("force_variant", "")).strip()
+        chosen = selfopt.best_variant()
+        variant_id = force_variant or chosen["variant"]
+        var_kwargs = selfopt.variant_kwargs(variant_id)
         cash = float(req.get("cash", 100000))
         if cash < 1000:
             return jsonify({"error": "资金需 >= 1000"}), 400
@@ -676,13 +679,8 @@ def backtest_daytrade():
         except Exception:
             stk_df = None
 
-        entry_mode = str(req.get("entry_mode", "turn"))
-        if entry_mode not in ("turn", "swing"):
-            return jsonify({"error": "entry_mode 仅支持 turn（MACD拐点）/ swing（波段摆动）"}), 400
         r = run_daytrade_backtest(df_day, code, idx_df, stk_df, BOND_COST,
-                                  initial_cash=cash, use_kdj=use_kdj,
-                                  use_vol=use_vol, use_index=use_index,
-                                  entry_mode=entry_mode)
+                                  initial_cash=cash, **var_kwargs)
         trades = r.trades.copy()
         for c in ["entry_time", "exit_time"]:
             if c in trades:
@@ -723,15 +721,26 @@ def backtest_daytrade():
             "trades": trades.round(4).to_dict("records"),
             "kline": kline,
             "indicators": indicators,
-            "rules": {"use_kdj": use_kdj, "use_vol": use_vol, "use_index": use_index,
-                      "note": "买入=MACD拐点+KDJ金叉状态+放量+大盘/正股改善；"
-                              "卖出=顶拐/高位死叉/双恶化/14:45尾盘强平不隔夜"},
+            "auto_strategy": {"variant": variant_id, "days": chosen["days"],
+                              "avg_ret": chosen["avg_ret"], "win_rate": chosen["win_rate"],
+                              "note": "系统按近窗口各内置变体的回放账本自动选用；"
+                                      "每日收盘后自动复盘评估池并重评分（自我完善闭环）"},
         })
     except ValueError as exc:
         return jsonify({"error": f"回放参数不合法：{exc}"}), 400
     except Exception:
         log.exception("T+0 日内回放失败 code=%s", code)
         return jsonify({"error": "日内回放执行失败，详情见服务端日志"}), 500
+
+
+@app.route("/api/selfopt/report")
+def selfopt_report():
+    """T+0 日内策略自我优化报告：变体排名（近窗口均值收益）、当前自选变体。"""
+    try:
+        return jsonify(selfopt.status())
+    except Exception:
+        log.exception("读取自我优化报告失败")
+        return jsonify({"error": "读取自我优化报告失败"}), 500
 
 
 @app.route("/api/backtest_portfolio", methods=["POST"])
@@ -1094,6 +1103,7 @@ def start_background_services() -> None:
                      name="calendar").start()
     threading.Thread(target=_checkpoint_loop, daemon=True, name="wal-checkpoint").start()
     terms.start_sync_thread()      # 条款层数据每日同步（A1.5/A1.7~A1.10/A1.15）
+    selfopt.start_review_thread()  # T+0 变体自我优化：每日收盘复盘+滚动评分
     t0.start_monitor(engine.push)  # T+0 拐点监控（底拐+放量买 / 大盘正股拐点卖 / 诱多排除）
     engine.start()
     trade_manager.start_monitor(engine.push)

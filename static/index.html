@@ -376,11 +376,8 @@
         <div class="hint" style="margin-bottom:6px">取一个交易日（默认最近交易日）的分钟数据做日内回放：MACD拐点买入 + KDJ金叉状态/放量/大盘正股MACD改善确认，顶拐/死叉/双恶化/尾盘强平卖出（不隔夜）。信号收盘确认、下一根开盘成交。</div>
         <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:end">
           <div><label>K线周期</label><select id="dtPeriod"><option value="5">5分钟（沉淀36天，任选日）</option><option value="1">1分钟（仅当日）</option></select></div>
-          <div><label>买入模式</label><select id="dtMode"><option value="turn">MACD拐点（确认型，笔少）</option><option value="swing">波段摆动（低点指纹：J<40+价<VWAP+地量+大波段）</option></select></div>
           <div><label>回放日期（留空=最近交易日）</label><input id="dtDate" type="date"></div>
-          <div><label><input type="checkbox" id="dtKdj" checked> KDJ金叉状态过滤</label></div>
-          <div><label><input type="checkbox" id="dtVol" checked> 放量确认(1.5×)</label></div>
-          <div><label><input type="checkbox" id="dtIndex" checked> 大盘/正股MACD确认</label></div>
+
         </div>
       </div>
       <div id="singleCodeWrap" class="bp-picker">
