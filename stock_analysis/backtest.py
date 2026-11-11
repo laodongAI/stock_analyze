@@ -326,7 +326,8 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
                  cost: CostParams | None = None, initial_cash=100_000.0,
                  bars_per_year=252, exit_sig: pd.Series | None = None,
                  max_hold_bars: int = 0, intraday_only: bool = False,
-                 trail_activate: float = 0.0, trail_dd: float = 0.0) -> BacktestResult:
+                 trail_activate: float = 0.0, trail_dd: float = 0.0,
+                 position_frac: pd.Series | None = None) -> BacktestResult:
     """通用事件驱动回测引擎（策略库统一执行口径）。
 
     参数:
@@ -342,6 +343,8 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
         intraday_only: 仅日内持有（T+0）：14:45 后不再开仓，且持仓强制平仓不隔夜。
         trail_activate: 跟踪止盈激活阈值（浮盈比例），0=不启用。
         trail_dd: 跟踪止盈回撤阈值（自持仓期最高价回落比例），0=不启用。
+        position_frac: 每根 bar 的下单资金占比（0~1，与 df 等长）。宏观模型用它把
+            「建议仓位系数」落成实际下单金额；None 表示每笔满仓（旧口径不变）。
     返回:
         BacktestResult（资金曲线/成交明细/绩效指标）。
     """
@@ -355,6 +358,10 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
     closes = df["close"].reset_index(drop=True)
     lows = df["low"].reset_index(drop=True)
     highs = df["high"].reset_index(drop=True)
+    # 仓位系数序列：缺省全 1.0（满仓），并由宏观模型按市况缩放；越界值夹到 [0,1]，
+    # 保证不会因为异常系数出现超额下单（不加杠杆）
+    frac = (position_frac.fillna(1.0).clip(0.0, 1.0).reset_index(drop=True)
+            if position_frac is not None else pd.Series(1.0, index=df.index))
     # 信号列容错：策略库的自定义策略只提供 entry/exit_sig，不一定有 trend_break/stag_bear，
     # 缺失时按「不触发」处理，避免 KeyError（不改变原有调用方的行为）
     empty_sig = pd.Series(False, index=df.index)
@@ -396,7 +403,9 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
         # 执行昨日信号（今日开盘）；临停 bar 不可成交，信号挂起顺延（审计 A4.5）
         if pending_entry and shares == 0 and halts[i]:
             px = buy_price(i)
-            lots = int(cash / (px * (1 + cost.commission)) // cost.lot_size)
+            # 下单预算 = 可用资金 × 宏观仓位系数（position_frac）；不足一手的部分留在现金
+            budget = cash * float(frac.iloc[i]) if i < len(frac) else cash
+            lots = int(budget / (px * (1 + cost.commission)) // cost.lot_size)
             if lots > 0:
                 shares = lots * cost.lot_size
                 gross = shares * px

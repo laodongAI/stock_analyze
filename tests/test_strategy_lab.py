@@ -49,12 +49,16 @@ def _minute(days: int = 6, seed: int = 2) -> pd.DataFrame:
 def test_registry_contract():
     """注册表契约：默认值必须在候选值里，否则自动优化会漏掉「当前参数」。"""
     payload = strategy_lab.registry_payload()
-    assert {"daily_vol_breakout", "swing_low", "t0_turn",
-            "shadow_shrink", "market_regime"} <= {s["key"] for s in payload}
+    assert {"daily_vol_breakout", "macro_regime_hold", "swing_low", "t0_turn",
+            "micro_vwap_reversion", "shadow_shrink", "market_regime"} <= \
+        {s["key"] for s in payload}
     for spec in strategy_lab.STRATEGIES.values():
         assert spec.evidence and spec.description
         for key, p in spec.params.items():
             assert p.default in p.values, f"{spec.key}.{key} 默认值不在候选值中"
+    # 宏观相关策略必须显式声明 needs_macro，调用方才会注入宏观状态序列
+    for key in ("macro_regime_hold", "micro_vwap_reversion", "swing_low", "t0_turn"):
+        assert strategy_lab.STRATEGIES[key].needs_macro is True
 
 
 def test_daily_breakout_run_returns_metrics():
@@ -123,3 +127,92 @@ def test_max_hold_bars_exits():
     assert str(trade["entry_time"])[:10] == str(df["date"].iloc[6])[:10]
     assert str(trade["exit_time"])[:10] == str(df["date"].iloc[9])[:10]
     assert trade["reason"] == "max_hold"
+
+
+def _macro_frame(dates, risk_on=True, vol_pct=50.0, vol_break=False,
+                 position_mult=1.0) -> pd.DataFrame:
+    """构造宏观状态序列的最小结构（与 macro.macro_history() 的列口径一致）。"""
+    n = len(dates)
+    return pd.DataFrame({
+        "date": pd.to_datetime(list(dates)),
+        "trend_score": [4 if risk_on else 0] * n,
+        "risk_on": [risk_on] * n,
+        "risk_off": [not risk_on] * n,
+        "vol_pct": [vol_pct] * n,
+        "vol_high": [vol_pct >= 80] * n,
+        "vol_extreme": [vol_pct >= 90] * n,
+        "vol_break": [vol_break] * n,
+        "position_mult": [position_mult] * n,
+        "index_close": [3600.0] * n,
+        "price_high": [3800.0] * n,
+        "price_low": [3500.0] * n,
+    })
+
+
+def test_macro_series_aligns_by_trading_day():
+    """宏观序列对齐：分钟 bar 应按交易日复用当日宏观状态，缺失日降级为不过滤。"""
+    df = _minute(days=3, seed=11)
+    days = sorted(df["date"].unique())
+    macro_df = _macro_frame(days[:2], risk_on=False, position_mult=0.25)
+    mac = strategy_lab._macro_series(macro_df, df)
+    first_two = df["date"].isin(days[:2])
+    # 前两日 risk_off=True 且仓位 0.25；第三日无宏观数据 → 不过滤、满仓
+    assert mac["risk_off"][first_two].all()
+    assert (mac["position_mult"][first_two] == 0.25).all()
+    assert not mac["risk_off"][~first_two].any()
+    assert (mac["position_mult"][~first_two] == 1.0).all()
+    # 宏观缺失（None）时：布尔全 False、仓位全 1.0（策略自动降级）
+    empty = strategy_lab._macro_series(None, df)
+    assert not empty["risk_off"].any() and (empty["position_mult"] == 1.0).all()
+
+
+def test_macro_hold_blocks_when_risk_off():
+    """宏观闸门：risk_off 市况下宏观择时策略不应产生任何交易。"""
+    df = _daily(seed=8, trend=0.002)
+    days = df["date"]
+    macro_off = _macro_frame(days, risk_on=False, position_mult=0.25)
+    out = strategy_lab.run_spec_multi(
+        "macro_regime_hold", {"110001": df},
+        ctx_map={"110001": {"macro": macro_off}})
+    assert out["metrics"]["trades"] == 0
+    # risk_on + 低波动时才允许持有
+    macro_on = _macro_frame(days, risk_on=True, vol_pct=40.0, position_mult=1.0)
+    out_on = strategy_lab.run_spec_multi(
+        "macro_regime_hold", {"110001": df},
+        ctx_map={"110001": {"macro": macro_on}})
+    assert out_on["metrics"]["trades"] >= 1
+
+
+def test_vwap_reversion_blocked_by_extreme_vol():
+    """微观低吸：宏观波动极端时禁止开仓；正常市况下应有交易。"""
+    df = _minute(days=6, seed=12)
+    days = sorted(df["date"].unique())
+    extreme = _macro_frame(days, risk_on=True, vol_pct=95.0)
+    out_bad = strategy_lab.run_spec_multi(
+        "micro_vwap_reversion", {"110001": df},
+        ctx_map={"110001": {"macro": extreme}})
+    assert out_bad["metrics"]["trades"] == 0
+    normal = _macro_frame(days, risk_on=True, vol_pct=40.0)
+    out_ok = strategy_lab.run_spec_multi(
+        "micro_vwap_reversion", {"110001": df},
+        ctx_map={"110001": {"macro": normal}})
+    assert out_ok["metrics"]["trades"] >= 1
+
+
+def test_position_frac_scales_order_size():
+    """仓位系数：0.25 仓位下的持股数应约为满仓的 1/4（资金曲线按比例缩小）。"""
+    n = 12
+    df = pd.DataFrame({"date": pd.bdate_range("2025-01-02", periods=n),
+                       "open": [100.0] * n, "high": [100.0] * n,
+                       "low": [100.0] * n, "close": [100.0] * n,
+                       "volume": [1e6] * n})
+    df["entry"] = False
+    df.loc[1, "entry"] = True          # 第 2 根开盘买入
+    full = run_backtest(df, "110001", SignalParams(stop_loss=0.5),
+                        cost=BOND_COST, max_hold_bars=2)
+    half = run_backtest(df, "110001", SignalParams(stop_loss=0.5),
+                        cost=BOND_COST, max_hold_bars=2,
+                        position_frac=pd.Series(0.25, index=df.index))
+    full_shares = int(full.trades.iloc[0]["shares"])
+    half_shares = int(half.trades.iloc[0]["shares"])
+    assert half_shares > 0 and abs(half_shares - full_shares * 0.25) <= BOND_COST.lot_size

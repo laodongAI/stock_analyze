@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS bond_terms(
   resale_clause TEXT,          -- 回售条款原文
   -- 历史遗留列（2026-11-10 前版本写入，全市场恒 1 无意义，已停用；保留避免迁移）
   is_redeem INTEGER,
-  is_sellback INTEGER
+  is_sellback INTEGER,
   pure_bond_value REAL,      -- 纯债价值（债底，A1.10）
   floor_premium REAL,        -- 底价溢价率（%）
   raw TEXT,                  -- cov_info 72 列原始 JSON（A1.15：已取到字段全部持久化）
@@ -255,9 +255,12 @@ def latest_terms() -> list:
 
 
 def terms_map() -> dict:
-    """{code: 条件精简版}（供 /api/bonds 合并展示用，不含 raw 大字段）。"""
+    """{code: 条件精简版}（供 /api/bonds 合并展示与宏观选券因子计算用，不含 raw 大字段）。"""
     with _db() as c:
         rows = c.execute("SELECT code,rating,issue_scale,pure_bond_value,"
-                         "redeem_trig_price,redeem_notice_date FROM bond_terms").fetchall()
+                         "redeem_trig_price,redeem_notice_date,floor_premium "
+                         "FROM bond_terms").fetchall()
+    # floor_premium（底价溢价率）是宏观选券「安全因子」的输入，必须一并返回
     return {r[0]: {"rating": r[1], "issue_scale": r[2], "pure_bond_value": r[3],
-                   "redeem_trig_price": r[4], "redeem_notice_date": r[5]} for r in rows}
+                   "redeem_trig_price": r[4], "redeem_notice_date": r[5],
+                   "floor_premium": r[6]} for r in rows}

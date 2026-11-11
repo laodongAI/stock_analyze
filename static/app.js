@@ -24,6 +24,8 @@ function switchView(name) {
 $$("nav button").forEach((b) => b.addEventListener("click", () => {
   switchView(b.dataset.view);
   if (b.dataset.view === "detail") { loadSidebar(); if (currentBond) loadQuad(); }
+  // 进入回测页时首次自动拉宏观状态（宏观数据每日更新，之后靠「刷新」按钮）
+  if (b.dataset.view === "backtest" && !$("#macroGrid").children.length) loadMacro();
 }));
 function gotoDetail(code, kind) {
   // 从预警中心跳转：同步预警类型到左侧列表过滤（显式类型 > 预警中心当前筛选）
@@ -184,9 +186,73 @@ async function loadActive() {
 }
 function visibleCols() { return $$(".colopt:checked").length ? [...$$(".colopt:checked")].map((c) => c.value) : []; }
 $$(".colopt").forEach((c) => c.addEventListener("change", renderActive));
+/* ---------- A1.4 多维筛选：价格/溢价率/成交额/双低/评级/强赎风险 ---------- */
+// 评级由高到低的分档（用于「评级≥」比较）；东财字段常带 sti 后缀，取最长前缀匹配
+const RATING_RANK = { "AAA": 6, "AA+": 5, "AA": 4, "AA-": 3, "A+": 2, "A": 1 };
+
+/** 东财评级（如 AAsti）→ 标准等级名；无法识别返回 null。 */
+function ratingGrade(rating) {
+  const t = String(rating || "").toUpperCase();
+  return Object.keys(RATING_RANK)
+    .sort((a, b) => b.length - a.length)
+    .find((g) => t.startsWith(g)) || null;
+}
+
+/** 读取筛选条当前条件（空输入 = 不限）。 */
+function bondFilters() {
+  const num = (id) => {
+    const v = $(id).value.trim();
+    return v === "" ? null : Number(v);
+  };
+  return {
+    priceMin: num("#fPriceMin"), priceMax: num("#fPriceMax"),
+    premMin: num("#fPremMin"), premMax: num("#fPremMax"),
+    amountMin: num("#fAmountMin"), doubleLowMax: num("#fDoubleLowMax"),
+    rating: $("#fRating").value, noRedeem: $("#fNoRedeem").checked,
+  };
+}
+
+/** 单只转债是否通过筛选；字段缺失时视为不满足区间条件（不让空值冒充合格）。 */
+function passFilter(b, f) {
+  if (f.priceMin != null && !(b.price >= f.priceMin)) return false;
+  if (f.priceMax != null && !(b.price <= f.priceMax)) return false;
+  if (f.premMin != null && !(b.premium >= f.premMin)) return false;
+  if (f.premMax != null && !(b.premium <= f.premMax)) return false;
+  if (f.amountMin != null && !(b.amount >= f.amountMin * 1e8)) return false;
+  if (f.doubleLowMax != null && !(b.double_low != null && b.double_low <= f.doubleLowMax)) return false;
+  if (f.rating) {
+    const g = ratingGrade(b.rating);
+    if (!g || RATING_RANK[g] < RATING_RANK[f.rating]) return false;
+  }
+  if (f.noRedeem) {
+    // 强赎风险：已公告赎回，或现价 ≥ 触发价 95%（随时可能触发）
+    const trig = b.redeem_trig_price;
+    if (b.redeem_notice_date) return false;
+    if (trig != null && b.price != null && b.price >= trig * 0.95) return false;
+  }
+  return true;
+}
+
+$$("#bondFilter input, #bondFilter select").forEach((el) => {
+  el.addEventListener("input", renderActive);
+  el.addEventListener("change", renderActive);
+});
+$("#fReset").addEventListener("click", () => {
+  $$("#bondFilter input").forEach((el) => { if (el.type === "checkbox") el.checked = false; else el.value = ""; });
+  $("#fRating").value = "";
+  renderActive();
+});
+
 function renderActive() {
   const cols = visibleCols();
-  const rows = [...bondsCache].sort((a, b) => ((a[activeSortKey] ?? -1e18) - (b[activeSortKey] ?? -1e18)) * activeSortDir).slice(0, 30);
+  const f = bondFilters();
+  const pool = bondsCache.filter((b) => passFilter(b, f));
+  $("#fCount").textContent = `命中 ${pool.length} / ${bondsCache.length} 只`;
+  if (!pool.length) {
+    $("#activeWrap").innerHTML = '<div class="empty">没有符合条件的转债，放宽筛选条件试试。</div>';
+    return;
+  }
+  const rows = [...pool].sort((a, b) => ((a[activeSortKey] ?? -1e18) - (b[activeSortKey] ?? -1e18)) * activeSortDir).slice(0, 30);
   const arrow = (k) => activeSortKey === k ? (activeSortDir > 0 ? " ↑" : " ↓") : "";
   $("#activeWrap").innerHTML = `<table><thead><tr>
     <th>代码</th><th>名称</th><th class="sortable" data-k="price">现价${arrow("price")}</th>
@@ -582,7 +648,15 @@ $$("#btModeTabs button").forEach((b) => b.addEventListener("click", () => {
   // 单只/组合回测的通用参数在策略库模式下无关，隐藏避免误导
   $$(".bt-only").forEach((el) => { el.style.display = btMode === "lab" ? "none" : ""; });
   $("#btRun").style.display = btMode === "lab" ? "none" : "";
-  if (btMode === "lab") loadLabStrategies();
+  // 策略库的结果渲染到右侧 #labResult，普通回测渲染到 #btResult：按模式只显示一个
+  $("#labResult").style.display = btMode === "lab" ? "" : "none";
+  $("#btResult").style.display = btMode === "lab" ? "none" : "";
+  if (btMode === "lab") {
+    loadLabStrategies();
+    if (!$("#labResult").innerHTML.trim()) {
+      $("#labResult").innerHTML = '<div class="empty">选择策略 → 确认参数 → 点「验证当前参数」或「自动优化（样本外）」。<br>需先在左侧「组合转债」里添加 1~20 只标的。</div>';
+    }
+  }
 }));
 
 /* 可视化转债选择器：单只回测单选 / 组合回测多选chips */
@@ -830,7 +904,8 @@ function renderLabMeta() {
   const s = currentLabSpec();
   if (!s) return;
   $("#labMeta").innerHTML = `<b>证据：</b>${s.evidence}<br><b>规则：</b>${s.description}` +
-    (s.optimizable ? "" : "<br><span class='hint'>该策略只做统计验证，不支持自动优化。</span>");
+    (s.optimizable ? "" : "<br><span class='hint'>该策略只做统计验证，不支持自动优化。</span>") +
+    (s.needs_macro ? "<br><span class='hint'>该策略读取宏观状态（趋势分/波动分位/上证 20 日支撑）做闸门与仓位缩放；宏观数据不可用时自动降级为不过滤、满仓。</span>" : "");
   $("#labParams").innerHTML = s.params.map((p) =>
     `<div><label>${p.label}</label><input class="lab-param" data-key="${p.key}" type="number" step="any" value="${p.default}"></div>`).join("");
   $("#labOpt").disabled = !s.optimizable;
@@ -971,6 +1046,106 @@ $("#labOpt").addEventListener("click", async () => {
     labError("优化请求失败：" + String(e.message || e));
   } finally { btn.disabled = false; btn.textContent = "自动优化（样本外）"; }
 });
+
+/* ---------- 宏观状态条：宏观定方向（选券/仓位），微观定买点 ---------- */
+const MACRO_TREND_LABEL = { risk_on: "风险偏好向上", neutral: "中性震荡", risk_off: "风险偏好向下" };
+
+/** 宏观状态条加载：请求 /api/macro/state 并渲染卡片；失败时降级展示错误，不影响回测。 */
+async function loadMacro() {
+  const grid = $("#macroGrid");
+  if (!grid) return;
+  grid.innerHTML = '<div class="hint">宏观状态计算中…</div>';
+  try {
+    const d = await (await fetch("/api/macro/state")).json();
+    const m = d.macro || {};
+    const adv = d.advice || {};
+    const bar = $("#macroBar");
+    bar.classList.toggle("risk-on", m.trend === "risk_on");
+    bar.classList.toggle("risk-off", m.trend === "risk_off");
+    if (m.error) {
+      grid.innerHTML = `<div class="mb-item warn"><div class="k">宏观不可用</div>
+        <div class="s">${m.error}</div></div>`;
+      $("#macroAsOf").textContent = "降级：策略按「不做宏观过滤」执行";
+      return;
+    }
+    $("#macroAsOf").textContent = `数据日 ${m.as_of || "-"} · 宏观只做方向与仓位，买点仍由个股/微观信号决定`;
+    const tag = m.trend === "risk_on" ? "on" : (m.trend === "risk_off" ? "off" : "neu");
+    // 波动区间：用分位判断高低位（≥80 偏高、≤20 偏低）
+    const volCls = m.vol_pct >= 80 ? "warn" : (m.vol_pct <= 20 ? "ok" : "");
+    const priceCls = m.index_close < m.price_low ? "warn" : (m.index_close > m.price_high ? "ok" : "");
+    grid.innerHTML = `
+      <div class="mb-item ${m.trend === "risk_off" ? "warn" : (m.trend === "risk_on" ? "ok" : "")}">
+        <div class="k">风险偏好（趋势分 ${m.trend_score}/4）</div>
+        <div class="v"><span class="mb-tag ${tag}">${MACRO_TREND_LABEL[m.trend] || m.trend}</span></div>
+        <div class="s">双指数站上 MA20/MA60 的数量；≥3 为 risk_on，≤1 为 risk_off</div></div>
+      <div class="mb-item ${volCls}">
+        <div class="k">波动分位（近一年）</div>
+        <div class="v">${m.vol_pct == null ? "-" : m.vol_pct.toFixed(1) + "%"}</div>
+        <div class="s">${m.vol_zone || "-"} · 高位阈值 ${m.vol_high ?? "-"}% · 低位阈值 ${m.vol_low ?? "-"}%</div></div>
+      <div class="mb-item ${priceCls}">
+        <div class="k">上证 20 日高低点</div>
+        <div class="v">${m.index_close == null ? "-" : m.index_close.toFixed(2)}</div>
+        <div class="s">压力 ${m.price_high == null ? "-" : m.price_high.toFixed(2)} · 支撑 ${m.price_low == null ? "-" : m.price_low.toFixed(2)}
+          ${m.index_close < m.price_low ? "<br><b class='down'>已跌破支撑：微观策略应空仓/清仓</b>" : ""}</div></div>
+      <div class="mb-item">
+        <div class="k">建议仓位系数</div>
+        <div class="v">${m.position_mult == null ? "-" : (m.position_mult * 100).toFixed(0) + "%"}</div>
+        <div class="s">回测/实盘按此缩放下单金额（不加杠杆）</div></div>
+      <div class="mb-item">
+        <div class="k">市场宽度 / 溢价率中位</div>
+        <div class="v">${m.breadth == null ? "-" : (m.breadth * 100).toFixed(0) + "%"}</div>
+        <div class="s">上涨家数占比 · 转股溢价率中位 ${m.median_premium == null ? "-" : m.median_premium.toFixed(1) + "%"}</div></div>
+      <div class="mb-item">
+        <div class="k">微观约束（当日交易）</div>
+        <div class="v">${adv.allow_chase ? "可追强势" : "只做低吸"}</div>
+        <div class="s">止损${adv.stop_tighten ? "收紧" : "常规"} · 仓位 ${adv.position_mult == null ? "-" : (adv.position_mult * 100).toFixed(0) + "%"}</div></div>`;
+    if (m.notes && m.notes.length) {
+      grid.insertAdjacentHTML("beforeend",
+        `<div class="hint" style="grid-column:1/-1">${m.notes.join("；")}</div>`);
+    }
+  } catch (e) {
+    grid.innerHTML = `<div class="mb-item warn"><div class="k">宏观状态请求失败</div>
+      <div class="s">${String(e.message || e)}</div></div>`;
+  }
+}
+
+/** 宏观选券：按当前宏观权重做横截面打分（只给候选，不给买点）。 */
+async function loadMacroPick() {
+  const box = $("#macroPick");
+  box.innerHTML = '<div class="hint" style="margin-top:10px">选券计算中（全市场比价表 + 条款 + 宏观权重）…</div>';
+  try {
+    const r = await fetch("/api/macro/select", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ top_n: 10 }),
+    });
+    const d = await r.json();
+    if (!r.ok || d.error) { box.innerHTML = `<div class="empty">选券失败：${d.error || r.status}</div>`; return; }
+    const w = d.weights || {};
+    box.innerHTML = `<h2 style="margin-top:12px">宏观选券 · 前 ${d.rows.length} 只（${d.as_of}）
+        <button class="btn-sm" id="macroPickClose" type="button">收起</button></h2>
+      <div class="hint">因子权重：价值 ${(w.value * 100).toFixed(0)}% · 安全 ${(w.safety * 100).toFixed(0)}% ·
+        流动性 ${(w.liquidity * 100).toFixed(0)}% · 动量 ${(w.momentum * 100).toFixed(0)}% ·
+        规模 ${(w.size * 100).toFixed(0)}%（宏观risk_off 时压低动量、提高安全权重）；
+        已剔除已公告强赎与价格接近强赎触发价的标的。选券不等于买点，买点由微观模型给出。</div>
+      <table><thead><tr><th>代码</th><th>名称</th><th>综合分</th><th>价格</th><th>溢价率</th>
+        <th>双低</th><th>成交额(亿)</th><th>正股当日</th><th>评级</th><th>规模(亿)</th><th>入选理由</th></tr></thead><tbody>` +
+      d.rows.map((x) => `<tr><td>${x.code}</td><td>${x.name}</td><td><b>${x.score}</b></td>
+        <td>${x.price == null ? "-" : x.price.toFixed(2)}</td>
+        <td>${x.premium == null ? "-" : x.premium.toFixed(1) + "%"}</td>
+        <td>${x.double_low == null ? "-" : x.double_low.toFixed(1)}</td>
+        <td>${x.amount == null ? "-" : x.amount.toFixed(2)}</td>
+        <td class="${cls(x.stock_chg)}">${x.stock_chg == null ? "-" : fmtPct(x.stock_chg)}</td>
+        <td>${x.rating || "-"}</td><td>${x.issue_scale == null ? "-" : x.issue_scale.toFixed(1)}</td>
+        <td style="white-space:normal">${(x.reasons || []).join("；")}</td></tr>`).join("") +
+      "</tbody></table>";
+    // 收起按钮：清空选券面板，恢复下方回测区的位置
+    box.querySelector("#macroPickClose").addEventListener("click", () => { box.innerHTML = ""; });
+  } catch (e) {
+    box.innerHTML = `<div class="empty">选券请求失败：${String(e.message || e)}</div>`;
+  }
+}
+$("#macroRefresh").addEventListener("click", loadMacro);
+$("#macroPickBtn").addEventListener("click", loadMacroPick);
 
 /* ---------- 侧栏收起/展开 ---------- */
 function resizeQuad() { Object.values(quadCharts).forEach((c) => c.resize()); }

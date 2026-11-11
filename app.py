@@ -14,8 +14,8 @@ from flask import Flask, jsonify, request, send_from_directory
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis import cache as _cache
-from stock_analysis import (docstore, em_client, opening, ops, singleton, store,
-                            strategy_lab, t0, terms)
+from stock_analysis import (docstore, em_client, macro, opening, ops, singleton,
+                            store, strategy_lab, t0, terms)
 from stock_analysis.log import get_logger, setup_logging
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -184,7 +184,12 @@ def bonds_list():
         uni = store.load_universe()
         hit = uni[uni["code"].str.contains(q, na=False) | uni["name"].str.contains(q, na=False)]
         comp = store.ttl_get("bond_comparison")
-        comp = comp.set_index("code") if comp is not None else None
+        if comp is not None:
+            # 比价表本地沉淀的 code 是 int64，而条款表/前端统一用 6 位字符串：
+            # 不归一会导致价格合并、评级合并全部落空（线上表现为列表只有代码没有估值）
+            comp = comp.copy()
+            comp["code"] = comp["code"].astype(str).str.zfill(6)
+            comp = comp[~comp["code"].duplicated()].set_index("code")
         # 搜索路径的价格来自比价表缓存，新鲜度按 bond_comparison 的缓存年龄标注
         comp_fresh = _freshness(store.ttl_age("bond_comparison"))
         rows = []
@@ -208,11 +213,15 @@ def bonds_list():
             return jsonify(rows)
         return jsonify({"rows": rows, "total": total, "page": page, "page_size": page_size,
                         **comp_fresh})
-    df = fetch_bond_spot()
+    df = fetch_bond_spot().copy()
+    # 代码统一为 6 位字符串（与条款表主键、前端、比价表索引口径一致）
+    df["code"] = df["code"].astype(str).str.zfill(6)
     # 现货快照的新鲜度（TTL=15s；非交易时段可能来自本地快照，此时为 None 表示未知）
     spot_fresh = _freshness(store.ttl_age("bond_spot"))
     try:
-        comp = fetch_comparison().set_index("code")
+        comp = fetch_comparison().copy()
+        comp["code"] = comp["code"].astype(str).str.zfill(6)
+        comp = comp[~comp["code"].duplicated()].set_index("code")
     except Exception:
         comp = None
     rows = []
@@ -258,6 +267,9 @@ def bonds_list():
             row["rating"] = t["rating"]
             row["issue_scale"] = t["issue_scale"]
             row["pure_bond_value"] = t["pure_bond_value"]
+            # 强赎风险字段（A1.4 多维筛选「排除强赎风险」用）：公告日 + 触发价
+            row["redeem_notice_date"] = t.get("redeem_notice_date")
+            row["redeem_trig_price"] = t.get("redeem_trig_price")
             # 换手代理（A1.12，jsl 被反爬不可用的替代口径）：
             # 成交额 / 剩余规模面值 × 100%，清晰命名避免与真换手率混淆
             if row["amount"] is not None and t["issue_scale"]:
@@ -685,10 +697,10 @@ def backtest_daytrade():
         _ma = {n: df_day["close"].rolling(n, min_periods=1).mean().round(4)
                for n in (5, 10, 20)}
         kline = [[str(t), round(float(o), 4), round(float(c), 4), round(float(h), 4),
-                  round(float(l), 4), float(v)]
-                 for t, o, c, h, l, v in zip(df_day["datetime"], df_day["open"],
-                                             df_day["close"], df_day["high"],
-                                             df_day["low"], df_day["volume"])]
+                  round(float(lo), 4), float(v)]
+                 for t, o, c, h, lo, v in zip(df_day["datetime"], df_day["open"],
+                                              df_day["close"], df_day["high"],
+                                              df_day["low"], df_day["volume"], strict=True)]
         indicators = {
             "ma5": [None if pd.isna(v) else round(float(v), 4) for v in _ma[5]],
             "ma10": [None if pd.isna(v) else round(float(v), 4) for v in _ma[10]],
@@ -838,14 +850,15 @@ def _load_strategy_dfs(spec, codes: list[str]) -> tuple[dict, list]:
 
 
 def _strategy_ctx_map(spec, codes: list[str], need_stock: bool) -> dict:
-    """构建策略所需的关联行情（T+0 确认用：同周期大盘 + 每只转债的正股）。
+    """构建策略所需的关联行情（T+0 确认用：同周期大盘 + 每只转债的正股 + 宏观状态）。
 
     参数:
-        spec: 策略定义。
+        spec: 策略定义（needs_macro=True 时注入宏观逐日状态）。
         codes: 转债代码列表。
         need_stock: 是否需要正股分钟线（仅 T+0 拐点策略需要）。
     返回:
-        {代码: {"index_min": DataFrame|None, "stock_min": DataFrame|None}}。
+        {代码: {"index_min": DataFrame|None, "stock_min": DataFrame|None,
+                "macro": DataFrame|None}}。
     """
     index_min = None
     if spec.timeframe != "daily":
@@ -854,6 +867,17 @@ def _strategy_ctx_map(spec, codes: list[str], need_stock: bool) -> dict:
         except Exception as exc:
             log.warning("策略 %s：大盘 %s 线获取失败，关联确认降级：%s",
                         spec.key, spec.timeframe, exc)
+    # 宏观状态序列：整个请求只算一次（指数日线本地沉淀，计算仅毫秒级），
+    # 失败则降级为 None（策略按「不做宏观过滤」执行，不会因宏观缺数据而不可用）
+    macro_df = None
+    if getattr(spec, "needs_macro", False):
+        try:
+            macro_df = macro.macro_history()
+            if macro_df is None or macro_df.empty:
+                log.warning("策略 %s：宏观状态序列为空，本次不做宏观过滤", spec.key)
+                macro_df = None
+        except Exception as exc:
+            log.warning("策略 %s：宏观状态计算失败，降级为不过滤：%s", spec.key, exc)
     ctx = {}
     for code in codes:
         stock_min = None
@@ -863,7 +887,7 @@ def _strategy_ctx_map(spec, codes: list[str], need_stock: bool) -> dict:
                 stock_min = fetch_stock_kline(sc, spec.timeframe) if sc else None
             except Exception as exc:
                 log.debug("策略 %s：%s 正股分钟线获取失败：%s", spec.key, code, exc)
-        ctx[code] = {"index_min": index_min, "stock_min": stock_min}
+        ctx[code] = {"index_min": index_min, "stock_min": stock_min, "macro": macro_df}
     return ctx
 
 
@@ -951,6 +975,51 @@ def strategy_history():
     except ValueError:
         limit = 20
     return jsonify({"runs": strategy_lab.list_opt_runs(limit)})
+
+
+# ---------------- 宏观模型：状态 + 选券（宏观定方向，微观定买点） ----------------
+
+@app.route("/api/macro/state")
+def macro_state():
+    """当前宏观状态：趋势分/波动分位与高低位/上证 20 日高低点/建议仓位/微观约束。
+
+    返回:
+        {macro: 宏观快照, advice: 微观约束, error?: 错误说明}。
+        宏观数据不足时 macro 里带 error 字段，前端展示降级提示而不是崩溃。
+    """
+    try:
+        snap = macro.macro_snapshot()
+        if snap.get("error"):
+            log.warning("宏观状态不可用：%s", snap.get("error"))
+            return jsonify({"macro": snap, "advice": None})
+        return jsonify({"macro": snap, "advice": macro.micro_advice(snap)})
+    except Exception:
+        log.exception("宏观状态接口失败")
+        return jsonify({"error": "宏观状态计算失败，详情见服务端日志"}), 500
+
+
+@app.route("/api/macro/select", methods=["POST"])
+def macro_select():
+    """宏观加权多因子选券：宏观定权重，横截面因子选券（只选券，不给买点）。
+
+    请求体:
+        {"top_n": 10}   # 返回前 N 只（1~50）
+    返回:
+        {as_of, macro, weights, rows:[...]}，供前端「宏观选券」卡片展示。
+    """
+    try:
+        req = request.get_json(silent=True) or {}
+        top_n = int(req.get("top_n", 10))
+        top_n = max(1, min(top_n, 50))
+        out = macro.select_bonds(top_n=top_n)
+        if out.get("error"):
+            return jsonify(out), 400
+        return jsonify(out)
+    except ValueError as exc:
+        return jsonify({"error": f"参数不合法：{exc}"}), 400
+    except Exception:
+        log.exception("宏观选券失败")
+        return jsonify({"error": "宏观选券失败，详情见服务端日志"}), 500
 
 
 # ---------------- 健康检查（审计 B14） ----------------

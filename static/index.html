@@ -93,6 +93,16 @@
     outline: 2px solid #2f81f7; outline-offset: 1px; }
   tr.clickable:focus-visible { background: #eef4fb; }
   .empty { text-align: center; color: #9aa7b4; padding: 30px; background: #fff; border-radius: 8px; }
+  /* A1.4 多维筛选条：价格/溢价率/成交额/双低/评级/强赎风险 */
+  .filterbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    background: #fff; border-radius: 8px; padding: 10px 14px; margin-bottom: 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08); font-size: 13px; }
+  .filterbar .fb-title { font-weight: 600; color: #34495e; }
+  .filterbar label { display: flex; align-items: center; gap: 5px; color: #5b6b7c; }
+  .filterbar input[type=number], .filterbar select { width: 76px; padding: 4px 6px;
+    border: 1px solid #c9d4e0; border-radius: 5px; font-size: 13px; }
+  .filterbar select { width: 84px; }
+  .filterbar .fb-check { gap: 4px; }
   /* 详情页：左列表（可收起）+ 中四图 + 右开盘规律 */
   .detail-layout { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
   .sidebar { position: relative; width: 270px; flex-shrink: 0; background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); padding: 10px; max-height: 860px; overflow-y: auto; }
@@ -130,6 +140,49 @@
   .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; background: #fff; padding: 16px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 14px; }
   .form-grid label { font-size: 13px; color: #5b6b7c; display: block; margin-bottom: 4px; }
   .form-grid input, .form-grid select { width: 100%; padding: 7px 10px; border: 1px solid #c9d4e0; border-radius: 6px; font-size: 14px; }
+  /* ---------- 策略回测：宏观状态条 + 左参数右结果两栏 ---------- */
+  .macro-bar { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+    padding: 12px 16px; margin-bottom: 14px; border-left: 4px solid #34495e; }
+  .macro-bar.risk-on { border-left-color: #c0392b; }
+  .macro-bar.risk-off { border-left-color: #1e8449; }
+  .mb-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .mb-head b { font-size: 14px; color: #34495e; }
+  .mb-actions { margin-left: auto; display: flex; gap: 8px; }
+  .mb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    gap: 10px; margin-top: 10px; }
+  .mb-item { background: #f7f9fc; border: 1px solid #e6ecf3; border-radius: 6px; padding: 8px 10px; }
+  .mb-item .k { font-size: 12px; color: #7a8794; margin-bottom: 4px; }
+  .mb-item .v { font-size: 17px; font-weight: 600; color: #22313f; }
+  .mb-item .s { font-size: 12px; color: #7a8794; margin-top: 3px; line-height: 1.45; }
+  .mb-item.warn { background: #fdf5f6; border-color: #f2c9cd; }
+  .mb-item.ok { background: #f4fbf6; border-color: #cbe7d6; }
+  /* 选券结果面板：限高滚动，避免把下方回测参数区挤出视口 */
+  #macroPick { max-height: 380px; overflow: auto; }
+  #macroPick h2 { font-size: 14px; }
+  .mb-tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; color: #fff; }
+  .mb-tag.on { background: #c0392b; } .mb-tag.off { background: #1e8449; }
+  .mb-tag.neu { background: #b7950b; }
+  /* 两栏：左侧参数（宽屏吸顶），右侧结果 */
+  .bt-layout { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 14px; align-items: start; }
+  .bt-config { position: sticky; top: 12px; }
+  .bt-config .tabs { flex-wrap: wrap; }
+  .bt-config .tabs button { padding: 6px 12px; font-size: 13px; }
+  .bt-config .form-grid { grid-template-columns: 1fr 1fr; padding: 12px; }
+  /* 内联 style 里写死 span 3 的整行区块，在 2 列布局中改为占满整行 */
+  .bt-config .form-grid > [style*="span 3"] { grid-column: 1 / -1 !important; }
+  .bt-config .form-grid .form-grid { grid-template-columns: 1fr 1fr; padding: 0; box-shadow: none; }
+  .bt-config #btRun { width: 100%; padding: 10px 0; }
+  .bt-output { min-width: 0; }
+  .bt-output .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .bt-output .card { min-width: 0; }
+  .bt-output h2 { padding-left: 8px; border-left: 3px solid #2f81f7; }
+  .bt-output table tbody tr:nth-child(even) { background: #fbfcfe; }
+  .bt-output table tbody tr:hover { background: #f0f6ff; }
+  .bt-output th { position: sticky; top: 0; z-index: 1; }
+  @media (max-width: 1200px) {
+    .bt-layout { grid-template-columns: 1fr; }
+    .bt-config { position: static; }
+  }
   .colopts { display: flex; gap: 12px; font-size: 13px; color: #5b6b7c; align-items: center; flex-wrap: wrap; }
   /* 弹窗提醒 */
   #toasts { position: fixed; right: 16px; top: 60px; z-index: 999; display: flex; flex-direction: column; gap: 8px; }
@@ -215,6 +268,22 @@
       <label><input type="checkbox" class="colopt" value="speed1" checked> 1分涨速</label>
       <label><input type="checkbox" class="colopt" value="speed5"> 5分涨速</label>
     </div>
+    <div class="filterbar" id="bondFilter">
+      <span class="fb-title">多维筛选</span>
+      <label>价格<input type="number" id="fPriceMin" step="0.1" placeholder="低"></label>
+      <label>~<input type="number" id="fPriceMax" step="0.1" placeholder="高"></label>
+      <label>溢价率%<input type="number" id="fPremMin" step="1" placeholder="低"></label>
+      <label>~<input type="number" id="fPremMax" step="1" placeholder="高"></label>
+      <label>成交额≥(亿)<input type="number" id="fAmountMin" step="0.1" placeholder="0.1"></label>
+      <label>双低≤<input type="number" id="fDoubleLowMax" step="1" placeholder="不限"></label>
+      <label>评级≥<select id="fRating">
+        <option value="">不限</option><option value="AAA">AAA</option><option value="AA+">AA+</option>
+        <option value="AA">AA</option><option value="AA-">AA-</option><option value="A+">A+</option>
+        <option value="A">A</option></select></label>
+      <label class="fb-check"><input type="checkbox" id="fNoRedeem"> 排除强赎风险</label>
+      <button class="btn-sm" id="fReset" type="button">重置</button>
+      <span class="hint" id="fCount"></span>
+    </div>
     <div id="activeWrap"></div>
   </section>
 
@@ -281,12 +350,27 @@
 
   <!-- 策略回测 -->
   <section id="view-backtest" class="view">
-    <div class="tabs" id="btModeTabs">
-      <button data-mode="single" class="active">单只回测</button>
-      <button data-mode="portfolio">组合回测 + 显著性检验</button>
-      <button data-mode="daytrade">T+0 日内回放</button>
-      <button data-mode="lab">策略库（验证 / 自动优化）</button>
+    <!-- 宏观状态条：宏观定方向（能不能做、做多少），微观定买点（何时做） -->
+    <div class="macro-bar" id="macroBar">
+      <div class="mb-head">
+        <b>宏观状态</b>
+        <span class="hint" id="macroAsOf">尚未加载</span>
+        <span class="mb-actions">
+          <button class="btn-sm" id="macroRefresh" type="button">刷新</button>
+          <button class="btn-sm" id="macroPickBtn" type="button">宏观选券</button>
+        </span>
+      </div>
+      <div class="mb-grid" id="macroGrid"></div>
+      <div id="macroPick"></div>
     </div>
+    <div class="bt-layout">
+      <aside class="bt-config">
+        <div class="tabs" id="btModeTabs">
+          <button data-mode="single" class="active">单只回测</button>
+          <button data-mode="portfolio">组合回测</button>
+          <button data-mode="daytrade">T+0 日内</button>
+          <button data-mode="lab">策略库</button>
+        </div>
     <div class="form-grid">
       <div id="daytradeWrap" style="display:none;grid-column:span 3;">
         <div class="hint" style="margin-bottom:6px">取一个交易日（默认最近交易日）的分钟数据做日内回放：MACD拐点买入 + KDJ金叉状态/放量/大盘正股MACD改善确认，顶拐/死叉/双恶化/尾盘强平卖出（不隔夜）。信号收盘确认、下一根开盘成交。</div>
@@ -340,12 +424,16 @@
         </div>
         <div class="bp-info" id="labMeta" style="margin-top:8px"></div>
         <div class="form-grid" id="labParams" style="margin-top:8px"></div>
-        <div id="labResult"></div>
       </div>
     </div>
-    <button class="btn-primary" id="btRun">运行回测</button>
-    <span class="hint">规则：筑底/滞跌铺垫 + 放量突破买入；跌破前低/滞涨/止损止盈卖出。转债 T+0、无印花税。信号收盘确认、下一根开盘成交。</span>
-    <div id="btResult"></div>
+        <button class="btn-primary" id="btRun">运行回测</button>
+        <p class="hint">规则：筑底/滞跌铺垫 + 放量突破买入；跌破前低/滞涨/止损止盈卖出。转债 T+0、无印花税。信号收盘确认、下一根开盘成交。宏观状态条决定「做不做、做多少」，策略决定「买哪只、何时卖」。</p>
+      </aside>
+      <section class="bt-output">
+        <div id="labResult" style="display:none"></div>
+        <div id="btResult"><div class="empty">在左侧选择模式与参数后点「运行回测」。<br>策略库模式需先在上方「组合转债」里添加标的。</div></div>
+      </section>
+    </div>
   </section>
   <!-- 交易下单 -->
   <section id="view-trade" class="view">

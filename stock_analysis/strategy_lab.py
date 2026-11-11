@@ -67,6 +67,9 @@ class StrategySpec:
         min_trades: 过拟合护栏：训练集最小成交笔数，低于此值不参与择优。
         intraday_only: 是否仅日内持有（T+0，14:45 强制平仓）。
         optimizable: 是否支持自动优化（市况分类这类描述性验证不支持）。
+        needs_macro: 是否需要宏观状态序列（宏观决定「能不能做、做多少」）。
+            为 True 时调用方必须在 ctx 里注入 "macro"（macro.macro_history()）；
+            缺失时策略自动降级为「不做宏观过滤」，避免因数据缺失直接不可用。
     """
     key: str
     name: str
@@ -78,6 +81,7 @@ class StrategySpec:
     min_trades: int = 5
     intraday_only: bool = False
     optimizable: bool = True
+    needs_macro: bool = False
 
     def defaults(self) -> dict:
         """返回策略默认参数（= 研究文档口径），供验证与「当前参数」列使用。
@@ -156,7 +160,8 @@ def _align_macd_state(other: pd.DataFrame | None, target: pd.DataFrame):
     mapped_bull = pd.Series(bull.values, index=idx)
     mapped_bear = pd.Series(bear.values, index=idx)
     t = pd.to_datetime(target[target_key])
-    return t.map(mapped_bull).fillna(False), t.map(mapped_bear).fillna(False)
+    # eq(True)：目标缺失的时间戳映射为 NaN，按「无信号」处理（同时避免 fillna 降级告警）
+    return t.map(mapped_bull).eq(True), t.map(mapped_bear).eq(True)
 
 
 def _event_row(name: str, mask: pd.Series, forward: pd.Series) -> dict:
@@ -179,6 +184,53 @@ def _event_row(name: str, mask: pd.Series, forward: pd.Series) -> dict:
             "win_rate": round(float((vals > 0).mean()), 4),
             "down_prob": round(float((vals < 0).mean()), 4),
             "samples": vals.to_numpy(dtype=float)}
+
+
+# ---------------- 宏观状态对齐（宏观 → 微观的桥） ----------------
+
+def _macro_series(macro_df, df: pd.DataFrame) -> dict:
+    """把宏观逐日状态按交易日对齐到每一根 bar（严格因果，无未来函数）。
+
+    宏观只按「日」更新（收盘后才可知），因此当日所有分钟 bar 复用同一宏观状态；
+    这既符合现实决策时序，也避免用盘中未知信息做盘中决策。
+
+    参数:
+        macro_df: macro.macro_history() 的结果；None/空表示宏观数据不可用。
+        df: 目标K线（含 date，或仅含 datetime）。
+    返回:
+        dict，键为 risk_on/risk_off/vol_high/vol_extreme/vol_break（布尔 Series）、
+        vol_pct（浮点 Series，缺失填 50 中性）、position_mult（浮点 Series，缺失填 1.0）。
+        宏观缺失时布尔序列全 False、仓位系数全 1.0 —— 即「降级为不过滤、满仓」。
+    """
+    # 目标 bar 的交易日：分钟线含 date 列时直接取日，否则从 datetime 归一
+    if "date" in df.columns:
+        bar_dates = pd.to_datetime(df["date"]).dt.normalize()
+    else:
+        bar_dates = pd.to_datetime(df["datetime"]).dt.normalize()
+    defaults = {"risk_on": False, "risk_off": False, "vol_high": False,
+                "vol_extreme": False, "vol_break": False}
+    if macro_df is None or len(macro_df) == 0 or "date" not in getattr(macro_df, "columns", []):
+        out = {k: pd.Series(v, index=df.index) for k, v in defaults.items()}
+        out["vol_pct"] = pd.Series(50.0, index=df.index)
+        out["position_mult"] = pd.Series(1.0, index=df.index)
+        return out
+    m = macro_df.copy()
+    m["date"] = pd.to_datetime(m["date"]).dt.normalize()
+    m = m.drop_duplicates("date").set_index("date").sort_index()
+    out = {}
+    for col, default in defaults.items():
+        if col in m.columns:
+            # eq(True)：缺失日（映射为 NaN）自然得到 False，等价于「不过滤」且不触发降级告警
+            out[col] = bar_dates.map(m[col]).eq(True)
+        else:
+            out[col] = pd.Series(default, index=df.index)
+    out["vol_pct"] = (pd.to_numeric(bar_dates.map(m["vol_pct"]), errors="coerce").fillna(50.0)
+                      if "vol_pct" in m.columns else pd.Series(50.0, index=df.index))
+    out["position_mult"] = (pd.to_numeric(bar_dates.map(m["position_mult"]), errors="coerce")
+                            .fillna(1.0).clip(0.0, 1.0)
+                            if "position_mult" in m.columns
+                            else pd.Series(1.0, index=df.index))
+    return out
 
 
 # ---------------- 策略构建器 ----------------
@@ -230,7 +282,12 @@ def _build_swing_low(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
     # 跌破分时均价必须是「下穿事件」，否则入场当根就满足离场条件（价本来就在 VWAP 下方）
     vwap_break = (df["close"] < vwap) & (df["close"].shift(1) >= vwap.shift(1))
     exit_sig = (k["j"] > float(params["j_exit"])) | vwap_break
-    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False)}
+    # 宏观闸门：波动极端(≥90 分位)或上证跌破 20 日支撑时禁止低吸，持仓遇系统性风险直接离场
+    mac = _macro_series((ctx or {}).get("macro"), df)
+    entry = entry & ~mac["vol_extreme"] & ~mac["vol_break"]
+    exit_sig = exit_sig | mac["vol_break"]
+    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False),
+            "position_frac": mac["position_mult"]}
 
 
 def _build_t0_turn(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
@@ -271,7 +328,81 @@ def _build_t0_turn(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
     vwap = _vwap(df)
     exit_sig = (sig["turn_dn"].fillna(False) | both_bear
                 | ((df["close"] < vwap) & three_down.fillna(False)))
-    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False)}
+    # 宏观闸门（T0策略研究：波动高位逆势拉升尾部最肥）：波动极端或大盘破位时不开新仓，
+    # 持仓遇到系统性风险立即离场；仓位按宏观系数缩放
+    mac = _macro_series((ctx or {}).get("macro"), df)
+    entry = entry & ~mac["vol_extreme"] & ~mac["vol_break"]
+    exit_sig = exit_sig | mac["vol_break"] | mac["vol_extreme"]
+    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False),
+            "position_frac": mac["position_mult"]}
+
+
+def _build_macro_hold(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
+    """宏观择时持有（宏观模型负责「能不能做、做多少」，个股结构负责「买哪只」）。
+
+    经济学逻辑:
+        转债跟随正股、正股跟随大盘，因此「贝塔闸门」应当先于个股信号：
+        只有在趋势向上（risk_on）且波动不极端时才持有，风险偏好转向（risk_off）
+        或波动进入极端区（尾部风险）就撤出。这条策略是「选股 + 择时」在组合层的表达。
+
+    规则:
+        入场：宏观 risk_on（双指数趋势分 >=3）且波动分位 < vol_cap
+              + 收盘价站上 ma_window 日均线（个股结构确认）；
+        离场：宏观 risk_off / 波动分位 >= vol_exit / 上证跌破 20 日支撑 / 跌破 60 日均线。
+        仓位：按宏观 position_mult 缩放（0.25/0.4/0.6/1.0）。
+    参数: vol_cap / vol_exit / ma_window / stop_loss / max_hold_bars。
+    """
+    mac = _macro_series((ctx or {}).get("macro"), df)
+    ma = df["close"].rolling(int(params["ma_window"]), min_periods=5).mean()
+    ma60 = df["close"].rolling(60, min_periods=20).mean()
+    entry = (mac["risk_on"]
+             & (mac["vol_pct"] < float(params["vol_cap"]))
+             & (df["close"] > ma))
+    exit_sig = (mac["risk_off"]
+                | (mac["vol_pct"] >= float(params["vol_exit"]))
+                | mac["vol_break"]
+                | (df["close"] < ma60))
+    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False),
+            "position_frac": mac["position_mult"]}
+
+
+def _build_vwap_reversion(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
+    """微观日内低吸（VWAP 均值回复）+ 宏观波动约束（当日交易主力模型）。
+
+    经济学逻辑:
+        日内价格围绕成交均价（VWAP）做均值回复，偏离越远回归概率越高；
+        「追涨」在 5 分钟尺度是负期望（T0策略研究 -0.165%/胜率 39.2%），
+        但在价格显著低于 VWAP 且 KDJ 超卖时低吸，再回到 VWAP 即离场，
+        赚的是「流动性冲击的补偿」而不是「趋势延续的幻觉」。
+
+    规则:
+        入场：价相对 VWAP 的偏离 <= -k_sigma × σ（σ=当日偏离标准差）+ J < j_buy
+              + 未到 14:45；宏观波动极端(≥90 分位)或上证破位时禁止开仓；
+        离场：价格回到 VWAP 上方 / J > j_exit / 宏观破位 / 止损 / 最长持有。
+        仓位：按宏观 position_mult 缩放。
+    参数: k_sigma / j_buy / j_exit / stop_loss / max_hold_bars。
+    """
+    vwap = _vwap(df)
+    dev = (df["close"] / vwap - 1).fillna(0.0)          # 相对分时均价的偏离度
+    if "date" in df.columns:
+        # 当日内的偏离标准差：只用当日已完成 bar 的扩展窗口，避免跨日混算
+        sigma = dev.groupby(df["date"]).transform(
+            lambda s: s.expanding(min_periods=6).std())
+    else:
+        sigma = dev.rolling(30, min_periods=6).std()
+    sigma = sigma.fillna(0.0).clip(lower=0.0005)        # 下限 0.05%，防止标准差为 0 时条件失效
+    k = kdj(df)
+    mac = _macro_series((ctx or {}).get("macro"), df)
+    entry = ((dev <= -float(params["k_sigma"]) * sigma)
+             & (k["j"] < float(params["j_buy"]))
+             & ~mac["vol_extreme"]
+             & ~mac["vol_break"]
+             & _session_flag(df))
+    exit_sig = ((df["close"] >= vwap)
+                | (k["j"] > float(params["j_exit"]))
+                | mac["vol_break"])
+    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False),
+            "position_frac": mac["position_mult"]}
 
 
 def _event_shadow(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
@@ -342,6 +473,26 @@ STRATEGIES: dict[str, StrategySpec] = {
         },
         min_trades=5,
     ),
+    "macro_regime_hold": StrategySpec(
+        key="macro_regime_hold",
+        name="宏观择时持有（贝塔闸门）",
+        timeframe="daily",
+        kind="trade",
+        evidence="波动规律研究：正股主导转债（相关中位 0.690），市况决定胜负；"
+                 "T0策略研究：大盘走坏时个股信号胜率系统性下降",
+        description="宏观风险偏好向上（双指数趋势分≥3）且波动分位低于阈值、个股站上均线时持有；"
+                    "风险偏好转向、波动进入极端区或上证跌破 20 日支撑时离场。"
+                    "仓位按宏观系数缩放（0.25~1.0），不加杠杆。",
+        params={
+            "vol_cap": ParamSpec((60, 70, 80, 90), 80, "入场波动分位上限"),
+            "vol_exit": ParamSpec((85, 90, 95), 90, "离场波动分位下限"),
+            "ma_window": ParamSpec((10, 20, 30), 20, "个股均线窗口（日）"),
+            "stop_loss": ParamSpec((0.03, 0.05, 0.08), 0.05, "止损比例"),
+            "max_hold_bars": ParamSpec((0, 20, 40), 0, "最长持有（日，0=不限）"),
+        },
+        min_trades=5,
+        needs_macro=True,
+    ),
     "swing_low": StrategySpec(
         key="swing_low",
         name="波段低点指纹（T+0）",
@@ -362,6 +513,7 @@ STRATEGIES: dict[str, StrategySpec] = {
         },
         min_trades=8,
         intraday_only=True,
+        needs_macro=True,
     ),
     "t0_turn": StrategySpec(
         key="t0_turn",
@@ -377,6 +529,28 @@ STRATEGIES: dict[str, StrategySpec] = {
         },
         min_trades=8,
         intraday_only=True,
+        needs_macro=True,
+    ),
+    "micro_vwap_reversion": StrategySpec(
+        key="micro_vwap_reversion",
+        name="微观 VWAP 低吸（当日交易）",
+        timeframe="5",
+        kind="trade",
+        evidence="T0策略研究：5 分钟追涨负期望（-0.165%/39.2%），逆势拉升尾部最肥；"
+                 "只有「位置在成本下方」的低吸才有正期望",
+        description="价格低于分时均价 k_sigma 倍标准差且 KDJ 超卖时低吸，回到分时均价或 J 超买离场；"
+                    "宏观波动极端（≥90 分位）或上证跌破 20 日支撑时禁止开仓，"
+                    "仓位按宏观系数缩放，尾盘强平不隔夜。",
+        params={
+            "k_sigma": ParamSpec((1.0, 1.5, 2.0, 2.5), 1.5, "偏离分时均价的 σ 倍数"),
+            "j_buy": ParamSpec((20, 30, 40), 30, "买入 J 上限（超卖）"),
+            "j_exit": ParamSpec((60, 70, 80), 70, "卖出 J 下限（超买）"),
+            "stop_loss": ParamSpec((0.01, 0.015, 0.02), 0.015, "止损比例"),
+            "max_hold_bars": ParamSpec((3, 6, 12), 6, "最长持有（分钟 bar）"),
+        },
+        min_trades=8,
+        intraday_only=True,
+        needs_macro=True,
     ),
     "shadow_shrink": StrategySpec(
         key="shadow_shrink",
@@ -433,7 +607,7 @@ def _signal_params(spec: StrategySpec, params: dict):
 
 
 def _run_slice(spec: StrategySpec, df: pd.DataFrame, exit_sig: pd.Series,
-               params: dict, cash: float, cost):
+               params: dict, cash: float, cost, position_frac: pd.Series | None = None):
     """在给定数据切片上执行一次回测（策略库内部统一入口）。
 
     参数:
@@ -443,6 +617,7 @@ def _run_slice(spec: StrategySpec, df: pd.DataFrame, exit_sig: pd.Series,
         params: 策略参数。
         cash: 本切片分配的资金。
         cost: 成本参数。
+        position_frac: 仓位系数序列（宏观 position_mult），None=满仓。
     返回:
         BacktestResult。
     """
@@ -454,6 +629,7 @@ def _run_slice(spec: StrategySpec, df: pd.DataFrame, exit_sig: pd.Series,
         intraday_only=spec.intraday_only,
         trail_activate=float(params.get("trail_activate", 0.0)),
         trail_dd=float(params.get("trail_dd", 0.0)),
+        position_frac=position_frac,
     )
 
 
@@ -501,8 +677,10 @@ def _build_for(spec: StrategySpec, df: pd.DataFrame, params: dict, ctx: dict | N
     """按策略类型调用对应构建器（trade 用信号构建，event 用统计构建）。"""
     builder = {
         "daily_vol_breakout": _build_daily_breakout,
+        "macro_regime_hold": _build_macro_hold,
         "swing_low": _build_swing_low,
         "t0_turn": _build_t0_turn,
+        "micro_vwap_reversion": _build_vwap_reversion,
         "shadow_shrink": _event_shadow,
         "market_regime": _event_regime,
     }[spec.key]
@@ -538,7 +716,10 @@ def run_spec_multi(key: str, dfs: dict, params: dict | None = None,
         work = df.copy()
         work["entry"] = built["entry"]
         exit_sig = built["exit_sig"].reset_index(drop=True)
-        res = _run_slice(spec, work, exit_sig, params, per_cash, cost)
+        # 宏观仓位系数（builder 未提供时按满仓执行）
+        frac = built.get("position_frac")
+        res = _run_slice(spec, work, exit_sig, params, per_cash, cost,
+                         position_frac=None if frac is None else frac.reset_index(drop=True))
         tdf = res.trades.copy()
         if not tdf.empty:
             tdf["code"] = code
@@ -687,13 +868,16 @@ def _eval_params(spec: StrategySpec, dfs: dict, cuts: dict, params: dict,
         built = _build_for(spec, df, params, ctx_map.get(code))
         entry = built["entry"].reset_index(drop=True)
         exit_sig = built["exit_sig"].reset_index(drop=True)
+        frac = built.get("position_frac")                 # 宏观仓位系数（可能为 None）
+        frac = None if frac is None else frac.reset_index(drop=True)
         for part, start, end in (("train", 0, cut), ("test", cut, len(df))):
             work = df.iloc[start:end].copy().reset_index(drop=True)
             work["entry"] = entry.iloc[start:end].reset_index(drop=True)
             if len(work) < 10:
                 continue
             res = _run_slice(spec, work, exit_sig.iloc[start:end].reset_index(drop=True),
-                             params, per_cash, cost)
+                             params, per_cash, cost,
+                             position_frac=None if frac is None else frac.iloc[start:end])
             if not res.trades.empty:
                 buckets[part]["trades"].append(res.trades)
             buckets[part]["rets"].append(res.metrics.get("total_return", 0.0))
@@ -909,7 +1093,7 @@ def registry_payload() -> list[dict]:
             "key": spec.key, "name": spec.name, "timeframe": spec.timeframe,
             "kind": spec.kind, "evidence": spec.evidence,
             "description": spec.description, "min_trades": spec.min_trades,
-            "optimizable": spec.optimizable,
+            "optimizable": spec.optimizable, "needs_macro": spec.needs_macro,
             "params": [{"key": k, "label": p.label, "default": p.default,
                         "values": list(p.values)} for k, p in spec.params.items()],
         })

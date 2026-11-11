@@ -131,6 +131,14 @@ class AlertEngine:
         # 去重状态与近期预警落 SQLite（审计 B11）：重启后不再重复推送、预警列表可恢复。
         # 审计 C14：恢复动作从构造函数挪到 start()，import/实例化不再连库
         self._restored = False
+        # ---- 扫描健康度统计（/api/overview 展示；必须在构造时初始化，否则首轮扫描
+        # 之前调用 scan_stats() 或扫描池轮转时会抛 AttributeError）----
+        self._rotate = 0            # 全市场轮转窗口起点（每轮前进 ROTATE_STEP）
+        self._scan_total = 0        # 本轮扫描标的总数
+        self._scan_failed = 0       # 本轮扫描失败数
+        self._pool_size = 0         # 本轮扫描池大小（持仓 + 轮转窗口）
+        self._universe = 0          # 全市场转债只数
+        self._held_scanned = 0      # 本轮扫描到的持仓只数
 
     # ---------------- SQLite 持久化（审计 B11） ----------------
     _PERSIST_SCHEMA = """
