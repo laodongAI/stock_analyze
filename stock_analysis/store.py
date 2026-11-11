@@ -157,6 +157,25 @@ def connect() -> sqlite3.Connection:
     return _conn()
 
 
+def row_to_dict(columns, row):
+    """把一行 SQLite 查询结果按列名映射为字典（审计 C15）。
+
+    统一替代各模块散落的 ``dict(zip(columns, row))``：集中处理行列对应，
+    列名与结果列数不一致时直接报错（属于编程错误，不能静默截断）。
+
+    参数:
+        columns: 列名序列，必须与 SELECT 的字段顺序严格一致。
+        row: 单行查询结果（元组）；None 表示没有命中。
+    返回:
+        列名到值的字典；row 为 None 时返回 None。
+    """
+    if row is None:
+        return None
+    if len(columns) != len(row):
+        raise ValueError(f"列名数({len(columns)})与结果列数({len(row)})不一致，请检查 SELECT 字段")
+    return dict(zip(columns, row, strict=False))
+
+
 def checkpoint():
     """把 WAL 合并回主库并截断 wal 文件（审计 B14：store.db-wal 长期不 checkpoint 会涨到数 MB）。"""
     try:

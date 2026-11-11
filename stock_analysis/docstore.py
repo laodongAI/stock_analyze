@@ -199,7 +199,7 @@ def stats() -> dict:
         "collections": {},
     }
     if db is None:
-        out["message"] = "MongoDB 未运行或连接失败，预警归档暂停"
+        out["msg"] = "MongoDB 未运行或连接失败，预警归档暂停"
         return out
     try:
         for name in (COL_ALERTS, COL_SCANS, COL_AUDIT):
@@ -207,7 +207,7 @@ def stats() -> dict:
         info = db.client.server_info()
         out["version"] = info.get("version")
     except Exception as exc:
-        out["message"] = f"读取归档统计失败：{exc}"
+        out["msg"] = f"读取归档统计失败：{exc}"
     return out
 
 

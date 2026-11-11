@@ -32,7 +32,7 @@ def set_mode():
         return _err("开启实盘需显式确认（confirm=true）")
     try:
         manager.set_mode(mode)
-        return jsonify({"ok": True, "mode": manager.mode})
+        return jsonify({"ok": True, "mode": str(manager.mode)})
     except ValueError as e:
         return _err(e)
 

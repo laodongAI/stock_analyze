@@ -286,11 +286,11 @@ def _start_redis() -> dict:
     if _port_open(REDIS_PORT):
         # 端口通不代表服务可用（可能是僵死进程或其它程序占用），必须用协议探针确认
         if _redis_info():
-            return {"ok": True, "message": "Redis 已在运行"}
+            return {"ok": True, "msg": "Redis 已在运行"}
         return {"ok": False,
-                "message": f"端口 {REDIS_PORT} 已被占用但 Redis 无响应，请先手动排查占用进程"}
+                "msg": f"端口 {REDIS_PORT} 已被占用但 Redis 无响应，请先手动排查占用进程"}
     if not os.path.exists(REDIS_EXE):
-        return {"ok": False, "message": f"找不到 redis-server.exe：{REDIS_EXE}"}
+        return {"ok": False, "msg": f"找不到 redis-server.exe：{REDIS_EXE}"}
     # 优先使用随附配置文件，再用命令行覆盖端口与日志文件，保证与本系统配置一致
     args = [REDIS_EXE]
     conf = os.path.join(REDIS_HOME, "redis.windows.conf")
@@ -305,7 +305,7 @@ def _start_redis() -> dict:
     # 会丢连接池并触发上千次无意义重连
     cache.reset_if_was_down()
     if ready:
-        return {"ok": True, "message": "Redis 启动成功"}
+        return {"ok": True, "msg": "Redis 启动成功"}
     # 未就绪时读取 Redis 自身日志末尾，给出可读原因（例如端口占用、配置错误）
     tail = []
     try:
@@ -315,7 +315,7 @@ def _start_redis() -> dict:
             tail = fh.read().decode("utf-8", errors="ignore").strip().splitlines()[-5:]
     except OSError:
         pass
-    return {"ok": False, "message": "Redis 进程已拉起但端口未就绪", "detail": "\n".join(tail)}
+    return {"ok": False, "msg": "Redis 进程已拉起但端口未就绪", "detail": "\n".join(tail)}
 
 
 def _start_mongo() -> dict:
@@ -327,15 +327,15 @@ def _start_mongo() -> dict:
     if _port_open(MONGO_PORT):
         # 同 Redis：端口占用但协议不通视为异常，不能误报“已在运行”
         if _mongo_info():
-            return {"ok": True, "message": "MongoDB 已在运行"}
+            return {"ok": True, "msg": "MongoDB 已在运行"}
         return {"ok": False,
-                "message": f"端口 {MONGO_PORT} 已被占用但 MongoDB 无响应，请先手动排查占用进程"}
+                "msg": f"端口 {MONGO_PORT} 已被占用但 MongoDB 无响应，请先手动排查占用进程"}
     if os.path.exists(MONGO_EXE) and os.path.exists(MONGO_CFG):
         cmd = [MONGO_EXE, "--config", MONGO_CFG]
     elif os.path.exists(MONGO_BAT):
         cmd = ["cmd", "/c", MONGO_BAT]
     else:
-        return {"ok": False, "message": f"找不到 mongod.exe 或启动脚本（{MONGO_HOME}）"}
+        return {"ok": False, "msg": f"找不到 mongod.exe 或启动脚本（{MONGO_HOME}）"}
 
     os.makedirs(os.path.dirname(MONGO_START_LOG), exist_ok=True)
     # 每次启动覆盖上次的捕获输出，避免历史错误干扰判断
@@ -348,7 +348,7 @@ def _start_mongo() -> dict:
     handle.close()
     docstore.reset()
     if ready:
-        return {"ok": True, "message": "MongoDB 启动成功"}
+        return {"ok": True, "msg": "MongoDB 启动成功"}
 
     # 未就绪：读取捕获输出，提取第一条可行动的错误
     captured = ""
@@ -359,7 +359,7 @@ def _start_mongo() -> dict:
         pass
     hint = _diagnose_mongo_error(captured)
     log.warning("MongoDB 启动失败 pid=%s 诊断=%s", proc.pid, hint)
-    return {"ok": False, "message": f"MongoDB 未就绪：{hint}", "detail": captured[-600:]}
+    return {"ok": False, "msg": f"MongoDB 未就绪：{hint}", "detail": captured[-600:]}
 
 
 def _diagnose_mongo_error(text: str) -> str:
@@ -391,7 +391,7 @@ def _diagnose_mongo_error(text: str) -> str:
 def _stop_redis() -> dict:
     """停止 Redis：优先 SHUTDOWN NOSAVE，失败回退按 PID 结束。"""
     if not _port_open(REDIS_PORT):
-        return {"ok": True, "message": "Redis 未在运行"}
+        return {"ok": True, "msg": "Redis 未在运行"}
     graceful = False
     try:
         import redis
@@ -412,13 +412,13 @@ def _stop_redis() -> dict:
             _wait_port(REDIS_PORT, False, 3)
     cache.reset()
     ok = not _port_open(REDIS_PORT)
-    return {"ok": ok, "message": "Redis 已停止" if ok else "Redis 停止失败，端口仍在监听"}
+    return {"ok": ok, "msg": "Redis 已停止" if ok else "Redis 停止失败，端口仍在监听"}
 
 
 def _stop_mongo() -> dict:
     """停止 MongoDB：优先 admin shutdown 命令，失败回退按 PID 结束。"""
     if not _port_open(MONGO_PORT):
-        return {"ok": True, "message": "MongoDB 未在运行"}
+        return {"ok": True, "msg": "MongoDB 未在运行"}
     graceful = False
     try:
         from pymongo import MongoClient
@@ -438,7 +438,7 @@ def _stop_mongo() -> dict:
             _wait_port(MONGO_PORT, False, 3)
     docstore.reset()
     ok = not _port_open(MONGO_PORT)
-    return {"ok": ok, "message": "MongoDB 已停止" if ok else "MongoDB 停止失败，端口仍在监听"}
+    return {"ok": ok, "msg": "MongoDB 已停止" if ok else "MongoDB 停止失败，端口仍在监听"}
 
 
 def _service_alive(name: str) -> bool:
@@ -508,7 +508,7 @@ def _ensure_worker(name: str) -> None:
     try:
         result = start(name)
         ok = bool(result.get("ok"))
-        message = result.get("message", "")
+        message = result.get("msg", "")
     except Exception as exc:  # 兜底：自动拉起线程不允许把异常抛到外面
         message = f"异常：{exc}"
         log.error("自动启动 %s 发生异常：%s", name, exc, exc_info=True)
@@ -635,10 +635,10 @@ def start(name: str) -> dict:
     参数:
         name: redis / mongodb。
     返回:
-        {"ok": bool, "message": str, "status": 启动后的状态}。
+        {"ok": bool, "msg": str, "status": 启动后的状态}。
     """
     if name not in ("redis", "mongodb"):
-        return {"ok": False, "message": "该服务不支持启动操作"}
+        return {"ok": False, "msg": "该服务不支持启动操作"}
     with _op_lock:
         log.info("请求启动服务 %s", name)
         result = _start_redis() if name == "redis" else _start_mongo()
@@ -649,7 +649,7 @@ def start(name: str) -> dict:
             if result.get("ok"):
                 st["fails"] = 0
                 st["next_try"] = 0.0
-            st["last_msg"] = result.get("message", "")
+            st["last_msg"] = result.get("msg", "")
         # 启停属于敏感操作，写入 MongoDB 审计（Mongo 自己刚启动时可能尚未就绪，失败无妨）
         _audit(f"ops.start.{name}", result)
         log.info("启动服务 %s 结果：%s", name, result)
@@ -663,10 +663,10 @@ def stop(name: str) -> dict:
     参数:
         name: redis / mongodb。
     返回:
-        {"ok": bool, "message": str, "status": 停止后的状态}。
+        {"ok": bool, "msg": str, "status": 停止后的状态}。
     """
     if name not in ("redis", "mongodb"):
-        return {"ok": False, "message": "该服务不支持停止操作"}
+        return {"ok": False, "msg": "该服务不支持停止操作"}
     with _op_lock:
         log.info("请求停止服务 %s", name)
         result = _stop_redis() if name == "redis" else _stop_mongo()
@@ -687,15 +687,15 @@ def restart(name: str) -> dict:
     参数:
         name: redis / mongodb。
     返回:
-        {"ok": bool, "message": str, "status": 重启后的状态}。
+        {"ok": bool, "msg": str, "status": 重启后的状态}。
     """
     if name not in ("redis", "mongodb"):
-        return {"ok": False, "message": "该服务不支持重启操作"}
+        return {"ok": False, "msg": "该服务不支持重启操作"}
     with _op_lock:
         log.info("请求重启服务 %s", name)
         stop_result = _stop_redis() if name == "redis" else _stop_mongo()
         if not stop_result.get("ok"):
-            return {"ok": False, "message": f"重启失败：{stop_result['message']}",
+            return {"ok": False, "msg": f"重启失败：{stop_result['msg']}",
                     "status": status(name)}
         time.sleep(0.5)
         start_result = _start_redis() if name == "redis" else _start_mongo()
@@ -703,7 +703,7 @@ def restart(name: str) -> dict:
         with _auto_lock:
             st = _auto_state[name]
             st["disabled"] = False
-            st["last_msg"] = start_result.get("message", "")
+            st["last_msg"] = start_result.get("msg", "")
             if start_result.get("ok"):
                 st["fails"] = 0
                 st["next_try"] = 0.0
@@ -720,7 +720,7 @@ def tail_log(name: str, lines: int = 80) -> dict:
         name: redis / mongodb / app。
         lines: 返回行数（1~200）。
     返回:
-        {"path": 日志路径, "lines": [文本行], "message": 可选说明}。
+        {"path": 日志路径, "lines": [文本行], "msg": 可选说明}。
     """
     lines = max(1, min(int(lines or 80), 200))
     if name == "redis":
@@ -732,9 +732,9 @@ def tail_log(name: str, lines: int = 80) -> dict:
     else:
         raise ValueError(f"未知日志源：{name}")
     if not path:
-        return {"path": "", "lines": [], "message": "未找到日志配置路径（mongod.cfg 中无 systemLog.path）"}
+        return {"path": "", "lines": [], "msg": "未找到日志配置路径（mongod.cfg 中无 systemLog.path）"}
     if not os.path.exists(path):
-        return {"path": path, "lines": [], "message": "日志文件尚不存在"}
+        return {"path": path, "lines": [], "msg": "日志文件尚不存在"}
     try:
         # 只读取文件末尾 256KB，避免大日志拖慢接口
         with open(path, "rb") as fh:
@@ -744,7 +744,7 @@ def tail_log(name: str, lines: int = 80) -> dict:
             text = fh.read().decode("utf-8", errors="ignore")
         return {"path": path, "lines": text.splitlines()[-lines:]}
     except OSError as exc:
-        return {"path": path, "lines": [], "message": f"读取日志失败：{exc}"}
+        return {"path": path, "lines": [], "msg": f"读取日志失败：{exc}"}
 
 
 def overview() -> dict:

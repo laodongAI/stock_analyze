@@ -138,7 +138,8 @@
     buttons.forEach((b) => (b.disabled = true));
     try {
       const d = await apiPost(`/api/ops/service/${name}/${act}`);
-      alert(d.message || (d.ok ? "操作成功" : "操作失败"));
+      // 审计 C15：后端成功详情字段已统一为 msg（历史上有 message/msg 两种）
+      alert(d.msg || (d.ok ? "操作成功" : "操作失败"));
     } catch (e) {
       alert("操作失败：" + e.message);
     }
@@ -182,10 +183,10 @@
   async function loadLog(name) {
     try {
       const d = await api("/api/ops/logs/" + name + "?lines=100");
-      $("opsLogPath").textContent = d.path || (d.message || "");
+      $("opsLogPath").textContent = d.path || (d.msg || "");
       $("opsLogs").textContent = (d.lines && d.lines.length)
         ? d.lines.join("\n")
-        : (d.message || "暂无日志内容");
+        : (d.msg || "暂无日志内容");
     } catch (e) {
       $("opsLogs").textContent = "读取日志失败：" + e.message;
     }

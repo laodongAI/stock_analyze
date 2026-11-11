@@ -268,7 +268,7 @@ def status() -> dict:
     }
     if client is None:
         out["backend"] = "memory-only"
-        out["message"] = "Redis 未运行或连接失败，当前仅使用进程内缓存"
+        out["msg"] = "Redis 未运行或连接失败，当前仅使用进程内缓存"
         return out
     try:
         info = client.info()
@@ -278,7 +278,7 @@ def status() -> dict:
         out["uptime_seconds"] = info.get("uptime_in_seconds")
         out["keys"] = _count_prefix_keys(client)
     except Exception as exc:
-        out["message"] = f"读取 Redis 统计失败：{exc}"
+        out["msg"] = f"读取 Redis 统计失败：{exc}"
     return out
 
 

@@ -682,7 +682,7 @@ def list_positions() -> list:
             "pnl_pct", "day_pnl", "day_pnl_pct", "updated_at"]
     out = []
     for r in rows:
-        d = dict(zip(keys, r))
+        d = store.row_to_dict(keys, r)
         d["cleared"] = not d["num"]
         d["as_of"] = d["updated_at"]
         d["stale_seconds"] = _age_seconds(d["updated_at"])
@@ -696,7 +696,7 @@ def latest_account():
         "SELECT ts,total,avail,market_value FROM em_account ORDER BY ts DESC LIMIT 1").fetchone()
     if not row:
         return None
-    d = dict(zip(["ts", "total", "avail", "market_value"], row))
+    d = store.row_to_dict(["ts", "total", "avail", "market_value"], row)
     d["as_of"] = d["ts"]
     d["stale_seconds"] = _age_seconds(d["ts"])
     return d
@@ -757,7 +757,7 @@ def list_orders(limit: int = 100) -> list:
     keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "status"]
     out = []
     for r in rows:
-        d = dict(zip(keys, r))
+        d = store.row_to_dict(keys, r)
         d["ts"] = _clean_clock(d["ts"])
         d["pending"] = not any(k in (d["status"] or "") for k in _ORDER_DONE)
         out.append(d)
@@ -770,7 +770,7 @@ def list_deals(limit: int = 100) -> list:
         "SELECT trade_date,ts,code,name,side,price,num,amount FROM em_deal "
         "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "amount"]
-    return [dict(zip(keys, r)) for r in rows]
+    return [store.row_to_dict(keys, r) for r in rows]
 
 
 def list_sync_log(limit: int = 50) -> list:

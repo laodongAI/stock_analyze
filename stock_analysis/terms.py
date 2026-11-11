@@ -251,7 +251,7 @@ def latest_terms() -> list:
             "redeem_execute_price", "redeem_notice_date", "redeem_clause",
             "resale_trig_price", "resale_clause",
             "pure_bond_value", "floor_premium", "updated_at"]
-    return [dict(zip(keys, r)) for r in rows]
+    return [store.row_to_dict(keys, r) for r in rows]
 
 
 def terms_map() -> dict:

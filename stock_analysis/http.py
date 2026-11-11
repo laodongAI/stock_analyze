@@ -1,7 +1,8 @@
 """HTTP 响应公共契约（审计 C9）。
 
 全站错误统一为 ``{"ok": false, "error": "<面向用户的中文描述>"}`` + 非 2xx 状态码。
-前端只读 ``error`` 字段判失败；``msg`` / ``message`` 是成功详情通道，不在此处混用。
+前端只读 ``error`` 字段判失败；成功详情统一用 ``msg`` 字段（审计 C15：
+历史上 ops 用 message、其余模块用 msg，现已全站收敛为 msg）。
 """
 from flask import Response, jsonify
 

@@ -15,12 +15,55 @@ import threading
 import time
 import traceback
 from datetime import datetime
+from enum import Enum
+from typing import TypedDict
 
 from . import store
 from .bonds import fetch_comparison
 from .log import get_logger
 
 log = get_logger("trading")
+
+
+class TradeMode(str, Enum):
+    """交易模式（审计 C15：关键契约用枚举，避免裸字符串拼写漂移）。
+
+    PAPER: 模拟盘，只写本地账本，不碰客户端；
+    LIVE:  实盘，真实下单，进程重启后自动回落 PAPER（安全默认）。
+    """
+    PAPER = "paper"
+    LIVE = "live"
+
+    def __str__(self) -> str:
+        """让 f-string / 日志 / 文案里都显示纸面值（paper / live）。"""
+        return self.value
+
+
+class OrderSide(str, Enum):
+    """下单方向枚举（买入 / 卖出）。"""
+    BUY = "buy"
+    SELL = "sell"
+
+    def __str__(self) -> str:
+        """让日志与拼接文案显示 buy / sell，而不是枚举成员名。"""
+        return self.value
+
+
+class OrderResult(TypedDict, total=False):
+    """下单结果契约（模拟与实盘共用，字段含义见 TradeManager.place_order）。
+
+    用 TypedDict 固定字段名，避免前后端各自猜 key（审计 C15）。
+    """
+    ok: bool                    # 是否成功（实盘只有读回确认才是 True）
+    mode: str                   # paper / live
+    msg: str                    # 面向用户的中文结果说明
+    order_id: int               # 本地审计表 trade_order 的主键
+    verify_status: str          # 实盘读回状态：confirmed/failed/unverified
+    detail: str                 # 读回或成交明细
+    estimated_num: int | None   # 估算张数
+    estimated_amount: float | None  # 估算金额（元）
+    price: float | None         # 保护价；模拟单为成交价
+
 
 RATIO_BUTTONS = {"1/4": "1/4仓", "1/3": "1/3仓", "1/2": "1/2仓", "1": "全仓"}
 RATIO_FRAC = {"1/4": 0.25, "1/3": 1 / 3, "1/2": 0.5, "1": 1.0}
@@ -401,7 +444,7 @@ class TradeManager:
 
     def __init__(self):
         self.client = EMClient()
-        self.mode = "paper"                      # 重启永远回到模拟，不持久化 live
+        self.mode = TradeMode.PAPER              # 重启永远回到模拟，不持久化 live
         # 止损配置先给默认值，首次真正用到时才读库（审计 C14：import 期不建表/连库）
         self.stoploss_enabled = False
         self.stoploss_pct = 2.0
@@ -431,9 +474,15 @@ class TradeManager:
 
     # ---------- 模式与止损配置 ----------
     def set_mode(self, mode: str):
-        if mode not in ("paper", "live"):
-            raise ValueError("非法模式")
-        self.mode = mode
+        """切换交易模式（只接受 paper / live，其它值直接拒绝）。
+
+        参数:
+            mode: 目标模式字符串；内部规范化为 TradeMode 枚举。
+        """
+        try:
+            self.mode = TradeMode(mode)
+        except ValueError as exc:
+            raise ValueError("非法模式") from exc
 
     def set_stoploss(self, enabled: bool, pct: float):
         if not 0.1 <= pct <= 30:
@@ -477,7 +526,7 @@ class TradeManager:
                 est = int(PAPER_CASH * frac / price / LOT_SIZE) * LOT_SIZE if price else None
                 basis = f"模拟资金 {PAPER_CASH} × {ratio}"
         else:
-            pos = self._get_position(code, self.mode)
+            pos = self._get_position(code, str(self.mode))
             held = pos["num"] if pos else 0
             est = int(held * frac / LOT_SIZE) * LOT_SIZE
             if ratio == "1":
@@ -489,8 +538,9 @@ class TradeManager:
                 "ratio": ratio, "basis": basis}
 
     def place_order(self, side: str, code: str, ratio: str,
-                    num: int | None = None, price: float | None = None) -> dict:
-        if side not in ("buy", "sell"):
+                    num: int | None = None, price: float | None = None) -> OrderResult:
+        """下单入口（模拟/实盘分流，安全校验全部前置）。"""
+        if side not in (OrderSide.BUY, OrderSide.SELL):
             raise ValueError("非法买卖方向")
         if not re.fullmatch(r"\d{6}", code):
             raise ValueError("代码需为6位数字")
@@ -532,12 +582,12 @@ class TradeManager:
         if verify_status == "failed":
             raise RuntimeError(msg)
         log.info("实盘下单 %s %s 结果=%s", side, code, verify_status)
-        return {"ok": ok, "mode": "live", "msg": msg, "order_id": order_id,
+        return {"ok": ok, "mode": TradeMode.LIVE.value, "msg": msg, "order_id": order_id,
                 "verify_status": verify_status, "detail": detail,
                 "estimated_num": est["num"], "estimated_amount": est["amount"],
                 "price": price}
 
-    def _paper_order(self, side, code, name, ratio, est) -> dict:
+    def _paper_order(self, side, code, name, ratio, est) -> OrderResult:
         price = est["price"]
         if price is None or price <= 0:
             raise ValueError(f"拿不到 {code} 的实时价格，模拟单无法成交")
@@ -563,7 +613,7 @@ class TradeManager:
             self._reduce_position(code, num, mode="paper")
             msg = f"模拟卖出 {num} 张 @ {price:.3f}"
         order_id = self._log_order("paper", side, code, name, ratio, "模拟成交", msg)
-        return {"ok": True, "mode": "paper", "msg": msg, "order_id": order_id,
+        return {"ok": True, "mode": TradeMode.PAPER.value, "msg": msg, "order_id": order_id,
                 "verify_status": "confirmed", "detail": msg,
                 "estimated_num": num, "estimated_amount": est["amount"]}
 
@@ -579,7 +629,8 @@ class TradeManager:
         rows = _conn().execute(
             "SELECT ts,mode,side,code,name,ratio,status,msg FROM trade_order ORDER BY id DESC LIMIT ?",
             (limit,)).fetchall()
-        return [dict(zip(["ts", "mode", "side", "code", "name", "ratio", "status", "msg"], r)) for r in rows]
+        return [store.row_to_dict(["ts", "mode", "side", "code", "name", "ratio", "status", "msg"], r)
+                for r in rows]
 
     # ---------- 持仓 ----------
     def _bond_name(self, code):
@@ -602,7 +653,7 @@ class TradeManager:
         row = _conn().execute(
             "SELECT code,name,cost,num,mode,source FROM trade_position WHERE code=? AND mode=?",
             (code, mode)).fetchone()
-        return dict(zip(["code", "name", "cost", "num", "mode", "source"], row)) if row else None
+        return store.row_to_dict(["code", "name", "cost", "num", "mode", "source"], row)
 
     def _add_position(self, code, name, cost, num, mode="live", source="manual"):
         old = self._get_position(code, mode)
@@ -838,7 +889,7 @@ class TradeManager:
         except Exception:
             terms_ok = False
         inst = singleton.instance_info()
-        return {"connected": connected, "login_state": state, "mode": self.mode,
+        return {"connected": connected, "login_state": state, "mode": str(self.mode),
                 "stoploss_enabled": self.stoploss_enabled, "stoploss_pct": self.stoploss_pct,
                 "monitor_error": self.monitor_error, "trading": store.is_trading_time(),
                 "pending_count": pending_count, "terms_ready": terms_ok,
