@@ -1,0 +1,87 @@
+# -*- coding: utf-8 -*-
+"""系统运维路由（自 ops_api.py 平移）：/api/ops/* 7 端点。仅本机使用。"""
+from fastapi import APIRouter, Query
+
+from ..responses import err
+from stock_analysis import docstore, ops
+from stock_analysis.log import get_logger
+
+log = get_logger("api.ops")
+
+bp = APIRouter()
+
+
+@bp.get("/api/ops/overview")
+def overview():
+    """运维总览：应用信息、缓存状态、归档库状态、三个服务状态。"""
+    try:
+        return ops.overview()
+    except Exception as exc:
+        log.exception("读取运维总览失败")
+        return err(f"读取运维状态失败：{exc}", 500)
+
+
+@bp.get("/api/ops/status")
+def status():
+    """查询全部服务状态（轻量接口，供前端定时轮询）。"""
+    try:
+        return {"ok": True, "services": [ops.status(name) for name in ops.SERVICES]}
+    except Exception as exc:
+        log.exception("读取服务状态失败")
+        return err(f"读取服务状态失败：{exc}", 500)
+
+
+@bp.post("/api/ops/service/{name}/start")
+def service_start(name: str):
+    try:
+        return ops.start(name)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("启动服务 %s 失败", name)
+        return err(f"启动服务失败：{exc}", 500)
+
+
+@bp.post("/api/ops/service/{name}/stop")
+def service_stop(name: str):
+    try:
+        return ops.stop(name)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("停止服务 %s 失败", name)
+        return err(f"停止服务失败：{exc}", 500)
+
+
+@bp.post("/api/ops/service/{name}/restart")
+def service_restart(name: str):
+    try:
+        return ops.restart(name)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("重启服务 %s 失败", name)
+        return err(f"重启服务失败：{exc}", 500)
+
+
+@bp.get("/api/ops/logs/{name}")
+def logs(name: str, lines: int = Query(default=80)):
+    """查看服务日志尾部内容（lines 默认 80，最大 200）。"""
+    try:
+        return {"ok": True, **ops.tail_log(name, int(lines))}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("读取日志 %s 失败", name)
+        return err(f"读取日志失败：{exc}", 500)
+
+
+@bp.get("/api/ops/alerts")
+def alerts(limit: int = Query(default=100), code: str | None = Query(default=None)):
+    """读取 MongoDB 中的预警历史（limit/code 过滤）。"""
+    try:
+        rows = docstore.recent_alerts(limit, code)
+        return {"ok": True, "available": docstore.available(), "items": rows}
+    except Exception as exc:
+        log.exception("读取预警历史失败")
+        return err(f"读取预警历史失败：{exc}", 500)

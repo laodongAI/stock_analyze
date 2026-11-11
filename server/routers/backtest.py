@@ -1,0 +1,392 @@
+# -*- coding: utf-8 -*-
+"""回测与策略库路由（自 app.py 平移）：4 回测端点 + 策略库 4 端点。"""
+import re
+
+from dataclasses import replace
+from fastapi import APIRouter, Body, Query
+
+from ..helpers import (code_error, index_states, sig_params, BARS_PER_YEAR_MIN,
+                       QUAD_PERIODS, _CODE_RE)
+from ..responses import err
+from stock_analysis import macro, selfopt, strategy_lab
+from stock_analysis.backtest import run_backtest, run_daytrade_backtest
+from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
+                                  fetch_bond_kline, fetch_bond_minute,
+                                  fetch_index_daily, fetch_index_kline,
+                                  fetch_index_minute)
+from stock_analysis.config import BOND_COST, BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
+from stock_analysis.data import fetch_stock_kline
+from stock_analysis.log import get_logger
+from stock_analysis.portfolio import run_portfolio
+from stock_analysis.signals import build_signals
+
+log = get_logger("api.backtest")
+
+bp = APIRouter()
+
+
+@bp.post("/api/backtest")
+def backtest(body: dict = Body(...)):
+    try:
+        code = str(body.get("code", "")).strip()
+        e = code_error(code)
+        if e:
+            return err(e)
+        period = body.get("period", "15")
+        if period not in QUAD_PERIODS:
+            return err(f"不支持的周期 {period}")
+        base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
+        p = replace(base,
+                    stop_loss=float(body.get("stop_loss", base.stop_loss)),
+                    take_profit=float(body.get("take_profit", 0)),
+                    vol_mult=float(body.get("vol_mult", base.vol_mult)),
+                    breakout_window=int(body.get("breakout_window", base.breakout_window)))
+        market_mode = body.get("market_mode", "any")
+        entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
+        cash = float(body.get("cash", 100000))
+        if period == "daily":
+            df = fetch_bond_daily(code)
+            bpy = 252
+            sh15 = None
+        else:
+            df = fetch_bond_kline(code, period)   # 与图表同口径：5分钟沉淀重采样
+            bpy = BARS_PER_YEAR_MIN[period]
+            sh15 = fetch_index_kline("000001", period)   # 拐点信号的大盘分钟过滤
+        if len(df) < 60:
+            return err(f"数据不足（{len(df)}根），该接口分钟历史较浅，建议用日线回测")
+        sh = fetch_index_daily("000001")
+        cyb = fetch_index_daily("399006")
+        sig = build_signals(df, p, sh, cyb, market_mode, index_min_df=sh15)
+        if entry_mode == "turn":
+            sig["entry"] = sig["turn_up"].fillna(False)   # 底部拐点买入；退出沿用止损/趋势破坏/滞涨
+        res = run_backtest(sig, code, p, cost=BOND_COST, initial_cash=cash, bars_per_year=bpy)
+        step = max(1, len(res.equity) // 500)
+        eq = res.equity.iloc[::step]
+        tcol = "datetime" if "datetime" in df.columns else "date"
+        tdf = res.trades.copy()
+        for c in ["entry_time", "exit_time"]:
+            if c in tdf.columns:
+                tdf[c] = tdf[c].astype(str)
+        return {"metrics": res.metrics,
+                "equity": {"times": eq.index.astype(str).tolist(),
+                           "values": eq.round(2).tolist()},
+                "trades": tdf.round(4).to_dict("records"),
+                "data_range": [str(df[tcol].iloc[0]), str(df[tcol].iloc[-1])],
+                "bars": len(df)}
+    except ValueError as exc:
+        return err(f"回测参数不合法：{exc}")
+    except Exception:
+        log.exception("单标的回测失败")
+        return err("回测执行失败，请检查代码与周期后重试；详情见服务端日志", 500)
+
+
+@bp.post("/api/backtest_daytrade")
+def backtest_daytrade(body: dict = Body(default={})):
+    """T+0 日内回放：单日分钟数据，内置固定策略（系统自选最优变体），
+    尾盘强制平仓不隔夜，输出收益率/胜率/交易明细/K线+全指标面板数据。"""
+    try:
+        code = str(body.get("code", "")).strip()
+        e = code_error(code)
+        if e:
+            return err(e)
+        period = str(body.get("period", "5"))
+        if period not in ("1", "5"):
+            return err("日内回放仅支持 1 或 5 分钟周期")
+        # 自我优化：系统按近窗口各内置变体的回放账本自动选用最优变体
+        force_variant = str(body.get("force_variant", "")).strip()
+        chosen = selfopt.best_variant()
+        variant_id = force_variant or chosen["variant"]
+        var_kwargs = selfopt.variant_kwargs(variant_id)
+        cash = float(body.get("cash", 100000))
+        if cash < 1000:
+            return err("资金需 >= 1000")
+
+        df = fetch_bond_minute(code, period)
+        if df.empty:
+            return err("无分钟数据，请先在图表页加载该转债", 404)
+        day = str(body.get("date", "")).strip() or str(df["date"].max().date())
+        day_ts = pd_timestamp(day)
+        df_day = df[df["date"] == day_ts].reset_index(drop=True)
+        if len(df_day) < 20:
+            return err(f"{day} 当日 bar 不足（{len(df_day)} 根），换一天或先沉淀数据")
+
+        def same_day(g):
+            g = g[g["date"] == day_ts].reset_index(drop=True)
+            return g if len(g) >= 20 else None
+
+        idx_df = same_day(fetch_index_minute("000001", period))
+        try:
+            sc = bond_stock_mapping(code).get("stock_code")
+            stk_df = same_day(fetch_stock_kline(sc, period)) if sc else None
+        except Exception:
+            stk_df = None
+
+        r = run_daytrade_backtest(df_day, code, idx_df, stk_df, BOND_COST,
+                                  initial_cash=cash, **var_kwargs)
+        trades = r.trades.copy()
+        for c in ["entry_time", "exit_time"]:
+            if c in trades:
+                trades[c] = trades[c].astype(str)
+        step = max(1, len(r.equity) // 400)
+
+        # ---- K 线 + 全指标数据（前端多面板展示，买卖点按时间对齐标记）----
+        from stock_analysis.indicators import kdj as _kdj, rsi as _rsi, macd as _macd
+        _m = _macd(df_day["close"])
+        _k = _kdj(df_day)
+        _r = _rsi(df_day["close"], 14)
+        _ma = {n: df_day["close"].rolling(n, min_periods=1).mean().round(4)
+               for n in (5, 10, 20)}
+        kline = [[str(t), round(float(o), 4), round(float(c), 4), round(float(h), 4),
+                  round(float(lo), 4), float(v)]
+                 for t, o, c, h, lo, v in zip(df_day["datetime"], df_day["open"],
+                                              df_day["close"], df_day["high"],
+                                              df_day["low"], df_day["volume"], strict=True)]
+        indicators = {
+            "ma5": [None if pd_isna(v) else round(float(v), 4) for v in _ma[5]],
+            "ma10": [None if pd_isna(v) else round(float(v), 4) for v in _ma[10]],
+            "ma20": [None if pd_isna(v) else round(float(v), 4) for v in _ma[20]],
+            "dif": [round(float(v), 4) for v in _m["dif"]],
+            "dea": [round(float(v), 4) for v in _m["dea"]],
+            "hist": [round(float(v), 4) for v in _m["hist"]],
+            "kdj_k": [round(float(v), 2) for v in _k["k"]],
+            "kdj_d": [round(float(v), 2) for v in _k["d"]],
+            "kdj_j": [round(float(v), 2) for v in _k["j"]],
+            "rsi": [round(float(v), 2) for v in _r],
+        }
+        return {"ok": True,
+                "day": day,
+                "period": period,
+                "bars": int(len(df_day)),
+                "metrics": r.metrics,
+                "equity": [[str(t), round(float(v), 2)] for t, v in r.equity.iloc[::step].items()],
+                "trades": trades.round(4).to_dict("records"),
+                "kline": kline,
+                "indicators": indicators,
+                "auto_strategy": {"variant": variant_id, "days": chosen["days"],
+                                  "avg_ret": chosen["avg_ret"], "win_rate": chosen["win_rate"],
+                                  "note": "系统按近窗口各内置变体的回放账本自动选用；"
+                                          "每日收盘后自动复盘评估池并重评分（自我完善闭环）"},
+                }
+    except ValueError as exc:
+        return err(f"回放参数不合法：{exc}")
+    except Exception:
+        log.exception("T+0 日内回放失败 code=%s", body.get("code"))
+        return err("日内回放执行失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/backtest_portfolio")
+def backtest_portfolio(body: dict = Body(...)):
+    try:
+        codes = [c.strip() for c in str(body.get("codes", "")).replace("，", ",").split(",") if c.strip()]
+        if not 2 <= len(codes) <= 20:
+            return err("请输入2~20个转债代码，逗号分隔")
+        bad = [c for c in codes if not _CODE_RE.match(c)]
+        if bad:
+            return err(f"代码必须是6位数字：{'、'.join(bad)}")
+        period = body.get("period", "daily")
+        if period not in QUAD_PERIODS:
+            return err(f"不支持的周期 {period}")
+        base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
+        p = replace(base,
+                    stop_loss=float(body.get("stop_loss", base.stop_loss)),
+                    take_profit=float(body.get("take_profit", 0)),
+                    vol_mult=float(body.get("vol_mult", base.vol_mult)),
+                    breakout_window=int(body.get("breakout_window", base.breakout_window)))
+        market_mode = body.get("market_mode", "any")
+        entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
+        cash = float(body.get("cash", 100000))
+        dfs, skipped = {}, []
+        for code in codes:
+            try:
+                df = fetch_bond_kline(code, period)
+                if len(df) < 60:
+                    skipped.append(code)
+                    continue
+                dfs[code] = df
+            except Exception as exc:
+                log.warning("组合回测：%s %s 数据获取失败，已跳过：%s", code, period, exc)
+                skipped.append(code)
+        if len(dfs) < 2:
+            return err(f"有效数据不足2只（跳过：{','.join(skipped)}）")
+        sh = fetch_index_daily("000001")
+        cyb = fetch_index_daily("399006")
+        bpy = 252 if period == "daily" else BARS_PER_YEAR_MIN[period]
+        # 非日线组合回测必须带同周期大盘线，否则 mkt_turn_filter 失效（审计 A4.2）
+        idx_min = None
+        if period != "daily":
+            try:
+                idx_min = fetch_index_kline("000001", period)
+            except Exception as exc:
+                log.warning("组合回测：大盘 %s 线获取失败，拐点过滤将降级：%s", period, exc)
+        out = run_portfolio(dfs, p, market_mode, cash, sh, cyb, bpy,
+                            index_min_df=idx_min, entry_mode=entry_mode)
+        for t in out["trades"]:
+            for c in ["entry_time", "exit_time"]:
+                t[c] = str(t[c])
+        out["skipped"] = skipped
+        return out
+    except ValueError as exc:
+        return err(f"回测参数不合法：{exc}")
+    except Exception:
+        log.exception("组合回测失败")
+        return err("组合回测执行失败，请检查代码与周期后重试；详情见服务端日志", 500)
+
+
+# ---------------- 策略库：验证 + 自动调参 ----------------
+
+def _parse_codes(raw, max_n: int = 10) -> tuple[list[str], str | None]:
+    """从请求体解析转债代码列表（支持数组或逗号串，中英文逗号均可）。"""
+    if isinstance(raw, (list, tuple)):
+        codes = [str(c).strip() for c in raw if str(c).strip()]
+    else:
+        codes = [c.strip() for c in str(raw).replace("，", ",").split(",") if c.strip()]
+    if not codes:
+        return [], "请至少提供 1 个转债代码"
+    if len(codes) > max_n:
+        return [], f"一次最多 {max_n} 只转债（当前 {len(codes)} 只）"
+    bad = [c for c in codes if not re.match(r"^\d{6}$", c)]
+    if bad:
+        return [], f"代码必须是6位数字：{'、'.join(bad)}"
+    return codes, None
+
+
+def _load_strategy_dfs(spec, codes: list[str]) -> tuple[dict, list]:
+    """按策略周期加载回测数据，返回 ({代码: K线}, 跳过列表)。"""
+    dfs, skipped = {}, []
+    for code in codes:
+        try:
+            if spec.timeframe == "daily":
+                df = fetch_bond_daily(code)
+            else:
+                df = fetch_bond_kline(code, spec.timeframe)
+        except Exception as exc:
+            log.warning("策略 %s：%s 数据获取失败，已跳过：%s", spec.key, code, exc)
+            skipped.append(code)
+            continue
+        if df is None or len(df) < 40:
+            skipped.append(code)
+            continue
+        dfs[code] = df
+    return dfs, skipped
+
+
+def _strategy_ctx_map(spec, codes: list[str], need_stock: bool) -> dict:
+    """构建策略所需的关联行情（大盘+正股+宏观，失败降级为 None）。"""
+    index_min = None
+    if spec.timeframe != "daily":
+        try:
+            index_min = fetch_index_kline("000001", spec.timeframe)
+        except Exception as exc:
+            log.warning("策略 %s：大盘 %s 线获取失败，关联确认降级：%s",
+                        spec.key, spec.timeframe, exc)
+    macro_df = None
+    if getattr(spec, "needs_macro", False):
+        try:
+            macro_df = macro.macro_history()
+            if macro_df is None or macro_df.empty:
+                macro_df = None
+        except Exception as exc:
+            log.warning("策略 %s：宏观状态计算失败，降级为不过滤：%s", spec.key, exc)
+    ctx = {}
+    for code in codes:
+        stock_min = None
+        if need_stock:
+            try:
+                sc = bond_stock_mapping(code).get("stock_code")
+                stock_min = fetch_stock_kline(sc, spec.timeframe) if sc else None
+            except Exception as exc:
+                log.debug("策略 %s：%s 正股分钟线获取失败：%s", spec.key, code, exc)
+        ctx[code] = {"index_min": index_min, "stock_min": stock_min, "macro": macro_df}
+    return ctx
+
+
+@bp.get("/api/strategies")
+def strategies():
+    """策略库注册表：名称/证据/规则/参数候选值（前端策略库页面渲染用）。"""
+    return {"strategies": strategy_lab.registry_payload()}
+
+
+@bp.post("/api/strategy/run")
+def strategy_run(body: dict = Body(default={})):
+    """用当前参数验证某条策略（多标的，输出逐标的与组合绩效）。"""
+    try:
+        key = str(body.get("strategy", "")).strip()
+        if key not in strategy_lab.STRATEGIES:
+            return err(f"未知策略：{key or '（空）'}")
+        spec = strategy_lab.STRATEGIES[key]
+        codes, e = _parse_codes(body.get("codes", ""))
+        if e:
+            return err(e)
+        cash = float(body.get("cash", 100000))
+        if cash < 1000:
+            return err("资金需 >= 1000")
+        dfs, skipped = _load_strategy_dfs(spec, codes)
+        if not dfs:
+            return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
+        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key == "t0_turn"))
+        out = strategy_lab.run_spec_multi(key, dfs, params=body.get("params") or {},
+                                          ctx_map=ctx_map, cash=cash)
+        out["skipped"] = skipped
+        return out
+    except ValueError as exc:
+        return err(f"参数不合法：{exc}")
+    except Exception:
+        log.exception("策略验证失败")
+        return err("策略验证失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/optimize")
+def strategy_optimize(body: dict = Body(default={})):
+    """自动优化：网格/随机搜索 + 样本外验证 + 过拟合护栏（结果落库）。"""
+    try:
+        key = str(body.get("strategy", "")).strip()
+        if key not in strategy_lab.STRATEGIES:
+            return err(f"未知策略：{key or '（空）'}")
+        spec = strategy_lab.STRATEGIES[key]
+        if not spec.optimizable:
+            return err(f"{spec.name} 只做统计验证，不支持自动优化")
+        codes, e = _parse_codes(body.get("codes", ""), max_n=6)
+        if e:
+            return err(e)
+        cash = float(body.get("cash", 100000))
+        split = float(body.get("split", 0.7))
+        if not 0.5 <= split <= 0.9:
+            return err("训练占比 split 需在 0.5~0.9 之间")
+        max_evals = int(body.get("max_evals", 60))
+        max_evals = max(10, min(max_evals, 120))
+        dfs, skipped = _load_strategy_dfs(spec, codes)
+        if not dfs:
+            return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
+        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key == "t0_turn"))
+        out = strategy_lab.optimize_spec(key, dfs, cash=cash, split=split,
+                                         ctx_map=ctx_map, max_evals=max_evals)
+        out["skipped"] = skipped
+        if not out.get("error"):
+            try:
+                out["run_id"] = strategy_lab.save_opt_run(out, list(dfs))
+            except Exception as exc:      # 落库失败不影响本次结果返回
+                log.warning("优化结果落库失败：%s", exc)
+        return out
+    except ValueError as exc:
+        return err(f"参数不合法：{exc}")
+    except Exception:
+        log.exception("策略优化失败")
+        return err("策略优化失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/history")
+def strategy_history(limit: int = Query(default=20)):
+    """最近的自动优化记录（推荐参数 vs 当前参数 + 护栏结论）。"""
+    return {"runs": strategy_lab.list_opt_runs(limit)}
+
+
+# ---- 兼容工具（避免顶层多余 import） ----
+
+def pd_timestamp(day: str):
+    import pandas as pd
+    return pd.Timestamp(day)
+
+
+def pd_isna(v):
+    import pandas as pd
+    return pd.isna(v)

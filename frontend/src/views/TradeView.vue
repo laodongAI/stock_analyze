@@ -1,0 +1,222 @@
+<script setup lang="ts">
+/** 交易下单（旧 trade tab）：三步流——选券带现价 → estimate 确认（张数/金额/费用）
+    → 执行读回三态反馈。持仓表陈旧置灰、委托表挂单时长、实盘红色大条（UX D1-D4 落地）。 */
+import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { apiDelete, apiGet, apiPost } from "@/api/http";
+import type { TradePosition, TradeStatus } from "@/api/types";
+import { usePolling } from "@/composables/usePolling";
+import PctText from "@/components/PctText.vue";
+import BondPicker from "@/components/BondPicker.vue";
+
+const route = useRoute();
+const status = ref<TradeStatus | null>(null);
+const offline = ref(false);
+const positions = ref<TradePosition[]>([]);
+const orders = ref<{ ts: string; mode: string; side: string; code: string; name: string;
+                     ratio: string; status: string; msg: string; pending?: boolean }[]>([]);
+const code = ref("");
+const ratio = ref("1/4");
+const ratioExplicit = ref(false);
+const submitting = ref(false);
+const pickedName = ref("");
+
+const isLive = computed(() => status.value?.mode === "live");
+
+async function loadStatus() {
+  try {
+    status.value = await apiGet<TradeStatus>("/api/trade/status");
+    offline.value = false;
+  } catch {
+    offline.value = true;   // D4：轮询失败 → 离线态可见 + 禁用下单
+  }
+}
+
+async function loadPositions() {
+  positions.value = await apiGet<TradePosition[]>("/api/trade/positions").catch(() => []);
+}
+
+function staleRowClass(d: { row: TradePosition }): string {
+  return (d.row.stale_seconds ?? 0) > 300 ? "stale-row" : "";
+}
+
+async function loadOrders() {
+  orders.value = await apiGet<typeof orders.value>("/api/trade/orders").catch(() => []);
+}
+
+async function toggleMode(checked: boolean) {
+  if (checked && !(await ElMessageBox.confirm(
+      "开启实盘模式？下单将真实操作东方财富客户端账户资金！确认开启？", "实盘确认",
+      { type: "warning" }).then(() => true).catch(() => false))) {
+    status.value && (status.value.mode = "paper");
+    return;
+  }
+  try {
+    await apiPost("/api/trade/mode", { mode: checked ? "live" : "paper", confirm: checked });
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
+  loadStatus();
+}
+
+async function submit(side: "buy" | "sell") {
+  if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请选择转债"); return; }
+  // D1：下单前实时取状态——拿不到/被占用绝不发单
+  try {
+    status.value = await apiGet<TradeStatus>("/api/trade/status");
+  } catch (e) {
+    ElMessage.error("无法获取交易状态，已阻止下单：" + (e as Error).message);
+    return;
+  }
+  if (status.value.busy) { ElMessage.warning("客户端正被占用，请稍后再下单"); return; }
+  if (side === "sell" && !ratioExplicit.value) {
+    ElMessage.warning("请先选择本次卖出的仓位比例（防止误全仓）");
+    return;
+  }
+  // D3：确认框带现价/张数/金额/费用
+  let estLine = "";
+  try {
+    const est = await apiPost<{ price: number | null; num: number | null;
+                                amount: number | null; fee: number | null; basis: string }>(
+      "/api/trade/estimate", { side, code: code.value, ratio: ratio.value });
+    if (est.price != null && est.num != null) {
+      estLine = `\n现价 ${est.price.toFixed(3)} × ${est.num} 张 ≈ ${est.amount?.toFixed(0) ?? "?"} 元（费用约 ${est.fee?.toFixed(2) ?? "?"} 元）`;
+    }
+  } catch { /* 估算失败不阻断（实盘由后端 estimate 再校验） */ }
+  const live = isLive.value;
+  if (!(await ElMessageBox.confirm(
+      `${live ? "【实盘】" : "【模拟】"}${side === "buy" ? "买入" : "卖出"} ${code.value}，仓位 ${ratio.value}。${estLine}\n确认下单？`,
+      "下单确认", { type: live ? "warning" : "info" }).then(() => true).catch(() => false))) return;
+  submitting.value = true;   // D2：执行期间按钮锁（全局遮罩由客户端 busy 状态驱动）
+  try {
+    const d = await apiPost<{ msg: string; ok?: boolean }>("/api/trade/order",
+      { side, code: code.value, ratio: ratio.value, confirm: true });
+    ElMessage.success(d.msg || "已提交");
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
+  submitting.value = false;
+  loadStatus(); loadPositions(); loadOrders();
+}
+
+async function delPos(p: TradePosition) {
+  if (!(await ElMessageBox.confirm(`删除持仓 ${p.code}？（仅本地登记，不影响真实账户）`)
+      .then(() => true).catch(() => false))) return;
+  await apiDelete(`/api/trade/positions/${p.code}`);
+  loadPositions();
+}
+
+async function saveStoploss() {
+  const slEnabled = (document.querySelector("#slEnabled") as HTMLInputElement)?.checked ?? false;
+  const slPct = parseFloat((document.querySelector("#slPct") as HTMLInputElement)?.value || "2");
+  await apiPost("/api/trade/stoploss", { enabled: slEnabled, pct: slPct });
+  ElMessage.success("止损设置已保存");
+  loadStatus();
+}
+
+onMounted(() => {
+  // 图表页「下单」直达预填（旧 stopSell 跨页 DOM 直改的 router 化替代）
+  if (route.query.code) {
+    code.value = String(route.query.code);
+    pickedName.value = String(route.query.name || "");
+  }
+  loadStatus(); loadPositions(); loadOrders();
+  usePolling(() => loadStatus(), 5000).start();
+  usePolling(() => loadPositions(), 5000).start();
+  usePolling(() => loadOrders(), 5000).start();
+});
+</script>
+
+<template>
+  <el-alert v-if="offline" type="error" :closable="false"
+            title="服务连接失败：数据可能过期，已暂停下单（恢复后自动可用）" style="margin-bottom:8px" />
+  <el-alert v-if="isLive" type="warning" :closable="false
+            " title="当前为实盘模式：下单将真实操作东方财富客户端！每单仍需确认，止损只提醒不自动卖。"
+            style="margin-bottom:8px" />
+
+  <el-card shadow="never" style="margin-bottom:12px">
+    <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap">
+      <div style="flex:1; min-width:280px">
+        <div class="label">转债（搜索选择）</div>
+        <BondPicker v-model="code" @select="(b) => (pickedName = b.name)" />
+        <div v-if="pickedName" class="label">{{ pickedName }} {{ code }}</div>
+      </div>
+      <div>
+        <div class="label">仓位比例</div>
+        <el-select v-model="ratio" style="width:110px" @change="ratioExplicit = true">
+          <el-option v-for="r in ['1/4', '1/3', '1/2', '1']" :key="r" :value="r" :label="r" />
+        </el-select>
+      </div>
+      <el-button type="danger" :disabled="offline || submitting" @click="submit('buy')">买入</el-button>
+      <el-button type="success" :disabled="offline || submitting" @click="submit('sell')">卖出</el-button>
+    </div>
+  </el-card>
+
+  <el-card shadow="never" style="margin-bottom:12px">
+    <div style="display:flex; gap:12px; align-items:center">
+      <span>止损监控（仅提醒）</span>
+      <el-switch id="slEnabled" :model-value="status?.stoploss_enabled ?? false" />
+      <span>亏损超过</span>
+      <el-input-number id="slPct" :model-value="status?.stoploss_pct ?? 2" :step="0.5" size="small" />
+      <span>%</span>
+      <el-button size="small" @click="saveStoploss">保存</el-button>
+      <el-switch :model-value="status?.mode === 'live'" active-text="实盘"
+                 inline-prompt @change="(v: string | number | boolean) => toggleMode(!!v)" />
+    </div>
+  </el-card>
+
+  <h3>持仓（live + paper）</h3>
+  <el-table :data="positions" size="small" :row-class-name="staleRowClass">
+    <el-table-column prop="code" label="代码" width="80" />
+    <el-table-column prop="name" label="名称" width="110" />
+    <el-table-column label="模式" width="70">
+      <template #default="{ row }">
+        <el-tag :type="row.mode === 'live' ? 'danger' : 'info'" size="small">{{ row.mode }}</el-tag>
+      </template>
+    </el-table-column>
+    <el-table-column prop="cost" label="成本" width="80" />
+    <el-table-column prop="num" label="数量" width="70" />
+    <el-table-column label="现价" width="90">
+      <template #default="{ row }">{{ row.price != null ? row.price.toFixed(3) : "-" }}</template>
+    </el-table-column>
+    <el-table-column label="盈亏%">
+      <template #default="{ row }"><PctText :value="row.pnl_pct" /></template>
+    </el-table-column>
+    <el-table-column label="止损价" width="90">
+      <template #default="{ row }">{{ row.stop_price.toFixed(3) }}</template>
+    </el-table-column>
+    <el-table-column label="操作" width="150">
+      <template #default="{ row }">
+        <el-button v-if="(row.stale_seconds ?? 0) <= 300 && row.price != null" size="small"
+                   type="warning" plain @click="submit('sell')">卖出</el-button>
+        <el-button size="small" @click="delPos(row)">删除</el-button>
+      </template>
+    </el-table-column>
+  </el-table>
+
+  <h3>委托记录</h3>
+  <el-table :data="orders" size="small" empty-text="暂无订单记录">
+    <el-table-column label="时间" width="150">
+      <template #default="{ row }">{{ row.ts }}{{ row.pending ? "（在途）" : "" }}</template>
+    </el-table-column>
+    <el-table-column label="模式" width="70">
+      <template #default="{ row }">
+        <el-tag :type="row.mode === 'live' ? 'danger' : 'info'" size="small">{{ row.mode }}</el-tag>
+      </template>
+    </el-table-column>
+    <el-table-column label="方向" width="70">
+      <template #default="{ row }: { row: { side: string } }">
+        <span :class="row.side === 'buy' ? 'pct-up' : 'pct-down'">{{ row.side === "buy" ? "买入" : "卖出" }}</span>
+      </template>
+    </el-table-column>
+    <el-table-column prop="code" label="代码" width="80" />
+    <el-table-column prop="ratio" label="仓位" width="60" />
+    <el-table-column prop="status" label="状态" width="110" />
+    <el-table-column prop="msg" label="备注" show-overflow-tooltip />
+  </el-table>
+</template>
+
+<style scoped>
+.label { font-size: 12px; color: var(--el-text-color-secondary); }
+</style>

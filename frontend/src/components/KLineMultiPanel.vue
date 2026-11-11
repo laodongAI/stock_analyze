@@ -1,0 +1,97 @@
+<script setup lang="ts">
+/** 多面板 K 线（T+0 回放/单债详情共用）：K线+MA+买卖点标记/量/MACD/KDJ/RSI 五区联动。
+    旧 app.js drawDaytradeChart 的组件化重写；useECharts 负责 resize/dispose 生命周期。 */
+import { onMounted, ref, watch } from "vue";
+import { useECharts } from "@/composables/useECharts";
+
+const props = defineProps<{
+  kline: [string, number, number, number, number, number][];
+  indicators: { ma5: (number | null)[]; ma10: (number | null)[]; ma20: (number | null)[];
+                dif: number[]; dea: number[]; hist: number[];
+                kdj_k: number[]; kdj_d: number[]; kdj_j: number[]; rsi: number[] };
+  trades: { entry_time: string; exit_time: string; entry_price: number;
+            exit_price: number; ret: number }[];
+}>();
+
+const el = ref<HTMLDivElement>();
+const { init, setOption, resize } = useECharts(el);
+
+onMounted(() => { init(); render(); });
+watch(() => [props.kline, props.trades], render, { deep: true });
+window.addEventListener("resize", resize);
+
+function render() {
+  const times = props.kline.map((k) => k[0]);
+  const candles = props.kline.map((k) => [k[1], k[2], k[4], k[3]]);
+  const ind = props.indicators;
+  const timeIdx: Record<string, number> = {};
+  times.forEach((t, i) => { timeIdx[t] = i; });
+  const buys: { coord: [number, number]; round: number }[] = [];
+  const sells: { coord: [number, number]; round: number; ret: number }[] = [];
+  props.trades.forEach((t, n) => {
+    const bi = timeIdx[t.entry_time];
+    const si = timeIdx[t.exit_time];
+    if (bi !== undefined) buys.push({ coord: [bi, t.entry_price], round: n + 1 });
+    if (si !== undefined) sells.push({ coord: [si, t.exit_price], round: n + 1, ret: t.ret });
+  });
+  const pct = (v: number) => (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%";
+
+  setOption({
+    axisPointer: { link: [{ xAxisIndex: "all" }] },
+    tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+    grid: [
+      { left: 64, right: 20, top: 26, height: "34%" },
+      { left: 64, right: 20, top: "44%", height: "10%" },
+      { left: 64, right: 20, top: "57%", height: "11%" },
+      { left: 64, right: 20, top: "70%", height: "11%" },
+      { left: 64, right: 20, top: "83%", height: "10%" },
+    ],
+    xAxis: [0, 1, 2, 3, 4].map((gi) => ({
+      gridIndex: gi, type: "category", data: times,
+      axisLabel: { show: gi === 0 || gi === 4, fontSize: 9 },
+    })),
+    yAxis: [
+      { gridIndex: 0, scale: true, axisLabel: { fontSize: 9 } },
+      { gridIndex: 1, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 },
+      { gridIndex: 2, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 },
+      { gridIndex: 3, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 },
+      { gridIndex: 4, min: 0, max: 100, axisLabel: { fontSize: 8 }, splitNumber: 2 },
+    ],
+    dataZoom: [
+      { type: "inside", xAxisIndex: [0, 1, 2, 3, 4], start: 0, end: 100 },
+      { type: "slider", xAxisIndex: [0, 1, 2, 3, 4], bottom: 2, height: 16 },
+    ],
+    series: [
+      { name: "K线", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: candles,
+        itemStyle: { color: "#e74c3c", color0: "#27ae60", borderColor: "#e74c3c", borderColor0: "#27ae60" },
+        markPoint: { symbol: "triangle", symbolSize: 13, data: [
+          ...buys.map((b) => ({ coord: b.coord, name: `买${b.round}`, value: `买${b.round}`,
+            itemStyle: { color: "#e74c3c" },
+            label: { show: true, position: "bottom", fontSize: 9, color: "#c0392b",
+                     formatter: `{b|${b.coord[1]}}\n{r|买${b.round}}` } })),
+          ...sells.map((s) => ({ coord: s.coord, name: `卖${s.round}`, symbolRotate: 180,
+            itemStyle: { color: "#27ae60" },
+            label: { show: true, position: "top", fontSize: 9, color: "#1e8449",
+                     formatter: `卖${s.round} ${pct(s.ret)}` } })),
+        ] } },
+      { name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma5, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } },
+      { name: "MA10", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma10, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } },
+      { name: "MA20", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma20, showSymbol: false, lineStyle: { width: 1, color: "#2f81f7" } },
+      { name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
+        data: props.kline.map((k) => ({ value: k[5],
+          itemStyle: { color: k[2] >= k[1] ? "#e74c3c" : "#27ae60" } })) },
+      { name: "DIF", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: ind.dif, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } },
+      { name: "DEA", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: ind.dea, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } },
+      { name: "MACD柱", type: "bar", xAxisIndex: 2, yAxisIndex: 2,
+        data: ind.hist.map((v) => ({ value: v, itemStyle: { color: v >= 0 ? "#e74c3c" : "#27ae60" } })) },
+      { name: "K", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: ind.kdj_k, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } },
+      { name: "D", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: ind.kdj_d, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } },
+      { name: "J", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: ind.kdj_j, showSymbol: false, lineStyle: { width: 1, color: "#2f81f7" } },
+      { name: "RSI", type: "line", xAxisIndex: 4, yAxisIndex: 4, data: ind.rsi, showSymbol: false, lineStyle: { width: 1, color: "#c0392b" },
+        markLine: { silent: true, symbol: "none", label: { fontSize: 8 },
+                    data: [{ yAxis: 70 }, { yAxis: 30 }] } },
+    ] as never,
+  });
+}
+</script>
+<template><div ref="el" style="height: 560px; width: 100%" /></template>

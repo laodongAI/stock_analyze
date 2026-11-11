@@ -1,0 +1,429 @@
+# -*- coding: utf-8 -*-
+"""行情/预警/条款/宏观路由（自 Flask app.py 平移，函数体忠实保移）。
+
+涉及端点：
+  GET  /api/overview /api/bonds /api/t0/status /api/terms
+  GET  /api/quad /api/quad_tail /api/bond/{code} /api/opening
+  POST /api/scan
+  GET  /api/selfopt/report /api/macro/state
+  POST /api/macro/select
+"""
+from datetime import datetime, timedelta
+
+import pandas as pd
+from fastapi import APIRouter, Body, Query
+
+from ..helpers import (chart_pool, chart_payload, chart_tail, code_error,
+                       index_states, sig_params, QUAD_MAX_BARS, QUAD_PERIODS)
+from ..responses import err
+from ..state import engine
+from stock_analysis import macro, opening, selfopt, store, t0, terms
+from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_kline,
+                                  fetch_bond_spot, fetch_comparison,
+                                  fetch_index_kline, fetch_indices_spot,
+                                  fetch_sector_daily, fetch_stock_industry,
+                                  fetch_stock_spot, match_sector, velocity_pct)
+from stock_analysis.indicators import kdj, macd
+from stock_analysis.log import get_logger
+from stock_analysis.signals import build_signals
+
+log = get_logger("api.quotes")
+
+bp = APIRouter()
+
+
+def _num(v):
+    """数值清洗：NaN/None → None（Python json 会把 NaN 写成非法字面量，浏览器端
+    response.json() 直接抛错、整页数据静默消失——2026-11-10 实测事故）。"""
+    try:
+        f = float(v)
+        return None if f != f else f
+    except (TypeError, ValueError):
+        return None
+
+
+def _freshness(age):
+    """把缓存年龄换算成数据新鲜度字段（审计 B9）。"""
+    if age is None:
+        return {"as_of": None, "stale_seconds": None}
+    as_of = (datetime.now() - timedelta(seconds=float(age))).isoformat(timespec="seconds")
+    return {"as_of": as_of, "stale_seconds": age}
+
+
+@bp.get("/api/overview")
+def overview():
+    try:
+        indices = fetch_indices_spot()
+    except Exception:
+        indices = []
+    states = index_states()
+    for idx in indices:
+        idx["macd_ok"] = states.get("sh_ok" if idx["code"] == "000001" else "cyb_ok")
+    return {"trading": store.is_trading_time(), "indices": indices,
+            "alerts": engine.list_alerts(), "last_scan": engine.last_scan,
+            "scanning": engine.scanning, "error": engine.error,
+            "store": store.status()}
+
+
+@bp.get("/api/bonds")
+def bonds_list(q: str = "", page: int | None = Query(default=None),
+               page_size: int = 50, sort: str = "", order: str = "desc"):
+    """转债列表（审计 A1.2）：去掉硬截断，支持分页/排序。"""
+    order = (order or "desc").strip().lower()
+    if page is not None and page < 1:
+        return err("page 从 1 开始")
+
+    def _apply_page(rows):
+        allowed = {"price", "chg_pct", "amount", "premium", "convert_value",
+                   "stock_chg", "double_low"}
+        key = sort if sort in allowed else ("amount" if sort else None)
+        if key:
+            rows.sort(key=lambda r: (r.get(key) is None, r.get(key) or 0),
+                      reverse=(order != "asc"))
+        total = len(rows)
+        if page is None:
+            return rows, total
+        start = (page - 1) * page_size
+        return rows[start:start + page_size], total
+
+    if q:
+        uni = store.load_universe()
+        hit = uni[uni["code"].str.contains(q, na=False) | uni["name"].str.contains(q, na=False)]
+        comp = store.ttl_get("bond_comparison")
+        if comp is not None:
+            comp = comp.copy()
+            comp["code"] = comp["code"].astype(str).str.zfill(6)
+            comp = comp[~comp["code"].duplicated()].set_index("code")
+        comp_fresh = _freshness(store.ttl_age("bond_comparison"))
+        rows = []
+        for _, r in hit.iterrows():
+            row = {"code": str(r["code"]), "name": str(r["name"]), "price": None,
+                   "chg_pct": None, "amount": None, "speed1": None, "speed5": None,
+                   "premium": None, "convert_value": None, "stock_chg": None,
+                   "stock_name": None}
+            if comp is not None and r["code"] in comp.index:
+                c = comp.loc[r["code"]]
+                for k, col in [("price", "price"), ("chg_pct", "chg_pct"),
+                               ("premium", "premium"), ("convert_value", "convert_value"),
+                               ("stock_chg", "stock_chg")]:
+                    v = c[col]
+                    row[k] = None if pd.isna(v) else _num(v)
+                row["stock_name"] = None if pd.isna(c["stock_name"]) else str(c["stock_name"])
+            row.update(comp_fresh)
+            rows.append(row)
+        rows, total = _apply_page(rows)
+        if page is None:
+            return rows
+        return {"rows": rows, "total": total, "page": page, "page_size": page_size,
+                **comp_fresh}
+    df = fetch_bond_spot().copy()
+    df["code"] = df["code"].astype(str).str.zfill(6)
+    spot_fresh = _freshness(store.ttl_age("bond_spot"))
+    try:
+        comp = fetch_comparison().copy()
+        comp["code"] = comp["code"].astype(str).str.zfill(6)
+        comp = comp[~comp["code"].duplicated()].set_index("code")
+    except Exception:
+        comp = None
+    rows = []
+    tmap = None
+    try:
+        tmap = terms.terms_map()
+    except Exception:
+        log.debug("条款表不可用（尚未同步完成），列表暂不带评级/债底")
+    for _, r in df.iterrows():
+        row = {"code": r["code"], "name": r["name"], "price": _num(r["trade"]),
+               "chg_pct": _num(r["changepercent"]), "amount": _num(r["amount"]),
+               "speed1": velocity_pct(r["code"], 1), "speed5": velocity_pct(r["code"], 5),
+               "premium": None, "convert_value": None, "stock_chg": None, "stock_name": None}
+        if comp is not None and r["code"] in comp.index:
+            c = comp.loc[r["code"]]
+            for k, col in [("premium", "premium"), ("convert_value", "convert_value"),
+                           ("stock_chg", "stock_chg"), ("stock_name", "stock_name"),
+                           ("stock_code", "stock_code")]:
+                v = c[col]
+                row[k] = (None if pd.isna(v) else (str(v) if k in ("stock_name", "stock_code")
+                                                   else _num(v)))
+        if row["price"] is not None and row["premium"] is not None:
+            row["double_low"] = round(row["price"] + row["premium"], 2)
+        else:
+            row["double_low"] = None
+        chg = row["chg_pct"]
+        if chg is not None and abs(chg) >= 29.85:
+            row["halted"] = 2
+        elif chg is not None and abs(chg) >= 19.9:
+            row["halted"] = 1
+        else:
+            row["halted"] = 0
+        if row["stock_chg"] is not None and row.get("stock_code"):
+            th = 20.0 if str(row.get("stock_code", "")).startswith(("30", "68")) else 10.0
+            row["stock_limit_up"] = row["stock_chg"] >= th - 0.15
+        else:
+            row["stock_limit_up"] = False
+        if tmap is not None and r["code"] in tmap:
+            t = tmap[r["code"]]
+            row["rating"] = t["rating"]
+            row["issue_scale"] = t["issue_scale"]
+            row["pure_bond_value"] = t["pure_bond_value"]
+            row["redeem_notice_date"] = t.get("redeem_notice_date")
+            row["redeem_trig_price"] = t.get("redeem_trig_price")
+            if row["amount"] is not None and t["issue_scale"]:
+                row["turnover_amt_pct"] = round(
+                    row["amount"] / (t["issue_scale"] * 1e8) * 100, 3)
+        row.update(spot_fresh)
+        rows.append(row)
+    rows, total = _apply_page(rows)
+    if page is None:
+        return rows
+    return {"rows": rows, "total": total, "page": page, "page_size": page_size,
+            **spot_fresh}
+
+
+@bp.get("/api/t0/status")
+def t0_status():
+    """T+0 策略状态：最近一轮信号、量比排名、持仓集合（前端盯盘卡）。"""
+    try:
+        return {"ok": True, **t0.status()}
+    except Exception:
+        log.exception("读取 T+0 状态失败")
+        return err("读取 T+0 状态失败", 500)
+
+
+@bp.get("/api/terms")
+def bond_terms_api():
+    """全市场条款快照：评级/规模/到期/转股价/强赎与回售触发价及条款/债底。"""
+    try:
+        rows = terms.latest_terms()
+        return {"ok": True, "total": len(rows), "rows": rows}
+    except Exception:
+        log.exception("读取条款快照失败")
+        return err("读取条款快照失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/quad")
+def quad(code: str = "", period: str = "15"):
+    """四图联动：转债 + 正股 + 上证 + 创业板，同周期同指标。数据并行抓取。"""
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    if period not in QUAD_PERIODS:
+        return err(f"不支持的周期 {period}")
+    try:
+        comp = fetch_comparison().set_index("code")
+        c = comp.loc[code] if code in comp.index else None
+    except Exception:
+        c = None
+    info = {"code": code, "bond_name": None, "stock_code": None, "stock_name": None,
+            "industry": None, "premium": None, "convert_value": None, "convert_price": None,
+            "stock_chg": None, "stock_price": None, "bond_price": None, "bond_chg": None}
+    if c is not None:
+        info.update({"bond_name": str(c["name"]), "stock_code": str(c["stock_code"]),
+                     "stock_name": str(c["stock_name"]),
+                     "premium": None if pd.isna(c["premium"]) else float(c["premium"]),
+                     "convert_value": None if pd.isna(c["convert_value"]) else float(c["convert_value"]),
+                     "convert_price": None if pd.isna(c["convert_price"]) else float(c["convert_price"]),
+                     "stock_chg": None if pd.isna(c["stock_chg"]) else float(c["stock_chg"]),
+                     "stock_price": None if pd.isna(c["stock_price"]) else float(c["stock_price"]),
+                     "bond_price": None if pd.isna(c["price"]) else float(c["price"]),
+                     "bond_chg": None if pd.isna(c["chg_pct"]) else float(c["chg_pct"])})
+    if info["bond_price"] is None:  # 比价表缺失时从实时快照兜底
+        try:
+            from stock_analysis.bonds import fetch_bond_spot
+            spot = fetch_bond_spot()
+            hit = spot[spot["code"] == code]
+            if len(hit):
+                info["bond_price"] = float(hit["trade"].iloc[0])
+                info["bond_chg"] = float(hit["changepercent"].iloc[0])
+        except Exception:
+            pass
+    if info["stock_code"]:
+        info["industry"] = fetch_stock_industry(info["stock_code"])
+    info["sector"], info["sector_chg5"] = None, None
+    if info["industry"]:
+        try:
+            sdf = fetch_sector_daily(info["industry"])
+            if len(sdf) >= 6:
+                info["sector"] = match_sector(info["industry"])
+                info["sector_chg5"] = round(float(sdf["close"].iloc[-1] / sdf["close"].iloc[-6] - 1) * 100, 2)
+        except Exception:
+            pass
+    max_bars = QUAD_MAX_BARS.get(period, 800)
+    from stock_analysis.bonds import fetch_bond_kline
+    jobs = {"bond": lambda: chart_payload(fetch_bond_kline(code, period), with_marks=True,
+                                          period=period, max_bars=max_bars,
+                                          sig_params_=sig_params(period),
+                                          mkt_df=fetch_index_kline("000001", period)),
+            "sh": lambda: chart_payload(fetch_index_kline("000001", period), max_bars=max_bars),
+            "cyb": lambda: chart_payload(fetch_index_kline("399006", period), max_bars=max_bars)}
+    if info["stock_code"]:
+        jobs["stock"] = lambda: chart_payload(fetch_stock_kline(info["stock_code"], period),
+                                              max_bars=max_bars)
+    charts, errors = {}, {}
+    futs = {key: chart_pool.submit(fn) for key, fn in jobs.items()}
+    for key, fut in futs.items():
+        try:
+            charts[key] = fut.result()
+        except Exception as e:
+            errors[key] = str(e)[:120]
+    return {"info": info, "period": period, "charts": charts, "errors": errors,
+            "market": index_states(period), "trading": store.is_trading_time()}
+
+
+@bp.get("/api/quad_tail")
+def quad_tail(code: str = "", period: str = "15"):
+    """四图增量刷新：只返回每图最后一根K线 + 现价，替代全量拉取（10秒轮询用）。"""
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    if period not in QUAD_PERIODS:
+        return err(f"不支持的周期 {period}")
+    try:
+        comp = fetch_comparison().set_index("code")
+        c = comp.loc[code] if code in comp.index else None
+    except Exception:
+        c = None
+    info = {"bond_price": None, "bond_chg": None, "stock_price": None, "stock_chg": None}
+    if c is not None:
+        info.update({"bond_price": None if pd.isna(c["price"]) else float(c["price"]),
+                     "bond_chg": None if pd.isna(c["chg_pct"]) else float(c["chg_pct"]),
+                     "stock_price": None if pd.isna(c["stock_price"]) else float(c["stock_price"]),
+                     "stock_chg": None if pd.isna(c["stock_chg"]) else float(c["stock_chg"])})
+    stock_code = str(c["stock_code"]) if c is not None and pd.notna(c.get("stock_code")) else None
+    from stock_analysis.bonds import fetch_bond_kline
+    jobs = {"bond": lambda: chart_tail(fetch_bond_kline(code, period)),
+            "sh": lambda: chart_tail(fetch_index_kline("000001", period)),
+            "cyb": lambda: chart_tail(fetch_index_kline("399006", period))}
+    if stock_code:
+        jobs["stock"] = lambda: chart_tail(fetch_stock_kline(stock_code, period))
+    tails = {}
+    futs = {key: chart_pool.submit(fn) for key, fn in jobs.items()}
+    for key, fut in futs.items():
+        try:
+            tails[key] = fut.result()
+        except Exception:
+            tails[key] = None
+    return {"info": info, "charts": tails, "trading": store.is_trading_time()}
+
+
+@bp.get("/api/bond/{code}")
+def bond_detail(code: str, period: str = "15"):
+    """单债详情：与四图同口径（按所选周期走累计架构），支持分钟/日/周。"""
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    if period not in QUAD_PERIODS:
+        return err(f"不支持的周期 {period}")
+    from stock_analysis.bonds import fetch_bond_kline, fetch_stock_spot
+    from stock_analysis.config import BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
+    df = fetch_bond_kline(code, period)
+    if df.empty:
+        return err("无K线数据", 404)
+    is_daily = period in ("daily", "weekly")
+    tcol = "date" if is_daily else "datetime"
+    tfmt = "%Y-%m-%d" if is_daily else "%m-%d %H:%M"
+    params = BOND_DAILY_PARAMS if is_daily else BOND_MINUTE_PARAMS
+    sig = build_signals(df, params)
+    m = macd(df["close"])
+    k = kdj(df)
+    marks = []
+    for i, r in sig.iterrows():
+        for cond, typ, text in [("turn_up", "turn_up", "底部拐点"), ("turn_dn", "turn_dn", "高位拐点"),
+                                ("entry", "entry", "买入信号"), ("bottom", "bottom", "筑底"),
+                                ("stag_bull", "stag_bull", "滞跌背离"), ("stag_bear", "stag_bear", "滞涨预警")]:
+            if r[cond]:
+                marks.append({"i": int(i), "type": typ, "text": text})
+                break
+    times = df[tcol].dt.strftime(tfmt).tolist()
+    info = {"code": code, "name": "", "stock_code": None, "stock": None}
+    try:
+        mapping = bond_stock_mapping(code)
+        info["name"] = mapping["bond_name"]
+        info["stock_code"] = mapping["stock_code"]
+        info["stock"] = fetch_stock_spot(mapping["stock_code"])
+    except Exception as exc:
+        log.warning("转债 %s 正股映射/现价获取失败：%s", code, exc)
+    stock_line = {}
+    if info["stock_code"]:
+        try:
+            sdf = fetch_stock_kline(info["stock_code"], period)
+            if not sdf.empty:
+                base = sdf["close"].iloc[0]
+                stock_line = dict(zip(sdf[tcol].dt.strftime(tfmt),
+                                      ((sdf["close"] / base - 1) * 100).round(3), strict=True))
+        except Exception as exc:
+            log.warning("转债 %s 正股 %s 同周期曲线获取失败：%s", code, info["stock_code"], exc)
+    bond_base = df["close"].iloc[0]
+    ttl_key = (f"bond_rs_{code}_{period}" if period in ("15", "30", "60") else
+               f"bond_kl_{code}_weekly" if period == "weekly" else f"bond_min_{code}_{period}")
+    return {"info": info, "period": period, "times": times,
+            "ohlc": df[["open", "close", "low", "high"]].values.tolist(),
+            "volume": df["volume"].tolist(),
+            "bond_pct": ((df["close"] / bond_base - 1) * 100).round(3).tolist(),
+            "macd": {c: m[c].round(4).tolist() for c in ["dif", "dea", "hist"]},
+            "kdj": {c: k[c].round(2).tolist() for c in ["k", "d", "j"]},
+            "marks": marks, "stock_line": stock_line,
+            "market": index_states(period),
+            "data_range": [times[0], times[-1]], "bars": len(df),
+            "stale_seconds": store.ttl_age(ttl_key)}
+
+
+@bp.get("/api/opening")
+def opening_stats(code: str = ""):
+    """开盘规律：15分钟逐日复盘（本地沉淀历史 + 当日实时）。"""
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    try:
+        from stock_analysis.bonds import fetch_bond_kline
+        df = fetch_bond_kline(code, "15")
+    except Exception as e:
+        return err(str(e)[:120], 500)
+    return opening.analyze_history(df)
+
+
+@bp.post("/api/scan")
+def scan():
+    if not engine.start_scan_async():
+        return {"started": False, "msg": "扫描进行中"}
+    return {"started": True}
+
+
+@bp.get("/api/selfopt/report")
+def selfopt_report():
+    """T+0 日内策略自我优化报告：变体排名、当前自选变体。"""
+    try:
+        return selfopt.status()
+    except Exception:
+        log.exception("读取自我优化报告失败")
+        return err("读取自我优化报告失败", 500)
+
+
+@bp.get("/api/macro/state")
+def macro_state():
+    """当前宏观状态：趋势分/波动分位与建议仓位/微观约束。"""
+    try:
+        snap = macro.macro_snapshot()
+        if snap.get("error"):
+            log.warning("宏观状态不可用：%s", snap.get("error"))
+            return {"macro": snap, "advice": None}
+        return {"macro": snap, "advice": macro.micro_advice(snap)}
+    except Exception:
+        log.exception("宏观状态接口失败")
+        return err("宏观状态计算失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/macro/select")
+def macro_select(body: dict = Body(default={})):
+    top_n = int(body.get("top_n", 10))
+    """宏观加权多因子选券：宏观定权重，横截面因子选券（只选券，不给买点）。"""
+    try:
+        top_n = max(1, min(top_n, 50))
+        out = macro.select_bonds(top_n=top_n)
+        if out.get("error"):
+            return err(out.get("error"))
+        return out
+    except ValueError as exc:
+        return err(f"参数不合法：{exc}")
+    except Exception:
+        log.exception("宏观选券失败")
+        return err("宏观选券失败，详情见服务端日志", 500)
