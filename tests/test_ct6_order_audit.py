@@ -1,0 +1,170 @@
+# -*- coding: utf-8 -*-
+"""CT6：下单校验与冷却——客户端抛错时审计必须记「失败」而非「已提交」。
+
+守护审计 A3.1（假成功缺陷）：只要没读到客户端确认，审计状态与返回值
+绝不能呈现为成功。
+"""
+import pytest
+from types import SimpleNamespace
+
+from stock_analysis import em_client as ec
+from stock_analysis import store, trading
+
+CODE = "118062"
+
+
+def _last_audit(mgr):
+    rows = mgr.list_orders(1)
+    return rows[0] if rows else None
+
+
+class TestLiveOrderFailureAudit:
+    def test_client_error_logged_as_failed(self, trade_manager, monkeypatch):
+        """ensure_connected 抛错：审计记「失败」，绝不出现「已提交」。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+
+        def _boom():
+            raise RuntimeError("客户端未运行")
+
+        trade_manager.client = SimpleNamespace(ensure_connected=_boom)
+        with pytest.raises(RuntimeError, match="客户端未运行"):
+            trade_manager.place_order("buy", CODE, "1/4")
+        audit = _last_audit(trade_manager)
+        assert audit is not None and audit["status"] == "失败"
+
+    def test_unverified_not_shown_as_success(self, trade_manager, monkeypatch):
+        """读回失败：返回 ok=False + 状态「已点击未确认」，前端据此弹强警告。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: None,
+            place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
+                                                   "dialog_text": ""},
+            verify_order=lambda side, code: ("unverified", "委托读回失败"),
+        )
+        r = trade_manager.place_order("buy", CODE, "1/4")
+        assert r["ok"] is False
+        assert r["verify_status"] == "unverified"
+        assert _last_audit(trade_manager)["status"] == "已点击未确认"
+
+    def test_confirmed_is_success(self, trade_manager, monkeypatch):
+        """读回确认：ok=True + 审计「已确认委托」。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: None,
+            place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
+                                                   "dialog_text": ""},
+            verify_order=lambda side, code: ("confirmed", "已读到客户端委托"),
+        )
+        r = trade_manager.place_order("buy", CODE, "1/4")
+        assert r["ok"] is True
+        assert _last_audit(trade_manager)["status"] == "已确认委托"
+
+    def test_rejected_raises_and_audits_failed(self, trade_manager, monkeypatch):
+        """读回废单：抛错 + 审计记「废单」。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: None,
+            place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
+                                                   "dialog_text": ""},
+            verify_order=lambda side, code: ("failed", "客户端返回废单"),
+        )
+        with pytest.raises(RuntimeError, match="废单|拒绝"):
+            trade_manager.place_order("buy", CODE, "1/4")
+        assert _last_audit(trade_manager)["status"] == "废单"
+
+
+class TestLiveGuards:
+    """闪电面板下单链路的 fail-closed 守护（2026-11-10 新流程）。
+
+    面板是自绘对话框，下单校验全靠 OCR——任何一步读不到/对不上都必须
+    关面板、拒绝下单、绝不点击提交按钮。
+    """
+
+    def _mock_flash(self, monkeypatch, panel_text, qty=100):
+        from stock_analysis import em_client as ec
+
+        clicks = []
+
+        def _click(hwnd, x, y, focus=True):
+            clicks.append((x, y))
+
+        monkeypatch.setattr(ec, "open_flash_dialog", lambda side, code, timeout=8.0: 12345)
+        monkeypatch.setattr(ec, "flash_read_text", lambda hwnd: (panel_text, []))
+        monkeypatch.setattr(ec, "close_flash_dialog", lambda hwnd=None: True)
+        monkeypatch.setattr(ec, "click_flash", _click)
+        monkeypatch.setattr(ec, "flash_read_qty", lambda hwnd: qty)
+        return clicks
+
+    def test_not_logged_in_fail_closed(self, monkeypatch):
+        """面板读不到账户信息（未登录）：拒绝下单且不点任何按钮（A3.2 fail-closed）。"""
+        clicks = self._mock_flash(monkeypatch, "闪买 普通交易 设置")   # 无「账户选择」
+        with pytest.raises(RuntimeError, match="交易可能未登录"):
+            trading.EMClient().place_order("buy", CODE, "1/4")
+        assert clicks == []
+
+    def test_code_mismatch_fail_closed(self, monkeypatch):
+        """面板带出的代码与目标不一致：拒绝下单（防把单下到别的标的）。"""
+        text = ("闪买 账户选择 董建宇（5407****7751） 证券代码 123456 "
+                "买入价格 100.000 可买数量 100张")
+        clicks = self._mock_flash(monkeypatch, text)
+        with pytest.raises(RuntimeError, match="不一致"):
+            trading.EMClient().place_order("buy", CODE, "1/4")
+        assert clicks == []
+
+    def test_wrong_side_fail_closed(self, monkeypatch):
+        """买方向却弹了闪卖面板：拒绝下单。"""
+        text = ("闪卖 账户选择 董建宇（5407****7751） 证券代码 118062 "
+                "卖出价格 100.000 可卖数量 100张")
+        clicks = self._mock_flash(monkeypatch, text)
+        with pytest.raises(RuntimeError, match="面板"):
+            trading.EMClient().place_order("buy", CODE, "1/4")
+        assert clicks == []
+
+    def test_zero_qty_fail_closed(self, monkeypatch):
+        """仓位折算后数量为 0（资金/持仓不足一手）：拒绝且绝不点提交按钮。"""
+        text = ("闪买 账户选择 董建宇（5407****7751） 证券代码 118062 "
+                "买入价格 100.000 可买数量 0张")
+        clicks = self._mock_flash(monkeypatch, text, qty=0)
+        with pytest.raises(RuntimeError, match="数量"):
+            trading.EMClient().place_order("buy", CODE, "1/4")
+        assert ec.FLASH_SUBMIT_XY not in clicks   # 提交按钮未被点击
+
+    def test_happy_path_clicks_ratio_then_submit(self, monkeypatch):
+        """全部校验通过：按顺序点击仓位按钮与提交按钮，不点清空/关闭。"""
+        text = ("闪买 账户选择 董建宇（5407****7751） 证券代码 118062 "
+                "买入价格 100.000 可买数量 100张")
+        clicks = self._mock_flash(monkeypatch, text, qty=20)
+        monkeypatch.setattr(trading.EMClient, "_read_confirm_dialog",
+                            lambda self, hwnd: ("委托确认", None))
+        monkeypatch.setattr(trading.time, "sleep", lambda s: None)
+        monkeypatch.setattr(ec, "find_confirm_dialog", lambda timeout=0.0: None)
+        r = trading.EMClient().place_order("buy", CODE, "1/4")
+        assert r["clicked"] is True and r["qty"] == 20
+        assert clicks == [ec.FLASH_RATIO_XY["1/4"], ec.FLASH_SUBMIT_XY]
+
+    def test_closed_market_rejects_live_order(self, trade_manager, monkeypatch):
+        """非交易时段实盘单必须拒绝（模拟单不受限）。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: False)
+        with pytest.raises(ValueError, match="非交易时段"):
+            trade_manager.place_order("buy", CODE, "1/4")
+
+
+class TestCooldown:
+    def test_second_order_within_cooldown_rejected(self, trade_manager):
+        """同代码同方向 10 秒冷却：第二次立即拒绝（防连点重复下单）。"""
+        trade_manager.add_position(CODE, 100.0, 100, mode="paper")
+        trade_manager.place_order("sell", CODE, "1/4")
+        with pytest.raises(ValueError, match="重复下单"):
+            trade_manager.place_order("sell", CODE, "1/4")
+
+    def test_paper_failure_also_enters_cooldown(self, trade_manager):
+        """冷却在业务校验前登记：失败的单也占冷却窗口（防高频重试）。"""
+        with pytest.raises(ValueError):
+            trade_manager.place_order("sell", CODE, "1/4")   # 无持仓 → 失败
+        with pytest.raises(ValueError, match="重复下单"):
+            trade_manager.place_order("sell", CODE, "1/4")   # 仍应被冷却拦住
