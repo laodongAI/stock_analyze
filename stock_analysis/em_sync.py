@@ -26,8 +26,9 @@ import pandas as pd
 from . import em_client, em_ocr, secrets, store
 from .bonds import fetch_comparison
 from .log import get_logger
-# 复用交易模块的线程内 SQLite 连接与配置读写（同一个 store.db，避免重复实现）
-from .trading import _config_get, _config_set, _conn as _trade_conn
+# 复用交易模块的配置读写（同一个 store.db，避免重复实现）
+# 审计 C12：改用公开 API config_get/config_set，不再导入下划线成员
+from .trading import config_get, config_set
 
 # 模块日志器
 log = get_logger("em_sync")
@@ -64,12 +65,15 @@ CREATE TABLE IF NOT EXISTS em_sync_log(
 
 
 def _conn():
-    """获取数据库连接（复用交易模块的线程内连接），并确保 em_* 表存在。
+    """获取数据库连接（复用 store 的线程内 WAL 连接），并确保 em_* 表存在。
+
+    审计 C12：原先借用 trading._conn()，属于跨模块私有成员耦合；现改为
+    直接使用统一的连接工厂 store.connect()，只负责本模块的 em_* 建表。
 
     返回:
         sqlite3.Connection。
     """
-    conn = _trade_conn()
+    conn = store.connect()
     if not getattr(_schema_ready, "done", False):
         conn.executescript(_SCHEMA)
         conn.commit()
@@ -115,11 +119,11 @@ def set_credentials(account: str, password: str = "", remember: bool = True) -> 
     account = (account or "").strip()
     if not re.fullmatch(r"\d{6,20}", account):
         raise ValueError("资金账号需为 6~20 位数字")
-    _config_set(KEY_ACCOUNT, account)
+    config_set(KEY_ACCOUNT, account)
     if password:
         # 明文只在这里出现一次，落库的是 DPAPI 密文
-        _config_set(KEY_PASSWORD, secrets.encrypt(password))
-    _config_set(KEY_REMEMBER, bool(remember))
+        config_set(KEY_PASSWORD, secrets.encrypt(password))
+    config_set(KEY_REMEMBER, bool(remember))
     info = credential_info()
     _log_sync("credentials", True, f"已保存资金账号 {info['masked']}，"
                                    f"{'已更新密码' if password else '密码未变更'}")
@@ -132,8 +136,8 @@ def get_credentials():
     返回:
         (account, password)；缺账号或密码时对应位置为 None。
     """
-    account = _config_get(KEY_ACCOUNT)
-    token = _config_get(KEY_PASSWORD)
+    account = config_get(KEY_ACCOUNT)
+    token = config_get(KEY_PASSWORD)
     password = None
     if token:
         try:
@@ -150,13 +154,13 @@ def credential_info() -> dict:
     返回:
         {account, masked, has_account, has_password, remember}。
     """
-    account = _config_get(KEY_ACCOUNT)
+    account = config_get(KEY_ACCOUNT)
     return {
         "account": account,
         "masked": secrets.mask_account(account) if account else None,
         "has_account": bool(account),
-        "has_password": bool(_config_get(KEY_PASSWORD)),
-        "remember": bool(_config_get(KEY_REMEMBER, True)),
+        "has_password": bool(config_get(KEY_PASSWORD)),
+        "remember": bool(config_get(KEY_REMEMBER, True)),
     }
 
 
@@ -214,7 +218,7 @@ def auto_login() -> dict:
     安全约束：自动登录默认关闭（避免密码经自动化击键输入），必须先通过
     set_auto_login(True) 显式开启；关闭后引导用户回客户端按 F12 手动登录。
     """
-    if not _config_get(KEY_AUTOLOGIN, False):
+    if not config_get(KEY_AUTOLOGIN, False):
         raise ValueError("自动登录未启用（默认关闭）：如确需自动登录，请先开启「允许自动登录」开关；"
                          "或保持关闭，在东方财富客户端按 F12 手动输入交易密码登录")
     account, password = get_credentials()
@@ -228,13 +232,13 @@ def auto_login() -> dict:
 def set_auto_login(enabled: bool) -> dict:
     """开启/关闭自动登录总开关，并返回当前状态。"""
     enabled = bool(enabled)
-    _config_set(KEY_AUTOLOGIN, enabled)
+    config_set(KEY_AUTOLOGIN, enabled)
     _log_sync("autologin", True, f"自动登录已{'启用' if enabled else '关闭'}")
     return auto_login_info()
 
 
 def auto_login_info() -> dict:
-    return {"auto_login_enabled": bool(_config_get(KEY_AUTOLOGIN, False))}
+    return {"auto_login_enabled": bool(config_get(KEY_AUTOLOGIN, False))}
 
 
 # ---------------- 截图与采集 ----------------

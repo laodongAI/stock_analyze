@@ -111,12 +111,29 @@ def _conn() -> sqlite3.Connection:
     return conn
 
 
-def _config_get(key, default=None):
+def config_get(key, default=None):
+    """读取交易模块的配置项（存于 trade_config 表，值为 JSON）。
+
+    审计 C12：原私有函数 _config_get 改为公开 API，em_sync 等模块读写
+    交易配置时不再引用下划线成员。
+
+    参数:
+        key: 配置键名（如 stoploss_enabled）。
+        default: 键不存在时返回的默认值。
+    返回:
+        反序列化后的配置值，或 default。
+    """
     row = _conn().execute("SELECT value FROM trade_config WHERE key=?", (key,)).fetchone()
     return json.loads(row[0]) if row else default
 
 
-def _config_set(key, value):
+def config_set(key, value):
+    """写入交易模块的配置项（JSON 序列化后落 trade_config 表）。
+
+    参数:
+        key: 配置键名。
+        value: 可 JSON 序列化的任意值（bool/数字/字符串等）。
+    """
     with _conn() as c:
         c.execute("INSERT OR REPLACE INTO trade_config VALUES (?,?)", (key, json.dumps(value)))
 
@@ -125,7 +142,13 @@ class EMClient:
     """pywinauto 控制东方财富终端。所有 GUI 操作串行，失败不重试。"""
 
     def __init__(self):
+        # pywinauto Application 句柄；None 表示尚未 attach 客户端
         self._app = None
+
+    @property
+    def connected(self) -> bool:
+        """是否已 attach 到客户端进程（公开只读属性，替代外部访问 _app）。"""
+        return self._app is not None
 
     def _find_main(self):
         """查找主窗口句柄。
@@ -400,8 +423,8 @@ class TradeManager:
         with self._cfg_lock:
             if self._cfg_loaded:
                 return
-            self.stoploss_enabled = _config_get("stoploss_enabled", False)
-            self.stoploss_pct = _config_get("stoploss_pct", 2.0)
+            self.stoploss_enabled = config_get("stoploss_enabled", False)
+            self.stoploss_pct = config_get("stoploss_pct", 2.0)
             self._cfg_loaded = True
             log.debug("止损配置已加载：enabled=%s pct=%.2f",
                       self.stoploss_enabled, self.stoploss_pct)
@@ -417,8 +440,8 @@ class TradeManager:
             raise ValueError("止损比例需在 0.1% ~ 30% 之间")
         self.stoploss_enabled = bool(enabled)
         self.stoploss_pct = float(pct)
-        _config_set("stoploss_enabled", self.stoploss_enabled)
-        _config_set("stoploss_pct", self.stoploss_pct)
+        config_set("stoploss_enabled", self.stoploss_enabled)
+        config_set("stoploss_pct", self.stoploss_pct)
 
     # ---------- 下单 ----------
     def estimate(self, side: str, code: str, ratio: str, num: int | None = None,
@@ -797,7 +820,7 @@ class TradeManager:
     def status(self) -> dict:
         self._ensure_config()   # 审计 C14：配置按需加载，import 期不读库
         from . import singleton
-        connected = self.client._app is not None
+        connected = self.client.connected
         state = None
         if connected:
             try:

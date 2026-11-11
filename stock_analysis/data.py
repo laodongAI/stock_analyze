@@ -63,7 +63,19 @@ _RENAME = {"日期": "date", "时间": "datetime", "开盘": "open", "收盘": "
            "最高": "high", "最低": "low", "成交量": "volume", "成交额": "amount"}
 
 
-def _normalize(df: pd.DataFrame, time_col: str) -> pd.DataFrame:
+def normalize_ohlc(df: pd.DataFrame, time_col: str) -> pd.DataFrame:
+    """把数据源返回的中文列名 DataFrame 规整为标准 OHLC 表。
+
+    统一做四件事：中文列名映射为英文、只保留 OHLCV 列、数值类型转换、
+    按时间升序去重空值。供本模块与 bonds.py 共用（审计 C12：原私有函数
+    改为公开 API，避免跨模块访问下划线成员）。
+
+    参数:
+        df: 数据源原始 DataFrame（列名可能为中文）。
+        time_col: 时间列名（date 或 datetime）。
+    返回:
+        规整后的 DataFrame，索引重置为 0..n-1。
+    """
     df = df.rename(columns=_RENAME)
     if time_col not in df.columns:
         # 接口改版/返回空数据时给出可诊断的错误，而不是裸 KeyError
@@ -125,7 +137,7 @@ def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0", end: str = "20
     time_col = "date" if klt in ("101", "102", "103") else "datetime"
     df = pd.DataFrame([k.split(",")[:6] for k in klines],
                       columns=[time_col, "open", "close", "high", "low", "volume"])
-    return _normalize(df, time_col)
+    return normalize_ohlc(df, time_col)
 
 
 def em_trends(secid: str, ndays: int = 5) -> pd.DataFrame:
@@ -139,7 +151,7 @@ def em_trends(secid: str, ndays: int = 5) -> pd.DataFrame:
         raise ValueError(f"东财分时无数据：secid={secid}")
     df = pd.DataFrame([t.split(",")[:6] for t in trends],
                       columns=["datetime", "open", "close", "high", "low", "volume"])
-    return _normalize(df, "datetime")
+    return normalize_ohlc(df, "datetime")
 
 
 def stock_secid(symbol: str) -> str:
@@ -171,11 +183,19 @@ def _call_bounded(fn, timeout: float = FETCH_TIMEOUT):
     return outcome["value"]
 
 
-def _retry(fn, tries=3, wait=2):
+def retry_call(fn, tries=3, wait=2):
     """带重试的数据源调用包装（所有外部抓取的唯一出口）。
 
     审计 C14：在这里统一确保 akshare 补丁已生效——凡是走数据源的调用
     都经过本函数，因此无需各业务函数逐个补调用。
+    审计 C12：原私有函数 _retry 改为公开 API，bonds.py 不再引用下划线成员。
+
+    参数:
+        fn: 无参可调用对象（通常是 lambda，内部完成一次数据源请求）。
+        tries: 最多尝试次数（含首次）。
+        wait: 线性退避基数（秒），第 i 次失败后等待 wait*i。
+    返回:
+        fn 的返回值。
     """
     ensure_akshare_patch()
     for i in range(tries):
@@ -307,7 +327,7 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window, ttl_seco
                    (last - pd.Timedelta(minutes=p * FETCH_PARAMS.overlap_bars)).strftime("%Y%m%d"))
         end = now.strftime("%Y%m%d")
         try:
-            df = _normalize(fetch_window(beg, end), "datetime")
+            df = normalize_ohlc(fetch_window(beg, end), "datetime")
         except Exception as exc:
             if not local.empty:
                 log.warning("%s %s %s分钟 增量抓取失败（beg=%s），退回本地沉淀 %d 根：%s",
@@ -332,9 +352,9 @@ def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFra
     if use_cache and os.path.exists(path):
         df = pd.read_csv(path, parse_dates=["date"])
         return df
-    raw = _retry(lambda: ak.stock_zh_a_hist(symbol=symbol, period="daily",
+    raw = retry_call(lambda: ak.stock_zh_a_hist(symbol=symbol, period="daily",
                                             start_date=start, end_date=end, adjust="qfq"))
-    df = _normalize(raw, "date")
+    df = normalize_ohlc(raw, "date")
     df.to_csv(path, index=False)
     return df
 
@@ -359,8 +379,8 @@ def fetch_index_daily(start: str, end: str, use_cache=True) -> pd.DataFrame:
     path = os.path.join(CACHE_DIR, f"index_sh000001_{start}_{end}.csv")
     if use_cache and os.path.exists(path):
         return pd.read_csv(path, parse_dates=["date"])
-    raw = _retry(lambda: ak.stock_zh_index_daily(symbol="sh000001"))
-    df = _normalize(raw, "date")
+    raw = retry_call(lambda: ak.stock_zh_index_daily(symbol="sh000001"))
+    df = normalize_ohlc(raw, "date")
     df = df[(df["date"] >= pd.to_datetime(start)) & (df["date"] <= pd.to_datetime(end))]
     df = df.reset_index(drop=True)
     df.to_csv(path, index=False)

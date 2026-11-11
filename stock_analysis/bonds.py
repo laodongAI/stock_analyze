@@ -12,9 +12,10 @@ import pandas as pd
 import requests
 
 from . import store
-from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _normalize, _retry,
+from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS,
                    accumulate_minute, em_get_json, em_kline, em_trends,
-                   resample_minute_from5, resample_weekly)
+                   normalize_ohlc, resample_minute_from5, resample_weekly,
+                   retry_call)
 from .log import get_logger
 from .store import is_trading_time, ttl as _ttl
 
@@ -61,7 +62,7 @@ def fetch_bond_spot() -> pd.DataFrame:
             if not local.empty:
                 return _spot_from_comparison(local)
         try:
-            df = _retry(ak.bond_zh_hs_cov_spot)
+            df = retry_call(ak.bond_zh_hs_cov_spot)
             df = df[df["symbol"].str.match(r"^(sh11|sz12)")].copy()
             for c in ["trade", "changepercent", "open", "high", "low", "volume", "amount"]:
                 df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -177,7 +178,7 @@ def fetch_stock_industry(stock_code: str) -> str:
         return cache[stock_code]
     prefix = "SH" if stock_code.startswith("6") else ("BJ" if stock_code.startswith(("4", "8")) else "SZ")
     try:
-        j = _retry(lambda: requests.get(
+        j = retry_call(lambda: requests.get(
             "https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax",
             params={"code": f"{prefix}{stock_code}"}, timeout=15).json())
         industry = (j.get("jbzl") or [{}])[0].get("INDUSTRYCSRC1", "") or "未知"
@@ -260,7 +261,7 @@ def fetch_sector_daily(industry: str) -> pd.DataFrame:
         klines = (j.get("data") or {}).get("klines") or []
         new = pd.DataFrame([item.split(",")[:6] for item in klines],
                            columns=["日期", "开盘", "收盘", "最高", "最低", "成交量"])
-        store.merge_daily("sector", sector, _normalize(new, "date"))
+        store.merge_daily("sector", sector, normalize_ohlc(new, "date"))
     except Exception as exc:
         log.warning("板块 %s 日线增量抓取失败（beg=%s）：%s", sector, start, exc)
         if df.empty:
@@ -284,7 +285,7 @@ def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
             span = {} if beg == "0" else {
                 "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
                 "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00")}
-            return _retry(lambda: ak.bond_zh_hs_cov_min(symbol=_bond_symbol(code), period=period,
+            return retry_call(lambda: ak.bond_zh_hs_cov_min(symbol=_bond_symbol(code), period=period,
                                                       adjust="", **span))
 
     return accumulate_minute("bond", code, period, _window)
@@ -313,7 +314,7 @@ def fetch_bond_daily(code: str) -> pd.DataFrame:
     except Exception:
         raw = None
     if raw is None or raw.empty:
-        raw = _retry(lambda: _normalize(ak.bond_zh_hs_cov_daily(symbol=_bond_symbol(code)), "date"))
+        raw = retry_call(lambda: normalize_ohlc(ak.bond_zh_hs_cov_daily(symbol=_bond_symbol(code)), "date"))
     store.merge_daily("bond", code, raw)
     store.mark_fetched(f"bond_daily_{code}")
     return store.load_daily("bond", code)
@@ -351,7 +352,7 @@ def bond_stock_mapping(code: str) -> dict:
             mapping = json.load(f)
     if code in mapping:
         return mapping[code]
-    info = _retry(lambda: ak.bond_zh_cov_info(symbol=code, indicator="基本信息"))
+    info = retry_call(lambda: ak.bond_zh_cov_info(symbol=code, indicator="基本信息"))
     row = info.iloc[0]
     entry = {"stock_code": str(row["CONVERT_STOCK_CODE"]),
              "bond_name": str(row["SECURITY_NAME_ABBR"])}
@@ -385,8 +386,8 @@ def fetch_index_daily(code: str) -> pd.DataFrame:
         return df
     if len(df) and store.fetched_today(f"index_daily_{code}"):
         return df
-    raw = _retry(lambda: ak.stock_zh_index_daily(symbol=f"{prefix}{code}"))
-    store.merge_daily("index", code, _normalize(raw, "date"))
+    raw = retry_call(lambda: ak.stock_zh_index_daily(symbol=f"{prefix}{code}"))
+    store.merge_daily("index", code, normalize_ohlc(raw, "date"))
     store.mark_fetched(f"index_daily_{code}")
     return store.load_daily("index", code)
 
@@ -405,7 +406,7 @@ def fetch_index_kline(code: str, period: str) -> pd.DataFrame:
 
 def fetch_stock_spot(code: str) -> dict:
     def _fetch():
-        df = _retry(lambda: ak.stock_bid_ask_em(symbol=code))
+        df = retry_call(lambda: ak.stock_bid_ask_em(symbol=code))
         kv = dict(zip(df["item"], df["value"], strict=False))
         return {"code": code, "price": float(kv.get("最新", 0) or 0),
                 "chg_pct": float(kv.get("涨幅", 0) or 0)}

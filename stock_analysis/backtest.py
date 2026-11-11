@@ -420,12 +420,25 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
 
     eq = pd.Series(equity, index=times)
     tdf = pd.DataFrame(trades)
-    metrics = _metrics(eq, tdf, initial_cash, bars_per_year)
+    metrics = compute_metrics(eq, tdf, initial_cash, bars_per_year)
     return BacktestResult(symbol, eq, tdf, metrics)
 
 
-def _metrics(equity: pd.Series, trades: pd.DataFrame, initial_cash: float,
-             bars_per_year: int) -> dict:
+def compute_metrics(equity: pd.Series, trades: pd.DataFrame, initial_cash: float,
+                    bars_per_year: int) -> dict:
+    """由资金曲线与成交明细计算回测绩效指标。
+
+    审计 C12：原私有函数 _metrics 改为公开 API，portfolio.py 组合回测
+    直接复用同一套指标口径，不再访问下划线成员。
+
+    参数:
+        equity: 逐 bar 资金曲线（pandas Series）。
+        trades: 成交明细表，需含 pnl 列；无成交时可为空表。
+        initial_cash: 初始资金（元）。
+        bars_per_year: 年化换算用的每年 bar 数（日线 242 / 分钟线按周期折算）。
+    返回:
+        指标字典：total_return/max_drawdown/sharpe/win_rate/profit_factor 等。
+    """
     ret = equity.iloc[-1] / initial_cash - 1
     roll_max = equity.cummax()
     dd = (equity / roll_max - 1).min()

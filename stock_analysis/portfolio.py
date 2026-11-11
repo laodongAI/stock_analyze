@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from .backtest import run_backtest, _metrics
+from .backtest import compute_metrics, run_backtest
 from .config import BOND_COST
 from .signals import build_signals
 
@@ -39,8 +39,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
 
     eq_df = pd.concat(equities, axis=1).sort_index().ffill().fillna(per_cash)
     portfolio_eq = eq_df.sum(axis=1)
-    metrics = _metrics(portfolio_eq, pd.concat(all_trades) if all_trades else pd.DataFrame(),
-                       cash, bars_per_year)
+    metrics = compute_metrics(portfolio_eq, pd.concat(all_trades) if all_trades else pd.DataFrame(),
+                              cash, bars_per_year)
     trades_df = pd.concat(all_trades, ignore_index=True) if all_trades else pd.DataFrame()
 
     sig_test = _significance(trades_df)

@@ -72,7 +72,9 @@ def open_trade():
                 launched = em_client.launch_client()   # 易用性：用户跳过步骤1也能直达
                 if not launched.get("ok"):
                     return _err(launched.get("msg", "客户端启动失败"))
-            with em_client._gui_lock:
+            # 审计 C12：改用公开的 gui_session（带占用提示与超时），
+            # 不再直接引用 em_client 的私有锁
+            with em_client.gui_session("打开交易界面"):
                 kind, hwnd = em_client.open_trade_ui()
             phase = em_client.client_state()["phase"]
             return jsonify({"ok": True, "kind": kind,
