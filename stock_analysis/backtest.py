@@ -76,6 +76,9 @@ def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame 
     entry_i = -1
     pending_entry = False
     pending_exit = False
+    # 卖出原因：在“次日开盘成交”分支里回写到 trades；显式初始化，
+    # 避免依赖“上一轮一定赋过值”的隐式路径（ruff F821 提示点）
+    exit_reason = ""
     equity = np.empty(n)
     trades = []
     # 卖出后冷却与低吸约束（诊断修复：第1轮卖168.68→23分钟后168.84买回，来回损耗）
@@ -144,24 +147,25 @@ def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame 
         dif_cross_dn = dif[i] < dea[i] and dif[i - 1] >= dea[i - 1]
         macd_sell = bool(hist_dn or dif_cross_dn)
 
-        kdj_buy = kdj_sell = False
+        kdj_sell = False
         kdj_state_long = True
         if use_kdj:
             # 买入用「金叉状态」（K>D 持续中）而非当根事件——MACD 拐点是主触发，
             # KDJ 状态过滤方向；卖出用高位死叉事件。
             kdj_state_long = bool(kk[i] > dd_[i])
-            kdj_buy = bool(kk[i] > dd_[i] and kk[i - 1] <= dd_[i - 1] and jj[i] < 45)
             kdj_sell = bool(kk[i] < dd_[i] and kk[i - 1] >= dd_[i - 1] and jj[i] > 55)
         vol_ok = bool(use_vol and volumes[i] >= vol_ma.iloc[i] * 1.2) if np.isfinite(vol_ma.iloc[i]) else not use_vol
 
         idx_ok = idx_stk_bad = None
         if use_index:
-            def improving(mm):
+            # 默认参数绑定当前 i：闭包在此轮内立即调用，绑定后语义不变，
+            # 同时避免「循环变量晚绑定」的静态告警与未来误用
+            def improving(mm, i=i):
                 if mm is None:
                     return None
                 h = mm["hist"]
                 return bool(h.iloc[i] > h.iloc[i - 1] or mm["dif"].iloc[i] > mm["dea"].iloc[i])
-            def worsening(mm):
+            def worsening(mm, i=i):
                 if mm is None:
                     return None
                 h = mm["hist"]
@@ -201,7 +205,8 @@ def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame 
             force = hold_to_end
             if force:
                 exit_reason = "尾盘强平(不隔夜)"
-            elif entry_mode == "swing" and closes[i] > entry_price * 1.004 and                     closes[i] / peak_since_entry - 1 <= -0.0035:
+            elif (entry_mode == "swing" and closes[i] > entry_price * 1.004
+                  and closes[i] / peak_since_entry - 1 <= -0.0035):
                 # swing 卖出：浮盈>0.4% 后高点回落 0.35% 即落袋（波段完成）
                 exit_reason = "波段跟踪止盈"
             elif entry_mode == "swing" and use_kdj and jj[i] > 75:
