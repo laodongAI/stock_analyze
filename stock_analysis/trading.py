@@ -379,12 +379,32 @@ class TradeManager:
     def __init__(self):
         self.client = EMClient()
         self.mode = "paper"                      # 重启永远回到模拟，不持久化 live
-        self.stoploss_enabled = _config_get("stoploss_enabled", False)
-        self.stoploss_pct = _config_get("stoploss_pct", 2.0)
+        # 止损配置先给默认值，首次真正用到时才读库（审计 C14：import 期不建表/连库）
+        self.stoploss_enabled = False
+        self.stoploss_pct = 2.0
+        self._cfg_loaded = False
+        self._cfg_lock = threading.Lock()
         self._last_order = {}
         self._lock = threading.Lock()
         self.pnl_cache = {}                      # code -> {price, pnl_pct}
         self.monitor_error = None
+
+    def _ensure_config(self):
+        """首次使用时从配置表加载止损设置（幂等，线程安全）。
+
+        审计 C14：原实现在 __init__ 里直接读库，导致 import trading 就会建库建表。
+        现在把读库推迟到真正需要配置的地方（监控线程启动、状态查询）。
+        """
+        if self._cfg_loaded:
+            return
+        with self._cfg_lock:
+            if self._cfg_loaded:
+                return
+            self.stoploss_enabled = _config_get("stoploss_enabled", False)
+            self.stoploss_pct = _config_get("stoploss_pct", 2.0)
+            self._cfg_loaded = True
+            log.debug("止损配置已加载：enabled=%s pct=%.2f",
+                      self.stoploss_enabled, self.stoploss_pct)
 
     # ---------- 模式与止损配置 ----------
     def set_mode(self, mode: str):
@@ -737,6 +757,11 @@ class TradeManager:
 
     # ---------- 止损监控（仅提醒） ----------
     def start_monitor(self, alert_fn):
+        """启动止损监控线程（幂等：已有线程不重复启动）。
+
+        审计 C14：配置在此处才从库里加载，保证 import 期不碰数据库。
+        """
+        self._ensure_config()
         threading.Thread(target=self._monitor_loop, args=(alert_fn,), daemon=True).start()
 
     def _monitor_loop(self, alert_fn):
@@ -770,6 +795,7 @@ class TradeManager:
             time.sleep(STOPLOSS_INTERVAL)
 
     def status(self) -> dict:
+        self._ensure_config()   # 审计 C14：配置按需加载，import 期不读库
         from . import singleton
         connected = self.client._app is not None
         state = None

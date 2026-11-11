@@ -41,7 +41,23 @@ def _patch_code_id_map():
         log.warning("akshare code_id_map 补丁失败（版本不匹配时个股名称可能缺失，功能不受影响）：%s", exc)
 
 
-_patch_code_id_map()
+# 补丁是否已应用（幂等标记）：审计 C14 要求 import 期不得有副作用，
+# 因此改为在首次真正调用数据源前由 ensure_akshare_patch() 现场应用
+_PATCH_APPLIED = False
+
+
+def ensure_akshare_patch():
+    """确保 akshare 的代码表补丁已生效（幂等，仅首次真正打补丁）。
+
+    审计 C14：原先在模块导入时就调用，导致 import data 会去加载 akshare 子模块；
+    改为在数据源调用前调用，既保留兜底能力，又让 import 保持纯粹。
+    """
+    global _PATCH_APPLIED
+    if _PATCH_APPLIED:
+        return
+    _PATCH_APPLIED = True
+    _patch_code_id_map()
+
 
 _RENAME = {"日期": "date", "时间": "datetime", "开盘": "open", "收盘": "close",
            "最高": "high", "最低": "low", "成交量": "volume", "成交额": "amount"}
@@ -156,6 +172,12 @@ def _call_bounded(fn, timeout: float = FETCH_TIMEOUT):
 
 
 def _retry(fn, tries=3, wait=2):
+    """带重试的数据源调用包装（所有外部抓取的唯一出口）。
+
+    审计 C14：在这里统一确保 akshare 补丁已生效——凡是走数据源的调用
+    都经过本函数，因此无需各业务函数逐个补调用。
+    """
+    ensure_akshare_patch()
     for i in range(tries):
         try:
             return _call_bounded(fn)

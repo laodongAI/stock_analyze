@@ -129,8 +129,23 @@ def ensure_dpi_aware():
             log.warning("设置 DPI 感知失败：%s", exc)
 
 
-# 模块导入即生效：必须在任何截图/点击之前完成
-ensure_dpi_aware()
+# DPI 是否已初始化（幂等标记）：审计 C14 要求 import 期不得有副作用，
+# 改为由 init() 显式初始化，或在首次 GUI 操作时惰性初始化
+_INITED = False
+
+
+def init():
+    """显式初始化 GUI 层（幂等）。
+
+    必须在任何截图/点击之前完成：DPI 感知没设置时，系统会按缩放比换算窗口坐标，
+    导致截图区域与点击位置整体偏移。入口（app 启动、GUI 操作）都会调用本函数，
+    重复调用无副作用。
+    """
+    global _INITED
+    if _INITED:
+        return
+    _INITED = True
+    ensure_dpi_aware()
 
 
 def _system_dpi_scale() -> float:
@@ -544,6 +559,7 @@ def open_trade_ui(timeout: float = 10.0):
     返回:
         ("pane", 面板句柄) 或 ("login", 登录弹窗句柄)。
     """
+    init()   # 审计 C14：GUI 入口惰性初始化（DPI 感知），import 期不再有副作用
     pane = find_trade_pane()
     if pane:
         log.info("交易面板已打开，句柄=%s", pane)
@@ -619,6 +635,7 @@ def capture_pane(pane_hwnd=None, focus: bool = False):
     返回:
         (PIL.Image, (left, top, right, bottom))。
     """
+    init()   # 审计 C14：截图前确保 DPI 感知已设置，否则截取区域会偏移
     with gui_session("面板截图"):
         pane = pane_hwnd or open_trade_pane()
         if not focus:
@@ -649,6 +666,7 @@ def click_window(hwnd, x: int, y: int, base_w: int = BASE_W, base_h: int = BASE_
         base_w, base_h: 该坐标对应的基准窗口宽高。
     """
     import pyautogui
+    init()   # 审计 C14：点击前确保 DPI 感知已设置，否则换算出的屏幕坐标会偏
     focus_window(hwnd)
     left, top, _right, _bottom = pane_rect(hwnd)
     sx, sy = _scaled(hwnd, x, y, base_w, base_h)

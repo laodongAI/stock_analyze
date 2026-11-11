@@ -128,9 +128,9 @@ class AlertEngine:
         self._thread = None
         # 累计推送条数：deque 有 maxlen，不能用 len() 判断本轮是否有新预警
         self._pushed = 0
-        # 去重状态与近期预警落 SQLite（审计 B11）：重启后不再重复推送、
-        # 预警列表可恢复。恢复失败只降级为空表（与旧行为一致）
-        self._restore_state()
+        # 去重状态与近期预警落 SQLite（审计 B11）：重启后不再重复推送、预警列表可恢复。
+        # 审计 C14：恢复动作从构造函数挪到 start()，import/实例化不再连库
+        self._restored = False
 
     # ---------------- SQLite 持久化（审计 B11） ----------------
     _PERSIST_SCHEMA = """
@@ -195,6 +195,13 @@ class AlertEngine:
             log.warning("预警落 SQLite 失败（推送不受影响）：%s", exc)
 
     def start(self):
+        """启动巡检线程；首次启动时先恢复持久化的去重状态与近期预警。
+
+        审计 C14：状态恢复放在这里，保证「实例化」是纯内存操作。
+        """
+        if not self._restored:
+            self._restored = True
+            self._restore_state()
         if self._thread is None:
             self._thread = threading.Thread(target=self._loop, daemon=True)
             self._thread.start()

@@ -13,7 +13,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis import cache as _cache
-from stock_analysis import docstore, opening, ops, singleton, store, t0, terms
+from stock_analysis import docstore, em_client, opening, ops, singleton, store, t0, terms
 from stock_analysis.log import get_logger, setup_logging
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -36,9 +36,8 @@ from stock_analysis.ops_api import bp as ops_bp
 from stock_analysis.em_api import bp as em_bp
 from stock_analysis.client_api import bp as client_bp
 
-# 初始化日志（幂等）：控制台 INFO，文件 data_cache/logs/app.log 保留 7 天
-setup_logging()
-
+# 日志在 start_background_services() 里初始化（审计 C14：import 期不做任何初始化，
+# 保证 `import app` 只创建 Flask 对象，不写文件、不起线程）
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 app = Flask(__name__, static_folder=STATIC, static_url_path="/static")
 
@@ -820,6 +819,10 @@ def start_background_services() -> None:
         if _services_started:
             return
         _services_started = True
+    # 日志最先初始化（幂等）：后台线程的日志要落到同一份文件
+    setup_logging()
+    # GUI 层显式初始化（审计 C14）：设置 DPI 感知，保证后续截图/点击坐标不偏移
+    em_client.init()
     # Redis / MongoDB 未运行则后台自动拉起（不阻塞 Web 启动）
     ops.start_supervisor()
     ops.ensure_services()
