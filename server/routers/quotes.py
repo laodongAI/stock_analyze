@@ -23,6 +23,7 @@ from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_kline,
                                   fetch_index_kline, fetch_indices_spot,
                                   fetch_sector_daily, fetch_stock_industry,
                                   fetch_stock_spot, match_sector, velocity_pct)
+from stock_analysis.data import fetch_stock_kline
 from stock_analysis.indicators import kdj, macd
 from stock_analysis.log import get_logger
 from stock_analysis.signals import build_signals
@@ -234,6 +235,14 @@ def quad(code: str = "", period: str = "15"):
             if len(hit):
                 info["bond_price"] = float(hit["trade"].iloc[0])
                 info["bond_chg"] = float(hit["changepercent"].iloc[0])
+        except Exception:
+            pass
+    # 正股代码兜底：比价表瞬断时从 universe 映射取（缺 stock 图是四图最痛的缺失）
+    if not info["stock_code"]:
+        try:
+            from stock_analysis.bonds import bond_stock_mapping as _bsm
+            info["stock_code"] = _bsm(code).get("stock_code")
+            info["bond_name"] = info["bond_name"] or _bsm(code).get("bond_name")
         except Exception:
             pass
     if info["stock_code"]:

@@ -14,6 +14,7 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
     observer.observe(el.value);
   }
   function setOption(option: echarts.EChartsOption, merge = true) {
+    if (!chart.value) init();          // 惰性初始化：setOption 前无需显式 init
     chart.value?.setOption(option, { notMerge: !merge });
   }
   function resize() {

@@ -5,12 +5,10 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { apiGet, apiPost } from "@/api/http";
 import type { AlertItem, BondRow } from "@/api/types";
-import { useMarketStore } from "@/stores/market";
 import { usePolling } from "@/composables/usePolling";
 import PctText from "@/components/PctText.vue";
 
 const router = useRouter();
-const market = useMarketStore();
 const pulse = ref<{ total: number | null; avail: number | null; held: string; t0: string }>(
   { total: null, avail: null, held: "", t0: "" });
 const overview = ref<{ trading: boolean; last_scan: string | null; scanning: boolean; error: string | null }>(
@@ -54,6 +52,35 @@ const kinds = computed(() => [...new Set(alerts.value.map((a) => a.kind))]);
 const filtered = computed(() =>
   filterKind.value ? otherAlerts.value.filter((a) => a.kind === filterKind.value) : otherAlerts.value);
 
+// ---- 全市场表：服务端分页 + 排序（/api/bonds?rows&total 契约）----
+const tableRows = ref<BondRow[]>([]);
+const total = ref(0);
+const page = ref(1);
+const pageSize = ref(20);
+const sortKey = ref("amount");
+const sortOrder = ref<"asc" | "desc">("desc");
+
+async function loadTable() {
+  const qs = new URLSearchParams({
+    page: String(page.value), page_size: String(pageSize.value),
+    sort: sortKey.value, order: sortOrder.value,
+  });
+  const d = await apiGet<{ rows: BondRow[]; total: number }>(`/api/bonds?${qs}`);
+  tableRows.value = d.rows;
+  total.value = d.total;
+}
+
+function onSortChange({ prop, order }: { prop: string; order: string | null }) {
+  if (!order) return;
+  sortKey.value = prop;
+  sortOrder.value = order === "ascending" ? "asc" : "desc";
+  loadTable();
+}
+function onPageChange(p: number) {
+  page.value = p;
+  loadTable();
+}
+
 function gotoChart(code: string) { router.push({ path: "/detail", query: { code } }); }
 function gotoSell(code: string, name: string) {
   router.push({ path: "/trade", query: { code, name, action: "sell" } });
@@ -67,7 +94,7 @@ const kindsOptions = computed(() =>
   ["", ...kinds.value].map((k) => ({ value: k, label: k || "全部" })));
 
 onMounted(() => {
-  loadOverview(); loadPulse(); market.loadBonds();
+  loadOverview(); loadPulse(); loadTable();
   usePolling(() => loadOverview(), 10000).start();
   usePolling(() => loadPulse(), 10000).start();
 });
@@ -128,27 +155,35 @@ onMounted(() => {
     </el-table-column>
   </el-table>
 
-  <h3>全市场转债</h3>
-  <el-table :data="market.bonds.slice(0, 30)" size="small" @row-click="(b: BondRow) => gotoChart(b.code)">
-    <el-table-column prop="code" label="代码" width="80" />
+  <h3>全市场转债（共 {{ total }} 只）</h3>
+  <el-table :data="tableRows" size="small" @row-click="(b: BondRow) => gotoChart(b.code)"
+            @sort-change="onSortChange">
+    <el-table-column prop="code" label="代码" width="80" sortable="custom" />
     <el-table-column prop="name" label="名称" width="110" />
-    <el-table-column label="现价" width="90">
+    <el-table-column label="现价" width="90" sortable="custom" prop="price">
       <template #default="{ row }">{{ row.price != null ? row.price.toFixed(3) : "-" }}</template>
     </el-table-column>
-    <el-table-column label="涨幅" width="90">
+    <el-table-column label="涨幅" width="90" sortable="custom" prop="chg_pct">
       <template #default="{ row }"><PctText :value="row.chg_pct" /></template>
     </el-table-column>
-    <el-table-column label="溢价率" width="90">
+    <el-table-column label="溢价率" width="90" sortable="custom" prop="premium">
       <template #default="{ row }"><PctText :value="row.premium" /></template>
     </el-table-column>
-    <el-table-column label="双低" width="90">
+    <el-table-column label="双低" width="90" sortable="custom" prop="double_low">
       <template #default="{ row }">{{ row.double_low ?? "-" }}</template>
     </el-table-column>
     <el-table-column prop="rating" label="评级" width="70" />
+    <el-table-column label="换手%" width="80" sortable="custom" prop="turnover_amt_pct">
+      <template #default="{ row }">{{ row.turnover_amt_pct ?? "-" }}</template>
+    </el-table-column>
     <el-table-column label="临停" width="70">
       <template #default="{ row }">{{ row.halted ? (row.halted === 2 ? "停至14:57" : "临停") : "-" }}</template>
     </el-table-column>
   </el-table>
+  <el-pagination layout="prev, pager, next, total" :total="total"
+                 :page-size="pageSize" :current-page="page"
+                 style="margin-top:8px; justify-content:flex-end"
+                 @current-change="onPageChange" />
 </template>
 
 <style scoped>
