@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed } from "vue";
+/** 应用外壳：固定顶部导航 + 全局状态条（交易时段/GUI占用/数据新鲜度）+ 全局快捷键。 */
+import { computed, onMounted, onUnmounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { usePrefsStore } from "@/stores/prefs";
 import GuiMask from "@/components/GuiMask.vue";
 import { useClientStore } from "@/stores/client";
+import { useStatusStore } from "@/stores/status";
+import { usePolling } from "@/composables/usePolling";
 
 const route = useRoute();
 const router = useRouter();
 const prefs = usePrefsStore();
 const client = useClientStore();
+const status = useStatusStore();
 
 const tabs = [
   { path: "/", label: "预警中心" },
@@ -29,7 +33,39 @@ function toggleDark() {
   document.documentElement.classList.toggle("dark", prefs.dark);
 }
 
-client.pollStatus();
+// ---- 全局快捷键（UX 清单第 4 项）：数字 1-6 切换视图 ----
+/** keydown 处理：输入控件聚焦时完全不劫持；带修饰键的组合让位给浏览器。 */
+function onKeydown(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target as HTMLElement | null;
+  // 正在输入（input/textarea/select/可编辑区）或 Element Plus 弹层打开时不劫持按键
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT"
+      || t.isContentEditable)) return;
+  if (document.querySelector(".el-message-box__wrapper, .el-overlay")) return;
+  const n = Number(e.key);
+  if (Number.isInteger(n) && n >= 1 && n <= tabs.length) {
+    e.preventDefault();
+    switchTab(tabs[n - 1].path);
+  }
+}
+
+// 全局状态条轮询：交易时段/GUI占用/新鲜度（纯内存端点，5 秒一轮足够跟手）
+usePolling(() => status.refresh(), 5000).start();
+// 客户端状态机轮询：修复此前只拉一次导致 GuiMask/相位徽章不刷新的问题
+usePolling(() => client.pollStatus(), 5000).start();
+status.refresh();
+
+// 新鲜度秒数推进刻度：每秒一次让「N 秒前更新」文案与变色实时响应
+let tickTimer: number | null = null;
+
+onMounted(() => {
+  window.addEventListener("keydown", onKeydown);
+  tickTimer = window.setInterval(() => status.tick(), 1000);
+});
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKeydown);
+  if (tickTimer !== null) window.clearInterval(tickTimer);
+});
 </script>
 
 <template>
@@ -39,10 +75,20 @@ client.pollStatus();
              style="flex:1; border-bottom:none" @select="switchTab">
       <el-menu-item v-for="t in tabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
     </el-menu>
-    <!-- 全局状态条：客户端状态机 + 交易时段（常驻可见） -->
+    <!-- 全局状态条（UX 清单第 2 项）：交易时段徽章 / 客户端状态机 / GUI 占用 / 数据新鲜度 -->
+    <el-tag :type="status.trading ? 'success' : 'info'" size="small" effect="dark">
+      {{ status.trading ? "交易时段" : "非交易时段" }}
+    </el-tag>
     <el-tag :type="client.phaseType" size="small" effect="dark">
       {{ client.phaseLabel }}
     </el-tag>
+    <el-tag v-if="status.busy" type="warning" size="small" effect="dark">
+      GUI 占用{{ status.owner ? "：" + status.owner : "" }}
+    </el-tag>
+    <span class="freshness" :class="status.freshnessLevel"
+          :title="status.error ? '最近轮询失败：' + status.error : '状态数据新鲜度'">
+      {{ status.freshnessText }}
+    </span>
     <el-switch v-model="prefs.dark" inline-prompt active-text="深" inactive-text="浅"
                @change="toggleDark" />
   </header>

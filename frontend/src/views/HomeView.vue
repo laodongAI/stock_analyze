@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /** 预警中心（旧 home view）：盯盘首屏三卡 + 预警分级时间线 + 全市场表。
     UX 落地：止损预警整卡红色高亮 + 每条预警 [看图][下单] 直达操作。 */
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { ElMessage, type TableInstance } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 import type { AlertItem, BondRow } from "@/api/types";
 import { usePolling } from "@/composables/usePolling";
@@ -20,7 +21,7 @@ const filterKind = ref("");
 
 async function loadOverview() {
   interface OverviewResp { trading: boolean; alerts: AlertItem[]; last_scan: string | null;
-                           scanning: boolean; error: string | null; }
+                           scanning: boolean; error: string | null; scan_interval?: number; }
   const d = await apiGet<OverviewResp>("/api/overview");
   overview.value = { trading: d.trading, last_scan: d.last_scan,
                      scanning: d.scanning, error: d.error };
@@ -28,6 +29,25 @@ async function loadOverview() {
   // 分级：止损置顶（D14），其余按时序
   stopAlerts.value = alerts.value.filter((a) => a.kind.includes("止损"));
   otherAlerts.value = alerts.value.filter((a) => !a.kind.includes("止损"));
+  // 扫描周期以后端为准（多标签页/重启后自动同步下拉选中值）
+  if (d.scan_interval && d.scan_interval !== scanInterval.value) scanInterval.value = d.scan_interval;
+}
+
+// ---- 扫描周期可选（5/10/20/30/60 秒，用户反馈 60 秒太长）----
+const scanInterval = ref(60);                       // 当前生效周期（秒），后端 overview 同步
+const intervalChoices = ref<number[]>([5, 10, 20, 30, 60]);  // 白名单，启动时从后端拉取
+
+/** 切换扫描周期：POST 后端（落库持久化，巡检线程下一轮即按新周期等待）。 */
+async function changeInterval(v: number) {
+  try {
+    const d = await apiPost<{ ok: boolean; msg: string }>("/api/scan/interval", { interval: v });
+    ElMessage.success(d.msg || `扫描周期已设为 ${v} 秒`);
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    // 失败回滚显示值：重新拉一次 overview 取后端真实周期
+    loadOverview();
+  }
+  overviewPoll.reschedule();   // 前端刷新频率跟随新周期（上限仍 10 秒）
 }
 
 async function loadPulse() {
@@ -90,15 +110,68 @@ async function runScan() {
   setTimeout(loadOverview, 3000);
 }
 
-const homeTab = ref("alerts");
+// ---- 预警分级配色（UX 清单：T+0 买卖点橙、形态信号灰；止损已置顶红条带）----
+/** 按预警类型返回 el-tag 语义色：T+0 相关橙（warning），其余灰（info）。 */
+function alertTagKind(kind: string): "warning" | "info" {
+  return kind.includes("T+0") ? "warning" : "info";
+}
+
+const homeTab = ref("alerts");             // 当前页签（alerts=预警流 / bonds=全市场）
+
+// ---- 键盘导航（UX 清单第 4 项）：J/K 上下选预警，Enter 打开该券图表 ----
+const alertTable = ref<TableInstance>();   // 预警流表格实例（用 setCurrentRow 高亮当前行）
+const selIdx = ref(-1);                    // 当前选中行下标（-1=未选中）
+
+/** 把选中行同步到表格高亮（数据刷新后下标越界时收敛到最后一行）。 */
+function applyRowHighlight() {
+  const rows = filtered.value;
+  if (selIdx.value >= rows.length) selIdx.value = rows.length - 1;
+  nextTick(() => alertTable.value?.setCurrentRow(rows[selIdx.value] ?? undefined));
+}
+watch(filtered, applyRowHighlight);
+
+/** 全局 keydown：仅在预警流页签且非输入态时接管 J/K/Enter。 */
+function onKey(e: KeyboardEvent) {
+  if (homeTab.value !== "alerts") return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT"
+      || t.isContentEditable)) return;
+  if (document.querySelector(".el-message-box__wrapper, .el-overlay")) return;
+  const rows = filtered.value;
+  if (e.key === "j" || e.key === "J") {
+    selIdx.value = Math.min(selIdx.value + 1, rows.length - 1);
+    applyRowHighlight();
+  } else if (e.key === "k" || e.key === "K") {
+    selIdx.value = Math.max(selIdx.value - 1, 0);
+    applyRowHighlight();
+  } else if (e.key === "Enter" && rows[selIdx.value]) {
+    gotoChart(rows[selIdx.value].code);   // Enter 直达选中预警的看图
+  } else return;
+  e.preventDefault();
+}
+
 const kindsOptions = computed(() =>
   ["", ...kinds.value].map((k) => ({ value: k, label: k || "全部" })));
 
+// 预警流轮询句柄：频率跟随用户选定的扫描周期（=min(周期, 10 秒)），切换后 reschedule 立即生效
+const overviewPoll = usePolling(() => loadOverview(),
+  () => Math.min(scanInterval.value * 1000, 10000));
+
 onMounted(() => {
   loadOverview(); loadPulse(); loadTable();
-  usePolling(() => loadOverview(), 10000).start();
+  overviewPoll.start();
   usePolling(() => loadPulse(), 10000).start();
+  window.addEventListener("keydown", onKey);   // J/K 预警导航快捷键
+  // 拉取后端扫描周期白名单与当前值（前后端校验口径同源，默认值也被纠正为后端真值）
+  apiGet<{ ok: boolean; interval: number; choices: number[] }>("/api/scan/interval")
+    .then((d) => {
+      if (d.choices?.length) intervalChoices.value = d.choices;
+      if (d.interval) scanInterval.value = d.interval;
+    })
+    .catch(() => { /* 拉取失败保留前端默认白名单，overview 轮询仍会同步当前值 */ });
 });
+onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>
@@ -123,7 +196,13 @@ onMounted(() => {
 
   <div style="margin:10px 0; display:flex; gap:10px; align-items:center">
     <el-button type="primary" :loading="overview.scanning" @click="runScan">立即扫描预警</el-button>
-    <span class="hint">{{ overview.last_scan ? `上次扫描 ${overview.last_scan}` : "每60秒自动扫描" }}</span>
+    <!-- 扫描周期可选（5/10/20/30/60 秒）：落库持久化，重启后保持；前端刷新频率同步跟随 -->
+    <span class="hint">扫描周期</span>
+    <el-select v-model="scanInterval" size="small" style="width:86px" @change="changeInterval">
+      <el-option v-for="s in intervalChoices" :key="s" :value="s" :label="`${s} 秒`" />
+    </el-select>
+    <span class="hint">{{ overview.last_scan ? `上次扫描 ${overview.last_scan}`
+      : `每 ${scanInterval} 秒自动扫描` }}</span>
     <span v-if="overview.error" class="err">{{ overview.error }}</span>
   </div>
 
@@ -146,11 +225,17 @@ onMounted(() => {
         </el-select>
         <span class="hint">{{ alerts.length }} 条 · 分类随预警自动生成</span>
       </div>
-      <el-table :data="filtered" size="small" empty-text="暂无预警：盘后不自动扫描，可点上方按钮手动扫描">
+      <el-table ref="alertTable" :data="filtered" size="small" highlight-current-row
+                empty-text="暂无预警：盘后不自动扫描，可点上方按钮手动扫描（J/K 键可选行，Enter 看图）"
+                @current-change="(row: AlertItem) => row && (selIdx = filtered.indexOf(row))">
         <el-table-column prop="time" label="时间" width="90" />
         <el-table-column prop="code" label="代码" width="80" />
         <el-table-column prop="name" label="名称" width="110" />
-        <el-table-column prop="kind" label="类型" width="130" />
+        <el-table-column prop="kind" label="类型" width="130">
+          <template #default="{ row }">
+            <el-tag :type="alertTagKind(row.kind)" size="small" effect="plain">{{ row.kind }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="detail" label="详情" min-width="280" show-overflow-tooltip />
         <el-table-column label="操作" width="140">
           <template #default="{ row }">

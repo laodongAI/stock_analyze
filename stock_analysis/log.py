@@ -78,7 +78,8 @@ def setup_logging(level: int = logging.INFO) -> None:
     # 第三方库日志降噪：这些库的 DEBUG 会刷屏并快速撑大日志文件
     for name, lvl in (("urllib3", logging.WARNING), ("pymongo", logging.WARNING),
                       ("redis", logging.WARNING), ("matplotlib", logging.WARNING),
-                      ("werkzeug", logging.INFO), ("asyncio", logging.WARNING)):
+                      # 2026-11-12 重构：Web 层由 Flask/werkzeug 换为 FastAPI/uvicorn
+                      ("uvicorn.access", logging.INFO), ("asyncio", logging.WARNING)):
         logging.getLogger(name).setLevel(lvl)
     logging.getLogger("stock.log").info("日志系统已初始化，文件=%s", LOG_FILE)
 

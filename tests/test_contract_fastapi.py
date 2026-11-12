@@ -18,8 +18,7 @@ if str(ROOT) not in sys.path:
 os.environ.setdefault("SA_AUTOSTART", "0")   # 双保险：契约测试不拉起外部服务
 
 import pandas as pd  # noqa: E402
-import pytest  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402  (pytest 已在文件顶部导入)
 
 from server.app import app  # noqa: E402
 
@@ -154,6 +153,25 @@ def test_scan_endpoint_shape():
     assert "started" in r.json()
 
 
+def test_scan_interval_get_set_validate():
+    """扫描周期契约：GET 返回当前值+白名单；白名单外 400；合法值设置后可读回。"""
+    h = _auth()
+    r = client.get("/api/scan/interval", headers=h)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and body["interval"] in body["choices"]
+    assert set(body["choices"]) == {5, 10, 20, 30, 60}
+    # 白名单外（7 秒）必须 400 且错误形状统一
+    r2 = client.post("/api/scan/interval", json={"interval": 7}, headers=h)
+    assert r2.status_code == 400
+    assert r2.json()["ok"] is False and "error" in r2.json()
+    # 合法值生效并可读回；测试结束恢复默认 60 秒，不影响其他用例与真实服务
+    r3 = client.post("/api/scan/interval", json={"interval": 30}, headers=h)
+    assert r3.status_code == 200 and r3.json()["interval"] == 30
+    assert client.get("/api/scan/interval", headers=h).json()["interval"] == 30
+    client.post("/api/scan/interval", json={"interval": 60}, headers=h)
+
+
 def test_client_status_shape():
     h = _auth()
     r = client.get("/api/client/status", headers=h)
@@ -195,3 +213,44 @@ def test_opening_requires_valid_code():
     h = _auth()
     r = client.get("/api/opening?code=12345", headers=h)
     assert r.status_code == 400
+
+
+def test_alerts_history_shape_and_validation():
+    """预警历史端点（K 线叠加数据源）：合法 code 返回 {ok,items}；非法 code 400。"""
+    h = _auth()
+    r = client.get("/api/alerts/history?code=118062", headers=h)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and isinstance(body["items"], list)
+    r2 = client.get("/api/alerts/history?code=abc", headers=h)
+    assert r2.status_code == 400
+    assert r2.json()["ok"] is False
+
+
+# 全部纯读（无副作用、不触网/毫秒级）GET 端点：统一断言 200 + JSON 对象/数组形状。
+# 覆盖计划验证方案要求的端点存在性检查；触网/触发 GUI 的端点由各专项测试覆盖。
+_READ_GETS = [
+    "/api/t0/status",
+    "/api/trade/status",
+    "/api/trade/orders",
+    "/api/em/positions",
+    "/api/em/account",
+    "/api/em/orders",
+    "/api/em/deals",
+    "/api/em/sync-log",
+    "/api/ops/alerts",
+    "/api/client/hotkeys",
+    "/api/strategies",
+]
+
+
+@pytest.mark.parametrize("path", _READ_GETS)
+def test_read_endpoints_shape(path):
+    """只读端点契约：鉴权后 200，且返回 JSON 对象或数组（错误形状必须带 ok/error）。"""
+    h = _auth()
+    r = client.get(path, headers=h)
+    assert r.status_code == 200, f"{path} -> {r.status_code}"
+    body = r.json()
+    assert isinstance(body, (dict, list))
+    if isinstance(body, dict) and body.get("ok") is False:
+        assert "error" in body, f"{path} 错误响应缺 error 字段"

@@ -15,9 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import pytest
-
-from stock_analysis import store
+import pytest  # noqa: E402  必须在 sys.path 注入之后导入（见模块 docstring）
+from stock_analysis import store  # noqa: E402  同上：切库动作依赖导入顺序，不能提前
 
 # 临时库 + 丢弃任何已存在的线程连接
 _TMP_DIR = tempfile.mkdtemp(prefix="sa_test_db_")

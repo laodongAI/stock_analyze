@@ -271,7 +271,7 @@ def parse_table(items, img=None) -> dict:
                 hit_fields.setdefault(field, []).append(cell)
             # 症状检测：同一字段收到 ≥2 块**纯数字**文本。文字列（名称）拼接是
             # 正常现象；数字被拼接只有「该列本属一个漏识的表头」一种解释。
-            for field, cells in hit_fields.items():
+            for _field, cells in hit_fields.items():  # 只检查每字段的块数，字段名本身不用（B007）
                 if len(cells) >= 2 and all(to_num(c["text"]) is not None for c in cells):
                     numeric_concat = True
             if record:

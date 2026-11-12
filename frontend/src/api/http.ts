@@ -1,4 +1,5 @@
-/** 统一请求层：cookie 鉴权自动携带（同源）、错误形状 {ok:false,error} 判定、401 提示。 */
+/** 统一请求层：cookie 鉴权自动携带（同源）、错误形状 {ok:false,error} 判定、401 统一提示。 */
+import { ElMessage } from "element-plus";
 
 export class ApiError extends Error {
   status: number;
@@ -6,6 +7,18 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+// 401 提示去重标志：多个并发轮询同时失效时只弹一次，避免消息轰炸（UX 清单第 6 项）。
+let auth401Shown = false;
+
+/** 401 统一处理：鉴权 cookie 失效（如 7 天过期/换浏览器）→ 提示刷新页面重新进入。 */
+function notifyUnauthorized() {
+  if (auth401Shown) return;
+  auth401Shown = true;
+  ElMessage.error("登录状态已失效：请刷新页面重新进入系统");
+  // 5 秒后允许再次提示（用户可能已刷新但仍有个别请求竞态失败）
+  window.setTimeout(() => { auth401Shown = false; }, 5000);
 }
 
 async function handle(r: Response): Promise<unknown> {
@@ -18,6 +31,7 @@ async function handle(r: Response): Promise<unknown> {
   }
   const obj = body as Record<string, unknown>;
   if (!r.ok) {
+    if (r.status === 401) notifyUnauthorized();   // 鉴权失效：统一提示（去重）
     const msg = typeof obj.error === "string" ? obj.error : `HTTP ${r.status}`;
     throw new ApiError(msg, r.status);
   }

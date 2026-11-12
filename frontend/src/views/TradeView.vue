@@ -120,6 +120,10 @@ onMounted(() => {
   if (route.query.code) {
     code.value = String(route.query.code);
     pickedName.value = String(route.query.name || "");
+    // 卖出直达（止损「立即卖出」/图表浮层「卖出」）：提示补选仓位比例——防误全仓仍需显式选
+    if (route.query.action === "sell") {
+      ElMessage.info(`已预填卖出目标 ${code.value} ${pickedName.value}：选择仓位比例后点「卖出」`);
+    }
   }
   loadStatus(); loadPositions(); loadOrders();
   usePolling(() => loadStatus(), 5000).start();

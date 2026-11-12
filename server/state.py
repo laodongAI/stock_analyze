@@ -10,8 +10,8 @@ import threading
 import time
 
 from .responses import err  # noqa: F401  (router 统一从这里取响应工具)
-from stock_analysis import (cache as _cache, docstore, macro, ops, selfopt,
-                            singleton, store, strategy_lab, t0, terms)
+# 仅装配后台线程所需的模块；cache/docstore/macro/strategy_lab 由各使用方自行导入
+from stock_analysis import ops, selfopt, singleton, store, t0, terms
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.log import get_logger, setup_logging
 from stock_analysis.trading import manager as trade_manager
@@ -63,7 +63,7 @@ def main() -> None:
         singleton.acquire(LOCK_PATH)
     except singleton.AlreadyRunningError as exc:
         log.error("启动失败：%s", exc)
-        raise SystemExit(1)
+        raise SystemExit(1) from exc  # B904：保留锁冲突的异常链便于排障
     try:
         start_background_services()
         import uvicorn

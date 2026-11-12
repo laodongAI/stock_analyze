@@ -1,9 +1,10 @@
 # 锁定版本（审计 C3）：与本机实测通过的组合一致，换机部署不再"装最新即翻车"。
 # 升级任何一项前先在本地跑通 tests/ 与一轮实盘只读验证。
 
-# Web 服务（B10：生产用 waitress，不用 Werkzeug 开发服务器扛实盘）
-flask==3.0.3
-waitress==3.0.2
+# Web 服务（2026-11-12 重构：Flask/waitress 已退役，FastAPI + uvicorn 单进程）
+# 严禁 workers>1：预警引擎/去重表是进程内单例（server/state.py），多 worker = 双引擎
+fastapi==0.135.3
+uvicorn==0.38.0
 
 # 数据
 akshare==1.15.42

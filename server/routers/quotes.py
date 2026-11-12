@@ -4,7 +4,7 @@
 涉及端点：
   GET  /api/overview /api/bonds /api/t0/status /api/terms
   GET  /api/quad /api/quad_tail /api/bond/{code} /api/opening
-  POST /api/scan
+  POST /api/scan  GET/POST /api/scan/interval
   GET  /api/selfopt/report /api/macro/state
   POST /api/macro/select
 """
@@ -17,12 +17,15 @@ from ..helpers import (chart_pool, chart_payload, chart_tail, code_error,
                        index_states, sig_params, QUAD_MAX_BARS, QUAD_PERIODS)
 from ..responses import err
 from ..state import engine
+from stock_analysis import alerts as alerts_mod
 from stock_analysis import macro, opening, selfopt, store, t0, terms
-from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_kline,
-                                  fetch_bond_spot, fetch_comparison,
-                                  fetch_index_kline, fetch_indices_spot,
-                                  fetch_sector_daily, fetch_stock_industry,
-                                  fetch_stock_spot, match_sector, velocity_pct)
+# 注：fetch_bond_kline/fetch_stock_spot 由使用它们的函数内部延迟导入
+# （quad/quad_tail/bond_detail 三处），模块级不重复引入，避免 F401/F811
+from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_spot,
+                                  fetch_comparison, fetch_index_kline,
+                                  fetch_indices_spot, fetch_sector_daily,
+                                  fetch_stock_industry, match_sector,
+                                  velocity_pct)
 from stock_analysis.data import fetch_stock_kline
 from stock_analysis.indicators import kdj, macd
 from stock_analysis.log import get_logger
@@ -63,7 +66,7 @@ def overview():
     return {"trading": store.is_trading_time(), "indices": indices,
             "alerts": engine.list_alerts(), "last_scan": engine.last_scan,
             "scanning": engine.scanning, "error": engine.error,
-            "store": store.status()}
+            "scan_interval": engine.scan_interval, "store": store.status()}
 
 
 @bp.get("/api/bonds")
@@ -199,6 +202,33 @@ def bond_terms_api():
     except Exception:
         log.exception("读取条款快照失败")
         return err("读取条款快照失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/alerts/history")
+def alerts_history(code: str = "", limit: int = Query(default=100, le=500)):
+    """预警历史（SQLite recent_alert，毫秒级本地读，不依赖 Mongo）。
+
+    供图表详情把预警标记叠加到 K 线（UX 清单：时间轴标记哪天发了什么预警）。
+    code 为空返回全市场最近记录；表由预警引擎启动时创建，干净环境缺表时按空历史返回。
+    """
+    if code and not code.isdigit():
+        return err("代码必须为 6 位数字")
+    cols = ("pushed_at", "code", "name", "kind", "detail")
+    sql = f"SELECT {', '.join(cols)} FROM recent_alert"
+    args: list = []
+    if code:
+        sql += " WHERE code=?"
+        args.append(code)
+    sql += " ORDER BY id DESC LIMIT ?"
+    args.append(max(min(limit, 500), 1))
+    try:
+        conn = store.connect()
+        rows = [store.row_to_dict(cols, r) for r in conn.execute(sql, args).fetchall()]
+        return {"ok": True, "items": rows}
+    except Exception as exc:
+        # 表不存在（预警引擎从未启动过）等场景：返回空历史而非 500，前端叠加自然为空
+        log.debug("读取预警历史失败（可能表尚未创建）：%s", exc)
+        return {"ok": True, "items": []}
 
 
 @bp.get("/api/quad")
@@ -395,6 +425,23 @@ def scan():
     if not engine.start_scan_async():
         return {"started": False, "msg": "扫描进行中"}
     return {"started": True}
+
+
+@bp.get("/api/scan/interval")
+def scan_interval_get():
+    """当前自动扫描周期与可选白名单（前端下拉的唯一数据源）。"""
+    return {"ok": True, "interval": engine.scan_interval,
+            "choices": list(alerts_mod.SCAN_INTERVAL_CHOICES)}
+
+
+@bp.post("/api/scan/interval")
+def scan_interval_set(body: dict = Body(default={})):
+    """切换自动扫描周期（5/10/20/30/60 秒，落库持久化，重启后保持）。"""
+    try:
+        seconds = engine.set_scan_interval(int(body.get("interval", 0)))
+        return {"ok": True, "interval": seconds, "msg": f"扫描周期已设为 {seconds} 秒"}
+    except (ValueError, TypeError) as exc:
+        return err(f"扫描周期设置失败：{exc}")
 
 
 @bp.get("/api/selfopt/report")

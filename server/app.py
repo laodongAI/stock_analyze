@@ -3,7 +3,7 @@
 
 - 64 个端点全部由 server/routers/* 提供（业务逻辑与 Flask 版一致）；
 - 鉴权 middleware：敏感前缀校验 sa_auth cookie（/health 与根路径豁免）；
-- 静态资源：Vue3 构建产物 dist/（未构建时回退旧 static/ 供双跑对比）；
+- 静态资源：Vue3 构建产物 dist/（旧 static/ 前端已于 2026-11-12 退役删除，git 历史即回退点）；
 - 启动钩子：start_background_services()（8 个后台线程，与 Flask 版完全相同）。
 """
 import os
@@ -15,12 +15,12 @@ from fastapi.staticfiles import StaticFiles
 
 from .auth import _auth_token, _SENSITIVE_PREFIXES, set_auth_cookie
 from .routers import backtest, client, em, ops, quotes, trade
-from stock_analysis import cache as _cache, docstore, singleton, store, terms, t0, selfopt
+# 仅 /health 需要的依赖在此导入；后台线程模块（terms/t0/selfopt 等）由 state.py 统一装配
+from stock_analysis import cache as _cache, docstore, singleton, store
 from .state import STARTED_AT, engine, start_background_services  # noqa: F401
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DIST_DIR = os.path.join(BASE_DIR, "server", "dist")     # Vue3 构建产物
-LEGACY_STATIC = os.path.join(BASE_DIR, "static")        # 旧前端（退役前回退用）
+DIST_DIR = os.path.join(BASE_DIR, "server", "dist")     # Vue3 构建产物（唯一前端，旧 static 已退役）
 
 app = FastAPI(title="可转债预警系统", docs_url=None, redoc_url=None)
 
@@ -67,26 +67,20 @@ def health():
 def home():
     """入口页 + 种下鉴权 cookie（HttpOnly/SameSite=Lax/7天）。"""
     index_path = os.path.join(DIST_DIR, "index.html")
-    if os.path.isfile(index_path):
-        # index.html 永远重新验证（不可启发式缓存）：Vue 构建后 hash 变化必须立刻生效；
-        # assets/*.js 带 content hash，可由浏览器长缓存
-        resp = FileResponse(index_path, headers={"Cache-Control": "no-cache"})
-    else:
-        # Vue dist 未构建：回退旧前端（双跑护栏，退役步骤删除）
-        legacy = os.path.join(LEGACY_STATIC, "index.html")
-        if os.path.isfile(legacy):
-            resp = FileResponse(legacy)
-        else:
-            return JSONResponse(status_code=503,
-                                content={"ok": False, "error": "前端尚未构建：请先执行前端构建步骤"})
+    if not os.path.isfile(index_path):
+        # 旧前端已退役：dist 未构建时明确报错并给出构建指引（不再静默回退）
+        return JSONResponse(status_code=503,
+                            content={"ok": False,
+                                     "error": "前端尚未构建：请在 frontend/ 执行 npm run build"})
+    # index.html 永远重新验证（不可启发式缓存）：Vue 构建后 hash 变化必须立刻生效；
+    # assets/*.js 带 content hash，可由浏览器长缓存
+    resp = FileResponse(index_path, headers={"Cache-Control": "no-cache"})
     return set_auth_cookie(resp)
 
 
-# 静态资源：优先 Vue 构建产物（/assets/*），回退旧 static
+# 静态资源：Vue 构建产物（/assets/*）
 if os.path.isdir(os.path.join(DIST_DIR, "assets")):
     app.mount("/assets", StaticFiles(directory=os.path.join(DIST_DIR, "assets")), name="assets")
-elif os.path.isdir(LEGACY_STATIC):
-    app.mount("/static", StaticFiles(directory=LEGACY_STATIC), name="static")
 
 
 @app.exception_handler(Exception)

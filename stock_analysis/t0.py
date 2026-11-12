@@ -29,7 +29,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from . import store
+# 注：is_trading_time 由监控线程函数内局部导入（见 _monitor_loop），模块级无需引 store
 from .bonds import fetch_bond_minute, fetch_index_minute
 from .config import BOND_MINUTE_PARAMS
 from .indicators import macd

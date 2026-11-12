@@ -1,7 +1,7 @@
 [project]
 name = "stock-analysis"
 version = "1.1.0"
-description = "可转债预警与交易系统（本机个人运行，Flask + SQLite）"
+description = "可转债预警与交易系统（本机个人运行，FastAPI + Vue3 + SQLite）"
 # 最低 3.10：代码使用 `int | None` 联合类型语法（审计 C21）
 requires-python = ">=3.10"
 
@@ -12,6 +12,10 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "W", "F", "B"]   # E501 受 line-length 约束；B 专项检查循环变量捕获（C17）
 
+[tool.ruff.lint.per-file-ignores]
+# B008 是 FastAPI 官方惯用法：Body(...)/Query(...) 作为参数默认值（2026-11-12 重构后路由层）
+"server/routers/*.py" = ["B008"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
@@ -20,4 +24,5 @@ addopts = "-q"
 python_version = "3.10"
 ignore_missing_imports = true
 # 渐进式采纳：先放开全量检查，只对新增关键模块收紧
-exclude = ["data_cache", "results", "static"]
+# static/ 已随旧前端退役删除（2026-11-12），保留排除项避免误伤历史路径
+exclude = ["data_cache", "results", "static", "frontend"]

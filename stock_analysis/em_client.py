@@ -1279,7 +1279,8 @@ def find_confirm_dialog(timeout: float = 0.0):
         pids = _client_pids()
         found = []
 
-        def _enum(hwnd, _param):
+        def _enum(hwnd, _param, pids=pids, found=found):
+            # 默认参数绑定本轮的 pids/found（B023）：EnumWindows 同步回调，语义不变
             if not win32gui.IsWindowVisible(hwnd):
                 return True
             if win32gui.GetClassName(hwnd) != "#32770":

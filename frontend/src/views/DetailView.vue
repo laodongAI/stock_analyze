@@ -2,7 +2,7 @@
 /** 图表详情（四图联动）：转债/正股/上证/创业板 2×2 + 信息卡 + 周期切换。
     数据源 /api/quad（并行抓取）；切换转债/周期/手动刷新触发全量加载。 */
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { apiGet } from "@/api/http";
 import { useMarketStore } from "@/stores/market";
@@ -11,6 +11,7 @@ import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 
 const route = useRoute();
+const router = useRouter();   // 快捷下单浮层跳转交易页用
 const market = useMarketStore();
 const code = ref(String(route.query.code || market.currentBond || "118062"));
 const period = ref(String(route.query.period || market.currentPeriod || "15"));
@@ -25,7 +26,7 @@ interface ChartData {
 interface QuadResp {
   info: { bond_name: string | null; stock_code: string | null; stock_name: string | null;
           premium: number | null; convert_value: number | null; convert_price: number | null;
-          stock_chg: number | null; bond_chg: number | null;
+          stock_chg: number | null; bond_chg: number | null; bond_price: number | null;
           sector: string | null; sector_chg5: number | null };
   charts: Record<string, ChartData>;
   errors: Record<string, string>;
@@ -99,7 +100,9 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
         name: mk.text,
         coord: [mk.i, cd.ohlc[mk.i][3]],
         label: { show: true, formatter: mk.text, fontSize: 9,
-                 color: mk.type.includes("up") || mk.type === "entry" ? "#c0392b" : "#27ae60" },
+                 // 预警历史标记橙色；买卖点沿用红（entry/上）绿（exit/下）语义
+                 color: mk.type === "alert" ? "#f39c12"
+                      : mk.type.includes("up") || mk.type === "entry" ? "#c0392b" : "#27ae60" },
       })),
       symbolSize: 1,
     });
@@ -137,11 +140,32 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   }, true);
 }
 
+/** 预警历史叠加到转债 K 线（UX 清单：时间轴标记哪天发了什么预警）。
+ *  pushed_at 格式 "YYYY-MM-DD HH:MM:SS"：分钟级周期取 "MM-DD HH:MM"，
+ *  日线/周线取 "YYYY-MM-DD"，与后端 times 口径一致；命中不了（该 bar 不在窗口）跳过。 */
+async function attachAlertMarks() {
+  const cd = quad.value?.charts?.bond;
+  if (!cd || !cd.times?.length) return;
+  try {
+    const d = await apiGet<{ ok: boolean; items: { pushed_at: string; kind: string }[] }>(
+      `/api/alerts/history?code=${code.value}&limit=200`);
+    const daily = period.value === "daily" || period.value === "weekly";
+    const pos = new Map(cd.times.map((t, i) => [t, i]));
+    for (const it of d.items ?? []) {
+      if (!it.pushed_at) continue;
+      const key = daily ? it.pushed_at.slice(0, 10) : it.pushed_at.slice(5, 16);
+      const i = pos.get(key);
+      if (i !== undefined) cd.marks = [...(cd.marks ?? []), { i, type: "alert", text: it.kind }];
+    }
+  } catch { /* 预警历史是叠加增强，读取失败不影响主图 */ }
+}
+
 async function loadQuad() {
   loading.value = true;
   err.value = "";
   try {
     quad.value = await apiGet<QuadResp>(`/api/quad?code=${code.value}&period=${period.value}`);
+    await attachAlertMarks();
     renderOne(bondChart, quad.value.charts.bond, true, true, true);
     renderOne(stockChart, quad.value.charts.stock, true, false, false);
     renderOne(shChart, quad.value.charts.sh, true, false, false);
@@ -156,6 +180,12 @@ async function loadQuad() {
   } finally {
     loading.value = false;
   }
+}
+
+/** 快捷下单浮层直达交易页（预填代码与名称，交易员 80% 时间在图表页）。 */
+function quickTrade(side: "buy" | "sell") {
+  router.push({ path: "/trade",
+                 query: { code: code.value, name: quad.value?.info?.bond_name || "", action: side } });
 }
 
 function pickBond(code: string) {
@@ -229,7 +259,15 @@ watch(() => route.query.code, (c) => {
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
       <div class="quad-grid">
         <div class="quad-cell"><div class="quad-title">转债 {{ code }}</div>
-          <div ref="bondEl" class="quad-chart" /></div>
+          <div ref="bondEl" class="quad-chart" />
+          <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->
+          <div class="quick-trade">
+            <span class="qt-price">{{ quad?.info?.bond_price != null
+              ? quad.info.bond_price.toFixed(3) : "-" }}</span>
+            <el-button size="small" type="danger" plain @click="quickTrade('buy')">买入</el-button>
+            <el-button size="small" type="success" plain @click="quickTrade('sell')">卖出</el-button>
+          </div>
+        </div>
         <div class="quad-cell"><div class="quad-title">正股 {{ quad?.info?.stock_name || "-" }}</div>
           <div ref="stockEl" class="quad-chart" /></div>
         <div class="quad-cell"><div class="quad-title">上证指数</div>
@@ -244,9 +282,15 @@ watch(() => route.query.code, (c) => {
 <style scoped>
 .quad-grid { display: grid; grid-template-columns: 1fr 1fr;
   grid-template-rows: 1fr 1fr; gap: 8px; flex: 1; min-height: 0; }
-.quad-cell { background: var(--el-bg-color); border-radius: 6px;
+.quad-cell { background: var(--el-bg-color); border-radius: 6px; position: relative;
   border: 1px solid var(--el-border-color-lighter); padding: 4px;
   display: flex; flex-direction: column; min-height: 0; }
+/* 快捷下单浮层：贴在转债主图右上角，不遮挡 K 线主体 */
+.quick-trade { position: absolute; top: 4px; right: 10px; z-index: 5;
+  display: flex; align-items: center; gap: 6px;
+  background: var(--el-bg-color-overlay); border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px; padding: 2px 8px; opacity: 0.92; }
+.qt-price { font-size: 13px; font-weight: 700; }
 .quad-title { font-size: 11px; color: var(--el-text-color-secondary); padding-left: 8px; flex-shrink: 0; }
 .quad-chart { flex: 1; min-height: 0; width: 100%; }
 .right-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }

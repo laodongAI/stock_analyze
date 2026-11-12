@@ -3,9 +3,11 @@
 import re
 
 from dataclasses import replace
+
+import pandas as pd  # RSI 空值判定需要（迁移时曾丢失，导致 /api/backtest 必抛 NameError）
 from fastapi import APIRouter, Body, Query
 
-from ..helpers import (code_error, index_states, sig_params, BARS_PER_YEAR_MIN,
+from ..helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
                        QUAD_PERIODS, _CODE_RE)
 from ..responses import err
 from stock_analysis import macro, selfopt, strategy_lab
@@ -76,9 +78,14 @@ def backtest(body: dict = Body(...)):
         ma5 = closes_full.rolling(5, min_periods=1).mean().round(4)
         ma20 = closes_full.rolling(20, min_periods=1).mean().round(4)
         # 买卖点：trades 的 entry/exit 时间在 times 中定位
-        tlist = df[tcol].dt.strftime("%m-%d %H:%M").tolist() if "datetime" in df.columns             else df["date"].dt.strftime("%Y-%m-%d").tolist()
+        # 分钟线时间格式 "MM-DD HH:MM"，日线 "YYYY-MM-DD"——与图表 times 口径一致
+        tlist = (df[tcol].dt.strftime("%m-%d %H:%M").tolist() if "datetime" in df.columns
+                 else df["date"].dt.strftime("%Y-%m-%d").tolist())
         time_idx = {t: i for i, t in enumerate(tlist)}
-        fmt_entry = lambda s: s[:16] if len(s) > 16 else s
+
+        def fmt_entry(s: str) -> str:
+            """成交时间串裁剪到分钟精度（前 16 字符），用于在 K 线时间轴上定位买卖点。"""
+            return s[:16] if len(s) > 16 else s
         marks = []
         for t in tdf.to_dict("records"):
             bi = time_idx.get(fmt_entry(str(t["entry_time"])))

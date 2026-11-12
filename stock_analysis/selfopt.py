@@ -104,7 +104,8 @@ def evaluate_day(day: str | None = None, codes: list | None = None) -> dict:
                 failed += 1
                 continue
 
-            def same_day(g):
+            def same_day(g, day_ts=day_ts):
+                # 默认参数绑定本轮 day_ts（B023）：函数定义后立即同轮调用，语义不变
                 g = g[g["date"] == day_ts].reset_index(drop=True)
                 return g if len(g) >= 20 else None
 
@@ -156,7 +157,7 @@ def _rescore():
                 "SELECT DISTINCT day FROM strategy_ledger ORDER BY day DESC LIMIT ?",
                 (EVAL_WINDOW,)).fetchall()]
             now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            for vid, name, _kw in VARIANTS:
+            for vid, _name, _kw in VARIANTS:  # 评分只需变体 id，名称不参与计算（B007）
                 if not days:
                     continue
                 marks = ",".join("?" * len(days))

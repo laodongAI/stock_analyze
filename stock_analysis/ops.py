@@ -45,7 +45,13 @@ MONGO_CFG = os.path.join(MONGO_HOME, "bin", "mongod.cfg")
 # MongoDB 监听端口
 MONGO_PORT = int(os.environ.get("SA_MONGO_PORT", "27017"))
 # MongoDB 启动失败时的输出捕获文件（放在本项目日志目录，避免污染客户端安装目录）
-MONGO_START_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data_cache", "logs", "mongod_start.log")
+MONGO_START_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "..", "data_cache", "logs", "mongod_start.log")
+
+# Redis/mongod 均为控制台程序：隐藏控制台窗口 + 独立进程组（防 Ctrl+C 连带杀掉服务）
+# 两处启动逻辑共用同一 flags，避免逐字重复定义
+DETACH_FLAGS = (getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
 
 # 启动后等待服务可用的最长时间（秒）
 START_TIMEOUT = 20
@@ -297,7 +303,7 @@ def _start_redis() -> dict:
     if os.path.exists(conf):
         args.append(conf)
     args += ["--port", str(REDIS_PORT), "--logfile", REDIS_LOG]
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    flags = DETACH_FLAGS  # 隐藏控制台窗口 + 独立进程组（模块级常量，两处启动共用）
     proc = subprocess.Popen(args, cwd=REDIS_HOME, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             creationflags=flags, close_fds=True)
     ready = _wait_ready(REDIS_PORT, proc, START_TIMEOUT)
@@ -341,7 +347,7 @@ def _start_mongo() -> dict:
     # 每次启动覆盖上次的捕获输出，避免历史错误干扰判断
     handle = open(MONGO_START_LOG, "wb")
     # 与 Redis 同理：mongod 也是控制台程序，用 CREATE_NO_WINDOW 而非 DETACHED_PROCESS
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    flags = DETACH_FLAGS  # 隐藏控制台窗口 + 独立进程组（模块级常量，两处启动共用）
     proc = subprocess.Popen(cmd, cwd=os.path.dirname(MONGO_EXE), stdout=handle, stderr=handle,
                             creationflags=flags, close_fds=True)
     ready = _wait_ready(MONGO_PORT, proc, START_TIMEOUT)

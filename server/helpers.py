@@ -9,9 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
-from stock_analysis import opening, store
-from stock_analysis.bonds import (fetch_bond_daily, fetch_index_daily,
-                                  fetch_index_kline)
+from stock_analysis import opening
+# 注：fetch_bond_daily 由调用方（backtest 路由）自行导入，此处只保留图表链路用到的两个抓取函数
+from stock_analysis.bonds import fetch_index_daily, fetch_index_kline
 from stock_analysis.config import BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
 from stock_analysis.indicators import kdj, macd
 from stock_analysis.signals import build_signals, market_filter

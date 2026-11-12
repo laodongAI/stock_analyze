@@ -584,7 +584,7 @@ STRATEGIES: dict[str, StrategySpec] = {
     ),
 }
 
-# 各周期每年的 bar 数（年化换算口径，与 app.py 保持一致）
+# 各周期每年的 bar 数（年化换算口径，与 server/helpers.py 的 BARS_PER_YEAR_MIN 保持一致）
 _BARS_PER_YEAR = {"daily": 252, "weekly": 52, "1": 240 * 252, "5": 48 * 252,
                   "15": 16 * 252, "30": 8 * 252, "60": 4 * 252}
 

@@ -33,6 +33,8 @@ log = get_logger("alerts")
 
 TOP_N = 20
 SCAN_INTERVAL = 60
+# 扫描周期白名单（秒，用户可选）：前端「预警中心」下拉与 API 校验共用同一口径
+SCAN_INTERVAL_CHOICES = (5, 10, 20, 30, 60)
 DEDUP_MINUTES = 30
 # 每轮扫描上限：持仓必扫 + 全市场轮转窗口，避免只盯成交额前20只而漏掉持仓
 SCAN_POOL_SIZE = 40
@@ -139,6 +141,9 @@ class AlertEngine:
         self._pool_size = 0         # 本轮扫描池大小（持仓 + 轮转窗口）
         self._universe = 0          # 全市场转债只数
         self._held_scanned = 0      # 本轮扫描到的持仓只数
+        # 自动扫描周期（秒，用户可选 5/10/20/30/60）：默认 60 保持 15 分钟节点对齐；
+        # 选更短周期时改为均匀 N 秒轮询。构造时纯内存（审计 C14），持久化值在 start() 恢复。
+        self.scan_interval = SCAN_INTERVAL
 
     # ---------------- SQLite 持久化（审计 B11） ----------------
     _PERSIST_SCHEMA = """
@@ -210,9 +215,41 @@ class AlertEngine:
         if not self._restored:
             self._restored = True
             self._restore_state()
+            self._restore_scan_interval()
         if self._thread is None:
             self._thread = threading.Thread(target=self._loop, daemon=True)
             self._thread.start()
+
+    def _restore_scan_interval(self):
+        """从 trade_config 恢复用户选定的扫描周期（非法/缺失一律回退默认 60 秒）。"""
+        try:
+            from . import trading  # 延迟导入：避免 import 期耦合，与 config 存储同库
+            saved = trading.config_get("scan_interval", SCAN_INTERVAL)
+            if int(saved) in SCAN_INTERVAL_CHOICES:
+                self.scan_interval = int(saved)
+                log.info("扫描周期已恢复：%d 秒", self.scan_interval)
+            else:
+                log.warning("持久化的扫描周期 %r 不在白名单内，回退默认 %d 秒", saved, SCAN_INTERVAL)
+        except Exception as exc:
+            log.warning("恢复扫描周期失败（用默认 %d 秒）：%s", SCAN_INTERVAL, exc)
+
+    def set_scan_interval(self, seconds: int) -> int:
+        """设置自动扫描周期并持久化（白名单 5/10/20/30/60 秒，非法值抛 ValueError）。
+
+        参数:
+            seconds: 目标周期（秒）。
+        返回:
+            生效后的周期值。
+        """
+        seconds = int(seconds)
+        if seconds not in SCAN_INTERVAL_CHOICES:
+            raise ValueError(f"扫描周期必须是 {'/'.join(map(str, SCAN_INTERVAL_CHOICES))} 秒之一")
+        from . import trading  # 延迟导入：配置读写走 trade_config 通用键值表
+        self.scan_interval = seconds
+        trading.config_set("scan_interval", seconds)
+        log.info("扫描周期已切换：%d 秒（交易时段%s）",
+                 seconds, "均匀轮询" if seconds < SCAN_INTERVAL else "保持15分钟节点对齐")
+        return seconds
 
     def _loop(self):
         while True:
@@ -223,8 +260,14 @@ class AlertEngine:
                     self.scan_once()
             except Exception:
                 self.error = traceback.format_exc(limit=3)
-            # 交易时段：对齐 15 分钟节点（节点后 10 秒必扫）；非交易时段常规 60 秒空转等待
-            time.sleep(_next_node_wait() if is_trading_time() else SCAN_INTERVAL)
+            # 等待策略：非交易时段常规 60 秒空转；交易时段默认 60 秒保持 15 分钟
+            # 节点对齐（节点后 10 秒必扫命中率最高），用户选更短周期时改为均匀 N 秒轮询
+            if not is_trading_time():
+                time.sleep(SCAN_INTERVAL)
+            elif self.scan_interval < SCAN_INTERVAL:
+                time.sleep(self.scan_interval)
+            else:
+                time.sleep(_next_node_wait())
 
     def push(self, code, name, kind, detail, dedup_extra=""):
         """推送一条预警（公开入口：扫描线程与止损监控共用，内部做原子去重）。"""
