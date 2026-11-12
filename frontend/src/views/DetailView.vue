@@ -67,7 +67,10 @@ const sideList = computed(() => {
 function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefined,
                    withMa: boolean, withVol: boolean, marks: boolean) {
   if (!cd || !cd.times?.length) return;
-  const candles = cd.ohlc.map((o) => [o[0], o[1], o[3], o[2]]);
+  // 后端 ohlc 已是 [开, 收, 低, 高]，正好等于 ECharts 蜡烛图要求的
+  // [open, close, lowest, highest] 顺序——绝不能再交换后两项（旧代码把低/高对调，
+  // 导致最低价>最高价、y 轴值域错乱、K 线溢出压到成交量/MACD 区并抛 TypeError）
+  const candles = cd.ohlc.map((o) => [o[0], o[1], o[2], o[3]]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const grids: any[] = [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -75,8 +78,12 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const yAxes: any[] = [];
   const series: Record<string, unknown>[] = [];
-  let top = 8;
-  const kH = withVol ? 52 : 70;
+
+  // 纵向分区：顶部留 6%，各区间隔 GAP，底部预留 ~10% 给 dataZoom 滑块（避免滑块压住 MACD）
+  const GAP = 4;
+  const TOP = 6;
+  const kH = withVol ? 48 : 66;
+  let top = TOP;
   grids.push({ left: 56, right: 18, top: `${top}%`, height: `${kH}%` });
   xAxes.push({ gridIndex: 0, type: "category", data: cd.times, axisLabel: { show: !withVol, fontSize: 9 } });
   yAxes.push({ gridIndex: 0, scale: true, axisLabel: { fontSize: 9 } });
@@ -96,30 +103,38 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   if (marks && cd.marks?.length) {
     series.push({
       name: "信号", type: "scatter", xAxisIndex: 0, yAxisIndex: 0,
-      data: cd.marks.map((mk) => ({
-        name: mk.text,
-        coord: [mk.i, cd.ohlc[mk.i][3]],
-        label: { show: true, formatter: mk.text, fontSize: 9,
-                 // 预警历史标记橙色；买卖点沿用红（entry/上）绿（exit/下）语义
-                 color: mk.type === "alert" ? "#f39c12"
-                      : mk.type.includes("up") || mk.type === "entry" ? "#c0392b" : "#27ae60" },
-      })),
+      data: cd.marks
+        // 越界保护：标记下标必须落在可见 ohlc 范围内，否则 cd.ohlc[mk.i] 为 undefined
+        .filter((mk) => mk && Number.isInteger(mk.i) && mk.i >= 0 && mk.i < cd.ohlc.length)
+        .map((mk) => ({
+          name: mk.text,
+          // 普通 scatter 系列的数据项必须用 value:[x,y]（coord 仅 markPoint 支持，
+          // 误用 coord 会让 ECharts 内部读到 undefined.type 而抛错）
+          value: [mk.i, cd.ohlc[mk.i][3]],   // 标签贴在最高价上方（index 3 = high）
+          label: { show: true, formatter: mk.text, fontSize: 9,
+                   // 预警历史标记橙色；买卖点沿用红（entry/上拐）绿（其余）语义
+                   color: mk.type === "alert" ? "#f39c12"
+                        : (mk.type || "").includes("up") || mk.type === "entry" ? "#c0392b" : "#27ae60" },
+        })),
       symbolSize: 1,
     });
   }
+
+  // K 线下方依次是成交量（可选）与 MACD；top 逐段累加，保证各区互不重叠
+  top += kH + GAP;
   let gi = 1;
   if (withVol) {
-    top += kH + 4;
-    grids.push({ left: 56, right: 18, top: `${top}%`, height: "14%" });
+    grids.push({ left: 56, right: 18, top: `${top}%`, height: "13%" });
     xAxes.push({ gridIndex: gi, type: "category", data: cd.times, axisLabel: { show: false } });
     yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 });
     series.push({ name: "成交量", type: "bar", xAxisIndex: gi, yAxisIndex: gi,
       data: cd.volume.map((v, i) => ({ value: v,
         itemStyle: { color: cd.ohlc[i][1] >= cd.ohlc[i][0] ? "#e74c3c" : "#27ae60" } })) });
+    top += 13 + GAP;
     gi++;
   }
-  top += (withVol ? 14 : 4) + 4;
-  grids.push({ left: 56, right: 18, top: `${top}%`, height: `${Math.max(12, 100 - top - 2)}%` });
+  // MACD 占据剩余空间，但底部固定留 10% 给滑块
+  grids.push({ left: 56, right: 18, top: `${top}%`, height: `${Math.max(10, 90 - top)}%` });
   xAxes.push({ gridIndex: gi, type: "category", data: cd.times, axisLabel: { show: false, fontSize: 9 } });
   yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 });
   series.push({ name: "MACD柱", type: "bar", xAxisIndex: gi, yAxisIndex: gi,
@@ -135,7 +150,7 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     grid: grids, xAxis: xAxes, yAxis: yAxes, series,
     dataZoom: [
       { type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100 },
-      { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 16 },
+      { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 14 },
     ],
   }, true);
 }

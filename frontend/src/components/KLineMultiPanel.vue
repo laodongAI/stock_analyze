@@ -26,12 +26,15 @@ function render() {
   let candles: number[][];
   let vols: number[];
   if (Array.isArray(props.kline)) {
+    // 数组口径：[time, open, close, high, low, volume]（high 在 low 前）
+    // → ECharts 需 [开,收,低,高]，故取 k[4]=low、k[3]=high
     times = props.kline.map((k) => k[0]);
     candles = props.kline.map((k) => [k[1], k[2], k[4], k[3]]);
     vols = props.kline.map((k) => k[5]);
   } else {
+    // 对象口径：后端 ohlc 已是 [open, close, low, high]，直接透传，切勿再交换低/高
     times = props.kline.times;
-    candles = props.kline.ohlc.map((o) => [o[0], o[1], o[3], o[2]]);
+    candles = props.kline.ohlc.map((o) => [o[0], o[1], o[2], o[3]]);
     vols = props.kline.volume;
   }
   const ind = {
