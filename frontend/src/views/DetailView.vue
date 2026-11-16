@@ -233,15 +233,20 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   series.push({ name: "DEA", type: "line", xAxisIndex: gi, yAxisIndex: gi,
     data: cd.macd.dea, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
 
+  // ---- 最终 setOption：完整替换（不 merge）避免旧 series 残留导致 ECharts 内部 type=undefined 崩溃 ----
+  // series 数组防御性过滤：去掉 undefined 项并保证每项都有 type（ECharts reset 会遍历 series[i].type）
+  const safeSeries = series.filter(
+    (s): s is Record<string, unknown> => !!s && typeof s.type === "string",
+  );
   chart.setOption({
     animation: false,
     tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
-    grid: grids, xAxis: xAxes, yAxis: yAxes, series,
+    grid: grids, xAxis: xAxes, yAxis: yAxes, series: safeSeries,
     dataZoom: [
       { type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100 },
       { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 14 },
     ],
-  }, true);
+  }, false);  // false = notMerge=true = 完整替换，杜绝 merge 导致的脏状态残留
 }
 
 /** 预警历史叠加到转债 K 线（UX 清单：时间轴标记哪天发了什么预警）。
