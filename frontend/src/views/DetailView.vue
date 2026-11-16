@@ -336,19 +336,15 @@ async function loadQuad() {
   err.value = "";
   try {
     quad.value = await apiGet<QuadResp>(`/api/quad?code=${code.value}&period=${period.value}`);
-    await attachAlertMarks();
 
-    // ---- 峰谷自动检测（方法论待落地 #2）----
-    // 仅对转债主图检测；其他 3 图不传 swings（简化渲染）
+    // ---- 渐进式渲染（修复首屏不出图）：四图先画，慢叠加层异步补 ----
+    // 旧实现把 attachAlertMarks/computeMultiSR 两个 await 放在所有 renderOne 之前，
+    // SR 需要再抓 15/30/60 三份 K 线——数据源瞬断挂起时四图一张都不出。
     const bondSwings = showSwings.value && quad.value.charts.bond?.ohlc?.length
       ? findSwingsFromOhlc(quad.value.charts.bond.ohlc, paramsForPeriod(period.value))
       : [];
-
-    // ---- 多周期支撑阻力 Top3（根据 srPeriods 选择的周期合并）----
-    const bondSR = await computeMultiSR();
-    quadMultiSR.value = bondSR ?? null;
-
-    renderOne(bondChart, quad.value.charts.bond, true, true, true, bondSwings, bondSR ?? undefined);
+    renderOne(bondChart, quad.value.charts.bond, true, true, true,
+              bondSwings, quadMultiSR.value ?? undefined);
     renderOne(stockChart, quad.value.charts.stock, true, false, false);
     renderOne(shChart, quad.value.charts.sh, true, false, false);
     renderOne(cybChart, quad.value.charts.cyb, true, false, false);
@@ -356,6 +352,19 @@ async function loadQuad() {
     if (Object.keys(qe || {}).length) {
       ElMessage.warning(`部分图数据缺失：${Object.keys(qe).join("、")}`);
     }
+
+    // ---- 慢叠加层：预警历史标记 + 多周期支撑阻力 Top3（完成后只重绘转债主图）----
+    void (async () => {
+      try {
+        await attachAlertMarks();
+        const bondSR = await computeMultiSR();
+        quadMultiSR.value = bondSR ?? null;
+        const cd = quad.value?.charts?.bond;
+        if (cd?.ohlc?.length) {
+          renderOne(bondChart, cd, true, true, true, bondSwings, bondSR ?? undefined);
+        }
+      } catch { /* 叠加失败不影响已渲染的主图 */ }
+    })();
   } catch (e) {
     err.value = (e as Error).message;
     ElMessage.error(err.value);
