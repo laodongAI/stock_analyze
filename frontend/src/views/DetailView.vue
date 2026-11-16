@@ -66,15 +66,74 @@ const periods = [
 const sideSort = ref<"chg_pct" | "premium" | "amount" | "double_low" | "price">("chg_pct");
 const filterMaxPrem = ref<number | null>(null);
 const filterMinPrice = ref<number | null>(null);
+
+/** 自选转债代码集合（localStorage 持久化，键=fav_bonds）。
+ *  侧栏列表星标切换；开启「仅自选」后列表只展示自选券，排序时自选优先。 */
+const favorites = ref<string[]>(
+  (() => { try { return JSON.parse(localStorage.getItem("fav_bonds") || "[]"); } catch { return []; } })());
+
+/** 仅自选开关（会话级，不持久化）。 */
+const onlyFav = ref(false);
+
+/** 切换单只券的自选状态并落盘。 */
+function toggleFav(c: string) {
+  const i = favorites.value.indexOf(c);
+  if (i >= 0) favorites.value.splice(i, 1);
+  else favorites.value.push(c);
+  try { localStorage.setItem("fav_bonds", JSON.stringify(favorites.value)); } catch { /* 存储满忽略 */ }
+}
+
 const sideList = computed(() => {
   let rows = market.bonds.filter((b) => b.code !== code.value);
   if (filterMaxPrem.value != null && rows.some((b) => b.premium != null))
     rows = rows.filter((b) => b.premium != null && b.premium <= filterMaxPrem.value!);
   if (filterMinPrice.value != null)
     rows = rows.filter((b) => b.price != null && b.price >= filterMinPrice.value!);
-  return [...rows].sort((a, b) =>
-    ((a[sideSort.value] ?? -1e18) - (b[sideSort.value] ?? -1e18)) * -1).slice(0, 40);
+  if (onlyFav.value)
+    rows = rows.filter((b) => favorites.value.includes(b.code));
+  const favSet = new Set(favorites.value);
+  return [...rows].sort((a, b) => {
+    // 自选永远排在最前（无论按什么字段排序），方便盯盘
+    const fa = favSet.has(a.code) ? 1 : 0, fb = favSet.has(b.code) ? 1 : 0;
+    if (fa !== fb) return fb - fa;
+    return ((a[sideSort.value] ?? -1e18) - (b[sideSort.value] ?? -1e18)) * -1;
+  }).slice(0, 40);
 });
+
+// ---- 四图可见性与灵活布局（用户建议 #2/#3）----
+/** 每张图的显示开关；持久化到 localStorage，刷新后保持上次布局。 */
+const chartVisible = ref<Record<"bond" | "stock" | "sh" | "cyb", boolean>>(
+  (() => {
+    const def = { bond: true, stock: true, sh: true, cyb: true };
+    try { return { ...def, ...JSON.parse(localStorage.getItem("quad_visible") || "{}") }; }
+    catch { return def; }
+  })());
+
+/** 可见图数量 → 自适应网格：1 图=1×1、2 图=2×1、3 图=3×1、4 图=2×2。 */
+const gridCols = computed(() => {
+  const n = Object.values(chartVisible.value).filter(Boolean).length;
+  return n <= 1 ? 1 : n === 4 ? 2 : n;
+});
+/** 网格行数（1 图 1 行；2/3 图 1 行；4 图 2 行）。 */
+const gridRows = computed(() => (gridCols.value === 2 && Object.values(chartVisible.value).filter(Boolean).length === 4 ? 2 : 1));
+
+/** el-checkbox-group 的 v-model 需要数组 → 与 Record 状态做双向代理。
+ *  get：可见图的 key 列表；set：按新列表回写 Record（不在列表里的 = 隐藏）。 */
+const chartVisibleList = computed({
+  get: () => (Object.keys(chartVisible.value) as Array<"bond" | "stock" | "sh" | "cyb">)
+    .filter((k) => chartVisible.value[k]),
+  set: (list: string[]) => {
+    for (const k of Object.keys(chartVisible.value)) {
+      chartVisible.value[k as "bond" | "stock" | "sh" | "cyb"] = list.includes(k);
+    }
+  },
+});
+
+/** 保证至少留一张图：全部取消时自动恢复转债主图。 */
+watch(chartVisible, (v) => {
+  if (!Object.values(v).some(Boolean)) v.bond = true;
+  try { localStorage.setItem("quad_visible", JSON.stringify(v)); } catch { /* 忽略 */ }
+}, { deep: true });
 
 function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefined,
                    withMa: boolean, withVol: boolean, marks: boolean,
@@ -447,9 +506,14 @@ watch(() => route.query.code, (c) => {
                          placeholder="溢价上限" style="width:120px" controls-position="right" />
         <el-input-number v-model="filterMinPrice" size="small" :min="0" :max="1000"
                          placeholder="价格下限" style="width:120px" controls-position="right" />
+        <!-- 仅自选：过滤出星标券（自选券在任何排序下都置顶） -->
+        <el-switch v-model="onlyFav" active-text="仅自选" inline-prompt size="small" />
       </div>
       <div v-for="b in sideList" :key="b.code" class="side-item"
            :class="{ active: b.code === code }" @click="pickBond(b.code)">
+        <!-- 星标：点击切换自选（stop 防止触发选券跳转） -->
+        <span class="fav-star" :class="{ on: favorites.includes(b.code) }"
+              @click.stop="toggleFav(b.code)">{{ favorites.includes(b.code) ? "★" : "☆" }}</span>
         <span>{{ b.name }}</span>
         <span>{{ b.price != null ? b.price.toFixed(3) : "-" }}</span>
         <PctText :value="b.chg_pct" />
@@ -470,11 +534,21 @@ watch(() => route.query.code, (c) => {
             {{ o.label }}
           </el-checkbox>
         </el-checkbox-group>
+        <!-- 四图可见性：取消勾选即隐藏，剩余图自动放大占满（1/2/3图一行，4图2×2） -->
+        <el-checkbox-group v-model="chartVisibleList" size="small">
+          <span class="sr-label">显示：</span>
+          <el-checkbox value="bond">转债</el-checkbox>
+          <el-checkbox value="stock">正股</el-checkbox>
+          <el-checkbox value="sh">上证</el-checkbox>
+          <el-checkbox value="cyb">创业板</el-checkbox>
+        </el-checkbox-group>
         <span class="hint">转债（信号标记+量）/ 正股 / 上证 / 创业板</span>
       </div>
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
-      <div class="quad-grid">
-        <div class="quad-cell"><div class="quad-title">转债 {{ code }}</div>
+      <div class="quad-grid"
+           :style="{ gridTemplateColumns: `repeat(${gridCols}, 1fr)`,
+                    gridTemplateRows: `repeat(${gridRows}, 1fr)` }">
+        <div v-show="chartVisible.bond" class="quad-cell"><div class="quad-title">转债 {{ code }}</div>
           <div ref="bondEl" class="quad-chart" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->
           <div class="quick-trade">
@@ -484,11 +558,11 @@ watch(() => route.query.code, (c) => {
             <el-button size="small" type="success" plain @click="quickTrade('sell')">卖出</el-button>
           </div>
         </div>
-        <div class="quad-cell"><div class="quad-title">正股 {{ quad?.info?.stock_name || "-" }}</div>
+        <div v-show="chartVisible.stock" class="quad-cell"><div class="quad-title">正股 {{ quad?.info?.stock_name || "-" }}</div>
           <div ref="stockEl" class="quad-chart" /></div>
-        <div class="quad-cell"><div class="quad-title">上证指数</div>
+        <div v-show="chartVisible.sh" class="quad-cell"><div class="quad-title">上证指数</div>
           <div ref="shEl" class="quad-chart" /></div>
-        <div class="quad-cell"><div class="quad-title">创业板指</div>
+        <div v-show="chartVisible.cyb" class="quad-cell"><div class="quad-title">创业板指</div>
           <div ref="cybEl" class="quad-chart" /></div>
       </div>
     </div>
@@ -514,6 +588,11 @@ watch(() => route.query.code, (c) => {
   cursor: pointer; border-radius: 4px; }
 .side-item:hover { background: var(--el-fill-color-light); }
 .side-item.active { background: var(--el-color-primary-light-9); }
+/* 自选星标：金色实心=已自选，灰色空心=未自选 */
+.fav-star { cursor: pointer; font-size: 13px; color: var(--el-text-color-placeholder);
+  user-select: none; }
+.fav-star.on { color: #f1c40f; }
+.fav-star:hover { transform: scale(1.2); }
 .sr-label { font-size: 11px; color: var(--el-text-color-secondary); margin-right: 4px; }
 .hint { font-size: 12px; color: var(--el-text-color-secondary); }
 /* 归因标签（方法论待落地 #1）：侧栏 info 区一行展示 dominant + 两端相关系数 */
