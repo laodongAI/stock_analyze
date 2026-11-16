@@ -9,7 +9,9 @@ import { useMarketStore } from "@/stores/market";
 import { useECharts } from "@/composables/useECharts";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
-import { findSwingsFromOhlc, paramsForPeriod, type SwingPoint } from "@/utils/swing";
+import { findSwingsFromOhlc, paramsForPeriod,
+         pickTopNSupportResistance, mergeMultiPeriodSwings,
+         type SwingPoint, type SupportResistance } from "@/utils/swing";
 
 const route = useRoute();
 const router = useRouter();   // 快捷下单浮层跳转交易页用
@@ -76,7 +78,7 @@ const sideList = computed(() => {
 
 function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefined,
                    withMa: boolean, withVol: boolean, marks: boolean,
-                   swings?: SwingPoint[]) {
+                   swings?: SwingPoint[], multiSR?: SupportResistance) {
   if (!cd || !cd.times?.length) return;
   // 后端 ohlc 已是 [开, 收, 低, 高]，正好等于 ECharts 蜡烛图要求的
   // [open, close, lowest, highest] 顺序——绝不能再交换后两项（旧代码把低/高对调，
@@ -174,6 +176,39 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     });
   }
 
+  // ---- 多周期支撑阻力 Top3（15/30/60min 合并后最接近当前价的 3 档阻力 + 3 档支撑）----
+  // 用独立的 markLine 系列，只需要 price（不依赖 bar 下标），所以多周期合并无压力
+  // 阻力：红色虚线加粗，带 label "R1/R2/R3"；支撑：绿色虚线加粗，带 label "S1/S2/S3"
+  if (multiSR) {
+    const mlData: Array<{ yAxis: number; lineStyle: Record<string, unknown>; label?: Record<string, unknown> }> = [];
+    multiSR.resistances.forEach((price, idx) => {
+      mlData.push({
+        yAxis: price,
+        lineStyle: { color: "#c0392b", width: 1.5, type: "dashed" },
+        label: { show: true, position: "end", formatter: `R${idx + 1}=${price.toFixed(3)}`,
+                 color: "#c0392b", fontSize: 9, fontWeight: "bold" },
+      });
+    });
+    multiSR.supports.forEach((price, idx) => {
+      mlData.push({
+        yAxis: price,
+        lineStyle: { color: "#27ae60", width: 1.5, type: "dashed" },
+        label: { show: true, position: "end", formatter: `S${idx + 1}=${price.toFixed(3)}`,
+                 color: "#27ae60", fontSize: 9, fontWeight: "bold" },
+      });
+    });
+    if (mlData.length) {
+      series.push({
+        name: "多周期SR", type: "line", xAxisIndex: 0, yAxisIndex: 0,
+        data: [], showSymbol: false, lineStyle: { opacity: 0 },  // 用 line 系列只是为了承载 markLine
+        markLine: { silent: true, symbol: "none", label: { show: false },
+                    lineStyle: { width: 1.5, type: "dashed" },
+                    data: mlData },
+        tooltip: { show: false },
+      });
+    }
+  }
+
   // K 线下方依次是成交量（可选）与 MACD；top 逐段累加，保证各区互不重叠
   top += kH + GAP;
   let gi = 1;
@@ -242,7 +277,31 @@ async function loadQuad() {
       ? findSwingsFromOhlc(quad.value.charts.bond.ohlc, paramsForPeriod(period.value))
       : [];
 
-    renderOne(bondChart, quad.value.charts.bond, true, true, true, bondSwings);
+    // ---- 多周期支撑阻力 Top3（方法论延伸：15/30/60min 合并）----
+    // 并行抓取 3 个周期单图 bond 数据（轻量，只取 ohlc）→ 各算 swing → 合并 → pickTopN
+    let bondSR: SupportResistance | undefined;
+    try {
+      const srPeriods = ["15", "30", "60"];
+      // 并行 fetch 3 个周期
+      const srPromises = srPeriods.map((p) =>
+        apiGet<{ ohlc: number[][] }>(`/api/bond/${code.value}?period=${p}`)
+          .catch(() => null));
+      const srResults = await Promise.all(srPromises);
+      // 各算 swing（用对应周期的参数表）
+      const periodSwings: Record<string, SwingPoint[]> = {};
+      srPeriods.forEach((p, idx) => {
+        const ohlc = srResults[idx]?.ohlc;
+        if (ohlc?.length) periodSwings[p] = findSwingsFromOhlc(ohlc, paramsForPeriod(p));
+      });
+      const merged = mergeMultiPeriodSwings(periodSwings);
+      const currentPrice = quad.value.charts.bond?.ohlc?.slice(-1)[0]?.[1]; // 最新收盘价
+      if (merged.length >= 2 && currentPrice != null && Number.isFinite(currentPrice)) {
+        bondSR = pickTopNSupportResistance(merged, currentPrice, 3);
+      }
+    } catch { /* 多周期 SR 是增强层，读取失败不影响主图 */ }
+    quadMultiSR.value = bondSR ?? null;
+
+    renderOne(bondChart, quad.value.charts.bond, true, true, true, bondSwings, bondSR);
     renderOne(stockChart, quad.value.charts.stock, true, false, false);
     renderOne(shChart, quad.value.charts.sh, true, false, false);
     renderOne(cybChart, quad.value.charts.cyb, true, false, false);
@@ -275,14 +334,38 @@ watch(period, () => loadQuad());
  *  开启后 renderOne 会在转债 K 线图上叠加当前周期的 pivot high-low 三角标记。 */
 const showSwings = ref(true);
 
+/** 多周期（15/30/60min）支撑阻力 Top3 缓存，供 watch(showSwings) 重绘时复用。 */
+const quadMultiSR = ref<SupportResistance | null>(null);
+
 /** 峰谷开关变化 → 只重绘转债主图，不重新拉取全量数据（swings 是纯前端计算）。 */
-watch(showSwings, () => {
+watch(showSwings, async () => {
   const cd = quad.value?.charts?.bond;
   if (!cd) return;
+  // multiSR 独立于 swing 开关 — 复用上次计算结果（不需要重新 fetch 15/30/60）
+  let msr = quadMultiSR.value;
+  if (!msr && showSwings.value) {
+    // 如果之前没算过 multiSR（首次 showSwings=true 时触发），补算一次
+    try {
+      const srPeriods = ["15", "30", "60"];
+      const results = await Promise.all(srPeriods.map((p) =>
+        apiGet<{ ohlc: number[][] }>(`/api/bond/${code.value}?period=${p}`).catch(() => null)));
+      const periodSwings: Record<string, SwingPoint[]> = {};
+      srPeriods.forEach((p, idx) => {
+        const ohlc = results[idx]?.ohlc;
+        if (ohlc?.length) periodSwings[p] = findSwingsFromOhlc(ohlc, paramsForPeriod(p));
+      });
+      const merged = mergeMultiPeriodSwings(periodSwings);
+      const price = cd.ohlc?.slice(-1)[0]?.[1];
+      if (merged.length >= 2 && price != null && Number.isFinite(price)) {
+        msr = pickTopNSupportResistance(merged, price, 3);
+        quadMultiSR.value = msr;
+      }
+    } catch { /* 忽略 */ }
+  }
   const bondSwings = showSwings.value && cd.ohlc?.length
     ? findSwingsFromOhlc(cd.ohlc, paramsForPeriod(period.value))
     : [];
-  renderOne(bondChart, cd, true, true, true, bondSwings);
+  renderOne(bondChart, cd, true, true, true, bondSwings, msr ?? undefined);
 });
 
 const autoRefresh = ref(false);
