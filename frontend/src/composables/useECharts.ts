@@ -4,13 +4,13 @@
  *  抛 "Cannot read properties of undefined (reading 'type')"。故 init 与 resize 均跳过
  *  0 尺寸容器，待尺寸就绪后再真正渲染（旧版漏此防护）。 */
 import { onMounted, onUnmounted, ref, type Ref } from "vue";
-import * as echarts from "echarts";
+import echarts from "@/lib/echarts";
 
 export function useECharts(el: Ref<HTMLDivElement | undefined>) {
   const chart = ref<echarts.ECharts | null>(null);
   let observer: ResizeObserver | null = null;
   // 暂存最后一次 option：容器初次 0 尺寸导致 init 被跳过时，尺寸就绪后重放渲染
-  let pending: { option: echarts.EChartsOption; merge: boolean } | null = null;
+  let pending: { option: echarts.EChartsCoreOption; merge: boolean } | null = null;
 
   /** 容器是否已有有效尺寸（宽高均 > 0）。 */
   function hasSize(): boolean {
@@ -26,7 +26,7 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
     chart.value = c;
     return c;
   }
-  function setOption(option: echarts.EChartsOption, merge = true) {
+  function setOption(option: echarts.EChartsCoreOption, merge = true) {
     pending = { option, merge };       // 记录以便延迟重放
     // 惰性初始化：容器无尺寸时 init 返回 null，稍后由 ResizeObserver 回调补渲染
     const c = chart.value ?? init();

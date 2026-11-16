@@ -106,12 +106,17 @@ _EM_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWeb
 
 
 def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0) -> dict:
-    """东财接口多主机回退的公共实现（K线/分时/列表共用）。"""
+    """东财接口多主机回退的公共实现（K线/分时/列表共用）。
+
+    走共享 Session 连接池（见 stock_analysis.http）：同主机 keep-alive 复用，
+    省去每请求 300~700ms 的 TLS 握手——四图冷启 6s 的主要构成。
+    """
+    from .http import http_get
     last = None
     for host in hosts:
         try:
-            r = requests.get(f"https://{host}{path}", params=params,
-                             headers=_EM_HEADERS, timeout=timeout)
+            r = http_get(f"https://{host}{path}", params=params,
+                         headers=_EM_HEADERS, timeout=timeout)
             r.raise_for_status()
             return r.json()
         except Exception as exc:
@@ -291,6 +296,13 @@ def initial_beg_date(period_min: int, initial_bars: int, now=None) -> str:
         day -= pd.Timedelta(days=1)
 
 
+# 沉淀缺口冷却表（性能优化 2026-11-16）：源历史深度不足导致缺口无法回补时，
+# 记录时间戳，冷却期内直接读本地——否则每次 TTL 过期都重付 2s+ 网络费
+# （实测 399006 15min 缺口使 /api/quad 热路径恒定 3.1s）。
+_gap_cooldown: dict[tuple[str, str, str], float] = {}
+GAP_COOLDOWN_SEC = 300.0
+
+
 def accumulate_minute(asset: str, code: str, period: str, fetch_window, ttl_seconds: float | None = None):
     """分钟线累计取数统一入口（正股/转债/指数共用，替代三份重复逻辑）。
 
@@ -302,13 +314,17 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window, ttl_seco
         3) 本地有数据 -> 对照"最后一根bar时间 vs 当前时间"算出缺口，只拉缺口所在日期窗口
            （回看 overlap_bars 根，覆盖进行中的最后一根）；盘中即使无缺口也刷新最新bar；
         4) 缺口超过 max_gap_bars -> 全量回补；
-        5) 抓取失败 -> 退回本地沉淀，无沉淀才抛错。
+        5) 抓取失败 -> 退回本地沉淀，无沉淀才抛错；
+        6) 缺口确认无法回补（源深度不足）-> 冷却 300s 内不再重试网络。
     """
+    import time as _time
+
     from . import store
     from .config import FETCH_PARAMS
 
     p = int(period)
     seconds = FETCH_PARAMS.minute_ttl if ttl_seconds is None else ttl_seconds
+    gap_key = (asset, str(code), period)
 
     def _run():
         local = store.load_minute(asset, code, period)
@@ -316,6 +332,10 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window, ttl_seco
         last = None if local.empty else local["datetime"].max()
         trading = store.is_trading_time(now.to_pydatetime())
         if last is not None and not trading and last >= expected_last_bar(p, now):
+            return local
+        # 冷却期内且本地有数据：缺口已确认补不上，直接读本地（省 2s+ 网络）
+        if (last is not None and gap_key in _gap_cooldown
+                and _time.monotonic() - _gap_cooldown[gap_key] < GAP_COOLDOWN_SEC):
             return local
         if last is None:
             beg = initial_beg_date(p, FETCH_PARAMS.initial_bars, now)
@@ -330,15 +350,23 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window, ttl_seco
             df = normalize_ohlc(fetch_window(beg, end), "datetime")
         except Exception as exc:
             if not local.empty:
-                log.warning("%s %s %s分钟 增量抓取失败（beg=%s），退回本地沉淀 %d 根：%s",
-                            asset, code, period, beg, len(local), exc)
+                log.warning("%s %s %s分钟 增量抓取失败（beg=%s），退回本地沉淀 %d 根，"
+                            "冷却 %.0fs 内不再重试：%s",
+                            asset, code, period, beg, len(local), GAP_COOLDOWN_SEC, exc)
+                # 异常回退同样进入冷却：否则每次 TTL 过期都重付整轮
+                # retry+多镜像的失败耗时（实测 2~4s/次，quad 热路径的元凶）
+                _gap_cooldown[gap_key] = _time.monotonic()
                 return local
             raise
         if df.empty:
             return local
         if last is not None and df["datetime"].min() > last + pd.Timedelta(minutes=p):
-            log.warning("%s %s %s分钟 缺口无法回补：本地最后 %s，数据源最早 %s（源历史深度不足）",
-                        asset, code, period, last, df["datetime"].min())
+            log.warning("%s %s %s分钟 缺口无法回补：本地最后 %s，数据源最早 %s（源历史深度不足），"
+                        "冷却 %.0fs 内读本地",
+                        asset, code, period, last, df["datetime"].min(), GAP_COOLDOWN_SEC)
+            _gap_cooldown[gap_key] = _time.monotonic()
+        else:
+            _gap_cooldown.pop(gap_key, None)   # 正常推进则清掉冷却
         df = df.copy()
         df["date"] = df["datetime"].dt.normalize()
         store.merge_minute(asset, code, period, df)

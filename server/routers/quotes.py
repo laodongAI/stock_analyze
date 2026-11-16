@@ -239,11 +239,14 @@ def quad(code: str = "", period: str = "15"):
         return err(ve)
     if period not in QUAD_PERIODS:
         return err(f"不支持的周期 {period}")
+    import time as _pt2
+    _ti = _pt2.perf_counter()
     try:
         comp = fetch_comparison().set_index("code")
         c = comp.loc[code] if code in comp.index else None
     except Exception:
         c = None
+    log.info("[quad计时] comparison %.0fms", (_pt2.perf_counter() - _ti) * 1000)
     info = {"code": code, "bond_name": None, "stock_code": None, "stock_name": None,
             "industry": None, "premium": None, "convert_value": None, "convert_price": None,
             "stock_chg": None, "stock_price": None, "bond_price": None, "bond_chg": None}
@@ -276,11 +279,15 @@ def quad(code: str = "", period: str = "15"):
         except Exception:
             pass
     if info["stock_code"]:
+        _ti = _pt2.perf_counter()
         info["industry"] = fetch_stock_industry(info["stock_code"])
+        log.info("[quad计时] industry %.0fms", (_pt2.perf_counter() - _ti) * 1000)
     info["sector"], info["sector_chg5"] = None, None
     if info["industry"]:
+        _ti = _pt2.perf_counter()
         try:
             sdf = fetch_sector_daily(info["industry"])
+            log.info("[quad计时] sector %.0fms", (_pt2.perf_counter() - _ti) * 1000)
             if len(sdf) >= 6:
                 info["sector"] = match_sector(info["industry"])
                 info["sector_chg5"] = round(float(sdf["close"].iloc[-1] / sdf["close"].iloc[-6] - 1) * 100, 2)
@@ -300,15 +307,25 @@ def quad(code: str = "", period: str = "15"):
 
     max_bars = QUAD_MAX_BARS.get(period, 800)
     from stock_analysis.bonds import fetch_bond_kline
-    jobs = {"bond": lambda: chart_payload(fetch_bond_kline(code, period), with_marks=True,
+    import time as _pt
+    _t0 = _pt.perf_counter()
+    def _timed(name, fn):
+        def wrap():
+            s0 = _pt.perf_counter()
+            try:
+                return fn()
+            finally:
+                log.info("[quad计时] %s %.0fms", name, (_pt.perf_counter() - s0) * 1000)
+        return wrap
+    jobs = {"bond": _timed("bond", lambda: chart_payload(fetch_bond_kline(code, period), with_marks=True,
                                           period=period, max_bars=max_bars,
                                           sig_params_=sig_params(period),
-                                          mkt_df=fetch_index_kline("000001", period)),
-            "sh": lambda: chart_payload(fetch_index_kline("000001", period), max_bars=max_bars),
-            "cyb": lambda: chart_payload(fetch_index_kline("399006", period), max_bars=max_bars)}
+                                          mkt_df=fetch_index_kline("000001", period))),
+            "sh": _timed("sh", lambda: chart_payload(fetch_index_kline("000001", period), max_bars=max_bars)),
+            "cyb": _timed("cyb", lambda: chart_payload(fetch_index_kline("399006", period), max_bars=max_bars))}
     if info["stock_code"]:
-        jobs["stock"] = lambda: chart_payload(fetch_stock_kline(info["stock_code"], period),
-                                              max_bars=max_bars)
+        jobs["stock"] = _timed("stock", lambda: chart_payload(fetch_stock_kline(info["stock_code"], period),
+                                              max_bars=max_bars))
     charts, errors = {}, {}
     futs = {key: chart_pool.submit(fn) for key, fn in jobs.items()}
     for key, fut in futs.items():
@@ -316,6 +333,8 @@ def quad(code: str = "", period: str = "15"):
             charts[key] = fut.result()
         except Exception as e:
             errors[key] = str(e)[:120]
+    log.info("[quad计时] info段(含industry/sector) %.0fms 总计 %.0fms",
+             0, (_pt.perf_counter() - _t0) * 1000)
     return {"info": info, "period": period, "charts": charts, "errors": errors,
             "market": index_states(period), "trading": store.is_trading_time()}
 
@@ -328,11 +347,14 @@ def quad_tail(code: str = "", period: str = "15"):
         return err(ve)
     if period not in QUAD_PERIODS:
         return err(f"不支持的周期 {period}")
+    import time as _pt2
+    _ti = _pt2.perf_counter()
     try:
         comp = fetch_comparison().set_index("code")
         c = comp.loc[code] if code in comp.index else None
     except Exception:
         c = None
+    log.info("[quad计时] comparison %.0fms", (_pt2.perf_counter() - _ti) * 1000)
     info = {"bond_price": None, "bond_chg": None, "stock_price": None, "stock_chg": None}
     if c is not None:
         info.update({"bond_price": None if pd.isna(c["price"]) else float(c["price"]),

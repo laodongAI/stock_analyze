@@ -97,21 +97,43 @@ def velocity_pct(code: str, minutes: int = 1):
     return round((now_prices[code] / past - 1) * 100, 3)
 
 
+# 最近一次成功比价表（进程内）：网络失败时回退，避免每次 TTL 过期重付
+# 整轮 7 页 × 多镜像重试风暴（实测 RemoteDisconnected 时 5s+/次，quad 延迟元凶）
+_last_good_comp = None
+_last_good_comp_at = 0.0
+# 失败副本最大可服时限：超过后宁可抛错也不给太陈旧的数据
+_STALE_COMP_MAX_SEC = 600.0
+
+
 def fetch_comparison() -> pd.DataFrame:
-    """东财可转债比价表（全量分页）：溢价率/转股价值/正股行情，一次刷新全市场。"""
+    """东财可转债比价表（全量分页）：溢价率/转股价值/正股行情，一次刷新全市场。
+
+    失败降级链（性能优化 2026-11-16）：最近成功副本（≤10 分钟）→ 本地快照 → 抛错。
+    """
+    import time as _time
+
     def _fetch():
+        global _last_good_comp, _last_good_comp_at
         if not is_trading_time():
             local = _local_comparison()
             if not local.empty:
                 return local
-        rows = []
-        for pn in range(1, 8):
+        # 7 页相互独立 → 并行抓取（性能优化 2026-11-16）：串行 7 页在劣化网络上
+        # 实测 4s+/轮（60s TTL 每过期一次付一次），并行后墙钟 ≈ 最慢一页
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _page(pn: int):
             params = {"pn": str(pn), "pz": "100", "po": "1", "np": "1",
                       "ut": UT_LIST, "fltt": "2", "invt": "2",
                       "fid": "f243", "fs": "b:MK0354",
                       "fields": "f2,f3,f5,f6,f12,f14,f15,f16,f17,f229,f230,f232,f234,f235,f236,f237"}
             j = em_get_json("/api/qt/clist/get", params, hosts=EM_LIST_HOSTS)
-            diff = (j.get("data") or {}).get("diff") or []
+            return (j.get("data") or {}).get("diff") or []
+
+        with ThreadPoolExecutor(max_workers=7, thread_name_prefix="comp") as ex:
+            pages = list(ex.map(_page, range(1, 8)))
+        rows = []
+        for diff in pages:            # 保持页序，遇到空页截断（与串行语义一致）
             if not diff:
                 break
             rows.extend(diff)
@@ -127,8 +149,26 @@ def fetch_comparison() -> pd.DataFrame:
         df = df.drop_duplicates("code").reset_index(drop=True)
         store.save_universe(df)
         store.save_snapshot("bond_comparison", df)
+        _last_good_comp, _last_good_comp_at = df, _time.monotonic()
         return df
-    return _ttl("bond_comparison", COMPARISON_TTL, _fetch)
+
+    def _fetch_with_fallback():
+        try:
+            return _fetch()
+        except Exception as exc:
+            # 最近成功副本（≤10 分钟）优先：陈旧几分钟可接受，
+            # 每次请求重付 5s 重试风暴不可接受
+            if _last_good_comp is not None and _time.monotonic() - _last_good_comp_at < _STALE_COMP_MAX_SEC:
+                log.warning("比价表抓取失败，回退 %.0f 分钟前的成功副本：%s",
+                            (_time.monotonic() - _last_good_comp_at) / 60, exc)
+                return _last_good_comp
+            local = _local_comparison()
+            if not local.empty:
+                log.warning("比价表抓取失败且无进程内副本，回退本地快照：%s", exc)
+                return local
+            raise
+
+    return _ttl("bond_comparison", COMPARISON_TTL, _fetch_with_fallback)
 
 
 def _index_secid(code: str) -> str:
@@ -178,9 +218,10 @@ def fetch_stock_industry(stock_code: str) -> str:
         return cache[stock_code]
     prefix = "SH" if stock_code.startswith("6") else ("BJ" if stock_code.startswith(("4", "8")) else "SZ")
     try:
-        j = retry_call(lambda: requests.get(
+        from .http import http_get_json
+        j = retry_call(lambda: http_get_json(
             "https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax",
-            params={"code": f"{prefix}{stock_code}"}, timeout=15).json())
+            params={"code": f"{prefix}{stock_code}"}, timeout=15))
         industry = (j.get("jbzl") or [{}])[0].get("INDUSTRYCSRC1", "") or "未知"
     except Exception:
         industry = "未知"
@@ -192,28 +233,59 @@ def fetch_stock_industry(stock_code: str) -> str:
 
 
 def _board_map() -> dict:
-    """东财行业板块 名称->代码。分页直连（akshare接口受clist分页上限与镜像失效影响），每日缓存。"""
+    """东财行业板块 名称->代码。分页直连（akshare接口受clist分页上限与镜像失效影响），每日缓存。
+
+    失败降级（性能优化 2026-11-16）：刷新失败时回退陈旧磁盘缓存（板块映射
+    日级几乎不变）。旧实现日期不匹配即重抓且失败不落盘——网络劣化期实测
+    3 页 × 10.8s = 32s/请求，且每个 quad 请求重复付（cProfile 定位）。
+    """
+    stale = None
     if os.path.exists(_BOARD_FILE):
-        with open(_BOARD_FILE, encoding="utf-8") as f:
-            payload = json.load(f)
-        if payload.get("date") == datetime.now().strftime("%Y-%m-%d") and "codes" in payload:
-            return payload["codes"]
+        try:
+            with open(_BOARD_FILE, encoding="utf-8") as f:
+                payload = json.load(f)
+            if payload.get("date") == datetime.now().strftime("%Y-%m-%d") and "codes" in payload:
+                return payload["codes"]
+            stale = payload.get("codes")
+        except Exception:
+            pass
+    # 进程内失败冷却：刷新失败后 5 分钟内直接用陈旧缓存，不再重试网络
+    # （劣化网络下每次重试 3 页 × 多镜像 ≈ 8s+/请求）
+    import time as _time
+    global _board_fail_until
+    now_mono = _time.monotonic()
+    if stale and now_mono < _board_fail_until:
+        return stale
     rows = []
-    for pn in range(1, 8):
-        params = {"pn": str(pn), "pz": "100", "po": "1", "np": "1",
-                  "ut": UT_LIST, "fltt": "2", "invt": "2",
-                  "fid": "f3", "fs": "m:90 t:2 f:!50", "fields": "f12,f14"}
-        j = em_get_json("/api/qt/clist/get", params, hosts=EM_LIST_HOSTS)
-        diff = (j.get("data") or {}).get("diff") or []
-        if not diff:
-            break
-        rows.extend(diff)
+    try:
+        for pn in range(1, 8):
+            params = {"pn": str(pn), "pz": "100", "po": "1", "np": "1",
+                      "ut": UT_LIST, "fltt": "2", "invt": "2",
+                      "fid": "f3", "fs": "m:90 t:2 f:!50", "fields": "f12,f14"}
+            # 有陈旧兜底时用短超时（4s）：宁可快点回退也不拖住 quad 请求
+            j = em_get_json("/api/qt/clist/get", params, hosts=EM_LIST_HOSTS,
+                            timeout=4.0 if stale else 15.0)
+            diff = (j.get("data") or {}).get("diff") or []
+            if not diff:
+                break
+            rows.extend(diff)
+    except Exception as exc:
+        if stale:
+            _board_fail_until = now_mono + 300.0
+            log.warning("板块映射刷新失败，回退磁盘缓存（%d 个）并冷却 300s：%s",
+                        len(stale), exc)
+            return stale
+        raise
+    if not rows and stale:      # 接口返回空也回退，不写空表
+        return stale
     codes = {r["f14"]: r["f12"] for r in rows}
     with open(_BOARD_FILE, "w", encoding="utf-8") as f:
         json.dump({"date": datetime.now().strftime("%Y-%m-%d"),
                    "names": list(codes), "codes": codes}, f, ensure_ascii=False)
     return codes
 
+
+_board_fail_until = 0.0
 
 _SECTOR_ALIAS = {"货币金融服务": "银行", "资本市场服务": "证券", "保险业": "保险",
                  "其他金融业": "多元金融", "软件和信息技术服务业": "软件开发"}

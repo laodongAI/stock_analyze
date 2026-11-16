@@ -69,6 +69,14 @@ const filterMinPrice = ref<number | null>(null);
 
 /** 自选转债代码集合（localStorage 持久化，键=fav_bonds）。
  *  侧栏列表星标切换；开启「仅自选」后列表只展示自选券，排序时自选优先。 */
+/** 侧栏折叠（localStorage 持久化）：盯盘专注模式给四图全宽。 */
+const sideCollapsed = ref(
+  (() => { try { return JSON.parse(localStorage.getItem("side_collapsed") || "false"); }
+           catch { return false; } })());
+watch(sideCollapsed, (v) => {
+  try { localStorage.setItem("side_collapsed", JSON.stringify(v)); } catch { /* 忽略 */ }
+});
+
 const favorites = ref<string[]>(
   (() => { try { return JSON.parse(localStorage.getItem("fav_bonds") || "[]"); } catch { return []; } })());
 
@@ -478,7 +486,11 @@ watch(() => route.query.code, (c) => {
 
 <template>
   <div class="view-fill" style="flex-direction:row; gap:12px">
-    <el-card shadow="never" style="width:240px; flex-shrink:0; overflow:auto">
+    <!-- 侧栏可折叠（布局优化 2026-11-16）：收起后只剩 28px 竖条，四图获得全宽 -->
+    <el-card v-if="!sideCollapsed" shadow="never" style="width:240px; flex-shrink:0; overflow:auto">
+      <div style="text-align:right; margin-bottom:4px">
+        <el-button size="small" text @click="sideCollapsed = true">⟨ 收起</el-button>
+      </div>
       <BondPicker v-model="code" label="代码/名称搜索" @select="() => pickBond(code)" />
       <div v-if="quad" style="margin-top:8px; font-size:12px; line-height:1.9">
         <div><b>{{ quad.info.bond_name }}</b> {{ code }}</div>
@@ -528,30 +540,47 @@ watch(() => route.query.code, (c) => {
         <PctText :value="b.chg_pct" />
       </div>
     </el-card>
+    <div v-else class="side-rail" title="展开列表" @click="sideCollapsed = false">⟩</div>
 
     <div class="right-pane">
-      <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px">
+      <!-- 工具栏（布局优化 2026-11-16）：一行只留高频操作（周期/刷新/自动刷新），
+           低频设置（峰谷/支撑阻力周期/四图显隐）收进「⚙ 设置」popover，
+           窄屏不再换行挤压 -->
+      <div class="toolbar">
         <el-radio-group v-model="period" size="small">
           <el-radio-button v-for="p in periods" :key="p.v" :value="p.v">{{ p.label }}</el-radio-button>
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="loadQuad">刷新</el-button>
         <el-switch v-model="autoRefresh" active-text="10秒刷新" inline-prompt />
-        <el-switch v-model="showSwings" active-text="峰谷标注" inline-prompt />
-        <el-checkbox-group v-model="srPeriods" size="small">
-          <span class="sr-label">支撑阻力周期：</span>
-          <el-checkbox v-for="o in SR_PERIOD_OPTIONS" :key="o.value" :value="o.value">
-            {{ o.label }}
-          </el-checkbox>
-        </el-checkbox-group>
-        <!-- 四图可见性：取消勾选即隐藏，剩余图自动放大占满（1/2/3图一行，4图2×2） -->
-        <el-checkbox-group v-model="chartVisibleList" size="small">
-          <span class="sr-label">显示：</span>
-          <el-checkbox value="bond">转债</el-checkbox>
-          <el-checkbox value="stock">正股</el-checkbox>
-          <el-checkbox value="sh">上证</el-checkbox>
-          <el-checkbox value="cyb">创业板</el-checkbox>
-        </el-checkbox-group>
-        <span class="hint">转债（信号标记+量）/ 正股 / 上证 / 创业板</span>
+        <el-popover placement="bottom-start" :width="340" trigger="click">
+          <template #reference>
+            <el-button size="small">⚙ 设置</el-button>
+          </template>
+          <div class="settings-pane">
+            <div class="settings-row">
+              <span>峰谷标注</span>
+              <el-switch v-model="showSwings" inline-prompt />
+            </div>
+            <div class="settings-row" style="flex-wrap:wrap">
+              <span>支撑阻力周期</span>
+              <el-checkbox-group v-model="srPeriods" size="small">
+                <el-checkbox v-for="o in SR_PERIOD_OPTIONS" :key="o.value" :value="o.value">
+                  {{ o.label }}
+                </el-checkbox>
+              </el-checkbox-group>
+            </div>
+            <div class="settings-row" style="flex-wrap:wrap">
+              <span>显示图表</span>
+              <!-- 四图可见性：取消勾选即隐藏，剩余图自动放大占满（1/2/3图一行，4图2×2） -->
+              <el-checkbox-group v-model="chartVisibleList" size="small">
+                <el-checkbox value="bond">转债</el-checkbox>
+                <el-checkbox value="stock">正股</el-checkbox>
+                <el-checkbox value="sh">上证</el-checkbox>
+                <el-checkbox value="cyb">创业板</el-checkbox>
+              </el-checkbox-group>
+            </div>
+          </div>
+        </el-popover>
       </div>
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
       <div class="quad-grid"
@@ -579,6 +608,15 @@ watch(() => route.query.code, (c) => {
 </template>
 
 <style scoped>
+.toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px;
+  flex-wrap: wrap; }
+.settings-pane { display: flex; flex-direction: column; gap: 10px; }
+.settings-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.side-rail { width: 22px; flex-shrink: 0; cursor: pointer; user-select: none;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px; color: var(--el-text-color-secondary); font-size: 14px; }
+.side-rail:hover { background: var(--el-fill-color-light); }
 .quad-grid { display: grid; grid-template-columns: 1fr 1fr;
   grid-template-rows: 1fr 1fr; gap: 8px; flex: 1; min-height: 0; }
 .quad-cell { background: var(--el-bg-color); border-radius: 6px; position: relative;

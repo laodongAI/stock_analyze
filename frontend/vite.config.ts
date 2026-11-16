@@ -12,5 +12,17 @@ export default defineConfig({
     port: 5173,
     proxy: { "/api": { target: "http://127.0.0.1:8000", changeOrigin: true } },
   },
-  build: { outDir: "../server/dist", emptyOutDir: true, chunkSizeWarningLimit: 1500 },
+  build: {
+    outDir: "../server/dist", emptyOutDir: true, chunkSizeWarningLimit: 1500,
+    // vendor 分包（性能优化）：echarts/element-plus 独立 chunk，业务代码改动
+    // 不再使千KB级 vendor 失效——回访用户命中浏览器缓存
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          echarts: ["echarts/core", "echarts/charts", "echarts/components", "echarts/renderers"],
+          "element-plus": ["element-plus"],
+        },
+      },
+    },
+  },
 });
