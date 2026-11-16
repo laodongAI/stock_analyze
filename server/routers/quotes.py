@@ -286,6 +286,18 @@ def quad(code: str = "", period: str = "15"):
                 info["sector_chg5"] = round(float(sdf["close"].iloc[-1] / sdf["close"].iloc[-6] - 1) * 100, 2)
         except Exception:
             pass
+
+    # ---- 每券联动归因档案（方法论总纲待落地 #1）----
+    # 日线 TTL 30 分钟缓存，不阻塞主流程；缺正股映射或样本不足时 attribution.ok=false，
+    # 前端侧栏跳过归因标签渲染（不抛异常不影响 K 线图）。
+    try:
+        from stock_analysis.attribution import compute_attribution_cached
+        info["attribution"] = compute_attribution_cached(
+            code, stock_code=info.get("stock_code"))
+    except Exception as exc:
+        log.warning("归因计算失败 code=%s: %s", code, exc)
+        info["attribution"] = {"ok": False, "reason": str(exc)[:80]}
+
     max_bars = QUAD_MAX_BARS.get(period, 800)
     from stock_analysis.bonds import fetch_bond_kline
     jobs = {"bond": lambda: chart_payload(fetch_bond_kline(code, period), with_marks=True,

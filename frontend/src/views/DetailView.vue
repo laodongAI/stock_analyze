@@ -24,11 +24,20 @@ interface ChartData {
   macd: { dif: number[]; dea: number[]; hist: number[] };
   marks?: { i: number; type: string; text: string }[];
 }
+interface Attribution {
+  ok: boolean;
+  corr_stock: number | null;
+  corr_index: number | null;
+  dominant: "stock" | "index" | "both" | null;
+  n_days: number;
+  as_of: string | null;
+  reason?: string | null;
+}
 interface QuadResp {
   info: { bond_name: string | null; stock_code: string | null; stock_name: string | null;
           premium: number | null; convert_value: number | null; convert_price: number | null;
           stock_chg: number | null; bond_chg: number | null; bond_price: number | null;
-          sector: string | null; sector_chg5: number | null };
+          sector: string | null; sector_chg5: number | null; attribution?: Attribution };
   charts: Record<string, ChartData>;
   errors: Record<string, string>;
   market: Record<string, number | null>;
@@ -306,6 +315,21 @@ watch(() => route.query.code, (c) => {
           <PctText :value="quad.info.stock_chg" /></div>
         <div>板块 {{ quad.info.sector || "-" }}
           <PctText v-if="quad.info.sector_chg5 != null" :value="quad.info.sector_chg5" /></div>
+        <!-- 归因档案：方法论待落地 #1 — 日线对齐 60 天相关性，判断「跟谁动」 -->
+        <div v-if="quad.info.attribution?.ok" class="attr-row">
+          <span class="attr-label">归因</span>
+          <span v-if="quad.info.attribution.dominant === 'stock'" class="attr-badge stock">
+            🟢 跟正股动
+          </span>
+          <span v-else-if="quad.info.attribution.dominant === 'index'" class="attr-badge index">
+            🔵 跟大盘动
+          </span>
+          <span v-else class="attr-badge both">⚪ 弱联动</span>
+          <span class="attr-nums">
+            正股 {{ quad.info.attribution.corr_stock?.toFixed(2) ?? "-" }}
+            / 指数 {{ quad.info.attribution.corr_index?.toFixed(2) ?? "-" }}
+          </span>
+        </div>
       </div>
       <el-divider style="margin:8px 0" />
       <div style="display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap">
@@ -381,4 +405,14 @@ watch(() => route.query.code, (c) => {
 .side-item:hover { background: var(--el-fill-color-light); }
 .side-item.active { background: var(--el-color-primary-light-9); }
 .hint { font-size: 12px; color: var(--el-text-color-secondary); }
+/* 归因标签（方法论待落地 #1）：侧栏 info 区一行展示 dominant + 两端相关系数 */
+.attr-row { display: flex; flex-direction: column; gap: 2px; font-size: 11px;
+  padding: 4px 6px; background: var(--el-fill-color-lighter); border-radius: 4px;
+  margin-top: 2px; }
+.attr-label { color: var(--el-text-color-secondary); font-weight: 600; }
+.attr-badge { font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 10px; }
+.attr-badge.stock { background: #e8f5e9; color: #2e7d32; }
+.attr-badge.index { background: #e3f2fd; color: #1565c0; }
+.attr-badge.both { background: #fafafa; color: #757575; }
+.attr-nums { color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
 </style>
