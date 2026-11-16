@@ -282,31 +282,11 @@ async function loadQuad() {
       ? findSwingsFromOhlc(quad.value.charts.bond.ohlc, paramsForPeriod(period.value))
       : [];
 
-    // ---- 多周期支撑阻力 Top3（方法论延伸：15/30/60min 合并）----
-    // 并行抓取 3 个周期单图 bond 数据（轻量，只取 ohlc）→ 各算 swing → 合并 → pickTopN
-    let bondSR: SupportResistance | undefined;
-    try {
-      const srPeriods = ["15", "30", "60"];
-      // 并行 fetch 3 个周期
-      const srPromises = srPeriods.map((p) =>
-        apiGet<{ ohlc: number[][] }>(`/api/bond/${code.value}?period=${p}`)
-          .catch(() => null));
-      const srResults = await Promise.all(srPromises);
-      // 各算 swing（用对应周期的参数表）
-      const periodSwings: Record<string, SwingPoint[]> = {};
-      srPeriods.forEach((p, idx) => {
-        const ohlc = srResults[idx]?.ohlc;
-        if (ohlc?.length) periodSwings[p] = findSwingsFromOhlc(ohlc, paramsForPeriod(p));
-      });
-      const merged = mergeMultiPeriodSwings(periodSwings);
-      const currentPrice = quad.value.charts.bond?.ohlc?.slice(-1)[0]?.[1]; // 最新收盘价
-      if (merged.length >= 2 && currentPrice != null && Number.isFinite(currentPrice)) {
-        bondSR = pickTopNSupportResistance(merged, currentPrice, 3);
-      }
-    } catch { /* 多周期 SR 是增强层，读取失败不影响主图 */ }
+    // ---- 多周期支撑阻力 Top3（根据 srPeriods 选择的周期合并）----
+    const bondSR = await computeMultiSR();
     quadMultiSR.value = bondSR ?? null;
 
-    renderOne(bondChart, quad.value.charts.bond, true, true, true, bondSwings, bondSR);
+    renderOne(bondChart, quad.value.charts.bond, true, true, true, bondSwings, bondSR ?? undefined);
     renderOne(stockChart, quad.value.charts.stock, true, false, false);
     renderOne(shChart, quad.value.charts.sh, true, false, false);
     renderOne(cybChart, quad.value.charts.cyb, true, false, false);
@@ -339,39 +319,70 @@ watch(period, () => loadQuad());
  *  开启后 renderOne 会在转债 K 线图上叠加当前周期的 pivot high-low 三角标记。 */
 const showSwings = ref(true);
 
-/** 多周期（15/30/60min）支撑阻力 Top3 缓存，供 watch(showSwings) 重绘时复用。 */
+/** 多周期支撑阻力叠加的周期选择。
+ *  默认 15/30/60min（方法论主力周期），用户可扩展到 1/5min 或全选。
+ *  变化时会重新 fetch 选中周期的 K 线 → 重新算 swing → pickTopN → 只重绘转债主图。 */
+const srPeriods = ref<string[]>(["15", "30", "60"]);
+
+/** srPeriods 可选值（与后端 QUAD_PERIODS 对齐）。 */
+const SR_PERIOD_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "1", label: "1分" },
+  { value: "5", label: "5分" },
+  { value: "15", label: "15分" },
+  { value: "30", label: "30分" },
+  { value: "60", label: "60分" },
+];
+
+/** 多周期支撑阻力 Top3 缓存，供重绘时复用。 */
 const quadMultiSR = ref<SupportResistance | null>(null);
 
-/** 峰谷开关变化 → 只重绘转债主图，不重新拉取全量数据（swings 是纯前端计算）。 */
-watch(showSwings, async () => {
+/** 根据 srPeriods.value 并行 fetch 选中周期 → 合并 → pickTopN。
+ *  独立函数，供 loadQuad / watch(showSwings) / watch(srPeriods) 三处复用。
+ *  失败时返回 null（不阻塞主流程）。 */
+async function computeMultiSR(): Promise<SupportResistance | null> {
+  const periods = srPeriods.value;
+  if (!periods.length) return null;
+  const cd = quad.value?.charts?.bond;
+  if (!cd) return null;
+  try {
+    const results = await Promise.all(periods.map((p) =>
+      apiGet<{ ohlc: number[][] }>(`/api/bond/${code.value}?period=${p}`).catch(() => null)));
+    const periodSwings: Record<string, SwingPoint[]> = {};
+    periods.forEach((p, idx) => {
+      const ohlc = results[idx]?.ohlc;
+      if (ohlc?.length) periodSwings[p] = findSwingsFromOhlc(ohlc, paramsForPeriod(p));
+    });
+    const merged = mergeMultiPeriodSwings(periodSwings);
+    const price = cd.ohlc?.slice(-1)[0]?.[1];
+    if (merged.length >= 2 && price != null && Number.isFinite(price)) {
+      return pickTopNSupportResistance(merged, price, 3);
+    }
+  } catch { /* 忽略 */ }
+  return null;
+}
+
+/** 峰谷开关变化 → 只重绘转债主图，不重新拉取全量数据。 */
+watch(showSwings, () => {
   const cd = quad.value?.charts?.bond;
   if (!cd) return;
-  // multiSR 独立于 swing 开关 — 复用上次计算结果（不需要重新 fetch 15/30/60）
-  let msr = quadMultiSR.value;
-  if (!msr && showSwings.value) {
-    // 如果之前没算过 multiSR（首次 showSwings=true 时触发），补算一次
-    try {
-      const srPeriods = ["15", "30", "60"];
-      const results = await Promise.all(srPeriods.map((p) =>
-        apiGet<{ ohlc: number[][] }>(`/api/bond/${code.value}?period=${p}`).catch(() => null)));
-      const periodSwings: Record<string, SwingPoint[]> = {};
-      srPeriods.forEach((p, idx) => {
-        const ohlc = results[idx]?.ohlc;
-        if (ohlc?.length) periodSwings[p] = findSwingsFromOhlc(ohlc, paramsForPeriod(p));
-      });
-      const merged = mergeMultiPeriodSwings(periodSwings);
-      const price = cd.ohlc?.slice(-1)[0]?.[1];
-      if (merged.length >= 2 && price != null && Number.isFinite(price)) {
-        msr = pickTopNSupportResistance(merged, price, 3);
-        quadMultiSR.value = msr;
-      }
-    } catch { /* 忽略 */ }
-  }
+  const bondSwings = showSwings.value && cd.ohlc?.length
+    ? findSwingsFromOhlc(cd.ohlc, paramsForPeriod(period.value))
+    : [];
+  renderOne(bondChart, cd, true, true, true, bondSwings, quadMultiSR.value ?? undefined);
+});
+
+/** srPeriods 变化 → 重新 fetch 选中周期 → 重新算 SR → 只重绘转债主图。
+ *  不触发 loadQuad（省四图重新拉取的开销）。 */
+watch(srPeriods, async () => {
+  const msr = await computeMultiSR();
+  quadMultiSR.value = msr ?? null;
+  const cd = quad.value?.charts?.bond;
+  if (!cd) return;
   const bondSwings = showSwings.value && cd.ohlc?.length
     ? findSwingsFromOhlc(cd.ohlc, paramsForPeriod(period.value))
     : [];
   renderOne(bondChart, cd, true, true, true, bondSwings, msr ?? undefined);
-});
+}, { deep: true });
 
 const autoRefresh = ref(false);
 let pollTimer: number | null = null;
@@ -448,6 +459,12 @@ watch(() => route.query.code, (c) => {
         <el-button size="small" :loading="loading" @click="loadQuad">刷新</el-button>
         <el-switch v-model="autoRefresh" active-text="10秒刷新" inline-prompt />
         <el-switch v-model="showSwings" active-text="峰谷标注" inline-prompt />
+        <el-checkbox-group v-model="srPeriods" size="small">
+          <span class="sr-label">支撑阻力周期：</span>
+          <el-checkbox v-for="o in SR_PERIOD_OPTIONS" :key="o.value" :value="o.value">
+            {{ o.label }}
+          </el-checkbox>
+        </el-checkbox-group>
         <span class="hint">转债（信号标记+量）/ 正股 / 上证 / 创业板</span>
       </div>
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
@@ -492,6 +509,7 @@ watch(() => route.query.code, (c) => {
   cursor: pointer; border-radius: 4px; }
 .side-item:hover { background: var(--el-fill-color-light); }
 .side-item.active { background: var(--el-color-primary-light-9); }
+.sr-label { font-size: 11px; color: var(--el-text-color-secondary); margin-right: 4px; }
 .hint { font-size: 12px; color: var(--el-text-color-secondary); }
 /* 归因标签（方法论待落地 #1）：侧栏 info 区一行展示 dominant + 两端相关系数 */
 .attr-row { display: flex; flex-direction: column; gap: 2px; font-size: 11px;
