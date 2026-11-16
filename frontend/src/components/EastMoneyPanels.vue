@@ -1,0 +1,291 @@
+<script setup lang="ts">
+/** 东财式多面板 K 线/分时图（对标东财客户端布局）。
+ *  模式：
+ *   - candle（默认）：K线+MA+峰谷标记/买卖点 + VOL + MACD + KDJ + RSI
+ *   - minute（1分钟分时）：价格线+均价线(VWAP) + VOL + MACD + RSI
+ *  每面板左上角参数标签（title 数组），dataZoom inside+slider 绑全部轴。 */
+import { onMounted, ref, watch } from "vue";
+import { useECharts } from "@/composables/useECharts";
+
+interface PanelChart {
+  times: string[];
+  ohlc: number[][];              // [open, close, low, high]
+  volume: number[];
+  macd: { dif: number[]; dea: number[]; hist: number[] };
+  kdj?: { k: number[]; d: number[]; j: number[] };
+  rsi?: (number | null)[];
+  ma?: { ma5?: number[]; ma10?: number[]; ma20?: number[] };
+  vwap?: (number | null)[];
+  marks?: { i: number; type: string; text: string }[];
+}
+
+/** 峰谷三角（swing.ts pivot high-low）。 */
+export interface SwingMark { i: number; kind: "peak" | "valley"; price: number }
+/** 多周期支撑阻力（带来源周期，悬停 tooltip 显示）。 */
+export interface SRLine { price: number; kind: "R" | "S"; period: string }
+
+const props = defineProps<{
+  /** 图表数据（后端 chart_payload 形状）；未加载时为空 → 组件静默跳过渲染。 */
+  chart?: PanelChart;
+  /** minute = 分时价格线模式；candle = 蜡烛图模式。 */
+  mode?: "candle" | "minute";
+  /** 买卖点标记（回测/预警）：entry/exit 为 bar 时间字符串，ret 为轮收益率。 */
+  tradeMarks?: { entry_time: string; entry_price: number; exit_time: string; exit_price: number; ret: number }[];
+  /** 面板显隐。 */
+  panels?: { vol?: boolean; macd?: boolean; kdj?: boolean; rsi?: boolean };
+  /** 峰谷三角标注（转债主图专用）。 */
+  swings?: SwingMark[];
+  /** 多周期支撑阻力虚线（转债主图专用）。 */
+  srLines?: SRLine[];
+}>();
+
+const el = ref<HTMLDivElement>();
+const { init, setOption } = useECharts(el);
+
+function pct(v: number) { return (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%"; }
+
+function render() {
+  const cd = props.chart;
+  if (!cd?.times?.length) return;
+  const isMin = (props.mode ?? "candle") === "minute";
+  const closes = cd.ohlc.map((o) => o[1]);
+  const pn = {
+    vol: props.panels?.vol !== false,
+    macd: props.panels?.macd !== false,
+    kdj: !isMin && (props.panels?.kdj !== false) && !!cd.kdj,
+    rsi: props.panels?.rsi !== false && !!cd.rsi,
+  };
+
+  // ---- 面板布局：权重归一化 —— 固定高度百分比累加会超 100% 把 RSI 挤出画布，
+  //  这里把可用高度（100-顶部留白-底部滑块-间隙）按权重分给 主图+各副面板 ----
+  const TOP = 6, BOTTOM = 3, GAP = 2;
+  const defs: Array<{ key: string; label: string; w: number }> = [];
+  if (pn.vol) defs.push({ key: "vol", label: "VOL(5,10)", w: 12 });
+  if (pn.macd) defs.push({ key: "macd", label: "MACD(12,26,9)", w: 14 });
+  if (pn.kdj) defs.push({ key: "kdj", label: "KDJ(9,3,3)", w: 13 });
+  if (pn.rsi) defs.push({ key: "rsi", label: "RSI(6,12,24)", w: 11 });
+  const mainW = isMin ? 46 : 36;
+  const avail = 100 - TOP - BOTTOM - GAP * (defs.length + 1);
+  const totalW = mainW + defs.reduce((a, d) => a + d.w, 0);
+  const hOf = (w: number) => (avail * w) / totalW;
+
+  const grids: Record<string, unknown>[] = [];
+  const xAxes: Record<string, unknown>[] = [];
+  const yAxes: Record<string, unknown>[] = [];
+  const titles: Record<string, unknown>[] = [];
+
+  const mainH = hOf(mainW);
+  let top = TOP;
+  grids.push({ left: 58, right: 58, top: `${top}%`, height: `${mainH}%` });
+  xAxes.push({ gridIndex: 0, type: "category", data: cd.times,
+               axisLabel: { show: false }, axisLine: { lineStyle: { color: "#444" } } });
+  yAxes.push({ gridIndex: 0, scale: true, position: "right", axisLabel: { fontSize: 9 } });
+  titles.push({ text: isMin ? "分时图" : "K线", left: 60, top: `${top}%`,
+                textStyle: { fontSize: 9, color: "#8a97a5" } });
+
+  let cur = top + mainH;
+  defs.forEach((p, di) => {
+    cur += GAP;
+    grids.push({ left: 58, right: 58, top: `${cur}%`, height: `${hOf(p.w)}%` });
+    xAxes.push({ gridIndex: grids.length - 1, type: "category", data: cd.times,
+                 axisLabel: { show: di === defs.length - 1, fontSize: 8 } });
+    yAxes.push({ gridIndex: grids.length - 1, scale: true, position: "right",
+                 axisLabel: { fontSize: 8 }, splitNumber: 2 });
+    titles.push({ text: p.label, left: 60, top: `${cur}%`,
+                  textStyle: { fontSize: 9, color: "#8a97a5" } });
+    cur += hOf(p.w);
+  });
+
+  // ---- series ----
+  const series: Record<string, unknown>[] = [];
+  const legendData: string[] = [];
+
+  if (isMin) {
+    series.push({ name: "价格", type: "line", xAxisIndex: 0, yAxisIndex: 0,
+      data: closes, showSymbol: false, lineStyle: { width: 1.2, color: "#e8e8e8" } });
+    series.push({ name: "均价", type: "line", xAxisIndex: 0, yAxisIndex: 0,
+      data: cd.vwap ?? [], showSymbol: false, lineStyle: { width: 1.2, color: "#f5c542" } });
+    legendData.push("价格", "均价");
+  } else {
+    series.push({ name: "K线", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: candles(cd),
+      itemStyle: { color: "#e74c3c", color0: "#27ae60",
+                   borderColor: "#e74c3c", borderColor0: "#27ae60" } });
+    legendData.push("K线");
+    const ma = cd.ma ?? {};
+    const maDefs: Array<[string, number[], string]> = [];
+    if (ma.ma5?.length) maDefs.push(["MA5", ma.ma5, "#f39c12"]);
+    if (ma.ma10?.length) maDefs.push(["MA10", ma.ma10, "#8e44ad"]);
+    if (ma.ma20?.length) maDefs.push(["MA20", ma.ma20, "#2f81f7"]);
+    maDefs.forEach(([name, data, color]) => {
+      series.push({ name: name, type: "line", xAxisIndex: 0, yAxisIndex: 0,
+        data: data, showSymbol: false, lineStyle: { width: 1, color: color } });
+      legendData.push(name);
+    });
+    // 信号标注（后端 build_signals）：scatter 系列，value:[x,y]（markPoint 才支持 coord）
+    if (cd.marks?.length) {
+      series.push({
+        name: "信号", type: "scatter", xAxisIndex: 0, yAxisIndex: 0,
+        data: cd.marks
+          .filter((mk) => mk && Number.isInteger(mk.i) && mk.i >= 0 && mk.i < cd.ohlc.length)
+          .map((mk) => ({
+            name: mk.text,
+            value: [mk.i, cd.ohlc[mk.i][3]],   // 贴最高价上方（ohlc[3]=high）
+            label: { show: true, formatter: mk.text, fontSize: 9,
+                     color: (mk.type || "").includes("up") || mk.type === "entry" ? "#c0392b" : "#27ae60" },
+          })),
+        symbolSize: 1,
+      });
+    }
+    // 峰谷三角（swing.ts pivot）：peak 尖朝下贴 high、valley 尖朝上贴 low
+    if (props.swings?.length) {
+      const nBars = cd.times.length;
+      const valid = props.swings.filter((s) => s.i >= 0 && s.i < nBars);
+      series.push({
+        name: "峰谷", type: "scatter", xAxisIndex: 0, yAxisIndex: 0,
+        data: valid.map((s) => ({
+          name: s.kind === "peak" ? "波峰" : "波谷",
+          value: [s.i, s.price],
+          symbol: "triangle",
+          symbolRotate: s.kind === "peak" ? 180 : 0,
+          symbolSize: 11,
+          itemStyle: { color: s.kind === "peak" ? "#c0392b" : "#27ae60" },
+          label: { show: true, position: s.kind === "peak" ? "top" : "bottom",
+                   formatter: s.price.toFixed(3), fontSize: 8,
+                   color: s.kind === "peak" ? "#c0392b" : "#27ae60" },
+        })),
+      });
+    }
+  }
+
+  // 买卖点（两种模式都支持，挂在价格/K线系列上）
+  const tm = props.tradeMarks ?? [];
+  if (tm.length) {
+    const timeIdx: Record<string, number> = {};
+    cd.times.forEach((t, i) => { timeIdx[t] = i; });
+    const locate = (t: string): number | undefined =>
+      timeIdx[t] ?? timeIdx[t.slice(0, 16)] ?? timeIdx[t.slice(0, 10)];
+    const buyPts: Record<string, unknown>[] = [];
+    const sellPts: Record<string, unknown>[] = [];
+    tm.forEach((t, n) => {
+      const bi = locate(t.entry_time);
+      const si = locate(t.exit_time);
+      if (bi !== undefined) buyPts.push({ coord: [bi, t.entry_price], value: `B${n + 1}`,
+        itemStyle: { color: "#e74c3c" },
+        label: { show: true, position: "bottom", fontSize: 9, color: "#e74c3c",
+                 formatter: `B${n + 1}` } });
+      if (si !== undefined) sellPts.push({ coord: [si, t.exit_price], value: `S${n + 1} ${pct(t.ret)}`,
+        itemStyle: { color: "#27ae60" },
+        label: { show: true, position: "top", fontSize: 9, color: "#27ae60",
+                 formatter: `S${n + 1} ${pct(t.ret)}` } });
+    });
+    const mainIdx = series.findIndex((s) => s.name === "K线" || s.name === "价格");
+    if (mainIdx >= 0) {
+      series[mainIdx].markPoint = { symbol: "triangle", symbolSize: 12,
+        data: [...buyPts.map((b) => ({ ...b, symbolRotate: 0 })),
+               ...sellPts.map((s2) => ({ ...s2, symbolRotate: 180 }))] };
+    }
+  }
+
+  // 多周期支撑阻力虚线：markLine 挂主图 K 线系列（真实数据系列——
+  // 空载体系列 + markLine 在 dataZoom 全量 update 时会触发 ECharts reset 崩溃）
+  if (props.srLines?.length && !isMin) {
+    const periodLabel = (p: string) => (p === "daily" ? "日线" : `${p}分钟`);
+    const mlData = props.srLines.map((it, idx) => ({
+      name: `${it.kind}${idx + 1} ${periodLabel(it.period)}`,
+      yAxis: it.price,
+      lineStyle: { color: it.kind === "R" ? "#c0392b" : "#27ae60", width: 1.5, type: "dashed" },
+      label: { show: true, position: "end",
+               formatter: `${it.kind}${idx + 1} ${periodLabel(it.period)}=${it.price.toFixed(3)}`,
+               color: it.kind === "R" ? "#c0392b" : "#27ae60", fontSize: 9, fontWeight: "bold" as const },
+    }));
+    const mainIdx = series.findIndex((s) => s.name === "K线");
+    if (mainIdx >= 0) {
+      series[mainIdx].markLine = {
+        silent: false, symbol: "none", label: { show: false },
+        lineStyle: { width: 1.5, type: "dashed" as const },
+        emphasis: { lineStyle: { width: 2.5 } },
+        data: mlData,
+      };
+    }
+  }
+
+  // VOL / MACD / KDJ / RSI 面板 series（defs[i] 对应 gridIndex i+1）
+  let volIdx = -1, macdIdx = -1, kdjIdx = -1, rsiIdx = -1;
+  defs.forEach((p, i) => {
+    if (p.key === "vol") volIdx = i + 1;
+    if (p.key === "macd") macdIdx = i + 1;
+    if (p.key === "kdj") kdjIdx = i + 1;
+    if (p.key === "rsi") rsiIdx = i + 1;
+  });
+
+  if (volIdx > 0) {
+    series.push({ name: "VOL", type: "bar", xAxisIndex: volIdx, yAxisIndex: volIdx,
+      data: cd.volume.map((v, i) => ({ value: v,
+        itemStyle: { color: cd.ohlc[i][1] >= cd.ohlc[i][0] ? "#e74c3c" : "#27ae60" } })) });
+    const vma = (n: number) => cd.volume.map((_, i) =>
+      i < n - 1 ? null : cd.volume.slice(i - n + 1, i + 1).reduce((a, b) => a + b, 0) / n);
+    series.push({ name: "VMA5", type: "line", xAxisIndex: volIdx, yAxisIndex: volIdx,
+      data: vma(5), showSymbol: false, lineStyle: { width: 1, color: "#f5c542" } });
+    series.push({ name: "VMA10", type: "line", xAxisIndex: volIdx, yAxisIndex: volIdx,
+      data: vma(10), showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
+  }
+  if (macdIdx > 0) {
+    series.push({ name: "DIF", type: "line", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
+      data: cd.macd.dif, showSymbol: false, lineStyle: { width: 1, color: "#f5c542" } });
+    series.push({ name: "DEA", type: "line", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
+      data: cd.macd.dea, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
+    series.push({ name: "MACD", type: "bar", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
+      data: cd.macd.hist.map((v) => ({ value: v,
+        itemStyle: { color: v >= 0 ? "#e74c3c" : "#27ae60" } })) });
+  }
+  if (kdjIdx > 0 && cd.kdj) {
+    series.push({ name: "K", type: "line", xAxisIndex: kdjIdx, yAxisIndex: kdjIdx,
+      data: cd.kdj.k, showSymbol: false, lineStyle: { width: 1, color: "#f5c542" } });
+    series.push({ name: "D", type: "line", xAxisIndex: kdjIdx, yAxisIndex: kdjIdx,
+      data: cd.kdj.d, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
+    series.push({ name: "J", type: "line", xAxisIndex: kdjIdx, yAxisIndex: kdjIdx,
+      data: cd.kdj.j, showSymbol: false, lineStyle: { width: 1, color: "#2f81f7" } });
+  }
+  if (rsiIdx > 0 && cd.rsi) {
+    series.push({ name: "RSI", type: "line", xAxisIndex: rsiIdx, yAxisIndex: rsiIdx,
+      data: cd.rsi, showSymbol: false, lineStyle: { width: 1, color: "#e91e9c" },
+      markLine: { silent: true, symbol: "none", label: { fontSize: 8 },
+                  data: [{ yAxis: 70 }, { yAxis: 30 }] } });
+  }
+
+  const nAxes = grids.length;
+  setOption({
+    animation: false,
+    legend: { show: !isMin, data: legendData, top: 0, left: 58,
+              textStyle: { fontSize: 9 }, itemWidth: 14, itemHeight: 8 },
+    tooltip: { trigger: "axis", axisPointer: { type: "cross" },
+               backgroundColor: "rgba(20,24,32,.94)", textStyle: { fontSize: 11 } },
+    grid: grids, xAxis: xAxes, yAxis: yAxes,
+    title: titles,
+    dataZoom: [
+      { type: "inside", xAxisIndex: Array.from({ length: nAxes }, (_, i) => i),
+        start: isMin ? 0 : 35, end: 100 },
+      { type: "slider", xAxisIndex: Array.from({ length: nAxes }, (_, i) => i),
+        bottom: 0, height: 12 },
+    ],
+    series,
+  }, true);
+}
+
+// candles 辅助：后端 ohlc 已是 [开,收,低,高]，与 ECharts 蜡烛图
+// [open, close, lowest, highest] 顺序完全一致——绝不能对调后两项
+// （对调会导致最低价>最高价、K线溢出压到副面板并抛 TypeError）
+function candles(cd: { ohlc: number[][] }) {
+  return cd.ohlc.map((o) => [o[0], o[1], o[2], o[3]]);
+}
+
+// 任一输入变化（数据/标记/峰谷/支撑阻力/面板开关/模式）都整体重渲
+watch(() => [props.chart, props.tradeMarks, props.swings, props.srLines, props.panels, props.mode],
+      render, { deep: true });
+onMounted(() => {
+  init();
+  render();
+});
+</script>
+
+<template><div ref="el" style="width: 100%; height: 100%" /></template>

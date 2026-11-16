@@ -9,6 +9,8 @@ import { useMarketStore } from "@/stores/market";
 import { useECharts } from "@/composables/useECharts";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
+import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
+import type { SRLine } from "@/components/EastMoneyPanels.vue";
 import { findSwingsFromOhlc, paramsForPeriod,
          pickTopNSupportResistanceWithPeriod,
          type SwingPoint, type SupportResistance } from "@/utils/swing";
@@ -25,6 +27,10 @@ interface ChartData {
   times: string[]; ohlc: number[][]; volume: number[];
   macd: { dif: number[]; dea: number[]; hist: number[] };
   marks?: { i: number; type: string; text: string }[];
+  rsi?: (number | null)[];
+  kdj?: { k: number[]; d: number[]; j: number[] };
+  ma?: { ma5?: number[]; ma10?: number[]; ma20?: number[] };
+  vwap?: (number | null)[];
 }
 interface Attribution {
   ok: boolean;
@@ -47,11 +53,9 @@ interface QuadResp {
 }
 const quad = ref<QuadResp | null>(null);
 
-const bondEl = ref<HTMLDivElement>();
 const stockEl = ref<HTMLDivElement>();
 const shEl = ref<HTMLDivElement>();
 const cybEl = ref<HTMLDivElement>();
-const bondChart = useECharts(bondEl);
 const stockChart = useECharts(stockEl);
 const shChart = useECharts(shEl);
 const cybChart = useECharts(cybEl);
@@ -117,13 +121,63 @@ const chartVisible = ref<Record<"bond" | "stock" | "sh" | "cyb", boolean>>(
     catch { return def; }
   })());
 
-/** 可见图数量 → 自适应网格：1 图=1×1、2 图=2×1、3 图=3×1、4 图=2×2。 */
-const gridCols = computed(() => {
-  const n = Object.values(chartVisible.value).filter(Boolean).length;
-  return n <= 1 ? 1 : n === 4 ? 2 : n;
+/** 布局（对标东财客户端）：转债大图独占上区（多面板），正股/上证/创业板下排小图。
+ *  下排小图列数 = 可见小图数量。 */
+const miniCols = computed(() =>
+  (["stock", "sh", "cyb"] as const).filter((k) => chartVisible.value[k]).length);
+
+/** 峰谷三角（ref：loadQuad/watch(showSwings) 两处赋值，组件响应式自动重渲）。 */
+const bondSwings = ref<SwingPoint[]>([]);
+
+/** 多周期支撑阻力 → 组件 srLines props（价格水平线，无下标依赖）。 */
+const bondSRLines = computed<SRLine[]>(() => {
+  const sr = quadMultiSR.value;
+  if (!sr) return [];
+  return [...sr.resistances.map((it) => ({ price: it.price, kind: "R" as const, period: it.period })),
+          ...sr.supports.map((it) => ({ price: it.price, kind: "S" as const, period: it.period }))];
 });
-/** 网格行数（1 图 1 行；2/3 图 1 行；4 图 2 行）。 */
-const gridRows = computed(() => (gridCols.value === 2 && Object.values(chartVisible.value).filter(Boolean).length === 4 ? 2 : 1));
+
+/** 1分钟 → 分时模式：前端切最后一天的数据（times 为 "MM-DD HH:MM"，
+ *  找最后一个日期变更点切片；marks 下标同步偏移）。 */
+const minuteChart = computed(() => {
+  const cd = quad.value?.charts?.bond;
+  if (!cd?.times?.length) return undefined;
+  let start = 0;
+  for (let i = 1; i < cd.times.length; i++) {
+    if (cd.times[i].slice(0, 5) !== cd.times[i - 1].slice(0, 5)) start = i;
+  }
+  const cut = <T,>(a: T[] | undefined) => a?.slice(start) ?? [];
+  return {
+    ...cd,
+    times: cd.times.slice(start),
+    ohlc: cd.ohlc.slice(start),
+    volume: cd.volume.slice(start),
+    macd: { dif: cut(cd.macd?.dif), dea: cut(cd.macd?.dea), hist: cut(cd.macd?.hist) },
+    rsi: cut(cd.rsi),
+    kdj: cd.kdj ? { k: cut(cd.kdj.k), d: cut(cd.kdj.d), j: cut(cd.kdj.j) } : undefined,
+    ma: { ma5: cut(cd.ma?.ma5), ma10: cut(cd.ma?.ma10), ma20: cut(cd.ma?.ma20) },
+    vwap: cut(cd.vwap),
+    marks: (cd.marks ?? []).filter((mk) => mk.i >= start).map((mk) => ({ ...mk, i: mk.i - start })),
+  };
+});
+
+/** 转债主图数据：1分 → 当天分时切片；其余周期 → 全量。 */
+const bondChartData = computed(() =>
+  period.value === "1" ? minuteChart.value : quad.value?.charts?.bond);
+
+/** 分时/切片后的峰谷（下标偏移；K 线模式下用全量下标）。 */
+const bondSwingsView = computed(() => {
+  if (period.value !== "1") return bondSwings.value;
+  const cd = quad.value?.charts?.bond;
+  if (!cd?.times?.length) return [];
+  let start = 0;
+  for (let i = 1; i < cd.times.length; i++) {
+    if (cd.times[i].slice(0, 5) !== cd.times[i - 1].slice(0, 5)) start = i;
+  }
+  return bondSwings.value
+    .filter((s) => s.i >= start)
+    .map((s) => ({ ...s, i: s.i - start }));
+});
 
 /** el-checkbox-group 的 v-model 需要数组 → 与 Record 状态做双向代理。
  *  get：可见图的 key 列表；set：按新列表回写 Record（不在列表里的 = 隐藏）。 */
@@ -344,13 +398,12 @@ async function loadQuad() {
     quad.value = await apiGet<QuadResp>(`/api/quad?code=${code.value}&period=${period.value}`);
 
     // ---- 渐进式渲染（修复首屏不出图）：四图先画，慢叠加层异步补 ----
-    // 旧实现把 attachAlertMarks/computeMultiSR 两个 await 放在所有 renderOne 之前，
+    // 旧实现把 attachAlertMarks/computeMultiSR 两个 await 放在所有渲染之前，
     // SR 需要再抓 15/30/60 三份 K 线——数据源瞬断挂起时四图一张都不出。
-    const bondSwings = showSwings.value && quad.value.charts.bond?.ohlc?.length
+    // 转债主图由 EastMoneyPanels 组件按 props 响应式渲染，无需手动 setOption。
+    bondSwings.value = showSwings.value && quad.value.charts.bond?.ohlc?.length
       ? findSwingsFromOhlc(quad.value.charts.bond.ohlc, paramsForPeriod(period.value))
       : [];
-    renderOne(bondChart, quad.value.charts.bond, true, true, true,
-              bondSwings, quadMultiSR.value ?? undefined);
     renderOne(stockChart, quad.value.charts.stock, true, false, false);
     renderOne(shChart, quad.value.charts.sh, true, false, false);
     renderOne(cybChart, quad.value.charts.cyb, true, false, false);
@@ -359,16 +412,12 @@ async function loadQuad() {
       ElMessage.warning(`部分图数据缺失：${Object.keys(qe).join("、")}`);
     }
 
-    // ---- 慢叠加层：预警历史标记 + 多周期支撑阻力 Top3（完成后只重绘转债主图）----
+    // ---- 慢叠加层：预警历史标记 + 多周期支撑阻力 Top3（组件按 props 自动重渲）----
     void (async () => {
       try {
         await attachAlertMarks();
         const bondSR = await computeMultiSR();
         quadMultiSR.value = bondSR ?? null;
-        const cd = quad.value?.charts?.bond;
-        if (cd?.ohlc?.length) {
-          renderOne(bondChart, cd, true, true, true, bondSwings, bondSR ?? undefined);
-        }
       } catch { /* 叠加失败不影响已渲染的主图 */ }
     })();
   } catch (e) {
@@ -440,27 +489,20 @@ async function computeMultiSR(): Promise<SupportResistance | null> {
   return null;
 }
 
-/** 峰谷开关变化 → 只重绘转债主图，不重新拉取全量数据。 */
+/** 峰谷开关变化 → 只重算峰谷数组（组件响应式重渲），不重新拉取全量数据。 */
 watch(showSwings, () => {
   const cd = quad.value?.charts?.bond;
   if (!cd) return;
-  const bondSwings = showSwings.value && cd.ohlc?.length
+  bondSwings.value = showSwings.value && cd.ohlc?.length
     ? findSwingsFromOhlc(cd.ohlc, paramsForPeriod(period.value))
     : [];
-  renderOne(bondChart, cd, true, true, true, bondSwings, quadMultiSR.value ?? undefined);
 });
 
-/** srPeriods 变化 → 重新 fetch 选中周期 → 重新算 SR → 只重绘转债主图。
+/** srPeriods 变化 → 重新 fetch 选中周期 → 重新算 SR（组件按 props 自动重渲）。
  *  不触发 loadQuad（省四图重新拉取的开销）。 */
 watch(srPeriods, async () => {
   const msr = await computeMultiSR();
   quadMultiSR.value = msr ?? null;
-  const cd = quad.value?.charts?.bond;
-  if (!cd) return;
-  const bondSwings = showSwings.value && cd.ohlc?.length
-    ? findSwingsFromOhlc(cd.ohlc, paramsForPeriod(period.value))
-    : [];
-  renderOne(bondChart, cd, true, true, true, bondSwings, msr ?? undefined);
 }, { deep: true });
 
 const autoRefresh = ref(false);
@@ -581,11 +623,13 @@ watch(() => route.query.code, (c) => {
         </el-popover>
       </div>
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
-      <div class="quad-grid"
-           :style="{ gridTemplateColumns: `repeat(${gridCols}, 1fr)`,
-                    gridTemplateRows: `repeat(${gridRows}, 1fr)` }">
-        <div v-show="chartVisible.bond" class="quad-cell"><div class="quad-title">转债 {{ code }}</div>
-          <div ref="bondEl" class="quad-chart" />
+      <!-- 布局（对标东财客户端）：转债大图独占上区（东财式多面板：K线/分时+VOL+MACD+KDJ+RSI），
+           正股/上证/创业板下排小图。可见性仍由「显示图表」勾选控制。 -->
+      <div v-show="chartVisible.bond" class="quad-cell bond-zone">
+        <div class="quad-title">转债 {{ code }} {{ period === "1" ? "· 分时" : "" }}</div>
+        <div class="bond-chart-wrap">
+          <EastMoneyPanels :chart="bondChartData" :mode="period === '1' ? 'minute' : 'candle'"
+                           :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->
           <div class="quick-trade">
             <span class="qt-price">{{ quad?.info?.bond_price != null
@@ -594,6 +638,9 @@ watch(() => route.query.code, (c) => {
             <el-button size="small" type="success" plain @click="quickTrade('sell')">卖出</el-button>
           </div>
         </div>
+      </div>
+      <div v-if="miniCols > 0" class="mini-zone"
+           :style="{ gridTemplateColumns: `repeat(${miniCols}, 1fr)` }">
         <div v-show="chartVisible.stock" class="quad-cell"><div class="quad-title">正股 {{ quad?.info?.stock_name || "-" }}</div>
           <div ref="stockEl" class="quad-chart" /></div>
         <div v-show="chartVisible.sh" class="quad-cell"><div class="quad-title">上证指数</div>
@@ -615,8 +662,10 @@ watch(() => route.query.code, (c) => {
   background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px; color: var(--el-text-color-secondary); font-size: 14px; }
 .side-rail:hover { background: var(--el-fill-color-light); }
-.quad-grid { display: grid; grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr; gap: 8px; flex: 1; min-height: 0; }
+/* 转债大图上区（flex 比例 7）+ 下排小图区（比例 3）：空间向主图倾斜 */
+.bond-zone { flex: 7; min-height: 0; }
+.bond-chart-wrap { flex: 1; min-height: 0; position: relative; }
+.mini-zone { display: grid; gap: 8px; flex: 3; min-height: 0; }
 .quad-cell { background: var(--el-bg-color); border-radius: 6px; position: relative;
   border: 1px solid var(--el-border-color-lighter); padding: 4px;
   display: flex; flex-direction: column; min-height: 0; }

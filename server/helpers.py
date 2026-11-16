@@ -7,6 +7,7 @@
 import re
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 import pandas as pd
 
 from stock_analysis import opening
@@ -81,12 +82,28 @@ def chart_payload(df: pd.DataFrame, with_marks=False, period=None, max_bars=800,
             sig = sig.iloc[-max_bars:].reset_index(drop=True)
     times = df["datetime"].dt.strftime("%m-%d %H:%M").tolist() if "datetime" in df.columns \
         else df["date"].dt.strftime("%Y-%m-%d").tolist()
+    # 均价线（VWAP，分时用）：逐 bar 收盘价加权成交量，跨日重置
+    vwap_series = pd.Series(dtype="float64")
+    if "volume" in df.columns:
+        pv = df["close"] * df["volume"].fillna(0)
+        day_groups = df["date"] if "date" in df.columns else pd.Series(0, index=df.index)
+        vwap_series = (pv.groupby(day_groups).cumsum()
+                       / df["volume"].fillna(0).groupby(day_groups).cumsum()
+                       .replace(0, np.nan))
+    ma5 = df["close"].rolling(5, min_periods=1).mean().round(4)
+    ma10 = df["close"].rolling(10, min_periods=1).mean().round(4)
+    ma20 = df["close"].rolling(20, min_periods=1).mean().round(4)
     payload = {"times": times,
                "ohlc": df[["open", "close", "low", "high"]].values.tolist(),
                "volume": df["volume"].tolist(),
                "macd": {c: m[c].round(4).tolist() for c in ["dif", "dea", "hist"]},
                "rsi": [None if pd.isna(v) else round(float(v), 1) for v in r.tolist()],
-               "kdj_last": [round(float(k[c].iloc[-1]), 2) for c in ["k", "d", "j"]]}
+               "kdj": {c: k[c].round(2).tolist() for c in ["k", "d", "j"]},
+               "kdj_last": [round(float(k[c].iloc[-1]), 2) for c in ["k", "d", "j"]],
+               "ma": {n: [None if pd.isna(v) else round(float(v), 4) for v in s.tolist()]
+                      for n, s in [("ma5", ma5), ("ma10", ma10), ("ma20", ma20)]},
+               "vwap": [None if (pd.isna(v) or v <= 0) else round(float(v), 4)
+                        for v in vwap_series.tolist()]}
     if with_marks:
         marks = []
         for i, row in sig.iterrows():
