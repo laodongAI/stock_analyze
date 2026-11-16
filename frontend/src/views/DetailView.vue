@@ -244,39 +244,37 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     const mlData: Array<Record<string, unknown>> = [];
     multiSR.resistances.forEach((it, idx) => {
       mlData.push({
+        name: `R${idx + 1} ${periodLabel(it.period)}`,
         yAxis: it.price,
         lineStyle: { color: "#c0392b", width: 1.5, type: "dashed" },
-        label: { show: true, position: "end", formatter: `R${idx + 1}=${it.price.toFixed(3)}`,
+        label: { show: true, position: "end",
+                 formatter: `R${idx + 1} ${periodLabel(it.period)}=${it.price.toFixed(3)}`,
                  color: "#c0392b", fontSize: 9, fontWeight: "bold" },
-        // 跟随鼠标的提示：档位 + 来源周期 + 价格（markLine 单项级 tooltip）
-        tooltip: { formatter: () =>
-          `<b style="color:#e74c3c">阻力位 R${idx + 1}</b>（${periodLabel(it.period)}波峰）<br/>` +
-          `价格：${it.price.toFixed(3)}` },
       });
     });
     multiSR.supports.forEach((it, idx) => {
       mlData.push({
+        name: `S${idx + 1} ${periodLabel(it.period)}`,
         yAxis: it.price,
         lineStyle: { color: "#27ae60", width: 1.5, type: "dashed" },
-        label: { show: true, position: "end", formatter: `S${idx + 1}=${it.price.toFixed(3)}`,
+        label: { show: true, position: "end",
+                 formatter: `S${idx + 1} ${periodLabel(it.period)}=${it.price.toFixed(3)}`,
                  color: "#27ae60", fontSize: 9, fontWeight: "bold" },
-        tooltip: { formatter: () =>
-          `<b style="color:#2ecc71">支撑位 S${idx + 1}</b>（${periodLabel(it.period)}波谷）<br/>` +
-          `价格：${it.price.toFixed(3)}` },
       });
     });
-    series.push({
-      name: "多周期SR", type: "line", xAxisIndex: 0, yAxisIndex: 0,
-      data: [], showSymbol: false, lineStyle: { opacity: 0 },  // 用 line 系列只是为了承载 markLine
-      markLine: {
+    // markLine 挂在 K 线系列上（有真实数据），不再用空 data 载体系列——
+    // dataZoom action 全量 update 时，空数据系列 + markLine 组合会触发
+    // dataProcessor reset 读 undefined.type（用户实测崩溃，2026-11-17）
+    const candle = series.find((x) => x.name === "K线");
+    if (candle) {
+      candle.markLine = {
         // silent 必须为 false：true 会禁用鼠标事件，tooltip 无法跟随横线
         silent: false, symbol: "none", label: { show: false },
         lineStyle: { width: 1.5, type: "dashed" },
-        // 悬停加粗提示可交互
         emphasis: { lineStyle: { width: 2.5 } },
         data: mlData,
-      },
-    });
+      };
+    }
   }
 
   // K 线下方依次是成交量（可选）与 MACD；top 逐段累加，保证各区互不重叠

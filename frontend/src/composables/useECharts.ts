@@ -24,6 +24,8 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
     if (chart.value) chart.value.dispose();
     const c = echarts.init(el.value!);
     chart.value = c;
+    // 调试钩子：供浏览器控制台定位 ECharts 内部状态（体积为零）
+    (el.value! as HTMLDivElement & { __chart?: echarts.ECharts }).__chart = c;
     return c;
   }
   function setOption(option: echarts.EChartsCoreOption, merge = true) {
