@@ -233,13 +233,23 @@ def alerts_history(code: str = "", limit: int = Query(default=100, le=500)):
 
 @bp.get("/api/quad")
 def quad(code: str = "", period: str = "15"):
-    """四图联动：转债 + 正股 + 上证 + 创业板，同周期同指标。数据并行抓取。"""
+    """四图联动：转债 + 正股 + 上证 + 创业板，同周期同指标。数据并行抓取。
+
+    响应级缓存：盘中 10s（手动刷新可感知的最短合理间隔），非交易时段 120s
+    （收盘后四图数据不再变化，重复抓取纯浪费——曾致 period=1 请求 15.9s）。
+    命中缓存直接返回，跳过全部 info 段与四图抓取。"""
     ve = code_error(code)
     if ve:
         return err(ve)
     if period not in QUAD_PERIODS:
         return err(f"不支持的周期 {period}")
     import time as _pt2
+    _cache_secs = 10 if store.is_trading_time() else 120
+    _cache_key = f"quad_resp_{code}_{period}"
+    cached = store.ttl_get(_cache_key)
+    if cached is not None:
+        log.info("[quad计时] %s %s 命中响应缓存", code, period)
+        return cached
     _ti = _pt2.perf_counter()
     try:
         comp = fetch_comparison().set_index("code")
@@ -335,8 +345,10 @@ def quad(code: str = "", period: str = "15"):
             errors[key] = str(e)[:120]
     log.info("[quad计时] info段(含industry/sector) %.0fms 总计 %.0fms",
              0, (_pt.perf_counter() - _t0) * 1000)
-    return {"info": info, "period": period, "charts": charts, "errors": errors,
+    resp = {"info": info, "period": period, "charts": charts, "errors": errors,
             "market": index_states(period), "trading": store.is_trading_time()}
+    store.ttl(_cache_key, _cache_secs, lambda: resp)
+    return resp
 
 
 @bp.get("/api/quad_tail")

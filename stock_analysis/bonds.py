@@ -477,9 +477,24 @@ def fetch_index_kline(code: str, period: str) -> pd.DataFrame:
 
 
 def fetch_stock_spot(code: str) -> dict:
+    """正股现价快照。成功 TTL 10s；失败负缓存独立键 60s——数据源瞬断时
+    每次 quad 都重试 3 次 ~7s，负缓存让后续请求秒回（price=None 按缺失渲染），
+    60s 后自动重试。两键分离：ttl() 的过期判定用调用参数，同键无法双 TTL。"""
+    ok_key = f"stock_spot_{code}"
+    fail_key = f"stock_spot_fail_{code}"
+    fail = store.ttl_get(fail_key)
+    if fail is not None:
+        return fail
     def _fetch():
         df = retry_call(lambda: ak.stock_bid_ask_em(symbol=code))
         kv = dict(zip(df["item"], df["value"], strict=False))
         return {"code": code, "price": float(kv.get("最新", 0) or 0),
                 "chg_pct": float(kv.get("涨幅", 0) or 0)}
-    return _ttl(f"stock_spot_{code}", 10, _fetch)
+    try:
+        r = _ttl(ok_key, 10, _fetch)
+        return r
+    except Exception as exc:
+        fail_r = {"code": code, "price": None, "chg_pct": None, "failed": True}
+        log.warning("正股现价抓取失败 %s（负缓存60s）：%s", code, exc)
+        store.ttl(fail_key, 60, lambda: fail_r)
+        return fail_r

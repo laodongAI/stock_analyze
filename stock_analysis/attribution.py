@@ -30,6 +30,7 @@ _MIN_SAMPLES = 40
 _DEFAULT_INDEX = "000001"
 # TTL：日线变化慢，30 分钟缓存够了，避免每次 quad 请求都跑三次日线对齐
 _TTL_SECONDS = 1800
+_TTL_FAIL_SECONDS = 300
 
 
 def _compute_corr(a_ret: pd.Series, b_ret: pd.Series) -> float | None:
@@ -150,12 +151,17 @@ def compute_attribution_cached(
     index_code: str = _DEFAULT_INDEX,
     window: int = _DEFAULT_WINDOW,
 ) -> dict:
-    """带 TTL 缓存的归因计算入口。TTL 30 分钟，盘中每券最多算一次。"""
+    """带 TTL 缓存的归因计算入口。成功结果缓存 30 分钟（盘中每券最多算一次）；
+    失败结果（数据源瞬断）只缓存 5 分钟——既避免每次请求都重试网络十几秒，
+    又能在数据源恢复后快速自愈。"""
     key = f"attribution_{code}"
     cached = store.ttl_get(key)
     if cached is not None:
         return cached
     result = compute_attribution(code, stock_code=stock_code,
                                  index_code=index_code, window=window)
-    store.ttl_set(key, result, _TTL_SECONDS)
+    # store 没有 ttl_set（曾 AttributeError 导致归因缓存永远写不进、每请求重试 14s），
+    # 用 read-through 的 ttl() 回写：fn 直接返回已算好的结果
+    ttl_secs = _TTL_SECONDS if result.get("ok") else _TTL_FAIL_SECONDS
+    store.ttl(key, ttl_secs, lambda: result)
     return result
