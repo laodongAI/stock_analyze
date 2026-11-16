@@ -141,7 +141,8 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     // 越界保护：swing.i 必须落在当前 ohlc 范围内
     const valid = swings.filter((s) => s.i >= 0 && s.i < nBars);
 
-    // 三角标记 scatter 系列 + 同系列 markLine 画参考虚线
+    // 三角标记 scatter 系列（只画三角，不画横线）
+    // 水平虚线参考线只来自下方的 multiSR（多周期 Top3 支撑阻力），避免一图几十条横线混乱
     series.push({
       name: "峰谷", type: "scatter", xAxisIndex: 0, yAxisIndex: 0,
       data: valid.map((s) => ({
@@ -160,15 +161,6 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
           color: s.kind === "peak" ? "#c0392b" : "#27ae60",
         },
       })),
-      // 每个峰/谷画一条水平虚线从峰谷点延伸至图右端（markLine 默认 xAxisIndex=0, yAxisIndex=0）
-      markLine: {
-        silent: true, symbol: "none", label: { show: false },
-        lineStyle: { width: 1, type: "dashed" },
-        data: valid.map((s) => ({
-          yAxis: s.price,
-          lineStyle: { color: s.kind === "peak" ? "#c0392b" : "#27ae60" },
-        })),
-      },
       tooltip: { formatter: (p: { dataIndex?: number }) =>
         p.dataIndex != null && valid[p.dataIndex]
           ? `${valid[p.dataIndex].kind === "peak" ? "波峰（阻力）" : "波谷（支撑）"}：${valid[p.dataIndex].price.toFixed(3)}`
