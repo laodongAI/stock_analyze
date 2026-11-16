@@ -9,6 +9,7 @@ import { useMarketStore } from "@/stores/market";
 import { useECharts } from "@/composables/useECharts";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
+import { findSwingsFromOhlc, paramsForPeriod, type SwingPoint } from "@/utils/swing";
 
 const route = useRoute();
 const router = useRouter();   // 快捷下单浮层跳转交易页用
@@ -65,7 +66,8 @@ const sideList = computed(() => {
 });
 
 function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefined,
-                   withMa: boolean, withVol: boolean, marks: boolean) {
+                   withMa: boolean, withVol: boolean, marks: boolean,
+                   swings?: SwingPoint[]) {
   if (!cd || !cd.times?.length) return;
   // 后端 ohlc 已是 [开, 收, 低, 高]，正好等于 ECharts 蜡烛图要求的
   // [open, close, lowest, highest] 顺序——绝不能再交换后两项（旧代码把低/高对调，
@@ -117,6 +119,49 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
                         : (mk.type || "").includes("up") || mk.type === "entry" ? "#c0392b" : "#27ae60" },
         })),
       symbolSize: 1,
+    });
+  }
+
+  // ---- 峰谷三角标记 + 支撑/阻力虚线参考线（swing.ts pivot high-low）----
+  // peak = 红三角尖朝下（贴在 high 上方，阻力位）；valley = 绿三角尖朝上（贴在 low 下方，支撑位）
+  // 每个峰/谷用 markLine 画一条水平虚线向右延伸，形成参考线视觉
+  if (swings && swings.length) {
+    const nBars = cd.times.length;
+    // 越界保护：swing.i 必须落在当前 ohlc 范围内
+    const valid = swings.filter((s) => s.i >= 0 && s.i < nBars);
+
+    // 三角标记 scatter 系列 + 同系列 markLine 画参考虚线
+    series.push({
+      name: "峰谷", type: "scatter", xAxisIndex: 0, yAxisIndex: 0,
+      data: valid.map((s) => ({
+        name: s.kind === "peak" ? "波峰" : "波谷",
+        value: [s.i, s.price],
+        symbol: "triangle",
+        symbolRotate: s.kind === "peak" ? 180 : 0,  // peak 尖朝下，valley 尖朝上
+        symbolSize: 12,
+        itemStyle: {
+          color: s.kind === "peak" ? "#c0392b" : "#27ae60",
+          borderColor: s.kind === "peak" ? "#c0392b" : "#27ae60",
+        },
+        label: {
+          show: true, position: s.kind === "peak" ? "top" : "bottom",
+          formatter: s.price.toFixed(3), fontSize: 8,
+          color: s.kind === "peak" ? "#c0392b" : "#27ae60",
+        },
+      })),
+      // 每个峰/谷画一条水平虚线从峰谷点延伸至图右端（markLine 默认 xAxisIndex=0, yAxisIndex=0）
+      markLine: {
+        silent: true, symbol: "none", label: { show: false },
+        lineStyle: { width: 1, type: "dashed" },
+        data: valid.map((s) => ({
+          yAxis: s.price,
+          lineStyle: { color: s.kind === "peak" ? "#c0392b" : "#27ae60" },
+        })),
+      },
+      tooltip: { formatter: (p: { dataIndex?: number }) =>
+        p.dataIndex != null && valid[p.dataIndex]
+          ? `${valid[p.dataIndex].kind === "peak" ? "波峰（阻力）" : "波谷（支撑）"}：${valid[p.dataIndex].price.toFixed(3)}`
+          : "" },
     });
   }
 
@@ -181,7 +226,14 @@ async function loadQuad() {
   try {
     quad.value = await apiGet<QuadResp>(`/api/quad?code=${code.value}&period=${period.value}`);
     await attachAlertMarks();
-    renderOne(bondChart, quad.value.charts.bond, true, true, true);
+
+    // ---- 峰谷自动检测（方法论待落地 #2）----
+    // 仅对转债主图检测；其他 3 图不传 swings（简化渲染）
+    const bondSwings = showSwings.value && quad.value.charts.bond?.ohlc?.length
+      ? findSwingsFromOhlc(quad.value.charts.bond.ohlc, paramsForPeriod(period.value))
+      : [];
+
+    renderOne(bondChart, quad.value.charts.bond, true, true, true, bondSwings);
     renderOne(stockChart, quad.value.charts.stock, true, false, false);
     renderOne(shChart, quad.value.charts.sh, true, false, false);
     renderOne(cybChart, quad.value.charts.cyb, true, false, false);
@@ -209,6 +261,20 @@ function pickBond(code: string) {
 }
 
 watch(period, () => loadQuad());
+
+/** 峰谷自动标注开关（方法论总纲待落地第 2 项）。
+ *  开启后 renderOne 会在转债 K 线图上叠加当前周期的 pivot high-low 三角标记。 */
+const showSwings = ref(true);
+
+/** 峰谷开关变化 → 只重绘转债主图，不重新拉取全量数据（swings 是纯前端计算）。 */
+watch(showSwings, () => {
+  const cd = quad.value?.charts?.bond;
+  if (!cd) return;
+  const bondSwings = showSwings.value && cd.ohlc?.length
+    ? findSwingsFromOhlc(cd.ohlc, paramsForPeriod(period.value))
+    : [];
+  renderOne(bondChart, cd, true, true, true, bondSwings);
+});
 
 const autoRefresh = ref(false);
 let pollTimer: number | null = null;
@@ -269,6 +335,7 @@ watch(() => route.query.code, (c) => {
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="loadQuad">刷新</el-button>
         <el-switch v-model="autoRefresh" active-text="10秒刷新" inline-prompt />
+        <el-switch v-model="showSwings" active-text="峰谷标注" inline-prompt />
         <span class="hint">转债（信号标记+量）/ 正股 / 上证 / 创业板</span>
       </div>
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
