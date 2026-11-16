@@ -12,3 +12,20 @@ export const router = createRouter({
     { path: "/ops", name: "ops", component: () => import("@/views/OpsView.vue"), meta: { title: "系统运维" } },
   ],
 });
+
+/** 构建产物更新后旧页面的懒加载 chunk 会 404（vite 每次构建清空 dist）。
+ *  捕获这类动态 import 失败 → 整页跳转到目标路由，让浏览器重新拉取新版 index.html
+ *  与新版 hash 资源，用户无感知完成升级。
+ *  sessionStorage 防抖：同一目标 10 秒内只自动刷新一次，避免服务器真挂了时无限循环。 */
+router.onError((error, to) => {
+  const msg = String(error?.message || error);
+  if (/Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(msg)) {
+    const KEY = "chunk_reload_ts";
+    const last = Number(sessionStorage.getItem(KEY) || 0);
+    if (Date.now() - last > 10000) {
+      sessionStorage.setItem(KEY, String(Date.now()));
+      window.location.hash = to.fullPath.replace(/^\//, "/");  // hash 路由：直接改 hash 触发整页重载
+      window.location.reload();
+    }
+  }
+});

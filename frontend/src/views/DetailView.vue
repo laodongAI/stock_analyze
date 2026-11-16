@@ -10,7 +10,7 @@ import { useECharts } from "@/composables/useECharts";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 import { findSwingsFromOhlc, paramsForPeriod,
-         pickTopNSupportResistance, mergeMultiPeriodSwings,
+         pickTopNSupportResistanceWithPeriod,
          type SwingPoint, type SupportResistance } from "@/utils/swing";
 
 const route = useRoute();
@@ -168,37 +168,48 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     });
   }
 
-  // ---- 多周期支撑阻力 Top3（15/30/60min 合并后最接近当前价的 3 档阻力 + 3 档支撑）----
-  // 用独立的 markLine 系列，只需要 price（不依赖 bar 下标），所以多周期合并无压力
-  // 阻力：红色虚线加粗，带 label "R1/R2/R3"；支撑：绿色虚线加粗，带 label "S1/S2/S3"
-  if (multiSR) {
-    const mlData: Array<{ yAxis: number; lineStyle: Record<string, unknown>; label?: Record<string, unknown> }> = [];
-    multiSR.resistances.forEach((price, idx) => {
+  // ---- 多周期支撑阻力 Top3（勾选的周期合并后最接近当前价的 3 档阻力 + 3 档支撑）----
+  // markLine 只需要 yAxis=price 就能画水平虚线，不依赖 bar 下标，多周期合并无压力。
+  // 每条线携带来源周期（SRItem.period），鼠标悬停时 tooltip 显示「60分钟 阻力位 R1」等信息。
+  if (multiSR && (multiSR.resistances.length || multiSR.supports.length)) {
+    // 周期代码 → 中文标签（"60" → "60分钟"，"daily" → "日线"）
+    const periodLabel = (p: string) => (p === "daily" ? "日线" : `${p}分钟`);
+    const mlData: Array<Record<string, unknown>> = [];
+    multiSR.resistances.forEach((it, idx) => {
       mlData.push({
-        yAxis: price,
+        yAxis: it.price,
         lineStyle: { color: "#c0392b", width: 1.5, type: "dashed" },
-        label: { show: true, position: "end", formatter: `R${idx + 1}=${price.toFixed(3)}`,
+        label: { show: true, position: "end", formatter: `R${idx + 1}=${it.price.toFixed(3)}`,
                  color: "#c0392b", fontSize: 9, fontWeight: "bold" },
+        // 跟随鼠标的提示：档位 + 来源周期 + 价格（markLine 单项级 tooltip）
+        tooltip: { formatter: () =>
+          `<b style="color:#e74c3c">阻力位 R${idx + 1}</b>（${periodLabel(it.period)}波峰）<br/>` +
+          `价格：${it.price.toFixed(3)}` },
       });
     });
-    multiSR.supports.forEach((price, idx) => {
+    multiSR.supports.forEach((it, idx) => {
       mlData.push({
-        yAxis: price,
+        yAxis: it.price,
         lineStyle: { color: "#27ae60", width: 1.5, type: "dashed" },
-        label: { show: true, position: "end", formatter: `S${idx + 1}=${price.toFixed(3)}`,
+        label: { show: true, position: "end", formatter: `S${idx + 1}=${it.price.toFixed(3)}`,
                  color: "#27ae60", fontSize: 9, fontWeight: "bold" },
+        tooltip: { formatter: () =>
+          `<b style="color:#2ecc71">支撑位 S${idx + 1}</b>（${periodLabel(it.period)}波谷）<br/>` +
+          `价格：${it.price.toFixed(3)}` },
       });
     });
-    if (mlData.length) {
-      series.push({
-        name: "多周期SR", type: "line", xAxisIndex: 0, yAxisIndex: 0,
-        data: [], showSymbol: false, lineStyle: { opacity: 0 },  // 用 line 系列只是为了承载 markLine
-        markLine: { silent: true, symbol: "none", label: { show: false },
-                    lineStyle: { width: 1.5, type: "dashed" },
-                    data: mlData },
-        tooltip: { show: false },
-      });
-    }
+    series.push({
+      name: "多周期SR", type: "line", xAxisIndex: 0, yAxisIndex: 0,
+      data: [], showSymbol: false, lineStyle: { opacity: 0 },  // 用 line 系列只是为了承载 markLine
+      markLine: {
+        // silent 必须为 false：true 会禁用鼠标事件，tooltip 无法跟随横线
+        silent: false, symbol: "none", label: { show: false },
+        lineStyle: { width: 1.5, type: "dashed" },
+        // 悬停加粗提示可交互
+        emphasis: { lineStyle: { width: 2.5 } },
+        data: mlData,
+      },
+    });
   }
 
   // K 线下方依次是成交量（可选）与 MACD；top 逐段累加，保证各区互不重叠
@@ -328,7 +339,7 @@ const SR_PERIOD_OPTIONS: Array<{ value: string; label: string }> = [
 /** 多周期支撑阻力 Top3 缓存，供重绘时复用。 */
 const quadMultiSR = ref<SupportResistance | null>(null);
 
-/** 根据 srPeriods.value 并行 fetch 选中周期 → 合并 → pickTopN。
+/** 根据 srPeriods.value 并行 fetch 选中周期 → 各算 swing → pickTopN（带周期来源）。
  *  独立函数，供 loadQuad / watch(showSwings) / watch(srPeriods) 三处复用。
  *  失败时返回 null（不阻塞主流程）。 */
 async function computeMultiSR(): Promise<SupportResistance | null> {
@@ -339,15 +350,17 @@ async function computeMultiSR(): Promise<SupportResistance | null> {
   try {
     const results = await Promise.all(periods.map((p) =>
       apiGet<{ ohlc: number[][] }>(`/api/bond/${code.value}?period=${p}`).catch(() => null)));
+    // 每个周期独立检测峰谷（用各自的 lookback/minDistance 参数表）
     const periodSwings: Record<string, SwingPoint[]> = {};
     periods.forEach((p, idx) => {
       const ohlc = results[idx]?.ohlc;
       if (ohlc?.length) periodSwings[p] = findSwingsFromOhlc(ohlc, paramsForPeriod(p));
     });
-    const merged = mergeMultiPeriodSwings(periodSwings);
+    // 总样本数（跨周期合并后）+ 当前价有效才出 Top3
+    const total = Object.values(periodSwings).reduce((acc, l) => acc + l.length, 0);
     const price = cd.ohlc?.slice(-1)[0]?.[1];
-    if (merged.length >= 2 && price != null && Number.isFinite(price)) {
-      return pickTopNSupportResistance(merged, price, 3);
+    if (total >= 2 && price != null && Number.isFinite(price)) {
+      return pickTopNSupportResistanceWithPeriod(periodSwings, price, 3);
     }
   } catch { /* 忽略 */ }
   return null;

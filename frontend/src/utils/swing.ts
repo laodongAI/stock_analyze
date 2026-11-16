@@ -163,58 +163,59 @@ function applyMinDistance(points: SwingPoint[], minDistance: number): SwingPoint
   return [...peaks, ...valleys].sort((a, b) => a.i - b.i);
 }
 
-/** 多周期 swing 合并后，筛选最接近当前价的 Top N 阻力/支撑（各返回 price 数组）。
- *
- *  这是「多周期支撑阻力参考线」的核心：把 15/30/60min 三个周期的峰谷合并后，
- *  从当前价向上找最接近的 3 个阻力（peak 且 price > currentPrice，升序）、
- *  向下找最接近的 3 个支撑（valley 且 price < currentPrice，降序=向上反弹的潜在目标）。
- *
- *  @param allSwings  多周期合并后的 swing 数组（不同周期 i 不可用——调用方只需要 price）
- *  @param currentPrice 当前价（转债最新收盘价）
- *  @param n          每档返回数量（默认 3）
- *  @returns          { resistances: number[], supports: number[] }
- *
- *  注意：返回的 price 值可以直接作为 ECharts markLine 的 yAxis 值，
- *  markLine 只需要 yAxis: price 就能画一条水平虚线延伸到图右端，
- *  不依赖任何 bar 下标——这是多周期叠加的关键技巧。 */
-export interface SupportResistance {
-  /** 阻力位：peak 且 price > currentPrice，按距离升序（最接近当前价的在最前）。 */
-  resistances: number[];
-  /** 支撑位：valley 且 price < currentPrice，按距离升序（最接近当前价的在最前）。 */
-  supports: number[];
+/** 多周期支撑阻力 Top N：把各周期独立检测出的峰谷合并，
+ *  从当前价向上找最接近的 N 个阻力（peak 且 price > currentPrice，升序）、
+ *  向下找最接近的 N 个支撑（valley 且 price < currentPrice，降序）。
+ *  返回的 price 直接作为 ECharts markLine 的 yAxis 值画水平虚线，
+ *  不依赖 bar 下标——这是多周期叠加的关键（见 pickTopNSupportResistanceWithPeriod）。 */
+/** 支撑/阻力单条：价格 + 来源周期 + 类型，供 tooltip 展示「15分钟 阻力位」。 */
+export interface SRItem {
+  /** 价格（peak 取 high，valley 取 low）。 */
+  price: number;
+  /** 来源周期字符串（"1"/"5"/"15"/"30"/"60"），多周期合并时打标。 */
+  period: string;
+  /** peak=阻力 / valley=支撑。 */
+  kind: "peak" | "valley";
 }
 
-export function pickTopNSupportResistance(
-  allSwings: SwingPoint[],
+export interface SupportResistance {
+  /** 阻力位：peak 且 price > currentPrice，按距离升序。每项含周期来源。 */
+  resistances: SRItem[];
+  /** 支撑位：valley 且 price < currentPrice，按距离升序。每项含周期来源。 */
+  supports: SRItem[];
+}
+
+/** 给 swing 元素打上 period 标记再 pickTopN。
+ *  这是 tooltip 能显示「R1 来自 60分钟」的关键 — 每一条 SR 都携带它来自哪个周期。
+ *
+ *  @param periodSwings  周期 → 该周期 swing 数组（各周期独立检测的结果）
+ *  @param currentPrice  当前价（转债最新收盘价）
+ *  @param n             每档返回数量（默认 3）
+ *  @returns             { resistances: SRItem[], supports: SRItem[] } */
+export function pickTopNSupportResistanceWithPeriod(
+  periodSwings: Record<string, SwingPoint[]>,
   currentPrice: number,
   n: number = 3,
 ): SupportResistance {
-  const peaksAbove = allSwings
-    .filter((s) => s.kind === "peak" && s.price > currentPrice)
-    .sort((a, b) => a.price - b.price)        // 升序：离当前价最近的在最前
-    .slice(0, n)
-    .map((s) => s.price);
+  // 合并所有周期 swing 并打上 period 标记
+  const all: Array<SwingPoint & { period: string }> = [];
+  for (const [period, list] of Object.entries(periodSwings)) {
+    for (const s of list) all.push({ ...s, period });
+  }
 
-  const valleysBelow = allSwings
-    .filter((s) => s.kind === "valley" && s.price < currentPrice)
-    .sort((a, b) => b.price - a.price)        // 降序：离当前价最近的在最前
+  // 阻力：当前价上方的 peak，按价格升序（最接近的在最前）
+  const peaksAbove: SRItem[] = all
+    .filter((s) => s.kind === "peak" && s.price > currentPrice)
+    .sort((a, b) => a.price - b.price)
     .slice(0, n)
-    .map((s) => s.price);
+    .map((s) => ({ price: s.price, period: s.period, kind: "peak" as const }));
+
+  // 支撑：当前价下方的 valley，按价格降序（最接近的在最前）
+  const valleysBelow: SRItem[] = all
+    .filter((s) => s.kind === "valley" && s.price < currentPrice)
+    .sort((a, b) => b.price - a.price)
+    .slice(0, n)
+    .map((s) => ({ price: s.price, period: s.period, kind: "valley" as const }));
 
   return { resistances: peaksAbove, supports: valleysBelow };
-}
-
-/** 多个周期的 swing 合并：把 period→swings 映射合并成一个 SwingPoint 数组。
- *
- *  不同周期的 swing.i 是相对于各自 OHL C 数组的下标，不可跨周期复用；
- *  但 pickTopNSupportResistance 只关心 price，所以这里直接合并即可。
- *  调用方在用 swing.i 做 x 轴标记时，应只使用来自「当前周期」的那一批。 */
-export function mergeMultiPeriodSwings(
-  periodSwings: Record<string, SwingPoint[]>,
-): SwingPoint[] {
-  const out: SwingPoint[] = [];
-  for (const list of Object.values(periodSwings)) {
-    for (const s of list) out.push(s);
-  }
-  return out;
 }
