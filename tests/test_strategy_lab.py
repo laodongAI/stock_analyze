@@ -57,7 +57,7 @@ def test_registry_contract():
         for key, p in spec.params.items():
             assert p.default in p.values, f"{spec.key}.{key} 默认值不在候选值中"
     # 宏观相关策略必须显式声明 needs_macro，调用方才会注入宏观状态序列
-    for key in ("macro_regime_hold", "micro_vwap_reversion", "swing_low", "t0_turn"):
+    for key in ("daily_vol_breakout", "macro_regime_hold", "micro_vwap_reversion", "swing_low", "t0_turn"):
         assert strategy_lab.STRATEGIES[key].needs_macro is True
 
 
