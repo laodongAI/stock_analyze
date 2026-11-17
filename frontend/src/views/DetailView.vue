@@ -85,6 +85,8 @@ async function loadBondRisk() {
 
 // 只有全量证券/周期数据集切换时递增；尾部行情更新不改变该版本。
 const chartRenderVersion = ref(0);
+// 尾部数据版本：仅通知图表组件更新数据，不触发全量 option 重建。
+const chartDataVersion = ref(0);
 
 // ---- 10 秒增量刷新（用户 2026-11-17）：/api/quad_tail 只回每图最后一根K线+现价 ----
 /** quad_tail 单图增量（chart_tail 口径；ma/vwap 为末值标量）。 */
@@ -101,7 +103,7 @@ interface TailResp {
   trading: boolean;
 }
 
-/** 把增量末根合并进已有图数据；父组件随后替换 chart 快照，触发主图轻量 series 更新：
+/** 把增量末根合并进已有图数据；数据版本通知主图只更新 series，不重建图表布局：
  *  时间相同 → 覆盖末根（进行中 bar 持续刷新）；时间更新 → 追加一根；更旧 → 忽略。
  *  追加时缺值沿用旧末值，保证各指标数组与 times 等长。 */
 function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean {
@@ -175,35 +177,26 @@ async function loadTail() {
     if (t.info.stock_chg != null) q.info.stock_chg = t.info.stock_chg;
     // 主图与跟随主图的小图增量合并；记录真正变化的小图，独立周期不参与刷新。
     const miniChanged = new Set<MiniKind>();
+    let bondChanged = false;
     (["bond", "sh", "cyb"] as const).forEach((k) => {
       const current = q.charts[k];
       if (t.charts?.[k] && mergeTailIntoChart(current, t.charts[k]!)) {
-        if (k !== "bond") miniChanged.add(k);
-        q.charts[k] = { ...current, times: [...current.times], ohlc: [...current.ohlc],
-          volume: [...current.volume], macd: { ...current.macd },
-          rsi: current.rsi ? [...current.rsi] : undefined,
-          kdj: current.kdj ? { k: [...current.kdj.k], d: [...current.kdj.d], j: [...current.kdj.j] } : undefined,
-          ma: current.ma ? { ...current.ma } : undefined,
-          vwap: current.vwap ? [...current.vwap] : undefined };
+        if (k === "bond") bondChanged = true;
+        else miniChanged.add(k);
       }
     });
     if (miniPeriodSel.value.stock == null && t.charts?.stock) {
       const current = q.charts.stock;
       if (mergeTailIntoChart(current, t.charts.stock)) {
         miniChanged.add("stock");
-        q.charts.stock = { ...current, times: [...current.times], ohlc: [...current.ohlc],
-          volume: [...current.volume], macd: { ...current.macd },
-          rsi: current.rsi ? [...current.rsi] : undefined,
-          kdj: current.kdj ? { k: [...current.kdj.k], d: [...current.kdj.d], j: [...current.kdj.j] } : undefined,
-          ma: current.ma ? { ...current.ma } : undefined,
-          vwap: current.vwap ? [...current.vwap] : undefined };
       }
     }
+    if (bondChanged) chartDataVersion.value++;
     // 仅刷新数据确实变化且跟随主周期的小图；独立周期图不应被无关轮询重绘。
     // 尾部刷新保留各小图自己的缩放范围，避免每 10 秒跳回默认视窗。
     (["stock", "sh", "cyb"] as MiniKind[]).forEach((k) => {
       if (miniChanged.has(k) && miniPeriodSel.value[k] == null) {
-        renderOne(kindChart(k), q.charts[k], true, false, false, undefined, undefined, true);
+        updateMiniData(kindChart(k), q.charts[k]);
       }
     });
     if (++riskRefreshRounds % 6 === 0) void loadBondRisk(); // 风险画像每分钟随最新行情更新
@@ -492,6 +485,29 @@ watch(chartVisible, (v) => {
   if (!Object.values(v).some(Boolean)) v.bond = true;
   try { localStorage.setItem("quad_visible", JSON.stringify(v)); } catch { /* 忽略 */ }
 }, { deep: true });
+
+/** 小图尾部刷新：只更新已有坐标轴和数据系列，避免每 10 秒重建网格/tooltip/dataZoom。 */
+function updateMiniData(chart: ReturnType<typeof useECharts>, cd: ChartData) {
+  if (!cd.times?.length) return;
+  if (!chart.chart.value) {
+    renderOne(chart, cd, true, false, false);
+    return;
+  }
+  const closes = cd.ohlc.map((bar) => bar[1]);
+  const ma5 = cd.ma?.ma5 ?? movingAverage(closes, 5);
+  const ma20 = cd.ma?.ma20 ?? movingAverage(closes, 20);
+  chart.setOption({
+    xAxis: [{ data: cd.times.slice() }, { data: cd.times.slice() }],
+    series: [
+      { name: "K线", data: cd.ohlc.map((bar) => bar.slice()) },
+      { name: "MA5", data: ma5.slice() },
+      { name: "MA20", data: ma20.slice() },
+      { name: "MACD柱", data: cd.macd.hist.slice() },
+      { name: "DIF", data: cd.macd.dif.slice() },
+      { name: "DEA", data: cd.macd.dea.slice() },
+    ],
+  }, true);
+}
 
 function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefined,
                    withMa: boolean, withVol: boolean, marks: boolean,
@@ -1106,7 +1122,7 @@ watch(() => route.query.code, (c) => {
         </div>
         <div class="bond-chart-wrap">
           <EastMoneyPanels ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
-                           :render-version="chartRenderVersion"
+                           :render-version="chartRenderVersion" :data-version="chartDataVersion"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->
           <div class="quick-trade">
