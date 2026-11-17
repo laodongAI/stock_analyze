@@ -56,6 +56,62 @@ def test_fusion_supports_weighted_score_and_optional_dimension():
     assert not (result["entry"] & ~result["dimension_pass"]["momentum"]).any()
 
 
+def test_optional_dimension_score_is_not_diluted_by_required_dimensions():
+    config = {
+        "dimensions": {
+            "trend": ["ma20_above"],
+            "momentum": ["macd_bull"],
+            "volume": ["volume_surge"],
+        },
+        "required_dimensions": ["trend", "momentum"],
+        "weights": {"trend": 0.4, "momentum": 0.4, "volume": 0.2},
+        "score_scope": "optional_dimensions",
+        "min_score": 0.5,
+    }
+    result = build_fusion_signals(_bars(), config)
+    optional_pass = result["dimension_pass"]["volume"]
+    required_pass = result["dimension_pass"]["trend"] & result["dimension_pass"]["momentum"]
+    assert result["score_scope"] == "optional_dimensions"
+    assert result["score_dimensions"] == ["volume"]
+    assert result["entry"].equals(required_pass & optional_pass)
+    assert (result["score"][~optional_pass] == 0).all()
+
+
+def test_optional_score_scope_without_optional_dimensions_keeps_hard_gates():
+    config = {
+        "dimensions": {"trend": ["ma20_above"]},
+        "required_dimensions": ["trend"],
+        "score_scope": "optional_dimensions",
+        "min_score": 0.95,
+    }
+    result = build_fusion_signals(_bars(), config)
+    assert result["score_dimensions"] == []
+    assert (result["score"] == 1.0).all()
+    assert result["entry"].equals(result["dimension_pass"]["trend"])
+
+
+def test_stock_linkage_reports_missing_timestamp_coverage_separately():
+    bars = _bars(days=5)
+    stock = _bars(days=5)
+    stock["datetime"] = stock["datetime"] + pd.Timedelta(minutes=1)
+    config = {"dimensions": {"stock_linkage": ["stock_bond_aligned_up"]}}
+    result = build_fusion_signals(bars, config, stock_bars=stock)
+    assert result["stock_linkage_available"] is True
+    assert result["stock_linkage_data_coverage"] == 0
+    assert result["stock_linkage_missing_bars"] == len(bars)
+    assert not result["entry"].any()
+
+
+@pytest.mark.parametrize("scope", ["invalid", "", "all"])
+def test_fusion_rejects_invalid_score_scope(scope):
+    config = {
+        "dimensions": {"trend": ["ma20_above"]},
+        "score_scope": scope,
+    }
+    with pytest.raises(ValueError, match="score_scope"):
+        build_fusion_signals(_bars(), config)
+
+
 def test_fusion_exit_conditions_are_separate_from_entry_conditions():
     config = {
         "dimensions": {"trend": ["ma20_above"]},
