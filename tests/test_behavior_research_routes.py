@@ -23,6 +23,7 @@ def test_behavior_research_endpoints_are_mounted():
         ("POST", "/api/strategy/fusion/save"),
         ("POST", "/api/strategy/fusion/portfolio/run"),
         ("POST", "/api/strategy/fusion/walk-forward"),
+        ("POST", "/api/strategy/fusion/cost-stress"),
         ("GET", "/api/behavior/research/bond/{code}"),
     }
     missing = expected - mounted
