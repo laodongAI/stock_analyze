@@ -7,7 +7,7 @@ fastapi==0.135.3
 uvicorn==0.38.0
 
 # 数据
-akshare==1.15.42
+akshare==1.20.65
 pandas==2.3.3
 # 必须 1.x：本机 scipy 1.13/numexpr 是按 numpy 1.x 编译的，升到 2.x 会 ImportError
 numpy==1.26.4
