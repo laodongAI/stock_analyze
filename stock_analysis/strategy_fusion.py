@@ -23,9 +23,14 @@ FEATURE_DIMENSIONS = {
     "volume": {"volume_surge", "volume_dry"},
     "volatility": {"range_expand"},
     "price_action": {"ret3_up", "ret3_down"},
+    "stock_linkage": {
+        "stock_rising", "stock_falling", "bond_outperforming_stock",
+        "bond_underperforming_stock", "stock_bond_aligned_up",
+        "stock_bond_divergence",
+    },
 }
 
-def _feature_masks(bars: pd.DataFrame) -> dict[str, pd.Series]:
+def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -> dict[str, pd.Series]:
     range_base = bars["range_pct"].shift(1).rolling(20, min_periods=8).median()
     masks = {
         "ret3_down": bars["ret_3"] <= -0.005,
@@ -43,6 +48,29 @@ def _feature_masks(bars: pd.DataFrame) -> dict[str, pd.Series]:
         "kdj_turn_up": bars["kdj_turn_up"],
         "range_expand": bars["range_pct"] > range_base * 1.5,
     }
+    # 正股联动严格按相同时间戳对齐；缺少正股分钟数据时全部 fail-closed。
+    stock_prepared, stock_summary = extract_intraday_features(stock_bars)
+    stock_features = pd.DataFrame()
+    if stock_summary.get("available"):
+        stock_features = stock_prepared[["datetime", "ret_3"]].rename(
+            columns={"ret_3": "stock_ret_3"}
+        )
+    aligned = bars[["datetime", "ret_3"]].merge(
+        stock_features, on="datetime", how="left"
+    )
+    stock_ret = pd.to_numeric(aligned.get("stock_ret_3"), errors="coerce")
+    bond_ret = pd.to_numeric(aligned["ret_3"], errors="coerce")
+    relative = bond_ret - stock_ret
+    linkage = {
+        "stock_rising": stock_ret > 0.002,
+        "stock_falling": stock_ret < -0.002,
+        "bond_outperforming_stock": relative > 0.003,
+        "bond_underperforming_stock": relative < -0.01,
+        "stock_bond_aligned_up": (stock_ret > 0.002) & (bond_ret > 0.002),
+        "stock_bond_divergence": (stock_ret > 0.002) & (bond_ret < -0.002),
+    }
+    for key, value in linkage.items():
+        masks[key] = pd.Series(value.to_numpy(), index=bars.index).fillna(False).astype(bool)
     return {key: value.fillna(False).astype(bool) for key, value in masks.items()}
 
 
@@ -70,7 +98,8 @@ def _compile_group(spec: Any, masks: dict[str, pd.Series], label: str) -> pd.Ser
     return result.fillna(False)
 
 
-def build_fusion_signals(bars: pd.DataFrame, config: dict) -> dict:
+def build_fusion_signals(bars: pd.DataFrame, config: dict,
+                         stock_bars: pd.DataFrame | None = None) -> dict:
     """按维度组合条件；维度间默认 AND，维度内支持 all/any，可选加权评分。
 
     config 示例：
@@ -94,7 +123,7 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict) -> dict:
     bars, summary = extract_intraday_features(bars)
     if not summary.get("available"):
         raise ValueError(summary.get("reason", "分钟行情数据不足"))
-    masks = _feature_masks(bars)
+    masks = _feature_masks(bars, stock_bars)
 
     groups = {}
     for dimension, spec in dimensions.items():
@@ -165,7 +194,8 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict) -> dict:
 def run_fusion_backtest(bars: pd.DataFrame, code: str, config: dict,
                         cash: float = 100_000.0, stop_loss: float | None = None,
                         take_profit: float | None = None, max_hold_bars: int = 12,
-                        intraday_only: bool = True) -> dict:
+                        intraday_only: bool = True,
+                        stock_bars: pd.DataFrame | None = None) -> dict:
     """将融合信号交给统一事件驱动引擎回测，禁止用信号bar收盘价成交。"""
     import math
 
@@ -181,7 +211,7 @@ def run_fusion_backtest(bars: pd.DataFrame, code: str, config: dict,
     if not math.isfinite(tp) or not 0 <= tp <= 1:
         raise ValueError("止盈比例需在0~100%之间")
 
-    signals = build_fusion_signals(bars, config)
+    signals = build_fusion_signals(bars, config, stock_bars=stock_bars)
     work = signals["bars"].copy()
     work["date"] = pd.to_datetime(work["datetime"]).dt.normalize()
     work["entry"] = signals["entry"].reset_index(drop=True)
