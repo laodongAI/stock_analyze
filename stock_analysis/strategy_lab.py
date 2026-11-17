@@ -263,8 +263,24 @@ def _build_daily_breakout(df: pd.DataFrame, params: dict, ctx: dict | None) -> d
     prior_low = df["low"].rolling(exit_low, min_periods=2).min().shift(1)
     exit_sig = df["close"] < prior_low
     # 日线信号在收盘后确认，可使用当日宏观快照；risk_off/极端波动/指数破位时关闭新开仓。
-    mac = _macro_series((ctx or {}).get("macro"), df)
-    entry = entry & mac["available"] & ~mac["risk_off"] & ~mac["vol_extreme"] & ~mac["vol_break"]
+    ctx = ctx or {}
+    mac = _macro_series(ctx.get("macro"), df)
+    # 日线突破必须有正股趋势确认：正股收盘站上 MA20 且 MA20 向上；不把转债自身放量当作孤立买点。
+    stock_df = ctx.get("stock_min")
+    if stock_df is None or stock_df.empty:
+        stock_confirm = pd.Series(False, index=df.index)
+    else:
+        stock_key = "datetime" if "datetime" in stock_df.columns else "date"
+        target_key = "datetime" if "datetime" in df.columns else "date"
+        stock_dates = pd.to_datetime(stock_df[stock_key])
+        stock_close = pd.to_numeric(stock_df["close"], errors="coerce")
+        stock_ma20 = stock_close.rolling(20, min_periods=20).mean()
+        stock_trend = (stock_close > stock_ma20) & (stock_ma20 > stock_ma20.shift(3))
+        stock_state = pd.Series(stock_trend.fillna(False).to_numpy(), index=stock_dates)
+        target_dates = pd.to_datetime(df[target_key])
+        stock_confirm = target_dates.map(stock_state).eq(True)
+    entry = (entry & stock_confirm & mac["available"] & ~mac["risk_off"]
+             & ~mac["vol_extreme"] & ~mac["vol_break"])
     exit_sig = exit_sig | mac["risk_off"] | mac["vol_break"]
     return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False),
             "position_frac": mac["position_mult"]}
