@@ -502,9 +502,15 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
     if not pos:
         raise ValueError("模拟持仓不存在或已经平仓")
     strategy_id, version, code, regime, variant_key, open_quantity = pos
-    qty = int(open_quantity if quantity is None else quantity)
-    if qty < 10 or qty % 10 or qty > int(open_quantity):
-        raise ValueError("卖出数量必须是10张整数倍且不能超过持仓")
+    pending_sell = conn.execute(
+        """SELECT COALESCE(SUM(requested_quantity-filled_quantity),0)
+           FROM fusion_paper_order WHERE position_id=? AND side='SELL' AND status='pending'""",
+        (position_id,),
+    ).fetchone()[0]
+    available_to_reserve = int(open_quantity) - int(pending_sell or 0)
+    qty = int(available_to_reserve if quantity is None else quantity)
+    if qty < 10 or qty % 10 or qty > available_to_reserve:
+        raise ValueError("卖出数量必须是10张整数倍且不能超过未被其他卖出委托占用的持仓")
     try:
         signal_ts = datetime.fromisoformat(str(signal_at).replace("Z", "+00:00"))
         expiry_ts = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
