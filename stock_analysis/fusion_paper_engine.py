@@ -330,15 +330,14 @@ def match_pending_paper_orders_once(now: datetime | None = None,
                     order_id, bar_ts.isoformat(), "参与率限制后不足1手")
                 stats["no_fills"] += 1
                 continue
-            estimated_effective_price = open_price * (1 + float(BOND_COST.slippage))
+            estimated_effective_price = open_price * (
+                1 - float(BOND_COST.slippage) if side == "SELL"
+                else 1 + float(BOND_COST.slippage))
             fee = max(float(BOND_COST.min_commission),
                       estimated_effective_price * expected_fill_quantity
                       * float(BOND_COST.commission))
             try:
                 if side == "SELL":
-                    fee = max(float(BOND_COST.min_commission),
-                              estimated_effective_price * expected_fill_quantity
-                              * float(BOND_COST.commission))
                     result = fusion_live.apply_paper_exit_fill(
                         order_id, bar_ts.isoformat(), open_price, remaining,
                         fee=fee, slippage=float(BOND_COST.slippage),
