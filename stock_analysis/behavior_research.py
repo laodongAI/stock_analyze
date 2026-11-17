@@ -166,7 +166,12 @@ def extract_intraday_features(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
 def _forward_metrics(bars: pd.DataFrame, signal_indices: list[int]) -> dict:
     samples = []
-    for idx in signal_indices:
+    # 六根bar持有窗口内不重复计数，避免高度重叠的收益样本虚增有效样本数。
+    compact_indices = []
+    for idx in sorted(set(int(i) for i in signal_indices)):
+        if not compact_indices or idx - compact_indices[-1] >= 6:
+            compact_indices.append(idx)
+    for idx in compact_indices:
         if idx + 6 >= len(bars):
             continue
         entry = float(bars.iloc[idx]["close"])
