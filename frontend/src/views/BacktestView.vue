@@ -39,6 +39,41 @@ const running = ref(false);
 const dtResult = ref<DaytradeResult | null>(null);
 const strategies = ref<{ key: string; name: string; desc: string }[]>([]);
 
+const portfolioCodes = ref("");
+const portfolioPeriod = ref("daily");
+interface PortfolioResult {
+  metrics: { total_return: number; annualized_return?: number; max_drawdown: number;
+             sharpe: number; trades: number; win_rate: number; profit_factor: number | null };
+  per_bond: { code: string; total_return: number; max_drawdown: number;
+              sharpe: number; trades: number; win_rate: number }[];
+  significance: { n: number; verdict: string; p_value: number | null;
+                  ci95: number[] | null; benchmark_buy_hold: number; strategy_return: number };
+  equity: { times: string[]; values: number[] };
+  trades: Record<string, unknown>[];
+}
+const portfolioResult = ref<PortfolioResult | null>(null);
+
+async function runPortfolio() {
+  const codes = portfolioCodes.value.split(/[,，\\s]+/).filter(Boolean);
+  if (codes.length < 2 || codes.length > 20 || codes.some(c => !/^\\d{6}$/.test(c))) {
+    ElMessage.warning("请输入 2~20 个有效的六位转债代码，以逗号或空格分隔");
+    return;
+  }
+  running.value = true;
+  try {
+    portfolioResult.value = await apiPost<PortfolioResult>("/api/backtest_portfolio", {
+      codes: codes.join(","), period: portfolioPeriod.value, cash: 100000,
+      market_mode: "any", entry_mode: "breakout",
+    });
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    portfolioResult.value = null;
+  } finally {
+    running.value = false;
+  }
+}
+
+
 
 async function runSingle() {
   if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请先选择转债"); return; }
@@ -196,7 +231,72 @@ onMounted(loadStrategies);
 
     <!-- ===== 组合回测 ===== -->
     <el-tab-pane label="组合回测" name="portfolio">
-      <el-empty description="组合回测（2~20只）迁移中，请暂用策略库模式验证" />
+      <el-alert type="info" :closable="false" style="margin-bottom:8px"
+                title="等权组合回测：每只转债分配相同初始资金，统一交易成本与信号执行规则；样本外统计仅作辅助，不代表未来收益。" />
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
+        <el-input v-model="portfolioCodes" placeholder="输入2~20只转债代码，如 113001,123001"
+                  style="width:420px" />
+        <el-select v-model="portfolioPeriod" style="width:130px">
+          <el-option value="daily" label="日线" />
+          <el-option value="15" label="15分钟" />
+          <el-option value="5" label="5分钟" />
+        </el-select>
+        <el-button type="primary" :loading="running" @click="runPortfolio">运行组合回测</el-button>
+      </div>
+      <template v-if="portfolioResult">
+        <el-row :gutter="12" style="margin-bottom:8px">
+          <el-col :span="4"><el-card shadow="never"><div class="label">组合收益</div>
+            <div class="value" :class="portfolioResult.metrics.total_return >= 0 ? 'pct-up' : 'pct-down'">
+              {{ pct(portfolioResult.metrics.total_return) }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">年化收益</div>
+            <div class="value">{{ portfolioResult.metrics.annualized_return == null ? '-' : pct(portfolioResult.metrics.annualized_return) }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">最大回撤</div>
+            <div class="value">{{ pct(portfolioResult.metrics.max_drawdown) }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">夏普比率</div>
+            <div class="value">{{ portfolioResult.metrics.sharpe }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">交易 / 胜率</div>
+            <div class="value">{{ portfolioResult.metrics.trades }} / {{ pct(portfolioResult.metrics.win_rate) }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">盈亏比</div>
+            <div class="value">{{ portfolioResult.metrics.profit_factor ?? '-' }}</div></el-card></el-col>
+        </el-row>
+        <el-alert :type="portfolioResult.significance.n >= 30 ? 'info' : 'warning'"
+                  :closable="false" style="margin-bottom:8px">
+          <template #title>
+            统计检验：{{ portfolioResult.significance.verdict }}；
+            样本 {{ portfolioResult.significance.n }} 笔；
+            买入持有等权基准 {{ pct(portfolioResult.significance.benchmark_buy_hold) }}
+            <span v-if="portfolioResult.significance.ci95">
+              · 交易均值95%区间 {{ pct(portfolioResult.significance.ci95[0]) }} ~ {{ pct(portfolioResult.significance.ci95[1]) }}
+            </span>
+          </template>
+        </el-alert>
+        <h4>单券贡献</h4>
+        <el-table :data="portfolioResult.per_bond" size="small" max-height="220">
+          <el-table-column prop="code" label="转债代码" width="100" />
+          <el-table-column label="收益" width="100">
+            <template #default="{ row }">{{ pct(row.total_return) }}</template>
+          </el-table-column>
+          <el-table-column label="最大回撤" width="100">
+            <template #default="{ row }">{{ pct(row.max_drawdown) }}</template>
+          </el-table-column>
+          <el-table-column prop="sharpe" label="夏普" width="80" />
+          <el-table-column prop="trades" label="交易数" width="80" />
+          <el-table-column label="胜率">
+            <template #default="{ row }">{{ pct(row.win_rate) }}</template>
+          </el-table-column>
+        </el-table>
+        <h4>组合交易明细</h4>
+        <el-table :data="portfolioResult.trades" size="small" max-height="260">
+          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column prop="entry_time" label="买入时间" min-width="145" />
+          <el-table-column prop="exit_time" label="卖出时间" min-width="145" />
+          <el-table-column prop="entry_price" label="买入价" width="90" />
+          <el-table-column prop="exit_price" label="卖出价" width="90" />
+          <el-table-column prop="pnl" label="盈亏(元)" width="100" />
+          <el-table-column prop="reason" label="退出原因" min-width="130" />
+        </el-table>
+      </template>
+      <el-empty v-else description="输入至少两只转债后运行组合回测" />
     </el-tab-pane>
 
     <!-- ===== 策略库 ===== -->
