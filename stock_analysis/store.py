@@ -17,6 +17,7 @@ import pandas as pd
 
 from . import cache as _cache
 from .log import get_logger
+from .performance import timed
 
 CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data_cache")
 DB_PATH = os.path.join(CACHE_DIR, "store.db")
@@ -401,6 +402,7 @@ def merge_daily(asset: str, code: str, df: pd.DataFrame):
         c.executemany("INSERT OR REPLACE INTO daily_bar VALUES (?,?,?,?,?,?,?,?)", rows)
 
 
+@timed("db.load_daily")
 def load_daily(asset: str, code: str) -> pd.DataFrame:
     df = pd.read_sql_query(
         "SELECT date,open,close,high,low,volume FROM daily_bar WHERE asset=? AND code=? ORDER BY date",
@@ -421,6 +423,7 @@ def merge_minute(asset: str, code: str, period: str, df: pd.DataFrame):
         c.executemany("INSERT OR REPLACE INTO minute_bar VALUES (?,?,?,?,?,?,?,?,?)", rows)
 
 
+@timed("db.load_minute")
 def load_minute(asset: str, code: str, period: str) -> pd.DataFrame:
     df = pd.read_sql_query(
         "SELECT dt,open,close,high,low,volume FROM minute_bar WHERE asset=? AND code=? AND period=? ORDER BY dt",
