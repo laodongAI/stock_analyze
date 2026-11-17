@@ -556,7 +556,7 @@ def start_universe_scan(batch_size: int = 100) -> dict:
                     _scan_state["processed"] += first["scanned_count"] + first["insufficient_count"] + first["error_count"]
                     _scan_state["candidate_count"] += first["candidate_count"]
                     _scan_state["error_count"] += first["error_count"]
-                    _scan_state["offset"] = first["next_offset"] or first["total_with_5m_data"]
+                    _scan_state["offset"] = first["next_offset"] if first["next_offset"] is not None else first["total_universe_bonds"]
                     _scan_state["last_batch"] = first["scanned"][-20:]
                 next_offset = first["next_offset"]
                 while next_offset is not None:
@@ -567,7 +567,7 @@ def start_universe_scan(batch_size: int = 100) -> dict:
                         )
                         _scan_state["candidate_count"] += result["candidate_count"]
                         _scan_state["error_count"] += result["error_count"]
-                        _scan_state["offset"] = result["next_offset"] or result["total_with_5m_data"]
+                        _scan_state["offset"] = result["next_offset"] if result["next_offset"] is not None else result["total_universe_bonds"]
                         _scan_state["last_batch"] = result["scanned"][-20:]
                     next_offset = result["next_offset"]
                 with _scan_lock:
