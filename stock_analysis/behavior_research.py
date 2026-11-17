@@ -552,7 +552,7 @@ def start_universe_scan(batch_size: int = 100) -> dict:
             try:
                 first = scan_bond_universe(limit=batch_size, offset=0)
                 with _scan_lock:
-                    _scan_state["total"] = first["total_with_5m_data"]
+                    _scan_state["total"] = first["total_universe_bonds"]
                     _scan_state["processed"] += first["scanned_count"] + first["insufficient_count"] + first["error_count"]
                     _scan_state["candidate_count"] += first["candidate_count"]
                     _scan_state["error_count"] += first["error_count"]
