@@ -226,9 +226,9 @@ function movingAverage(values: number[], windowSize: number): (number | null)[] 
   return out;
 }
 
-const stockChart = useECharts(stockEl);
-const shChart = useECharts(shEl);
-const cybChart = useECharts(cybEl);
+const stockChart = useECharts(stockEl, "chart.mini.stock");
+const shChart = useECharts(shEl, "chart.mini.sh");
+const cybChart = useECharts(cybEl, "chart.mini.cyb");
 const bondPanelsRef = ref<InstanceType<typeof EastMoneyPanels> | null>(null);
 
 type ZoomChart = {
