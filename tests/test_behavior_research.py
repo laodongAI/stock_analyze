@@ -138,3 +138,45 @@ def test_stock_tick_reconstruction_aggregates_duplicate_bond_stock_quotes(monkey
     assert len(bars) == 2
     assert bars.iloc[0]["close"] == 10.0
     assert bars.iloc[1]["close"] == 10.2
+
+
+
+def test_time_ordered_oos_validation_requires_train_and_test_samples():
+    from stock_analysis.behavior_research import evaluate_event_samples
+
+    events = [
+        {"signal_time": "2026-01-%02d 10:00" % (1 + i), "return_6": 0.012, "max_adverse_6": -0.003}
+        for i in range(50)
+    ]
+    result = evaluate_event_samples(events, cost_bps=30, min_train=20, min_test=20)
+    assert result["status"] == "oos_passed_pending_cross_bond"
+    assert result["train_count"] == 30
+    assert result["test_count"] == 20
+    assert result["global_rule_promotion_allowed"] is False
+    assert result["out_of_sample"]["mean_return_6_net"] > 0
+
+
+def test_oos_validation_rejects_negative_after_cost_holdout():
+    from stock_analysis.behavior_research import evaluate_event_samples
+
+    events = []
+    for i in range(30):
+        events.append({
+            "signal_time": "2026-01-%02d 10:00" % (i + 1),
+            "return_6": 0.01 if i < 20 else 0.001,
+            "max_adverse_6": -0.005,
+        })
+    result = evaluate_event_samples(events, cost_bps=30, min_train=10, min_test=10)
+    assert result["status"] == "research"
+    assert result["out_of_sample"]["mean_return_6_net"] < 0
+    assert result["global_rule_promotion_allowed"] is False
+
+
+def test_oos_validation_marks_small_samples_insufficient():
+    from stock_analysis.behavior_research import evaluate_event_samples
+
+    result = evaluate_event_samples([
+        {"signal_time": "2026-01-%02d" % (i + 1), "return_6": 0.02, "max_adverse_6": -0.01}
+        for i in range(20)
+    ], min_train=20, min_test=20)
+    assert result["status"] == "insufficient_evidence"
