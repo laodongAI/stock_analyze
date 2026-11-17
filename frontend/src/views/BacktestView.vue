@@ -76,6 +76,10 @@ const optimizeResult = ref<OptimizeResult | null>(null);
 
 const portfolioCodes = ref("");
 const portfolioPeriod = ref("daily");
+const portfolioCash = ref(100000);
+const portfolioMaxPositions = ref(5);
+const portfolioMaxPositionPct = ref(20);
+const portfolioMaxExposurePct = ref(95);
 interface PortfolioResult {
   metrics: { total_return: number; annualized_return?: number; max_drawdown: number;
              sharpe: number; trades: number; win_rate: number; profit_factor: number | null };
@@ -97,8 +101,11 @@ async function runPortfolio() {
   running.value = true;
   try {
     portfolioResult.value = await apiPost<PortfolioResult>("/api/backtest_portfolio", {
-      codes: codes.join(","), period: portfolioPeriod.value, cash: 100000,
+      codes: codes.join(","), period: portfolioPeriod.value, cash: portfolioCash.value,
       market_mode: "any", entry_mode: "breakout",
+      max_positions: portfolioMaxPositions.value,
+      max_position_pct: portfolioMaxPositionPct.value / 100,
+      max_total_exposure: portfolioMaxExposurePct.value / 100,
     });
   } catch (e) {
     ElMessage.error((e as Error).message);
@@ -312,16 +319,23 @@ onMounted(loadStrategies);
     <!-- ===== 组合回测 ===== -->
     <el-tab-pane label="组合回测" name="portfolio">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
-                title="等权组合回测：每只转债分配相同初始资金，统一交易成本与信号执行规则；样本外统计仅作辅助，不代表未来收益。" />
+                title="共享现金账户：所有转债共用初始资金；先执行卖单释放现金，再按放量强度排序分配买单。单券仓位、最大持仓数和组合总仓位均受约束。" />
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
         <el-input v-model="portfolioCodes" placeholder="输入2~20只转债代码，如 113001,123001"
-                  style="width:420px" />
-        <el-select v-model="portfolioPeriod" style="width:130px">
+                  style="width:360px" />
+        <el-input-number v-model="portfolioCash" :min="1000" :max="100000000" :step="10000" controls-position="right" />
+        <el-input-number v-model="portfolioMaxPositions" :min="1" :max="20" controls-position="right" />
+        <el-input-number v-model="portfolioMaxPositionPct" :min="1" :max="100" controls-position="right" />
+        <el-input-number v-model="portfolioMaxExposurePct" :min="10" :max="100" controls-position="right" />
+        <el-select v-model="portfolioPeriod" style="width:110px">
           <el-option value="daily" label="日线" />
           <el-option value="15" label="15分钟" />
           <el-option value="5" label="5分钟" />
         </el-select>
         <el-button type="primary" :loading="running" @click="runPortfolio">运行组合回测</el-button>
+      </div>
+      <div class="hint" style="margin:-4px 0 8px">
+        初始资金（元） · 最大持仓数 · 单券仓位上限（%） · 组合总仓位上限（%）
       </div>
       <template v-if="portfolioResult">
         <el-row :gutter="12" style="margin-bottom:8px">
@@ -339,12 +353,19 @@ onMounted(loadStrategies);
           <el-col :span="4"><el-card shadow="never"><div class="label">盈亏比</div>
             <div class="value">{{ portfolioResult.metrics.profit_factor ?? '-' }}</div></el-card></el-col>
         </el-row>
+        <el-alert type="success" :closable="false" style="margin-bottom:8px">
+          共享账户：初始资金 {{ portfolioResult.account?.initial_cash ?? portfolioCash }} 元 ·
+          期末现金 {{ portfolioResult.account?.ending_cash ?? portfolioResult.metrics.cash ?? '-' }} 元 ·
+          最大实际仓位 {{ pct(portfolioResult.account?.max_exposure_seen ?? portfolioResult.metrics.max_exposure ?? 0) }} ·
+          当前持仓 {{ portfolioResult.account?.open_positions ?? 0 }} ·
+          因仓位/资金约束未成交 {{ portfolioResult.account?.rejected_entries ?? 0 }} 笔
+        </el-alert>
         <el-alert :type="portfolioResult.significance.n >= 30 ? 'info' : 'warning'"
                   :closable="false" style="margin-bottom:8px">
           <template #title>
             统计检验：{{ portfolioResult.significance.verdict }}；
             样本 {{ portfolioResult.significance.n }} 笔；
-            买入持有等权基准 {{ pct(portfolioResult.significance.benchmark_buy_hold) }}
+            等权买入持有参考 {{ pct(portfolioResult.significance.benchmark_buy_hold) }}
             <span v-if="portfolioResult.significance.ci95">
               · 交易均值95%区间 {{ pct(portfolioResult.significance.ci95[0]) }} ~ {{ pct(portfolioResult.significance.ci95[1]) }}
             </span>
