@@ -470,3 +470,281 @@ def run_fusion_portfolio_walk_forward(
         "folds": folds,
     }
 
+def build_fusion_ablation_variants(config: dict, max_variants: int = 32) -> list[dict]:
+    """生成确定性的维度消融/组合配置；不改变维度内部条件、退出条件和执行规则。"""
+    from itertools import combinations
+
+    validate_fusion_config(config)
+    dimensions = list(config["dimensions"])
+    if len(dimensions) > 6:
+        raise ValueError("当前最多支持6个融合维度的消融分析")
+    if not 1 <= int(max_variants) <= 64:
+        raise ValueError("max_variants需在1~64之间")
+    variants = [{"key": "baseline", "label": "完整策略", "dimensions": dimensions,
+                 "config": dict(config)}]
+    seen = {tuple(dimensions)}
+    # 先保证关键的逐维删除实验，再补齐其它维度组合。
+    preferred = ["stock_linkage", "momentum", "volume"]
+    for dimension in preferred + dimensions:
+        if dimension not in dimensions:
+            continue
+        selected = [name for name in dimensions if name != dimension]
+        if not selected or tuple(selected) in seen:
+            continue
+        required = [name for name in config.get("required_dimensions", dimensions)
+                    if name in selected]
+        if not required:
+            continue
+        variant_config = dict(config)
+        variant_config["dimensions"] = {name: config["dimensions"][name] for name in selected}
+        variant_config["required_dimensions"] = required
+        variant_config["weights"] = {
+            name: value for name, value in (config.get("weights") or {}).items()
+            if name in selected
+        }
+        validate_fusion_config(variant_config)
+        variants.append({
+            "key": f"without_{dimension}", "label": f"去掉{dimension}",
+            "dimensions": selected, "removed_dimensions": [dimension],
+            "config": variant_config,
+        })
+        seen.add(tuple(selected))
+    # 列出其余组合，便于判断规律之间的互补/冗余；最多保留 max_variants。
+    for size in range(1, len(dimensions)):
+        for selected_tuple in combinations(dimensions, size):
+            selected = list(selected_tuple)
+            if selected_tuple in seen:
+                continue
+            required = [name for name in config.get("required_dimensions", dimensions)
+                        if name in selected]
+            if not required:
+                continue
+            variant_config = dict(config)
+            variant_config["dimensions"] = {name: config["dimensions"][name] for name in selected}
+            variant_config["required_dimensions"] = required
+            variant_config["weights"] = {
+                name: value for name, value in (config.get("weights") or {}).items()
+                if name in selected
+            }
+            validate_fusion_config(variant_config)
+            variants.append({
+                "key": "combo_" + "_".join(selected),
+                "label": " + ".join(selected),
+                "dimensions": selected, "config": variant_config,
+            })
+            seen.add(selected_tuple)
+            if len(variants) >= int(max_variants):
+                return variants
+    return variants[:int(max_variants)]
+
+
+def run_fusion_ablation(
+    dfs: dict[str, pd.DataFrame], stock_dfs: dict[str, pd.DataFrame | None],
+    codes: list[str], config: dict, cash: float = 100_000.0,
+    stop_loss: float = 0.02, take_profit: float = 0.03,
+    max_hold_bars: int = 12, intraday_only: bool = True,
+    max_positions: int = 5, max_position_pct: float = 0.2,
+    max_total_exposure: float = 0.95, max_variants: int = 32,
+) -> dict:
+    """同一行情、资金和执行口径下比较完整策略、逐维删除及维度组合。"""
+    variants = build_fusion_ablation_variants(config, max_variants=max_variants)
+    if len(dfs) < 2:
+        raise ValueError("消融实验至少需要2只有效转债")
+    prepared_dfs, ranges = {}, {}
+    for code in codes:
+        source = dfs.get(code)
+        if source is None or len(source) < 60:
+            continue
+        prepared = source.copy().reset_index(drop=True)
+        prepared["date"] = pd.to_datetime(prepared["datetime"]).dt.normalize()
+        prepared_dfs[code] = prepared
+        ranges[code] = [str(prepared["datetime"].iloc[0]), str(prepared["datetime"].iloc[-1])]
+    if len(prepared_dfs) < 2:
+        raise ValueError("有效转债不足2只，消融实验至少需要2只")
+    params = replace(BOND_MINUTE_PARAMS, stop_loss=float(stop_loss),
+                     take_profit=float(take_profit))
+    results = []
+    baseline_return = baseline_drawdown = None
+    for variant in variants:
+        overrides, dimension_hits = {}, {name: 0 for name in variant["dimensions"]}
+        for code, bars in prepared_dfs.items():
+            signals = build_fusion_signals(
+                dfs[code], variant["config"], stock_bars=stock_dfs.get(code))
+            overrides[code] = {
+                "entry": signals["entry"].reset_index(drop=True).tolist(),
+                "exit": signals["exit_sig"].reset_index(drop=True).tolist(),
+            }
+            for name, mask in signals["dimension_pass"].items():
+                dimension_hits[name] += int(mask.sum())
+        result = run_portfolio(
+            prepared_dfs, params, "off", float(cash), None, None, 48 * 242,
+            max_positions=max_positions, max_position_pct=max_position_pct,
+            max_total_exposure=max_total_exposure, signal_overrides=overrides,
+            max_hold_bars=int(max_hold_bars), intraday_only=bool(intraday_only),
+        )
+        metrics = result["metrics"]
+        if variant["key"] == "baseline":
+            baseline_return = float(metrics["total_return"])
+            baseline_drawdown = float(metrics["max_drawdown"])
+        results.append({
+            "key": variant["key"], "label": variant["label"],
+            "dimensions": variant["dimensions"],
+            "removed_dimensions": variant.get("removed_dimensions", []),
+            "metrics": metrics, "trades": len(result["trades"]),
+            "positive_trades": sum(float(t.get("pnl", 0)) > 0 for t in result["trades"]),
+            "rejected_entries": result["account"]["rejected_entries"],
+            "max_exposure": result["account"]["max_exposure_seen"],
+            "dimension_hits": dimension_hits,
+            "benchmark_buy_hold": result["significance"]["benchmark_buy_hold"],
+        })
+    for item in results:
+        item["return_delta_vs_baseline"] = (
+            round(float(item["metrics"]["total_return"]) - baseline_return, 6)
+            if baseline_return is not None else None)
+        item["drawdown_delta_vs_baseline"] = (
+            round(float(item["metrics"]["max_drawdown"]) - baseline_drawdown, 6)
+            if baseline_drawdown is not None else None)
+    return {
+        "method": "controlled_dimension_ablation",
+        "strategy_config": config, "codes": list(prepared_dfs),
+        "data_ranges": ranges, "cash": float(cash),
+        "execution": {
+            "stop_loss": float(stop_loss), "take_profit": float(take_profit),
+            "max_hold_bars": int(max_hold_bars), "intraday_only": bool(intraday_only),
+            "max_positions": int(max_positions), "max_position_pct": float(max_position_pct),
+            "max_total_exposure": float(max_total_exposure),
+            "cost_model": "BOND_COST",
+            "fill_rule": "signal_after_bar_close_next_executable_open",
+        },
+        "variants": results,
+        "note": "所有变体使用完全相同的行情、区间、共享资金、仓位限制、成本和成交规则；仅调整规律维度。删除必选维度后保留其余原必选维度，权重按剩余维度重新归一化。回测是全区间对照，需结合样本外窗口复验。",
+    }
+
+
+def classify_market_regimes(index_bars: pd.DataFrame) -> pd.DataFrame:
+    """用已完成的指数日线识别牛/震荡/熊/高风险状态。"""
+    if index_bars is None or index_bars.empty or not {"date", "close"}.issubset(index_bars.columns):
+        raise ValueError("大盘日线缺少date/close数据")
+    frame = index_bars[["date", "close"]].copy()
+    frame["date"] = pd.to_datetime(frame["date"]).dt.normalize()
+    frame["close"] = pd.to_numeric(frame["close"], errors="coerce")
+    frame = frame.dropna().sort_values("date").drop_duplicates("date").reset_index(drop=True)
+    if len(frame) < 30:
+        raise ValueError("大盘日线至少需要30个交易日才能识别市场状态")
+    frame["ma20"] = frame["close"].rolling(20, min_periods=20).mean()
+    frame["ma20_prev5"] = frame["ma20"].shift(5)
+    frame["return_1d"] = frame["close"].pct_change()
+    frame["vol20"] = frame["return_1d"].rolling(20, min_periods=15).std()
+    frame["vol60"] = frame["return_1d"].rolling(60, min_periods=30).std()
+    frame["drawdown20"] = frame["close"] / frame["close"].rolling(20, min_periods=20).max() - 1
+    state = pd.Series("sideways", index=frame.index, dtype="object")
+    bull = (frame["close"] > frame["ma20"]) & (frame["ma20"] > frame["ma20_prev5"])
+    bear = (frame["close"] < frame["ma20"]) & (frame["ma20"] < frame["ma20_prev5"])
+    high_risk = (
+        (frame["vol20"] > frame["vol60"] * 1.35)
+        | (frame["drawdown20"] <= -0.06)
+        | (frame["return_1d"] <= -0.025)
+    )
+    state.loc[bull.fillna(False)] = "bull"
+    state.loc[bear.fillna(False)] = "bear"
+    state.loc[high_risk.fillna(False)] = "high_risk"
+    frame["regime"] = state
+    frame["risk_level"] = state.map(
+        {"bull": "normal", "sideways": "normal", "bear": "elevated", "high_risk": "high"}
+    )
+    return frame
+
+
+def align_market_regimes_to_bars(
+    bars: pd.DataFrame, regime_daily: pd.DataFrame
+) -> pd.Series:
+    """将指数状态映射到转债分钟bar；严格使用前一已完成交易日的指数状态。"""
+    if bars is None or bars.empty or "datetime" not in bars:
+        raise ValueError("转债分钟行情缺少datetime")
+    left = pd.DataFrame({
+        "_position": range(len(bars)),
+        "bar_date": pd.to_datetime(bars["datetime"]).dt.normalize(),
+    }).sort_values("bar_date")
+    right = regime_daily[["date", "regime"]].copy()
+    right["date"] = pd.to_datetime(right["date"]).dt.normalize()
+    right = right.sort_values("date")
+    aligned = pd.merge_asof(
+        left, right, left_on="bar_date", right_on="date",
+        direction="backward", allow_exact_matches=False,
+    ).sort_values("_position")
+    return aligned["regime"].fillna("unknown").reset_index(drop=True)
+
+
+def run_fusion_market_regime_analysis(
+    dfs: dict[str, pd.DataFrame], stock_dfs: dict[str, pd.DataFrame | None],
+    codes: list[str], config: dict, index_bars: pd.DataFrame,
+    cash: float = 100_000.0, stop_loss: float = 0.02,
+    take_profit: float = 0.03, max_hold_bars: int = 12,
+    intraday_only: bool = True, max_positions: int = 5,
+    max_position_pct: float = 0.2, max_total_exposure: float = 0.95,
+) -> dict:
+    """按前一交易日已知的大盘状态筛选入场，分别回测各状态下的策略表现。"""
+    validate_fusion_config(config)
+    regimes = classify_market_regimes(index_bars)
+    prepared_dfs, base_signals, aligned_states, counts, ranges = {}, {}, {}, {}, {}
+    for code in codes:
+        source = dfs.get(code)
+        if source is None or len(source) < 60:
+            continue
+        signals = build_fusion_signals(source, config, stock_bars=stock_dfs.get(code))
+        bars = signals["bars"].reset_index(drop=True)
+        bars["date"] = pd.to_datetime(bars["datetime"]).dt.normalize()
+        prepared_dfs[code] = bars
+        base_signals[code] = signals
+        aligned_states[code] = align_market_regimes_to_bars(bars, regimes)
+        ranges[code] = [str(bars["datetime"].iloc[0]), str(bars["datetime"].iloc[-1])]
+    if len(prepared_dfs) < 2:
+        raise ValueError("市场状态分析至少需要2只有效转债")
+    params = replace(BOND_MINUTE_PARAMS, stop_loss=float(stop_loss),
+                     take_profit=float(take_profit))
+    state_names = ["bull", "sideways", "bear", "high_risk"]
+    for state in state_names:
+        counts[state] = sum(int((series == state).sum()) for series in aligned_states.values())
+    scenarios = []
+    for state in state_names:
+        overrides = {}
+        for code, signals in base_signals.items():
+            state_mask = aligned_states[code].eq(state)
+            overrides[code] = {
+                "entry": (signals["entry"].reset_index(drop=True) & state_mask).tolist(),
+                "exit": signals["exit_sig"].reset_index(drop=True).tolist(),
+            }
+        result = run_portfolio(
+            prepared_dfs, params, "off", float(cash), None, None, 48 * 242,
+            max_positions=max_positions, max_position_pct=max_position_pct,
+            max_total_exposure=max_total_exposure, signal_overrides=overrides,
+            max_hold_bars=int(max_hold_bars), intraday_only=bool(intraday_only),
+        )
+        scenarios.append({
+            "regime": state, "bars": counts[state],
+            "metrics": result["metrics"], "trades": len(result["trades"]),
+            "positive_trades": sum(float(t.get("pnl", 0)) > 0 for t in result["trades"]),
+            "rejected_entries": result["account"]["rejected_entries"],
+            "max_exposure": result["account"]["max_exposure_seen"],
+            "benchmark_buy_hold": result["significance"]["benchmark_buy_hold"],
+            "interpretation": {
+                "bull": "观察趋势延续策略是否获得更高收益与较低回撤",
+                "sideways": "观察震荡环境是否需要降低追涨类信号权重",
+                "bear": "观察弱势环境下策略是否应降低仓位或暂停入场",
+                "high_risk": "观察高波动/快速下跌期间是否应限制新开仓",
+            }[state],
+        })
+    return {
+        "method": "previous_completed_index_day_regime_filter",
+        "index_bars": int(len(regimes)),
+        "index_range": [str(regimes["date"].iloc[0].date()), str(regimes["date"].iloc[-1].date())],
+        "regime_thresholds": {
+            "trend": "收盘价相对MA20及MA20五日斜率",
+            "high_risk": "20日波动率高于60日波动率1.35倍，或20日回撤<=-6%，或单日跌幅<=-2.5%",
+            "mapping": "分钟bar只使用前一已完成交易日指数状态，不使用当日尚未收盘的指数日线",
+        },
+        "codes": list(prepared_dfs), "data_ranges": ranges,
+        "regime_bar_counts": counts, "scenarios": scenarios,
+        "note": "每个状态场景只允许该状态下的新入场，退出条件保持原策略；仓位可跨状态延续，按入场状态归因。各场景独立共享资金回测，收益不拼接。",
+    }
+
