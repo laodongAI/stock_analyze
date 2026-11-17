@@ -529,7 +529,7 @@ def research_status() -> dict:
         "SELECT COUNT(DISTINCT code) FROM behavior_profile_snapshot WHERE timeframe='5'"
     ).fetchone()[0]
     candidates = conn.execute(
-        "SELECT COUNT(*) FROM behavior_discovery_candidate WHERE status='research'"
+        "SELECT COUNT(*) FROM behavior_discovery_candidate WHERE status IN ('research','oos_passed_pending_cross_bond')"
     ).fetchone()[0]
     return {
         "timeframe": "5",
@@ -544,6 +544,118 @@ def research_status() -> dict:
         "data_source": "local_sqlite_only",
     }
 
+
+
+
+def evaluate_event_samples(events: list[dict], cost_bps: float = 30.0,
+                           min_train: int = 20, min_test: int = 20) -> dict:
+    """按时间先后切分训练/样本外事件；只给出单券OOS证据，不晋升全局规律。"""
+    if cost_bps < 0 or cost_bps > 500:
+        raise ValueError("round-trip cost bps must be between 0 and 500")
+    ordered = sorted(events or [], key=lambda item: item.get("signal_time", ""))
+    n = len(ordered)
+    split = int(n * 0.6)
+    train, test = ordered[:split], ordered[split:]
+    if len(train) < min_train or len(test) < min_test:
+        return {
+            "status": "insufficient_evidence",
+            "event_count": n, "train_count": len(train), "test_count": len(test),
+            "cost_bps": cost_bps,
+            "reason": "时间外样本不足；不能判断规律有效",
+            "global_rule_promotion_allowed": False,
+        }
+
+    cost = cost_bps / 10000.0
+
+    def metrics(rows):
+        returns = np.asarray([float(row["return_6"]) - cost for row in rows], dtype=float)
+        wins = int((returns > 0).sum())
+        count = len(returns)
+        win_rate = wins / count if count else 0.0
+        # Wilson 95% lower bound，避免小样本高胜率造成过度乐观。
+        z = 1.96
+        denom = 1 + z * z / count
+        center = win_rate + z * z / (2 * count)
+        margin = z * math.sqrt((win_rate * (1 - win_rate) + z * z / (4 * count)) / count)
+        lower = (center - margin) / denom
+        return {
+            "count": count,
+            "win_rate_net": round(win_rate, 4),
+            "mean_return_6_net": _finite(returns.mean()),
+            "median_return_6_net": _finite(np.median(returns)),
+            "wilson_95_lower": round(lower, 4),
+            "mean_max_adverse": _finite(np.mean([float(row["max_adverse_6"]) for row in rows])),
+        }
+
+    train_metrics, test_metrics = metrics(train), metrics(test)
+    passed = (
+        train_metrics["mean_return_6_net"] is not None and
+        train_metrics["mean_return_6_net"] > 0 and
+        test_metrics["mean_return_6_net"] is not None and
+        test_metrics["mean_return_6_net"] > 0 and
+        test_metrics["win_rate_net"] >= 0.60 and
+        test_metrics["wilson_95_lower"] >= 0.40
+    )
+    return {
+        "status": "oos_passed_pending_cross_bond" if passed else "research",
+        "event_count": n, "train_count": len(train), "test_count": len(test),
+        "split_method": "chronological_60_40",
+        "cost_bps": cost_bps,
+        "train": train_metrics,
+        "out_of_sample": test_metrics,
+        "reason": (
+            "单券时间外样本初步通过；仍需跨券复现、跨市场环境、成本压力和多重检验"
+            if passed else "未达到样本外正期望/胜率/置信下界门槛"
+        ),
+        "global_rule_promotion_allowed": False,
+    }
+
+
+def validate_bond_candidate(code: str, pattern_key: str,
+                            cost_bps: float = 30.0) -> dict:
+    """对单券候选执行时间外验证；通过也只进入待跨券复现状态。"""
+    bars, source = _load_research_bars(code)
+    prepared, summary = extract_intraday_features(bars)
+    if not summary.get("available"):
+        return {"code": code, "pattern_key": pattern_key,
+                "status": "insufficient_evidence", "reason": "分钟历史不足", "source": source}
+    stock_code = ""
+    row = store.connect().execute(
+        "SELECT stock_code FROM universe WHERE code=?", (code,)
+    ).fetchone()
+    if row:
+        stock_code = row[0] or ""
+    stock = _load_stock_research_bars(stock_code) if stock_code else None
+    pattern_functions = {
+        "opening_gap_fade": lambda: _discover_opening_fade(prepared),
+        "second_bottom_volume_contraction": lambda: _discover_double_bottom(prepared),
+        "ma20_hold_rebound": lambda: _discover_ma_rebound(prepared),
+        "bond_weak_vs_equity": lambda: _discover_relative_weakness(prepared, stock),
+    }
+    if pattern_key not in pattern_functions:
+        raise ValueError("unknown behavior discovery pattern")
+    evidence = pattern_functions[pattern_key]()
+    result = evaluate_event_samples(evidence.get("events", []), cost_bps=cost_bps)
+    result.update({
+        "code": code, "pattern_key": pattern_key, "source": source,
+        "source_as_of": summary.get("source_as_of"),
+        "gross_evidence": {k: v for k, v in evidence.items() if k != "events"},
+    })
+    _ensure_tables()
+    conn = store.connect()
+    row = conn.execute(
+        """SELECT candidate_id,evidence_json FROM behavior_discovery_candidate
+           WHERE code=? AND pattern_key=? ORDER BY discovered_at DESC LIMIT 1""",
+        (code, pattern_key),
+    ).fetchone()
+    if row:
+        stored = json.loads(row[1])
+        stored["validation"] = result
+        conn.execute(
+            "UPDATE behavior_discovery_candidate SET status=?,evidence_json=? WHERE candidate_id=?",
+            (result["status"], json.dumps(stored, ensure_ascii=False, allow_nan=False, default=str), row[0]),
+        )
+    return result
 
 
 def start_universe_scan(batch_size: int = 100) -> dict:
@@ -609,7 +721,8 @@ def list_research_candidates(limit: int = 100) -> list[dict]:
     rows = store.connect().execute(
         """SELECT code,pattern_key,sample_count,win_rate,mean_return_3,mean_return_6,
                   mean_max_drawdown,source_as_of,status
-           FROM behavior_discovery_candidate WHERE status='research'
+           FROM behavior_discovery_candidate
+           WHERE status IN ('research','oos_passed_pending_cross_bond')
            ORDER BY discovered_at DESC,sample_count DESC LIMIT ?""", (limit,)
     ).fetchall()
     return [{
