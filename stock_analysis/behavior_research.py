@@ -183,36 +183,34 @@ def _forward_metrics(bars: pd.DataFrame, signal_indices: list[int]) -> dict:
 
 
 def _discover_double_bottom(bars: pd.DataFrame) -> dict:
-    """二次探底候选：局部低点在确认后才可使用，避免把未来低点回填到信号时刻。"""
-    lows = bars["low"].to_numpy(dtype=float)
-    volumes = bars["volume_ratio"].to_numpy(dtype=float)
+    """二次探底候选：按交易日识别，局部低点在右侧两根bar后才确认。"""
     signals = []
-    troughs = []
-    # 局部低点要等右侧两根 bar 完成后才确认；确认时间是 trough + 2。
-    for i in range(2, len(bars) - 2):
-        if lows[i] <= min(lows[i - 2:i + 3]):
-            troughs.append((i, i + 2))
-    for p in range(1, len(troughs)):
-        first_i, first_confirm = troughs[p - 1]
-        second_i, second_confirm = troughs[p]
-        if second_i - first_i < 3 or second_i - first_i > 18:
+    for _, day in bars.groupby("trade_date", sort=True):
+        day = day.reset_index(drop=True)
+        if len(day) < 12:
             continue
-        first_low, second_low = lows[first_i], lows[second_i]
-        if first_low <= 0 or second_low < first_low * 0.992 or second_low > first_low * 1.012:
-            continue
-        # 确认信号时点不得早于第二个低点右侧两根 bar。
-        confirm = second_confirm
-        if confirm >= len(bars) - 6:
-            continue
-        first_vol = volumes[first_i]
-        second_vol = volumes[second_i]
-        # 量能未知不强行视为缩量；候选发现可以记录未知但不满足该经验子类。
-        if not np.isfinite(first_vol) or not np.isfinite(second_vol) or first_vol <= 0:
-            continue
-        if second_vol <= first_vol * 1.05:
-            signals.append(confirm)
+        lows = day["low"].to_numpy(dtype=float)
+        volumes = day["volume_ratio"].to_numpy(dtype=float)
+        troughs = []
+        for i in range(2, len(day) - 2):
+            if lows[i] <= min(lows[i - 2:i + 3]):
+                troughs.append((i, i + 2))
+        for p in range(1, len(troughs)):
+            first_i, _ = troughs[p - 1]
+            second_i, second_confirm = troughs[p]
+            if second_i - first_i < 3 or second_i - first_i > 18:
+                continue
+            first_low, second_low = lows[first_i], lows[second_i]
+            if first_low <= 0 or second_low < first_low * 0.992 or second_low > first_low * 1.012:
+                continue
+            if second_confirm >= len(day) - 6:
+                continue
+            first_vol, second_vol = volumes[first_i], volumes[second_i]
+            if not np.isfinite(first_vol) or not np.isfinite(second_vol) or first_vol <= 0:
+                continue
+            if second_vol <= first_vol * 1.05:
+                signals.append(int(day.index[second_confirm]))
     return _forward_metrics(bars, signals)
-
 
 def _discover_ma_rebound(bars: pd.DataFrame) -> dict:
     near_ma = (bars["low"] <= bars["ma20"] * 1.003) & (
