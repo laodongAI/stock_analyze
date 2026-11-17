@@ -65,6 +65,15 @@ interface SavedFusionStrategy {
   strategy_id: string; version: number; name: string; description: string;
   config: Record<string, unknown>; execution: Record<string, unknown>; updated_at: string;
 }
+interface FusionCostStressResult {
+  strategy_id: string; strategy_version: number; strategy_name: string;
+  codes: string[]; skipped: string[]; note: string;
+  scenarios: { cost_multiplier: number; commission: number; slippage: number;
+    metrics: { total_return: number; max_drawdown: number; sharpe: number;
+      trades: number; win_rate: number; profit_factor: number | null };
+    trades: number; benchmark_buy_hold: number; max_exposure: number;
+    rejected_entries: number }[];
+}
 interface FusionWalkForwardResult {
   strategy_id: string; strategy_version: number; strategy_name: string;
   validation: {
@@ -136,6 +145,7 @@ const selectedFusionStrategyId = ref("");
 const fusionPortfolioCodes = ref<string[]>([]);
 const fusionPortfolioResult = ref<FusionPortfolioResult | null>(null);
 const fusionWalkForwardResult = ref<FusionWalkForwardResult | null>(null);
+const fusionCostStressResult = ref<FusionCostStressResult | null>(null);
 const fusionPortfolioCash = ref(100000);
 const fusionPortfolioMaxPositions = ref(5);
 const fusionPortfolioMaxPositionPct = ref(20);
@@ -391,6 +401,28 @@ async function runFusionPortfolio() {
   } catch (error) {
     ElMessage.error((error as Error).message || "融合组合回测失败");
     fusionPortfolioResult.value = null;
+  } finally { running.value = false; }
+}
+
+async function runFusionCostStress() {
+  const codes = [...new Set(fusionPortfolioCodes.value)];
+  if (!selectedFusionStrategyId.value) { ElMessage.warning("请先保存融合策略"); return; }
+  if (codes.length < 2 || codes.length > 10) {
+    ElMessage.warning("成本压力测试请选择2~10只可转债"); return;
+  }
+  running.value = true;
+  try {
+    fusionCostStressResult.value = await apiPost<FusionCostStressResult>(
+      "/api/strategy/fusion/cost-stress", {
+        strategy_id: selectedFusionStrategyId.value, codes,
+        cash: fusionPortfolioCash.value,
+        max_positions: fusionPortfolioMaxPositions.value,
+        max_position_pct: fusionPortfolioMaxPositionPct.value / 100,
+        max_total_exposure: fusionPortfolioMaxExposurePct.value / 100,
+      });
+  } catch (error) {
+    ElMessage.error((error as Error).message || "融合策略成本压力测试失败");
+    fusionCostStressResult.value = null;
   } finally { running.value = false; }
 }
 
@@ -794,8 +826,25 @@ onMounted(async () => {
           <span class="hint">总仓位%</span><el-input-number v-model="fusionPortfolioMaxExposurePct" :min="10" :max="100" />
           <el-button type="success" :loading="running" @click="runFusionPortfolio">运行共享资金组合回测</el-button>
           <el-button type="warning" :loading="running" @click="runFusionWalkForward">滚动样本外验证</el-button>
+          <el-button :loading="running" @click="runFusionCostStress">成本压力测试</el-button>
         </div>
       </el-card>
+      <template v-if="fusionCostStressResult">
+        <h4>成本压力测试：{{ fusionCostStressResult.strategy_name }} · V{{ fusionCostStressResult.strategy_version }}</h4>
+        <el-alert type="info" :closable="false" style="margin-bottom:8px"
+          :title="fusionCostStressResult.note + '；参与标的：' + fusionCostStressResult.codes.join('、')" />
+        <el-table :data="fusionCostStressResult.scenarios" size="small">
+          <el-table-column label="成本倍数" width="110"><template #default="{ row }">{{ row.cost_multiplier.toFixed(1) }}x</template></el-table-column>
+          <el-table-column label="佣金率" width="110"><template #default="{ row }">{{ (row.commission * 100).toFixed(4) }}%</template></el-table-column>
+          <el-table-column label="滑点" width="110"><template #default="{ row }">{{ (row.slippage * 100).toFixed(3) }}%</template></el-table-column>
+          <el-table-column label="组合收益" width="110"><template #default="{ row }">{{ pct(row.metrics.total_return) }}</template></el-table-column>
+          <el-table-column label="最大回撤" width="110"><template #default="{ row }">{{ pct(row.metrics.max_drawdown) }}</template></el-table-column>
+          <el-table-column label="夏普" prop="metrics.sharpe" width="90" />
+          <el-table-column label="交易数" prop="trades" width="90" />
+          <el-table-column label="胜率" width="90"><template #default="{ row }">{{ pct(row.metrics.win_rate) }}</template></el-table-column>
+          <el-table-column label="买入持有基准" width="130"><template #default="{ row }">{{ pct(row.benchmark_buy_hold) }}</template></el-table-column>
+        </el-table>
+      </template>
       <template v-if="fusionWalkForwardResult">
         <h4>固定策略滚动样本外验证：{{ fusionWalkForwardResult.strategy_name }} · V{{ fusionWalkForwardResult.strategy_version }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
