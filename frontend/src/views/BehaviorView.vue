@@ -32,6 +32,7 @@ const status = ref<ResearchStatus | null>(null);
 const candidates = ref<Candidate[]>([]);
 const loading = ref(false);
 const starting = ref(false);
+const roundTripCostBps = ref(30);
 let pollTimer: number | null = null;
 const scan = computed(() => status.value?.scan);
 const progress = computed(() => {
@@ -105,7 +106,7 @@ function openBond(code: string) {
 async function validateCandidate(row: Candidate) {
   try {
     const result = await apiPost<ValidationResult>("/api/behavior/research/validate", {
-      code: row.code, pattern_key: row.pattern_key, round_trip_cost_bps: 30,
+      code: row.code, pattern_key: row.pattern_key, round_trip_cost_bps: roundTripCostBps.value,
     });
     if (result.status === "oos_passed_pending_cross_bond") {
       ElMessage.success("单券样本外初步通过，但仍需跨券复现：" + result.reason);
@@ -177,7 +178,16 @@ onUnmounted(() => {
       </div>
     </el-card>
     <el-card shadow="never">
-      <template #header><div class="card-header"><span>自动发现的候选规律</span><el-button text @click="loadAll">刷新</el-button></div></template>
+      <template #header>
+        <div class="card-header">
+          <span>自动发现的候选规律</span>
+          <div class="header-actions">
+            <span class="cost-label">样本外往返成本假设（bps）</span>
+            <el-input-number v-model="roundTripCostBps" :min="0" :max="500" :step="5" size="small" controls-position="right" />
+            <el-button text @click="loadAll">刷新</el-button>
+          </div>
+        </div>
+      </template>
       <el-table :data="candidates" stripe size="small" empty-text="尚未发现候选规律，请先启动全市场扫描">
         <el-table-column prop="code" label="转债代码" width="100" />
         <el-table-column label="候选规律" min-width="170"><template #default="{ row }">{{ patternName(row.pattern_key) }}</template></el-table-column>
@@ -203,6 +213,8 @@ onUnmounted(() => {
 <style scoped>
 .behavior-page { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
 .page-heading, .card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.header-actions { display: flex; align-items: center; gap: 8px; }
+.cost-label { color: var(--el-text-color-secondary); font-size: 12px; }
 .page-heading h2 { margin: 0 0 6px; font-size: 20px; }
 .page-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 13px; }
 .metric-label { color: var(--el-text-color-secondary); font-size: 12px; }
@@ -210,5 +222,5 @@ onUnmounted(() => {
 .scan-meta { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; color: var(--el-text-color-secondary); font-size: 12px; }
 .last-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; font-size: 12px; }
 .method-note { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.7; }
-@media (max-width: 700px) { .behavior-page { padding: 10px; } .page-heading { align-items: flex-start; flex-direction: column; } .page-heading h2 { font-size: 18px; } }
+@media (max-width: 700px) { .behavior-page { padding: 10px; } .page-heading { align-items: flex-start; flex-direction: column; } .page-heading h2 { font-size: 18px; } .card-header { align-items: flex-start; flex-direction: column; } .header-actions { flex-wrap: wrap; } }
 </style>
