@@ -12,7 +12,7 @@ interface ScanState {
   last_batch: Array<{ code: string; name: string; bars: number; trading_days: number; candidate_count: number }>;
 }
 interface ResearchStatus {
-  timeframe: string; total_with_5m_data: number; profiled_bonds: number;
+  timeframe: string; total_universe_bonds: number; total_with_5m_data: number; profiled_bonds: number;
   research_candidates: number; coverage_ratio: number;
   auto_validation: boolean; auto_strategy_change: boolean; scan: ScanState;
   data_source: string;
@@ -108,14 +108,14 @@ onUnmounted(() => {
       </el-button>
     </div>
     <el-alert type="info" :closable="false" show-icon>
-      当前扫描只读取本地已沉淀的5分钟行情，不会临时抓取或伪造历史数据。尚未积累分钟数据的转债会单独统计。
+      当前扫描覆盖全市场转债清单：优先使用本地5分钟K线，没有时尝试用全市场10秒行情快照重建5分钟K线。历史数据仍不足的转债会单独统计。
       自动发现结果全部处于研究状态，不会自动改参或生成交易指令。
     </el-alert>
     <el-row :gutter="12" class="metric-row">
-      <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">已有5分钟数据</div><div class="metric-value">{{ count(status?.total_with_5m_data) }}</div></el-card></el-col>
+      <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">全市场转债</div><div class="metric-value">{{ count(status?.total_universe_bonds) }}</div></el-card></el-col>
+      <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">已有分钟数据</div><div class="metric-value">{{ count(status?.total_with_5m_data) }}</div></el-card></el-col>
       <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">已建立画像</div><div class="metric-value">{{ count(status?.profiled_bonds) }}</div></el-card></el-col>
       <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">候选规律记录</div><div class="metric-value">{{ count(status?.research_candidates) }}</div></el-card></el-col>
-      <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">画像覆盖率</div><div class="metric-value">{{ pct(status?.coverage_ratio) }}</div></el-card></el-col>
     </el-row>
     <el-card shadow="never" class="scan-card">
       <template #header>
