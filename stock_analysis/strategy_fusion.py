@@ -867,23 +867,23 @@ def run_fusion_regime_combination_matrix(
                             max_hold_bars=profile["max_hold_bars"],
                             intraday_only=True, cost=cost,
                         )
-                    metrics = result["metrics"]
-                    cell = {
-                        "fold": fold_no + 1, "test_start": str(start), "test_end": str(end),
-                        "variant": variant["key"], "variant_label": variant["label"],
-                        "regime": state, "risk_profile": profile["name"],
-                        "position_scale": profile["position_scale"],
-                        "max_position_pct": position_pct, "max_total_exposure": exposure,
-                        "stop_loss": profile["stop_loss"], "take_profit": profile["take_profit"],
-                        "max_hold_bars": profile["max_hold_bars"],
-                        "cost_multiplier": cost_multiplier, "metrics": metrics,
-                        "trades": len(result["trades"]),
-                        "rejected_entries": result["account"]["rejected_entries"],
-                        "max_exposure": result["account"]["max_exposure_seen"],
-                        "codes": list(fold_dfs),
-                    }
-                    cells.append(cell)
-                    fold_cells.append(cell)
+                        metrics = result["metrics"]
+                        cell = {
+                            "fold": fold_no + 1, "test_start": str(start), "test_end": str(end),
+                            "variant": variant["key"], "variant_label": variant["label"],
+                            "regime": state, "risk_profile": profile["name"],
+                            "position_scale": profile["position_scale"],
+                            "max_position_pct": position_pct, "max_total_exposure": exposure,
+                            "stop_loss": profile["stop_loss"], "take_profit": profile["take_profit"],
+                            "max_hold_bars": profile["max_hold_bars"],
+                            "cost_multiplier": cost_multiplier, "metrics": metrics,
+                            "trades": len(result["trades"]),
+                            "rejected_entries": result["account"]["rejected_entries"],
+                            "max_exposure": result["account"]["max_exposure_seen"],
+                            "codes": list(fold_dfs),
+                        }
+                        cells.append(cell)
+                        fold_cells.append(cell)
         fold_summaries.append({
             "fold": fold_no + 1, "test_start": str(start), "test_end": str(end),
             "cell_count": len(fold_cells),
