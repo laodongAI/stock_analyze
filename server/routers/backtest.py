@@ -38,11 +38,21 @@ def backtest(body: dict = Body(...)):
         if period not in QUAD_PERIODS:
             return err(f"不支持的周期 {period}")
         base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
-        p = replace(base,
-                    stop_loss=float(body.get("stop_loss", base.stop_loss)),
-                    take_profit=float(body.get("take_profit", 0)),
-                    vol_mult=float(body.get("vol_mult", base.vol_mult)),
-                    breakout_window=int(body.get("breakout_window", base.breakout_window)))
+        # 前端历史版本曾以百分数 2 表示 2%；引擎统一使用小数 0.02。
+        stop_loss = float(body.get("stop_loss", base.stop_loss))
+        if 1 < stop_loss <= 50:
+            stop_loss /= 100.0
+        take_profit = float(body.get("take_profit", 0))
+        vol_mult = float(body.get("vol_mult", base.vol_mult))
+        breakout_window = int(body.get("breakout_window", base.breakout_window))
+        if not 0 < stop_loss <= 0.5:
+            return err("止损比例需在 0~50% 之间")
+        if not 0 <= take_profit <= 1:
+            return err("止盈比例需在 0~100% 之间")
+        if not 0 < vol_mult <= 10 or not 2 <= breakout_window <= 250:
+            return err("成交量倍数或突破窗口参数超出有效范围")
+        p = replace(base, stop_loss=stop_loss, take_profit=take_profit,
+                    vol_mult=vol_mult, breakout_window=breakout_window)
         market_mode = body.get("market_mode", "any")
         entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
         cash = float(body.get("cash", 100000))
@@ -52,7 +62,7 @@ def backtest(body: dict = Body(...)):
             sh15 = None
         else:
             df = fetch_bond_kline(code, period)   # 与图表同口径：5分钟沉淀重采样
-            bpy = BARS_PER_YEAR_MIN[period]
+            bpy = 52 if period == "weekly" else BARS_PER_YEAR_MIN[period]
             sh15 = fetch_index_kline("000001", period)   # 拐点信号的大盘分钟过滤
         if len(df) < 60:
             return err(f"数据不足（{len(df)}根），该接口分钟历史较浅，建议用日线回测")
@@ -249,7 +259,7 @@ def backtest_portfolio(body: dict = Body(...)):
             return err(f"有效数据不足2只（跳过：{','.join(skipped)}）")
         sh = fetch_index_daily("000001")
         cyb = fetch_index_daily("399006")
-        bpy = 252 if period == "daily" else BARS_PER_YEAR_MIN[period]
+        bpy = 52 if period == "weekly" else (252 if period == "daily" else BARS_PER_YEAR_MIN[period])
         # 非日线组合回测必须带同周期大盘线，否则 mkt_turn_filter 失效（审计 A4.2）
         idx_min = None
         if period != "daily":
