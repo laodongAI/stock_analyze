@@ -136,6 +136,7 @@ def performance_metrics():
         "indicator_cache": indicator_cache.indicator_cache_info(),
         "market_sync": market_sync.status(),
         "tick_store": store.tick_status(),
+        "tick_database": store.market_tick_health(),
         "process": {
             "rss_mb": round(process.memory_info().rss / 1024 / 1024, 1),
             "threads": process.num_threads(),
