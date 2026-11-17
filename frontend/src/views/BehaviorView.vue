@@ -21,6 +21,11 @@ interface Candidate {
   code: string; pattern_key: string; sample_count: number;
   win_rate: number | null; mean_return_3: number | null; mean_return_6: number | null;
   mean_max_drawdown: number | null; source_as_of: string; status: string;
+  quality?: { mean_max_favorable_6?: number | null; mean_max_adverse_6?: number | null;
+    average_win_6?: number | null; average_loss_6?: number | null;
+    profit_factor_6?: number | null; payoff_ratio_6?: number | null; expectancy_6?: number | null };
+  cross_bond_discovery?: { bond_count: number; positive_bond_ratio: number | null;
+    mean_bond_return_6: number | null; median_bond_return_6: number | null };
 }
 interface ValidationResult {
   status: string; reason: string; event_count?: number;
@@ -229,6 +234,9 @@ onUnmounted(() => {
         <el-table-column label="3根bar均值" width="110"><template #default="{ row }">{{ pct(row.mean_return_3) }}</template></el-table-column>
         <el-table-column label="6根bar均值" width="110"><template #default="{ row }">{{ pct(row.mean_return_6) }}</template></el-table-column>
         <el-table-column label="6根bar平均最大回撤" width="145"><template #default="{ row }">{{ pct(row.mean_max_drawdown) }}</template></el-table-column>
+        <el-table-column label="平均最大有利波动" width="145"><template #default="{ row }">{{ pct(row.quality?.mean_max_favorable_6) }}</template></el-table-column>
+        <el-table-column label="盈亏比" width="90"><template #default="{ row }">{{ row.quality?.payoff_ratio_6 == null ? "—" : row.quality.payoff_ratio_6.toFixed(2) }}</template></el-table-column>
+        <el-table-column label="跨券正收益比例" width="125"><template #default="{ row }">{{ row.cross_bond_discovery?.bond_count ? pct(row.cross_bond_discovery.positive_bond_ratio) : "—" }}</template></el-table-column>
         <el-table-column prop="source_as_of" label="数据截至" min-width="155" />
         <el-table-column label="状态" width="120"><template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusName(row.status) }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="160" fixed="right">
@@ -239,7 +247,7 @@ onUnmounted(() => {
         </el-table-column>
       </el-table>
     </el-card>
-    <div class="method-note"><strong>研究口径：</strong>收益统计使用信号确认后未来3/6根5分钟bar的毛收益。样本外验证暂按30 bps往返成本假设，需按实际券商费率调整；单券通过仅代表待跨券复现，不会自动加入正式规律库。</div>
+    <div class="method-note"><strong>研究口径：</strong>收益统计使用信号确认后未来3/6根5分钟bar的毛收益；最大有利/不利波动按未来6根bar最高/最低价计算，不代表实际可成交收益。盈亏比按事件最终收益计算。跨券正收益比例按每只转债最新一版规律等权统计，仅用于发现阶段的稳定性观察，不是样本外证明。样本外验证暂按30 bps往返成本假设，需按实际券商费率调整；单券通过仅代表待跨券复现，不会自动加入正式规律库。</div>
 
     <el-dialog v-model="detailVisible" :title="'转债行为画像 · ' + (selectedBond?.code || '')" width="min(900px, 95vw)">
       <div v-loading="detailLoading">

@@ -16,8 +16,13 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                   sh_index, cyb_index, bars_per_year: int,
                   index_min_df=None, entry_mode: str = "breakout",
                   max_positions: int = 5, max_position_pct: float = 0.20,
-                  max_total_exposure: float = 0.95) -> dict:
+                  max_total_exposure: float = 0.95,
+                  signal_overrides: dict | None = None,
+                  max_hold_bars: int | None = None,
+                  intraday_only: bool = False,
+                  cost=None) -> dict:
     """共享现金组合回测；不再为每只转债复制一份初始资金。"""
+    cost = cost or BOND_COST
     if not 1 <= int(max_positions) <= 20:
         raise ValueError("最大持仓数需在1~20之间")
     if not 0.01 <= float(max_position_pct) <= 1:
@@ -26,6 +31,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         raise ValueError("组合总仓位上限需在10%~100%之间")
     if not dfs:
         raise ValueError("没有可回测的证券数据")
+    if max_hold_bars is not None and not 1 <= int(max_hold_bars) <= 240:
+        raise ValueError("最长持有bar数需在1~240之间")
 
     signal_dfs = {}
     for code, source in dfs.items():
@@ -49,12 +56,26 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             raise ValueError(f"{code} 存在无效OHLC行情，拒绝执行组合回测")
         if not pd.to_numeric(df["volume"], errors="coerce").notna().all():
             raise ValueError(f"{code} 成交量存在无效值，拒绝执行组合回测")
-        sig = build_signals(df, p, sh_index, cyb_index, market_mode,
-                            index_min_df=index_min_df)
-        if entry_mode == "turn":
-            sig["entry"] = sig["turn_up"].fillna(False)
-        elif entry_mode != "breakout":
-            raise ValueError("不支持的入场模式")
+        override = (signal_overrides or {}).get(str(code))
+        if override is not None:
+            # 融合策略已完成指标与信号计算，组合执行层直接消费信号，避免重复计算指标。
+            sig = df.copy()
+            entry = pd.Series(override.get("entry", []), dtype=bool).reset_index(drop=True)
+            exit_sig = pd.Series(override.get("exit", []), dtype=bool).reset_index(drop=True)
+            if len(entry) != len(df) or len(exit_sig) != len(df):
+                raise ValueError(f"{code} 融合信号长度与行情长度不一致")
+            sig["entry"] = entry
+            sig["_fusion_exit"] = exit_sig
+            sig["trend_break"] = False
+            sig["stag_bear"] = False
+        else:
+            sig = build_signals(df, p, sh_index, cyb_index, market_mode,
+                                index_min_df=index_min_df)
+            sig["_fusion_exit"] = False
+            if entry_mode == "turn":
+                sig["entry"] = sig["turn_up"].fillna(False)
+            elif entry_mode != "breakout":
+                raise ValueError("不支持的入场模式")
         sig = sig.copy()
         prior_vol = sig["volume"].shift(1).rolling(20, min_periods=5).mean()
         sig["_entry_strength"] = (sig["volume"] / prior_vol.replace(0, np.nan)).replace(
@@ -104,8 +125,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         nonlocal account_cash
         pos = holdings.pop(code)
         gross = pos["shares"] * price
-        fee = max(gross * BOND_COST.commission, BOND_COST.min_commission)
-        fee += gross * BOND_COST.stamp_tax_sell
+        fee = max(gross * cost.commission, cost.min_commission)
+        fee += gross * cost.stamp_tax_sell
         account_cash += gross - fee
         pnl = gross - fee - pos["entry_cost"]
         trade = {
@@ -133,9 +154,21 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 continue
             i = current[code]
             df = signal_dfs[code]
+            pending = pending_exit[code]
+            reason = pending["reason"] if isinstance(pending, dict) else pending
+            signal_time = pending.get("signal_time") if isinstance(pending, dict) else None
+            # 日内退出若遇到当日后续bar缺失，不把仓位带到下一个交易日。
+            if (pending.get("intraday_deadline", reason == "intraday_close")
+                    and signal_time is not None
+                    and pd.Timestamp(timestamp).date() > pd.Timestamp(signal_time).date()):
+                px = float(pending["signal_close"]) * (1 - cost.slippage)
+                close_position(code, signal_time, px, "intraday_close_data_gap")
+                pending_exit.pop(code, None)
+                continue
             if bool(df.iloc[i]["_tradable"]):
-                px = float(df.iloc[i]["open"]) * (1 - BOND_COST.slippage)
-                close_position(code, timestamp, px, pending_exit.pop(code))
+                px = float(df.iloc[i]["open"]) * (1 - cost.slippage)
+                close_position(code, timestamp, px, reason)
+                pending_exit.pop(code, None)
 
         # 同时触发的开仓先按放量强度排序；同分按代码，结果可复现。
         candidates = []
@@ -153,7 +186,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 rejected_entries += 1
                 continue
             row = signal_dfs[code].iloc[i]
-            px = float(row["open"]) * (1 + BOND_COST.slippage)
+            px = float(row["open"]) * (1 + cost.slippage)
             if not np.isfinite(px) or px <= 0:
                 rejected_entries += 1
                 continue
@@ -164,14 +197,14 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 for current_price in [last_close.get(held_code)])
             total_room = max(0.0, equity_at_open * float(max_total_exposure) - invested)
             budget = min(account_cash, equity_at_open * float(max_position_pct), total_room)
-            lot_cost = px * BOND_COST.lot_size * (1 + BOND_COST.commission)
+            lot_cost = px * cost.lot_size * (1 + cost.commission)
             lots = int(budget // lot_cost)
             if lots <= 0:
                 rejected_entries += 1
                 continue
-            shares = lots * BOND_COST.lot_size
+            shares = lots * cost.lot_size
             gross = shares * px
-            fee = max(gross * BOND_COST.commission, BOND_COST.min_commission)
+            fee = max(gross * cost.commission, cost.min_commission)
             if gross + fee > account_cash + 1e-8:
                 rejected_entries += 1
                 continue
@@ -195,19 +228,36 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                     reason = "stop_loss"
                 elif p.take_profit > 0 and float(row["high"]) >= pos["entry_price"] * (1 + p.take_profit):
                     reason = "take_profit"
+                elif max_hold_bars is not None and i - int(pos["entry_idx"]) >= int(max_hold_bars):
+                    reason = "max_hold_bars"
+                elif intraday_only and "datetime" in df.columns and pd.to_datetime(row["datetime"]).time() >= pd.Timestamp("14:45").time():
+                    reason = "intraday_close"
+                elif bool(row.get("_fusion_exit", False)):
+                    reason = "fusion_exit"
                 elif bool(row.get("trend_break", False)):
                     reason = "trend_break"
                 elif bool(row.get("stag_bear", False)):
                     reason = "stag_bear"
                 if reason:
-                    pending_exit[code] = reason
+                    pending_exit[code] = {
+                        "reason": reason, "signal_time": timestamp,
+                        "signal_close": close,
+                        "intraday_deadline": bool(
+                            intraday_only and "datetime" in df.columns
+                            and pd.to_datetime(row["datetime"]).time() >= pd.Timestamp("14:45").time()
+                        ),
+                    }
             elif code not in holdings and code not in pending_entry:
-                if bool(row.get("entry", False)):
+                entry_allowed = (
+                    not intraday_only or "datetime" not in df.columns
+                    or pd.to_datetime(row["datetime"]).time() < pd.Timestamp("14:45").time()
+                )
+                if entry_allowed and bool(row.get("entry", False)):
                     pending_entry.add(code)
 
             # 数据最后一根bar强制平仓，避免跨越各证券不同的数据终点。
             if i == len(df) - 1 and code in holdings and bool(row["_tradable"]):
-                px = close * (1 - BOND_COST.slippage)
+                px = close * (1 - cost.slippage)
                 close_position(code, timestamp, px, "end_of_data")
                 pending_exit.pop(code, None)
 
@@ -274,6 +324,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             "max_position_pct": float(max_position_pct),
             "max_total_exposure": float(max_total_exposure),
             "max_exposure_seen": round(max_exposure_seen, 4),
+            "max_hold_bars": int(max_hold_bars) if max_hold_bars is not None else None,
+            "intraday_only": bool(intraday_only),
             "rejected_entries": int(rejected_entries),
             "open_holdings": open_holdings,
         },

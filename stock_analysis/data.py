@@ -8,6 +8,7 @@ import pandas as pd
 import requests
 
 from .log import get_logger
+from .performance import timed
 
 log = get_logger("data")
 
@@ -415,6 +416,7 @@ def fetch_index_daily(start: str, end: str, use_cache=True) -> pd.DataFrame:
     return df
 
 
+@timed("market.fetch_stock_kline")
 def fetch_stock_kline(symbol: str, period: str) -> pd.DataFrame:
     """正股K线统一入口（累计架构）：
     1/5分钟直抓沉淀；15/30/60 由累计5分钟重采样；daily 东财全量日线；

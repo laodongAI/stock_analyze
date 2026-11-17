@@ -1,0 +1,176 @@
+# -*- coding: utf-8 -*-
+"""多规律融合编译器测试：配置校验、维度融合和因果性。"""
+import numpy as np
+import pandas as pd
+import pytest
+
+from stock_analysis.strategy_fusion import build_fusion_signals
+
+
+def _bars(days=5, bars_per_day=24):
+    rows = []
+    price = 100.0
+    for day in pd.bdate_range("2026-01-05", periods=days):
+        for i in range(bars_per_day):
+            stamp = day + pd.Timedelta(hours=9, minutes=30 + i * 5)
+            change = 0.001 + 0.001 * np.sin(i / 3)
+            open_price = price
+            price *= 1 + change
+            rows.append({
+                "datetime": stamp, "open": open_price,
+                "high": max(open_price, price) * 1.002,
+                "low": min(open_price, price) * 0.998,
+                "close": price, "volume": 1000 + i * 10,
+            })
+    return pd.DataFrame(rows)
+
+
+def test_fusion_requires_all_configured_dimensions_by_default():
+    config = {
+        "dimensions": {
+            "trend": ["ma20_above", "ma20_rising"],
+            "momentum": {"mode": "any", "conditions": ["macd_turn_up", "kdj_turn_up"]},
+        },
+    }
+    result = build_fusion_signals(_bars(), config)
+    expected = result["dimension_pass"]["trend"] & result["dimension_pass"]["momentum"]
+    assert result["entry"].equals(expected)
+    assert result["entry"].dtype == bool
+
+
+def test_fusion_supports_weighted_score_and_optional_dimension():
+    config = {
+        "dimensions": {
+            "trend": ["ma20_above"],
+            "momentum": ["macd_bull"],
+            "volume": ["volume_surge"],
+        },
+        "required_dimensions": ["trend", "momentum"],
+        "weights": {"trend": 0.4, "momentum": 0.4, "volume": 0.2},
+        "min_score": 0.8,
+    }
+    result = build_fusion_signals(_bars(), config)
+    assert (result["score"] >= 0).all()
+    assert (result["score"] <= 1).all()
+    assert not (result["entry"] & ~result["dimension_pass"]["trend"]).any()
+    assert not (result["entry"] & ~result["dimension_pass"]["momentum"]).any()
+
+
+def test_fusion_exit_conditions_are_separate_from_entry_conditions():
+    config = {
+        "dimensions": {"trend": ["ma20_above"]},
+        "exit": {"mode": "any", "conditions": ["macd_bear", "ma20_falling"]},
+    }
+    result = build_fusion_signals(_bars(), config)
+    assert result["exit_sig"].equals(
+        result["feature_masks"]["macd_bear"] | result["feature_masks"]["ma20_falling"]
+    )
+
+
+@pytest.mark.parametrize("config", [
+    {},
+    {"dimensions": {"trend": ["unknown_feature"]}},
+    {"dimensions": {"trend": ["macd_bull"]}},
+    {"dimensions": {"trend": ["ma20_above"]}, "min_score": 1.5},
+    {"dimensions": {"trend": ["ma20_above"]}, "weights": {"trend": -1}},
+])
+def test_fusion_rejects_invalid_config(config):
+    with pytest.raises(ValueError):
+        build_fusion_signals(_bars(), config)
+
+
+def test_fusion_signals_do_not_change_when_future_bars_change():
+    bars = _bars(days=5)
+    config = {
+        "dimensions": {
+            "trend": ["ma20_above", "ma20_rising"],
+            "momentum": {"mode": "any", "conditions": ["macd_turn_up", "kdj_turn_up"]},
+        }
+    }
+    original = build_fusion_signals(bars, config)["entry"]
+    changed = bars.copy()
+    changed.loc[80:, ["open", "high", "low", "close", "volume"]] *= 1.2
+    revised = build_fusion_signals(changed, config)["entry"]
+    assert original.iloc[:80].reset_index(drop=True).equals(
+        revised.iloc[:80].reset_index(drop=True)
+    )
+
+def test_fusion_backtest_uses_shared_execution_engine_and_returns_ledger():
+    from stock_analysis.strategy_fusion import run_fusion_backtest
+
+    config = {
+        "dimensions": {"trend": ["ma20_above"]},
+        "required_dimensions": ["trend"],
+        "min_score": 0.0,
+    }
+    result = run_fusion_backtest(
+        _bars(days=6), "123456", config, cash=100000,
+        max_hold_bars=6, intraday_only=True,
+    )
+    assert result["strategy"] == "pattern_fusion"
+    assert result["execution"]["fill_rule"] == "signal_after_bar_close_next_executable_open"
+    assert result["execution"]["cost_model"] == "BOND_COST"
+    assert result["bars"] == 144
+    assert "total_return" in result["metrics"]
+    assert isinstance(result["trades"], list)
+    assert result["equity"]["times"]
+
+def test_stock_linkage_dimension_fails_closed_without_stock_data():
+    config = {
+        "dimensions": {"stock_linkage": ["stock_bond_aligned_up"]},
+    }
+    result = build_fusion_signals(_bars(), config)
+    assert result["stock_linkage_available"] is False
+    assert not result["entry"].any()
+
+
+def test_stock_linkage_uses_only_timestamp_aligned_stock_bars():
+    bars = _bars(days=5)
+    stock = _bars(days=5)
+    config = {
+        "dimensions": {"stock_linkage": ["stock_bond_aligned_up"]},
+    }
+    result = build_fusion_signals(bars, config, stock_bars=stock)
+    assert result["stock_linkage_available"] is True
+    assert result["feature_masks"]["stock_bond_aligned_up"].any()
+
+def test_stock_linkage_does_not_forward_fill_mismatched_timestamps():
+    bars = _bars(days=5)
+    stock = _bars(days=5)
+    stock["datetime"] = stock["datetime"] + pd.Timedelta(minutes=1)
+    config = {
+        "dimensions": {"stock_linkage": ["stock_bond_aligned_up"]},
+    }
+    result = build_fusion_signals(bars, config, stock_bars=stock)
+    assert result["stock_linkage_available"] is True
+    assert not result["entry"].any()
+
+def test_validate_fusion_config_without_market_data():
+    from stock_analysis.strategy_fusion import validate_fusion_config
+
+    config = {
+        "dimensions": {
+            "trend": ["ma20_above", "ma20_rising"],
+            "momentum": {"mode": "any", "conditions": ["macd_turn_up", "kdj_turn_up"]},
+        },
+        "required_dimensions": ["trend", "momentum"],
+        "weights": {"trend": 0.6, "momentum": 0.4},
+        "min_score": 0.7,
+        "exit": {"mode": "any", "conditions": ["macd_bear", "ma20_falling"]},
+    }
+    assert validate_fusion_config(config) is config
+
+
+@pytest.mark.parametrize("config", [
+    {"dimensions": {"trend": ["unknown"]}},
+    {"dimensions": {"trend": ["ma20_above"]}, "required_dimensions": ["momentum"]},
+    {"dimensions": {"trend": ["ma20_above"]}, "weights": {"other": 1}},
+    {"dimensions": {"trend": ["ma20_above"]}, "weights": {"trend": 0}},
+    {"dimensions": {"trend": ["ma20_above"]}, "min_score": float("nan")},
+])
+def test_validate_fusion_config_rejects_invalid_saved_definitions(config):
+    from stock_analysis.strategy_fusion import validate_fusion_config
+
+    with pytest.raises(ValueError):
+        validate_fusion_config(config)
+

@@ -1,0 +1,151 @@
+# 规律质量评价与多维融合策略
+
+## 1. 研究边界
+
+规律发现结果是历史事件统计，不等于交易策略。发现阶段使用的未来 3/6 根 bar 收益为毛收益，不包含交易成本，也不模拟真实成交。MFE/MAE 是信号后窗口内的最高/最低价极值，不代表可成交价格。
+
+策略回测必须使用统一事件驱动执行引擎。信号在当前 bar 收盘后确认，下一可执行 bar 开盘成交；费用、止损、止盈、最长持有和 T+0 日内平仓由回测执行层处理。
+
+## 2. 规律质量指标
+
+候选规律在 evidence 中提供：
+
+- sample_count：去重且持有窗口不重叠的事件数。
+- win_rate_3 / win_rate_6：未来 3/6 根 bar 收益大于零的比例。
+- mean_return_3 / mean_return_6、median_return_6：毛收益均值/中位数。
+- mean_max_favorable_6：未来 6 根 bar 最高价相对信号 bar 收盘价的平均有利波动（MFE）。
+- mean_max_adverse_6：未来 6 根 bar 最低价相对信号 bar 收盘价的平均不利波动（MAE）。
+- average_win_6 / average_loss_6：正收益与负收益事件的平均收益。
+- profit_factor_6：正收益总和 / 负收益绝对值总和；没有负收益样本时返回 null，不用无穷大冒充确定性。
+- payoff_ratio_6：平均盈利 / 平均亏损绝对值。
+- expectancy_6：每次事件平均毛收益。
+
+上述均为发现阶段描述性统计，不能替代按实际成交规则计算的回测收益。
+
+## 3. 跨转债发现稳定性
+
+GET /api/behavior/research/candidates 为每条规律返回 cross_bond_discovery：
+
+- 每只转债、每种规律仅取最新一版发现结果。
+- 以每只转债的 mean_return_6 等权统计，避免事件数多的单券主导总体结果。
+- bond_count 是有有效收益均值的转债数量。
+- positive_bond_ratio 是单券均值为正的转债比例。
+- mean_bond_return_6 / median_bond_return_6 是跨券等权收益均值/中位数。
+
+这只是跨券发现稳定性观察，不是独立样本外验证。单券验证通过仍需在其他转债、其他时间窗口复现。
+
+## 4. 多维规律融合配置
+
+首版支持六个维度：
+
+| 维度 | 可用特征 |
+|---|---|
+| trend | ma20_above、ma20_rising、ma20_falling、ma20_support |
+| momentum | macd_bull、macd_bear、macd_turn_up、kdj_oversold、kdj_turn_up |
+| volume | volume_surge、volume_dry |
+| volatility | range_expand |
+| price_action | ret3_up、ret3_down |
+| stock_linkage | stock_rising、stock_falling、bond_outperforming_stock、bond_outperforming_stock_while_stock_rising、bond_underperforming_stock、stock_bond_aligned_up、stock_bond_divergence |
+
+维度内部支持 all / any；维度之间默认 AND。required_dimensions 指定必须满足的维度；weights 与 min_score 提供额外加权门槛。权重仅影响综合分，不会覆盖 required dimension 的硬条件。
+
+配置示例：
+
+```json
+{
+  "dimensions": {
+    "trend": {"mode": "all", "conditions": ["ma20_above", "ma20_rising"]},
+    "momentum": {"mode": "any", "conditions": ["macd_turn_up", "kdj_turn_up"]},
+    "volume": ["volume_surge"]
+  },
+  "required_dimensions": ["trend", "momentum"],
+  "weights": {"trend": 0.4, "momentum": 0.4, "volume": 0.2},
+  "min_score": 0.8,
+  "exit": {"mode": "any", "conditions": ["macd_bear", "ma20_falling"]}
+}
+```
+
+## 5. 单券融合回测 API
+
+POST /api/strategy/fusion/run
+
+请求示例：
+
+```json
+{
+  "code": "123456",
+  "cash": 100000,
+  "max_hold_bars": 12,
+  "intraday_only": true,
+  "stop_loss": 0.02,
+  "take_profit": 0.03,
+  "config": {
+    "dimensions": {
+      "trend": ["ma20_above", "ma20_rising"],
+      "momentum": {"mode": "any", "conditions": ["macd_turn_up", "kdj_turn_up"]},
+      "volume": ["volume_surge"]
+    },
+    "required_dimensions": ["trend", "momentum"],
+    "weights": {"trend": 0.4, "momentum": 0.4, "volume": 0.2},
+    "min_score": 0.8,
+    "exit": {"mode": "any", "conditions": ["macd_bear", "ma20_falling"]}
+  }
+}
+```
+
+接口读取转债5分钟行情，并尝试读取对应正股5分钟行情；正股特征只按相同时间戳对齐，缺失时正股联动特征全部为 false（fail-closed）。它返回历史回测结果、成交明细、净值曲线、各维度触发次数和正股分钟数据可用性。该接口用于单标的研究；策略持久化和共享资金组合回测见第6节。
+
+## 6. 策略版本与多转债共享资金组合
+
+### 策略定义持久化
+
+- `GET /api/strategy/fusion/definitions`：列出每个策略的最新版本。
+- `GET /api/strategy/fusion/definitions/{strategy_id}?version=N`：读取指定版本；不传版本读取最新版本。
+- `POST /api/strategy/fusion/save`：创建策略或追加一个不可变版本。每次保存保留旧版本，不覆盖历史定义。
+- 版本记录包含策略名称、说明、融合条件、维度权重、评分门槛、退出条件、资金、止损止盈、最长持有bar和执行口径。
+
+### 共享资金组合回测
+
+`POST /api/strategy/fusion/portfolio/run` 请求：
+
+```json
+{
+  "strategy_id": "已保存的策略ID",
+  "version": 1,
+  "codes": ["110001", "110002"],
+  "cash": 100000,
+  "max_positions": 5,
+  "max_position_pct": 0.2,
+  "max_total_exposure": 0.95
+}
+```
+
+组合引擎复用现有 `stock_analysis.portfolio.run_portfolio`，不是把单券收益率相加。全部标的共享同一个现金余额和持仓账本；同时刻的入场信号按成交量强度降序、代码升序分配资金，保证排序可复现；受最大持仓数、单券仓位和总仓位约束。卖出释放的现金可被后续信号使用。退出信号在收盘确认，下一可执行bar开盘执行；止损、止盈、最长持有bar和已有可交易性检查仍在组合执行层处理。若策略设置为日内持有，14:45后不再创建新仓，并在14:45收盘确认日内退出信号，下一可执行bar开盘平仓；若当日后续bar缺失而下一根数据已跨交易日，则按14:45信号bar收盘价（扣滑点）退出，不把日内仓位带入下一交易日；数据末根仍按组合引擎的末端平仓规则处理。
+
+组合结果包括净值、组合绩效、逐券已实现盈亏、交易明细、拒绝入场次数和未平仓持仓。每券收益贡献以初始组合资金为分母，不能把它解释为该券独立账户收益。
+
+组合回测首版限制为最多10只转债，且每只至少60根本地5分钟bar。正股联动仍使用严格时间戳匹配；缺失数据时相应入场条件不成立。
+
+### 成本压力测试
+
+`POST /api/strategy/fusion/cost-stress` 使用同一策略版本、同一组行情和同一组已编译信号，分别按基础成本、1.5倍佣金/滑点、2倍佣金/滑点执行共享资金组合回测。对比组合收益、回撤、夏普、交易数、胜率和买入持有基准。该实验只改变成本，不重新计算信号或优化参数，用来判断策略是否依赖过低的成本假设。
+
+### 固定配置滚动样本外验证
+
+`POST /api/strategy/fusion/walk-forward` 使用已保存的策略版本，在多只转债上执行共享资金组合的滚动测试。参数包括 `strategy_id`、可选 `version`、`codes`、`n_splits`（2~8）和 `initial_history_ratio`（0.3~0.8）。
+
+此首版采用**固定配置**：策略条件和权重在所有测试窗口开始前冻结，不在测试窗口内优化参数。初始历史段用于指标预热和时间切分，后续区间按时间顺序划分为多个独立测试窗口。每个窗口重新以相同初始资金开始组合回测，窗口末端平仓，不把各窗口收益拼成复利曲线。返回每个窗口的收益、回撤、交易数、拒绝入场数，以及正收益窗口比例、平均/中位/最差窗口收益。
+
+这是检验固定规则跨时间稳定性的滚动样本外实验，不等同于“每个训练窗口自动选参”的完整 Walk-forward 优化。未来如增加自动调参，训练参数只能使用对应测试窗口之前的数据，不能回看测试段。
+
+## 7. 验收与后续工作
+
+先执行：
+
+```powershell
+python -m pytest tests/test_behavior_research.py tests/test_strategy_fusion.py tests/test_behavior_research_routes.py tests/test_strategy_lab.py tests/test_fusion_strategy_store.py tests/test_fusion_portfolio.py -q
+cd frontend
+npm run build
+```
+
+后续迭代按顺序补齐：大盘状态过滤与跨市场联动、训练窗口自动选参的严格 Walk-forward、成本压力测试、维度消融实验、实时模拟交易。所有实验必须保存数据截止时间、规则配置、成本参数和代码版本。

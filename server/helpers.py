@@ -15,6 +15,7 @@ from stock_analysis import opening
 from stock_analysis.bonds import fetch_index_daily, fetch_index_kline
 from stock_analysis.config import BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
 from stock_analysis.indicator_cache import get_indicators
+from stock_analysis.performance import timed
 from stock_analysis.signals import build_signals, market_filter
 
 # 证券代码白名单：6 位数字。代码会进入缓存文件名与 akshare 查询，必须先校验再使用
@@ -66,6 +67,7 @@ def index_states(period: str = "daily"):
     return out
 
 
+@timed("chart.payload")
 def chart_payload(df: pd.DataFrame, with_marks=False, period=None, max_bars=800,
                   sig_params_=None, mkt_df: pd.DataFrame | None = None) -> dict:
     """K线图数据。指标/信号先在完整序列上计算（EMA/KDJ 预热正确），
@@ -122,14 +124,20 @@ def chart_payload(df: pd.DataFrame, with_marks=False, period=None, max_bars=800,
     return payload
 
 
-def chart_tail(df: pd.DataFrame) -> dict | None:
+@timed("chart.tail")
+def chart_tail(df: pd.DataFrame, cache_key: str | None = None) -> dict | None:
     """最后一根K线的增量数据（time 格式与 chart_payload 完全一致，前端按字符串比对）。
 
     ma/vwap 末值与 chart_payload 同口径（rolling 均值 / 当日累计成交均价），
     前端 10 秒增量刷新不必重算指标。"""
     if df is None or df.empty:
         return None
-    m, k, r = get_indicators(df, BOND_MINUTE_PARAMS.rsi_period)
+    import os
+    if cache_key and os.environ.get("ENABLE_INCREMENTAL_CHART_INDICATORS", "0") == "1":
+        from stock_analysis.incremental_indicators import get_incremental_indicators
+        m, k, r = get_incremental_indicators(df, cache_key, BOND_MINUTE_PARAMS.rsi_period)
+    else:
+        m, k, r = get_indicators(df, BOND_MINUTE_PARAMS.rsi_period)
     has_time = "datetime" in df.columns
     tcol = "datetime" if has_time else "date"
     fmt = "%m-%d %H:%M" if has_time else "%Y-%m-%d"

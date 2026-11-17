@@ -20,6 +20,7 @@ from . import store
 from .bonds import (comparison_last_ok_age, fetch_comparison,
                     record_spot_prices)
 from .log import get_logger
+from .performance import timed
 from .store import is_trading_day, is_trading_time
 
 log = get_logger("market_sync")
@@ -51,6 +52,7 @@ class MarketTickSync:
             log.info("全市场行情同步线程已启动：交易时段每 %d 秒一轮，追加落 market_tick，"
                      "保留最少 %d 天", SYNC_INTERVAL, store.TICK_RETAIN_DAYS)
 
+    @timed("market.sync_once")
     def sync_once(self) -> int:
         """拉一轮全市场行情并追加落库（写穿 TTL 缓存）。返回落库行数。"""
         df = fetch_comparison(force=True)
@@ -148,7 +150,14 @@ def start_sync() -> None:
 
 
 def status() -> dict:
-    """同步状态（供运维/诊断展示）。"""
-    return {"last_ts": market_sync.last_ts, "last_rows": market_sync.last_rows,
-            "total_rows": market_sync.total_rows, "error": market_sync.error,
-            "interval": SYNC_INTERVAL, "retain_days": store.TICK_RETAIN_DAYS}
+    """同步状态（供运维/诊断展示）；线程存活不等于数据持续落库。"""
+    thread = market_sync._thread
+    return {
+        "thread_alive": bool(thread and thread.is_alive()),
+        "last_ts": market_sync.last_ts,
+        "last_rows": market_sync.last_rows,
+        "total_rows": market_sync.total_rows,
+        "error": market_sync.error,
+        "interval": SYNC_INTERVAL,
+        "retain_days": store.TICK_RETAIN_DAYS,
+    }

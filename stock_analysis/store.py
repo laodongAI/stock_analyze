@@ -17,6 +17,7 @@ import pandas as pd
 
 from . import cache as _cache
 from .log import get_logger
+from .performance import timed
 
 CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data_cache")
 DB_PATH = os.path.join(CACHE_DIR, "store.db")
@@ -192,6 +193,17 @@ def _conn() -> sqlite3.Connection:
         -- 同步线程状态（行情 tick 统计等）：毫秒级读，避免对大表 COUNT(*)
         CREATE TABLE IF NOT EXISTS sync_state(
           name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS fusion_strategy_version(
+          strategy_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          config_json TEXT NOT NULL,
+          execution_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY(strategy_id, version));
+        CREATE INDEX IF NOT EXISTS idx_fusion_strategy_created
+          ON fusion_strategy_version(created_at);
         """)
         _local.conn = conn
     return conn
@@ -391,6 +403,7 @@ def set_industry(stock_code: str, industry: str):
         c.execute("UPDATE universe SET industry=? WHERE stock_code=?", (industry, stock_code))
 
 
+@timed("db.merge_daily")
 def merge_daily(asset: str, code: str, df: pd.DataFrame):
     if df.empty:
         return
@@ -401,6 +414,7 @@ def merge_daily(asset: str, code: str, df: pd.DataFrame):
         c.executemany("INSERT OR REPLACE INTO daily_bar VALUES (?,?,?,?,?,?,?,?)", rows)
 
 
+@timed("db.load_daily")
 def load_daily(asset: str, code: str) -> pd.DataFrame:
     df = pd.read_sql_query(
         "SELECT date,open,close,high,low,volume FROM daily_bar WHERE asset=? AND code=? ORDER BY date",
@@ -411,6 +425,7 @@ def load_daily(asset: str, code: str) -> pd.DataFrame:
     return df
 
 
+@timed("db.merge_minute")
 def merge_minute(asset: str, code: str, period: str, df: pd.DataFrame):
     if df.empty:
         return
@@ -421,6 +436,7 @@ def merge_minute(asset: str, code: str, period: str, df: pd.DataFrame):
         c.executemany("INSERT OR REPLACE INTO minute_bar VALUES (?,?,?,?,?,?,?,?,?)", rows)
 
 
+@timed("db.load_minute")
 def load_minute(asset: str, code: str, period: str) -> pd.DataFrame:
     df = pd.read_sql_query(
         "SELECT dt,open,close,high,low,volume FROM minute_bar WHERE asset=? AND code=? AND period=? ORDER BY dt",
@@ -544,6 +560,7 @@ def status() -> dict:
 TICK_RETAIN_DAYS = 100
 
 
+@timed("db.append_market_tick")
 def append_market_tick(comp: pd.DataFrame) -> int:
     """把一轮全市场比价快照按当前时间戳追加落库（追加模式，不覆盖历史）。
 
@@ -580,6 +597,7 @@ def append_market_tick(comp: pd.DataFrame) -> int:
     return len(rows)
 
 
+@timed("db.load_market_ticks")
 def load_market_ticks(code: str, start: str = "", end: str = "",
                       limit: int = 10000) -> pd.DataFrame:
     """读某只转债的 tick 历史（时间升序）。start/end 为 'YYYY-MM-DD HH:MM:SS' 前缀匹配。
@@ -612,6 +630,81 @@ def prune_market_tick(keep_days: int = TICK_RETAIN_DAYS) -> int:
         return cur.rowcount
 
 
+def save_fusion_strategy(strategy_id: str, name: str, description: str,
+                         config: dict, execution: dict) -> dict:
+    """以不可变版本方式保存融合策略定义，返回新版本号。"""
+    import json as _json
+    now = datetime.now().isoformat(timespec="seconds")
+    with _conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT COALESCE(MAX(version), 0) FROM fusion_strategy_version WHERE strategy_id=?",
+            (strategy_id,),
+        ).fetchone()
+        version = int(row[0]) + 1
+        conn.execute(
+            """INSERT INTO fusion_strategy_version
+               (strategy_id,version,name,description,config_json,execution_json,created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (strategy_id, version, name.strip(), description.strip(),
+             _json.dumps(config, ensure_ascii=False, allow_nan=False),
+             _json.dumps(execution, ensure_ascii=False, allow_nan=False), now),
+        )
+    return {"strategy_id": strategy_id, "version": version, "name": name.strip(),
+            "description": description.strip(), "created_at": now}
+
+
+def list_fusion_strategies(limit: int = 100) -> list[dict]:
+    """每个策略只返回最新版本，按最近更新时间倒序。"""
+    import json as _json
+    rows = _conn().execute(
+        """SELECT v.strategy_id,v.version,v.name,v.description,v.config_json,
+                  v.execution_json,v.created_at
+           FROM fusion_strategy_version v
+           JOIN (SELECT strategy_id,MAX(version) AS version
+                 FROM fusion_strategy_version GROUP BY strategy_id) latest
+             ON latest.strategy_id=v.strategy_id AND latest.version=v.version
+           ORDER BY v.created_at DESC LIMIT ?""",
+        (max(1, min(int(limit), 200)),),
+    ).fetchall()
+    result = []
+    for row in rows:
+        try:
+            result.append({
+                "strategy_id": row[0], "version": row[1], "name": row[2],
+                "description": row[3], "config": _json.loads(row[4]),
+                "execution": _json.loads(row[5]), "updated_at": row[6],
+            })
+        except (TypeError, ValueError):
+            log.warning("融合策略定义JSON损坏 strategy_id=%s version=%s", row[0], row[1])
+    return result
+
+
+def get_fusion_strategy(strategy_id: str, version: int | None = None) -> dict | None:
+    """读取指定版本；version为空时读取最新版本。"""
+    import json as _json
+    if version is None:
+        row = _conn().execute(
+            """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
+               FROM fusion_strategy_version WHERE strategy_id=?
+               ORDER BY version DESC LIMIT 1""", (strategy_id,),
+        ).fetchone()
+    else:
+        row = _conn().execute(
+            """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
+               FROM fusion_strategy_version WHERE strategy_id=? AND version=?""",
+            (strategy_id, int(version)),
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        return {"strategy_id": row[0], "version": row[1], "name": row[2],
+                "description": row[3], "config": _json.loads(row[4]),
+                "execution": _json.loads(row[5]), "created_at": row[6]}
+    except (TypeError, ValueError):
+        raise ValueError("保存的融合策略配置JSON损坏")
+
+
 def save_sync_state(name: str, state: dict):
     """同步线程状态落库（单行 JSON，读方毫秒级）。"""
     import json as _json
@@ -630,6 +723,44 @@ def load_sync_state(name: str) -> dict | None:
         return _json.loads(row[0])
     except ValueError:
         return None
+
+
+@timed("db.market_tick_health")
+def market_tick_health() -> dict:
+    """直接核对 market_tick 实际落库新鲜度；不以线程状态代替数据状态。"""
+    conn = _conn()
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_tick'"
+    ).fetchone()
+    if not exists:
+        return {"available": False, "reason": "market_tick table does not exist"}
+    latest_ts = conn.execute("SELECT MAX(ts) FROM market_tick").fetchone()[0]
+    hour = conn.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT code) FROM market_tick "
+        "WHERE ts >= datetime('now','localtime','-1 hour')"
+    ).fetchone()
+    latest_rows = latest_codes = 0
+    age_seconds = None
+    if latest_ts:
+        latest_rows, latest_codes = conn.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT code) FROM market_tick WHERE ts=?",
+            (latest_ts,),
+        ).fetchone()
+        try:
+            age_seconds = round(
+                (datetime.now() - datetime.fromisoformat(latest_ts)).total_seconds(), 1
+            )
+        except ValueError:
+            pass
+    return {
+        "available": True,
+        "latest_ts": latest_ts,
+        "latest_age_seconds": age_seconds,
+        "latest_snapshot_rows": latest_rows,
+        "latest_snapshot_codes": latest_codes,
+        "last_hour_rows": hour[0],
+        "last_hour_codes": hour[1],
+    }
 
 
 def tick_status() -> dict:

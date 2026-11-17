@@ -17,6 +17,7 @@ from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS,
                    normalize_ohlc, resample_minute_from5, resample_weekly,
                    retry_call)
 from .log import get_logger
+from .performance import timed
 from .store import is_trading_time, ttl as _ttl
 
 log = get_logger("bonds")
@@ -123,6 +124,7 @@ def comparison_last_ok_age() -> float | None:
     return _time.monotonic() - _comp_net_ok_at
 
 
+@timed("market.fetch_comparison")
 def fetch_comparison(force: bool = False) -> pd.DataFrame:
     """东财可转债比价表（全量分页）：溢价率/转股价值/正股行情，一次刷新全市场。
 
@@ -515,6 +517,7 @@ def fetch_bond_daily(code: str) -> pd.DataFrame:
     return store.load_daily("bond", code)
 
 
+@timed("market.fetch_bond_kline")
 def fetch_bond_kline(code: str, period: str) -> pd.DataFrame:
     """转债K线统一入口（累计架构）：
     1/5分钟直抓沉淀（东财分钟仅给近几日，靠逐日累积变厚）；
@@ -587,6 +590,7 @@ def fetch_index_daily(code: str) -> pd.DataFrame:
     return store.load_daily("index", code)
 
 
+@timed("market.fetch_index_kline")
 def fetch_index_kline(code: str, period: str) -> pd.DataFrame:
     """指数K线统一入口（累计架构）：分钟由5分钟重采样；daily 走沉淀；weekly 由沉淀日线聚合。"""
     if period in ("15", "30", "60"):

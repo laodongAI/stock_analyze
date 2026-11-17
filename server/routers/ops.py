@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """系统运维路由（自 ops_api.py 平移）：/api/ops/* 7 端点。仅本机使用。"""
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from ..responses import err
-from stock_analysis import docstore, ops, store
+from stock_analysis import docstore, ops, store, indicator_cache, incremental_indicators, market_sync, performance
 from stock_analysis.log import get_logger
 
 log = get_logger("api.ops")
@@ -121,3 +121,64 @@ def alerts(limit: int = Query(default=100), code: str | None = Query(default=Non
     except Exception as exc:
         log.exception("读取预警历史失败")
         return err(f"读取预警历史失败：{exc}", 500)
+
+
+@bp.get("/api/ops/performance")
+def performance_metrics():
+    """后端性能诊断：API/数据库/指标/图表/同步耗时、缓存与真实 tick 状态。"""
+    import os
+    import psutil
+
+    process = psutil.Process(os.getpid())
+    return {
+        "ok": True,
+        "performance": performance.performance_snapshot(),
+        "indicator_cache": indicator_cache.indicator_cache_info(),
+        "incremental_indicators": incremental_indicators.incremental_indicator_info(),
+        "market_sync": market_sync.status(),
+        "tick_store": store.tick_status(),
+        "tick_database": store.market_tick_health(),
+        "process": {
+            "rss_mb": round(process.memory_info().rss / 1024 / 1024, 1),
+            "threads": process.num_threads(),
+        },
+    }
+
+
+@bp.post("/api/ops/performance/frontend")
+async def ingest_frontend_performance(request: Request):
+    """接收前端低基数性能样本；仅保存耗时与错误标记，不接收业务数据。"""
+    import math
+    import re
+
+    try:
+        payload = await request.json()
+        metrics = payload.get("metrics", []) if isinstance(payload, dict) else []
+        if not isinstance(metrics, list):
+            return err("metrics 必须是数组")
+        accepted = 0
+        for item in metrics[:100]:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            kind = item.get("kind", "timing")
+            value = item.get("value") if kind == "gauge" else item.get("duration_ms")
+            if (not isinstance(name, str) or
+                    not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", name) or
+                    isinstance(value, bool) or
+                    not isinstance(value, (int, float)) or
+                    not math.isfinite(value) or value < 0 or value > 120000):
+                continue
+            if kind == "gauge":
+                performance.record_gauge(f"frontend:{name}", float(value))
+            elif kind == "timing":
+                performance.record_timing(
+                    f"frontend:{name}", float(value), error=bool(item.get("error"))
+                )
+            else:
+                continue
+            accepted += 1
+        return {"ok": True, "accepted": accepted}
+    except Exception as exc:
+        log.warning("接收前端性能样本失败：%s", exc)
+        return err("前端性能样本格式无效")

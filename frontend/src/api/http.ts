@@ -1,5 +1,6 @@
 /** 统一请求层：cookie 鉴权自动携带（同源）、错误形状 {ok:false,error} 判定、401 统一提示。 */
 import { ElMessage } from "element-plus";
+import { recordFrontendTiming } from "@/utils/performance";
 
 export class ApiError extends Error {
   status: number;
@@ -39,26 +40,50 @@ async function handle(r: Response): Promise<unknown> {
   return body;
 }
 
+function metricName(path: string, method: string): string {
+  const pathname = new URL(path, window.location.href).pathname;
+  if (pathname.includes("/api/quad_tail")) return "api.quad_tail";
+  if (pathname.includes("/api/quad")) return "api.quad";
+  if (pathname.includes("/api/sub_chart")) return "api.sub_chart";
+  if (pathname.includes("/api/bonds")) return "api.bonds";
+  if (pathname.includes("/api/backtest")) return "api.backtest";
+  return `api.${method.toLowerCase()}.other`;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const started = performance.now();
+  let failed = false;
+  try {
+    return (await handle(await fetch(path, init))) as T;
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    recordFrontendTiming(metricName(path, init.method ?? "GET"),
+                         performance.now() - started, failed);
+  }
+}
+
 export async function apiGet<T>(path: string): Promise<T> {
-  return (await handle(await fetch(path))) as T;
+  return request<T>(path);
 }
 
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
-  return (await handle(await fetch(path, {
+  return request<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body ?? {}),
-  }))) as T;
+  });
 }
 
 export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
-  return (await handle(await fetch(path, {
+  return request<T>(path, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body ?? {}),
-  }))) as T;
+  });
 }
 
 export async function apiDelete<T>(path: string): Promise<T> {
-  return (await handle(await fetch(path, { method: "DELETE" }))) as T;
+  return request<T>(path, { method: "DELETE" });
 }
