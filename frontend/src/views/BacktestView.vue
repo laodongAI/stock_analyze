@@ -503,7 +503,7 @@ onMounted(async () => {
           <el-option v-for="item in strategies" :key="item.key" :value="item.key"
                      :label="item.name + ' · ' + item.timeframe" />
         </el-select>
-        <el-select v-model="strategyCodes" multiple filterable clearable collapse-tags
+        <el-select v-model="strategyCodes" multiple filterable clearable :multiple-limit="10" collapse-tags
                    :max-collapse-tags="3" collapse-tags-tooltip
                    placeholder="选择转债（支持多选，最多10只）"
                    style="width:420px" :loading="market.loading">
