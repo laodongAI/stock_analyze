@@ -289,8 +289,22 @@ def backtest_portfolio(body: dict = Body(...)):
                 idx_min = fetch_index_kline("000001", period)
             except Exception as exc:
                 log.warning("组合回测：大盘 %s 线获取失败，拐点过滤将降级：%s", period, exc)
-        out = run_portfolio(dfs, p, market_mode, cash, sh, cyb, bpy,
-                            index_min_df=idx_min, entry_mode=entry_mode)
+        max_positions = int(body.get("max_positions", 5))
+        max_position_pct = float(body.get("max_position_pct", 0.20))
+        max_total_exposure = float(body.get("max_total_exposure", 0.95))
+        if not 1 <= max_positions <= min(20, len(dfs)):
+            return err(f"最大持仓数需在1~{min(20, len(dfs))}之间")
+        if not 0.01 <= max_position_pct <= 1:
+            return err("单券仓位上限需在1%~100%之间")
+        if not 0.1 <= max_total_exposure <= 1:
+            return err("组合总仓位上限需在10%~100%之间")
+        out = run_portfolio(
+            dfs, p, market_mode, cash, sh, cyb, bpy,
+            index_min_df=idx_min, entry_mode=entry_mode,
+            max_positions=max_positions,
+            max_position_pct=max_position_pct,
+            max_total_exposure=max_total_exposure,
+        )
         for t in out["trades"]:
             for c in ["entry_time", "exit_time"]:
                 t[c] = str(t[c])
