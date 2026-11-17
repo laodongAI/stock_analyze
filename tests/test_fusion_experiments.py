@@ -154,8 +154,8 @@ def test_regime_dimension_matrix_runs_fixed_oos_cells_with_cost_and_risk_profile
     assert result["cell_count"] == len(calls)
     assert set(result["regimes"]) == {"bull", "sideways", "bear", "high_risk"}
     assert result["cost_multipliers"] == [1.0, 1.5, 2.0]
-    assert {x["risk_profile"] for x in result["cells"]} == {
-        "趋势积极", "震荡均衡", "弱势防守", "高风险保护",
-    }
+    assert {x["risk_profile"] for x in result["cells"]} == {"保守", "均衡", "积极"}
+    assert len(result["cells"]) == len(calls)
+    assert len(result["summaries"]) == 4 * 2 * 3 * 3
     assert all(len(x["codes"]) == 2 for x in result["cells"])
     assert all(x["completed_folds"] == 2 for x in result["summaries"])
