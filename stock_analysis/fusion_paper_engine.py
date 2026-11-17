@@ -427,8 +427,8 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
                 if pnl_ratio >= tp:
                     reason = "止盈触发"
             if reason is None and config:
-                signals = strategy_fusion.build_fusion_signals(work.drop(columns=["_bar_utc"]),
-                                                                 config)
+                signals = strategy_fusion.build_fusion_signals(
+                    completed.drop(columns=["_bar_utc"]), config)
                 if bool(signals["exit_sig"].iloc[-1]):
                     reason = "策略退出信号"
             local_time = bar_at.astimezone()
