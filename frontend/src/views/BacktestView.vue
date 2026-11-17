@@ -30,6 +30,14 @@ const route = useRoute();
 const code = ref(String(route.query.code || ""));
 onMounted(() => {
   if (!code.value && market.currentBond) code.value = market.currentBond;
+  const incoming = String(route.query.codes || "").split(/[,，\\s]+/)
+    .map(v => v.trim()).filter(v => /^\\d{6}$/.test(v)).slice(0, 10);
+  if (incoming.length) {
+    strategyCodes.value = incoming.join(",");
+    portfolioCodes.value = incoming.join(",");
+    mode.value = "lab";
+    if (incoming.length === 1) code.value = incoming[0];
+  }
 });
 const dtDate = ref("");
 const dayPeriod = ref("5");
