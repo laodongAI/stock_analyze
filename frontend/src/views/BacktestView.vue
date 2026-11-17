@@ -63,7 +63,7 @@ interface StrategyRunResult {
 }
 interface FusionResult {
   strategy: string; code: string; bars: number; signal_count: number;
-  stock_linkage_available: boolean; data_range: string[]; note: string;
+  stock_linkage_available: boolean; stock_linkage_match_ratio: number; data_range: string[]; note: string;
   metrics: { total_return: number; max_drawdown: number; sharpe: number;
     trades: number; win_rate: number; profit_factor: number | null };
   execution: { cash: number; stop_loss: number; take_profit: number;
@@ -632,7 +632,7 @@ onMounted(async () => {
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">信号数 / bar数</div><div class="value">{{ fusionResult.signal_count }} / {{ fusionResult.bars }}</div></el-card></el-col>
         </el-row>
         <el-alert type="info" :closable="false" style="margin-bottom:8px">
-          数据范围：{{ fusionResult.data_range[0] }} ~ {{ fusionResult.data_range[1] }}；正股分钟数据：{{ fusionResult.stock_linkage_available ? "可用" : "缺失（正股联动条件不会触发）" }}；成交模型：{{ fusionResult.execution.cost_model }}；{{ fusionResult.note }}
+          数据范围：{{ fusionResult.data_range[0] }} ~ {{ fusionResult.data_range[1] }}；正股分钟数据：{{ fusionResult.stock_linkage_available ? "可用" : "缺失" }}（时间戳匹配率 {{ pct(fusionResult.stock_linkage_match_ratio) }}）；成交模型：{{ fusionResult.execution.cost_model }}；{{ fusionResult.note }}
         </el-alert>
         <h4>各维度触发次数</h4>
         <el-descriptions :column="3" border size="small">
