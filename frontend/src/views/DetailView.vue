@@ -642,7 +642,7 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
         const volume = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 }).format(cd.volume[i] ?? 0);
         const color = close >= open ? "#e76b68" : "#38b879";
         const row = (k: string, v: string, c = "#d7dde5") => `<span style="color:#929eac">${k}</span><b style="color:${c};margin-left:5px">${v}</b>`;
-        return `<div style="min-width:210px;line-height:1.8"><b>${cd.times[i]}</b><div>${row("开",fmt(open))} ${row("高",fmt(high))} ${row("低",fmt(low))} ${row("收",fmt(close),color)}</div><div>${row("涨跌",change == null ? "--" : `${change >= 0 ? "+" : ""}${fmt(change)}`,color)} ${row("涨幅",pct == null ? "--" : `${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(2)}%`,color)}</div><div>${row("成交量",volume)}</div></div>`;
+        return `<div style="min-width:210px;line-height:1.8"><b>${cd.times[i]}</b><div>${row("开",fmt(open))} ${row("高",fmt(high))} ${row("低",fmt(low))} ${row("收",fmt(close),color)}</div><div>${row("涨跌",change == null ? "--" : `${change >= 0 ? "+" : ""}${fmt(change)}`,color)} ${row("涨幅",pct == null ? "--" : `${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(2)}%`,color)} ${row("振幅",previous ? `${(((high-low)/previous)*100).toFixed(2)}%` : "--")}</div><div>${row("成交量",volume)}</div></div>`;
       } },
     grid: grids, xAxis: xAxes, yAxis: yAxes, series: safeSeries,
     dataZoom: [
