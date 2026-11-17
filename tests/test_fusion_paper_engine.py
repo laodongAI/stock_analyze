@@ -237,3 +237,33 @@ def test_matcher_executes_sell_order_on_next_completed_bar(monkeypatch):
         (position["position_id"],)
     ).fetchone()
     assert tuple(position_state) == ("closed",0,10)
+
+
+def test_degradation_monitor_compares_rolling_paper_with_oos_and_deduplicates(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "degrade-demo", 4, "bull", "baseline", "balanced",
+        {"oos_baseline":{"oos_win_rate":0.7,"oos_avg_return_pct":0.01}}, True,
+    )
+    for index in range(5):
+        conn.execute(
+            """INSERT INTO fusion_paper_position
+               (position_id,strategy_id,strategy_version,code,market_regime,variant_key,
+                entry_at,entry_price,quantity,entry_fee,status,exit_at,exit_price,
+                exit_fee,realized_pnl,exit_quantity)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (f"p{index}","degrade-demo",4,"123456","bull","baseline",
+             f"2026-11-17T10:0{index}:00+00:00",100,0,0,"closed",
+             f"2026-11-17T10:1{index}:00+00:00",99,0,-10,10),
+        )
+    conn.commit()
+    first = fusion_paper_engine.evaluate_paper_degradation_once(
+        min_samples=5,window=5)
+    assert first["alerts_count"] == 2
+    assert {item["metric"] for item in first["alerts_created"]} == {
+        "win_rate","avg_return_pct"}
+    second = fusion_paper_engine.evaluate_paper_degradation_once(
+        min_samples=5,window=5)
+    assert second["alerts_count"] == 0
+    alerts = fusion_paper_engine.list_paper_degradation_alerts("degrade-demo")
+    assert len(alerts["alerts"]) == 2
