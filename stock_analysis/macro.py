@@ -364,7 +364,9 @@ def select_bonds(top_n: int = 10, macro: dict | None = None,
     # 不归一会导致 terms_map 全部取不到（评级/债底/强赎判断全部失效）
     df["code"] = df["code"].astype(str).str.zfill(6)
     for col in ("price", "premium", "convert_value", "amount", "stock_chg"):
-        df[col] = pd.to_numeric(df.get(col), errors="coerce")
+        if col not in df.columns:
+            df[col] = np.nan
+        df[col] = pd.to_numeric(df[col], errors="coerce")
     # 价值与流动性是选券基础数据；缺失时不使用横截面中位数伪造完整度。
     df = df[df["price"].notna() & (df["price"] > 0)
             & df["premium"].notna() & df["amount"].notna()].copy()
