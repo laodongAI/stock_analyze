@@ -45,3 +45,16 @@ def test_inspect_database_can_skip_full_count(tmp_path):
     tables = {item["name"]: item for item in result["tables"]}
     assert "row_count" not in tables["market_tick"]
     assert result["count_skipped"] is True
+
+
+def test_query_plan_diagnostics_mark_missing_bar_tables(tmp_path):
+    db = tmp_path / "empty.db"
+    _db(db)
+
+    result = inspect_database(db, count_rows=False)
+
+    assert result["query_plans"]["daily_bar_by_asset_code_order_date"]["available"] is False
+    assert result["query_plans"]["minute_bar_by_asset_code_period_order_dt"]["available"] is False
+    tick_plan = result["query_plans"]["market_tick_by_code_time_range_order_ts"]
+    assert tick_plan["available"] is True
+    assert tick_plan["details"]
