@@ -1178,7 +1178,7 @@ onMounted(async () => {
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">信号数 / bar数</div><div class="value">{{ fusionResult.signal_count }} / {{ fusionResult.bars }}</div></el-card></el-col>
         </el-row>
         <el-alert type="info" :closable="false" style="margin-bottom:8px">
-          数据范围：{{ fusionResult.data_range[0] }} ~ {{ fusionResult.data_range[1] }}；正股分钟数据：{{ fusionResult.stock_linkage_available ? "可用" : "缺失" }}（时间戳匹配率 {{ pct(fusionResult.stock_linkage_match_ratio) }}）；成交模型：{{ fusionResult.execution.cost_model }}；{{ fusionResult.note }}
+          数据范围：{{ fusionResult.data_range[0] }} ~ {{ fusionResult.data_range[1] }}；正股源数据：{{ fusionResult.stock_linkage_available ? "已获取" : "不可用" }}；时间戳匹配率 {{ pct(fusionResult.stock_linkage_data_coverage ?? fusionResult.stock_linkage_match_ratio) }}；缺失 Bar {{ fusionResult.stock_linkage_missing_bars ?? "-" }}；评分范围 {{ fusionResult.score_scope === "optional_dimensions" ? "仅可选维度" : "全部维度" }}；成交模型：{{ fusionResult.execution.cost_model }}；{{ fusionResult.note }}
         </el-alert>
         <h4>各维度触发次数</h4>
         <el-descriptions :column="3" border size="small">
@@ -1195,7 +1195,7 @@ onMounted(async () => {
           <el-table-column prop="reason" label="退出原因" min-width="120" />
         </el-table>
       </template>
-      <el-empty v-else description="选择一只可转债并配置趋势、动量条件后运行融合回测" />
+      <el-empty v-else description="完成规律配置后，先运行单券验证；确认信号逻辑后再保存策略并开展组合与样本外研究" />
     </el-tab-pane>
 
     <!-- ===== 策略库 ===== -->
