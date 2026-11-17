@@ -48,7 +48,21 @@ let renderedSeries = new Set<string>();
 
 function pct(v: number) { return (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%"; }
 
-function render() {
+function render(preserveZoom = false) {
+  // 叠加层/面板配置变化不应重置用户当前的缩放与浏览位置。
+  // 只保留 dataZoom 的范围字段，避免把旧轴索引等结构配置带入新 option。
+  const previousZoom = preserveZoom && chart.value
+    ? (() => {
+        const current = chart.value!.getOption().dataZoom;
+        const list = Array.isArray(current) ? current : current ? [current] : [];
+        return list.slice(0, 2).map((item: Record<string, unknown>) => ({
+          ...(item.start != null ? { start: item.start } : {}),
+          ...(item.end != null ? { end: item.end } : {}),
+          ...(item.startValue != null ? { startValue: item.startValue } : {}),
+          ...(item.endValue != null ? { endValue: item.endValue } : {}),
+        }));
+      })()
+    : [];
   const cd = props.chart;
   if (!cd?.times?.length) return;
   const isMin = (props.mode ?? "candle") === "minute";
@@ -279,9 +293,9 @@ function render() {
     title: titles,
     dataZoom: [
       { type: "inside", xAxisIndex: Array.from({ length: nAxes }, (_, i) => i),
-        start: isMin ? 0 : 35, end: 100 },
+        start: isMin ? 0 : 35, end: 100, throttle: 50, ...(previousZoom[0] ?? {}) },
       { type: "slider", xAxisIndex: Array.from({ length: nAxes }, (_, i) => i),
-        bottom: 0, height: 12 },
+        bottom: 0, height: 12, throttle: 50, ...(previousZoom[1] ?? {}) },
     ],
     series,
   }, false);
@@ -344,14 +358,16 @@ watch(() => [props.chart, props.renderVersion, props.tradeMarks, props.swings, p
     if (!previous) { render(); return; }
     const [nextChart, nextVersion, nextMarks, nextSwings, nextSr, nextPanels, nextMode] = next;
     const [oldChart, oldVersion, oldMarks, oldSwings, oldSr, oldPanels, oldMode] = previous;
-    if (nextVersion !== oldVersion || nextMarks !== oldMarks || nextSr !== oldSr ||
-        nextPanels !== oldPanels || nextMode !== oldMode) {
-      render();
+    if (nextVersion !== oldVersion || nextMode !== oldMode) {
+      // 切换证券/周期/图表模式：使用新数据集的默认视窗。
+      render(false);
+    } else if (nextMarks !== oldMarks || nextSr !== oldSr ||
+               nextPanels !== oldPanels || nextSwings !== oldSwings) {
+      // 叠加层或面板配置变化：重建必要 option，但保留用户当前缩放范围。
+      render(true);
     } else if (nextChart !== oldChart) {
-      // 分时视图的峰谷切片会随 times 派生新数组；尾部增量时保留已有标记层。
+      // 纯尾部行情变化：只更新已有系列，保留当前 dataZoom 状态。
       updateData();
-    } else if (nextSwings !== oldSwings) {
-      render();
     }
   });
 onMounted(() => {
