@@ -153,3 +153,15 @@ def test_paper_position_rejects_non_lot_quantity(monkeypatch):
             "demo", 1, "123456", "bull", "baseline",
             datetime.now(timezone.utc).isoformat(), 100, 15,
         )
+
+
+
+def test_paper_open_cannot_bypass_approval_gate(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    with pytest.raises(ValueError, match="未获批准"):
+        fusion_live.open_paper_position(
+            "demo", 1, "123456", "bull", "baseline",
+            datetime.now(timezone.utc).isoformat(), 100, 10,
+        )
