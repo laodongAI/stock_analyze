@@ -635,6 +635,8 @@ def strategy_fusion_cost_stress(body: dict = Body(default={})):
             return err("成本压力测试至少选择2只可转债")
         execution = definition["execution"]
         cash = float(body.get("cash", execution["cash"]))
+        if not 1000 <= cash <= 100_000_000:
+            return err("组合资金需在1000~1亿元之间")
         p = replace(BOND_MINUTE_PARAMS, stop_loss=float(execution["stop_loss"]),
                     take_profit=float(execution["take_profit"]))
         dfs, overrides, linkage, skipped = {}, {}, {}, []
