@@ -7,7 +7,7 @@ import { apiGet, apiPost } from "@/api/http";
 
 interface ScanState {
   running: boolean; phase: string; total: number; processed: number;
-  candidate_count: number; error_count: number; offset: number;
+  candidate_count: number; error_count: number; insufficient_count: number; offset: number;
   started_at: string | null; finished_at: string | null; error: string | null;
   last_batch: Array<{ code: string; name: string; bars: number; trading_days: number; candidate_count: number }>;
 }
@@ -166,7 +166,8 @@ onUnmounted(() => {
       <div class="scan-meta">
         <span>已处理 {{ count(scan?.processed) }} / {{ count(scan?.total) }}</span>
         <span>发现候选 {{ count(scan?.candidate_count) }}</span>
-        <span>数据异常 {{ count(scan?.error_count) }}</span>
+        <span>数据不足 {{ count(scan?.insufficient_count) }}</span>
+        <span>处理异常 {{ count(scan?.error_count) }}</span>
         <span v-if="scan?.started_at">开始：{{ scan.started_at }}</span>
       </div>
       <el-alert v-if="scan?.error" type="error" :closable="false" :title="scan.error" />
