@@ -26,7 +26,7 @@ FEATURE_DIMENSIONS = {
     "stock_linkage": {
         "stock_rising", "stock_falling", "bond_outperforming_stock",
         "bond_underperforming_stock", "stock_bond_aligned_up",
-        "stock_bond_divergence",
+        "bond_outperforming_stock_while_stock_rising", "stock_bond_divergence",
     },
 }
 
@@ -71,6 +71,7 @@ def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -
         "stock_rising": stock_ret > 0.002,
         "stock_falling": stock_ret < -0.002,
         "bond_outperforming_stock": relative > 0.003,
+        "bond_outperforming_stock_while_stock_rising": (relative > 0.003) & (stock_ret > 0.002),
         "bond_underperforming_stock": relative < -0.01,
         "stock_bond_aligned_up": (stock_ret > 0.002) & (bond_ret > 0.002),
         "stock_bond_divergence": (stock_ret > 0.002) & (bond_ret < -0.002),
