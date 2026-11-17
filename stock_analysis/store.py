@@ -214,7 +214,7 @@ def _conn() -> sqlite3.Connection:
           PRIMARY KEY(strategy_id, version));
         CREATE INDEX IF NOT EXISTS idx_fusion_strategy_created
           ON fusion_strategy_version(created_at);
-        """)
+            """)
         # 向后兼容迁移必须串行执行。不能在事务外先检查再 ALTER：
         # 多个首次连接线程可能同时看到列不存在，后执行者会报 duplicate column。
         # BEGIN IMMEDIATE 在检查前取得 SQLite 写锁；其他进程也必须等待本事务提交，
