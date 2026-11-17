@@ -134,3 +134,14 @@ def test_stock_linkage_uses_only_timestamp_aligned_stock_bars():
     assert result["stock_linkage_available"] is True
     assert result["feature_masks"]["stock_bond_aligned_up"].any()
 
+def test_stock_linkage_does_not_forward_fill_mismatched_timestamps():
+    bars = _bars(days=5)
+    stock = _bars(days=5)
+    stock["datetime"] = stock["datetime"] + pd.Timedelta(minutes=1)
+    config = {
+        "dimensions": {"stock_linkage": ["stock_bond_aligned_up"]},
+    }
+    result = build_fusion_signals(bars, config, stock_bars=stock)
+    assert result["stock_linkage_available"] is True
+    assert not result["entry"].any()
+
