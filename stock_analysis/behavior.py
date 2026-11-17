@@ -97,6 +97,7 @@ class RuleMatch:
     failed_conditions: tuple[str, ...]
     strategy_key: str | None
     priority: int
+    parameter_overrides: Mapping[str, Any]
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -252,6 +253,7 @@ def match_rule(
         failed_conditions=tuple(failed),
         strategy_key=rule.strategy_key,
         priority=rule.priority,
+        parameter_overrides=dict(rule.parameter_overrides),
     )
 
 
@@ -283,10 +285,10 @@ def adapt_strategy(
     current_params: Mapping[str, Mapping[str, Any]],
     policies: Mapping[str, StrategyPolicy],
 ) -> dict:
-    """根据已验证且实时触发的规律生成受边界约束的参数建议，不执行交易。
+    """根据已验证且实时触发的规律生成策略/参数建议，不执行交易。
 
     同一参数被多条规律建议时，按 priority 高者优先；相同优先级按 rule_id 稳定排序。
-    未注册策略、未配置边界、超出边界或非数值参数均拒绝应用。
+    只有策略白名单内且数值落在边界内的参数才会被调整；越界建议直接拒绝。
     """
     candidates = []
     rejected = []
@@ -296,35 +298,74 @@ def adapt_strategy(
         if item.status != "validated":
             rejected.append({"rule_id": item.rule_id, "reason": "规律尚未通过验证"})
             continue
-        # RuleMatch 只携带策略键；具体参数建议从注册表规则传入的策略层策略中管理。
         if not item.strategy_key:
             rejected.append({"rule_id": item.rule_id, "reason": "规律未绑定交易策略"})
             continue
         candidates.append(item)
 
-    # 第一阶段不从自由文本/实时特征推导参数，只输出可执行策略的选择建议。
-    # 参数变更必须由显式 policy/rule override 白名单提供，防止隐式越权。
-    recommendations = {}
+    recommendations: dict[str, dict] = {}
+    claimed_parameters: set[tuple[str, str]] = set()
     applied = []
     for item in sorted(candidates, key=lambda x: (-x.priority, x.rule_id)):
         policy = policies.get(item.strategy_key)
         if policy is None:
             rejected.append({"rule_id": item.rule_id, "reason": "策略未配置参数边界"})
             continue
-        base = dict(current_params.get(item.strategy_key, {}))
-        recommendations.setdefault(item.strategy_key, base)
+        params = recommendations.setdefault(
+            item.strategy_key, dict(current_params.get(item.strategy_key, {}))
+        )
+        changes = {}
+        for name, value in item.parameter_overrides.items():
+            key = (item.strategy_key, name)
+            bounds = policy.parameter_bounds.get(name)
+            if bounds is None:
+                rejected.append({
+                    "rule_id": item.rule_id,
+                    "parameter": name,
+                    "reason": "参数不在策略白名单中",
+                })
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                rejected.append({
+                    "rule_id": item.rule_id,
+                    "parameter": name,
+                    "reason": "自动调整仅接受数值参数",
+                })
+                continue
+            low, high = bounds
+            if not low <= float(value) <= high:
+                rejected.append({
+                    "rule_id": item.rule_id,
+                    "parameter": name,
+                    "reason": f"参数超出允许范围[{low}, {high}]",
+                })
+                continue
+            if key in claimed_parameters:
+                rejected.append({
+                    "rule_id": item.rule_id,
+                    "parameter": name,
+                    "reason": "较高优先级规律已提供该参数建议",
+                })
+                continue
+            claimed_parameters.add(key)
+            if params.get(name) != value:
+                params[name] = value
+                changes[name] = {"from": current_params.get(item.strategy_key, {}).get(name),
+                                 "to": value}
         applied.append({
             "rule_id": item.rule_id,
             "strategy_key": item.strategy_key,
-            "action": "select_strategy",
-            "parameter_changes": {},
-            "note": "策略已匹配；本阶段仅建议启用策略，不自动改写参数",
+            "action": "adjust_parameters" if changes else "select_strategy",
+            "parameter_changes": changes,
         })
 
     return {
         "recommendations": recommendations,
         "applied_rules": applied,
         "rejected_rules": rejected,
-        "auto_parameter_changes": False,
+        "auto_parameter_changes": any(
+            item["parameter_changes"] for item in applied
+        ),
         "requires_backtest": True,
+        "execution_allowed": False,
     }
