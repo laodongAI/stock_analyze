@@ -65,16 +65,24 @@ def start_background_services() -> None:
         log.info("后台服务已启动：含融合策略模拟信号扫描引擎")
     except Exception:
         log.exception("后台服务启动失败，回滚本轮可停止的后台服务")
-        fusion_paper_engine.paper_engine.stop()
-        market_sync.stop_sync()
-        terms.stop_sync_thread()
-        selfopt.stop_review_thread()
-        t0.stop_monitor()
-        engine.stop()
-        trade_manager.stop_monitor()
+        rollback = (
+            fusion_paper_engine.paper_engine.stop(),
+            market_sync.stop_sync(),
+            terms.stop_sync_thread(),
+            selfopt.stop_review_thread(),
+            t0.stop_monitor(),
+            engine.stop(),
+            trade_manager.stop_monitor(),
+        )
         _checkpoint_stop.set()
+        checkpoint_stopped = True
+        if _checkpoint_thread is not None:
+            _checkpoint_thread.join(10.0)
+            checkpoint_stopped = not _checkpoint_thread.is_alive()
+            if checkpoint_stopped:
+                _checkpoint_thread = None
         with _services_lock:
-            _services_started = False
+            _services_started = not (all(rollback) and checkpoint_stopped)
         raise
 
 
