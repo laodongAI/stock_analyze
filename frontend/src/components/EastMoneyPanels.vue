@@ -183,7 +183,7 @@ function render(preserveZoom = false) {
       data: cd.vwap ?? [], showSymbol: false, lineStyle: { width: 1.2, color: "#f5c542" } });
     legendData.push("价格", "均价");
   } else {
-    series.push({ name: "K线", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: candles(cd),
+    series.push({ name: "K线", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: cd.ohlc,
       itemStyle: { color: "#e74c3c", color0: "#27ae60",
                    borderColor: "#e74c3c", borderColor0: "#27ae60" } });
     legendData.push("K线");
@@ -373,14 +373,6 @@ function render(preserveZoom = false) {
   }, false);
 }
 
-// candles 辅助：后端 ohlc 已是 [开,收,低,高]，与 ECharts 蜡烛图
-// [open, close, lowest, highest] 顺序完全一致——绝不能对调后两项
-// （对调会导致最低价>最高价、K线溢出压到副面板并抛 TypeError）
-function candles(cd: { ohlc: number[][] }) {
-  return cd.ohlc.map((o) => [o[0], o[1], o[2], o[3]]);
-}
-
-
 /** 尾部行情更新：只替换现有系列的数据，不重新计算网格、坐标轴、标记和支撑阻力布局。 */
 function updateData() {
   const cd = props.chart;
@@ -397,7 +389,7 @@ function updateData() {
     add("价格", closes);
     add("均价", cd.vwap ?? []);
   } else {
-    add("K线", candles(cd));
+    add("K线", cd.ohlc);
     if (cd.ma?.ma5) add("MA5", cd.ma.ma5);
     if (cd.ma?.ma10) add("MA10", cd.ma.ma10);
     if (cd.ma?.ma20) add("MA20", cd.ma.ma20);
