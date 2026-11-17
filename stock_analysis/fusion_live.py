@@ -70,7 +70,7 @@ def evaluate_live_candidate(snapshot: dict, account: dict, policy: dict,
     code = str(snapshot.get("code", "")).strip()
     if not code:
         raise ValueError("缺少转债代码")
-    as_of = pd_ts = snapshot.get("as_of")
+    as_of = snapshot.get("as_of")
     try:
         stamp = datetime.fromisoformat(str(as_of).replace("Z", "+00:00"))
         now = datetime.now(timezone.utc)
@@ -249,6 +249,13 @@ def open_paper_position(strategy_id: str, version: int, code: str, regime: str,
         raise ValueError("模拟成交数量必须是10张的整数倍")
     if not strategy_id or version < 1 or not code or not regime or not variant_key:
         raise ValueError("模拟持仓的策略、版本、代码、市场状态和组合不能为空")
+    try:
+        datetime.fromisoformat(str(occurred_at).replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("模拟入场时间必须是ISO-8601时间戳") from exc
+    approved = select_approved_variant(strategy_id, version, regime)
+    if not approved or approved["variant_key"] != variant_key:
+        raise ValueError("该市场状态下的规律组合未获批准，禁止模拟开仓")
     conn = store.connect()
     exists = conn.execute(
         "SELECT position_id FROM fusion_paper_position WHERE strategy_id=? AND code=? AND status='open'",
