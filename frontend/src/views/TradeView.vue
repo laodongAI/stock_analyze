@@ -21,12 +21,19 @@ const ratio = ref("1/4");
 const ratioExplicit = ref(false);
 const submitting = ref(false);
 const pickedName = ref("");
+const stoplossEnabled = ref(false);
+const stoplossPct = ref(2);
+const stoplossDirty = ref(false);
 
 const isLive = computed(() => status.value?.mode === "live");
 
 async function loadStatus() {
   try {
     status.value = await apiGet<TradeStatus>("/api/trade/status");
+    if (!stoplossDirty.value) {
+      stoplossEnabled.value = status.value.stoploss_enabled;
+      stoplossPct.value = status.value.stoploss_pct;
+    }
     offline.value = false;
   } catch {
     offline.value = true;   // D4：轮询失败 → 离线态可见 + 禁用下单
@@ -60,8 +67,8 @@ async function toggleMode(checked: boolean) {
   loadStatus();
 }
 
-async function submit(side: "buy" | "sell") {
-  if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请选择转债"); return; }
+async function submit(side: "buy" | "sell", targetCode = code.value, targetName = pickedName.value) {
+  if (!/^\d{6}$/.test(targetCode)) { ElMessage.warning("请选择转债"); return; }
   // D1：下单前实时取状态——拿不到/被占用绝不发单
   try {
     status.value = await apiGet<TradeStatus>("/api/trade/status");
@@ -79,19 +86,19 @@ async function submit(side: "buy" | "sell") {
   try {
     const est = await apiPost<{ price: number | null; num: number | null;
                                 amount: number | null; fee: number | null; basis: string }>(
-      "/api/trade/estimate", { side, code: code.value, ratio: ratio.value });
+      "/api/trade/estimate", { side, code: targetCode, ratio: ratio.value });
     if (est.price != null && est.num != null) {
       estLine = `\n现价 ${est.price.toFixed(3)} × ${est.num} 张 ≈ ${est.amount?.toFixed(0) ?? "?"} 元（费用约 ${est.fee?.toFixed(2) ?? "?"} 元）`;
     }
   } catch { /* 估算失败不阻断（实盘由后端 estimate 再校验） */ }
   const live = isLive.value;
   if (!(await ElMessageBox.confirm(
-      `${live ? "【实盘】" : "【模拟】"}${side === "buy" ? "买入" : "卖出"} ${code.value}，仓位 ${ratio.value}。${estLine}\n确认下单？`,
+      `${live ? "【实盘】" : "【模拟】"}${side === "buy" ? "买入" : "卖出"} ${targetName || targetCode}（${targetCode}），仓位 ${ratio.value}。${estLine}\n确认下单？`,
       "下单确认", { type: live ? "warning" : "info" }).then(() => true).catch(() => false))) return;
   submitting.value = true;   // D2：执行期间按钮锁（全局遮罩由客户端 busy 状态驱动）
   try {
     const d = await apiPost<{ msg: string; ok?: boolean }>("/api/trade/order",
-      { side, code: code.value, ratio: ratio.value, confirm: true });
+      { side, code: targetCode, ratio: ratio.value, confirm: true });
     ElMessage.success(d.msg || "已提交");
   } catch (e) {
     ElMessage.error((e as Error).message);
@@ -108,11 +115,16 @@ async function delPos(p: TradePosition) {
 }
 
 async function saveStoploss() {
-  const slEnabled = (document.querySelector("#slEnabled") as HTMLInputElement)?.checked ?? false;
-  const slPct = parseFloat((document.querySelector("#slPct") as HTMLInputElement)?.value || "2");
-  await apiPost("/api/trade/stoploss", { enabled: slEnabled, pct: slPct });
-  ElMessage.success("止损设置已保存");
-  loadStatus();
+  try {
+    await apiPost("/api/trade/stoploss", {
+      enabled: stoplossEnabled.value, pct: stoplossPct.value,
+    });
+    stoplossDirty.value = false;
+    ElMessage.success("止损设置已保存");
+    await loadStatus();
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
 }
 
 onMounted(() => {
@@ -160,9 +172,10 @@ onMounted(() => {
   <el-card shadow="never" style="margin-bottom:12px">
     <div style="display:flex; gap:12px; align-items:center">
       <span>止损监控（仅提醒）</span>
-      <el-switch id="slEnabled" :model-value="status?.stoploss_enabled ?? false" />
+      <el-switch id="slEnabled" v-model="stoplossEnabled" @change="stoplossDirty = true" />
       <span>亏损超过</span>
-      <el-input-number id="slPct" :model-value="status?.stoploss_pct ?? 2" :step="0.5" size="small" />
+      <el-input-number id="slPct" v-model="stoplossPct" :min="0.1" :max="50" :step="0.5"
+                       size="small" @change="stoplossDirty = true" />
       <span>%</span>
       <el-button size="small" @click="saveStoploss">保存</el-button>
       <el-switch :model-value="status?.mode === 'live'" active-text="实盘"
@@ -193,7 +206,7 @@ onMounted(() => {
     <el-table-column label="操作" width="150">
       <template #default="{ row }">
         <el-button v-if="(row.stale_seconds ?? 0) <= 300 && row.price != null" size="small"
-                   type="warning" plain @click="submit('sell')">卖出</el-button>
+                   type="warning" plain @click="submit('sell', row.code, row.name)">卖出</el-button>
         <el-button size="small" @click="delPos(row)">删除</el-button>
       </template>
     </el-table-column>
