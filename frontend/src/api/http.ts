@@ -51,6 +51,14 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   }))) as T;
 }
 
+export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
+  return (await handle(await fetch(path, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  }))) as T;
+}
+
 export async function apiDelete<T>(path: string): Promise<T> {
   return (await handle(await fetch(path, { method: "DELETE" }))) as T;
 }

@@ -28,8 +28,10 @@ QUAD_MAX_BARS = {"1": 260, "5": 900, "15": 800, "30": 800, "60": 800,
 BARS_PER_YEAR_MIN = {"1": 240 * 252, "5": 48 * 252, "15": 16 * 252,
                      "30": 8 * 252, "60": 4 * 252}
 
-# 共享图表抓取线程池（审计 B16）：池常驻、线程复用；daemon=True 随进程退出
-chart_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="chart")
+# 共享图表抓取线程池（审计 B16）：池常驻、线程复用；daemon=True 随进程退出。
+# 6 workers：quad 现在并行跑 info附加段+market+四图共 6 个 IO 作业（2026-11-17
+# 点击切换提速——info 段曾串行在四图之前，首点新券多付 0.5~1.5s 归因网络等待）
+chart_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="chart")
 
 
 def code_error(code: str) -> str | None:
@@ -124,7 +126,10 @@ def chart_payload(df: pd.DataFrame, with_marks=False, period=None, max_bars=800,
 
 
 def chart_tail(df: pd.DataFrame) -> dict | None:
-    """最后一根K线的增量数据（time 格式与 chart_payload 完全一致，前端按字符串比对）。"""
+    """最后一根K线的增量数据（time 格式与 chart_payload 完全一致，前端按字符串比对）。
+
+    ma/vwap 末值与 chart_payload 同口径（rolling 均值 / 当日累计成交均价），
+    前端 10 秒增量刷新不必重算指标。"""
     if df is None or df.empty:
         return None
     from stock_analysis.indicators import rsi as rsi_fn
@@ -134,10 +139,22 @@ def chart_tail(df: pd.DataFrame) -> dict | None:
     has_time = "datetime" in df.columns
     tcol = "datetime" if has_time else "date"
     fmt = "%m-%d %H:%M" if has_time else "%Y-%m-%d"
-    return {"time": df[tcol].iloc[-1].strftime(fmt),
-            "ohlc": [float(df["open"].iloc[-1]), float(df["close"].iloc[-1]),
-                     float(df["low"].iloc[-1]), float(df["high"].iloc[-1])],
-            "volume": float(df["volume"].iloc[-1]),
-            "macd": {c: round(float(m[c].iloc[-1]), 4) for c in ["dif", "dea", "hist"]},
-            "rsi": None if pd.isna(r.iloc[-1]) else round(float(r.iloc[-1]), 1),
-            "kdj_last": [round(float(k[c].iloc[-1]), 2) for c in ["k", "d", "j"]]}
+    out = {"time": df[tcol].iloc[-1].strftime(fmt),
+           "ohlc": [float(df["open"].iloc[-1]), float(df["close"].iloc[-1]),
+                    float(df["low"].iloc[-1]), float(df["high"].iloc[-1])],
+           "volume": float(df["volume"].iloc[-1]),
+           "macd": {c: round(float(m[c].iloc[-1]), 4) for c in ["dif", "dea", "hist"]},
+           "rsi": None if pd.isna(r.iloc[-1]) else round(float(r.iloc[-1]), 1),
+           "kdj_last": [round(float(k[c].iloc[-1]), 2) for c in ["k", "d", "j"]]}
+    # MA 末值：尾部 n 根收盘均值（= rolling(n).iloc[-1]）
+    for n in (5, 10, 20):
+        if len(df) >= n:
+            out[f"ma{n}"] = round(float(df["close"].iloc[-n:].mean()), 4)
+    # VWAP 末值：最后一根所在交易日的累计成交均价（与 chart_payload 的跨日重置一致）
+    if "date" in df.columns and "volume" in df.columns:
+        day = df["date"].iloc[-1]
+        d = df[df["date"] == day]
+        pv = float((d["close"] * d["volume"].fillna(0)).sum())
+        v = float(d["volume"].fillna(0).sum())
+        out["vwap"] = round(pv / v, 4) if v > 0 else None
+    return out

@@ -11,7 +11,7 @@ import time
 
 from .responses import err  # noqa: F401  (router 统一从这里取响应工具)
 # 仅装配后台线程所需的模块；cache/docstore/macro/strategy_lab 由各使用方自行导入
-from stock_analysis import ops, selfopt, singleton, store, t0, terms
+from stock_analysis import market_sync, ops, selfopt, singleton, store, t0, terms
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.log import get_logger, setup_logging
 from stock_analysis.trading import manager as trade_manager
@@ -52,9 +52,10 @@ def start_background_services() -> None:
     terms.start_sync_thread()      # 条款层数据每日同步
     selfopt.start_review_thread()  # T+0 变体自我优化：每日收盘复盘+滚动评分
     t0.start_monitor(engine.push)  # T+0 拐点监控
+    market_sync.start_sync()       # 全市场行情 10 秒同步（追加落 market_tick，写穿 TTL 缓存）
     engine.start()
     trade_manager.start_monitor(engine.push)
-    log.info("后台服务已启动：服务巡检 / 预警扫描 / 持仓止损监控 / 条款同步 / T+0 监控 / 自我优化")
+    log.info("后台服务已启动：服务巡检 / 预警扫描 / 持仓止损监控 / 条款同步 / T+0 监控 / 自我优化 / 10秒行情同步")
 
 
 def main() -> None:

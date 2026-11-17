@@ -9,6 +9,8 @@ import type { AlertItem, BondRow } from "@/api/types";
 import { usePolling } from "@/composables/usePolling";
 import { useFavBonds } from "@/composables/useFavBonds";
 import PctText from "@/components/PctText.vue";
+import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
+import { alertAlive, alertSide, alertTagType } from "@/utils/alertKind";
 
 const router = useRouter();
 /** 自选（跨页共享）：全市场表星标列加/删自选，与图表页同一状态。 */
@@ -72,8 +74,64 @@ async function loadPulse() {
 }
 
 const kinds = computed(() => [...new Set(alerts.value.map((a) => a.kind))]);
-const filtered = computed(() =>
-  filterKind.value ? otherAlerts.value.filter((a) => a.kind === filterKind.value) : otherAlerts.value);
+
+// ---- 有效期过滤（用户建议 2026-11-17 #3）：短周期预警 30 分钟、日线/联动类 24 小时 ----
+const hideExpired = ref(true);
+const aliveCount = computed(() => otherAlerts.value.filter(alertAlive).length);
+const filtered = computed(() => {
+  const rows = filterKind.value
+    ? otherAlerts.value.filter((a) => a.kind === filterKind.value)
+    : otherAlerts.value;
+  return hideExpired.value ? rows.filter(alertAlive) : rows;
+});
+
+// ---- 行背景色（用户建议 #4）：买入淡红底/卖出淡绿底/其余淡灰底，tag 仍带语义色 ----
+function alertRowClass({ row }: { row: AlertItem }): string {
+  const s = alertSide(row.kind);
+  return s === "buy" ? "row-buy" : s === "sell" ? "row-sell" : "row-neutral";
+}
+
+// ---- 右侧K线快览（用户建议 #2）：表格「看图」不跳页，右侧展开四联图主图 ----
+const sidePeriods = [
+  { v: "1", label: "1分" }, { v: "5", label: "5分" }, { v: "15", label: "15分" },
+  { v: "30", label: "30分" }, { v: "60", label: "60分" },
+  { v: "daily", label: "日" }, { v: "weekly", label: "周" },
+];
+const sideCode = ref("");
+const sidePeriod = ref("15");
+const sideLoading = ref(false);
+interface SideQuad {
+  info: { bond_name: string | null; bond_price: number | null; bond_chg: number | null;
+          premium: number | null };
+  charts: { bond?: { times: string[]; ohlc: number[][]; volume: number[];
+                     macd: { dif: number[]; dea: number[]; hist: number[] } } };
+}
+const sideQuad = ref<SideQuad | null>(null);
+
+async function loadSideQuad() {
+  if (!sideCode.value) return;
+  sideLoading.value = true;
+  try {
+    // 走 /api/quad 响应缓存（SWR）：重复打开秒出；周期切换由服务端缓存承接
+    sideQuad.value = await apiGet<SideQuad>(
+      `/api/quad?code=${sideCode.value}&period=${sidePeriod.value}`);
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  } finally {
+    sideLoading.value = false;
+  }
+}
+function openSideChart(code: string) {
+  if (sideCode.value === code) return;   // 已在展示：不重复加载
+  sideCode.value = code;
+  sideQuad.value = null;
+  void loadSideQuad();
+}
+function closeSideChart() {
+  sideCode.value = "";
+  sideQuad.value = null;
+}
+watch(sidePeriod, () => { if (sideCode.value) void loadSideQuad(); });
 
 // ---- 全市场表：服务端分页 + 排序 + 过滤（/api/bonds?rows&total 契约）----
 const tableRows = ref<BondRow[]>([]);
@@ -161,11 +219,9 @@ async function runScan() {
   setTimeout(loadOverview, 3000);
 }
 
-// ---- 预警分级配色（UX 清单：T+0 买卖点橙、形态信号灰；止损已置顶红条带）----
-/** 按预警类型返回 el-tag 语义色：T+0 相关橙（warning），其余灰（info）。 */
-function alertTagKind(kind: string): "warning" | "info" {
-  return kind.includes("T+0") ? "warning" : "info";
-}
+// ---- 预警分级配色（用户 2026-11-17：买入/卖出预警分色；止损已置顶红条带）----
+/** 买入预警红、卖出预警绿（A股口径），T+0 中性橙、其余灰——分类器与图表页共用。 */
+const alertTagKind = alertTagType;
 
 const homeTab = ref("alerts");             // 当前页签（alerts=预警流 / bonds=全市场 / fav=自选）
 
@@ -219,7 +275,7 @@ function onKey(e: KeyboardEvent) {
     selIdx.value = Math.max(selIdx.value - 1, 0);
     applyRowHighlight();
   } else if (e.key === "Enter" && rows[selIdx.value]) {
-    gotoChart(rows[selIdx.value].code);   // Enter 直达选中预警的看图
+    openSideChart(rows[selIdx.value].code);   // Enter 右侧展开选中预警的K线
   } else return;
   e.preventDefault();
 }
@@ -248,6 +304,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>
+  <div class="home-split">
+  <div class="home-main">
   <!-- 盯盘首屏：三行动卡（止损时红色高亮） -->
   <el-row :gutter="12">
     <el-col :span="8">
@@ -292,15 +350,26 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
   <el-tabs v-model="homeTab" style="margin-top:4px">
     <el-tab-pane label="预警流" name="alerts">
-      <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px">
+      <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px; flex-wrap:wrap">
         <el-select v-model="filterKind" placeholder="全部分类" size="small" style="width:180px" clearable>
           <el-option v-for="o in kindsOptions" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
-        <span class="hint">{{ alerts.length }} 条 · 分类随预警自动生成</span>
+        <!-- 有效期过滤（用户建议 #3）：短线30分/日线类24小时自动过期，默认隐藏 -->
+        <el-switch v-model="hideExpired" active-text="隐藏过期" inline-prompt size="small" />
+        <span class="hint">{{ hideExpired ? `${aliveCount}/${otherAlerts.length}` : alerts.length }} 条
+          · <span style="color:#e74c3c">红=买入</span> · <span style="color:#27ae60">绿=卖出</span>
+          · 短线信号30分过期，日线/联动类保留一天</span>
       </div>
       <el-table ref="alertTable" :data="filtered" size="small" highlight-current-row
-                empty-text="暂无预警：盘后不自动扫描，可点上方按钮手动扫描（J/K 键可选行，Enter 看图）"
+                :row-class-name="alertRowClass"
+                empty-text="暂无预警：盘后不自动扫描，可点上方按钮手动扫描（J/K 键可选行，Enter 右侧看图）"
                 @current-change="(row: AlertItem) => row && (selIdx = filtered.indexOf(row))">
+        <el-table-column label="自选" width="44" align="center">
+          <template #default="{ row }">
+            <span class="fav-col" :class="{ on: isFav(row.code) }" title="加自选/移出自选"
+                  @click.stop="toggleFav(row.code)">{{ isFav(row.code) ? "★" : "☆" }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="time" label="时间" width="90" />
         <el-table-column prop="code" label="代码" width="80" />
         <el-table-column prop="name" label="名称" width="110" />
@@ -312,7 +381,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-table-column prop="detail" label="详情" min-width="280" show-overflow-tooltip />
         <el-table-column label="操作" width="140">
           <template #default="{ row }">
-            <el-button size="small" @click="gotoChart(row.code)">看图</el-button>
+            <el-button size="small" @click="openSideChart(row.code)">看图</el-button>
             <el-button size="small" type="primary" plain @click="gotoSell(row.code, row.name)">下单</el-button>
           </template>
         </el-table-column>
@@ -349,7 +418,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-checkbox v-model="fDelist" size="small">退市警告</el-checkbox>
         <el-button size="small" @click="resetFilters">重置</el-button>
       </div>
-  <el-table :data="tableRows" size="small" @row-click="(b: BondRow) => gotoChart(b.code)"
+  <el-table :data="tableRows" size="small" @row-click="(b: BondRow) => openSideChart(b.code)"
             @sort-change="onSortChange">
     <el-table-column label="自选" width="44" align="center">
       <template #default="{ row }">
@@ -398,7 +467,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         ③ 图表页侧栏列表行首 ☆。加完后本页自动出现。
       </div>
       <el-table v-else :data="favRows" size="small" v-loading="favLoading"
-                @row-click="(b: BondRow) => gotoChart(b.code)">
+                @row-click="(b: BondRow) => openSideChart(b.code)">
         <el-table-column label="删" width="44" align="center">
           <template #default="{ row }">
             <span class="fav-col on" title="移出自选"
@@ -426,12 +495,34 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         </el-table-column>
         <el-table-column label="操作" min-width="100">
           <template #default="{ row }">
-            <el-button size="small" type="primary" plain @click="gotoChart(row.code)">看图</el-button>
+            <el-button size="small" type="primary" plain @click="openSideChart(row.code)">看图</el-button>
           </template>
         </el-table-column>
       </el-table>
     </el-tab-pane>
   </el-tabs>
+  </div>
+
+  <!-- 右侧K线快览（用户建议 #2）：表格点「看图」原地展开，不离开预警中心；
+       完整四图仍可一键跳图表详情页 -->
+  <el-card v-if="sideCode" class="side-chart" shadow="never" v-loading="sideLoading">
+    <div class="sc-head">
+      <b class="sc-name">{{ sideQuad?.info?.bond_name || sideCode }}</b>
+      <span class="sc-code">{{ sideCode }}</span>
+      <span class="sc-price">{{ sideQuad?.info?.bond_price != null
+        ? sideQuad.info.bond_price.toFixed(3) : "-" }}</span>
+      <PctText :value="sideQuad?.info?.bond_chg ?? null" />
+      <el-radio-group v-model="sidePeriod" size="small" class="sc-periods">
+        <el-radio-button v-for="p in sidePeriods" :key="p.v" :value="p.v">{{ p.label }}</el-radio-button>
+      </el-radio-group>
+      <el-button size="small" text type="primary" @click="gotoChart(sideCode)">完整图表</el-button>
+      <el-button size="small" text @click="closeSideChart">✕ 收起</el-button>
+    </div>
+    <div class="sc-body">
+      <EastMoneyPanels :chart="sideQuad?.charts?.bond" />
+    </div>
+  </el-card>
+  </div>
 </template>
 
 <style scoped>
@@ -440,6 +531,28 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .sub { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 4px; }
 .hint { font-size: 12px; color: var(--el-text-color-secondary); }
 .err { font-size: 12px; color: var(--el-color-danger); }
+/* 分栏布局：左=预警中心主区，右=K线快览（sticky 跟随滚动） */
+.home-split { display: flex; gap: 12px; align-items: flex-start; }
+.home-main { flex: 1; min-width: 0; }
+.side-chart { width: 46%; min-width: 420px; max-width: 820px; flex-shrink: 0;
+  position: sticky; top: 12px; height: calc(100vh - 130px);
+  display: flex; flex-direction: column; }
+.side-chart :deep(.el-card__body) { flex: 1; min-height: 0; padding: 6px;
+  display: flex; flex-direction: column; }
+.sc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 2px 4px 6px; flex-shrink: 0; }
+.sc-name { font-size: 14px; }
+.sc-code { font-size: 12px; color: var(--el-text-color-secondary); }
+.sc-price { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sc-periods { margin-left: auto; }
+.sc-body { flex: 1; min-height: 0; }
+/* 预警流行背景色（用户建议 #4）：买入淡红/卖出淡绿/其余淡灰，hover 加深 */
+:deep(.el-table .row-buy td.el-table__td) { background: rgba(231, 76, 60, 0.07); }
+:deep(.el-table .row-sell td.el-table__td) { background: rgba(39, 174, 96, 0.07); }
+:deep(.el-table .row-neutral td.el-table__td) { background: rgba(148, 163, 184, 0.05); }
+:deep(.el-table .row-buy:hover > td.el-table__td) { background: rgba(231, 76, 60, 0.16); }
+:deep(.el-table .row-sell:hover > td.el-table__td) { background: rgba(39, 174, 96, 0.16); }
+:deep(.el-table .row-neutral:hover > td.el-table__td) { background: rgba(148, 163, 184, 0.12); }
 /* 全市场表自选星标列：金色实心=已自选 */
 .fav-col { cursor: pointer; font-size: 14px; color: var(--el-text-color-placeholder);
   user-select: none; }

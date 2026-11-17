@@ -97,24 +97,43 @@ def velocity_pct(code: str, minutes: int = 1):
     return round((now_prices[code] / past - 1) * 100, 3)
 
 
+def record_spot_prices(prices: dict) -> None:
+    """外部喂一份 {code: 现价} 快照进涨速历史（10 秒同步线程用，
+    让 velocity_pct 的粒度从「新浪快照 15s」提到「同步线程 10s」）。"""
+    if prices:
+        _spot_history.append((time.time(), dict(prices)))
+
+
 # 最近一次成功比价表（进程内）：网络失败时回退，避免每次 TTL 过期重付
 # 整轮 7 页 × 多镜像重试风暴（实测 RemoteDisconnected 时 5s+/次，quad 延迟元凶）
 _last_good_comp = None
 _last_good_comp_at = 0.0
+# 最近一次「真实网络成功」的单调时钟：10 秒同步线程据此判断本轮结果是否新鲜，
+# 降级副本（陈旧几分钟）不追加进 market_tick，避免同一份旧数据反复落库
+_comp_net_ok_at = 0.0
 # 失败副本最大可服时限：超过后宁可抛错也不给太陈旧的数据
 _STALE_COMP_MAX_SEC = 600.0
 
 
-def fetch_comparison() -> pd.DataFrame:
+def comparison_last_ok_age() -> float | None:
+    """比价表距上次真实网络成功的秒数；进程内从未成功过返回 None。"""
+    import time as _time
+    if _comp_net_ok_at <= 0:
+        return None
+    return _time.monotonic() - _comp_net_ok_at
+
+
+def fetch_comparison(force: bool = False) -> pd.DataFrame:
     """东财可转债比价表（全量分页）：溢价率/转股价值/正股行情，一次刷新全市场。
 
     失败降级链（性能优化 2026-11-16）：最近成功副本（≤10 分钟）→ 本地快照 → 抛错。
+    force=True（10 秒同步线程）：跳过 TTL 直接真实抓取并写穿缓存，普通读者无感。
     """
     import time as _time
 
     def _fetch():
-        global _last_good_comp, _last_good_comp_at
-        if not is_trading_time():
+        global _last_good_comp, _last_good_comp_at, _comp_net_ok_at
+        if not is_trading_time() and not force:
             local = _local_comparison()
             if not local.empty:
                 return local
@@ -150,6 +169,7 @@ def fetch_comparison() -> pd.DataFrame:
         store.save_universe(df)
         store.save_snapshot("bond_comparison", df)
         _last_good_comp, _last_good_comp_at = df, _time.monotonic()
+        _comp_net_ok_at = _time.monotonic()
         return df
 
     def _fetch_with_fallback():
@@ -168,7 +188,7 @@ def fetch_comparison() -> pd.DataFrame:
                 return local
             raise
 
-    return _ttl("bond_comparison", COMPARISON_TTL, _fetch_with_fallback)
+    return _ttl("bond_comparison", COMPARISON_TTL, _fetch_with_fallback, force=force)
 
 
 def _index_secid(code: str) -> str:

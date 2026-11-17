@@ -36,13 +36,15 @@ log = get_logger("store")
 GATE_TIMEOUT = 20.0
 
 
-def ttl(key: str, seconds: float, fn):
+def ttl(key: str, seconds: float, fn, force: bool = False):
     """带过期的取数：L1 内存命中直接返回，否则调用 fn 取数并写回 L1 + L2(Redis)。
 
     参数:
         key: 缓存键名，需在全局唯一（如 bond_spot / comparison）。
         seconds: 过期秒数。
         fn: 无参取数函数，仅在缓存未命中时执行。
+        force: True 时跳过 L1/Redis 读（必真实取数），但仍走单飞门闩并写穿两层缓存
+               ——10 秒同步线程用它驱动全市场行情，普通读者继续吃缓存（stale-while-revalidate）。
     返回:
         fn 的返回值，或缓存中的值。
     异常:
@@ -50,30 +52,33 @@ def ttl(key: str, seconds: float, fn):
     """
     # 第一层：进程内缓存，避免任何序列化与网络开销
     now = time.time()
+    if not force:
+        with _ttl_lock:
+            hit = _ttl_cache.get(key)
+            if hit and now - hit[0] < seconds:
+                return hit[1]
     with _ttl_lock:
-        hit = _ttl_cache.get(key)
-        if hit and now - hit[0] < seconds:
-            return hit[1]
         gate = _inflight.setdefault(key, threading.Lock())
     if not gate.acquire(timeout=GATE_TIMEOUT):
         # 同 key 并发只放一个进来；等锁超时说明持有者取数异常缓慢，快速失败而非挂死请求
         raise TimeoutError(f"缓存键 {key} 正在被其它请求刷新，等待 {GATE_TIMEOUT:.0f}s 超时")
     try:  # 等锁期间别人可能已回填
-        with _ttl_lock:
-            hit = _ttl_cache.get(key)
-            if hit and time.time() - hit[0] < seconds:
-                return hit[1]
-        # 第二层：Redis，仅在 L1 未命中时尝试（例如服务刚重启）
-        cached = _cache.cache_get(key)
-        if cached is not _cache.MISS:
+        if not force:
             with _ttl_lock:
-                _ttl_cache[key] = (time.time(), cached)
-            return cached
+                hit = _ttl_cache.get(key)
+                if hit and time.time() - hit[0] < seconds:
+                    return hit[1]
+            # 第二层：Redis，仅在 L1 未命中时尝试（例如服务刚重启）
+            cached = _cache.cache_get(key)
+            if cached is not _cache.MISS:
+                with _ttl_lock:
+                    _ttl_cache[key] = (time.time(), cached)
+                return cached
         # 两层都未命中：执行真实取数，并回写两层缓存（命中/回填不记日志：高频路径，避免刷屏）
         val = fn()
         with _ttl_lock:
             _ttl_cache[key] = (time.time(), val)
-        _cache.cache_set(key, val, seconds)
+        _cache.cache_set(key, val, max(seconds, 1))
         return val
     finally:
         gate.release()
@@ -107,6 +112,14 @@ def ttl_age(key: str) -> float | None:
         if hit:
             return round(time.time() - hit[0], 1)
     return None
+
+
+def ttl_put(key: str, val, seconds: float = 60):
+    """直接回写缓存（不过取数）：quad SWR 后台重建完成后的回写口，
+    写 L1 + L2（与 ttl() 的回写路径同构）。"""
+    with _ttl_lock:
+        _ttl_cache[key] = (time.time(), val)
+    _cache.cache_set(key, val, max(seconds, 1))
 
 
 def is_trading_time(now: datetime | None = None) -> bool:
@@ -155,6 +168,19 @@ def _conn() -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS fetch_log(key TEXT PRIMARY KEY, last_date TEXT);
         CREATE TABLE IF NOT EXISTS snapshot(
           name TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
+        -- 全市场行情逐次追加（用户 2026-11-17）：交易时段每 10 秒一轮全量快照，
+        -- 带同步时间戳只增不改（追加模式）；(ts,code) 主键保证同秒幂等。
+        CREATE TABLE IF NOT EXISTS market_tick(
+          ts TEXT NOT NULL, code TEXT NOT NULL, name TEXT,
+          price REAL, chg_pct REAL, open REAL, high REAL, low REAL,
+          volume REAL, amount REAL, premium REAL, convert_value REAL,
+          convert_price REAL, stock_code TEXT, stock_price REAL, stock_chg REAL,
+          PRIMARY KEY(ts, code));
+        CREATE INDEX IF NOT EXISTS idx_tick_ts ON market_tick(ts);
+        CREATE INDEX IF NOT EXISTS idx_tick_code_ts ON market_tick(code, ts);
+        -- 同步线程状态（行情 tick 统计等）：毫秒级读，避免对大表 COUNT(*)
+        CREATE TABLE IF NOT EXISTS sync_state(
+          name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL);
         """)
         _local.conn = conn
     return conn
@@ -443,6 +469,109 @@ def status() -> dict:
            "sectors": q("SELECT COUNT(DISTINCT code) FROM daily_bar WHERE asset='sector'"),
            "daily_bars": q("SELECT COUNT(*) FROM daily_bar"),
            "minute_bars": q("SELECT COUNT(*) FROM minute_bar"),
-           "db_mb": round(os.path.getsize(DB_PATH) / 1e6, 1) if os.path.exists(DB_PATH) else 0}
+           "db_mb": round(os.path.getsize(DB_PATH) / 1e6, 1) if os.path.exists(DB_PATH) else 0,
+           **tick_status()}
     _status_cache = (now, out)
     return out
+
+
+# ---------------- 全市场行情 tick（10 秒同步追加，用户 2026-11-17） ----------------
+# 保留期下限：更早的数据允许清理（保证「最少保留 100 天」），调大可永久保留
+TICK_RETAIN_DAYS = 100
+
+
+def append_market_tick(comp: pd.DataFrame) -> int:
+    """把一轮全市场比价快照按当前时间戳追加落库（追加模式，不覆盖历史）。
+
+    参数:
+        comp: fetch_comparison 的结果（东财比价表，全市场转债 + 正股行情）。
+    返回:
+        实际落库行数。
+    """
+    if comp is None or comp.empty:
+        return 0
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cols = ["code", "name", "price", "chg_pct", "open", "high", "low", "volume",
+            "amount", "premium", "convert_value", "convert_price",
+            "stock_code", "stock_price", "stock_chg"]
+    rows = []
+    for _, r in comp.iterrows():
+        vals = []
+        for col in cols:
+            v = r.get(col)
+            if col in ("code", "name", "stock_code"):
+                vals.append(None if pd.isna(v) else str(v))
+            else:
+                vals.append(None if pd.isna(v) else float(v))
+        code = (vals[0] or "").strip()
+        if not code:
+            continue
+        vals[0] = code.zfill(6)      # code 统一 6 位（与全市场表口径一致）
+        rows.append([ts] + vals)
+    with _conn() as c:
+        c.executemany(
+            "INSERT OR REPLACE INTO market_tick(ts,code,name,price,chg_pct,open,high,low,"
+            "volume,amount,premium,convert_value,convert_price,stock_code,stock_price,stock_chg) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
+def load_market_ticks(code: str, start: str = "", end: str = "",
+                      limit: int = 10000) -> pd.DataFrame:
+    """读某只转债的 tick 历史（时间升序）。start/end 为 'YYYY-MM-DD HH:MM:SS' 前缀匹配。
+
+    供后续研究/复盘用：根据时间戳区间取数，不做全表扫描（idx_tick_code_ts 命中）。
+    """
+    sql = "SELECT ts,price,chg_pct,volume,amount,premium,convert_value,stock_chg " \
+          "FROM market_tick WHERE code=?"
+    args: list = [str(code).zfill(6)]
+    if start:
+        sql += " AND ts>=?"
+        args.append(start)
+    if end:
+        sql += " AND ts<=?"
+        args.append(end)
+    sql += " ORDER BY ts LIMIT ?"
+    args.append(max(1, int(limit)))
+    return pd.read_sql_query(sql, _conn(), params=args)
+
+
+def prune_market_tick(keep_days: int = TICK_RETAIN_DAYS) -> int:
+    """清理保留期之外的 tick（默认仅删 100 天前的数据——「最少保留 100 天」的上界动作）。
+
+    每天最多调用一次（同步线程的非交易时段分支负责调度）。
+    返回删除行数。
+    """
+    cutoff = (datetime.now() - timedelta(days=int(keep_days))).strftime("%Y-%m-%d %H:%M:%S")
+    with _conn() as c:
+        cur = c.execute("DELETE FROM market_tick WHERE ts < ?", (cutoff,))
+        return cur.rowcount
+
+
+def save_sync_state(name: str, state: dict):
+    """同步线程状态落库（单行 JSON，读方毫秒级）。"""
+    import json as _json
+    with _conn() as c:
+        c.execute("INSERT OR REPLACE INTO sync_state VALUES (?,?,?)",
+                  (name, _json.dumps(state, ensure_ascii=False),
+                   datetime.now().isoformat(timespec="seconds")))
+
+
+def load_sync_state(name: str) -> dict | None:
+    import json as _json
+    row = _conn().execute("SELECT state FROM sync_state WHERE name=?", (name,)).fetchone()
+    if not row:
+        return None
+    try:
+        return _json.loads(row[0])
+    except ValueError:
+        return None
+
+
+def tick_status() -> dict:
+    """tick 同步状态（/api/overview 的 store 字段展示；读 sync_state 单行，不打大表）。"""
+    st = load_sync_state("market_tick") or {}
+    return {"tick_last_ts": st.get("last_ts"),
+            "tick_last_rows": st.get("last_rows", 0),
+            "tick_total_rows": st.get("total_rows", 0),
+            "tick_retain_days": TICK_RETAIN_DAYS}

@@ -12,6 +12,7 @@ import BondPicker from "@/components/BondPicker.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
 import type { SRLine } from "@/components/EastMoneyPanels.vue";
 import { useFavBonds } from "@/composables/useFavBonds";
+import { alertColor } from "@/utils/alertKind";
 import { findSwingsFromOhlc, paramsForPeriod,
          pickTopNSupportResistanceWithPeriod,
          type SwingPoint, type SupportResistance } from "@/utils/swing";
@@ -45,7 +46,8 @@ interface Attribution {
 interface QuadResp {
   info: { bond_name: string | null; stock_code: string | null; stock_name: string | null;
           premium: number | null; convert_value: number | null; convert_price: number | null;
-          stock_chg: number | null; bond_chg: number | null; bond_price: number | null;
+          stock_chg: number | null; stock_price: number | null;
+          bond_chg: number | null; bond_price: number | null;
           sector: string | null; sector_chg5: number | null; attribution?: Attribution };
   charts: Record<string, ChartData>;
   errors: Record<string, string>;
@@ -54,12 +56,145 @@ interface QuadResp {
 }
 const quad = ref<QuadResp | null>(null);
 
+// ---- 10 秒增量刷新（用户 2026-11-17）：/api/quad_tail 只回每图最后一根K线+现价 ----
+/** quad_tail 单图增量（chart_tail 口径；ma/vwap 为末值标量）。 */
+interface TailChart {
+  time: string; ohlc: number[]; volume: number;
+  macd: { dif: number; dea: number; hist: number };
+  rsi: number | null; kdj_last?: number[];
+  ma5?: number; ma10?: number; ma20?: number; vwap?: number | null;
+}
+interface TailResp {
+  info: { bond_price: number | null; bond_chg: number | null;
+          stock_price: number | null; stock_chg: number | null };
+  charts: Record<string, TailChart | null>;
+  trading: boolean;
+}
+
+/** 把增量末根合并进已有图数据（原地改数组 → EastMoneyPanels 深度 watch 自动重渲）：
+ *  时间相同 → 覆盖末根（进行中 bar 持续刷新）；时间更新 → 追加一根；更旧 → 忽略。
+ *  追加时缺值沿用旧末值，保证各指标数组与 times 等长。 */
+function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean {
+  if (!cd?.times?.length || !tail?.time) return false;
+  const last = cd.times.length - 1;
+  if (tail.time === cd.times[last]) {
+    cd.ohlc[last] = tail.ohlc;
+    cd.volume[last] = tail.volume;
+    if (cd.macd) {
+      cd.macd.dif[last] = tail.macd.dif;
+      cd.macd.dea[last] = tail.macd.dea;
+      cd.macd.hist[last] = tail.macd.hist;
+    }
+    if (cd.rsi && tail.rsi != null) cd.rsi[last] = tail.rsi;
+    if (cd.kdj && tail.kdj_last) {
+      cd.kdj.k[last] = tail.kdj_last[0];
+      cd.kdj.d[last] = tail.kdj_last[1];
+      cd.kdj.j[last] = tail.kdj_last[2];
+    }
+    if (cd.ma?.ma5 && tail.ma5 != null) cd.ma.ma5[last] = tail.ma5;
+    if (cd.ma?.ma10 && tail.ma10 != null) cd.ma.ma10[last] = tail.ma10;
+    if (cd.ma?.ma20 && tail.ma20 != null) cd.ma.ma20[last] = tail.ma20;
+    if (cd.vwap && tail.vwap != null) cd.vwap[last] = tail.vwap;
+    return true;
+  }
+  if (tail.time > cd.times[last]) {
+    cd.times.push(tail.time);
+    cd.ohlc.push(tail.ohlc);
+    cd.volume.push(tail.volume);
+    cd.macd?.dif.push(tail.macd.dif);
+    cd.macd?.dea.push(tail.macd.dea);
+    cd.macd?.hist.push(tail.macd.hist);
+    cd.rsi?.push(tail.rsi ?? cd.rsi[last] ?? null);
+    cd.kdj?.k.push(tail.kdj_last?.[0] ?? cd.kdj.k[last]);
+    cd.kdj?.d.push(tail.kdj_last?.[1] ?? cd.kdj.d[last]);
+    cd.kdj?.j.push(tail.kdj_last?.[2] ?? cd.kdj.j[last]);
+    cd.ma?.ma5?.push(tail.ma5 ?? cd.ma.ma5[last]);
+    cd.ma?.ma10?.push(tail.ma10 ?? cd.ma.ma10[last]);
+    cd.ma?.ma20?.push(tail.ma20 ?? cd.ma.ma20[last]);
+    cd.vwap?.push(tail.vwap ?? cd.vwap[last] ?? null);
+    return true;
+  }
+  return false;   // 更旧的时间：服务端跨周期重采样边界，忽略
+}
+
+/** 增量刷新轮次：每 30 轮（约 5 分钟）做一次全量 loadQuad，
+ *  重算信号标记/峰谷/支撑阻力，避免长期增量漂移。 */
+let tailRounds = 0;
+async function loadTail() {
+  if (!quad.value || loading.value) return;
+  try {
+    const t = await apiGet<TailResp>(`/api/quad_tail?code=${code.value}&period=${period.value}`);
+    const q = quad.value;
+    if (t.info.bond_price != null) q.info.bond_price = t.info.bond_price;
+    if (t.info.bond_chg != null) q.info.bond_chg = t.info.bond_chg;
+    if (t.info.stock_price != null) q.info.stock_price = t.info.stock_price;
+    if (t.info.stock_chg != null) q.info.stock_chg = t.info.stock_chg;
+    // 主图与跟随主图的小图增量合并；独立周期小图数据源不同（另一 period），跳过
+    (["bond", "sh", "cyb"] as const).forEach((k) => {
+      if (t.charts?.[k]) mergeTailIntoChart(q.charts[k], t.charts[k]!);
+    });
+    if (miniPeriodSel.value.stock == null && t.charts?.stock) {
+      mergeTailIntoChart(q.charts.stock, t.charts.stock);
+    }
+    // 小图手动重渲（renderOne 全量 setOption）；主图由组件深度 watch 自动重渲
+    renderOne(stockChart, miniData("stock"), true, false, false);
+    renderOne(shChart, miniData("sh"), true, false, false);
+    renderOne(cybChart, miniData("cyb"), true, false, false);
+    if (++tailRounds % 30 === 0) void loadQuad();
+  } catch { /* 增量失败静默：下一轮重试，周期性全量兜底 */ }
+}
+
 const stockEl = ref<HTMLDivElement>();
 const shEl = ref<HTMLDivElement>();
 const cybEl = ref<HTMLDivElement>();
 const stockChart = useECharts(stockEl);
 const shChart = useECharts(shEl);
 const cybChart = useECharts(cybEl);
+
+// ---- 小图独立周期（用户 2026-11-17）：默认与主图周期同步，可独立切换 ----
+type MiniKind = "stock" | "sh" | "cyb";
+const miniPeriodSel = ref<Record<MiniKind, string | null>>({ stock: null, sh: null, cyb: null });
+const subCharts = ref<Record<MiniKind, ChartData | undefined>>({ stock: undefined, sh: undefined, cyb: undefined });
+
+/** 小图实际生效周期：null=跟随主图。 */
+function miniPeriod(kind: MiniKind): string {
+  return miniPeriodSel.value[kind] ?? period.value;
+}
+/** 独立周期的小图拉 /api/sub_chart；跟随主图的直接用 quad 数据（随主图刷新）。 */
+async function loadSubChart(kind: MiniKind) {
+  if (miniPeriodSel.value[kind] == null) {   // 切回跟随：清独立缓存
+    subCharts.value[kind] = undefined;
+    return;
+  }
+  try {
+    const code = kind === "stock" ? (quad.value?.info?.stock_code || "") : "";
+    const qs = new URLSearchParams({ kind, period: miniPeriod(kind) });
+    if (code) qs.set("code", code);
+    subCharts.value[kind] = await apiGet<ChartData>(`/api/sub_chart?${qs}`);
+  } catch { /* 小图独立拉取失败保留旧数据 */ }
+}
+watch(miniPeriodSel, (v) => {
+  (["stock", "sh", "cyb"] as MiniKind[]).forEach((k) => {
+    if (v[k] != null) void loadSubChart(k);
+    else renderOne(kindChart(k), quad.value?.charts?.[k], true, false, false);   // 切回跟随重渲
+  });
+}, { deep: true });
+watch(period, () => {
+  // 主图周期变化：跟随的小图随 quad 自动更新；独立的重拉（正股/指数与主图周期无关）
+  (["stock", "sh", "cyb"] as MiniKind[]).forEach((k) => {
+    if (miniPeriodSel.value[k] != null) void loadSubChart(k);
+  });
+});
+/** 小图 kind → chart 实例（渲染辅助）。 */
+function kindChart(kind: MiniKind) {
+  return kind === "stock" ? stockChart : kind === "sh" ? shChart : cybChart;
+}
+/** 小图渲染数据源：独立周期用 subCharts，跟随主图用 quad.charts。 */
+function miniData(kind: MiniKind): ChartData | undefined {
+  return miniPeriodSel.value[kind] != null
+    ? (subCharts.value[kind] ?? quad.value?.charts?.[kind])
+    : quad.value?.charts?.[kind];
+}
 
 const periods = [
   { v: "1", label: "1分" }, { v: "5", label: "5分" }, { v: "15", label: "15分" },
@@ -177,13 +312,27 @@ const minuteChart = computed(() => {
   };
 });
 
-/** 转债主图数据：1分 → 当天分时切片；其余周期 → 全量。 */
-const bondChartData = computed(() =>
-  period.value === "1" ? minuteChart.value : quad.value?.charts?.bond);
+/** 1 分钟视图切换（分时/K线）：东财 1 分钟两种都有。localStorage 持久化。 */
+const minuteView = ref<"minute" | "candle">(
+  (() => { try { return localStorage.getItem("minute_view") === "candle" ? "candle" : "minute"; }
+           catch { return "minute"; } })());
+watch(minuteView, (v) => {
+  try { localStorage.setItem("minute_view", v); } catch { /* 忽略 */ }
+});
 
-/** 分时/切片后的峰谷（下标偏移；K 线模式下用全量下标）。 */
+/** 转债主图数据：1分+分时视图 → 当天切片；1分+K线视图 → 1分钟全量（约1.5天）；
+ *  其余周期 → 全量。 */
+const bondChartData = computed(() => {
+  if (period.value !== "1") return quad.value?.charts?.bond;
+  return minuteView.value === "minute" ? minuteChart.value : quad.value?.charts?.bond;
+});
+/** 主图模式：1分+分时 → minute（价格线+均价线），其余 → candle。 */
+const bondMode = computed<"minute" | "candle">(() =>
+  period.value === "1" && minuteView.value === "minute" ? "minute" : "candle");
+
+/** 分时/切片后的峰谷（下标偏移；1分K线视图与其它周期用全量下标）。 */
 const bondSwingsView = computed(() => {
-  if (period.value !== "1") return bondSwings.value;
+  if (!(period.value === "1" && minuteView.value === "minute")) return bondSwings.value;
   const cd = quad.value?.charts?.bond;
   if (!cd?.times?.length) return [];
   let start = 0;
@@ -264,8 +413,8 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
           // 误用 coord 会让 ECharts 内部读到 undefined.type 而抛错）
           value: [mk.i, cd.ohlc[mk.i][3]],   // 标签贴在最高价上方（index 3 = high）
           label: { show: true, formatter: mk.text, fontSize: 9,
-                   // 预警历史标记橙色；买卖点沿用红（entry/上拐）绿（其余）语义
-                   color: mk.type === "alert" ? "#f39c12"
+                   // 预警历史标记按买卖方向红/绿（与预警中心同口径）；信号标记沿用红（entry/上拐）绿
+                   color: mk.type === "alert" ? alertColor(mk.text)
                         : (mk.type || "").includes("up") || mk.type === "entry" ? "#c0392b" : "#27ae60" },
         })),
       symbolSize: 1,
@@ -414,8 +563,10 @@ async function attachAlertMarks() {
 async function loadQuad() {
   loading.value = true;
   err.value = "";
+  let ok = false;
   try {
     quad.value = await apiGet<QuadResp>(`/api/quad?code=${code.value}&period=${period.value}`);
+    ok = true;
 
     // ---- 渐进式渲染（修复首屏不出图）：四图先画，慢叠加层异步补 ----
     // 旧实现把 attachAlertMarks/computeMultiSR 两个 await 放在所有渲染之前，
@@ -424,9 +575,10 @@ async function loadQuad() {
     bondSwings.value = showSwings.value && quad.value.charts.bond?.ohlc?.length
       ? findSwingsFromOhlc(quad.value.charts.bond.ohlc, paramsForPeriod(period.value))
       : [];
-    renderOne(stockChart, quad.value.charts.stock, true, false, false);
-    renderOne(shChart, quad.value.charts.sh, true, false, false);
-    renderOne(cybChart, quad.value.charts.cyb, true, false, false);
+    // 小图数据源：独立周期用 subCharts 缓存（不随主图 quad 覆盖），跟随主图用 quad.charts
+    renderOne(stockChart, miniData("stock"), true, false, false);
+    renderOne(shChart, miniData("sh"), true, false, false);
+    renderOne(cybChart, miniData("cyb"), true, false, false);
     const qe = quad.value.errors;
     if (Object.keys(qe || {}).length) {
       ElMessage.warning(`部分图数据缺失：${Object.keys(qe).join("、")}`);
@@ -445,6 +597,8 @@ async function loadQuad() {
     ElMessage.error(err.value);
   } finally {
     loading.value = false;
+    // 后端 SWR 缓存可能返回稍旧快照：全量落地后立刻增量校新末根与现价
+    if (ok) void loadTail();
   }
 }
 
@@ -454,9 +608,34 @@ function quickTrade(side: "buy" | "sell") {
                  query: { code: code.value, name: quad.value?.info?.bond_name || "", action: side } });
 }
 
-function pickBond(code: string) {
-  market.setCurrent(code, period.value);
+/** 侧栏/搜索选中一只券：必须回写 code ref（旧实现参数遮蔽 ref 只写了 store，
+ *  loadQuad 仍读旧 code.value——侧栏点击从未真正换券，K线只是重渲旧数据）。 */
+function pickBond(c: string) {
+  if (!c || c === code.value) return;
+  code.value = c;
+  market.setCurrent(c, period.value);
   loadQuad();
+}
+
+// ---- 侧栏 hover 预热（2026-11-17 点击切换提速）：悬停 160ms 静默拉一次
+// quad_tail，把该券的分钟线沉淀/TTL 提前热好——真正点击时 quad 大多走本地读。
+// 同券 60s 内不重复预热；悬停即走的扫过不触发（定时器取消）。 ----
+const hoverWarmAt = new Map<string, number>();
+let hoverTimer: number | null = null;
+function warmOnHover(c: string) {
+  cancelWarm();
+  if (c === code.value) return;   // 当前券数据已在页面，无需预热
+  hoverTimer = window.setTimeout(() => {
+    hoverTimer = null;
+    const last = hoverWarmAt.get(c) ?? 0;
+    if (Date.now() - last < 60_000) return;
+    hoverWarmAt.set(c, Date.now());
+    apiGet(`/api/quad_tail?code=${c}&period=${period.value}`)
+      .catch(() => { /* 预热失败无所谓，点击时走正常链路 */ });
+  }, 160);
+}
+function cancelWarm() {
+  if (hoverTimer !== null) { window.clearTimeout(hoverTimer); hoverTimer = null; }
 }
 
 watch(period, () => loadQuad());
@@ -544,7 +723,9 @@ watch(srPeriods, async () => {
 const autoRefresh = ref(false);
 let pollTimer: number | null = null;
 watch(autoRefresh, (on) => {
-  if (on) pollTimer = window.setInterval(() => { if (!document.hidden) loadQuad(); }, 10000);
+  // 10 秒增量（quad_tail 只拉末根K线+现价，与后端 10 秒同步同频）；
+  // 全量 loadQuad 只在切券/切周期/手动刷新/每 30 轮对齐时发生
+  if (on) pollTimer = window.setInterval(() => { if (!document.hidden) loadTail(); }, 10000);
   else if (pollTimer !== null) { window.clearInterval(pollTimer); pollTimer = null; }
 });
 onUnmounted(() => { if (pollTimer !== null) window.clearInterval(pollTimer); });
@@ -570,29 +751,6 @@ watch(() => route.query.code, (c) => {
         <el-button size="small" text @click="sideCollapsed = true">⟨ 收起</el-button>
       </div>
       <BondPicker v-model="code" label="代码/名称搜索" @select="() => pickBond(code)" />
-      <div v-if="quad" style="margin-top:8px; font-size:12px; line-height:1.9">
-        <div><b>{{ quad.info.bond_name }}</b> {{ code }}</div>
-        <div>溢价率 <PctText :value="quad.info.premium" /> · 转股价值 {{ quad.info.convert_value ?? "-" }}</div>
-        <div>正股 {{ quad.info.stock_name }}（{{ quad.info.stock_code }}）
-          <PctText :value="quad.info.stock_chg" /></div>
-        <div>板块 {{ quad.info.sector || "-" }}
-          <PctText v-if="quad.info.sector_chg5 != null" :value="quad.info.sector_chg5" /></div>
-        <!-- 归因档案：方法论待落地 #1 — 日线对齐 60 天相关性，判断「跟谁动」 -->
-        <div v-if="quad.info.attribution?.ok" class="attr-row">
-          <span class="attr-label">归因</span>
-          <span v-if="quad.info.attribution.dominant === 'stock'" class="attr-badge stock">
-            🟢 跟正股动
-          </span>
-          <span v-else-if="quad.info.attribution.dominant === 'index'" class="attr-badge index">
-            🔵 跟大盘动
-          </span>
-          <span v-else class="attr-badge both">⚪ 弱联动</span>
-          <span class="attr-nums">
-            正股 {{ quad.info.attribution.corr_stock?.toFixed(2) ?? "-" }}
-            / 指数 {{ quad.info.attribution.corr_index?.toFixed(2) ?? "-" }}
-          </span>
-        </div>
-      </div>
       <el-divider style="margin:8px 0" />
       <div style="display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap">
         <el-select v-model="sideSort" size="small" style="width:110px">
@@ -614,7 +772,8 @@ watch(() => route.query.code, (c) => {
         还没有自选券——点列表行首 ☆、大图标题栏「☆ 加自选」、或预警中心全市场表加入
       </div>
       <div v-for="b in sideList" :key="b.code" class="side-item"
-           :class="{ active: b.code === code }" @click="pickBond(b.code)">
+           :class="{ active: b.code === code }" @click="pickBond(b.code)"
+           @mouseenter="warmOnHover(b.code)" @mouseleave="cancelWarm">
         <!-- 星标：点击切换自选（stop 防止触发选券跳转） -->
         <span class="fav-star" :class="{ on: favorites.includes(b.code) }"
               title="加自选/移出自选"
@@ -635,7 +794,7 @@ watch(() => route.query.code, (c) => {
           <el-radio-button v-for="p in periods" :key="p.v" :value="p.v">{{ p.label }}</el-radio-button>
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="loadQuad">刷新</el-button>
-        <el-switch v-model="autoRefresh" active-text="10秒刷新" inline-prompt />
+        <el-switch v-model="autoRefresh" active-text="10秒增量" inline-prompt />
         <el-popover placement="bottom-start" :width="340" trigger="click">
           <template #reference>
             <el-button size="small">⚙ 设置</el-button>
@@ -669,18 +828,47 @@ watch(() => route.query.code, (c) => {
         </el-popover>
       </div>
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
+      <!-- 转债信息栏（用户建议 2026-11-17：从左侧栏顶部移到右侧上部，盯盘视线不用左右跳） -->
+      <div v-if="quad" class="bond-info-bar">
+        <span class="bi-name">{{ quad.info.bond_name || "-" }}</span>
+        <span class="bi-code">{{ code }}</span>
+        <span class="bi-item">现价
+          <b class="bi-price">{{ quad.info.bond_price != null ? quad.info.bond_price.toFixed(3) : "-" }}</b>
+          <PctText :value="quad.info.bond_chg" /></span>
+        <span class="bi-item">溢价率 <PctText :value="quad.info.premium" /></span>
+        <span class="bi-item">转股价值 {{ quad.info.convert_value ?? "-" }}</span>
+        <span class="bi-item">转股价 {{ quad.info.convert_price ?? "-" }}</span>
+        <span class="bi-item">正股 {{ quad.info.stock_name || "-" }}
+          <PctText :value="quad.info.stock_chg" /></span>
+        <span class="bi-item">板块 {{ quad.info.sector || "-" }}
+          <PctText v-if="quad.info.sector_chg5 != null" :value="quad.info.sector_chg5" /></span>
+        <!-- 归因档案：方法论待落地 #1 — 日线对齐 60 天相关性，判断「跟谁动」 -->
+        <span v-if="quad.info.attribution?.ok" class="attr-badge"
+              :class="quad.info.attribution.dominant === 'stock' ? 'stock'
+                     : quad.info.attribution.dominant === 'index' ? 'index' : 'both'">
+          {{ quad.info.attribution.dominant === "stock" ? "🟢 跟正股动"
+            : quad.info.attribution.dominant === "index" ? "🔵 跟大盘动" : "⚪ 弱联动" }}
+          正股{{ quad.info.attribution.corr_stock?.toFixed(2) ?? "-" }}/指数{{ quad.info.attribution.corr_index?.toFixed(2) ?? "-" }}
+        </span>
+      </div>
       <!-- 布局（对标东财客户端）：转债大图独占上区（东财式多面板：K线/分时+VOL+MACD+KDJ+RSI），
            正股/上证/创业板下排小图。可见性仍由「显示图表」勾选控制。 -->
-      <div v-show="chartVisible.bond" class="quad-cell bond-zone">
+        <div v-show="chartVisible.bond" class="quad-cell bond-zone">
         <div class="quad-title">
-          <span>转债 {{ code }} {{ period === "1" ? "· 分时" : "" }}</span>
+          <span>转债 {{ code }} {{ period === "1" ? (minuteView === "minute" ? "· 分时" : "· K线") : "" }}</span>
+          <!-- 1分钟视图切换：分时（价格线+均价） / K线（蜡烛+全套指标） -->
+          <el-radio-group v-if="period === '1'" v-model="minuteView" size="small"
+                          class="minute-view-switch">
+            <el-radio-button value="minute">分时</el-radio-button>
+            <el-radio-button value="candle">K线</el-radio-button>
+          </el-radio-group>
           <!-- 自选主入口（用户反馈：侧栏小星标太隐蔽）——当前券一键加/删自选 -->
           <span class="fav-main" :class="{ on: isFav(code) }"
                 :title="isFav(code) ? '点击移出自选' : '点击加入自选'"
                 @click="toggleFav(code)">{{ isFav(code) ? "★ 已自选" : "☆ 加自选" }}</span>
         </div>
         <div class="bond-chart-wrap">
-          <EastMoneyPanels :chart="bondChartData" :mode="period === '1' ? 'minute' : 'candle'"
+          <EastMoneyPanels :chart="bondChartData" :mode="bondMode"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->
           <div class="quick-trade">
@@ -693,11 +881,33 @@ watch(() => route.query.code, (c) => {
       </div>
       <div v-if="miniCols > 0" class="mini-zone"
            :style="{ gridTemplateColumns: `repeat(${miniCols}, 1fr)` }">
-        <div v-show="chartVisible.stock" class="quad-cell"><div class="quad-title">正股 {{ quad?.info?.stock_name || "-" }}</div>
+        <div v-show="chartVisible.stock" class="quad-cell">
+          <div class="quad-title">正股 {{ quad?.info?.stock_name || "-" }}
+            <!-- 小图独立周期：默认跟随主图，可单独切换 -->
+            <el-select v-model="miniPeriodSel.stock" size="small" style="width:92px" placeholder="跟随主图"
+                       class="mini-period" @click.stop>
+              <el-option value="" label="跟随主图" />
+              <el-option v-for="p in periods" :key="p.v" :value="p.v" :label="p.label" />
+            </el-select>
+          </div>
           <div ref="stockEl" class="quad-chart" /></div>
-        <div v-show="chartVisible.sh" class="quad-cell"><div class="quad-title">上证指数</div>
+        <div v-show="chartVisible.sh" class="quad-cell">
+          <div class="quad-title">上证指数
+            <el-select v-model="miniPeriodSel.sh" size="small" style="width:92px" placeholder="跟随主图"
+                       class="mini-period" @click.stop>
+              <el-option value="" label="跟随主图" />
+              <el-option v-for="p in periods" :key="p.v" :value="p.v" :label="p.label" />
+            </el-select>
+          </div>
           <div ref="shEl" class="quad-chart" /></div>
-        <div v-show="chartVisible.cyb" class="quad-cell"><div class="quad-title">创业板指</div>
+        <div v-show="chartVisible.cyb" class="quad-cell">
+          <div class="quad-title">创业板指
+            <el-select v-model="miniPeriodSel.cyb" size="small" style="width:92px" placeholder="跟随主图"
+                       class="mini-period" @click.stop>
+              <el-option value="" label="跟随主图" />
+              <el-option v-for="p in periods" :key="p.v" :value="p.v" :label="p.label" />
+            </el-select>
+          </div>
           <div ref="cybEl" class="quad-chart" /></div>
       </div>
     </div>
@@ -729,6 +939,9 @@ watch(() => route.query.code, (c) => {
 .qt-price { font-size: 13px; font-weight: 700; }
 .quad-title { font-size: 11px; color: var(--el-text-color-secondary); padding-left: 8px; flex-shrink: 0;
   display: flex; align-items: center; gap: 10px; }
+/* 小图周期下拉：紧凑放在标题行内 */
+.mini-period { margin-left: auto; }
+.mini-period :deep(.el-input__inner) { font-size: 11px; height: 20px; line-height: 20px; }
 /* 大图标题栏自选按钮：主入口，明显于侧栏小星标 */
 .fav-main { font-size: 12px; cursor: pointer; user-select: none; color: var(--el-text-color-placeholder); }
 .fav-main:hover { color: #f1c40f; }
@@ -748,14 +961,19 @@ watch(() => route.query.code, (c) => {
 .fav-star:hover { transform: scale(1.2); }
 .sr-label { font-size: 11px; color: var(--el-text-color-secondary); margin-right: 4px; }
 .hint { font-size: 12px; color: var(--el-text-color-secondary); }
-/* 归因标签（方法论待落地 #1）：侧栏 info 区一行展示 dominant + 两端相关系数 */
-.attr-row { display: flex; flex-direction: column; gap: 2px; font-size: 11px;
-  padding: 4px 6px; background: var(--el-fill-color-lighter); border-radius: 4px;
-  margin-top: 2px; }
-.attr-label { color: var(--el-text-color-secondary); font-weight: 600; }
-.attr-badge { font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 10px; }
+/* 转债信息栏（右侧上部，自左侧栏移入）：一行横排关键档案，窄屏自动换行 */
+.bond-info-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  font-size: 12px; padding: 5px 10px; margin-bottom: 8px;
+  background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px; }
+.bi-name { font-size: 14px; font-weight: 700; }
+.bi-code { color: var(--el-text-color-secondary); }
+.bi-item { display: inline-flex; align-items: center; gap: 4px;
+  color: var(--el-text-color-regular); }
+.bi-price { font-size: 14px; font-variant-numeric: tabular-nums; }
+/* 归因标签（方法论待落地 #1）：信息栏行内展示 dominant + 两端相关系数 */
+.attr-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 10px; }
 .attr-badge.stock { background: #e8f5e9; color: #2e7d32; }
 .attr-badge.index { background: #e3f2fd; color: #1565c0; }
 .attr-badge.both { background: #fafafa; color: #757575; }
-.attr-nums { color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
 </style>

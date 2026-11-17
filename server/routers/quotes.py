@@ -8,6 +8,7 @@
   GET  /api/selfopt/report /api/macro/state
   POST /api/macro/select
 """
+import threading
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -267,6 +268,40 @@ def bond_sectors():
     return {"ok": True, "sectors": []}
 
 
+@bp.get("/api/favorites")
+def favorites_get():
+    """自选转债清单（服务端持久化，2026-11-17：换浏览器/设备不丢）。
+
+    存 trade_config 键 fav_bonds（JSON 数组）；前端 localStorage 只作离线缓存。
+    """
+    from stock_analysis import trading  # 延迟导入：与 alerts 同策略，import 期不连库
+    try:
+        codes = trading.config_get("fav_bonds", [])
+    except Exception:
+        codes = []
+    return {"ok": True, "codes": [str(c).strip().zfill(6) for c in (codes or []) if str(c).strip()]}
+
+
+@bp.put("/api/favorites")
+def favorites_set(body: dict = Body(default={})):
+    """整表替换自选清单（前端增删后防抖推送全量；代码白名单 6 位数字去重）。"""
+    codes = body.get("codes")
+    if not isinstance(codes, list):
+        return err("codes 必须是数组")
+    clean, seen = [], set()
+    for c in codes:
+        c = str(c).strip().zfill(6)
+        if code_error(c) or c in seen:
+            continue
+        seen.add(c)
+        clean.append(c)
+    if len(clean) > 1000:
+        return err("自选超过 1000 只，疑似异常数据")
+    from stock_analysis import trading
+    trading.config_set("fav_bonds", clean)
+    return {"ok": True, "codes": clean}
+
+
 @bp.get("/api/t0/status")
 def t0_status():
     """T+0 策略状态：最近一轮信号、量比排名、持仓集合（前端盯盘卡）。"""
@@ -315,25 +350,21 @@ def alerts_history(code: str = "", limit: int = Query(default=100, le=500)):
         return {"ok": True, "items": []}
 
 
-@bp.get("/api/quad")
-def quad(code: str = "", period: str = "15"):
-    """四图联动：转债 + 正股 + 上证 + 创业板，同周期同指标。数据并行抓取。
+# quad 响应缓存 SWR 软限（秒，2026-11-17 点击切换提速）：盘中缓存过期但低于软限
+# 时先回旧数据 + 后台重建（下次点击即新），超过软限才同步重建。前端 10 秒增量
+# （quad_tail）会在落地后立刻校新末根与现价，用户不会看到明显旧数据。
+QUAD_SWR_STALE_SEC = 120.0
+# SWR 后台重建的单飞集合（同 key 只允许一个重建线程，防连点堆积）
+_bg_refreshing: set[str] = set()
+_bg_refresh_lock = threading.Lock()
 
-    响应级缓存：盘中 10s（手动刷新可感知的最短合理间隔），非交易时段 120s
-    （收盘后四图数据不再变化，重复抓取纯浪费——曾致 period=1 请求 15.9s）。
-    命中缓存直接返回，跳过全部 info 段与四图抓取。"""
-    ve = code_error(code)
-    if ve:
-        return err(ve)
-    if period not in QUAD_PERIODS:
-        return err(f"不支持的周期 {period}")
+
+def _build_quad(code: str, period: str) -> dict:
+    """组装四图联动响应：info 附加段（行业/板块/归因）与大盘状态、四张图全部并行。
+
+    2026-11-17 提速：industry/sector/attribution 曾串行在四图之前——首点新券时
+    归因要抓正股+指数日线（0.5~1.5s），四图干等。现在进同一个线程池并行。"""
     import time as _pt2
-    _cache_secs = 10 if store.is_trading_time() else 120
-    _cache_key = f"quad_resp_{code}_{period}"
-    cached = store.ttl_get(_cache_key)
-    if cached is not None:
-        log.info("[quad计时] %s %s 命中响应缓存", code, period)
-        return cached
     _ti = _pt2.perf_counter()
     try:
         comp = fetch_comparison().set_index("code")
@@ -372,37 +403,12 @@ def quad(code: str = "", period: str = "15"):
             info["bond_name"] = info["bond_name"] or _bsm(code).get("bond_name")
         except Exception:
             pass
-    if info["stock_code"]:
-        _ti = _pt2.perf_counter()
-        info["industry"] = fetch_stock_industry(info["stock_code"])
-        log.info("[quad计时] industry %.0fms", (_pt2.perf_counter() - _ti) * 1000)
-    info["sector"], info["sector_chg5"] = None, None
-    if info["industry"]:
-        _ti = _pt2.perf_counter()
-        try:
-            sdf = fetch_sector_daily(info["industry"])
-            log.info("[quad计时] sector %.0fms", (_pt2.perf_counter() - _ti) * 1000)
-            if len(sdf) >= 6:
-                info["sector"] = match_sector(info["industry"])
-                info["sector_chg5"] = round(float(sdf["close"].iloc[-1] / sdf["close"].iloc[-6] - 1) * 100, 2)
-        except Exception:
-            pass
-
-    # ---- 每券联动归因档案（方法论总纲待落地 #1）----
-    # 日线 TTL 30 分钟缓存，不阻塞主流程；缺正股映射或样本不足时 attribution.ok=false，
-    # 前端侧栏跳过归因标签渲染（不抛异常不影响 K 线图）。
-    try:
-        from stock_analysis.attribution import compute_attribution_cached
-        info["attribution"] = compute_attribution_cached(
-            code, stock_code=info.get("stock_code"))
-    except Exception as exc:
-        log.warning("归因计算失败 code=%s: %s", code, exc)
-        info["attribution"] = {"ok": False, "reason": str(exc)[:80]}
 
     max_bars = QUAD_MAX_BARS.get(period, 800)
     from stock_analysis.bonds import fetch_bond_kline
     import time as _pt
     _t0 = _pt.perf_counter()
+
     def _timed(name, fn):
         def wrap():
             s0 = _pt.perf_counter()
@@ -411,28 +417,135 @@ def quad(code: str = "", period: str = "15"):
             finally:
                 log.info("[quad计时] %s %.0fms", name, (_pt.perf_counter() - s0) * 1000)
         return wrap
-    jobs = {"bond": _timed("bond", lambda: chart_payload(fetch_bond_kline(code, period), with_marks=True,
-                                          period=period, max_bars=max_bars,
-                                          sig_params_=sig_params(period),
-                                          mkt_df=fetch_index_kline("000001", period))),
-            "sh": _timed("sh", lambda: chart_payload(fetch_index_kline("000001", period), max_bars=max_bars)),
-            "cyb": _timed("cyb", lambda: chart_payload(fetch_index_kline("399006", period), max_bars=max_bars))}
+
+    def _info_extras():
+        """行业/板块/归因（原串行段，2026-11-17 移入并行池）。
+        归因日线 TTL 30 分钟；缺正股映射或样本不足时 attribution.ok=false，
+        前端信息栏跳过归因标签渲染（不抛异常不影响 K 线图）。"""
+        if info["stock_code"]:
+            info["industry"] = fetch_stock_industry(info["stock_code"])
+        info["sector"], info["sector_chg5"] = None, None
+        if info["industry"]:
+            try:
+                sdf = fetch_sector_daily(info["industry"])
+                if len(sdf) >= 6:
+                    info["sector"] = match_sector(info["industry"])
+                    info["sector_chg5"] = round(float(sdf["close"].iloc[-1] / sdf["close"].iloc[-6] - 1) * 100, 2)
+            except Exception:
+                pass
+        try:
+            from stock_analysis.attribution import compute_attribution_cached
+            info["attribution"] = compute_attribution_cached(
+                code, stock_code=info.get("stock_code"))
+        except Exception as exc:
+            log.warning("归因计算失败 code=%s: %s", code, exc)
+            info["attribution"] = {"ok": False, "reason": str(exc)[:80]}
+
+    jobs: dict = {"info_extras": _timed("info_extras", _info_extras),
+                  "market": _timed("market", lambda: index_states(period)),
+                  "bond": _timed("bond", lambda: chart_payload(fetch_bond_kline(code, period), with_marks=True,
+                                                   period=period, max_bars=max_bars,
+                                                   sig_params_=sig_params(period),
+                                                   mkt_df=fetch_index_kline("000001", period))),
+                  "sh": _timed("sh", lambda: chart_payload(fetch_index_kline("000001", period), max_bars=max_bars)),
+                  "cyb": _timed("cyb", lambda: chart_payload(fetch_index_kline("399006", period), max_bars=max_bars))}
     if info["stock_code"]:
         jobs["stock"] = _timed("stock", lambda: chart_payload(fetch_stock_kline(info["stock_code"], period),
                                               max_bars=max_bars))
-    charts, errors = {}, {}
+    charts, errors, market = {}, {}, None
     futs = {key: chart_pool.submit(fn) for key, fn in jobs.items()}
     for key, fut in futs.items():
+        if key == "info_extras":
+            try:
+                fut.result()
+            except Exception as e:
+                log.warning("info 附加段失败 %s：%s", code, e)
+            continue
         try:
-            charts[key] = fut.result()
+            result = fut.result()
         except Exception as e:
+            if key == "market":
+                log.warning("大盘状态获取失败：%s", e)
+                continue
             errors[key] = str(e)[:120]
-    log.info("[quad计时] info段(含industry/sector) %.0fms 总计 %.0fms",
-             0, (_pt.perf_counter() - _t0) * 1000)
-    resp = {"info": info, "period": period, "charts": charts, "errors": errors,
-            "market": index_states(period), "trading": store.is_trading_time()}
-    store.ttl(_cache_key, _cache_secs, lambda: resp)
+            continue
+        if key == "market":
+            market = result
+        else:
+            charts[key] = result
+    log.info("[quad计时] %s %s 并行构建总计 %.0fms", code, period, (_pt.perf_counter() - _t0) * 1000)
+    return {"info": info, "period": period, "charts": charts, "errors": errors,
+            "market": market if market is not None else {},
+            "trading": store.is_trading_time()}
+
+
+def _kick_quad_bg_refresh(code: str, period: str, cache_key: str):
+    """SWR 后台重建（单飞）：完成后回写响应缓存，下次点击拿到的就是新数据。"""
+    with _bg_refresh_lock:
+        if cache_key in _bg_refreshing:
+            return
+        _bg_refreshing.add(cache_key)
+
+    def _run():
+        try:
+            store.ttl_put(cache_key, _build_quad(code, period), 10)
+            log.info("[quad计时] %s %s SWR 后台重建完成", code, period)
+        except Exception as exc:
+            log.debug("quad SWR 后台重建失败 %s %s：%s", code, period, exc)
+        finally:
+            with _bg_refresh_lock:
+                _bg_refreshing.discard(cache_key)
+
+    threading.Thread(target=_run, daemon=True, name="quad-swr").start()
+
+
+@bp.get("/api/quad")
+def quad(code: str = "", period: str = "15"):
+    """四图联动：转债 + 正股 + 上证 + 创业板，同周期同指标。数据并行抓取。
+
+    响应缓存 + SWR（2026-11-17 点击切换提速）：
+    - 命中未过期 → 直接返回（跳过全部 info 段与四图抓取）；
+    - 盘中过期但 < QUAD_SWR_STALE_SEC → 先回旧数据（点击秒开）+ 后台重建；
+    - 盘中超过软限 / 无缓存 → 同步重建；非交易时段数据静止，缓存 600s 直接命中。"""
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    if period not in QUAD_PERIODS:
+        return err(f"不支持的周期 {period}")
+    trading = store.is_trading_time()
+    cache_secs = 10 if trading else 600
+    cache_key = f"quad_resp_{code}_{period}"
+    cached = store.ttl_get(cache_key)
+    if cached is not None:
+        age = store.ttl_age(cache_key) or 0.0
+        if not trading or age <= QUAD_SWR_STALE_SEC:
+            if trading and age > cache_secs:
+                _kick_quad_bg_refresh(code, period, cache_key)
+            log.info("[quad计时] %s %s 命中响应缓存 age=%.0fs", code, period, age)
+            return cached
+    resp = _build_quad(code, period)
+    store.ttl_put(cache_key, resp, cache_secs)
     return resp
+
+
+@bp.get("/api/sub_chart")
+def sub_chart(kind: str = "stock", code: str = "", period: str = "15"):
+    """小图独立周期数据（用户 2026-11-17）：正股/上证/创业板单独拉 K 线，
+    默认与主图周期同步，用户可独立切换。"""
+    if period not in QUAD_PERIODS:
+        return err(f"不支持的周期 {period}")
+    max_bars = QUAD_MAX_BARS.get(period, 800)
+    if kind == "stock":
+        if not code:
+            return err("正股需要 code")
+        df = fetch_stock_kline(code, period)
+    elif kind == "sh":
+        df = fetch_index_kline("000001", period)
+    elif kind == "cyb":
+        df = fetch_index_kline("399006", period)
+    else:
+        return err(f"不支持的 kind {kind}")
+    return chart_payload(df, max_bars=max_bars)
 
 
 @bp.get("/api/quad_tail")

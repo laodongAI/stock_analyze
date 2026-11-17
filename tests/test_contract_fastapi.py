@@ -172,6 +172,62 @@ def test_scan_interval_get_set_validate():
     client.post("/api/scan/interval", json={"interval": 60}, headers=h)
 
 
+def test_quad_swr_cache_and_shape(monkeypatch):
+    """quad 契约（2026-11-17 SWR 提速）：四图抓取失败进 errors 不 500；
+    二连击命中响应缓存返回同一份对象（点击切换秒开的服务端依据）。"""
+    from server import helpers as srv_helpers
+    from server.routers import quotes as q
+    from stock_analysis import attribution, store
+
+    def _raise(*a, **k):
+        raise RuntimeError("network disabled in contract tests")
+
+    # quotes/helpers 模块级绑定的抓取函数逐个打桩（from-import 不受 bonds 层补丁影响）
+    monkeypatch.setattr(q, "fetch_index_kline", _raise)
+    monkeypatch.setattr(q, "fetch_stock_kline", _raise)
+    monkeypatch.setattr(q, "fetch_stock_industry", lambda code: "测试行业")
+    monkeypatch.setattr(q, "fetch_sector_daily", _raise)
+    monkeypatch.setattr(srv_helpers, "fetch_index_daily", _raise)
+    monkeypatch.setattr(srv_helpers, "fetch_index_kline", _raise)
+    monkeypatch.setattr(attribution, "compute_attribution_cached",
+                        lambda code, stock_code=None: {"ok": False, "reason": "stub"})
+    # 清响应缓存保证冷启动（L1；Redis 无此键——首次运行）
+    with store._ttl_lock:
+        store._ttl_cache.pop("quad_resp_118062_15", None)
+
+    h = _auth()
+    r = client.get("/api/quad?code=118062&period=15", headers=h)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["info"]["code"] == "118062" and body["period"] == "15"
+    assert "charts" in body and "errors" in body
+    assert "bond" in body["errors"]        # K线抓取被桩掉 → 收进 errors，绝不 500
+    r2 = client.get("/api/quad?code=118062&period=15", headers=h)
+    assert r2.status_code == 200 and r2.json() == body   # 二连击命中响应缓存
+
+
+def test_favorites_get_put_roundtrip():
+    """自选清单契约（2026-11-17 服务端持久化）：GET 空态、PUT 整表替换可读回、
+    非法入参错误形状统一、代码白名单去重补零。"""
+    # GET 空态（conftest 每用例清空 trade_config，天然隔离）
+    r = client.get("/api/favorites")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "codes": []}
+    # PUT 合法清单（含待补零代码）→ 读回 6 位补零
+    r2 = client.put("/api/favorites", json={"codes": ["118062", "12345", "110059"]})
+    assert r2.status_code == 200 and r2.json()["ok"] is True
+    assert client.get("/api/favorites").json()["codes"] == ["118062", "012345", "110059"]
+    # 非法：codes 非数组 → 400；坏代码（字母/长度错）静默剔除；重复去重
+    r3 = client.put("/api/favorites", json={"codes": "118062"})
+    assert r3.status_code == 400 and r3.json()["ok"] is False
+    r4 = client.put("/api/favorites", json={"codes": ["118062", "abc", "118062"]})
+    assert r4.status_code == 200
+    assert client.get("/api/favorites").json()["codes"] == ["118062"]
+    # 收尾清空，不影响其他用例
+    client.put("/api/favorites", json={"codes": []})
+    assert client.get("/api/favorites").json()["codes"] == []
+
+
 def test_client_status_shape():
     h = _auth()
     r = client.get("/api/client/status", headers=h)

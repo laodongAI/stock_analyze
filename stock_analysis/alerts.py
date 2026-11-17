@@ -183,8 +183,9 @@ class AlertEngine:
                 "SELECT pushed_at, code, name, kind, detail FROM recent_alert "
                 "ORDER BY id DESC LIMIT 200").fetchall()
             for pushed_at, code, name, kind, detail in reversed(recent):
-                self.alerts.append({"time": (pushed_at or "")[-8:], "code": code,
-                                    "name": name, "kind": kind, "detail": detail})
+                self.alerts.append({"time": (pushed_at or "")[-8:], "ts": pushed_at,
+                                    "code": code, "name": name, "kind": kind,
+                                    "detail": detail})
             log.info("预警状态已恢复：去重 key %d 个，近期预警 %d 条", len(self._seen), len(recent))
         except Exception as exc:
             log.warning("预警状态恢复失败（以空表启动）：%s", exc)
@@ -273,7 +274,11 @@ class AlertEngine:
         """推送一条预警（公开入口：扫描线程与止损监控共用，内部做原子去重）。"""
         key = (code, kind, dedup_extra)
         now = time.time()
-        record = {"time": datetime.now().strftime("%H:%M:%S"),
+        pushed_at = datetime.now()
+        record = {"time": pushed_at.strftime("%H:%M:%S"),
+                  # 完整时间戳（用户 2026-11-17 预警有效期）：前端按 kind 计算年龄，
+                  # 短周期预警 30 分钟后自动过期隐藏；time 只是显示用，跨天不可算龄
+                  "ts": pushed_at.isoformat(timespec="seconds"),
                   "code": code, "name": name, "kind": kind,
                   "detail": detail}
         with self._lock:

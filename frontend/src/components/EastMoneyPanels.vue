@@ -260,6 +260,9 @@ function render() {
   }
 
   const nAxes = grids.length;
+  // 第二参数是 merge（false=notMerge）——必须完整替换！传 true 会让模式切换
+  // 时 15 分钟的 KDJ 等系列残留在 1 分钟 option 里（数据长度错位的混合态，
+  // 用户看到「1分钟下 VOL/KDJ/RSI 还是15分数据」即此）
   setOption({
     animation: false,
     legend: { show: !isMin, data: legendData, top: 0, left: 58,
@@ -275,7 +278,7 @@ function render() {
         bottom: 0, height: 12 },
     ],
     series,
-  }, true);
+  }, false);
 }
 
 // candles 辅助：后端 ohlc 已是 [开,收,低,高]，与 ECharts 蜡烛图

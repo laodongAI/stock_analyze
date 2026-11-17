@@ -1,0 +1,112 @@
+# -*- coding: utf-8 -*-
+"""全市场行情 10 秒同步线程（用户 2026-11-17）。
+
+机制（替代「按需拉取」的被动同步）：
+  - 交易时段每 10 秒主动拉一次东财比价表（全市场转债 + 正股行情，一次拿全）；
+  - 以同步时间戳**追加**落 SQLite market_tick（只增不改，历史可回溯）；
+  - 同一轮写穿 TTL 缓存：/api/bonds、/api/quad*、预警扫描等所有读者自动获得
+    ≤10s 新鲜数据——K 线/列表与同步从此同源同频（此前 comparison TTL 60s、
+    spot TTL 15s、quad 响应缓存 10s 各自为政）；
+  - 数据保留：最少 TICK_RETAIN_DAYS(100) 天；更早的由 prune_market_tick 每天清一次
+    （非交易时段执行，不抢盘中 IO）；
+  - 降级保护：比价表连续失败走降级副本时（距上次真实网络成功 > STALE_SKIP_SEC）
+    本轮不追加，避免同一份旧数据以新时间戳反复落库。
+"""
+import threading
+import time
+from datetime import datetime
+
+from . import store
+from .bonds import (comparison_last_ok_age, fetch_comparison,
+                    record_spot_prices)
+from .log import get_logger
+from .store import is_trading_time
+
+log = get_logger("market_sync")
+
+SYNC_INTERVAL = 10     # 交易时段同步周期（秒）
+IDLE_INTERVAL = 30     # 非交易时段空转周期（秒）
+STALE_SKIP_SEC = 20    # 距上次真实网络成功超过该秒数 → 本轮跳过落库
+
+
+class MarketTickSync:
+    """全市场 tick 同步器（进程内单例，start() 幂等）。"""
+
+    def __init__(self):
+        self._thread = None
+        self.last_ts = None        # 最近一次成功落库的时间戳
+        self.last_rows = 0         # 最近一轮落库行数
+        self.total_rows = 0        # 累计落库行数（含重启前，从 sync_state 恢复）
+        self.error = None
+
+    def start(self):
+        """启动同步线程（幂等）；首次启动恢复历史累计数。"""
+        state = store.load_sync_state("market_tick")
+        if state:
+            self.total_rows = int(state.get("total_rows", 0))
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, daemon=True,
+                                            name="market-tick-sync")
+            self._thread.start()
+            log.info("全市场行情同步线程已启动：交易时段每 %d 秒一轮，追加落 market_tick，"
+                     "保留最少 %d 天", SYNC_INTERVAL, store.TICK_RETAIN_DAYS)
+
+    def sync_once(self) -> int:
+        """拉一轮全市场行情并追加落库（写穿 TTL 缓存）。返回落库行数。"""
+        df = fetch_comparison(force=True)
+        age = comparison_last_ok_age()
+        if age is None or age > STALE_SKIP_SEC:
+            # 降级副本：本轮结果与上轮同源，追加只会制造重复时间戳的旧数据
+            log.warning("比价表 %.0fs 无真实网络成功，本轮跳过 tick 落库（降级副本不追加）",
+                        age or -1)
+            return 0
+        n = store.append_market_tick(df)
+        record_spot_prices(dict(zip(df["code"], df["price"], strict=False)))
+        self.last_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.last_rows = n
+        self.total_rows += n
+        self.error = None
+        store.save_sync_state("market_tick", {
+            "last_ts": self.last_ts, "last_rows": n, "total_rows": self.total_rows})
+        return n
+
+    def _loop(self):
+        pruned_day = None
+        while True:
+            try:
+                if is_trading_time():
+                    started = time.time()
+                    n = self.sync_once()
+                    if n:
+                        log.debug("tick 同步 %d 行 %.2fs（累计 %d）",
+                                  n, time.time() - started, self.total_rows)
+                    time.sleep(SYNC_INTERVAL)
+                else:
+                    today = datetime.now().strftime("%Y-%m-%d")
+                    if pruned_day != today:
+                        pruned_day = today
+                        deleted = store.prune_market_tick()
+                        if deleted:
+                            log.info("tick 保留期清理：删除 %d 行（> %d 天）",
+                                     deleted, store.TICK_RETAIN_DAYS)
+                    time.sleep(IDLE_INTERVAL)
+            except Exception as exc:
+                self.error = str(exc)[:200]
+                log.warning("tick 同步失败，%d 秒后重试：%s", SYNC_INTERVAL, exc)
+                time.sleep(SYNC_INTERVAL)
+
+
+# 进程内唯一实例（与 AlertEngine 同模式：绝不允许第二个同步线程双写）
+market_sync = MarketTickSync()
+
+
+def start_sync() -> None:
+    """入口（server.state.start_background_services 调用）。"""
+    market_sync.start()
+
+
+def status() -> dict:
+    """同步状态（供运维/诊断展示）。"""
+    return {"last_ts": market_sync.last_ts, "last_rows": market_sync.last_rows,
+            "total_rows": market_sync.total_rows, "error": market_sync.error,
+            "interval": SYNC_INTERVAL, "retain_days": store.TICK_RETAIN_DAYS}

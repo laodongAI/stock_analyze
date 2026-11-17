@@ -16,6 +16,8 @@ export interface BondRow {
 
 export interface AlertItem {
   time: string; code: string; name: string; kind: string; detail: string;
+  /** 推送完整时间戳（ISO）：预警有效期计算用；旧后端无此字段（前端回退按当天 time 估龄） */
+  ts?: string;
 }
 
 export interface TradePosition {
