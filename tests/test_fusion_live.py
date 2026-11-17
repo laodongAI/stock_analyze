@@ -182,6 +182,11 @@ def test_paper_order_requires_approval_and_only_fills_after_signal(monkeypatch):
     order = fusion_live.enqueue_paper_order(
         "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 20,
     )
+    duplicate = fusion_live.enqueue_paper_order(
+        "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 20,
+    )
+    assert duplicate["order_id"] == order["order_id"]
+    assert duplicate["idempotent_reuse"] is True
     with pytest.raises(ValueError, match="严格晚于信号bar"):
         fusion_live.apply_paper_fill(order["order_id"], signal_at, 100, 10,
             volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
