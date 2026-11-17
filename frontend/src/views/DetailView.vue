@@ -55,6 +55,8 @@ interface QuadResp {
   trading: boolean;
 }
 const quad = ref<QuadResp | null>(null);
+// 只有全量证券/周期数据集切换时递增；尾部行情更新不改变该版本。
+const chartRenderVersion = ref(0);
 
 // ---- 10 秒增量刷新（用户 2026-11-17）：/api/quad_tail 只回每图最后一根K线+现价 ----
 /** quad_tail 单图增量（chart_tail 口径；ma/vwap 为末值标量）。 */
@@ -71,7 +73,7 @@ interface TailResp {
   trading: boolean;
 }
 
-/** 把增量末根合并进已有图数据（原地改数组 → EastMoneyPanels 深度 watch 自动重渲）：
+/** 把增量末根合并进已有图数据；父组件随后替换 chart 快照，触发主图轻量 series 更新：
  *  时间相同 → 覆盖末根（进行中 bar 持续刷新）；时间更新 → 追加一根；更旧 → 忽略。
  *  追加时缺值沿用旧末值，保证各指标数组与 times 等长。 */
 function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean {
@@ -165,7 +167,7 @@ async function loadTail() {
           vwap: current.vwap ? [...current.vwap] : undefined };
       }
     }
-    // 小图手动重渲（renderOne 全量 setOption）；主图由组件深度 watch 自动重渲
+    // 小图暂用现有完整渲染；主图只更新已有 series 数据，不重建坐标轴/面板布局
     renderOne(stockChart, miniData("stock"), true, false, false);
     renderOne(shChart, miniData("sh"), true, false, false);
     renderOne(cybChart, miniData("cyb"), true, false, false);
@@ -611,6 +613,7 @@ async function loadQuad() {
     const result = await apiGet<QuadResp>(`/api/quad?code=${requestCode}&period=${requestPeriod}`);
     if (requestId !== quadRequestSeq || requestCode !== code.value || requestPeriod !== period.value) return;
     quad.value = result;
+    chartRenderVersion.value++;
     ok = true;
 
     // ---- 渐进式渲染（修复首屏不出图）：四图先画，慢叠加层异步补 ----
@@ -925,6 +928,7 @@ watch(() => route.query.code, (c) => {
         </div>
         <div class="bond-chart-wrap">
           <EastMoneyPanels :chart="bondChartData" :mode="bondMode"
+                           :render-version="chartRenderVersion"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->
           <div class="quick-trade">
