@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS fusion_live_approval (
   risk_profile TEXT NOT NULL, evidence_json TEXT NOT NULL,
   approved INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL,
   PRIMARY KEY(strategy_id, strategy_version, regime)
-);,
+ );
 CREATE TABLE IF NOT EXISTS fusion_paper_order (
   order_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
   code TEXT NOT NULL, market_regime TEXT NOT NULL, variant_key TEXT NOT NULL,
