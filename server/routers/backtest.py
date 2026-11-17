@@ -587,6 +587,8 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
             stock_linkage[code] = {
                 "available": signals["stock_linkage_available"],
                 "match_ratio": signals["stock_linkage_match_ratio"],
+                "data_coverage": signals["stock_linkage_data_coverage"],
+                "missing_bars": signals["stock_linkage_missing_bars"],
             }
             overrides[code] = {
                 "entry": signals["entry"].reset_index(drop=True).tolist(),
