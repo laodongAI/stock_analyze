@@ -209,27 +209,31 @@ def _macro_series(macro_df, df: pd.DataFrame) -> dict:
         bar_dates = pd.to_datetime(df["datetime"]).dt.normalize()
     defaults = {"risk_on": False, "risk_off": False, "vol_high": False,
                 "vol_extreme": False, "vol_break": False}
+    # 缺失宏观数据不能默认中性/满仓；分钟策略只能使用前一交易日收盘后已知的宏观值。
     if macro_df is None or len(macro_df) == 0 or "date" not in getattr(macro_df, "columns", []):
         out = {k: pd.Series(v, index=df.index) for k, v in defaults.items()}
-        out["vol_pct"] = pd.Series(50.0, index=df.index)
-        out["position_mult"] = pd.Series(1.0, index=df.index)
+        out["vol_pct"] = pd.Series(np.nan, index=df.index)
+        out["position_mult"] = pd.Series(0.0, index=df.index)
+        out["available"] = pd.Series(False, index=df.index)
         return out
     m = macro_df.copy()
     m["date"] = pd.to_datetime(m["date"]).dt.normalize()
     m = m.drop_duplicates("date").set_index("date").sort_index()
+    if "datetime" in df.columns:
+        # 当日宏观快照含当日指数收盘/波动，盘中不可提前获知；整体滞后一交易日。
+        m = m.shift(1)
+    available_col = "position_mult" if "position_mult" in m.columns else "vol_pct"
+    available = (bar_dates.map(m[available_col]).notna()
+                 if available_col in m.columns else pd.Series(False, index=df.index))
     out = {}
     for col, default in defaults.items():
-        if col in m.columns:
-            # eq(True)：缺失日（映射为 NaN）自然得到 False，等价于「不过滤」且不触发降级告警
-            out[col] = bar_dates.map(m[col]).eq(True)
-        else:
-            out[col] = pd.Series(default, index=df.index)
-    out["vol_pct"] = (pd.to_numeric(bar_dates.map(m["vol_pct"]), errors="coerce").fillna(50.0)
-                      if "vol_pct" in m.columns else pd.Series(50.0, index=df.index))
+        out[col] = bar_dates.map(m[col]).eq(True) if col in m.columns else pd.Series(default, index=df.index)
+    out["vol_pct"] = (pd.to_numeric(bar_dates.map(m["vol_pct"]), errors="coerce")
+                      if "vol_pct" in m.columns else pd.Series(np.nan, index=df.index))
     out["position_mult"] = (pd.to_numeric(bar_dates.map(m["position_mult"]), errors="coerce")
-                            .fillna(1.0).clip(0.0, 1.0)
-                            if "position_mult" in m.columns
-                            else pd.Series(1.0, index=df.index))
+                            .fillna(0.0).clip(0.0, 1.0)
+                            if "position_mult" in m.columns else pd.Series(0.0, index=df.index))
+    out["available"] = available.fillna(False).astype(bool)
     return out
 
 
@@ -278,13 +282,14 @@ def _build_swing_low(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
              & (vol_ratio < float(params["vol_ratio_max"]))
              & (m["hist"] > m["hist"].shift(1))
              & (drop20 <= float(params["drop20"]))
+             & mac["available"]
              & _session_flag(df))
     # 跌破分时均价必须是「下穿事件」，否则入场当根就满足离场条件（价本来就在 VWAP 下方）
     vwap_break = (df["close"] < vwap) & (df["close"].shift(1) >= vwap.shift(1))
     exit_sig = (k["j"] > float(params["j_exit"])) | vwap_break
     # 宏观闸门：波动极端(≥90 分位)或上证跌破 20 日支撑时禁止低吸，持仓遇系统性风险直接离场
     mac = _macro_series((ctx or {}).get("macro"), df)
-    entry = entry & ~mac["vol_extreme"] & ~mac["vol_break"]
+    entry = entry & ~mac["vol_extreme"] & ~mac["vol_break"] & mac["available"]
     exit_sig = exit_sig | mac["vol_break"]
     return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False),
             "position_frac": mac["position_mult"]}
@@ -313,7 +318,8 @@ def _build_t0_turn(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
         for s in bulls[1:]:
             confirm = confirm | s
     else:
-        confirm = pd.Series(True, index=df.index)   # 关联数据缺失时不加确认（fail-open 仅限回测）
+        # 研究规则要求大盘或正股至少一个确认；两者都缺失不能把“未知”当作多头确认。
+        confirm = pd.Series(False, index=df.index)
     if bears:
         both_bear = bears[0].copy()
         for s in bears[1:]:
@@ -397,6 +403,7 @@ def _build_vwap_reversion(df: pd.DataFrame, params: dict, ctx: dict | None) -> d
              & (k["j"] < float(params["j_buy"]))
              & ~mac["vol_extreme"]
              & ~mac["vol_break"]
+             & mac["available"]
              & _session_flag(df))
     exit_sig = ((df["close"] >= vwap)
                 | (k["j"] > float(params["j_exit"]))
