@@ -599,11 +599,11 @@ def quad_tail(code: str = "", period: str = "15"):
                      "stock_chg": None if pd.isna(c["stock_chg"]) else float(c["stock_chg"])})
     stock_code = str(c["stock_code"]) if c is not None and pd.notna(c.get("stock_code")) else None
     from stock_analysis.bonds import fetch_bond_kline
-    jobs = {"bond": lambda: chart_tail(fetch_bond_kline(code, period)),
-            "sh": lambda: chart_tail(fetch_index_kline("000001", period)),
-            "cyb": lambda: chart_tail(fetch_index_kline("399006", period))}
+    jobs = {"bond": lambda: chart_tail(fetch_bond_kline(code, period), f"bond:{code}:{period}"),
+            "sh": lambda: chart_tail(fetch_index_kline("000001", period), f"index:000001:{period}"),
+            "cyb": lambda: chart_tail(fetch_index_kline("399006", period), f"index:399006:{period}")}
     if stock_code:
-        jobs["stock"] = lambda: chart_tail(fetch_stock_kline(stock_code, period))
+        jobs["stock"] = lambda: chart_tail(fetch_stock_kline(stock_code, period), f"stock:{stock_code}:{period}")
     tails = {}
     futs = {key: chart_pool.submit(fn) for key, fn in jobs.items()}
     for key, fut in futs.items():
