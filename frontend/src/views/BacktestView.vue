@@ -72,7 +72,10 @@ interface FusionAblationResult {
   variants: { key: string; label: string; dimensions: string[]; removed_dimensions: string[];
     metrics: { total_return: number; max_drawdown: number; sharpe: number; trades: number;
       win_rate: number; profit_factor: number | null };
-    trades: number; positive_trades: number; rejected_entries: number; max_exposure: number;
+    trades: number; positive_trades: number; positive_bond_ratio: number | null;
+    mean_bond_return: number | null; worst_bond_return: number | null;
+    per_bond: { code: string; total_return: number; trades: number; win_rate: number }[];
+    rejected_entries: number; max_exposure: number;
     return_delta_vs_baseline: number | null; drawdown_delta_vs_baseline: number | null;
     benchmark_buy_hold: number }[];
 }
@@ -917,6 +920,8 @@ onMounted(async () => {
           <el-table-column label="夏普" prop="metrics.sharpe" width="90" />
           <el-table-column label="交易数" prop="trades" width="90" />
           <el-table-column label="胜率" width="90"><template #default="{ row }">{{ pct(row.metrics.win_rate) }}</template></el-table-column>
+          <el-table-column label="正收益转债占比" width="130"><template #default="{ row }">{{ pct(row.positive_bond_ratio) }}</template></el-table-column>
+          <el-table-column label="最差单券收益" width="120"><template #default="{ row }">{{ pct(row.worst_bond_return) }}</template></el-table-column>
           <el-table-column label="正收益交易" prop="positive_trades" width="110" />
         </el-table>
       </template>
@@ -929,6 +934,7 @@ onMounted(async () => {
           <el-col :xs="12" :md="6"><el-card shadow="never"><div class="label">震荡状态bar数</div><div class="value">{{ fusionMarketRegimeResult.regime_bar_counts.sideways ?? 0 }}</div></el-card></el-col>
           <el-col :xs="12" :md="6"><el-card shadow="never"><div class="label">熊市状态bar数</div><div class="value">{{ fusionMarketRegimeResult.regime_bar_counts.bear ?? 0 }}</div></el-card></el-col>
           <el-col :xs="12" :md="6"><el-card shadow="never"><div class="label">高风险状态bar数</div><div class="value">{{ fusionMarketRegimeResult.regime_bar_counts.high_risk ?? 0 }}</div></el-card></el-col>
+          <el-col :xs="12" :md="6"><el-card shadow="never"><div class="label">预热/未知状态bar数</div><div class="value">{{ fusionMarketRegimeResult.regime_bar_counts.unknown ?? 0 }}</div></el-card></el-col>
         </el-row>
         <el-table :data="fusionMarketRegimeResult.scenarios" size="small" stripe>
           <el-table-column prop="regime" label="市场状态" width="110" />
