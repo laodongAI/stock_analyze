@@ -186,21 +186,42 @@ def _forward_metrics(bars: pd.DataFrame, signal_indices: list[int]) -> dict:
         ret3 = float(future3.iloc[-1]["close"] / entry - 1)
         ret6 = float(future6.iloc[-1]["close"] / entry - 1)
         adverse = float(future6["low"].min() / entry - 1)
+        favorable = float(future6["high"].max() / entry - 1)
         samples.append({
             "signal_time": str(bars.iloc[idx]["datetime"]),
-            "return_3": ret3, "return_6": ret6, "max_adverse_6": adverse,
+            "return_3": ret3, "return_6": ret6,
+            "max_adverse_6": adverse, "max_favorable_6": favorable,
         })
     if not samples:
         return {"sample_count": 0}
     df = pd.DataFrame(samples)
+    returns = df["return_6"].astype(float)
+    wins = returns[returns > 0]
+    losses = returns[returns < 0]
+    gross_profit = float(wins.sum())
+    gross_loss = float(-losses.sum())
+    avg_win = _finite(wins.mean()) if len(wins) else None
+    avg_loss = _finite(losses.mean()) if len(losses) else None
+    profit_factor = _finite(gross_profit / gross_loss) if gross_loss > 0 else None
+    payoff_ratio = (
+        _finite(avg_win / abs(avg_loss))
+        if avg_win is not None and avg_loss is not None and avg_loss < 0 else None
+    )
     return {
         "sample_count": len(df),
         "win_rate_3": _finite((df["return_3"] > 0).mean()),
-        "win_rate_6": _finite((df["return_6"] > 0).mean()),
+        "win_rate_6": _finite((returns > 0).mean()),
         "mean_return_3": _finite(df["return_3"].mean()),
-        "mean_return_6": _finite(df["return_6"].mean()),
-        "median_return_6": _finite(df["return_6"].median()),
+        "mean_return_6": _finite(returns.mean()),
+        "median_return_6": _finite(returns.median()),
         "mean_max_drawdown": _finite(df["max_adverse_6"].mean()),
+        "mean_max_adverse_6": _finite(df["max_adverse_6"].mean()),
+        "mean_max_favorable_6": _finite(df["max_favorable_6"].mean()),
+        "average_win_6": avg_win,
+        "average_loss_6": avg_loss,
+        "profit_factor_6": profit_factor,
+        "payoff_ratio_6": payoff_ratio,
+        "expectancy_6": _finite(returns.mean()),
         "gross_only": True,
         "cost_model_included": False,
         "events": samples,
@@ -798,17 +819,60 @@ def scan_progress() -> dict:
 
 
 def list_research_candidates(limit: int = 100) -> list[dict]:
+    """返回候选规律，并附加按转债等权统计的跨券发现稳定性（不是样本外证明）。"""
     _ensure_tables()
     limit = max(1, min(int(limit), 500))
-    rows = store.connect().execute(
+    conn = store.connect()
+    active = ("research", "oos_passed_pending_cross_bond", "insufficient_evidence")
+    rows = conn.execute(
         """SELECT code,pattern_key,sample_count,win_rate,mean_return_3,mean_return_6,
-                  mean_max_drawdown,source_as_of,status
+                  mean_max_drawdown,source_as_of,status,evidence_json,discovered_at
            FROM behavior_discovery_candidate
-           WHERE status IN ('research','oos_passed_pending_cross_bond','insufficient_evidence')
-           ORDER BY discovered_at DESC,sample_count DESC LIMIT ?""", (limit,)
+           WHERE status IN (?,?,?)
+           ORDER BY discovered_at DESC,sample_count DESC""", active
     ).fetchall()
-    return [{
-        "code": r[0], "pattern_key": r[1], "sample_count": r[2],
-        "win_rate": r[3], "mean_return_3": r[4], "mean_return_6": r[5],
-        "mean_max_drawdown": r[6], "source_as_of": r[7], "status": r[8],
-    } for r in rows]
+
+    # 每只转债、每种规律只取最新一版；跨券统计采用转债等权，
+    # 避免历史样本较长的个券凭借更多事件支配总体结论。
+    latest = {}
+    for row in rows:
+        latest.setdefault((row[0], row[1]), row)
+    by_pattern = {}
+    for row in latest.values():
+        by_pattern.setdefault(row[1], []).append(row)
+    cross = {}
+    for pattern_key, items in by_pattern.items():
+        means = np.asarray(
+            [float(item[5]) for item in items if item[5] is not None and math.isfinite(float(item[5]))],
+            dtype=float,
+        )
+        if not len(means):
+            cross[pattern_key] = {
+                "bond_count": 0, "positive_bond_ratio": None,
+                "mean_bond_return_6": None, "median_bond_return_6": None,
+            }
+            continue
+        cross[pattern_key] = {
+            "bond_count": int(len(means)),
+            "positive_bond_ratio": _finite((means > 0).mean()),
+            "mean_bond_return_6": _finite(means.mean()),
+            "median_bond_return_6": _finite(np.median(means)),
+        }
+
+    result = []
+    for row in rows[:limit]:
+        evidence = json.loads(row[9] or "{}")
+        result.append({
+            "code": row[0], "pattern_key": row[1], "sample_count": row[2],
+            "win_rate": row[3], "mean_return_3": row[4], "mean_return_6": row[5],
+            "mean_max_drawdown": row[6], "source_as_of": row[7], "status": row[8],
+            "quality": {
+                key: evidence.get(key) for key in (
+                    "mean_max_favorable_6", "mean_max_adverse_6",
+                    "average_win_6", "average_loss_6",
+                    "profit_factor_6", "payoff_ratio_6", "expectancy_6",
+                )
+            },
+            "cross_bond_discovery": cross.get(row[1]),
+        })
+    return result
