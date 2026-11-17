@@ -4,6 +4,7 @@ import pytest
 from stock_analysis.performance import (
     performance_snapshot,
     record_timing,
+    record_gauge,
     reset_performance_metrics,
     timed,
 )
@@ -55,3 +56,14 @@ def test_metric_names_are_low_cardinality_safe_and_sorted_by_p95():
     rows = performance_snapshot()["metrics"]
     assert rows[0]["name"] == "slow"
     assert rows[1]["name"] == "fast"
+
+
+
+def test_gauge_metrics_are_reported_separately_from_timings():
+    record_timing("api.test", 12)
+    record_gauge("browser.heap_used_mb", 256.5)
+    snapshot = performance_snapshot()
+
+    assert snapshot["metrics"][0]["name"] == "api.test"
+    assert snapshot["gauges"][0]["name"] == "browser.heap_used_mb"
+    assert snapshot["gauges"][0]["last_value"] == 256.5
