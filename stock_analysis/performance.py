@@ -13,6 +13,7 @@ _LOCK = threading.Lock()
 _SAMPLES: dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=_MAX_SAMPLES))
 _COUNTS: dict[str, int] = defaultdict(int)
 _ERRORS: dict[str, int] = defaultdict(int)
+_GAUGES: dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=_MAX_SAMPLES))
 
 
 def record_timing(name: str, elapsed_ms: float, *, error: bool = False) -> None:
@@ -44,6 +45,15 @@ def timed(name: str):
     return decorate
 
 
+def record_gauge(name: str, value: float) -> None:
+    """记录内存等数值型观测量；与耗时指标分开统计。"""
+    key = str(name)[:120]
+    number = float(value)
+    if not (number == number and abs(number) != float("inf")):
+        return
+    with _LOCK:
+        _GAUGES[key].append(number)
+
 def _percentile(values: list[float], p: float) -> float | None:
     if not values:
         return None
@@ -69,8 +79,20 @@ def performance_snapshot() -> dict[str, Any]:
                 "p95_ms": _percentile(values, 0.95),
                 "max_ms": round(max(values), 2) if values else None,
             })
+    with _LOCK:
+        gauges = []
+        for name, samples in _GAUGES.items():
+            values = list(samples)
+            gauges.append({
+                "name": name,
+                "sample_count": len(values),
+                "last_value": round(values[-1], 2) if values else None,
+                "avg_value": round(sum(values) / len(values), 2) if values else None,
+                "min_value": round(min(values), 2) if values else None,
+                "max_value": round(max(values), 2) if values else None,
+            })
     rows.sort(key=lambda item: (item["p95_ms"] or 0), reverse=True)
-    return {"window_size": _MAX_SAMPLES, "metrics": rows}
+    return {"window_size": _MAX_SAMPLES, "metrics": rows, "gauges": gauges}
 
 
 def reset_performance_metrics() -> None:
@@ -79,3 +101,4 @@ def reset_performance_metrics() -> None:
         _SAMPLES.clear()
         _COUNTS.clear()
         _ERRORS.clear()
+        _GAUGES.clear()
