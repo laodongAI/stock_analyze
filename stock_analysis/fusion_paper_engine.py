@@ -126,6 +126,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                     continue
                 stats["signals"] += 1
                 signal_at = pd.Timestamp(signal_bars.iloc[idx]["datetime"]).to_pydatetime()
+                if signal_at.tzinfo is None:
+                    signal_at = signal_at.astimezone()
                 # 先检查批准仍然精确匹配，再由enqueue执行第二次原子准入校验。
                 approval = fusion_live.select_approved_variant(
                     strategy_id, int(version), current_regime)
