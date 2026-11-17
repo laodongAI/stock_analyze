@@ -429,7 +429,7 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
     rows = store.connect().execute(sql, args).fetchall()
     fields = ("position_id","strategy_id","strategy_version","code","market_regime","variant_key",
               "entry_at","entry_price","quantity","entry_fee","status","exit_at","exit_price",
-              "exit_fee","realized_pnl")
+              "exit_fee","realized_pnl","exit_quantity")
     return {"positions": [dict(zip(fields, row)) for row in rows]}
 
 
