@@ -58,7 +58,10 @@ def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -
     aligned = bars[["datetime", "ret_3"]].merge(
         stock_features, on="datetime", how="left"
     )
-    stock_ret = pd.to_numeric(aligned.get("stock_ret_3"), errors="coerce")
+    stock_ret = (
+        pd.to_numeric(aligned["stock_ret_3"], errors="coerce")
+        if "stock_ret_3" in aligned else pd.Series(float("nan"), index=aligned.index)
+    )
     bond_ret = pd.to_numeric(aligned["ret_3"], errors="coerce")
     relative = bond_ret - stock_ret
     linkage = {
