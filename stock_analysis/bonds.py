@@ -51,6 +51,15 @@ def _spot_from_comparison(comp: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values("amount", ascending=False).reset_index(drop=True)
 
 
+def _ak_bond_api(*names):
+    """兼容AKShare 1.20.41+接口统一命名；优先使用当前名称，旧名称仅作兼容。"""
+    for name in names:
+        func = getattr(ak, name, None)
+        if callable(func):
+            return func
+    raise AttributeError("AKShare缺少可转债接口：" + "/".join(names))
+
+
 def fetch_bond_spot() -> pd.DataFrame:
     """全市场转债实时快照（新浪），过滤交易所公募转债，按成交额降序。
 
@@ -63,7 +72,7 @@ def fetch_bond_spot() -> pd.DataFrame:
             if not local.empty:
                 return _spot_from_comparison(local)
         try:
-            df = retry_call(ak.bond_zh_hs_cov_spot)
+            df = retry_call(_ak_bond_api("bond_cb_realtime_sina", "bond_zh_hs_cov_spot"))
             df = df[df["symbol"].str.match(r"^(sh11|sz12)")].copy()
             for c in ["trade", "changepercent", "open", "high", "low", "volume", "amount"]:
                 df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -487,8 +496,9 @@ def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
                 "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
                 "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00")}
             source_used["source"] = "akshare_eastmoney_cov_min"
-            return retry_call(lambda: ak.bond_zh_hs_cov_min(symbol=_bond_symbol(code), period=period,
-                                                      adjust="", **span))
+            minute_api = _ak_bond_api("bond_cb_hist_min_em", "bond_zh_hs_cov_min")
+            return retry_call(lambda: minute_api(
+                symbol=_bond_symbol(code), period=period, adjust="", **span))
 
     # AKShare 对该东方财富可转债分钟接口明确标注成交量单位为“手”；
     # 分钟K线 volume 是本周期成交量，不是快照累计量。旧沉淀缺少这些元数据，仍保持 unknown。
@@ -519,7 +529,8 @@ def fetch_bond_daily(code: str) -> pd.DataFrame:
     except Exception:
         raw = None
     if raw is None or raw.empty:
-        raw = retry_call(lambda: normalize_ohlc(ak.bond_zh_hs_cov_daily(symbol=_bond_symbol(code)), "date"))
+        daily_api = _ak_bond_api("bond_cb_daily_sina", "bond_zh_hs_cov_daily")
+        raw = retry_call(lambda: normalize_ohlc(daily_api(symbol=_bond_symbol(code)), "date"))
     store.merge_daily("bond", code, raw)
     store.mark_fetched(f"bond_daily_{code}")
     return store.load_daily("bond", code)
