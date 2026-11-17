@@ -182,18 +182,23 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
         tmap = terms.terms_map()
     except Exception:
         log.debug("条款表不可用（尚未同步完成），列表暂不带评级/债底")
-    # 正股→行业映射（全市场表「板块」过滤/列显示）：stock_industry.json
-    # 由 sync_stock_industries（东财行业板块成分，~86 请求）批量维护
+    # 正股→行业映射（全市场表「板块」过滤/列显示）：优先 bond_profile 档案表
+    # （sync_bond_profiles 全量 1067 只），stock_industry.json 兜底（重启首日未同步时）
     ind_map = {}
     try:
-        from stock_analysis.bonds import _INDUSTRY_FILE
-        import json as _json2
-        import os as _os2
-        if _os2.path.exists(_INDUSTRY_FILE):
-            with open(_INDUSTRY_FILE, encoding="utf-8") as _f:
-                ind_map = _json2.load(_f)
+        ind_map = store.load_profile_industry_map()
     except Exception:
         pass
+    if not ind_map:
+        try:
+            from stock_analysis.bonds import _INDUSTRY_FILE
+            import json as _json2
+            import os as _os2
+            if _os2.path.exists(_INDUSTRY_FILE):
+                with open(_INDUSTRY_FILE, encoding="utf-8") as _f:
+                    ind_map = _json2.load(_f)
+        except Exception:
+            pass
     for _, r in df.iterrows():
         row = {"code": r["code"], "name": r["name"], "price": _num(r["trade"]),
                "chg_pct": _num(r["changepercent"]), "amount": _num(r["amount"]),

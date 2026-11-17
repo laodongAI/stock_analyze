@@ -137,6 +137,14 @@ def _conn() -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS universe(
           code TEXT PRIMARY KEY, name TEXT, stock_code TEXT, stock_name TEXT,
           industry TEXT, convert_price REAL, updated_at TEXT);
+        CREATE TABLE IF NOT EXISTS bond_profile(
+          code TEXT PRIMARY KEY,
+          name TEXT,
+          status TEXT DEFAULT 'active',     -- active 在市 / delisted 已退市
+          listing_date TEXT, delist_date TEXT, expire_date TEXT,
+          rating TEXT, issue_scale REAL, coupon_ir REAL, convert_price REAL,
+          stock_code TEXT, stock_name TEXT, industry TEXT,
+          updated_at TEXT);
         CREATE TABLE IF NOT EXISTS universe_snapshot(date TEXT PRIMARY KEY, count INTEGER);
         CREATE TABLE IF NOT EXISTS daily_bar(
           asset TEXT, code TEXT, date TEXT, open REAL, high REAL, low REAL,
@@ -278,6 +286,67 @@ def save_universe(comp: pd.DataFrame):
 
 def load_universe() -> pd.DataFrame:
     return pd.read_sql_query("SELECT * FROM universe", _conn())
+
+
+def upsert_bond_profiles(rows: list[dict]) -> None:
+    """批量 UPSERT 转债档案（sync_bond_profiles 用）：新增即插入，已存在则
+    更新档案字段——industry 不被覆盖（板块同步独立维护）。"""
+    import datetime as _dt
+    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _conn() as c:
+        for r in rows:
+            c.execute("""
+              INSERT INTO bond_profile(code, name, status, listing_date, delist_date,
+                expire_date, rating, issue_scale, coupon_ir, convert_price,
+                stock_code, stock_name, industry, updated_at)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(
+                (SELECT industry FROM bond_profile WHERE code=?), NULL), ?)
+              ON CONFLICT(code) DO UPDATE SET
+                name=excluded.name, status=excluded.status,
+                listing_date=excluded.listing_date, delist_date=excluded.delist_date,
+                expire_date=excluded.expire_date, rating=excluded.rating,
+                issue_scale=excluded.issue_scale, coupon_ir=excluded.coupon_ir,
+                convert_price=excluded.convert_price,
+                stock_code=excluded.stock_code, stock_name=excluded.stock_name,
+                updated_at=excluded.updated_at""",
+                (r["code"], r["name"], r["status"], r["listing_date"], r["delist_date"],
+                 r["expire_date"], r["rating"], r["issue_scale"], r["coupon_ir"],
+                 r["convert_price"], r["stock_code"], r["stock_name"],
+                 r["code"], now))
+
+
+def update_profile_industry(stock_code: str, industry: str) -> None:
+    """正股行业落档案表（sync_stock_industries 用）。"""
+    with _conn() as c:
+        c.execute("UPDATE bond_profile SET industry=? WHERE stock_code=?",
+                  (industry, stock_code))
+
+
+def upsert_industry_bulk(stock_industry: dict[str, str]) -> None:
+    """行业映射批量落档案表（sync_stock_industries 尾部）：一次事务全量更新。"""
+    with _conn() as c:
+        c.executemany(
+            "UPDATE bond_profile SET industry=? WHERE stock_code=?",
+            [(ind, str(code).zfill(6)) for code, ind in stock_industry.items()])
+
+
+def load_profile_industry_map() -> dict[str, str]:
+    """{转债代码: 行业}（/api/bonds 板块过滤与列显示）。"""
+    rows = _conn().execute(
+        "SELECT code, industry FROM bond_profile WHERE industry IS NOT NULL AND industry!=''"
+    ).fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
+def profile_stats() -> dict:
+    """档案库统计（运维/日志用）。"""
+    c = _conn()
+    total = c.execute("SELECT COUNT(*) FROM bond_profile").fetchone()[0]
+    active = c.execute("SELECT COUNT(*) FROM bond_profile WHERE status='active'").fetchone()[0]
+    ind = c.execute(
+        "SELECT COUNT(*) FROM bond_profile WHERE industry IS NOT NULL AND industry!=''"
+    ).fetchone()[0]
+    return {"total": total, "active": active, "delisted": total - active, "with_industry": ind}
 
 
 def set_industry(stock_code: str, industry: str):

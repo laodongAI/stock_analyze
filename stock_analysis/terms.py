@@ -230,6 +230,15 @@ def start_sync_thread():
                     sync_all()
             except Exception:
                 log.exception("条款同步线程异常（次日重试）")
+            # 转债档案库每日同步（用户 2026-11-17：静态层批量+增量，先于行业同步——
+            # 行业要写档案表）：全市场历史 ~1067 只含退市，DELIST_DATE 判定状态
+            try:
+                from .bonds import sync_bond_profiles
+                if not store.fetched_today("bond_profile"):
+                    sync_bond_profiles()
+                    store.mark_fetched("bond_profile")
+            except Exception:
+                log.debug("转债档案同步失败（下小时重试）")
             # 行业映射每日同步（顺带线程，延迟导入防循环依赖）：
             # 全市场表「板块」过滤/列显示的数据源（东财行业板块成分 ~86 请求）
             try:
