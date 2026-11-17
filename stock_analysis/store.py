@@ -37,6 +37,10 @@ log = get_logger("store")
 # 等待者超时报错而不是无限挂住 HTTP 请求（审计 B6）
 GATE_TIMEOUT = 20.0
 
+# 数据库结构迁移锁：线程锁保护本进程内首次连接；SQLite BEGIN IMMEDIATE
+# 再负责跨进程串行化，避免多个线程/进程同时检查并添加同一列。
+_schema_migration_lock = threading.Lock()
+
 
 def ttl(key: str, seconds: float, fn, force: bool = False):
     """带过期的取数：L1 内存命中直接返回，否则调用 fn 取数并写回 L1 + L2(Redis)。
@@ -207,12 +211,26 @@ def _conn() -> sqlite3.Connection:
         CREATE INDEX IF NOT EXISTS idx_fusion_strategy_created
           ON fusion_strategy_version(created_at);
         """)
-        # 向后兼容：旧分钟线保留原始 OHLCV，但成交量口径未知，禁止自动撮合引用。
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(minute_bar)")}
-        for column in ("volume_source", "volume_unit", "volume_mode", "volume_period"):
-            if column not in columns:
-                conn.execute(f"ALTER TABLE minute_bar ADD COLUMN {column} TEXT")
-        conn.commit()
+        # 向后兼容迁移必须串行执行。不能在事务外先检查再 ALTER：
+        # 多个首次连接线程可能同时看到列不存在，后执行者会报 duplicate column。
+        # BEGIN IMMEDIATE 在检查前取得 SQLite 写锁；其他进程也必须等待本事务提交，
+        # 等待结束后重新读取 table_info，因此不会依赖进程内锁覆盖跨进程场景。
+        with _schema_migration_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for column in ("volume_source", "volume_unit", "volume_mode", "volume_period"):
+                    columns = {
+                        row[1] for row in conn.execute("PRAGMA table_info(minute_bar)")
+                    }
+                    if column not in columns:
+                        conn.execute(
+                            f"ALTER TABLE minute_bar ADD COLUMN {column} TEXT"
+                        )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                conn.close()
+                raise
         _local.conn = conn
     return conn
 
