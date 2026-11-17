@@ -189,6 +189,8 @@ onMounted(loadStrategies);
 </script>
 
 <template>
+  <el-alert type="info" :closable="false" style="margin-bottom:8px"
+            title="统一执行假设：可转债佣金万0.5、滑点0.05%、无印花税、10张/手、T+0；信号收盘确认后下一根开盘成交。单根K线无法还原止盈/止损先后顺序，同时触及时按止损优先，结果仍可能与真实成交有差异。" />
   <el-tabs v-model="mode" type="card">
     <!-- ===== T+0 日内回放 ===== -->
     <el-tab-pane label="T+0 日内回放" name="daytrade">
