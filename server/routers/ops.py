@@ -160,16 +160,22 @@ async def ingest_frontend_performance(request: Request):
             if not isinstance(item, dict):
                 continue
             name = item.get("name")
-            duration = item.get("duration_ms")
+            kind = item.get("kind", "timing")
+            value = item.get("value") if kind == "gauge" else item.get("duration_ms")
             if (not isinstance(name, str) or
                     not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", name) or
-                    isinstance(duration, bool) or
-                    not isinstance(duration, (int, float)) or
-                    not math.isfinite(duration) or duration < 0 or duration > 120000):
+                    isinstance(value, bool) or
+                    not isinstance(value, (int, float)) or
+                    not math.isfinite(value) or value < 0 or value > 120000):
                 continue
-            performance.record_timing(
-                f"frontend:{name}", float(duration), error=bool(item.get("error"))
-            )
+            if kind == "gauge":
+                performance.record_gauge(f"frontend:{name}", float(value))
+            elif kind == "timing":
+                performance.record_timing(
+                    f"frontend:{name}", float(value), error=bool(item.get("error"))
+                )
+            else:
+                continue
             accepted += 1
         return {"ok": True, "accepted": accepted}
     except Exception as exc:
