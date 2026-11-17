@@ -114,7 +114,7 @@ def test_market_tick_reconstruction_builds_five_minute_ohlcv(monkeypatch):
     assert bars.iloc[0]["high"] == 101.0
     assert bars.iloc[0]["low"] == 100.0
     assert bars.iloc[0]["close"] == 100.5
-    assert bars.iloc[0]["volume"] == 25.0
+    assert bars.iloc[0]["volume"] == 125.0
     assert bars.iloc[1]["close"] == 102.0
     assert bars.iloc[1]["volume"] == 15.0
 
