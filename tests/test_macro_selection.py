@@ -37,3 +37,11 @@ def test_selection_rejects_unknown_profile(monkeypatch):
     monkeypatch.setattr(macro, "fetch_comparison", _comparison)
     with pytest.raises(ValueError, match="选券模式"):
         macro.select_bonds(profile="magic", macro={"trend": "neutral"})
+
+def test_selection_handles_absent_factor_columns(monkeypatch):
+    data = _comparison().drop(columns=["stock_chg"])
+    monkeypatch.setattr(macro, "fetch_comparison", lambda: data)
+    monkeypatch.setattr(macro, "terms_map", lambda: {})
+    out = macro.select_bonds(macro={"trend": "neutral"}, profile="adaptive")
+    assert len(out["rows"]) == 2
+    assert all(row["factors"]["momentum"] is None for row in out["rows"])
