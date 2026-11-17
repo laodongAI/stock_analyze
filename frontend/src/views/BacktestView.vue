@@ -189,6 +189,31 @@ const fusionMinScore = ref(0.5);
 const fusionScoreScope = ref<"optional_dimensions" | "all_dimensions">("optional_dimensions");
 const fusionExitMode = ref<"all" | "any">("any");
 const fusionExitConditions = ref<string[]>(["macd_bear", "ma20_falling"]);
+const fusionNormalizedWeights = computed<Record<string, number>>(() => {
+  const conditions: Record<string, string[]> = {
+    trend: fusionTrend.value, momentum: fusionMomentum.value, volume: fusionVolume.value,
+    volatility: fusionVolatility.value, price_action: fusionPriceAction.value, stock_linkage: fusionStock.value,
+  };
+  const scoring = Object.keys(conditions).filter(key => conditions[key].length
+    && (fusionScoreScope.value === "all_dimensions" || !fusionRequired.value.includes(key)));
+  const total = scoring.reduce((sum, key) => sum + Math.max(0, Number(fusionWeights.value[key] ?? 1)), 0);
+  return Object.fromEntries(scoring.map(key => [
+    key, total > 0 ? Math.max(0, Number(fusionWeights.value[key] ?? 1)) / total : 0,
+  ]));
+});
+const fusionLogicPreview = computed(() => {
+  const names: Record<string, string> = {
+    trend: "趋势", momentum: "动量", stock_linkage: "正股联动",
+    volume: "成交量", volatility: "波动", price_action: "价格行为",
+  };
+  const required = fusionRequired.value.map(key => names[key]).filter(Boolean);
+  const scored = Object.keys(fusionNormalizedWeights.value).map(key =>
+    names[key] + " " + (fusionNormalizedWeights.value[key] * 100).toFixed(1) + "%");
+  return "硬条件：" + (required.join(" AND ") || "未设置")
+    + "；评分：" + (scored.join(" + ") || "无可选评分维度")
+    + "；门槛：" + (fusionScoreScope.value === "optional_dimensions" ? "可选维度" : "全部维度")
+    + " ≥ " + fusionMinScore.value.toFixed(2);
+});
 const fusionMaxHold = ref(12);
 const fusionStopLoss = ref(2);
 const fusionTakeProfit = ref(3);
@@ -982,6 +1007,9 @@ onMounted(async () => {
             <span>最低评分</span><el-slider v-model="fusionMinScore" :min="0" :max="1" :step="0.05" style="width:180px"/>
             <strong>{{ fusionMinScore.toFixed(2) }}</strong>
           </div>
+          <el-alert type="info" :closable="false" class="fusion-preview" :title="fusionLogicPreview">
+            <template #default>归一化评分权重：{{ JSON.stringify(fusionNormalizedWeights) }}</template>
+          </el-alert>
         </div>
       </el-card>
       <el-card shadow="never" style="margin-bottom:10px">
@@ -1356,6 +1384,7 @@ onMounted(async () => {
 .dimension-options .el-select { width:135px; }
 .fusion-logic-panel { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; padding:12px; background:var(--el-fill-color-light); border-radius:6px; margin-top:8px; }
 .fusion-logic-panel :deep(.el-checkbox-group) { display:flex; flex-wrap:wrap; gap:10px; }
+.fusion-preview { width:100%; margin-top:10px; }
 .label { font-size: 12px; color: var(--el-text-color-secondary); }
 .value { font-size: 20px; font-weight: 700; }
 h4 { margin: 12px 0 6px; }
