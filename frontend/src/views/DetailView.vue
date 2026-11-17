@@ -196,7 +196,7 @@ async function loadTail() {
     // 尾部刷新保留各小图自己的缩放范围，避免每 10 秒跳回默认视窗。
     (["stock", "sh", "cyb"] as MiniKind[]).forEach((k) => {
       if (miniChanged.has(k) && miniPeriodSel.value[k] == null) {
-        renderOne(kindChart(k), q.charts[k], true, false, false, undefined, undefined, true);
+        updateMiniData(kindChart(k), q.charts[k]);
       }
     });
     if (++riskRefreshRounds % 6 === 0) void loadBondRisk(); // 风险画像每分钟随最新行情更新
@@ -483,6 +483,29 @@ watch(chartVisible, (v) => {
   if (!Object.values(v).some(Boolean)) v.bond = true;
   try { localStorage.setItem("quad_visible", JSON.stringify(v)); } catch { /* 忽略 */ }
 }, { deep: true });
+
+/** 小图尾部刷新：只更新已有坐标轴和数据系列，避免每 10 秒重建网格/tooltip/dataZoom。 */
+function updateMiniData(chart: ReturnType<typeof useECharts>, cd: ChartData) {
+  if (!cd.times?.length) return;
+  if (!chart.chart.value) {
+    renderOne(chart, cd, true, false, false);
+    return;
+  }
+  const closes = cd.ohlc.map((bar) => bar[1]);
+  const ma5 = cd.ma?.ma5 ?? movingAverage(closes, 5);
+  const ma20 = cd.ma?.ma20 ?? movingAverage(closes, 20);
+  chart.setOption({
+    xAxis: [{ data: cd.times.slice() }, { data: cd.times.slice() }],
+    series: [
+      { name: "K线", data: cd.ohlc.map((bar) => bar.slice()) },
+      { name: "MA5", data: ma5.slice() },
+      { name: "MA20", data: ma20.slice() },
+      { name: "MACD柱", data: cd.macd.hist.slice() },
+      { name: "DIF", data: cd.macd.dif.slice() },
+      { name: "DEA", data: cd.macd.dea.slice() },
+    ],
+  }, true);
+}
 
 function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefined,
                    withMa: boolean, withVol: boolean, marks: boolean,
