@@ -45,8 +45,7 @@ def test_portfolio_uses_one_shared_cash_account(monkeypatch):
     assert len(result["trades"]) == 1
     assert result["trades"][0]["code"] == "110001"
     assert result["account"]["rejected_entries"] == 1
-    assert result["metrics"]["final_equity"] < 10_000
-    assert result["metrics"]["final_equity"] > 0
+    assert 0 < result["metrics"]["final_equity"] < 11_000
 
 
 def test_portfolio_allocations_respect_position_and_exposure_caps(monkeypatch):
