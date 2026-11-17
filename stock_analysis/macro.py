@@ -309,7 +309,8 @@ def _pct_rank(series: pd.Series, ascending: bool = True) -> pd.Series:
     return ranked.fillna(50.0)
 
 
-def select_bonds(top_n: int = 10, macro: dict | None = None) -> dict:
+def select_bonds(top_n: int = 10, macro: dict | None = None,
+                 profile: str = "adaptive") -> dict:
     """宏观加权的多因子选券模型（横截面选券，不判断买点）。
 
     因子与经济学含义:
@@ -329,15 +330,29 @@ def select_bonds(top_n: int = 10, macro: dict | None = None) -> dict:
     """
     macro = macro or macro_snapshot()
     trend = macro.get("trend", "neutral")
-    if trend == "risk_off":
-        weights = {"value": 0.35, "safety": 0.30, "liquidity": 0.20,
-                   "momentum": 0.05, "size": 0.10}
-    elif trend == "risk_on":
-        weights = {"value": 0.20, "safety": 0.15, "liquidity": 0.20,
-                   "momentum": 0.30, "size": 0.15}
+    profiles = {
+        "adaptive": None,
+        "value": {"value": 0.35, "safety": 0.25, "liquidity": 0.20,
+                  "momentum": 0.10, "size": 0.10},
+        "defensive": {"value": 0.25, "safety": 0.35, "liquidity": 0.25,
+                      "momentum": 0.05, "size": 0.10},
+        "momentum": {"value": 0.10, "safety": 0.10, "liquidity": 0.15,
+                     "momentum": 0.50, "size": 0.15},
+    }
+    if profile not in profiles:
+        raise ValueError("选券模式仅支持 adaptive/value/defensive/momentum")
+    if profile == "adaptive":
+        if trend == "risk_off":
+            weights = {"value": 0.35, "safety": 0.30, "liquidity": 0.20,
+                       "momentum": 0.05, "size": 0.10}
+        elif trend == "risk_on":
+            weights = {"value": 0.20, "safety": 0.15, "liquidity": 0.20,
+                       "momentum": 0.30, "size": 0.15}
+        else:
+            weights = {"value": 0.28, "safety": 0.22, "liquidity": 0.20,
+                       "momentum": 0.17, "size": 0.13}
     else:
-        weights = {"value": 0.28, "safety": 0.22, "liquidity": 0.20,
-                   "momentum": 0.17, "size": 0.13}
+        weights = profiles[profile]
     comp = fetch_comparison()
     if comp is None or comp.empty:
         return {"error": "比价表数据不可用，无法选券", "macro": macro}
@@ -348,7 +363,9 @@ def select_bonds(top_n: int = 10, macro: dict | None = None) -> dict:
     df["code"] = df["code"].astype(str).str.zfill(6)
     for col in ("price", "premium", "convert_value", "amount", "stock_chg"):
         df[col] = pd.to_numeric(df.get(col), errors="coerce")
-    df = df[df["price"].notna() & (df["price"] > 0)].copy()
+    # 价值与流动性是选券基础数据；缺失时不使用横截面中位数伪造完整度。
+    df = df[df["price"].notna() & (df["price"] > 0)
+            & df["premium"].notna() & df["amount"].notna()].copy()
     # 强赎硬过滤：已公告强赎或现价接近触发价（≥ 触发价的 95%）直接剔除。
     # 用 map 一次性取值（避免逐行 df.loc 过滤的 O(n²) 开销）
     trig_series = pd.to_numeric(
@@ -360,7 +377,7 @@ def select_bonds(top_n: int = 10, macro: dict | None = None) -> dict:
     if df.empty:
         return {"error": "全部标的触发强赎过滤，暂无可选标的", "macro": macro}
     # ---- 因子打分（0~100，全部横截面口径，避免量纲差异）----
-    df["double_low"] = df["price"] + df["premium"].fillna(df["premium"].median())
+    df["double_low"] = df["price"] + df["premium"]
     df["f_value"] = _pct_rank(df["double_low"], ascending=False)
     rating = df["code"].map(lambda c: _rating_score((tmap.get(c) or {}).get("rating")))
     floor_pen = df["code"].map(lambda c: (tmap.get(c) or {}).get("floor_premium"))
@@ -370,9 +387,18 @@ def select_bonds(top_n: int = 10, macro: dict | None = None) -> dict:
     df["f_momentum"] = _pct_rank(df["stock_chg"])
     scale = df["code"].map(lambda c: (tmap.get(c) or {}).get("issue_scale"))
     scale = pd.to_numeric(scale, errors="coerce")
-    # 规模偏好：2~50 亿满分，<1 亿或 >100 亿递减
-    df["f_size"] = np.clip(100 - ((scale - 20).abs() / 30 * 100), 0, 100).fillna(50)
-    df["score"] = sum(df[f"f_{k}"] * w for k, w in weights.items())
+    # 2~50 亿元作为适中规模区间；区间外平滑扣分，不把 20 亿设成唯一最优点。
+    df["f_size"] = np.where(
+        scale.between(2, 50), 100.0,
+        np.where(scale < 2, (scale / 2 * 100).clip(0, 100),
+                 (100 - (scale - 50) / 50 * 100).clip(0, 100)))
+    df["f_size"] = pd.Series(df["f_size"], index=df.index).where(scale.notna(), np.nan)
+    factor_cols = ["f_value", "f_safety", "f_liquidity", "f_momentum", "f_size"]
+    df["coverage"] = df[factor_cols].notna().mean(axis=1)
+    # 缺失因子不按中性分填充；按实际覆盖因子重归一，再用覆盖率折扣总分。
+    weighted = sum(df[f"f_{k}"].fillna(0) * w for k, w in weights.items())
+    available_weight = sum(df[f"f_{k}"].notna() * w for k, w in weights.items())
+    df["score"] = (weighted / available_weight.replace(0, np.nan) * df["coverage"]).fillna(0)
     df = df.sort_values("score", ascending=False).head(max(1, min(int(top_n), 50)))
     rows = []
     for _, r in df.iterrows():
@@ -396,11 +422,17 @@ def select_bonds(top_n: int = 10, macro: dict | None = None) -> dict:
             "amount": None if pd.isna(r["amount"]) else round(float(r["amount"]) / 1e8, 2),
             "stock_chg": None if pd.isna(r["stock_chg"]) else round(float(r["stock_chg"]), 2),
             "rating": t.get("rating"), "issue_scale": t.get("issue_scale"),
-            "factors": {k: round(float(r[f"f_{k}"]), 1) for k in weights},
+            "factors": {k: (round(float(r[f"f_{k}"]), 1)
+                            if pd.notna(r[f"f_{k}"]) else None) for k in weights},
+            "data_coverage": round(float(r["coverage"]), 2),
+            "strategy_fit": (["价值防守", "波段低吸"] if profile in ("value", "defensive")
+                             else ["日线趋势", "正股联动"] if profile == "momentum"
+                             else ["按市况自适应"]),
             "reasons": notes,
         })
     log.info("宏观选券完成：%d 只入选，宏观趋势=%s", len(rows), trend)
-    return {"as_of": macro.get("as_of"), "macro": macro, "weights": weights, "rows": rows}
+    return {"as_of": macro.get("as_of"), "macro": macro, "profile": profile,
+            "weights": weights, "rows": rows}
 
 
 def micro_advice(macro: dict | None = None) -> dict:
