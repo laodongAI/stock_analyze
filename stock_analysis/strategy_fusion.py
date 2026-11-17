@@ -256,16 +256,18 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict,
         score = pd.Series(1.0, index=bars.index)
         score_weights = {}
     else:
-        score_weights = {
+        raw_score_weights = {
             name: normalized_weights[name] for name in score_dimensions
         }
-        score_total = sum(score_weights.values())
+        score_total = sum(raw_score_weights.values())
         if score_total <= 0:
             raise ValueError("参与评分的维度权重总和必须大于0")
+        score_weights = {
+            name: value / score_total for name, value in raw_score_weights.items()
+        }
         score = pd.Series(0.0, index=bars.index)
         for dimension in score_dimensions:
             score = score + groups[dimension].astype(float) * score_weights[dimension]
-        score = score / score_total
     try:
         min_score = float(config.get("min_score", 1.0))
     except (TypeError, ValueError) as exc:
