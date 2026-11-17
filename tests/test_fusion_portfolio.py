@@ -88,3 +88,30 @@ def test_intraday_exit_does_not_roll_into_next_day_when_later_bars_are_missing()
     assert all(trade["reason"] == "intraday_close_data_gap" for trade in result["trades"])
     assert all(str(trade["exit_time"]).startswith("2026-01-05") for trade in result["trades"])
 
+def test_portfolio_cost_stress_changes_returns_without_changing_signal_count():
+    from dataclasses import replace
+    from stock_analysis.config import BOND_COST
+
+    dfs = {code: _bars(offset=i) for i, code in enumerate(("110001", "110002"))}
+    overrides = {}
+    for code, df in dfs.items():
+        entry = np.zeros(len(df), dtype=bool)
+        exit_signal = np.zeros(len(df), dtype=bool)
+        entry[30] = True
+        exit_signal[50] = True
+        overrides[code] = {"entry": entry, "exit": exit_signal}
+    base = portfolio.run_portfolio(
+        dfs, BOND_MINUTE_PARAMS, "off", 100000, None, None, 48 * 242,
+        signal_overrides=overrides, max_hold_bars=80,
+    )
+    stressed_cost = replace(
+        BOND_COST, commission=BOND_COST.commission * 2,
+        slippage=BOND_COST.slippage * 2,
+    )
+    stressed = portfolio.run_portfolio(
+        dfs, BOND_MINUTE_PARAMS, "off", 100000, None, None, 48 * 242,
+        signal_overrides=overrides, max_hold_bars=80, cost=stressed_cost,
+    )
+    assert base["metrics"]["trades"] == stressed["metrics"]["trades"]
+    assert stressed["metrics"]["total_return"] <= base["metrics"]["total_return"]
+
