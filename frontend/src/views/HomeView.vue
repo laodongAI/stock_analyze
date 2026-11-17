@@ -225,6 +225,33 @@ const alertTagKind = alertTagType;
 
 const homeTab = ref("alerts");             // 当前页签（alerts=预警流 / bonds=全市场 / fav=自选）
 
+// ---- 研究型选券：价值/防守/正股动量/宏观自适应；只生成候选池，不构成买入信号 ----
+interface SelectionRow {
+  code: string; name: string; score: number; price: number; premium: number | null;
+  double_low: number; amount: number | null; stock_chg: number | null; rating: string | null;
+  data_coverage: number; factors: Record<string, number | null>;
+  strategy_fit: string[]; reasons: string[];
+}
+const selectionProfile = ref("adaptive");
+const selectionRows = ref<SelectionRow[]>([]);
+const selectionLoading = ref(false);
+const selectionAsOf = ref("");
+const selectionMacro = ref<{ trend?: string; position_mult?: number; vol_zone?: string } | null>(null);
+async function loadSelection() {
+  selectionLoading.value = true;
+  try {
+    const d = await apiPost<{ rows: SelectionRow[]; as_of: string; macro: SelectionResponseMacro }>(
+      "/api/macro/select", { top_n: 30, profile: selectionProfile.value });
+    selectionRows.value = d.rows || [];
+    selectionAsOf.value = d.as_of || "";
+    selectionMacro.value = d.macro || null;
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    selectionRows.value = [];
+  } finally { selectionLoading.value = false; }
+}
+interface SelectionResponseMacro { trend?: string; position_mult?: number; vol_zone?: string }
+
 // ---- 自选 tab（用户 2026-11-17）：favorites → /api/bonds?codes= 一次拉全 ----
 const favRows = ref<BondRow[]>([]);
 const favLoading = ref(false);
@@ -242,8 +269,10 @@ async function loadFavTable() {
 }
 watch(homeTab, (t) => {
   if (t === "bonds") loadTable();
+  if (t === "selection") loadSelection();
   if (t === "fav") loadFavTable();
 });
+watch(selectionProfile, () => { if (homeTab.value === "selection") loadSelection(); });
 /** 自选增删（任意页面入口）→ 自选 tab 数据即时同步。 */
 watch(favorites, () => { if (homeTab.value === "fav") loadFavTable(); }, { deep: true });
 
@@ -459,6 +488,54 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                      :page-size="pageSize" :current-page="page"
                      style="margin-top:8px; justify-content:flex-end"
                      @current-change="onPageChange" />
+    </el-tab-pane>
+    <el-tab-pane label="策略选券" name="selection">
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
+        <el-select v-model="selectionProfile" size="small" style="width:180px">
+          <el-option value="adaptive" label="宏观自适应" />
+          <el-option value="value" label="价值优先" />
+          <el-option value="defensive" label="防守优先" />
+          <el-option value="momentum" label="正股动量" />
+        </el-select>
+        <el-button size="small" type="primary" :loading="selectionLoading" @click="loadSelection">刷新候选池</el-button>
+        <span class="hint">数据日期 {{ selectionAsOf || "-" }} · 市况 {{ selectionMacro?.trend || "-" }}
+          · 建议仓位 {{ selectionMacro?.position_mult != null ? (selectionMacro.position_mult * 100).toFixed(0) + "%" : "-" }}
+          · {{ selectionMacro?.vol_zone || "-" }}</span>
+      </div>
+      <el-alert type="info" :closable="false" style="margin-bottom:8px"
+        title="选券排名只用于建立研究候选池，不是买入信号。实际入场还需日线结构、量能、正股联动和分钟级峰谷确认；数据覆盖率低的标的应谨慎复核。" />
+      <el-table :data="selectionRows" size="small" v-loading="selectionLoading"
+                @row-click="(b: SelectionRow) => openSideChart(b.code)">
+        <el-table-column prop="code" label="代码" width="85" />
+        <el-table-column prop="name" label="名称" min-width="110" />
+        <el-table-column label="综合分" width="85" sortable>
+          <template #default="{ row }">{{ row.score.toFixed(1) }}</template>
+        </el-table-column>
+        <el-table-column label="覆盖率" width="85">
+          <template #default="{ row }">{{ (row.data_coverage * 100).toFixed(0) }}%</template>
+        </el-table-column>
+        <el-table-column label="双低" width="75">
+          <template #default="{ row }">{{ row.double_low.toFixed(2) }}</template>
+        </el-table-column>
+        <el-table-column label="溢价率" width="85">
+          <template #default="{ row }">{{ row.premium == null ? "-" : row.premium.toFixed(2) + "%" }}</template>
+        </el-table-column>
+        <el-table-column label="正股涨幅" width="90">
+          <template #default="{ row }"><PctText :value="row.stock_chg" /></template>
+        </el-table-column>
+        <el-table-column prop="rating" label="评级" width="65" />
+        <el-table-column label="策略适配" min-width="130">
+          <template #default="{ row }">{{ row.strategy_fit.join(" / ") }}</template>
+        </el-table-column>
+        <el-table-column label="原因" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.reasons.join("；") || "需人工复核因子覆盖" }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ row }">
+            <el-button size="small" type="primary" plain @click.stop="openSideChart(row.code)">看图</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </el-tab-pane>
     <!-- 自选 tab（用户 2026-11-17）：favorites → /api/bonds?codes=，星标增删即时同步 -->
     <el-tab-pane :label="`★ 自选（${favorites.length}）`" name="fav">
