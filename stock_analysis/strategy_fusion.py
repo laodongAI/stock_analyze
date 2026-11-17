@@ -30,7 +30,7 @@ FEATURE_DIMENSIONS = {
     },
 }
 
-def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -> tuple[dict[str, pd.Series], bool]:
+def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -> tuple[dict[str, pd.Series], bool, float]:
     range_base = bars["range_pct"].shift(1).rolling(20, min_periods=8).median()
     masks = {
         "ret3_down": bars["ret_3"] <= -0.005,
@@ -81,6 +81,7 @@ def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -
     return (
         {key: value.fillna(False).astype(bool) for key, value in masks.items()},
         bool(stock_summary.get("available")),
+        float(stock_ret.notna().mean()) if len(stock_ret) else 0.0,
     )
 
 
@@ -133,7 +134,7 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict,
     bars, summary = extract_intraday_features(bars)
     if not summary.get("available"):
         raise ValueError(summary.get("reason", "分钟行情数据不足"))
-    masks, stock_linkage_available = _feature_masks(bars, stock_bars)
+    masks, stock_linkage_available, stock_linkage_match_ratio = _feature_masks(bars, stock_bars)
 
     groups = {}
     for dimension, spec in dimensions.items():
@@ -195,6 +196,7 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict,
         "dimension_pass": groups,
         "feature_masks": masks,
         "stock_linkage_available": stock_linkage_available,
+        "stock_linkage_match_ratio": stock_linkage_match_ratio,
         "summary": summary,
         "config": config,
         "execution_note": "信号在当前bar收盘后确认；成交价格必须由统一回测引擎按下一可执行时点模拟。",
@@ -251,6 +253,7 @@ def run_fusion_backtest(bars: pd.DataFrame, code: str, config: dict,
         "metrics": result.metrics,
         "signal_count": int(signals["entry"].sum()),
         "stock_linkage_available": signals["stock_linkage_available"],
+        "stock_linkage_match_ratio": signals["stock_linkage_match_ratio"],
         "bars": int(len(work)),
         "data_range": [str(work["datetime"].iloc[0]), str(work["datetime"].iloc[-1])],
         "trades": trades.round(6).to_dict("records"),
