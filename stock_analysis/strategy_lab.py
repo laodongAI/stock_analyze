@@ -191,16 +191,16 @@ def _event_row(name: str, mask: pd.Series, forward: pd.Series) -> dict:
 def _macro_series(macro_df, df: pd.DataFrame) -> dict:
     """把宏观逐日状态按交易日对齐到每一根 bar（严格因果，无未来函数）。
 
-    宏观只按「日」更新（收盘后才可知），因此当日所有分钟 bar 复用同一宏观状态；
-    这既符合现实决策时序，也避免用盘中未知信息做盘中决策。
+    宏观只按「日」更新（收盘后才可知）：日线信号在收盘形成，可使用当日状态；
+    分钟策略必须滞后一交易日，避免盘中偷看当日指数收盘数据。
 
     参数:
         macro_df: macro.macro_history() 的结果；None/空表示宏观数据不可用。
         df: 目标K线（含 date，或仅含 datetime）。
     返回:
         dict，键为 risk_on/risk_off/vol_high/vol_extreme/vol_break（布尔 Series）、
-        vol_pct（浮点 Series，缺失填 50 中性）、position_mult（浮点 Series，缺失填 1.0）。
-        宏观缺失时布尔序列全 False、仓位系数全 1.0 —— 即「降级为不过滤、满仓」。
+        vol_pct、position_mult、available；缺少任一关键字段时 available=False、仓位为0，
+        宏观依赖策略禁止新开仓，不把未知风险降级成中性满仓。
     """
     # 目标 bar 的交易日：分钟线含 date 列时直接取日，否则从 datetime 归一
     if "date" in df.columns:
@@ -222,9 +222,13 @@ def _macro_series(macro_df, df: pd.DataFrame) -> dict:
     if "datetime" in df.columns:
         # 当日宏观快照含当日指数收盘/波动，盘中不可提前获知；整体滞后一交易日。
         m = m.shift(1)
-    available_col = "position_mult" if "position_mult" in m.columns else "vol_pct"
-    available = (bar_dates.map(m[available_col]).notna()
-                 if available_col in m.columns else pd.Series(False, index=df.index))
+    required = ("risk_on", "risk_off", "vol_extreme", "vol_break", "vol_pct", "position_mult")
+    if all(col in m.columns for col in required):
+        available = pd.Series(True, index=df.index)
+        for col in required:
+            available &= bar_dates.map(m[col]).notna()
+    else:
+        available = pd.Series(False, index=df.index)
     out = {}
     for col, default in defaults.items():
         out[col] = bar_dates.map(m[col]).eq(True) if col in m.columns else pd.Series(default, index=df.index)
@@ -361,7 +365,8 @@ def _build_macro_hold(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
     mac = _macro_series((ctx or {}).get("macro"), df)
     ma = df["close"].rolling(int(params["ma_window"]), min_periods=5).mean()
     ma60 = df["close"].rolling(60, min_periods=20).mean()
-    entry = (mac["risk_on"]
+    entry = (mac["available"]
+             & mac["risk_on"]
              & (mac["vol_pct"] < float(params["vol_cap"]))
              & (df["close"] > ma))
     exit_sig = (mac["risk_off"]
@@ -860,6 +865,9 @@ def _split_dfs(dfs: dict, split: float, embargo_bars: int = 1) -> dict:
     for code, df in valid.items():
         col = "datetime" if "datetime" in df.columns else "date"
         times = pd.to_datetime(df[col])
+        if not times.is_monotonic_increasing:
+            log.warning("策略优化跳过 %s：时间序列未按升序排列", code)
+            continue
         test_start = int(times.searchsorted(boundary, side="left"))
         train_end = max(0, test_start - embargo)
         if train_end < 20 or len(df) - test_start < 10:
