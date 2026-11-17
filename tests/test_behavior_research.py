@@ -269,6 +269,7 @@ def test_candidate_list_reports_equal_weight_cross_bond_discovery(monkeypatch):
     conn = sqlite3.connect(":memory:")
     conn.execute("CREATE TABLE market_tick(stock_code TEXT, ts TEXT)")
     monkeypatch.setattr(behavior_research.store, "connect", lambda: conn)
+    behavior_research._ensure_tables()
     evidence = {
         "mean_max_favorable_6": 0.02, "mean_max_adverse_6": -0.01,
         "average_win_6": 0.03, "average_loss_6": -0.015,
