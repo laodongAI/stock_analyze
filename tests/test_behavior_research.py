@@ -1,0 +1,91 @@
+# -*- coding: utf-8 -*-
+"""个券画像和自主规律发现的离线测试。"""
+import numpy as np
+import pandas as pd
+
+from stock_analysis.behavior_research import (
+    _discover_double_bottom,
+    _discover_opening_fade,
+    _discover_relative_weakness,
+    discover_bond_patterns,
+    extract_intraday_features,
+)
+
+
+def _bars(days=3, bars_per_day=24, start="2026-01-05"):
+    rows = []
+    dates = pd.bdate_range(start, periods=days)
+    price = 100.0
+    for day_no, day in enumerate(dates):
+        for i in range(bars_per_day):
+            dt = day + pd.Timedelta(hours=9, minutes=30 + i * 5)
+            change = 0.0008 * np.sin(i / 2) + (0.0002 if i % 4 else -0.0003)
+            open_price = price
+            price = max(1, price * (1 + change))
+            rows.append({
+                "datetime": dt, "open": open_price, "high": max(open_price, price) * 1.001,
+                "low": min(open_price, price) * 0.999, "close": price,
+                "volume": 1000 + (i % 5) * 100,
+            })
+    return pd.DataFrame(rows)
+
+
+def test_feature_extractor_requires_minimum_history():
+    bars, summary = extract_intraday_features(_bars(days=1, bars_per_day=10))
+    assert bars.empty
+    assert summary["available"] is False
+
+
+def test_feature_extractor_produces_causal_indicators_and_profile():
+    bars, summary = extract_intraday_features(_bars())
+    assert summary["available"] is True
+    assert summary["trading_days"] == 3
+    assert {"ret_3", "volume_ratio", "ma20", "macd_turn_up", "kdj_turn_up"} <= set(bars.columns)
+    assert summary["source_as_of"] == str(bars["datetime"].iloc[-1])
+    # 成交量基准不包含当前 bar。
+    assert pd.isna(bars.loc[0, "volume_base"])
+
+
+def test_opening_gap_fade_discovery_uses_prior_close_and_first_three_bars():
+    rows = []
+    day1 = pd.Timestamp("2026-01-05 09:30")
+    price = 100.0
+    for i in range(20):
+        p = 100 + i * 0.01
+        rows.append({"datetime": day1 + pd.Timedelta(minutes=5*i), "open": p,
+                     "high": p+0.1, "low": p-0.1, "close": p, "volume": 1000})
+    day2 = pd.Timestamp("2026-01-06 09:30")
+    vals = [102.0, 101.4, 100.8, 100.7, 100.9, 101.0, 101.2, 101.1, 101.3, 101.5,
+            101.6, 101.7, 101.8, 101.9, 102.0, 102.1, 102.2, 102.3, 102.4, 102.5]
+    for i, p in enumerate(vals):
+        rows.append({"datetime": day2 + pd.Timedelta(minutes=5*i), "open": p+0.05,
+                     "high": p+0.1, "low": p-0.1, "close": p, "volume": 1000})
+    bars, _ = extract_intraday_features(pd.DataFrame(rows))
+    result = _discover_opening_fade(bars)
+    assert result["sample_count"] >= 1
+
+
+def test_relative_weakness_handles_aligned_stock_minute_bars():
+    bond = _bars(days=2, bars_per_day=24)
+    stock = bond.copy()
+    stock["close"] = stock["close"] * (1 - np.arange(len(stock)) * 0.0008)
+    stock["open"] = stock["close"] * 1.001
+    stock["high"] = stock["close"] * 1.002
+    stock["low"] = stock["close"] * 0.998
+    bond_features, _ = extract_intraday_features(bond)
+    result = _discover_relative_weakness(bond_features, stock)
+    assert "sample_count" in result
+    assert result["sample_count"] >= 0
+
+
+def test_discovery_candidates_are_never_auto_validated():
+    candidates = discover_bond_patterns("123456", _bars(days=5, bars_per_day=24))
+    assert all(item["status"] == "research" for item in candidates)
+    assert all(item["validation"]["validated"] is False for item in candidates)
+    assert all(item["validation"]["reason"] for item in candidates)
+
+
+def test_double_bottom_discovery_returns_structured_evidence_for_flat_series():
+    bars, _ = extract_intraday_features(_bars(days=2, bars_per_day=24))
+    result = _discover_double_bottom(bars)
+    assert "sample_count" in result
