@@ -628,14 +628,15 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
     if not approval or approval["variant_key"] != variant_key:
         raise ValueError("策略批准已撤销，禁止继续卖出成交")
     pos = conn.execute(
-        """SELECT entry_price,quantity,entry_fee,exit_fee,realized_pnl
+        """SELECT entry_price,quantity,entry_fee,exit_fee,realized_pnl,exit_quantity,exit_price
            FROM fusion_paper_position WHERE position_id=? AND status='open'""",
         (position_id,),
     ).fetchone()
     if not pos:
         raise ValueError("卖出关联持仓不存在或已经平仓")
-    entry_price, open_qty, entry_fee, old_exit_fee, old_realized = (
-        float(pos[0]),int(pos[1]),float(pos[2]),float(pos[3] or 0),float(pos[4] or 0))
+    entry_price, open_qty, entry_fee, old_exit_fee, old_realized, old_exit_qty, old_exit_price = (
+        float(pos[0]),int(pos[1]),float(pos[2]),float(pos[3] or 0),float(pos[4] or 0),
+        int(pos[5] or 0),float(pos[6] or 0))
     if quantity > open_qty:
         raise ValueError("卖出数量超过当前持仓")
     effective_price = price * (1 - slippage)
@@ -643,6 +644,10 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
     pnl = (effective_price-entry_price)*quantity - allocated_entry_fee - fee
     remaining_position = open_qty - quantity
     remaining_entry_fee = entry_fee - allocated_entry_fee
+    total_exit_quantity = old_exit_qty + quantity
+    average_exit_price = (
+        old_exit_price * old_exit_qty + effective_price * quantity
+    ) / total_exit_quantity
     total_filled = int(filled) + quantity
     order_status = "filled" if total_filled == int(requested) else "pending"
     now = datetime.now(timezone.utc).isoformat()
@@ -662,7 +667,7 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
             (remaining_position,remaining_entry_fee,int(quantity),old_exit_fee+fee,
              old_realized+pnl,"closed" if remaining_position == 0 else "open",
              bar_ts.isoformat() if remaining_position == 0 else None,
-             effective_price if remaining_position == 0 else None,position_id),
+             average_exit_price,position_id),
         )
         conn.execute(
             """UPDATE fusion_paper_order SET filled_quantity=?,status=?,updated_at=?
