@@ -1,0 +1,171 @@
+<script setup lang="ts">
+/** 个券行为研究：全市场画像扫描、候选规律发现和证据查看。 */
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ElMessage } from "element-plus";
+import { apiGet, apiPost } from "@/api/http";
+
+interface ScanState {
+  running: boolean; phase: string; total: number; processed: number;
+  candidate_count: number; error_count: number; offset: number;
+  started_at: string | null; finished_at: string | null; error: string | null;
+  last_batch: Array<{ code: string; name: string; bars: number; trading_days: number; candidate_count: number }>;
+}
+interface ResearchStatus {
+  timeframe: string; total_with_5m_data: number; profiled_bonds: number;
+  research_candidates: number; coverage_ratio: number;
+  auto_validation: boolean; auto_strategy_change: boolean; scan: ScanState;
+  data_source: string;
+}
+interface Candidate {
+  code: string; pattern_key: string; sample_count: number;
+  win_rate: number | null; mean_return_3: number | null; mean_return_6: number | null;
+  mean_max_drawdown: number | null; source_as_of: string; status: string;
+}
+
+const router = useRouter();
+const status = ref<ResearchStatus | null>(null);
+const candidates = ref<Candidate[]>([]);
+const loading = ref(false);
+const starting = ref(false);
+let pollTimer: number | null = null;
+const scan = computed(() => status.value?.scan);
+const progress = computed(() => {
+  if (!scan.value?.total) return 0;
+  return Math.min(100, Math.round(scan.value.processed / scan.value.total * 100));
+});
+const scanLabel = computed(() => {
+  if (scan.value?.running) return "正在扫描";
+  if (scan.value?.phase === "completed") return "扫描完成";
+  if (scan.value?.phase === "failed") return "扫描失败";
+  return "尚未启动";
+});
+function pct(value: number | null | undefined): string {
+  return value == null || !Number.isFinite(value) ? "—" : (value * 100).toFixed(2) + "%";
+}
+function count(value: number | undefined): string {
+  return (value ?? 0).toLocaleString("zh-CN");
+}
+function patternName(key: string): string {
+  const names: Record<string, string> = {
+    opening_gap_fade: "早盘高开回落",
+    second_bottom_volume_contraction: "二次探底量能收缩",
+    ma20_hold_rebound: "MA20承接反弹",
+    bond_weak_vs_equity: "正股联动弱势",
+  };
+  return names[key] || key;
+}
+async function loadAll() {
+  loading.value = true;
+  try {
+    const [s, c] = await Promise.all([
+      apiGet<ResearchStatus>("/api/behavior/research/status"),
+      apiGet<{ items: Candidate[] }>("/api/behavior/research/candidates?limit=200"),
+    ]);
+    status.value = s;
+    candidates.value = c.items || [];
+  } catch (error) {
+    ElMessage.error((error as Error).message || "读取规律研究状态失败");
+  } finally {
+    loading.value = false;
+  }
+}
+async function startScan() {
+  starting.value = true;
+  try {
+    const result = await apiPost<{ started: boolean; reason?: string }>("/api/behavior/research/start", { batch_size: 100 });
+    ElMessage.success(result.started ? "已启动全市场后台扫描" : "扫描任务已经在运行");
+    await loadAll();
+  } catch (error) {
+    ElMessage.error((error as Error).message || "启动扫描失败");
+  } finally {
+    starting.value = false;
+  }
+}
+function openBond(code: string) {
+  router.push({ path: "/detail", query: { code } });
+}
+onMounted(() => {
+  void loadAll();
+  pollTimer = window.setInterval(() => {
+    if (scan.value?.running) void loadAll();
+  }, 5000);
+});
+onUnmounted(() => {
+  if (pollTimer !== null) window.clearInterval(pollTimer);
+});
+</script>
+
+<template>
+  <div class="behavior-page" v-loading="loading">
+    <div class="page-heading">
+      <div>
+        <h2>智能波动规律研究</h2>
+        <p>观察每只可转债的历史行为，自动挖掘候选规律；只有通过严格验证的规律才能进入正式策略体系。</p>
+      </div>
+      <el-button type="primary" :loading="starting" :disabled="!!scan?.running" @click="startScan">
+        {{ scan?.running ? "全市场扫描中" : "启动全市场扫描" }}
+      </el-button>
+    </div>
+    <el-alert type="info" :closable="false" show-icon>
+      当前扫描只读取本地已沉淀的5分钟行情，不会临时抓取或伪造历史数据。尚未积累分钟数据的转债会单独统计。
+      自动发现结果全部处于研究状态，不会自动改参或生成交易指令。
+    </el-alert>
+    <el-row :gutter="12" class="metric-row">
+      <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">已有5分钟数据</div><div class="metric-value">{{ count(status?.total_with_5m_data) }}</div></el-card></el-col>
+      <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">已建立画像</div><div class="metric-value">{{ count(status?.profiled_bonds) }}</div></el-card></el-col>
+      <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">候选规律记录</div><div class="metric-value">{{ count(status?.research_candidates) }}</div></el-card></el-col>
+      <el-col :xs="12" :sm="6"><el-card shadow="never"><div class="metric-label">画像覆盖率</div><div class="metric-value">{{ pct(status?.coverage_ratio) }}</div></el-card></el-col>
+    </el-row>
+    <el-card shadow="never" class="scan-card">
+      <template #header>
+        <div class="card-header"><span>全市场扫描进度</span>
+          <el-tag :type="scan?.phase === 'completed' ? 'success' : scan?.running ? 'warning' : scan?.phase === 'failed' ? 'danger' : 'info'">{{ scanLabel }}</el-tag>
+        </div>
+      </template>
+      <el-progress :percentage="progress" :status="scan?.phase === 'failed' ? 'exception' : scan?.phase === 'completed' ? 'success' : undefined" />
+      <div class="scan-meta">
+        <span>已处理 {{ count(scan?.processed) }} / {{ count(scan?.total) }}</span>
+        <span>发现候选 {{ count(scan?.candidate_count) }}</span>
+        <span>数据异常 {{ count(scan?.error_count) }}</span>
+        <span v-if="scan?.started_at">开始：{{ scan.started_at }}</span>
+      </div>
+      <el-alert v-if="scan?.error" type="error" :closable="false" :title="scan.error" />
+      <div v-if="scan?.last_batch?.length" class="last-batch">
+        最近扫描：
+        <el-tag v-for="item in scan.last_batch.slice(-8)" :key="item.code" size="small" effect="plain">
+          {{ item.code }} {{ item.name }} · {{ item.candidate_count }}条
+        </el-tag>
+      </div>
+    </el-card>
+    <el-card shadow="never">
+      <template #header><div class="card-header"><span>自动发现的候选规律</span><el-button text @click="loadAll">刷新</el-button></div></template>
+      <el-table :data="candidates" stripe size="small" empty-text="尚未发现候选规律，请先启动全市场扫描">
+        <el-table-column prop="code" label="转债代码" width="100" />
+        <el-table-column label="候选规律" min-width="170"><template #default="{ row }">{{ patternName(row.pattern_key) }}</template></el-table-column>
+        <el-table-column prop="sample_count" label="样本数" width="80" />
+        <el-table-column label="6根bar胜率" width="110"><template #default="{ row }">{{ pct(row.win_rate) }}</template></el-table-column>
+        <el-table-column label="3根bar均值" width="110"><template #default="{ row }">{{ pct(row.mean_return_3) }}</template></el-table-column>
+        <el-table-column label="6根bar均值" width="110"><template #default="{ row }">{{ pct(row.mean_return_6) }}</template></el-table-column>
+        <el-table-column label="6根bar平均最大回撤" width="145"><template #default="{ row }">{{ pct(row.mean_max_drawdown) }}</template></el-table-column>
+        <el-table-column prop="source_as_of" label="数据截至" min-width="155" />
+        <el-table-column label="状态" width="95"><template #default="{ row }"><el-tag type="info" size="small">{{ row.status }}</el-tag></template></el-table-column>
+        <el-table-column label="操作" width="85" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openBond(row.code)">查看转债</el-button></template></el-table-column>
+      </el-table>
+    </el-card>
+    <div class="method-note"><strong>研究口径：</strong>收益统计使用信号确认后未来3/6根5分钟bar的毛收益；暂未扣除手续费、买卖价差和滑点，也未验证共享资金、成交量约束及跨市场环境稳定性。候选排名不等于交易机会排名。</div>
+  </div>
+</template>
+
+<style scoped>
+.behavior-page { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
+.page-heading, .card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.page-heading h2 { margin: 0 0 6px; font-size: 20px; }
+.page-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 13px; }
+.metric-label { color: var(--el-text-color-secondary); font-size: 12px; }
+.metric-value { margin-top: 8px; font-size: 25px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.scan-meta { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; color: var(--el-text-color-secondary); font-size: 12px; }
+.last-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; font-size: 12px; }
+.method-note { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.7; }
+@media (max-width: 700px) { .behavior-page { padding: 10px; } .page-heading { align-items: flex-start; flex-direction: column; } .page-heading h2 { font-size: 18px; } }
+</style>
