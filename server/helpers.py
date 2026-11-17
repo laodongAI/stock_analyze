@@ -132,7 +132,8 @@ def chart_tail(df: pd.DataFrame, cache_key: str | None = None) -> dict | None:
     前端 10 秒增量刷新不必重算指标。"""
     if df is None or df.empty:
         return None
-    if cache_key:
+    import os
+    if cache_key and os.environ.get("ENABLE_INCREMENTAL_CHART_INDICATORS", "0") == "1":
         from stock_analysis.incremental_indicators import get_incremental_indicators
         m, k, r = get_incremental_indicators(df, cache_key, BOND_MINUTE_PARAMS.rsi_period)
     else:
