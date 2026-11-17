@@ -111,7 +111,8 @@ def _compile_group(spec: Any, masks: dict[str, pd.Series], label: str) -> pd.Ser
 
 def validate_fusion_config(config: dict) -> dict:
     """只校验策略定义结构，不依赖行情数据，供保存策略前使用。"""
-    validate_fusion_config(config)
+    if not isinstance(config, dict):
+        raise ValueError("融合策略配置必须是对象")
     dimensions = config.get("dimensions")
     if not isinstance(dimensions, dict) or not dimensions:
         raise ValueError("至少配置一个规律维度")
@@ -177,11 +178,8 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict,
       "exit": {"mode":"any","conditions":["macd_bear","ma20_falling"]}
     }
     """
-    if not isinstance(config, dict):
-        raise ValueError("融合策略配置必须是对象")
+    validate_fusion_config(config)
     dimensions = config.get("dimensions")
-    if not isinstance(dimensions, dict) or not dimensions:
-        raise ValueError("至少配置一个规律维度")
     bars, summary = extract_intraday_features(bars)
     if not summary.get("available"):
         raise ValueError(summary.get("reason", "分钟行情数据不足"))
