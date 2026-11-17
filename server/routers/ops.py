@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """系统运维路由（自 ops_api.py 平移）：/api/ops/* 7 端点。仅本机使用。"""
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from ..responses import err
 from stock_analysis import docstore, ops, store, indicator_cache, market_sync, performance
@@ -142,3 +142,36 @@ def performance_metrics():
             "threads": process.num_threads(),
         },
     }
+
+
+@bp.post("/api/ops/performance/frontend")
+async def ingest_frontend_performance(request: Request):
+    """接收前端低基数性能样本；仅保存耗时与错误标记，不接收业务数据。"""
+    import math
+    import re
+
+    try:
+        payload = await request.json()
+        metrics = payload.get("metrics", []) if isinstance(payload, dict) else []
+        if not isinstance(metrics, list):
+            return err("metrics 必须是数组")
+        accepted = 0
+        for item in metrics[:100]:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            duration = item.get("duration_ms")
+            if (not isinstance(name, str) or
+                    not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", name) or
+                    isinstance(duration, bool) or
+                    not isinstance(duration, (int, float)) or
+                    not math.isfinite(duration) or duration < 0 or duration > 120000):
+                continue
+            performance.record_timing(
+                f"frontend:{name}", float(duration), error=bool(item.get("error"))
+            )
+            accepted += 1
+        return {"ok": True, "accepted": accepted}
+    except Exception as exc:
+        log.warning("接收前端性能样本失败：%s", exc)
+        return err("前端性能样本格式无效")
