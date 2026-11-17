@@ -1,0 +1,101 @@
+import sqlite3
+from datetime import datetime, timezone
+
+import pytest
+
+from stock_analysis import fusion_live
+
+
+def _snapshot(**overrides):
+    value = {
+        "code": "123456", "as_of": datetime.now(timezone.utc).isoformat(),
+        "price": 120.5, "volume": 50000, "amount": 8_000_000,
+        "premium": 12.5, "remaining_scale": 5.0, "signal_score": 0.85,
+        "market_regime": "bull", "strategy_id": "demo", "strategy_version": 2,
+        "variant_key": "baseline",
+    }
+    value.update(overrides)
+    return value
+
+
+def _policy(**overrides):
+    value = {
+        "max_quote_age_seconds": 30, "min_volume": 1000, "min_amount": 1_000_000,
+        "max_premium": 35, "min_remaining_scale": 1,
+        "max_total_exposure": 0.6, "max_single_position": 0.1,
+        "max_daily_loss": 0.03,
+    }
+    value.update(overrides)
+    return value
+
+
+def test_live_candidate_requires_approval_and_blocks_unknown_regime():
+    result = fusion_live.evaluate_live_candidate(
+        _snapshot(market_regime="unknown"),
+        {"equity": 100000, "available_cash": 50000},
+        _policy(), None,
+    )
+    assert result["allowed"] is False
+    assert "市场状态未知，禁止新开仓" in result["reasons"]
+    assert any("尚无通过样本外验证" in x for x in result["reasons"])
+
+
+def test_live_candidate_sizes_position_only_when_all_risk_gates_passes():
+    result = fusion_live.evaluate_live_candidate(
+        _snapshot(), {"equity": 100000, "available_cash": 50000,
+                      "exposure_ratio": 0.1, "daily_loss_ratio": 0.0},
+        _policy(), {"approved": True, "variant_key": "baseline"},
+    )
+    assert result["allowed"] is True
+    assert result["quantity"] > 0
+    assert result["estimated_amount"] <= result["risk_budget"] + 1205
+
+
+@pytest.mark.parametrize("snapshot,account,policy,approval,reason", [
+    (_snapshot(as_of="invalid"), {"equity": 1, "available_cash": 1}, _policy(),
+     {"approved": True}, "ISO-8601"),
+    (_snapshot(amount=100), {"equity": 100000, "available_cash": 50000}, _policy(),
+     {"approved": True}, "成交额不足"),
+    (_snapshot(premium=50), {"equity": 100000, "available_cash": 50000}, _policy(),
+     {"approved": True}, "转股溢价率过高"),
+    (_snapshot(price_anomaly=True), {"equity": 100000, "available_cash": 50000}, _policy(),
+     {"approved": True}, "价格异常标记"),
+])
+def test_live_risk_gates(snapshot, account, policy, approval, reason):
+    result = fusion_live.evaluate_live_candidate(snapshot, account, policy, approval)
+    assert result["allowed"] is False
+    assert any(reason in item for item in result["reasons"])
+
+
+def test_paper_event_is_append_only_and_summary(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    event = {
+        "event_type": "exit", "code": "123456", "strategy_id": "demo",
+        "strategy_version": 2, "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "market_regime": "bull", "price": 121, "quantity": 10,
+        "amount": 1210, "pnl": 12.5,
+    }
+    result = fusion_live.record_paper_event(event)
+    assert result["persisted"] is True
+    summary = fusion_live.paper_summary("demo")
+    assert summary["counts"]["exit"] == 1
+    assert summary["pnl_by_event"]["exit"] == 12.5
+    with pytest.raises(sqlite3.IntegrityError):
+        fusion_live.record_paper_event({**event, "event_id": result["event_id"]})
+
+
+def test_approval_is_explicit_and_version_scoped(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    approved = fusion_live.approve_live_variant(
+        "demo", 2, "bull", "baseline", "balanced",
+        {"positive_oos_ratio": 0.8}, True,
+    )
+    assert approved["approved"] is True
+    row = connection.execute(
+        "SELECT approved FROM fusion_live_approval WHERE strategy_id='demo' AND strategy_version=2"
+    ).fetchone()
+    assert row[0] == 1
