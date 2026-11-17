@@ -7,6 +7,7 @@ import { ElMessage } from "element-plus";
 import { apiGet } from "@/api/http";
 import { useMarketStore } from "@/stores/market";
 import { useECharts } from "@/composables/useECharts";
+import { recordFrontendTiming } from "@/utils/performance";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
@@ -160,6 +161,8 @@ let tailInFlight = false;
 
 async function loadTail() {
   if (!quad.value || loading.value || tailInFlight) return;
+  const refreshStartedAt = performance.now();
+  let refreshFailed = false;
   const requestCode = code.value;
   const requestPeriod = period.value;
   const requestQuadSeq = quadRequestSeq;
@@ -201,8 +204,11 @@ async function loadTail() {
     });
     if (++riskRefreshRounds % 6 === 0) void loadBondRisk(); // 风险画像每分钟随最新行情更新
     if (++tailRounds % 30 === 0) void loadQuad();
-  } catch { /* 增量失败静默：下一轮重试，周期性全量兜底 */ }
-  finally {
+  } catch {
+    refreshFailed = true;
+    /* 增量失败静默：下一轮重试，周期性全量兜底 */
+  } finally {
+    recordFrontendTiming("refresh.tail_total", performance.now() - refreshStartedAt, refreshFailed);
     if (requestId === tailRequestSeq) tailInFlight = false;
   }
 }
