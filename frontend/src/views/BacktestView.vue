@@ -23,7 +23,7 @@ import { useMarketStore } from "@/stores/market";
 import BondPicker from "@/components/BondPicker.vue";
 import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
 
-type Mode = "single" | "portfolio" | "daytrade" | "lab";
+type Mode = "single" | "portfolio" | "daytrade" | "lab" | "fusion";
 const mode = ref<Mode>("daytrade");
 const route = useRoute();
 // 支持从其它视图跳转带 code（图表页直达等场景）
@@ -61,6 +61,18 @@ interface StrategyRunResult {
   trades?: { code?: string; entry_time?: string; exit_time?: string;
              pnl?: number; ret?: number; reason?: string }[];
 }
+interface FusionResult {
+  strategy: string; code: string; bars: number; signal_count: number;
+  data_range: string[]; note: string;
+  metrics: { total_return: number; max_drawdown: number; sharpe: number;
+    trades: number; win_rate: number; profit_factor: number | null };
+  execution: { cash: number; stop_loss: number; take_profit: number;
+    max_hold_bars: number; intraday_only: boolean; cost_model: string; fill_rule: string };
+  dimension_hits: Record<string, number>;
+  trades: { entry_time?: string; exit_time?: string; entry_price?: number;
+    exit_price?: number; pnl?: number; ret?: number; reason?: string }[];
+  equity: { times: string[]; values: number[] };
+}
 interface OptimizeResult {
   error?: string; verdict?: string; passed?: boolean;
   recommended_params?: Record<string, number>;
@@ -84,6 +96,13 @@ const strategyCodes = ref<string[]>([]);
 const strategyResult = ref<StrategyRunResult | null>(null);
 const optimizeResult = ref<OptimizeResult | null>(null);
 const walkForwardResult = ref<WalkForwardResult | null>(null);
+const fusionResult = ref<FusionResult | null>(null);
+const fusionTrend = ref<string[]>(["ma20_above", "ma20_rising"]);
+const fusionMomentum = ref<string[]>(["macd_turn_up", "kdj_turn_up"]);
+const fusionVolume = ref<string[]>(["volume_surge"]);
+const fusionMaxHold = ref(12);
+const fusionStopLoss = ref(2);
+const fusionTakeProfit = ref(3);
 
 const portfolioCodes = ref("");
 const portfolioPeriod = ref("daily");
@@ -229,6 +248,44 @@ async function runStrategy() {
     strategyResult.value = null;
   } finally { running.value = false; }
 }
+async function runFusion() {
+  if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择转债"); return; }
+  if (!fusionTrend.value.length || !fusionMomentum.value.length) {
+    ElMessage.warning("趋势和动量维度至少各选择一项条件");
+    return;
+  }
+  const dimensions: Record<string, unknown> = {
+    trend: fusionTrend.value,
+    momentum: { mode: "any", conditions: fusionMomentum.value },
+  };
+  const weights: Record<string, number> = { trend: 0.4, momentum: 0.4 };
+  if (fusionVolume.value.length) {
+    dimensions.volume = { mode: "any", conditions: fusionVolume.value };
+    weights.volume = 0.2;
+  }
+  running.value = true;
+  try {
+    fusionResult.value = await apiPost<FusionResult>("/api/strategy/fusion/run", {
+      code: code.value, cash: 100000, max_hold_bars: fusionMaxHold.value,
+      intraday_only: true, stop_loss: fusionStopLoss.value / 100,
+      take_profit: fusionTakeProfit.value / 100,
+      config: {
+        dimensions, required_dimensions: ["trend", "momentum"],
+        weights, min_score: 0.8,
+        exit: { mode: "any", conditions: ["macd_bear", "ma20_falling"] },
+      },
+    });
+    strategyResult.value = null;
+    optimizeResult.value = null;
+    walkForwardResult.value = null;
+  } catch (error) {
+    ElMessage.error((error as Error).message || "多规律融合回测失败");
+    fusionResult.value = null;
+  } finally {
+    running.value = false;
+  }
+}
+
 async function runWalkForward() {
   const codes = validStrategyCodes();
   if (!codes) return;
@@ -492,6 +549,83 @@ onMounted(async () => {
         </el-table>
       </template>
       <el-empty v-else description="输入至少两只转债后运行组合回测" />
+    </el-tab-pane>
+
+    <!-- ===== 多规律融合 ===== -->
+    <el-tab-pane label="多规律融合" name="fusion">
+      <el-alert type="info" :closable="false" style="margin-bottom:8px"
+        title="首版融合实验：趋势与动量为必选维度，成交量为加分维度；信号在5分钟bar收盘后确认，下一可执行bar开盘成交，按可转债成本模型回测。当前尚未加入正股联动过滤和跨标的组合资金分配。" />
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px">
+        <BondPicker v-model="code" style="width:300px" />
+        <span class="hint">最长持有bar</span>
+        <el-input-number v-model="fusionMaxHold" :min="1" :max="48" size="small" />
+        <span class="hint">止损%</span>
+        <el-input-number v-model="fusionStopLoss" :min="0.5" :max="20" :step="0.5" size="small" />
+        <span class="hint">止盈%</span>
+        <el-input-number v-model="fusionTakeProfit" :min="0" :max="50" :step="0.5" size="small" />
+        <el-button type="primary" :loading="running" @click="runFusion">运行融合回测</el-button>
+      </div>
+      <el-row :gutter="12" style="margin-bottom:12px">
+        <el-col :xs="24" :md="8">
+          <el-card shadow="never">
+            <template #header>趋势维度（必须满足）</template>
+            <el-checkbox-group v-model="fusionTrend">
+              <el-checkbox label="ma20_above">价格站上MA20</el-checkbox>
+              <el-checkbox label="ma20_rising">MA20向上</el-checkbox>
+              <el-checkbox label="ma20_support">MA20承接</el-checkbox>
+              <el-checkbox label="ma20_falling">MA20向下</el-checkbox>
+            </el-checkbox-group>
+          </el-card>
+        </el-col>
+        <el-col :xs="24" :md="8">
+          <el-card shadow="never">
+            <template #header>动量维度（满足任一）</template>
+            <el-checkbox-group v-model="fusionMomentum">
+              <el-checkbox label="macd_turn_up">MACD拐头向上</el-checkbox>
+              <el-checkbox label="kdj_turn_up">KDJ拐头向上</el-checkbox>
+              <el-checkbox label="macd_bull">MACD多头</el-checkbox>
+              <el-checkbox label="kdj_oversold">KDJ超卖</el-checkbox>
+            </el-checkbox-group>
+          </el-card>
+        </el-col>
+        <el-col :xs="24" :md="8">
+          <el-card shadow="never">
+            <template #header>成交维度（加分项，可不选）</template>
+            <el-checkbox-group v-model="fusionVolume">
+              <el-checkbox label="volume_surge">成交量放大</el-checkbox>
+              <el-checkbox label="volume_dry">成交量萎缩</el-checkbox>
+            </el-checkbox-group>
+          </el-card>
+        </el-col>
+      </el-row>
+      <template v-if="fusionResult">
+        <el-row :gutter="12" style="margin-bottom:8px">
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">策略收益</div><div class="value" :class="fusionResult.metrics.total_return >= 0 ? 'pct-up' : 'pct-down'">{{ pct(fusionResult.metrics.total_return) }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">最大回撤</div><div class="value">{{ pct(fusionResult.metrics.max_drawdown) }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">夏普比率</div><div class="value">{{ fusionResult.metrics.sharpe }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">交易 / 胜率</div><div class="value">{{ fusionResult.metrics.trades }} / {{ pct(fusionResult.metrics.win_rate) }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">盈亏比</div><div class="value">{{ fusionResult.metrics.profit_factor ?? "-" }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">信号数 / bar数</div><div class="value">{{ fusionResult.signal_count }} / {{ fusionResult.bars }}</div></el-card></el-col>
+        </el-row>
+        <el-alert type="info" :closable="false" style="margin-bottom:8px">
+          数据范围：{{ fusionResult.data_range[0] }} ~ {{ fusionResult.data_range[1] }}；成交模型：{{ fusionResult.execution.cost_model }}；{{ fusionResult.note }}
+        </el-alert>
+        <h4>各维度触发次数</h4>
+        <el-descriptions :column="3" border size="small">
+          <el-descriptions-item v-for="(value, key) in fusionResult.dimension_hits" :key="key" :label="String(key)">{{ value }}</el-descriptions-item>
+        </el-descriptions>
+        <h4>融合策略交易明细</h4>
+        <el-table :data="fusionResult.trades" size="small" max-height="300">
+          <el-table-column prop="entry_time" label="买入时间" min-width="150" />
+          <el-table-column prop="exit_time" label="卖出时间" min-width="150" />
+          <el-table-column prop="entry_price" label="买入价" width="90" />
+          <el-table-column prop="exit_price" label="卖出价" width="90" />
+          <el-table-column label="收益率" width="100"><template #default="{ row }"><span :class="(row.ret ?? 0) >= 0 ? 'pct-up' : 'pct-down'">{{ pct(row.ret) }}</span></template></el-table-column>
+          <el-table-column prop="pnl" label="盈亏(元)" width="100" />
+          <el-table-column prop="reason" label="退出原因" min-width="120" />
+        </el-table>
+      </template>
+      <el-empty v-else description="选择一只可转债并配置趋势、动量条件后运行融合回测" />
     </el-tab-pane>
 
     <!-- ===== 策略库 ===== -->
