@@ -230,6 +230,16 @@ def start_sync_thread():
                     sync_all()
             except Exception:
                 log.exception("条款同步线程异常（次日重试）")
+            # 行业映射每日同步（顺带线程，延迟导入防循环依赖）：
+            # 全市场表「板块」过滤/列显示的数据源（东财行业板块成分 ~86 请求）
+            try:
+                from .bonds import sync_stock_industries
+                if not store.fetched_today("stock_industry"):
+                    n2 = sync_stock_industries()
+                    store.mark_fetched("stock_industry")
+                    log.info("行业映射同步完成，新增 %s 条", n2)
+            except Exception:
+                log.debug("行业映射同步失败（下小时重试）")
             time.sleep(3600)
 
     _thread = threading.Thread(target=_loop, daemon=True, name="terms-sync")

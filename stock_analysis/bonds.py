@@ -208,6 +208,39 @@ def fetch_sector_minute(industry: str, period: str = "1") -> pd.DataFrame:
     return accumulate_minute("sector", sector, period, _window)
 
 
+def sync_stock_industries() -> int:
+    """全量同步正股→行业映射（东财行业板块成分，~86 板块×1 请求）。
+    落 _INDUSTRY_FILE 缓存，fetch_stock_industry 的磁盘缓存直接受益——
+    全市场表「板块」过滤与板块下拉的数据源。新增条数返回（日志用）。"""
+    import json as _json
+    import akshare as ak
+    cache = {}
+    if os.path.exists(_INDUSTRY_FILE):
+        try:
+            with open(_INDUSTRY_FILE, encoding="utf-8") as f:
+                cache = _json.load(f)
+        except Exception:
+            cache = {}
+    n0 = len(cache)
+    try:
+        boards = ak.stock_board_industry_name_em()
+    except Exception as exc:
+        log.warning("行业板块列表拉取失败：%s", exc)
+        return 0
+    for _, b in boards.iterrows():
+        name = str(b["板块名称"])
+        try:
+            cons = ak.stock_board_industry_cons_em(symbol=name)
+            for code in cons["代码"].astype(str):
+                cache[str(code).zfill(6)] = name
+        except Exception as exc:
+            log.debug("板块 %s 成分拉取失败：%s", name, exc)
+            continue
+    with open(_INDUSTRY_FILE, "w", encoding="utf-8") as f:
+        _json.dump(cache, f, ensure_ascii=False)
+    return len(cache) - n0
+
+
 def fetch_stock_industry(stock_code: str) -> str:
     """东财 F10 行业（akshare 该接口当前有列数 bug，直接调 F10），磁盘缓存。"""
     cache = {}

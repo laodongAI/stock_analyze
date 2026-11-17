@@ -7,9 +7,12 @@ import { ElMessage, type TableInstance } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 import type { AlertItem, BondRow } from "@/api/types";
 import { usePolling } from "@/composables/usePolling";
+import { useFavBonds } from "@/composables/useFavBonds";
 import PctText from "@/components/PctText.vue";
 
 const router = useRouter();
+/** 自选（跨页共享）：全市场表星标列加/删自选，与图表页同一状态。 */
+const { favorites, toggleFav, isFav } = useFavBonds();
 const pulse = ref<{ total: number | null; avail: number | null; held: string; t0: string }>(
   { total: null, avail: null, held: "", t0: "" });
 const overview = ref<{ trading: boolean; last_scan: string | null; scanning: boolean; error: string | null }>(
@@ -72,7 +75,7 @@ const kinds = computed(() => [...new Set(alerts.value.map((a) => a.kind))]);
 const filtered = computed(() =>
   filterKind.value ? otherAlerts.value.filter((a) => a.kind === filterKind.value) : otherAlerts.value);
 
-// ---- 全市场表：服务端分页 + 排序（/api/bonds?rows&total 契约）----
+// ---- 全市场表：服务端分页 + 排序 + 过滤（/api/bonds?rows&total 契约）----
 const tableRows = ref<BondRow[]>([]);
 const total = ref(0);
 const page = ref(1);
@@ -80,14 +83,62 @@ const pageSize = ref(20);
 const sortKey = ref("amount");
 const sortOrder = ref<"asc" | "desc">("desc");
 
+/** 过滤条件（用户 2026-11-17）：板块/正股名称/涨幅/溢价率/换手率/退市警告。
+ *  变化防抖 400ms 回第一页重新查询（服务端过滤）。 */
+const fSector = ref("");
+const fStockName = ref("");
+const fChgMin = ref<number | null>(null);
+const fChgMax = ref<number | null>(null);
+const fPremMin = ref<number | null>(null);
+const fPremMax = ref<number | null>(null);
+const fTurnMin = ref<number | null>(null);
+const fTurnMax = ref<number | null>(null);
+const fDelist = ref(false);
+const sectorOptions = ref<string[]>([]);
+
+async function loadSectors() {
+  try {
+    const d = await apiGet<{ sectors: string[] }>("/api/bond_sectors");
+    sectorOptions.value = d.sectors ?? [];
+  } catch { /* 下拉选项失败不阻塞列表 */ }
+}
+
 async function loadTable() {
   const qs = new URLSearchParams({
     page: String(page.value), page_size: String(pageSize.value),
     sort: sortKey.value, order: sortOrder.value,
   });
+  if (fSector.value) qs.set("sector", fSector.value);
+  if (fStockName.value) qs.set("stock_name", fStockName.value);
+  if (fChgMin.value != null) qs.set("chg_min", String(fChgMin.value));
+  if (fChgMax.value != null) qs.set("chg_max", String(fChgMax.value));
+  if (fPremMin.value != null) qs.set("premium_min", String(fPremMin.value));
+  if (fPremMax.value != null) qs.set("premium_max", String(fPremMax.value));
+  if (fTurnMin.value != null) qs.set("turnover_min", String(fTurnMin.value));
+  if (fTurnMax.value != null) qs.set("turnover_max", String(fTurnMax.value));
+  if (fDelist.value) qs.set("delist_warn", "true");
   const d = await apiGet<{ rows: BondRow[]; total: number }>(`/api/bonds?${qs}`);
   tableRows.value = d.rows;
   total.value = d.total;
+}
+
+/** 过滤条件变化 → 防抖回第一页重查。 */
+let filterTimer: number | null = null;
+watch([fSector, fStockName, fChgMin, fChgMax, fPremMin, fPremMax,
+       fTurnMin, fTurnMax, fDelist], () => {
+  if (filterTimer !== null) window.clearTimeout(filterTimer);
+  filterTimer = window.setTimeout(() => {
+    page.value = 1;
+    if (homeTab.value === "bonds") loadTable();
+  }, 400);
+});
+
+function resetFilters() {
+  fSector.value = ""; fStockName.value = "";
+  fChgMin.value = fChgMax.value = null;
+  fPremMin.value = fPremMax.value = null;
+  fTurnMin.value = fTurnMax.value = null;
+  fDelist.value = false;
 }
 
 function onSortChange({ prop, order }: { prop: string; order: string | null }) {
@@ -116,7 +167,29 @@ function alertTagKind(kind: string): "warning" | "info" {
   return kind.includes("T+0") ? "warning" : "info";
 }
 
-const homeTab = ref("alerts");             // 当前页签（alerts=预警流 / bonds=全市场）
+const homeTab = ref("alerts");             // 当前页签（alerts=预警流 / bonds=全市场 / fav=自选）
+
+// ---- 自选 tab（用户 2026-11-17）：favorites → /api/bonds?codes= 一次拉全 ----
+const favRows = ref<BondRow[]>([]);
+const favLoading = ref(false);
+async function loadFavTable() {
+  if (!favorites.value.length) { favRows.value = []; return; }
+  favLoading.value = true;
+  try {
+    // 必须带 page=1：/api/bonds 无 page 时返回裸数组（旧契约）
+    const qs = new URLSearchParams({ page: "1", page_size: "600",
+                                     codes: favorites.value.join(",") });
+    const d = await apiGet<{ rows: BondRow[] }>(`/api/bonds?${qs}`);
+    favRows.value = d.rows;
+  } catch { favRows.value = []; }
+  finally { favLoading.value = false; }
+}
+watch(homeTab, (t) => {
+  if (t === "bonds") loadTable();
+  if (t === "fav") loadFavTable();
+});
+/** 自选增删（任意页面入口）→ 自选 tab 数据即时同步。 */
+watch(favorites, () => { if (homeTab.value === "fav") loadFavTable(); }, { deep: true });
 
 // ---- 键盘导航（UX 清单第 4 项）：J/K 上下选预警，Enter 打开该券图表 ----
 const alertTable = ref<TableInstance>();   // 预警流表格实例（用 setCurrentRow 高亮当前行）
@@ -159,7 +232,7 @@ const overviewPoll = usePolling(() => loadOverview(),
   () => Math.min(scanInterval.value * 1000, 10000));
 
 onMounted(() => {
-  loadOverview(); loadPulse(); loadTable();
+  loadOverview(); loadPulse(); loadTable(); loadSectors();
   overviewPoll.start();
   usePolling(() => loadPulse(), 10000).start();
   window.addEventListener("keydown", onKey);   // J/K 预警导航快捷键
@@ -246,8 +319,45 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       </el-table>
     </el-tab-pane>
     <el-tab-pane :label="`全市场（${total}）`" name="bonds">
+      <!-- 过滤条件行（用户 2026-11-17）：板块/正股名称/涨幅/溢价率/换手率/退市警告，
+           服务端过滤防抖 400ms；条件多时 flex-wrap 自适应换行 -->
+      <div class="filter-bar">
+        <el-select v-model="fSector" placeholder="板块" size="small" clearable filterable
+                   style="width:130px">
+          <el-option v-for="s in sectorOptions" :key="s" :value="s" :label="s" />
+        </el-select>
+        <el-input v-model="fStockName" placeholder="正股名称" size="small" clearable
+                  style="width:110px" />
+        <span class="f-label">涨幅%</span>
+        <el-input-number v-model="fChgMin" size="small" :min="-100" :max="100"
+                         placeholder="min" style="width:90px" controls-position="right" />
+        <span class="f-sep">~</span>
+        <el-input-number v-model="fChgMax" size="small" :min="-100" :max="100"
+                         placeholder="max" style="width:90px" controls-position="right" />
+        <span class="f-label">溢价率%</span>
+        <el-input-number v-model="fPremMin" size="small" :min="-100" :max="1000"
+                         placeholder="min" style="width:90px" controls-position="right" />
+        <span class="f-sep">~</span>
+        <el-input-number v-model="fPremMax" size="small" :min="-100" :max="1000"
+                         placeholder="max" style="width:90px" controls-position="right" />
+        <span class="f-label">换手%</span>
+        <el-input-number v-model="fTurnMin" size="small" :min="0" :max="10000"
+                         placeholder="min" style="width:90px" controls-position="right" />
+        <span class="f-sep">~</span>
+        <el-input-number v-model="fTurnMax" size="small" :min="0" :max="10000"
+                         placeholder="max" style="width:90px" controls-position="right" />
+        <el-checkbox v-model="fDelist" size="small">退市警告</el-checkbox>
+        <el-button size="small" @click="resetFilters">重置</el-button>
+      </div>
   <el-table :data="tableRows" size="small" @row-click="(b: BondRow) => gotoChart(b.code)"
             @sort-change="onSortChange">
+    <el-table-column label="自选" width="44" align="center">
+      <template #default="{ row }">
+        <!-- 星标加自选（stop 防止触发行点击跳图）——与图表页同一状态 -->
+        <span class="fav-col" :class="{ on: isFav(row.code) }" title="加自选/移出自选"
+              @click.stop="toggleFav(row.code)">{{ isFav(row.code) ? "★" : "☆" }}</span>
+      </template>
+    </el-table-column>
     <el-table-column prop="code" label="代码" width="80" sortable="custom" />
     <el-table-column prop="name" label="名称" width="110" />
     <el-table-column label="现价" width="90" sortable="custom" prop="price">
@@ -263,6 +373,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <template #default="{ row }">{{ row.double_low ?? "-" }}</template>
     </el-table-column>
     <el-table-column prop="rating" label="评级" width="70" />
+    <el-table-column prop="industry" label="板块" width="90">
+      <template #default="{ row }">
+        <span v-if="row.industry">{{ row.industry }}</span>
+        <span v-else class="hint">-</span>
+      </template>
+    </el-table-column>
     <el-table-column label="换手%" width="80" sortable="custom" prop="turnover_amt_pct">
       <template #default="{ row }">{{ row.turnover_amt_pct ?? "-" }}</template>
     </el-table-column>
@@ -275,6 +391,46 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                      style="margin-top:8px; justify-content:flex-end"
                      @current-change="onPageChange" />
     </el-tab-pane>
+    <!-- 自选 tab（用户 2026-11-17）：favorites → /api/bonds?codes=，星标增删即时同步 -->
+    <el-tab-pane :label="`★ 自选（${favorites.length}）`" name="fav">
+      <div v-if="favorites.length === 0" class="fav-guide">
+        还没有自选券。加自选入口：① 全市场表行首 ☆ 列 ② 图表页大图标题栏「☆ 加自选」
+        ③ 图表页侧栏列表行首 ☆。加完后本页自动出现。
+      </div>
+      <el-table v-else :data="favRows" size="small" v-loading="favLoading"
+                @row-click="(b: BondRow) => gotoChart(b.code)">
+        <el-table-column label="删" width="44" align="center">
+          <template #default="{ row }">
+            <span class="fav-col on" title="移出自选"
+                  @click.stop="toggleFav(row.code)">★</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="code" label="代码" width="80" />
+        <el-table-column prop="name" label="名称" width="110" />
+        <el-table-column label="现价" width="90">
+          <template #default="{ row }">{{ row.price != null ? row.price.toFixed(3) : "-" }}</template>
+        </el-table-column>
+        <el-table-column label="涨幅" width="90">
+          <template #default="{ row }"><PctText :value="row.chg_pct" /></template>
+        </el-table-column>
+        <el-table-column label="溢价率" width="90">
+          <template #default="{ row }"><PctText :value="row.premium" /></template>
+        </el-table-column>
+        <el-table-column label="双低" width="80">
+          <template #default="{ row }">{{ row.double_low ?? "-" }}</template>
+        </el-table-column>
+        <el-table-column prop="rating" label="评级" width="70" />
+        <el-table-column prop="industry" label="板块" width="90" />
+        <el-table-column label="换手%" width="80">
+          <template #default="{ row }">{{ row.turnover_amt_pct ?? "-" }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="100">
+          <template #default="{ row }">
+            <el-button size="small" type="primary" plain @click="gotoChart(row.code)">看图</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-tab-pane>
   </el-tabs>
 </template>
 
@@ -284,4 +440,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .sub { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 4px; }
 .hint { font-size: 12px; color: var(--el-text-color-secondary); }
 .err { font-size: 12px; color: var(--el-color-danger); }
+/* 全市场表自选星标列：金色实心=已自选 */
+.fav-col { cursor: pointer; font-size: 14px; color: var(--el-text-color-placeholder);
+  user-select: none; }
+.fav-col.on { color: #f1c40f; }
+.fav-col:hover { transform: scale(1.2); }
+/* 过滤条件行：紧凑 flex，窄屏自动换行 */
+.filter-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  margin-bottom: 8px; }
+.f-label { font-size: 12px; color: var(--el-text-color-secondary); margin-left: 4px; }
+.f-sep { color: var(--el-text-color-placeholder); font-size: 12px; }
+.fav-guide { font-size: 13px; color: var(--el-text-color-secondary);
+  padding: 24px 16px; line-height: 2; }
 </style>

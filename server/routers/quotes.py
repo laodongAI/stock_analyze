@@ -71,15 +71,29 @@ def overview():
 
 @bp.get("/api/bonds")
 def bonds_list(q: str = "", page: int | None = Query(default=None),
-               page_size: int = 50, sort: str = "", order: str = "desc"):
-    """转债列表（审计 A1.2）：去掉硬截断，支持分页/排序。"""
+               page_size: int = 50, sort: str = "", order: str = "desc",
+               sector: str = "", stock_name: str = "",
+               chg_min: float | None = Query(default=None),
+               chg_max: float | None = Query(default=None),
+               premium_min: float | None = Query(default=None),
+               premium_max: float | None = Query(default=None),
+               turnover_min: float | None = Query(default=None),
+               turnover_max: float | None = Query(default=None),
+               delist_warn: bool = False,
+               codes: str = ""):
+    """转债列表（审计 A1.2）：去掉硬截断，支持分页/排序。
+
+    过滤参数（全市场表条件行，2026-11-17）：sector 板块（行业，模糊）、
+    stock_name 正股名称（模糊）、chg_min/max 涨幅区间、premium_min/max 溢价率区间、
+    turnover_min/max 换手率区间、delist_warn 只看退市警告（正股含 ST）、
+    codes 逗号分隔代码清单（自选 tab 用，命中即过其余全部过滤）。"""
     order = (order or "desc").strip().lower()
     if page is not None and page < 1:
         return err("page 从 1 开始")
 
     def _apply_page(rows):
         allowed = {"price", "chg_pct", "amount", "premium", "convert_value",
-                   "stock_chg", "double_low"}
+                   "stock_chg", "double_low", "turnover_amt_pct"}
         key = sort if sort in allowed else ("amount" if sort else None)
         if key:
             rows.sort(key=lambda r: (r.get(key) is None, r.get(key) or 0),
@@ -89,6 +103,39 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
             return rows, total
         start = (page - 1) * page_size
         return rows[start:start + page_size], total
+
+    def _row_filters(rows):
+        """全市场表过滤条件（用户 2026-11-17）：板块/正股名称/涨幅/溢价率/
+        换手率/退市警告。codes 参数（自选）优先——命中清单即返回，跳过其它条件。"""
+        if codes:
+            want = {c.strip().zfill(6) for c in codes.split(",") if c.strip()}
+            return [r for r in rows if str(r["code"]) in want]
+        out = rows
+        if sector:
+            out = [r for r in out
+                   if r.get("industry") and sector in str(r["industry"])]
+        if stock_name:
+            out = [r for r in out
+                   if r.get("stock_name") and stock_name in str(r["stock_name"])]
+        if chg_min is not None:
+            out = [r for r in out if r.get("chg_pct") is not None and r["chg_pct"] >= chg_min]
+        if chg_max is not None:
+            out = [r for r in out if r.get("chg_pct") is not None and r["chg_pct"] <= chg_max]
+        if premium_min is not None:
+            out = [r for r in out if r.get("premium") is not None and r["premium"] >= premium_min]
+        if premium_max is not None:
+            out = [r for r in out if r.get("premium") is not None and r["premium"] <= premium_max]
+        if turnover_min is not None:
+            out = [r for r in out
+                   if r.get("turnover_amt_pct") is not None and r["turnover_amt_pct"] >= turnover_min]
+        if turnover_max is not None:
+            out = [r for r in out
+                   if r.get("turnover_amt_pct") is not None and r["turnover_amt_pct"] <= turnover_max]
+        if delist_warn:
+            # 退市警告：正股简称带 ST（含 *ST）——可转债风险直接来自正股
+            out = [r for r in out
+                   if r.get("stock_name") and "ST" in str(r["stock_name"]).upper()]
+        return out
 
     if q:
         uni = store.load_universe()
@@ -115,7 +162,7 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
                 row["stock_name"] = None if pd.isna(c["stock_name"]) else str(c["stock_name"])
             row.update(comp_fresh)
             rows.append(row)
-        rows, total = _apply_page(rows)
+        rows, total = _apply_page(_row_filters(rows))
         if page is None:
             return rows
         return {"rows": rows, "total": total, "page": page, "page_size": page_size,
@@ -135,11 +182,24 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
         tmap = terms.terms_map()
     except Exception:
         log.debug("条款表不可用（尚未同步完成），列表暂不带评级/债底")
+    # 正股→行业映射（全市场表「板块」过滤/列显示）：stock_industry.json
+    # 由 sync_stock_industries（东财行业板块成分，~86 请求）批量维护
+    ind_map = {}
+    try:
+        from stock_analysis.bonds import _INDUSTRY_FILE
+        import json as _json2
+        import os as _os2
+        if _os2.path.exists(_INDUSTRY_FILE):
+            with open(_INDUSTRY_FILE, encoding="utf-8") as _f:
+                ind_map = _json2.load(_f)
+    except Exception:
+        pass
     for _, r in df.iterrows():
         row = {"code": r["code"], "name": r["name"], "price": _num(r["trade"]),
                "chg_pct": _num(r["changepercent"]), "amount": _num(r["amount"]),
                "speed1": velocity_pct(r["code"], 1), "speed5": velocity_pct(r["code"], 5),
-               "premium": None, "convert_value": None, "stock_chg": None, "stock_name": None}
+               "premium": None, "convert_value": None, "stock_chg": None, "stock_name": None,
+               "industry": None}
         if comp is not None and r["code"] in comp.index:
             c = comp.loc[r["code"]]
             for k, col in [("premium", "premium"), ("convert_value", "convert_value"),
@@ -164,6 +224,8 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
             row["stock_limit_up"] = row["stock_chg"] >= th - 0.15
         else:
             row["stock_limit_up"] = False
+        if row.get("stock_code") and str(row["stock_code"]).zfill(6) in ind_map:
+            row["industry"] = ind_map[str(row["stock_code"]).zfill(6)]
         if tmap is not None and r["code"] in tmap:
             t = tmap[r["code"]]
             row["rating"] = t["rating"]
@@ -176,11 +238,28 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
                     row["amount"] / (t["issue_scale"] * 1e8) * 100, 3)
         row.update(spot_fresh)
         rows.append(row)
-    rows, total = _apply_page(rows)
+    rows, total = _apply_page(_row_filters(rows))
     if page is None:
         return rows
     return {"rows": rows, "total": total, "page": page, "page_size": page_size,
             **spot_fresh}
+
+
+@bp.get("/api/bond_sectors")
+def bond_sectors():
+    """行业板块下拉（全市场表过滤）：从 stock_industry.json 聚合去重，
+    毫秒级本地读。sync_stock_industries 维护该文件。"""
+    try:
+        from stock_analysis.bonds import _INDUSTRY_FILE
+        import json as _json3
+        import os as _os3
+        if _os3.path.exists(_INDUSTRY_FILE):
+            with open(_INDUSTRY_FILE, encoding="utf-8") as _f:
+                m = _json3.load(_f)
+            return {"ok": True, "sectors": sorted({v for v in m.values() if v})}
+    except Exception:
+        pass
+    return {"ok": True, "sectors": []}
 
 
 @bp.get("/api/t0/status")

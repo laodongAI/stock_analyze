@@ -11,6 +11,7 @@ import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
 import type { SRLine } from "@/components/EastMoneyPanels.vue";
+import { useFavBonds } from "@/composables/useFavBonds";
 import { findSwingsFromOhlc, paramsForPeriod,
          pickTopNSupportResistanceWithPeriod,
          type SwingPoint, type SupportResistance } from "@/utils/swing";
@@ -81,19 +82,11 @@ watch(sideCollapsed, (v) => {
   try { localStorage.setItem("side_collapsed", JSON.stringify(v)); } catch { /* 忽略 */ }
 });
 
-const favorites = ref<string[]>(
-  (() => { try { return JSON.parse(localStorage.getItem("fav_bonds") || "[]"); } catch { return []; } })());
+/** 自选状态：跨页共享 composable（预警中心全市场表/图表页三处入口同一状态）。 */
+const { favorites, toggleFav, isFav } = useFavBonds();
 
 /** 仅自选开关（会话级，不持久化）。 */
 const onlyFav = ref(false);
-
-/** 切换单只券的自选状态并落盘。 */
-function toggleFav(c: string) {
-  const i = favorites.value.indexOf(c);
-  if (i >= 0) favorites.value.splice(i, 1);
-  else favorites.value.push(c);
-  try { localStorage.setItem("fav_bonds", JSON.stringify(favorites.value)); } catch { /* 存储满忽略 */ }
-}
 
 const sideList = computed(() => {
   let rows = market.bonds.filter((b) => b.code !== code.value);
@@ -590,10 +583,15 @@ watch(() => route.query.code, (c) => {
         <!-- 仅自选：过滤出星标券（自选券在任何排序下都置顶） -->
         <el-switch v-model="onlyFav" active-text="仅自选" inline-prompt size="small" />
       </div>
+      <!-- 仅自选过滤后为空：引导用户找到加自选入口（星标太隐蔽的补偿） -->
+      <div v-if="onlyFav && sideList.length === 0" class="fav-empty">
+        还没有自选券——点列表行首 ☆、大图标题栏「☆ 加自选」、或预警中心全市场表加入
+      </div>
       <div v-for="b in sideList" :key="b.code" class="side-item"
            :class="{ active: b.code === code }" @click="pickBond(b.code)">
         <!-- 星标：点击切换自选（stop 防止触发选券跳转） -->
         <span class="fav-star" :class="{ on: favorites.includes(b.code) }"
+              title="加自选/移出自选"
               @click.stop="toggleFav(b.code)">{{ favorites.includes(b.code) ? "★" : "☆" }}</span>
         <span>{{ b.name }}</span>
         <span>{{ b.price != null ? b.price.toFixed(3) : "-" }}</span>
@@ -648,7 +646,13 @@ watch(() => route.query.code, (c) => {
       <!-- 布局（对标东财客户端）：转债大图独占上区（东财式多面板：K线/分时+VOL+MACD+KDJ+RSI），
            正股/上证/创业板下排小图。可见性仍由「显示图表」勾选控制。 -->
       <div v-show="chartVisible.bond" class="quad-cell bond-zone">
-        <div class="quad-title">转债 {{ code }} {{ period === "1" ? "· 分时" : "" }}</div>
+        <div class="quad-title">
+          <span>转债 {{ code }} {{ period === "1" ? "· 分时" : "" }}</span>
+          <!-- 自选主入口（用户反馈：侧栏小星标太隐蔽）——当前券一键加/删自选 -->
+          <span class="fav-main" :class="{ on: isFav(code) }"
+                :title="isFav(code) ? '点击移出自选' : '点击加入自选'"
+                @click="toggleFav(code)">{{ isFav(code) ? "★ 已自选" : "☆ 加自选" }}</span>
+        </div>
         <div class="bond-chart-wrap">
           <EastMoneyPanels :chart="bondChartData" :mode="period === '1' ? 'minute' : 'candle'"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
@@ -697,7 +701,14 @@ watch(() => route.query.code, (c) => {
   background: var(--el-bg-color-overlay); border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px; padding: 2px 8px; opacity: 0.92; }
 .qt-price { font-size: 13px; font-weight: 700; }
-.quad-title { font-size: 11px; color: var(--el-text-color-secondary); padding-left: 8px; flex-shrink: 0; }
+.quad-title { font-size: 11px; color: var(--el-text-color-secondary); padding-left: 8px; flex-shrink: 0;
+  display: flex; align-items: center; gap: 10px; }
+/* 大图标题栏自选按钮：主入口，明显于侧栏小星标 */
+.fav-main { font-size: 12px; cursor: pointer; user-select: none; color: var(--el-text-color-placeholder); }
+.fav-main:hover { color: #f1c40f; }
+.fav-main.on { color: #f1c40f; font-weight: 600; }
+.fav-empty { font-size: 12px; color: var(--el-text-color-secondary); padding: 10px 8px;
+  line-height: 1.6; }
 .quad-chart { flex: 1; min-height: 0; width: 100%; }
 .right-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .side-item { display: flex; gap: 8px; padding: 4px 6px; font-size: 12px;
