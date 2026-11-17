@@ -728,33 +728,46 @@ function srRuleDisabled(p: string, cur: string): boolean {
 
 /** 多周期支撑阻力 Top3 缓存，供重绘时复用。 */
 const quadMultiSR = ref<SupportResistance | null>(null);
+// 原始峰谷结果按证券+周期短时缓存；切换勾选项时不重复请求完整 /api/bond。
+const srSwingCache = new Map<string, { expiresAt: number; swings: SwingPoint[] }>();
+let srRequestSeq = 0;
 
 /** 根据 srPeriods.value 并行 fetch 选中周期 → 各算 swing → pickTopN（带周期来源）。
  *  独立函数，供 loadQuad / watch(showSwings) / watch(srPeriods) 三处复用。
  *  失败时返回 null（不阻塞主流程）。 */
 async function computeMultiSR(): Promise<SupportResistance | null> {
-  // 显示周期过滤：只算 ≥ 当前图表周期的勾选项（规则出口在此，UI 只是禁用提示）
-  const curRank = PERIOD_RANK[period.value] ?? 0;
-  const periods = srPeriods.value.filter((p) => (PERIOD_RANK[p] ?? 0) >= curRank);
-  if (!periods.length) return null;
+  // 固定本轮输入快照，避免并发切券/切周期后旧结果覆盖新图。
+  const requestId = ++srRequestSeq;
+  const requestCode = code.value;
+  const requestPeriod = period.value;
+  const curRank = PERIOD_RANK[requestPeriod] ?? 0;
+  const selectedPeriods = srPeriods.value.filter((p) => (PERIOD_RANK[p] ?? 0) >= curRank);
+  if (!selectedPeriods.length) return null;
   const cd = quad.value?.charts?.bond;
   if (!cd) return null;
   try {
-    const results = await Promise.all(periods.map((p) =>
-      apiGet<{ ohlc: number[][] }>(`/api/bond/${code.value}?period=${p}`).catch(() => null)));
-    // 每个周期独立检测峰谷（用各自的 lookback/minDistance 参数表）
-    const periodSwings: Record<string, SwingPoint[]> = {};
-    periods.forEach((p, idx) => {
-      const ohlc = results[idx]?.ohlc;
-      if (ohlc?.length) periodSwings[p] = findSwingsFromOhlc(ohlc, paramsForPeriod(p));
-    });
-    // 总样本数（跨周期合并后）+ 当前价有效才出 Top3
-    const total = Object.values(periodSwings).reduce((acc, l) => acc + l.length, 0);
+    const entries = await Promise.all(selectedPeriods.map(async (p) => {
+      const key = `${requestCode}:${p}`;
+      const cached = srSwingCache.get(key);
+      if (cached && cached.expiresAt > Date.now()) return [p, cached.swings] as const;
+      const payload = await apiGet<{ ohlc: number[][] }>(
+        `/api/bond_sr?code=${requestCode}&period=${p}`);
+      const swings = payload.ohlc?.length
+        ? findSwingsFromOhlc(payload.ohlc, paramsForPeriod(p)) : [];
+      srSwingCache.set(key, { expiresAt: Date.now() + 30_000, swings });
+      // 简单有界缓存：最多保留 64 个证券-周期组合，防止长期切换累积。
+      if (srSwingCache.size > 64) srSwingCache.delete(srSwingCache.keys().next().value!);
+      return [p, swings] as const;
+    }));
+    if (requestId !== srRequestSeq || requestCode !== code.value || requestPeriod !== period.value)
+      return null;
+    const periodSwings: Record<string, SwingPoint[]> = Object.fromEntries(entries);
+    const total = Object.values(periodSwings).reduce((acc, list) => acc + list.length, 0);
     const price = cd.ohlc?.slice(-1)[0]?.[1];
     if (total >= 2 && price != null && Number.isFinite(price)) {
       return pickTopNSupportResistanceWithPeriod(periodSwings, price, 3);
     }
-  } catch { /* 忽略 */ }
+  } catch { /* 失败不阻塞主图 */ }
   return null;
 }
 
