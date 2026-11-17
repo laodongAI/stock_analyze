@@ -9,15 +9,16 @@ def _db(path):
     conn = sqlite3.connect(path)
     conn.executescript("""
         CREATE TABLE market_tick(
-            ts TEXT NOT NULL, code TEXT NOT NULL, price REAL,
+            ts TEXT NOT NULL, code TEXT NOT NULL, name TEXT, price REAL, chg_pct REAL,
+            volume REAL, amount REAL, premium REAL, convert_value REAL, stock_chg REAL,
             PRIMARY KEY(ts, code)
         );
         CREATE INDEX idx_tick_code_ts ON market_tick(code, ts);
-        INSERT INTO market_tick VALUES
+        INSERT INTO market_tick(ts,code,price) VALUES
             ('2026-11-17 09:30:00', '123456', 100.0),
             ('2026-11-17 09:30:10', '123456', 101.0),
             ('2026-11-17 09:30:00', '654321', 99.0);
-    """)
+    """))
     conn.close()
 
 
@@ -31,7 +32,7 @@ def test_inspect_database_reports_actual_rows_and_index(tmp_path):
     tables = {item["name"]: item for item in result["tables"]}
     tick = tables["market_tick"]
     assert tick["row_count"] == 3
-    assert {column["name"] for column in tick["columns"]} == {"ts", "code", "price"}
+    assert {"ts", "code", "price"}.issubset({column["name"] for column in tick["columns"]})
     assert any(item["name"] == "idx_tick_code_ts" for item in tick["indexes"])
     assert result["table_count"] == 1
 
