@@ -192,7 +192,7 @@ const fusionMaxHold = ref(12);
 const fusionStopLoss = ref(2);
 const fusionTakeProfit = ref(3);
 const fusionStrategyName = ref("趋势动量正股共振");
-const fusionStrategyDescription = ref("趋势、动量与正股联动确认，成交量和波动作为辅助评分");
+const fusionStrategyDescription = ref("趋势与动量作为必选硬条件；正股联动、成交量、波动和价格行为参与可选维度加权评分");
 const savedFusionStrategies = ref<SavedFusionStrategy[]>([]);
 const selectedFusionStrategyId = ref("");
 const fusionPortfolioCodes = ref<string[]>([]);
@@ -938,8 +938,11 @@ onMounted(async () => {
             <el-card shadow="never" class="dimension-card">
               <template #header>正股联动 <el-tag v-if="fusionRequired.includes('stock_linkage')" type="success">必选</el-tag><el-tag v-else>可选评分</el-tag></template>
               <el-checkbox-group v-model="fusionStock">
-                <el-checkbox label="stock_rising">正股上涨</el-checkbox><el-checkbox label="stock_bond_aligned_up">正股与转债同步走强</el-checkbox>
+                <el-checkbox label="stock_rising">正股上涨</el-checkbox><el-checkbox label="stock_falling">正股下跌</el-checkbox>
+                <el-checkbox label="stock_bond_aligned_up">正股与转债同步走强</el-checkbox>
+                <el-checkbox label="bond_outperforming_stock">转债相对正股更强</el-checkbox>
                 <el-checkbox label="bond_outperforming_stock_while_stock_rising">正股上涨且转债相对更强</el-checkbox>
+                <el-checkbox label="bond_underperforming_stock">转债相对正股明显偏弱</el-checkbox>
                 <el-checkbox label="stock_bond_divergence">正股涨、转债跌</el-checkbox>
               </el-checkbox-group>
               <div class="dimension-options">
