@@ -145,10 +145,16 @@ async function validateCandidate(row: Candidate) {
   }
 }
 function statusName(value: string): string {
-  return value === "oos_passed_pending_cross_bond" ? "单券初步通过" : value;
+  if (value === "oos_passed_pending_cross_bond") return "单券初步通过";
+  if (value === "insufficient_evidence") return "样本不足";
+  if (value === "research") return "待验证";
+  if (value === "stale") return "已过期";
+  return value;
 }
-function statusType(value: string): "success" | "info" {
-  return value === "oos_passed_pending_cross_bond" ? "success" : "info";
+function statusType(value: string): "success" | "info" | "warning" {
+  if (value === "oos_passed_pending_cross_bond") return "success";
+  if (value === "insufficient_evidence") return "warning";
+  return "info";
 }
 onMounted(() => {
   void loadAll();
@@ -250,6 +256,7 @@ onUnmounted(() => {
             <el-descriptions-item label="KDJ超卖比例">{{ pct(selectedBond.profile.kdj_oversold_ratio) }}</el-descriptions-item>
             <el-descriptions-item label="日均振幅">{{ pct(selectedBond.profile.daily_mean_range_pct) }}</el-descriptions-item>
             <el-descriptions-item label="高开回落频率">{{ pct(selectedBond.profile.opening_gap_fade_rate) }}</el-descriptions-item>
+            <el-descriptions-item label="数据来源">{{ selectedBond.profile.source || "—" }}</el-descriptions-item>
             <el-descriptions-item label="数据截至">{{ selectedBond.profile_as_of || "—" }}</el-descriptions-item>
           </el-descriptions>
         </template>
