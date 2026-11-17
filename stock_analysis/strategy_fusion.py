@@ -799,14 +799,13 @@ def run_fusion_regime_combination_matrix(
     if len(test_times) < int(n_splits) * 2:
         raise ValueError("样本外时间长度不足以划分矩阵滚动窗口")
     remaining = len(test_times)
-    # 各状态采用预先声明的风险画像，不根据测试收益事后挑选。
+    # 三档风险画像对所有市场状态交叉测试，避免把某个仓位方案预先绑定某种状态。
     profiles = {
-        "bull": {"name": "趋势积极", "position_scale": 1.0, "stop_loss": 0.025, "take_profit": 0.04, "max_hold_bars": 18},
-        "sideways": {"name": "震荡均衡", "position_scale": 0.65, "stop_loss": 0.018, "take_profit": 0.025, "max_hold_bars": 10},
-        "bear": {"name": "弱势防守", "position_scale": 0.35, "stop_loss": 0.012, "take_profit": 0.02, "max_hold_bars": 6},
-        "high_risk": {"name": "高风险保护", "position_scale": 0.15, "stop_loss": 0.01, "take_profit": 0.015, "max_hold_bars": 4},
+        "conservative": {"name": "保守", "position_scale": 0.25, "stop_loss": 0.012, "take_profit": 0.018, "max_hold_bars": 6},
+        "balanced": {"name": "均衡", "position_scale": 0.50, "stop_loss": 0.018, "take_profit": 0.025, "max_hold_bars": 10},
+        "aggressive": {"name": "积极", "position_scale": 0.75, "stop_loss": 0.025, "take_profit": 0.035, "max_hold_bars": 14},
     }
-    states = list(profiles)
+    states = ["bull", "sideways", "bear", "high_risk"]
     costs = (1.0, 1.5, 2.0)
     cells = []
     fold_summaries = []
@@ -826,48 +825,48 @@ def run_fusion_regime_combination_matrix(
         fold_cells = []
         for variant in variants:
             for state in states:
-                profile = profiles[state]
-                for cost_multiplier in costs:
-                    fold_dfs, overrides = {}, {}
-                    for code, item in compiled.items():
-                        bars = item["bars"]
-                        stamps = pd.to_datetime(bars["datetime"])
-                        selected = bars.index[(stamps >= start) & (stamps <= end)].tolist()
-                        if not selected:
+                for profile_key, profile in profiles.items():
+                    for cost_multiplier in costs:
+                        fold_dfs, overrides = {}, {}
+                        for code, item in compiled.items():
+                            bars = item["bars"]
+                            stamps = pd.to_datetime(bars["datetime"])
+                            selected = bars.index[(stamps >= start) & (stamps <= end)].tolist()
+                            if not selected:
+                                continue
+                            prior = bars.index[stamps < start].tolist()
+                            warmup = prior[-2:]
+                            indices = sorted(set(warmup + selected))
+                            subset = bars.iloc[indices].reset_index(drop=True)
+                            fold_dfs[code] = subset
+                            entry, exits = [], []
+                            variant_signals = variant_signal_cache[variant["key"]][code]
+                            source_entry = variant_signals["entry"].reset_index(drop=True)
+                            source_exit = variant_signals["exit_sig"].reset_index(drop=True)
+                            regime_series = state_by_code[code]
+                            for source_idx in indices:
+                                is_warmup = source_idx in warmup
+                                is_state = regime_series.iloc[source_idx] == state
+                                entry.append(bool(source_entry.iloc[source_idx]) and is_state and not is_warmup)
+                                exits.append(bool(source_exit.iloc[source_idx]) if not is_warmup else False)
+                            overrides[code] = {"entry": entry, "exit": exits}
+                        if len(fold_dfs) < 2:
                             continue
-                        prior = bars.index[stamps < start].tolist()
-                        warmup = prior[-2:]
-                        indices = sorted(set(warmup + selected))
-                        subset = bars.iloc[indices].reset_index(drop=True)
-                        fold_dfs[code] = subset
-                        entry, exits = [], []
-                        variant_signals = variant_signal_cache[variant["key"]][code]
-                        source_entry = variant_signals["entry"].reset_index(drop=True)
-                        source_exit = variant_signals["exit_sig"].reset_index(drop=True)
-                        regime_series = state_by_code[code]
-                        for source_idx in indices:
-                            is_warmup = source_idx in warmup
-                            is_state = regime_series.iloc[source_idx] == state
-                            entry.append(bool(source_entry.iloc[source_idx]) and is_state and not is_warmup)
-                            exits.append(bool(source_exit.iloc[source_idx]) if not is_warmup else False)
-                        overrides[code] = {"entry": entry, "exit": exits}
-                    if len(fold_dfs) < 2:
-                        continue
-                    position_pct = max(0.01, min(1.0, float(max_position_pct) * profile["position_scale"]))
-                    exposure = max(0.1, min(1.0, float(max_total_exposure) * profile["position_scale"]))
-                    params = replace(BOND_MINUTE_PARAMS, stop_loss=profile["stop_loss"], take_profit=profile["take_profit"])
-                    cost = replace(
-                        BOND_COST, commission=BOND_COST.commission * cost_multiplier,
-                        min_commission=BOND_COST.min_commission * cost_multiplier,
-                        slippage=BOND_COST.slippage * cost_multiplier,
-                    )
-                    result = run_portfolio(
-                        fold_dfs, params, "off", float(cash), None, None, 48 * 242,
-                        max_positions=max_positions, max_position_pct=position_pct,
-                        max_total_exposure=exposure, signal_overrides=overrides,
-                        max_hold_bars=profile["max_hold_bars"],
-                        intraday_only=True, cost=cost,
-                    )
+                        position_pct = max(0.01, min(1.0, float(max_position_pct) * profile["position_scale"]))
+                        exposure = max(0.1, min(1.0, float(max_total_exposure) * profile["position_scale"]))
+                        params = replace(BOND_MINUTE_PARAMS, stop_loss=profile["stop_loss"], take_profit=profile["take_profit"])
+                        cost = replace(
+                            BOND_COST, commission=BOND_COST.commission * cost_multiplier,
+                            min_commission=BOND_COST.min_commission * cost_multiplier,
+                            slippage=BOND_COST.slippage * cost_multiplier,
+                        )
+                        result = run_portfolio(
+                            fold_dfs, params, "off", float(cash), None, None, 48 * 242,
+                            max_positions=max_positions, max_position_pct=position_pct,
+                            max_total_exposure=exposure, signal_overrides=overrides,
+                            max_hold_bars=profile["max_hold_bars"],
+                            intraday_only=True, cost=cost,
+                        )
                     metrics = result["metrics"]
                     cell = {
                         "fold": fold_no + 1, "test_start": str(start), "test_end": str(end),
