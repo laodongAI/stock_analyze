@@ -61,14 +61,12 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
     rows = {}
     timeline = set()
     last_close = {}
-    last_time = {}
     for code, df in signal_dfs.items():
         key = "datetime" if "datetime" in df.columns else "date"
         ts = pd.to_datetime(df[key])
         rows[code] = {t: i for i, t in enumerate(ts)}
         timeline.update(ts.tolist())
         last_close[code] = None
-        last_time[code] = None
     timeline = sorted(timeline)
 
     account_cash = float(cash)
@@ -78,7 +76,6 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
     trades = []
     equity_values = []
     equity_times = []
-    daily_peak = float(cash)
     max_exposure_seen = 0.0
     rejected_entries = 0
     realized_by_code = {code: 0.0 for code in signal_dfs}
@@ -98,7 +95,6 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
     def close_position(code, timestamp, price, reason):
         nonlocal account_cash
         pos = holdings.pop(code)
-        df = signal_dfs[code]
         gross = pos["shares"] * price
         fee = max(gross * BOND_COST.commission, BOND_COST.min_commission)
         fee += gross * BOND_COST.stamp_tax_sell
@@ -123,7 +119,6 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         # 先更新各券当前开盘可估值价格，再执行卖单释放现金。
         for code, i in current.items():
             last_close[code] = float(signal_dfs[code].iloc[i]["open"])
-            last_time[code] = timestamp
 
         for code in sorted(list(pending_exit)):
             if code not in current or code not in holdings:
@@ -212,7 +207,6 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         eq = marked_equity(current, use_open=False)
         equity_times.append(timestamp)
         equity_values.append(eq)
-        daily_peak = max(daily_peak, eq)
         exposure = max(0.0, (eq - account_cash) / eq) if eq > 0 else 0.0
         max_exposure_seen = max(max_exposure_seen, exposure)
 
