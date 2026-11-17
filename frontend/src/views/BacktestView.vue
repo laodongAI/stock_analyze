@@ -86,7 +86,9 @@ interface PortfolioResult {
              final_equity?: number; cash?: number; max_exposure?: number; rejected_entries?: number };
   account?: { model: string; initial_cash: number; ending_cash: number; open_positions: number;
               max_positions: number; max_position_pct: number; max_total_exposure: number;
-              max_exposure_seen: number; rejected_entries: number };
+              max_exposure_seen: number; rejected_entries: number;
+              open_holdings?: { code: string; shares: number; entry_time: string;
+                entry_price: number; mark_price: number; market_value: number; unrealized_pnl: number }[] };
   per_bond: { code: string; total_return: number; max_drawdown: number | null;
               sharpe: number | null; trades: number; win_rate: number; realized_pnl?: number }[];
   significance: { n: number; clusters?: number; verdict: string; p_value: number | null;
@@ -365,6 +367,18 @@ onMounted(loadStrategies);
           当前持仓 {{ portfolioResult.account?.open_positions ?? 0 }} ·
           因仓位/资金约束未成交 {{ portfolioResult.account?.rejected_entries ?? 0 }} 笔
         </el-alert>
+        <el-table v-if="portfolioResult.account?.open_holdings?.length"
+                  :data="portfolioResult.account.open_holdings" size="small" style="margin-bottom:8px">
+          <el-table-column prop="code" label="未平仓转债" width="110" />
+          <el-table-column prop="shares" label="张数" width="80" />
+          <el-table-column prop="entry_price" label="成本价" width="90" />
+          <el-table-column prop="mark_price" label="估值价" width="90" />
+          <el-table-column prop="market_value" label="市值" width="110" />
+          <el-table-column label="浮动盈亏">
+            <template #default="{ row }"><span :class="row.unrealized_pnl >= 0 ? 'pct-up' : 'pct-down'">
+              {{ row.unrealized_pnl.toFixed(2) }}</span></template>
+          </el-table-column>
+        </el-table>
         <el-alert :type="portfolioResult.significance.n >= 30 ? 'info' : 'warning'"
                   :closable="false" style="margin-bottom:8px">
           <template #title>
