@@ -22,6 +22,10 @@ interface Candidate {
   win_rate: number | null; mean_return_3: number | null; mean_return_6: number | null;
   mean_max_drawdown: number | null; source_as_of: string; status: string;
 }
+interface ValidationResult {
+  status: string; reason: string; event_count?: number;
+  train_count?: number; test_count?: number; cost_bps?: number;
+}
 
 const router = useRouter();
 const status = ref<ResearchStatus | null>(null);
@@ -84,6 +88,27 @@ async function startScan() {
 }
 function openBond(code: string) {
   router.push({ path: "/detail", query: { code } });
+}
+async function validateCandidate(row: Candidate) {
+  try {
+    const result = await apiPost<ValidationResult>("/api/behavior/research/validate", {
+      code: row.code, pattern_key: row.pattern_key, round_trip_cost_bps: 30,
+    });
+    if (result.status === "oos_passed_pending_cross_bond") {
+      ElMessage.success("单券样本外初步通过，但仍需跨券复现：" + result.reason);
+    } else {
+      ElMessage.info("暂未通过验证：" + result.reason);
+    }
+    await loadAll();
+  } catch (error) {
+    ElMessage.error((error as Error).message || "规律验证失败");
+  }
+}
+function statusName(value: string): string {
+  return value === "oos_passed_pending_cross_bond" ? "单券初步通过" : value;
+}
+function statusType(value: string): "success" | "info" {
+  return value === "oos_passed_pending_cross_bond" ? "success" : "info";
 }
 onMounted(() => {
   void loadAll();
@@ -149,11 +174,16 @@ onUnmounted(() => {
         <el-table-column label="6根bar均值" width="110"><template #default="{ row }">{{ pct(row.mean_return_6) }}</template></el-table-column>
         <el-table-column label="6根bar平均最大回撤" width="145"><template #default="{ row }">{{ pct(row.mean_max_drawdown) }}</template></el-table-column>
         <el-table-column prop="source_as_of" label="数据截至" min-width="155" />
-        <el-table-column label="状态" width="95"><template #default="{ row }"><el-tag type="info" size="small">{{ row.status }}</el-tag></template></el-table-column>
-        <el-table-column label="操作" width="85" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openBond(row.code)">查看转债</el-button></template></el-table-column>
+        <el-table-column label="状态" width="120"><template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusName(row.status) }}</el-tag></template></el-table-column>
+        <el-table-column label="操作" width="160" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openBond(row.code)">查看转债</el-button>
+            <el-button link type="success" @click="validateCandidate(row)">样本外验证</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </el-card>
-    <div class="method-note"><strong>研究口径：</strong>收益统计使用信号确认后未来3/6根5分钟bar的毛收益；暂未扣除手续费、买卖价差和滑点，也未验证共享资金、成交量约束及跨市场环境稳定性。候选排名不等于交易机会排名。</div>
+    <div class="method-note"><strong>研究口径：</strong>收益统计使用信号确认后未来3/6根5分钟bar的毛收益。样本外验证暂按30 bps往返成本假设，需按实际券商费率调整；单券通过仅代表待跨券复现，不会自动加入正式规律库。</div>
   </div>
 </template>
 
