@@ -76,3 +76,24 @@ def test_significance_clusters_trades_by_exit_day():
     assert result["t_stat"] == 0.0
     assert result["p_value"] == 0.5
     assert "样本偏少" in result["verdict"]
+
+
+
+def test_portfolio_keeps_position_open_if_final_bar_is_not_tradable(monkeypatch):
+    monkeypatch.setattr(portfolio, "build_signals", _fake_signals)
+    monkeypatch.setattr(
+        portfolio, "_halt_mask",
+        lambda df: pd.Series([True] * (len(df) - 1) + [False]),
+    )
+    result = portfolio.run_portfolio(
+        dfs={"110001": _bars("110001"), "110002": _bars("110002")},
+        p=type("Params", (), {"stop_loss": 0.5, "take_profit": 0.0})(),
+        market_mode="off", cash=10_000, sh_index=None, cyb_index=None,
+        bars_per_year=252, max_positions=1,
+        max_position_pct=0.5, max_total_exposure=0.95,
+    )
+
+    assert result["account"]["open_positions"] == 1
+    assert len(result["account"]["open_holdings"]) == 1
+    assert result["trades"] == []
+    assert result["metrics"]["final_equity"] > 0
