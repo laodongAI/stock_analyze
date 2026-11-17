@@ -147,3 +147,16 @@ def test_unknown_or_missing_feature_never_silently_passes():
     )
     assert match_rule(rule, {}).live_triggered is False
     assert match_rule(rule, {"value": "not-a-number"}).live_triggered is False
+
+
+
+def test_registry_payload_exposes_research_status_and_capability_boundaries():
+    from stock_analysis.behavior import registry_payload
+
+    payload = registry_payload()
+    assert payload["summary"]["total"] == len(BUILTIN_RULES)
+    assert payload["summary"]["research"] == len(BUILTIN_RULES)
+    assert payload["summary"]["validated"] == 0
+    assert payload["capabilities"]["history_profile"] is False
+    assert payload["capabilities"]["order_execution"] is False
+    assert all(item["status"] == "research" for item in payload["rules"])
