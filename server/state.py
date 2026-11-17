@@ -67,6 +67,11 @@ def start_background_services() -> None:
         log.exception("后台服务启动失败，回滚本轮可停止的后台服务")
         fusion_paper_engine.paper_engine.stop()
         market_sync.stop_sync()
+        terms.stop_sync_thread()
+        selfopt.stop_review_thread()
+        t0.stop_monitor()
+        engine.stop()
+        trade_manager.stop_monitor()
         _checkpoint_stop.set()
         with _services_lock:
             _services_started = False
@@ -82,6 +87,11 @@ def stop_background_services(timeout: float = 10.0) -> dict:
             pass
     paper_stopped = fusion_paper_engine.paper_engine.stop(timeout)
     market_stopped = market_sync.stop_sync(timeout)
+    terms_stopped = terms.stop_sync_thread(timeout)
+    selfopt_stopped = selfopt.stop_review_thread(timeout)
+    t0_stopped = t0.stop_monitor(timeout)
+    alert_stopped = engine.stop(timeout)
+    trade_stopped = trade_manager.stop_monitor(timeout)
     _checkpoint_stop.set()
     checkpoint_stopped = True
     if _checkpoint_thread is not None:
@@ -89,13 +99,20 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         checkpoint_stopped = not _checkpoint_thread.is_alive()
         if checkpoint_stopped:
             _checkpoint_thread = None
+    all_stopped = all((paper_stopped,market_stopped,terms_stopped,selfopt_stopped,
+                       t0_stopped,alert_stopped,trade_stopped,checkpoint_stopped))
     with _services_lock:
-        _services_started = False
+        _services_started = not all_stopped
     result = {"paper_engine_stopped": paper_stopped,
               "market_sync_stopped": market_stopped,
+              "terms_stopped": terms_stopped,
+              "selfopt_stopped": selfopt_stopped,
+              "t0_stopped": t0_stopped,
+              "alert_engine_stopped": alert_stopped,
+              "trade_stoploss_monitor_stopped": trade_stopped,
               "checkpoint_stopped": checkpoint_stopped,
-              "legacy_daemon_services": "terms/selfopt/t0/alert/trade monitor仍为旧版常驻线程，尚未具备完整stop接口"}
-    if not all((paper_stopped, market_stopped, checkpoint_stopped)):
+              "all_stopped": all_stopped}
+    if not all_stopped:
         log.error("后台服务停止不完整：%s", result)
     else:
         log.info("可控后台服务已停止：%s", result)
