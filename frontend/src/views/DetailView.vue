@@ -89,8 +89,8 @@ const { favorites, toggleFav, isFav } = useFavBonds();
 const onlyFav = ref(false);
 
 /** 仅自选模式数据源（用户反馈与预警中心自选 tab 不一致）：
- *  旧实现基于 market.bonds（overview 快照，可能缺券）过滤 + slice(0,40) 截断；
- *  现改与预警中心自选 tab 完全同源——/api/bonds?codes= 全量拉取。 */
+ *  与预警中心自选 tab 完全同源——/api/bonds?codes= 全量拉取。
+ *  （market.bonds 本身也来自 /api/bonds 同表；此前「不全」是 slice(0,40) 截断） */
 interface SideBond { code: string; name: string; price: number | null;
                      chg_pct: number | null; premium: number | null }
 const favSideRows = ref<SideBond[]>([]);
@@ -123,7 +123,9 @@ const sideList = computed(() => {
     const fa = favSet.has(a.code) ? 1 : 0, fb = favSet.has(b.code) ? 1 : 0;
     if (fa !== fb) return fb - fa;
     return ((a[sideSort.value] ?? -1e18) - (b[sideSort.value] ?? -1e18)) * -1;
-  }).slice(0, 40);
+  });
+  // 不再 slice(0,40)——312 只全量与全市场同源（用户反馈「显示不全」），
+  // 侧栏 el-card overflow:auto 滚动
 });
 
 // ---- 四图可见性与灵活布局（用户建议 #2/#3）----
