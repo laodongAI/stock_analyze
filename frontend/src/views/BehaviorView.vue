@@ -57,7 +57,20 @@ function patternName(key: string): string {
     ma20_hold_rebound: "MA20承接反弹",
     bond_weak_vs_equity: "正股联动弱势",
   };
-  return names[key] || key;
+  if (names[key]) return names[key];
+  if (key.startsWith("auto:")) {
+    const labels: Record<string, string> = {
+      ret3_down: "三bar下跌", ret3_up: "三bar上涨",
+      volume_surge: "成交量放大", volume_dry: "成交量萎缩",
+      ma20_support: "MA20承接", ma20_above: "站上MA20",
+      ma20_rising: "MA20上行", ma20_falling: "MA20下行",
+      macd_bull: "MACD多头", macd_turn_up: "MACD金叉",
+      macd_bear: "MACD空头", kdj_oversold: "KDJ超卖",
+      kdj_turn_up: "KDJ拐头", range_expand: "振幅扩张",
+    };
+    return "自动发现：" + key.slice(5).split("+").map((part) => labels[part] || part).join(" × ");
+  }
+  return key;
 }
 async function loadAll() {
   loading.value = true;
