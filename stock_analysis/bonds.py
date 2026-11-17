@@ -474,18 +474,31 @@ def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
     """
     secid = _bond_secid(code)
 
+    source_used = {"source": "eastmoney_push2his"}
+
     def _window(beg: str, end: str) -> pd.DataFrame:
         try:
+            source_used["source"] = "eastmoney_push2his"
             return em_kline(secid, str(period), fq="0", beg=beg, end=end)
         except Exception as exc:
-            log.debug("转债 %s %s分钟 东财失败，回退新浪：%s", code, period, exc)
+            log.debug("转债 %s %s分钟 东财失败，回退AkShare东方财富接口：%s", code, period, exc)
             span = {} if beg == "0" else {
                 "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
                 "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00")}
+            source_used["source"] = "akshare_eastmoney_cov_min"
             return retry_call(lambda: ak.bond_zh_hs_cov_min(symbol=_bond_symbol(code), period=period,
                                                       adjust="", **span))
 
-    return accumulate_minute("bond", code, period, _window)
+    # AKShare 对该东方财富可转债分钟接口明确标注成交量单位为“手”；
+    # 分钟K线 volume 是本周期成交量，不是快照累计量。旧沉淀缺少这些元数据，仍保持 unknown。
+    volume_metadata = {
+        "source": source_used["source"],
+        "unit": "手",
+        "mode": "per_bar",
+        "period": str(period),
+    }
+    return accumulate_minute("bond", code, period, _window,
+                             volume_metadata=volume_metadata)
 
 
 def _bond_secid(code: str) -> str:
