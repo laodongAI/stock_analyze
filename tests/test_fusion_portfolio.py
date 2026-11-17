@@ -1,0 +1,45 @@
+# -*- coding: utf-8 -*-
+"""融合策略共享资金组合执行测试。"""
+import numpy as np
+import pandas as pd
+
+from stock_analysis import portfolio
+from stock_analysis.config import BOND_MINUTE_PARAMS
+
+
+def _bars(days=6, bars_per_day=24, offset=0.0):
+    rows = []
+    price = 100.0 + offset
+    for day in pd.bdate_range("2026-01-05", periods=days):
+        for i in range(bars_per_day):
+            stamp = day + pd.Timedelta(hours=9, minutes=30 + i * 5)
+            open_price = price
+            price *= 1.0005
+            rows.append({
+                "datetime": stamp, "date": day, "open": open_price,
+                "high": price * 1.002, "low": open_price * 0.998,
+                "close": price, "volume": 1000 + i * 5,
+            })
+    return pd.DataFrame(rows)
+
+
+def test_portfolio_engine_accepts_fusion_signal_overrides_and_shared_cash():
+    dfs = {code: _bars(offset=i) for i, code in enumerate(("110001", "110002", "110003"))}
+    overrides = {}
+    for code, df in dfs.items():
+        entry = np.zeros(len(df), dtype=bool)
+        exit_signal = np.zeros(len(df), dtype=bool)
+        entry[30] = True
+        exit_signal[50] = True
+        overrides[code] = {"entry": entry, "exit": exit_signal}
+
+    result = portfolio.run_portfolio(
+        dfs, BOND_MINUTE_PARAMS, "off", 100000, None, None, 48 * 242,
+        max_positions=2, max_position_pct=0.25, max_total_exposure=0.8,
+        signal_overrides=overrides, max_hold_bars=80,
+    )
+    assert result["account"]["model"] == "shared_cash"
+    assert result["account"]["initial_cash"] == 100000
+    assert result["metrics"]["trades"] >= 1
+    assert all(trade["reason"] == "fusion_exit" for trade in result["trades"])
+    assert result["account"]["max_positions"] == 2
