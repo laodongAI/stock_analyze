@@ -660,24 +660,28 @@ def _trades_payload(tdf: pd.DataFrame) -> list[dict]:
 
 
 def _trade_stats(tdf: pd.DataFrame) -> dict:
-    """成交明细的稳健统计：笔数/胜率/单笔均值/单笔 t 统计量。
-
-    参数:
-        tdf: 成交明细（需含 ret 列）。
-    返回:
-        {n, win_rate, mean_ret, t_stat}；无成交时全部为 0/None。
-    """
+    """成交统计：胜率按交易笔数；显著性按退出交易日聚合，降低同日多券相关性造成的虚高。"""
     if tdf is None or tdf.empty or "ret" not in tdf.columns:
-        return {"n": 0, "win_rate": None, "mean_ret": None, "t_stat": 0.0}
-    rets = tdf["ret"].astype(float).dropna()
+        return {"n": 0, "win_rate": None, "mean_ret": None, "t_stat": 0.0,
+                "effective_periods": 0}
+    work = tdf.copy()
+    rets = pd.to_numeric(work["ret"], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     n = int(len(rets))
     if n == 0:
-        return {"n": 0, "win_rate": None, "mean_ret": None, "t_stat": 0.0}
+        return {"n": 0, "win_rate": None, "mean_ret": None, "t_stat": 0.0,
+                "effective_periods": 0}
     mean = float(rets.mean())
-    std = float(rets.std(ddof=1)) if n > 1 else 0.0
-    t_stat = mean / std * math.sqrt(n) if std > 0 else 0.0
+    if "exit_time" in work.columns:
+        exit_day = pd.to_datetime(work.loc[rets.index, "exit_time"], errors="coerce").dt.date
+        daily = rets.groupby(exit_day).mean().dropna()
+    else:
+        daily = rets
+    effective_n = int(len(daily))
+    std = float(daily.std(ddof=1)) if effective_n > 1 else 0.0
+    t_stat = float(daily.mean() / std * math.sqrt(effective_n)) if std > 0 else 0.0
     return {"n": n, "win_rate": round(float((rets > 0).mean()), 4),
-            "mean_ret": round(mean, 5), "t_stat": round(t_stat, 3)}
+            "mean_ret": round(mean, 5), "t_stat": round(t_stat, 3),
+            "effective_periods": effective_n}
 
 
 def _build_for(spec: StrategySpec, df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
@@ -834,21 +838,34 @@ def _iter_grid(spec: StrategySpec, max_evals: int = 80) -> list[dict]:
     return combos
 
 
-def _split_dfs(dfs: dict, split: float) -> dict:
-    """把每个标的按时间顺序切成训练段/测试段（样本外验证，禁止未来函数跨段）。
-
-    参数:
-        dfs: {代码: K线表}。
-        split: 训练段占比（0.5~0.9）。
-    返回:
-        {代码: (训练段下标, 测试段下标)}；样本过短（<40 根）的标的被剔除。
-    """
-    cuts = {}
+def _split_dfs(dfs: dict, split: float, embargo_bars: int = 1) -> dict:
+    """按全市场共同时间边界切分，并在训练/测试间留 embargo，避免各券不同步切分。"""
+    valid = {code: df for code, df in dfs.items() if len(df) >= 40}
     for code, df in dfs.items():
         if len(df) < 40:
             log.warning("策略优化跳过 %s：数据仅 %d 根（<40），无法切分样本内外", code, len(df))
+    if not valid:
+        return {}
+    all_times = []
+    for df in valid.values():
+        col = "datetime" if "datetime" in df.columns else "date"
+        all_times.extend(pd.to_datetime(df[col]).dropna().tolist())
+    timeline = pd.Index(sorted(set(all_times)))
+    if len(timeline) < 20:
+        return {}
+    boundary_idx = max(1, min(int(len(timeline) * split), len(timeline) - 1))
+    boundary = timeline[boundary_idx]
+    embargo = max(1, int(embargo_bars))
+    cuts = {}
+    for code, df in valid.items():
+        col = "datetime" if "datetime" in df.columns else "date"
+        times = pd.to_datetime(df[col])
+        test_start = int(times.searchsorted(boundary, side="left"))
+        train_end = max(0, test_start - embargo)
+        if train_end < 20 or len(df) - test_start < 10:
+            log.warning("策略优化跳过 %s：共同切分边界后样本不足", code)
             continue
-        cuts[code] = int(len(df) * split)
+        cuts[code] = {"train_end": train_end, "test_start": test_start}
     return cuts
 
 
@@ -877,7 +894,8 @@ def _eval_params(spec: StrategySpec, dfs: dict, cuts: dict, params: dict,
         exit_sig = built["exit_sig"].reset_index(drop=True)
         frac = built.get("position_frac")                 # 宏观仓位系数（可能为 None）
         frac = None if frac is None else frac.reset_index(drop=True)
-        for part, start, end in (("train", 0, cut), ("test", cut, len(df))):
+        for part, start, end in (("train", 0, cut["train_end"]),
+                                 ("test", cut["test_start"], len(df))):
             work = df.iloc[start:end].copy().reset_index(drop=True)
             work["entry"] = entry.iloc[start:end].reset_index(drop=True)
             if len(work) < 10:
@@ -966,7 +984,9 @@ def optimize_spec(key: str, dfs: dict, cash: float = 100_000.0, split: float = 0
     if spec.kind != "trade":
         return _scan_event(spec, dfs, ctx_map or {}, max_evals)
     cost = cost or BOND_COST
-    cuts = _split_dfs(dfs, split)
+    max_hold = max((int(v) for v in spec.params.get("max_hold_bars", ParamSpec((1,), 1, "")).values),
+                   default=1)
+    cuts = _split_dfs(dfs, split, embargo_bars=max_hold)
     if len(cuts) < 1:
         raise ValueError("有效标的不足：需要至少 1 只、且每只 >=40 根K线")
     combos = _iter_grid(spec, max_evals)
