@@ -318,13 +318,15 @@ def select_bonds(top_n: int = 10, macro: dict | None = None,
         安全：信用评级 + 纯债溢价率越低，债底保护越强；
         流动性：成交额越大，冲击成本越低（T+0 进出的前提）；
         动量：正股当日强度，转债上涨的领先/同步来源（研究：正股主导）；
-        规模：剩余规模 2~50 亿最优（太小易被操纵，太大弹性差）；
+        规模：当前字段为条款档案发行规模，2~50 亿暂作适中区间代理；不可误称剩余规模；
         强赎：有强赎公告/接近触发价的直接剔除（上行空间被封顶）。
     宏观调节: risk_off 提高价值/安全权重、压低动量；risk_on 反之。
 
     参数:
         top_n: 返回前 N 只（1~50）。
         macro: 宏观快照；缺省自动调用 macro_snapshot()。
+        profile: adaptive（宏观自适应）/ value（价值优先）/ defensive（防守优先）/
+                 momentum（正股动量）；所有模式只排序候选，不生成买入信号。
     返回:
         {as_of, macro, weights, rows:[{code,name,score,factors,reasons,...}]}。
     """
@@ -366,6 +368,9 @@ def select_bonds(top_n: int = 10, macro: dict | None = None,
     # 价值与流动性是选券基础数据；缺失时不使用横截面中位数伪造完整度。
     df = df[df["price"].notna() & (df["price"] > 0)
             & df["premium"].notna() & df["amount"].notna()].copy()
+    if df.empty:
+        return {"error": "缺少有效价格、转股溢价率或成交额数据，无法形成可信候选池",
+                "macro": macro, "profile": profile}
     # 强赎硬过滤：已公告强赎或现价接近触发价（≥ 触发价的 95%）直接剔除。
     # 用 map 一次性取值（避免逐行 df.loc 过滤的 O(n²) 开销）
     trig_series = pd.to_numeric(
@@ -375,7 +380,8 @@ def select_bonds(top_n: int = 10, macro: dict | None = None,
     kill_switch = notice_series.fillna(False) | near_trig.fillna(False)
     df = df[~kill_switch].copy()
     if df.empty:
-        return {"error": "全部标的触发强赎过滤，暂无可选标的", "macro": macro}
+        return {"error": "全部有效标的触发强赎风险过滤，暂无可选标的",
+                "macro": macro, "profile": profile}
     # ---- 因子打分（0~100，全部横截面口径，避免量纲差异）----
     df["double_low"] = df["price"] + df["premium"]
     df["f_value"] = _pct_rank(df["double_low"], ascending=False)
