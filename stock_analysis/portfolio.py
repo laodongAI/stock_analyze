@@ -18,7 +18,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                   max_positions: int = 5, max_position_pct: float = 0.20,
                   max_total_exposure: float = 0.95,
                   signal_overrides: dict | None = None,
-                  max_hold_bars: int | None = None) -> dict:
+                  max_hold_bars: int | None = None,
+                  intraday_only: bool = False) -> dict:
     """共享现金组合回测；不再为每只转债复制一份初始资金。"""
     if not 1 <= int(max_positions) <= 20:
         raise ValueError("最大持仓数需在1~20之间")
@@ -211,6 +212,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                     reason = "take_profit"
                 elif max_hold_bars is not None and i - int(pos["entry_idx"]) >= int(max_hold_bars):
                     reason = "max_hold_bars"
+                elif intraday_only and "datetime" in df.columns and pd.to_datetime(row["datetime"]).time() >= pd.Timestamp("14:45").time():
+                    reason = "intraday_close"
                 elif bool(row.get("_fusion_exit", False)):
                     reason = "fusion_exit"
                 elif bool(row.get("trend_break", False)):
