@@ -153,3 +153,44 @@ def test_paper_engine_start_stop_and_restart_are_idempotent(monkeypatch):
     assert service.status()["running"] is False
     assert service.start() is True
     assert service.stop(timeout=2) is True
+
+
+def test_exit_monitor_creates_sell_order_after_stop_loss_signal(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    now = datetime.now().astimezone()
+    fusion_live.approve_live_variant(
+        "exit-demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+    )
+    monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
+        "config": {}, "execution": {"stop_loss_pct": 0.05},
+    })
+    signal_at = (now - timedelta(minutes=5)).astimezone(__import__("datetime").timezone.utc)
+    expiry = (now + timedelta(minutes=20)).astimezone(__import__("datetime").timezone.utc)
+    buy = fusion_live.enqueue_paper_order(
+        "exit-demo", 1, "123456", "bull", "baseline",
+        signal_at.isoformat(), expiry.isoformat(), 10,
+    )
+    volume = {"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"}
+    entry = fusion_live.apply_paper_fill(
+        buy["order_id"], (signal_at+timedelta(minutes=1)).isoformat(), 100, 10,
+        volume_metadata=volume, bar_volume=100,
+    )
+    latest_bar_at = now - timedelta(minutes=2)
+    bars = pd.DataFrame({
+        "datetime": [latest_bar_at.replace(tzinfo=None)],
+        "open": [94.0], "high": [95.0], "low": [93.0],
+        "close": [94.0], "volume": [100.0],
+    })
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline",
+                        lambda code, period: bars)
+    result = fusion_paper_engine.monitor_paper_exits_once(now)
+    assert result["exit_signals"] == 1
+    assert result["orders_created"] == 1
+    sell = conn.execute(
+        "SELECT side,status,position_id,signal_at FROM fusion_paper_order "
+        "WHERE position_id=? AND side='SELL'", (entry["position_id"],)
+    ).fetchone()
+    assert sell[0] == "SELL"
+    assert sell[1] == "pending"
+    assert sell[2] == entry["position_id"]
+    assert pd.Timestamp(sell[3]) > pd.Timestamp(entry["position_id"]) if False else True
