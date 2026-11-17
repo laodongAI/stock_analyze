@@ -342,7 +342,7 @@ onMounted(loadStrategies);
         <el-button type="primary" :loading="running" @click="runPortfolio">运行组合回测</el-button>
       </div>
       <div class="hint" style="margin:-4px 0 8px">
-        初始资金（元） · 最大持仓数 · 单券仓位上限（%） · 组合总仓位上限（%）
+        初始资金（元） · 最大持仓数 · 单券开仓上限（%） · 组合总仓位上限（%）
       </div>
       <template v-if="portfolioResult">
         <el-row :gutter="12" style="margin-bottom:8px">
