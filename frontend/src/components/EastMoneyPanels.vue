@@ -29,8 +29,10 @@ const props = defineProps<{
   chart?: PanelChart;
   /** minute = 分时价格线模式；candle = 蜡烛图模式。 */
   mode?: "candle" | "minute";
-  /** 全量证券/周期切换版本；版本不变时 chart 引用变化视为尾部增量。 */
+  /** 全量证券/周期切换版本；变化时重建图表结构。 */
   renderVersion?: number;
+  /** 尾部数据版本；变化时只更新数据系列，不重建图表布局。 */
+  dataVersion?: number;
   /** 买卖点标记（回测/预警）：entry/exit 为 bar 时间字符串，ret 为轮收益率。 */
   tradeMarks?: { entry_time: string; entry_price: number; exit_time: string; exit_price: number; ret: number }[];
   /** 面板显隐。 */
@@ -421,11 +423,11 @@ function updateData() {
 }
 
 // 全量版本或叠加配置变化时重建；仅 chart 引用变化（尾部增量）时更新系列数据。
-watch(() => [props.chart, props.renderVersion, props.tradeMarks, props.swings, props.srLines, props.panels, props.mode],
+watch(() => [props.chart, props.renderVersion, props.dataVersion, props.tradeMarks, props.swings, props.srLines, props.panels, props.mode],
   (next, previous) => {
     if (!previous) { render(); return; }
-    const [nextChart, nextVersion, nextMarks, nextSwings, nextSr, nextPanels, nextMode] = next;
-    const [oldChart, oldVersion, oldMarks, oldSwings, oldSr, oldPanels, oldMode] = previous;
+    const [nextChart, nextVersion, nextDataVersion, nextMarks, nextSwings, nextSr, nextPanels, nextMode] = next;
+    const [oldChart, oldVersion, oldDataVersion, oldMarks, oldSwings, oldSr, oldPanels, oldMode] = previous;
     if (nextVersion !== oldVersion || nextMode !== oldMode) {
       // 切换证券/周期/图表模式：使用新数据集的默认视窗。
       render(false);
@@ -433,8 +435,8 @@ watch(() => [props.chart, props.renderVersion, props.tradeMarks, props.swings, p
                nextPanels !== oldPanels || nextSwings !== oldSwings) {
       // 叠加层或面板配置变化：重建必要 option，但保留用户当前缩放范围。
       render(true);
-    } else if (nextChart !== oldChart) {
-      // 纯尾部行情变化：只更新已有系列，保留当前 dataZoom 状态。
+    } else if (nextChart !== oldChart || nextDataVersion !== oldDataVersion) {
+      // 尾部行情变化：只更新已有系列，保留当前 dataZoom 状态。
       updateData();
     }
   });
