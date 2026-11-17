@@ -131,7 +131,7 @@ POST /api/strategy/fusion/run
 先执行：
 
 ```powershell
-python -m pytest tests/test_behavior_research.py tests/test_strategy_fusion.py tests/test_behavior_research_routes.py tests/test_strategy_lab.py -q
+python -m pytest tests/test_behavior_research.py tests/test_strategy_fusion.py tests/test_behavior_research_routes.py tests/test_strategy_lab.py tests/test_fusion_strategy_store.py tests/test_fusion_portfolio.py -q
 cd frontend
 npm run build
 ```
