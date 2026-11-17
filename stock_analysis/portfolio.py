@@ -19,8 +19,10 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                   max_total_exposure: float = 0.95,
                   signal_overrides: dict | None = None,
                   max_hold_bars: int | None = None,
-                  intraday_only: bool = False) -> dict:
+                  intraday_only: bool = False,
+                  cost=None) -> dict:
     """共享现金组合回测；不再为每只转债复制一份初始资金。"""
+    cost = cost or BOND_COST
     if not 1 <= int(max_positions) <= 20:
         raise ValueError("最大持仓数需在1~20之间")
     if not 0.01 <= float(max_position_pct) <= 1:
@@ -123,8 +125,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         nonlocal account_cash
         pos = holdings.pop(code)
         gross = pos["shares"] * price
-        fee = max(gross * BOND_COST.commission, BOND_COST.min_commission)
-        fee += gross * BOND_COST.stamp_tax_sell
+        fee = max(gross * cost.commission, cost.min_commission)
+        fee += gross * cost.stamp_tax_sell
         account_cash += gross - fee
         pnl = gross - fee - pos["entry_cost"]
         trade = {
@@ -159,12 +161,12 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             if (pending.get("intraday_deadline", reason == "intraday_close")
                     and signal_time is not None
                     and pd.Timestamp(timestamp).date() > pd.Timestamp(signal_time).date()):
-                px = float(pending["signal_close"]) * (1 - BOND_COST.slippage)
+                px = float(pending["signal_close"]) * (1 - cost.slippage)
                 close_position(code, signal_time, px, "intraday_close_data_gap")
                 pending_exit.pop(code, None)
                 continue
             if bool(df.iloc[i]["_tradable"]):
-                px = float(df.iloc[i]["open"]) * (1 - BOND_COST.slippage)
+                px = float(df.iloc[i]["open"]) * (1 - cost.slippage)
                 close_position(code, timestamp, px, reason)
                 pending_exit.pop(code, None)
 
@@ -184,7 +186,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 rejected_entries += 1
                 continue
             row = signal_dfs[code].iloc[i]
-            px = float(row["open"]) * (1 + BOND_COST.slippage)
+            px = float(row["open"]) * (1 + cost.slippage)
             if not np.isfinite(px) or px <= 0:
                 rejected_entries += 1
                 continue
@@ -195,14 +197,14 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 for current_price in [last_close.get(held_code)])
             total_room = max(0.0, equity_at_open * float(max_total_exposure) - invested)
             budget = min(account_cash, equity_at_open * float(max_position_pct), total_room)
-            lot_cost = px * BOND_COST.lot_size * (1 + BOND_COST.commission)
+            lot_cost = px * cost.lot_size * (1 + cost.commission)
             lots = int(budget // lot_cost)
             if lots <= 0:
                 rejected_entries += 1
                 continue
-            shares = lots * BOND_COST.lot_size
+            shares = lots * cost.lot_size
             gross = shares * px
-            fee = max(gross * BOND_COST.commission, BOND_COST.min_commission)
+            fee = max(gross * cost.commission, cost.min_commission)
             if gross + fee > account_cash + 1e-8:
                 rejected_entries += 1
                 continue
@@ -255,7 +257,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
 
             # 数据最后一根bar强制平仓，避免跨越各证券不同的数据终点。
             if i == len(df) - 1 and code in holdings and bool(row["_tradable"]):
-                px = close * (1 - BOND_COST.slippage)
+                px = close * (1 - cost.slippage)
                 close_position(code, timestamp, px, "end_of_data")
                 pending_exit.pop(code, None)
 
