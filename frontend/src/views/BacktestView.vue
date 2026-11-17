@@ -68,6 +68,7 @@ interface SavedFusionStrategy {
 interface FusionPortfolioResult extends PortfolioResult {
   strategy: string; strategy_id: string; strategy_version: number;
   codes: string[]; skipped: string[]; execution: Record<string, unknown>; note: string;
+  stock_linkage: Record<string, { available: boolean; match_ratio: number }>;
 }
 interface FusionResult {
   strategy: string; code: string; bars: number; signal_count: number;
@@ -768,6 +769,12 @@ onMounted(async () => {
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">盈利因子</div><div class="value">{{ fusionPortfolioResult.metrics.profit_factor ?? "-" }}</div></el-card></el-col>
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">拒绝入场</div><div class="value">{{ fusionPortfolioResult.account?.rejected_entries ?? 0 }}</div></el-card></el-col>
         </el-row>
+        <h4>正股联动数据质量</h4>
+        <el-table :data="Object.entries(fusionPortfolioResult.stock_linkage).map(([code, value]) => ({ code, ...value }))" size="small">
+          <el-table-column prop="code" label="转债" width="110" />
+          <el-table-column label="正股数据" width="120"><template #default="{ row }">{{ row.available ? "可用" : "缺失" }}</template></el-table-column>
+          <el-table-column label="时间戳匹配率"><template #default="{ row }">{{ pct(row.match_ratio) }}</template></el-table-column>
+        </el-table>
         <h4>各转债贡献</h4>
         <el-table :data="fusionPortfolioResult.per_bond" size="small">
           <el-table-column prop="code" label="转债代码" width="110" />
