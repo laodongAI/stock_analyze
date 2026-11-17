@@ -101,6 +101,7 @@ const fusionTrend = ref<string[]>(["ma20_above", "ma20_rising"]);
 const fusionMomentum = ref<string[]>(["macd_turn_up", "kdj_turn_up"]);
 const fusionVolume = ref<string[]>(["volume_surge"]);
 const fusionStock = ref<string[]>(["stock_bond_aligned_up", "bond_outperforming_stock"]);
+const fusionVolatility = ref<string[]>(["range_expand"]);
 const fusionMaxHold = ref(12);
 const fusionStopLoss = ref(2);
 const fusionTakeProfit = ref(3);
@@ -264,7 +265,11 @@ async function runFusion() {
   weights.stock_linkage = 0.3;
   if (fusionVolume.value.length) {
     dimensions.volume = { mode: "any", conditions: fusionVolume.value };
-    weights.volume = 0.15;
+    weights.volume = 0.1;
+  }
+  if (fusionVolatility.value.length) {
+    dimensions.volatility = { mode: "any", conditions: fusionVolatility.value };
+    weights.volatility = 0.05;
   }
   running.value = true;
   try {
@@ -605,6 +610,14 @@ onMounted(async () => {
             <el-checkbox-group v-model="fusionVolume">
               <el-checkbox label="volume_surge">成交量放大</el-checkbox>
               <el-checkbox label="volume_dry">成交量萎缩</el-checkbox>
+            </el-checkbox-group>
+          </el-card>
+        </el-col>
+        <el-col :xs="24" :md="8">
+          <el-card shadow="never">
+            <template #header>波动维度（加分项，可不选）</template>
+            <el-checkbox-group v-model="fusionVolatility">
+              <el-checkbox label="range_expand">振幅扩张</el-checkbox>
             </el-checkbox-group>
           </el-card>
         </el-col>
