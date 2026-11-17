@@ -474,7 +474,8 @@ def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
     """
     secid = _bond_secid(code)
 
-    source_used = {"source": "eastmoney_push2his"}
+    source_used = {"source": "eastmoney_push2his", "unit": "手",
+                   "mode": "per_bar", "period": str(period)}
 
     def _window(beg: str, end: str) -> pd.DataFrame:
         try:
@@ -491,14 +492,8 @@ def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
 
     # AKShare 对该东方财富可转债分钟接口明确标注成交量单位为“手”；
     # 分钟K线 volume 是本周期成交量，不是快照累计量。旧沉淀缺少这些元数据，仍保持 unknown。
-    volume_metadata = {
-        "source": source_used["source"],
-        "unit": "手",
-        "mode": "per_bar",
-        "period": str(period),
-    }
     return accumulate_minute("bond", code, period, _window,
-                             volume_metadata=volume_metadata)
+                             volume_metadata=source_used)
 
 
 def _bond_secid(code: str) -> str:
