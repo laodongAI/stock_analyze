@@ -592,6 +592,17 @@ def run_fusion_ablation(
             "removed_dimensions": variant.get("removed_dimensions", []),
             "metrics": metrics, "trades": len(result["trades"]),
             "positive_trades": sum(float(t.get("pnl", 0)) > 0 for t in result["trades"]),
+            "positive_bond_ratio": round(
+                sum(float(item.get("total_return") or 0) > 0 for item in result["per_bond"])
+                / len(result["per_bond"]), 4) if result["per_bond"] else None,
+            "mean_bond_return": round(float(pd.Series([
+                item.get("total_return") for item in result["per_bond"]
+                if item.get("total_return") is not None
+            ]).mean()), 6) if result["per_bond"] else None,
+            "worst_bond_return": min(
+                (float(item["total_return"]) for item in result["per_bond"]
+                 if item.get("total_return") is not None), default=None),
+            "per_bond": result["per_bond"],
             "rejected_entries": result["account"]["rejected_entries"],
             "max_exposure": result["account"]["max_exposure_seen"],
             "dimension_hits": dimension_hits,
@@ -637,7 +648,9 @@ def classify_market_regimes(index_bars: pd.DataFrame) -> pd.DataFrame:
     frame["vol20"] = frame["return_1d"].rolling(20, min_periods=15).std()
     frame["vol60"] = frame["return_1d"].rolling(60, min_periods=30).std()
     frame["drawdown20"] = frame["close"] / frame["close"].rolling(20, min_periods=20).max() - 1
-    state = pd.Series("sideways", index=frame.index, dtype="object")
+    state = pd.Series("unknown", index=frame.index, dtype="object")
+    valid_trend = frame["ma20"].notna() & frame["ma20_prev5"].notna()
+    state.loc[valid_trend] = "sideways"
     bull = (frame["close"] > frame["ma20"]) & (frame["ma20"] > frame["ma20_prev5"])
     bear = (frame["close"] < frame["ma20"]) & (frame["ma20"] < frame["ma20_prev5"])
     high_risk = (
@@ -703,7 +716,7 @@ def run_fusion_market_regime_analysis(
     params = replace(BOND_MINUTE_PARAMS, stop_loss=float(stop_loss),
                      take_profit=float(take_profit))
     state_names = ["bull", "sideways", "bear", "high_risk"]
-    for state in state_names:
+    for state in state_names + ["unknown"]:
         counts[state] = sum(int((series == state).sum()) for series in aligned_states.values())
     scenarios = []
     for state in state_names:
