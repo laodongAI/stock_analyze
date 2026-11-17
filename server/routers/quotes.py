@@ -861,6 +861,31 @@ def behavior_research_status():
         return err("读取波动规律研究状态失败，详情见服务端日志", 500)
 
 
+@bp.post("/api/behavior/research/start")
+def behavior_research_start(body: dict = Body(default={})):
+    """启动后台全市场个券画像和候选规律扫描。"""
+    try:
+        batch_size = int(body.get("batch_size", 100))
+        if not 10 <= batch_size <= 200:
+            return err("batch_size需在10~200之间")
+        return behavior_research.start_universe_scan(batch_size=batch_size)
+    except ValueError as exc:
+        return err(f"扫描参数不合法：{exc}")
+    except Exception:
+        log.exception("启动全市场波动规律扫描失败")
+        return err("启动全市场扫描失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/behavior/research/candidates")
+def behavior_research_candidates(limit: int = Query(default=100, ge=1, le=500)):
+    """最近发现的个券候选规律列表。"""
+    try:
+        return {"items": behavior_research.list_research_candidates(limit=limit)}
+    except Exception:
+        log.exception("读取候选规律列表失败")
+        return err("读取候选规律列表失败，详情见服务端日志", 500)
+
+
 @bp.post("/api/behavior/research/scan")
 def behavior_research_scan(body: dict = Body(default={})):
     """按分页扫描本地已沉淀的全市场转债5分钟数据，不触发外部行情抓取。"""
