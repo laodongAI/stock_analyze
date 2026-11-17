@@ -247,7 +247,9 @@ const sideList = computed(() => {
     return [...favSideRows.value].sort(
       (a, b) => (b.chg_pct ?? -1e18) - (a.chg_pct ?? -1e18));
   }
-  let rows = market.bonds.filter((b) => b.code !== code.value);
+  // 当前券保留在列表内（active 高亮）：旧实现点选即把新券移出、旧券插回，
+  // 用户看到「点的那行变成别的名字」+ 整列上下窜动（2026-11-17 用户报告）
+  let rows = market.bonds;
   if (filterMaxPrem.value != null && rows.some((b) => b.premium != null))
     rows = rows.filter((b) => b.premium != null && b.premium <= filterMaxPrem.value!);
   if (filterMinPrice.value != null)
