@@ -14,7 +14,7 @@ from stock_analysis import opening
 # 注：fetch_bond_daily 由调用方（backtest 路由）自行导入，此处只保留图表链路用到的两个抓取函数
 from stock_analysis.bonds import fetch_index_daily, fetch_index_kline
 from stock_analysis.config import BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
-from stock_analysis.indicators import kdj, macd
+from stock_analysis.indicator_cache import get_indicators
 from stock_analysis.signals import build_signals, market_filter
 
 # 证券代码白名单：6 位数字。代码会进入缓存文件名与 akshare 查询，必须先校验再使用
@@ -70,10 +70,7 @@ def chart_payload(df: pd.DataFrame, with_marks=False, period=None, max_bars=800,
                   sig_params_=None, mkt_df: pd.DataFrame | None = None) -> dict:
     """K线图数据。指标/信号先在完整序列上计算（EMA/KDJ 预热正确），
     再裁剪尾部 max_bars 根返回：信号标记下标随裁剪同步偏移，前端按可见窗口渲染。"""
-    from stock_analysis.indicators import rsi as rsi_fn
-    m = macd(df["close"])
-    k = kdj(df)
-    r = rsi_fn(df["close"], (sig_params_ or BOND_MINUTE_PARAMS).rsi_period)
+    m, k, r = get_indicators(df, (sig_params_ or BOND_MINUTE_PARAMS).rsi_period)
     sig = build_signals(df, sig_params_ or BOND_MINUTE_PARAMS, index_min_df=mkt_df) if with_marks else None
     if len(df) > max_bars:
         df = df.iloc[-max_bars:].reset_index(drop=True)
@@ -132,10 +129,7 @@ def chart_tail(df: pd.DataFrame) -> dict | None:
     前端 10 秒增量刷新不必重算指标。"""
     if df is None or df.empty:
         return None
-    from stock_analysis.indicators import rsi as rsi_fn
-    m = macd(df["close"])
-    k = kdj(df)
-    r = rsi_fn(df["close"])
+    m, k, r = get_indicators(df, BOND_MINUTE_PARAMS.rsi_period)
     has_time = "datetime" in df.columns
     tcol = "datetime" if has_time else "date"
     fmt = "%m-%d %H:%M" if has_time else "%Y-%m-%d"
