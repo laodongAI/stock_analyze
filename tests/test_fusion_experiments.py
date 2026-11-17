@@ -120,3 +120,42 @@ def test_ablation_reports_cross_bond_stability_fields():
     assert "positive_bond_ratio" in baseline
     assert "worst_bond_return" in baseline
     assert len(baseline["per_bond"]) == 2
+
+
+def test_regime_dimension_matrix_runs_fixed_oos_cells_with_cost_and_risk_profiles(monkeypatch):
+    calls = []
+
+    def fake_portfolio(dfs, params, market_mode, cash, sh_index, cyb_index,
+                       bars_per_year, **kwargs):
+        calls.append({
+            "codes": list(dfs), "cost": kwargs.get("cost"),
+            "entries": sum(sum(x["entry"]) for x in kwargs["signal_overrides"].values()),
+            "max_position_pct": kwargs["max_position_pct"],
+            "max_total_exposure": kwargs["max_total_exposure"],
+            "max_hold_bars": kwargs["max_hold_bars"],
+        })
+        return {
+            "metrics": {"total_return": 0.01, "max_drawdown": -0.02,
+                        "sharpe": 1.0, "win_rate": 0.6, "trades": 2},
+            "trades": [{}, {}],
+            "account": {"rejected_entries": 0, "max_exposure_seen": 0.3},
+        }
+
+    monkeypatch.setattr(strategy_fusion, "run_portfolio", fake_portfolio)
+    dfs = {"110001": _bond_bars(days=12), "110002": _bond_bars(days=12, offset=1)}
+    result = strategy_fusion.run_fusion_regime_combination_matrix(
+        dfs, {"110001": None, "110002": None}, list(dfs), _config(),
+        _index_bars(120), cash=100000, max_variants=2, n_splits=2,
+        initial_history_ratio=0.5,
+    )
+    assert result["method"] == "regime_dimension_risk_cost_rolling_oos_matrix"
+    assert result["validation"]["config_frozen"] is True
+    assert result["validation"]["completed_folds"] == 2
+    assert result["cell_count"] == len(calls)
+    assert set(result["regimes"]) == {"bull", "sideways", "bear", "high_risk"}
+    assert result["cost_multipliers"] == [1.0, 1.5, 2.0]
+    assert {x["risk_profile"] for x in result["cells"]} == {
+        "趋势积极", "震荡均衡", "弱势防守", "高风险保护",
+    }
+    assert all(len(x["codes"]) == 2 for x in result["cells"])
+    assert all(x["completed_folds"] == 2 for x in result["summaries"])
