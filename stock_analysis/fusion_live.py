@@ -72,20 +72,35 @@ def evaluate_live_candidate(snapshot: dict, account: dict, policy: dict,
     price = _finite(snapshot.get("price"), "转债价格", 0.01)
     volume = _finite(snapshot.get("volume"), "成交量")
     amount = _finite(snapshot.get("amount"), "成交额")
-    premium = _finite(snapshot.get("premium"), "转股溢价率")
+    try:
+        premium = float(snapshot.get("premium"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("转股溢价率必须是有效数字") from exc
+    if not math.isfinite(premium):
+        raise ValueError("转股溢价率必须是有限数字")
     issue_scale = _finite(snapshot.get("remaining_scale"), "剩余规模")
     score = _finite(snapshot.get("signal_score"), "信号评分")
+    if score > 1:
+        raise ValueError("信号评分必须在0~1之间")
     regime = str(snapshot.get("market_regime", "unknown"))
     strategy_id = str(snapshot.get("strategy_id", ""))
     version = int(snapshot.get("strategy_version", 0))
     variant = str(snapshot.get("variant_key", ""))
     reasons = []
+    if (stamp.astimezone(timezone.utc) - now).total_seconds() > 5:
+        reasons.append("行情时间戳来自未来，拒绝使用")
     if age > max_age:
         reasons.append("行情数据过期")
     if regime not in ("bull", "sideways", "bear", "high_risk"):
         reasons.append("市场状态未知，禁止新开仓")
     if snapshot.get("price_anomaly"):
         reasons.append("价格异常标记")
+    max_price = policy.get("max_price")
+    min_price = policy.get("min_price")
+    if max_price is not None and price > _finite(max_price, "最高价格", 0.01):
+        reasons.append("价格超过策略上限")
+    if min_price is not None and price < _finite(min_price, "最低价格", 0.01):
+        reasons.append("价格低于策略下限")
     if volume < _finite(policy.get("min_volume", 1), "最低成交量"):
         reasons.append("成交量不足")
     if amount < _finite(policy.get("min_amount", 1_000_000), "最低成交额"):
