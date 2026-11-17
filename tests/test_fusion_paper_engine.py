@@ -1,0 +1,269 @@
+from datetime import datetime, timedelta
+
+import pandas as pd
+import pytest
+
+from stock_analysis import fusion_live, fusion_paper_engine
+
+
+def _install_memory_db(monkeypatch):
+    import sqlite3
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    fusion_live.ensure_schema()
+    return connection
+
+
+def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pending(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "scanner-demo", 3, "bull", "approved-variant", "balanced",
+        {"oos_positive_ratio": 0.8}, True,
+    )
+    monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
+        "strategy_id": sid, "version": ver,
+        "config": {"dimensions": {"trend": ["ma20_above"]}},
+        "execution": {"paper_quantity": 10},
+    })
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
+                        lambda code: pd.DataFrame({"date": pd.date_range("2026-01-01", periods=40),
+                                                   "close": range(100, 140)}))
+    monkeypatch.setattr(fusion_paper_engine.strategy_fusion, "classify_market_regimes",
+                        lambda df: pd.DataFrame({"regime": ["bull"]}))
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
+                        lambda: pd.DataFrame({"code": ["123456"], "amount": [5_000_000]}))
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline",
+                        lambda code, period: pd.DataFrame({"datetime": pd.date_range(
+                            datetime.now() - timedelta(minutes=80), periods=80, freq="min")}))
+    def fake_signals(bars, config, stock_bars=None):
+        signal_bars = pd.DataFrame({
+            "datetime": [datetime.now() - timedelta(minutes=2)],
+            "close": [100.0],
+        })
+        return {"bars": signal_bars, "entry": pd.Series([True]),
+                "score": pd.Series([0.9])}
+    monkeypatch.setattr(fusion_paper_engine.strategy_fusion, "build_fusion_signals", fake_signals)
+
+    now = datetime.now()
+    result = fusion_paper_engine.scan_approved_signals_once(now)
+    assert result["market_regime"] == "bull"
+    assert result["orders_created"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_order").fetchone()[0] == 1
+    # 仍有未过期委托时，同一策略同一转债不允许再生成第二笔委托。
+    again = fusion_paper_engine.scan_approved_signals_once(now)
+    assert again["orders_created"] == 0
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_order").fetchone()[0] == 1
+
+
+def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monkeypatch):
+    _install_memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "scanner-demo", 3, "bull", "approved-variant", "balanced",
+        {"oos_positive_ratio": 0.8}, True,
+    )
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
+                        lambda code: pd.DataFrame())
+    result = fusion_paper_engine.scan_approved_signals_once(datetime.now())
+    assert result["orders_created"] == 0
+    assert "fail-closed" in result["reason"]
+
+
+
+
+def _create_pending_order(monkeypatch, quantity=100):
+    conn = _install_memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "matcher-demo", 1, "bull", "baseline", "balanced",
+        {"oos": "passed"}, True,
+    )
+    local_tz = datetime.now().astimezone().tzinfo
+    today = datetime.now().astimezone().date()
+    signal_local = datetime.combine(today, datetime.min.time().replace(hour=10), tzinfo=local_tz)
+    signal_utc = signal_local.astimezone(__import__("datetime").timezone.utc)
+    expiry_utc = signal_utc + timedelta(minutes=3)
+    order = fusion_live.enqueue_paper_order(
+        "matcher-demo", 1, "123456", "bull", "baseline",
+        signal_utc.isoformat(), expiry_utc.isoformat(), quantity,
+    )
+    return conn, today, signal_local, signal_utc, order
+
+
+def test_matcher_records_unknown_volume_as_no_fill(monkeypatch):
+    conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
+    bar_time = signal_local + timedelta(minutes=1)
+    bars = pd.DataFrame({
+        "datetime": [bar_time.replace(tzinfo=None)], "open": [100.0],
+        "high": [101.0], "low": [99.0], "close": [100.0], "volume": [100.0],
+        "volume_source": [None], "volume_unit": [None],
+        "volume_mode": [None], "volume_period": [None],
+    })
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline", lambda code, period: bars)
+    result = fusion_paper_engine.match_pending_paper_orders_once(
+        bar_time + timedelta(minutes=2))
+    assert result["no_fills"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_no_fill").fetchone()[0] == 1
+    assert conn.execute("SELECT status FROM fusion_paper_order").fetchone()[0] == "pending"
+
+
+def test_matcher_uses_next_completed_bar_and_participation_cap(monkeypatch):
+    conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
+    conn.execute(
+        "CREATE TABLE bond_profile(code TEXT PRIMARY KEY, listing_date TEXT, status TEXT)")
+    conn.execute("INSERT INTO bond_profile VALUES('123456',?,'active')",
+                 ((today - timedelta(days=30)).isoformat(),))
+    conn.commit()
+    bar_time = signal_local + timedelta(minutes=1)
+    bars = pd.DataFrame({
+        "datetime": [bar_time.replace(tzinfo=None)], "open": [100.0],
+        "high": [101.0], "low": [99.0], "close": [100.0], "volume": [100.0],
+        "volume_source": ["eastmoney_push2his"], "volume_unit": ["手"],
+        "volume_mode": ["per_bar"], "volume_period": ["1"],
+    })
+    daily = pd.DataFrame({"date": [today - timedelta(days=1)], "close": [100.0]})
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline", lambda code, period: bars)
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_daily", lambda code: daily)
+    result = fusion_paper_engine.match_pending_paper_orders_once(
+        bar_time + timedelta(minutes=2))
+    assert result["fills"] == 1
+    position = fusion_live.list_paper_positions("matcher-demo")["positions"][0]
+    assert position["quantity"] == 50
+    assert position["entry_price"] == pytest.approx(100.05)
+    assert position["entry_fee"] == pytest.approx(0.250125)
+    assert conn.execute("SELECT status FROM fusion_paper_order").fetchone()[0] == "pending"
+
+
+def test_no_fill_event_is_idempotent(monkeypatch):
+    conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
+    bar_at = (signal_utc + timedelta(minutes=1)).isoformat()
+    first = fusion_live.record_paper_no_fill(order["order_id"], bar_at, "halt")
+    second = fusion_live.record_paper_no_fill(order["order_id"], bar_at, "halt")
+    assert first["persisted"] is True
+    assert second["persisted"] is False
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_event WHERE event_type='no_fill'").fetchone()[0] == 1
+
+
+def test_paper_engine_start_stop_and_restart_are_idempotent(monkeypatch):
+    monkeypatch.setattr(fusion_paper_engine.store, "is_trading_time", lambda: False)
+    service = fusion_paper_engine.FusionPaperEngine(interval_seconds=30)
+    assert service.start() is True
+    assert service.start() is False
+    assert service.status()["running"] is True
+    assert service.stop(timeout=2) is True
+    assert service.status()["running"] is False
+    assert service.start() is True
+    assert service.stop(timeout=2) is True
+
+
+def test_exit_monitor_creates_sell_order_after_stop_loss_signal(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    now = datetime.now().astimezone()
+    fusion_live.approve_live_variant(
+        "exit-demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+    )
+    monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
+        "config": {}, "execution": {"stop_loss_pct": 0.05},
+    })
+    signal_at = (now - timedelta(minutes=5)).astimezone(__import__("datetime").timezone.utc)
+    expiry = (now + timedelta(minutes=20)).astimezone(__import__("datetime").timezone.utc)
+    buy = fusion_live.enqueue_paper_order(
+        "exit-demo", 1, "123456", "bull", "baseline",
+        signal_at.isoformat(), expiry.isoformat(), 10,
+    )
+    volume = {"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"}
+    entry = fusion_live.apply_paper_fill(
+        buy["order_id"], (signal_at+timedelta(minutes=1)).isoformat(), 100, 10,
+        volume_metadata=volume, bar_volume=100,
+    )
+    latest_bar_at = now - timedelta(minutes=2)
+    bars = pd.DataFrame({
+        "datetime": [latest_bar_at.replace(tzinfo=None)],
+        "open": [94.0], "high": [95.0], "low": [93.0],
+        "close": [94.0], "volume": [100.0],
+    })
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline",
+                        lambda code, period: bars)
+    result = fusion_paper_engine.monitor_paper_exits_once(now)
+    assert result["exit_signals"] == 1
+    assert result["orders_created"] == 1
+    sell = conn.execute(
+        "SELECT side,status,position_id,signal_at FROM fusion_paper_order "
+        "WHERE position_id=? AND side='SELL'", (entry["position_id"],)
+    ).fetchone()
+    assert sell[0] == "SELL"
+    assert sell[1] == "pending"
+    assert sell[2] == entry["position_id"]
+    assert pd.Timestamp(sell[3]) == pd.Timestamp(latest_bar_at).tz_convert("UTC")
+
+
+def test_matcher_executes_sell_order_on_next_completed_bar(monkeypatch):
+    conn, today, signal_local, signal_utc, buy = _create_pending_order(monkeypatch, quantity=10)
+    fusion_live.apply_paper_fill(
+        buy["order_id"], (signal_utc+timedelta(minutes=1)).isoformat(), 100, 10,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100,
+    )
+    position = fusion_live.list_paper_positions("matcher-demo")["positions"][0]
+    exit_signal = signal_utc + timedelta(minutes=1, seconds=30)
+    exit_order = fusion_live.enqueue_paper_exit_order(
+        position["position_id"], exit_signal.isoformat(),
+        (signal_utc+timedelta(minutes=10)).isoformat(), 10, "止盈触发",
+    )
+    conn.execute(
+        "CREATE TABLE bond_profile(code TEXT PRIMARY KEY, listing_date TEXT, status TEXT)")
+    conn.execute("INSERT INTO bond_profile VALUES('123456',?,'active')",
+                 ((today-timedelta(days=30)).isoformat(),))
+    conn.commit()
+    bar_time = signal_local + timedelta(minutes=2)
+    bars = pd.DataFrame({
+        "datetime":[bar_time.replace(tzinfo=None)],"open":[102.0],
+        "high":[103.0],"low":[101.0],"close":[102.0],"volume":[100.0],
+        "volume_source":["eastmoney_push2his"],"volume_unit":["手"],
+        "volume_mode":["per_bar"],"volume_period":["1"],
+    })
+    daily = pd.DataFrame({"date":[today-timedelta(days=1)],"close":[100.0]})
+    monkeypatch.setattr(fusion_paper_engine.bonds,"fetch_bond_kline",lambda code,period:bars)
+    monkeypatch.setattr(fusion_paper_engine.bonds,"fetch_bond_daily",lambda code:daily)
+    result = fusion_paper_engine.match_pending_paper_orders_once(
+        bar_time+timedelta(minutes=2))
+    assert result["fills"] == 1
+    order_state = conn.execute(
+        "SELECT side,status,filled_quantity FROM fusion_paper_order WHERE order_id=?",
+        (exit_order["order_id"],)
+    ).fetchone()
+    assert tuple(order_state) == ("SELL","filled",10)
+    position_state = conn.execute(
+        "SELECT status,quantity,exit_quantity FROM fusion_paper_position WHERE position_id=?",
+        (position["position_id"],)
+    ).fetchone()
+    assert tuple(position_state) == ("closed",0,10)
+
+
+def test_degradation_monitor_compares_rolling_paper_with_oos_and_deduplicates(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "degrade-demo", 4, "bull", "baseline", "balanced",
+        {"oos_baseline":{"oos_win_rate":0.7,"oos_avg_return_pct":0.01}}, True,
+    )
+    for index in range(5):
+        conn.execute(
+            """INSERT INTO fusion_paper_position
+               (position_id,strategy_id,strategy_version,code,market_regime,variant_key,
+                entry_at,entry_price,quantity,entry_fee,status,exit_at,exit_price,
+                exit_fee,realized_pnl,exit_quantity)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (f"p{index}","degrade-demo",4,"123456","bull","baseline",
+             f"2026-11-17T10:0{index}:00+00:00",100,0,0,"closed",
+             f"2026-11-17T10:1{index}:00+00:00",99,0,-10,10),
+        )
+    conn.commit()
+    first = fusion_paper_engine.evaluate_paper_degradation_once(
+        min_samples=5,window=5)
+    assert first["alerts_count"] == 2
+    assert {item["metric"] for item in first["alerts_created"]} == {
+        "win_rate","avg_return_pct"}
+    second = fusion_paper_engine.evaluate_paper_degradation_once(
+        min_samples=5,window=5)
+    assert second["alerts_count"] == 0
+    alerts = fusion_paper_engine.list_paper_degradation_alerts("degrade-demo")
+    assert len(alerts["alerts"]) == 2

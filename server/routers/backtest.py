@@ -13,7 +13,7 @@ from ..helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
 from ..responses import err
 from stock_analysis import behavior, macro, selfopt, strategy_lab, store
 from stock_analysis import strategy_fusion
-from stock_analysis import fusion_live
+from stock_analysis import fusion_live, fusion_paper_engine
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -1109,6 +1109,12 @@ def strategy_fusion_paper_event(body: dict = Body(...)):
         return err(f"模拟交易事件参数不合法：{exc}")
 
 
+@bp.get("/api/strategy/fusion/paper/engine/status")
+def strategy_fusion_paper_engine_status():
+    """模拟扫描/撮合引擎状态；包含最近扫描、撮合统计与错误信息。"""
+    return fusion_paper_engine.paper_engine.status()
+
+
 @bp.get("/api/strategy/fusion/paper/summary")
 def strategy_fusion_paper_summary(strategy_id: str | None = Query(default=None)):
     try:
@@ -1194,6 +1200,23 @@ def strategy_fusion_paper_position_open(body: dict = Body(...)):
         return err("模拟开仓失败", 500)
 
 
+@bp.post("/api/strategy/fusion/paper/position/exit-order")
+def strategy_fusion_paper_position_exit_order(body: dict = Body(...)):
+    """创建模拟持仓卖出委托；由后续已完成分钟Bar撮合。"""
+    try:
+        return fusion_live.enqueue_paper_exit_order(
+            str(body.get("position_id", "")), str(body.get("signal_at", "")),
+            str(body.get("expires_at", "")),
+            int(body["quantity"]) if body.get("quantity") is not None else None,
+            str(body.get("reason", "手动退出")),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(f"创建模拟卖出委托失败：{exc}")
+    except Exception:
+        log.exception("创建模拟卖出委托失败")
+        return err("创建模拟卖出委托失败，详情见服务端日志", 500)
+
+
 @bp.post("/api/strategy/fusion/paper/position/close")
 def strategy_fusion_paper_position_close(body: dict = Body(...)):
     """平掉指定模拟持仓并计算费用后盈亏。"""
@@ -1208,6 +1231,18 @@ def strategy_fusion_paper_position_close(body: dict = Body(...)):
     except Exception:
         log.exception("模拟平仓失败")
         return err("模拟平仓失败", 500)
+
+
+@bp.get("/api/strategy/fusion/paper/degradation-alerts")
+def strategy_fusion_paper_degradation_alerts(
+    strategy_id: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    try:
+        return fusion_paper_engine.list_paper_degradation_alerts(strategy_id, limit)
+    except Exception:
+        log.exception("模拟策略退化告警查询失败")
+        return err("模拟策略退化告警查询失败", 500)
 
 
 @bp.get("/api/strategy/fusion/paper/positions")
@@ -1244,6 +1279,10 @@ def strategy_fusion_paper_order_fill(body: dict = Body(...)):
             str(body.get("order_id", "")), str(body.get("bar_at", "")),
             float(body.get("price", 0)), int(body.get("quantity", 0)),
             float(body.get("fee", 0)), float(body.get("slippage", 0)),
+            volume_metadata=body.get("volume_metadata"),
+            bar_volume=body.get("bar_volume"),
+            max_participation=float(body.get("max_participation", 0.05)),
+            bar_period=str(body.get("bar_period", "1")),
         )
     except (TypeError, ValueError) as exc:
         return err(f"模拟委托成交失败：{exc}")

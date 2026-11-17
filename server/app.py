@@ -19,7 +19,8 @@ from .auth import _auth_token, _SENSITIVE_PREFIXES, set_auth_cookie
 from .routers import backtest, client, em, ops, quotes, trade
 # 仅 /health 需要的依赖在此导入；后台线程模块（terms/t0/selfopt 等）由 state.py 统一装配
 from stock_analysis import cache as _cache, docstore, singleton, store
-from .state import STARTED_AT, engine, start_background_services  # noqa: F401
+from .state import (STARTED_AT, engine, start_background_services,
+                    stop_background_services)  # noqa: F401
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST_DIR = os.path.join(BASE_DIR, "server", "dist")     # Vue3 构建产物（唯一前端，旧 static 已退役）
@@ -113,3 +114,9 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 def _startup():
     # 日志初始化与后台线程：与 Flask 版语义一致（幂等，显式触发）
     start_background_services()
+
+
+@app.on_event("shutdown")
+def _shutdown():
+    """FastAPI优雅关闭时停止本轮可控后台服务。"""
+    stop_background_services()

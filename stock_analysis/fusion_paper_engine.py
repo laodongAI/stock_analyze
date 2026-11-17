@@ -1,0 +1,649 @@
+# -*- coding: utf-8 -*-
+"""融合策略模拟交易引擎：只扫描已批准策略并生成模拟待执行委托。"""
+from __future__ import annotations
+
+import json
+import math
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+import pandas as pd
+
+from . import bonds, fusion_live, store, strategy_fusion
+from .log import get_logger
+
+log = get_logger("fusion_paper_engine")
+
+
+def scan_approved_signals_once(now: datetime | None = None) -> dict:
+    """扫描已完成分钟Bar；按上一已完成交易日市场状态与审批版本生成幂等委托。"""
+    now = now or datetime.now().astimezone()
+    if now.tzinfo is None:
+        now = now.astimezone()
+    now_utc = now.astimezone(timezone.utc)
+    now_local_naive = now.replace(tzinfo=None)
+    fusion_live.ensure_schema()
+    conn = store.connect()
+    conn.execute(
+        """UPDATE fusion_paper_order SET status='expired',updated_at=?
+           WHERE status='pending' AND expires_at<?""",
+        (now_utc.isoformat(), now_utc.isoformat()),
+    )
+    conn.commit()
+
+    approvals = conn.execute(
+        """SELECT strategy_id,strategy_version,regime,variant_key,risk_profile
+           FROM fusion_live_approval WHERE approved=1
+           ORDER BY strategy_id,strategy_version,regime"""
+    ).fetchall()
+    if not approvals:
+        return {"scanned": 0, "signals": 0, "orders_created": 0,
+                "orders_reused": 0, "skipped": 0, "reason": "没有已批准策略"}
+
+    # 市场状态只能使用上一已完成交易日指数日线；当日未收盘数据不得参与判定。
+    index_bars = bonds.fetch_index_daily("000001")
+    if index_bars is None or index_bars.empty:
+        return {"scanned": 0, "signals": 0, "orders_created": 0,
+                "orders_reused": 0, "skipped": len(approvals),
+                "reason": "指数日线缺失，fail-closed"}
+    daily = index_bars.copy()
+    daily["date"] = pd.to_datetime(daily["date"]).dt.normalize()
+    daily = daily[daily["date"] < pd.Timestamp(now.date())]
+    if len(daily) < 30:
+        return {"scanned": 0, "signals": 0, "orders_created": 0,
+                "orders_reused": 0, "skipped": len(approvals),
+                "reason": "上一完成交易日指数历史不足30根，fail-closed"}
+    regime_frame = strategy_fusion.classify_market_regimes(daily)
+    current_regime = str(regime_frame.iloc[-1]["regime"])
+    if current_regime not in ("bull", "sideways", "bear", "high_risk"):
+        return {"scanned": 0, "signals": 0, "orders_created": 0,
+                "orders_reused": 0, "skipped": len(approvals),
+                "market_regime": current_regime, "reason": "市场状态未知，禁止扫描开仓"}
+
+    spot = bonds.fetch_bond_spot()
+    if spot is None or spot.empty or not {"code", "amount"}.issubset(spot.columns):
+        return {"scanned": 0, "signals": 0, "orders_created": 0,
+                "orders_reused": 0, "skipped": len(approvals),
+                "market_regime": current_regime, "reason": "转债行情池缺失，fail-closed"}
+    codes = (spot.assign(amount=pd.to_numeric(spot["amount"], errors="coerce"))
+             .dropna(subset=["amount"]).sort_values("amount", ascending=False)
+             ["code"].astype(str).head(30).tolist())
+
+    stats = {"scanned": 0, "signals": 0, "orders_created": 0,
+             "orders_reused": 0, "skipped": 0, "market_regime": current_regime}
+    for strategy_id, version, approved_regime, variant_key, risk_profile in approvals:
+        if approved_regime != current_regime:
+            continue
+        definition = store.get_fusion_strategy(strategy_id, int(version))
+        if not definition:
+            stats["skipped"] += len(codes)
+            continue
+        execution = definition.get("execution") or {}
+        configured_quantity = execution.get("paper_quantity")
+        if configured_quantity is None:
+            log.warning("模拟扫描拒绝未显式配置paper_quantity的策略 strategy=%s version=%s",
+                        strategy_id, version)
+            stats["skipped"] += len(codes)
+            continue
+        quantity = int(configured_quantity)
+        if quantity < 10 or quantity % 10:
+            log.warning("模拟扫描跳过非法委托数量 strategy=%s version=%s", strategy_id, version)
+            stats["skipped"] += len(codes)
+            continue
+        for code in codes:
+            stats["scanned"] += 1
+            try:
+                # 已有持仓或未过期委托时不再叠加同策略同券敞口。
+                active = conn.execute(
+                    """SELECT 1 FROM fusion_paper_position
+                       WHERE strategy_id=? AND strategy_version=? AND code=? AND status='open'
+                       UNION ALL
+                       SELECT 1 FROM fusion_paper_order
+                       WHERE strategy_id=? AND strategy_version=? AND code=? AND status='pending'
+                       LIMIT 1""",
+                    (strategy_id, int(version), code,
+                     strategy_id, int(version), code),
+                ).fetchone()
+                if active:
+                    continue
+                bars = bonds.fetch_bond_kline(code, "1")
+                if bars is None or len(bars) < 60:
+                    stats["skipped"] += 1
+                    continue
+                stock_bars = None
+                if "stock_linkage" in (definition.get("config") or {}).get("dimensions", {}):
+                    try:
+                        mapping = bonds.bond_stock_mapping(code)
+                        stock_code = mapping.get("stock_code")
+                        if stock_code:
+                            from .bonds import fetch_stock_kline
+                            stock_bars = fetch_stock_kline(stock_code, "1")
+                    except Exception:
+                        # 联动维度数据缺失时，build_fusion_signals 会按不可用处理；
+                        # 不允许用其他代码/时间戳的数据代替。
+                        stock_bars = None
+                signals = strategy_fusion.build_fusion_signals(
+                    bars, definition["config"], stock_bars=stock_bars)
+                signal_bars = signals["bars"].reset_index(drop=True)
+                stamps = pd.to_datetime(signal_bars["datetime"])
+                # 保守假设数据源时间戳是Bar起始时刻，至少再经过完整1分钟才允许确认。
+                completed = stamps + pd.Timedelta(minutes=1) <= pd.Timestamp(now_local_naive)
+                completed_indices = signal_bars.index[completed].tolist()
+                if not completed_indices:
+                    stats["skipped"] += 1
+                    continue
+                idx = completed_indices[-1]
+                if not bool(signals["entry"].iloc[idx]):
+                    continue
+                stats["signals"] += 1
+                signal_at = pd.Timestamp(signal_bars.iloc[idx]["datetime"]).to_pydatetime()
+                if signal_at.tzinfo is None:
+                    signal_at = signal_at.astimezone()
+                signal_at = signal_at.astimezone(timezone.utc)
+                # 全链路时间统一存UTC，避免本地时区字符串比较造成委托错误过期。
+                approval = fusion_live.select_approved_variant(
+                    strategy_id, int(version), current_regime)
+                if not approval or approval["variant_key"] != variant_key:
+                    stats["skipped"] += 1
+                    continue
+                expires_at = signal_at + timedelta(minutes=3)
+                result = fusion_live.enqueue_paper_order(
+                    strategy_id, int(version), code, current_regime, variant_key,
+                    signal_at.isoformat(), expires_at.isoformat(), quantity)
+                if result.get("idempotent_reuse"):
+                    stats["orders_reused"] += 1
+                else:
+                    stats["orders_created"] += 1
+                    fusion_live.record_paper_event({
+                        "event_type": "signal", "code": code,
+                        "strategy_id": strategy_id, "strategy_version": int(version),
+                        "occurred_at": signal_at.isoformat(),
+                        "market_regime": current_regime,
+                        "signal_score": float(signals["score"].iloc[idx]),
+                        "price": float(signal_bars.iloc[idx]["close"]),
+                        "quantity": quantity, "reason": "已完成分钟Bar确认且策略审批有效",
+                        "decision": {"variant_key": variant_key, "risk_profile": risk_profile,
+                                     "order_id": result["order_id"]},
+                    })
+            except Exception as exc:
+                stats["skipped"] += 1
+                log.warning("模拟策略扫描跳过 strategy=%s version=%s code=%s: %s",
+                            strategy_id, version, code, exc)
+    return stats
+
+
+def _paper_timestamp_utc(value) -> datetime:
+    stamp = pd.Timestamp(value)
+    if stamp.tzinfo is None:
+        stamp = stamp.tz_localize(datetime.now().astimezone().tzinfo)
+    return stamp.tz_convert("UTC").to_pydatetime()
+
+
+def match_pending_paper_orders_once(now: datetime | None = None,
+                                    max_participation: float = 0.05) -> dict:
+    """用信号之后的首根已完成可执行分钟Bar撮合；状态或口径不明时只记no_fill。"""
+    from .config import BOND_COST
+
+    now = now or datetime.now().astimezone()
+    if now.tzinfo is None:
+        now = now.astimezone()
+    now_utc = now.astimezone(timezone.utc)
+    fusion_live.ensure_schema()
+    conn = store.connect()
+    conn.execute(
+        """UPDATE fusion_paper_order SET status='expired',updated_at=?
+           WHERE status='pending' AND expires_at<?""",
+        (now_utc.isoformat(), now_utc.isoformat()),
+    )
+    conn.commit()
+    orders = conn.execute(
+        """SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+                  signal_at,expires_at,requested_quantity,filled_quantity,side,position_id
+           FROM fusion_paper_order WHERE status='pending' ORDER BY signal_at LIMIT 200"""
+    ).fetchall()
+    stats = {"orders_checked": 0, "fills": 0, "no_fills": 0, "expired": 0,
+             "skipped": 0}
+    for order in orders:
+        (order_id, strategy_id, version, code, regime, variant_key, signal_at,
+         expires_at, requested, filled, side, position_id) = order
+        stats["orders_checked"] += 1
+        try:
+            signal_ts = _paper_timestamp_utc(signal_at)
+            expiry_ts = _paper_timestamp_utc(expires_at)
+            if now_utc > expiry_ts:
+                stats["expired"] += 1
+                continue
+            bars = bonds.fetch_bond_kline(code, "1")
+            if bars is None or bars.empty or "datetime" not in bars:
+                stats["skipped"] += 1
+                continue
+            work = bars.sort_values("datetime").reset_index(drop=True)
+            fill_row = conn.execute(
+                "SELECT MAX(bar_at) FROM fusion_paper_fill WHERE order_id=?",
+                (order_id,),
+            ).fetchone()[0]
+            last_fill_ts = _paper_timestamp_utc(fill_row) if fill_row else signal_ts
+            no_fill_rows = conn.execute(
+                "SELECT bar_at FROM fusion_paper_no_fill WHERE order_id=?",
+                (order_id,),
+            ).fetchall()
+            seen_no_fill = {_paper_timestamp_utc(row[0]) for row in no_fill_rows}
+            candidate = None
+            for _, row in work.iterrows():
+                bar_ts = _paper_timestamp_utc(row["datetime"])
+                if bar_ts <= last_fill_ts or bar_ts in seen_no_fill:
+                    continue
+                if bar_ts <= signal_ts or bar_ts + timedelta(minutes=1) > now_utc:
+                    continue
+                candidate = (bar_ts, row)
+                break
+            if candidate is None:
+                continue
+            bar_ts, bar = candidate
+            local_bar_time = bar_ts.astimezone()
+            minute_of_day = local_bar_time.hour * 60 + local_bar_time.minute
+            in_session = (570 <= minute_of_day < 690) or (780 <= minute_of_day < 900)
+            if not in_session:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "Bar不在连续交易时段")
+                stats["no_fills"] += 1
+                continue
+            metadata = {
+                "volume_source": bar.get("volume_source"),
+                "volume_unit": bar.get("volume_unit"),
+                "volume_mode": bar.get("volume_mode"),
+                "volume_period": bar.get("volume_period"),
+            }
+            volume_check = store.validate_minute_volume_metadata(metadata, "1")
+            if not volume_check["trusted"]:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(),
+                    "成交量口径不可信：" + str(volume_check["reason"]))
+                stats["no_fills"] += 1
+                continue
+            try:
+                volume = float(bar.get("volume"))
+                open_price = float(bar.get("open"))
+                high_price = float(bar.get("high"))
+                low_price = float(bar.get("low"))
+            except (TypeError, ValueError):
+                volume, open_price, high_price, low_price = 0.0, 0.0, 0.0, 0.0
+            if not all(pd.notna(v) for v in (volume, open_price, high_price, low_price)):
+                volume = 0.0
+            if volume <= 0 or open_price <= 0 or high_price < low_price:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "Bar无有效成交量或OHLC数据")
+                stats["no_fills"] += 1
+                continue
+
+            # 缺少上市日期/前收盘价时不能判断首日特殊规则和常规20%价格边界。
+            profile = conn.execute(
+                "SELECT listing_date,status FROM bond_profile WHERE code=?", (code,)
+            ).fetchone()
+            if not profile or not profile[0] or profile[1] != "active":
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "转债上市日期或在市状态缺失")
+                stats["no_fills"] += 1
+                continue
+            bar_day = local_bar_time.date()
+            if str(profile[0])[:10] == bar_day.isoformat():
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(),
+                    "上市首日价格笼子/临停需盘口与交易所状态数据，当前保守拒绝")
+                stats["no_fills"] += 1
+                continue
+            daily = bonds.fetch_bond_daily(code)
+            if daily is None or daily.empty or not {"date", "close"}.issubset(daily.columns):
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "缺少前收盘价，无法校验涨跌幅边界")
+                stats["no_fills"] += 1
+                continue
+            daily_work = daily.copy()
+            daily_work["date"] = pd.to_datetime(daily_work["date"]).dt.date
+            previous = daily_work[daily_work["date"] < bar_day].sort_values("date")
+            if previous.empty:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "缺少上一交易日收盘价")
+                stats["no_fills"] += 1
+                continue
+            previous_close = float(previous.iloc[-1]["close"])
+            if not pd.notna(previous_close) or previous_close <= 0:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "上一交易日收盘价无效")
+                stats["no_fills"] += 1
+                continue
+            # 非上市首日可转债匹配成交涨跌幅为±20%；价格最小变动单位0.001元。
+            upper = round(previous_close * 1.2 + 1e-9, 3)
+            lower = round(previous_close * 0.8 + 1e-9, 3)
+            tick = 0.001
+            if (open_price >= upper - tick / 2 or open_price <= lower + tick / 2
+                    or high_price > upper + tick or low_price < lower - tick):
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "触及或越过涨跌幅价格边界，保守不模拟排队成交")
+                stats["no_fills"] += 1
+                continue
+
+            remaining = int(requested) - int(filled)
+            expected_fill_quantity = min(
+                remaining, int(volume * max_participation) * 10)
+            if expected_fill_quantity < 10:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "参与率限制后不足1手")
+                stats["no_fills"] += 1
+                continue
+            estimated_effective_price = open_price * (
+                1 - float(BOND_COST.slippage) if side == "SELL"
+                else 1 + float(BOND_COST.slippage))
+            fee = max(float(BOND_COST.min_commission),
+                      estimated_effective_price * expected_fill_quantity
+                      * float(BOND_COST.commission))
+            try:
+                if side == "SELL":
+                    result = fusion_live.apply_paper_exit_fill(
+                        order_id, bar_ts.isoformat(), open_price, remaining,
+                        fee=fee, slippage=float(BOND_COST.slippage),
+                        volume_metadata=metadata, bar_volume=volume,
+                        max_participation=max_participation, bar_period="1",
+                    )
+                else:
+                    result = fusion_live.apply_paper_fill(
+                        order_id, bar_ts.isoformat(), open_price, remaining,
+                        fee=fee, slippage=float(BOND_COST.slippage),
+                        volume_metadata=metadata, bar_volume=volume,
+                        max_participation=max_participation, bar_period="1",
+                    )
+                stats["fills"] += 1
+            except ValueError as exc:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), str(exc))
+                stats["no_fills"] += 1
+        except Exception as exc:
+            stats["skipped"] += 1
+            log.warning("模拟委托撮合跳过 order=%s code=%s: %s", order_id, code, exc)
+    return stats
+
+
+def monitor_paper_exits_once(now: datetime | None = None) -> dict:
+    """根据已完成分钟Bar监控止损、止盈、策略退出和尾盘强制退出信号。"""
+    now = now or datetime.now().astimezone()
+    if now.tzinfo is None:
+        now = now.astimezone()
+    now_utc = now.astimezone(timezone.utc)
+    fusion_live.ensure_schema()
+    conn = store.connect()
+    positions = conn.execute(
+        """SELECT position_id,strategy_id,strategy_version,code,market_regime,
+                  variant_key,entry_price,quantity,entry_at
+           FROM fusion_paper_position WHERE status='open' ORDER BY entry_at"""
+    ).fetchall()
+    stats = {"positions_checked":0,"exit_signals":0,"orders_created":0,
+             "orders_reused":0,"skipped":0}
+    for pos in positions:
+        (position_id,strategy_id,version,code,regime,variant_key,
+         entry_price,quantity,entry_at) = pos
+        stats["positions_checked"] += 1
+        try:
+            definition = store.get_fusion_strategy(strategy_id,int(version))
+            if not definition:
+                stats["skipped"] += 1
+                continue
+            config = definition.get("config") or definition.get("strategy_config") or {}
+            execution = definition.get("execution") or {}
+            risk = definition.get("risk") or {}
+            stop_loss = execution.get("stop_loss_pct",risk.get("stop_loss_pct"))
+            take_profit = execution.get("take_profit_pct",risk.get("take_profit_pct"))
+            bars = bonds.fetch_bond_kline(code,"1")
+            if bars is None or bars.empty or "datetime" not in bars:
+                stats["skipped"] += 1
+                continue
+            work = bars.sort_values("datetime").reset_index(drop=True)
+            work["_bar_utc"] = work["datetime"].map(_paper_timestamp_utc)
+            completed = work[work["_bar_utc"].map(
+                lambda stamp: stamp + timedelta(minutes=1) <= now_utc)]
+            if completed.empty:
+                stats["skipped"] += 1
+                continue
+            latest = completed.iloc[-1]
+            bar_at = latest["_bar_utc"]
+            close_price = float(latest["close"])
+            if close_price <= 0 or not pd.notna(close_price):
+                stats["skipped"] += 1
+                continue
+            entry_price = float(entry_price)
+            pnl_ratio = close_price / entry_price - 1
+            reason = None
+            if stop_loss is not None:
+                sl = float(stop_loss)
+                if not 0 < sl <= 0.5:
+                    raise ValueError("stop_loss_pct必须在0到0.5之间")
+                if pnl_ratio <= -sl:
+                    reason = "止损触发"
+            if reason is None and take_profit is not None:
+                tp = float(take_profit)
+                if not 0 < tp <= 1:
+                    raise ValueError("take_profit_pct必须在0到1之间")
+                if pnl_ratio >= tp:
+                    reason = "止盈触发"
+            if reason is None and config:
+                signals = strategy_fusion.build_fusion_signals(
+                    completed.drop(columns=["_bar_utc"]), config)
+                if bool(signals["exit_sig"].iloc[-1]):
+                    reason = "策略退出信号"
+            local_time = bar_at.to_pydatetime().astimezone()
+            if reason is None and local_time.hour == 14 and local_time.minute >= 57:
+                reason = "日内尾盘强制退出"
+            if reason is None:
+                continue
+            # 若同一持仓已有未结束卖出委托，不重复创建；保留原委托完成部分成交。
+            pending = conn.execute(
+                """SELECT 1 FROM fusion_paper_order WHERE position_id=? AND side='SELL'
+                   AND status='pending' LIMIT 1""",(position_id,)
+            ).fetchone()
+            if pending:
+                continue
+            stats["exit_signals"] += 1
+            expiry = bar_at + timedelta(minutes=3)
+            if expiry <= now_utc:
+                expiry = now_utc + timedelta(minutes=3)
+            result = fusion_live.enqueue_paper_exit_order(
+                position_id,bar_at.isoformat(),expiry.isoformat(),int(quantity),reason)
+            stats["orders_created" if not result.get("idempotent_reuse") else "orders_reused"] += 1
+        except Exception as exc:
+            stats["skipped"] += 1
+            log.warning("模拟持仓退出监控跳过 position=%s: %s",position_id,exc)
+    return stats
+
+
+def evaluate_paper_degradation_once(min_samples: int = 20, window: int = 50,
+                                        win_rate_tolerance: float = 0.10,
+                                        avg_return_tolerance: float = 0.005) -> dict:
+    """按策略/版本/状态/variant/转债滚动比较纸面实绩与审批时保存的OOS基准，只告警不切换。"""
+    min_samples, window = int(min_samples), int(window)
+    if min_samples < 5 or window < min_samples or window > 500:
+        raise ValueError("退化监控要求5<=min_samples<=window<=500")
+    if not 0 <= win_rate_tolerance <= 1 or not 0 <= avg_return_tolerance <= 1:
+        raise ValueError("退化容忍带必须在0到1之间")
+    fusion_live.ensure_schema()
+    conn = store.connect()
+    rows = conn.execute(
+        """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
+                  entry_price,exit_quantity,realized_pnl,exit_at
+           FROM fusion_paper_position
+           WHERE status='closed' AND exit_quantity>0 AND entry_price>0
+           ORDER BY exit_at DESC"""
+    ).fetchall()
+    groups = {}
+    for row in rows:
+        key = (row[0],int(row[1]),row[3],row[4],row[2])
+        groups.setdefault(key,[]).append(row)
+    created = []
+    skipped = 0
+    evaluated_at = datetime.now(timezone.utc).isoformat()
+    z = 1.96
+    for (strategy_id,version,regime,variant_key,code), trades in groups.items():
+        sample = trades[:window]
+        n = len(sample)
+        if n < min_samples:
+            skipped += 1
+            continue
+        approval = conn.execute(
+            """SELECT evidence_json FROM fusion_live_approval
+               WHERE strategy_id=? AND strategy_version=? AND regime=? AND variant_key=?""",
+            (strategy_id,version,regime,variant_key),
+        ).fetchone()
+        if not approval:
+            skipped += 1
+            continue
+        try:
+            evidence = json.loads(approval[0] or "{}")
+        except (TypeError,ValueError):
+            skipped += 1
+            continue
+        baseline = evidence.get("oos_baseline") or evidence
+        returns = [
+            float(row[7]) / (float(row[5]) * int(row[6]))
+            for row in sample if int(row[6]) > 0 and float(row[5]) > 0
+        ]
+        if len(returns) < min_samples:
+            skipped += 1
+            continue
+        wins = sum(value > 0 for value in returns)
+        win_rate = wins / len(returns)
+        n = len(returns)
+        denom = 1 + z*z/n
+        center = (win_rate + z*z/(2*n)) / denom
+        margin = z * math.sqrt(win_rate*(1-win_rate)/n + z*z/(4*n*n)) / denom
+        win_lower, win_upper = center-margin, center+margin
+        mean_return = sum(returns)/n
+        variance = sum((value-mean_return)**2 for value in returns)/(n-1)
+        return_margin = z * math.sqrt(variance/n)
+        return_lower, return_upper = mean_return-return_margin, mean_return+return_margin
+        window_start = str(sample[-1][8])
+        window_end = str(sample[0][8])
+        metrics = []
+        baseline_win = baseline.get("oos_win_rate",baseline.get("win_rate"))
+        if baseline_win is not None:
+            baseline_win = float(baseline_win)
+            if not 0 <= baseline_win <= 1:
+                raise ValueError("审批证据中的OOS胜率必须是0到1之间的小数")
+            if win_rate < baseline_win-win_rate_tolerance and win_upper < baseline_win:
+                metrics.append(("win_rate",win_rate,baseline_win,win_lower,win_upper,
+                                "滚动胜率低于OOS基准且95% Wilson上界仍未达到基准"))
+        baseline_return = baseline.get("oos_avg_return_pct",
+                                       baseline.get("avg_return_pct"))
+        if baseline_return is not None:
+            baseline_return = float(baseline_return)
+            if mean_return < baseline_return-avg_return_tolerance and return_upper < baseline_return:
+                metrics.append(("avg_return_pct",mean_return,baseline_return,
+                                return_lower,return_upper,
+                                "滚动费用后平均收益低于OOS基准且95%置信上界仍未达到基准"))
+        for metric,observed,base,lower,upper,reason in metrics:
+            alert_id = uuid.uuid4().hex
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO fusion_paper_degradation_alert
+                   (alert_id,strategy_id,strategy_version,market_regime,variant_key,code,
+                    window_start,window_end,sample_count,metric,observed_value,baseline_value,
+                    confidence_lower,confidence_upper,reason,evaluated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (alert_id,strategy_id,version,regime,variant_key,code,window_start,
+                 window_end,n,metric,observed,base,lower,upper,reason,evaluated_at),
+            )
+            if cur.rowcount:
+                created.append({"alert_id":alert_id,"strategy_id":strategy_id,
+                    "version":version,"regime":regime,"variant_key":variant_key,
+                    "code":code,"sample_count":n,"metric":metric,
+                    "observed":observed,"baseline":base,
+                    "confidence_interval":[lower,upper],"reason":reason})
+    conn.commit()
+    return {"evaluated_groups":len(groups),"alerts_created":created,
+            "alerts_count":len(created),"skipped":skipped,
+            "policy":"只告警，不自动切换策略或修改审批状态"}
+
+
+def list_paper_degradation_alerts(strategy_id: str | None = None,
+                                  limit: int = 100) -> dict:
+    fusion_live.ensure_schema()
+    limit = max(1,min(int(limit),500))
+    sql = """SELECT alert_id,strategy_id,strategy_version,market_regime,variant_key,
+                    code,window_start,window_end,sample_count,metric,observed_value,
+                    baseline_value,confidence_lower,confidence_upper,reason,evaluated_at
+             FROM fusion_paper_degradation_alert"""
+    args = []
+    if strategy_id:
+        sql += " WHERE strategy_id=?"
+        args.append(strategy_id)
+    sql += " ORDER BY evaluated_at DESC LIMIT ?"
+    args.append(limit)
+    rows = store.connect().execute(sql,args).fetchall()
+    fields = ("alert_id","strategy_id","strategy_version","market_regime","variant_key",
+              "code","window_start","window_end","sample_count","metric","observed_value",
+              "baseline_value","confidence_lower","confidence_upper","reason","evaluated_at")
+    return {"alerts":[dict(zip(fields,row)) for row in rows]}
+
+
+class FusionPaperEngine:
+    """可停止、可重启、单实例的模拟信号扫描服务。"""
+
+    def __init__(self, scan_fn: Callable[[], dict] = scan_approved_signals_once,
+                 interval_seconds: int = 15):
+        self._scan_fn = scan_fn
+        self.interval_seconds = max(5, int(interval_seconds))
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.last_scan_at: str | None = None
+        self.last_result: dict | None = None
+        self.last_error: str | None = None
+
+    def start(self) -> bool:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return False
+            self._stop_event = threading.Event()
+            self._thread = threading.Thread(
+                target=self._loop, daemon=True, name="fusion-paper-engine")
+            self._thread.start()
+            return True
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                if store.is_trading_time():
+                    scan_result = self._scan_fn()
+                    exit_result = monitor_paper_exits_once()
+                    match_result = match_pending_paper_orders_once()
+                    degradation_result = evaluate_paper_degradation_once()
+                    self.last_result = {"scan": scan_result, "exits": exit_result,
+                                        "match": match_result,
+                                        "degradation": degradation_result}
+                    self.last_scan_at = datetime.now().isoformat(timespec="seconds")
+                    self.last_error = None
+            except Exception as exc:
+                self.last_error = str(exc)[:300]
+                log.exception("融合策略模拟扫描服务异常")
+            self._stop_event.wait(self.interval_seconds)
+
+    def stop(self, timeout: float = 10.0) -> bool:
+        self._stop_event.set()
+        thread = self._thread
+        if thread is None:
+            return True
+        thread.join(max(0.0, float(timeout)))
+        stopped = not thread.is_alive()
+        if stopped:
+            with self._lock:
+                self._thread = None
+        return stopped
+
+    def status(self) -> dict:
+        thread = self._thread
+        return {"running": bool(thread and thread.is_alive()),
+                "last_scan_at": self.last_scan_at,
+                "last_result": self.last_result,
+                "last_error": self.last_error,
+                "interval_seconds": self.interval_seconds}
+
+
+paper_engine = FusionPaperEngine()

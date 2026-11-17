@@ -11,7 +11,8 @@ import time
 
 from .responses import err  # noqa: F401  (router 统一从这里取响应工具)
 # 仅装配后台线程所需的模块；cache/docstore/macro/strategy_lab 由各使用方自行导入
-from stock_analysis import market_sync, ops, selfopt, singleton, store, t0, terms
+from stock_analysis import (fusion_paper_engine, market_sync, ops, selfopt,
+                            singleton, store, t0, terms)
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.log import get_logger, setup_logging
 from stock_analysis.trading import manager as trade_manager
@@ -26,37 +27,79 @@ PORT = int(os.environ.get("SA_PORT", "8000"))
 LOCK_PATH = os.path.join(store.CACHE_DIR, "app.pid")
 _services_lock = threading.Lock()
 _services_started = False
+_checkpoint_stop = threading.Event()
+_checkpoint_thread = None
 STARTED_AT = time.time()
 
 
 def _checkpoint_loop():
     """定期把 SQLite WAL 合并回主库（审计 B14）。"""
-    while True:
-        time.sleep(300)
+    while not _checkpoint_stop.wait(300):
         store.checkpoint()
 
 
 def start_background_services() -> None:
-    """启动全部后台线程（幂等）。必须由入口显式调用。"""
-    global _services_started
+    """启动后台服务（幂等）；启动中途失败时回滚本轮可停止的服务。"""
+    global _services_started, _checkpoint_thread
     with _services_lock:
         if _services_started:
             return
         _services_started = True
     setup_logging()
-    ops.start_supervisor()
-    ops.ensure_services()
-    threading.Thread(target=store.refresh_trading_calendar, daemon=True,
-                     name="calendar").start()
-    threading.Thread(target=_checkpoint_loop, daemon=True, name="wal-checkpoint").start()
-    terms.start_sync_thread()      # 条款层数据每日同步
-    selfopt.start_review_thread()  # T+0 变体自我优化：每日收盘复盘+滚动评分
-    t0.start_monitor(engine.push)  # T+0 拐点监控
-    market_sync.start_sync()       # 全市场行情 10 秒同步（追加落 market_tick，写穿 TTL 缓存）
-    engine.start()
-    trade_manager.start_monitor(engine.push)
-    log.info("后台服务已启动：服务巡检 / 预警扫描 / 持仓止损监控 / 条款同步 / T+0 监控 / 自我优化 / 10秒行情同步")
+    try:
+        ops.start_supervisor()
+        ops.ensure_services()
+        threading.Thread(target=store.refresh_trading_calendar, daemon=True,
+                         name="calendar").start()
+        _checkpoint_stop.clear()
+        _checkpoint_thread = threading.Thread(
+            target=_checkpoint_loop, daemon=True, name="wal-checkpoint")
+        _checkpoint_thread.start()
+        terms.start_sync_thread()
+        selfopt.start_review_thread()
+        t0.start_monitor(engine.push)
+        market_sync.start_sync()
+        engine.start()
+        trade_manager.start_monitor(engine.push)
+        fusion_paper_engine.paper_engine.start()
+        log.info("后台服务已启动：含融合策略模拟信号扫描引擎")
+    except Exception:
+        log.exception("后台服务启动失败，回滚本轮可停止的后台服务")
+        fusion_paper_engine.paper_engine.stop()
+        market_sync.stop_sync()
+        _checkpoint_stop.set()
+        with _services_lock:
+            _services_started = False
+        raise
 
+
+def stop_background_services(timeout: float = 10.0) -> dict:
+    """停止模拟扫描、行情同步和WAL维护线程；超时明确报告，不伪报完成。"""
+    global _services_started, _checkpoint_thread
+    with _services_lock:
+        if not _services_started:
+            # 允许重复停止；不会创建或影响新的后台服务实例。
+            pass
+    paper_stopped = fusion_paper_engine.paper_engine.stop(timeout)
+    market_stopped = market_sync.stop_sync(timeout)
+    _checkpoint_stop.set()
+    checkpoint_stopped = True
+    if _checkpoint_thread is not None:
+        _checkpoint_thread.join(max(0.0, float(timeout)))
+        checkpoint_stopped = not _checkpoint_thread.is_alive()
+        if checkpoint_stopped:
+            _checkpoint_thread = None
+    with _services_lock:
+        _services_started = False
+    result = {"paper_engine_stopped": paper_stopped,
+              "market_sync_stopped": market_stopped,
+              "checkpoint_stopped": checkpoint_stopped,
+              "legacy_daemon_services": "terms/selfopt/t0/alert/trade monitor仍为旧版常驻线程，尚未具备完整stop接口"}
+    if not all((paper_stopped, market_stopped, checkpoint_stopped)):
+        log.error("后台服务停止不完整：%s", result)
+    else:
+        log.info("可控后台服务已停止：%s", result)
+    return result
 
 def main() -> None:
     """命令行入口：单实例锁 → 后台服务 → uvicorn。"""
@@ -72,4 +115,5 @@ def main() -> None:
         log.info("可转债预警系统启动(FastAPI): http://%s:%s", HOST, PORT)
         uvicorn.run(app, host=HOST, port=PORT, workers=1, log_config=None)
     finally:
+        stop_background_services()
         singleton.release()

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import sqlite3
 import uuid
@@ -32,7 +33,8 @@ CREATE TABLE IF NOT EXISTS fusion_paper_position (
   code TEXT NOT NULL, market_regime TEXT NOT NULL, variant_key TEXT NOT NULL,
   entry_at TEXT NOT NULL, entry_price REAL NOT NULL, quantity INTEGER NOT NULL,
   entry_fee REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open',
-  exit_at TEXT, exit_price REAL, exit_fee REAL, realized_pnl REAL
+  exit_at TEXT, exit_price REAL, exit_fee REAL, realized_pnl REAL,
+  exit_quantity INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_fusion_paper_position_status
   ON fusion_paper_position(status, code);
@@ -51,6 +53,8 @@ CREATE TABLE IF NOT EXISTS fusion_paper_order (
   signal_at TEXT NOT NULL, expires_at TEXT NOT NULL, requested_quantity INTEGER NOT NULL,
   filled_quantity INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending',
   position_id TEXT,
+  signal_key TEXT,
+  side TEXT NOT NULL DEFAULT 'BUY',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_fusion_paper_order_status
@@ -62,17 +66,44 @@ CREATE TABLE IF NOT EXISTS fusion_paper_fill (
   UNIQUE(order_id, bar_at),
   FOREIGN KEY(order_id) REFERENCES fusion_paper_order(order_id)
 );
+CREATE TABLE IF NOT EXISTS fusion_paper_no_fill (
+  no_fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, bar_at TEXT NOT NULL,
+  reason TEXT NOT NULL, created_at TEXT NOT NULL,
+  UNIQUE(order_id, bar_at, reason),
+  FOREIGN KEY(order_id) REFERENCES fusion_paper_order(order_id)
+);
+CREATE TABLE IF NOT EXISTS fusion_paper_degradation_alert (
+  alert_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
+  market_regime TEXT NOT NULL, variant_key TEXT NOT NULL, code TEXT NOT NULL,
+  window_start TEXT NOT NULL, window_end TEXT NOT NULL, sample_count INTEGER NOT NULL,
+  metric TEXT NOT NULL, observed_value REAL NOT NULL, baseline_value REAL NOT NULL,
+  confidence_lower REAL, confidence_upper REAL, reason TEXT NOT NULL,
+  evaluated_at TEXT NOT NULL,
+  UNIQUE(strategy_id,strategy_version,market_regime,variant_key,code,window_end,metric)
+);
 """
 
 
 def ensure_schema() -> None:
     conn = store.connect()
     conn.executescript(SCHEMA)
-    # 兼容已存在的模拟委托表：增量增加成交汇总持仓关联，不丢弃历史委托。
+    # 兼容既有委托表：新增持仓关联与幂等键；旧委托保留空键，不因历史重复而迁移失败。
     columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_order)")}
     if "position_id" not in columns:
         conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN position_id TEXT")
-        conn.commit()
+    if "signal_key" not in columns:
+        conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN signal_key TEXT")
+    if "side" not in columns:
+        conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN side TEXT NOT NULL DEFAULT 'BUY'")
+    position_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_position)")}
+    if "exit_quantity" not in position_columns:
+        conn.execute("ALTER TABLE fusion_paper_position ADD COLUMN exit_quantity INTEGER NOT NULL DEFAULT 0")
+        # 历史直接平仓记录没有卖出数量列，按原持仓数量回填；不改写历史盈亏。
+        conn.execute("""UPDATE fusion_paper_position SET exit_quantity=quantity
+                        WHERE status='closed' AND exit_quantity=0""")
+    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_order_signal_key
+        ON fusion_paper_order(signal_key) WHERE signal_key IS NOT NULL""")
+    conn.commit()
 
 
 def _finite(value: Any, label: str, minimum: float = 0.0) -> float:
@@ -188,8 +219,8 @@ def record_paper_event(event: dict) -> dict:
     if missing:
         raise ValueError("缺少事件字段：" + ",".join(missing))
     event_type = str(event["event_type"])
-    if event_type not in ("signal", "entry", "exit", "risk_reject"):
-        raise ValueError("event_type仅支持signal/entry/exit/risk_reject")
+    if event_type not in ("signal", "entry", "exit", "risk_reject", "no_fill"):
+        raise ValueError("event_type仅支持signal/entry/exit/risk_reject/no_fill")
     event_id = str(event.get("event_id") or uuid.uuid4())
     values = (
         event_id, event_type, str(event["code"]), str(event["strategy_id"]),
@@ -205,6 +236,54 @@ def record_paper_event(event: dict) -> dict:
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", values)
     conn.commit()
     return {"event_id": event_id, "event_type": event_type, "persisted": True}
+
+
+def record_paper_no_fill(order_id: str, bar_at: str, reason: str) -> dict:
+    """记录不可成交原因；同一委托、Bar和原因只记录一次，委托仍保持pending。"""
+    ensure_schema()
+    reason = str(reason or "").strip()
+    if not reason:
+        raise ValueError("no_fill原因不能为空")
+    try:
+        stamp = datetime.fromisoformat(str(bar_at).replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("no_fill Bar时间必须是ISO-8601时间戳") from exc
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    conn = store.connect()
+    order = conn.execute(
+        """SELECT code,strategy_id,strategy_version,market_regime
+           FROM fusion_paper_order WHERE order_id=? AND status='pending'""",
+        (order_id,),
+    ).fetchone()
+    if not order:
+        raise ValueError("待撮合委托不存在或已结束")
+    no_fill_id = uuid.uuid4().hex
+    now = datetime.now(timezone.utc).isoformat()
+    cur = conn.execute(
+        """INSERT OR IGNORE INTO fusion_paper_no_fill
+           (no_fill_id,order_id,bar_at,reason,created_at) VALUES (?,?,?,?,?)""",
+        (no_fill_id,order_id,stamp.isoformat(),reason,now),
+    )
+    if cur.rowcount:
+        event = {
+            "event_type": "no_fill", "code": order[0], "strategy_id": order[1],
+            "strategy_version": int(order[2]), "occurred_at": stamp.isoformat(),
+            "market_regime": order[3], "reason": reason,
+            "decision": {"order_id": order_id, "no_fill_id": no_fill_id},
+        }
+        conn.execute(
+            """INSERT INTO fusion_paper_event
+               (event_id,event_type,code,strategy_id,strategy_version,occurred_at,
+                market_regime,reason,payload_json)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (no_fill_id,"no_fill",order[0],order[1],int(order[2]),stamp.isoformat(),
+             order[3],reason,json.dumps(event,ensure_ascii=False,default=str)),
+        )
+        conn.commit()
+        return {"persisted": True, "no_fill_id": no_fill_id, "reason": reason}
+    conn.commit()
+    return {"persisted": False, "reason": reason, "idempotent_reuse": True}
 
 
 def paper_summary(strategy_id: str | None = None) -> dict:
@@ -313,18 +392,27 @@ def close_paper_position(position_id: str, occurred_at: str, price: float,
     fee = _finite(fee, "退出费用")
     conn = store.connect()
     row = conn.execute(
-        "SELECT strategy_id,strategy_version,code,market_regime,entry_price,quantity,entry_fee "
+        "SELECT strategy_id,strategy_version,code,market_regime,entry_price,quantity,entry_fee,"
+        "exit_fee,realized_pnl,exit_quantity,exit_price "
         "FROM fusion_paper_position WHERE position_id=? AND status='open'",
         (position_id,),
     ).fetchone()
     if not row:
         raise ValueError("模拟持仓不存在或已经平仓")
-    strategy_id, version, code, regime, entry_price, quantity, entry_fee = row
-    pnl = (price - float(entry_price)) * int(quantity) - float(entry_fee) - fee
+    (strategy_id,version,code,regime,entry_price,quantity,entry_fee,
+     old_exit_fee,old_realized,old_exit_qty,old_exit_price) = row
+    pnl_delta = (price - float(entry_price)) * int(quantity) - float(entry_fee) - fee
+    pnl = float(old_realized or 0) + pnl_delta
+    total_exit_quantity = int(old_exit_qty or 0) + int(quantity)
+    average_exit_price = (
+        float(old_exit_price or 0) * int(old_exit_qty or 0) + price * int(quantity)
+    ) / total_exit_quantity
+    total_exit_fee = float(old_exit_fee or 0) + fee
     changed = conn.execute("""UPDATE fusion_paper_position
-      SET status='closed',exit_at=?,exit_price=?,exit_fee=?,realized_pnl=?
+      SET status='closed',exit_at=?,exit_price=?,exit_fee=?,realized_pnl=?,exit_quantity=?
       WHERE position_id=? AND status='open'""",
-      (occurred_at, price, fee, pnl, position_id)).rowcount
+      (occurred_at, average_exit_price, total_exit_fee, pnl, total_exit_quantity,
+       position_id)).rowcount
     if changed != 1:
         raise ValueError("模拟持仓状态已变化，请刷新后重试")
     conn.commit()
@@ -332,18 +420,18 @@ def close_paper_position(position_id: str, occurred_at: str, price: float,
         "event_type": "exit", "code": code, "strategy_id": strategy_id,
         "strategy_version": version, "occurred_at": occurred_at,
         "market_regime": regime, "price": price, "quantity": quantity,
-        "amount": price * quantity, "pnl": pnl, "reason": reason,
+        "amount": price * quantity, "pnl": pnl_delta, "cumulative_pnl": pnl, "reason": reason,
         "position_id": position_id, "fee": fee,
     })
     return {"position_id": position_id, "status": "closed",
             "realized_pnl": round(pnl, 2), "entry_price": entry_price,
-            "exit_price": price, "quantity": quantity}
+            "exit_price": round(average_exit_price, 6), "quantity": quantity}
 
 
 def list_paper_positions(strategy_id: str | None = None) -> dict:
     ensure_schema()
     sql = ("SELECT position_id,strategy_id,strategy_version,code,market_regime,variant_key,"
-           "entry_at,entry_price,quantity,entry_fee,status,exit_at,exit_price,exit_fee,realized_pnl "
+           "entry_at,entry_price,quantity,entry_fee,status,exit_at,exit_price,exit_fee,realized_pnl,exit_quantity "
            "FROM fusion_paper_position")
     args = ()
     if strategy_id:
@@ -353,7 +441,7 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
     rows = store.connect().execute(sql, args).fetchall()
     fields = ("position_id","strategy_id","strategy_version","code","market_regime","variant_key",
               "entry_at","entry_price","quantity","entry_fee","status","exit_at","exit_price",
-              "exit_fee","realized_pnl")
+              "exit_fee","realized_pnl","exit_quantity")
     return {"positions": [dict(zip(fields, row)) for row in rows]}
 
 
@@ -381,24 +469,260 @@ def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
         raise ValueError("该市场状态下的规律组合未获批准，禁止创建模拟委托")
     now = datetime.now(timezone.utc).isoformat()
     order_id = uuid.uuid4().hex
-    store.connect().execute(
-        """INSERT INTO fusion_paper_order
-        (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
-         signal_at,expires_at,requested_quantity,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-        (order_id,strategy_id,int(version),code,regime,variant_key,
-         signal_ts.isoformat(),expiry_ts.isoformat(),quantity,now,now))
-    store.connect().commit()
+    signal_key = hashlib.sha256("\\0".join((
+        strategy_id, str(int(version)), code, regime, variant_key, signal_ts.isoformat()
+    )).encode("utf-8")).hexdigest()
+    conn = store.connect()
+    try:
+        conn.execute(
+            """INSERT INTO fusion_paper_order
+            (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+             signal_at,expires_at,requested_quantity,signal_key,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (order_id,strategy_id,int(version),code,regime,variant_key,
+             signal_ts.isoformat(),expiry_ts.isoformat(),quantity,signal_key,now,now))
+        conn.commit()
+        created = True
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        existing = conn.execute(
+            """SELECT order_id,status,requested_quantity,filled_quantity
+               FROM fusion_paper_order WHERE signal_key=?""", (signal_key,)
+        ).fetchone()
+        if not existing:
+            raise
+        order_id, status, requested_quantity, filled_quantity = existing
+        return {"order_id": order_id, "status": status,
+                "requested_quantity": int(requested_quantity),
+                "filled_quantity": int(filled_quantity), "idempotent_reuse": True}
     return {"order_id": order_id, "status": "pending",
-            "requested_quantity": quantity, "filled_quantity": 0}
+            "requested_quantity": quantity, "filled_quantity": 0,
+            "idempotent_reuse": not created}
+
+
+def enqueue_paper_exit_order(position_id: str, signal_at: str,
+                               expires_at: str, quantity: int | None = None,
+                               reason: str = "持仓退出") -> dict:
+    """为已有模拟持仓创建卖出委托；同一持仓同一信号时刻幂等。"""
+    ensure_schema()
+    conn = store.connect()
+    pos = conn.execute(
+        """SELECT strategy_id,strategy_version,code,market_regime,variant_key,quantity
+           FROM fusion_paper_position WHERE position_id=? AND status='open'""",
+        (position_id,),
+    ).fetchone()
+    if not pos:
+        raise ValueError("模拟持仓不存在或已经平仓")
+    strategy_id, version, code, regime, variant_key, open_quantity = pos
+    try:
+        signal_ts = datetime.fromisoformat(str(signal_at).replace("Z", "+00:00"))
+        expiry_ts = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("卖出信号和失效时间必须是ISO-8601时间戳") from exc
+    if signal_ts.tzinfo is None:
+        signal_ts = signal_ts.replace(tzinfo=timezone.utc)
+    if expiry_ts.tzinfo is None:
+        expiry_ts = expiry_ts.replace(tzinfo=timezone.utc)
+    if expiry_ts <= signal_ts:
+        raise ValueError("卖出委托失效时间必须晚于信号时间")
+    approval = select_approved_variant(strategy_id, int(version), regime)
+    if not approval or approval["variant_key"] != variant_key:
+        raise ValueError("策略批准已撤销或发生变化，禁止创建卖出委托")
+    signal_key = hashlib.sha256("\\0".join((
+        "SELL", position_id, signal_ts.isoformat(), reason
+    )).encode("utf-8")).hexdigest()
+    existing = conn.execute(
+        "SELECT order_id,status,requested_quantity,filled_quantity FROM fusion_paper_order WHERE signal_key=?",
+        (signal_key,),
+    ).fetchone()
+    if existing:
+        return {"order_id":existing[0],"position_id":position_id,"side":"SELL",
+                "status":existing[1],"requested_quantity":int(existing[2]),
+                "filled_quantity":int(existing[3]),"idempotent_reuse":True}
+    pending_sell = conn.execute(
+        """SELECT COALESCE(SUM(requested_quantity-filled_quantity),0)
+           FROM fusion_paper_order WHERE position_id=? AND side='SELL' AND status='pending'""",
+        (position_id,),
+    ).fetchone()[0]
+    available_to_reserve = int(open_quantity) - int(pending_sell or 0)
+    qty = int(available_to_reserve if quantity is None else quantity)
+    if qty < 10 or qty % 10 or qty > available_to_reserve:
+        raise ValueError("卖出数量必须是10张整数倍且不能超过未被其他卖出委托占用的持仓")
+    now = datetime.now(timezone.utc).isoformat()
+    order_id = uuid.uuid4().hex
+    try:
+        conn.execute(
+            """INSERT INTO fusion_paper_order
+               (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+                signal_at,expires_at,requested_quantity,position_id,signal_key,side,
+                created_at,updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (order_id,strategy_id,int(version),code,regime,variant_key,
+             signal_ts.isoformat(),expiry_ts.isoformat(),qty,position_id,signal_key,
+             "SELL",now,now),
+        )
+        conn.commit()
+        return {"order_id": order_id, "position_id": position_id, "side": "SELL",
+                "status": "pending", "requested_quantity": qty, "reason": reason}
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        existing = conn.execute(
+            "SELECT order_id,status,requested_quantity,filled_quantity FROM fusion_paper_order WHERE signal_key=?",
+            (signal_key,),
+        ).fetchone()
+        if not existing:
+            raise
+        return {"order_id": existing[0], "status": existing[1],
+                "requested_quantity": int(existing[2]), "filled_quantity": int(existing[3]),
+                "idempotent_reuse": True}
+
+
+def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: int,
+                          fee: float = 0.0, slippage: float = 0.0,
+                          volume_metadata: dict | None = None, bar_volume: float | None = None,
+                          max_participation: float = 0.05, bar_period: str = "1") -> dict:
+    """登记卖出部分成交，按比例释放买入成本/费用并累计已实现盈亏。"""
+    ensure_schema()
+    price = _finite(price, "模拟卖出价格", 0.01)
+    fee = _finite(fee, "卖出费用")
+    slippage = _finite(slippage, "滑点", 0.0)
+    if slippage > 0.2:
+        raise ValueError("滑点比例不能超过20%")
+    quantity = int(quantity)
+    if quantity < 10 or quantity % 10:
+        raise ValueError("卖出成交数量必须是10张的整数倍")
+    volume_check = store.validate_minute_volume_metadata(volume_metadata, bar_period)
+    if not volume_check["trusted"]:
+        raise ValueError(f"成交量口径不可信，禁止撮合：{volume_check['reason']}")
+    bar_volume = _finite(bar_volume, "单根Bar成交量")
+    max_participation = _finite(max_participation, "最大成交量参与率", 0.0001)
+    if max_participation > 0.2:
+        raise ValueError("最大成交量参与率不能超过20%")
+    max_qty = int(bar_volume * max_participation) * 10
+    quantity = min(quantity, max_qty) // 10 * 10
+    if quantity < 10:
+        raise ValueError("单根Bar参与率限制后不足1手，no_fill")
+    try:
+        bar_ts = datetime.fromisoformat(str(bar_at).replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("卖出成交Bar时间必须是ISO-8601时间戳") from exc
+    if bar_ts.tzinfo is None:
+        bar_ts = bar_ts.replace(tzinfo=timezone.utc)
+    conn = store.connect()
+    order = conn.execute(
+        """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
+                  signal_at,expires_at,requested_quantity,filled_quantity,status,position_id,side
+           FROM fusion_paper_order WHERE order_id=?""", (order_id,)
+    ).fetchone()
+    if not order or order[11] != "SELL":
+        raise ValueError("卖出委托不存在")
+    (strategy_id,version,code,regime,variant_key,signal_at,expires_at,
+     requested,filled,status,position_id,side) = order
+    signal_ts = datetime.fromisoformat(signal_at)
+    expiry_ts = datetime.fromisoformat(expires_at)
+    if signal_ts.tzinfo is None:
+        signal_ts = signal_ts.replace(tzinfo=timezone.utc)
+    if expiry_ts.tzinfo is None:
+        expiry_ts = expiry_ts.replace(tzinfo=timezone.utc)
+    if bar_ts <= signal_ts or bar_ts > expiry_ts:
+        raise ValueError("卖出成交Bar必须晚于信号且不超过委托有效期")
+    if status != "pending":
+        raise ValueError("卖出委托已完成或已结束")
+    remaining = int(requested) - int(filled)
+    if quantity > remaining:
+        raise ValueError("卖出成交超过委托剩余数量")
+    last_fill = conn.execute(
+        "SELECT MAX(bar_at) FROM fusion_paper_fill WHERE order_id=?", (order_id,)
+    ).fetchone()[0]
+    if last_fill and bar_ts <= datetime.fromisoformat(last_fill):
+        raise ValueError("卖出成交Bar必须晚于上一笔成交Bar")
+    approval = select_approved_variant(strategy_id, int(version), regime)
+    if not approval or approval["variant_key"] != variant_key:
+        raise ValueError("策略批准已撤销，禁止继续卖出成交")
+    pos = conn.execute(
+        """SELECT entry_price,quantity,entry_fee,exit_fee,realized_pnl,exit_quantity,exit_price
+           FROM fusion_paper_position WHERE position_id=? AND status='open'""",
+        (position_id,),
+    ).fetchone()
+    if not pos:
+        raise ValueError("卖出关联持仓不存在或已经平仓")
+    entry_price, open_qty, entry_fee, old_exit_fee, old_realized, old_exit_qty, old_exit_price = (
+        float(pos[0]),int(pos[1]),float(pos[2]),float(pos[3] or 0),float(pos[4] or 0),
+        int(pos[5] or 0),float(pos[6] or 0))
+    if quantity > open_qty:
+        raise ValueError("卖出数量超过当前持仓")
+    effective_price = price * (1 - slippage)
+    allocated_entry_fee = entry_fee * quantity / open_qty
+    pnl = (effective_price-entry_price)*quantity - allocated_entry_fee - fee
+    remaining_position = open_qty - quantity
+    remaining_entry_fee = entry_fee - allocated_entry_fee
+    total_exit_quantity = old_exit_qty + quantity
+    average_exit_price = (
+        old_exit_price * old_exit_qty + effective_price * quantity
+    ) / total_exit_quantity
+    total_filled = int(filled) + quantity
+    order_status = "filled" if total_filled == int(requested) else "pending"
+    now = datetime.now(timezone.utc).isoformat()
+    fill_id = uuid.uuid4().hex
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """INSERT INTO fusion_paper_fill
+               (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (fill_id,order_id,bar_ts.isoformat(),price,quantity,fee,slippage,now),
+        )
+        conn.execute(
+            """UPDATE fusion_paper_position SET quantity=?,entry_fee=?,exit_quantity=exit_quantity+?,
+               exit_fee=?,realized_pnl=?,status=?,exit_at=?,exit_price=?
+               WHERE position_id=? AND status='open'""",
+            (remaining_position,remaining_entry_fee,int(quantity),old_exit_fee+fee,
+             old_realized+pnl,"closed" if remaining_position == 0 else "open",
+             bar_ts.isoformat() if remaining_position == 0 else None,
+             average_exit_price,position_id),
+        )
+        conn.execute(
+            """UPDATE fusion_paper_order SET filled_quantity=?,status=?,updated_at=?
+               WHERE order_id=?""", (total_filled,order_status,now,order_id)
+        )
+        event = {
+            "event_type":"exit","code":code,"strategy_id":strategy_id,
+            "strategy_version":int(version),"occurred_at":bar_ts.isoformat(),
+            "market_regime":regime,"price":effective_price,"quantity":quantity,
+            "amount":effective_price*quantity,"pnl":pnl,"reason":"模拟卖出撮合",
+            "position_id":position_id,"order_id":order_id,"fill_id":fill_id,
+            "allocated_entry_fee":allocated_entry_fee,"exit_fee":fee,
+        }
+        conn.execute(
+            """INSERT INTO fusion_paper_event
+               (event_id,event_type,code,strategy_id,strategy_version,occurred_at,
+                market_regime,price,quantity,amount,pnl,reason,payload_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (uuid.uuid4().hex,"exit",code,strategy_id,int(version),bar_ts.isoformat(),
+             regime,effective_price,quantity,effective_price*quantity,pnl,
+             "模拟卖出撮合",json.dumps(event,ensure_ascii=False)),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"fill_id":fill_id,"order_id":order_id,"position_id":position_id,
+            "status":order_status,"position_status":"closed" if remaining_position == 0 else "open",
+            "fill_quantity":quantity,"remaining_order_quantity":int(requested)-total_filled,
+            "remaining_position_quantity":remaining_position,"realized_pnl":round(pnl,2),
+            "effective_price":round(effective_price,6),"fee":fee}
 
 
 def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
-                     fee: float = 0.0, slippage: float = 0.0) -> dict:
+                     fee: float = 0.0, slippage: float = 0.0,
+                     volume_metadata: dict | None = None, bar_volume: float | None = None,
+                     max_participation: float = 0.05, bar_period: str = "1") -> dict:
     """登记部分/全部买入成交，并在同一事务内累计到模拟持仓。
 
     quantity 由撮合适配器按行情成交量单位、参与率和剩余委托量计算；
     本函数负责因果校验、成交幂等、委托状态和持仓均价/费用汇总。
+    必须提供可验证的单根Bar成交量元数据；成交量单位为“手”，转换为10张/手，
+    并按最大参与率计算成交上限，禁止调用方绕过成交量口径闸门。
     """
     ensure_schema()
     price = _finite(price, "模拟成交价格", 0.01)
@@ -409,6 +733,21 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
     quantity = int(quantity)
     if quantity < 10 or quantity % 10:
         raise ValueError("成交数量必须是10张的整数倍")
+    volume_check = store.validate_minute_volume_metadata(volume_metadata, bar_period)
+    if not volume_check["trusted"]:
+        raise ValueError(f"成交量口径不可信，禁止撮合：{volume_check['reason']}")
+    bar_volume = _finite(bar_volume, "单根Bar成交量")
+    max_participation = _finite(max_participation, "最大成交量参与率", 0.0001)
+    if max_participation > 0.2:
+        raise ValueError("最大成交量参与率不能超过20%")
+    # 数据源volume单位为手；1手转债=10张。按整手向下取整，绝不超参与率。
+    max_fill_quantity = int(bar_volume * max_participation) * 10
+    if max_fill_quantity < 10:
+        raise ValueError("单根Bar可参与成交量不足1手，no_fill")
+    quantity = min(quantity, max_fill_quantity)
+    quantity = quantity // 10 * 10
+    if quantity < 10:
+        raise ValueError("单根Bar参与率限制后不足1手，no_fill")
     try:
         bar_ts = datetime.fromisoformat(str(bar_at).replace("Z", "+00:00"))
     except (TypeError, ValueError) as exc:
@@ -424,6 +763,9 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
         raise ValueError("模拟委托不存在")
     (strategy_id, version, code, regime, variant_key, signal_at, expires_at,
      requested, filled_before, status_before, position_id) = row
+    side = conn.execute("SELECT side FROM fusion_paper_order WHERE order_id=?", (order_id,)).fetchone()[0]
+    if side != "BUY":
+        raise ValueError("该委托不是买入委托，请使用卖出成交入口")
     signal_ts = datetime.fromisoformat(signal_at)
     expiry_ts = datetime.fromisoformat(expires_at)
     if signal_ts.tzinfo is None:

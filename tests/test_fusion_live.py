@@ -134,7 +134,9 @@ def test_paper_position_open_close_is_single_use_and_net_of_fees(monkeypatch):
         opened["position_id"], now, 105.0, 2.0, "止盈",
     )
     assert closed["realized_pnl"] == 96.0
-    assert fusion_live.list_paper_positions("demo")["positions"][0]["status"] == "closed"
+    closed_position = fusion_live.list_paper_positions("demo")["positions"][0]
+    assert closed_position["status"] == "closed"
+    assert closed_position["exit_quantity"] == 20
     with pytest.raises(ValueError, match="不存在或已经平仓"):
         fusion_live.close_paper_position(opened["position_id"], now, 106.0)
 
@@ -182,16 +184,27 @@ def test_paper_order_requires_approval_and_only_fills_after_signal(monkeypatch):
     order = fusion_live.enqueue_paper_order(
         "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 20,
     )
+    duplicate = fusion_live.enqueue_paper_order(
+        "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 20,
+    )
+    assert duplicate["order_id"] == order["order_id"]
+    assert duplicate["idempotent_reuse"] is True
     with pytest.raises(ValueError, match="严格晚于信号bar"):
-        fusion_live.apply_paper_fill(order["order_id"], signal_at, 100, 10)
+        fusion_live.apply_paper_fill(order["order_id"], signal_at, 100, 10,
+            volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+            bar_volume=100)
     later = (now.replace(microsecond=0) + timedelta(minutes=1)).isoformat()
-    partial = fusion_live.apply_paper_fill(order["order_id"], later, 100.2, 10, 1.0, 0.001)
+    partial = fusion_live.apply_paper_fill(order["order_id"], later, 100.2, 10, 1.0, 0.001,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100)
     assert partial["status"] == "pending"
     assert partial["remaining_quantity"] == 10
     first_position = fusion_live.list_paper_positions("demo")["positions"][0]
     assert first_position["status"] == "open"
     assert first_position["quantity"] == 10
-    complete = fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=1)).isoformat(), 100.3, 10)
+    complete = fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=1)).isoformat(), 100.3, 10,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100)
     assert complete["status"] == "filled"
     assert complete["filled_quantity"] == 20
     assert complete["position_id"] == partial["position_id"]
@@ -200,7 +213,9 @@ def test_paper_order_requires_approval_and_only_fills_after_signal(monkeypatch):
     assert position["entry_fee"] == 1.0
     assert position["entry_price"] == pytest.approx((100.2 * 1.001 + 100.3) / 2)
     with pytest.raises(ValueError, match="已完成"):
-        fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=2)).isoformat(), 100.4, 10)
+        fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=2)).isoformat(), 100.4, 10,
+            volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+            bar_volume=100)
 
 
 def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch):
@@ -221,9 +236,38 @@ def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch
         "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 10,
     )
     later = (now + timedelta(minutes=1)).isoformat()
-    fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
+    fusion_live.apply_paper_fill(order["order_id"], later, 100, 10,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100)
     with pytest.raises(ValueError, match="已完成"):
-        fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
+        fusion_live.apply_paper_fill(order["order_id"], later, 100, 10,
+            volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+            bar_volume=100)
+
+
+
+def test_paper_fill_rejects_unknown_volume_metadata_and_caps_participation(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    now = datetime.now(timezone.utc)
+    signal_at = now.isoformat()
+    expiry = (now.replace(year=now.year + 1)).isoformat()
+    fusion_live.approve_live_variant(
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+    )
+    order = fusion_live.enqueue_paper_order(
+        "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 100,
+    )
+    later = (now + timedelta(minutes=1)).isoformat()
+    with pytest.raises(ValueError, match="成交量口径不可信"):
+        fusion_live.apply_paper_fill(order["order_id"], later, 100, 100,
+            volume_metadata=None, bar_volume=100)
+    # 100手 × 5% = 5手，即50张；请求100张也只能成交50张。
+    fill = fusion_live.apply_paper_fill(order["order_id"], later, 100, 100,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100, max_participation=0.05)
+    assert fill["fill_quantity"] == 50
 
 
 def test_live_candidate_rejects_malformed_quote_timestamp():
@@ -232,4 +276,103 @@ def test_live_candidate_rejects_malformed_quote_timestamp():
             _snapshot(as_of="invalid"),
             {"equity": 100000, "available_cash": 50000},
             _policy(), {"approved": True},
+        )
+
+
+def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    now = datetime.now(timezone.utc)
+    signal_at = now.isoformat()
+    expiry = (now + timedelta(minutes=10)).isoformat()
+    fusion_live.approve_live_variant(
+        "sell-demo", 2, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+    )
+    buy = fusion_live.enqueue_paper_order(
+        "sell-demo", 2, "123456", "bull", "baseline", signal_at, expiry, 20,
+    )
+    volume = {"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"}
+    entry = fusion_live.apply_paper_fill(
+        buy["order_id"], (now + timedelta(minutes=1)).isoformat(), 100, 20,
+        fee=2, volume_metadata=volume, bar_volume=100,
+    )
+    sell = fusion_live.enqueue_paper_exit_order(
+        entry["position_id"], (now + timedelta(minutes=2)).isoformat(),
+        (now + timedelta(minutes=10)).isoformat(), 20, "止盈触发",
+    )
+    assert sell["side"] == "SELL"
+    duplicate_sell = fusion_live.enqueue_paper_exit_order(
+        entry["position_id"], (now + timedelta(minutes=2)).isoformat(),
+        (now + timedelta(minutes=10)).isoformat(), 20, "止盈触发",
+    )
+    assert duplicate_sell["order_id"] == sell["order_id"]
+    assert duplicate_sell["idempotent_reuse"] is True
+    with pytest.raises(ValueError, match="未被其他卖出委托占用"):
+        fusion_live.enqueue_paper_exit_order(
+            entry["position_id"], (now + timedelta(minutes=2, seconds=1)).isoformat(),
+            (now + timedelta(minutes=10)).isoformat(), 10, "重复卖出",
+        )
+    first = fusion_live.apply_paper_exit_fill(
+        sell["order_id"], (now + timedelta(minutes=3)).isoformat(), 102, 10,
+        fee=1, slippage=0.001, volume_metadata=volume, bar_volume=100,
+    )
+    assert first["position_status"] == "open"
+    assert first["remaining_position_quantity"] == 10
+    assert first["realized_pnl"] == pytest.approx(16.98)
+    position = connection.execute(
+        "SELECT quantity,entry_fee,exit_quantity,exit_fee,realized_pnl,status "
+        "FROM fusion_paper_position WHERE position_id=?", (entry["position_id"],)
+    ).fetchone()
+    assert position[0] == 10
+    assert position[1] == pytest.approx(1)
+    assert position[2] == 10
+    assert position[3] == pytest.approx(1)
+    assert position[4] == pytest.approx(16.98)
+    assert position[5] == "open"
+    second = fusion_live.apply_paper_exit_fill(
+        sell["order_id"], (now + timedelta(minutes=4)).isoformat(), 103, 10,
+        fee=1, volume_metadata=volume, bar_volume=100,
+    )
+    assert second["position_status"] == "closed"
+    assert second["remaining_position_quantity"] == 0
+    closed = connection.execute(
+        "SELECT status,exit_quantity,realized_pnl FROM fusion_paper_position WHERE position_id=?",
+        (entry["position_id"],)
+    ).fetchone()
+    assert closed[0] == "closed"
+    assert closed[1] == 20
+    assert closed[2] == pytest.approx(44.98)
+    assert connection.execute(
+        "SELECT COUNT(*) FROM fusion_paper_event WHERE event_type='exit'"
+    ).fetchone()[0] == 2
+
+
+def test_paper_exit_fill_rejects_revoked_approval(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    now = datetime.now(timezone.utc)
+    expiry = (now + timedelta(minutes=10)).isoformat()
+    fusion_live.approve_live_variant(
+        "sell-revoke", 1, "bull", "baseline", "balanced", {}, True,
+    )
+    buy = fusion_live.enqueue_paper_order(
+        "sell-revoke", 1, "123456", "bull", "baseline", now.isoformat(), expiry, 10,
+    )
+    volume = {"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"}
+    entry = fusion_live.apply_paper_fill(
+        buy["order_id"], (now+timedelta(minutes=1)).isoformat(), 100, 10,
+        volume_metadata=volume, bar_volume=100,
+    )
+    sell = fusion_live.enqueue_paper_exit_order(
+        entry["position_id"], (now+timedelta(minutes=2)).isoformat(), expiry,
+    )
+    fusion_live.approve_live_variant(
+        "sell-revoke", 1, "bull", "baseline", "balanced", {}, False,
+    )
+    with pytest.raises(ValueError, match="策略批准已撤销"):
+        fusion_live.apply_paper_exit_fill(
+            sell["order_id"], (now+timedelta(minutes=3)).isoformat(), 101, 10,
+            volume_metadata=volume, bar_volume=100,
         )
