@@ -45,6 +45,7 @@ GET /api/behavior/research/candidates 为每条规律返回 cross_bond_discovery
 | volume | volume_surge、volume_dry |
 | volatility | range_expand |
 | price_action | ret3_up、ret3_down |
+| stock_linkage | stock_rising、stock_falling、bond_outperforming_stock、bond_underperforming_stock、stock_bond_aligned_up、stock_bond_divergence |
 
 维度内部支持 all / any；维度之间默认 AND。required_dimensions 指定必须满足的维度；weights 与 min_score 提供额外加权门槛。权重仅影响综合分，不会覆盖 required dimension 的硬条件。
 
@@ -92,7 +93,7 @@ POST /api/strategy/fusion/run
 }
 ```
 
-接口只读取本地 5 分钟行情。它返回历史回测结果、成交明细、净值曲线和各维度触发次数。当前版本是单标的融合回测入口，尚未提供策略定义持久化、跨标的组合资金分配、正股联动特征和策略版本管理；不得将它描述为完整策略实验室。
+接口读取转债5分钟行情，并尝试读取对应正股5分钟行情；正股特征只按相同时间戳对齐，缺失时正股联动特征全部为 false（fail-closed）。它返回历史回测结果、成交明细、净值曲线、各维度触发次数和正股分钟数据可用性。当前版本是单标的融合回测入口，尚未提供策略定义持久化、跨标的组合资金分配、策略版本管理和完整滚动样本外实验；不得将它描述为完整策略实验室。
 
 ## 6. 验收与后续工作
 
