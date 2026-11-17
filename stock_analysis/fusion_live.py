@@ -27,6 +27,15 @@ CREATE INDEX IF NOT EXISTS idx_fusion_paper_code_time
   ON fusion_paper_event(code, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_fusion_paper_type_time
   ON fusion_paper_event(event_type, occurred_at);
+CREATE TABLE IF NOT EXISTS fusion_paper_position (
+  position_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
+  code TEXT NOT NULL, market_regime TEXT NOT NULL, variant_key TEXT NOT NULL,
+  entry_at TEXT NOT NULL, entry_price REAL NOT NULL, quantity INTEGER NOT NULL,
+  entry_fee REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open',
+  exit_at TEXT, exit_price REAL, exit_fee REAL, realized_pnl REAL
+);
+CREATE INDEX IF NOT EXISTS idx_fusion_paper_position_status
+  ON fusion_paper_position(status, code);
 CREATE TABLE IF NOT EXISTS fusion_live_approval (
   strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
   regime TEXT NOT NULL, variant_key TEXT NOT NULL,
@@ -209,3 +218,108 @@ def approve_live_variant(strategy_id: str, version: int, regime: str, variant_ke
     return {"strategy_id": strategy_id, "version": version, "regime": regime,
             "variant_key": variant_key, "risk_profile": risk_profile,
             "approved": bool(approved), "updated_at": now}
+
+
+
+def select_approved_variant(strategy_id: str, version: int, regime: str) -> dict | None:
+    """按策略版本和当前市场状态选择唯一已批准组合；无批准记录则返回None。"""
+    ensure_schema()
+    row = store.connect().execute(
+        "SELECT variant_key,risk_profile,evidence_json,updated_at FROM fusion_live_approval "
+        "WHERE strategy_id=? AND strategy_version=? AND regime=? AND approved=1",
+        (strategy_id, int(version), regime),
+    ).fetchone()
+    if not row:
+        return None
+    return {"variant_key": row[0], "risk_profile": row[1],
+            "evidence": json.loads(row[2]), "approved_at": row[3]}
+
+
+def open_paper_position(strategy_id: str, version: int, code: str, regime: str,
+                        variant_key: str, occurred_at: str, price: float,
+                        quantity: int, fee: float = 0.0) -> dict:
+    """按模拟成交价开仓；持仓以唯一position_id管理，不重复开同券同策略仓位。"""
+    ensure_schema()
+    price = _finite(price, "模拟成交价格", 0.01)
+    fee = _finite(fee, "入场费用")
+    quantity = int(quantity)
+    if quantity < 10 or quantity % 10:
+        raise ValueError("模拟成交数量必须是10张的整数倍")
+    if not strategy_id or version < 1 or not code or not regime or not variant_key:
+        raise ValueError("模拟持仓的策略、版本、代码、市场状态和组合不能为空")
+    conn = store.connect()
+    exists = conn.execute(
+        "SELECT position_id FROM fusion_paper_position WHERE strategy_id=? AND code=? AND status='open'",
+        (strategy_id, code),
+    ).fetchone()
+    if exists:
+        raise ValueError("该策略下该转债已有未平仓模拟持仓")
+    position_id = uuid.uuid4().hex
+    conn.execute("""INSERT INTO fusion_paper_position
+      (position_id,strategy_id,strategy_version,code,market_regime,variant_key,
+       entry_at,entry_price,quantity,entry_fee,status)
+      VALUES (?,?,?,?,?,?,?,?,?,?, 'open')""",
+      (position_id, strategy_id, version, code, regime, variant_key,
+       occurred_at, price, quantity, fee))
+    conn.commit()
+    record_paper_event({
+        "event_type": "entry", "code": code, "strategy_id": strategy_id,
+        "strategy_version": version, "occurred_at": occurred_at,
+        "market_regime": regime, "price": price, "quantity": quantity,
+        "amount": price * quantity, "reason": "模拟撮合入场",
+        "position_id": position_id, "fee": fee, "variant_key": variant_key,
+    })
+    return {"position_id": position_id, "status": "open", "quantity": quantity,
+            "entry_price": price, "entry_fee": fee}
+
+
+def close_paper_position(position_id: str, occurred_at: str, price: float,
+                         fee: float = 0.0, reason: str = "策略退出") -> dict:
+    """平仓并按费用后口径计算已实现盈亏。"""
+    ensure_schema()
+    price = _finite(price, "模拟退出价格", 0.01)
+    fee = _finite(fee, "退出费用")
+    conn = store.connect()
+    row = conn.execute(
+        "SELECT strategy_id,strategy_version,code,market_regime,entry_price,quantity,entry_fee "
+        "FROM fusion_paper_position WHERE position_id=? AND status='open'",
+        (position_id,),
+    ).fetchone()
+    if not row:
+        raise ValueError("模拟持仓不存在或已经平仓")
+    strategy_id, version, code, regime, entry_price, quantity, entry_fee = row
+    pnl = (price - float(entry_price)) * int(quantity) - float(entry_fee) - fee
+    changed = conn.execute("""UPDATE fusion_paper_position
+      SET status='closed',exit_at=?,exit_price=?,exit_fee=?,realized_pnl=?
+      WHERE position_id=? AND status='open'""",
+      (occurred_at, price, fee, pnl, position_id)).rowcount
+    if changed != 1:
+        raise ValueError("模拟持仓状态已变化，请刷新后重试")
+    conn.commit()
+    record_paper_event({
+        "event_type": "exit", "code": code, "strategy_id": strategy_id,
+        "strategy_version": version, "occurred_at": occurred_at,
+        "market_regime": regime, "price": price, "quantity": quantity,
+        "amount": price * quantity, "pnl": pnl, "reason": reason,
+        "position_id": position_id, "fee": fee,
+    })
+    return {"position_id": position_id, "status": "closed",
+            "realized_pnl": round(pnl, 2), "entry_price": entry_price,
+            "exit_price": price, "quantity": quantity}
+
+
+def list_paper_positions(strategy_id: str | None = None) -> dict:
+    ensure_schema()
+    sql = ("SELECT position_id,strategy_id,strategy_version,code,market_regime,variant_key,"
+           "entry_at,entry_price,quantity,entry_fee,status,exit_at,exit_price,exit_fee,realized_pnl "
+           "FROM fusion_paper_position")
+    args = ()
+    if strategy_id:
+        sql += " WHERE strategy_id=?"
+        args = (strategy_id,)
+    sql += " ORDER BY entry_at DESC LIMIT 500"
+    rows = store.connect().execute(sql, args).fetchall()
+    fields = ("position_id","strategy_id","strategy_version","code","market_regime","variant_key",
+              "entry_at","entry_price","quantity","entry_fee","status","exit_at","exit_price",
+              "exit_fee","realized_pnl")
+    return {"positions": [dict(zip(fields, row)) for row in rows]}
