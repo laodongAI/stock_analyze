@@ -616,6 +616,70 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
         return err("融合组合回测失败，详情见服务端日志", 500)
 
 
+@bp.post("/api/strategy/fusion/walk-forward")
+def strategy_fusion_walk_forward(body: dict = Body(default={})):
+    """对已保存且冻结的融合策略执行滚动样本外组合验证。"""
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    strategy_id = str(body.get("strategy_id", "")).strip()
+    try:
+        version = body.get("version")
+        definition = store.get_fusion_strategy(strategy_id, int(version) if version is not None else None)
+        if not definition:
+            return err("未找到指定融合策略版本")
+        codes, message = _parse_codes(body.get("codes", []), max_n=10)
+        if message:
+            return err(message)
+        if len(codes) < 2:
+            return err("滚动样本外验证至少选择2只可转债")
+        execution = definition["execution"]
+        dfs, stock_dfs, skipped = {}, {}, []
+        for code in codes:
+            try:
+                df = fetch_bond_kline(code, "5")
+                if df is None or len(df) < 60:
+                    skipped.append(f"{code}:5分钟数据不足60根")
+                    continue
+                dfs[code] = df
+                stock_df = None
+                try:
+                    stock_code = bond_stock_mapping(code).get("stock_code")
+                    if stock_code:
+                        stock_df = fetch_stock_kline(stock_code, "5")
+                except Exception:
+                    log.exception("滚动验证读取正股行情失败 code=%s", code)
+                stock_dfs[code] = stock_df
+            except Exception as exc:
+                log.warning("滚动验证读取转债行情失败 code=%s error=%s", code, exc)
+                skipped.append(f"{code}:行情读取失败")
+        if len(dfs) < 2:
+            return err(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
+        result = strategy_fusion.run_fusion_portfolio_walk_forward(
+            dfs, stock_dfs, list(dfs), definition["config"],
+            cash=float(body.get("cash", execution["cash"])),
+            stop_loss=float(execution["stop_loss"]),
+            take_profit=float(execution["take_profit"]),
+            max_hold_bars=int(execution["max_hold_bars"]),
+            intraday_only=bool(execution.get("intraday_only", True)),
+            n_splits=int(body.get("n_splits", 4)),
+            initial_history_ratio=float(body.get("initial_history_ratio", 0.5)),
+            max_positions=int(body.get("max_positions", 5)),
+            max_position_pct=float(body.get("max_position_pct", 0.2)),
+            max_total_exposure=float(body.get("max_total_exposure", 0.95)),
+        )
+        result.update({
+            "strategy_id": strategy_id, "strategy_version": definition["version"],
+            "strategy_name": definition["name"], "codes": list(dfs),
+            "skipped": skipped,
+        })
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"融合策略滚动验证参数不合法：{exc}")
+    except Exception:
+        log.exception("融合策略滚动验证失败 strategy_id=%s", strategy_id)
+        return err("融合策略滚动验证失败，详情见服务端日志", 500)
+
+
 @bp.post("/api/strategy/optimize")
 def strategy_optimize(body: dict = Body(default={})):
     """自动优化：网格/随机搜索 + 样本外验证 + 过拟合护栏（结果落库）。"""
