@@ -876,6 +876,26 @@ def behavior_research_start(body: dict = Body(default={})):
         return err("启动全市场扫描失败，详情见服务端日志", 500)
 
 
+@bp.post("/api/behavior/research/validate")
+def behavior_research_validate(body: dict = Body(default={})):
+    """对单券候选规律执行带成本假设的时间外验证；通过后仍需跨券复现。"""
+    try:
+        code = str(body.get("code", "")).strip()
+        e = code_error(code)
+        if e:
+            return err(e)
+        pattern_key = str(body.get("pattern_key", "")).strip()
+        cost_bps = float(body.get("round_trip_cost_bps", 30))
+        if not 0 <= cost_bps <= 500:
+            return err("往返成本假设需在0~500 bps之间")
+        return behavior_research.validate_bond_candidate(code, pattern_key, cost_bps)
+    except ValueError as exc:
+        return err(f"规律验证参数不合法：{exc}")
+    except Exception:
+        log.exception("候选规律样本外验证失败")
+        return err("候选规律验证失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/behavior/research/candidates")
 def behavior_research_candidates(limit: int = Query(default=100, ge=1, le=500)):
     """最近发现的个券候选规律列表。"""
