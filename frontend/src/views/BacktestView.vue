@@ -81,8 +81,8 @@ interface PortfolioResult {
 const portfolioResult = ref<PortfolioResult | null>(null);
 
 async function runPortfolio() {
-  const codes = portfolioCodes.value.split(/[,，\\s]+/).filter(Boolean);
-  if (codes.length < 2 || codes.length > 20 || codes.some(c => !/^\\d{6}$/.test(c))) {
+  const codes = portfolioCodes.value.split(/[,，\s]+/).filter(Boolean);
+  if (codes.length < 2 || codes.length > 20 || codes.some(c => !/^\d{6}$/.test(c))) {
     ElMessage.warning("请输入 2~20 个有效的六位转债代码，以逗号或空格分隔");
     return;
   }
@@ -144,8 +144,8 @@ async function runDaytrade() {
 function selectStrategy(row: StrategyMeta) { selectedStrategy.value = row.key; }
 
 function validStrategyCodes(): string[] | null {
-  const codes = strategyCodes.value.split(/[,，\\s]+/).filter(Boolean);
-  if (!codes.length || codes.length > 10 || codes.some(c => !/^\\d{6}$/.test(c))) {
+  const codes = strategyCodes.value.split(/[,，\s]+/).filter(Boolean);
+  if (!codes.length || codes.length > 10 || codes.some(c => !/^\d{6}$/.test(c))) {
     ElMessage.warning("请输入 1~10 只有效的六位转债代码，以逗号或空格分隔");
     return null;
   }
