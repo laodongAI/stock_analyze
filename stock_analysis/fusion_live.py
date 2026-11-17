@@ -98,9 +98,10 @@ def ensure_schema() -> None:
     position_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_position)")}
     if "exit_quantity" not in position_columns:
         conn.execute("ALTER TABLE fusion_paper_position ADD COLUMN exit_quantity INTEGER NOT NULL DEFAULT 0")
-        # 历史直接平仓记录没有卖出数量列，按原持仓数量回填；不改写历史盈亏。
-        conn.execute("""UPDATE fusion_paper_position SET exit_quantity=quantity
-                        WHERE status='closed' AND exit_quantity=0""")
+    # 历史直接平仓记录没有卖出数量列；兼容列已迁移但旧行尚未回填的中间版本。
+    # closed 且 exit_quantity=0 不可能是有效的部分卖出记录，按原数量回填，不改写历史盈亏。
+    conn.execute("""UPDATE fusion_paper_position SET exit_quantity=quantity
+                    WHERE status='closed' AND exit_quantity=0 AND quantity>0""")
     conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_order_signal_key
         ON fusion_paper_order(signal_key) WHERE signal_key IS NOT NULL""")
     conn.commit()
@@ -560,6 +561,19 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
             (order_id,strategy_id,int(version),code,regime,variant_key,
              signal_ts.isoformat(),expiry_ts.isoformat(),qty,position_id,signal_key,
              "SELL",now,now),
+        )
+        event_id = uuid.uuid4().hex
+        event = {"event_type":"signal","code":code,"strategy_id":strategy_id,
+                 "strategy_version":int(version),"occurred_at":signal_ts.isoformat(),
+                 "market_regime":regime,"reason":reason,"position_id":position_id,
+                 "order_id":order_id,"side":"SELL","quantity":qty,"variant_key":variant_key}
+        conn.execute(
+            """INSERT INTO fusion_paper_event
+               (event_id,event_type,code,strategy_id,strategy_version,occurred_at,
+                market_regime,quantity,reason,payload_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (event_id,"signal",code,strategy_id,int(version),signal_ts.isoformat(),
+             regime,qty,reason,json.dumps(event,ensure_ascii=False)),
         )
         conn.commit()
         return {"order_id": order_id, "position_id": position_id, "side": "SELL",

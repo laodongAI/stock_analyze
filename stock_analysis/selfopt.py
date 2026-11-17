@@ -233,11 +233,6 @@ _thread_lock = threading.Lock()
 def start_review_thread():
     """每日收盘后自动复盘线程（幂等）：到点评估当日，落账本并重评分。"""
     global _thread
-    with _thread_lock:
-        if _thread is not None and _thread.is_alive():
-            return False
-        _stop_event.clear()
-
     def _loop():
         while not _stop_event.is_set():
             try:
@@ -262,8 +257,12 @@ def start_review_thread():
                 if _stop_event.wait(600):
                     break
 
-    _thread = threading.Thread(target=_loop, daemon=True, name="selfopt")
-    _thread.start()
+    with _thread_lock:
+        if _thread is not None and _thread.is_alive():
+            return False
+        _stop_event.clear()
+        _thread = threading.Thread(target=_loop, daemon=True, name="selfopt")
+        _thread.start()
     log.info("策略自我优化线程已启动（每日 %02d:%02d 收盘复盘，滚动 %d 日评分）",
              *REVIEW_AT, EVAL_WINDOW)
     return True
@@ -271,8 +270,9 @@ def start_review_thread():
 
 def stop_review_thread(timeout: float = 10.0) -> bool:
     global _thread
-    _stop_event.set()
-    thread = _thread
+    with _thread_lock:
+        _stop_event.set()
+        thread = _thread
     if thread is None:
         return True
     thread.join(max(0.0, float(timeout)))
