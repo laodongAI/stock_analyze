@@ -13,7 +13,7 @@ from ..helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
 from ..responses import err
 from stock_analysis import behavior, macro, selfopt, strategy_lab, store
 from stock_analysis import strategy_fusion
-from stock_analysis import fusion_live
+from stock_analysis import fusion_live, fusion_paper_engine
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -1107,6 +1107,12 @@ def strategy_fusion_paper_event(body: dict = Body(...)):
         return fusion_live.record_paper_event(body)
     except (TypeError, ValueError) as exc:
         return err(f"模拟交易事件参数不合法：{exc}")
+
+
+@bp.get("/api/strategy/fusion/paper/engine/status")
+def strategy_fusion_paper_engine_status():
+    """模拟扫描/撮合引擎状态；包含最近扫描、撮合统计与错误信息。"""
+    return fusion_paper_engine.paper_engine.status()
 
 
 @bp.get("/api/strategy/fusion/paper/summary")
