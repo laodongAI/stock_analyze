@@ -180,7 +180,7 @@ def save_terms_one(code: str, data: dict):
             (code, now, *values))
 
 
-def sync_all(max_count: int | None = None) -> dict:
+def sync_all(max_count: int | None = None, stop_event=None) -> dict:
     """全市场条款同步（逐只限速）。幂等：当天已同步直接跳过（除非 force）。
 
     参数:
@@ -193,6 +193,8 @@ def sync_all(max_count: int | None = None) -> dict:
         codes = codes[:max_count]
     total, done, failed = len(codes), 0, 0
     for i, code in enumerate(codes):
+        if stop_event is not None and stop_event.is_set():
+            break
         try:
             data = fetch_terms_one(str(code))
             if data:
@@ -205,29 +207,37 @@ def sync_all(max_count: int | None = None) -> dict:
             log.warning("条款同步失败 %s（%d/%d）：%s", code, i + 1, total, exc)
         if (i + 1) % 50 == 0:
             log.info("条款同步进度：%d/%d（失败 %d）", i + 1, total, failed)
-        time.sleep(FETCH_INTERVAL)
-    if total and failed < total:
+        if stop_event is not None:
+            if stop_event.wait(FETCH_INTERVAL):
+                break
+        else:
+            time.sleep(FETCH_INTERVAL)
+    if total and failed < total and not (stop_event and stop_event.is_set()):
         store.mark_fetched("bond_terms")
     log.info("条款同步完成：%d 成功 / %d 失败 / 共 %d", done, failed, total)
     return {"ok": failed < total, "total": total, "done": done, "failed": failed}
 
 
 _thread = None
+_stop_event = threading.Event()
+_thread_lock = threading.Lock()
 
 
 def start_sync_thread():
     """启动条款每日同步线程（幂等；表空时启动即拉，此后每日一次）。"""
     global _thread
-    if _thread is not None and _thread.is_alive():
-        return
+    with _thread_lock:
+        if _thread is not None and _thread.is_alive():
+            return False
+        _stop_event.clear()
 
     def _loop():
-        while True:
+        while not _stop_event.is_set():
             try:
                 with _db() as c:
                     n = c.execute("SELECT COUNT(*) FROM bond_terms").fetchone()[0]
                 if n == 0 or not store.fetched_today("bond_terms"):
-                    sync_all()
+                    sync_all(stop_event=_stop_event)
             except Exception:
                 log.exception("条款同步线程异常（次日重试）")
             # 转债档案库每日同步（用户 2026-11-17：静态层批量+增量，先于行业同步——
@@ -249,11 +259,26 @@ def start_sync_thread():
                     log.info("行业映射同步完成，新增 %s 条", n2)
             except Exception:
                 log.debug("行业映射同步失败（下小时重试）")
-            time.sleep(3600)
+            if _stop_event.wait(3600):
+                break
 
     _thread = threading.Thread(target=_loop, daemon=True, name="terms-sync")
     _thread.start()
     log.info("条款同步线程已启动")
+    return True
+
+
+def stop_sync_thread(timeout: float = 10.0) -> bool:
+    global _thread
+    _stop_event.set()
+    thread = _thread
+    if thread is None:
+        return True
+    thread.join(max(0.0, float(timeout)))
+    stopped = not thread.is_alive()
+    if stopped:
+        _thread = None
+    return stopped
 
 
 def latest_terms() -> list:
