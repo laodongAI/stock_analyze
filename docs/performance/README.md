@@ -24,6 +24,7 @@ cd ..
 ## 2. SQLite 查询计划与真实落库诊断
 
 ```powershell
+New-Item -ItemType Directory -Force logs | Out-Null
 python scripts/diagnose_market_tick.py --skip-count > logs/performance-db.json
 ```
 
@@ -102,7 +103,7 @@ $env:ENABLE_INCREMENTAL_CHART_INDICATORS = "1"
 Remove-Item Env:ENABLE_INCREMENTAL_CHART_INDICATORS -ErrorAction SilentlyContinue
 ```
 
-上线前至少对比 500、1000、5000 根数据；如果增量中位耗时没有稳定优于全量，保持关闭。启用后继续观察 `incremental_indicators` 中的 `append`、`replace`、`fallback` 和 `hit` 计数。
+上线前至少对比 500、1000、5000 根数据；如果增量中位耗时没有稳定达到全量的 1.2 倍以上，保持关闭。启用后继续观察 `incremental_indicators` 中的 `append`、`replace`、`fallback` 和 `hit` 计数。
 
 ## 6. 性能数据解读
 
