@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 import pytest
 
@@ -186,15 +186,15 @@ def test_paper_order_requires_approval_and_only_fills_after_signal(monkeypatch):
     )
     with pytest.raises(ValueError, match="严格晚于信号bar"):
         fusion_live.apply_paper_fill(order["order_id"], signal_at, 100, 10)
-    later = (now.replace(microsecond=0) + __import__("datetime").timedelta(minutes=1)).isoformat()
+    later = (now.replace(microsecond=0) + timedelta(minutes=1)).isoformat()
     partial = fusion_live.apply_paper_fill(order["order_id"], later, 100.2, 10, 1.0, 0.001)
     assert partial["status"] == "pending"
     assert partial["remaining_quantity"] == 10
-    complete = fusion_live.apply_paper_fill(order["order_id"], later + "1", 100.3, 10)
+    complete = fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=1)).isoformat(), 100.3, 10)
     assert complete["status"] == "filled"
     assert complete["filled_quantity"] == 20
     with pytest.raises(ValueError, match="已完成"):
-        fusion_live.apply_paper_fill(order["order_id"], later + "2", 100.4, 10)
+        fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=2)).isoformat(), 100.4, 10)
 
 
 def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch):
@@ -214,7 +214,7 @@ def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch
     order = fusion_live.enqueue_paper_order(
         "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 10,
     )
-    later = (now + __import__("datetime").timedelta(minutes=1)).isoformat()
+    later = (now + timedelta(minutes=1)).isoformat()
     fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
     with pytest.raises(ValueError, match="已完成"):
         fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
