@@ -65,7 +65,7 @@ GET /api/behavior/research/candidates 为每条规律返回 cross_bond_discovery
 }
 ```
 
-## 5. 融合回测 API
+## 5. 单券融合回测 API
 
 POST /api/strategy/fusion/run
 
@@ -95,7 +95,38 @@ POST /api/strategy/fusion/run
 
 接口读取转债5分钟行情，并尝试读取对应正股5分钟行情；正股特征只按相同时间戳对齐，缺失时正股联动特征全部为 false（fail-closed）。它返回历史回测结果、成交明细、净值曲线、各维度触发次数和正股分钟数据可用性。当前版本是单标的融合回测入口，尚未提供策略定义持久化、跨标的组合资金分配、策略版本管理和完整滚动样本外实验；不得将它描述为完整策略实验室。
 
-## 6. 验收与后续工作
+## 6. 策略版本与多转债共享资金组合
+
+### 策略定义持久化
+
+- `GET /api/strategy/fusion/definitions`：列出每个策略的最新版本。
+- `GET /api/strategy/fusion/definitions/{strategy_id}?version=N`：读取指定版本；不传版本读取最新版本。
+- `POST /api/strategy/fusion/save`：创建策略或追加一个不可变版本。每次保存保留旧版本，不覆盖历史定义。
+- 版本记录包含策略名称、说明、融合条件、维度权重、评分门槛、退出条件、资金、止损止盈、最长持有bar和执行口径。
+
+### 共享资金组合回测
+
+`POST /api/strategy/fusion/portfolio/run` 请求：
+
+```json
+{
+  "strategy_id": "已保存的策略ID",
+  "version": 1,
+  "codes": ["110001", "110002"],
+  "cash": 100000,
+  "max_positions": 5,
+  "max_position_pct": 0.2,
+  "max_total_exposure": 0.95
+}
+```
+
+组合引擎复用现有 `stock_analysis.portfolio.run_portfolio`，不是把单券收益率相加。全部标的共享同一个现金余额和持仓账本；同时刻的入场信号按成交量强度降序、代码升序分配资金，保证排序可复现；受最大持仓数、单券仓位和总仓位约束。卖出释放的现金可被后续信号使用。退出信号在收盘确认，下一可执行bar开盘执行；止损、止盈、最长持有bar和已有可交易性检查仍在组合执行层处理。
+
+组合结果包括净值、组合绩效、逐券已实现盈亏、交易明细、拒绝入场次数和未平仓持仓。每券收益贡献以初始组合资金为分母，不能把它解释为该券独立账户收益。
+
+组合回测首版限制为最多10只转债，且每只至少60根本地5分钟bar。正股联动仍使用严格时间戳匹配；缺失数据时相应入场条件不成立。
+
+## 7. 验收与后续工作
 
 先执行：
 
