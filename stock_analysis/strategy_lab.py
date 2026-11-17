@@ -262,7 +262,12 @@ def _build_daily_breakout(df: pd.DataFrame, params: dict, ctx: dict | None) -> d
     entry = (df["close"] > prior_high) & (df["volume"] >= vol_mult * avg_vol)
     prior_low = df["low"].rolling(exit_low, min_periods=2).min().shift(1)
     exit_sig = df["close"] < prior_low
-    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False)}
+    # 日线信号在收盘后确认，可使用当日宏观快照；risk_off/极端波动/指数破位时关闭新开仓。
+    mac = _macro_series((ctx or {}).get("macro"), df)
+    entry = entry & mac["available"] & ~mac["risk_off"] & ~mac["vol_extreme"] & ~mac["vol_break"]
+    exit_sig = exit_sig | mac["risk_off"] | mac["vol_break"]
+    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False),
+            "position_frac": mac["position_mult"]}
 
 
 def _build_swing_low(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
@@ -484,6 +489,7 @@ STRATEGIES: dict[str, StrategySpec] = {
             "max_hold_bars": ParamSpec((3, 5, 10), 5, "最长持有（日）"),
         },
         min_trades=5,
+        needs_macro=True,
     ),
     "macro_regime_hold": StrategySpec(
         key="macro_regime_hold",
