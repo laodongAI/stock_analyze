@@ -165,3 +165,56 @@ def test_paper_open_cannot_bypass_approval_gate(monkeypatch):
             "demo", 1, "123456", "bull", "baseline",
             datetime.now(timezone.utc).isoformat(), 100, 10,
         )
+
+
+def test_paper_order_requires_approval_and_only_fills_after_signal(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    now = datetime.now(timezone.utc)
+    signal_at = now.isoformat()
+    expiry = (now.replace(year=now.year + 1)).isoformat()
+    with pytest.raises(ValueError, match="未获批准"):
+        fusion_live.enqueue_paper_order(
+            "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 20,
+        )
+    fusion_live.approve_live_variant(
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+    )
+    order = fusion_live.enqueue_paper_order(
+        "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 20,
+    )
+    with pytest.raises(ValueError, match="严格晚于信号bar"):
+        fusion_live.apply_paper_fill(order["order_id"], signal_at, 100, 10)
+    later = (now.replace(microsecond=0) + __import__("datetime").timedelta(minutes=1)).isoformat()
+    partial = fusion_live.apply_paper_fill(order["order_id"], later, 100.2, 10, 1.0, 0.001)
+    assert partial["status"] == "pending"
+    assert partial["remaining_quantity"] == 10
+    complete = fusion_live.apply_paper_fill(order["order_id"], later + "1", 100.3, 10)
+    assert complete["status"] == "filled"
+    assert complete["filled_quantity"] == 20
+    with pytest.raises(ValueError, match="已完成"):
+        fusion_live.apply_paper_fill(order["order_id"], later + "2", 100.4, 10)
+
+
+def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    now = datetime.now(timezone.utc)
+    signal_at = now.isoformat()
+    expiry = (now.replace(year=now.year + 1)).isoformat()
+    fusion_live.approve_live_variant(
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+    )
+    with pytest.raises(ValueError, match="整数倍"):
+        fusion_live.enqueue_paper_order(
+            "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 15,
+        )
+    order = fusion_live.enqueue_paper_order(
+        "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 10,
+    )
+    later = (now + __import__("datetime").timedelta(minutes=1)).isoformat()
+    fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
+    with pytest.raises(ValueError, match="已完成"):
+        fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
