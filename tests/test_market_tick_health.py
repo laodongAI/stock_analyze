@@ -7,15 +7,14 @@ from stock_analysis import store
 
 def test_market_tick_health_reads_database_not_sync_state(tmp_path, monkeypatch):
     db = tmp_path / "health.db"
-    monkeypatch.setattr(store, "DB_PATH", str(db))
-    store._local.conn = None
-    conn = store.connect()
-    conn.executescript("""
+    conn = sqlite3.connect(db)
+    conn.execute("""
         CREATE TABLE market_tick(
             ts TEXT NOT NULL, code TEXT NOT NULL, price REAL,
             PRIMARY KEY(ts, code)
-        );
+        )
     """)
+    monkeypatch.setattr(store, "_conn", lambda: conn)
     latest = (datetime.now() - timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
     recent = (datetime.now() - timedelta(minutes=25)).strftime("%Y-%m-%d %H:%M:%S")
     conn.executemany(
@@ -35,18 +34,16 @@ def test_market_tick_health_reads_database_not_sync_state(tmp_path, monkeypatch)
     assert 0 <= result["latest_age_seconds"] < 180
 
     conn.close()
-    store._local.conn = None
 
 
 def test_market_tick_health_handles_missing_table(tmp_path, monkeypatch):
     db = tmp_path / "missing.db"
-    monkeypatch.setattr(store, "DB_PATH", str(db))
-    store._local.conn = None
-    store.connect()
+    conn = sqlite3.connect(db)
+    monkeypatch.setattr(store, "_conn", lambda: conn)
 
     result = store.market_tick_health()
 
     assert result["available"] is False
     assert "does not exist" in result["reason"]
-    store._local.conn.close()
+    conn.close()
     store._local.conn = None
