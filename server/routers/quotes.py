@@ -19,6 +19,7 @@ from ..helpers import (chart_pool, chart_payload, chart_tail, code_error,
 from ..responses import err
 from ..state import engine
 from stock_analysis import alerts as alerts_mod
+from stock_analysis import behavior_research
 from stock_analysis import macro, opening, selfopt, store, t0, terms
 from stock_analysis.bond_risk import analyze_bond_risk
 # 注：fetch_bond_kline/fetch_stock_spot 由使用它们的函数内部延迟导入
@@ -747,12 +748,63 @@ def macro_select(body: dict = Body(default={})):
         out = macro.select_bonds(top_n=top_n, profile=profile)
         if out.get("error"):
             return err(out.get("error"))
+        # 记录点时选券快照；盘中与收盘后分别留档，首次观测不被后续刷新覆盖。
+        now = datetime.now()
+        phase = "post_close" if now.hour * 100 + now.minute >= 1500 else "intraday"
+        try:
+            source_age = store.snapshot_age("bond_comparison")
+            if source_age is None or source_age > 36 * 3600:
+                out["history_snapshot"] = {
+                    "persisted": False,
+                    "note": "比价表历史沉淀不存在或超过36小时，本次结果不写入历史，避免陈旧行情污染回放",
+                }
+            else:
+                saved = store.save_selection_snapshot(
+                    snapshot_date=now.strftime("%Y-%m-%d"), profile=profile,
+                    capture_phase=phase, captured_at=now.isoformat(timespec="seconds"),
+                    source_as_of=out.get("as_of"), macro=out.get("macro") or {},
+                    weights=out.get("weights") or {}, rows=out.get("rows") or [],
+                )
+                out["history_snapshot"] = {
+                    "persisted": True, "new": saved, "date": now.strftime("%Y-%m-%d"),
+                    "phase": phase,
+                    "note": (("收盘后首次观测快照" if phase == "post_close"
+                              else "盘中首次观测快照；不等同于收盘选券结果")
+                             if saved else "该日期与模式的首次快照已存在，本次刷新不会覆盖历史记录"),
+                }
+        except Exception:
+            log.exception("选券结果已生成，但历史快照保存失败")
+            out["history_snapshot"] = {"persisted": False, "note": "历史快照保存失败"}
         return out
     except ValueError as exc:
         return err(f"参数不合法：{exc}")
     except Exception:
         log.exception("宏观选券失败")
         return err("宏观选券失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/macro/select/history")
+def macro_select_history(
+    start_date: str | None = Query(default=None),
+    end_date: str | None = Query(default=None),
+    profile: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    """读取历史选券快照；仅返回已持久化记录，不回算或伪造历史行情。"""
+    try:
+        if start_date and end_date and start_date > end_date:
+            return err("开始日期不能晚于结束日期")
+        if profile:
+            profile = profile.strip().lower()
+            if profile not in ("adaptive", "value", "defensive", "momentum"):
+                return err("选券模式仅支持 adaptive/value/defensive/momentum")
+        rows = store.list_selection_snapshots(
+            start_date=start_date, end_date=end_date, profile=profile, limit=limit)
+        return {"count": len(rows), "items": rows,
+                "note": "历史快照只代表当时实际保存的观测结果；缺少快照的日期不会用当前行情补造。"}
+    except Exception:
+        log.exception("读取历史选券快照失败")
+        return err("读取历史选券快照失败，详情见服务端日志", 500)
 
 
 @bp.get("/api/bond_risk")
@@ -796,3 +848,89 @@ def bond_risk(code: str = Query(...)):
     except Exception:
         log.exception("可转债风险分析失败 code=%s", code)
         return err("风险分析暂不可用，请检查行情与条款数据；详情见服务端日志", 503)
+
+
+
+@bp.get("/api/behavior/research/status")
+def behavior_research_status():
+    """个券波动画像与自主规律发现覆盖状态；只统计本地已有数据。"""
+    try:
+        return behavior_research.research_status()
+    except Exception:
+        log.exception("读取波动规律研究状态失败")
+        return err("读取波动规律研究状态失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/behavior/research/start")
+def behavior_research_start(body: dict = Body(default={})):
+    """启动后台全市场个券画像和候选规律扫描。"""
+    try:
+        batch_size = int(body.get("batch_size", 100))
+        if not 10 <= batch_size <= 200:
+            return err("batch_size需在10~200之间")
+        return behavior_research.start_universe_scan(batch_size=batch_size)
+    except ValueError as exc:
+        return err(f"扫描参数不合法：{exc}")
+    except Exception:
+        log.exception("启动全市场波动规律扫描失败")
+        return err("启动全市场扫描失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/behavior/research/validate")
+def behavior_research_validate(body: dict = Body(default={})):
+    """对单券候选规律执行带成本假设的时间外验证；通过后仍需跨券复现。"""
+    try:
+        code = str(body.get("code", "")).strip()
+        e = code_error(code)
+        if e:
+            return err(e)
+        pattern_key = str(body.get("pattern_key", "")).strip()
+        cost_bps = float(body.get("round_trip_cost_bps", 30))
+        if not 0 <= cost_bps <= 500:
+            return err("往返成本假设需在0~500 bps之间")
+        return behavior_research.validate_bond_candidate(code, pattern_key, cost_bps)
+    except ValueError as exc:
+        return err(f"规律验证参数不合法：{exc}")
+    except Exception:
+        log.exception("候选规律样本外验证失败")
+        return err("候选规律验证失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/behavior/research/candidates")
+def behavior_research_candidates(limit: int = Query(default=100, ge=1, le=500)):
+    """最近发现的个券候选规律列表。"""
+    try:
+        return {"items": behavior_research.list_research_candidates(limit=limit)}
+    except Exception:
+        log.exception("读取候选规律列表失败")
+        return err("读取候选规律列表失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/behavior/research/scan")
+def behavior_research_scan(body: dict = Body(default={})):
+    """按分页扫描本地已沉淀的全市场转债5分钟数据，不触发外部行情抓取。"""
+    try:
+        limit = int(body.get("limit", 100))
+        offset = int(body.get("offset", 0))
+        if not 1 <= limit <= 300 or offset < 0:
+            return err("limit需在1~300之间，offset不能为负数")
+        return behavior_research.scan_bond_universe(limit=limit, offset=offset)
+    except ValueError as exc:
+        return err(f"扫描参数不合法：{exc}")
+    except Exception:
+        log.exception("扫描可转债波动规律失败")
+        return err("扫描可转债波动规律失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/behavior/research/bond/{code}")
+def behavior_research_bond(code: str):
+    """读取单只转债最近画像和自动发现的候选规律。"""
+    code = str(code).strip()
+    e = code_error(code)
+    if e:
+        return err(e)
+    try:
+        return behavior_research.get_bond_behavior(code)
+    except Exception:
+        log.exception("读取单券波动画像失败：%s", code)
+        return err("读取单券波动画像失败，详情见服务端日志", 500)

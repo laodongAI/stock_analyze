@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Query
 from ..helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
                        QUAD_PERIODS, _CODE_RE)
 from ..responses import err
-from stock_analysis import macro, selfopt, strategy_lab
+from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -459,6 +459,46 @@ def strategy_optimize(body: dict = Body(default={})):
         return err("策略优化失败，详情见服务端日志", 500)
 
 
+@bp.post("/api/strategy/walk-forward")
+def strategy_walk_forward(body: dict = Body(default={})):
+    """滚动样本外验证：每个窗口只用历史训练段选参，再评估下一段。"""
+    try:
+        key = str(body.get("strategy", "")).strip()
+        if key not in strategy_lab.STRATEGIES:
+            return err(f"未知策略：{key or '（空）'}")
+        spec = strategy_lab.STRATEGIES[key]
+        if not spec.optimizable or spec.kind != "trade":
+            return err(f"{spec.name} 不支持交易类 Walk-forward")
+        codes, e = _parse_codes(body.get("codes", ""), max_n=6)
+        if e:
+            return err(e)
+        cash = float(body.get("cash", 100000))
+        n_splits = int(body.get("n_splits", 4))
+        initial_train_ratio = float(body.get("initial_train_ratio", 0.5))
+        max_evals = max(10, min(int(body.get("max_evals", 20)), 60))
+        if cash < 1000:
+            return err("资金需 >= 1000")
+        if not 2 <= n_splits <= 8:
+            return err("滚动窗口数需在2~8之间")
+        if not 0.4 <= initial_train_ratio <= 0.8:
+            return err("初始训练占比需在0.4~0.8之间")
+        dfs, skipped = _load_strategy_dfs(spec, codes)
+        if not dfs:
+            return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
+        ctx_map = _strategy_ctx_map(
+            spec, list(dfs), need_stock=(key in ("t0_turn", "daily_vol_breakout")))
+        out = strategy_lab.walk_forward_spec(
+            key, dfs, cash=cash, ctx_map=ctx_map, max_evals=max_evals,
+            n_splits=n_splits, initial_train_ratio=initial_train_ratio)
+        out["skipped"] = skipped
+        return out
+    except ValueError as exc:
+        return err(f"参数不合法：{exc}")
+    except Exception:
+        log.exception("Walk-forward 验证失败")
+        return err("Walk-forward 验证失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/strategy/history")
 def strategy_history(limit: int = Query(default=20)):
     """最近的自动优化记录（推荐参数 vs 当前参数 + 护栏结论）。"""
@@ -475,3 +515,9 @@ def pd_timestamp(day: str):
 def pd_isna(v):
     import pandas as pd
     return pd.isna(v)
+
+
+@bp.get("/api/behavior/rules")
+def behavior_rules():
+    """返回系统内置波动规律定义及证据状态；不伪造个券画像或实时匹配结果。"""
+    return behavior.registry_payload()

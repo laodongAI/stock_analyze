@@ -252,14 +252,53 @@ function sendSelectionToBacktest() {
 const selectionLoading = ref(false);
 const selectionAsOf = ref("");
 const selectionMacro = ref<{ trend?: string; position_mult?: number; vol_zone?: string } | null>(null);
+interface SelectionHistoryItem {
+  snapshot_date: string; profile: string; capture_phase: "intraday" | "post_close";
+  captured_at: string; source_as_of: string | null; macro: SelectionResponseMacro;
+  weights: Record<string, number>; rows: SelectionRow[];
+}
+const selectionHistory = ref<SelectionHistoryItem[]>([]);
+const selectionHistoryLoading = ref(false);
+const selectionSnapshotNote = ref("");
+const selectionSnapshotNoteType = ref<"info" | "warning">("info");
+async function loadSelectionHistory() {
+  selectionHistoryLoading.value = true;
+  try {
+    const qs = new URLSearchParams({ profile: selectionProfile.value, limit: "30" });
+    const d = await apiGet<{ items: SelectionHistoryItem[] }>(`/api/macro/select/history?${qs}`);
+    selectionHistory.value = d.items || [];
+  } catch (e) {
+    ElMessage.warning("历史选券快照读取失败：" + (e as Error).message);
+  } finally { selectionHistoryLoading.value = false; }
+}
+function viewSelectionSnapshot(item: SelectionHistoryItem) {
+  selectionRows.value = item.rows || [];
+  selectionAsOf.value = item.source_as_of || item.snapshot_date;
+  selectionMacro.value = item.macro || null;
+  selectionSnapshotNote.value = `正在回看 ${item.snapshot_date} ${item.capture_phase === "post_close" ? "收盘后" : "盘中"}首次保存的候选池；这不是当前行情。`;
+  selectionSnapshotNoteType.value = "info";
+  selectionSelectedCodes.value = [];
+}
 async function loadSelection() {
   selectionLoading.value = true;
+  selectionSnapshotNote.value = "";
+  selectionSnapshotNoteType.value = "info";
   try {
-    const d = await apiPost<{ rows: SelectionRow[]; as_of: string; macro: SelectionResponseMacro }>(
-      "/api/macro/select", { top_n: 30, profile: selectionProfile.value });
+    const d = await apiPost<{
+      rows: SelectionRow[]; as_of: string; macro: SelectionResponseMacro;
+      history_snapshot?: { persisted: boolean; new?: boolean; date?: string; phase?: string; note?: string };
+    }>("/api/macro/select", { top_n: 30, profile: selectionProfile.value });
     selectionRows.value = d.rows || [];
     selectionAsOf.value = d.as_of || "";
     selectionMacro.value = d.macro || null;
+    if (d.history_snapshot) {
+      selectionSnapshotNote.value = d.history_snapshot.note || "";
+      if (!d.history_snapshot.persisted) {
+        selectionSnapshotNote.value = d.history_snapshot.note || "本次候选池未成功保存历史快照。";
+        selectionSnapshotNoteType.value = "warning";
+      }
+    }
+    await loadSelectionHistory();
   } catch (e) {
     ElMessage.error((e as Error).message);
     selectionRows.value = [];
@@ -521,6 +560,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       </div>
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
         title="选券排名只用于建立研究候选池，不是买入信号。实际入场还需日线结构、量能、正股联动和分钟级峰谷确认；数据覆盖率低的标的应谨慎复核。" />
+      <el-alert v-if="selectionSnapshotNote" :type="selectionSnapshotNoteType" :closable="false"
+        style="margin-bottom:8px" :title="selectionSnapshotNote" />
       <el-table :data="selectionRows" size="small" v-loading="selectionLoading"
                 row-key="code" @selection-change="onSelectionChange"
                 @row-click="(b: SelectionRow) => openSideChart(b.code)">
@@ -552,6 +593,26 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-table-column label="操作" width="80">
           <template #default="{ row }">
             <el-button size="small" type="primary" plain @click.stop="openSideChart(row.code)">看图</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin:18px 0 8px">
+        <b>历史选券快照</b>
+        <el-button size="small" :loading="selectionHistoryLoading" @click="loadSelectionHistory">刷新历史</el-button>
+      </div>
+      <el-table :data="selectionHistory" size="small" v-loading="selectionHistoryLoading"
+                row-key="captured_at">
+        <el-table-column prop="snapshot_date" label="日期" width="110" />
+        <el-table-column label="快照类型" width="100">
+          <template #default="{ row }">{{ row.capture_phase === "post_close" ? "收盘后" : "盘中" }}</template>
+        </el-table-column>
+        <el-table-column prop="captured_at" label="保存时间" min-width="170" />
+        <el-table-column label="候选数" width="80">
+          <template #default="{ row }">{{ row.rows?.length || 0 }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="110">
+          <template #default="{ row }">
+            <el-button size="small" type="primary" plain @click.stop="viewSelectionSnapshot(row)">回看候选池</el-button>
           </template>
         </el-table-column>
       </el-table>

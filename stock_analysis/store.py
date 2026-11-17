@@ -6,6 +6,7 @@
   - 非交易时段分钟线也直接读本地，不再重复抓历史。
 """
 import io
+import json
 import os
 import sqlite3
 import threading
@@ -168,6 +169,16 @@ def _conn() -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS fetch_log(key TEXT PRIMARY KEY, last_date TEXT);
         CREATE TABLE IF NOT EXISTS snapshot(
           name TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS selection_snapshot(
+          snapshot_date TEXT NOT NULL,
+          profile TEXT NOT NULL,
+          capture_phase TEXT NOT NULL,
+          captured_at TEXT NOT NULL,
+          source_as_of TEXT,
+          macro_json TEXT NOT NULL,
+          weights_json TEXT NOT NULL,
+          rows_json TEXT NOT NULL,
+          PRIMARY KEY(snapshot_date, profile, capture_phase));
         -- 全市场行情逐次追加（用户 2026-11-17）：交易时段每 10 秒一轮全量快照，
         -- 带同步时间戳只增不改（追加模式）；(ts,code) 主键保证同秒幂等。
         CREATE TABLE IF NOT EXISTS market_tick(
@@ -452,6 +463,59 @@ def snapshot_age(name: str) -> float | None:
         return None
     return round((datetime.now() - datetime.fromisoformat(row[0])).total_seconds(), 1)
 
+
+
+def save_selection_snapshot(snapshot_date: str, profile: str, capture_phase: str,
+                            captured_at: str, source_as_of: str | None,
+                            macro: dict, weights: dict, rows: list) -> bool:
+    """保存选券历史快照；同日/模式/阶段只保留首次观测，避免刷新覆盖历史。"""
+    if capture_phase not in ("intraday", "post_close"):
+        raise ValueError("选券快照阶段仅支持 intraday/post_close")
+    if not rows:
+        return False
+    values = (
+        snapshot_date, profile, capture_phase, captured_at, source_as_of,
+        json.dumps(macro or {}, ensure_ascii=False, default=str, allow_nan=False),
+        json.dumps(weights or {}, ensure_ascii=False, default=str, allow_nan=False),
+        json.dumps(rows, ensure_ascii=False, default=str, allow_nan=False),
+    )
+    with _conn() as conn:
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO selection_snapshot
+               (snapshot_date,profile,capture_phase,captured_at,source_as_of,
+                macro_json,weights_json,rows_json)
+               VALUES (?,?,?,?,?,?,?,?)""", values)
+        return cur.rowcount == 1
+
+
+def list_selection_snapshots(start_date: str | None = None,
+                             end_date: str | None = None,
+                             profile: str | None = None,
+                             limit: int = 100) -> list[dict]:
+    """按时间倒序读取选券历史快照；不触发行情抓取。"""
+    limit = max(1, min(int(limit), 500))
+    clauses, params = [], []
+    if start_date:
+        clauses.append("snapshot_date >= ?")
+        params.append(start_date)
+    if end_date:
+        clauses.append("snapshot_date <= ?")
+        params.append(end_date)
+    if profile:
+        clauses.append("profile = ?")
+        params.append(profile)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = _conn().execute(
+        """SELECT snapshot_date,profile,capture_phase,captured_at,source_as_of,
+                  macro_json,weights_json,rows_json
+           FROM selection_snapshot""" + where +
+        " ORDER BY captured_at DESC LIMIT ?", (*params, limit)).fetchall()
+    return [{
+        "snapshot_date": row[0], "profile": row[1],
+        "capture_phase": row[2], "captured_at": row[3],
+        "source_as_of": row[4], "macro": json.loads(row[5]),
+        "weights": json.loads(row[6]), "rows": json.loads(row[7]),
+    } for row in rows]
 
 def status() -> dict:
     global _status_cache

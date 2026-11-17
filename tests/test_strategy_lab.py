@@ -266,3 +266,80 @@ def test_position_frac_scales_order_size():
     full_shares = int(full.trades.iloc[0]["shares"])
     half_shares = int(half.trades.iloc[0]["shares"])
     assert half_shares > 0 and abs(half_shares - full_shares * 0.25) <= BOND_COST.lot_size
+
+
+
+def test_walk_forward_cuts_use_common_non_overlapping_windows_and_embargo():
+    a = _daily(n=200, seed=61)
+    b = _daily(n=200, seed=62).iloc[30:].reset_index(drop=True)
+    folds = strategy_lab._walk_forward_cuts(
+        {"110001": a, "110002": b}, n_splits=4,
+        initial_train_ratio=0.5, embargo_bars=5)
+
+    assert len(folds) == 4
+    previous_end = None
+    for fold in folds:
+        ca, cb = fold["cuts"]["110001"], fold["cuts"]["110002"]
+        assert a["date"].iloc[ca["test_start"]] == b["date"].iloc[cb["test_start"]]
+        assert ca["test_start"] - ca["train_end"] == 5
+        assert cb["test_start"] - cb["train_end"] == 5
+        assert ca["test_end"] > ca["test_start"]
+        assert cb["test_end"] > cb["test_start"]
+        if previous_end is not None:
+            assert pd.Timestamp(fold["test_start"]) > previous_end
+        previous_end = pd.Timestamp(fold["test_end"])
+
+
+def test_eval_params_respects_explicit_walk_forward_test_end(monkeypatch):
+    from types import SimpleNamespace
+
+    df = _daily(n=100, seed=63)
+    lengths = []
+    monkeypatch.setattr(
+        strategy_lab, "_build_for",
+        lambda spec, source, params, ctx: {
+            "entry": pd.Series(False, index=source.index),
+            "exit_sig": pd.Series(False, index=source.index),
+        },
+    )
+
+    def fake_run_slice(spec, work, exit_sig, params, cash, cost, position_frac=None):
+        lengths.append(len(work))
+        return SimpleNamespace(trades=pd.DataFrame(), metrics={"total_return": 0.0})
+
+    monkeypatch.setattr(strategy_lab, "_run_slice", fake_run_slice)
+    strategy_lab._eval_params(
+        strategy_lab.STRATEGIES["daily_vol_breakout"], {"110001": df},
+        {"110001": {"train_end": 50, "test_start": 55, "test_end": 70}},
+        strategy_lab.STRATEGIES["daily_vol_breakout"].defaults(),
+        {}, 100_000, BOND_COST,
+    )
+
+    assert lengths == [50, 15]
+
+
+def test_walk_forward_spec_reselects_parameters_per_window(monkeypatch):
+    df = _daily(n=200, seed=64)
+    spec = strategy_lab.STRATEGIES["daily_vol_breakout"]
+    monkeypatch.setattr(strategy_lab, "_iter_grid", lambda spec, max_evals: [
+        {"lookback": 20, "vol_mult": 1.5},
+    ])
+    calls = []
+
+    def fake_eval(spec, dfs, cuts, params, ctx_map, cash, cost):
+        calls.append(cuts)
+        return {
+            "train": {"n": 10, "mean_ret": 0.01, "t_stat": 2.5},
+            "test": {"n": 3, "mean_ret": 0.005, "total_return": 0.01},
+        }
+
+    monkeypatch.setattr(strategy_lab, "_eval_params", fake_eval)
+    out = strategy_lab.walk_forward_spec(
+        "daily_vol_breakout", {"110001": df}, max_evals=10, n_splits=3)
+
+    assert len(out["folds"]) == 3
+    assert len(calls) == 3
+    assert out["oos_summary"]["trades"] == 9
+    assert out["oos_summary"]["valid_folds"] == 3
+    assert out["passed"] is False
+    assert "不是共享现金" in out["return_basis"]

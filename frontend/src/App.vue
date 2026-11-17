@@ -20,6 +20,7 @@ const tabs = [
   { path: "/trade", label: "交易下单" },
   { path: "/em", label: "持仓同步" },
   { path: "/backtest", label: "策略回测" },
+  { path: "/behavior", label: "波动规律" },
   { path: "/ops", label: "系统运维" },
 ];
 const activePath = computed(() => route.path);
@@ -33,7 +34,7 @@ function toggleDark() {
   document.documentElement.classList.toggle("dark", prefs.dark);
 }
 
-// ---- 全局快捷键（UX 清单第 4 项）：数字 1-6 切换视图 ----
+// ---- 全局快捷键（UX 清单第 4 项）：数字 1-7 切换视图 ----
 /** keydown 处理：输入控件聚焦时完全不劫持；带修饰键的组合让位给浏览器。 */
 function onKeydown(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
