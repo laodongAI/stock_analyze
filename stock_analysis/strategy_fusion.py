@@ -30,7 +30,7 @@ FEATURE_DIMENSIONS = {
     },
 }
 
-def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -> dict[str, pd.Series]:
+def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -> tuple[dict[str, pd.Series], bool]:
     range_base = bars["range_pct"].shift(1).rolling(20, min_periods=8).median()
     masks = {
         "ret3_down": bars["ret_3"] <= -0.005,
@@ -77,7 +77,10 @@ def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -
     }
     for key, value in linkage.items():
         masks[key] = pd.Series(value.to_numpy(), index=bars.index).fillna(False).astype(bool)
-    return {key: value.fillna(False).astype(bool) for key, value in masks.items()}
+    return (
+        {key: value.fillna(False).astype(bool) for key, value in masks.items()},
+        bool(stock_summary.get("available")),
+    )
 
 
 def _compile_group(spec: Any, masks: dict[str, pd.Series], label: str) -> pd.Series:
@@ -129,7 +132,7 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict,
     bars, summary = extract_intraday_features(bars)
     if not summary.get("available"):
         raise ValueError(summary.get("reason", "分钟行情数据不足"))
-    masks = _feature_masks(bars, stock_bars)
+    masks, stock_linkage_available = _feature_masks(bars, stock_bars)
 
     groups = {}
     for dimension, spec in dimensions.items():
@@ -190,7 +193,7 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict,
         "score": score,
         "dimension_pass": groups,
         "feature_masks": masks,
-        "stock_linkage_available": bool(stock_summary.get("available")),
+        "stock_linkage_available": stock_linkage_available,
         "summary": summary,
         "config": config,
         "execution_note": "信号在当前bar收盘后确认；成交价格必须由统一回测引擎按下一可执行时点模拟。",
