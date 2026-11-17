@@ -58,6 +58,8 @@ def _compile_group(spec: Any, masks: dict[str, pd.Series], label: str) -> pd.Ser
         raise ValueError(f"{label}.mode 仅支持 all/any")
     if not isinstance(conditions, list) or not conditions:
         raise ValueError(f"{label}.conditions 不能为空")
+    if any(not isinstance(name, str) for name in conditions):
+        raise ValueError(f"{label}.conditions 必须全部使用字符串特征名")
     unknown = [name for name in conditions if name not in masks]
     if unknown:
         raise ValueError(f"{label} 包含未知特征：{','.join(map(str, unknown))}")
@@ -114,6 +116,9 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict) -> dict:
     weights = config.get("weights") or {}
     if not isinstance(weights, dict):
         raise ValueError("weights 必须是对象")
+    unknown_weights = [name for name in weights if name not in groups]
+    if unknown_weights:
+        raise ValueError(f"权重引用了未配置维度：{','.join(map(str, unknown_weights))}")
     normalized_weights = {}
     for dimension in groups:
         value = float(weights.get(dimension, 1.0))
@@ -128,8 +133,11 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict) -> dict:
     for dimension, mask in groups.items():
         score = score + mask.astype(float) * normalized_weights[dimension]
     score = score / total_weight
-    min_score = float(config.get("min_score", 1.0))
-    if not 0 <= min_score <= 1:
+    try:
+        min_score = float(config.get("min_score", 1.0))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("min_score 必须是0~1之间的数字") from exc
+    if not 0 <= min_score <= 1 or not pd.notna(min_score):
         raise ValueError("min_score 必须在0~1之间")
 
     required_pass = pd.Series(True, index=bars.index)
