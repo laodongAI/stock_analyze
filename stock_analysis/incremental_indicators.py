@@ -18,6 +18,7 @@ from .indicators import kdj, macd, rsi
 _MAX_KEYS = 96
 _LOCK = threading.RLock()
 _CACHE: OrderedDict[tuple[str, int], "_Snapshot"] = OrderedDict()
+_KEY_LOCKS: dict[tuple[str, int], threading.Lock] = {}
 _STATS = {"full": 0, "append": 0, "replace": 0, "hit": 0, "fallback": 0}
 
 
@@ -176,35 +177,48 @@ def get_incremental_indicators(
     if df is None or df.empty:
         empty = pd.DataFrame(index=df.index if df is not None else None)
         return empty, empty.copy(), pd.Series(dtype=float, name="rsi")
+    required = df.loc[:, ["high", "low", "close"]].to_numpy(dtype=float)
+    if not np.isfinite(required).all():
+        full = _full(df, max(1, int(rsi_period)))
+        return full.macd_result, full.kdj_result, full.rsi_result
     period = max(1, int(rsi_period))
     cache_key = (str(key), period)
     full_digest = _digest(df)
     prefix_digest = _digest(df.iloc[:-1])
 
     with _LOCK:
-        old = _CACHE.get(cache_key)
-        same_index = bool(old is not None and old.macd_result.index.equals(df.index))
-        append_index = bool(old is not None and old.macd_result.index.equals(df.index[:-1]))
-        if old and same_index and old.length == len(df) and old.full_digest == full_digest:
-            _CACHE.move_to_end(cache_key)
-            _STATS["hit"] += 1
-            return old.macd_result, old.kdj_result, old.rsi_result
+        key_lock = _KEY_LOCKS.setdefault(cache_key, threading.Lock())
+    with key_lock:
+        with _LOCK:
+            old = _CACHE.get(cache_key)
+            same_index = bool(old is not None and old.macd_result.index.equals(df.index))
+            append_index = bool(old is not None and old.macd_result.index.equals(df.index[:-1]))
+            if old and same_index and old.length == len(df) and old.full_digest == full_digest:
+                _CACHE.move_to_end(cache_key)
+                _STATS["hit"] += 1
+                return old.macd_result, old.kdj_result, old.rsi_result
+
         if old and same_index and old.length == len(df) and old.prefix_digest == prefix_digest:
             updated = _step(df, old, period, append=False)
-            _STATS["replace"] += 1
+            stat = "replace"
         elif old and append_index and old.length + 1 == len(df) and old.full_digest == prefix_digest:
             updated = _step(df, old, period, append=True)
-            _STATS["append"] += 1
+            stat = "append"
         else:
             updated = _full(df, period)
-            _STATS["full"] += 1
-            if old:
+            stat = "full"
+
+        with _LOCK:
+            _STATS[stat] += 1
+            if stat == "full" and old:
                 _STATS["fallback"] += 1
-        _CACHE[cache_key] = updated
-        _CACHE.move_to_end(cache_key)
-        while len(_CACHE) > _MAX_KEYS:
-            _CACHE.popitem(last=False)
-        return updated.macd_result, updated.kdj_result, updated.rsi_result
+            _CACHE[cache_key] = updated
+            _CACHE.move_to_end(cache_key)
+            while len(_CACHE) > _MAX_KEYS:
+                evicted, _ = _CACHE.popitem(last=False)
+                if evicted != cache_key and evicted not in _CACHE:
+                    _KEY_LOCKS.pop(evicted, None)
+            return updated.macd_result, updated.kdj_result, updated.rsi_result
 
 
 def incremental_indicator_info() -> dict:
