@@ -2,7 +2,10 @@
 """融合策略模拟交易引擎：只扫描已批准策略并生成模拟待执行委托。"""
 from __future__ import annotations
 
+import json
+import math
 import threading
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
@@ -453,6 +456,133 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
     return stats
 
 
+def evaluate_paper_degradation_once(min_samples: int = 20, window: int = 50,
+                                        win_rate_tolerance: float = 0.10,
+                                        avg_return_tolerance: float = 0.005) -> dict:
+    """按策略/版本/状态/variant/转债滚动比较纸面实绩与审批时保存的OOS基准，只告警不切换。"""
+    min_samples, window = int(min_samples), int(window)
+    if min_samples < 5 or window < min_samples or window > 500:
+        raise ValueError("退化监控要求5<=min_samples<=window<=500")
+    if not 0 <= win_rate_tolerance <= 1 or not 0 <= avg_return_tolerance <= 1:
+        raise ValueError("退化容忍带必须在0到1之间")
+    fusion_live.ensure_schema()
+    conn = store.connect()
+    rows = conn.execute(
+        """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
+                  entry_price,exit_quantity,realized_pnl,exit_at
+           FROM fusion_paper_position
+           WHERE status='closed' AND exit_quantity>0 AND entry_price>0
+           ORDER BY exit_at DESC"""
+    ).fetchall()
+    groups = {}
+    for row in rows:
+        key = (row[0],int(row[1]),row[3],row[4],row[2])
+        groups.setdefault(key,[]).append(row)
+    created = []
+    skipped = 0
+    evaluated_at = datetime.now(timezone.utc).isoformat()
+    z = 1.96
+    for (strategy_id,version,regime,variant_key,code), trades in groups.items():
+        sample = trades[:window]
+        n = len(sample)
+        if n < min_samples:
+            skipped += 1
+            continue
+        approval = conn.execute(
+            """SELECT evidence_json FROM fusion_live_approval
+               WHERE strategy_id=? AND strategy_version=? AND regime=? AND variant_key=?""",
+            (strategy_id,version,regime,variant_key),
+        ).fetchone()
+        if not approval:
+            skipped += 1
+            continue
+        try:
+            evidence = json.loads(approval[0] or "{}")
+        except (TypeError,ValueError):
+            skipped += 1
+            continue
+        baseline = evidence.get("oos_baseline") or evidence
+        returns = [
+            float(row[7]) / (float(row[5]) * int(row[6]))
+            for row in sample if int(row[6]) > 0 and float(row[5]) > 0
+        ]
+        if len(returns) < min_samples:
+            skipped += 1
+            continue
+        wins = sum(value > 0 for value in returns)
+        win_rate = wins / len(returns)
+        n = len(returns)
+        denom = 1 + z*z/n
+        center = (win_rate + z*z/(2*n)) / denom
+        margin = z * math.sqrt(win_rate*(1-win_rate)/n + z*z/(4*n*n)) / denom
+        win_lower, win_upper = center-margin, center+margin
+        mean_return = sum(returns)/n
+        variance = sum((value-mean_return)**2 for value in returns)/(n-1)
+        return_margin = z * math.sqrt(variance/n)
+        return_lower, return_upper = mean_return-return_margin, mean_return+return_margin
+        window_start = str(sample[-1][8])
+        window_end = str(sample[0][8])
+        metrics = []
+        baseline_win = baseline.get("oos_win_rate",baseline.get("win_rate"))
+        if baseline_win is not None:
+            baseline_win = float(baseline_win)
+            if not 0 <= baseline_win <= 1:
+                raise ValueError("审批证据中的OOS胜率必须是0到1之间的小数")
+            if win_rate < baseline_win-win_rate_tolerance and win_upper < baseline_win:
+                metrics.append(("win_rate",win_rate,baseline_win,win_lower,win_upper,
+                                "滚动胜率低于OOS基准且95% Wilson上界仍未达到基准"))
+        baseline_return = baseline.get("oos_avg_return_pct",
+                                       baseline.get("avg_return_pct"))
+        if baseline_return is not None:
+            baseline_return = float(baseline_return)
+            if mean_return < baseline_return-avg_return_tolerance and return_upper < baseline_return:
+                metrics.append(("avg_return_pct",mean_return,baseline_return,
+                                return_lower,return_upper,
+                                "滚动费用后平均收益低于OOS基准且95%置信上界仍未达到基准"))
+        for metric,observed,base,lower,upper,reason in metrics:
+            alert_id = uuid.uuid4().hex
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO fusion_paper_degradation_alert
+                   (alert_id,strategy_id,strategy_version,market_regime,variant_key,code,
+                    window_start,window_end,sample_count,metric,observed_value,baseline_value,
+                    confidence_lower,confidence_upper,reason,evaluated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (alert_id,strategy_id,version,regime,variant_key,code,window_start,
+                 window_end,n,metric,observed,base,lower,upper,reason,evaluated_at),
+            )
+            if cur.rowcount:
+                created.append({"alert_id":alert_id,"strategy_id":strategy_id,
+                    "version":version,"regime":regime,"variant_key":variant_key,
+                    "code":code,"sample_count":n,"metric":metric,
+                    "observed":observed,"baseline":base,
+                    "confidence_interval":[lower,upper],"reason":reason})
+    conn.commit()
+    return {"evaluated_groups":len(groups),"alerts_created":created,
+            "alerts_count":len(created),"skipped":skipped,
+            "policy":"只告警，不自动切换策略或修改审批状态"}
+
+
+def list_paper_degradation_alerts(strategy_id: str | None = None,
+                                  limit: int = 100) -> dict:
+    fusion_live.ensure_schema()
+    limit = max(1,min(int(limit),500))
+    sql = """SELECT alert_id,strategy_id,strategy_version,market_regime,variant_key,
+                    code,window_start,window_end,sample_count,metric,observed_value,
+                    baseline_value,confidence_lower,confidence_upper,reason,evaluated_at
+             FROM fusion_paper_degradation_alert"""
+    args = []
+    if strategy_id:
+        sql += " WHERE strategy_id=?"
+        args.append(strategy_id)
+    sql += " ORDER BY evaluated_at DESC LIMIT ?"
+    args.append(limit)
+    rows = store.connect().execute(sql,args).fetchall()
+    fields = ("alert_id","strategy_id","strategy_version","market_regime","variant_key",
+              "code","window_start","window_end","sample_count","metric","observed_value",
+              "baseline_value","confidence_lower","confidence_upper","reason","evaluated_at")
+    return {"alerts":[dict(zip(fields,row)) for row in rows]}
+
+
 class FusionPaperEngine:
     """可停止、可重启、单实例的模拟信号扫描服务。"""
 
@@ -484,8 +614,10 @@ class FusionPaperEngine:
                     scan_result = self._scan_fn()
                     exit_result = monitor_paper_exits_once()
                     match_result = match_pending_paper_orders_once()
+                    degradation_result = evaluate_paper_degradation_once()
                     self.last_result = {"scan": scan_result, "exits": exit_result,
-                                        "match": match_result}
+                                        "match": match_result,
+                                        "degradation": degradation_result}
                     self.last_scan_at = datetime.now().isoformat(timespec="seconds")
                     self.last_error = None
             except Exception as exc:
