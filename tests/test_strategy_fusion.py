@@ -90,6 +90,30 @@ def test_optional_score_scope_without_optional_dimensions_keeps_hard_gates():
     assert result["entry"].equals(result["dimension_pass"]["trend"])
 
 
+def test_fusion_rejects_mutually_exclusive_conditions_in_one_dimension():
+    from stock_analysis.strategy_fusion import validate_fusion_config
+
+    with pytest.raises(ValueError, match="互斥条件"):
+        validate_fusion_config({
+            "dimensions": {"trend": ["ma20_rising", "ma20_falling"]},
+        })
+
+
+def test_optional_score_scope_rejects_zero_optional_weights():
+    from stock_analysis.strategy_fusion import validate_fusion_config
+
+    with pytest.raises(ValueError, match="可选维度权重"):
+        validate_fusion_config({
+            "dimensions": {
+                "trend": ["ma20_above"],
+                "volume": ["volume_surge"],
+            },
+            "required_dimensions": ["trend"],
+            "weights": {"trend": 1, "volume": 0},
+            "score_scope": "optional_dimensions",
+        })
+
+
 def test_stock_linkage_reports_missing_timestamp_coverage_separately():
     bars = _bars(days=5)
     stock = _bars(days=5)
