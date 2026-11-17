@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 交易下单（旧 trade tab）：三步流——选券带现价 → estimate 确认（张数/金额/费用）
     → 执行读回三态反馈。持仓表陈旧置灰、委托表挂单时长、实盘红色大条（UX D1-D4 落地）。 */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { apiDelete, apiGet, apiPost } from "@/api/http";
@@ -26,6 +26,7 @@ const stoplossPct = ref(2);
 const stoplossDirty = ref(false);
 
 const isLive = computed(() => status.value?.mode === "live");
+watch(code, () => { ratioExplicit.value = false; });
 
 async function loadStatus() {
   try {
@@ -69,6 +70,7 @@ async function toggleMode(checked: boolean) {
 
 async function submit(side: "buy" | "sell", targetCode = code.value, targetName = pickedName.value) {
   if (!/^\d{6}$/.test(targetCode)) { ElMessage.warning("请选择转债"); return; }
+  if (side === "buy") ratioExplicit.value = false;
   // D1：下单前实时取状态——拿不到/被占用绝不发单
   try {
     status.value = await apiGet<TradeStatus>("/api/trade/status");
@@ -104,6 +106,7 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
     ElMessage.error((e as Error).message);
   }
   submitting.value = false;
+  if (side === "sell") ratioExplicit.value = false;
   loadStatus(); loadPositions(); loadOrders();
 }
 
@@ -174,7 +177,7 @@ onMounted(() => {
       <span>止损监控（仅提醒）</span>
       <el-switch id="slEnabled" v-model="stoplossEnabled" @change="stoplossDirty = true" />
       <span>亏损超过</span>
-      <el-input-number id="slPct" v-model="stoplossPct" :min="0.1" :max="50" :step="0.5"
+      <el-input-number id="slPct" v-model="stoplossPct" :min="0.1" :max="30" :step="0.5"
                        size="small" @change="stoplossDirty = true" />
       <span>%</span>
       <el-button size="small" @click="saveStoploss">保存</el-button>
