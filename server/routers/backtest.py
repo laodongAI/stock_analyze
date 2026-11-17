@@ -292,8 +292,8 @@ def backtest_portfolio(body: dict = Body(...)):
         max_positions = int(body.get("max_positions", 5))
         max_position_pct = float(body.get("max_position_pct", 0.20))
         max_total_exposure = float(body.get("max_total_exposure", 0.95))
-        if not 1 <= max_positions <= min(20, len(dfs)):
-            return err(f"最大持仓数需在1~{min(20, len(dfs))}之间")
+        if not 1 <= max_positions <= 20:
+            return err("最大持仓数需在1~20之间")
         if not 0.01 <= max_position_pct <= 1:
             return err("单券仓位上限需在1%~100%之间")
         if not 0.1 <= max_total_exposure <= 1:
