@@ -740,10 +740,11 @@ def macro_state():
 @bp.post("/api/macro/select")
 def macro_select(body: dict = Body(default={})):
     top_n = int(body.get("top_n", 10))
-    """宏观加权多因子选券：宏观定权重，横截面因子选券（只选券，不给买点）。"""
+    profile = str(body.get("profile", "adaptive")).strip().lower()
+    """多模式选券：只生成研究候选池，不代表买入信号或自动下单。"""
     try:
         top_n = max(1, min(top_n, 50))
-        out = macro.select_bonds(top_n=top_n)
+        out = macro.select_bonds(top_n=top_n, profile=profile)
         if out.get("error"):
             return err(out.get("error"))
         return out
