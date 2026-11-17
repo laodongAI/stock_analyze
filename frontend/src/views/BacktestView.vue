@@ -251,7 +251,7 @@ async function runStrategy() {
   } finally { running.value = false; }
 }
 async function runFusion() {
-  if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择转债"); return; }
+  if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请先选择转债"); return; }
   if (!fusionTrend.value.length || !fusionMomentum.value.length || !fusionStock.value.length) {
     ElMessage.warning("趋势、动量和正股联动维度至少各选择一项条件");
     return;
