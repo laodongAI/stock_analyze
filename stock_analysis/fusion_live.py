@@ -392,18 +392,27 @@ def close_paper_position(position_id: str, occurred_at: str, price: float,
     fee = _finite(fee, "退出费用")
     conn = store.connect()
     row = conn.execute(
-        "SELECT strategy_id,strategy_version,code,market_regime,entry_price,quantity,entry_fee "
+        "SELECT strategy_id,strategy_version,code,market_regime,entry_price,quantity,entry_fee,"
+        "exit_fee,realized_pnl,exit_quantity,exit_price "
         "FROM fusion_paper_position WHERE position_id=? AND status='open'",
         (position_id,),
     ).fetchone()
     if not row:
         raise ValueError("模拟持仓不存在或已经平仓")
-    strategy_id, version, code, regime, entry_price, quantity, entry_fee = row
-    pnl = (price - float(entry_price)) * int(quantity) - float(entry_fee) - fee
+    (strategy_id,version,code,regime,entry_price,quantity,entry_fee,
+     old_exit_fee,old_realized,old_exit_qty,old_exit_price) = row
+    pnl_delta = (price - float(entry_price)) * int(quantity) - float(entry_fee) - fee
+    pnl = float(old_realized or 0) + pnl_delta
+    total_exit_quantity = int(old_exit_qty or 0) + int(quantity)
+    average_exit_price = (
+        float(old_exit_price or 0) * int(old_exit_qty or 0) + price * int(quantity)
+    ) / total_exit_quantity
+    total_exit_fee = float(old_exit_fee or 0) + fee
     changed = conn.execute("""UPDATE fusion_paper_position
-      SET status='closed',exit_at=?,exit_price=?,exit_fee=?,realized_pnl=?,exit_quantity=quantity
+      SET status='closed',exit_at=?,exit_price=?,exit_fee=?,realized_pnl=?,exit_quantity=?
       WHERE position_id=? AND status='open'""",
-      (occurred_at, price, fee, pnl, position_id)).rowcount
+      (occurred_at, average_exit_price, total_exit_fee, pnl, total_exit_quantity,
+       position_id)).rowcount
     if changed != 1:
         raise ValueError("模拟持仓状态已变化，请刷新后重试")
     conn.commit()
@@ -411,12 +420,12 @@ def close_paper_position(position_id: str, occurred_at: str, price: float,
         "event_type": "exit", "code": code, "strategy_id": strategy_id,
         "strategy_version": version, "occurred_at": occurred_at,
         "market_regime": regime, "price": price, "quantity": quantity,
-        "amount": price * quantity, "pnl": pnl, "reason": reason,
+        "amount": price * quantity, "pnl": pnl_delta, "cumulative_pnl": pnl, "reason": reason,
         "position_id": position_id, "fee": fee,
     })
     return {"position_id": position_id, "status": "closed",
             "realized_pnl": round(pnl, 2), "entry_price": entry_price,
-            "exit_price": price, "quantity": quantity}
+            "exit_price": round(average_exit_price, 6), "quantity": quantity}
 
 
 def list_paper_positions(strategy_id: str | None = None) -> dict:
