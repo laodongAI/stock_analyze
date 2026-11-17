@@ -155,15 +155,30 @@ def test_macro_series_aligns_by_trading_day():
     days = sorted(df["date"].unique())
     macro_df = _macro_frame(days[:2], risk_on=False, position_mult=0.25)
     mac = strategy_lab._macro_series(macro_df, df)
-    first_two = df["date"].isin(days[:2])
-    # 前两日 risk_off=True 且仓位 0.25；第三日无宏观数据 → 不过滤、满仓
-    assert mac["risk_off"][first_two].all()
-    assert (mac["position_mult"][first_two] == 0.25).all()
-    assert not mac["risk_off"][~first_two].any()
-    assert (mac["position_mult"][~first_two] == 1.0).all()
-    # 宏观缺失（None）时：布尔全 False、仓位全 1.0（策略自动降级）
+    # 分钟线当日不能使用当日收盘后才计算的宏观快照：首日无前一日数据，次日起使用前一日状态。
+    first_day = df["date"] == days[0]
+    second_day = df["date"] == days[1]
+    third_day = df["date"] == days[2]
+    assert not mac["available"][first_day].any()
+    assert (mac["position_mult"][first_day] == 0.0).all()
+    assert mac["available"][second_day].all()
+    assert mac["risk_off"][second_day].all()
+    assert (mac["position_mult"][second_day] == 0.25).all()
+    # 第三日映射第二日快照；即使当前日没有快照也不影响因果性。
+    assert mac["available"][third_day].all()
+    assert mac["risk_off"][third_day].all()
+    # 宏观缺失（None）时必须 fail-closed：不可用、零开仓仓位，而不是默认满仓。
     empty = strategy_lab._macro_series(None, df)
-    assert not empty["risk_off"].any() and (empty["position_mult"] == 1.0).all()
+    assert not empty["risk_off"].any()
+    assert not empty["available"].any()
+    assert (empty["position_mult"] == 0.0).all()
+
+
+def test_t0_turn_requires_market_or_stock_confirmation():
+    """T+0 研究规则：大盘与正股关联行情都缺失时，不允许裸底拐触发交易。"""
+    df = _minute(days=6, seed=31)
+    built = strategy_lab._build_t0_turn(df, strategy_lab.STRATEGIES["t0_turn"].defaults(), {})
+    assert not built["entry"].any()
 
 
 def test_macro_hold_blocks_when_risk_off():
