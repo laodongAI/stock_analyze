@@ -134,7 +134,7 @@ interface FusionWalkForwardResult {
 interface FusionPortfolioResult extends PortfolioResult {
   strategy: string; strategy_id: string; strategy_version: number;
   codes: string[]; skipped: string[]; execution: Record<string, unknown>; note: string;
-  data_ranges: Record<string, string[]>; stock_linkage: Record<string, { available: boolean; match_ratio: number }>;
+  data_ranges: Record<string, string[]>; stock_linkage: Record<string, { available: boolean; match_ratio: number; data_coverage?: number; missing_bars?: number }>;
 }
 interface FusionResult {
   strategy: string; code: string; bars: number; signal_count: number;
@@ -1147,8 +1147,9 @@ onMounted(async () => {
         <h4>正股联动数据质量</h4>
         <el-table :data="Object.entries(fusionPortfolioResult.stock_linkage).map(([code, value]) => ({ code, ...value }))" size="small">
           <el-table-column prop="code" label="转债" width="110" />
-          <el-table-column label="正股数据" width="120"><template #default="{ row }">{{ row.available ? "可用" : "缺失" }}</template></el-table-column>
-          <el-table-column label="时间戳匹配率"><template #default="{ row }">{{ pct(row.match_ratio) }}</template></el-table-column>
+          <el-table-column label="正股源数据" width="140"><template #default="{ row }">{{ !row.available ? "不可用" : row.match_ratio === 0 ? "已获取但未匹配" : row.match_ratio < 1 ? "部分匹配" : "完整匹配" }}</template></el-table-column>
+          <el-table-column label="时间戳匹配率"><template #default="{ row }">{{ pct(row.data_coverage ?? row.match_ratio) }}</template></el-table-column>
+          <el-table-column prop="missing_bars" label="缺失 Bar" width="100" />
         </el-table>
         <h4>各转债贡献</h4>
         <el-table :data="fusionPortfolioResult.per_bond" size="small">
