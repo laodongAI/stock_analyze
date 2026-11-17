@@ -183,15 +183,21 @@ def test_paper_order_requires_approval_and_only_fills_after_signal(monkeypatch):
         "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 20,
     )
     with pytest.raises(ValueError, match="严格晚于信号bar"):
-        fusion_live.apply_paper_fill(order["order_id"], signal_at, 100, 10)
+        fusion_live.apply_paper_fill(order["order_id"], signal_at, 100, 10,
+            volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+            bar_volume=100)
     later = (now.replace(microsecond=0) + timedelta(minutes=1)).isoformat()
-    partial = fusion_live.apply_paper_fill(order["order_id"], later, 100.2, 10, 1.0, 0.001)
+    partial = fusion_live.apply_paper_fill(order["order_id"], later, 100.2, 10, 1.0, 0.001,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100)
     assert partial["status"] == "pending"
     assert partial["remaining_quantity"] == 10
     first_position = fusion_live.list_paper_positions("demo")["positions"][0]
     assert first_position["status"] == "open"
     assert first_position["quantity"] == 10
-    complete = fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=1)).isoformat(), 100.3, 10)
+    complete = fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=1)).isoformat(), 100.3, 10,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100)
     assert complete["status"] == "filled"
     assert complete["filled_quantity"] == 20
     assert complete["position_id"] == partial["position_id"]
@@ -200,7 +206,9 @@ def test_paper_order_requires_approval_and_only_fills_after_signal(monkeypatch):
     assert position["entry_fee"] == 1.0
     assert position["entry_price"] == pytest.approx((100.2 * 1.001 + 100.3) / 2)
     with pytest.raises(ValueError, match="已完成"):
-        fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=2)).isoformat(), 100.4, 10)
+        fusion_live.apply_paper_fill(order["order_id"], (datetime.fromisoformat(later) + timedelta(seconds=2)).isoformat(), 100.4, 10,
+            volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+            bar_volume=100)
 
 
 def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch):
@@ -221,7 +229,9 @@ def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch
         "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 10,
     )
     later = (now + timedelta(minutes=1)).isoformat()
-    fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
+    fusion_live.apply_paper_fill(order["order_id"], later, 100, 10,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100)
     with pytest.raises(ValueError, match="已完成"):
         fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
 
