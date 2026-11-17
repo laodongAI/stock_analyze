@@ -197,14 +197,14 @@ def match_pending_paper_orders_once(now: datetime | None = None,
     conn.commit()
     orders = conn.execute(
         """SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,
-                  signal_at,expires_at,requested_quantity,filled_quantity
+                  signal_at,expires_at,requested_quantity,filled_quantity,side,position_id
            FROM fusion_paper_order WHERE status='pending' ORDER BY signal_at LIMIT 200"""
     ).fetchall()
     stats = {"orders_checked": 0, "fills": 0, "no_fills": 0, "expired": 0,
              "skipped": 0}
     for order in orders:
         (order_id, strategy_id, version, code, regime, variant_key, signal_at,
-         expires_at, requested, filled) = order
+         expires_at, requested, filled, side, position_id) = order
         stats["orders_checked"] += 1
         try:
             signal_ts = _paper_timestamp_utc(signal_at)
@@ -335,12 +335,23 @@ def match_pending_paper_orders_once(now: datetime | None = None,
                       estimated_effective_price * expected_fill_quantity
                       * float(BOND_COST.commission))
             try:
-                result = fusion_live.apply_paper_fill(
-                    order_id, bar_ts.isoformat(), open_price, remaining,
-                    fee=fee, slippage=float(BOND_COST.slippage),
-                    volume_metadata=metadata, bar_volume=volume,
-                    max_participation=max_participation, bar_period="1",
-                )
+                if side == "SELL":
+                    fee = max(float(BOND_COST.min_commission),
+                              estimated_effective_price * expected_fill_quantity
+                              * float(BOND_COST.commission))
+                    result = fusion_live.apply_paper_exit_fill(
+                        order_id, bar_ts.isoformat(), open_price, remaining,
+                        fee=fee, slippage=float(BOND_COST.slippage),
+                        volume_metadata=metadata, bar_volume=volume,
+                        max_participation=max_participation, bar_period="1",
+                    )
+                else:
+                    result = fusion_live.apply_paper_fill(
+                        order_id, bar_ts.isoformat(), open_price, remaining,
+                        fee=fee, slippage=float(BOND_COST.slippage),
+                        volume_metadata=metadata, bar_volume=volume,
+                        max_participation=max_participation, bar_period="1",
+                    )
                 stats["fills"] += 1
             except ValueError as exc:
                 fusion_live.record_paper_no_fill(
@@ -349,6 +360,97 @@ def match_pending_paper_orders_once(now: datetime | None = None,
         except Exception as exc:
             stats["skipped"] += 1
             log.warning("模拟委托撮合跳过 order=%s code=%s: %s", order_id, code, exc)
+    return stats
+
+
+def monitor_paper_exits_once(now: datetime | None = None) -> dict:
+    """根据已完成分钟Bar监控止损、止盈、策略退出和尾盘强制退出信号。"""
+    now = now or datetime.now().astimezone()
+    if now.tzinfo is None:
+        now = now.astimezone()
+    now_utc = now.astimezone(timezone.utc)
+    fusion_live.ensure_schema()
+    conn = store.connect()
+    positions = conn.execute(
+        """SELECT position_id,strategy_id,strategy_version,code,market_regime,
+                  variant_key,entry_price,quantity,entry_at
+           FROM fusion_paper_position WHERE status='open' ORDER BY entry_at"""
+    ).fetchall()
+    stats = {"positions_checked":0,"exit_signals":0,"orders_created":0,
+             "orders_reused":0,"skipped":0}
+    for pos in positions:
+        (position_id,strategy_id,version,code,regime,variant_key,
+         entry_price,quantity,entry_at) = pos
+        stats["positions_checked"] += 1
+        try:
+            definition = store.get_fusion_strategy(strategy_id,int(version))
+            if not definition:
+                stats["skipped"] += 1
+                continue
+            config = definition.get("config") or definition.get("strategy_config") or {}
+            execution = definition.get("execution") or {}
+            risk = definition.get("risk") or {}
+            stop_loss = execution.get("stop_loss_pct",risk.get("stop_loss_pct"))
+            take_profit = execution.get("take_profit_pct",risk.get("take_profit_pct"))
+            bars = bonds.fetch_bond_kline(code,"1")
+            if bars is None or bars.empty or "datetime" not in bars:
+                stats["skipped"] += 1
+                continue
+            work = bars.sort_values("datetime").reset_index(drop=True)
+            work["_bar_utc"] = work["datetime"].map(_paper_timestamp_utc)
+            completed = work[work["_bar_utc"].map(
+                lambda stamp: stamp + timedelta(minutes=1) <= now_utc)]
+            if completed.empty:
+                stats["skipped"] += 1
+                continue
+            latest = completed.iloc[-1]
+            bar_at = latest["_bar_utc"]
+            close_price = float(latest["close"])
+            if close_price <= 0 or not pd.notna(close_price):
+                stats["skipped"] += 1
+                continue
+            entry_price = float(entry_price)
+            pnl_ratio = close_price / entry_price - 1
+            reason = None
+            if stop_loss is not None:
+                sl = float(stop_loss)
+                if not 0 < sl <= 0.5:
+                    raise ValueError("stop_loss_pct必须在0到0.5之间")
+                if pnl_ratio <= -sl:
+                    reason = "止损触发"
+            if reason is None and take_profit is not None:
+                tp = float(take_profit)
+                if not 0 < tp <= 1:
+                    raise ValueError("take_profit_pct必须在0到1之间")
+                if pnl_ratio >= tp:
+                    reason = "止盈触发"
+            if reason is None and config:
+                signals = strategy_fusion.build_fusion_signals(work.drop(columns=["_bar_utc"]),
+                                                                 config)
+                if bool(signals["exit_sig"].iloc[-1]):
+                    reason = "策略退出信号"
+            local_time = bar_at.astimezone()
+            if reason is None and local_time.hour == 14 and local_time.minute >= 57:
+                reason = "日内尾盘强制退出"
+            if reason is None:
+                continue
+            # 若同一持仓已有未结束卖出委托，不重复创建；保留原委托完成部分成交。
+            pending = conn.execute(
+                """SELECT 1 FROM fusion_paper_order WHERE position_id=? AND side='SELL'
+                   AND status='pending' LIMIT 1""",(position_id,)
+            ).fetchone()
+            if pending:
+                continue
+            stats["exit_signals"] += 1
+            expiry = bar_at + timedelta(minutes=3)
+            if expiry <= now_utc:
+                expiry = now_utc + timedelta(minutes=3)
+            result = fusion_live.enqueue_paper_exit_order(
+                position_id,bar_at.isoformat(),expiry.isoformat(),int(quantity),reason)
+            stats["orders_created" if not result.get("idempotent_reuse") else "orders_reused"] += 1
+        except Exception as exc:
+            stats["skipped"] += 1
+            log.warning("模拟持仓退出监控跳过 position=%s: %s",position_id,exc)
     return stats
 
 
@@ -381,8 +483,10 @@ class FusionPaperEngine:
             try:
                 if store.is_trading_time():
                     scan_result = self._scan_fn()
+                    exit_result = monitor_paper_exits_once()
                     match_result = match_pending_paper_orders_once()
-                    self.last_result = {"scan": scan_result, "match": match_result}
+                    self.last_result = {"scan": scan_result, "exits": exit_result,
+                                        "match": match_result}
                     self.last_scan_at = datetime.now().isoformat(timespec="seconds")
                     self.last_error = None
             except Exception as exc:
