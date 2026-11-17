@@ -93,9 +93,12 @@ def backtest(body: dict = Body(...)):
                  else df["date"].dt.strftime("%Y-%m-%d").tolist())
         time_idx = {t: i for i, t in enumerate(tlist)}
 
-        def fmt_entry(s: str) -> str:
-            """成交时间串裁剪到分钟精度（前 16 字符），用于在 K 线时间轴上定位买卖点。"""
-            return s[:16] if len(s) > 16 else s
+        def fmt_entry(value) -> str:
+            """把成交时间归一到与 K 线 times 相同的展示格式，避免日期前缀不一致导致买卖点丢失。"""
+            ts = pd.to_datetime(value, errors="coerce")
+            if pd.isna(ts):
+                return str(value)[:16] if len(str(value)) > 16 else str(value)
+            return ts.strftime("%m-%d %H:%M") if "datetime" in df.columns else ts.strftime("%Y-%m-%d")
         marks = []
         for t in tdf.to_dict("records"):
             bi = time_idx.get(fmt_entry(str(t["entry_time"])))
