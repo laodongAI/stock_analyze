@@ -344,11 +344,14 @@ watch(() => [props.chart, props.renderVersion, props.tradeMarks, props.swings, p
     if (!previous) { render(); return; }
     const [nextChart, nextVersion, nextMarks, nextSwings, nextSr, nextPanels, nextMode] = next;
     const [oldChart, oldVersion, oldMarks, oldSwings, oldSr, oldPanels, oldMode] = previous;
-    if (nextVersion !== oldVersion || nextMarks !== oldMarks || nextSwings !== oldSwings ||
-        nextSr !== oldSr || nextPanels !== oldPanels || nextMode !== oldMode) {
+    if (nextVersion !== oldVersion || nextMarks !== oldMarks || nextSr !== oldSr ||
+        nextPanels !== oldPanels || nextMode !== oldMode) {
       render();
     } else if (nextChart !== oldChart) {
+      // 分时视图的峰谷切片会随 times 派生新数组；尾部增量时保留已有标记层。
       updateData();
+    } else if (nextSwings !== oldSwings) {
+      render();
     }
   });
 onMounted(() => {
