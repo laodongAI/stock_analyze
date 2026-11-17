@@ -402,7 +402,9 @@ def run_fusion_portfolio_walk_forward(
                     warmup.append(int(earlier_day[-1]))
             indices = sorted(set(warmup + test_idx))
             warmup_set = set(warmup)
-            fold_dfs[code] = bars.iloc[indices].reset_index(drop=True)
+            fold_bars = bars.iloc[indices].reset_index(drop=True)
+            fold_bars["date"] = pd.to_datetime(fold_bars["datetime"]).dt.normalize()
+            fold_dfs[code] = fold_bars
             entry = signals["entry"].iloc[indices].astype(bool).tolist()
             exits = signals["exit_sig"].iloc[indices].astype(bool).tolist()
             for j, source_idx in enumerate(indices):
