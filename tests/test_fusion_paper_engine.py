@@ -58,6 +58,10 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
 
 def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monkeypatch):
     _install_memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "scanner-demo", 3, "bull", "approved-variant", "balanced",
+        {"oos_positive_ratio": 0.8}, True,
+    )
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
                         lambda code: pd.DataFrame())
     result = fusion_paper_engine.scan_approved_signals_once(datetime.now())
