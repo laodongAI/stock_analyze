@@ -580,6 +580,7 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
             signals = strategy_fusion.build_fusion_signals(
                 df, definition["config"], stock_bars=stock_df)
             prepared = signals["bars"].reset_index(drop=True)
+            prepared["date"] = pd.to_datetime(prepared["datetime"]).dt.normalize()
             dfs[code] = prepared
             stock_linkage[code] = {
                 "available": signals["stock_linkage_available"],
