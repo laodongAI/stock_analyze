@@ -31,7 +31,7 @@ FEATURE_DIMENSIONS = {
     },
 }
 
-def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -> tuple[dict[str, pd.Series], bool, float]:
+def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -> tuple[dict[str, pd.Series], bool, float, pd.Series]:
     range_base = bars["range_pct"].shift(1).rolling(20, min_periods=8).median()
     masks = {
         "ret3_down": bars["ret_3"] <= -0.005,
