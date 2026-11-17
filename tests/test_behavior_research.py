@@ -204,3 +204,41 @@ def test_auto_feature_miner_discovers_non_predefined_patterns():
     assert discovered
     assert any("ma20_above" in key.split("+") for key in discovered)
     assert all(item["discovery_kind"] == "automatic_feature_combination" for item in discovered.values())
+
+def test_auto_discovered_pattern_can_be_validated(monkeypatch):
+    """auto: 前缀候选必须进入自动特征挖掘分支，而不是被固定规则白名单拒绝。"""
+    import sqlite3
+    from stock_analysis import behavior_research
+
+    bars = _bars(days=5, bars_per_day=24)
+    events = [
+        {"signal_time": "2026-03-%02d 10:00" % (i + 1),
+         "return_6": 0.012, "max_adverse_6": -0.003}
+        for i in range(50)
+    ]
+    evidence = {"sample_count": 50, "events": events}
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE market_tick(stock_code TEXT, ts TEXT)"
+    )
+    conn.execute(
+        "CREATE TABLE universe(code TEXT PRIMARY KEY, stock_code TEXT)"
+    )
+    conn.execute("INSERT INTO universe VALUES ('123456', '')")
+    monkeypatch.setattr(behavior_research.store, "connect", lambda: conn)
+    monkeypatch.setattr(
+        behavior_research, "_load_research_bars",
+        lambda code: (bars, "test_fixture"),
+    )
+    monkeypatch.setattr(
+        behavior_research, "_mine_feature_patterns",
+        lambda prepared: {"ma20_rising+macd_bull": evidence},
+    )
+
+    result = behavior_research.validate_bond_candidate(
+        "123456", "auto:ma20_rising+macd_bull", cost_bps=10
+    )
+    assert result["pattern_key"] == "auto:ma20_rising+macd_bull"
+    assert result["event_count"] == 50
+    assert result["status"] == "oos_passed_pending_cross_bond"
+
