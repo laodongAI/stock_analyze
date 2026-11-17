@@ -264,7 +264,20 @@ function render(preserveZoom = false) {
   // 分时图同样显示（用户规则：自己周期+更大周期的 SR 都显示）。
   if (props.srLines?.length) {
     const periodLabel = (p: string) => (p === "daily" ? "日线" : `${p}分钟`);
-    const mlData = props.srLines.map((it, idx) => ({
+    // 支撑阻力必须落在当前证券这份 K 线数据的真实价格区间内。
+    // ECharts markLine 对区间外 yAxis 值可能挤压自动量程/将标签贴到绘图区边缘，
+    // 造成标签显示 276.74、水平线却落在 150 一带的误导。区间外价位不画线，
+    // 不篡改真实价格，也不把它钳制到边界。
+    const validBars = cd.ohlc.filter((bar) =>
+      Array.isArray(bar) && Number.isFinite(bar[2]) && Number.isFinite(bar[3]) &&
+      bar[2] > 0 && bar[3] > 0 && bar[2] <= bar[3]);
+    const priceMin = validBars.length ? Math.min(...validBars.map((bar) => bar[2])) : NaN;
+    const priceMax = validBars.length ? Math.max(...validBars.map((bar) => bar[3])) : NaN;
+    const inRangeSR = props.srLines.filter((it) =>
+      Number.isFinite(it.price) && it.price > 0 &&
+      Number.isFinite(priceMin) && Number.isFinite(priceMax) &&
+      it.price >= priceMin && it.price <= priceMax);
+    const mlData = inRangeSR.map((it, idx) => ({
       name: `${it.kind}${idx + 1} ${periodLabel(it.period)}`,
       yAxis: it.price,
       lineStyle: { color: "rgba(255,255,255,0.45)", width: 1, type: "dashed" as const },
