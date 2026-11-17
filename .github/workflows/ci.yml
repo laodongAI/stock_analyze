@@ -33,6 +33,8 @@ jobs:
           Get-Content requirements.txt | Where-Object { $_ -notmatch '^\s*akshare\s*==' } | Set-Content .ci-requirements.txt
           pip install -r .ci-requirements.txt
           pip install "akshare>=1.16.72,<2"
+          # Starlette 1.x TestClient now uses the httpx2 compatibility package.
+          pip install httpx2
       - name: Run tests
         run: python -m pytest
 
