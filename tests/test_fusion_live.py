@@ -121,6 +121,9 @@ def test_paper_position_open_close_is_single_use_and_net_of_fees(monkeypatch):
     connection.row_factory = sqlite3.Row
     monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
     now = datetime.now(timezone.utc).isoformat()
+    fusion_live.approve_live_variant(
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+    )
     opened = fusion_live.open_paper_position(
         "demo", 1, "123456", "bull", "baseline", now, 100.0, 20, 2.0,
     )
@@ -142,6 +145,9 @@ def test_paper_position_rejects_non_lot_quantity(monkeypatch):
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
     monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    fusion_live.approve_live_variant(
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+    )
     with pytest.raises(ValueError, match="10张的整数倍"):
         fusion_live.open_paper_position(
             "demo", 1, "123456", "bull", "baseline",
