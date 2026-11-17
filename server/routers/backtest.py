@@ -261,7 +261,11 @@ def backtest_portfolio(body: dict = Body(...)):
                     vol_mult=vol_mult, breakout_window=breakout_window)
         market_mode = body.get("market_mode", "any")
         entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
+        if market_mode not in ("any", "both", "off") or entry_mode not in ("breakout", "turn"):
+            return err("市场过滤或入场模式参数不合法")
         cash = float(body.get("cash", 100000))
+        if not 1000 <= cash <= 100_000_000:
+            return err("回测资金需在 1000~1亿元之间")
         dfs, skipped = {}, []
         for code in codes:
             try:
