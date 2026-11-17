@@ -825,8 +825,8 @@ def list_research_candidates(limit: int = 100) -> list[dict]:
     conn = store.connect()
     active = ("research", "oos_passed_pending_cross_bond", "insufficient_evidence")
     rows = conn.execute(
-        """SELECT code,pattern_key,sample_count,win_rate,mean_return_3,mean_return_6,
-                  mean_max_drawdown,source_as_of,status,evidence_json,discovered_at
+        """SELECT candidate_id,code,pattern_key,sample_count,win_rate,mean_return_3,mean_return_6,
+                  mean_max_drawdown,source_as_of,status,discovered_at
            FROM behavior_discovery_candidate
            WHERE status IN (?,?,?)
            ORDER BY discovered_at DESC,sample_count DESC""", active
@@ -836,14 +836,14 @@ def list_research_candidates(limit: int = 100) -> list[dict]:
     # 避免历史样本较长的个券凭借更多事件支配总体结论。
     latest = {}
     for row in rows:
-        latest.setdefault((row[0], row[1]), row)
+        latest.setdefault((row[1], row[2]), row)
     by_pattern = {}
     for row in latest.values():
-        by_pattern.setdefault(row[1], []).append(row)
+        by_pattern.setdefault(row[2], []).append(row)
     cross = {}
     for pattern_key, items in by_pattern.items():
         means = np.asarray(
-            [float(item[5]) for item in items if item[5] is not None and math.isfinite(float(item[5]))],
+            [float(item[6]) for item in items if item[6] is not None and math.isfinite(float(item[6]))],
             dtype=float,
         )
         if not len(means):
@@ -859,13 +859,24 @@ def list_research_candidates(limit: int = 100) -> list[dict]:
             "median_bond_return_6": _finite(np.median(means)),
         }
 
+    selected = rows[:limit]
+    evidence_by_id = {}
+    if selected:
+        ids = [row[0] for row in selected]
+        placeholders = ",".join("?" for _ in ids)
+        evidence_rows = conn.execute(
+            f"SELECT candidate_id,evidence_json FROM behavior_discovery_candidate WHERE candidate_id IN ({placeholders})",
+            ids,
+        ).fetchall()
+        evidence_by_id = {row[0]: json.loads(row[1] or "{}") for row in evidence_rows}
+
     result = []
-    for row in rows[:limit]:
-        evidence = json.loads(row[9] or "{}")
+    for row in selected:
+        evidence = evidence_by_id.get(row[0], {})
         result.append({
-            "code": row[0], "pattern_key": row[1], "sample_count": row[2],
-            "win_rate": row[3], "mean_return_3": row[4], "mean_return_6": row[5],
-            "mean_max_drawdown": row[6], "source_as_of": row[7], "status": row[8],
+            "code": row[1], "pattern_key": row[2], "sample_count": row[3],
+            "win_rate": row[4], "mean_return_3": row[5], "mean_return_6": row[6],
+            "mean_max_drawdown": row[7], "source_as_of": row[8], "status": row[9],
             "quality": {
                 key: evidence.get(key) for key in (
                     "mean_max_favorable_6", "mean_max_adverse_6",
@@ -873,6 +884,6 @@ def list_research_candidates(limit: int = 100) -> list[dict]:
                     "profit_factor_6", "payoff_ratio_6", "expectancy_6",
                 )
             },
-            "cross_bond_discovery": cross.get(row[1]),
+            "cross_bond_discovery": cross.get(row[2]),
         })
     return result
