@@ -73,7 +73,7 @@ class MacroSnapshot:
 
 
 def _rating_score(rating) -> float:
-    """信用评级 → 安全分（0~1）；未登记评级按 0.5 中性处理。
+    """信用评级 → 安全分（0~1）；未知/缺失评级返回 NaN，由覆盖率明确披露。
 
     东财评级字段常带交易所后缀（如 "AAsti"、"AAAsti"、"AA+"），这里按最长前缀匹配，
     避免 "AAsti" 被当成未知评级而丢掉信用因子。
