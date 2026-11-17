@@ -614,6 +614,9 @@ class TradeManager:
         self._lock = threading.Lock()
         self.pnl_cache = {}                      # code -> {price, pnl_pct}
         self.monitor_error = None
+        self._monitor_thread = None
+        self._monitor_stop_event = threading.Event()
+        self._monitor_lock = threading.Lock()
 
     def _ensure_config(self):
         """首次使用时从配置表加载止损设置（幂等，线程安全）。
@@ -960,10 +963,30 @@ class TradeManager:
         审计 C14：配置在此处才从库里加载，保证 import 期不碰数据库。
         """
         self._ensure_config()
-        threading.Thread(target=self._monitor_loop, args=(alert_fn,), daemon=True).start()
+        with self._monitor_lock:
+            if self._monitor_thread is not None and self._monitor_thread.is_alive():
+                return False
+            self._monitor_stop_event.clear()
+            self._monitor_thread = threading.Thread(
+                target=self._monitor_loop, args=(alert_fn,), daemon=True,
+                name="trade-stoploss-monitor")
+            self._monitor_thread.start()
+        return True
+
+    def stop_monitor(self, timeout: float = 10.0) -> bool:
+        """停止真实持仓止损提醒线程；只停止提醒，不触发任何交易动作。"""
+        self._monitor_stop_event.set()
+        thread = self._monitor_thread
+        if thread is None:
+            return True
+        thread.join(max(0.0, float(timeout)))
+        stopped = not thread.is_alive()
+        if stopped:
+            self._monitor_thread = None
+        return stopped
 
     def _monitor_loop(self, alert_fn):
-        while True:
+        while not self._monitor_stop_event.is_set():
             try:
                 if self.stoploss_enabled and store.is_trading_time():
                     # 只监控真实持仓：模拟仓混进来会对不存在的亏损发止损提醒，
@@ -992,7 +1015,8 @@ class TradeManager:
             except Exception:
                 self.monitor_error = traceback.format_exc(limit=2)
                 log.error("止损监控异常：%s", self.monitor_error)
-            time.sleep(STOPLOSS_INTERVAL)
+            if self._monitor_stop_event.wait(STOPLOSS_INTERVAL):
+                break
 
     def status(self) -> dict:
         self._ensure_config()   # 审计 C14：配置按需加载，import 期不读库
