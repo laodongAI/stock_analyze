@@ -395,6 +395,8 @@ def strategies():
 @bp.post("/api/strategy/run")
 def strategy_run(body: dict = Body(default={})):
     """用当前参数验证某条策略（多标的，输出逐标的与组合绩效）。"""
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
     key = ""
     codes = []
     try:
@@ -427,7 +429,7 @@ def strategy_run(body: dict = Body(default={})):
         )
         out["skipped"] = skipped
         return out
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         return err(f"参数不合法：{exc}")
     except Exception:
         log.exception("策略验证失败 strategy=%s codes=%s", key, ",".join(codes))
