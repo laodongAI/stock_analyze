@@ -194,3 +194,46 @@ def test_exit_monitor_creates_sell_order_after_stop_loss_signal(monkeypatch):
     assert sell[1] == "pending"
     assert sell[2] == entry["position_id"]
     assert pd.Timestamp(sell[3]) == pd.Timestamp(latest_bar_at).tz_convert("UTC")
+
+
+def test_matcher_executes_sell_order_on_next_completed_bar(monkeypatch):
+    conn, today, signal_local, signal_utc, buy = _create_pending_order(monkeypatch, quantity=10)
+    fusion_live.apply_paper_fill(
+        buy["order_id"], (signal_utc+timedelta(minutes=1)).isoformat(), 100, 10,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100,
+    )
+    position = fusion_live.list_paper_positions("matcher-demo")["positions"][0]
+    exit_signal = signal_utc + timedelta(minutes=1, seconds=30)
+    exit_order = fusion_live.enqueue_paper_exit_order(
+        position["position_id"], exit_signal.isoformat(),
+        (signal_utc+timedelta(minutes=10)).isoformat(), 10, "止盈触发",
+    )
+    conn.execute(
+        "CREATE TABLE bond_profile(code TEXT PRIMARY KEY, listing_date TEXT, status TEXT)")
+    conn.execute("INSERT INTO bond_profile VALUES('123456',?,'active')",
+                 ((today-timedelta(days=30)).isoformat(),))
+    conn.commit()
+    bar_time = signal_local + timedelta(minutes=2)
+    bars = pd.DataFrame({
+        "datetime":[bar_time.replace(tzinfo=None)],"open":[102.0],
+        "high":[103.0],"low":[101.0],"close":[102.0],"volume":[100.0],
+        "volume_source":["eastmoney_push2his"],"volume_unit":["手"],
+        "volume_mode":["per_bar"],"volume_period":["1"],
+    })
+    daily = pd.DataFrame({"date":[today-timedelta(days=1)],"close":[100.0]})
+    monkeypatch.setattr(fusion_paper_engine.bonds,"fetch_bond_kline",lambda code,period:bars)
+    monkeypatch.setattr(fusion_paper_engine.bonds,"fetch_bond_daily",lambda code:daily)
+    result = fusion_paper_engine.match_pending_paper_orders_once(
+        bar_time+timedelta(minutes=2))
+    assert result["fills"] == 1
+    order_state = conn.execute(
+        "SELECT side,status,filled_quantity FROM fusion_paper_order WHERE order_id=?",
+        (exit_order["order_id"],)
+    ).fetchone()
+    assert tuple(order_state) == ("SELL","filled",10)
+    position_state = conn.execute(
+        "SELECT status,quantity,exit_quantity FROM fusion_paper_position WHERE position_id=?",
+        (position["position_id"],)
+    ).fetchone()
+    assert tuple(position_state) == ("closed",0,10)
