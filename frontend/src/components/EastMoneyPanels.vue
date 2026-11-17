@@ -84,7 +84,7 @@ function formatKlineTooltip(params: { dataIndex?: number }[] | { dataIndex?: num
   const lines = [
     `<div style="font-weight:700;margin-bottom:6px">${cd.times[index] ?? ""}</div>`,
     `<div style="display:flex;gap:14px;flex-wrap:wrap">${row("开", price(open))}${row("高", price(high))}${row("低", price(low))}${row("收", price(close), up ? "#e76b68" : "#38b879")}</div>`,
-    `<div style="margin-top:5px">${row("涨跌", change == null ? "--" : `${change >= 0 ? "+" : ""}${price(change)}`, changeColor)}${row("涨幅", changePct == null ? "--" : pct(changePct), changeColor)}</div>`,
+    `<div style="margin-top:5px">${row("涨跌", change == null ? "--" : `${change >= 0 ? "+" : ""}${price(change)}`, changeColor)}${row("涨幅", changePct == null ? "--" : pct(changePct), changeColor)}${row("振幅", previousClose ? pct((high - low) / previousClose) : "--")}</div>`,
     `<div style="margin-top:5px">${row("成交量", compact(volume))}</div>`,
   ];
   const ma = cd.ma ?? {};
@@ -94,6 +94,7 @@ function formatKlineTooltip(params: { dataIndex?: number }[] | { dataIndex?: num
   });
   if (cd.macd) lines.push(`<div style="margin-top:5px">${row("DIF", (cd.macd.dif[index] ?? 0).toFixed(3))}${row("DEA", (cd.macd.dea[index] ?? 0).toFixed(3))}${row("MACD", (cd.macd.hist[index] ?? 0).toFixed(3))}</div>`);
   if (cd.kdj) lines.push(`<div>${row("K", (cd.kdj.k[index] ?? 0).toFixed(2))}${row("D", (cd.kdj.d[index] ?? 0).toFixed(2))}${row("J", (cd.kdj.j[index] ?? 0).toFixed(2))}</div>`);
+  if (cd.vwap?.[index] != null) lines.push(`<div>${row("均价", price(cd.vwap[index]!))}</div>`);
   if (cd.rsi?.[index] != null) lines.push(`<div>${row("RSI", cd.rsi[index]!.toFixed(2))}</div>`);
   return `<div style="min-width:220px;line-height:1.7">${lines.join("")}</div>`;
 }
