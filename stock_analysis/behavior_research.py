@@ -702,12 +702,17 @@ def validate_bond_candidate(code: str, pattern_key: str,
         "ma20_hold_rebound": lambda: _discover_ma_rebound(prepared),
         "bond_weak_vs_equity": lambda: _discover_relative_weakness(prepared, stock),
     }
-    if pattern_key not in pattern_functions:
-        raise ValueError("unknown behavior discovery pattern")
+    # 自动挖掘规律使用 auto: 前缀，不属于固定命名规则表；必须先分流，
+    # 否则前端对截图中大量 auto:* 候选点击“样本外验证”会被错误地 400 拒绝。
     if pattern_key.startswith("auto:"):
-        evidence = _mine_feature_patterns(prepared).get(pattern_key[5:])
+        feature_key = pattern_key[5:]
+        if not feature_key:
+            raise ValueError("candidate pattern key is empty")
+        evidence = _mine_feature_patterns(prepared).get(feature_key)
+    elif pattern_key in pattern_functions:
+        evidence = pattern_functions[pattern_key]()
     else:
-        evidence = pattern_functions.get(pattern_key, lambda: None)()
+        raise ValueError("unknown behavior discovery pattern")
     if evidence is None:
         raise ValueError("candidate pattern no longer exists in current source data")
     result = evaluate_event_samples(evidence.get("events", []), cost_bps=cost_bps)
