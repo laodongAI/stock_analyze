@@ -156,7 +156,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             reason = pending["reason"] if isinstance(pending, dict) else pending
             signal_time = pending.get("signal_time") if isinstance(pending, dict) else None
             # 日内退出若遇到当日后续bar缺失，不把仓位带到下一个交易日。
-            if (reason == "intraday_close" and signal_time is not None
+            if (pending.get("intraday_deadline", reason == "intraday_close")
+                    and signal_time is not None
                     and pd.Timestamp(timestamp).date() > pd.Timestamp(signal_time).date()):
                 px = float(pending["signal_close"]) * (1 - BOND_COST.slippage)
                 close_position(code, signal_time, px, "intraday_close_data_gap")
@@ -239,6 +240,10 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                     pending_exit[code] = {
                         "reason": reason, "signal_time": timestamp,
                         "signal_close": close,
+                        "intraday_deadline": bool(
+                            intraday_only and "datetime" in df.columns
+                            and pd.to_datetime(row["datetime"]).time() >= pd.Timestamp("14:45").time()
+                        ),
                     }
             elif code not in holdings and code not in pending_entry:
                 entry_allowed = (
