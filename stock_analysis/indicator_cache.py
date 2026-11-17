@@ -46,18 +46,26 @@ def get_indicators(
             _CACHE.move_to_end(key)
             _HITS += 1
             return cached
-
         _MISSES += 1
-        result = (
-            macd(df["close"]),
-            kdj(df),
-            rsi(df["close"], int(rsi_period)),
-        )
+
+    # 不在全局锁内计算：不同证券/周期的并发请求不应互相串行阻塞。
+    result = (
+        macd(df["close"]),
+        kdj(df),
+        rsi(df["close"], int(rsi_period)),
+    )
+
+    with _LOCK:
+        # 另一个线程可能已完成同一指纹的计算，优先复用先到的缓存结果。
+        cached = _CACHE.get(key)
+        if cached is not None:
+            _CACHE.move_to_end(key)
+            return cached
         _CACHE[key] = result
         _CACHE.move_to_end(key)
         while len(_CACHE) > _MAX_ENTRIES:
             _CACHE.popitem(last=False)
-        return result
+    return result
 
 
 def indicator_cache_info() -> dict:
