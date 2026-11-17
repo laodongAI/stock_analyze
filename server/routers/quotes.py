@@ -751,19 +751,26 @@ def macro_select(body: dict = Body(default={})):
         now = datetime.now()
         phase = "post_close" if now.hour * 100 + now.minute >= 1500 else "intraday"
         try:
-            saved = store.save_selection_snapshot(
-                snapshot_date=now.strftime("%Y-%m-%d"), profile=profile,
-                capture_phase=phase, captured_at=now.isoformat(timespec="seconds"),
-                source_as_of=out.get("as_of"), macro=out.get("macro") or {},
-                weights=out.get("weights") or {}, rows=out.get("rows") or [],
-            )
-            out["history_snapshot"] = {
-                "persisted": True, "new": saved, "date": now.strftime("%Y-%m-%d"),
-                "phase": phase,
-                "note": (("收盘后首次观测快照" if phase == "post_close"
-                          else "盘中首次观测快照；不等同于收盘选券结果")
-                         if saved else "该日期与模式的首次快照已存在，本次刷新不会覆盖历史记录"),
-            }
+            source_age = store.snapshot_age("bond_comparison")
+            if source_age is None or source_age > 36 * 3600:
+                out["history_snapshot"] = {
+                    "persisted": False,
+                    "note": "比价表历史沉淀不存在或超过36小时，本次结果不写入历史，避免陈旧行情污染回放",
+                }
+            else:
+                saved = store.save_selection_snapshot(
+                    snapshot_date=now.strftime("%Y-%m-%d"), profile=profile,
+                    capture_phase=phase, captured_at=now.isoformat(timespec="seconds"),
+                    source_as_of=out.get("as_of"), macro=out.get("macro") or {},
+                    weights=out.get("weights") or {}, rows=out.get("rows") or [],
+                )
+                out["history_snapshot"] = {
+                    "persisted": True, "new": saved, "date": now.strftime("%Y-%m-%d"),
+                    "phase": phase,
+                    "note": (("收盘后首次观测快照" if phase == "post_close"
+                              else "盘中首次观测快照；不等同于收盘选券结果")
+                             if saved else "该日期与模式的首次快照已存在，本次刷新不会覆盖历史记录"),
+                }
         except Exception:
             log.exception("选券结果已生成，但历史快照保存失败")
             out["history_snapshot"] = {"persisted": False, "note": "历史快照保存失败"}
