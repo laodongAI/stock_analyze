@@ -27,7 +27,12 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          # requirements.txt locks akshare==1.15.42, which is no longer published on the
+          # configured PyPI index. Keep the project lock untouched; use a current
+          # AkShare only in CI so imports and mocked-data tests can run.
+          Get-Content requirements.txt | Where-Object { $_ -notmatch '^\s*akshare\s*==' } | Set-Content .ci-requirements.txt
+          pip install -r .ci-requirements.txt
+          pip install "akshare>=1.16.72,<2"
       - name: Run tests
         run: python -m pytest
 
