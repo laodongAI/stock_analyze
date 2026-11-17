@@ -379,7 +379,7 @@ onMounted(loadStrategies);
               {{ row.unrealized_pnl.toFixed(2) }}</span></template>
           </el-table-column>
         </el-table>
-        <el-alert :type="portfolioResult.significance.n >= 30 ? 'info' : 'warning'"
+        <el-alert :type="portfolioResult.significance.n >= 30 && (portfolioResult.significance.clusters ?? 0) >= 20 ? 'info' : 'warning'"
                   :closable="false" style="margin-bottom:8px">
           <template #title>
             统计检验：{{ portfolioResult.significance.verdict }}；
