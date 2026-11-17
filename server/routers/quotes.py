@@ -747,12 +747,55 @@ def macro_select(body: dict = Body(default={})):
         out = macro.select_bonds(top_n=top_n, profile=profile)
         if out.get("error"):
             return err(out.get("error"))
+        # 记录点时选券快照；盘中与收盘后分别留档，首次观测不被后续刷新覆盖。
+        now = datetime.now()
+        phase = "post_close" if now.hour * 100 + now.minute >= 1500 else "intraday"
+        try:
+            saved = store.save_selection_snapshot(
+                snapshot_date=now.strftime("%Y-%m-%d"), profile=profile,
+                capture_phase=phase, captured_at=now.isoformat(timespec="seconds"),
+                source_as_of=out.get("as_of"), macro=out.get("macro") or {},
+                weights=out.get("weights") or {}, rows=out.get("rows") or [],
+            )
+            out["history_snapshot"] = {
+                "persisted": True, "new": saved, "date": now.strftime("%Y-%m-%d"),
+                "phase": phase,
+                "note": ("收盘后首次观测快照" if phase == "post_close"
+                         else "盘中首次观测快照；不等同于收盘选券结果"),
+            }
+        except Exception:
+            log.exception("选券结果已生成，但历史快照保存失败")
+            out["history_snapshot"] = {"persisted": False, "note": "历史快照保存失败"}
         return out
     except ValueError as exc:
         return err(f"参数不合法：{exc}")
     except Exception:
         log.exception("宏观选券失败")
         return err("宏观选券失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/macro/select/history")
+def macro_select_history(
+    start_date: str | None = Query(default=None),
+    end_date: str | None = Query(default=None),
+    profile: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    """读取历史选券快照；仅返回已持久化记录，不回算或伪造历史行情。"""
+    try:
+        if start_date and end_date and start_date > end_date:
+            return err("开始日期不能晚于结束日期")
+        if profile:
+            profile = profile.strip().lower()
+            if profile not in ("adaptive", "value", "defensive", "momentum"):
+                return err("选券模式仅支持 adaptive/value/defensive/momentum")
+        rows = store.list_selection_snapshots(
+            start_date=start_date, end_date=end_date, profile=profile, limit=limit)
+        return {"count": len(rows), "items": rows,
+                "note": "历史快照只代表当时实际保存的观测结果；缺少快照的日期不会用当前行情补造。"}
+    except Exception:
+        log.exception("读取历史选券快照失败")
+        return err("读取历史选券快照失败，详情见服务端日志", 500)
 
 
 @bp.get("/api/bond_risk")
