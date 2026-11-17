@@ -1244,6 +1244,10 @@ def strategy_fusion_paper_order_fill(body: dict = Body(...)):
             str(body.get("order_id", "")), str(body.get("bar_at", "")),
             float(body.get("price", 0)), int(body.get("quantity", 0)),
             float(body.get("fee", 0)), float(body.get("slippage", 0)),
+            volume_metadata=body.get("volume_metadata"),
+            bar_volume=body.get("bar_volume"),
+            max_participation=float(body.get("max_participation", 0.05)),
+            bar_period=str(body.get("bar_period", "1")),
         )
     except (TypeError, ValueError) as exc:
         return err(f"模拟委托成交失败：{exc}")
