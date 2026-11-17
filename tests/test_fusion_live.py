@@ -376,3 +376,24 @@ def test_paper_exit_fill_rejects_revoked_approval(monkeypatch):
             sell["order_id"], (now+timedelta(minutes=3)).isoformat(), 101, 10,
             volume_metadata=volume, bar_volume=100,
         )
+
+
+def test_schema_rebackfills_legacy_closed_positions_with_zero_exit_quantity(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    fusion_live.ensure_schema()
+    connection.execute(
+        """INSERT INTO fusion_paper_position
+           (position_id,strategy_id,strategy_version,code,market_regime,variant_key,
+            entry_at,entry_price,quantity,entry_fee,status,exit_at,exit_price,
+            exit_fee,realized_pnl,exit_quantity)
+           VALUES ('legacy','demo',1,'123456','bull','baseline','2026-01-01',100,
+                   20,0,'closed','2026-01-02',101,0,20,0)"""
+    )
+    connection.commit()
+    fusion_live.ensure_schema()
+    row = connection.execute(
+        "SELECT exit_quantity FROM fusion_paper_position WHERE position_id='legacy'"
+    ).fetchone()
+    assert row[0] == 20
