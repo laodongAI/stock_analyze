@@ -72,6 +72,17 @@ def analyze_bond_risk(snapshot: dict, terms: dict, as_of: date | None = None) ->
     else:
         missing.append("纯债价值/底价溢价率")
 
+    # 发行规模：规模偏小的券更容易受到单笔交易冲击；字段单位为亿元。
+    issue_scale = _number(terms.get("issue_scale"))
+    if issue_scale is not None:
+        points = 10 if issue_scale < 2 else 6 if issue_scale < 3 else (
+            3 if issue_scale < 5 else 0)
+        add("发行规模", points, 10,
+            f"档案规模 {issue_scale:.2f} 亿元；小规模券的交易冲击风险通常更高",
+            "bond_terms.issue_scale")
+    else:
+        missing.append("发行规模")
+
     # 转股溢价：反映转股相对正股的估值缓冲，不等同于信用风险。
     premium = _number(snapshot.get("premium"))
     if premium is None:
@@ -125,7 +136,7 @@ def analyze_bond_risk(snapshot: dict, terms: dict, as_of: date | None = None) ->
     normalized = round(total / maximum * 100) if maximum else None
     if normalized is None:
         level = "无法评估"
-    elif coverage < 0.5:
+    elif coverage < 0.75:
         level = "数据不足"
     elif normalized >= 65:
         level = "高风险"
