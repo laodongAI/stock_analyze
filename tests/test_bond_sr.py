@@ -49,4 +49,4 @@ def test_bond_sr_empty_history_returns_empty_ohlc(monkeypatch):
 
 def test_bond_sr_rejects_invalid_code():
     result = quotes.bond_sr("12345", "15")
-    assert "error" in result
+    assert result.status_code == 400
