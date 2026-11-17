@@ -564,7 +564,7 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
             BOND_MINUTE_PARAMS, stop_loss=float(execution["stop_loss"]),
             take_profit=float(execution["take_profit"]),
         )
-        dfs, overrides, skipped, stock_linkage = {}, {}, [], {}
+        dfs, overrides, skipped, stock_linkage, data_ranges = {}, {}, [], {}, {}
         for code in codes:
             df = fetch_bond_kline(code, "5")
             if df is None or len(df) < 60:
@@ -582,6 +582,7 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
             prepared = signals["bars"].reset_index(drop=True)
             prepared["date"] = pd.to_datetime(prepared["datetime"]).dt.normalize()
             dfs[code] = prepared
+            data_ranges[code] = [str(prepared["datetime"].iloc[0]), str(prepared["datetime"].iloc[-1])]
             stock_linkage[code] = {
                 "available": signals["stock_linkage_available"],
                 "match_ratio": signals["stock_linkage_match_ratio"],
@@ -605,7 +606,7 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
             "strategy": definition["name"], "strategy_id": strategy_id,
             "strategy_version": definition["version"],
             "codes": list(dfs), "skipped": skipped,
-            "stock_linkage": stock_linkage,
+            "data_ranges": data_ranges, "stock_linkage": stock_linkage,
             "execution": execution,
             "note": "共享现金组合回测；同时刻信号按放量强度降序、代码升序分配资金；信号收盘确认后下一可执行bar开盘成交。",
         })
@@ -639,7 +640,7 @@ def strategy_fusion_cost_stress(body: dict = Body(default={})):
             return err("组合资金需在1000~1亿元之间")
         p = replace(BOND_MINUTE_PARAMS, stop_loss=float(execution["stop_loss"]),
                     take_profit=float(execution["take_profit"]))
-        dfs, overrides, linkage, skipped = {}, {}, {}, []
+        dfs, overrides, linkage, skipped, data_ranges = {}, {}, {}, [], {}
         for code in codes:
             df = fetch_bond_kline(code, "5")
             if df is None or len(df) < 60:
@@ -657,6 +658,7 @@ def strategy_fusion_cost_stress(body: dict = Body(default={})):
             prepared = signals["bars"].reset_index(drop=True)
             prepared["date"] = pd.to_datetime(prepared["datetime"]).dt.normalize()
             dfs[code] = prepared
+            data_ranges[code] = [str(prepared["datetime"].iloc[0]), str(prepared["datetime"].iloc[-1])]
             overrides[code] = {
                 "entry": signals["entry"].reset_index(drop=True).tolist(),
                 "exit": signals["exit_sig"].reset_index(drop=True).tolist(),
@@ -700,7 +702,7 @@ def strategy_fusion_cost_stress(body: dict = Body(default={})):
             "strategy_id": strategy_id, "strategy_version": definition["version"],
             "strategy_name": definition["name"], "codes": list(dfs),
             "skipped": skipped, "stock_linkage": linkage,
-            "scenarios": scenarios,
+            "data_ranges": data_ranges, "scenarios": scenarios,
             "note": "各成本场景使用完全相同的历史行情和信号，仅按倍数提高佣金与滑点；不重新优化策略参数。",
         }
     except (TypeError, ValueError) as exc:
