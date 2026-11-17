@@ -78,7 +78,13 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
             stats["skipped"] += len(codes)
             continue
         execution = definition.get("execution") or {}
-        quantity = int(execution.get("paper_quantity", 10))
+        configured_quantity = execution.get("paper_quantity")
+        if configured_quantity is None:
+            log.warning("模拟扫描拒绝未显式配置paper_quantity的策略 strategy=%s version=%s",
+                        strategy_id, version)
+            stats["skipped"] += len(codes)
+            continue
+        quantity = int(configured_quantity)
         if quantity < 10 or quantity % 10:
             log.warning("模拟扫描跳过非法委托数量 strategy=%s version=%s", strategy_id, version)
             stats["skipped"] += len(codes)
