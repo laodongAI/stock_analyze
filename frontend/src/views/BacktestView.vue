@@ -374,12 +374,13 @@ onMounted(loadStrategies);
             <span v-if="portfolioResult.significance.ci95">
               · 交易均值95%区间 {{ pct(portfolioResult.significance.ci95[0]) }} ~ {{ pct(portfolioResult.significance.ci95[1]) }}
             </span>
+            <span v-if="portfolioResult.significance.method_note"> · {{ portfolioResult.significance.method_note }}</span>
           </template>
         </el-alert>
         <h4>单券贡献</h4>
         <el-table :data="portfolioResult.per_bond" size="small" max-height="220">
           <el-table-column prop="code" label="转债代码" width="100" />
-          <el-table-column label="收益" width="100">
+          <el-table-column label="组合收益贡献" width="120">
             <template #default="{ row }">{{ pct(row.total_return) }}</template>
           </el-table-column>
           <el-table-column label="已实现盈亏" width="110">
