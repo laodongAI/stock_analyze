@@ -108,7 +108,7 @@ async function runSingle() {
   try {
     single.value = await apiPost<SingleResult>("/api/backtest", {
       code: code.value, period: period.value,
-      stop_loss: 2, market_mode: "any", entry_mode: "breakout",
+      stop_loss: 0.02, market_mode: "any", entry_mode: "breakout",
       cash: 100000,
     });
   } catch (e) {
