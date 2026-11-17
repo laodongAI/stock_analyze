@@ -829,6 +829,7 @@ onMounted(async () => {
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">夏普</div><div class="value">{{ fusionPortfolioResult.metrics.sharpe }}</div></el-card></el-col>
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">交易 / 胜率</div><div class="value">{{ fusionPortfolioResult.metrics.trades }} / {{ pct(fusionPortfolioResult.metrics.win_rate) }}</div></el-card></el-col>
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">盈利因子</div><div class="value">{{ fusionPortfolioResult.metrics.profit_factor ?? "-" }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">等权买入持有基准</div><div class="value">{{ pct(fusionPortfolioResult.significance.benchmark_buy_hold) }}</div></el-card></el-col>
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">拒绝入场</div><div class="value">{{ fusionPortfolioResult.account?.rejected_entries ?? 0 }}</div></el-card></el-col>
         </el-row>
         <h4>正股联动数据质量</h4>
