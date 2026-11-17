@@ -216,7 +216,8 @@ def get_incremental_indicators(
             _CACHE.move_to_end(cache_key)
             while len(_CACHE) > _MAX_KEYS:
                 evicted, _ = _CACHE.popitem(last=False)
-                if evicted != cache_key and evicted not in _CACHE:
+                lock = _KEY_LOCKS.get(evicted)
+                if evicted != cache_key and evicted not in _CACHE and lock and not lock.locked():
                     _KEY_LOCKS.pop(evicted, None)
             return updated.macd_result, updated.kdj_result, updated.rsi_result
 
