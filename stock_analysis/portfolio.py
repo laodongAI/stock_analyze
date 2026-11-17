@@ -223,7 +223,11 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 if reason:
                     pending_exit[code] = reason
             elif code not in holdings and code not in pending_entry:
-                if bool(row.get("entry", False)):
+                entry_allowed = (
+                    not intraday_only or "datetime" not in df.columns
+                    or pd.to_datetime(row["datetime"]).time() < pd.Timestamp("14:45").time()
+                )
+                if entry_allowed and bool(row.get("entry", False)):
                     pending_entry.add(code)
 
             # 数据最后一根bar强制平仓，避免跨越各证券不同的数据终点。
