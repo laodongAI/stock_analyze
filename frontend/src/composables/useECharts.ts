@@ -3,12 +3,16 @@
  *  会留下 coordinateSystem 未就绪，异步 flush 里 dataSample 采样处理器读到 undefined
  *  抛 "Cannot read properties of undefined (reading 'type')"。故 init 与 resize 均跳过
  *  0 尺寸容器，待尺寸就绪后再真正渲染（旧版漏此防护）。 */
-import { onMounted, onUnmounted, ref, type Ref } from "vue";
+import { onMounted, onUnmounted, shallowRef, type Ref } from "vue";
 import echarts from "@/lib/echarts";
 
 export function useECharts(el: Ref<HTMLDivElement | undefined>) {
-  const chart = ref<echarts.ECharts | null>(null);
+  // ECharts 是大型第三方类实例，不需要 Vue 深层代理。
+  const chart = shallowRef<echarts.ECharts | null>(null);
   let observer: ResizeObserver | null = null;
+  let resizeFrame = 0;
+  let lastWidth = 0;
+  let lastHeight = 0;
   // 暂存最后一次 option：容器初次 0 尺寸导致 init 被跳过时，尺寸就绪后重放渲染
   let pending: { option: echarts.EChartsCoreOption; merge: boolean } | null = null;
 
@@ -24,6 +28,8 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
     if (chart.value) chart.value.dispose();
     const c = echarts.init(el.value!, { useDirtyRect: true });
     chart.value = c;
+    lastWidth = el.value!.clientWidth;
+    lastHeight = el.value!.clientHeight;
     // 调试钩子：供浏览器控制台定位 ECharts 内部状态（体积为零）
     (el.value! as HTMLDivElement & { __chart?: echarts.ECharts }).__chart = c;
     return c;
@@ -35,8 +41,19 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
     c?.setOption(option, { notMerge: !merge });
   }
   function resize() {
-    // 仅在容器有有效尺寸时 resize：0 尺寸 resize 会触发上述 coordinateSystem 崩溃
-    if (chart.value && hasSize()) chart.value.resize();
+    // ResizeObserver/窗口事件可能在同一帧触发多次，合并为一次布局更新。
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      const e = el.value;
+      if (!chart.value || !hasSize() || !e) return;
+      const width = e.clientWidth;
+      const height = e.clientHeight;
+      if (width === lastWidth && height === lastHeight) return;
+      lastWidth = width;
+      lastHeight = height;
+      chart.value.resize({ width, height });
+    });
   }
 
   onMounted(() => {
@@ -53,6 +70,7 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
   });
   onUnmounted(() => {
     observer?.disconnect();
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
     chart.value?.dispose();
     chart.value = null;
   });
