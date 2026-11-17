@@ -386,6 +386,7 @@ def run_fusion_portfolio_walk_forward(
         fold_dfs, overrides = {}, {}
         for code, signals in compiled.items():
             bars = signals["bars"].reset_index(drop=True)
+            bars["date"] = pd.to_datetime(bars["datetime"]).dt.normalize()
             stamps = pd.to_datetime(bars["datetime"])
             test_idx = [int(i) for i in bars.index[(stamps >= test_start) & (stamps <= test_end)]]
             if not test_idx:
