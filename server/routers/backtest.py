@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Query
 from ..helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
                        QUAD_PERIODS, _CODE_RE)
 from ..responses import err
-from stock_analysis import macro, selfopt, strategy_lab
+from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -515,3 +515,9 @@ def pd_timestamp(day: str):
 def pd_isna(v):
     import pandas as pd
     return pd.isna(v)
+
+
+@bp.get("/api/behavior/rules")
+def behavior_rules():
+    """返回系统内置波动规律定义及证据状态；不伪造个券画像或实时匹配结果。"""
+    return behavior.registry_payload()
