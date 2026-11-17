@@ -144,10 +144,12 @@ async function loadTail() {
     if (t.info.bond_chg != null) q.info.bond_chg = t.info.bond_chg;
     if (t.info.stock_price != null) q.info.stock_price = t.info.stock_price;
     if (t.info.stock_chg != null) q.info.stock_chg = t.info.stock_chg;
-    // 主图与跟随主图的小图增量合并；独立周期小图数据源不同（另一 period），跳过
+    // 主图与跟随主图的小图增量合并；记录真正变化的小图，独立周期不参与刷新。
+    const miniChanged = new Set<MiniKind>();
     (["bond", "sh", "cyb"] as const).forEach((k) => {
       const current = q.charts[k];
       if (t.charts?.[k] && mergeTailIntoChart(current, t.charts[k]!)) {
+        if (k !== "bond") miniChanged.add(k);
         q.charts[k] = { ...current, times: [...current.times], ohlc: [...current.ohlc],
           volume: [...current.volume], macd: { ...current.macd },
           rsi: current.rsi ? [...current.rsi] : undefined,
@@ -159,6 +161,7 @@ async function loadTail() {
     if (miniPeriodSel.value.stock == null && t.charts?.stock) {
       const current = q.charts.stock;
       if (mergeTailIntoChart(current, t.charts.stock)) {
+        miniChanged.add("stock");
         q.charts.stock = { ...current, times: [...current.times], ohlc: [...current.ohlc],
           volume: [...current.volume], macd: { ...current.macd },
           rsi: current.rsi ? [...current.rsi] : undefined,
@@ -167,10 +170,13 @@ async function loadTail() {
           vwap: current.vwap ? [...current.vwap] : undefined };
       }
     }
-    // 小图暂用现有完整渲染；主图只更新已有 series 数据，不重建坐标轴/面板布局
-    renderOne(stockChart, miniData("stock"), true, false, false);
-    renderOne(shChart, miniData("sh"), true, false, false);
-    renderOne(cybChart, miniData("cyb"), true, false, false);
+    // 仅刷新数据确实变化且跟随主周期的小图；独立周期图不应被无关轮询重绘。
+    // 尾部刷新保留各小图自己的缩放范围，避免每 10 秒跳回默认视窗。
+    (["stock", "sh", "cyb"] as MiniKind[]).forEach((k) => {
+      if (miniChanged.has(k) && miniPeriodSel.value[k] == null) {
+        renderOne(kindChart(k), q.charts[k], true, false, false, undefined, undefined, true);
+      }
+    });
     if (++tailRounds % 30 === 0) void loadQuad();
   } catch { /* 增量失败静默：下一轮重试，周期性全量兜底 */ }
   finally {
@@ -404,8 +410,20 @@ watch(chartVisible, (v) => {
 
 function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefined,
                    withMa: boolean, withVol: boolean, marks: boolean,
-                   swings?: SwingPoint[], multiSR?: SupportResistance) {
+                   swings?: SwingPoint[], multiSR?: SupportResistance, preserveZoom = false) {
   if (!cd || !cd.times?.length) return;
+  const previousZoom = preserveZoom && chart.chart.value
+    ? (() => {
+        const current = chart.chart.value!.getOption().dataZoom;
+        const list = Array.isArray(current) ? current : current ? [current] : [];
+        return list.slice(0, 2).map((item: Record<string, unknown>) => ({
+          ...(item.start != null ? { start: item.start } : {}),
+          ...(item.end != null ? { end: item.end } : {}),
+          ...(item.startValue != null ? { startValue: item.startValue } : {}),
+          ...(item.endValue != null ? { endValue: item.endValue } : {}),
+        }));
+      })()
+    : [];
   // 后端 ohlc 已是 [开, 收, 低, 高]，正好等于 ECharts 蜡烛图要求的
   // [open, close, lowest, highest] 顺序——绝不能再交换后两项（旧代码把低/高对调，
   // 导致最低价>最高价、y 轴值域错乱、K 线溢出压到成交量/MACD 区并抛 TypeError）
@@ -574,8 +592,10 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
     grid: grids, xAxis: xAxes, yAxis: yAxes, series: safeSeries,
     dataZoom: [
-      { type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100 },
-      { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 14 },
+      { type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100,
+        throttle: 50, ...(previousZoom[0] ?? {}) },
+      { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 14,
+        throttle: 50, ...(previousZoom[1] ?? {}) },
     ],
   }, false);  // false = notMerge=true = 完整替换，杜绝 merge 导致的脏状态残留
 }
