@@ -115,3 +115,22 @@ def test_fusion_backtest_uses_shared_execution_engine_and_returns_ledger():
     assert isinstance(result["trades"], list)
     assert result["equity"]["times"]
 
+def test_stock_linkage_dimension_fails_closed_without_stock_data():
+    config = {
+        "dimensions": {"stock_linkage": ["stock_bond_aligned_up"]},
+    }
+    result = build_fusion_signals(_bars(), config)
+    assert result["stock_linkage_available"] is False
+    assert not result["entry"].any()
+
+
+def test_stock_linkage_uses_only_timestamp_aligned_stock_bars():
+    bars = _bars(days=5)
+    stock = _bars(days=5)
+    config = {
+        "dimensions": {"stock_linkage": ["stock_bond_aligned_up"]},
+    }
+    result = build_fusion_signals(bars, config, stock_bars=stock)
+    assert result["stock_linkage_available"] is True
+    assert result["feature_masks"]["stock_bond_aligned_up"].any()
+
