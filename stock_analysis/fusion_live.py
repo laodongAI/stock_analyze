@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS fusion_paper_position (
 );
 CREATE INDEX IF NOT EXISTS idx_fusion_paper_position_status
   ON fusion_paper_position(status, code);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_open_position
+  ON fusion_paper_position(strategy_id, code) WHERE status='open';
 CREATE TABLE IF NOT EXISTS fusion_live_approval (
   strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
   regime TEXT NOT NULL, variant_key TEXT NOT NULL,
