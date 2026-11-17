@@ -437,6 +437,8 @@ def strategy_run(body: dict = Body(default={})):
 @bp.post("/api/strategy/fusion/run")
 def strategy_fusion_run(body: dict = Body(default={})):
     """按多维规律配置执行可转债5分钟历史回测。"""
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
     code = str(body.get("code", "")).strip()
     e = code_error(code)
     if e:
@@ -467,7 +469,7 @@ def strategy_fusion_run(body: dict = Body(default={})):
             take_profit=take_profit, max_hold_bars=max_hold_bars,
             intraday_only=intraday_only, stock_bars=stock_df,
         )
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         return err(f"融合策略参数不合法：{exc}")
     except Exception:
         log.exception("多规律融合策略回测失败 code=%s", code)
