@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Query
 
 from ..responses import err
-from stock_analysis import docstore, ops, store
+from stock_analysis import docstore, ops, store, indicator_cache, market_sync, performance
 from stock_analysis.log import get_logger
 
 log = get_logger("api.ops")
@@ -121,3 +121,23 @@ def alerts(limit: int = Query(default=100), code: str | None = Query(default=Non
     except Exception as exc:
         log.exception("读取预警历史失败")
         return err(f"读取预警历史失败：{exc}", 500)
+
+
+@bp.get("/api/ops/performance")
+def performance_metrics():
+    """后端性能诊断：API/数据库/指标/图表/同步耗时、缓存与真实 tick 状态。"""
+    import os
+    import psutil
+
+    process = psutil.Process(os.getpid())
+    return {
+        "ok": True,
+        "performance": performance.performance_snapshot(),
+        "indicator_cache": indicator_cache.indicator_cache_info(),
+        "market_sync": market_sync.status(),
+        "tick_store": store.tick_status(),
+        "process": {
+            "rss_mb": round(process.memory_info().rss / 1024 / 1024, 1),
+            "threads": process.num_threads(),
+        },
+    }
