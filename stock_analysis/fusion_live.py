@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import sqlite3
 import uuid
@@ -51,6 +52,7 @@ CREATE TABLE IF NOT EXISTS fusion_paper_order (
   signal_at TEXT NOT NULL, expires_at TEXT NOT NULL, requested_quantity INTEGER NOT NULL,
   filled_quantity INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending',
   position_id TEXT,
+  signal_key TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_fusion_paper_order_status
@@ -68,14 +70,15 @@ CREATE TABLE IF NOT EXISTS fusion_paper_fill (
 def ensure_schema() -> None:
     conn = store.connect()
     conn.executescript(SCHEMA)
-    # 同一策略版本/标的/市场状态/variant/信号Bar只能存在一笔委托。
-    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_order_signal
-        ON fusion_paper_order(strategy_id,strategy_version,code,market_regime,variant_key,signal_at)""")
-    # 兼容已存在的模拟委托表：增量增加成交汇总持仓关联，不丢弃历史委托。
+    # 兼容既有委托表：新增持仓关联与幂等键；旧委托保留空键，不因历史重复而迁移失败。
     columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_order)")}
     if "position_id" not in columns:
         conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN position_id TEXT")
-        conn.commit()
+    if "signal_key" not in columns:
+        conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN signal_key TEXT")
+    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_order_signal_key
+        ON fusion_paper_order(signal_key) WHERE signal_key IS NOT NULL""")
+    conn.commit()
 
 
 def _finite(value: Any, label: str, minimum: float = 0.0) -> float:
@@ -384,25 +387,25 @@ def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
         raise ValueError("该市场状态下的规律组合未获批准，禁止创建模拟委托")
     now = datetime.now(timezone.utc).isoformat()
     order_id = uuid.uuid4().hex
+    signal_key = hashlib.sha256("\\0".join((
+        strategy_id, str(int(version)), code, regime, variant_key, signal_ts.isoformat()
+    )).encode("utf-8")).hexdigest()
     conn = store.connect()
     try:
         conn.execute(
             """INSERT INTO fusion_paper_order
             (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
-             signal_at,expires_at,requested_quantity,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+             signal_at,expires_at,requested_quantity,signal_key,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (order_id,strategy_id,int(version),code,regime,variant_key,
-             signal_ts.isoformat(),expiry_ts.isoformat(),quantity,now,now))
+             signal_ts.isoformat(),expiry_ts.isoformat(),quantity,signal_key,now,now))
         conn.commit()
         created = True
     except sqlite3.IntegrityError:
         conn.rollback()
         existing = conn.execute(
             """SELECT order_id,status,requested_quantity,filled_quantity
-               FROM fusion_paper_order
-               WHERE strategy_id=? AND strategy_version=? AND code=?
-                 AND market_regime=? AND variant_key=? AND signal_at=?""",
-            (strategy_id,int(version),code,regime,variant_key,signal_ts.isoformat()),
+               FROM fusion_paper_order WHERE signal_key=?""", (signal_key,)
         ).fetchone()
         if not existing:
             raise
