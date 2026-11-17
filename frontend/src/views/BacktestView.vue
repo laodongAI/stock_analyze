@@ -89,7 +89,7 @@ interface PortfolioResult {
               max_exposure_seen: number; rejected_entries: number };
   per_bond: { code: string; total_return: number; max_drawdown: number | null;
               sharpe: number | null; trades: number; win_rate: number; realized_pnl?: number }[];
-  significance: { n: number; verdict: string; p_value: number | null;
+  significance: { n: number; clusters?: number; verdict: string; p_value: number | null;
                   ci95: number[] | null; benchmark_buy_hold: number; strategy_return: number;
                   method_note?: string };
   equity: { times: string[]; values: number[] };
@@ -369,7 +369,7 @@ onMounted(loadStrategies);
                   :closable="false" style="margin-bottom:8px">
           <template #title>
             统计检验：{{ portfolioResult.significance.verdict }}；
-            样本 {{ portfolioResult.significance.n }} 笔；
+            样本 {{ portfolioResult.significance.n }} 笔 / {{ portfolioResult.significance.clusters ?? '-' }} 个退出交易日；
             等权买入持有参考 {{ pct(portfolioResult.significance.benchmark_buy_hold) }}
             <span v-if="portfolioResult.significance.ci95">
               · 交易均值95%区间 {{ pct(portfolioResult.significance.ci95[0]) }} ~ {{ pct(portfolioResult.significance.ci95[1]) }}
