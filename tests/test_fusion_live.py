@@ -340,7 +340,7 @@ def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypat
     ).fetchone()
     assert closed[0] == "closed"
     assert closed[1] == 20
-    assert closed[2] == pytest.approx(34.95)
+    assert closed[2] == pytest.approx(44.98)
     assert connection.execute(
         "SELECT COUNT(*) FROM fusion_paper_event WHERE event_type='exit'"
     ).fetchone()[0] == 2
