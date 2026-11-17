@@ -48,6 +48,8 @@ T0_PUMP_5M = 0.008        # 逆势拉升判定：转债 5 分钟涨幅阈值
 _state = {"last_scan": None, "last_signals": [], "volume_rank": [], "error": None}
 _state_lock = threading.Lock()
 _thread = None
+_stop_event = threading.Event()
+_thread_lock = threading.Lock()
 
 # 指标缓存 {code: (ts, dif, dea)}：1 分钟线每只每轮都要，60 秒内复用
 _macd_cache = {}
@@ -270,26 +272,45 @@ def status() -> dict:
 
 def _loop(alert_fn):
     from .store import is_trading_time
-    while True:
+    while not _stop_event.is_set():
         try:
             if is_trading_time():
                 scan_once(alert_fn)
-                time.sleep(T0_SCAN_INTERVAL)
+                if _stop_event.wait(T0_SCAN_INTERVAL):
+                    break
             else:
                 # 盘外只做低频心跳（数据沉淀继续，不推信号）
-                time.sleep(180)
+                if _stop_event.wait(180):
+                    break
         except Exception as exc:
             log.exception("T+0 监控循环异常：%s", exc)
             with _state_lock:
                 _state["error"] = str(exc)
-            time.sleep(60)
+            if _stop_event.wait(60):
+                break
 
 
 def start_monitor(alert_fn):
     """启动 T+0 监控线程（幂等）。"""
     global _thread
-    if _thread is not None and _thread.is_alive():
-        return
-    _thread = threading.Thread(target=_loop, args=(alert_fn,), daemon=True, name="t0-monitor")
-    _thread.start()
+    with _thread_lock:
+        if _thread is not None and _thread.is_alive():
+            return False
+        _stop_event.clear()
+        _thread = threading.Thread(target=_loop, args=(alert_fn,), daemon=True, name="t0-monitor")
+        _thread.start()
     log.info("T+0 拐点监控已启动（底拐+放量+大盘确认买 / 大盘正股拐点卖 / 诱多排除）")
+    return True
+
+
+def stop_monitor(timeout: float = 10.0) -> bool:
+    global _thread
+    _stop_event.set()
+    thread = _thread
+    if thread is None:
+        return True
+    thread.join(max(0.0, float(timeout)))
+    stopped = not thread.is_alive()
+    if stopped:
+        _thread = None
+    return stopped
