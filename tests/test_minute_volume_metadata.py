@@ -6,7 +6,7 @@ import pytest
 from stock_analysis import store, bonds
 
 
-def test_old_minute_bar_schema_migrates_metadata_as_unknown(tmp_path, monkeypatch):
+def test_old_minute_bar_schema_migrates_metadata_as_unknown(tmp_path, monkeypatch, request):
     old_conn = getattr(store._local, "conn", None)
     if old_conn is not None:
         old_conn.close()
@@ -21,6 +21,12 @@ def test_old_minute_bar_schema_migrates_metadata_as_unknown(tmp_path, monkeypatc
     conn.close()
     monkeypatch.setattr(store, "DB_PATH", str(db))
     store._local.conn = None
+    def cleanup():
+        current = getattr(store._local, "conn", None)
+        if current is not None:
+            current.close()
+        store._local.conn = None
+    request.addfinalizer(cleanup)
     migrated = store.connect()
     columns = {row[1] for row in migrated.execute("PRAGMA table_info(minute_bar)")}
     assert {"volume_source","volume_unit","volume_mode","volume_period"} <= columns
