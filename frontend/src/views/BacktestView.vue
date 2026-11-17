@@ -989,39 +989,51 @@ onMounted(async () => {
         <el-text type="info" size="small">技术退出与止损、止盈、最长持有由统一回测执行引擎共同处理；止损优先级及成交时点沿用既有执行规则。</el-text>
       </el-card>
       <el-card shadow="never" style="margin-bottom:10px">
-        <template #header>保存策略与多转债组合验证</template>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px">
+        <template #header><div class="fusion-section-title">第四步 · 保存策略版本</div></template>
+        <div class="fusion-toolbar">
           <el-input v-model="fusionStrategyName" placeholder="策略名称" style="width:220px" />
-          <el-input v-model="fusionStrategyDescription" placeholder="策略说明" style="width:360px" />
-          <el-select v-model="selectedFusionStrategyId" clearable filterable placeholder="选择已保存策略" style="width:280px">
+          <el-input v-model="fusionStrategyDescription" placeholder="策略说明" style="width:320px" />
+          <el-select v-model="selectedFusionStrategyId" clearable filterable placeholder="载入已保存策略版本" style="width:280px">
             <el-option v-for="item in savedFusionStrategies" :key="item.strategy_id"
               :value="item.strategy_id" :label="item.name + ' · V' + item.version" />
           </el-select>
           <el-button type="primary" :loading="running" @click="saveFusionDefinition">保存新版本</el-button>
           <el-button :loading="running" @click="loadSelectedFusionDefinition">载入策略配置</el-button>
         </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+      </el-card>
+      <el-card shadow="never" style="margin-bottom:10px">
+        <template #header><div class="fusion-section-title">第五步 · 多转债共享资金组合回测</div></template>
+        <div class="fusion-toolbar">
           <el-select v-model="fusionPortfolioCodes" multiple filterable clearable
-            :multiple-limit="10" collapse-tags placeholder="选择2~10只转债进行共享资金组合回测"
-            style="min-width:420px" :loading="market.loading">
+            :multiple-limit="10" collapse-tags placeholder="选择2~10只转债"
+            style="min-width:360px" :loading="market.loading">
             <el-option v-for="bond in strategyBondOptions" :key="bond.code"
               :value="bond.code" :label="bond.name + ' · ' + bond.code" />
           </el-select>
-          <span class="hint">资金</span><el-input-number v-model="fusionPortfolioCash" :min="1000" :max="100000000" :step="10000" />
-          <span class="hint">最大持仓数</span><el-input-number v-model="fusionPortfolioMaxPositions" :min="1" :max="10" />
+          <span class="hint">初始资金</span><el-input-number v-model="fusionPortfolioCash" :min="1000" :max="100000000" :step="10000" />
+          <span class="hint">最大持仓</span><el-input-number v-model="fusionPortfolioMaxPositions" :min="1" :max="10" />
           <span class="hint">单券仓位%</span><el-input-number v-model="fusionPortfolioMaxPositionPct" :min="1" :max="100" />
           <span class="hint">总仓位%</span><el-input-number v-model="fusionPortfolioMaxExposurePct" :min="10" :max="100" />
-          <el-button type="success" :loading="running" @click="runFusionPortfolio">运行共享资金组合回测</el-button>
-          <el-button type="warning" :loading="running" @click="runFusionWalkForward">滚动样本外验证</el-button>
+          <el-button type="success" :loading="running" @click="runFusionPortfolio">运行组合回测</el-button>
+        </div>
+      </el-card>
+      <el-card shadow="never" style="margin-bottom:10px">
+        <template #header><div class="fusion-section-title">第六步 · 策略稳健性与市场适应性研究</div></template>
+        <div class="fusion-toolbar" style="margin-bottom:10px">
+          <el-button type="primary" plain :loading="running" @click="runFusionWalkForward">固定配置滚动样本外</el-button>
           <el-button :loading="running" @click="runFusionCostStress">成本压力测试</el-button>
-          <el-button type="warning" :loading="running" @click="runFusionAblation">规律消融实验</el-button>
-          <el-select v-model="fusionMarketIndex" style="width:150px">
+          <el-button type="warning" plain :loading="running" @click="runFusionAblation">规律消融实验</el-button>
+        </div>
+        <el-divider content-position="left">市场适应性</el-divider>
+        <div class="fusion-toolbar">
+          <el-select v-model="fusionMarketIndex" style="width:160px">
             <el-option value="000001" label="上证指数" />
             <el-option value="399006" label="创业板指" />
           </el-select>
           <el-button type="primary" plain :loading="running" @click="runFusionMarketRegimes">市场状态分析</el-button>
-          <el-button type="danger" plain :loading="running" @click="runFusionRegimeMatrix">运行市场×规律融合矩阵</el-button>
+          <el-button type="danger" plain :loading="running" @click="runFusionRegimeMatrix">市场×规律×风险×成本矩阵</el-button>
         </div>
+        <el-text type="info" size="small">实验使用已保存的不可变策略版本。建议先完成组合回测，再依次执行样本外、成本压力和消融，最后分析市场状态及矩阵；矩阵不是自动切换策略的交易指令。</el-text>
       </el-card>
       <template v-if="fusionAblationResult">
         <h4>规律消融实验：{{ fusionAblationResult.strategy_name }} · V{{ fusionAblationResult.strategy_version }}</h4>
