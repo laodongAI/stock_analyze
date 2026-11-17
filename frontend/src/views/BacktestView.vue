@@ -1022,7 +1022,7 @@ onMounted(async () => {
       <template v-if="fusionCostStressResult">
         <h4>成本压力测试：{{ fusionCostStressResult.strategy_name }} · V{{ fusionCostStressResult.strategy_version }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
-          :title="fusionCostStressResult.note + '；参与标的：' + fusionCostStressResult.codes.map(code => code + ' ' + fusionCostStressResult.data_ranges[code]?.[0] + '~' + fusionCostStressResult.data_ranges[code]?.[1]).join('；')" />
+          :title="fusionCostStressResult.note + '；参与标的：' + fusionCostStressResult!.codes.map(code => code + ' ' + fusionCostStressResult!.data_ranges[code]?.[0] + '~' + fusionCostStressResult!.data_ranges[code]?.[1]).join('；')" />
         <el-table :data="fusionCostStressResult.scenarios" size="small">
           <el-table-column label="成本倍数" width="110"><template #default="{ row }">{{ row.cost_multiplier.toFixed(1) }}x</template></el-table-column>
           <el-table-column label="佣金率" width="110"><template #default="{ row }">{{ (row.commission * 100).toFixed(4) }}%</template></el-table-column>
@@ -1061,7 +1061,7 @@ onMounted(async () => {
       <template v-if="fusionPortfolioResult">
         <h4>多转债组合结果：{{ fusionPortfolioResult.strategy }} · V{{ fusionPortfolioResult.strategy_version }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
-          :title="fusionPortfolioResult.note + '；数据范围：' + fusionPortfolioResult.codes.map(code => code + ' ' + fusionPortfolioResult.data_ranges[code]?.[0] + '~' + fusionPortfolioResult.data_ranges[code]?.[1]).join('；') + (fusionPortfolioResult.skipped.length ? '；跳过：' + fusionPortfolioResult.skipped.join('；') : '')" />
+          :title="fusionPortfolioResult.note + '；数据范围：' + fusionPortfolioResult!.codes.map(code => code + ' ' + fusionPortfolioResult!.data_ranges[code]?.[0] + '~' + fusionPortfolioResult!.data_ranges[code]?.[1]).join('；') + (fusionPortfolioResult.skipped.length ? '；跳过：' + fusionPortfolioResult.skipped.join('；') : '')" />
         <el-row :gutter="12" style="margin-bottom:8px">
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">组合收益</div><div class="value">{{ pct(fusionPortfolioResult.metrics.total_return) }}</div></el-card></el-col>
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">最大回撤</div><div class="value">{{ pct(fusionPortfolioResult.metrics.max_drawdown) }}</div></el-card></el-col>
