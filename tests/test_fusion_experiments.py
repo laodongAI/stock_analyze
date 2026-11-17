@@ -34,9 +34,10 @@ def _config():
             "trend": ["ma20_above", "ma20_rising"],
             "momentum": {"mode": "any", "conditions": ["macd_turn_up", "kdj_turn_up"]},
             "volume": ["volume_surge"],
+            "stock_linkage": ["stock_bond_aligned_up"],
         },
         "required_dimensions": ["trend", "momentum"],
-        "weights": {"trend": 0.4, "momentum": 0.4, "volume": 0.2},
+        "weights": {"trend": 0.35, "momentum": 0.35, "volume": 0.2, "stock_linkage": 0.1},
         "min_score": 0.5,
         "exit": {"mode": "any", "conditions": ["macd_bear", "ma20_falling"]},
     }
@@ -47,6 +48,7 @@ def test_ablation_variants_keep_baseline_and_requested_leave_one_out():
     keys = {item["key"] for item in variants}
     assert "baseline" in keys
     assert "without_volume" in keys
+    assert "without_stock_linkage" in keys
     assert "without_momentum" in keys
     assert "without_trend" in keys
     assert all(item["config"]["required_dimensions"] for item in variants)
