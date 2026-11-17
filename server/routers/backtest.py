@@ -594,6 +594,7 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
             max_total_exposure=max_total_exposure,
             signal_overrides=overrides,
             max_hold_bars=int(execution["max_hold_bars"]),
+            intraday_only=bool(execution.get("intraday_only", True)),
         )
         result.update({
             "strategy": definition["name"], "strategy_id": strategy_id,
