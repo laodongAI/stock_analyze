@@ -52,6 +52,8 @@ def test_fusion_supports_weighted_score_and_optional_dimension():
     result = build_fusion_signals(_bars(), config)
     assert (result["score"] >= 0).all()
     assert (result["score"] <= 1).all()
+    assert result["score_scope"] == "all_dimensions"
+    assert sum(result["score_weights"].values()) == pytest.approx(1.0)
     assert not (result["entry"] & ~result["dimension_pass"]["trend"]).any()
     assert not (result["entry"] & ~result["dimension_pass"]["momentum"]).any()
 
@@ -73,6 +75,7 @@ def test_optional_dimension_score_is_not_diluted_by_required_dimensions():
     required_pass = result["dimension_pass"]["trend"] & result["dimension_pass"]["momentum"]
     assert result["score_scope"] == "optional_dimensions"
     assert result["score_dimensions"] == ["volume"]
+    assert result["score_weights"] == {"volume": 1.0}
     assert result["entry"].equals(required_pass & optional_pass)
     assert (result["score"][~optional_pass] == 0).all()
 
