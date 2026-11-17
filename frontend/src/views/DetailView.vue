@@ -103,7 +103,7 @@ interface TailResp {
   trading: boolean;
 }
 
-/** 把增量末根合并进已有图数据；父组件随后替换 chart 快照，触发主图轻量 series 更新：
+/** 把增量末根合并进已有图数据；数据版本通知主图只更新 series，不重建图表布局：
  *  时间相同 → 覆盖末根（进行中 bar 持续刷新）；时间更新 → 追加一根；更旧 → 忽略。
  *  追加时缺值沿用旧末值，保证各指标数组与 times 等长。 */
 function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean {
