@@ -234,6 +234,21 @@ interface SelectionRow {
 }
 const selectionProfile = ref("adaptive");
 const selectionRows = ref<SelectionRow[]>([]);
+const selectionSelectedCodes = ref<string[]>([]);
+function onSelectionChange(rows: SelectionRow[]) {
+  selectionSelectedCodes.value = rows.map(row => row.code);
+}
+function sendSelectionToBacktest() {
+  if (!selectionSelectedCodes.value.length) {
+    ElMessage.warning("请先勾选候选转债");
+    return;
+  }
+  if (selectionSelectedCodes.value.length > 10) {
+    ElMessage.warning("策略库一次最多验证10只转债，请减少勾选数量");
+    return;
+  }
+  router.push({ path: "/backtest", query: { codes: selectionSelectedCodes.value.join(",") } });
+}
 const selectionLoading = ref(false);
 const selectionAsOf = ref("");
 const selectionMacro = ref<{ trend?: string; position_mult?: number; vol_zone?: string } | null>(null);
@@ -498,6 +513,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <el-option value="momentum" label="正股动量" />
         </el-select>
         <el-button size="small" type="primary" :loading="selectionLoading" @click="loadSelection">刷新候选池</el-button>
+        <el-button size="small" type="success" :disabled="!selectionSelectedCodes.length"
+                   @click="sendSelectionToBacktest">用所选标的验证策略（{{ selectionSelectedCodes.length }}）</el-button>
         <span class="hint">数据日期 {{ selectionAsOf || "-" }} · 市况 {{ selectionMacro?.trend || "-" }}
           · 建议仓位 {{ selectionMacro?.position_mult != null ? (selectionMacro.position_mult * 100).toFixed(0) + "%" : "-" }}
           · {{ selectionMacro?.vol_zone || "-" }}</span>
@@ -505,7 +522,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
         title="选券排名只用于建立研究候选池，不是买入信号。实际入场还需日线结构、量能、正股联动和分钟级峰谷确认；数据覆盖率低的标的应谨慎复核。" />
       <el-table :data="selectionRows" size="small" v-loading="selectionLoading"
+                row-key="code" @selection-change="onSelectionChange"
                 @row-click="(b: SelectionRow) => openSideChart(b.code)">
+        <el-table-column type="selection" width="42" />
         <el-table-column prop="code" label="代码" width="85" />
         <el-table-column prop="name" label="名称" min-width="110" />
         <el-table-column label="综合分" width="85" sortable>
