@@ -289,17 +289,3 @@ def _significance(trades_df: pd.DataFrame) -> dict:
             "p_value": round(p_one, 4), "ci95": ci, "verdict": verdict}
 
 
-def _simulate_shared_account(signal_dfs, initial_cash, bars_per_year,
-                             max_positions=5, max_position_pct=0.20,
-                             max_total_exposure=0.95):
-    """内部共享账户撮合器，接收已含 entry/trend_break/stag_bear 的信号行情。"""
-    # 通过 run_portfolio 的同一撮合逻辑执行；这里保留为测试注入点。
-    return _run_account(signal_dfs, initial_cash, bars_per_year, max_positions,
-                        max_position_pct, max_total_exposure)
-
-
-def _run_account(signal_dfs, initial_cash, bars_per_year, max_positions,
-                 max_position_pct, max_total_exposure):
-    """共享现金事件撮合核心（由 run_portfolio 准备信号与可交易掩码）。"""
-    # 为避免测试和生产走不同代码路径，实际逻辑由 run_portfolio 调用此核心。
-    raise NotImplementedError
