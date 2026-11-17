@@ -108,9 +108,9 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
 }
 
 async function delPos(p: TradePosition) {
-  if (!(await ElMessageBox.confirm(`删除持仓 ${p.code}？（仅本地登记，不影响真实账户）`)
+  if (!(await ElMessageBox.confirm(`删除${p.mode === "live" ? "实盘" : "模拟"}持仓 ${p.code}？（仅删除对应模式的本地登记，不影响真实账户）`)
       .then(() => true).catch(() => false))) return;
-  await apiDelete(`/api/trade/positions/${p.code}`);
+  await apiDelete(`/api/trade/positions/${p.code}?mode=${p.mode}`);
   loadPositions();
 }
 
