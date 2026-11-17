@@ -660,7 +660,19 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
         const volume = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 }).format(cd.volume[i] ?? 0);
         const color = close >= open ? "#e76b68" : "#38b879";
         const row = (k: string, v: string, c = "#d7dde5") => `<span style="color:#929eac">${k}</span><b style="color:${c};margin-left:5px">${v}</b>`;
-        return `<div style="min-width:210px;line-height:1.8"><b>${cd.times[i]}</b><div>${row("开",fmt(open))} ${row("高",fmt(high))} ${row("低",fmt(low))} ${row("收",fmt(close),color)}</div><div>${row("涨跌",change == null ? "--" : `${change >= 0 ? "+" : ""}${fmt(change)}`,color)} ${row("涨幅",pct == null ? "--" : `${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(2)}%`,color)} ${row("振幅",previous ? `${(((high-low)/previous)*100).toFixed(2)}%` : "--")}</div><div>${row("成交量",volume)}</div></div>`;
+        const lines = [
+          `<div>${row("开",fmt(open))} ${row("高",fmt(high))} ${row("低",fmt(low))} ${row("收",fmt(close),color)}</div>`,
+          `<div>${row("涨跌",change == null ? "--" : `${change >= 0 ? "+" : ""}${fmt(change)}`,color)} ${row("涨幅",pct == null ? "--" : `${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(2)}%`,color)} ${row("振幅",previous ? `${(((high-low)/previous)*100).toFixed(2)}%` : "--")} ${row("成交量",volume)}</div>`,
+        ];
+        const ma = cd.ma ?? {};
+        [["MA5", ma.ma5], ["MA10", ma.ma10], ["MA20", ma.ma20]].forEach(([name, values]) => {
+          const value = Array.isArray(values) ? values[i] : null;
+          if (typeof value === "number" && Number.isFinite(value)) lines.push(`<div>${row(String(name),fmt(value))}</div>`);
+        });
+        if (cd.macd) lines.push(`<div>${row("DIF",(cd.macd.dif[i] ?? 0).toFixed(3))} ${row("DEA",(cd.macd.dea[i] ?? 0).toFixed(3))} ${row("MACD",(cd.macd.hist[i] ?? 0).toFixed(3))}</div>`);
+        if (cd.kdj) lines.push(`<div>${row("K",(cd.kdj.k[i] ?? 0).toFixed(2))} ${row("D",(cd.kdj.d[i] ?? 0).toFixed(2))} ${row("J",(cd.kdj.j[i] ?? 0).toFixed(2))}</div>`);
+        if (cd.rsi?.[i] != null) lines.push(`<div>${row("RSI",cd.rsi[i]!.toFixed(2))}</div>`);
+        return `<div style="min-width:230px;line-height:1.8"><b>${cd.times[i]}</b>${lines.join("")}</div>`;
       } },
     grid: grids, xAxis: xAxes, yAxis: yAxes, series: safeSeries,
     dataZoom: [
