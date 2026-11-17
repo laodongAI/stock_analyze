@@ -85,6 +85,8 @@ async function loadBondRisk() {
 
 // 只有全量证券/周期数据集切换时递增；尾部行情更新不改变该版本。
 const chartRenderVersion = ref(0);
+// 尾部数据版本：仅通知图表组件更新数据，不触发全量 option 重建。
+const chartDataVersion = ref(0);
 
 // ---- 10 秒增量刷新（用户 2026-11-17）：/api/quad_tail 只回每图最后一根K线+现价 ----
 /** quad_tail 单图增量（chart_tail 口径；ma/vwap 为末值标量）。 */
@@ -175,30 +177,21 @@ async function loadTail() {
     if (t.info.stock_chg != null) q.info.stock_chg = t.info.stock_chg;
     // 主图与跟随主图的小图增量合并；记录真正变化的小图，独立周期不参与刷新。
     const miniChanged = new Set<MiniKind>();
+    let bondChanged = false;
     (["bond", "sh", "cyb"] as const).forEach((k) => {
       const current = q.charts[k];
       if (t.charts?.[k] && mergeTailIntoChart(current, t.charts[k]!)) {
-        if (k !== "bond") miniChanged.add(k);
-        q.charts[k] = { ...current, times: [...current.times], ohlc: [...current.ohlc],
-          volume: [...current.volume], macd: { ...current.macd },
-          rsi: current.rsi ? [...current.rsi] : undefined,
-          kdj: current.kdj ? { k: [...current.kdj.k], d: [...current.kdj.d], j: [...current.kdj.j] } : undefined,
-          ma: current.ma ? { ...current.ma } : undefined,
-          vwap: current.vwap ? [...current.vwap] : undefined };
+        if (k === "bond") bondChanged = true;
+        else miniChanged.add(k);
       }
     });
     if (miniPeriodSel.value.stock == null && t.charts?.stock) {
       const current = q.charts.stock;
       if (mergeTailIntoChart(current, t.charts.stock)) {
         miniChanged.add("stock");
-        q.charts.stock = { ...current, times: [...current.times], ohlc: [...current.ohlc],
-          volume: [...current.volume], macd: { ...current.macd },
-          rsi: current.rsi ? [...current.rsi] : undefined,
-          kdj: current.kdj ? { k: [...current.kdj.k], d: [...current.kdj.d], j: [...current.kdj.j] } : undefined,
-          ma: current.ma ? { ...current.ma } : undefined,
-          vwap: current.vwap ? [...current.vwap] : undefined };
       }
     }
+    if (bondChanged) chartDataVersion.value++;
     // 仅刷新数据确实变化且跟随主周期的小图；独立周期图不应被无关轮询重绘。
     // 尾部刷新保留各小图自己的缩放范围，避免每 10 秒跳回默认视窗。
     (["stock", "sh", "cyb"] as MiniKind[]).forEach((k) => {
@@ -1104,7 +1097,7 @@ watch(() => route.query.code, (c) => {
         </div>
         <div class="bond-chart-wrap">
           <EastMoneyPanels ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
-                           :render-version="chartRenderVersion"
+                           :render-version="chartRenderVersion" :data-version="chartDataVersion"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->
           <div class="quick-trade">
