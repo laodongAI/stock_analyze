@@ -112,3 +112,17 @@ def test_chart_tail_ma_and_vwap_match_payload_convention():
     # VWAP=当日累计 close*vol / vol = (20+21+22)/3
     assert tail["vwap"] == round(63.0 / 3, 4)
     assert tail["kdj_last"] and len(tail["kdj_last"]) == 3
+
+
+
+def test_market_sync_thread_can_stop_and_restart(monkeypatch):
+    monkeypatch.setattr(market_sync, "is_trading_time", lambda: False)
+    monkeypatch.setattr(market_sync.store, "load_sync_state", lambda name: None)
+    monkeypatch.setattr(market_sync, "IDLE_INTERVAL", 60)
+    service = market_sync.MarketTickSync()
+    assert service.start() is True
+    assert service.start() is False
+    assert service.stop(timeout=2) is True
+    assert service._thread is None
+    assert service.start() is True
+    assert service.stop(timeout=2) is True
