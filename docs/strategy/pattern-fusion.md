@@ -310,7 +310,7 @@ minute_bar 保留四项独立元数据：
 
 AKShare 可转债分钟接口文档明确列出成交量单位为“手”，且返回指定周期的分钟行情；系统主源直连东方财富 K 线接口，回退源调用 AKShare 东方财富可转债分钟接口。主源与回退源分别记录，不把二者伪装成同一个数据来源。参考：[AKShare 可转债分钟行情文档](https://github.com/akfamily/akshare/blob/main/docs/data/bond/bond.md)。
 
-旧版 minute_bar 迁移只增加元数据列，不回填历史口径。历史记录四项元数据均为空，视为 unknown，不得参与自动撮合。任何来源、单位、周期或单根/累计属性缺失，均 fail-closed。
+AKShare 1.20.41+ 已统一接口命名：分钟行情优先调用 bond_cb_hist_min_em，日线回退调用 bond_cb_daily_sina，实时快照调用 bond_cb_realtime_sina；代码仅在当前名称不存在时才兼容旧名称，避免旧接口名在新版本中 AttributeError 导致回退链路失效。旧版 minute_bar 迁移只增加元数据列，不回填历史口径。历史记录四项元数据均为空，视为 unknown，不得参与自动撮合。任何来源、单位、周期或单根/累计属性缺失，均 fail-closed。
 
 ### 11.2 撮合前参与率校验
 
