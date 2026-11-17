@@ -317,8 +317,17 @@ def match_pending_paper_orders_once(now: datetime | None = None,
                 continue
 
             remaining = int(requested) - int(filled)
+            expected_fill_quantity = min(
+                remaining, int(volume * max_participation) * 10)
+            if expected_fill_quantity < 10:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "参与率限制后不足1手")
+                stats["no_fills"] += 1
+                continue
+            estimated_effective_price = open_price * (1 + float(BOND_COST.slippage))
             fee = max(float(BOND_COST.min_commission),
-                      open_price * remaining * float(BOND_COST.commission))
+                      estimated_effective_price * expected_fill_quantity
+                      * float(BOND_COST.commission))
             try:
                 result = fusion_live.apply_paper_fill(
                     order_id, bar_ts.isoformat(), open_price, remaining,
