@@ -63,7 +63,7 @@ interface StrategyRunResult {
 }
 interface FusionResult {
   strategy: string; code: string; bars: number; signal_count: number;
-  data_range: string[]; note: string;
+  stock_linkage_available: boolean; data_range: string[]; note: string;
   metrics: { total_return: number; max_drawdown: number; sharpe: number;
     trades: number; win_rate: number; profit_factor: number | null };
   execution: { cash: number; stop_loss: number; take_profit: number;
@@ -100,6 +100,7 @@ const fusionResult = ref<FusionResult | null>(null);
 const fusionTrend = ref<string[]>(["ma20_above", "ma20_rising"]);
 const fusionMomentum = ref<string[]>(["macd_turn_up", "kdj_turn_up"]);
 const fusionVolume = ref<string[]>(["volume_surge"]);
+const fusionStock = ref<string[]>(["stock_bond_aligned_up", "bond_outperforming_stock"]);
 const fusionMaxHold = ref(12);
 const fusionStopLoss = ref(2);
 const fusionTakeProfit = ref(3);
@@ -259,9 +260,11 @@ async function runFusion() {
     momentum: { mode: "any", conditions: fusionMomentum.value },
   };
   const weights: Record<string, number> = { trend: 0.4, momentum: 0.4 };
+  dimensions.stock_linkage = { mode: "any", conditions: fusionStock.value };
+  weights.stock_linkage = 0.3;
   if (fusionVolume.value.length) {
     dimensions.volume = { mode: "any", conditions: fusionVolume.value };
-    weights.volume = 0.2;
+    weights.volume = 0.15;
   }
   running.value = true;
   try {
@@ -270,8 +273,8 @@ async function runFusion() {
       intraday_only: true, stop_loss: fusionStopLoss.value / 100,
       take_profit: fusionTakeProfit.value / 100,
       config: {
-        dimensions, required_dimensions: ["trend", "momentum"],
-        weights, min_score: 0.8,
+        dimensions, required_dimensions: ["trend", "momentum", "stock_linkage"],
+        weights, min_score: 0.85,
         exit: { mode: "any", conditions: ["macd_bear", "ma20_falling"] },
       },
     });
@@ -589,6 +592,17 @@ onMounted(async () => {
         </el-col>
         <el-col :xs="24" :md="8">
           <el-card shadow="never">
+            <template #header>正股联动维度（必须满足其一）</template>
+            <el-checkbox-group v-model="fusionStock">
+              <el-checkbox label="stock_bond_aligned_up">正股与转债同步走强</el-checkbox>
+              <el-checkbox label="bond_outperforming_stock">转债相对正股走强</el-checkbox>
+              <el-checkbox label="stock_bond_divergence">正股涨、转债跌（背离）</el-checkbox>
+              <el-checkbox label="bond_underperforming_stock">转债明显弱于正股</el-checkbox>
+            </el-checkbox-group>
+          </el-card>
+        </el-col>
+        <el-col :xs="24" :md="8">
+          <el-card shadow="never">
             <template #header>成交维度（加分项，可不选）</template>
             <el-checkbox-group v-model="fusionVolume">
               <el-checkbox label="volume_surge">成交量放大</el-checkbox>
@@ -607,7 +621,7 @@ onMounted(async () => {
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">信号数 / bar数</div><div class="value">{{ fusionResult.signal_count }} / {{ fusionResult.bars }}</div></el-card></el-col>
         </el-row>
         <el-alert type="info" :closable="false" style="margin-bottom:8px">
-          数据范围：{{ fusionResult.data_range[0] }} ~ {{ fusionResult.data_range[1] }}；成交模型：{{ fusionResult.execution.cost_model }}；{{ fusionResult.note }}
+          数据范围：{{ fusionResult.data_range[0] }} ~ {{ fusionResult.data_range[1] }}；正股分钟数据：{{ fusionResult.stock_linkage_available ? "可用" : "缺失（正股联动条件不会触发）" }}；成交模型：{{ fusionResult.execution.cost_model }}；{{ fusionResult.note }}
         </el-alert>
         <h4>各维度触发次数</h4>
         <el-descriptions :column="3" border size="small">
