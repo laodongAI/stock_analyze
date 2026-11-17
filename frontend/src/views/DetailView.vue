@@ -454,14 +454,28 @@ const showSwings = ref(true);
  *  变化时会重新 fetch 选中周期的 K 线 → 重新算 swing → pickTopN → 只重绘转债主图。 */
 const srPeriods = ref<string[]>(["15", "30", "60"]);
 
-/** srPeriods 可选值（与后端 QUAD_PERIODS 对齐）。 */
+/** srPeriods 可选值（与后端 QUAD_PERIODS 对齐；daily/weekly 供日线/周线图用）。 */
 const SR_PERIOD_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "1", label: "1分" },
   { value: "5", label: "5分" },
   { value: "15", label: "15分" },
   { value: "30", label: "30分" },
   { value: "60", label: "60分" },
+  { value: "daily", label: "日线" },
+  { value: "weekly", label: "周线" },
 ];
+
+/** 周期序号：用于支撑阻力线的显示周期过滤（用户规则 2026-11-17：
+ *  只显示比自己大的周期 + 自己周期的支撑线，不显示比自己小的周期——
+ *  例如 15 分钟图不显示 5 分钟支撑线，小周期噪声会误导位置判断）。 */
+const PERIOD_RANK: Record<string, number> = {
+  "1": 1, "5": 2, "15": 3, "30": 4, "60": 5, daily: 6, weekly: 7,
+};
+
+/** SR 周期勾选项是否被当前图表周期禁用（小于当前周期 → 禁用）。 */
+function srRuleDisabled(p: string, cur: string): boolean {
+  return (PERIOD_RANK[p] ?? 0) < (PERIOD_RANK[cur] ?? 0);
+}
 
 /** 多周期支撑阻力 Top3 缓存，供重绘时复用。 */
 const quadMultiSR = ref<SupportResistance | null>(null);
@@ -470,7 +484,9 @@ const quadMultiSR = ref<SupportResistance | null>(null);
  *  独立函数，供 loadQuad / watch(showSwings) / watch(srPeriods) 三处复用。
  *  失败时返回 null（不阻塞主流程）。 */
 async function computeMultiSR(): Promise<SupportResistance | null> {
-  const periods = srPeriods.value;
+  // 显示周期过滤：只算 ≥ 当前图表周期的勾选项（规则出口在此，UI 只是禁用提示）
+  const curRank = PERIOD_RANK[period.value] ?? 0;
+  const periods = srPeriods.value.filter((p) => (PERIOD_RANK[p] ?? 0) >= curRank);
   if (!periods.length) return null;
   const cd = quad.value?.charts?.bond;
   if (!cd) return null;
@@ -607,8 +623,10 @@ watch(() => route.query.code, (c) => {
             </div>
             <div class="settings-row" style="flex-wrap:wrap">
               <span>支撑阻力周期</span>
+              <!-- 周期过滤规则：小于当前图表周期的选项禁用（显示无意义的小周期线） -->
               <el-checkbox-group v-model="srPeriods" size="small">
-                <el-checkbox v-for="o in SR_PERIOD_OPTIONS" :key="o.value" :value="o.value">
+                <el-checkbox v-for="o in SR_PERIOD_OPTIONS" :key="o.value" :value="o.value"
+                             :disabled="srRuleDisabled(o.value, period)">
                   {{ o.label }}
                 </el-checkbox>
               </el-checkbox-group>

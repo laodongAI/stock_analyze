@@ -189,10 +189,11 @@ function render() {
     }
   }
 
-  // 多周期支撑阻力虚线：markLine 挂主图 K 线系列（真实数据系列——
+  // 多周期支撑阻力虚线：markLine 挂主图系列（K线/价格线都有真实数据——
   // 空载体系列 + markLine 在 dataZoom 全量 update 时会触发 ECharts reset 崩溃）。
   // 线体浅白虚线（用户反馈：红绿粗线太扎眼）；R/S 语义只留在末端小标签颜色上。
-  if (props.srLines?.length && !isMin) {
+  // 分时图同样显示（用户规则：自己周期+更大周期的 SR 都显示）。
+  if (props.srLines?.length) {
     const periodLabel = (p: string) => (p === "daily" ? "日线" : `${p}分钟`);
     const mlData = props.srLines.map((it, idx) => ({
       name: `${it.kind}${idx + 1} ${periodLabel(it.period)}`,
@@ -202,7 +203,7 @@ function render() {
                formatter: `${it.kind}${idx + 1} ${it.price.toFixed(3)}`,
                color: it.kind === "R" ? "#e8a49f" : "#8fd4a8", fontSize: 8 },
     }));
-    const mainIdx = series.findIndex((s) => s.name === "K线");
+    const mainIdx = series.findIndex((s) => s.name === "K线" || s.name === "价格");
     if (mainIdx >= 0) {
       series[mainIdx].markLine = {
         silent: false, symbol: "none", label: { show: false },
