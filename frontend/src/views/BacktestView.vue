@@ -82,11 +82,16 @@ const portfolioMaxPositionPct = ref(20);
 const portfolioMaxExposurePct = ref(95);
 interface PortfolioResult {
   metrics: { total_return: number; annualized_return?: number; max_drawdown: number;
-             sharpe: number; trades: number; win_rate: number; profit_factor: number | null };
-  per_bond: { code: string; total_return: number; max_drawdown: number;
-              sharpe: number; trades: number; win_rate: number }[];
+             sharpe: number; trades: number; win_rate: number; profit_factor: number | null;
+             final_equity?: number; cash?: number; max_exposure?: number; rejected_entries?: number };
+  account?: { model: string; initial_cash: number; ending_cash: number; open_positions: number;
+              max_positions: number; max_position_pct: number; max_total_exposure: number;
+              max_exposure_seen: number; rejected_entries: number };
+  per_bond: { code: string; total_return: number; max_drawdown: number | null;
+              sharpe: number | null; trades: number; win_rate: number; realized_pnl?: number }[];
   significance: { n: number; verdict: string; p_value: number | null;
-                  ci95: number[] | null; benchmark_buy_hold: number; strategy_return: number };
+                  ci95: number[] | null; benchmark_buy_hold: number; strategy_return: number;
+                  method_note?: string };
   equity: { times: string[]; values: number[] };
   trades: Record<string, unknown>[];
 }
@@ -377,10 +382,15 @@ onMounted(loadStrategies);
           <el-table-column label="收益" width="100">
             <template #default="{ row }">{{ pct(row.total_return) }}</template>
           </el-table-column>
-          <el-table-column label="最大回撤" width="100">
-            <template #default="{ row }">{{ pct(row.max_drawdown) }}</template>
+          <el-table-column label="已实现盈亏" width="110">
+            <template #default="{ row }">{{ row.realized_pnl == null ? '-' : row.realized_pnl.toFixed(2) }}</template>
           </el-table-column>
-          <el-table-column prop="sharpe" label="夏普" width="80" />
+          <el-table-column label="最大回撤" width="100">
+            <template #default="{ row }">{{ row.max_drawdown == null ? '-' : pct(row.max_drawdown) }}</template>
+          </el-table-column>
+          <el-table-column prop="sharpe" label="夏普" width="80">
+            <template #default="{ row }">{{ row.sharpe == null ? '-' : row.sharpe }}</template>
+          </el-table-column>
           <el-table-column prop="trades" label="交易数" width="80" />
           <el-table-column label="胜率">
             <template #default="{ row }">{{ pct(row.win_rate) }}</template>
