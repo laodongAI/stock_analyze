@@ -214,8 +214,11 @@ def sync_all(max_count: int | None = None, stop_event=None) -> dict:
             time.sleep(FETCH_INTERVAL)
     if total and failed < total and not (stop_event and stop_event.is_set()):
         store.mark_fetched("bond_terms")
-    log.info("条款同步完成：%d 成功 / %d 失败 / 共 %d", done, failed, total)
-    return {"ok": failed < total, "total": total, "done": done, "failed": failed}
+    cancelled = bool(stop_event is not None and stop_event.is_set())
+    log.info("条款同步%s：%d 成功 / %d 失败 / 共 %d",
+             "已取消" if cancelled else "完成", done, failed, total)
+    return {"ok": failed < total and not cancelled, "cancelled": cancelled,
+            "total": total, "done": done, "failed": failed}
 
 
 _thread = None
@@ -235,6 +238,8 @@ def start_sync_thread():
                     sync_all(stop_event=_stop_event)
             except Exception:
                 log.exception("条款同步线程异常（次日重试）")
+            if _stop_event.is_set():
+                break
             # 转债档案库每日同步（用户 2026-11-17：静态层批量+增量，先于行业同步——
             # 行业要写档案表）：全市场历史 ~1067 只含退市，DELIST_DATE 判定状态
             try:
@@ -244,6 +249,8 @@ def start_sync_thread():
                     store.mark_fetched("bond_profile")
             except Exception:
                 log.debug("转债档案同步失败（下小时重试）")
+            if _stop_event.is_set():
+                break
             # 行业映射每日同步（顺带线程，延迟导入防循环依赖）：
             # 全市场表「板块」过滤/列显示的数据源（东财行业板块成分 ~86 请求）
             try:
