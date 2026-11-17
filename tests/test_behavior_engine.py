@@ -173,3 +173,49 @@ def test_validated_rule_still_requires_per_bond_historical_evidence():
     )
     assert result["recommendations"] == {}
     assert "历史适配证据不足" in result["rejected_rules"][0]["reason"]
+
+
+
+def _rule_by_id(rule_id):
+    return next(rule for rule in BUILTIN_RULES if rule.rule_id == rule_id)
+
+
+def test_second_bottom_rule_requires_all_confirmations_and_resistance_room():
+    rule = _rule_by_id("rebound.second_bottom_confirmation")
+    features = {
+        "downtrend_pause_without_reversal": True,
+        "second_bottom_confirmed": True,
+        "second_test_volume_ratio": 0.82,
+        "kdj_oversold": True,
+        "macd_turn_up": True,
+        "equity_rebound_trend": True,
+        "upside_to_left_resistance_pct": 0.025,
+    }
+    assert match_rule(rule, features).live_triggered is True
+    features["second_test_volume_ratio"] = 1.35
+    result = match_rule(rule, features)
+    assert result.live_triggered is False
+    assert "二次探底量能不高于前一基准" in result.failed_conditions
+
+
+def test_weak_bond_rule_flags_underperformance_and_equity_reversal_dump():
+    rule = _rule_by_id("failure.bond_weak_vs_equity_reversal")
+    result = match_rule(rule, {
+        "bond_relative_strength_vs_equity": -0.025,
+        "bond_dumps_on_equity_reversal": True,
+    })
+    assert result.live_triggered is True
+    assert result.strategy_key is None
+
+
+def test_market_rebound_rule_requires_bond_ma_hold_and_index_confirmation():
+    rule = _rule_by_id("trend.ma_hold_with_market_rebound")
+    features = {
+        "bond_holds_intraday_ma": True,
+        "index_kdj_rebound": True,
+        "index_macd_red_zone": True,
+        "bond_rebound_acceleration": True,
+    }
+    assert match_rule(rule, features).live_triggered is True
+    features["bond_holds_intraday_ma"] = False
+    assert match_rule(rule, features).live_triggered is False
