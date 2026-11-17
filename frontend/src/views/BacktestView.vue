@@ -138,7 +138,10 @@ interface FusionPortfolioResult extends PortfolioResult {
 }
 interface FusionResult {
   strategy: string; code: string; bars: number; signal_count: number;
-  stock_linkage_available: boolean; stock_linkage_match_ratio: number; data_range: string[]; note: string;
+  stock_linkage_available: boolean; stock_linkage_match_ratio: number;
+  stock_linkage_data_coverage?: number; stock_linkage_missing_bars?: number;
+  score_scope?: string; score_dimensions?: string[]; score_weights?: Record<string, number>;
+  data_range: string[]; note: string;
   metrics: { total_return: number; max_drawdown: number; sharpe: number;
     trades: number; win_rate: number; profit_factor: number | null };
   execution: { cash: number; stop_loss: number; take_profit: number;
@@ -177,6 +180,14 @@ const fusionMomentum = ref<string[]>(["macd_turn_up", "kdj_turn_up"]);
 const fusionVolume = ref<string[]>(["volume_surge"]);
 const fusionStock = ref<string[]>(["stock_bond_aligned_up", "bond_outperforming_stock_while_stock_rising"]);
 const fusionVolatility = ref<string[]>(["range_expand"]);
+const fusionPriceAction = ref<string[]>([]);
+const fusionModes = ref<Record<string, "all" | "any">>({ trend: "all", momentum: "any", volume: "any", volatility: "any", price_action: "any", stock_linkage: "any" });
+const fusionRequired = ref<string[]>(["trend", "momentum"]);
+const fusionWeights = ref<Record<string, number>>({ trend: 1, momentum: 1, volume: 1, volatility: 1, price_action: 1, stock_linkage: 1 });
+const fusionMinScore = ref(0.5);
+const fusionScoreScope = ref<"optional_dimensions" | "all_dimensions">("optional_dimensions");
+const fusionExitMode = ref<"all" | "any">("any");
+const fusionExitConditions = ref<string[]>(["macd_bear", "ma20_falling"]);
 const fusionMaxHold = ref(12);
 const fusionStopLoss = ref(2);
 const fusionTakeProfit = ref(3);
@@ -342,26 +353,42 @@ async function runStrategy() {
   } finally { running.value = false; }
 }
 function currentFusionConfig() {
-  const dimensions: Record<string, unknown> = {
-    trend: fusionTrend.value,
-    momentum: { mode: "any", conditions: fusionMomentum.value },
-    stock_linkage: { mode: "any", conditions: fusionStock.value },
+  const candidates: Record<string, string[]> = {
+    trend: fusionTrend.value, momentum: fusionMomentum.value,
+    volume: fusionVolume.value, volatility: fusionVolatility.value,
+    price_action: fusionPriceAction.value, stock_linkage: fusionStock.value,
   };
-  const weights: Record<string, number> = { trend: 0.4, momentum: 0.4, stock_linkage: 0.3 };
-  if (fusionVolume.value.length) {
-    dimensions.volume = { mode: "any", conditions: fusionVolume.value };
-    weights.volume = 0.1;
-  }
-  if (fusionVolatility.value.length) {
-    dimensions.volatility = { mode: "any", conditions: fusionVolatility.value };
-    weights.volatility = 0.05;
+  const dimensions: Record<string, unknown> = {};
+  const weights: Record<string, number> = {};
+  for (const [name, conditions] of Object.entries(candidates)) {
+    if (!conditions.length) continue;
+    dimensions[name] = { mode: fusionModes.value[name] || "all", conditions: [...conditions] };
+    weights[name] = Number(fusionWeights.value[name] ?? 1);
   }
   return {
-    dimensions, required_dimensions: ["trend", "momentum", "stock_linkage"],
-    weights, min_score: 0.85,
-    exit: { mode: "any", conditions: ["macd_bear", "ma20_falling"] },
+    dimensions, required_dimensions: fusionRequired.value.filter(name => name in dimensions),
+    weights, min_score: fusionMinScore.value, score_scope: fusionScoreScope.value,
+    exit: fusionExitConditions.value.length
+      ? { mode: fusionExitMode.value, conditions: [...fusionExitConditions.value] } : undefined,
   };
 }
+function validateFusionDraft(): boolean {
+  const config = currentFusionConfig();
+  if (!Object.keys(config.dimensions as object).length) {
+    ElMessage.warning("至少选择一个规律维度"); return false;
+  }
+  const required = config.required_dimensions as string[];
+  if (!required.length) {
+    ElMessage.warning("至少设置一个必选维度，避免策略没有基础入场约束"); return false;
+  }
+  const optional = Object.keys(config.dimensions as object).filter(name => !required.includes(name));
+  if (fusionScoreScope.value === "optional_dimensions" && optional.length
+      && optional.every(name => Number(fusionWeights.value[name] ?? 0) <= 0)) {
+    ElMessage.warning("参与评分的可选维度权重总和必须大于0"); return false;
+  }
+  return true;
+}
+
 async function loadFusionDefinitions() {
   try {
     const data = await apiGet<{ strategies: SavedFusionStrategy[] }>("/api/strategy/fusion/definitions");
@@ -376,6 +403,9 @@ async function loadSelectedFusionDefinition() {
       "/api/strategy/fusion/definitions/" + encodeURIComponent(selectedFusionStrategyId.value));
     const config = item.config as {
       dimensions?: Record<string, string[] | { mode?: string; conditions?: string[] }>;
+      required_dimensions?: string[]; weights?: Record<string, number>; min_score?: number;
+      score_scope?: "all_dimensions" | "optional_dimensions";
+      exit?: { mode?: "all" | "any"; conditions?: string[] };
     };
     const conditions = (key: string): string[] => {
       const spec = config.dimensions?.[key];
@@ -386,6 +416,17 @@ async function loadSelectedFusionDefinition() {
     fusionStock.value = conditions("stock_linkage");
     fusionVolume.value = conditions("volume");
     fusionVolatility.value = conditions("volatility");
+    fusionPriceAction.value = conditions("price_action");
+    fusionRequired.value = Array.isArray(config.required_dimensions) ? config.required_dimensions : Object.keys(config.dimensions || {});
+    fusionScoreScope.value = (config.score_scope as "optional_dimensions" | "all_dimensions") || "all_dimensions";
+    fusionMinScore.value = Number(config.min_score ?? 1);
+    for (const key of Object.keys(fusionModes.value)) {
+      const spec = config.dimensions?.[key];
+      fusionModes.value[key] = !Array.isArray(spec) && spec?.mode === "any" ? "any" : "all";
+      fusionWeights.value[key] = Number((config.weights as Record<string, number> | undefined)?.[key] ?? 1);
+    }
+    fusionExitMode.value = (config.exit?.mode as "all" | "any") || "any";
+    fusionExitConditions.value = config.exit?.conditions || [];
     fusionStrategyName.value = item.name;
     fusionStrategyDescription.value = item.description;
     const execution = item.execution as Record<string, number | boolean>;
@@ -401,10 +442,7 @@ async function loadSelectedFusionDefinition() {
 
 async function saveFusionDefinition() {
   if (!fusionStrategyName.value.trim()) { ElMessage.warning("请输入策略名称"); return; }
-  if (!fusionTrend.value.length || !fusionMomentum.value.length || !fusionStock.value.length) {
-    ElMessage.warning("趋势、动量和正股联动维度至少各选择一项条件");
-    return;
-  }
+  if (!validateFusionDraft()) return;
   running.value = true;
   try {
     const saved = await apiPost<{ strategy_id: string; version: number; name: string }>(
@@ -564,10 +602,7 @@ async function runFusionWalkForward() {
 
 async function runFusion() {
   if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请先选择转债"); return; }
-  if (!fusionTrend.value.length || !fusionMomentum.value.length || !fusionStock.value.length) {
-    ElMessage.warning("趋势、动量和正股联动维度至少各选择一项条件");
-    return;
-  }
+  if (!validateFusionDraft()) return;
   running.value = true;
   try {
     fusionResult.value = await apiPost<FusionResult>("/api/strategy/fusion/run", {
@@ -854,67 +889,105 @@ onMounted(async () => {
 
     <!-- ===== 多规律融合 ===== -->
     <el-tab-pane label="多规律融合" name="fusion">
-      <el-alert type="info" :closable="false" style="margin-bottom:8px"
-        title="融合实验：趋势、动量与正股联动为必选维度，成交量和波动为加分维度；支持保存策略版本、共享资金组合回测和固定配置滚动样本外验证。正股联动仅按相同时间戳匹配。" />
-      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px">
-        <BondPicker v-model="code" style="width:300px" />
-        <span class="hint">最长持有bar</span>
-        <el-input-number v-model="fusionMaxHold" :min="1" :max="48" size="small" />
-        <span class="hint">止损%</span>
-        <el-input-number v-model="fusionStopLoss" :min="0.5" :max="20" :step="0.5" size="small" />
-        <span class="hint">止盈%</span>
-        <el-input-number v-model="fusionTakeProfit" :min="0" :max="50" :step="0.5" size="small" />
-        <el-button type="primary" :loading="running" @click="runFusion">运行融合回测</el-button>
-      </div>
-      <el-row :gutter="12" style="margin-bottom:12px">
-        <el-col :xs="24" :md="8">
-          <el-card shadow="never">
-            <template #header>趋势维度（所选条件全部满足）</template>
-            <el-checkbox-group v-model="fusionTrend">
-              <el-checkbox label="ma20_above">价格站上MA20</el-checkbox>
-              <el-checkbox label="ma20_rising">MA20向上</el-checkbox>
-              <el-checkbox label="ma20_support">MA20承接</el-checkbox>
-            </el-checkbox-group>
-          </el-card>
-        </el-col>
-        <el-col :xs="24" :md="8">
-          <el-card shadow="never">
-            <template #header>动量维度（满足任一）</template>
-            <el-checkbox-group v-model="fusionMomentum">
-              <el-checkbox label="macd_turn_up">MACD拐头向上</el-checkbox>
-              <el-checkbox label="kdj_turn_up">KDJ拐头向上</el-checkbox>
-              <el-checkbox label="macd_bull">MACD多头</el-checkbox>
-              <el-checkbox label="kdj_oversold">KDJ超卖</el-checkbox>
-            </el-checkbox-group>
-          </el-card>
-        </el-col>
-        <el-col :xs="24" :md="8">
-          <el-card shadow="never">
-            <template #header>正股联动维度（必须满足其一）</template>
-            <el-checkbox-group v-model="fusionStock">
-              <el-checkbox label="stock_bond_aligned_up">正股与转债同步走强</el-checkbox>
-              <el-checkbox label="bond_outperforming_stock_while_stock_rising">正股上涨且转债相对更强</el-checkbox>
-            </el-checkbox-group>
-          </el-card>
-        </el-col>
-        <el-col :xs="24" :md="8">
-          <el-card shadow="never">
-            <template #header>成交维度（加分项，可不选）</template>
-            <el-checkbox-group v-model="fusionVolume">
-              <el-checkbox label="volume_surge">成交量放大</el-checkbox>
-              <el-checkbox label="volume_dry">成交量萎缩</el-checkbox>
-            </el-checkbox-group>
-          </el-card>
-        </el-col>
-        <el-col :xs="24" :md="8">
-          <el-card shadow="never">
-            <template #header>波动维度（加分项，可不选）</template>
-            <el-checkbox-group v-model="fusionVolatility">
-              <el-checkbox label="range_expand">振幅扩张</el-checkbox>
-            </el-checkbox-group>
-          </el-card>
-        </el-col>
-      </el-row>
+      <el-alert type="info" :closable="false" style="margin-bottom:10px"
+        title="策略构建：先设置必选硬条件，再用可选维度评分；正股联动严格按相同时间戳匹配，缺失数据会单独报告。信号收盘确认、下一可执行bar成交。" />
+      <el-card shadow="never" style="margin-bottom:10px">
+        <template #header><div class="fusion-section-title">第一步 · 策略基本信息与单券验证</div></template>
+        <div class="fusion-toolbar">
+          <BondPicker v-model="code" style="width:280px" />
+          <span class="hint">最长持有 Bar</span><el-input-number v-model="fusionMaxHold" :min="1" :max="48" size="small" />
+          <span class="hint">止损%</span><el-input-number v-model="fusionStopLoss" :min="0.5" :max="20" :step="0.5" size="small" />
+          <span class="hint">止盈%</span><el-input-number v-model="fusionTakeProfit" :min="0" :max="50" :step="0.5" size="small" />
+          <el-button type="primary" :loading="running" @click="runFusion">运行单券验证</el-button>
+        </div>
+      </el-card>
+      <el-card shadow="never" style="margin-bottom:10px">
+        <template #header><div class="fusion-section-title">第二步 · 规律维度与融合逻辑</div></template>
+        <el-alert type="warning" :closable="false" style="margin-bottom:10px"
+          title="必选维度是入场硬门槛；可选维度只参与加权评分。评分范围默认只计算可选维度，避免必选维度权重过高使评分门槛失效。" />
+        <el-row :gutter="10">
+          <el-col :xs="24" :md="8">
+            <el-card shadow="never" class="dimension-card">
+              <template #header>趋势维度 <el-tag v-if="fusionRequired.includes('trend')" type="success">必选</el-tag></template>
+              <el-checkbox-group v-model="fusionTrend">
+                <el-checkbox label="ma20_above">价格站上 MA20</el-checkbox>
+                <el-checkbox label="ma20_rising">MA20 向上</el-checkbox>
+                <el-checkbox label="ma20_falling">MA20 向下</el-checkbox>
+                <el-checkbox label="ma20_support">MA20 承接</el-checkbox>
+              </el-checkbox-group>
+              <div class="dimension-options">
+                <el-select v-model="fusionModes.trend" size="small"><el-option label="全部满足 AND" value="all"/><el-option label="满足任一 OR" value="any"/></el-select>
+                <el-input-number v-model="fusionWeights.trend" :min="0" :max="100" :step="0.1" size="small"/>
+              </div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :md="8">
+            <el-card shadow="never" class="dimension-card">
+              <template #header>动量维度 <el-tag v-if="fusionRequired.includes('momentum')" type="success">必选</el-tag></template>
+              <el-checkbox-group v-model="fusionMomentum">
+                <el-checkbox label="macd_turn_up">MACD 拐头向上</el-checkbox><el-checkbox label="kdj_turn_up">KDJ 拐头向上</el-checkbox>
+                <el-checkbox label="macd_bull">MACD 多头</el-checkbox><el-checkbox label="kdj_oversold">KDJ 超卖</el-checkbox>
+              </el-checkbox-group>
+              <div class="dimension-options">
+                <el-select v-model="fusionModes.momentum" size="small"><el-option label="全部满足 AND" value="all"/><el-option label="满足任一 OR" value="any"/></el-select>
+                <el-input-number v-model="fusionWeights.momentum" :min="0" :max="100" :step="0.1" size="small"/>
+              </div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :md="8">
+            <el-card shadow="never" class="dimension-card">
+              <template #header>正股联动 <el-tag v-if="fusionRequired.includes('stock_linkage')" type="success">必选</el-tag><el-tag v-else>可选评分</el-tag></template>
+              <el-checkbox-group v-model="fusionStock">
+                <el-checkbox label="stock_rising">正股上涨</el-checkbox><el-checkbox label="stock_bond_aligned_up">正股与转债同步走强</el-checkbox>
+                <el-checkbox label="bond_outperforming_stock_while_stock_rising">正股上涨且转债相对更强</el-checkbox>
+                <el-checkbox label="stock_bond_divergence">正股涨、转债跌</el-checkbox>
+              </el-checkbox-group>
+              <div class="dimension-options">
+                <el-select v-model="fusionModes.stock_linkage" size="small"><el-option label="全部满足 AND" value="all"/><el-option label="满足任一 OR" value="any"/></el-select>
+                <el-input-number v-model="fusionWeights.stock_linkage" :min="0" :max="100" :step="0.1" size="small"/>
+              </div>
+              <el-text type="info" size="small">严格时间戳匹配；缺失数据不等于条件不满足。</el-text>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :md="8">
+            <el-card shadow="never" class="dimension-card">
+              <template #header>成交量维度 <el-tag v-if="fusionRequired.includes('volume')" type="success">必选</el-tag><el-tag v-else>可选评分</el-tag></template>
+              <el-checkbox-group v-model="fusionVolume"><el-checkbox label="volume_surge">成交量放大</el-checkbox><el-checkbox label="volume_dry">成交量萎缩</el-checkbox></el-checkbox-group>
+              <div class="dimension-options"><el-select v-model="fusionModes.volume" size="small"><el-option label="AND" value="all"/><el-option label="OR" value="any"/></el-select><el-input-number v-model="fusionWeights.volume" :min="0" :max="100" :step="0.1" size="small"/></div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :md="8">
+            <el-card shadow="never" class="dimension-card">
+              <template #header>波动维度 <el-tag v-if="fusionRequired.includes('volatility')" type="success">必选</el-tag><el-tag v-else>可选评分</el-tag></template>
+              <el-checkbox-group v-model="fusionVolatility"><el-checkbox label="range_expand">振幅扩张</el-checkbox></el-checkbox-group>
+              <div class="dimension-options"><el-select v-model="fusionModes.volatility" size="small"><el-option label="AND" value="all"/><el-option label="OR" value="any"/></el-select><el-input-number v-model="fusionWeights.volatility" :min="0" :max="100" :step="0.1" size="small"/></div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :md="8">
+            <el-card shadow="never" class="dimension-card">
+              <template #header>价格行为维度 <el-tag v-if="fusionRequired.includes('price_action')" type="success">必选</el-tag><el-tag v-else>可选评分</el-tag></template>
+              <el-checkbox-group v-model="fusionPriceAction"><el-checkbox label="ret3_up">近3 Bar 上涨</el-checkbox><el-checkbox label="ret3_down">近3 Bar 下跌</el-checkbox></el-checkbox-group>
+              <div class="dimension-options"><el-select v-model="fusionModes.price_action" size="small"><el-option label="AND" value="all"/><el-option label="OR" value="any"/></el-select><el-input-number v-model="fusionWeights.price_action" :min="0" :max="100" :step="0.1" size="small"/></div>
+            </el-card>
+          </el-col>
+        </el-row>
+        <div class="fusion-logic-panel">
+          <div><strong>必选硬条件</strong><el-checkbox-group v-model="fusionRequired"><el-checkbox label="trend">趋势</el-checkbox><el-checkbox label="momentum">动量</el-checkbox><el-checkbox label="stock_linkage">正股</el-checkbox><el-checkbox label="volume">成交量</el-checkbox><el-checkbox label="volatility">波动</el-checkbox><el-checkbox label="price_action">价格行为</el-checkbox></el-checkbox-group></div>
+          <div class="fusion-toolbar">
+            <span>评分范围</span><el-select v-model="fusionScoreScope" style="width:190px"><el-option label="仅可选维度评分" value="optional_dimensions"/><el-option label="全部配置维度评分" value="all_dimensions"/></el-select>
+            <span>最低评分</span><el-slider v-model="fusionMinScore" :min="0" :max="1" :step="0.05" style="width:180px"/>
+            <strong>{{ fusionMinScore.toFixed(2) }}</strong>
+          </div>
+        </div>
+      </el-card>
+      <el-card shadow="never" style="margin-bottom:10px">
+        <template #header><div class="fusion-section-title">第三步 · 退出规则与风险控制</div></template>
+        <el-checkbox-group v-model="fusionExitConditions">
+          <el-checkbox label="macd_bear">MACD 转弱</el-checkbox><el-checkbox label="ma20_falling">MA20 下行</el-checkbox>
+        </el-checkbox-group>
+        <el-select v-model="fusionExitMode" size="small" style="width:150px;margin:8px 12px 0 0"><el-option label="全部满足 AND" value="all"/><el-option label="满足任一 OR" value="any"/></el-select>
+        <el-text type="info" size="small">技术退出与止损、止盈、最长持有由统一回测执行引擎共同处理；止损优先级及成交时点沿用既有执行规则。</el-text>
+      </el-card>
       <el-card shadow="never" style="margin-bottom:10px">
         <template #header>保存策略与多转债组合验证</template>
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px">
@@ -1256,6 +1329,14 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.fusion-section-title { font-weight: 650; }
+.fusion-toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.dimension-card { height:100%; margin-bottom:10px; }
+.dimension-card :deep(.el-checkbox-group) { display:flex; flex-direction:column; gap:4px; }
+.dimension-options { display:flex; gap:8px; align-items:center; margin-top:10px; }
+.dimension-options .el-select { width:135px; }
+.fusion-logic-panel { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; padding:12px; background:var(--el-fill-color-light); border-radius:6px; margin-top:8px; }
+.fusion-logic-panel :deep(.el-checkbox-group) { display:flex; flex-wrap:wrap; gap:10px; }
 .label { font-size: 12px; color: var(--el-text-color-secondary); }
 .value { font-size: 20px; font-weight: 700; }
 h4 { margin: 12px 0 6px; }
