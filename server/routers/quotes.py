@@ -760,8 +760,9 @@ def macro_select(body: dict = Body(default={})):
             out["history_snapshot"] = {
                 "persisted": True, "new": saved, "date": now.strftime("%Y-%m-%d"),
                 "phase": phase,
-                "note": ("收盘后首次观测快照" if phase == "post_close"
-                         else "盘中首次观测快照；不等同于收盘选券结果"),
+                "note": (("收盘后首次观测快照" if phase == "post_close"
+                          else "盘中首次观测快照；不等同于收盘选券结果")
+                         if saved else "该日期与模式的首次快照已存在，本次刷新不会覆盖历史记录"),
             }
         except Exception:
             log.exception("选券结果已生成，但历史快照保存失败")
