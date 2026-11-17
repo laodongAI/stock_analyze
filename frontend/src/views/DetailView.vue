@@ -150,6 +150,7 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
 /** 增量刷新轮次：每 30 轮（约 5 分钟）做一次全量 loadQuad，
  *  重算信号标记/峰谷/支撑阻力，避免长期增量漂移。 */
 let tailRounds = 0;
+let riskRefreshRounds = 0;
 let quadRequestSeq = 0;
 let tailRequestSeq = 0;
 const subChartRequestSeq: Record<MiniKind, number> = { stock: 0, sh: 0, cyb: 0 };
@@ -205,6 +206,7 @@ async function loadTail() {
         renderOne(kindChart(k), q.charts[k], true, false, false, undefined, undefined, true);
       }
     });
+    if (++riskRefreshRounds % 6 === 0) void loadBondRisk(); // 风险画像每分钟随最新行情更新
     if (++tailRounds % 30 === 0) void loadQuad();
   } catch { /* 增量失败静默：下一轮重试，周期性全量兜底 */ }
   finally {
