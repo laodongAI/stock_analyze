@@ -206,12 +206,13 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                     pending_entry.add(code)
 
             # 数据最后一根bar强制平仓，避免跨越各证券不同的数据终点。
-            if i == len(df) - 1 and code in holdings:
+            if i == len(df) - 1 and code in holdings and bool(row["_tradable"]):
                 px = close * (1 - BOND_COST.slippage)
                 close_position(code, timestamp, px, "end_of_data")
                 pending_exit.pop(code, None)
 
-        # 更新当前时间点净值；所有标的统一现金账本，不会重复计算初始本金。
+        # 更新当前时间点净值；若最后一根bar处于临停状态，保留未平仓持仓并按收盘价估值。
+
         eq = marked_equity(current, use_open=False)
         equity_times.append(timestamp)
         equity_values.append(eq)
@@ -240,6 +241,18 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             "win_rate": round(float(np.mean([r > 0 for r in rets])), 4) if rets else 0.0,
             "realized_pnl": round(pnl, 2),
         })
+    open_holdings = []
+    for code, pos in holdings.items():
+        mark = float(last_close.get(code) or pos["entry_price"])
+        market_value = pos["shares"] * mark
+        open_holdings.append({
+            "code": code, "shares": int(pos["shares"]),
+            "entry_time": str(pos["entry_time"]),
+            "entry_price": round(float(pos["entry_price"]), 4),
+            "mark_price": round(mark, 4),
+            "market_value": round(market_value, 2),
+            "unrealized_pnl": round(market_value - float(pos["entry_cost"]), 2),
+        })
     significance = _significance(trades_df)
     bh_returns = []
     for df in signal_dfs.values():
@@ -262,6 +275,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             "max_total_exposure": float(max_total_exposure),
             "max_exposure_seen": round(max_exposure_seen, 4),
             "rejected_entries": int(rejected_entries),
+            "open_holdings": open_holdings,
         },
     }
 
