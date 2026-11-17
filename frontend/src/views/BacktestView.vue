@@ -141,6 +141,8 @@ async function runDaytrade() {
 }
 
 
+function selectStrategy(row: StrategyMeta) { selectedStrategy.value = row.key; }
+
 function validStrategyCodes(): string[] | null {
   const codes = strategyCodes.value.split(/[,，\\s]+/).filter(Boolean);
   if (!codes.length || codes.length > 10 || codes.some(c => !/^\\d{6}$/.test(c))) {
@@ -383,7 +385,7 @@ onMounted(loadStrategies);
                    @click="optimizeStrategy">样本外优化</el-button>
       </div>
       <el-table :data="strategies" size="small" max-height="240" highlight-current-row
-                @row-click="(row: StrategyMeta) => selectedStrategy = row.key">
+                @row-click="selectStrategy">
         <el-table-column prop="name" label="策略" width="190" />
         <el-table-column prop="timeframe" label="周期" width="80" />
         <el-table-column label="类型" width="90">
