@@ -119,6 +119,8 @@ def test_market_sync_thread_can_stop_and_restart(monkeypatch):
     monkeypatch.setattr(market_sync, "is_trading_time", lambda: False)
     monkeypatch.setattr(market_sync.store, "load_sync_state", lambda name: None)
     monkeypatch.setattr(market_sync, "IDLE_INTERVAL", 60)
+    monkeypatch.setattr(market_sync, "is_trading_day", lambda day: False)
+    monkeypatch.setattr(market_sync.store, "prune_market_tick", lambda: 0)
     service = market_sync.MarketTickSync()
     assert service.start() is True
     assert service.start() is False
