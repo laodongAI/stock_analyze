@@ -186,6 +186,7 @@ def _discover_double_bottom(bars: pd.DataFrame) -> dict:
     """二次探底候选：按交易日识别，局部低点在右侧两根bar后才确认。"""
     signals = []
     for _, day in bars.groupby("trade_date", sort=True):
+        original_indices = day.index.to_list()
         day = day.reset_index(drop=True)
         if len(day) < 12:
             continue
@@ -209,7 +210,7 @@ def _discover_double_bottom(bars: pd.DataFrame) -> dict:
             if not np.isfinite(first_vol) or not np.isfinite(second_vol) or first_vol <= 0:
                 continue
             if second_vol <= first_vol * 1.05:
-                signals.append(int(day.index[second_confirm]))
+                signals.append(int(original_indices[second_confirm]))
     return _forward_metrics(bars, signals)
 
 def _discover_ma_rebound(bars: pd.DataFrame) -> dict:
