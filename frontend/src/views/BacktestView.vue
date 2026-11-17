@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 策略回测（旧 backtest tab）：四模式——单只/组合/T+0 日内回放/策略库。
+/** 策略回测工作台：单只/组合/T+0日内回放/策略库/多规律融合。
     T+0 回放复用 KLineMultiPanel（K线+买卖点+五指标面板+每轮收益）。 */
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
