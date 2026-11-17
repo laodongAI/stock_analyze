@@ -298,6 +298,12 @@ def adapt_strategy(
         if item.status != "validated":
             rejected.append({"rule_id": item.rule_id, "reason": "规律尚未通过验证"})
             continue
+        if item.historical_fit not in {"strong", "moderate"}:
+            rejected.append({
+                "rule_id": item.rule_id,
+                "reason": "该转债历史适配证据不足或偏弱，禁止自动调整",
+            })
+            continue
         if not item.strategy_key:
             rejected.append({"rule_id": item.rule_id, "reason": "规律未绑定交易策略"})
             continue
