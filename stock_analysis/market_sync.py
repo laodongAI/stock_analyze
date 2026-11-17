@@ -39,18 +39,34 @@ class MarketTickSync:
         self.last_rows = 0         # 最近一轮落库行数
         self.total_rows = 0        # 累计落库行数（含重启前，从 sync_state 恢复）
         self.error = None
+        self._stop_event = threading.Event()
 
     def start(self):
         """启动同步线程（幂等）；首次启动恢复历史累计数。"""
         state = store.load_sync_state("market_tick")
         if state:
             self.total_rows = int(state.get("total_rows", 0))
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._loop, daemon=True,
-                                            name="market-tick-sync")
-            self._thread.start()
-            log.info("全市场行情同步线程已启动：交易时段每 %d 秒一轮，追加落 market_tick，"
-                     "保留最少 %d 天", SYNC_INTERVAL, store.TICK_RETAIN_DAYS)
+        if self._thread is not None and self._thread.is_alive():
+            return False
+        self._stop_event = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True,
+                                        name="market-tick-sync")
+        self._thread.start()
+        log.info("全市场行情同步线程已启动：交易时段每 %d 秒一轮，追加落 market_tick，"
+                 "保留最少 %d 天", SYNC_INTERVAL, store.TICK_RETAIN_DAYS)
+        return True
+
+    def stop(self, timeout: float = 10.0) -> bool:
+        """请求停止并等待线程退出；超时返回False，不伪报停止成功。"""
+        self._stop_event.set()
+        thread = self._thread
+        if thread is None:
+            return True
+        thread.join(max(0.0, float(timeout)))
+        stopped = not thread.is_alive()
+        if stopped:
+            self._thread = None
+        return stopped
 
     @timed("market.sync_once")
     def sync_once(self) -> int:
@@ -107,7 +123,7 @@ class MarketTickSync:
     def _loop(self):
         pruned_day = None
         selection_captured_day = None
-        while True:
+        while not self._stop_event.is_set():
             try:
                 if is_trading_time():
                     started = time.time()
@@ -115,7 +131,8 @@ class MarketTickSync:
                     if n:
                         log.debug("tick 同步 %d 行 %.2fs（累计 %d）",
                                   n, time.time() - started, self.total_rows)
-                    time.sleep(SYNC_INTERVAL)
+                    if self._stop_event.wait(SYNC_INTERVAL):
+                        break
                 else:
                     now = datetime.now()
                     today = now.strftime("%Y-%m-%d")
@@ -133,20 +150,27 @@ class MarketTickSync:
                         if deleted:
                             log.info("tick 保留期清理：删除 %d 行（> %d 天）",
                                      deleted, store.TICK_RETAIN_DAYS)
-                    time.sleep(IDLE_INTERVAL)
+                    if self._stop_event.wait(IDLE_INTERVAL):
+                        break
             except Exception as exc:
                 self.error = str(exc)[:200]
                 log.warning("tick 同步失败，%d 秒后重试：%s", SYNC_INTERVAL, exc)
-                time.sleep(SYNC_INTERVAL)
+                if self._stop_event.wait(SYNC_INTERVAL):
+                    break
 
 
 # 进程内唯一实例（与 AlertEngine 同模式：绝不允许第二个同步线程双写）
 market_sync = MarketTickSync()
 
 
-def start_sync() -> None:
+def start_sync() -> bool:
     """入口（server.state.start_background_services 调用）。"""
-    market_sync.start()
+    return market_sync.start()
+
+
+def stop_sync(timeout: float = 10.0) -> bool:
+    """配套停止入口；可安全重复调用并支持后续重启。"""
+    return market_sync.stop(timeout)
 
 
 def status() -> dict:
