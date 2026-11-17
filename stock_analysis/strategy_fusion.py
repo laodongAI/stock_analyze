@@ -509,6 +509,8 @@ def build_fusion_ablation_variants(config: dict, max_variants: int = 32) -> list
             "config": variant_config,
         })
         seen.add(tuple(selected))
+        if len(variants) >= int(max_variants):
+            return variants
     # 列出其余组合，便于判断规律之间的互补/冗余；最多保留 max_variants。
     for size in range(1, len(dimensions)):
         for selected_tuple in combinations(dimensions, size):
