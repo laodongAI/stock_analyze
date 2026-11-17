@@ -1200,6 +1200,23 @@ def strategy_fusion_paper_position_open(body: dict = Body(...)):
         return err("模拟开仓失败", 500)
 
 
+@bp.post("/api/strategy/fusion/paper/position/exit-order")
+def strategy_fusion_paper_position_exit_order(body: dict = Body(...)):
+    """创建模拟持仓卖出委托；由后续已完成分钟Bar撮合。"""
+    try:
+        return fusion_live.enqueue_paper_exit_order(
+            str(body.get("position_id", "")), str(body.get("signal_at", "")),
+            str(body.get("expires_at", "")),
+            int(body["quantity"]) if body.get("quantity") is not None else None,
+            str(body.get("reason", "手动退出")),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(f"创建模拟卖出委托失败：{exc}")
+    except Exception:
+        log.exception("创建模拟卖出委托失败")
+        return err("创建模拟卖出委托失败，详情见服务端日志", 500)
+
+
 @bp.post("/api/strategy/fusion/paper/position/close")
 def strategy_fusion_paper_position_close(body: dict = Body(...)):
     """平掉指定模拟持仓并计算费用后盈亏。"""
