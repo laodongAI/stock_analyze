@@ -548,6 +548,31 @@ def sub_chart(kind: str = "stock", code: str = "", period: str = "15"):
     return chart_payload(df, max_bars=max_bars)
 
 
+@bp.get("/api/bond_sr")
+def bond_sr(code: str = "", period: str = "15"):
+    """支撑阻力专用轻量接口：只返回 OHLC，不计算信号/指标，也不获取正股信息。
+
+    与完整 /api/bond 分离，避免前端 SR 计算为了峰谷检测付出无关的指标与序列化成本。
+    盘中短缓存 10s，盘外 600s；底层 K 线仍由累计沉淀层负责新鲜度。
+    """
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    if period not in QUAD_PERIODS:
+        return err(f"不支持的周期 {period}")
+
+    def _load():
+        from stock_analysis.bonds import fetch_bond_kline
+        df = fetch_bond_kline(code, period)
+        if df is None or df.empty:
+            return {"code": code, "period": period, "ohlc": []}
+        return {"code": code, "period": period,
+                "ohlc": df[["open", "close", "low", "high"]].values.tolist()}
+
+    ttl_seconds = 10 if store.is_trading_time() else 600
+    return store.ttl(f"bond_sr_ohlc_{code}_{period}", ttl_seconds, _load)
+
+
 @bp.get("/api/quad_tail")
 def quad_tail(code: str = "", period: str = "15"):
     """四图增量刷新：只返回每图最后一根K线 + 现价，替代全量拉取（10秒轮询用）。"""

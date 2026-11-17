@@ -55,6 +55,8 @@ interface QuadResp {
   trading: boolean;
 }
 const quad = ref<QuadResp | null>(null);
+// 只有全量证券/周期数据集切换时递增；尾部行情更新不改变该版本。
+const chartRenderVersion = ref(0);
 
 // ---- 10 秒增量刷新（用户 2026-11-17）：/api/quad_tail 只回每图最后一根K线+现价 ----
 /** quad_tail 单图增量（chart_tail 口径；ma/vwap 为末值标量）。 */
@@ -71,7 +73,7 @@ interface TailResp {
   trading: boolean;
 }
 
-/** 把增量末根合并进已有图数据（原地改数组 → EastMoneyPanels 深度 watch 自动重渲）：
+/** 把增量末根合并进已有图数据；父组件随后替换 chart 快照，触发主图轻量 series 更新：
  *  时间相同 → 覆盖末根（进行中 bar 持续刷新）；时间更新 → 追加一根；更旧 → 忽略。
  *  追加时缺值沿用旧末值，保证各指标数组与 times 等长。 */
 function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean {
@@ -120,28 +122,66 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
 /** 增量刷新轮次：每 30 轮（约 5 分钟）做一次全量 loadQuad，
  *  重算信号标记/峰谷/支撑阻力，避免长期增量漂移。 */
 let tailRounds = 0;
+let quadRequestSeq = 0;
+let tailRequestSeq = 0;
+const subChartRequestSeq: Record<MiniKind, number> = { stock: 0, sh: 0, cyb: 0 };
+let tailInFlight = false;
+
 async function loadTail() {
-  if (!quad.value || loading.value) return;
+  if (!quad.value || loading.value || tailInFlight) return;
+  const requestCode = code.value;
+  const requestPeriod = period.value;
+  const requestQuadSeq = quadRequestSeq;
+  const requestId = ++tailRequestSeq;
+  tailInFlight = true;
   try {
-    const t = await apiGet<TailResp>(`/api/quad_tail?code=${code.value}&period=${period.value}`);
+    const t = await apiGet<TailResp>(`/api/quad_tail?code=${requestCode}&period=${requestPeriod}`);
+    if (requestId !== tailRequestSeq || requestQuadSeq !== quadRequestSeq ||
+        requestCode !== code.value || requestPeriod !== period.value) return;
     const q = quad.value;
+    if (!q) return;
     if (t.info.bond_price != null) q.info.bond_price = t.info.bond_price;
     if (t.info.bond_chg != null) q.info.bond_chg = t.info.bond_chg;
     if (t.info.stock_price != null) q.info.stock_price = t.info.stock_price;
     if (t.info.stock_chg != null) q.info.stock_chg = t.info.stock_chg;
-    // 主图与跟随主图的小图增量合并；独立周期小图数据源不同（另一 period），跳过
+    // 主图与跟随主图的小图增量合并；记录真正变化的小图，独立周期不参与刷新。
+    const miniChanged = new Set<MiniKind>();
     (["bond", "sh", "cyb"] as const).forEach((k) => {
-      if (t.charts?.[k]) mergeTailIntoChart(q.charts[k], t.charts[k]!);
+      const current = q.charts[k];
+      if (t.charts?.[k] && mergeTailIntoChart(current, t.charts[k]!)) {
+        if (k !== "bond") miniChanged.add(k);
+        q.charts[k] = { ...current, times: [...current.times], ohlc: [...current.ohlc],
+          volume: [...current.volume], macd: { ...current.macd },
+          rsi: current.rsi ? [...current.rsi] : undefined,
+          kdj: current.kdj ? { k: [...current.kdj.k], d: [...current.kdj.d], j: [...current.kdj.j] } : undefined,
+          ma: current.ma ? { ...current.ma } : undefined,
+          vwap: current.vwap ? [...current.vwap] : undefined };
+      }
     });
     if (miniPeriodSel.value.stock == null && t.charts?.stock) {
-      mergeTailIntoChart(q.charts.stock, t.charts.stock);
+      const current = q.charts.stock;
+      if (mergeTailIntoChart(current, t.charts.stock)) {
+        miniChanged.add("stock");
+        q.charts.stock = { ...current, times: [...current.times], ohlc: [...current.ohlc],
+          volume: [...current.volume], macd: { ...current.macd },
+          rsi: current.rsi ? [...current.rsi] : undefined,
+          kdj: current.kdj ? { k: [...current.kdj.k], d: [...current.kdj.d], j: [...current.kdj.j] } : undefined,
+          ma: current.ma ? { ...current.ma } : undefined,
+          vwap: current.vwap ? [...current.vwap] : undefined };
+      }
     }
-    // 小图手动重渲（renderOne 全量 setOption）；主图由组件深度 watch 自动重渲
-    renderOne(stockChart, miniData("stock"), true, false, false);
-    renderOne(shChart, miniData("sh"), true, false, false);
-    renderOne(cybChart, miniData("cyb"), true, false, false);
+    // 仅刷新数据确实变化且跟随主周期的小图；独立周期图不应被无关轮询重绘。
+    // 尾部刷新保留各小图自己的缩放范围，避免每 10 秒跳回默认视窗。
+    (["stock", "sh", "cyb"] as MiniKind[]).forEach((k) => {
+      if (miniChanged.has(k) && miniPeriodSel.value[k] == null) {
+        renderOne(kindChart(k), q.charts[k], true, false, false, undefined, undefined, true);
+      }
+    });
     if (++tailRounds % 30 === 0) void loadQuad();
   } catch { /* 增量失败静默：下一轮重试，周期性全量兜底 */ }
+  finally {
+    if (requestId === tailRequestSeq) tailInFlight = false;
+  }
 }
 
 const stockEl = ref<HTMLDivElement>();
@@ -162,15 +202,21 @@ function miniPeriod(kind: MiniKind): string {
 }
 /** 独立周期的小图拉 /api/sub_chart；跟随主图的直接用 quad 数据（随主图刷新）。 */
 async function loadSubChart(kind: MiniKind) {
+  const requestId = ++subChartRequestSeq[kind];
   if (miniPeriodSel.value[kind] == null) {   // 切回跟随：清独立缓存
     subCharts.value[kind] = undefined;
     return;
   }
+  const requestPeriod = miniPeriod(kind);
+  const requestBond = code.value;
+  const stockCode = kind === "stock" ? (quad.value?.info?.stock_code || "") : "";
   try {
-    const code = kind === "stock" ? (quad.value?.info?.stock_code || "") : "";
-    const qs = new URLSearchParams({ kind, period: miniPeriod(kind) });
-    if (code) qs.set("code", code);
-    subCharts.value[kind] = await apiGet<ChartData>(`/api/sub_chart?${qs}`);
+    const qs = new URLSearchParams({ kind, period: requestPeriod });
+    if (stockCode) qs.set("code", stockCode);
+    const result = await apiGet<ChartData>(`/api/sub_chart?${qs}`);
+    if (requestId !== subChartRequestSeq[kind] || requestBond !== code.value ||
+        requestPeriod !== miniPeriod(kind) || miniPeriodSel.value[kind] == null) return;
+    subCharts.value[kind] = result;
   } catch { /* 小图独立拉取失败保留旧数据 */ }
 }
 watch(miniPeriodSel, (v) => {
@@ -366,8 +412,20 @@ watch(chartVisible, (v) => {
 
 function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefined,
                    withMa: boolean, withVol: boolean, marks: boolean,
-                   swings?: SwingPoint[], multiSR?: SupportResistance) {
+                   swings?: SwingPoint[], multiSR?: SupportResistance, preserveZoom = false) {
   if (!cd || !cd.times?.length) return;
+  const previousZoom = preserveZoom && chart.chart.value
+    ? (() => {
+        const current = chart.chart.value!.getOption().dataZoom;
+        const list = Array.isArray(current) ? current : current ? [current] : [];
+        return list.slice(0, 2).map((item: Record<string, unknown>) => ({
+          ...(item.start != null ? { start: item.start } : {}),
+          ...(item.end != null ? { end: item.end } : {}),
+          ...(item.startValue != null ? { startValue: item.startValue } : {}),
+          ...(item.endValue != null ? { endValue: item.endValue } : {}),
+        }));
+      })()
+    : [];
   // 后端 ohlc 已是 [开, 收, 低, 高]，正好等于 ECharts 蜡烛图要求的
   // [open, close, lowest, highest] 顺序——绝不能再交换后两项（旧代码把低/高对调，
   // 导致最低价>最高价、y 轴值域错乱、K 线溢出压到成交量/MACD 区并抛 TypeError）
@@ -536,8 +594,10 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
     grid: grids, xAxis: xAxes, yAxis: yAxes, series: safeSeries,
     dataZoom: [
-      { type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100 },
-      { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 14 },
+      { type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100,
+        throttle: 50, ...(previousZoom[0] ?? {}) },
+      { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 14,
+        throttle: 50, ...(previousZoom[1] ?? {}) },
     ],
   }, false);  // false = notMerge=true = 完整替换，杜绝 merge 导致的脏状态残留
 }
@@ -563,11 +623,20 @@ async function attachAlertMarks() {
 }
 
 async function loadQuad() {
+  const requestId = ++quadRequestSeq;
+  ++srRequestSeq; // 使上一次证券/周期快照上的 SR 计算失效
+  ++tailRequestSeq; // 让正在飞行的旧增量请求失效
+  tailInFlight = false;
+  const requestCode = code.value;
+  const requestPeriod = period.value;
   loading.value = true;
   err.value = "";
   let ok = false;
   try {
-    quad.value = await apiGet<QuadResp>(`/api/quad?code=${code.value}&period=${period.value}`);
+    const result = await apiGet<QuadResp>(`/api/quad?code=${requestCode}&period=${requestPeriod}`);
+    if (requestId !== quadRequestSeq || requestCode !== code.value || requestPeriod !== period.value) return;
+    quad.value = result;
+    chartRenderVersion.value++;
     ok = true;
 
     // ---- 渐进式渲染（修复首屏不出图）：四图先画，慢叠加层异步补 ----
@@ -590,17 +659,23 @@ async function loadQuad() {
     void (async () => {
       try {
         await attachAlertMarks();
+        if (requestId !== quadRequestSeq || requestCode !== code.value || requestPeriod !== period.value) return;
         const bondSR = await computeMultiSR();
-        quadMultiSR.value = bondSR ?? null;
+        if (requestId === quadRequestSeq && requestCode === code.value && requestPeriod === period.value)
+          quadMultiSR.value = bondSR ?? null;
       } catch { /* 叠加失败不影响已渲染的主图 */ }
     })();
   } catch (e) {
-    err.value = (e as Error).message;
-    ElMessage.error(err.value);
+    if (requestId === quadRequestSeq) {
+      err.value = (e as Error).message;
+      ElMessage.error(err.value);
+    }
   } finally {
-    loading.value = false;
-    // 后端 SWR 缓存可能返回稍旧快照：全量落地后立刻增量校新末根与现价
-    if (ok) void loadTail();
+    if (requestId === quadRequestSeq) {
+      loading.value = false;
+      // 后端 SWR 缓存可能返回稍旧快照：全量落地后立刻增量校新末根与现价
+      if (ok) void loadTail();
+    }
   }
 }
 
@@ -676,33 +751,46 @@ function srRuleDisabled(p: string, cur: string): boolean {
 
 /** 多周期支撑阻力 Top3 缓存，供重绘时复用。 */
 const quadMultiSR = ref<SupportResistance | null>(null);
+// 原始峰谷结果按证券+周期短时缓存；切换勾选项时不重复请求完整 /api/bond。
+const srSwingCache = new Map<string, { expiresAt: number; swings: SwingPoint[] }>();
+let srRequestSeq = 0;
 
 /** 根据 srPeriods.value 并行 fetch 选中周期 → 各算 swing → pickTopN（带周期来源）。
  *  独立函数，供 loadQuad / watch(showSwings) / watch(srPeriods) 三处复用。
  *  失败时返回 null（不阻塞主流程）。 */
 async function computeMultiSR(): Promise<SupportResistance | null> {
-  // 显示周期过滤：只算 ≥ 当前图表周期的勾选项（规则出口在此，UI 只是禁用提示）
-  const curRank = PERIOD_RANK[period.value] ?? 0;
-  const periods = srPeriods.value.filter((p) => (PERIOD_RANK[p] ?? 0) >= curRank);
-  if (!periods.length) return null;
+  // 固定本轮输入快照，避免并发切券/切周期后旧结果覆盖新图。
+  const requestId = ++srRequestSeq;
+  const requestCode = code.value;
+  const requestPeriod = period.value;
+  const curRank = PERIOD_RANK[requestPeriod] ?? 0;
+  const selectedPeriods = srPeriods.value.filter((p) => (PERIOD_RANK[p] ?? 0) >= curRank);
+  if (!selectedPeriods.length) return null;
   const cd = quad.value?.charts?.bond;
   if (!cd) return null;
   try {
-    const results = await Promise.all(periods.map((p) =>
-      apiGet<{ ohlc: number[][] }>(`/api/bond/${code.value}?period=${p}`).catch(() => null)));
-    // 每个周期独立检测峰谷（用各自的 lookback/minDistance 参数表）
-    const periodSwings: Record<string, SwingPoint[]> = {};
-    periods.forEach((p, idx) => {
-      const ohlc = results[idx]?.ohlc;
-      if (ohlc?.length) periodSwings[p] = findSwingsFromOhlc(ohlc, paramsForPeriod(p));
-    });
-    // 总样本数（跨周期合并后）+ 当前价有效才出 Top3
-    const total = Object.values(periodSwings).reduce((acc, l) => acc + l.length, 0);
+    const entries = await Promise.all(selectedPeriods.map(async (p) => {
+      const key = `${requestCode}:${p}`;
+      const cached = srSwingCache.get(key);
+      if (cached && cached.expiresAt > Date.now()) return [p, cached.swings] as const;
+      const payload = await apiGet<{ ohlc: number[][] }>(
+        `/api/bond_sr?code=${requestCode}&period=${p}`);
+      const swings = payload.ohlc?.length
+        ? findSwingsFromOhlc(payload.ohlc, paramsForPeriod(p)) : [];
+      srSwingCache.set(key, { expiresAt: Date.now() + 30_000, swings });
+      // 简单有界缓存：最多保留 64 个证券-周期组合，防止长期切换累积。
+      if (srSwingCache.size > 64) srSwingCache.delete(srSwingCache.keys().next().value!);
+      return [p, swings] as const;
+    }));
+    if (requestId !== srRequestSeq || requestCode !== code.value || requestPeriod !== period.value)
+      return null;
+    const periodSwings: Record<string, SwingPoint[]> = Object.fromEntries(entries);
+    const total = Object.values(periodSwings).reduce((acc, list) => acc + list.length, 0);
     const price = cd.ohlc?.slice(-1)[0]?.[1];
     if (total >= 2 && price != null && Number.isFinite(price)) {
       return pickTopNSupportResistanceWithPeriod(periodSwings, price, 3);
     }
-  } catch { /* 忽略 */ }
+  } catch { /* 失败不阻塞主图 */ }
   return null;
 }
 
@@ -730,7 +818,12 @@ watch(autoRefresh, (on) => {
   if (on) pollTimer = window.setInterval(() => { if (!document.hidden) loadTail(); }, 10000);
   else if (pollTimer !== null) { window.clearInterval(pollTimer); pollTimer = null; }
 });
-onUnmounted(() => { if (pollTimer !== null) window.clearInterval(pollTimer); });
+onUnmounted(() => {
+  ++quadRequestSeq;
+  ++tailRequestSeq;
+  (Object.keys(subChartRequestSeq) as MiniKind[]).forEach((k) => { subChartRequestSeq[k]++; });
+  if (pollTimer !== null) window.clearInterval(pollTimer);
+});
 
 onMounted(() => {
   const qc = String(route.query.code || "");
@@ -871,6 +964,7 @@ watch(() => route.query.code, (c) => {
         </div>
         <div class="bond-chart-wrap">
           <EastMoneyPanels :chart="bondChartData" :mode="bondMode"
+                           :render-version="chartRenderVersion"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->
           <div class="quick-trade">

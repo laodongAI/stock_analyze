@@ -29,6 +29,8 @@ const props = defineProps<{
   chart?: PanelChart;
   /** minute = 分时价格线模式；candle = 蜡烛图模式。 */
   mode?: "candle" | "minute";
+  /** 全量证券/周期切换版本；版本不变时 chart 引用变化视为尾部增量。 */
+  renderVersion?: number;
   /** 买卖点标记（回测/预警）：entry/exit 为 bar 时间字符串，ret 为轮收益率。 */
   tradeMarks?: { entry_time: string; entry_price: number; exit_time: string; exit_price: number; ret: number }[];
   /** 面板显隐。 */
@@ -40,11 +42,27 @@ const props = defineProps<{
 }>();
 
 const el = ref<HTMLDivElement>();
-const { init, setOption } = useECharts(el);
+const { init, setOption, chart } = useECharts(el);
+let axisCount = 0;
+let renderedSeries = new Set<string>();
 
 function pct(v: number) { return (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%"; }
 
-function render() {
+function render(preserveZoom = false) {
+  // 叠加层/面板配置变化不应重置用户当前的缩放与浏览位置。
+  // 只保留 dataZoom 的范围字段，避免把旧轴索引等结构配置带入新 option。
+  const previousZoom = preserveZoom && chart.value
+    ? (() => {
+        const current = chart.value!.getOption().dataZoom;
+        const list = Array.isArray(current) ? current : current ? [current] : [];
+        return list.slice(0, 2).map((item: Record<string, unknown>) => ({
+          ...(item.start != null ? { start: item.start } : {}),
+          ...(item.end != null ? { end: item.end } : {}),
+          ...(item.startValue != null ? { startValue: item.startValue } : {}),
+          ...(item.endValue != null ? { endValue: item.endValue } : {}),
+        }));
+      })()
+    : [];
   const cd = props.chart;
   if (!cd?.times?.length) return;
   const isMin = (props.mode ?? "candle") === "minute";
@@ -260,6 +278,8 @@ function render() {
   }
 
   const nAxes = grids.length;
+  axisCount = nAxes;
+  renderedSeries = new Set(series.map((item) => String(item.name ?? "")));
   // 第二参数是 merge（false=notMerge）——必须完整替换！传 true 会让模式切换
   // 时 15 分钟的 KDJ 等系列残留在 1 分钟 option 里（数据长度错位的混合态，
   // 用户看到「1分钟下 VOL/KDJ/RSI 还是15分数据」即此）
@@ -273,9 +293,9 @@ function render() {
     title: titles,
     dataZoom: [
       { type: "inside", xAxisIndex: Array.from({ length: nAxes }, (_, i) => i),
-        start: isMin ? 0 : 35, end: 100 },
+        start: isMin ? 0 : 35, end: 100, throttle: 50, ...(previousZoom[0] ?? {}) },
       { type: "slider", xAxisIndex: Array.from({ length: nAxes }, (_, i) => i),
-        bottom: 0, height: 12 },
+        bottom: 0, height: 12, throttle: 50, ...(previousZoom[1] ?? {}) },
     ],
     series,
   }, false);
@@ -288,9 +308,68 @@ function candles(cd: { ohlc: number[][] }) {
   return cd.ohlc.map((o) => [o[0], o[1], o[2], o[3]]);
 }
 
-// 任一输入变化（数据/标记/峰谷/支撑阻力/面板开关/模式）都整体重渲
-watch(() => [props.chart, props.tradeMarks, props.swings, props.srLines, props.panels, props.mode],
-      render, { deep: true });
+
+/** 尾部行情更新：只替换现有系列的数据，不重新计算网格、坐标轴、标记和支撑阻力布局。 */
+function updateData() {
+  const cd = props.chart;
+  if (!cd?.times?.length) return;
+  // 容器尚未完成初始化时必须保留完整 option，不能用局部 option 覆盖待渲染配置。
+  if (!chart.value) { render(); return; }
+  const updates: Record<string, unknown>[] = [];
+  const add = (name: string, data: unknown) => {
+    if (renderedSeries.has(name)) updates.push({ name, data });
+  };
+  const isMin = (props.mode ?? "candle") === "minute";
+  const closes = cd.ohlc.map((o) => o[1]);
+  if (isMin) {
+    add("价格", closes);
+    add("均价", cd.vwap ?? []);
+  } else {
+    add("K线", candles(cd));
+    if (cd.ma?.ma5) add("MA5", cd.ma.ma5);
+    if (cd.ma?.ma10) add("MA10", cd.ma.ma10);
+    if (cd.ma?.ma20) add("MA20", cd.ma.ma20);
+  }
+  const vma = (n: number) => cd.volume.map((_, i) =>
+    i < n - 1 ? null : cd.volume.slice(i - n + 1, i + 1).reduce((a, b) => a + b, 0) / n);
+  add("VOL", cd.volume.map((v, i) => ({ value: v,
+    itemStyle: { color: cd.ohlc[i][1] >= cd.ohlc[i][0] ? "#e74c3c" : "#27ae60" } })));
+  add("VMA5", vma(5));
+  add("VMA10", vma(10));
+  add("DIF", cd.macd.dif);
+  add("DEA", cd.macd.dea);
+  add("MACD", cd.macd.hist.map((v) => ({ value: v,
+    itemStyle: { color: v >= 0 ? "#e74c3c" : "#27ae60" } })));
+  if (cd.kdj) {
+    add("K", cd.kdj.k);
+    add("D", cd.kdj.d);
+    add("J", cd.kdj.j);
+  }
+  if (cd.rsi) add("RSI", cd.rsi);
+  setOption({
+    xAxis: Array.from({ length: axisCount }, () => ({ data: cd.times })),
+    series: updates,
+  }, true);
+}
+
+// 全量版本或叠加配置变化时重建；仅 chart 引用变化（尾部增量）时更新系列数据。
+watch(() => [props.chart, props.renderVersion, props.tradeMarks, props.swings, props.srLines, props.panels, props.mode],
+  (next, previous) => {
+    if (!previous) { render(); return; }
+    const [nextChart, nextVersion, nextMarks, nextSwings, nextSr, nextPanels, nextMode] = next;
+    const [oldChart, oldVersion, oldMarks, oldSwings, oldSr, oldPanels, oldMode] = previous;
+    if (nextVersion !== oldVersion || nextMode !== oldMode) {
+      // 切换证券/周期/图表模式：使用新数据集的默认视窗。
+      render(false);
+    } else if (nextMarks !== oldMarks || nextSr !== oldSr ||
+               nextPanels !== oldPanels || nextSwings !== oldSwings) {
+      // 叠加层或面板配置变化：重建必要 option，但保留用户当前缩放范围。
+      render(true);
+    } else if (nextChart !== oldChart) {
+      // 纯尾部行情变化：只更新已有系列，保留当前 dataZoom 状态。
+      updateData();
+    }
+  });
 onMounted(() => {
   init();
   render();
