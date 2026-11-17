@@ -389,7 +389,8 @@ function updateData() {
     add("价格", closes);
     add("均价", cd.vwap ?? []);
   } else {
-    add("K线", cd.ohlc);
+    // 只复制外层数组，避免逐根重建 OHLC 元组；新数组引用可触发 ECharts 数据 diff。
+    add("K线", cd.ohlc.slice());
     if (cd.ma?.ma5) add("MA5", cd.ma.ma5);
     if (cd.ma?.ma10) add("MA10", cd.ma.ma10);
     if (cd.ma?.ma20) add("MA20", cd.ma.ma20);
