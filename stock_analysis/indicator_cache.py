@@ -14,6 +14,7 @@ import threading
 import pandas as pd
 
 from .indicators import kdj, macd, rsi
+from .performance import timed
 
 _MAX_ENTRIES = 128
 _CACHE: OrderedDict[tuple, tuple[pd.DataFrame, pd.DataFrame, pd.Series]] = OrderedDict()
@@ -31,6 +32,7 @@ def _cache_key(df: pd.DataFrame, rsi_period: int) -> tuple:
     return (len(frame), dtypes, int(rsi_period), digest)
 
 
+@timed("indicator.get")
 def get_indicators(
     df: pd.DataFrame, rsi_period: int = 14
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
