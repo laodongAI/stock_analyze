@@ -44,8 +44,8 @@ def analyze_bond_risk(snapshot: dict, terms: dict, as_of: date | None = None) ->
     else:
         rating_points = (0 if rating.startswith("AAA") else
                          3 if rating.startswith("AA+") else
-                         7 if rating.startswith("AA") else
                          14 if rating.startswith("AA-") else
+                         7 if rating.startswith("AA") else
                          22 if rating.startswith("A+") else
                          30)
         add("信用资质", rating_points, 30, f"主体/债项评级：{rating}", "bond_terms.rating")
