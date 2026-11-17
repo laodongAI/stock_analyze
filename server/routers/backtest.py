@@ -394,6 +394,8 @@ def strategies():
 @bp.post("/api/strategy/run")
 def strategy_run(body: dict = Body(default={})):
     """用当前参数验证某条策略（多标的，输出逐标的与组合绩效）。"""
+    key = ""
+    codes = []
     try:
         key = str(body.get("strategy", "")).strip()
         if key not in strategy_lab.STRATEGIES:
@@ -402,22 +404,33 @@ def strategy_run(body: dict = Body(default={})):
         codes, e = _parse_codes(body.get("codes", ""))
         if e:
             return err(e)
-        cash = float(body.get("cash", 100000))
-        if cash < 1000:
-            return err("资金需 >= 1000")
+        try:
+            cash = float(body.get("cash", 100000))
+        except (TypeError, ValueError):
+            return err("回测资金必须是有效数字")
+        import math
+        if not math.isfinite(cash) or not 1000 <= cash <= 100_000_000:
+            return err("回测资金需在 1000~1亿元之间")
+        params = body.get("params") or {}
+        if not isinstance(params, dict):
+            return err("策略参数 params 必须是对象")
         dfs, skipped = _load_strategy_dfs(spec, codes)
         if not dfs:
             return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
-        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key in ("t0_turn", "daily_vol_breakout")))
-        out = strategy_lab.run_spec_multi(key, dfs, params=body.get("params") or {},
-                                          ctx_map=ctx_map, cash=cash)
+        ctx_map = _strategy_ctx_map(
+            spec, list(dfs),
+            need_stock=(key in ("t0_turn", "daily_vol_breakout")),
+        )
+        out = strategy_lab.run_spec_multi(
+            key, dfs, params=params, ctx_map=ctx_map, cash=cash,
+        )
         out["skipped"] = skipped
         return out
     except ValueError as exc:
         return err(f"参数不合法：{exc}")
     except Exception:
-        log.exception("策略验证失败")
-        return err("策略验证失败，详情见服务端日志", 500)
+        log.exception("策略验证失败 strategy=%s codes=%s", key, ",".join(codes))
+        return err("策略验证失败，请查看服务端日志中的 strategy/codes 与完整异常堆栈", 500)
 
 
 @bp.post("/api/strategy/optimize")
