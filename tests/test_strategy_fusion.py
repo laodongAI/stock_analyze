@@ -94,3 +94,24 @@ def test_fusion_signals_do_not_change_when_future_bars_change():
     assert original.iloc[:80].reset_index(drop=True).equals(
         revised.iloc[:80].reset_index(drop=True)
     )
+
+def test_fusion_backtest_uses_shared_execution_engine_and_returns_ledger():
+    from stock_analysis.strategy_fusion import run_fusion_backtest
+
+    config = {
+        "dimensions": {"trend": ["ma20_above"]},
+        "required_dimensions": ["trend"],
+        "min_score": 0.0,
+    }
+    result = run_fusion_backtest(
+        _bars(days=6), "123456", config, cash=100000,
+        max_hold_bars=6, intraday_only=True,
+    )
+    assert result["strategy"] == "pattern_fusion"
+    assert result["execution"]["fill_rule"] == "signal_after_bar_close_next_executable_open"
+    assert result["execution"]["cost_model"] == "BOND_COST"
+    assert result["bars"] == 144
+    assert "total_return" in result["metrics"]
+    assert isinstance(result["trades"], list)
+    assert result["equity"]["times"]
+
