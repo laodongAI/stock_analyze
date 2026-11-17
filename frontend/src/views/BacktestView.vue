@@ -22,6 +22,7 @@ const single = ref<SingleResult | null>(null);
 import { useMarketStore } from "@/stores/market";
 import BondPicker from "@/components/BondPicker.vue";
 import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
+import FusionEquityChart from "@/components/FusionEquityChart.vue";
 
 type Mode = "single" | "portfolio" | "daytrade" | "lab" | "fusion";
 const mode = ref<Mode>("daytrade");
@@ -1159,6 +1160,7 @@ onMounted(async () => {
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">等权买入持有基准</div><div class="value">{{ pct(fusionPortfolioResult.significance.benchmark_buy_hold) }}</div></el-card></el-col>
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">拒绝入场</div><div class="value">{{ fusionPortfolioResult.account?.rejected_entries ?? 0 }}</div></el-card></el-col>
         </el-row>
+        <FusionEquityChart :times="fusionPortfolioResult.equity.times" :values="fusionPortfolioResult.equity.values" title="共享资金组合净值曲线" />
         <h4>正股联动数据质量</h4>
         <el-table :data="Object.entries(fusionPortfolioResult.stock_linkage).map(([code, value]) => ({ code, ...value }))" size="small">
           <el-table-column prop="code" label="转债" width="110" />
@@ -1196,6 +1198,7 @@ onMounted(async () => {
         <el-alert type="info" :closable="false" style="margin-bottom:8px">
           数据范围：{{ fusionResult.data_range[0] }} ~ {{ fusionResult.data_range[1] }}；正股源数据：{{ fusionResult.stock_linkage_available ? "已获取" : "不可用" }}；时间戳匹配率 {{ pct(fusionResult.stock_linkage_data_coverage ?? fusionResult.stock_linkage_match_ratio) }}；缺失 Bar {{ fusionResult.stock_linkage_missing_bars ?? "-" }}；评分范围 {{ fusionResult.score_scope === "optional_dimensions" ? "仅可选维度" : "全部维度" }}；成交模型：{{ fusionResult.execution.cost_model }}；{{ fusionResult.note }}
         </el-alert>
+        <FusionEquityChart :times="fusionResult.equity.times" :values="fusionResult.equity.values" title="单券融合策略净值曲线" />
         <h4>各维度触发次数</h4>
         <el-descriptions :column="3" border size="small">
           <el-descriptions-item v-for="(value, key) in fusionResult.dimension_hits" :key="key" :label="String(key)">{{ value }}</el-descriptions-item>
