@@ -19,6 +19,7 @@ from ..helpers import (chart_pool, chart_payload, chart_tail, code_error,
 from ..responses import err
 from ..state import engine
 from stock_analysis import alerts as alerts_mod
+from stock_analysis import behavior_research
 from stock_analysis import macro, opening, selfopt, store, t0, terms
 from stock_analysis.bond_risk import analyze_bond_risk
 # 注：fetch_bond_kline/fetch_stock_spot 由使用它们的函数内部延迟导入
@@ -847,3 +848,44 @@ def bond_risk(code: str = Query(...)):
     except Exception:
         log.exception("可转债风险分析失败 code=%s", code)
         return err("风险分析暂不可用，请检查行情与条款数据；详情见服务端日志", 503)
+
+
+
+@bp.get("/api/behavior/research/status")
+def behavior_research_status():
+    """个券波动画像与自主规律发现覆盖状态；只统计本地已有数据。"""
+    try:
+        return behavior_research.research_status()
+    except Exception:
+        log.exception("读取波动规律研究状态失败")
+        return err("读取波动规律研究状态失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/behavior/research/scan")
+def behavior_research_scan(body: dict = Body(default={})):
+    """按分页扫描本地已沉淀的全市场转债5分钟数据，不触发外部行情抓取。"""
+    try:
+        limit = int(body.get("limit", 100))
+        offset = int(body.get("offset", 0))
+        if not 1 <= limit <= 300 or offset < 0:
+            return err("limit需在1~300之间，offset不能为负数")
+        return behavior_research.scan_bond_universe(limit=limit, offset=offset)
+    except ValueError as exc:
+        return err(f"扫描参数不合法：{exc}")
+    except Exception:
+        log.exception("扫描可转债波动规律失败")
+        return err("扫描可转债波动规律失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/behavior/research/bond/{code}")
+def behavior_research_bond(code: str):
+    """读取单只转债最近画像和自动发现的候选规律。"""
+    code = str(code).strip()
+    e = code_error(code)
+    if e:
+        return err(e)
+    try:
+        return behavior_research.get_bond_behavior(code)
+    except Exception:
+        log.exception("读取单券波动画像失败：%s", code)
+        return err("读取单券波动画像失败，详情见服务端日志", 500)
