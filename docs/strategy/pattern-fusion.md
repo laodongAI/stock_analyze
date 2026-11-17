@@ -45,7 +45,7 @@ GET /api/behavior/research/candidates 为每条规律返回 cross_bond_discovery
 | volume | volume_surge、volume_dry |
 | volatility | range_expand |
 | price_action | ret3_up、ret3_down |
-| stock_linkage | stock_rising、stock_falling、bond_outperforming_stock、bond_underperforming_stock、stock_bond_aligned_up、stock_bond_divergence |
+| stock_linkage | stock_rising、stock_falling、bond_outperforming_stock、bond_outperforming_stock_while_stock_rising、bond_underperforming_stock、stock_bond_aligned_up、stock_bond_divergence |
 
 维度内部支持 all / any；维度之间默认 AND。required_dimensions 指定必须满足的维度；weights 与 min_score 提供额外加权门槛。权重仅影响综合分，不会覆盖 required dimension 的硬条件。
 
