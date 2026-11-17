@@ -152,9 +152,20 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 continue
             i = current[code]
             df = signal_dfs[code]
+            pending = pending_exit[code]
+            reason = pending["reason"] if isinstance(pending, dict) else pending
+            signal_time = pending.get("signal_time") if isinstance(pending, dict) else None
+            # 日内退出若遇到当日后续bar缺失，不把仓位带到下一个交易日。
+            if (reason == "intraday_close" and signal_time is not None
+                    and pd.Timestamp(timestamp).date() > pd.Timestamp(signal_time).date()):
+                px = float(pending["signal_close"]) * (1 - BOND_COST.slippage)
+                close_position(code, signal_time, px, "intraday_close_data_gap")
+                pending_exit.pop(code, None)
+                continue
             if bool(df.iloc[i]["_tradable"]):
                 px = float(df.iloc[i]["open"]) * (1 - BOND_COST.slippage)
-                close_position(code, timestamp, px, pending_exit.pop(code))
+                close_position(code, timestamp, px, reason)
+                pending_exit.pop(code, None)
 
         # 同时触发的开仓先按放量强度排序；同分按代码，结果可复现。
         candidates = []
@@ -225,7 +236,10 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 elif bool(row.get("stag_bear", False)):
                     reason = "stag_bear"
                 if reason:
-                    pending_exit[code] = reason
+                    pending_exit[code] = {
+                        "reason": reason, "signal_time": timestamp,
+                        "signal_close": close,
+                    }
             elif code not in holdings and code not in pending_entry:
                 entry_allowed = (
                     not intraday_only or "datetime" not in df.columns
