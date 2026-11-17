@@ -428,7 +428,7 @@ def strategy_optimize(body: dict = Body(default={})):
         dfs, skipped = _load_strategy_dfs(spec, codes)
         if not dfs:
             return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
-        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key == "t0_turn"))
+        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key in ("t0_turn", "daily_vol_breakout")))
         out = strategy_lab.optimize_spec(key, dfs, cash=cash, split=split,
                                          ctx_map=ctx_map, max_evals=max_evals)
         out["skipped"] = skipped
