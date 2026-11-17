@@ -16,7 +16,9 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                   sh_index, cyb_index, bars_per_year: int,
                   index_min_df=None, entry_mode: str = "breakout",
                   max_positions: int = 5, max_position_pct: float = 0.20,
-                  max_total_exposure: float = 0.95) -> dict:
+                  max_total_exposure: float = 0.95,
+                  signal_overrides: dict | None = None,
+                  max_hold_bars: int | None = None) -> dict:
     """共享现金组合回测；不再为每只转债复制一份初始资金。"""
     if not 1 <= int(max_positions) <= 20:
         raise ValueError("最大持仓数需在1~20之间")
@@ -26,6 +28,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         raise ValueError("组合总仓位上限需在10%~100%之间")
     if not dfs:
         raise ValueError("没有可回测的证券数据")
+    if max_hold_bars is not None and not 1 <= int(max_hold_bars) <= 240:
+        raise ValueError("最长持有bar数需在1~240之间")
 
     signal_dfs = {}
     for code, source in dfs.items():
@@ -51,6 +55,16 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             raise ValueError(f"{code} 成交量存在无效值，拒绝执行组合回测")
         sig = build_signals(df, p, sh_index, cyb_index, market_mode,
                             index_min_df=index_min_df)
+        override = (signal_overrides or {}).get(str(code))
+        if override is not None:
+            entry = pd.Series(override.get("entry", []), dtype=bool).reset_index(drop=True)
+            exit_sig = pd.Series(override.get("exit", []), dtype=bool).reset_index(drop=True)
+            if len(entry) != len(df) or len(exit_sig) != len(df):
+                raise ValueError(f"{code} 融合信号长度与行情长度不一致")
+            sig["entry"] = entry
+            sig["_fusion_exit"] = exit_sig
+        else:
+            sig["_fusion_exit"] = False
         if entry_mode == "turn":
             sig["entry"] = sig["turn_up"].fillna(False)
         elif entry_mode != "breakout":
@@ -195,6 +209,10 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                     reason = "stop_loss"
                 elif p.take_profit > 0 and float(row["high"]) >= pos["entry_price"] * (1 + p.take_profit):
                     reason = "take_profit"
+                elif max_hold_bars is not None and i - int(pos["entry_idx"]) >= int(max_hold_bars):
+                    reason = "max_hold_bars"
+                elif bool(row.get("_fusion_exit", False)):
+                    reason = "fusion_exit"
                 elif bool(row.get("trend_break", False)):
                     reason = "trend_break"
                 elif bool(row.get("stag_bear", False)):
