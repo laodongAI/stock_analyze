@@ -300,6 +300,17 @@ def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypat
         (now + timedelta(minutes=10)).isoformat(), 20, "止盈触发",
     )
     assert sell["side"] == "SELL"
+    duplicate_sell = fusion_live.enqueue_paper_exit_order(
+        entry["position_id"], (now + timedelta(minutes=2)).isoformat(),
+        (now + timedelta(minutes=10)).isoformat(), 20, "止盈触发",
+    )
+    assert duplicate_sell["order_id"] == sell["order_id"]
+    assert duplicate_sell["idempotent_reuse"] is True
+    with pytest.raises(ValueError, match="未被其他卖出委托占用"):
+        fusion_live.enqueue_paper_exit_order(
+            entry["position_id"], (now + timedelta(minutes=2, seconds=1)).isoformat(),
+            (now + timedelta(minutes=10)).isoformat(), 10, "重复卖出",
+        )
     first = fusion_live.apply_paper_exit_fill(
         sell["order_id"], (now + timedelta(minutes=3)).isoformat(), 102, 10,
         fee=1, slippage=0.001, volume_metadata=volume, bar_volume=100,
