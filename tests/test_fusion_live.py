@@ -134,7 +134,9 @@ def test_paper_position_open_close_is_single_use_and_net_of_fees(monkeypatch):
         opened["position_id"], now, 105.0, 2.0, "止盈",
     )
     assert closed["realized_pnl"] == 96.0
-    assert fusion_live.list_paper_positions("demo")["positions"][0]["status"] == "closed"
+    closed_position = fusion_live.list_paper_positions("demo")["positions"][0]
+    assert closed_position["status"] == "closed"
+    assert closed_position["exit_quantity"] == 20
     with pytest.raises(ValueError, match="不存在或已经平仓"):
         fusion_live.close_paper_position(opened["position_id"], now, 106.0)
 
