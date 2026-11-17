@@ -52,8 +52,6 @@ def test_live_candidate_sizes_position_only_when_all_risk_gates_passes():
 
 
 @pytest.mark.parametrize("snapshot,account,policy,approval,reason", [
-    (_snapshot(as_of="invalid"), {"equity": 1, "available_cash": 1}, _policy(),
-     {"approved": True}, "ISO-8601"),
     (_snapshot(amount=100), {"equity": 100000, "available_cash": 50000}, _policy(),
      {"approved": True}, "成交额不足"),
     (_snapshot(premium=50), {"equity": 100000, "available_cash": 50000}, _policy(),
@@ -218,3 +216,12 @@ def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch
     fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
     with pytest.raises(ValueError, match="已完成"):
         fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
+
+
+def test_live_candidate_rejects_malformed_quote_timestamp():
+    with pytest.raises(ValueError, match="ISO-8601时间戳"):
+        fusion_live.evaluate_live_candidate(
+            _snapshot(as_of="invalid"),
+            {"equity": 100000, "available_cash": 50000},
+            _policy(), {"approved": True},
+        )
