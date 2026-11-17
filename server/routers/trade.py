@@ -89,8 +89,10 @@ def add_position(body: dict = Body(...)):
 
 
 @bp.delete("/api/trade/positions/{code}")
-def del_position(code: str):
-    manager.delete_position(code)
+def del_position(code: str, mode: str | None = None):
+    if mode not in (None, "live", "paper"):
+        return err("mode 只能是 live 或 paper")
+    manager.delete_position(code, mode)
     return {"ok": True}
 
 

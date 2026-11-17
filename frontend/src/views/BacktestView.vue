@@ -68,7 +68,7 @@ async function runDaytrade() {
   running.value = true;
   try {
     dtResult.value = await apiPost<DaytradeResult>("/api/backtest_daytrade", {
-      code: code.value, period: period.value, date: dtDate.value,
+      code: code.value, period: dayPeriod.value, date: dtDate.value,
     });
   } catch (e) {
     ElMessage.error((e as Error).message);

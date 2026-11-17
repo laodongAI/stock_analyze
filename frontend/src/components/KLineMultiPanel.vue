@@ -18,8 +18,9 @@ const el = ref<HTMLDivElement>();
 const { init, setOption, resize } = useECharts(el);
 
 onMounted(() => { init(); render(); });
-watch(() => [props.kline, props.trades], render, { deep: true });
-window.addEventListener("resize", resize);
+// 行情/回放结果按整体引用替换；避免 deep watch 遍历大型 K 线与指标数组。
+watch(() => [props.kline, props.indicators, props.trades], render);
+onMounted(() => window.addEventListener("resize", resize));
 onUnmounted(() => window.removeEventListener("resize", resize));
 
 function render() {

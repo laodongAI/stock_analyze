@@ -187,6 +187,22 @@ async function loadTail() {
 const stockEl = ref<HTMLDivElement>();
 const shEl = ref<HTMLDivElement>();
 const cybEl = ref<HTMLDivElement>();
+/** O(n) 滚动均线：避免每根 K 线重复 slice/reduce 的 O(n²) 计算。 */
+function movingAverage(values: number[], windowSize: number): (number | null)[] {
+  const out: (number | null)[] = new Array(values.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    sum += Number.isFinite(value) ? value : 0;
+    if (i >= windowSize) {
+      const expired = values[i - windowSize];
+      sum -= Number.isFinite(expired) ? expired : 0;
+    }
+    if (i >= windowSize - 1) out[i] = sum / windowSize;
+  }
+  return out;
+}
+
 const stockChart = useECharts(stockEl);
 const shChart = useECharts(shEl);
 const cybChart = useECharts(cybEl);
@@ -491,8 +507,7 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   });
   if (withMa) {
     const closes = cd.ohlc.map((o) => o[1]);
-    const ma = (n: number) => closes.map((_, i) =>
-      i < n - 1 ? null : closes.slice(i - n + 1, i + 1).reduce((a, b) => a + b, 0) / n);
+    const ma = (n: number) => movingAverage(closes, n);
     series.push({ name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0,
                   data: ma(5), showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } });
     series.push({ name: "MA20", type: "line", xAxisIndex: 0, yAxisIndex: 0,
@@ -604,8 +619,9 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2,
                  splitLine: { show: false } });
     series.push({ name: "成交量", type: "bar", xAxisIndex: gi, yAxisIndex: gi,
-      data: cd.volume.map((v, i) => ({ value: v,
-        itemStyle: { color: cd.ohlc[i][1] >= cd.ohlc[i][0] ? "#e74c3c" : "#27ae60" } })) });
+      data: cd.volume,
+      itemStyle: { color: (p: { dataIndex: number }) =>
+        cd.ohlc[p.dataIndex]?.[1] >= cd.ohlc[p.dataIndex]?.[0] ? "#e74c3c" : "#27ae60" } });
     top += 13 + GAP;
     gi++;
   }
@@ -615,7 +631,9 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2,
                splitLine: { show: false } });
   series.push({ name: "MACD柱", type: "bar", xAxisIndex: gi, yAxisIndex: gi,
-    data: cd.macd.hist.map((v) => ({ value: v, itemStyle: { color: v >= 0 ? "#e74c3c" : "#27ae60" } })) });
+    data: cd.macd.hist,
+    itemStyle: { color: (p: { dataIndex: number }) =>
+      (cd.macd.hist[p.dataIndex] ?? 0) >= 0 ? "#e74c3c" : "#27ae60" } });
   series.push({ name: "DIF", type: "line", xAxisIndex: gi, yAxisIndex: gi,
     data: cd.macd.dif, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } });
   series.push({ name: "DEA", type: "line", xAxisIndex: gi, yAxisIndex: gi,
@@ -644,7 +662,19 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
         const volume = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 }).format(cd.volume[i] ?? 0);
         const color = close >= open ? "#e76b68" : "#38b879";
         const row = (k: string, v: string, c = "#d7dde5") => `<span style="color:#929eac">${k}</span><b style="color:${c};margin-left:5px">${v}</b>`;
-        return `<div style="min-width:210px;line-height:1.8"><b>${cd.times[i]}</b><div>${row("开",fmt(open))} ${row("高",fmt(high))} ${row("低",fmt(low))} ${row("收",fmt(close),color)}</div><div>${row("涨跌",change == null ? "--" : `${change >= 0 ? "+" : ""}${fmt(change)}`,color)} ${row("涨幅",pct == null ? "--" : `${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(2)}%`,color)} ${row("振幅",previous ? `${(((high-low)/previous)*100).toFixed(2)}%` : "--")}</div><div>${row("成交量",volume)}</div></div>`;
+        const lines = [
+          `<div>${row("开",fmt(open))} ${row("高",fmt(high))} ${row("低",fmt(low))} ${row("收",fmt(close),color)}</div>`,
+          `<div>${row("涨跌",change == null ? "--" : `${change >= 0 ? "+" : ""}${fmt(change)}`,color)} ${row("涨幅",pct == null ? "--" : `${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(2)}%`,color)} ${row("振幅",previous ? `${(((high-low)/previous)*100).toFixed(2)}%` : "--")} ${row("成交量",volume)}</div>`,
+        ];
+        const ma = cd.ma ?? {};
+        [["MA5", ma.ma5], ["MA10", ma.ma10], ["MA20", ma.ma20]].forEach(([name, values]) => {
+          const value = Array.isArray(values) ? values[i] : null;
+          if (typeof value === "number" && Number.isFinite(value)) lines.push(`<div>${row(String(name),fmt(value))}</div>`);
+        });
+        if (cd.macd) lines.push(`<div>${row("DIF",(cd.macd.dif[i] ?? 0).toFixed(3))} ${row("DEA",(cd.macd.dea[i] ?? 0).toFixed(3))} ${row("MACD",(cd.macd.hist[i] ?? 0).toFixed(3))}</div>`);
+        if (cd.kdj) lines.push(`<div>${row("K",(cd.kdj.k[i] ?? 0).toFixed(2))} ${row("D",(cd.kdj.d[i] ?? 0).toFixed(2))} ${row("J",(cd.kdj.j[i] ?? 0).toFixed(2))}</div>`);
+        if (cd.rsi?.[i] != null) lines.push(`<div>${row("RSI",cd.rsi[i]!.toFixed(2))}</div>`);
+        return `<div style="min-width:230px;line-height:1.8"><b>${cd.times[i]}</b>${lines.join("")}</div>`;
       } },
     grid: grids, xAxis: xAxes, yAxis: yAxes, series: safeSeries,
     dataZoom: [
