@@ -190,6 +190,43 @@ const cybEl = ref<HTMLDivElement>();
 const stockChart = useECharts(stockEl);
 const shChart = useECharts(shEl);
 const cybChart = useECharts(cybEl);
+const bondPanelsRef = ref<InstanceType<typeof EastMoneyPanels> | null>(null);
+
+type ZoomChart = {
+  on: (event: "datazoom", handler: (payload: {
+    start?: number; end?: number; batch?: { start?: number; end?: number }[];
+  }) => void) => void;
+  dispatchAction: (payload: Record<string, unknown>, options?: { silent?: boolean }) => void;
+};
+const zoomSyncBound = new WeakSet<object>();
+
+/** 同步主图与跟随主周期的小图缩放范围；独立周期图不参与，避免跨周期错位。 */
+function bindZoomSync() {
+  const entries: { kind: MiniKind | "bond"; chart: ZoomChart }[] = [];
+  const bond = bondPanelsRef.value?.getChart() as ZoomChart | null | undefined;
+  if (bond) entries.push({ kind: "bond", chart: bond });
+  (["stock", "sh", "cyb"] as MiniKind[]).forEach((kind) => {
+    const instance = kindChart(kind).chart.value as ZoomChart | null;
+    if (instance) entries.push({ kind, chart: instance });
+  });
+  entries.forEach(({ kind, chart }) => {
+    if (zoomSyncBound.has(chart as object)) return;
+    zoomSyncBound.add(chart as object);
+    chart.on("datazoom", (payload) => {
+      if (kind !== "bond" && miniPeriodSel.value[kind] != null) return;
+      const range = payload.batch?.[0] ?? payload;
+      if (typeof range.start !== "number" || typeof range.end !== "number") return;
+      entries.forEach((target) => {
+        if (target.chart === chart) return;
+        if (target.kind !== "bond" && miniPeriodSel.value[target.kind] != null) return;
+        // silent 防止目标图反向触发，避免多个图表间形成事件循环。
+        [0, 1].forEach((dataZoomIndex) => target.chart.dispatchAction({
+          type: "dataZoom", dataZoomIndex, start: range.start, end: range.end,
+        }, { silent: true }));
+      });
+    });
+  });
+}
 
 // ---- 小图独立周期（用户 2026-11-17）：默认与主图周期同步，可独立切换 ----
 type MiniKind = "stock" | "sh" | "cyb";
@@ -591,15 +628,33 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   );
   chart.setOption({
     animation: false,
-    tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+    axisPointer: { animation: false, link: [{ xAxisIndex: "all" }] },
+    tooltip: { trigger: "axis", confine: true, renderMode: "html",
+      axisPointer: { type: "cross", snap: true },
+      formatter: (params: { dataIndex?: number }[] | { dataIndex?: number }) => {
+        const list = Array.isArray(params) ? params : [params];
+        const i = list.find((item) => Number.isInteger(item?.dataIndex))?.dataIndex;
+        if (i == null || i < 0 || i >= cd.ohlc.length) return "";
+        const bar = cd.ohlc[i];
+        const [open, close, low, high] = bar;
+        const previous = i > 0 ? cd.ohlc[i - 1]?.[1] : undefined;
+        const change = previous != null ? close - previous : null;
+        const pct = previous ? change! / previous : null;
+        const fmt = (v: number) => Number.isFinite(v) ? v.toFixed(3) : "--";
+        const volume = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 }).format(cd.volume[i] ?? 0);
+        const color = close >= open ? "#e76b68" : "#38b879";
+        const row = (k: string, v: string, c = "#d7dde5") => `<span style="color:#929eac">${k}</span><b style="color:${c};margin-left:5px">${v}</b>`;
+        return `<div style="min-width:210px;line-height:1.8"><b>${cd.times[i]}</b><div>${row("开",fmt(open))} ${row("高",fmt(high))} ${row("低",fmt(low))} ${row("收",fmt(close),color)}</div><div>${row("涨跌",change == null ? "--" : `${change >= 0 ? "+" : ""}${fmt(change)}`,color)} ${row("涨幅",pct == null ? "--" : `${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(2)}%`,color)} ${row("振幅",previous ? `${(((high-low)/previous)*100).toFixed(2)}%` : "--")}</div><div>${row("成交量",volume)}</div></div>`;
+      } },
     grid: grids, xAxis: xAxes, yAxis: yAxes, series: safeSeries,
     dataZoom: [
       { type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100,
-        throttle: 50, ...(previousZoom[0] ?? {}) },
+        filterMode: "filter", throttle: 30, ...(previousZoom[0] ?? {}) },
       { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 14,
-        throttle: 50, ...(previousZoom[1] ?? {}) },
+        filterMode: "filter", throttle: 30, ...(previousZoom[1] ?? {}) },
     ],
   }, false);  // false = notMerge=true = 完整替换，杜绝 merge 导致的脏状态残留
+  bindZoomSync();
 }
 
 /** 预警历史叠加到转债 K 线（UX 清单：时间轴标记哪天发了什么预警）。
@@ -963,7 +1018,7 @@ watch(() => route.query.code, (c) => {
                 @click="toggleFav(code)">{{ isFav(code) ? "★ 已自选" : "☆ 加自选" }}</span>
         </div>
         <div class="bond-chart-wrap">
-          <EastMoneyPanels :chart="bondChartData" :mode="bondMode"
+          <EastMoneyPanels ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
                            :render-version="chartRenderVersion"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->

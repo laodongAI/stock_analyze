@@ -48,6 +48,57 @@ let renderedSeries = new Set<string>();
 
 function pct(v: number) { return (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%"; }
 
+/** O(n) 滚动均值，避免每根 K 线都 slice/reduce。 */
+function rollingAverage(values: number[], windowSize: number): (number | null)[] {
+  const result: (number | null)[] = new Array(values.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i] ?? 0;
+    if (i >= windowSize) sum -= values[i - windowSize] ?? 0;
+    if (i >= windowSize - 1) result[i] = sum / windowSize;
+  }
+  return result;
+}
+
+/** 十字光标按当前 K 线索引展示真实行情字段，而不是 ECharts 默认数组值。 */
+function formatKlineTooltip(params: { dataIndex?: number }[] | { dataIndex?: number }) {
+  const list = Array.isArray(params) ? params : [params];
+  const index = list.find((item) => Number.isInteger(item?.dataIndex))?.dataIndex;
+  if (index == null || index < 0 || index >= (props.chart?.ohlc?.length ?? 0)) return "";
+  const cd = props.chart!;
+  const bar = cd.ohlc[index];
+  const open = bar?.[0], close = bar?.[1], low = bar?.[2], high = bar?.[3];
+  if (![open, close, low, high].every((v) => Number.isFinite(v))) return "";
+  const previousClose = index > 0 ? cd.ohlc[index - 1]?.[1] : undefined;
+  const change = previousClose != null ? close - previousClose : null;
+  const changePct = previousClose ? change! / previousClose : null;
+  const price = (v: number) => v.toFixed(3);
+  const volume = cd.volume[index] ?? 0;
+  const compact = (v: number) => new Intl.NumberFormat("zh-CN", {
+    notation: "compact", maximumFractionDigits: 2,
+  }).format(v);
+  const row = (label: string, value: string, color = "#d7dde5") =>
+    `<span style="color:#929eac">${label}</span><b style="color:${color};margin-left:6px">${value}</b>`;
+  const up = close >= open;
+  const changeColor = change == null ? "#d7dde5" : change >= 0 ? "#e76b68" : "#38b879";
+  const lines = [
+    `<div style="font-weight:700;margin-bottom:6px">${cd.times[index] ?? ""}</div>`,
+    `<div style="display:flex;gap:14px;flex-wrap:wrap">${row("开", price(open))}${row("高", price(high))}${row("低", price(low))}${row("收", price(close), up ? "#e76b68" : "#38b879")}</div>`,
+    `<div style="margin-top:5px">${row("涨跌", change == null ? "--" : `${change >= 0 ? "+" : ""}${price(change)}`, changeColor)}${row("涨幅", changePct == null ? "--" : pct(changePct), changeColor)}${row("振幅", previousClose ? pct((high - low) / previousClose) : "--")}</div>`,
+    `<div style="margin-top:5px">${row("成交量", compact(volume))}</div>`,
+  ];
+  const ma = cd.ma ?? {};
+  [["MA5", ma.ma5], ["MA10", ma.ma10], ["MA20", ma.ma20]].forEach(([name, values]) => {
+    const v = Array.isArray(values) ? values[index] : null;
+    if (typeof v === "number" && Number.isFinite(v)) lines.push(`<div>${row(String(name), price(v))}</div>`);
+  });
+  if (cd.macd) lines.push(`<div style="margin-top:5px">${row("DIF", (cd.macd.dif[index] ?? 0).toFixed(3))}${row("DEA", (cd.macd.dea[index] ?? 0).toFixed(3))}${row("MACD", (cd.macd.hist[index] ?? 0).toFixed(3))}</div>`);
+  if (cd.kdj) lines.push(`<div>${row("K", (cd.kdj.k[index] ?? 0).toFixed(2))}${row("D", (cd.kdj.d[index] ?? 0).toFixed(2))}${row("J", (cd.kdj.j[index] ?? 0).toFixed(2))}</div>`);
+  if (cd.vwap?.[index] != null) lines.push(`<div>${row("均价", price(cd.vwap[index]!))}</div>`);
+  if (cd.rsi?.[index] != null) lines.push(`<div>${row("RSI", cd.rsi[index]!.toFixed(2))}</div>`);
+  return `<div style="min-width:220px;line-height:1.7">${lines.join("")}</div>`;
+}
+
 function render(preserveZoom = false) {
   // 叠加层/面板配置变化不应重置用户当前的缩放与浏览位置。
   // 只保留 dataZoom 的范围字段，避免把旧轴索引等结构配置带入新 option。
@@ -243,10 +294,10 @@ function render(preserveZoom = false) {
 
   if (volIdx > 0) {
     series.push({ name: "VOL", type: "bar", xAxisIndex: volIdx, yAxisIndex: volIdx,
-      data: cd.volume.map((v, i) => ({ value: v,
-        itemStyle: { color: cd.ohlc[i][1] >= cd.ohlc[i][0] ? "#e74c3c" : "#27ae60" } })) });
-    const vma = (n: number) => cd.volume.map((_, i) =>
-      i < n - 1 ? null : cd.volume.slice(i - n + 1, i + 1).reduce((a, b) => a + b, 0) / n);
+      data: cd.volume,
+      itemStyle: { color: (p: { dataIndex: number }) =>
+        cd.ohlc[p.dataIndex]?.[1] >= cd.ohlc[p.dataIndex]?.[0] ? "#e74c3c" : "#27ae60" } });
+    const vma = (n: number) => rollingAverage(cd.volume, n);
     series.push({ name: "VMA5", type: "line", xAxisIndex: volIdx, yAxisIndex: volIdx,
       data: vma(5), showSymbol: false, lineStyle: { width: 1, color: "#f5c542" } });
     series.push({ name: "VMA10", type: "line", xAxisIndex: volIdx, yAxisIndex: volIdx,
@@ -258,8 +309,9 @@ function render(preserveZoom = false) {
     series.push({ name: "DEA", type: "line", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
       data: cd.macd.dea, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
     series.push({ name: "MACD", type: "bar", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
-      data: cd.macd.hist.map((v) => ({ value: v,
-        itemStyle: { color: v >= 0 ? "#e74c3c" : "#27ae60" } })) });
+      data: cd.macd.hist,
+      itemStyle: { color: (p: { dataIndex: number }) =>
+        (cd.macd.hist[p.dataIndex] ?? 0) >= 0 ? "#e74c3c" : "#27ae60" } });
   }
   if (kdjIdx > 0 && cd.kdj) {
     series.push({ name: "K", type: "line", xAxisIndex: kdjIdx, yAxisIndex: kdjIdx,
@@ -287,15 +339,20 @@ function render(preserveZoom = false) {
     animation: false,
     legend: { show: !isMin, data: legendData, top: 0, left: 58,
               textStyle: { fontSize: 9 }, itemWidth: 14, itemHeight: 8 },
-    tooltip: { trigger: "axis", axisPointer: { type: "cross" },
-               backgroundColor: "rgba(20,24,32,.94)", textStyle: { fontSize: 11 } },
+    axisPointer: { animation: false, link: [{ xAxisIndex: "all" }] },
+    tooltip: { trigger: "axis", confine: true, renderMode: "html",
+               formatter: formatKlineTooltip,
+               axisPointer: { type: "cross", snap: true },
+               backgroundColor: "rgba(20,24,32,.96)", textStyle: { fontSize: 11 } },
     grid: grids, xAxis: xAxes, yAxis: yAxes,
     title: titles,
     dataZoom: [
       { type: "inside", xAxisIndex: Array.from({ length: nAxes }, (_, i) => i),
-        start: isMin ? 0 : 35, end: 100, throttle: 50, ...(previousZoom[0] ?? {}) },
+        start: isMin ? 0 : 35, end: 100, filterMode: "filter", throttle: 30,
+        ...(previousZoom[0] ?? {}) },
       { type: "slider", xAxisIndex: Array.from({ length: nAxes }, (_, i) => i),
-        bottom: 0, height: 12, throttle: 50, ...(previousZoom[1] ?? {}) },
+        bottom: 0, height: 12, filterMode: "filter", throttle: 30,
+        ...(previousZoom[1] ?? {}) },
     ],
     series,
   }, false);
@@ -330,16 +387,14 @@ function updateData() {
     if (cd.ma?.ma10) add("MA10", cd.ma.ma10);
     if (cd.ma?.ma20) add("MA20", cd.ma.ma20);
   }
-  const vma = (n: number) => cd.volume.map((_, i) =>
-    i < n - 1 ? null : cd.volume.slice(i - n + 1, i + 1).reduce((a, b) => a + b, 0) / n);
-  add("VOL", cd.volume.map((v, i) => ({ value: v,
-    itemStyle: { color: cd.ohlc[i][1] >= cd.ohlc[i][0] ? "#e74c3c" : "#27ae60" } })));
+  const vma = (n: number) => rollingAverage(cd.volume, n);
+  add("VOL", cd.volume);
+
   add("VMA5", vma(5));
   add("VMA10", vma(10));
   add("DIF", cd.macd.dif);
   add("DEA", cd.macd.dea);
-  add("MACD", cd.macd.hist.map((v) => ({ value: v,
-    itemStyle: { color: v >= 0 ? "#e74c3c" : "#27ae60" } })));
+  add("MACD", cd.macd.hist);
   if (cd.kdj) {
     add("K", cd.kdj.k);
     add("D", cd.kdj.d);
@@ -374,6 +429,9 @@ onMounted(() => {
   init();
   render();
 });
+
+// 父页面可获取实例，用于与同周期的小图同步缩放范围。
+defineExpose({ getChart: () => chart.value });
 </script>
 
 <template><div ref="el" style="width: 100%; height: 100%" /></template>

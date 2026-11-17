@@ -22,7 +22,7 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
   function init(): echarts.ECharts | null {
     if (!hasSize()) return null;
     if (chart.value) chart.value.dispose();
-    const c = echarts.init(el.value!);
+    const c = echarts.init(el.value!, { useDirtyRect: true });
     chart.value = c;
     // 调试钩子：供浏览器控制台定位 ECharts 内部状态（体积为零）
     (el.value! as HTMLDivElement & { __chart?: echarts.ECharts }).__chart = c;
