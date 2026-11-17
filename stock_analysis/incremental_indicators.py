@@ -102,9 +102,10 @@ def _step(df: pd.DataFrame, old: _Snapshot, period: int, append: bool) -> _Snaps
         dea = np.append(dea, np.nan)
         avg_gain = np.append(avg_gain, np.nan)
         avg_loss = np.append(avg_loss, np.nan)
-        macd_values.loc[length - 1] = [np.nan, np.nan, np.nan]
-        kdj_values.loc[length - 1] = [np.nan, np.nan, np.nan]
-        rsi_values.loc[length - 1] = np.nan
+        new_index = df.index[idx]
+        macd_values.loc[new_index] = [np.nan, np.nan, np.nan]
+        kdj_values.loc[new_index] = [np.nan, np.nan, np.nan]
+        rsi_values.loc[new_index] = np.nan
 
     if idx == 0:
         fast_value = slow_value = close
@@ -182,14 +183,16 @@ def get_incremental_indicators(
 
     with _LOCK:
         old = _CACHE.get(cache_key)
-        if old and old.length == len(df) and old.full_digest == full_digest:
+        same_index = bool(old is not None and old.macd_result.index.equals(df.index))
+        append_index = bool(old is not None and old.macd_result.index.equals(df.index[:-1]))
+        if old and same_index and old.length == len(df) and old.full_digest == full_digest:
             _CACHE.move_to_end(cache_key)
             _STATS["hit"] += 1
             return old.macd_result, old.kdj_result, old.rsi_result
-        if old and old.length == len(df) and old.prefix_digest == prefix_digest:
+        if old and same_index and old.length == len(df) and old.prefix_digest == prefix_digest:
             updated = _step(df, old, period, append=False)
             _STATS["replace"] += 1
-        elif old and old.length + 1 == len(df) and old.full_digest == prefix_digest:
+        elif old and append_index and old.length + 1 == len(df) and old.full_digest == prefix_digest:
             updated = _step(df, old, period, append=True)
             _STATS["append"] += 1
         else:
