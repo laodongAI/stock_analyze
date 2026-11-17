@@ -1,8 +1,5 @@
 # -*- coding: utf-8 -*-
 """历史选券快照持久化：首次观测不可被刷新覆盖，查询必须按筛选条件返回。"""
-import json
-import sqlite3
-
 from stock_analysis import store
 
 
