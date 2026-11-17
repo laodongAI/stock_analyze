@@ -26,6 +26,18 @@ interface ValidationResult {
   status: string; reason: string; event_count?: number;
   train_count?: number; test_count?: number; cost_bps?: number;
 }
+interface BondProfile {
+  bars: number; trading_days: number; source: string; source_as_of: string;
+  volatility_5m_mean_pct: number | null; volatility_5m_median_pct: number | null;
+  return_3bar_std: number | null; volume_ratio_median: number | null;
+  ma20_hold_ratio: number | null; macd_bull_ratio: number | null;
+  kdj_oversold_ratio: number | null; daily_mean_range_pct: number | null;
+  opening_gap_fade_rate: number | null;
+}
+interface BondBehavior {
+  code: string; profile: BondProfile | null; profile_as_of: string | null;
+  candidates: Candidate[]; note: string;
+}
 
 const router = useRouter();
 const status = ref<ResearchStatus | null>(null);
@@ -33,6 +45,9 @@ const candidates = ref<Candidate[]>([]);
 const loading = ref(false);
 const starting = ref(false);
 const roundTripCostBps = ref(30);
+const detailVisible = ref(false);
+const detailLoading = ref(false);
+const selectedBond = ref<BondBehavior | null>(null);
 let pollTimer: number | null = null;
 const scan = computed(() => status.value?.scan);
 const progress = computed(() => {
@@ -100,8 +115,19 @@ async function startScan() {
     starting.value = false;
   }
 }
-function openBond(code: string) {
-  router.push({ path: "/detail", query: { code } });
+async function openBond(code: string) {
+  detailLoading.value = true;
+  try {
+    selectedBond.value = await apiGet<BondBehavior>("/api/behavior/research/bond/" + code);
+    detailVisible.value = true;
+  } catch (error) {
+    ElMessage.error((error as Error).message || "读取单券画像失败");
+  } finally {
+    detailLoading.value = false;
+  }
+}
+function openBondChart() {
+  if (selectedBond.value) router.push({ path: "/detail", query: { code: selectedBond.value.code } });
 }
 async function validateCandidate(row: Candidate) {
   try {
@@ -208,6 +234,40 @@ onUnmounted(() => {
       </el-table>
     </el-card>
     <div class="method-note"><strong>研究口径：</strong>收益统计使用信号确认后未来3/6根5分钟bar的毛收益。样本外验证暂按30 bps往返成本假设，需按实际券商费率调整；单券通过仅代表待跨券复现，不会自动加入正式规律库。</div>
+
+    <el-dialog v-model="detailVisible" :title="'转债行为画像 · ' + (selectedBond?.code || '')" width="min(900px, 95vw)">
+      <div v-loading="detailLoading">
+        <template v-if="selectedBond?.profile">
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="样本bar数">{{ count(selectedBond.profile.bars) }}</el-descriptions-item>
+            <el-descriptions-item label="交易日数">{{ count(selectedBond.profile.trading_days) }}</el-descriptions-item>
+            <el-descriptions-item label="5分钟平均振幅">{{ pct(selectedBond.profile.volatility_5m_mean_pct) }}</el-descriptions-item>
+            <el-descriptions-item label="5分钟振幅中位数">{{ pct(selectedBond.profile.volatility_5m_median_pct) }}</el-descriptions-item>
+            <el-descriptions-item label="3bar收益波动">{{ pct(selectedBond.profile.return_3bar_std) }}</el-descriptions-item>
+            <el-descriptions-item label="量比中位数">{{ selectedBond.profile.volume_ratio_median?.toFixed(2) ?? "—" }}</el-descriptions-item>
+            <el-descriptions-item label="MA20上方比例">{{ pct(selectedBond.profile.ma20_hold_ratio) }}</el-descriptions-item>
+            <el-descriptions-item label="MACD多头比例">{{ pct(selectedBond.profile.macd_bull_ratio) }}</el-descriptions-item>
+            <el-descriptions-item label="KDJ超卖比例">{{ pct(selectedBond.profile.kdj_oversold_ratio) }}</el-descriptions-item>
+            <el-descriptions-item label="日均振幅">{{ pct(selectedBond.profile.daily_mean_range_pct) }}</el-descriptions-item>
+            <el-descriptions-item label="高开回落频率">{{ pct(selectedBond.profile.opening_gap_fade_rate) }}</el-descriptions-item>
+            <el-descriptions-item label="数据截至">{{ selectedBond.profile_as_of || "—" }}</el-descriptions-item>
+          </el-descriptions>
+        </template>
+        <el-empty v-else description="该转债尚无足够的本地分钟历史，无法建立画像" />
+        <h4>该券已发现的历史候选规律</h4>
+        <el-table :data="selectedBond?.candidates || []" size="small" max-height="260" empty-text="暂未发现候选规律">
+          <el-table-column label="规律" min-width="180"><template #default="{ row }">{{ patternName(row.pattern_key) }}</template></el-table-column>
+          <el-table-column prop="sample_count" label="样本数" width="80" />
+          <el-table-column label="6bar胜率" width="95"><template #default="{ row }">{{ pct(row.win_rate) }}</template></el-table-column>
+          <el-table-column label="6bar均值" width="95"><template #default="{ row }">{{ pct(row.mean_return_6) }}</template></el-table-column>
+          <el-table-column prop="status" label="状态" width="145" />
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="detailVisible = false">关闭</el-button>
+        <el-button type="primary" :disabled="!selectedBond" @click="openBondChart">打开K线详情</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
