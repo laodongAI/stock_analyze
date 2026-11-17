@@ -150,7 +150,14 @@ def start_sync() -> None:
 
 
 def status() -> dict:
-    """同步状态（供运维/诊断展示）。"""
-    return {"last_ts": market_sync.last_ts, "last_rows": market_sync.last_rows,
-            "total_rows": market_sync.total_rows, "error": market_sync.error,
-            "interval": SYNC_INTERVAL, "retain_days": store.TICK_RETAIN_DAYS}
+    """同步状态（供运维/诊断展示）；线程存活不等于数据持续落库。"""
+    thread = market_sync._thread
+    return {
+        "thread_alive": bool(thread and thread.is_alive()),
+        "last_ts": market_sync.last_ts,
+        "last_rows": market_sync.last_rows,
+        "total_rows": market_sync.total_rows,
+        "error": market_sync.error,
+        "interval": SYNC_INTERVAL,
+        "retain_days": store.TICK_RETAIN_DAYS,
+    }
