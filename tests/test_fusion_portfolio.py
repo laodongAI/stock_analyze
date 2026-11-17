@@ -60,3 +60,31 @@ def test_fixed_config_walk_forward_splits_out_of_sample_windows():
     assert len(result["folds"]) == 2
     assert "不拼接复利" in result["validation"]["return_basis"]
 
+def test_intraday_exit_does_not_roll_into_next_day_when_later_bars_are_missing():
+    from stock_analysis import portfolio
+
+    day1 = pd.Timestamp("2026-01-05")
+    day2 = pd.Timestamp("2026-01-06")
+    times = [day1 + pd.Timedelta(hours=14, minutes=40),
+             day1 + pd.Timedelta(hours=14, minutes=45),
+             day2 + pd.Timedelta(hours=9, minutes=35)]
+    source = pd.DataFrame({
+        "datetime": times, "date": [day1, day1, day2],
+        "open": [100.0, 100.2, 101.0], "high": [100.3, 100.5, 101.2],
+        "low": [99.8, 100.0, 100.8], "close": [100.2, 100.4, 101.1],
+        "volume": [1000.0, 1000.0, 1000.0],
+    })
+    dfs = {"110001": source, "110002": source.copy()}
+    overrides = {
+        code: {"entry": [True, False, False], "exit": [False, False, False]}
+        for code in dfs
+    }
+    result = portfolio.run_portfolio(
+        dfs, BOND_MINUTE_PARAMS, "off", 100000, None, None, 48 * 242,
+        max_positions=2, max_position_pct=0.25, max_total_exposure=0.8,
+        signal_overrides=overrides, max_hold_bars=80, intraday_only=True,
+    )
+    assert len(result["trades"]) == 2
+    assert all(trade["reason"] == "intraday_close_data_gap" for trade in result["trades"])
+    assert all(str(trade["exit_time"]).startswith("2026-01-05") for trade in result["trades"])
+
