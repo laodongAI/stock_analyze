@@ -79,10 +79,12 @@ def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -
     }
     for key, value in linkage.items():
         masks[key] = pd.Series(value.to_numpy(), index=bars.index).fillna(False).astype(bool)
+    stock_data_mask = stock_ret.notna().reset_index(drop=True)
     return (
         {key: value.fillna(False).astype(bool) for key, value in masks.items()},
         bool(stock_summary.get("available")),
-        float(stock_ret.notna().mean()) if len(stock_ret) else 0.0,
+        float(stock_data_mask.mean()) if len(stock_data_mask) else 0.0,
+        stock_data_mask,
     )
 
 
@@ -157,6 +159,9 @@ def validate_fusion_config(config: dict) -> dict:
         raise ValueError("min_score 必须是0~1之间的数字") from exc
     if not pd.notna(score) or not 0 <= score <= 1:
         raise ValueError("min_score 必须在0~1之间")
+    score_scope = str(config.get("score_scope", "all_dimensions")).lower()
+    if score_scope not in ("all_dimensions", "optional_dimensions"):
+        raise ValueError("score_scope 仅支持 all_dimensions/optional_dimensions")
     if config.get("exit"):
         _compile_group(config["exit"], masks, "exit")
     return config
@@ -184,7 +189,7 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict,
     bars, summary = extract_intraday_features(bars)
     if not summary.get("available"):
         raise ValueError(summary.get("reason", "分钟行情数据不足"))
-    masks, stock_linkage_available, stock_linkage_match_ratio = _feature_masks(bars, stock_bars)
+    masks, stock_linkage_available, stock_linkage_match_ratio, stock_data_mask = _feature_masks(bars, stock_bars)
 
     groups = {}
     for dimension, spec in dimensions.items():
@@ -219,10 +224,29 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict,
     if total_weight <= 0:
         raise ValueError("权重总和必须大于0")
 
-    score = pd.Series(0.0, index=bars.index)
-    for dimension, mask in groups.items():
-        score = score + mask.astype(float) * normalized_weights[dimension]
-    score = score / total_weight
+    score_scope = str(config.get("score_scope", "all_dimensions")).lower()
+    score_dimensions = (
+        [name for name in groups if name not in required]
+        if score_scope == "optional_dimensions" else list(groups)
+    )
+    if score_scope not in ("all_dimensions", "optional_dimensions"):
+        raise ValueError("score_scope 仅支持 all_dimensions/optional_dimensions")
+    # 必选维度只承担硬门槛；optional_dimensions 模式下，评分只衡量可选维度，
+    # 避免必选维度权重总和过高导致评分门槛失去筛选作用。
+    if not score_dimensions:
+        score = pd.Series(1.0, index=bars.index)
+        score_weights = {}
+    else:
+        score_weights = {
+            name: normalized_weights[name] for name in score_dimensions
+        }
+        score_total = sum(score_weights.values())
+        if score_total <= 0:
+            raise ValueError("参与评分的维度权重总和必须大于0")
+        score = pd.Series(0.0, index=bars.index)
+        for dimension in score_dimensions:
+            score = score + groups[dimension].astype(float) * score_weights[dimension]
+        score = score / score_total
     try:
         min_score = float(config.get("min_score", 1.0))
     except (TypeError, ValueError) as exc:
@@ -247,6 +271,14 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict,
         "feature_masks": masks,
         "stock_linkage_available": stock_linkage_available,
         "stock_linkage_match_ratio": stock_linkage_match_ratio,
+        "stock_linkage_data_coverage": stock_linkage_match_ratio,
+        "stock_linkage_missing_bars": int((~stock_data_mask).sum()),
+        "stock_linkage_condition_hits": {
+            name: int(groups[name].sum()) for name in groups if name == "stock_linkage"
+        },
+        "score_scope": score_scope,
+        "score_dimensions": score_dimensions,
+        "score_weights": score_weights,
         "summary": summary,
         "config": config,
         "execution_note": "信号在当前bar收盘后确认；成交价格必须由统一回测引擎按下一可执行时点模拟。",
@@ -304,6 +336,11 @@ def run_fusion_backtest(bars: pd.DataFrame, code: str, config: dict,
         "signal_count": int(signals["entry"].sum()),
         "stock_linkage_available": signals["stock_linkage_available"],
         "stock_linkage_match_ratio": signals["stock_linkage_match_ratio"],
+        "stock_linkage_data_coverage": signals["stock_linkage_data_coverage"],
+        "stock_linkage_missing_bars": signals["stock_linkage_missing_bars"],
+        "score_scope": signals["score_scope"],
+        "score_dimensions": signals["score_dimensions"],
+        "score_weights": signals["score_weights"],
         "bars": int(len(work)),
         "data_range": [str(work["datetime"].iloc[0]), str(work["datetime"].iloc[-1])],
         "trades": trades.round(6).to_dict("records"),
