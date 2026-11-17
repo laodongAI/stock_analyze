@@ -128,6 +128,7 @@ class AlertEngine:
         # scanning 的 check-then-set 必须原子：手动触发接口与巡检线程会同时进入
         self._scan_lock = threading.Lock()
         self._thread = None
+        self._stop_event = threading.Event()
         # 累计推送条数：deque 有 maxlen，不能用 len() 判断本轮是否有新预警
         self._pushed = 0
         # 去重状态与近期预警落 SQLite（审计 B11）：重启后不再重复推送、预警列表可恢复。
@@ -217,9 +218,25 @@ class AlertEngine:
             self._restored = True
             self._restore_state()
             self._restore_scan_interval()
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._loop, daemon=True)
-            self._thread.start()
+        if self._thread is not None and self._thread.is_alive():
+            return False
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._loop, daemon=True,
+                                        name="alert-engine")
+        self._thread.start()
+        return True
+
+    def stop(self, timeout: float = 10.0) -> bool:
+        """停止周期巡检线程；正在执行的单轮扫描完成后退出。"""
+        self._stop_event.set()
+        thread = self._thread
+        if thread is None:
+            return True
+        thread.join(max(0.0, float(timeout)))
+        stopped = not thread.is_alive()
+        if stopped:
+            self._thread = None
+        return stopped
 
     def _restore_scan_interval(self):
         """从 trade_config 恢复用户选定的扫描周期（非法/缺失一律回退默认 60 秒）。"""
@@ -253,7 +270,7 @@ class AlertEngine:
         return seconds
 
     def _loop(self):
-        while True:
+        while not self._stop_event.is_set():
             try:
                 # 非交易时段不再自动扫描（收盘后每 60 秒重推盘中旧信号毫无意义）；
                 # 手动触发走 /api/scan -> start_scan_async，不受此闸门限制
@@ -264,11 +281,13 @@ class AlertEngine:
             # 等待策略：非交易时段常规 60 秒空转；交易时段默认 60 秒保持 15 分钟
             # 节点对齐（节点后 10 秒必扫命中率最高），用户选更短周期时改为均匀 N 秒轮询
             if not is_trading_time():
-                time.sleep(SCAN_INTERVAL)
+                wait_seconds = SCAN_INTERVAL
             elif self.scan_interval < SCAN_INTERVAL:
-                time.sleep(self.scan_interval)
+                wait_seconds = self.scan_interval
             else:
-                time.sleep(_next_node_wait())
+                wait_seconds = _next_node_wait()
+            if self._stop_event.wait(wait_seconds):
+                break
 
     def push(self, code, name, kind, detail, dedup_extra=""):
         """推送一条预警（公开入口：扫描线程与止损监控共用，内部做原子去重）。"""
