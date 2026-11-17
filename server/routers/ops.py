@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Query, Request
 
 from ..responses import err
-from stock_analysis import docstore, ops, store, indicator_cache, market_sync, performance
+from stock_analysis import docstore, ops, store, indicator_cache, incremental_indicators, market_sync, performance
 from stock_analysis.log import get_logger
 
 log = get_logger("api.ops")
@@ -134,7 +134,7 @@ def performance_metrics():
         "ok": True,
         "performance": performance.performance_snapshot(),
         "indicator_cache": indicator_cache.indicator_cache_info(),
-        "incremental_indicators": __import__("stock_analysis.incremental_indicators", fromlist=["incremental_indicator_info"]).incremental_indicator_info(),
+        "incremental_indicators": incremental_indicators.incremental_indicator_info(),
         "market_sync": market_sync.status(),
         "tick_store": store.tick_status(),
         "tick_database": store.market_tick_health(),
