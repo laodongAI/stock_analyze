@@ -65,6 +65,27 @@ interface SavedFusionStrategy {
   strategy_id: string; version: number; name: string; description: string;
   config: Record<string, unknown>; execution: Record<string, unknown>; updated_at: string;
 }
+interface FusionAblationResult {
+  strategy_id: string; strategy_version: number; strategy_name: string;
+  method: string; codes: string[]; skipped: string[];
+  data_ranges: Record<string, string[]>; note: string;
+  variants: { key: string; label: string; dimensions: string[]; removed_dimensions: string[];
+    metrics: { total_return: number; max_drawdown: number; sharpe: number; trades: number;
+      win_rate: number; profit_factor: number | null };
+    trades: number; positive_trades: number; rejected_entries: number; max_exposure: number;
+    return_delta_vs_baseline: number | null; drawdown_delta_vs_baseline: number | null;
+    benchmark_buy_hold: number }[];
+}
+interface FusionMarketRegimeResult {
+  strategy_id: string; strategy_version: number; strategy_name: string;
+  method: string; index_code: string; index_bars: number; index_range: string[];
+  regime_thresholds: Record<string, string>; regime_bar_counts: Record<string, number>;
+  codes: string[]; skipped: string[]; note: string;
+  scenarios: { regime: string; bars: number; trades: number; positive_trades: number;
+    rejected_entries: number; max_exposure: number; benchmark_buy_hold: number;
+    interpretation: string; metrics: { total_return: number; max_drawdown: number;
+      sharpe: number; trades: number; win_rate: number; profit_factor: number | null } }[];
+}
 interface FusionCostStressResult {
   strategy_id: string; strategy_version: number; strategy_name: string;
   codes: string[]; skipped: string[]; note: string;
@@ -146,6 +167,9 @@ const fusionPortfolioCodes = ref<string[]>([]);
 const fusionPortfolioResult = ref<FusionPortfolioResult | null>(null);
 const fusionWalkForwardResult = ref<FusionWalkForwardResult | null>(null);
 const fusionCostStressResult = ref<FusionCostStressResult | null>(null);
+const fusionAblationResult = ref<FusionAblationResult | null>(null);
+const fusionMarketRegimeResult = ref<FusionMarketRegimeResult | null>(null);
+const fusionMarketIndex = ref("000001");
 const fusionPortfolioCash = ref(100000);
 const fusionPortfolioMaxPositions = ref(5);
 const fusionPortfolioMaxPositionPct = ref(20);
@@ -401,6 +425,51 @@ async function runFusionPortfolio() {
   } catch (error) {
     ElMessage.error((error as Error).message || "融合组合回测失败");
     fusionPortfolioResult.value = null;
+  } finally { running.value = false; }
+}
+
+async function runFusionAblation() {
+  const codes = [...new Set(fusionPortfolioCodes.value)];
+  if (!selectedFusionStrategyId.value) { ElMessage.warning("请先保存融合策略"); return; }
+  if (codes.length < 2 || codes.length > 10) {
+    ElMessage.warning("消融实验请选择2~10只可转债"); return;
+  }
+  running.value = true;
+  try {
+    fusionAblationResult.value = await apiPost<FusionAblationResult>(
+      "/api/strategy/fusion/ablation", {
+        strategy_id: selectedFusionStrategyId.value, codes,
+        cash: fusionPortfolioCash.value,
+        max_positions: fusionPortfolioMaxPositions.value,
+        max_position_pct: fusionPortfolioMaxPositionPct.value / 100,
+        max_total_exposure: fusionPortfolioMaxExposurePct.value / 100,
+        max_variants: 32,
+      });
+  } catch (error) {
+    ElMessage.error((error as Error).message || "融合策略消融实验失败");
+    fusionAblationResult.value = null;
+  } finally { running.value = false; }
+}
+
+async function runFusionMarketRegimes() {
+  const codes = [...new Set(fusionPortfolioCodes.value)];
+  if (!selectedFusionStrategyId.value) { ElMessage.warning("请先保存融合策略"); return; }
+  if (codes.length < 2 || codes.length > 10) {
+    ElMessage.warning("市场状态分析请选择2~10只可转债"); return;
+  }
+  running.value = true;
+  try {
+    fusionMarketRegimeResult.value = await apiPost<FusionMarketRegimeResult>(
+      "/api/strategy/fusion/market-regimes", {
+        strategy_id: selectedFusionStrategyId.value, codes,
+        index_code: fusionMarketIndex.value, cash: fusionPortfolioCash.value,
+        max_positions: fusionPortfolioMaxPositions.value,
+        max_position_pct: fusionPortfolioMaxPositionPct.value / 100,
+        max_total_exposure: fusionPortfolioMaxExposurePct.value / 100,
+      });
+  } catch (error) {
+    ElMessage.error((error as Error).message || "市场状态分析失败");
+    fusionMarketRegimeResult.value = null;
   } finally { running.value = false; }
 }
 
@@ -827,8 +896,51 @@ onMounted(async () => {
           <el-button type="success" :loading="running" @click="runFusionPortfolio">运行共享资金组合回测</el-button>
           <el-button type="warning" :loading="running" @click="runFusionWalkForward">滚动样本外验证</el-button>
           <el-button :loading="running" @click="runFusionCostStress">成本压力测试</el-button>
+          <el-button type="warning" :loading="running" @click="runFusionAblation">规律消融实验</el-button>
+          <el-select v-model="fusionMarketIndex" style="width:150px">
+            <el-option value="000001" label="上证指数" />
+            <el-option value="399006" label="创业板指" />
+          </el-select>
+          <el-button type="primary" plain :loading="running" @click="runFusionMarketRegimes">市场状态分析</el-button>
         </div>
       </el-card>
+      <template v-if="fusionAblationResult">
+        <h4>规律消融实验：{{ fusionAblationResult.strategy_name }} · V{{ fusionAblationResult.strategy_version }}</h4>
+        <el-alert type="info" :closable="false" style="margin-bottom:8px"
+          :title="fusionAblationResult.note + '；参与标的：' + fusionAblationResult.codes.join('、')" />
+        <el-table :data="fusionAblationResult.variants" size="small" stripe>
+          <el-table-column prop="label" label="规则组合" min-width="180" />
+          <el-table-column label="收益" width="100"><template #default="{ row }">{{ pct(row.metrics.total_return) }}</template></el-table-column>
+          <el-table-column label="相对完整策略收益差" width="150"><template #default="{ row }">{{ pct(row.return_delta_vs_baseline) }}</template></el-table-column>
+          <el-table-column label="最大回撤" width="110"><template #default="{ row }">{{ pct(row.metrics.max_drawdown) }}</template></el-table-column>
+          <el-table-column label="回撤变化" width="110"><template #default="{ row }">{{ pct(row.drawdown_delta_vs_baseline) }}</template></el-table-column>
+          <el-table-column label="夏普" prop="metrics.sharpe" width="90" />
+          <el-table-column label="交易数" prop="trades" width="90" />
+          <el-table-column label="胜率" width="90"><template #default="{ row }">{{ pct(row.metrics.win_rate) }}</template></el-table-column>
+          <el-table-column label="正收益交易" prop="positive_trades" width="110" />
+        </el-table>
+      </template>
+      <template v-if="fusionMarketRegimeResult">
+        <h4>大盘状态识别：{{ fusionMarketRegimeResult.strategy_name }} · {{ fusionMarketRegimeResult.index_code }}</h4>
+        <el-alert type="info" :closable="false" style="margin-bottom:8px"
+          :title="'指数数据：' + fusionMarketRegimeResult.index_range.join(' ~ ') + '；' + fusionMarketRegimeResult.regime_thresholds.mapping + '；' + fusionMarketRegimeResult.note" />
+        <el-row :gutter="10" style="margin-bottom:8px">
+          <el-col :xs="12" :md="6"><el-card shadow="never"><div class="label">牛市状态bar数</div><div class="value">{{ fusionMarketRegimeResult.regime_bar_counts.bull ?? 0 }}</div></el-card></el-col>
+          <el-col :xs="12" :md="6"><el-card shadow="never"><div class="label">震荡状态bar数</div><div class="value">{{ fusionMarketRegimeResult.regime_bar_counts.sideways ?? 0 }}</div></el-card></el-col>
+          <el-col :xs="12" :md="6"><el-card shadow="never"><div class="label">熊市状态bar数</div><div class="value">{{ fusionMarketRegimeResult.regime_bar_counts.bear ?? 0 }}</div></el-card></el-col>
+          <el-col :xs="12" :md="6"><el-card shadow="never"><div class="label">高风险状态bar数</div><div class="value">{{ fusionMarketRegimeResult.regime_bar_counts.high_risk ?? 0 }}</div></el-card></el-col>
+        </el-row>
+        <el-table :data="fusionMarketRegimeResult.scenarios" size="small" stripe>
+          <el-table-column prop="regime" label="市场状态" width="110" />
+          <el-table-column prop="bars" label="状态bar数" width="110" />
+          <el-table-column label="策略收益" width="110"><template #default="{ row }">{{ pct(row.metrics.total_return) }}</template></el-table-column>
+          <el-table-column label="最大回撤" width="110"><template #default="{ row }">{{ pct(row.metrics.max_drawdown) }}</template></el-table-column>
+          <el-table-column label="夏普" prop="metrics.sharpe" width="90" />
+          <el-table-column prop="trades" label="交易数" width="90" />
+          <el-table-column label="胜率" width="90"><template #default="{ row }">{{ pct(row.metrics.win_rate) }}</template></el-table-column>
+          <el-table-column prop="interpretation" label="观察重点" min-width="230" />
+        </el-table>
+      </template>
       <template v-if="fusionCostStressResult">
         <h4>成本压力测试：{{ fusionCostStressResult.strategy_name }} · V{{ fusionCostStressResult.strategy_version }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
