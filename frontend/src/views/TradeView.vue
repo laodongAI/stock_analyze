@@ -92,22 +92,29 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
   }
   // D3：确认框带现价/张数/金额/费用
   let estLine = "";
+  let estimatedPrice: number | null = null;
   try {
     const est = await apiPost<{ price: number | null; num: number | null;
                                 amount: number | null; fee: number | null; basis: string }>(
       "/api/trade/estimate", { side, code: targetCode, ratio: ratio.value });
-    if (est.price != null && est.num != null) {
+    if (est.price != null && Number.isFinite(est.price) && est.num != null) {
+      estimatedPrice = est.price;
       estLine = `\n现价 ${est.price.toFixed(3)} × ${est.num} 张 ≈ ${est.amount?.toFixed(0) ?? "?"} 元（费用约 ${est.fee?.toFixed(2) ?? "?"} 元）`;
     }
-  } catch { /* 估算失败不阻断（实盘由后端 estimate 再校验） */ }
+  } catch { /* 价格估算失败时由下面的实盘安全闸阻止下单 */ }
   const live = isLive.value;
+  if (live && estimatedPrice == null) {
+    ElMessage.error("无法取得有效预估价格，已阻止实盘下单");
+    return;
+  }
   if (!(await ElMessageBox.confirm(
       `${live ? "【实盘】" : "【模拟】"}${side === "buy" ? "买入" : "卖出"} ${targetName || targetCode}（${targetCode}），仓位 ${ratio.value}。${estLine}\n确认下单？`,
       "下单确认", { type: live ? "warning" : "info" }).then(() => true).catch(() => false))) return;
   submitting.value = true;   // D2：执行期间按钮锁（全局遮罩由客户端 busy 状态驱动）
   try {
     const d = await apiPost<{ msg: string; ok?: boolean }>("/api/trade/order",
-      { side, code: targetCode, ratio: ratio.value, confirm: true });
+      { side, code: targetCode, ratio: ratio.value, confirm: true,
+        ...(estimatedPrice != null ? { price: estimatedPrice } : {}) });
     ElMessage.success(d.msg || "已提交");
   } catch (e) {
     ElMessage.error((e as Error).message);
