@@ -96,3 +96,25 @@ def test_market_regime_analysis_returns_four_state_scenarios():
         "bull", "sideways", "bear", "high_risk",
     ]
     assert "前一已完成交易日" in result["regime_thresholds"]["mapping"]
+
+
+def test_market_regime_marks_indicator_warmup_as_unknown_and_shock_as_high_risk():
+    bars = _index_bars(100)
+    regimes = strategy_fusion.classify_market_regimes(bars)
+    assert regimes.iloc[0]["regime"] == "unknown"
+    shocked = bars.copy()
+    shocked.loc[99, "close"] = shocked.loc[98, "close"] * 0.96
+    stressed = strategy_fusion.classify_market_regimes(shocked)
+    assert stressed.iloc[-1]["regime"] == "high_risk"
+
+
+def test_ablation_reports_cross_bond_stability_fields():
+    dfs = {"110001": _bond_bars(), "110002": _bond_bars(offset=1)}
+    result = strategy_fusion.run_fusion_ablation(
+        dfs, {"110001": None, "110002": None}, list(dfs), _config(),
+        cash=100000, max_hold_bars=80, intraday_only=False, max_variants=4,
+    )
+    baseline = result["variants"][0]
+    assert "positive_bond_ratio" in baseline
+    assert "worst_bond_return" in baseline
+    assert len(baseline["per_bond"]) == 2
