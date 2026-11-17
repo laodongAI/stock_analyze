@@ -271,7 +271,7 @@ def test_position_frac_scales_order_size():
 
 def test_walk_forward_cuts_use_common_non_overlapping_windows_and_embargo():
     a = _daily(n=200, seed=61)
-    b = _daily(n=230, seed=62).iloc[30:].reset_index(drop=True)
+    b = _daily(n=200, seed=62).iloc[30:].reset_index(drop=True)
     folds = strategy_lab._walk_forward_cuts(
         {"110001": a, "110002": b}, n_splits=4,
         initial_train_ratio=0.5, embargo_bars=5)
