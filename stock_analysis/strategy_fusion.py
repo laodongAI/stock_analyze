@@ -810,6 +810,12 @@ def run_fusion_regime_combination_matrix(
     costs = (1.0, 1.5, 2.0)
     cells = []
     fold_summaries = []
+    variant_signal_cache = {}
+    for variant in variants:
+        variant_signal_cache[variant["key"]] = {}
+        for code in compiled:
+            variant_signal_cache[variant["key"]][code] = build_fusion_signals(
+                dfs[code], variant["config"], stock_bars=stock_dfs.get(code))
     for fold_no in range(int(n_splits)):
         lo = first_test + (remaining * fold_no) // int(n_splits)
         hi = first_test + (remaining * (fold_no + 1)) // int(n_splits)
@@ -835,8 +841,7 @@ def run_fusion_regime_combination_matrix(
                         subset = bars.iloc[indices].reset_index(drop=True)
                         fold_dfs[code] = subset
                         entry, exits = [], []
-                        variant_signals = build_fusion_signals(
-                            dfs[code], variant["config"], stock_bars=stock_dfs.get(code))
+                        variant_signals = variant_signal_cache[variant["key"]][code]
                         source_entry = variant_signals["entry"].reset_index(drop=True)
                         source_exit = variant_signals["exit_sig"].reset_index(drop=True)
                         regime_series = state_by_code[code]
