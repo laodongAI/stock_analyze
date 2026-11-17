@@ -420,6 +420,8 @@ def run_fusion_portfolio_walk_forward(
         linkage[code] = {
             "available": signals["stock_linkage_available"],
             "match_ratio": signals["stock_linkage_match_ratio"],
+            "data_coverage": signals["stock_linkage_data_coverage"],
+            "missing_bars": signals["stock_linkage_missing_bars"],
         }
     timeline = sorted(timeline)
     first_test = int(len(timeline) * float(initial_history_ratio))
