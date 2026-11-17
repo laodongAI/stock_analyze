@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import threading
+from itertools import combinations
 from datetime import datetime
 from typing import Any
 
@@ -299,6 +300,53 @@ def _discover_relative_weakness(bond: pd.DataFrame, stock: pd.DataFrame | None) 
     return _forward_metrics(bond, indices)
 
 
+
+def _mine_feature_patterns(bars: pd.DataFrame, min_events: int = 8,
+                           max_candidates: int = 12) -> dict[str, dict]:
+    """从特征状态中挖掘单因子/双因子候选组合，不预设固定交易规则。"""
+    range_base = bars["range_pct"].shift(1).rolling(20, min_periods=8).median()
+    masks = {
+        "ret3_down": bars["ret_3"] <= -0.005,
+        "ret3_up": bars["ret_3"] >= 0.005,
+        "volume_surge": bars["volume_ratio"] >= 1.5,
+        "volume_dry": bars["volume_ratio"] <= 0.7,
+        "ma20_support": (bars["low"] <= bars["ma20"] * 1.003) &
+                        (bars["close"] >= bars["ma20"]),
+        "ma20_above": bars["close"] > bars["ma20"],
+        "ma20_rising": bars["ma20_slope"] > 0,
+        "ma20_falling": bars["ma20_slope"] < 0,
+        "macd_bull": bars["macd_dif"] > bars["macd_dea"],
+        "macd_turn_up": bars["macd_turn_up"],
+        "macd_bear": bars["macd_dif"] < bars["macd_dea"],
+        "kdj_oversold": bars["kdj_j"] < 20,
+        "kdj_turn_up": bars["kdj_turn_up"],
+        "range_expand": bars["range_pct"] > range_base * 1.5,
+    }
+    available = {
+        key: value.fillna(False).astype(bool)
+        for key, value in masks.items()
+    }
+    definitions = [(key, mask) for key, mask in available.items()]
+    definitions.extend(
+        (left + "+" + right, available[left] & available[right])
+        for left, right in combinations(available, 2)
+    )
+    candidates = []
+    for key, mask in definitions:
+        indices = np.flatnonzero(mask.to_numpy())
+        evidence = _forward_metrics(bars, indices.tolist())
+        if evidence.get("sample_count", 0) < min_events:
+            continue
+        mean_return = evidence.get("mean_return_6")
+        score = abs(mean_return or 0.0) * math.sqrt(evidence["sample_count"])
+        evidence["discovery_kind"] = "automatic_feature_combination"
+        evidence["feature_conditions"] = key.split("+")
+        candidates.append((score, key, evidence))
+    candidates.sort(key=lambda item: (item[0], item[2]["sample_count"]), reverse=True)
+    return {key: evidence for _, key, evidence in candidates[:max_candidates]}
+
+
+
 def discover_bond_patterns(code: str, bars: pd.DataFrame,
                            stock_bars: pd.DataFrame | None = None) -> list[dict]:
     prepared, summary = extract_intraday_features(bars)
@@ -311,6 +359,11 @@ def discover_bond_patterns(code: str, bars: pd.DataFrame,
         "ma20_hold_rebound": _discover_ma_rebound(prepared),
         "bond_weak_vs_equity": _discover_relative_weakness(prepared, stock_bars),
     }
+    # 自动特征组合挖掘：从本券历史bar中搜索此前未人工命名的候选行为。
+    patterns.update({
+        "auto:" + key: evidence
+        for key, evidence in _mine_feature_patterns(prepared).items()
+    })
     results = []
     for key, evidence in patterns.items():
         count = int(evidence.get("sample_count", 0))
@@ -645,7 +698,12 @@ def validate_bond_candidate(code: str, pattern_key: str,
     }
     if pattern_key not in pattern_functions:
         raise ValueError("unknown behavior discovery pattern")
-    evidence = pattern_functions[pattern_key]()
+    if pattern_key.startswith("auto:"):
+        evidence = _mine_feature_patterns(prepared).get(pattern_key[5:])
+    else:
+        evidence = pattern_functions.get(pattern_key, lambda: None)()
+    if evidence is None:
+        raise ValueError("candidate pattern no longer exists in current source data")
     result = evaluate_event_samples(evidence.get("events", []), cost_bps=cost_bps)
     result.update({
         "code": code, "pattern_key": pattern_key, "source": source,
