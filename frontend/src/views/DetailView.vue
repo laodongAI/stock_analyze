@@ -589,13 +589,30 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   );
   chart.setOption({
     animation: false,
-    tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+    axisPointer: { animation: false, link: [{ xAxisIndex: "all" }] },
+    tooltip: { trigger: "axis", confine: true, renderMode: "html",
+      axisPointer: { type: "cross", snap: true },
+      formatter: (params: { dataIndex?: number }[] | { dataIndex?: number }) => {
+        const list = Array.isArray(params) ? params : [params];
+        const i = list.find((item) => Number.isInteger(item?.dataIndex))?.dataIndex;
+        if (i == null || i < 0 || i >= cd.ohlc.length) return "";
+        const bar = cd.ohlc[i];
+        const [open, close, low, high] = bar;
+        const previous = i > 0 ? cd.ohlc[i - 1]?.[1] : undefined;
+        const change = previous != null ? close - previous : null;
+        const pct = previous ? change! / previous : null;
+        const fmt = (v: number) => Number.isFinite(v) ? v.toFixed(3) : "--";
+        const volume = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 }).format(cd.volume[i] ?? 0);
+        const color = close >= open ? "#e76b68" : "#38b879";
+        const row = (k: string, v: string, c = "#d7dde5") => `<span style="color:#929eac">${k}</span><b style="color:${c};margin-left:5px">${v}</b>`;
+        return `<div style="min-width:210px;line-height:1.8"><b>${cd.times[i]}</b><div>${row("开",fmt(open))} ${row("高",fmt(high))} ${row("低",fmt(low))} ${row("收",fmt(close),color)}</div><div>${row("涨跌",change == null ? "--" : `${change >= 0 ? "+" : ""}${fmt(change)}`,color)} ${row("涨幅",pct == null ? "--" : `${pct >= 0 ? "+" : ""}${(pct * 100).toFixed(2)}%`,color)}</div><div>${row("成交量",volume)}</div></div>`;
+      } },
     grid: grids, xAxis: xAxes, yAxis: yAxes, series: safeSeries,
     dataZoom: [
       { type: "inside", xAxisIndex: grids.map((_, i) => i), start: 30, end: 100,
-        throttle: 50, ...(previousZoom[0] ?? {}) },
+        filterMode: "filter", throttle: 30, ...(previousZoom[0] ?? {}) },
       { type: "slider", xAxisIndex: grids.map((_, i) => i), bottom: 2, height: 14,
-        throttle: 50, ...(previousZoom[1] ?? {}) },
+        filterMode: "filter", throttle: 30, ...(previousZoom[1] ?? {}) },
     ],
   }, false);  // false = notMerge=true = 完整替换，杜绝 merge 导致的脏状态残留
 }
