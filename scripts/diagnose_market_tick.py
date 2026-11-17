@@ -93,6 +93,8 @@ def inspect_database(db_path: str | Path, count_rows: bool = True) -> dict[str, 
             "table_count": len(tables),
             "tables": tables,
             "market_tick_exists": "market_tick" in table_names,
+            "query_plans": inspect_query_plans(conn),
+            "market_tick_health": inspect_market_tick_health(conn),
         }
         if "market_tick" not in table_names:
             result["warning"] = (
@@ -104,6 +106,95 @@ def inspect_database(db_path: str | Path, count_rows: bool = True) -> dict[str, 
         return result
     finally:
         conn.close()
+
+
+def _query_plan(conn: sqlite3.Connection, sql: str, params: tuple) -> dict[str, Any]:
+    """返回 SQLite 实际 EXPLAIN QUERY PLAN；不强制指定索引。"""
+    try:
+        rows = conn.execute("EXPLAIN QUERY PLAN " + sql, params).fetchall()
+        return {"sql": sql, "details": [str(row[3]) for row in rows]}
+    except sqlite3.Error as exc:
+        return {"sql": sql, "details": [], "error": str(exc)}
+
+
+def inspect_query_plans(conn: sqlite3.Connection) -> dict[str, Any]:
+    """检查行情常用读路径的真实查询计划，缺表时明确标记而不猜测。"""
+    existing = {
+        row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    plans = {}
+    cases = {
+        "daily_bar_by_asset_code_order_date": (
+            "daily_bar",
+            "SELECT date,open,close,high,low,volume FROM daily_bar "
+            "WHERE asset=? AND code=? ORDER BY date",
+            ("bond", "123456"),
+        ),
+        "minute_bar_by_asset_code_period_order_dt": (
+            "minute_bar",
+            "SELECT dt,open,close,high,low,volume FROM minute_bar "
+            "WHERE asset=? AND code=? AND period=? ORDER BY dt",
+            ("bond", "123456", "5"),
+        ),
+        "market_tick_by_code_time_range_order_ts": (
+            "market_tick",
+            "SELECT ts,price,chg_pct,volume,amount,premium,convert_value,stock_chg "
+            "FROM market_tick WHERE code=? AND ts>=? AND ts<=? ORDER BY ts LIMIT ?",
+            ("123456", "2026-01-01 00:00:00", "2026-12-31 23:59:59", 10000),
+        ),
+        "market_tick_by_time_range_order_ts": (
+            "market_tick",
+            "SELECT ts,code,price FROM market_tick "
+            "WHERE ts>=? AND ts<=? ORDER BY ts LIMIT ?",
+            ("2026-01-01 00:00:00", "2026-12-31 23:59:59", 10000),
+        ),
+    }
+    for name, (table, sql, params) in cases.items():
+        if table not in existing:
+            plans[name] = {"available": False, "reason": f"table {table} does not exist"}
+            continue
+        plans[name] = {"available": True, **_query_plan(conn, sql, params)}
+    return plans
+
+
+def inspect_market_tick_health(conn: sqlite3.Connection) -> dict[str, Any]:
+    """读取 market_tick 实际最新落库时间与最近一小时写入量。"""
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_tick'"
+    ).fetchone()
+    if not exists:
+        return {"available": False, "reason": "market_tick table does not exist"}
+    row = conn.execute(
+        "SELECT MAX(ts), COUNT(*) FROM market_tick "
+        "WHERE ts >= datetime('now','localtime','-1 hour')"
+    ).fetchone()
+    latest_ts = conn.execute("SELECT MAX(ts) FROM market_tick").fetchone()[0]
+    latest_rows = 0
+    latest_codes = 0
+    if latest_ts:
+        latest_rows, latest_codes = conn.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT code) FROM market_tick WHERE ts=?",
+            (latest_ts,),
+        ).fetchone()
+    age_seconds = None
+    if latest_ts:
+        from datetime import datetime
+        try:
+            age_seconds = round(
+                (datetime.now() - datetime.fromisoformat(latest_ts)).total_seconds(), 1
+            )
+        except ValueError:
+            pass
+    return {
+        "available": True,
+        "latest_ts": latest_ts,
+        "latest_age_seconds": age_seconds,
+        "latest_snapshot_rows": latest_rows,
+        "latest_snapshot_codes": latest_codes,
+        "last_hour_rows": row[1],
+    }
 
 
 def main() -> int:
