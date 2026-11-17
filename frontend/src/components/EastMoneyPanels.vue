@@ -428,6 +428,9 @@ onMounted(() => {
   init();
   render();
 });
+
+// 父页面可获取实例，用于与同周期的小图同步缩放范围。
+defineExpose({ getChart: () => chart.value });
 </script>
 
 <template><div ref="el" style="width: 100%; height: 100%" /></template>
