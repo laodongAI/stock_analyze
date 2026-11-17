@@ -635,6 +635,43 @@ def load_sync_state(name: str) -> dict | None:
         return None
 
 
+def market_tick_health() -> dict:
+    """直接核对 market_tick 实际落库新鲜度；不以线程状态代替数据状态。"""
+    conn = _conn()
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_tick'"
+    ).fetchone()
+    if not exists:
+        return {"available": False, "reason": "market_tick table does not exist"}
+    latest_ts = conn.execute("SELECT MAX(ts) FROM market_tick").fetchone()[0]
+    hour = conn.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT code) FROM market_tick "
+        "WHERE ts >= datetime('now','localtime','-1 hour')"
+    ).fetchone()
+    latest_rows = latest_codes = 0
+    age_seconds = None
+    if latest_ts:
+        latest_rows, latest_codes = conn.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT code) FROM market_tick WHERE ts=?",
+            (latest_ts,),
+        ).fetchone()
+        try:
+            age_seconds = round(
+                (datetime.now() - datetime.fromisoformat(latest_ts)).total_seconds(), 1
+            )
+        except ValueError:
+            pass
+    return {
+        "available": True,
+        "latest_ts": latest_ts,
+        "latest_age_seconds": age_seconds,
+        "latest_snapshot_rows": latest_rows,
+        "latest_snapshot_codes": latest_codes,
+        "last_hour_rows": hour[0],
+        "last_hour_codes": hour[1],
+    }
+
+
 def tick_status() -> dict:
     """tick 同步状态（/api/overview 的 store 字段展示；读 sync_state 单行，不打大表）。"""
     st = load_sync_state("market_tick") or {}
