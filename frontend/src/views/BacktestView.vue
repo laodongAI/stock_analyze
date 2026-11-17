@@ -30,6 +30,14 @@ const route = useRoute();
 const code = ref(String(route.query.code || ""));
 onMounted(() => {
   if (!code.value && market.currentBond) code.value = market.currentBond;
+  const incoming = String(route.query.codes || "").split(/[,，\s]+/)
+    .map(v => v.trim()).filter(v => /^\d{6}$/.test(v)).slice(0, 10);
+  if (incoming.length) {
+    strategyCodes.value = incoming.join(",");
+    portfolioCodes.value = incoming.join(",");
+    mode.value = "lab";
+    if (incoming.length === 1) code.value = incoming[0];
+  }
 });
 const dtDate = ref("");
 const dayPeriod = ref("5");
@@ -37,7 +45,69 @@ const period = ref("daily");
 const market = useMarketStore();
 const running = ref(false);
 const dtResult = ref<DaytradeResult | null>(null);
-const strategies = ref<{ key: string; name: string; desc: string }[]>([]);
+interface StrategyMeta {
+  key: string; name: string; description: string; evidence: string;
+  timeframe: string; kind: "trade" | "event"; optimizable: boolean; min_trades: number;
+  params: { key: string; label: string; default: number; values: number[] }[];
+}
+interface StrategyRunResult {
+  strategy: string; name: string; kind: "trade" | "event";
+  metrics?: { total_return: number; max_drawdown: number; sharpe: number;
+              trades: number; win_rate: number; profit_factor: number | null };
+  per_code?: { code: string; total_return?: number; max_drawdown?: number;
+               trades?: number; win_rate?: number }[];
+  event?: { name: string; n: number; mean_next: number | null;
+            win_rate: number | null; down_prob: number | null }[];
+  trades?: { code?: string; entry_time?: string; exit_time?: string;
+             pnl?: number; ret?: number; reason?: string }[];
+}
+interface OptimizeResult {
+  error?: string; verdict?: string; passed?: boolean;
+  recommended_params?: Record<string, number>;
+  train?: { n: number; mean_ret: number | null; total_return: number };
+  test?: { n: number; mean_ret: number | null; total_return: number };
+  guards?: { name: string; ok: boolean; detail: string }[];
+}
+const strategies = ref<StrategyMeta[]>([]);
+const selectedStrategy = ref("");
+const strategyCodes = ref("");
+const strategyResult = ref<StrategyRunResult | null>(null);
+const optimizeResult = ref<OptimizeResult | null>(null);
+
+const portfolioCodes = ref("");
+const portfolioPeriod = ref("daily");
+interface PortfolioResult {
+  metrics: { total_return: number; annualized_return?: number; max_drawdown: number;
+             sharpe: number; trades: number; win_rate: number; profit_factor: number | null };
+  per_bond: { code: string; total_return: number; max_drawdown: number;
+              sharpe: number; trades: number; win_rate: number }[];
+  significance: { n: number; verdict: string; p_value: number | null;
+                  ci95: number[] | null; benchmark_buy_hold: number; strategy_return: number };
+  equity: { times: string[]; values: number[] };
+  trades: Record<string, unknown>[];
+}
+const portfolioResult = ref<PortfolioResult | null>(null);
+
+async function runPortfolio() {
+  const codes = portfolioCodes.value.split(/[,，\s]+/).filter(Boolean);
+  if (codes.length < 2 || codes.length > 20 || codes.some(c => !/^\d{6}$/.test(c))) {
+    ElMessage.warning("请输入 2~20 个有效的六位转债代码，以逗号或空格分隔");
+    return;
+  }
+  running.value = true;
+  try {
+    portfolioResult.value = await apiPost<PortfolioResult>("/api/backtest_portfolio", {
+      codes: codes.join(","), period: portfolioPeriod.value, cash: 100000,
+      market_mode: "any", entry_mode: "breakout",
+    });
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    portfolioResult.value = null;
+  } finally {
+    running.value = false;
+  }
+}
+
 
 
 async function runSingle() {
@@ -46,7 +116,7 @@ async function runSingle() {
   try {
     single.value = await apiPost<SingleResult>("/api/backtest", {
       code: code.value, period: period.value,
-      stop_loss: 2, market_mode: "any", entry_mode: "breakout",
+      stop_loss: 0.02, market_mode: "any", entry_mode: "breakout",
       cash: 100000,
     });
   } catch (e) {
@@ -58,8 +128,9 @@ async function runSingle() {
 
 async function loadStrategies() {
   try {
-    const d = await apiGet<{ strategies: { key: string; name: string; desc: string }[] }>("/api/strategies");
+    const d = await apiGet<{ strategies: StrategyMeta[] }>("/api/strategies");
     strategies.value = d.strategies;
+    if (!selectedStrategy.value && strategies.value.length) selectedStrategy.value = strategies.value[0].key;
   } catch { /* 静默 */ }
 }
 
@@ -77,6 +148,48 @@ async function runDaytrade() {
   running.value = false;
 }
 
+
+function selectStrategy(row: StrategyMeta) { selectedStrategy.value = row.key; }
+
+function validStrategyCodes(): string[] | null {
+  const codes = strategyCodes.value.split(/[,，\s]+/).filter(Boolean);
+  if (!codes.length || codes.length > 10 || codes.some(c => !/^\d{6}$/.test(c))) {
+    ElMessage.warning("请输入 1~10 只有效的六位转债代码，以逗号或空格分隔");
+    return null;
+  }
+  return codes;
+}
+async function runStrategy() {
+  const codes = validStrategyCodes();
+  if (!codes) return;
+  running.value = true;
+  try {
+    strategyResult.value = await apiPost<StrategyRunResult>("/api/strategy/run", {
+      strategy: selectedStrategy.value, codes, cash: 100000,
+    });
+    optimizeResult.value = null;
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    strategyResult.value = null;
+  } finally { running.value = false; }
+}
+async function optimizeStrategy() {
+  const codes = validStrategyCodes();
+  if (!codes) return;
+  const meta = strategies.value.find(x => x.key === selectedStrategy.value);
+  if (!meta?.optimizable) { ElMessage.warning("该策略仅支持统计验证，不支持自动调参"); return; }
+  running.value = true;
+  try {
+    optimizeResult.value = await apiPost<OptimizeResult>("/api/strategy/optimize", {
+      strategy: selectedStrategy.value, codes, cash: 100000, split: 0.7, max_evals: 60,
+    });
+    if (optimizeResult.value.error) ElMessage.warning(optimizeResult.value.error);
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    optimizeResult.value = null;
+  } finally { running.value = false; }
+}
+
 const pct = (v: number | null | undefined) =>
   v == null ? "-" : (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%";
 
@@ -84,6 +197,8 @@ onMounted(loadStrategies);
 </script>
 
 <template>
+  <el-alert type="info" :closable="false" style="margin-bottom:8px"
+            title="统一执行假设：可转债佣金万0.5、滑点0.05%、无印花税、10张/手、T+0；信号收盘确认后下一根开盘成交。单根K线无法还原止盈/止损先后顺序，同时触及时按止损优先，结果仍可能与真实成交有差异。" />
   <el-tabs v-model="mode" type="card">
     <!-- ===== T+0 日内回放 ===== -->
     <el-tab-pane label="T+0 日内回放" name="daytrade">
@@ -196,16 +311,154 @@ onMounted(loadStrategies);
 
     <!-- ===== 组合回测 ===== -->
     <el-tab-pane label="组合回测" name="portfolio">
-      <el-empty description="组合回测（2~20只）迁移中，请暂用策略库模式验证" />
+      <el-alert type="info" :closable="false" style="margin-bottom:8px"
+                title="等权组合回测：每只转债分配相同初始资金，统一交易成本与信号执行规则；样本外统计仅作辅助，不代表未来收益。" />
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
+        <el-input v-model="portfolioCodes" placeholder="输入2~20只转债代码，如 113001,123001"
+                  style="width:420px" />
+        <el-select v-model="portfolioPeriod" style="width:130px">
+          <el-option value="daily" label="日线" />
+          <el-option value="15" label="15分钟" />
+          <el-option value="5" label="5分钟" />
+        </el-select>
+        <el-button type="primary" :loading="running" @click="runPortfolio">运行组合回测</el-button>
+      </div>
+      <template v-if="portfolioResult">
+        <el-row :gutter="12" style="margin-bottom:8px">
+          <el-col :span="4"><el-card shadow="never"><div class="label">组合收益</div>
+            <div class="value" :class="portfolioResult.metrics.total_return >= 0 ? 'pct-up' : 'pct-down'">
+              {{ pct(portfolioResult.metrics.total_return) }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">年化收益</div>
+            <div class="value">{{ portfolioResult.metrics.annualized_return == null ? '-' : pct(portfolioResult.metrics.annualized_return) }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">最大回撤</div>
+            <div class="value">{{ pct(portfolioResult.metrics.max_drawdown) }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">夏普比率</div>
+            <div class="value">{{ portfolioResult.metrics.sharpe }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">交易 / 胜率</div>
+            <div class="value">{{ portfolioResult.metrics.trades }} / {{ pct(portfolioResult.metrics.win_rate) }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">盈亏比</div>
+            <div class="value">{{ portfolioResult.metrics.profit_factor ?? '-' }}</div></el-card></el-col>
+        </el-row>
+        <el-alert :type="portfolioResult.significance.n >= 30 ? 'info' : 'warning'"
+                  :closable="false" style="margin-bottom:8px">
+          <template #title>
+            统计检验：{{ portfolioResult.significance.verdict }}；
+            样本 {{ portfolioResult.significance.n }} 笔；
+            买入持有等权基准 {{ pct(portfolioResult.significance.benchmark_buy_hold) }}
+            <span v-if="portfolioResult.significance.ci95">
+              · 交易均值95%区间 {{ pct(portfolioResult.significance.ci95[0]) }} ~ {{ pct(portfolioResult.significance.ci95[1]) }}
+            </span>
+          </template>
+        </el-alert>
+        <h4>单券贡献</h4>
+        <el-table :data="portfolioResult.per_bond" size="small" max-height="220">
+          <el-table-column prop="code" label="转债代码" width="100" />
+          <el-table-column label="收益" width="100">
+            <template #default="{ row }">{{ pct(row.total_return) }}</template>
+          </el-table-column>
+          <el-table-column label="最大回撤" width="100">
+            <template #default="{ row }">{{ pct(row.max_drawdown) }}</template>
+          </el-table-column>
+          <el-table-column prop="sharpe" label="夏普" width="80" />
+          <el-table-column prop="trades" label="交易数" width="80" />
+          <el-table-column label="胜率">
+            <template #default="{ row }">{{ pct(row.win_rate) }}</template>
+          </el-table-column>
+        </el-table>
+        <h4>组合交易明细</h4>
+        <el-table :data="portfolioResult.trades" size="small" max-height="260">
+          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column prop="entry_time" label="买入时间" min-width="145" />
+          <el-table-column prop="exit_time" label="卖出时间" min-width="145" />
+          <el-table-column prop="entry_price" label="买入价" width="90" />
+          <el-table-column prop="exit_price" label="卖出价" width="90" />
+          <el-table-column prop="pnl" label="盈亏(元)" width="100" />
+          <el-table-column prop="reason" label="退出原因" min-width="130" />
+        </el-table>
+      </template>
+      <el-empty v-else description="输入至少两只转债后运行组合回测" />
     </el-tab-pane>
 
     <!-- ===== 策略库 ===== -->
     <el-tab-pane label="策略库" name="lab">
-      <el-table :data="strategies" size="small">
-        <el-table-column prop="name" label="策略" width="180" />
-        <el-table-column prop="desc" label="说明" />
-        <el-table-column prop="key" label="key" width="140" />
+      <el-alert type="info" :closable="false" style="margin-bottom:8px"
+                title="先用多只转债验证策略，再进行训练/样本外优化。优化结果默认只建议人工复核，不会自动启用。" />
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
+        <el-select v-model="selectedStrategy" filterable style="width:280px" placeholder="选择策略">
+          <el-option v-for="item in strategies" :key="item.key" :value="item.key"
+                     :label="item.name + ' · ' + item.timeframe" />
+        </el-select>
+        <el-input v-model="strategyCodes" placeholder="输入转债代码，最多10只，如 113001,123001"
+                  style="width:390px" />
+        <el-button type="primary" :loading="running" @click="runStrategy">验证策略</el-button>
+        <el-button :loading="running" :disabled="!strategies.find(x => x.key === selectedStrategy)?.optimizable"
+                   @click="optimizeStrategy">样本外优化</el-button>
+      </div>
+      <el-table :data="strategies" size="small" max-height="240" highlight-current-row
+                @row-click="selectStrategy">
+        <el-table-column prop="name" label="策略" width="190" />
+        <el-table-column prop="timeframe" label="周期" width="80" />
+        <el-table-column label="类型" width="90">
+          <template #default="{ row }">{{ row.kind === 'trade' ? '交易策略' : '事件研究' }}</template>
+        </el-table-column>
+        <el-table-column prop="description" label="规则说明" min-width="360" show-overflow-tooltip />
+        <el-table-column prop="evidence" label="研究依据" min-width="300" show-overflow-tooltip />
+        <el-table-column label="自动优化" width="100">
+          <template #default="{ row }">{{ row.optimizable ? '支持' : '不支持' }}</template>
+        </el-table-column>
       </el-table>
+      <template v-if="strategyResult?.kind === 'trade' && strategyResult.metrics">
+        <h4>策略验证结果：{{ strategyResult.name }}</h4>
+        <el-row :gutter="12" style="margin-bottom:8px">
+          <el-col :span="5"><el-card shadow="never"><div class="label">总收益</div>
+            <div class="value">{{ pct(strategyResult.metrics.total_return) }}</div></el-card></el-col>
+          <el-col :span="5"><el-card shadow="never"><div class="label">最大回撤</div>
+            <div class="value">{{ pct(strategyResult.metrics.max_drawdown) }}</div></el-card></el-col>
+          <el-col :span="5"><el-card shadow="never"><div class="label">夏普</div>
+            <div class="value">{{ strategyResult.metrics.sharpe }}</div></el-card></el-col>
+          <el-col :span="5"><el-card shadow="never"><div class="label">交易 / 胜率</div>
+            <div class="value">{{ strategyResult.metrics.trades }} / {{ pct(strategyResult.metrics.win_rate) }}</div></el-card></el-col>
+          <el-col :span="4"><el-card shadow="never"><div class="label">盈亏比</div>
+            <div class="value">{{ strategyResult.metrics.profit_factor ?? '-' }}</div></el-card></el-col>
+        </el-row>
+      </template>
+      <template v-if="strategyResult?.kind === 'event'">
+        <h4>事件统计：{{ strategyResult.name }}</h4>
+        <el-table :data="strategyResult.event || []" size="small">
+          <el-table-column prop="name" label="事件" />
+          <el-table-column prop="n" label="样本数" width="100" />
+          <el-table-column label="后续均值" width="120">
+            <template #default="{ row }">{{ row.mean_next == null ? '-' : pct(row.mean_next) }}</template>
+          </el-table-column>
+          <el-table-column label="上涨概率" width="120">
+            <template #default="{ row }">{{ row.win_rate == null ? '-' : pct(row.win_rate) }}</template>
+          </el-table-column>
+          <el-table-column label="下跌概率" width="120">
+            <template #default="{ row }">{{ row.down_prob == null ? '-' : pct(row.down_prob) }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+      <template v-if="optimizeResult">
+        <h4>样本外优化：{{ optimizeResult.verdict || optimizeResult.error }}</h4>
+        <el-alert v-if="optimizeResult.error" type="warning" :closable="false" :title="optimizeResult.error" />
+        <template v-else>
+          <el-row :gutter="12">
+            <el-col :span="8"><el-card shadow="never"><div class="label">训练段</div>
+              <div class="value">{{ optimizeResult.train?.n ?? 0 }} 笔 · {{ pct(optimizeResult.train?.mean_ret) }}</div></el-card></el-col>
+            <el-col :span="8"><el-card shadow="never"><div class="label">样本外</div>
+              <div class="value">{{ optimizeResult.test?.n ?? 0 }} 笔 · {{ pct(optimizeResult.test?.mean_ret) }}</div></el-card></el-col>
+            <el-col :span="8"><el-card shadow="never"><div class="label">建议参数</div>
+              <div class="value" style="font-size:13px">{{ JSON.stringify(optimizeResult.recommended_params || {}) }}</div></el-card></el-col>
+          </el-row>
+          <el-table :data="optimizeResult.guards || []" size="small" style="margin-top:8px">
+            <el-table-column prop="name" label="护栏" width="130" />
+            <el-table-column label="结果" width="90">
+              <template #default="{ row }">{{ row.ok ? '通过' : '未通过' }}</template>
+            </el-table-column>
+            <el-table-column prop="detail" label="说明" />
+          </el-table>
+        </template>
+      </template>
     </el-tab-pane>
   </el-tabs>
 </template>

@@ -20,6 +20,7 @@ from ..responses import err
 from ..state import engine
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import macro, opening, selfopt, store, t0, terms
+from stock_analysis.bond_risk import analyze_bond_risk
 # 注：fetch_bond_kline/fetch_stock_spot 由使用它们的函数内部延迟导入
 # （quad/quad_tail/bond_detail 三处），模块级不重复引入，避免 F401/F811
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_spot,
@@ -739,10 +740,11 @@ def macro_state():
 @bp.post("/api/macro/select")
 def macro_select(body: dict = Body(default={})):
     top_n = int(body.get("top_n", 10))
-    """宏观加权多因子选券：宏观定权重，横截面因子选券（只选券，不给买点）。"""
+    profile = str(body.get("profile", "adaptive")).strip().lower()
+    """多模式选券：只生成研究候选池，不代表买入信号或自动下单。"""
     try:
         top_n = max(1, min(top_n, 50))
-        out = macro.select_bonds(top_n=top_n)
+        out = macro.select_bonds(top_n=top_n, profile=profile)
         if out.get("error"):
             return err(out.get("error"))
         return out
@@ -751,3 +753,46 @@ def macro_select(body: dict = Body(default={})):
     except Exception:
         log.exception("宏观选券失败")
         return err("宏观选券失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/bond_risk")
+def bond_risk(code: str = Query(...)):
+    """单只转债风险画像：使用行情快照与每日条款档案，输出透明因子及数据缺口。"""
+    code = str(code).strip()
+    e = code_error(code)
+    if e:
+        return err(e)
+    try:
+        comp = fetch_comparison()
+        comp = comp[comp["code"].astype(str).str.zfill(6) == code]
+        if comp.empty:
+            return err("未找到该转债的行情数据", 404)
+        row = comp.iloc[0]
+        snapshot = {
+            "price": _num(row.get("price")),
+            "premium": _num(row.get("premium")),
+            "stock_price": _num(row.get("stock_price")),
+            "amount": _num(row.get("amount")),
+        }
+        try:
+            term = terms.terms_map().get(code, {})
+            # 到期日、回售条款等扩展字段从静态档案快照补齐。
+            if not term:
+                term = {}
+            with store.connect() as conn:
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(bond_terms)").fetchall()}
+                wanted = ["expire_date", "redeem_trig_price", "updated_at", "rating",
+                          "pure_bond_value", "floor_premium"]
+                if cols and all(k in cols for k in wanted):
+                    record = conn.execute(
+                        "SELECT expire_date,redeem_trig_price,updated_at,rating,pure_bond_value,floor_premium "
+                        "FROM bond_terms WHERE code=?", (code,)).fetchone()
+                    if record:
+                        term.update(dict(zip(wanted, record)))
+        except Exception:
+            term = {}
+        result = analyze_bond_risk(snapshot, term)
+        return {"ok": True, "code": code, "snapshot": snapshot, "risk": result}
+    except Exception:
+        log.exception("可转债风险分析失败 code=%s", code)
+        return err("风险分析暂不可用，请检查行情与条款数据；详情见服务端日志", 503)

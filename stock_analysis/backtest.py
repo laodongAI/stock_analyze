@@ -261,7 +261,11 @@ def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame 
     total_ret = cash / initial_cash - 1
     bh_ret = closes.iloc[-1] / opens[0] - 1
     eq = pd.Series(equity, index=times)
-    dd = float((eq / eq.cummax() - 1).min()) if len(eq) else 0.0
+    # 日内回放同样把初始资金纳入高水位，避免第一笔开仓即亏损时漏算回撤。
+    eq_with_initial = pd.concat(
+        [pd.Series([initial_cash]), eq.reset_index(drop=True)], ignore_index=True
+    )
+    dd = float((eq_with_initial / eq_with_initial.cummax() - 1).min()) if len(eq) else 0.0
     metrics = {
         "total_return": total_ret,
         "buy_hold": bh_ret,
@@ -499,33 +503,77 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
 
 def compute_metrics(equity: pd.Series, trades: pd.DataFrame, initial_cash: float,
                     bars_per_year: int) -> dict:
-    """由资金曲线与成交明细计算回测绩效指标。
+    """统一计算回测指标；回撤高水位包含初始资金，所有返回值均可 JSON 序列化。"""
+    if equity is None or equity.empty:
+        return {"total_return": 0.0, "annualized_return": 0.0,
+                "max_drawdown": 0.0, "sharpe": 0.0, "trades": 0,
+                "win_rate": 0.0, "profit_factor": None,
+                "avg_trade_return": None, "expectancy": None,
+                "avg_win": None, "avg_loss": None,
+                "final_equity": round(float(initial_cash), 2),
+                "max_drawdown_bars": 0}
 
-    审计 C12：原私有函数 _metrics 改为公开 API，portfolio.py 组合回测
-    直接复用同一套指标口径，不再访问下划线成员。
+    initial_cash = float(initial_cash)
+    final_equity = float(equity.iloc[-1])
+    total_return = final_equity / initial_cash - 1 if initial_cash > 0 else 0.0
 
-    参数:
-        equity: 逐 bar 资金曲线（pandas Series）。
-        trades: 成交明细表，需含 pnl 列；无成交时可为空表。
-        initial_cash: 初始资金（元）。
-        bars_per_year: 年化换算用的每年 bar 数（日线 242 / 分钟线按周期折算）。
-    返回:
-        指标字典：total_return/max_drawdown/sharpe/win_rate/profit_factor 等。
-    """
-    ret = equity.iloc[-1] / initial_cash - 1
-    roll_max = equity.cummax()
-    dd = (equity / roll_max - 1).min()
-    bar_ret = equity.pct_change().dropna()
-    sharpe = float(bar_ret.mean() / bar_ret.std() * np.sqrt(bars_per_year)) if bar_ret.std() > 0 else 0.0
-    n = len(trades)
-    wins = int((trades["pnl"] > 0).sum()) if n else 0
-    gross_win = float(trades.loc[trades["pnl"] > 0, "pnl"].sum()) if n else 0.0
-    gross_loss = float(-trades.loc[trades["pnl"] <= 0, "pnl"].sum()) if n else 0.0
-    return {"total_return": round(float(ret), 4),
-            "max_drawdown": round(float(dd), 4),
-            "sharpe": round(sharpe, 2),
-            "trades": n,
-            "win_rate": round(wins / n, 4) if n else 0.0,
-            "profit_factor": (round(gross_win / gross_loss, 2) if gross_loss > 0
-                              else float("inf") if gross_win > 0 else 0.0),
-            "final_equity": round(float(equity.iloc[-1]), 2)}
+    # 初始资金必须进入净值高水位，否则首根 bar 已经亏损时会漏算最大回撤。
+    equity_with_initial = pd.concat(
+        [pd.Series([initial_cash]), equity.reset_index(drop=True)], ignore_index=True
+    )
+    high_water = equity_with_initial.cummax()
+    drawdowns = equity_with_initial / high_water - 1
+    max_drawdown = float(drawdowns.min())
+
+    bar_returns = equity.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+    std = float(bar_returns.std()) if len(bar_returns) > 1 else 0.0
+    sharpe = (float(bar_returns.mean() / std * np.sqrt(max(int(bars_per_year), 1)))
+              if std > 0 else 0.0)
+    if not np.isfinite(sharpe):
+        sharpe = 0.0
+
+    periods = max(len(equity) - 1, 1)
+    if initial_cash > 0 and final_equity > 0 and bars_per_year > 0:
+        annualized_return = float((final_equity / initial_cash) **
+                                  (float(bars_per_year) / periods) - 1)
+    else:
+        annualized_return = -1.0 if final_equity <= 0 else 0.0
+
+    n = len(trades) if trades is not None else 0
+    pnl = trades["pnl"].astype(float) if n and "pnl" in trades else pd.Series(dtype=float)
+    wins = pnl[pnl > 0]
+    losses = pnl[pnl < 0]
+    gross_win = float(wins.sum()) if len(wins) else 0.0
+    gross_loss = float(-losses.sum()) if len(losses) else 0.0
+    profit_factor = round(gross_win / gross_loss, 2) if gross_loss > 0 else None
+
+    trade_returns = (trades["ret"].astype(float).replace([np.inf, -np.inf], np.nan).dropna()
+                     if n and "ret" in trades else pd.Series(dtype=float))
+    avg_trade_return = float(trade_returns.mean()) if len(trade_returns) else None
+    expectancy = float(pnl.mean()) if len(pnl) else None
+    avg_win = float(wins.mean()) if len(wins) else None
+    avg_loss = float(losses.mean()) if len(losses) else None
+
+    # 最大回撤持续时间按 bar 计，包含初始资金锚点。
+    trough_idx = int(drawdowns.to_numpy().argmin())
+    peak_idx = int(high_water.iloc[:trough_idx + 1].reset_index(drop=True).to_numpy().argmax())
+    max_drawdown_bars = max(0, trough_idx - peak_idx)
+
+    return {
+        "total_return": round(float(total_return), 4),
+        "annualized_return": round(float(annualized_return), 4),
+        "max_drawdown": round(max_drawdown, 4),
+        "max_drawdown_bars": max_drawdown_bars,
+        "sharpe": round(sharpe, 2),
+        "trades": int(n),
+        "win_rate": round(float((pnl > 0).mean()), 4) if len(pnl) else 0.0,
+        "profit_factor": profit_factor,
+        "avg_trade_return": (round(avg_trade_return, 4)
+                             if avg_trade_return is not None else None),
+        "expectancy": round(expectancy, 2) if expectancy is not None else None,
+        "avg_win": round(avg_win, 2) if avg_win is not None else None,
+        "avg_loss": round(avg_loss, 2) if avg_loss is not None else None,
+        "gross_profit": round(gross_win, 2),
+        "gross_loss": round(gross_loss, 2),
+        "final_equity": round(final_equity, 2),
+    }

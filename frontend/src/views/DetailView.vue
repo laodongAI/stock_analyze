@@ -55,6 +55,34 @@ interface QuadResp {
   trading: boolean;
 }
 const quad = ref<QuadResp | null>(null);
+
+interface BondRiskResult {
+  score: number | null;
+  level: string;
+  coverage: number;
+  missing_fields: string[];
+  factors: { name: string; score: number; max_score: number; severity: string; detail: string }[];
+  warnings: string[];
+  as_of: string;
+}
+const bondRisk = ref<BondRiskResult | null>(null);
+const riskLoading = ref(false);
+let riskRequestSeq = 0;
+async function loadBondRisk() {
+  const requestCode = code.value;
+  const requestId = ++riskRequestSeq;
+  bondRisk.value = null; // 切换证券时先清空旧风险画像，避免短暂显示上一只券的评分。
+  riskLoading.value = true;
+  try {
+    const payload = await apiGet<{ risk: BondRiskResult }>(`/api/bond_risk?code=${requestCode}`);
+    if (requestId === riskRequestSeq && requestCode === code.value) bondRisk.value = payload.risk;
+  } catch {
+    if (requestId === riskRequestSeq) bondRisk.value = null;
+  } finally {
+    if (requestId === riskRequestSeq) riskLoading.value = false;
+  }
+}
+
 // 只有全量证券/周期数据集切换时递增；尾部行情更新不改变该版本。
 const chartRenderVersion = ref(0);
 
@@ -122,6 +150,7 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
 /** 增量刷新轮次：每 30 轮（约 5 分钟）做一次全量 loadQuad，
  *  重算信号标记/峰谷/支撑阻力，避免长期增量漂移。 */
 let tailRounds = 0;
+let riskRefreshRounds = 0;
 let quadRequestSeq = 0;
 let tailRequestSeq = 0;
 const subChartRequestSeq: Record<MiniKind, number> = { stock: 0, sh: 0, cyb: 0 };
@@ -177,6 +206,7 @@ async function loadTail() {
         renderOne(kindChart(k), q.charts[k], true, false, false, undefined, undefined, true);
       }
     });
+    if (++riskRefreshRounds % 6 === 0) void loadBondRisk(); // 风险画像每分钟随最新行情更新
     if (++tailRounds % 30 === 0) void loadQuad();
   } catch { /* 增量失败静默：下一轮重试，周期性全量兜底 */ }
   finally {
@@ -338,7 +368,7 @@ async function loadFavSide() {
   } catch { /* 失败保留旧数据 */ }
 }
 watch([onlyFav, favorites], () => { if (onlyFav.value) loadFavSide(); }, { deep: true });
-watch(code, () => { if (onlyFav.value) loadFavSide(); });
+watch(code, () => { if (onlyFav.value) loadFavSide(); void loadBondRisk(); });
 
 const sideList = computed(() => {
   // 仅自选模式：与预警中心自选 tab 同源（favorites → /api/bonds?codes=）
@@ -915,6 +945,7 @@ onMounted(() => {
   if (qc) code.value = qc;
   market.loadBonds();
   loadQuad();
+  void loadBondRisk();
   // 仅自选开关在会话内保持开启时（组件重建），恢复同源数据
   if (onlyFav.value) loadFavSide();
 });
@@ -1031,6 +1062,32 @@ watch(() => route.query.code, (c) => {
           正股{{ quad.info.attribution.corr_stock?.toFixed(2) ?? "-" }}/指数{{ quad.info.attribution.corr_index?.toFixed(2) ?? "-" }}
         </span>
       </div>
+      <el-card v-if="bondRisk || riskLoading" shadow="never" class="bond-risk-card">
+        <div class="risk-head">
+          <b>转债风险画像</b>
+          <el-tag v-if="bondRisk" :type="bondRisk.level === '高风险' ? 'danger' :
+                   bondRisk.level === '中高风险' ? 'warning' :
+                   bondRisk.level === '数据不足' ? 'info' : 'success'" size="small">
+            {{ bondRisk.level }}{{ bondRisk.score == null ? '' : ` · ${bondRisk.score}/100` }}
+          </el-tag>
+          <span v-else class="hint">正在评估…</span>
+          <span v-if="bondRisk" class="risk-coverage">数据覆盖 {{ Math.round(bondRisk.coverage * 100) }}%</span>
+        </div>
+        <div v-if="bondRisk" class="risk-factors">
+          <el-tooltip v-for="factor in bondRisk.factors" :key="factor.name"
+                      :content="factor.detail" placement="top">
+            <el-tag size="small" effect="plain"
+                    :type="factor.severity === 'high' ? 'danger' :
+                           factor.severity === 'medium' ? 'warning' : 'info'">
+              {{ factor.name }} {{ factor.score }}/{{ factor.max_score }}
+            </el-tag>
+          </el-tooltip>
+        </div>
+        <div v-if="bondRisk?.missing_fields.length" class="risk-missing">
+          数据缺失：{{ bondRisk.missing_fields.join('、') }}
+        </div>
+        <div class="risk-disclaimer">规则化风险筛查，不是违约概率或收益预测；强赎价格接近度不代表累计触发条件已满足。</div>
+      </el-card>
       <!-- 布局（对标东财客户端）：转债大图独占上区（东财式多面板：K线/分时+VOL+MACD+KDJ+RSI），
            正股/上证/创业板下排小图。可见性仍由「显示图表」勾选控制。 -->
         <div v-show="chartVisible.bond" class="quad-cell bond-zone">
@@ -1157,4 +1214,10 @@ watch(() => route.query.code, (c) => {
 .attr-badge.stock { background: #e8f5e9; color: #2e7d32; }
 .attr-badge.index { background: #e3f2fd; color: #1565c0; }
 .attr-badge.both { background: #fafafa; color: #757575; }
+
+.bond-risk-card { margin: 6px 0 8px; }
+.risk-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.risk-coverage { color:var(--el-text-color-secondary); font-size:12px; margin-left:auto; }
+.risk-factors { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.risk-missing,.risk-disclaimer { color:var(--el-text-color-secondary); font-size:11px; margin-top:6px; }
 </style>

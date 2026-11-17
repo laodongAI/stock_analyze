@@ -38,21 +38,37 @@ def backtest(body: dict = Body(...)):
         if period not in QUAD_PERIODS:
             return err(f"不支持的周期 {period}")
         base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
-        p = replace(base,
-                    stop_loss=float(body.get("stop_loss", base.stop_loss)),
-                    take_profit=float(body.get("take_profit", 0)),
-                    vol_mult=float(body.get("vol_mult", base.vol_mult)),
-                    breakout_window=int(body.get("breakout_window", base.breakout_window)))
+        # 前端历史版本曾以百分数 2 表示 2%；引擎统一使用小数 0.02。
+        stop_loss = float(body.get("stop_loss", base.stop_loss))
+        if 1 <= stop_loss <= 50:
+            stop_loss /= 100.0
+        take_profit = float(body.get("take_profit", 0))
+        if 1 < take_profit <= 100:
+            take_profit /= 100.0
+        vol_mult = float(body.get("vol_mult", base.vol_mult))
+        breakout_window = int(body.get("breakout_window", base.breakout_window))
+        if not 0 < stop_loss <= 0.5:
+            return err("止损比例需在 0~50% 之间")
+        if not 0 <= take_profit <= 1:
+            return err("止盈比例需在 0~100% 之间")
+        if not 0 < vol_mult <= 10 or not 2 <= breakout_window <= 250:
+            return err("成交量倍数或突破窗口参数超出有效范围")
+        p = replace(base, stop_loss=stop_loss, take_profit=take_profit,
+                    vol_mult=vol_mult, breakout_window=breakout_window)
         market_mode = body.get("market_mode", "any")
         entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
+        if market_mode not in ("any", "both", "off") or entry_mode not in ("breakout", "turn"):
+            return err("市场过滤或入场模式参数不合法")
         cash = float(body.get("cash", 100000))
+        if not 1000 <= cash <= 100_000_000:
+            return err("回测资金需在 1000~1亿元之间")
         if period == "daily":
             df = fetch_bond_daily(code)
             bpy = 252
             sh15 = None
         else:
             df = fetch_bond_kline(code, period)   # 与图表同口径：5分钟沉淀重采样
-            bpy = BARS_PER_YEAR_MIN[period]
+            bpy = 52 if period == "weekly" else BARS_PER_YEAR_MIN[period]
             sh15 = fetch_index_kline("000001", period)   # 拐点信号的大盘分钟过滤
         if len(df) < 60:
             return err(f"数据不足（{len(df)}根），该接口分钟历史较浅，建议用日线回测")
@@ -83,9 +99,12 @@ def backtest(body: dict = Body(...)):
                  else df["date"].dt.strftime("%Y-%m-%d").tolist())
         time_idx = {t: i for i, t in enumerate(tlist)}
 
-        def fmt_entry(s: str) -> str:
-            """成交时间串裁剪到分钟精度（前 16 字符），用于在 K 线时间轴上定位买卖点。"""
-            return s[:16] if len(s) > 16 else s
+        def fmt_entry(value) -> str:
+            """把成交时间归一到与 K 线 times 相同的展示格式，避免日期前缀不一致导致买卖点丢失。"""
+            ts = pd.to_datetime(value, errors="coerce")
+            if pd.isna(ts):
+                return str(value)[:16] if len(str(value)) > 16 else str(value)
+            return ts.strftime("%m-%d %H:%M") if "datetime" in df.columns else ts.strftime("%Y-%m-%d")
         marks = []
         for t in tdf.to_dict("records"):
             bi = time_idx.get(fmt_entry(str(t["entry_time"])))
@@ -226,14 +245,27 @@ def backtest_portfolio(body: dict = Body(...)):
         if period not in QUAD_PERIODS:
             return err(f"不支持的周期 {period}")
         base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
-        p = replace(base,
-                    stop_loss=float(body.get("stop_loss", base.stop_loss)),
-                    take_profit=float(body.get("take_profit", 0)),
-                    vol_mult=float(body.get("vol_mult", base.vol_mult)),
-                    breakout_window=int(body.get("breakout_window", base.breakout_window)))
+        stop_loss = float(body.get("stop_loss", base.stop_loss))
+        if 1 <= stop_loss <= 50:
+            stop_loss /= 100.0
+        take_profit = float(body.get("take_profit", 0))
+        if 1 < take_profit <= 100:
+            take_profit /= 100.0
+        vol_mult = float(body.get("vol_mult", base.vol_mult))
+        breakout_window = int(body.get("breakout_window", base.breakout_window))
+        if not 0 < stop_loss <= 0.5 or not 0 <= take_profit <= 1:
+            return err("止损需在 0~50%、止盈需在 0~100% 之间")
+        if not 0 < vol_mult <= 10 or not 2 <= breakout_window <= 250:
+            return err("成交量倍数或突破窗口参数超出有效范围")
+        p = replace(base, stop_loss=stop_loss, take_profit=take_profit,
+                    vol_mult=vol_mult, breakout_window=breakout_window)
         market_mode = body.get("market_mode", "any")
         entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
+        if market_mode not in ("any", "both", "off") or entry_mode not in ("breakout", "turn"):
+            return err("市场过滤或入场模式参数不合法")
         cash = float(body.get("cash", 100000))
+        if not 1000 <= cash <= 100_000_000:
+            return err("回测资金需在 1000~1亿元之间")
         dfs, skipped = {}, []
         for code in codes:
             try:
@@ -249,7 +281,7 @@ def backtest_portfolio(body: dict = Body(...)):
             return err(f"有效数据不足2只（跳过：{','.join(skipped)}）")
         sh = fetch_index_daily("000001")
         cyb = fetch_index_daily("399006")
-        bpy = 252 if period == "daily" else BARS_PER_YEAR_MIN[period]
+        bpy = 52 if period == "weekly" else (252 if period == "daily" else BARS_PER_YEAR_MIN[period])
         # 非日线组合回测必须带同周期大盘线，否则 mkt_turn_filter 失效（审计 A4.2）
         idx_min = None
         if period != "daily":
@@ -257,8 +289,22 @@ def backtest_portfolio(body: dict = Body(...)):
                 idx_min = fetch_index_kline("000001", period)
             except Exception as exc:
                 log.warning("组合回测：大盘 %s 线获取失败，拐点过滤将降级：%s", period, exc)
-        out = run_portfolio(dfs, p, market_mode, cash, sh, cyb, bpy,
-                            index_min_df=idx_min, entry_mode=entry_mode)
+        max_positions = int(body.get("max_positions", 5))
+        max_position_pct = float(body.get("max_position_pct", 0.20))
+        max_total_exposure = float(body.get("max_total_exposure", 0.95))
+        if not 1 <= max_positions <= 20:
+            return err("最大持仓数需在1~20之间")
+        if not 0.01 <= max_position_pct <= 1:
+            return err("单券仓位上限需在1%~100%之间")
+        if not 0.1 <= max_total_exposure <= 1:
+            return err("组合总仓位上限需在10%~100%之间")
+        out = run_portfolio(
+            dfs, p, market_mode, cash, sh, cyb, bpy,
+            index_min_df=idx_min, entry_mode=entry_mode,
+            max_positions=max_positions,
+            max_position_pct=max_position_pct,
+            max_total_exposure=max_total_exposure,
+        )
         for t in out["trades"]:
             for c in ["entry_time", "exit_time"]:
                 t[c] = str(t[c])
@@ -362,7 +408,7 @@ def strategy_run(body: dict = Body(default={})):
         dfs, skipped = _load_strategy_dfs(spec, codes)
         if not dfs:
             return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
-        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key == "t0_turn"))
+        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key in ("t0_turn", "daily_vol_breakout")))
         out = strategy_lab.run_spec_multi(key, dfs, params=body.get("params") or {},
                                           ctx_map=ctx_map, cash=cash)
         out["skipped"] = skipped
@@ -396,7 +442,7 @@ def strategy_optimize(body: dict = Body(default={})):
         dfs, skipped = _load_strategy_dfs(spec, codes)
         if not dfs:
             return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
-        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key == "t0_turn"))
+        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key in ("t0_turn", "daily_vol_breakout")))
         out = strategy_lab.optimize_spec(key, dfs, cash=cash, split=split,
                                          ctx_map=ctx_map, max_evals=max_evals)
         out["skipped"] = skipped

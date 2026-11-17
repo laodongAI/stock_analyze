@@ -191,16 +191,16 @@ def _event_row(name: str, mask: pd.Series, forward: pd.Series) -> dict:
 def _macro_series(macro_df, df: pd.DataFrame) -> dict:
     """把宏观逐日状态按交易日对齐到每一根 bar（严格因果，无未来函数）。
 
-    宏观只按「日」更新（收盘后才可知），因此当日所有分钟 bar 复用同一宏观状态；
-    这既符合现实决策时序，也避免用盘中未知信息做盘中决策。
+    宏观只按「日」更新（收盘后才可知）：日线信号在收盘形成，可使用当日状态；
+    分钟策略必须滞后一交易日，避免盘中偷看当日指数收盘数据。
 
     参数:
         macro_df: macro.macro_history() 的结果；None/空表示宏观数据不可用。
         df: 目标K线（含 date，或仅含 datetime）。
     返回:
         dict，键为 risk_on/risk_off/vol_high/vol_extreme/vol_break（布尔 Series）、
-        vol_pct（浮点 Series，缺失填 50 中性）、position_mult（浮点 Series，缺失填 1.0）。
-        宏观缺失时布尔序列全 False、仓位系数全 1.0 —— 即「降级为不过滤、满仓」。
+        vol_pct、position_mult、available；缺少任一关键字段时 available=False、仓位为0，
+        宏观依赖策略禁止新开仓，不把未知风险降级成中性满仓。
     """
     # 目标 bar 的交易日：分钟线含 date 列时直接取日，否则从 datetime 归一
     if "date" in df.columns:
@@ -209,27 +209,37 @@ def _macro_series(macro_df, df: pd.DataFrame) -> dict:
         bar_dates = pd.to_datetime(df["datetime"]).dt.normalize()
     defaults = {"risk_on": False, "risk_off": False, "vol_high": False,
                 "vol_extreme": False, "vol_break": False}
+    # 缺失宏观数据不能默认中性/满仓；分钟策略只能使用前一交易日收盘后已知的宏观值。
     if macro_df is None or len(macro_df) == 0 or "date" not in getattr(macro_df, "columns", []):
         out = {k: pd.Series(v, index=df.index) for k, v in defaults.items()}
-        out["vol_pct"] = pd.Series(50.0, index=df.index)
-        out["position_mult"] = pd.Series(1.0, index=df.index)
+        out["vol_pct"] = pd.Series(np.nan, index=df.index)
+        out["position_mult"] = pd.Series(0.0, index=df.index)
+        out["available"] = pd.Series(False, index=df.index)
         return out
     m = macro_df.copy()
     m["date"] = pd.to_datetime(m["date"]).dt.normalize()
     m = m.drop_duplicates("date").set_index("date").sort_index()
+    if "datetime" in df.columns:
+        # 当日宏观快照含当日指数收盘/波动，盘中不可提前获知；按实际交易日历补齐后滞后一交易日。
+        # 补齐 bar 日期可确保最后一个宏观快照也能被下一交易日使用；缺失日仍保持不可用。
+        calendar = pd.DatetimeIndex(sorted(pd.to_datetime(bar_dates).dropna().unique()))
+        m = m.reindex(m.index.union(calendar)).sort_index().shift(1)
+    required = ("risk_on", "risk_off", "vol_extreme", "vol_break", "vol_pct", "position_mult")
+    if all(col in m.columns for col in required):
+        available = pd.Series(True, index=df.index)
+        for col in required:
+            available &= bar_dates.map(m[col]).notna()
+    else:
+        available = pd.Series(False, index=df.index)
     out = {}
     for col, default in defaults.items():
-        if col in m.columns:
-            # eq(True)：缺失日（映射为 NaN）自然得到 False，等价于「不过滤」且不触发降级告警
-            out[col] = bar_dates.map(m[col]).eq(True)
-        else:
-            out[col] = pd.Series(default, index=df.index)
-    out["vol_pct"] = (pd.to_numeric(bar_dates.map(m["vol_pct"]), errors="coerce").fillna(50.0)
-                      if "vol_pct" in m.columns else pd.Series(50.0, index=df.index))
+        out[col] = bar_dates.map(m[col]).eq(True) if col in m.columns else pd.Series(default, index=df.index)
+    out["vol_pct"] = (pd.to_numeric(bar_dates.map(m["vol_pct"]), errors="coerce")
+                      if "vol_pct" in m.columns else pd.Series(np.nan, index=df.index))
     out["position_mult"] = (pd.to_numeric(bar_dates.map(m["position_mult"]), errors="coerce")
-                            .fillna(1.0).clip(0.0, 1.0)
-                            if "position_mult" in m.columns
-                            else pd.Series(1.0, index=df.index))
+                            .fillna(0.0).clip(0.0, 1.0)
+                            if "position_mult" in m.columns else pd.Series(0.0, index=df.index))
+    out["available"] = available.fillna(False).astype(bool)
     return out
 
 
@@ -254,7 +264,28 @@ def _build_daily_breakout(df: pd.DataFrame, params: dict, ctx: dict | None) -> d
     entry = (df["close"] > prior_high) & (df["volume"] >= vol_mult * avg_vol)
     prior_low = df["low"].rolling(exit_low, min_periods=2).min().shift(1)
     exit_sig = df["close"] < prior_low
-    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False)}
+    # 日线信号在收盘后确认，可使用当日宏观快照；risk_off/极端波动/指数破位时关闭新开仓。
+    ctx = ctx or {}
+    mac = _macro_series(ctx.get("macro"), df)
+    # 日线突破必须有正股趋势确认：正股收盘站上 MA20 且 MA20 向上；不把转债自身放量当作孤立买点。
+    stock_df = ctx.get("stock_min")
+    if stock_df is None or stock_df.empty:
+        stock_confirm = pd.Series(False, index=df.index)
+    else:
+        stock_key = "datetime" if "datetime" in stock_df.columns else "date"
+        target_key = "datetime" if "datetime" in df.columns else "date"
+        stock_dates = pd.to_datetime(stock_df[stock_key])
+        stock_close = pd.to_numeric(stock_df["close"], errors="coerce")
+        stock_ma20 = stock_close.rolling(20, min_periods=20).mean()
+        stock_trend = (stock_close > stock_ma20) & (stock_ma20 > stock_ma20.shift(3))
+        stock_state = pd.Series(stock_trend.fillna(False).to_numpy(), index=stock_dates)
+        target_dates = pd.to_datetime(df[target_key])
+        stock_confirm = target_dates.map(stock_state).eq(True)
+    entry = (entry & stock_confirm & mac["available"] & ~mac["risk_off"]
+             & ~mac["vol_extreme"] & ~mac["vol_break"])
+    exit_sig = exit_sig | mac["risk_off"] | mac["vol_break"]
+    return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False),
+            "position_frac": mac["position_mult"]}
 
 
 def _build_swing_low(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
@@ -278,13 +309,14 @@ def _build_swing_low(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
              & (vol_ratio < float(params["vol_ratio_max"]))
              & (m["hist"] > m["hist"].shift(1))
              & (drop20 <= float(params["drop20"]))
+             & mac["available"]
              & _session_flag(df))
     # 跌破分时均价必须是「下穿事件」，否则入场当根就满足离场条件（价本来就在 VWAP 下方）
     vwap_break = (df["close"] < vwap) & (df["close"].shift(1) >= vwap.shift(1))
     exit_sig = (k["j"] > float(params["j_exit"])) | vwap_break
     # 宏观闸门：波动极端(≥90 分位)或上证跌破 20 日支撑时禁止低吸，持仓遇系统性风险直接离场
     mac = _macro_series((ctx or {}).get("macro"), df)
-    entry = entry & ~mac["vol_extreme"] & ~mac["vol_break"]
+    entry = entry & ~mac["vol_extreme"] & ~mac["vol_break"] & mac["available"]
     exit_sig = exit_sig | mac["vol_break"]
     return {"entry": entry.fillna(False), "exit_sig": exit_sig.fillna(False),
             "position_frac": mac["position_mult"]}
@@ -313,7 +345,8 @@ def _build_t0_turn(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
         for s in bulls[1:]:
             confirm = confirm | s
     else:
-        confirm = pd.Series(True, index=df.index)   # 关联数据缺失时不加确认（fail-open 仅限回测）
+        # 研究规则要求大盘或正股至少一个确认；两者都缺失不能把“未知”当作多头确认。
+        confirm = pd.Series(False, index=df.index)
     if bears:
         both_bear = bears[0].copy()
         for s in bears[1:]:
@@ -355,7 +388,8 @@ def _build_macro_hold(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
     mac = _macro_series((ctx or {}).get("macro"), df)
     ma = df["close"].rolling(int(params["ma_window"]), min_periods=5).mean()
     ma60 = df["close"].rolling(60, min_periods=20).mean()
-    entry = (mac["risk_on"]
+    entry = (mac["available"]
+             & mac["risk_on"]
              & (mac["vol_pct"] < float(params["vol_cap"]))
              & (df["close"] > ma))
     exit_sig = (mac["risk_off"]
@@ -397,6 +431,7 @@ def _build_vwap_reversion(df: pd.DataFrame, params: dict, ctx: dict | None) -> d
              & (k["j"] < float(params["j_buy"]))
              & ~mac["vol_extreme"]
              & ~mac["vol_break"]
+             & mac["available"]
              & _session_flag(df))
     exit_sig = ((df["close"] >= vwap)
                 | (k["j"] > float(params["j_exit"]))
@@ -413,7 +448,7 @@ def _event_shadow(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
     参数: vol_mult / shadow_ratio。
     说明: 该策略只做验证（不产生交易），结论用于「盘中止盈/不追高」。
     """
-    vol_ma = df["volume"].rolling(20, min_periods=5).mean()
+    vol_ma = df["volume"].shift(1).rolling(20, min_periods=5).mean()
     tianliang = df["volume"] >= float(params["vol_mult"]) * vol_ma
     upper = df["high"] - df[["open", "close"]].max(axis=1)          # 上影线长度
     rng = (df["high"] - df["low"]).replace(0, np.nan)                # 当根振幅
@@ -461,7 +496,7 @@ STRATEGIES: dict[str, StrategySpec] = {
         name="日线放量破前高",
         timeframe="daily",
         kind="trade",
-        evidence="波动规律研究 Q2：放量突破 20 日前高 → 次日 +1.11%/胜率 64%；缩量突破 -1.99%/25%",
+        evidence="波动规律研究 Q2：放量突破 20 日前高 → 次日 +1.11%/胜率 64%；缩量突破 -1.99%/25%。正股 MA20 趋势确认是额外风险过滤，需扩样复验",
         description="收盘站上前 N 日最高且成交量≥N 日均量×倍数时次日开盘买入；"
                     "跌破前低/止损/最长持有离场。量能是突破有效性的核心判别。",
         params={
@@ -472,6 +507,7 @@ STRATEGIES: dict[str, StrategySpec] = {
             "max_hold_bars": ParamSpec((3, 5, 10), 5, "最长持有（日）"),
         },
         min_trades=5,
+        needs_macro=True,
     ),
     "macro_regime_hold": StrategySpec(
         key="macro_regime_hold",
@@ -653,24 +689,28 @@ def _trades_payload(tdf: pd.DataFrame) -> list[dict]:
 
 
 def _trade_stats(tdf: pd.DataFrame) -> dict:
-    """成交明细的稳健统计：笔数/胜率/单笔均值/单笔 t 统计量。
-
-    参数:
-        tdf: 成交明细（需含 ret 列）。
-    返回:
-        {n, win_rate, mean_ret, t_stat}；无成交时全部为 0/None。
-    """
+    """成交统计：胜率按交易笔数；显著性按退出交易日聚合，降低同日多券相关性造成的虚高。"""
     if tdf is None or tdf.empty or "ret" not in tdf.columns:
-        return {"n": 0, "win_rate": None, "mean_ret": None, "t_stat": 0.0}
-    rets = tdf["ret"].astype(float).dropna()
+        return {"n": 0, "win_rate": None, "mean_ret": None, "t_stat": 0.0,
+                "effective_periods": 0}
+    work = tdf.copy()
+    rets = pd.to_numeric(work["ret"], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     n = int(len(rets))
     if n == 0:
-        return {"n": 0, "win_rate": None, "mean_ret": None, "t_stat": 0.0}
+        return {"n": 0, "win_rate": None, "mean_ret": None, "t_stat": 0.0,
+                "effective_periods": 0}
     mean = float(rets.mean())
-    std = float(rets.std(ddof=1)) if n > 1 else 0.0
-    t_stat = mean / std * math.sqrt(n) if std > 0 else 0.0
+    if "exit_time" in work.columns:
+        exit_day = pd.to_datetime(work.loc[rets.index, "exit_time"], errors="coerce").dt.date
+        daily = rets.groupby(exit_day).mean().dropna()
+    else:
+        daily = rets
+    effective_n = int(len(daily))
+    std = float(daily.std(ddof=1)) if effective_n > 1 else 0.0
+    t_stat = float(daily.mean() / std * math.sqrt(effective_n)) if std > 0 else 0.0
     return {"n": n, "win_rate": round(float((rets > 0).mean()), 4),
-            "mean_ret": round(mean, 5), "t_stat": round(t_stat, 3)}
+            "mean_ret": round(mean, 5), "t_stat": round(t_stat, 3),
+            "effective_periods": effective_n}
 
 
 def _build_for(spec: StrategySpec, df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
@@ -827,21 +867,37 @@ def _iter_grid(spec: StrategySpec, max_evals: int = 80) -> list[dict]:
     return combos
 
 
-def _split_dfs(dfs: dict, split: float) -> dict:
-    """把每个标的按时间顺序切成训练段/测试段（样本外验证，禁止未来函数跨段）。
-
-    参数:
-        dfs: {代码: K线表}。
-        split: 训练段占比（0.5~0.9）。
-    返回:
-        {代码: (训练段下标, 测试段下标)}；样本过短（<40 根）的标的被剔除。
-    """
-    cuts = {}
+def _split_dfs(dfs: dict, split: float, embargo_bars: int = 1) -> dict:
+    """按全市场共同时间边界切分，并在训练/测试间留 embargo，避免各券不同步切分。"""
+    valid = {code: df for code, df in dfs.items() if len(df) >= 40}
     for code, df in dfs.items():
         if len(df) < 40:
             log.warning("策略优化跳过 %s：数据仅 %d 根（<40），无法切分样本内外", code, len(df))
+    if not valid:
+        return {}
+    all_times = []
+    for df in valid.values():
+        col = "datetime" if "datetime" in df.columns else "date"
+        all_times.extend(pd.to_datetime(df[col]).dropna().tolist())
+    timeline = pd.Index(sorted(set(all_times)))
+    if len(timeline) < 20:
+        return {}
+    boundary_idx = max(1, min(int(len(timeline) * split), len(timeline) - 1))
+    boundary = timeline[boundary_idx]
+    embargo = max(1, int(embargo_bars))
+    cuts = {}
+    for code, df in valid.items():
+        col = "datetime" if "datetime" in df.columns else "date"
+        times = pd.to_datetime(df[col])
+        if not times.is_monotonic_increasing:
+            log.warning("策略优化跳过 %s：时间序列未按升序排列", code)
             continue
-        cuts[code] = int(len(df) * split)
+        test_start = int(times.searchsorted(boundary, side="left"))
+        train_end = max(0, test_start - embargo)
+        if train_end < 20 or len(df) - test_start < 10:
+            log.warning("策略优化跳过 %s：共同切分边界后样本不足", code)
+            continue
+        cuts[code] = {"train_end": train_end, "test_start": test_start}
     return cuts
 
 
@@ -870,7 +926,8 @@ def _eval_params(spec: StrategySpec, dfs: dict, cuts: dict, params: dict,
         exit_sig = built["exit_sig"].reset_index(drop=True)
         frac = built.get("position_frac")                 # 宏观仓位系数（可能为 None）
         frac = None if frac is None else frac.reset_index(drop=True)
-        for part, start, end in (("train", 0, cut), ("test", cut, len(df))):
+        for part, start, end in (("train", 0, cut["train_end"]),
+                                 ("test", cut["test_start"], len(df))):
             work = df.iloc[start:end].copy().reset_index(drop=True)
             work["entry"] = entry.iloc[start:end].reset_index(drop=True)
             if len(work) < 10:
@@ -959,7 +1016,9 @@ def optimize_spec(key: str, dfs: dict, cash: float = 100_000.0, split: float = 0
     if spec.kind != "trade":
         return _scan_event(spec, dfs, ctx_map or {}, max_evals)
     cost = cost or BOND_COST
-    cuts = _split_dfs(dfs, split)
+    max_hold = max((int(v) for v in spec.params.get("max_hold_bars", ParamSpec((1,), 1, "")).values),
+                   default=1)
+    cuts = _split_dfs(dfs, split, embargo_bars=max_hold)
     if len(cuts) < 1:
         raise ValueError("有效标的不足：需要至少 1 只、且每只 >=40 根K线")
     combos = _iter_grid(spec, max_evals)

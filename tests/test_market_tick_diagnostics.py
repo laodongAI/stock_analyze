@@ -28,11 +28,12 @@ def test_inspect_database_reports_actual_rows_and_index(tmp_path):
     result = inspect_database(db)
 
     assert result["market_tick_exists"] is True
-    assert result["tick_rows"] == 3
-    assert result["first_ts"] == "2026-11-17 09:30:00"
-    assert result["last_ts"] == "2026-11-17 09:30:10"
-    assert any(item["name"] == "idx_tick_code_ts" for item in result["indexes"])
-    assert any("idx_tick_code_ts" in line for line in result["code_time_query_plan"])
+    tables = {item["name"]: item for item in result["tables"]}
+    tick = tables["market_tick"]
+    assert tick["row_count"] == 3
+    assert {column["name"] for column in tick["columns"]} == {"ts", "code", "price"}
+    assert any(item["name"] == "idx_tick_code_ts" for item in tick["indexes"])
+    assert result["table_count"] == 1
 
 
 def test_inspect_database_can_skip_full_count(tmp_path):
@@ -41,5 +42,6 @@ def test_inspect_database_can_skip_full_count(tmp_path):
 
     result = inspect_database(db, count_rows=False)
 
-    assert result["tick_rows"] is None
+    tables = {item["name"]: item for item in result["tables"]}
+    assert "row_count" not in tables["market_tick"]
     assert result["count_skipped"] is True
