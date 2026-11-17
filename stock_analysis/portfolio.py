@@ -41,6 +41,14 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         missing = required.difference(df.columns)
         if missing:
             raise ValueError(f"{code} 行情缺少字段：{','.join(sorted(missing))}")
+        prices = df[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce")
+        valid_ohlc = (prices.notna().all(axis=1) & (prices > 0).all(axis=1)
+                      & (prices["high"] >= prices[["open", "close", "low"]].max(axis=1))
+                      & (prices["low"] <= prices[["open", "close", "high"]].min(axis=1)))
+        if not bool(valid_ohlc.all()):
+            raise ValueError(f"{code} 存在无效OHLC行情，拒绝执行组合回测")
+        if not pd.to_numeric(df["volume"], errors="coerce").notna().all():
+            raise ValueError(f"{code} 成交量存在无效值，拒绝执行组合回测")
         sig = build_signals(df, p, sh_index, cyb_index, market_mode,
                             index_min_df=index_min_df)
         if entry_mode == "turn":
