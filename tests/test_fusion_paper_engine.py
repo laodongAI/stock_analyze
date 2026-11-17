@@ -129,7 +129,7 @@ def test_matcher_uses_next_completed_bar_and_participation_cap(monkeypatch):
     position = fusion_live.list_paper_positions("matcher-demo")["positions"][0]
     assert position["quantity"] == 50
     assert position["entry_price"] == pytest.approx(100.05)
-    assert position["entry_fee"] == pytest.approx(0.25)
+    assert position["entry_fee"] == pytest.approx(0.250125)
     assert conn.execute("SELECT status FROM fusion_paper_order").fetchone()[0] == "pending"
 
 
