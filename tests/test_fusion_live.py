@@ -297,7 +297,7 @@ def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypat
     )
     sell = fusion_live.enqueue_paper_exit_order(
         entry["position_id"], (now + timedelta(minutes=2)).isoformat(),
-        (now + timedelta(minutes=10)).isoformat(), 10, "止盈触发",
+        (now + timedelta(minutes=10)).isoformat(), 20, "止盈触发",
     )
     assert sell["side"] == "SELL"
     first = fusion_live.apply_paper_exit_fill(
@@ -306,26 +306,30 @@ def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypat
     )
     assert first["position_status"] == "open"
     assert first["remaining_position_quantity"] == 10
-    assert first["realized_pnl"] == pytest.approx(17.598)
+    assert first["realized_pnl"] == pytest.approx(16.98)
     position = connection.execute(
         "SELECT quantity,entry_fee,exit_quantity,exit_fee,realized_pnl,status "
         "FROM fusion_paper_position WHERE position_id=?", (entry["position_id"],)
     ).fetchone()
-    assert tuple(position) == pytest.approx((10,1,10,1,17.598,"open")) if False else (
-        position[0] == 10 and position[1] == pytest.approx(1)
-        and position[2] == 10 and position[3] == pytest.approx(1)
-        and position[4] == pytest.approx(17.598) and position[5] == "open"
-    )
+    assert position[0] == 10
+    assert position[1] == pytest.approx(1)
+    assert position[2] == 10
+    assert position[3] == pytest.approx(1)
+    assert position[4] == pytest.approx(16.98)
+    assert position[5] == "open"
     second = fusion_live.apply_paper_exit_fill(
         sell["order_id"], (now + timedelta(minutes=4)).isoformat(), 103, 10,
         fee=1, volume_metadata=volume, bar_volume=100,
     )
     assert second["position_status"] == "closed"
     assert second["remaining_position_quantity"] == 0
-    assert connection.execute(
+    closed = connection.execute(
         "SELECT status,exit_quantity,realized_pnl FROM fusion_paper_position WHERE position_id=?",
         (entry["position_id"],)
-    ).fetchone()[0] == "closed"
+    ).fetchone()
+    assert closed[0] == "closed"
+    assert closed[1] == 20
+    assert closed[2] == pytest.approx(34.95)
     assert connection.execute(
         "SELECT COUNT(*) FROM fusion_paper_event WHERE event_type='exit'"
     ).fetchone()[0] == 2
