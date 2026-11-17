@@ -88,6 +88,31 @@ def test_optimize_returns_guards_and_recommendation():
     assert out["test"]["n"] >= 0 and out["train"]["n"] >= 0
 
 
+def test_optimizer_uses_common_calendar_cut_and_embargo():
+    """不同标的必须按同一市场时间边界切分，训练尾部留出 embargo。"""
+    a = _daily(n=120, seed=40)
+    b = _daily(n=100, seed=41).iloc[10:].reset_index(drop=True)
+    cuts = strategy_lab._split_dfs({"110001": a, "110002": b}, 0.7, embargo_bars=5)
+    assert set(cuts) == {"110001", "110002"}
+    boundary_a = a["date"].iloc[cuts["110001"]["test_start"]]
+    boundary_b = b["date"].iloc[cuts["110002"]["test_start"]]
+    assert boundary_a == boundary_b
+    assert cuts["110001"]["test_start"] - cuts["110001"]["train_end"] == 5
+    assert cuts["110002"]["test_start"] - cuts["110002"]["train_end"] == 5
+
+
+def test_trade_significance_aggregates_same_day_trades():
+    """同一交易日多券交易不能被当作完全独立样本夸大统计显著性。"""
+    trades = pd.DataFrame([
+        {"ret": 0.01, "exit_time": "2026-01-02 10:00:00"},
+        {"ret": 0.02, "exit_time": "2026-01-02 11:00:00"},
+        {"ret": -0.01, "exit_time": "2026-01-03 10:00:00"},
+    ])
+    stats = strategy_lab._trade_stats(trades)
+    assert stats["n"] == 3
+    assert stats["effective_periods"] == 2
+
+
 def test_event_shadow_pooled_and_diff():
     """事件类策略：池化统计应返回分组样本数与组间差异检验。"""
     dfs = {"110001": _minute(seed=5), "110002": _minute(seed=6)}
