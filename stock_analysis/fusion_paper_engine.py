@@ -431,7 +431,7 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
                     completed.drop(columns=["_bar_utc"]), config)
                 if bool(signals["exit_sig"].iloc[-1]):
                     reason = "策略退出信号"
-            local_time = bar_at.astimezone()
+            local_time = bar_at.to_pydatetime().astimezone()
             if reason is None and local_time.hour == 14 and local_time.minute >= 57:
                 reason = "日内尾盘强制退出"
             if reason is None:
