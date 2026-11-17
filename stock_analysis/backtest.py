@@ -19,6 +19,13 @@ class BacktestResult:
     metrics: dict = field(default_factory=dict)
 
 
+def _volume_confirmed(volume: float, average: float, enabled: bool) -> bool:
+    """成交量过滤开关关闭时必须放行；开启时要求当前量达到均量的 1.2 倍。"""
+    if not enabled:
+        return True
+    return bool(np.isfinite(average) and volume >= average * 1.2)
+
+
 def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame | None,
                           stock_df: pd.DataFrame | None, cost: CostParams,
                           initial_cash: float = 100_000.0,
@@ -154,7 +161,7 @@ def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame 
             # KDJ 状态过滤方向；卖出用高位死叉事件。
             kdj_state_long = bool(kk[i] > dd_[i])
             kdj_sell = bool(kk[i] < dd_[i] and kk[i - 1] >= dd_[i - 1] and jj[i] > 55)
-        vol_ok = bool(use_vol and volumes[i] >= vol_ma.iloc[i] * 1.2) if np.isfinite(vol_ma.iloc[i]) else not use_vol
+        vol_ok = _volume_confirmed(float(volumes[i]), float(vol_ma.iloc[i]), use_vol)
 
         idx_ok = idx_stk_bad = None
         if use_index:
