@@ -44,7 +44,7 @@ const props = defineProps<{
 }>();
 
 const el = ref<HTMLDivElement>();
-const { init, setOption, chart } = useECharts(el);
+const { init, setOption, chart } = useECharts(el, "chart.bond");
 let axisCount = 0;
 let renderedSeries = new Set<string>();
 
