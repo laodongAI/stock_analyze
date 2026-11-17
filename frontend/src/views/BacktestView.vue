@@ -295,6 +295,37 @@ async function loadFusionDefinitions() {
     savedFusionStrategies.value = data.strategies || [];
   } catch { /* 首次部署时策略列表为空，不阻断其它回测功能 */ }
 }
+async function loadSelectedFusionDefinition() {
+  if (!selectedFusionStrategyId.value) { ElMessage.warning("请先选择已保存策略"); return; }
+  running.value = true;
+  try {
+    const item = await apiGet<SavedFusionStrategy>(
+      "/api/strategy/fusion/definitions/" + encodeURIComponent(selectedFusionStrategyId.value));
+    const config = item.config as {
+      dimensions?: Record<string, string[] | { mode?: string; conditions?: string[] }>;
+    };
+    const conditions = (key: string): string[] => {
+      const spec = config.dimensions?.[key];
+      return Array.isArray(spec) ? spec : (spec?.conditions || []);
+    };
+    fusionTrend.value = conditions("trend");
+    fusionMomentum.value = conditions("momentum");
+    fusionStock.value = conditions("stock_linkage");
+    fusionVolume.value = conditions("volume");
+    fusionVolatility.value = conditions("volatility");
+    fusionStrategyName.value = item.name;
+    fusionStrategyDescription.value = item.description;
+    const execution = item.execution as Record<string, number | boolean>;
+    fusionPortfolioCash.value = Number(execution.cash || 100000);
+    fusionStopLoss.value = Number(execution.stop_loss || 0.02) * 100;
+    fusionTakeProfit.value = Number(execution.take_profit || 0) * 100;
+    fusionMaxHold.value = Number(execution.max_hold_bars || 12);
+    ElMessage.success("已载入策略 V" + item.version);
+  } catch (error) {
+    ElMessage.error((error as Error).message || "载入策略失败");
+  } finally { running.value = false; }
+}
+
 async function saveFusionDefinition() {
   if (!fusionStrategyName.value.trim()) { ElMessage.warning("请输入策略名称"); return; }
   if (!fusionTrend.value.length || !fusionMomentum.value.length || !fusionStock.value.length) {
@@ -709,6 +740,7 @@ onMounted(async () => {
               :value="item.strategy_id" :label="item.name + ' · V' + item.version" />
           </el-select>
           <el-button type="primary" :loading="running" @click="saveFusionDefinition">保存新版本</el-button>
+          <el-button :loading="running" @click="loadSelectedFusionDefinition">载入策略配置</el-button>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
           <el-select v-model="fusionPortfolioCodes" multiple filterable clearable
