@@ -220,8 +220,10 @@ def _macro_series(macro_df, df: pd.DataFrame) -> dict:
     m["date"] = pd.to_datetime(m["date"]).dt.normalize()
     m = m.drop_duplicates("date").set_index("date").sort_index()
     if "datetime" in df.columns:
-        # 当日宏观快照含当日指数收盘/波动，盘中不可提前获知；整体滞后一交易日。
-        m = m.shift(1)
+        # 当日宏观快照含当日指数收盘/波动，盘中不可提前获知；按实际交易日历补齐后滞后一交易日。
+        # 补齐 bar 日期可确保最后一个宏观快照也能被下一交易日使用；缺失日仍保持不可用。
+        calendar = pd.DatetimeIndex(sorted(pd.to_datetime(bar_dates).dropna().unique()))
+        m = m.reindex(m.index.union(calendar)).sort_index().shift(1)
     required = ("risk_on", "risk_off", "vol_extreme", "vol_break", "vol_pct", "position_mult")
     if all(col in m.columns for col in required):
         available = pd.Series(True, index=df.index)
