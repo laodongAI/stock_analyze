@@ -509,6 +509,8 @@ def build_fusion_ablation_variants(config: dict, max_variants: int = 32) -> list
             "config": variant_config,
         })
         seen.add(tuple(selected))
+        if len(variants) >= int(max_variants):
+            return variants
     # 列出其余组合，便于判断规律之间的互补/冗余；最多保留 max_variants。
     for size in range(1, len(dimensions)):
         for selected_tuple in combinations(dimensions, size):
@@ -592,6 +594,17 @@ def run_fusion_ablation(
             "removed_dimensions": variant.get("removed_dimensions", []),
             "metrics": metrics, "trades": len(result["trades"]),
             "positive_trades": sum(float(t.get("pnl", 0)) > 0 for t in result["trades"]),
+            "positive_bond_ratio": round(
+                sum(float(item.get("total_return") or 0) > 0 for item in result["per_bond"])
+                / len(result["per_bond"]), 4) if result["per_bond"] else None,
+            "mean_bond_return": round(float(pd.Series([
+                item.get("total_return") for item in result["per_bond"]
+                if item.get("total_return") is not None
+            ]).mean()), 6) if result["per_bond"] else None,
+            "worst_bond_return": min(
+                (float(item["total_return"]) for item in result["per_bond"]
+                 if item.get("total_return") is not None), default=None),
+            "per_bond": result["per_bond"],
             "rejected_entries": result["account"]["rejected_entries"],
             "max_exposure": result["account"]["max_exposure_seen"],
             "dimension_hits": dimension_hits,
@@ -637,7 +650,9 @@ def classify_market_regimes(index_bars: pd.DataFrame) -> pd.DataFrame:
     frame["vol20"] = frame["return_1d"].rolling(20, min_periods=15).std()
     frame["vol60"] = frame["return_1d"].rolling(60, min_periods=30).std()
     frame["drawdown20"] = frame["close"] / frame["close"].rolling(20, min_periods=20).max() - 1
-    state = pd.Series("sideways", index=frame.index, dtype="object")
+    state = pd.Series("unknown", index=frame.index, dtype="object")
+    valid_trend = frame["ma20"].notna() & frame["ma20_prev5"].notna()
+    state.loc[valid_trend] = "sideways"
     bull = (frame["close"] > frame["ma20"]) & (frame["ma20"] > frame["ma20_prev5"])
     bear = (frame["close"] < frame["ma20"]) & (frame["ma20"] < frame["ma20_prev5"])
     high_risk = (
@@ -703,7 +718,7 @@ def run_fusion_market_regime_analysis(
     params = replace(BOND_MINUTE_PARAMS, stop_loss=float(stop_loss),
                      take_profit=float(take_profit))
     state_names = ["bull", "sideways", "bear", "high_risk"]
-    for state in state_names:
+    for state in state_names + ["unknown"]:
         counts[state] = sum(int((series == state).sum()) for series in aligned_states.values())
     scenarios = []
     for state in state_names:
@@ -746,5 +761,176 @@ def run_fusion_market_regime_analysis(
         "codes": list(prepared_dfs), "data_ranges": ranges,
         "regime_bar_counts": counts, "scenarios": scenarios,
         "note": "每个状态场景只允许该状态下的新入场，退出条件保持原策略；仓位可跨状态延续，按入场状态归因。各场景独立共享资金回测，收益不拼接。",
+    }
+
+def run_fusion_regime_combination_matrix(
+    dfs: dict[str, pd.DataFrame], stock_dfs: dict[str, pd.DataFrame | None],
+    codes: list[str], config: dict, index_bars: pd.DataFrame,
+    cash: float = 100_000.0, max_variants: int = 6,
+    n_splits: int = 3, initial_history_ratio: float = 0.5,
+    max_positions: int = 5, max_position_pct: float = 0.2,
+    max_total_exposure: float = 0.95,
+) -> dict:
+    """市场状态×规律组合×风险配置×成本的滚动样本外实验矩阵。"""
+    import math
+    validate_fusion_config(config)
+    if not math.isfinite(float(cash)) or not 1000 <= float(cash) <= 100_000_000:
+        raise ValueError("组合资金需在1000~1亿元之间")
+    if not 2 <= int(n_splits) <= 5:
+        raise ValueError("矩阵滚动窗口数需在2~5之间")
+    if not 0.3 <= float(initial_history_ratio) <= 0.8:
+        raise ValueError("初始历史占比需在0.3~0.8之间")
+    variants = build_fusion_ablation_variants(config, max_variants=max_variants)
+    regimes = classify_market_regimes(index_bars)
+    compiled, state_by_code, all_times = {}, {}, set()
+    for code in codes:
+        source = dfs.get(code)
+        if source is None or len(source) < 60:
+            continue
+        signals = build_fusion_signals(source, config, stock_bars=stock_dfs.get(code))
+        bars = signals["bars"].reset_index(drop=True)
+        bars["date"] = pd.to_datetime(bars["datetime"]).dt.normalize()
+        compiled[code] = {"bars": bars, "signals": signals}
+        state_by_code[code] = align_market_regimes_to_bars(bars, regimes)
+        all_times.update(pd.to_datetime(bars["datetime"]).tolist())
+    timeline = sorted(all_times)
+    if len(compiled) < 2:
+        raise ValueError("矩阵实验至少需要2只有效转债")
+    first_test = int(len(timeline) * float(initial_history_ratio))
+    test_times = timeline[first_test:]
+    if len(test_times) < int(n_splits) * 2:
+        raise ValueError("样本外时间长度不足以划分矩阵滚动窗口")
+    remaining = len(test_times)
+    # 三档风险画像对所有市场状态交叉测试，避免把某个仓位方案预先绑定某种状态。
+    profiles = {
+        "conservative": {"name": "保守", "position_scale": 0.25, "stop_loss": 0.012, "take_profit": 0.018, "max_hold_bars": 6},
+        "balanced": {"name": "均衡", "position_scale": 0.50, "stop_loss": 0.018, "take_profit": 0.025, "max_hold_bars": 10},
+        "aggressive": {"name": "积极", "position_scale": 0.75, "stop_loss": 0.025, "take_profit": 0.035, "max_hold_bars": 14},
+    }
+    states = ["bull", "sideways", "bear", "high_risk"]
+    costs = (1.0, 1.5, 2.0)
+    cells = []
+    fold_summaries = []
+    variant_signal_cache = {}
+    for variant in variants:
+        variant_signal_cache[variant["key"]] = {}
+        for code in compiled:
+            variant_signal_cache[variant["key"]][code] = build_fusion_signals(
+                dfs[code], variant["config"], stock_bars=stock_dfs.get(code))
+    for fold_no in range(int(n_splits)):
+        lo = first_test + (remaining * fold_no) // int(n_splits)
+        hi = first_test + (remaining * (fold_no + 1)) // int(n_splits)
+        fold_times = timeline[lo:hi]
+        if not fold_times:
+            continue
+        start, end = fold_times[0], fold_times[-1]
+        fold_cells = []
+        for variant in variants:
+            for state in states:
+                for profile_key, profile in profiles.items():
+                    for cost_multiplier in costs:
+                        fold_dfs, overrides = {}, {}
+                        for code, item in compiled.items():
+                            bars = item["bars"]
+                            stamps = pd.to_datetime(bars["datetime"])
+                            selected = bars.index[(stamps >= start) & (stamps <= end)].tolist()
+                            if not selected:
+                                continue
+                            prior = bars.index[stamps < start].tolist()
+                            warmup = prior[-2:]
+                            indices = sorted(set(warmup + selected))
+                            subset = bars.iloc[indices].reset_index(drop=True)
+                            fold_dfs[code] = subset
+                            entry, exits = [], []
+                            variant_signals = variant_signal_cache[variant["key"]][code]
+                            source_entry = variant_signals["entry"].reset_index(drop=True)
+                            source_exit = variant_signals["exit_sig"].reset_index(drop=True)
+                            regime_series = state_by_code[code]
+                            for source_idx in indices:
+                                is_warmup = source_idx in warmup
+                                is_state = regime_series.iloc[source_idx] == state
+                                entry.append(bool(source_entry.iloc[source_idx]) and is_state and not is_warmup)
+                                exits.append(bool(source_exit.iloc[source_idx]) if not is_warmup else False)
+                            overrides[code] = {"entry": entry, "exit": exits}
+                        if len(fold_dfs) < 2:
+                            continue
+                        position_pct = max(0.01, min(1.0, float(max_position_pct) * profile["position_scale"]))
+                        exposure = max(0.1, min(1.0, float(max_total_exposure) * profile["position_scale"]))
+                        params = replace(BOND_MINUTE_PARAMS, stop_loss=profile["stop_loss"], take_profit=profile["take_profit"])
+                        cost = replace(
+                            BOND_COST, commission=BOND_COST.commission * cost_multiplier,
+                            min_commission=BOND_COST.min_commission * cost_multiplier,
+                            slippage=BOND_COST.slippage * cost_multiplier,
+                        )
+                        result = run_portfolio(
+                            fold_dfs, params, "off", float(cash), None, None, 48 * 242,
+                            max_positions=max_positions, max_position_pct=position_pct,
+                            max_total_exposure=exposure, signal_overrides=overrides,
+                            max_hold_bars=profile["max_hold_bars"],
+                            intraday_only=True, cost=cost,
+                        )
+                        metrics = result["metrics"]
+                        cell = {
+                            "fold": fold_no + 1, "test_start": str(start), "test_end": str(end),
+                            "variant": variant["key"], "variant_label": variant["label"],
+                            "regime": state, "risk_profile": profile["name"],
+                            "position_scale": profile["position_scale"],
+                            "max_position_pct": position_pct, "max_total_exposure": exposure,
+                            "stop_loss": profile["stop_loss"], "take_profit": profile["take_profit"],
+                            "max_hold_bars": profile["max_hold_bars"],
+                            "cost_multiplier": cost_multiplier, "metrics": metrics,
+                            "trades": len(result["trades"]),
+                            "rejected_entries": result["account"]["rejected_entries"],
+                            "max_exposure": result["account"]["max_exposure_seen"],
+                            "codes": list(fold_dfs),
+                        }
+                        cells.append(cell)
+                        fold_cells.append(cell)
+        fold_summaries.append({
+            "fold": fold_no + 1, "test_start": str(start), "test_end": str(end),
+            "cell_count": len(fold_cells),
+        })
+    # 汇总只按同一状态/组合/风险画像/成本档位跨样本外窗口聚合。
+    grouped = {}
+    for cell in cells:
+        key = (cell["variant"], cell["regime"], cell["risk_profile"], cell["cost_multiplier"])
+        grouped.setdefault(key, []).append(cell)
+    summaries = []
+    for (variant, regime, risk_profile, multiplier), items in grouped.items():
+        returns = [float(x["metrics"]["total_return"]) for x in items]
+        drawdowns = [float(x["metrics"]["max_drawdown"]) for x in items]
+        summaries.append({
+            "variant": variant, "regime": regime, "risk_profile": risk_profile,
+            "cost_multiplier": multiplier, "completed_folds": len(items),
+            "positive_folds": sum(x > 0 for x in returns),
+            "positive_fold_ratio": round(sum(x > 0 for x in returns) / len(returns), 4),
+            "mean_return": round(float(pd.Series(returns).mean()), 6),
+            "median_return": round(float(pd.Series(returns).median()), 6),
+            "worst_return": round(min(returns), 6),
+            "mean_max_drawdown": round(float(pd.Series(drawdowns).mean()), 6),
+            "worst_max_drawdown": round(min(drawdowns), 6),
+            "total_trades": sum(int(x["trades"]) for x in items),
+            "mean_max_exposure": round(float(pd.Series([x["max_exposure"] for x in items]).mean()), 4),
+        })
+    return {
+        "method": "regime_dimension_risk_cost_rolling_oos_matrix",
+        "strategy_config": config, "codes": list(compiled),
+        "data_ranges": {
+            code: [str(item["bars"]["datetime"].iloc[0]), str(item["bars"]["datetime"].iloc[-1])]
+            for code, item in compiled.items()
+        },
+        "index_range": [str(regimes["date"].iloc[0].date()), str(regimes["date"].iloc[-1].date())],
+        "validation": {
+            "initial_history_ratio": float(initial_history_ratio),
+            "n_splits": int(n_splits), "completed_folds": len(fold_summaries),
+            "folds": fold_summaries,
+            "config_frozen": True,
+            "note": "初始历史段仅用于指标预热；所有矩阵单元均在后续滚动样本外窗口运行。每个窗口独立重置资金。风险画像在实验前固定，不能根据本轮测试收益挑选。",
+        },
+        "dimensions": [x["key"] for x in variants],
+        "regimes": states, "risk_profiles": profiles,
+        "cost_multipliers": list(costs),
+        "cell_count": len(cells), "cells": cells, "summaries": summaries,
+        "note": "每个单元只允许对应市场状态下的新入场，退出信号保持原规律组合；成本倍数仅改变佣金和滑点。收益仅代表该状态条件下的独立样本外实验，不是可直接拼接的收益曲线。",
     }
 

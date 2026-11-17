@@ -166,6 +166,8 @@ def extract_intraday_features(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
 
 def _forward_metrics(bars: pd.DataFrame, signal_indices: list[int]) -> dict:
+    # 内部调用方和测试均可传入原始行情；统一补齐 trade_date 并规范排序。
+    bars = _prepare_bars(bars)
     samples = []
     # 六根bar持有窗口内不重复计数，避免高度重叠的收益样本虚增有效样本数。
     compact_indices = []

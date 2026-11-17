@@ -13,6 +13,7 @@ from ..helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
 from ..responses import err
 from stock_analysis import behavior, macro, selfopt, strategy_lab, store
 from stock_analysis import strategy_fusion
+from stock_analysis import fusion_live
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -618,6 +619,176 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
         return err("融合组合回测失败，详情见服务端日志", 500)
 
 
+def _load_fusion_experiment_data(codes: list[str]):
+    """统一读取融合实验所需的转债与正股5分钟行情。"""
+    dfs, stock_dfs, skipped = {}, {}, []
+    for code in codes:
+        try:
+            df = fetch_bond_kline(code, "5")
+            if df is None or len(df) < 60:
+                skipped.append(f"{code}:5分钟数据不足60根")
+                continue
+            dfs[code] = df
+            stock_df = None
+            try:
+                stock_code = bond_stock_mapping(code).get("stock_code")
+                if stock_code:
+                    stock_df = fetch_stock_kline(stock_code, "5")
+            except Exception:
+                log.exception("读取融合实验正股行情失败 code=%s", code)
+            stock_dfs[code] = stock_df
+        except Exception:
+            log.exception("读取融合实验转债行情失败 code=%s", code)
+            skipped.append(f"{code}:行情读取失败")
+    return dfs, stock_dfs, skipped
+
+
+@bp.post("/api/strategy/fusion/ablation")
+def strategy_fusion_ablation(body: dict = Body(default={})):
+    """对保存策略执行同口径维度消融与组合对照。"""
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    strategy_id = str(body.get("strategy_id", "")).strip()
+    try:
+        version = body.get("version")
+        definition = store.get_fusion_strategy(
+            strategy_id, int(version) if version is not None else None)
+        if not definition:
+            return err("未找到指定融合策略版本")
+        codes, message = _parse_codes(body.get("codes", []), max_n=10)
+        if message:
+            return err(message)
+        if len(codes) < 2:
+            return err("消融实验至少选择2只可转债")
+        execution = definition["execution"]
+        dfs, stock_dfs, skipped = _load_fusion_experiment_data(codes)
+        if len(dfs) < 2:
+            return err(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
+        result = strategy_fusion.run_fusion_ablation(
+            dfs, stock_dfs, list(dfs), definition["config"],
+            cash=float(body.get("cash", execution["cash"])),
+            stop_loss=float(execution["stop_loss"]),
+            take_profit=float(execution["take_profit"]),
+            max_hold_bars=int(execution["max_hold_bars"]),
+            intraday_only=bool(execution.get("intraday_only", True)),
+            max_positions=int(body.get("max_positions", 5)),
+            max_position_pct=float(body.get("max_position_pct", 0.2)),
+            max_total_exposure=float(body.get("max_total_exposure", 0.95)),
+            max_variants=int(body.get("max_variants", 32)),
+        )
+        result.update({
+            "strategy_id": strategy_id, "strategy_version": definition["version"],
+            "strategy_name": definition["name"], "skipped": skipped,
+        })
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"融合策略消融实验参数不合法：{exc}")
+    except Exception:
+        log.exception("融合策略消融实验失败 strategy_id=%s", strategy_id)
+        return err("融合策略消融实验失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/market-regimes")
+def strategy_fusion_market_regimes(body: dict = Body(default={})):
+    """按前一已完成交易日的大盘状态比较融合策略表现。"""
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    strategy_id = str(body.get("strategy_id", "")).strip()
+    try:
+        version = body.get("version")
+        definition = store.get_fusion_strategy(
+            strategy_id, int(version) if version is not None else None)
+        if not definition:
+            return err("未找到指定融合策略版本")
+        codes, message = _parse_codes(body.get("codes", []), max_n=10)
+        if message:
+            return err(message)
+        if len(codes) < 2:
+            return err("市场状态分析至少选择2只可转债")
+        index_code = str(body.get("index_code", "000001")).strip()
+        if index_code not in ("000001", "399006"):
+            return err("指数代码仅支持000001上证指数或399006创业板指")
+        index_bars = fetch_index_kline(index_code, "daily")
+        if index_bars is None or len(index_bars) < 30:
+            return err(f"指数{index_code}日线数据不足30个交易日")
+        dfs, stock_dfs, skipped = _load_fusion_experiment_data(codes)
+        if len(dfs) < 2:
+            return err(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
+        execution = definition["execution"]
+        result = strategy_fusion.run_fusion_market_regime_analysis(
+            dfs, stock_dfs, list(dfs), definition["config"], index_bars,
+            cash=float(body.get("cash", execution["cash"])),
+            stop_loss=float(execution["stop_loss"]),
+            take_profit=float(execution["take_profit"]),
+            max_hold_bars=int(execution["max_hold_bars"]),
+            intraday_only=bool(execution.get("intraday_only", True)),
+            max_positions=int(body.get("max_positions", 5)),
+            max_position_pct=float(body.get("max_position_pct", 0.2)),
+            max_total_exposure=float(body.get("max_total_exposure", 0.95)),
+        )
+        result.update({
+            "strategy_id": strategy_id, "strategy_version": definition["version"],
+            "strategy_name": definition["name"], "index_code": index_code,
+            "skipped": skipped,
+        })
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"市场状态分析参数不合法：{exc}")
+    except Exception:
+        log.exception("融合策略市场状态分析失败 strategy_id=%s", strategy_id)
+        return err("市场状态分析失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/regime-matrix")
+def strategy_fusion_regime_matrix(body: dict = Body(default={})):
+    """执行市场状态×规律组合×风险画像×成本倍数的滚动样本外矩阵。"""
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    strategy_id = str(body.get("strategy_id", "")).strip()
+    try:
+        version = body.get("version")
+        definition = store.get_fusion_strategy(
+            strategy_id, int(version) if version is not None else None)
+        if not definition:
+            return err("未找到指定融合策略版本")
+        codes, message = _parse_codes(body.get("codes", []), max_n=10)
+        if message:
+            return err(message)
+        if len(codes) < 2:
+            return err("矩阵实验至少选择2只可转债")
+        index_code = str(body.get("index_code", "000001")).strip()
+        if index_code not in ("000001", "399006"):
+            return err("指数代码仅支持000001上证指数或399006创业板指")
+        index_bars = fetch_index_kline(index_code, "daily")
+        if index_bars is None or len(index_bars) < 60:
+            return err(f"指数{index_code}日线数据不足60个交易日")
+        dfs, stock_dfs, skipped = _load_fusion_experiment_data(codes)
+        if len(dfs) < 2:
+            return err(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
+        execution = definition["execution"]
+        result = strategy_fusion.run_fusion_regime_combination_matrix(
+            dfs, stock_dfs, list(dfs), definition["config"], index_bars,
+            cash=float(body.get("cash", execution["cash"])),
+            max_variants=int(body.get("max_variants", 6)),
+            n_splits=int(body.get("n_splits", 3)),
+            initial_history_ratio=float(body.get("initial_history_ratio", 0.5)),
+            max_positions=int(body.get("max_positions", 5)),
+            max_position_pct=float(body.get("max_position_pct", 0.2)),
+            max_total_exposure=float(body.get("max_total_exposure", 0.95)),
+        )
+        result.update({
+            "strategy_id": strategy_id, "strategy_version": definition["version"],
+            "strategy_name": definition["name"], "index_code": index_code,
+            "skipped": skipped,
+        })
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"市场状态融合矩阵参数不合法：{exc}")
+    except Exception:
+        log.exception("市场状态融合矩阵执行失败 strategy_id=%s", strategy_id)
+        return err("市场状态融合矩阵执行失败，详情见服务端日志", 500)
+
+
 @bp.post("/api/strategy/fusion/cost-stress")
 def strategy_fusion_cost_stress(body: dict = Body(default={})):
     """固定策略、信号和数据不变，比较1.0/1.5/2.0倍佣金与滑点的成本敏感性。"""
@@ -877,3 +1048,205 @@ def pd_isna(v):
 def behavior_rules():
     """返回系统内置波动规律定义及证据状态；不伪造个券画像或实时匹配结果。"""
     return behavior.registry_payload()
+
+
+@bp.post("/api/strategy/fusion/live/evaluate")
+def strategy_fusion_live_evaluate(body: dict = Body(...)):
+    """实时策略候选评估：只给模拟交易准入建议，不连接券商。"""
+    try:
+        snapshot = body.get("snapshot", {})
+        account = body.get("account", {})
+        policy = body.get("policy", {})
+        strategy_id = str(snapshot.get("strategy_id", ""))
+        version = int(snapshot.get("strategy_version", 0))
+        regime = str(snapshot.get("market_regime", "unknown"))
+        approval = fusion_live.select_approved_variant(strategy_id, version, regime)
+        if approval and str(snapshot.get("variant_key", "")) != approval["variant_key"]:
+            approval = None
+        result = fusion_live.evaluate_live_candidate(snapshot, account, policy, approval)
+        if approval:
+            result["selected_variant"] = approval
+        event = {
+            "event_type": "signal" if result["allowed"] else "risk_reject",
+            "code": result["code"], "strategy_id": strategy_id,
+            "strategy_version": version, "occurred_at": result["as_of"],
+            "market_regime": regime, "signal_score": result["signal_score"],
+            "price": snapshot.get("price"), "quantity": result["quantity"],
+            "amount": result["estimated_amount"],
+            "reason": ";".join(result["reasons"]),
+            "decision": result,
+        }
+        result["event"] = fusion_live.record_paper_event(event)
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"实时策略评估参数不合法：{exc}")
+    except Exception:
+        log.exception("实时融合策略评估失败")
+        return err("实时融合策略评估失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/live/approval")
+def strategy_fusion_live_approval(body: dict = Body(...)):
+    """人工批准/撤销某个策略版本在某市场状态下的模拟交易资格。"""
+    try:
+        result = fusion_live.approve_live_variant(
+            str(body.get("strategy_id", "")), int(body.get("version", 0)),
+            str(body.get("regime", "")), str(body.get("variant_key", "")),
+            str(body.get("risk_profile", "")), body.get("evidence", {}),
+            bool(body.get("approved", False)),
+        )
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"策略批准参数不合法：{exc}")
+
+
+@bp.post("/api/strategy/fusion/paper/event")
+def strategy_fusion_paper_event(body: dict = Body(...)):
+    """记录模拟成交/退出事件，事件只追加不覆盖。"""
+    try:
+        return fusion_live.record_paper_event(body)
+    except (TypeError, ValueError) as exc:
+        return err(f"模拟交易事件参数不合法：{exc}")
+
+
+@bp.get("/api/strategy/fusion/paper/summary")
+def strategy_fusion_paper_summary(strategy_id: str | None = Query(default=None)):
+    try:
+        return fusion_live.paper_summary(strategy_id)
+    except Exception:
+        log.exception("模拟交易汇总失败")
+        return err("模拟交易汇总失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/compare")
+def strategy_fusion_paper_compare(body: dict = Body(...)):
+    """比较模拟交易已实现盈亏与同策略样本外基准；不把口径不一致的数据强行相减。"""
+    try:
+        strategy_id = str(body.get("strategy_id", "")).strip()
+        if not strategy_id:
+            return err("缺少strategy_id")
+        summary = fusion_live.paper_summary(strategy_id)
+        conn = store.connect()
+        exits = conn.execute(
+            "SELECT COUNT(*),COALESCE(SUM(pnl),0) FROM fusion_paper_event "
+            "WHERE strategy_id=? AND event_type='exit' AND pnl IS NOT NULL",
+            (strategy_id,),
+        ).fetchone()
+        benchmark = body.get("oos_benchmark")
+        if not isinstance(benchmark, dict) or benchmark.get("return") is None:
+            return {"strategy_id": strategy_id, "paper_exit_count": exits[0],
+                    "paper_realized_pnl": round(float(exits[1]), 2),
+                    "benchmark_comparison": None,
+                    "note": "请提供同一策略版本、相同观察区间和相同资金口径的样本外基准后再比较。"}
+        return {
+            "strategy_id": strategy_id, "paper_exit_count": exits[0],
+            "paper_realized_pnl": round(float(exits[1]), 2),
+            "oos_benchmark": benchmark,
+            "benchmark_comparison": {
+                "paper_return": body.get("paper_return"),
+                "oos_return": benchmark.get("return"),
+                "paper_drawdown": body.get("paper_drawdown"),
+                "oos_drawdown": benchmark.get("max_drawdown"),
+                "same_basis_required": True,
+            },
+            "note": "只有资金、成本、标的池、观察区间和成交口径一致时，差值才可解释为策略退化/改善。",
+        }
+    except Exception:
+        log.exception("模拟交易与样本外基准对照失败")
+        return err("模拟交易对照失败，详情见服务端日志", 500)
+
+
+
+@bp.get("/api/strategy/fusion/live/selection")
+def strategy_fusion_live_selection(strategy_id: str, version: int, regime: str):
+    """按当前市场状态查找已批准规律组合；不批准或版本不匹配时明确返回不可交易。"""
+    try:
+        if regime not in ("bull", "sideways", "bear", "high_risk"):
+            return err("市场状态不合法")
+        selected = fusion_live.select_approved_variant(strategy_id, version, regime)
+        if not selected:
+            return {"approved": False, "strategy_id": strategy_id,
+                    "version": version, "regime": regime,
+                    "reason": "该策略版本在当前市场状态下没有已批准组合"}
+        return {"approved": True, "strategy_id": strategy_id,
+                "version": version, "regime": regime, "selection": selected}
+    except Exception:
+        log.exception("动态规律组合匹配失败")
+        return err("动态规律组合匹配失败", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/position/open")
+def strategy_fusion_paper_position_open(body: dict = Body(...)):
+    """创建模拟持仓；只记录模拟成交，不触发真实交易。"""
+    try:
+        result = fusion_live.open_paper_position(
+            str(body.get("strategy_id", "")), int(body.get("version", 0)),
+            str(body.get("code", "")), str(body.get("market_regime", "")),
+            str(body.get("variant_key", "")), str(body.get("occurred_at", "")),
+            float(body.get("price", 0)), int(body.get("quantity", 0)),
+            float(body.get("fee", 0)),
+        )
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"模拟开仓失败：{exc}")
+    except Exception:
+        log.exception("模拟开仓失败")
+        return err("模拟开仓失败", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/position/close")
+def strategy_fusion_paper_position_close(body: dict = Body(...)):
+    """平掉指定模拟持仓并计算费用后盈亏。"""
+    try:
+        return fusion_live.close_paper_position(
+            str(body.get("position_id", "")), str(body.get("occurred_at", "")),
+            float(body.get("price", 0)), float(body.get("fee", 0)),
+            str(body.get("reason", "策略退出")),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(f"模拟平仓失败：{exc}")
+    except Exception:
+        log.exception("模拟平仓失败")
+        return err("模拟平仓失败", 500)
+
+
+@bp.get("/api/strategy/fusion/paper/positions")
+def strategy_fusion_paper_positions(strategy_id: str | None = Query(default=None)):
+    try:
+        return fusion_live.list_paper_positions(strategy_id)
+    except Exception:
+        log.exception("模拟持仓查询失败")
+        return err("模拟持仓查询失败", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/order")
+def strategy_fusion_paper_order(body: dict = Body(...)):
+    """创建已获批准策略的待撮合模拟委托，等待信号之后的行情bar。"""
+    try:
+        return fusion_live.enqueue_paper_order(
+            str(body.get("strategy_id", "")), int(body.get("version", 0)),
+            str(body.get("code", "")), str(body.get("market_regime", "")),
+            str(body.get("variant_key", "")), str(body.get("signal_at", "")),
+            str(body.get("expires_at", "")), int(body.get("quantity", 0)),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(f"创建模拟委托失败：{exc}")
+    except Exception:
+        log.exception("创建模拟委托失败")
+        return err("创建模拟委托失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/order/fill")
+def strategy_fusion_paper_order_fill(body: dict = Body(...)):
+    """登记行情适配器确认的模拟部分/全部成交；成交bar必须晚于信号bar。"""
+    try:
+        return fusion_live.apply_paper_fill(
+            str(body.get("order_id", "")), str(body.get("bar_at", "")),
+            float(body.get("price", 0)), int(body.get("quantity", 0)),
+            float(body.get("fee", 0)), float(body.get("slippage", 0)),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(f"模拟委托成交失败：{exc}")
+    except Exception:
+        log.exception("模拟委托成交失败")
+        return err("模拟委托成交失败，详情见服务端日志", 500)
