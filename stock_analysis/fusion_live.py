@@ -64,6 +64,12 @@ CREATE TABLE IF NOT EXISTS fusion_paper_fill (
   UNIQUE(order_id, bar_at),
   FOREIGN KEY(order_id) REFERENCES fusion_paper_order(order_id)
 );
+CREATE TABLE IF NOT EXISTS fusion_paper_no_fill (
+  no_fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, bar_at TEXT NOT NULL,
+  reason TEXT NOT NULL, created_at TEXT NOT NULL,
+  UNIQUE(order_id, bar_at, reason),
+  FOREIGN KEY(order_id) REFERENCES fusion_paper_order(order_id)
+);
 """
 
 
@@ -194,8 +200,8 @@ def record_paper_event(event: dict) -> dict:
     if missing:
         raise ValueError("缺少事件字段：" + ",".join(missing))
     event_type = str(event["event_type"])
-    if event_type not in ("signal", "entry", "exit", "risk_reject"):
-        raise ValueError("event_type仅支持signal/entry/exit/risk_reject")
+    if event_type not in ("signal", "entry", "exit", "risk_reject", "no_fill"):
+        raise ValueError("event_type仅支持signal/entry/exit/risk_reject/no_fill")
     event_id = str(event.get("event_id") or uuid.uuid4())
     values = (
         event_id, event_type, str(event["code"]), str(event["strategy_id"]),
@@ -211,6 +217,54 @@ def record_paper_event(event: dict) -> dict:
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", values)
     conn.commit()
     return {"event_id": event_id, "event_type": event_type, "persisted": True}
+
+
+def record_paper_no_fill(order_id: str, bar_at: str, reason: str) -> dict:
+    """记录不可成交原因；同一委托、Bar和原因只记录一次，委托仍保持pending。"""
+    ensure_schema()
+    reason = str(reason or "").strip()
+    if not reason:
+        raise ValueError("no_fill原因不能为空")
+    try:
+        stamp = datetime.fromisoformat(str(bar_at).replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("no_fill Bar时间必须是ISO-8601时间戳") from exc
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    conn = store.connect()
+    order = conn.execute(
+        """SELECT code,strategy_id,strategy_version,market_regime
+           FROM fusion_paper_order WHERE order_id=? AND status='pending'""",
+        (order_id,),
+    ).fetchone()
+    if not order:
+        raise ValueError("待撮合委托不存在或已结束")
+    no_fill_id = uuid.uuid4().hex
+    now = datetime.now(timezone.utc).isoformat()
+    cur = conn.execute(
+        """INSERT OR IGNORE INTO fusion_paper_no_fill
+           (no_fill_id,order_id,bar_at,reason,created_at) VALUES (?,?,?,?,?)""",
+        (no_fill_id,order_id,stamp.isoformat(),reason,now),
+    )
+    if cur.rowcount:
+        event = {
+            "event_type": "no_fill", "code": order[0], "strategy_id": order[1],
+            "strategy_version": int(order[2]), "occurred_at": stamp.isoformat(),
+            "market_regime": order[3], "reason": reason,
+            "decision": {"order_id": order_id, "no_fill_id": no_fill_id},
+        }
+        conn.execute(
+            """INSERT INTO fusion_paper_event
+               (event_id,event_type,code,strategy_id,strategy_version,occurred_at,
+                market_regime,reason,payload_json)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (no_fill_id,"no_fill",order[0],order[1],int(order[2]),stamp.isoformat(),
+             order[3],reason,json.dumps(event,ensure_ascii=False,default=str)),
+        )
+        conn.commit()
+        return {"persisted": True, "no_fill_id": no_fill_id, "reason": reason}
+    conn.commit()
+    return {"persisted": False, "reason": reason, "idempotent_reuse": True}
 
 
 def paper_summary(strategy_id: str | None = None) -> dict:
