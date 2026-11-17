@@ -246,7 +246,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         bh_returns.append(float(df["close"].iloc[-1] / df["close"].iloc[0] - 1))
     significance["benchmark_buy_hold"] = round(float(np.mean(bh_returns)), 4)
     significance["strategy_return"] = metrics["total_return"]
-    significance["method_note"] = "单笔收益统计未完全处理同日多券相关性；显著性仅作描述，不作策略有效性证明"
+    significance["method_note"] = "已按退出交易日聚类；仍未处理跨日自相关与同券重复交易相关性，显著性仅作描述"
     step = max(1, len(equity) // 500)
     sampled = equity.iloc[::step]
     return {
