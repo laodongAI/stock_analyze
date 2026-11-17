@@ -134,10 +134,10 @@ def analyze_bond_risk(snapshot: dict, terms: dict, as_of: date | None = None) ->
     maximum = sum(item["max_score"] for item in factors)
     coverage = round(len(factors) / (len(factors) + len(missing)), 2) if factors or missing else 0
     normalized = round(total / maximum * 100) if maximum else None
-    if normalized is None:
-        level = "无法评估"
-    elif coverage < 0.75:
+    if coverage < 0.75:
         level = "数据不足"
+    elif normalized is None:
+        level = "无法评估"
     elif normalized >= 65:
         level = "高风险"
     elif normalized >= 40:
