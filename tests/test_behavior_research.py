@@ -89,3 +89,52 @@ def test_double_bottom_discovery_returns_structured_evidence_for_flat_series():
     bars, _ = extract_intraday_features(_bars(days=2, bars_per_day=24))
     result = _discover_double_bottom(bars)
     assert "sample_count" in result
+
+
+
+def test_market_tick_reconstruction_builds_five_minute_ohlcv(monkeypatch):
+    import sqlite3
+    from stock_analysis import behavior_research
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE market_tick(ts TEXT,code TEXT,price REAL,volume REAL,stock_code TEXT,stock_price REAL)")
+    conn.executemany(
+        "INSERT INTO market_tick VALUES (?,?,?,?,?,?)",
+        [
+            ("2026-01-05 09:30:00", "123456", 100.0, 100.0, "600000", 10.0),
+            ("2026-01-05 09:30:10", "123456", 101.0, 110.0, "600000", 10.1),
+            ("2026-01-05 09:34:50", "123456", 100.5, 125.0, "600000", 10.2),
+            ("2026-01-05 09:35:00", "123456", 102.0, 140.0, "600000", 10.3),
+        ],
+    )
+    monkeypatch.setattr(behavior_research.store, "connect", lambda: conn)
+    bars = behavior_research._ticks_to_bars("123456")
+    assert len(bars) == 2
+    assert bars.iloc[0]["open"] == 100.0
+    assert bars.iloc[0]["high"] == 101.0
+    assert bars.iloc[0]["low"] == 100.0
+    assert bars.iloc[0]["close"] == 100.5
+    assert bars.iloc[0]["volume"] == 25.0
+    assert bars.iloc[1]["close"] == 102.0
+    assert bars.iloc[1]["volume"] == 15.0
+
+
+def test_stock_tick_reconstruction_aggregates_duplicate_bond_stock_quotes(monkeypatch):
+    import sqlite3
+    from stock_analysis import behavior_research
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE market_tick(ts TEXT,code TEXT,price REAL,volume REAL,stock_code TEXT,stock_price REAL)")
+    conn.executemany(
+        "INSERT INTO market_tick VALUES (?,?,?,?,?,?)",
+        [
+            ("2026-01-05 09:30:00", "123456", 100.0, 10.0, "600000", 10.0),
+            ("2026-01-05 09:30:00", "123457", 101.0, 20.0, "600000", 10.0),
+            ("2026-01-05 09:35:00", "123456", 100.5, 15.0, "600000", 10.2),
+        ],
+    )
+    monkeypatch.setattr(behavior_research.store, "connect", lambda: conn)
+    bars = behavior_research._ticks_to_bars("600000", price_column="stock_price")
+    assert len(bars) == 2
+    assert bars.iloc[0]["close"] == 10.0
+    assert bars.iloc[1]["close"] == 10.2
