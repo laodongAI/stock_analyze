@@ -926,8 +926,9 @@ def _eval_params(spec: StrategySpec, dfs: dict, cuts: dict, params: dict,
         exit_sig = built["exit_sig"].reset_index(drop=True)
         frac = built.get("position_frac")                 # 宏观仓位系数（可能为 None）
         frac = None if frac is None else frac.reset_index(drop=True)
+        test_end = int(cut.get("test_end", len(df)))
         for part, start, end in (("train", 0, cut["train_end"]),
-                                 ("test", cut["test_start"], len(df))):
+                                 ("test", cut["test_start"], test_end)):
             work = df.iloc[start:end].copy().reset_index(drop=True)
             work["entry"] = entry.iloc[start:end].reset_index(drop=True)
             if len(work) < 10:
@@ -947,6 +948,140 @@ def _eval_params(spec: StrategySpec, dfs: dict, cuts: dict, params: dict,
         stats_["total_return"] = round(float(np.mean(rets)), 4) if rets else 0.0
         out[part] = stats_
     return out
+
+
+def _walk_forward_cuts(dfs: dict, n_splits: int = 4,
+                        initial_train_ratio: float = 0.5,
+                        embargo_bars: int = 1) -> list[dict]:
+    """按全市场共同时间轴构建 expanding-window 滚动样本外窗口。"""
+    if not 2 <= int(n_splits) <= 10:
+        raise ValueError("Walk-forward 窗口数需在2~10之间")
+    if not 0.4 <= float(initial_train_ratio) <= 0.8:
+        raise ValueError("初始训练占比需在0.4~0.8之间")
+    valid = {code: df for code, df in dfs.items() if len(df) >= 60}
+    if not valid:
+        return []
+    all_times = []
+    for df in valid.values():
+        col = "datetime" if "datetime" in df.columns else "date"
+        all_times.extend(pd.to_datetime(df[col]).dropna().tolist())
+    timeline = pd.Index(sorted(set(all_times)))
+    if len(timeline) < 80:
+        return []
+    first_test = max(40, int(len(timeline) * initial_train_ratio))
+    remaining = len(timeline) - first_test
+    test_size = remaining // int(n_splits)
+    if test_size < 10:
+        return []
+    embargo = max(1, int(embargo_bars))
+    folds = []
+    for fold_idx in range(int(n_splits)):
+        start_idx = first_test + fold_idx * test_size
+        end_idx = len(timeline) if fold_idx == int(n_splits) - 1 else start_idx + test_size
+        start_time = timeline[start_idx]
+        end_time = timeline[end_idx] if end_idx < len(timeline) else None
+        cuts = {}
+        for code, df in valid.items():
+            col = "datetime" if "datetime" in df.columns else "date"
+            times = pd.to_datetime(df[col])
+            if not times.is_monotonic_increasing:
+                continue
+            test_start = int(times.searchsorted(start_time, side="left"))
+            test_end = (len(df) if end_time is None else
+                        int(times.searchsorted(end_time, side="left")))
+            train_end = max(0, test_start - embargo)
+            if train_end < 40 or test_end - test_start < 10:
+                continue
+            cuts[code] = {"train_end": train_end, "test_start": test_start,
+                          "test_end": test_end}
+        if cuts:
+            folds.append({
+                "fold": fold_idx + 1, "test_start": str(start_time),
+                "test_end": str(timeline[end_idx - 1]),
+                "cuts": cuts,
+            })
+    return folds
+
+
+def walk_forward_spec(key: str, dfs: dict, cash: float = 100_000.0,
+                      ctx_map: dict | None = None, max_evals: int = 60,
+                      n_splits: int = 4, initial_train_ratio: float = 0.5,
+                      cost=None) -> dict:
+    """Expanding-window Walk-forward：每窗只用训练段选参，再评估独立测试段。
+
+    注意：当前统计沿用逐标的等额资金研究口径，不等同于共享现金组合净值。
+    """
+    if key not in STRATEGIES:
+        raise ValueError(f"未知策略：{key}")
+    spec = STRATEGIES[key]
+    if not spec.optimizable or spec.kind != "trade":
+        raise ValueError(f"策略 {spec.name} 不支持交易类 Walk-forward")
+    if cash < 1000:
+        raise ValueError("资金需 >= 1000")
+    cost = cost or BOND_COST
+    max_hold = max((int(v) for v in spec.params.get(
+        "max_hold_bars", ParamSpec((1,), 1, "")).values), default=1)
+    folds = _walk_forward_cuts(
+        dfs, n_splits=n_splits, initial_train_ratio=initial_train_ratio,
+        embargo_bars=max_hold)
+    if len(folds) < 2:
+        raise ValueError("有效历史不足：至少需要80个共同时间点，并能形成2个以上测试窗口")
+    combos = _iter_grid(spec, max(10, min(int(max_evals), 120)))
+    results = []
+    for fold in folds:
+        fold_cuts = fold["cuts"]
+        best = None
+        for params in combos:
+            stats_ = _eval_params(spec, dfs, fold_cuts, params,
+                                  ctx_map or {}, cash, cost)
+            score = _score(stats_["train"], spec.min_trades)
+            if best is None or score > best["score"]:
+                best = {"params": params, "score": score, "stats": stats_}
+        if best is None or best["score"] <= -9.0:
+            results.append({
+                "fold": fold["fold"], "test_start": fold["test_start"],
+                "test_end": fold["test_end"], "status": "训练样本不足",
+                "evaluated": len(combos), "train": None, "test": None,
+                "selected_params": None,
+            })
+            continue
+        train, test = best["stats"]["train"], best["stats"]["test"]
+        results.append({
+            "fold": fold["fold"], "test_start": fold["test_start"],
+            "test_end": fold["test_end"],
+            "status": "有样本" if test["n"] else "测试窗无交易",
+            "evaluated": len(combos), "train": train, "test": test,
+            "selected_params": best["params"],
+            "train_score": round(float(best["score"]), 4),
+        })
+    valid_tests = [r["test"] for r in results if r.get("test") and r["test"]["n"]]
+    trade_count = sum(int(x["n"]) for x in valid_tests)
+    weighted_mean = (sum(float(x["mean_ret"] or 0) * int(x["n"])
+                         for x in valid_tests) / trade_count) if trade_count else None
+    fold_returns = [float(x["total_return"]) for x in valid_tests]
+    positive_folds = sum(x > 0 for x in fold_returns)
+    enough = len(valid_tests) >= 3 and trade_count >= max(10, spec.min_trades)
+    verdict = ("多个滚动样本外窗口均有交易；结果仍需更长历史、成本压力和独立组合账户复核"
+               if enough else
+               "滚动样本外证据不足：有效窗口或交易样本不足，不得据此认定策略有效")
+    return {
+        "strategy": key, "name": spec.name, "method": "expanding_window",
+        "initial_train_ratio": float(initial_train_ratio),
+        "n_splits": int(n_splits), "embargo_bars": max_hold,
+        "evaluated_per_fold": len(combos), "folds": results,
+        "oos_summary": {
+            "valid_folds": len(valid_tests), "total_folds": len(results),
+            "trades": trade_count, "weighted_mean_trade_return":
+                None if weighted_mean is None else round(weighted_mean, 5),
+            "positive_folds": positive_folds,
+            "positive_fold_ratio": (round(positive_folds / len(valid_tests), 4)
+                                    if valid_tests else None),
+            "mean_fold_security_return":
+                round(float(np.mean(fold_returns)), 5) if fold_returns else None,
+        },
+        "return_basis": "逐标的等额资金研究代理；不是共享现金组合账户收益",
+        "verdict": verdict, "passed": False,
+    }
 
 
 def _score(stats_: dict, min_trades: int) -> float:
