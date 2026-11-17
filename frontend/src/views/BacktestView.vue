@@ -251,8 +251,8 @@ async function runStrategy() {
 }
 async function runFusion() {
   if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择转债"); return; }
-  if (!fusionTrend.value.length || !fusionMomentum.value.length) {
-    ElMessage.warning("趋势和动量维度至少各选择一项条件");
+  if (!fusionTrend.value.length || !fusionMomentum.value.length || !fusionStock.value.length) {
+    ElMessage.warning("趋势、动量和正股联动维度至少各选择一项条件");
     return;
   }
   const dimensions: Record<string, unknown> = {
@@ -596,8 +596,6 @@ onMounted(async () => {
             <el-checkbox-group v-model="fusionStock">
               <el-checkbox label="stock_bond_aligned_up">正股与转债同步走强</el-checkbox>
               <el-checkbox label="bond_outperforming_stock">转债相对正股走强</el-checkbox>
-              <el-checkbox label="stock_bond_divergence">正股涨、转债跌（背离）</el-checkbox>
-              <el-checkbox label="bond_underperforming_stock">转债明显弱于正股</el-checkbox>
             </el-checkbox-group>
           </el-card>
         </el-col>
