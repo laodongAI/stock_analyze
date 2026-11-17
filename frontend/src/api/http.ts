@@ -10,16 +10,15 @@ export class ApiError extends Error {
   }
 }
 
-// 401 提示去重标志：多个并发轮询同时失效时只弹一次，避免消息轰炸（UX 清单第 6 项）。
+// 401 提示在当前页面生命周期内只显示一次。用户刷新页面会重新访问 / 并取得 Cookie；
+// 不按固定 5 秒解锁，否则后台轮询持续收到 401 时会不断弹窗。
 let auth401Shown = false;
 
-/** 401 统一处理：鉴权 cookie 失效（如 7 天过期/换浏览器）→ 提示刷新页面重新进入。 */
+/** 401 统一处理：鉴权 Cookie 失效时提示刷新入口页重新取得 Cookie。 */
 function notifyUnauthorized() {
   if (auth401Shown) return;
   auth401Shown = true;
   ElMessage.error("登录状态已失效：请刷新页面重新进入系统");
-  // 5 秒后允许再次提示（用户可能已刷新但仍有个别请求竞态失败）
-  window.setTimeout(() => { auth401Shown = false; }, 5000);
 }
 
 async function handle(r: Response): Promise<unknown> {

@@ -151,8 +151,12 @@ def _conn() -> sqlite3.Connection:
     conn = getattr(_local, "conn", None)
     if conn is None:
         conn = sqlite3.connect(DB_PATH, timeout=30)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.executescript("""
+        conn.execute("PRAGMA busy_timeout=30000")
+        # 首次连接的 WAL 模式设置和基础建表也属于初始化临界区；
+        # 仅锁 ALTER TABLE 不够，否则多个线程仍可能在 PRAGMA journal_mode 处相撞。
+        with _schema_migration_lock:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript("""
         CREATE TABLE IF NOT EXISTS universe(
           code TEXT PRIMARY KEY, name TEXT, stock_code TEXT, stock_name TEXT,
           industry TEXT, convert_price REAL, updated_at TEXT);
@@ -210,7 +214,7 @@ def _conn() -> sqlite3.Connection:
           PRIMARY KEY(strategy_id, version));
         CREATE INDEX IF NOT EXISTS idx_fusion_strategy_created
           ON fusion_strategy_version(created_at);
-        """)
+            """)
         # 向后兼容迁移必须串行执行。不能在事务外先检查再 ALTER：
         # 多个首次连接线程可能同时看到列不存在，后执行者会报 duplicate column。
         # BEGIN IMMEDIATE 在检查前取得 SQLite 写锁；其他进程也必须等待本事务提交，
