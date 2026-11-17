@@ -20,7 +20,7 @@ from . import store
 from .bonds import (comparison_last_ok_age, fetch_comparison,
                     record_spot_prices)
 from .log import get_logger
-from .store import is_trading_time
+from .store import is_trading_day, is_trading_time
 
 log = get_logger("market_sync")
 
@@ -70,8 +70,41 @@ class MarketTickSync:
             "last_ts": self.last_ts, "last_rows": n, "total_rows": self.total_rows})
         return n
 
+    def _capture_post_close_selection_snapshots(self, today: str) -> int:
+        """收盘后基于当日/最近交易日已沉淀行情，自动保存四种模式的首次选券快照。"""
+        age = store.snapshot_age("bond_comparison")
+        # 禁止把多日前的本地旧行情贴上今天的日期；节假日沿用最近交易日的市场日期，
+        # 但这里仅在交易日收盘触发。
+        if age is None or age > 36 * 3600:
+            log.warning("收盘选券快照跳过：比价表沉淀不存在或过旧（age=%s）", age)
+            return 0
+        from . import macro
+
+        macro_state = macro.macro_snapshot()
+        if macro_state.get("error"):
+            log.warning("收盘选券快照跳过：宏观状态不可用：%s", macro_state.get("error"))
+            return 0
+        captured_at = datetime.now().isoformat(timespec="seconds")
+        saved = 0
+        for profile in ("adaptive", "value", "defensive", "momentum"):
+            result = macro.select_bonds(top_n=50, macro=macro_state, profile=profile)
+            if result.get("error") or not result.get("rows"):
+                log.warning("收盘选券快照未生成：profile=%s error=%s",
+                            profile, result.get("error", "empty rows"))
+                continue
+            if store.save_selection_snapshot(
+                snapshot_date=today, profile=profile, capture_phase="post_close",
+                captured_at=captured_at, source_as_of=result.get("as_of"),
+                macro=result.get("macro") or macro_state,
+                weights=result.get("weights") or {}, rows=result.get("rows") or [],
+            ):
+                saved += 1
+        log.info("收盘选券快照完成：%s，新增 %d/4 种模式", today, saved)
+        return saved
+
     def _loop(self):
         pruned_day = None
+        selection_captured_day = None
         while True:
             try:
                 if is_trading_time():
@@ -82,7 +115,16 @@ class MarketTickSync:
                                   n, time.time() - started, self.total_rows)
                     time.sleep(SYNC_INTERVAL)
                 else:
-                    today = datetime.now().strftime("%Y-%m-%d")
+                    now = datetime.now()
+                    today = now.strftime("%Y-%m-%d")
+                    if (selection_captured_day != today and is_trading_day(now.date())
+                            and now.hour * 100 + now.minute >= 1500):
+                        # 每个交易日只尝试一次；无新鲜行情时明确跳过，不用旧行情补造。
+                        selection_captured_day = today
+                        try:
+                            self._capture_post_close_selection_snapshots(today)
+                        except Exception:
+                            log.exception("收盘选券快照自动保存失败")
                     if pruned_day != today:
                         pruned_day = today
                         deleted = store.prune_market_tick()
