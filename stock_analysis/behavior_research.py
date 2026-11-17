@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 from datetime import datetime
 from typing import Any
 
@@ -21,6 +22,13 @@ from .indicators import kdj, macd
 PROFILE_VERSION = 1
 DISCOVERY_VERSION = 1
 DEFAULT_FORWARD_BARS = (3, 6)
+_scan_lock = threading.Lock()
+_scan_thread: threading.Thread | None = None
+_scan_state = {
+    "running": False, "phase": "idle", "total": 0, "processed": 0,
+    "candidate_count": 0, "error_count": 0, "offset": 0,
+    "last_batch": [], "started_at": None, "finished_at": None, "error": None,
+}
 
 
 def _finite(value: Any) -> float | None:
@@ -438,5 +446,80 @@ def research_status() -> dict:
         "coverage_ratio": round(profiled / total, 4) if total else 0.0,
         "auto_validation": False,
         "auto_strategy_change": False,
+        "scan": scan_progress(),
         "data_source": "local_sqlite_only",
     }
+
+
+
+def start_universe_scan(batch_size: int = 100) -> dict:
+    """启动后台全市场扫描；重复点击不会并发启动第二个扫描器。"""
+    global _scan_thread
+    batch_size = max(10, min(int(batch_size), 200))
+    with _scan_lock:
+        if _scan_state["running"]:
+            return {"started": False, "reason": "already_running", "scan": dict(_scan_state)}
+        _scan_state.update({
+            "running": True, "phase": "scanning", "total": 0, "processed": 0,
+            "candidate_count": 0, "error_count": 0, "offset": 0,
+            "last_batch": [], "started_at": datetime.now().isoformat(timespec="seconds"),
+            "finished_at": None, "error": None,
+        })
+
+        def worker():
+            try:
+                first = scan_bond_universe(limit=batch_size, offset=0)
+                with _scan_lock:
+                    _scan_state["total"] = first["total_with_5m_data"]
+                    _scan_state["processed"] += first["scanned_count"] + first["insufficient_count"] + first["error_count"]
+                    _scan_state["candidate_count"] += first["candidate_count"]
+                    _scan_state["error_count"] += first["error_count"]
+                    _scan_state["offset"] = first["next_offset"] or first["total_with_5m_data"]
+                    _scan_state["last_batch"] = first["scanned"][-20:]
+                next_offset = first["next_offset"]
+                while next_offset is not None:
+                    result = scan_bond_universe(limit=batch_size, offset=next_offset)
+                    with _scan_lock:
+                        _scan_state["processed"] += (
+                            result["scanned_count"] + result["insufficient_count"] + result["error_count"]
+                        )
+                        _scan_state["candidate_count"] += result["candidate_count"]
+                        _scan_state["error_count"] += result["error_count"]
+                        _scan_state["offset"] = result["next_offset"] or result["total_with_5m_data"]
+                        _scan_state["last_batch"] = result["scanned"][-20:]
+                    next_offset = result["next_offset"]
+                with _scan_lock:
+                    _scan_state["running"] = False
+                    _scan_state["phase"] = "completed"
+                    _scan_state["finished_at"] = datetime.now().isoformat(timespec="seconds")
+            except Exception as exc:
+                with _scan_lock:
+                    _scan_state["running"] = False
+                    _scan_state["phase"] = "failed"
+                    _scan_state["error"] = str(exc)[:500]
+                    _scan_state["finished_at"] = datetime.now().isoformat(timespec="seconds")
+
+        _scan_thread = threading.Thread(target=worker, name="bond-behavior-research", daemon=True)
+        _scan_thread.start()
+        return {"started": True, "scan": dict(_scan_state)}
+
+
+def scan_progress() -> dict:
+    with _scan_lock:
+        return dict(_scan_state)
+
+
+def list_research_candidates(limit: int = 100) -> list[dict]:
+    _ensure_tables()
+    limit = max(1, min(int(limit), 500))
+    rows = store.connect().execute(
+        """SELECT code,pattern_key,sample_count,win_rate,mean_return_3,mean_return_6,
+                  mean_max_drawdown,source_as_of,status
+           FROM behavior_discovery_candidate
+           ORDER BY discovered_at DESC,sample_count DESC LIMIT ?""", (limit,)
+    ).fetchall()
+    return [{
+        "code": r[0], "pattern_key": r[1], "sample_count": r[2],
+        "win_rate": r[3], "mean_return_3": r[4], "mean_return_6": r[5],
+        "mean_max_drawdown": r[6], "source_as_of": r[7], "status": r[8],
+    } for r in rows]
