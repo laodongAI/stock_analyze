@@ -40,9 +40,11 @@ def backtest(body: dict = Body(...)):
         base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
         # 前端历史版本曾以百分数 2 表示 2%；引擎统一使用小数 0.02。
         stop_loss = float(body.get("stop_loss", base.stop_loss))
-        if 1 < stop_loss <= 50:
+        if 1 <= stop_loss <= 50:
             stop_loss /= 100.0
         take_profit = float(body.get("take_profit", 0))
+        if 1 < take_profit <= 100:
+            take_profit /= 100.0
         vol_mult = float(body.get("vol_mult", base.vol_mult))
         breakout_window = int(body.get("breakout_window", base.breakout_window))
         if not 0 < stop_loss <= 0.5:
@@ -55,7 +57,11 @@ def backtest(body: dict = Body(...)):
                     vol_mult=vol_mult, breakout_window=breakout_window)
         market_mode = body.get("market_mode", "any")
         entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
+        if market_mode not in ("any", "both", "off") or entry_mode not in ("breakout", "turn"):
+            return err("市场过滤或入场模式参数不合法")
         cash = float(body.get("cash", 100000))
+        if not 1000 <= cash <= 100_000_000:
+            return err("回测资金需在 1000~1亿元之间")
         if period == "daily":
             df = fetch_bond_daily(code)
             bpy = 252
@@ -239,11 +245,20 @@ def backtest_portfolio(body: dict = Body(...)):
         if period not in QUAD_PERIODS:
             return err(f"不支持的周期 {period}")
         base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
-        p = replace(base,
-                    stop_loss=float(body.get("stop_loss", base.stop_loss)),
-                    take_profit=float(body.get("take_profit", 0)),
-                    vol_mult=float(body.get("vol_mult", base.vol_mult)),
-                    breakout_window=int(body.get("breakout_window", base.breakout_window)))
+        stop_loss = float(body.get("stop_loss", base.stop_loss))
+        if 1 <= stop_loss <= 50:
+            stop_loss /= 100.0
+        take_profit = float(body.get("take_profit", 0))
+        if 1 < take_profit <= 100:
+            take_profit /= 100.0
+        vol_mult = float(body.get("vol_mult", base.vol_mult))
+        breakout_window = int(body.get("breakout_window", base.breakout_window))
+        if not 0 < stop_loss <= 0.5 or not 0 <= take_profit <= 1:
+            return err("止损需在 0~50%、止盈需在 0~100% 之间")
+        if not 0 < vol_mult <= 10 or not 2 <= breakout_window <= 250:
+            return err("成交量倍数或突破窗口参数超出有效范围")
+        p = replace(base, stop_loss=stop_loss, take_profit=take_profit,
+                    vol_mult=vol_mult, breakout_window=breakout_window)
         market_mode = body.get("market_mode", "any")
         entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
         cash = float(body.get("cash", 100000))
