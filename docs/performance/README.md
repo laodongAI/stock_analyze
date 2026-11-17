@@ -108,7 +108,7 @@ Remove-Item Env:ENABLE_INCREMENTAL_CHART_INDICATORS -ErrorAction SilentlyContinu
 
 `/api/ops/performance` 返回：
 
-- `performance.metrics`：最近最多 512 次样本的 count、errors、avg、P50、P95、max。
+- `performance.metrics`：最近最多 512 次样本的 count、errors、avg、P50、P95、max。涵盖 `market.fetch_*`、`db.load_*` / `db.merge_*` / `db.append_market_tick`、`indicator.*`、`chart.*` 和 `api:/api/...`。API 路由耗时包括 FastAPI 响应构造/JSON 序列化，不包含浏览器接收后的绘制时间。
 - `performance.gauges`：浏览器堆内存等数值型观测量。
 - `indicator_cache`：原有内容指纹缓存命中/未命中。
 - `incremental_indicators`：增量计算路径命中、追加、末根替换和全量回退次数。
