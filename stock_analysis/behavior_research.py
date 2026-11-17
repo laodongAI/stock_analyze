@@ -149,10 +149,12 @@ def extract_intraday_features(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         "kdj_oversold_ratio": _finite((bars["kdj_j"] < 20).mean()),
         "daily_mean_return": _finite(valid["day_return"].mean()),
         "daily_mean_range_pct": _finite(valid["day_range_pct"].mean()),
-        "opening_gap_fade_rate": _finite((
-            (daily["opening_gap_pct"] > 0.01) &
-            (daily["intraday_reversal"] < -0.003)
-        ).sum() / max(1, (daily["opening_gap_pct"] > 0.01).sum())),
+        "opening_gap_fade_rate": (
+            _finite(((daily["opening_gap_pct"] > 0.01) &
+                     (daily["intraday_reversal"] < -0.003)).sum() /
+                    (daily["opening_gap_pct"] > 0.01).sum())
+            if (daily["opening_gap_pct"] > 0.01).sum() else None
+        ),
         "session_profile": [
             {k: (str(v) if isinstance(v, (np.generic,)) else _finite(v) if isinstance(v, (float, int)) else v)
              for k, v in row.items()}
@@ -175,7 +177,10 @@ def _forward_metrics(bars: pd.DataFrame, signal_indices: list[int]) -> dict:
         ret3 = float(future3.iloc[-1]["close"] / entry - 1)
         ret6 = float(future6.iloc[-1]["close"] / entry - 1)
         adverse = float(future6["low"].min() / entry - 1)
-        samples.append({"return_3": ret3, "return_6": ret6, "max_adverse_6": adverse})
+        samples.append({
+            "signal_time": str(bars.iloc[idx]["datetime"]),
+            "return_3": ret3, "return_6": ret6, "max_adverse_6": adverse,
+        })
     if not samples:
         return {"sample_count": 0}
     df = pd.DataFrame(samples)
@@ -189,6 +194,7 @@ def _forward_metrics(bars: pd.DataFrame, signal_indices: list[int]) -> dict:
         "mean_max_drawdown": _finite(df["max_adverse_6"].mean()),
         "gross_only": True,
         "cost_model_included": False,
+        "events": samples,
     }
 
 
