@@ -72,6 +72,15 @@ CREATE TABLE IF NOT EXISTS fusion_paper_no_fill (
   UNIQUE(order_id, bar_at, reason),
   FOREIGN KEY(order_id) REFERENCES fusion_paper_order(order_id)
 );
+CREATE TABLE IF NOT EXISTS fusion_paper_degradation_alert (
+  alert_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
+  market_regime TEXT NOT NULL, variant_key TEXT NOT NULL, code TEXT NOT NULL,
+  window_start TEXT NOT NULL, window_end TEXT NOT NULL, sample_count INTEGER NOT NULL,
+  metric TEXT NOT NULL, observed_value REAL NOT NULL, baseline_value REAL NOT NULL,
+  confidence_lower REAL, confidence_upper REAL, reason TEXT NOT NULL,
+  evaluated_at TEXT NOT NULL,
+  UNIQUE(strategy_id,strategy_version,market_regime,variant_key,code,window_end,metric)
+);
 """
 
 
