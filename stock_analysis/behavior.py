@@ -369,3 +369,30 @@ def adapt_strategy(
         "requires_backtest": True,
         "execution_allowed": False,
     }
+
+
+def registry_payload(rules: Sequence[RuleSpec] | None = None) -> dict:
+    """面向 API/前端的规律定义，不包含个券历史统计或实时行情。"""
+    from dataclasses import asdict
+
+    items = []
+    for rule in (rules if rules is not None else BUILTIN_RULES):
+        item = asdict(rule)
+        item["conditions"] = [asdict(condition) for condition in rule.conditions]
+        item["parameter_overrides"] = dict(rule.parameter_overrides)
+        items.append(item)
+    return {
+        "rules": items,
+        "summary": {
+            "total": len(items),
+            "research": sum(item["status"] == "research" for item in items),
+            "validated": sum(item["status"] == "validated" for item in items),
+            "deprecated": sum(item["status"] == "deprecated" for item in items),
+        },
+        "capabilities": {
+            "history_profile": False,
+            "realtime_matching": False,
+            "automatic_parameter_changes": False,
+            "order_execution": False,
+        },
+    }
