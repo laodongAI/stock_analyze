@@ -1233,6 +1233,18 @@ def strategy_fusion_paper_position_close(body: dict = Body(...)):
         return err("模拟平仓失败", 500)
 
 
+@bp.get("/api/strategy/fusion/paper/degradation-alerts")
+def strategy_fusion_paper_degradation_alerts(
+    strategy_id: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    try:
+        return fusion_paper_engine.list_paper_degradation_alerts(strategy_id, limit)
+    except Exception:
+        log.exception("模拟策略退化告警查询失败")
+        return err("模拟策略退化告警查询失败", 500)
+
+
 @bp.get("/api/strategy/fusion/paper/positions")
 def strategy_fusion_paper_positions(strategy_id: str | None = Query(default=None)):
     try:
