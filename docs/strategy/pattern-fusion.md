@@ -329,7 +329,11 @@ store.validate_minute_volume_metadata() 是统一校验入口。当前模拟填�
 
 ### 11.4 后台生命周期
 
-FusionPaperEngine 与行情同步器提供幂等启动、停止等待、线程退出状态和停止后重启能力。FastAPI shutdown 会调用统一停止入口。当前 stop_background_services() 已停止模拟扫描、全市场行情同步和 WAL 维护线程；条款、自我优化、T+0、预警和交易止损等旧后台线程仍需补齐 stop 接口，因此整个旧后台服务集合的完整可停止生命周期尚未完成，不得将当前状态描述为全部后台线程都可优雅停止。
+FusionPaperEngine、全市场行情同步、条款/转债档案/行业同步、自我优化、T+0、AlertEngine 预警巡检、真实持仓止损提醒和 WAL checkpoint 均已提供协作式停止等待与停止后重启入口。周期等待使用可唤醒 Event.wait，避免 stop 后仍需等待完整休眠周期。线程启动采用幂等检查；stop 超时返回 false，不伪报已停止。
+
+server.state.stop_background_services() 统一停止并返回各线程停止结果及 all_stopped。若任一线程超时，服务管理状态保留为 started，允许再次 stop，不允许误判为已全部关闭。启动中途失败时会回滚本轮可控服务。单次行情同步、条款/档案网络请求和正在执行的策略复盘属于不可中断工作单元，停止请求会等待当前工作单元结束；超过 timeout 时明确报告未停止。
+
+calendar refresh 是一次性后台任务，不纳入常驻线程状态；手动触发的 alert scan async 任务仍需后续纳入统一任务池跟踪。
 
 ### 11.5 下一根Bar模拟撮合（首版）
 
