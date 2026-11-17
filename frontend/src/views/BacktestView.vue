@@ -61,6 +61,14 @@ interface StrategyRunResult {
   trades?: { code?: string; entry_time?: string; exit_time?: string;
              pnl?: number; ret?: number; reason?: string }[];
 }
+interface SavedFusionStrategy {
+  strategy_id: string; version: number; name: string; description: string;
+  config: Record<string, unknown>; execution: Record<string, unknown>; updated_at: string;
+}
+interface FusionPortfolioResult extends PortfolioResult {
+  strategy: string; strategy_id: string; strategy_version: number;
+  codes: string[]; skipped: string[]; execution: Record<string, unknown>; note: string;
+}
 interface FusionResult {
   strategy: string; code: string; bars: number; signal_count: number;
   stock_linkage_available: boolean; stock_linkage_match_ratio: number; data_range: string[]; note: string;
@@ -105,6 +113,16 @@ const fusionVolatility = ref<string[]>(["range_expand"]);
 const fusionMaxHold = ref(12);
 const fusionStopLoss = ref(2);
 const fusionTakeProfit = ref(3);
+const fusionStrategyName = ref("趋势动量正股共振");
+const fusionStrategyDescription = ref("趋势、动量与正股联动确认，成交量和波动作为辅助评分");
+const savedFusionStrategies = ref<SavedFusionStrategy[]>([]);
+const selectedFusionStrategyId = ref("");
+const fusionPortfolioCodes = ref<string[]>([]);
+const fusionPortfolioResult = ref<FusionPortfolioResult | null>(null);
+const fusionPortfolioCash = ref(100000);
+const fusionPortfolioMaxPositions = ref(5);
+const fusionPortfolioMaxPositionPct = ref(20);
+const fusionPortfolioMaxExposurePct = ref(95);
 
 const portfolioCodes = ref("");
 const portfolioPeriod = ref("daily");
@@ -250,19 +268,13 @@ async function runStrategy() {
     strategyResult.value = null;
   } finally { running.value = false; }
 }
-async function runFusion() {
-  if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请先选择转债"); return; }
-  if (!fusionTrend.value.length || !fusionMomentum.value.length || !fusionStock.value.length) {
-    ElMessage.warning("趋势、动量和正股联动维度至少各选择一项条件");
-    return;
-  }
+function currentFusionConfig() {
   const dimensions: Record<string, unknown> = {
     trend: fusionTrend.value,
     momentum: { mode: "any", conditions: fusionMomentum.value },
+    stock_linkage: { mode: "any", conditions: fusionStock.value },
   };
-  const weights: Record<string, number> = { trend: 0.4, momentum: 0.4 };
-  dimensions.stock_linkage = { mode: "any", conditions: fusionStock.value };
-  weights.stock_linkage = 0.3;
+  const weights: Record<string, number> = { trend: 0.4, momentum: 0.4, stock_linkage: 0.3 };
   if (fusionVolume.value.length) {
     dimensions.volume = { mode: "any", conditions: fusionVolume.value };
     weights.volume = 0.1;
@@ -271,17 +283,82 @@ async function runFusion() {
     dimensions.volatility = { mode: "any", conditions: fusionVolatility.value };
     weights.volatility = 0.05;
   }
+  return {
+    dimensions, required_dimensions: ["trend", "momentum", "stock_linkage"],
+    weights, min_score: 0.85,
+    exit: { mode: "any", conditions: ["macd_bear", "ma20_falling"] },
+  };
+}
+async function loadFusionDefinitions() {
+  try {
+    const data = await apiGet<{ strategies: SavedFusionStrategy[] }>("/api/strategy/fusion/definitions");
+    savedFusionStrategies.value = data.strategies || [];
+  } catch { /* 首次部署时策略列表为空，不阻断其它回测功能 */ }
+}
+async function saveFusionDefinition() {
+  if (!fusionStrategyName.value.trim()) { ElMessage.warning("请输入策略名称"); return; }
+  if (!fusionTrend.value.length || !fusionMomentum.value.length || !fusionStock.value.length) {
+    ElMessage.warning("趋势、动量和正股联动维度至少各选择一项条件");
+    return;
+  }
+  running.value = true;
+  try {
+    const saved = await apiPost<{ strategy_id: string; version: number; name: string }>(
+      "/api/strategy/fusion/save", {
+        strategy_id: selectedFusionStrategyId.value || undefined,
+        name: fusionStrategyName.value.trim(),
+        description: fusionStrategyDescription.value,
+        config: currentFusionConfig(),
+        execution: {
+          cash: fusionPortfolioCash.value,
+          stop_loss: fusionStopLoss.value / 100,
+          take_profit: fusionTakeProfit.value / 100,
+          max_hold_bars: fusionMaxHold.value,
+          intraday_only: true,
+        },
+      });
+    selectedFusionStrategyId.value = saved.strategy_id;
+    ElMessage.success("策略已保存为 V" + saved.version);
+    await loadFusionDefinitions();
+  } catch (error) {
+    ElMessage.error((error as Error).message || "保存融合策略失败");
+  } finally { running.value = false; }
+}
+async function runFusionPortfolio() {
+  const codes = [...new Set(fusionPortfolioCodes.value)];
+  if (!selectedFusionStrategyId.value) { ElMessage.warning("请先保存融合策略"); return; }
+  if (codes.length < 2 || codes.length > 10) {
+    ElMessage.warning("组合回测请选择2~10只可转债"); return;
+  }
+  running.value = true;
+  try {
+    fusionPortfolioResult.value = await apiPost<FusionPortfolioResult>(
+      "/api/strategy/fusion/portfolio/run", {
+        strategy_id: selectedFusionStrategyId.value,
+        codes, cash: fusionPortfolioCash.value,
+        max_positions: fusionPortfolioMaxPositions.value,
+        max_position_pct: fusionPortfolioMaxPositionPct.value / 100,
+        max_total_exposure: fusionPortfolioMaxExposurePct.value / 100,
+      });
+  } catch (error) {
+    ElMessage.error((error as Error).message || "融合组合回测失败");
+    fusionPortfolioResult.value = null;
+  } finally { running.value = false; }
+}
+
+async function runFusion() {
+  if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请先选择转债"); return; }
+  if (!fusionTrend.value.length || !fusionMomentum.value.length || !fusionStock.value.length) {
+    ElMessage.warning("趋势、动量和正股联动维度至少各选择一项条件");
+    return;
+  }
   running.value = true;
   try {
     fusionResult.value = await apiPost<FusionResult>("/api/strategy/fusion/run", {
       code: code.value, cash: 100000, max_hold_bars: fusionMaxHold.value,
       intraday_only: true, stop_loss: fusionStopLoss.value / 100,
       take_profit: fusionTakeProfit.value / 100,
-      config: {
-        dimensions, required_dimensions: ["trend", "momentum", "stock_linkage"],
-        weights, min_score: 0.85,
-        exit: { mode: "any", conditions: ["macd_bear", "ma20_falling"] },
-      },
+      config: currentFusionConfig(),
     });
     strategyResult.value = null;
     optimizeResult.value = null;
@@ -340,7 +417,7 @@ onMounted(async () => {
   if (!market.bonds.length) {
     try { await market.loadBonds(); } catch { /* 行情列表不可用时仍可手工载入自选代码 */ }
   }
-  await loadStrategies();
+  await Promise.all([loadStrategies(), loadFusionDefinitions()]);
 });
 </script>
 
@@ -622,6 +699,61 @@ onMounted(async () => {
           </el-card>
         </el-col>
       </el-row>
+      <el-card shadow="never" style="margin-bottom:10px">
+        <template #header>保存策略与多转债组合验证</template>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px">
+          <el-input v-model="fusionStrategyName" placeholder="策略名称" style="width:220px" />
+          <el-input v-model="fusionStrategyDescription" placeholder="策略说明" style="width:360px" />
+          <el-select v-model="selectedFusionStrategyId" clearable filterable placeholder="选择已保存策略" style="width:280px">
+            <el-option v-for="item in savedFusionStrategies" :key="item.strategy_id"
+              :value="item.strategy_id" :label="item.name + ' · V' + item.version" />
+          </el-select>
+          <el-button type="primary" :loading="running" @click="saveFusionDefinition">保存新版本</el-button>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+          <el-select v-model="fusionPortfolioCodes" multiple filterable clearable
+            :multiple-limit="10" collapse-tags placeholder="选择2~10只转债进行共享资金组合回测"
+            style="min-width:420px" :loading="market.loading">
+            <el-option v-for="bond in strategyBondOptions" :key="bond.code"
+              :value="bond.code" :label="bond.name + ' · ' + bond.code" />
+          </el-select>
+          <span class="hint">资金</span><el-input-number v-model="fusionPortfolioCash" :min="1000" :max="100000000" :step="10000" />
+          <span class="hint">最大持仓数</span><el-input-number v-model="fusionPortfolioMaxPositions" :min="1" :max="10" />
+          <span class="hint">单券仓位%</span><el-input-number v-model="fusionPortfolioMaxPositionPct" :min="1" :max="100" />
+          <span class="hint">总仓位%</span><el-input-number v-model="fusionPortfolioMaxExposurePct" :min="10" :max="100" />
+          <el-button type="success" :loading="running" @click="runFusionPortfolio">运行共享资金组合回测</el-button>
+        </div>
+      </el-card>
+      <template v-if="fusionPortfolioResult">
+        <h4>多转债组合结果：{{ fusionPortfolioResult.strategy }} · V{{ fusionPortfolioResult.strategy_version }}</h4>
+        <el-alert type="info" :closable="false" style="margin-bottom:8px"
+          :title="fusionPortfolioResult.note + '；参与标的：' + fusionPortfolioResult.codes.join('、') + (fusionPortfolioResult.skipped.length ? '；跳过：' + fusionPortfolioResult.skipped.join('；') : '')" />
+        <el-row :gutter="12" style="margin-bottom:8px">
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">组合收益</div><div class="value">{{ pct(fusionPortfolioResult.metrics.total_return) }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">最大回撤</div><div class="value">{{ pct(fusionPortfolioResult.metrics.max_drawdown) }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">夏普</div><div class="value">{{ fusionPortfolioResult.metrics.sharpe }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">交易 / 胜率</div><div class="value">{{ fusionPortfolioResult.metrics.trades }} / {{ pct(fusionPortfolioResult.metrics.win_rate) }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">盈利因子</div><div class="value">{{ fusionPortfolioResult.metrics.profit_factor ?? "-" }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">拒绝入场</div><div class="value">{{ fusionPortfolioResult.account?.rejected_entries ?? 0 }}</div></el-card></el-col>
+        </el-row>
+        <h4>各转债贡献</h4>
+        <el-table :data="fusionPortfolioResult.per_bond" size="small">
+          <el-table-column prop="code" label="转债代码" width="110" />
+          <el-table-column label="已实现收益" width="120"><template #default="{ row }">{{ pct(row.total_return) }}</template></el-table-column>
+          <el-table-column prop="trades" label="交易次数" width="100" />
+          <el-table-column label="胜率" width="100"><template #default="{ row }">{{ pct(row.win_rate) }}</template></el-table-column>
+          <el-table-column prop="realized_pnl" label="已实现盈亏(元)" />
+        </el-table>
+        <h4>组合交易明细</h4>
+        <el-table :data="fusionPortfolioResult.trades" size="small" max-height="280">
+          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column prop="entry_time" label="买入时间" min-width="150" />
+          <el-table-column prop="exit_time" label="卖出时间" min-width="150" />
+          <el-table-column prop="pnl" label="盈亏(元)" width="110" />
+          <el-table-column prop="ret" label="收益率" width="100"><template #default="{ row }">{{ pct(Number(row.ret)) }}</template></el-table-column>
+          <el-table-column prop="reason" label="退出原因" min-width="110" />
+        </el-table>
+      </template>
       <template v-if="fusionResult">
         <el-row :gutter="12" style="margin-bottom:8px">
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">策略收益</div><div class="value" :class="fusionResult.metrics.total_return >= 0 ? 'pct-up' : 'pct-down'">{{ pct(fusionResult.metrics.total_return) }}</div></el-card></el-col>
