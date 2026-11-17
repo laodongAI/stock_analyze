@@ -337,12 +337,13 @@ def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypat
     assert second["position_status"] == "closed"
     assert second["remaining_position_quantity"] == 0
     closed = connection.execute(
-        "SELECT status,exit_quantity,realized_pnl FROM fusion_paper_position WHERE position_id=?",
+        "SELECT status,exit_quantity,realized_pnl,exit_price FROM fusion_paper_position WHERE position_id=?",
         (entry["position_id"],)
     ).fetchone()
     assert closed[0] == "closed"
     assert closed[1] == 20
     assert closed[2] == pytest.approx(44.98)
+    assert closed[3] == pytest.approx(102.449)
     assert connection.execute(
         "SELECT COUNT(*) FROM fusion_paper_event WHERE event_type='exit'"
     ).fetchone()[0] == 2
