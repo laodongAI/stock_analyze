@@ -8,8 +8,8 @@ def _bars(code: str) -> pd.DataFrame:
     return pd.DataFrame({
         "date": dates,
         "open": [100.0] * 5,
-        "high": [101.0] * 5,
-        "low": [99.0] * 5,
+        "high": [101.0, 102.0, 103.0, 102.0, 104.0],
+        "low": [99.0, 100.0, 101.0, 100.0, 102.0],
         "close": [100.0, 101.0, 102.0, 101.0, 103.0],
         "volume": [1000.0] * 5,
         "code": [code] * 5,
