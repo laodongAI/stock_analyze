@@ -57,6 +57,8 @@ def _ensure_tables() -> None:
       status TEXT NOT NULL, evidence_json TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_behavior_candidate_code
       ON behavior_discovery_candidate(code,pattern_key,discovered_at);
+    CREATE INDEX IF NOT EXISTS idx_tick_stock_ts
+      ON market_tick(stock_code,ts);
     """)
 
 
@@ -346,30 +348,104 @@ def _save_results(code: str, summary: dict, candidates: list[dict]) -> None:
             )
 
 
+def _ticks_to_bars(code: str, price_column: str = "price") -> pd.DataFrame:
+    """将全市场10秒tick快照因果聚合为5分钟bar；成交量使用日内累计量差分。"""
+    if price_column == "price":
+        query = "SELECT ts,price,volume FROM market_tick WHERE code=? ORDER BY ts"
+        raw = pd.read_sql_query(query, store.connect(), params=(code,))
+    else:
+        query = """SELECT ts,AVG(stock_price) AS price,NULL AS volume
+                   FROM market_tick WHERE stock_code=? AND stock_price IS NOT NULL
+                   GROUP BY ts ORDER BY ts"""
+        raw = pd.read_sql_query(query, store.connect(), params=(code,))
+    if raw.empty:
+        return pd.DataFrame()
+    raw["datetime"] = pd.to_datetime(raw["ts"], errors="coerce")
+    raw["price"] = pd.to_numeric(raw["price"], errors="coerce")
+    raw = raw.dropna(subset=["datetime", "price"])
+    raw = raw[raw["price"] > 0].sort_values("datetime")
+    if raw.empty:
+        return pd.DataFrame()
+    raw["trade_date"] = raw["datetime"].dt.date.astype(str)
+    if "volume" in raw and raw["volume"].notna().any():
+        raw["volume"] = pd.to_numeric(raw["volume"], errors="coerce")
+        raw["volume_delta"] = raw.groupby("trade_date")["volume"].diff()
+        first = raw.groupby("trade_date").cumcount() == 0
+        raw.loc[first, "volume_delta"] = raw.loc[first, "volume"].clip(lower=0)
+        raw["volume_delta"] = raw["volume_delta"].clip(lower=0).fillna(0)
+    else:
+        raw["volume_delta"] = 0.0
+    minute = raw["datetime"].dt.hour * 60 + raw["datetime"].dt.minute
+    raw = raw[(minute >= 570) & (((minute <= 690)) | ((minute >= 780) & (minute <= 900)))]
+    if raw.empty:
+        return pd.DataFrame()
+    raw["bucket"] = raw["datetime"].dt.floor("5min")
+    bars = raw.groupby("bucket", sort=True).agg(
+        open=("price", "first"), high=("price", "max"), low=("price", "min"),
+        close=("price", "last"), volume=("volume_delta", "sum")
+    ).reset_index().rename(columns={"bucket": "datetime"})
+    bars["date"] = bars["datetime"].dt.normalize()
+    return bars
+
+
+def _load_research_bars(code: str) -> tuple[pd.DataFrame, str]:
+    """合并本地精确5分钟bar与全市场tick重采样数据，精确bar优先。"""
+    minute = store.load_minute("bond", code, "5")
+    ticks = _ticks_to_bars(code)
+    if minute.empty:
+        return ticks, "market_tick_derived_5m"
+    if ticks.empty:
+        return minute, "minute_bar_5m"
+    merged = pd.concat([ticks, minute], ignore_index=True)
+    merged = merged.sort_values("datetime").drop_duplicates("datetime", keep="last")
+    return merged.reset_index(drop=True), "minute_bar_plus_market_tick"
+
+
+def _load_stock_research_bars(stock_code: str) -> pd.DataFrame:
+    if not stock_code:
+        return pd.DataFrame()
+    minute = store.load_minute("stock", stock_code, "5")
+    if len(minute) >= 30:
+        return minute
+    ticks = _ticks_to_bars(stock_code, price_column="stock_price")
+    if minute.empty:
+        return ticks
+    if ticks.empty:
+        return minute
+    merged = pd.concat([ticks, minute], ignore_index=True)
+    return merged.sort_values("datetime").drop_duplicates("datetime", keep="last").reset_index(drop=True)
+
+
 def scan_bond_universe(limit: int = 100, offset: int = 0) -> dict:
-    """扫描已有5分钟历史数据的转债；不主动抓取行情，支持分页逐批完成全市场。"""
+    """扫描 universe 全部在市转债；优先分钟bar，缺失时从全市场tick重建5分钟bar。"""
     limit = max(1, min(int(limit), 300))
     offset = max(0, int(offset))
     conn = store.connect()
     rows = conn.execute(
-        """SELECT DISTINCT m.code, COALESCE(u.name, '') AS name,
-                  COALESCE(u.stock_code, '') AS stock_code
-           FROM minute_bar m LEFT JOIN universe u ON u.code=m.code
-           WHERE m.asset='bond' AND m.period='5'
-           ORDER BY m.code LIMIT ? OFFSET ?""", (limit, offset)
+        """SELECT code, COALESCE(name, '') AS name,
+                  COALESCE(stock_code, '') AS stock_code
+           FROM universe ORDER BY code LIMIT ? OFFSET ?""", (limit, offset)
     ).fetchall()
-    total = conn.execute(
-        "SELECT COUNT(DISTINCT code) FROM minute_bar WHERE asset='bond' AND period='5'"
+    total = conn.execute("SELECT COUNT(*) FROM universe").fetchone()[0]
+    available = conn.execute(
+        """SELECT COUNT(DISTINCT code) FROM (
+             SELECT code FROM minute_bar WHERE asset='bond' AND period='5'
+             UNION SELECT code FROM market_tick WHERE price IS NOT NULL
+           )"""
     ).fetchone()[0]
     scanned, insufficient, errors, candidate_total = [], [], [], 0
     for code, name, stock_code in rows:
         try:
-            bars = store.load_minute("bond", code, "5")
+            bars, source = _load_research_bars(code)
             prepared, summary = extract_intraday_features(bars)
             if not summary["available"]:
-                insufficient.append({"code": code, "name": name, "bars": summary.get("bars", 0)})
+                insufficient.append({
+                    "code": code, "name": name, "bars": summary.get("bars", 0),
+                    "source": source,
+                })
                 continue
-            stock_bars = store.load_minute("stock", stock_code, "5") if stock_code else None
+            summary["source"] = source
+            stock_bars = _load_stock_research_bars(stock_code)
             candidates = discover_bond_patterns(code, prepared, stock_bars)
             _save_results(code, summary, candidates)
             candidate_total += len(candidates)
@@ -377,12 +453,14 @@ def scan_bond_universe(limit: int = 100, offset: int = 0) -> dict:
                 "code": code, "name": name, "bars": summary["bars"],
                 "trading_days": summary["trading_days"],
                 "source_as_of": summary["source_as_of"],
+                "source": source,
                 "candidate_count": len(candidates),
             })
         except Exception as exc:
             errors.append({"code": code, "error": str(exc)[:300]})
     return {
-        "total_with_5m_data": int(total),
+        "total_universe_bonds": int(total),
+        "total_with_5m_data": int(available),
         "offset": offset,
         "requested": limit,
         "next_offset": offset + len(rows) if offset + len(rows) < total else None,
@@ -393,9 +471,8 @@ def scan_bond_universe(limit: int = 100, offset: int = 0) -> dict:
         "scanned": scanned,
         "insufficient": insufficient,
         "errors": errors,
-        "note": "只扫描本地已沉淀的5分钟数据；没有分钟历史的转债不会被伪造为已扫描。候选规律均为research，收益为毛收益且不含费用滑点。",
+        "note": "扫描universe全部转债；优先使用本地5分钟bar，缺失时将全市场10秒tick按日内累计成交量差分重建5分钟bar。数据不足者明确列出。候选均为research，收益为毛收益且不含费用滑点。",
     }
-
 
 def get_bond_behavior(code: str) -> dict:
     _ensure_tables()
@@ -429,8 +506,12 @@ def get_bond_behavior(code: str) -> dict:
 def research_status() -> dict:
     _ensure_tables()
     conn = store.connect()
-    total = conn.execute(
-        "SELECT COUNT(DISTINCT code) FROM minute_bar WHERE asset='bond' AND period='5'"
+    total = conn.execute("SELECT COUNT(*) FROM universe").fetchone()[0]
+    available = conn.execute(
+        """SELECT COUNT(DISTINCT code) FROM (
+             SELECT code FROM minute_bar WHERE asset='bond' AND period='5'
+             UNION SELECT code FROM market_tick WHERE price IS NOT NULL
+           )"""
     ).fetchone()[0]
     profiled = conn.execute(
         "SELECT COUNT(DISTINCT code) FROM behavior_profile_snapshot WHERE timeframe='5'"
@@ -440,7 +521,8 @@ def research_status() -> dict:
     ).fetchone()[0]
     return {
         "timeframe": "5",
-        "total_with_5m_data": int(total),
+        "total_universe_bonds": int(total),
+        "total_with_5m_data": int(available),
         "profiled_bonds": int(profiled),
         "research_candidates": int(candidates),
         "coverage_ratio": round(profiled / total, 4) if total else 0.0,
