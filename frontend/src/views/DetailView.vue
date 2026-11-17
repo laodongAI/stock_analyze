@@ -71,6 +71,7 @@ let riskRequestSeq = 0;
 async function loadBondRisk() {
   const requestCode = code.value;
   const requestId = ++riskRequestSeq;
+  bondRisk.value = null; // 切换证券时先清空旧风险画像，避免短暂显示上一只券的评分。
   riskLoading.value = true;
   try {
     const payload = await apiGet<{ risk: BondRiskResult }>(`/api/bond_risk?code=${requestCode}`);
