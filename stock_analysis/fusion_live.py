@@ -98,9 +98,10 @@ def ensure_schema() -> None:
     position_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_position)")}
     if "exit_quantity" not in position_columns:
         conn.execute("ALTER TABLE fusion_paper_position ADD COLUMN exit_quantity INTEGER NOT NULL DEFAULT 0")
-        # 历史直接平仓记录没有卖出数量列，按原持仓数量回填；不改写历史盈亏。
-        conn.execute("""UPDATE fusion_paper_position SET exit_quantity=quantity
-                        WHERE status='closed' AND exit_quantity=0""")
+    # 历史直接平仓记录没有卖出数量列；兼容列已迁移但旧行尚未回填的中间版本。
+    # closed 且 exit_quantity=0 不可能是有效的部分卖出记录，按原数量回填，不改写历史盈亏。
+    conn.execute("""UPDATE fusion_paper_position SET exit_quantity=quantity
+                    WHERE status='closed' AND exit_quantity=0 AND quantity>0""")
     conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_order_signal_key
         ON fusion_paper_order(signal_key) WHERE signal_key IS NOT NULL""")
     conn.commit()
