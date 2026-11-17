@@ -65,6 +65,21 @@ interface SavedFusionStrategy {
   strategy_id: string; version: number; name: string; description: string;
   config: Record<string, unknown>; execution: Record<string, unknown>; updated_at: string;
 }
+interface FusionWalkForwardResult {
+  strategy_id: string; strategy_version: number; strategy_name: string;
+  validation: {
+    method: string; initial_history_ratio: number; total_folds: number; completed_folds: number;
+    positive_folds: number; positive_fold_ratio: number | null;
+    mean_fold_return: number | null; median_fold_return: number | null;
+    worst_fold_return: number | null; mean_fold_max_drawdown: number | null;
+    worst_fold_max_drawdown: number | null; total_trades: number; return_basis: string;
+  };
+  folds: { fold: number; test_start: string; test_end: string; status: string; reason?: string;
+    codes?: string[]; metrics?: { total_return: number; max_drawdown: number; sharpe: number;
+      trades: number; win_rate: number; profit_factor: number | null };
+    trades?: number; rejected_entries?: number; max_exposure?: number }[];
+  skipped: string[];
+}
 interface FusionPortfolioResult extends PortfolioResult {
   strategy: string; strategy_id: string; strategy_version: number;
   codes: string[]; skipped: string[]; execution: Record<string, unknown>; note: string;
@@ -120,6 +135,7 @@ const savedFusionStrategies = ref<SavedFusionStrategy[]>([]);
 const selectedFusionStrategyId = ref("");
 const fusionPortfolioCodes = ref<string[]>([]);
 const fusionPortfolioResult = ref<FusionPortfolioResult | null>(null);
+const fusionWalkForwardResult = ref<FusionWalkForwardResult | null>(null);
 const fusionPortfolioCash = ref(100000);
 const fusionPortfolioMaxPositions = ref(5);
 const fusionPortfolioMaxPositionPct = ref(20);
@@ -375,6 +391,28 @@ async function runFusionPortfolio() {
   } catch (error) {
     ElMessage.error((error as Error).message || "融合组合回测失败");
     fusionPortfolioResult.value = null;
+  } finally { running.value = false; }
+}
+
+async function runFusionWalkForward() {
+  const codes = [...new Set(fusionPortfolioCodes.value)];
+  if (!selectedFusionStrategyId.value) { ElMessage.warning("请先保存融合策略"); return; }
+  if (codes.length < 2 || codes.length > 10) {
+    ElMessage.warning("滚动样本外验证请选择2~10只可转债"); return;
+  }
+  running.value = true;
+  try {
+    fusionWalkForwardResult.value = await apiPost<FusionWalkForwardResult>(
+      "/api/strategy/fusion/walk-forward", {
+        strategy_id: selectedFusionStrategyId.value, codes,
+        cash: fusionPortfolioCash.value, n_splits: 4, initial_history_ratio: 0.5,
+        max_positions: fusionPortfolioMaxPositions.value,
+        max_position_pct: fusionPortfolioMaxPositionPct.value / 100,
+        max_total_exposure: fusionPortfolioMaxExposurePct.value / 100,
+      });
+  } catch (error) {
+    ElMessage.error((error as Error).message || "融合策略滚动样本外验证失败");
+    fusionWalkForwardResult.value = null;
   } finally { running.value = false; }
 }
 
@@ -755,8 +793,32 @@ onMounted(async () => {
           <span class="hint">单券仓位%</span><el-input-number v-model="fusionPortfolioMaxPositionPct" :min="1" :max="100" />
           <span class="hint">总仓位%</span><el-input-number v-model="fusionPortfolioMaxExposurePct" :min="10" :max="100" />
           <el-button type="success" :loading="running" @click="runFusionPortfolio">运行共享资金组合回测</el-button>
+          <el-button type="warning" :loading="running" @click="runFusionWalkForward">滚动样本外验证</el-button>
         </div>
       </el-card>
+      <template v-if="fusionWalkForwardResult">
+        <h4>固定策略滚动样本外验证：{{ fusionWalkForwardResult.strategy_name }} · V{{ fusionWalkForwardResult.strategy_version }}</h4>
+        <el-alert type="info" :closable="false" style="margin-bottom:8px"
+          :title="fusionWalkForwardResult.validation.return_basis + (fusionWalkForwardResult.skipped.length ? '；跳过标的：' + fusionWalkForwardResult.skipped.join('、') : '')" />
+        <el-row :gutter="12" style="margin-bottom:8px">
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">有效窗口</div><div class="value">{{ fusionWalkForwardResult.validation.completed_folds }} / {{ fusionWalkForwardResult.validation.total_folds }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">正收益窗口</div><div class="value">{{ fusionWalkForwardResult.validation.positive_folds }} / {{ fusionWalkForwardResult.validation.completed_folds }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">窗口正收益率</div><div class="value">{{ pct(fusionWalkForwardResult.validation.positive_fold_ratio) }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">平均窗口收益</div><div class="value">{{ pct(fusionWalkForwardResult.validation.mean_fold_return) }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">最差窗口收益</div><div class="value">{{ pct(fusionWalkForwardResult.validation.worst_fold_return) }}</div></el-card></el-col>
+          <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">样本外交易数</div><div class="value">{{ fusionWalkForwardResult.validation.total_trades }}</div></el-card></el-col>
+        </el-row>
+        <el-table :data="fusionWalkForwardResult.folds" size="small">
+          <el-table-column prop="fold" label="窗口" width="70" />
+          <el-table-column prop="test_start" label="测试开始" min-width="150" />
+          <el-table-column prop="test_end" label="测试结束" min-width="150" />
+          <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column label="收益" width="100"><template #default="{ row }">{{ row.metrics ? pct(row.metrics.total_return) : "-" }}</template></el-table-column>
+          <el-table-column label="最大回撤" width="100"><template #default="{ row }">{{ row.metrics ? pct(row.metrics.max_drawdown) : "-" }}</template></el-table-column>
+          <el-table-column label="交易数" width="90"><template #default="{ row }">{{ row.trades ?? "-" }}</template></el-table-column>
+          <el-table-column prop="reason" label="说明" min-width="180" />
+        </el-table>
+      </template>
       <template v-if="fusionPortfolioResult">
         <h4>多转债组合结果：{{ fusionPortfolioResult.strategy }} · V{{ fusionPortfolioResult.strategy_version }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
