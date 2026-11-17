@@ -568,12 +568,11 @@ onMounted(async () => {
       <el-row :gutter="12" style="margin-bottom:12px">
         <el-col :xs="24" :md="8">
           <el-card shadow="never">
-            <template #header>趋势维度（必须满足）</template>
+            <template #header>趋势维度（所选条件全部满足）</template>
             <el-checkbox-group v-model="fusionTrend">
               <el-checkbox label="ma20_above">价格站上MA20</el-checkbox>
               <el-checkbox label="ma20_rising">MA20向上</el-checkbox>
               <el-checkbox label="ma20_support">MA20承接</el-checkbox>
-              <el-checkbox label="ma20_falling">MA20向下</el-checkbox>
             </el-checkbox-group>
           </el-card>
         </el-col>
