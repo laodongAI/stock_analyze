@@ -11,6 +11,9 @@ from typing import Any
 import pandas as pd
 
 from .behavior_research import extract_intraday_features
+from .backtest import run_backtest
+from .config import BOND_COST, BOND_MINUTE_PARAMS
+from dataclasses import replace
 
 
 # 特征名 -> 研究维度。指标是状态描述，不单独代表买卖建议。
@@ -147,4 +150,66 @@ def build_fusion_signals(bars: pd.DataFrame, config: dict) -> dict:
         "summary": summary,
         "config": config,
         "execution_note": "信号在当前bar收盘后确认；成交价格必须由统一回测引擎按下一可执行时点模拟。",
+    }
+
+
+
+def run_fusion_backtest(bars: pd.DataFrame, code: str, config: dict,
+                        cash: float = 100_000.0, stop_loss: float | None = None,
+                        take_profit: float | None = None, max_hold_bars: int = 12,
+                        intraday_only: bool = True) -> dict:
+    """将融合信号交给统一事件驱动引擎回测，禁止用信号bar收盘价成交。"""
+    import math
+
+    if not math.isfinite(float(cash)) or not 1000 <= float(cash) <= 100_000_000:
+        raise ValueError("回测资金需在1000~1亿元之间")
+    if not 0 <= int(max_hold_bars) <= 240:
+        raise ValueError("最长持有bar数需在0~240之间")
+    base = BOND_MINUTE_PARAMS
+    sl = base.stop_loss if stop_loss is None else float(stop_loss)
+    tp = base.take_profit if take_profit is None else float(take_profit)
+    if not math.isfinite(sl) or not 0 < sl <= 0.5:
+        raise ValueError("止损比例需在0~50%之间")
+    if not math.isfinite(tp) or not 0 <= tp <= 1:
+        raise ValueError("止盈比例需在0~100%之间")
+
+    signals = build_fusion_signals(bars, config)
+    work = signals["bars"].copy()
+    work["date"] = pd.to_datetime(work["datetime"]).dt.normalize()
+    work["entry"] = signals["entry"].reset_index(drop=True)
+    params = replace(base, stop_loss=sl, take_profit=tp)
+    result = run_backtest(
+        work, str(code), params, cost=BOND_COST, initial_cash=float(cash),
+        bars_per_year=48 * 242, exit_sig=signals["exit_sig"],
+        max_hold_bars=int(max_hold_bars), intraday_only=bool(intraday_only),
+    )
+    trades = result.trades.copy()
+    for column in ("entry_time", "exit_time"):
+        if column in trades:
+            trades[column] = trades[column].astype(str)
+    equity = result.equity
+    step = max(1, len(equity) // 800)
+    return {
+        "strategy": "pattern_fusion",
+        "code": str(code),
+        "config": config,
+        "execution": {
+            "cash": float(cash), "stop_loss": sl, "take_profit": tp,
+            "max_hold_bars": int(max_hold_bars), "intraday_only": bool(intraday_only),
+            "cost_model": "BOND_COST",
+            "fill_rule": "signal_after_bar_close_next_executable_open",
+        },
+        "metrics": result.metrics,
+        "signal_count": int(signals["entry"].sum()),
+        "bars": int(len(work)),
+        "data_range": [str(work["datetime"].iloc[0]), str(work["datetime"].iloc[-1])],
+        "trades": trades.round(6).to_dict("records"),
+        "equity": {
+            "times": equity.index[::step].astype(str).tolist(),
+            "values": equity.iloc[::step].round(2).tolist(),
+        },
+        "dimension_hits": {
+            name: int(mask.sum()) for name, mask in signals["dimension_pass"].items()
+        },
+        "note": "该结果为历史回测，不是实时信号；使用统一可转债成本模型和下一可执行bar开盘成交规则。",
     }
