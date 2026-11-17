@@ -116,7 +116,7 @@ def test_research_rule_cannot_change_strategy_parameters():
 
 def test_parameter_outside_policy_bounds_is_rejected_not_clamped():
     rule = _validated_rule("test.outside", 90, {"volume_mult": 3.0})
-    match = match_rule(rule, {"trend_ok": True})
+    match = match_rule(rule, {"trend_ok": True}, RuleEvidence(100, 0.8))
     result = adapt_strategy(
         [match],
         {"swing_low": {"volume_mult": 1.0}},
@@ -160,3 +160,16 @@ def test_registry_payload_exposes_research_status_and_capability_boundaries():
     assert payload["capabilities"]["history_profile"] is False
     assert payload["capabilities"]["order_execution"] is False
     assert all(item["status"] == "research" for item in payload["rules"])
+
+
+
+def test_validated_rule_still_requires_per_bond_historical_evidence():
+    rule = _validated_rule("test.no_profile", 90, {"volume_mult": 1.5})
+    match = match_rule(rule, {"trend_ok": True})
+    result = adapt_strategy(
+        [match],
+        {"swing_low": {"volume_mult": 1.0}},
+        {"swing_low": StrategyPolicy("swing_low", {"volume_mult": (0.8, 2.0)})},
+    )
+    assert result["recommendations"] == {}
+    assert "历史适配证据不足" in result["rejected_rules"][0]["reason"]
