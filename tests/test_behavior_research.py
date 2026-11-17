@@ -242,3 +242,58 @@ def test_auto_discovered_pattern_can_be_validated(monkeypatch):
     assert result["event_count"] == 50
     assert result["status"] == "oos_passed_pending_cross_bond"
 
+def test_forward_metrics_reports_mfe_mae_and_payoff_quality():
+    from stock_analysis.behavior_research import _forward_metrics
+
+    bars = _bars(days=1, bars_per_day=24)
+    # 构造信号后的六根bar具有明确的有利/不利区间。
+    bars.loc[6:11, "high"] = bars.loc[5, "close"] * 1.02
+    bars.loc[6:11, "low"] = bars.loc[5, "close"] * 0.99
+    bars.loc[11, "close"] = bars.loc[5, "close"] * 1.01
+    result = _forward_metrics(bars, [5])
+    assert result["sample_count"] == 1
+    event = result["events"][0]
+    assert event["max_favorable_6"] > 0
+    assert event["max_adverse_6"] < 0
+    assert result["mean_max_favorable_6"] == event["max_favorable_6"]
+    assert result["mean_max_adverse_6"] == event["max_adverse_6"]
+    assert result["expectancy_6"] == result["mean_return_6"]
+    assert result["gross_only"] is True
+    assert result["cost_model_included"] is False
+
+
+def test_candidate_list_reports_equal_weight_cross_bond_discovery(monkeypatch):
+    import sqlite3
+    from stock_analysis import behavior_research
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE market_tick(stock_code TEXT, ts TEXT)")
+    behavior_research._ensure_tables = behavior_research._ensure_tables
+    monkeypatch.setattr(behavior_research.store, "connect", lambda: conn)
+    evidence = {
+        "mean_max_favorable_6": 0.02, "mean_max_adverse_6": -0.01,
+        "average_win_6": 0.03, "average_loss_6": -0.015,
+        "profit_factor_6": 2.0, "payoff_ratio_6": 2.0, "expectancy_6": 0.01,
+    }
+    rows = [
+        ("a", "110001", "auto:ma20_rising", 100, 0.6, 0.01, -0.01, "2026-01-01", "research", evidence, "2026-01-01"),
+        ("b", "110002", "auto:ma20_rising", 10, 0.5, -0.02, -0.03, "2026-01-01", "research", evidence, "2026-01-01"),
+        ("c", "110001", "auto:ma20_rising", 100, 0.6, 0.01, 0.02, "2026-01-02", "research", evidence, "2026-01-02"),
+    ]
+    for cid, code, key, n, win, r3, r6, asof, status, ev, discovered in rows:
+        conn.execute(
+            """INSERT INTO behavior_discovery_candidate
+               (candidate_id,code,timeframe,discovered_at,source_as_of,discovery_version,
+                pattern_key,sample_count,win_rate,mean_return_3,mean_return_6,
+                median_return_6,mean_max_drawdown,status,evidence_json)
+               VALUES (?,?, '5',?,?,1,?,?,?,?,?,?, -0.01,?,?)""",
+            (cid, code, discovered, asof, key, n, win, r3, r6, r6, status,
+             __import__("json").dumps(ev)),
+        )
+    result = behavior_research.list_research_candidates(limit=10)
+    latest = next(item for item in result if item["code"] == "110001")
+    assert latest["mean_return_6"] == 0.02
+    assert latest["quality"]["profit_factor_6"] == 2.0
+    assert latest["cross_bond_discovery"]["bond_count"] == 2
+    assert latest["cross_bond_discovery"]["positive_bond_ratio"] == 0.5
+
