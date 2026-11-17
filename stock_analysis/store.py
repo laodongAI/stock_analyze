@@ -636,6 +636,7 @@ def save_fusion_strategy(strategy_id: str, name: str, description: str,
     import json as _json
     now = datetime.now().isoformat(timespec="seconds")
     with _conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT COALESCE(MAX(version), 0) FROM fusion_strategy_version WHERE strategy_id=?",
             (strategy_id,),
