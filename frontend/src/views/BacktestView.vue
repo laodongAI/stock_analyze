@@ -709,7 +709,7 @@ onMounted(async () => {
     <!-- ===== 多规律融合 ===== -->
     <el-tab-pane label="多规律融合" name="fusion">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
-        title="首版融合实验：趋势与动量为必选维度，成交量为加分维度；信号在5分钟bar收盘后确认，下一可执行bar开盘成交，按可转债成本模型回测。当前尚未加入正股联动过滤和跨标的组合资金分配。" />
+        title="融合实验：趋势、动量与正股联动为必选维度，成交量和波动为加分维度；支持保存策略版本、共享资金组合回测和固定配置滚动样本外验证。正股联动仅按相同时间戳匹配。" />
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px">
         <BondPicker v-model="code" style="width:300px" />
         <span class="hint">最长持有bar</span>
