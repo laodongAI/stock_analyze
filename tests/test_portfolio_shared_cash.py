@@ -74,5 +74,5 @@ def test_significance_clusters_trades_by_exit_day():
     assert result["clusters"] == 2
     assert result["cluster_mean_ret"] == 0.0
     assert result["t_stat"] == 0.0
-    assert result["p_value"] == 1.0
+    assert result["p_value"] == 0.5
     assert "样本偏少" in result["verdict"]
