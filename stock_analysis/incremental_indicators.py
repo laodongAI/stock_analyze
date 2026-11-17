@@ -19,7 +19,7 @@ from .performance import timed
 _MAX_KEYS = 96
 _LOCK = threading.RLock()
 _CACHE: OrderedDict[tuple[str, int], "_Snapshot"] = OrderedDict()
-_KEY_LOCKS: dict[tuple[str, int], threading.Lock] = {}
+_KEY_LOCKS = tuple(threading.Lock() for _ in range(64))
 _STATS = {"full": 0, "append": 0, "replace": 0, "hit": 0, "fallback": 0}
 
 
@@ -187,7 +187,7 @@ def get_incremental_indicators(
     prefix_digest = _digest(df.iloc[:-1])
 
     with _LOCK:
-        key_lock = _KEY_LOCKS.setdefault(cache_key, threading.Lock())
+        key_lock = _KEY_LOCKS[hash(cache_key) % len(_KEY_LOCKS)]
     with key_lock:
         with _LOCK:
             old = _CACHE.get(cache_key)
@@ -227,6 +227,5 @@ def incremental_indicator_info() -> dict:
 def clear_incremental_indicator_cache() -> None:
     with _LOCK:
         _CACHE.clear()
-        _KEY_LOCKS.clear()
         for key in _STATS:
             _STATS[key] = 0
