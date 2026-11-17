@@ -100,7 +100,7 @@ const fusionResult = ref<FusionResult | null>(null);
 const fusionTrend = ref<string[]>(["ma20_above", "ma20_rising"]);
 const fusionMomentum = ref<string[]>(["macd_turn_up", "kdj_turn_up"]);
 const fusionVolume = ref<string[]>(["volume_surge"]);
-const fusionStock = ref<string[]>(["stock_bond_aligned_up", "bond_outperforming_stock"]);
+const fusionStock = ref<string[]>(["stock_bond_aligned_up", "bond_outperforming_stock_while_stock_rising"]);
 const fusionVolatility = ref<string[]>(["range_expand"]);
 const fusionMaxHold = ref(12);
 const fusionStopLoss = ref(2);
@@ -600,7 +600,7 @@ onMounted(async () => {
             <template #header>正股联动维度（必须满足其一）</template>
             <el-checkbox-group v-model="fusionStock">
               <el-checkbox label="stock_bond_aligned_up">正股与转债同步走强</el-checkbox>
-              <el-checkbox label="bond_outperforming_stock">转债相对正股走强</el-checkbox>
+              <el-checkbox label="bond_outperforming_stock_while_stock_rising">正股上涨且转债相对更强</el-checkbox>
             </el-checkbox-group>
           </el-card>
         </el-col>
