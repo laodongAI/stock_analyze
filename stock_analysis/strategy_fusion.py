@@ -130,6 +130,18 @@ def validate_fusion_config(config: dict) -> dict:
         if invalid:
             raise ValueError(f"{dimension} 维度不支持特征：{','.join(invalid)}")
         _compile_group(spec, masks, dimension)
+        conflicts = [
+            {"ma20_rising", "ma20_falling"},
+            {"macd_bull", "macd_bear"},
+            {"ret3_up", "ret3_down"},
+            {"volume_surge", "volume_dry"},
+            {"stock_rising", "stock_falling"},
+            {"stock_bond_aligned_up", "stock_bond_divergence"},
+        ]
+        selected_set = set(conditions)
+        for pair in conflicts:
+            if pair.issubset(selected_set):
+                raise ValueError(f"{dimension} 维度包含互斥条件：{' / '.join(sorted(pair))}")
     required = config.get("required_dimensions", list(dimensions))
     if not isinstance(required, list) or not required:
         raise ValueError("required_dimensions 不能为空")
@@ -153,6 +165,13 @@ def validate_fusion_config(config: dict) -> dict:
         total += value
     if total <= 0:
         raise ValueError("权重总和必须大于0")
+    score_scope = str(config.get("score_scope", "all_dimensions")).lower()
+    if score_scope not in ("all_dimensions", "optional_dimensions"):
+        raise ValueError("score_scope 仅支持 all_dimensions/optional_dimensions")
+    if score_scope == "optional_dimensions":
+        scoring_dimensions = [name for name in dimensions if name not in required]
+        if scoring_dimensions and sum(float(weights.get(name, 1.0)) for name in scoring_dimensions) <= 0:
+            raise ValueError("参与评分的可选维度权重总和必须大于0")
     try:
         score = float(config.get("min_score", 1.0))
     except (TypeError, ValueError) as exc:
