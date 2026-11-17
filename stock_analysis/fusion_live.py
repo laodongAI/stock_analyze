@@ -562,6 +562,19 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
              signal_ts.isoformat(),expiry_ts.isoformat(),qty,position_id,signal_key,
              "SELL",now,now),
         )
+        event_id = uuid.uuid4().hex
+        event = {"event_type":"signal","code":code,"strategy_id":strategy_id,
+                 "strategy_version":int(version),"occurred_at":signal_ts.isoformat(),
+                 "market_regime":regime,"reason":reason,"position_id":position_id,
+                 "order_id":order_id,"side":"SELL","quantity":qty,"variant_key":variant_key}
+        conn.execute(
+            """INSERT INTO fusion_paper_event
+               (event_id,event_type,code,strategy_id,strategy_version,occurred_at,
+                market_regime,quantity,reason,payload_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (event_id,"signal",code,strategy_id,int(version),signal_ts.isoformat(),
+             regime,qty,reason,json.dumps(event,ensure_ascii=False)),
+        )
         conn.commit()
         return {"order_id": order_id, "position_id": position_id, "side": "SELL",
                 "status": "pending", "requested_quantity": qty, "reason": reason}
