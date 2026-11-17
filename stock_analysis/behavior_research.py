@@ -400,8 +400,14 @@ def _save_results(code: str, summary: dict, candidates: list[dict]) -> None:
         # 新画像生成时，先将该券上一次仍活跃的候选标为 stale；
         # 本次重新发现的模式再以新 source_as_of 写入 research。
         conn.execute(
-            "UPDATE behavior_discovery_candidate SET status='stale' WHERE code=? AND timeframe='5'
-              AND status IN ('research','oos_passed_pending_cross_bond','insufficient_evidence')",
+            """UPDATE behavior_discovery_candidate
+               SET status='stale'
+               WHERE code=? AND timeframe='5'
+                 AND status IN (
+                     'research',
+                     'oos_passed_pending_cross_bond',
+                     'insufficient_evidence'
+                 )""",
             (code,),
         )
         conn.execute(
