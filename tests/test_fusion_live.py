@@ -99,3 +99,51 @@ def test_approval_is_explicit_and_version_scoped(monkeypatch):
         "SELECT approved FROM fusion_live_approval WHERE strategy_id='demo' AND strategy_version=2"
     ).fetchone()
     assert row[0] == 1
+
+
+
+def test_approved_variant_is_selected_only_for_exact_regime_and_version(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    fusion_live.approve_live_variant(
+        "demo", 3, "bull", "trend_volume", "balanced",
+        {"oos_positive_ratio": 0.75}, True,
+    )
+    selected = fusion_live.select_approved_variant("demo", 3, "bull")
+    assert selected["variant_key"] == "trend_volume"
+    assert fusion_live.select_approved_variant("demo", 2, "bull") is None
+    assert fusion_live.select_approved_variant("demo", 3, "bear") is None
+
+
+def test_paper_position_open_close_is_single_use_and_net_of_fees(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    now = datetime.now(timezone.utc).isoformat()
+    opened = fusion_live.open_paper_position(
+        "demo", 1, "123456", "bull", "baseline", now, 100.0, 20, 2.0,
+    )
+    assert opened["status"] == "open"
+    with pytest.raises(ValueError, match="已有未平仓"):
+        fusion_live.open_paper_position(
+            "demo", 1, "123456", "bull", "baseline", now, 100.0, 20, 2.0,
+        )
+    closed = fusion_live.close_paper_position(
+        opened["position_id"], now, 105.0, 2.0, "止盈",
+    )
+    assert closed["realized_pnl"] == 96.0
+    assert fusion_live.list_paper_positions("demo")["positions"][0]["status"] == "closed"
+    with pytest.raises(ValueError, match="不存在或已经平仓"):
+        fusion_live.close_paper_position(opened["position_id"], now, 106.0)
+
+
+def test_paper_position_rejects_non_lot_quantity(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    with pytest.raises(ValueError, match="10张的整数倍"):
+        fusion_live.open_paper_position(
+            "demo", 1, "123456", "bull", "baseline",
+            datetime.now(timezone.utc).isoformat(), 100, 15,
+        )
