@@ -39,16 +39,18 @@ def test_t0_alert_and_trade_monitors_stop_and_restart(monkeypatch):
     assert t0.stop_monitor(timeout=2) is True
 
     monkeypatch.setattr(alerts, "is_trading_time", lambda: False)
-    alerts.engine._restored = True
-    assert alerts.engine.start() is True
-    assert alerts.engine.start() is False
-    assert alerts.engine.stop(timeout=2) is True
-    assert alerts.engine.start() is True
-    assert alerts.engine.stop(timeout=2) is True
+    alert_engine = alerts.AlertEngine()
+    alert_engine._restored = True
+    assert alert_engine.start() is True
+    assert alert_engine.start() is False
+    assert alert_engine.stop(timeout=2) is True
+    assert alert_engine.start() is True
+    assert alert_engine.stop(timeout=2) is True
 
-    monkeypatch.setattr(manager, "_ensure_config", lambda: None)
-    assert manager.start_monitor(lambda *args, **kwargs: None) is True
-    assert manager.start_monitor(lambda *args, **kwargs: None) is False
-    assert manager.stop_monitor(timeout=2) is True
-    assert manager.start_monitor(lambda *args, **kwargs: None) is True
-    assert manager.stop_monitor(timeout=2) is True
+    manager_instance = type(manager)()
+    monkeypatch.setattr(manager_instance, "_ensure_config", lambda: None)
+    assert manager_instance.start_monitor(lambda *args, **kwargs: None) is True
+    assert manager_instance.start_monitor(lambda *args, **kwargs: None) is False
+    assert manager_instance.stop_monitor(timeout=2) is True
+    assert manager_instance.start_monitor(lambda *args, **kwargs: None) is True
+    assert manager_instance.stop_monitor(timeout=2) is True
