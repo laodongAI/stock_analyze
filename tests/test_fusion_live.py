@@ -238,7 +238,34 @@ def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch
         volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
         bar_volume=100)
     with pytest.raises(ValueError, match="已完成"):
-        fusion_live.apply_paper_fill(order["order_id"], later, 100, 10)
+        fusion_live.apply_paper_fill(order["order_id"], later, 100, 10,
+            volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+            bar_volume=100)
+
+
+
+def test_paper_fill_rejects_unknown_volume_metadata_and_caps_participation(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    now = datetime.now(timezone.utc)
+    signal_at = now.isoformat()
+    expiry = (now.replace(year=now.year + 1)).isoformat()
+    fusion_live.approve_live_variant(
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+    )
+    order = fusion_live.enqueue_paper_order(
+        "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 100,
+    )
+    later = (now + timedelta(minutes=1)).isoformat()
+    with pytest.raises(ValueError, match="成交量口径不可信"):
+        fusion_live.apply_paper_fill(order["order_id"], later, 100, 100,
+            volume_metadata=None, bar_volume=100)
+    # 100手 × 5% = 5手，即50张；请求100张也只能成交50张。
+    fill = fusion_live.apply_paper_fill(order["order_id"], later, 100, 100,
+        volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+        bar_volume=100, max_participation=0.05)
+    assert fill["fill_quantity"] == 50
 
 
 def test_live_candidate_rejects_malformed_quote_timestamp():
