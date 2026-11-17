@@ -109,6 +109,57 @@ def _compile_group(spec: Any, masks: dict[str, pd.Series], label: str) -> pd.Ser
     return result.fillna(False)
 
 
+def validate_fusion_config(config: dict) -> dict:
+    """只校验策略定义结构，不依赖行情数据，供保存策略前使用。"""
+    validate_fusion_config(config)
+    dimensions = config.get("dimensions")
+    if not isinstance(dimensions, dict) or not dimensions:
+        raise ValueError("至少配置一个规律维度")
+    masks = {name: pd.Series([False]) for names in FEATURE_DIMENSIONS.values() for name in names}
+    for dimension, spec in dimensions.items():
+        if dimension not in FEATURE_DIMENSIONS:
+            raise ValueError(f"未知规律维度：{dimension}")
+        conditions = spec if isinstance(spec, list) else spec.get("conditions", []) if isinstance(spec, dict) else []
+        if any(not isinstance(name, str) for name in conditions):
+            raise ValueError(f"{dimension}.conditions 必须全部使用字符串特征名")
+        invalid = [name for name in conditions if name not in FEATURE_DIMENSIONS[dimension]]
+        if invalid:
+            raise ValueError(f"{dimension} 维度不支持特征：{','.join(invalid)}")
+        _compile_group(spec, masks, dimension)
+    required = config.get("required_dimensions", list(dimensions))
+    if not isinstance(required, list) or not required:
+        raise ValueError("required_dimensions 不能为空")
+    unknown = [name for name in required if name not in dimensions]
+    if unknown:
+        raise ValueError(f"必选维度未配置：{','.join(map(str, unknown))}")
+    weights = config.get("weights") or {}
+    if not isinstance(weights, dict):
+        raise ValueError("weights 必须是对象")
+    unknown_weights = [name for name in weights if name not in dimensions]
+    if unknown_weights:
+        raise ValueError(f"权重引用了未配置维度：{','.join(map(str, unknown_weights))}")
+    total = 0.0
+    for dimension in dimensions:
+        try:
+            value = float(weights.get(dimension, 1.0))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{dimension} 权重必须是有限非负数") from exc
+        if not pd.notna(value) or value < 0 or value == float("inf"):
+            raise ValueError(f"{dimension} 权重必须是有限非负数")
+        total += value
+    if total <= 0:
+        raise ValueError("权重总和必须大于0")
+    try:
+        score = float(config.get("min_score", 1.0))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("min_score 必须是0~1之间的数字") from exc
+    if not pd.notna(score) or not 0 <= score <= 1:
+        raise ValueError("min_score 必须在0~1之间")
+    if config.get("exit"):
+        _compile_group(config["exit"], masks, "exit")
+    return config
+
+
 def build_fusion_signals(bars: pd.DataFrame, config: dict,
                          stock_bars: pd.DataFrame | None = None) -> dict:
     """按维度组合条件；维度间默认 AND，维度内支持 all/any，可选加权评分。
