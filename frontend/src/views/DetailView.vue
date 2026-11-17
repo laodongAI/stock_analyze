@@ -88,14 +88,35 @@ const { favorites, toggleFav, isFav } = useFavBonds();
 /** 仅自选开关（会话级，不持久化）。 */
 const onlyFav = ref(false);
 
+/** 仅自选模式数据源（用户反馈与预警中心自选 tab 不一致）：
+ *  旧实现基于 market.bonds（overview 快照，可能缺券）过滤 + slice(0,40) 截断；
+ *  现改与预警中心自选 tab 完全同源——/api/bonds?codes= 全量拉取。 */
+interface SideBond { code: string; name: string; price: number | null;
+                     chg_pct: number | null; premium: number | null }
+const favSideRows = ref<SideBond[]>([]);
+async function loadFavSide() {
+  if (!favorites.value.length) { favSideRows.value = []; return; }
+  try {
+    const qs = new URLSearchParams({ page: "1", page_size: "600",
+                                     codes: favorites.value.join(",") });
+    const d = await apiGet<{ rows: SideBond[] }>(`/api/bonds?${qs}`);
+    favSideRows.value = d.rows;
+  } catch { /* 失败保留旧数据 */ }
+}
+watch([onlyFav, favorites], () => { if (onlyFav.value) loadFavSide(); }, { deep: true });
+watch(code, () => { if (onlyFav.value) loadFavSide(); });
+
 const sideList = computed(() => {
+  // 仅自选模式：与预警中心自选 tab 同源（favorites → /api/bonds?codes=）
+  if (onlyFav.value) {
+    return [...favSideRows.value].sort(
+      (a, b) => (b.chg_pct ?? -1e18) - (a.chg_pct ?? -1e18));
+  }
   let rows = market.bonds.filter((b) => b.code !== code.value);
   if (filterMaxPrem.value != null && rows.some((b) => b.premium != null))
     rows = rows.filter((b) => b.premium != null && b.premium <= filterMaxPrem.value!);
   if (filterMinPrice.value != null)
     rows = rows.filter((b) => b.price != null && b.price >= filterMinPrice.value!);
-  if (onlyFav.value)
-    rows = rows.filter((b) => favorites.value.includes(b.code));
   const favSet = new Set(favorites.value);
   return [...rows].sort((a, b) => {
     // 自选永远排在最前（无论按什么字段排序），方便盯盘
@@ -531,6 +552,8 @@ onMounted(() => {
   if (qc) code.value = qc;
   market.loadBonds();
   loadQuad();
+  // 仅自选开关在会话内保持开启时（组件重建），恢复同源数据
+  if (onlyFav.value) loadFavSide();
 });
 watch(() => route.query.code, (c) => {
   if (c) { code.value = String(c); loadQuad(); }
@@ -580,8 +603,9 @@ watch(() => route.query.code, (c) => {
                          placeholder="溢价上限" style="width:120px" controls-position="right" />
         <el-input-number v-model="filterMinPrice" size="small" :min="0" :max="1000"
                          placeholder="价格下限" style="width:120px" controls-position="right" />
-        <!-- 仅自选：过滤出星标券（自选券在任何排序下都置顶） -->
-        <el-switch v-model="onlyFav" active-text="仅自选" inline-prompt size="small" />
+        <!-- 仅自选：过滤出星标券（数据与预警中心自选 tab 同源） -->
+        <el-switch v-model="onlyFav" active-text="仅自选" inline-prompt size="small"
+                   class="onlyfav-switch" />
       </div>
       <!-- 仅自选过滤后为空：引导用户找到加自选入口（星标太隐蔽的补偿） -->
       <div v-if="onlyFav && sideList.length === 0" class="fav-empty">
