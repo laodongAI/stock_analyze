@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 import pandas as pd
@@ -16,13 +16,17 @@ log = get_logger("fusion_paper_engine")
 
 def scan_approved_signals_once(now: datetime | None = None) -> dict:
     """扫描已完成分钟Bar；按上一已完成交易日市场状态与审批版本生成幂等委托。"""
-    now = now or datetime.now()
+    now = now or datetime.now().astimezone()
+    if now.tzinfo is None:
+        now = now.astimezone()
+    now_utc = now.astimezone(timezone.utc)
+    now_local_naive = now.replace(tzinfo=None)
     fusion_live.ensure_schema()
     conn = store.connect()
     conn.execute(
         """UPDATE fusion_paper_order SET status='expired',updated_at=?
            WHERE status='pending' AND expires_at<?""",
-        (now.isoformat(), now.isoformat()),
+        (now_utc.isoformat(), now_utc.isoformat()),
     )
     conn.commit()
 
@@ -116,7 +120,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 signal_bars = signals["bars"].reset_index(drop=True)
                 stamps = pd.to_datetime(signal_bars["datetime"])
                 # 保守假设数据源时间戳是Bar起始时刻，至少再经过完整1分钟才允许确认。
-                completed = stamps + pd.Timedelta(minutes=1) <= pd.Timestamp(now)
+                completed = stamps + pd.Timedelta(minutes=1) <= pd.Timestamp(now_local_naive)
                 completed_indices = signal_bars.index[completed].tolist()
                 if not completed_indices:
                     stats["skipped"] += 1
@@ -128,7 +132,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 signal_at = pd.Timestamp(signal_bars.iloc[idx]["datetime"]).to_pydatetime()
                 if signal_at.tzinfo is None:
                     signal_at = signal_at.astimezone()
-                # 先检查批准仍然精确匹配，再由enqueue执行第二次原子准入校验。
+                signal_at = signal_at.astimezone(timezone.utc)
+                # 全链路时间统一存UTC，避免本地时区字符串比较造成委托错误过期。
                 approval = fusion_live.select_approved_variant(
                     strategy_id, int(version), current_regime)
                 if not approval or approval["variant_key"] != variant_key:
