@@ -79,7 +79,11 @@ function render() {
   grids.push({ left: 58, right: 58, top: `${top}%`, height: `${mainH}%` });
   xAxes.push({ gridIndex: 0, type: "category", data: cd.times,
                axisLabel: { show: false }, axisLine: { lineStyle: { color: "#444" } } });
-  yAxes.push({ gridIndex: 0, scale: true, position: "right", axisLabel: { fontSize: 9 } });
+  // 主图网格：极淡白虚线（东财样式）；副面板 splitLine 全关——
+  // ECharts 默认灰色实线 y 轴分割线在 VOL/MACD/KDJ/RSI 叠出满屏横线（用户反馈 2026-11-17）
+  yAxes.push({ gridIndex: 0, scale: true, position: "right", axisLabel: { fontSize: 9 },
+               splitLine: { show: true, lineStyle: { color: "rgba(255,255,255,0.08)",
+                                                     type: "dashed" } } });
   titles.push({ text: isMin ? "分时图" : "K线", left: 60, top: `${top}%`,
                 textStyle: { fontSize: 9, color: "#8a97a5" } });
 
@@ -90,7 +94,8 @@ function render() {
     xAxes.push({ gridIndex: grids.length - 1, type: "category", data: cd.times,
                  axisLabel: { show: di === defs.length - 1, fontSize: 8 } });
     yAxes.push({ gridIndex: grids.length - 1, scale: true, position: "right",
-                 axisLabel: { fontSize: 8 }, splitNumber: 2 });
+                 axisLabel: { fontSize: 8 }, splitNumber: 2,
+                 splitLine: { show: false } });
     titles.push({ text: p.label, left: 60, top: `${cur}%`,
                   textStyle: { fontSize: 9, color: "#8a97a5" } });
     cur += hOf(p.w);
@@ -136,7 +141,8 @@ function render() {
         symbolSize: 1,
       });
     }
-    // 峰谷三角（swing.ts pivot）：peak 尖朝下贴 high、valley 尖朝上贴 low
+    // 峰谷三角（swing.ts pivot）：peak 尖朝下贴 high、valley 尖朝上贴 low。
+    // 只画小三角不带价格标签——满图价格文字是主要视觉噪音来源（用户反馈）
     if (props.swings?.length) {
       const nBars = cd.times.length;
       const valid = props.swings.filter((s) => s.i >= 0 && s.i < nBars);
@@ -147,11 +153,8 @@ function render() {
           value: [s.i, s.price],
           symbol: "triangle",
           symbolRotate: s.kind === "peak" ? 180 : 0,
-          symbolSize: 11,
-          itemStyle: { color: s.kind === "peak" ? "#c0392b" : "#27ae60" },
-          label: { show: true, position: s.kind === "peak" ? "top" : "bottom",
-                   formatter: s.price.toFixed(3), fontSize: 8,
-                   color: s.kind === "peak" ? "#c0392b" : "#27ae60" },
+          symbolSize: 8,
+          itemStyle: { color: s.kind === "peak" ? "rgba(192,57,43,0.85)" : "rgba(39,174,96,0.85)" },
         })),
       });
     }
@@ -187,23 +190,24 @@ function render() {
   }
 
   // 多周期支撑阻力虚线：markLine 挂主图 K 线系列（真实数据系列——
-  // 空载体系列 + markLine 在 dataZoom 全量 update 时会触发 ECharts reset 崩溃）
+  // 空载体系列 + markLine 在 dataZoom 全量 update 时会触发 ECharts reset 崩溃）。
+  // 线体浅白虚线（用户反馈：红绿粗线太扎眼）；R/S 语义只留在末端小标签颜色上。
   if (props.srLines?.length && !isMin) {
     const periodLabel = (p: string) => (p === "daily" ? "日线" : `${p}分钟`);
     const mlData = props.srLines.map((it, idx) => ({
       name: `${it.kind}${idx + 1} ${periodLabel(it.period)}`,
       yAxis: it.price,
-      lineStyle: { color: it.kind === "R" ? "#c0392b" : "#27ae60", width: 1.5, type: "dashed" },
+      lineStyle: { color: "rgba(255,255,255,0.45)", width: 1, type: "dashed" as const },
       label: { show: true, position: "end",
-               formatter: `${it.kind}${idx + 1} ${periodLabel(it.period)}=${it.price.toFixed(3)}`,
-               color: it.kind === "R" ? "#c0392b" : "#27ae60", fontSize: 9, fontWeight: "bold" as const },
+               formatter: `${it.kind}${idx + 1} ${it.price.toFixed(3)}`,
+               color: it.kind === "R" ? "#e8a49f" : "#8fd4a8", fontSize: 8 },
     }));
     const mainIdx = series.findIndex((s) => s.name === "K线");
     if (mainIdx >= 0) {
       series[mainIdx].markLine = {
         silent: false, symbol: "none", label: { show: false },
-        lineStyle: { width: 1.5, type: "dashed" as const },
-        emphasis: { lineStyle: { width: 2.5 } },
+        lineStyle: { width: 1, type: "dashed" as const },
+        emphasis: { lineStyle: { width: 2 } },
         data: mlData,
       };
     }
@@ -249,7 +253,8 @@ function render() {
   if (rsiIdx > 0 && cd.rsi) {
     series.push({ name: "RSI", type: "line", xAxisIndex: rsiIdx, yAxisIndex: rsiIdx,
       data: cd.rsi, showSymbol: false, lineStyle: { width: 1, color: "#e91e9c" },
-      markLine: { silent: true, symbol: "none", label: { fontSize: 8 },
+      markLine: { silent: true, symbol: "none", label: { show: false },
+                  lineStyle: { color: "rgba(255,255,255,0.22)", width: 1, type: "dashed" as const },
                   data: [{ yAxis: 70 }, { yAxis: 30 }] } });
   }
 

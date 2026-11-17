@@ -220,7 +220,9 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   let top = TOP;
   grids.push({ left: 56, right: 18, top: `${top}%`, height: `${kH}%` });
   xAxes.push({ gridIndex: 0, type: "category", data: cd.times, axisLabel: { show: !withVol, fontSize: 9 } });
-  yAxes.push({ gridIndex: 0, scale: true, axisLabel: { fontSize: 9 } });
+  // 小图同样按东财样式：主图极淡虚线网格，副面板无横线（用户反馈副面板横线乱）
+  yAxes.push({ gridIndex: 0, scale: true, axisLabel: { fontSize: 9 },
+               splitLine: { show: true, lineStyle: { color: "rgba(255,255,255,0.08)", type: "dashed" } } });
   series.push({
     name: "K线", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: candles,
     itemStyle: { color: "#e74c3c", color0: "#27ae60", borderColor: "#e74c3c", borderColor0: "#27ae60" },
@@ -337,7 +339,8 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   if (withVol) {
     grids.push({ left: 56, right: 18, top: `${top}%`, height: "13%" });
     xAxes.push({ gridIndex: gi, type: "category", data: cd.times, axisLabel: { show: false } });
-    yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 });
+    yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2,
+                 splitLine: { show: false } });
     series.push({ name: "成交量", type: "bar", xAxisIndex: gi, yAxisIndex: gi,
       data: cd.volume.map((v, i) => ({ value: v,
         itemStyle: { color: cd.ohlc[i][1] >= cd.ohlc[i][0] ? "#e74c3c" : "#27ae60" } })) });
@@ -347,7 +350,8 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   // MACD 占据剩余空间，但底部固定留 10% 给滑块
   grids.push({ left: 56, right: 18, top: `${top}%`, height: `${Math.max(10, 90 - top)}%` });
   xAxes.push({ gridIndex: gi, type: "category", data: cd.times, axisLabel: { show: false, fontSize: 9 } });
-  yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2 });
+  yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2,
+               splitLine: { show: false } });
   series.push({ name: "MACD柱", type: "bar", xAxisIndex: gi, yAxisIndex: gi,
     data: cd.macd.hist.map((v) => ({ value: v, itemStyle: { color: v >= 0 ? "#e74c3c" : "#27ae60" } })) });
   series.push({ name: "DIF", type: "line", xAxisIndex: gi, yAxisIndex: gi,
