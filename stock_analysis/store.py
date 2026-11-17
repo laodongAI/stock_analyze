@@ -392,6 +392,7 @@ def set_industry(stock_code: str, industry: str):
         c.execute("UPDATE universe SET industry=? WHERE stock_code=?", (industry, stock_code))
 
 
+@timed("db.merge_daily")
 def merge_daily(asset: str, code: str, df: pd.DataFrame):
     if df.empty:
         return
@@ -413,6 +414,7 @@ def load_daily(asset: str, code: str) -> pd.DataFrame:
     return df
 
 
+@timed("db.merge_minute")
 def merge_minute(asset: str, code: str, period: str, df: pd.DataFrame):
     if df.empty:
         return
