@@ -26,6 +26,8 @@ def test_behavior_research_endpoints_are_mounted():
         ("POST", "/api/strategy/fusion/regime-matrix"),
         ("POST", "/api/strategy/fusion/live/evaluate"),
         ("GET", "/api/strategy/fusion/live/selection"),
+        ("POST", "/api/strategy/fusion/paper/order"),
+        ("POST", "/api/strategy/fusion/paper/order/fill"),
         ("POST", "/api/strategy/fusion/paper/position/open"),
         ("POST", "/api/strategy/fusion/paper/position/close"),
         ("GET", "/api/strategy/fusion/paper/positions"),
