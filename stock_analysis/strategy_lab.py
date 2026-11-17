@@ -448,7 +448,7 @@ def _event_shadow(df: pd.DataFrame, params: dict, ctx: dict | None) -> dict:
     参数: vol_mult / shadow_ratio。
     说明: 该策略只做验证（不产生交易），结论用于「盘中止盈/不追高」。
     """
-    vol_ma = df["volume"].rolling(20, min_periods=5).mean()
+    vol_ma = df["volume"].shift(1).rolling(20, min_periods=5).mean()
     tianliang = df["volume"] >= float(params["vol_mult"]) * vol_ma
     upper = df["high"] - df[["open", "close"]].max(axis=1)          # 上影线长度
     rng = (df["high"] - df["low"]).replace(0, np.nan)                # 当根振幅
@@ -496,7 +496,7 @@ STRATEGIES: dict[str, StrategySpec] = {
         name="日线放量破前高",
         timeframe="daily",
         kind="trade",
-        evidence="波动规律研究 Q2：放量突破 20 日前高 → 次日 +1.11%/胜率 64%；缩量突破 -1.99%/25%",
+        evidence="波动规律研究 Q2：放量突破 20 日前高 → 次日 +1.11%/胜率 64%；缩量突破 -1.99%/25%。正股 MA20 趋势确认是额外风险过滤，需扩样复验",
         description="收盘站上前 N 日最高且成交量≥N 日均量×倍数时次日开盘买入；"
                     "跌破前低/止损/最长持有离场。量能是突破有效性的核心判别。",
         params={
