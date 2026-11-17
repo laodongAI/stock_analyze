@@ -74,8 +74,8 @@ interface WalkForwardResult {
     weighted_mean_trade_return: number | null; positive_folds: number;
     positive_fold_ratio: number | null; mean_fold_security_return: number | null };
   folds: { fold: number; test_start: string; test_end: string; status: string;
-    train?: { n: number; mean_ret: number | null };
-    test?: { n: number; mean_ret: number | null; total_return: number };
+    train?: { n: number; mean_ret: number | null } | null;
+    test?: { n: number; mean_ret: number | null; total_return: number } | null;
     selected_params?: Record<string, number> | null }[];
 }
 const strategies = ref<StrategyMeta[]>([]);
