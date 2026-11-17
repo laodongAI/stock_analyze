@@ -1060,6 +1060,7 @@ def strategy_fusion_live_evaluate(body: dict = Body(...)):
         strategy_id = str(snapshot.get("strategy_id", ""))
         version = int(snapshot.get("strategy_version", 0))
         regime = str(snapshot.get("market_regime", "unknown"))
+        fusion_live.ensure_schema()
         conn = store.connect()
         row = conn.execute(
             "SELECT variant_key,risk_profile,evidence_json,approved FROM fusion_live_approval "
