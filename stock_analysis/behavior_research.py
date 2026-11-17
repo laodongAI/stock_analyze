@@ -90,9 +90,9 @@ def extract_intraday_features(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
                                 "bars": len(bars)}
     close = bars["close"]
     previous_close = close.shift(1)
-    bars["ret_1"] = close.pct_change()
-    bars["ret_3"] = close.pct_change(3)
-    bars["ret_6"] = close.pct_change(6)
+    bars["ret_1"] = bars.groupby("trade_date")["close"].pct_change()
+    bars["ret_3"] = bars.groupby("trade_date")["close"].pct_change(3)
+    bars["ret_6"] = bars.groupby("trade_date")["close"].pct_change(6)
     bars["range_pct"] = (bars["high"] - bars["low"]) / close.replace(0, np.nan)
     bars["volume_base"] = bars["volume"].shift(1).rolling(20, min_periods=8).median()
     bars["volume_ratio"] = bars["volume"] / bars["volume_base"].replace(0, np.nan)
@@ -179,6 +179,9 @@ def _forward_metrics(bars: pd.DataFrame, signal_indices: list[int]) -> dict:
             continue
         future3 = bars.iloc[idx + 1:idx + 4]
         future6 = bars.iloc[idx + 1:idx + 7]
+        signal_day = bars.iloc[idx]["trade_date"]
+        if future6.empty or not (future6["trade_date"] == signal_day).all():
+            continue
         ret3 = float(future3.iloc[-1]["close"] / entry - 1)
         ret6 = float(future6.iloc[-1]["close"] / entry - 1)
         adverse = float(future6["low"].min() / entry - 1)
@@ -273,9 +276,10 @@ def _discover_relative_weakness(bond: pd.DataFrame, stock: pd.DataFrame | None) 
     stock_bars = _prepare_bars(stock)
     if stock_bars.empty:
         return {"sample_count": 0, "unavailable": "本地没有对应正股分钟数据"}
-    stock_bars["ret_3"] = stock_bars["close"].pct_change(3)
+    stock_bars["ret_3"] = stock_bars.groupby("trade_date")["close"].pct_change(3)
+    stock_bars["stock_prior_rise"] = stock_bars["ret_3"].shift(3)
     left = bond[["datetime", "close", "ret_3"]].copy()
-    right = stock_bars[["datetime", "close", "ret_3"]].copy()
+    right = stock_bars[["datetime", "close", "ret_3", "stock_prior_rise"]].copy()
     left = left.rename(columns={"close": "bond_close", "ret_3": "bond_ret_3"})
     right = right.rename(columns={"close": "stock_close", "ret_3": "stock_ret_3"})
     joined = left.merge(right, on="datetime", how="inner")
@@ -284,6 +288,7 @@ def _discover_relative_weakness(bond: pd.DataFrame, stock: pd.DataFrame | None) 
     joined["relative"] = joined["bond_ret_3"] - joined["stock_ret_3"]
     # 正股短线回落且转债进一步弱于正股，记录为弱势事件；信号之后评估转债继续回撤。
     signals = joined.index[
+        (joined["stock_prior_rise"] > 0.002) &
         (joined["stock_ret_3"] < -0.002) &
         (joined["relative"] < -0.01)
     ].tolist()
