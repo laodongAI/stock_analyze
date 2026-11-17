@@ -1217,3 +1217,36 @@ def strategy_fusion_paper_positions(strategy_id: str | None = Query(default=None
     except Exception:
         log.exception("模拟持仓查询失败")
         return err("模拟持仓查询失败", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/order")
+def strategy_fusion_paper_order(body: dict = Body(...)):
+    """创建已获批准策略的待撮合模拟委托，等待信号之后的行情bar。"""
+    try:
+        return fusion_live.enqueue_paper_order(
+            str(body.get("strategy_id", "")), int(body.get("version", 0)),
+            str(body.get("code", "")), str(body.get("market_regime", "")),
+            str(body.get("variant_key", "")), str(body.get("signal_at", "")),
+            str(body.get("expires_at", "")), int(body.get("quantity", 0)),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(f"创建模拟委托失败：{exc}")
+    except Exception:
+        log.exception("创建模拟委托失败")
+        return err("创建模拟委托失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/order/fill")
+def strategy_fusion_paper_order_fill(body: dict = Body(...)):
+    """登记行情适配器确认的模拟部分/全部成交；成交bar必须晚于信号bar。"""
+    try:
+        return fusion_live.apply_paper_fill(
+            str(body.get("order_id", "")), str(body.get("bar_at", "")),
+            float(body.get("price", 0)), int(body.get("quantity", 0)),
+            float(body.get("fee", 0)), float(body.get("slippage", 0)),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(f"模拟委托成交失败：{exc}")
+    except Exception:
+        log.exception("模拟委托成交失败")
+        return err("模拟委托成交失败，详情见服务端日志", 500)
