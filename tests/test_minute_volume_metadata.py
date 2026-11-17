@@ -78,3 +78,51 @@ def test_bond_minute_fallback_source_metadata(monkeypatch):
     result = bonds.fetch_bond_minute("123456", "1")
     assert not result.empty
     assert captured == {"source":"akshare_eastmoney_cov_min","unit":"手","mode":"per_bar","period":"1"}
+
+
+def test_bond_daily_uses_current_akshare_fallback_name(monkeypatch):
+    captured = {}
+    raw = pd.DataFrame({
+        "date": ["2026-01-01"], "open": [100.0], "close": [101.0],
+        "high": [102.0], "low": [99.0], "volume": [100.0],
+    })
+    normalized = raw.copy()
+    normalized["date"] = pd.to_datetime(normalized["date"])
+    calls = {"load": 0}
+    def fake_load(asset, code):
+        calls["load"] += 1
+        return pd.DataFrame() if calls["load"] == 1 else normalized
+    def fake_daily(symbol):
+        captured["symbol"] = symbol
+        return raw
+    monkeypatch.setattr(bonds.store, "load_daily", fake_load)
+    monkeypatch.setattr(bonds.store, "fetched_today", lambda key: False)
+    monkeypatch.setattr(bonds, "em_kline",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("primary down")))
+    monkeypatch.setattr(bonds, "retry_call", lambda fn: fn())
+    monkeypatch.setattr(bonds.ak, "bond_cb_daily_sina", fake_daily)
+    monkeypatch.setattr(bonds.store, "merge_daily", lambda *a, **k: None)
+    monkeypatch.setattr(bonds.store, "mark_fetched", lambda *a, **k: None)
+    result = bonds.fetch_bond_daily("123456")
+    assert not result.empty
+    assert captured["symbol"] == "sz123456"
+
+
+def test_bond_spot_uses_current_akshare_sina_fallback_name(monkeypatch):
+    rows = 60
+    frame = pd.DataFrame({
+        "symbol": [f"sz12{i:04d}" for i in range(rows)],
+        "code": [f"12{i:04d}" for i in range(rows)],
+        "name": [f"bond{i}" for i in range(rows)],
+        "trade": [100.0] * rows, "changepercent": [0.1] * rows,
+        "open": [100.0] * rows, "high": [101.0] * rows,
+        "low": [99.0] * rows, "volume": [1000.0] * rows,
+        "amount": [100000.0] * rows,
+    })
+    monkeypatch.setattr(bonds, "is_trading_time", lambda: True)
+    monkeypatch.setattr(bonds, "_ttl", lambda key, ttl, fn: fn())
+    monkeypatch.setattr(bonds, "retry_call", lambda fn: fn())
+    monkeypatch.setattr(bonds.ak, "bond_cb_realtime_sina", lambda: frame)
+    result = bonds.fetch_bond_spot()
+    assert len(result) == rows
+    assert result.iloc[0]["trade"] == 100.0
