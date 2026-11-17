@@ -267,27 +267,52 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
 
 
 def _significance(trades_df: pd.DataFrame) -> dict:
-    if trades_df.empty or len(trades_df) < 2:
-        return {"n": int(len(trades_df)), "verdict": "样本不足（<2笔），无法做统计检验",
+    """以退出交易日为聚类单元，避免同日多券交易被误当成独立样本。"""
+    if trades_df.empty or "ret" not in trades_df:
+        return {"n": 0, "clusters": 0, "verdict": "样本不足，无法做统计检验",
                 "t_stat": None, "p_value": None, "ci95": None, "mean_ret": None}
-    rets = pd.to_numeric(trades_df["ret"], errors="coerce").replace(
-        [np.inf, -np.inf], np.nan).dropna().to_numpy(dtype=float)
+    work = trades_df.copy()
+    work["ret"] = pd.to_numeric(work["ret"], errors="coerce").replace(
+        [np.inf, -np.inf], np.nan)
+    work = work.dropna(subset=["ret"])
+    rets = work["ret"].to_numpy(dtype=float)
     n = len(rets)
-    if n < 2:
-        return {"n": n, "verdict": "有效交易样本不足，无法做统计检验",
+    if n == 0:
+        return {"n": 0, "clusters": 0, "verdict": "无有效交易收益样本",
                 "t_stat": None, "p_value": None, "ci95": None, "mean_ret": None}
+    if "exit_time" in work:
+        dates = pd.to_datetime(work["exit_time"], errors="coerce").dt.date
+        cluster_means = work.assign(_exit_day=dates).dropna(
+            subset=["_exit_day"]).groupby("_exit_day")["ret"].mean()
+        clustered = cluster_means.to_numpy(dtype=float)
+    else:
+        clustered = rets.copy()
+    cluster_n = int(len(clustered))
+    t_stat = p_one = None
+    ci = None
+    if cluster_n >= 2:
+        std = float(np.std(clustered, ddof=1))
+        if std > 0:
+            t_stat_raw, p_two = stats.ttest_1samp(clustered, 0.0)
+            if np.isfinite(t_stat_raw) and np.isfinite(p_two):
+                t_stat = round(float(t_stat_raw), 3)
+                p_one = round(float(p_two / 2 if t_stat_raw > 0 else 1 - p_two / 2), 4)
+        rng = np.random.default_rng(42)
+        boot = rng.choice(clustered, size=(2000, cluster_n), replace=True).mean(axis=1)
+        ci = [round(float(x), 4) for x in np.percentile(boot, [2.5, 97.5])]
     mean = float(rets.mean())
-    t_stat, p_two = stats.ttest_1samp(rets, 0.0)
-    p_one = float(p_two / 2) if t_stat > 0 else float(1 - p_two / 2)
-    rng = np.random.default_rng(42)
-    boot = rng.choice(rets, size=(2000, n), replace=True).mean(axis=1)
-    ci = [round(float(x), 4) for x in np.percentile(boot, [2.5, 97.5])]
-    verdict = (f"单笔均值显著为正（p={p_one:.3f}）" if p_one < 0.05 and mean > 0
-               else f"单笔均值显著为负（p={p_one:.3f}）" if p_one < 0.05 and mean < 0
-               else f"不显著（p={p_one:.3f}），不能证明规律有效")
-    if n < 30:
-        verdict = f"样本偏少（{n}笔），" + verdict
-    return {"n": n, "mean_ret": round(mean, 4), "t_stat": round(float(t_stat), 3),
-            "p_value": round(p_one, 4), "ci95": ci, "verdict": verdict}
-
-
+    if cluster_n < 2:
+        verdict = "退出交易日聚类样本不足（<2天），无法做统计检验"
+    elif cluster_n < 20:
+        verdict = f"聚类样本偏少（{cluster_n}个退出交易日），统计结果仅供参考"
+    elif p_one is not None and p_one < 0.05 and float(np.mean(clustered)) > 0:
+        verdict = f"按退出交易日聚类后均值显著为正（p={p_one:.3f}）"
+    elif p_one is not None and p_one < 0.05 and float(np.mean(clustered)) < 0:
+        verdict = f"按退出交易日聚类后均值显著为负（p={p_one:.3f}）"
+    elif p_one is None:
+        verdict = "聚类收益无有效方差，无法估计统计显著性"
+    else:
+        verdict = f"按退出交易日聚类后不显著（p={p_one:.3f}），不能证明规律有效"
+    return {"n": n, "clusters": cluster_n, "mean_ret": round(mean, 4),
+            "cluster_mean_ret": round(float(np.mean(clustered)), 4) if cluster_n else None,
+            "t_stat": t_stat, "p_value": p_one, "ci95": ci, "verdict": verdict}
