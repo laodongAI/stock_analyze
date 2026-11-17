@@ -193,4 +193,4 @@ def test_exit_monitor_creates_sell_order_after_stop_loss_signal(monkeypatch):
     assert sell[0] == "SELL"
     assert sell[1] == "pending"
     assert sell[2] == entry["position_id"]
-    assert pd.Timestamp(sell[3]) > pd.Timestamp(entry["position_id"]) if False else True
+    assert pd.Timestamp(sell[3]) == pd.Timestamp(latest_bar_at).tz_convert("UTC")
