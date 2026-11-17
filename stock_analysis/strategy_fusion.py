@@ -12,6 +12,7 @@ import pandas as pd
 
 from .behavior_research import extract_intraday_features
 from .backtest import run_backtest
+from .portfolio import run_portfolio
 from .config import BOND_COST, BOND_MINUTE_PARAMS
 from dataclasses import replace
 
@@ -315,3 +316,154 @@ def run_fusion_backtest(bars: pd.DataFrame, code: str, config: dict,
         },
         "note": "该结果为历史回测，不是实时信号；使用统一可转债成本模型和下一可执行bar开盘成交规则。",
     }
+
+def run_fusion_portfolio_walk_forward(
+    dfs: dict[str, pd.DataFrame],
+    stock_dfs: dict[str, pd.DataFrame | None],
+    codes: list[str],
+    config: dict,
+    cash: float = 100_000.0,
+    stop_loss: float = 0.02,
+    take_profit: float = 0.03,
+    max_hold_bars: int = 12,
+    intraday_only: bool = True,
+    n_splits: int = 4,
+    initial_history_ratio: float = 0.5,
+    max_positions: int = 5,
+    max_position_pct: float = 0.2,
+    max_total_exposure: float = 0.95,
+) -> dict:
+    """固定融合配置的滚动样本外组合验证；不在测试窗口重新拟合参数。"""
+    import math
+
+    validate_fusion_config(config)
+    if not math.isfinite(float(cash)) or not 1000 <= float(cash) <= 100_000_000:
+        raise ValueError("组合资金需在1000~1亿元之间")
+    if not 2 <= int(n_splits) <= 8:
+        raise ValueError("滚动窗口数需在2~8之间")
+    if not 0.3 <= float(initial_history_ratio) <= 0.8:
+        raise ValueError("初始历史占比需在0.3~0.8之间")
+    if not 1 <= int(max_hold_bars) <= 240:
+        raise ValueError("最长持有bar数需在1~240之间")
+    if not 0 < float(stop_loss) <= 0.5 or not 0 <= float(take_profit) <= 1:
+        raise ValueError("止损或止盈参数超出范围")
+    if not dfs:
+        raise ValueError("没有可验证的转债行情")
+
+    compiled = {}
+    timeline = set()
+    linkage = {}
+    for code in codes:
+        source = dfs.get(code)
+        if source is None or len(source) < 60:
+            continue
+        signals = build_fusion_signals(source, config, stock_bars=stock_dfs.get(code))
+        bars = signals["bars"].reset_index(drop=True)
+        compiled[code] = signals
+        timeline.update(pd.to_datetime(bars["datetime"]).tolist())
+        linkage[code] = {
+            "available": signals["stock_linkage_available"],
+            "match_ratio": signals["stock_linkage_match_ratio"],
+        }
+    timeline = sorted(timeline)
+    first_test = int(len(timeline) * float(initial_history_ratio))
+    remaining = len(timeline) - first_test
+    if len(compiled) < 2:
+        raise ValueError("至少需要2只具有60根以上5分钟行情的转债")
+    if remaining < int(n_splits) * 2:
+        raise ValueError("样本外时间长度不足以划分指定滚动窗口")
+
+    params = replace(BOND_MINUTE_PARAMS, stop_loss=float(stop_loss),
+                     take_profit=float(take_profit))
+    folds = []
+    for fold_no in range(int(n_splits)):
+        start_pos = first_test + (remaining * fold_no) // int(n_splits)
+        end_pos = first_test + (remaining * (fold_no + 1)) // int(n_splits)
+        test_times = timeline[start_pos:end_pos]
+        if not test_times:
+            continue
+        test_start, test_end = test_times[0], test_times[-1]
+        fold_dfs, overrides = {}, {}
+        for code, signals in compiled.items():
+            bars = signals["bars"].reset_index(drop=True)
+            stamps = pd.to_datetime(bars["datetime"])
+            test_idx = [int(i) for i in bars.index[(stamps >= test_start) & (stamps <= test_end)]]
+            if not test_idx:
+                continue
+            first_idx = test_idx[0]
+            warmup = []
+            prior = bars.index[stamps < test_start]
+            if len(prior):
+                prior_idx = int(prior[-1])
+                warmup.append(prior_idx)
+                prior_day = pd.to_datetime(bars.iloc[prior_idx]["date"])
+                earlier_day = bars.index[pd.to_datetime(bars["date"]) < prior_day]
+                if len(earlier_day):
+                    warmup.append(int(earlier_day[-1]))
+            indices = sorted(set(warmup + test_idx))
+            warmup_set = set(warmup)
+            fold_dfs[code] = bars.iloc[indices].reset_index(drop=True)
+            entry = signals["entry"].iloc[indices].astype(bool).tolist()
+            exits = signals["exit_sig"].iloc[indices].astype(bool).tolist()
+            for j, source_idx in enumerate(indices):
+                if source_idx in warmup_set:
+                    entry[j] = False
+                    exits[j] = False
+            overrides[code] = {"entry": entry, "exit": exits}
+        if len(fold_dfs) < 2:
+            folds.append({
+                "fold": fold_no + 1, "test_start": str(test_start),
+                "test_end": str(test_end), "status": "skipped",
+                "reason": "该窗口内有效行情不足2只转债",
+            })
+            continue
+        result = run_portfolio(
+            fold_dfs, params, "off", float(cash), None, None, 48 * 242,
+            max_positions=max_positions, max_position_pct=max_position_pct,
+            max_total_exposure=max_total_exposure, signal_overrides=overrides,
+            max_hold_bars=int(max_hold_bars), intraday_only=bool(intraday_only),
+        )
+        metrics = result["metrics"]
+        folds.append({
+            "fold": fold_no + 1, "test_start": str(test_start),
+            "test_end": str(test_end), "status": "completed",
+            "codes": list(fold_dfs), "metrics": metrics,
+            "trades": len(result["trades"]),
+            "rejected_entries": result["account"]["rejected_entries"],
+            "max_exposure": result["account"]["max_exposure_seen"],
+            "significance": result["significance"],
+        })
+
+    completed = [item for item in folds if item["status"] == "completed"]
+    returns = [float(item["metrics"]["total_return"]) for item in completed]
+    drawdowns = [float(item["metrics"]["max_drawdown"]) for item in completed]
+    trade_count = sum(int(item["trades"]) for item in completed)
+    positive = sum(value > 0 for value in returns)
+    return {
+        "strategy": "pattern_fusion_walk_forward",
+        "config": config,
+        "execution": {
+            "cash_per_fold": float(cash), "stop_loss": float(stop_loss),
+            "take_profit": float(take_profit), "max_hold_bars": int(max_hold_bars),
+            "intraday_only": bool(intraday_only), "cost_model": "BOND_COST",
+            "fill_rule": "signal_after_bar_close_next_executable_open",
+            "account_model": "shared_cash_per_fold",
+        },
+        "validation": {
+            "method": "fixed_config_rolling_out_of_sample",
+            "initial_history_ratio": float(initial_history_ratio),
+            "total_folds": int(n_splits), "completed_folds": len(completed),
+            "positive_folds": positive,
+            "positive_fold_ratio": round(positive / len(completed), 4) if completed else None,
+            "mean_fold_return": round(float(pd.Series(returns).mean()), 4) if returns else None,
+            "median_fold_return": round(float(pd.Series(returns).median()), 4) if returns else None,
+            "worst_fold_return": round(min(returns), 4) if returns else None,
+            "mean_fold_max_drawdown": round(float(pd.Series(drawdowns).mean()), 4) if drawdowns else None,
+            "worst_fold_max_drawdown": round(min(drawdowns), 4) if drawdowns else None,
+            "total_trades": trade_count,
+            "return_basis": "每个样本外窗口以相同初始资金独立回测；窗口收益不拼接复利；策略配置在全部窗口冻结，不在测试窗口调参。",
+        },
+        "stock_linkage": linkage,
+        "folds": folds,
+    }
+
