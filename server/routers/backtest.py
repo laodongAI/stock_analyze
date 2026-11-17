@@ -1060,16 +1060,12 @@ def strategy_fusion_live_evaluate(body: dict = Body(...)):
         strategy_id = str(snapshot.get("strategy_id", ""))
         version = int(snapshot.get("strategy_version", 0))
         regime = str(snapshot.get("market_regime", "unknown"))
-        fusion_live.ensure_schema()
-        conn = store.connect()
-        row = conn.execute(
-            "SELECT variant_key,risk_profile,evidence_json,approved FROM fusion_live_approval "
-            "WHERE strategy_id=? AND strategy_version=? AND regime=?",
-            (strategy_id, version, regime),
-        ).fetchone()
-        approval = ({"variant_key": row[0], "risk_profile": row[1],
-                     "evidence": row[2], "approved": bool(row[3])} if row else None)
+        approval = fusion_live.select_approved_variant(strategy_id, version, regime)
+        if approval and str(snapshot.get("variant_key", "")) != approval["variant_key"]:
+            approval = None
         result = fusion_live.evaluate_live_candidate(snapshot, account, policy, approval)
+        if approval:
+            result["selected_variant"] = approval
         event = {
             "event_type": "signal" if result["allowed"] else "risk_reject",
             "code": result["code"], "strategy_id": strategy_id,
