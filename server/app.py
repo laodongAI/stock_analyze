@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """FastAPI 应用组装（替代 Flask app.py 的 Web 层）。
 
-- 64 个端点全部由 server/routers/* 提供（业务逻辑与 Flask 版一致）；
+- API 端点由 server/routers/* 提供；行情路由 quotes.bp 同时承载可转债行为规律研究接口；
 - 鉴权 middleware：敏感前缀校验 sa_auth cookie（/health 与根路径豁免）；
 - 静态资源：Vue3 构建产物 dist/（旧 static/ 前端已于 2026-11-12 退役删除，git 历史即回退点）；
 - 启动钩子：start_background_services()（8 个后台线程，与 Flask 版完全相同）。
