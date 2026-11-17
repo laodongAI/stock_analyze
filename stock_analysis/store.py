@@ -151,8 +151,12 @@ def _conn() -> sqlite3.Connection:
     conn = getattr(_local, "conn", None)
     if conn is None:
         conn = sqlite3.connect(DB_PATH, timeout=30)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.executescript("""
+        conn.execute("PRAGMA busy_timeout=30000")
+        # 首次连接的 WAL 模式设置和基础建表也属于初始化临界区；
+        # 仅锁 ALTER TABLE 不够，否则多个线程仍可能在 PRAGMA journal_mode 处相撞。
+        with _schema_migration_lock:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript("""
         CREATE TABLE IF NOT EXISTS universe(
           code TEXT PRIMARY KEY, name TEXT, stock_code TEXT, stock_name TEXT,
           industry TEXT, convert_price REAL, updated_at TEXT);
