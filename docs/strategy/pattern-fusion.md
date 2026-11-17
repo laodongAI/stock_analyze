@@ -126,6 +126,10 @@ POST /api/strategy/fusion/run
 
 组合回测首版限制为最多10只转债，且每只至少60根本地5分钟bar。正股联动仍使用严格时间戳匹配；缺失数据时相应入场条件不成立。
 
+### 成本压力测试
+
+`POST /api/strategy/fusion/cost-stress` 使用同一策略版本、同一组行情和同一组已编译信号，分别按基础成本、1.5倍佣金/滑点、2倍佣金/滑点执行共享资金组合回测。对比组合收益、回撤、夏普、交易数、胜率和买入持有基准。该实验只改变成本，不重新计算信号或优化参数，用来判断策略是否依赖过低的成本假设。
+
 ### 固定配置滚动样本外验证
 
 `POST /api/strategy/fusion/walk-forward` 使用已保存的策略版本，在多只转债上执行共享资金组合的滚动测试。参数包括 `strategy_id`、可选 `version`、`codes`、`n_splits`（2~8）和 `initial_history_ratio`（0.3~0.8）。
