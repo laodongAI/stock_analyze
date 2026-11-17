@@ -59,3 +59,19 @@ def test_portfolio_allocations_respect_position_and_exposure_caps(monkeypatch):
     assert result["account"]["max_exposure_seen"] <= 0.95
     assert result["metrics"]["cash"] >= 0
     assert result["metrics"]["final_equity"] > 0
+
+
+
+def test_significance_clusters_trades_by_exit_day():
+    trades = pd.DataFrame([
+        {"ret": 0.01, "exit_time": "2026-01-05 10:00:00"},
+        {"ret": 0.03, "exit_time": "2026-01-05 11:00:00"},
+        {"ret": -0.02, "exit_time": "2026-01-06 10:00:00"},
+    ])
+    result = portfolio._significance(trades)
+
+    assert result["n"] == 3
+    assert result["clusters"] == 2
+    assert result["cluster_mean_ret"] == 0.0
+    assert result["t_stat"] is None
+    assert "样本偏少" in result["verdict"]
