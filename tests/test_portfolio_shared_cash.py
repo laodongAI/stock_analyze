@@ -1,0 +1,98 @@
+import pandas as pd
+
+from stock_analysis import portfolio
+
+
+def _bars(code: str) -> pd.DataFrame:
+    dates = pd.date_range("2026-01-05", periods=5, freq="B")
+    return pd.DataFrame({
+        "date": dates,
+        "open": [100.0] * 5,
+        "high": [101.0, 102.0, 103.0, 102.0, 104.0],
+        "low": [99.0, 100.0, 101.0, 100.0, 102.0],
+        "close": [100.0, 101.0, 102.0, 101.0, 103.0],
+        "volume": [1000.0] * 5,
+        "code": [code] * 5,
+    })
+
+
+def _fake_signals(df, *args, **kwargs):
+    out = df.copy()
+    out["entry"] = False
+    out.loc[0, "entry"] = True
+    out["trend_break"] = False
+    out["stag_bear"] = False
+    return out
+
+
+def _run(monkeypatch, max_positions):
+    monkeypatch.setattr(portfolio, "build_signals", _fake_signals)
+    dfs = {"110001": _bars("110001"), "110002": _bars("110002")}
+    return portfolio.run_portfolio(
+        dfs=dfs, p=type("Params", (), {"stop_loss": 0.5, "take_profit": 0.0})(),
+        market_mode="off", cash=10_000, sh_index=None, cyb_index=None,
+        bars_per_year=252, max_positions=max_positions,
+        max_position_pct=0.5, max_total_exposure=0.95,
+    )
+
+
+def test_portfolio_uses_one_shared_cash_account(monkeypatch):
+    result = _run(monkeypatch, max_positions=1)
+
+    assert result["metrics"]["account_model"] == "shared_cash"
+    assert result["account"]["initial_cash"] == 10_000
+    assert result["account"]["open_positions"] == 0
+    assert len(result["trades"]) == 1
+    assert result["trades"][0]["code"] == "110001"
+    assert result["account"]["rejected_entries"] == 1
+    assert 0 < result["metrics"]["final_equity"] < 11_000
+
+
+def test_portfolio_allocations_respect_position_and_exposure_caps(monkeypatch):
+    result = _run(monkeypatch, max_positions=2)
+
+    assert len(result["trades"]) == 2
+    assert result["account"]["max_positions"] == 2
+    assert result["account"]["max_position_pct"] == 0.5
+    assert result["account"]["max_total_exposure"] == 0.95
+    assert result["account"]["max_exposure_seen"] <= 0.95
+    assert result["metrics"]["cash"] >= 0
+    assert result["metrics"]["final_equity"] > 0
+
+
+
+def test_significance_clusters_trades_by_exit_day():
+    trades = pd.DataFrame([
+        {"ret": 0.01, "exit_time": "2026-01-05 10:00:00"},
+        {"ret": 0.03, "exit_time": "2026-01-05 11:00:00"},
+        {"ret": -0.02, "exit_time": "2026-01-06 10:00:00"},
+    ])
+    result = portfolio._significance(trades)
+
+    assert result["n"] == 3
+    assert result["clusters"] == 2
+    assert result["cluster_mean_ret"] == 0.0
+    assert result["t_stat"] == 0.0
+    assert result["p_value"] == 0.5
+    assert "样本偏少" in result["verdict"]
+
+
+
+def test_portfolio_keeps_position_open_if_final_bar_is_not_tradable(monkeypatch):
+    monkeypatch.setattr(portfolio, "build_signals", _fake_signals)
+    monkeypatch.setattr(
+        portfolio, "_halt_mask",
+        lambda df: pd.Series([True] * (len(df) - 1) + [False]),
+    )
+    result = portfolio.run_portfolio(
+        dfs={"110001": _bars("110001"), "110002": _bars("110002")},
+        p=type("Params", (), {"stop_loss": 0.5, "take_profit": 0.0})(),
+        market_mode="off", cash=10_000, sh_index=None, cyb_index=None,
+        bars_per_year=252, max_positions=1,
+        max_position_pct=0.5, max_total_exposure=0.95,
+    )
+
+    assert result["account"]["open_positions"] == 1
+    assert len(result["account"]["open_holdings"]) == 1
+    assert result["trades"] == []
+    assert result["metrics"]["final_equity"] > 0

@@ -41,6 +41,14 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         missing = required.difference(df.columns)
         if missing:
             raise ValueError(f"{code} 行情缺少字段：{','.join(sorted(missing))}")
+        prices = df[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce")
+        valid_ohlc = (prices.notna().all(axis=1) & (prices > 0).all(axis=1)
+                      & (prices["high"] >= prices[["open", "close", "low"]].max(axis=1))
+                      & (prices["low"] <= prices[["open", "close", "high"]].min(axis=1)))
+        if not bool(valid_ohlc.all()):
+            raise ValueError(f"{code} 存在无效OHLC行情，拒绝执行组合回测")
+        if not pd.to_numeric(df["volume"], errors="coerce").notna().all():
+            raise ValueError(f"{code} 成交量存在无效值，拒绝执行组合回测")
         sig = build_signals(df, p, sh_index, cyb_index, market_mode,
                             index_min_df=index_min_df)
         if entry_mode == "turn":
@@ -61,14 +69,12 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
     rows = {}
     timeline = set()
     last_close = {}
-    last_time = {}
     for code, df in signal_dfs.items():
         key = "datetime" if "datetime" in df.columns else "date"
         ts = pd.to_datetime(df[key])
         rows[code] = {t: i for i, t in enumerate(ts)}
         timeline.update(ts.tolist())
         last_close[code] = None
-        last_time[code] = None
     timeline = sorted(timeline)
 
     account_cash = float(cash)
@@ -78,7 +84,6 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
     trades = []
     equity_values = []
     equity_times = []
-    daily_peak = float(cash)
     max_exposure_seen = 0.0
     rejected_entries = 0
     realized_by_code = {code: 0.0 for code in signal_dfs}
@@ -98,7 +103,6 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
     def close_position(code, timestamp, price, reason):
         nonlocal account_cash
         pos = holdings.pop(code)
-        df = signal_dfs[code]
         gross = pos["shares"] * price
         fee = max(gross * BOND_COST.commission, BOND_COST.min_commission)
         fee += gross * BOND_COST.stamp_tax_sell
@@ -123,7 +127,6 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         # 先更新各券当前开盘可估值价格，再执行卖单释放现金。
         for code, i in current.items():
             last_close[code] = float(signal_dfs[code].iloc[i]["open"])
-            last_time[code] = timestamp
 
         for code in sorted(list(pending_exit)):
             if code not in current or code not in holdings:
@@ -203,16 +206,16 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                     pending_entry.add(code)
 
             # 数据最后一根bar强制平仓，避免跨越各证券不同的数据终点。
-            if i == len(df) - 1 and code in holdings:
+            if i == len(df) - 1 and code in holdings and bool(row["_tradable"]):
                 px = close * (1 - BOND_COST.slippage)
                 close_position(code, timestamp, px, "end_of_data")
                 pending_exit.pop(code, None)
 
-        # 更新当前时间点净值；所有标的统一现金账本，不会重复计算初始本金。
+        # 更新当前时间点净值；若最后一根bar处于临停状态，保留未平仓持仓并按收盘价估值。
+
         eq = marked_equity(current, use_open=False)
         equity_times.append(timestamp)
         equity_values.append(eq)
-        daily_peak = max(daily_peak, eq)
         exposure = max(0.0, (eq - account_cash) / eq) if eq > 0 else 0.0
         max_exposure_seen = max(max_exposure_seen, exposure)
 
@@ -238,13 +241,25 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             "win_rate": round(float(np.mean([r > 0 for r in rets])), 4) if rets else 0.0,
             "realized_pnl": round(pnl, 2),
         })
+    open_holdings = []
+    for code, pos in holdings.items():
+        mark = float(last_close.get(code) or pos["entry_price"])
+        market_value = pos["shares"] * mark
+        open_holdings.append({
+            "code": code, "shares": int(pos["shares"]),
+            "entry_time": str(pos["entry_time"]),
+            "entry_price": round(float(pos["entry_price"]), 4),
+            "mark_price": round(mark, 4),
+            "market_value": round(market_value, 2),
+            "unrealized_pnl": round(market_value - float(pos["entry_cost"]), 2),
+        })
     significance = _significance(trades_df)
     bh_returns = []
     for df in signal_dfs.values():
         bh_returns.append(float(df["close"].iloc[-1] / df["close"].iloc[0] - 1))
     significance["benchmark_buy_hold"] = round(float(np.mean(bh_returns)), 4)
     significance["strategy_return"] = metrics["total_return"]
-    significance["method_note"] = "单笔收益统计未完全处理同日多券相关性；显著性仅作描述，不作策略有效性证明"
+    significance["method_note"] = "已按退出交易日聚类；仍未处理跨日自相关与同券重复交易相关性，显著性仅作描述"
     step = max(1, len(equity) // 500)
     sampled = equity.iloc[::step]
     return {
@@ -260,32 +275,58 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             "max_total_exposure": float(max_total_exposure),
             "max_exposure_seen": round(max_exposure_seen, 4),
             "rejected_entries": int(rejected_entries),
+            "open_holdings": open_holdings,
         },
     }
 
 
 def _significance(trades_df: pd.DataFrame) -> dict:
-    if trades_df.empty or len(trades_df) < 2:
-        return {"n": int(len(trades_df)), "verdict": "样本不足（<2笔），无法做统计检验",
+    """以退出交易日为聚类单元，避免同日多券交易被误当成独立样本。"""
+    if trades_df.empty or "ret" not in trades_df:
+        return {"n": 0, "clusters": 0, "verdict": "样本不足，无法做统计检验",
                 "t_stat": None, "p_value": None, "ci95": None, "mean_ret": None}
-    rets = pd.to_numeric(trades_df["ret"], errors="coerce").replace(
-        [np.inf, -np.inf], np.nan).dropna().to_numpy(dtype=float)
+    work = trades_df.copy()
+    work["ret"] = pd.to_numeric(work["ret"], errors="coerce").replace(
+        [np.inf, -np.inf], np.nan)
+    work = work.dropna(subset=["ret"])
+    rets = work["ret"].to_numpy(dtype=float)
     n = len(rets)
-    if n < 2:
-        return {"n": n, "verdict": "有效交易样本不足，无法做统计检验",
+    if n == 0:
+        return {"n": 0, "clusters": 0, "verdict": "无有效交易收益样本",
                 "t_stat": None, "p_value": None, "ci95": None, "mean_ret": None}
+    if "exit_time" in work:
+        dates = pd.to_datetime(work["exit_time"], errors="coerce").dt.date
+        cluster_means = work.assign(_exit_day=dates).dropna(
+            subset=["_exit_day"]).groupby("_exit_day")["ret"].mean()
+        clustered = cluster_means.to_numpy(dtype=float)
+    else:
+        clustered = rets.copy()
+    cluster_n = int(len(clustered))
+    t_stat = p_one = None
+    ci = None
+    if cluster_n >= 2:
+        std = float(np.std(clustered, ddof=1))
+        if std > 0:
+            t_stat_raw, p_two = stats.ttest_1samp(clustered, 0.0)
+            if np.isfinite(t_stat_raw) and np.isfinite(p_two):
+                t_stat = round(float(t_stat_raw), 3)
+                p_one = round(float(p_two / 2 if t_stat_raw > 0 else 1 - p_two / 2), 4)
+        rng = np.random.default_rng(42)
+        boot = rng.choice(clustered, size=(2000, cluster_n), replace=True).mean(axis=1)
+        ci = [round(float(x), 4) for x in np.percentile(boot, [2.5, 97.5])]
     mean = float(rets.mean())
-    t_stat, p_two = stats.ttest_1samp(rets, 0.0)
-    p_one = float(p_two / 2) if t_stat > 0 else float(1 - p_two / 2)
-    rng = np.random.default_rng(42)
-    boot = rng.choice(rets, size=(2000, n), replace=True).mean(axis=1)
-    ci = [round(float(x), 4) for x in np.percentile(boot, [2.5, 97.5])]
-    verdict = (f"单笔均值显著为正（p={p_one:.3f}）" if p_one < 0.05 and mean > 0
-               else f"单笔均值显著为负（p={p_one:.3f}）" if p_one < 0.05 and mean < 0
-               else f"不显著（p={p_one:.3f}），不能证明规律有效")
-    if n < 30:
-        verdict = f"样本偏少（{n}笔），" + verdict
-    return {"n": n, "mean_ret": round(mean, 4), "t_stat": round(float(t_stat), 3),
-            "p_value": round(p_one, 4), "ci95": ci, "verdict": verdict}
-
-
+    if cluster_n < 2:
+        verdict = "退出交易日聚类样本不足（<2天），无法做统计检验"
+    elif cluster_n < 20:
+        verdict = f"聚类样本偏少（{cluster_n}个退出交易日），统计结果仅供参考"
+    elif p_one is not None and p_one < 0.05 and float(np.mean(clustered)) > 0:
+        verdict = f"按退出交易日聚类后均值显著为正（p={p_one:.3f}）"
+    elif p_one is not None and p_one < 0.05 and float(np.mean(clustered)) < 0:
+        verdict = f"按退出交易日聚类后均值显著为负（p={p_one:.3f}）"
+    elif p_one is None:
+        verdict = "聚类收益无有效方差，无法估计统计显著性"
+    else:
+        verdict = f"按退出交易日聚类后不显著（p={p_one:.3f}），不能证明规律有效"
+    return {"n": n, "clusters": cluster_n, "mean_ret": round(mean, 4),
+            "cluster_mean_ret": round(float(np.mean(clustered)), 4) if cluster_n else None,
+            "t_stat": t_stat, "p_value": p_one, "ci95": ci, "verdict": verdict}

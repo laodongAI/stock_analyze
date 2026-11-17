@@ -76,13 +76,24 @@ const optimizeResult = ref<OptimizeResult | null>(null);
 
 const portfolioCodes = ref("");
 const portfolioPeriod = ref("daily");
+const portfolioCash = ref(100000);
+const portfolioMaxPositions = ref(5);
+const portfolioMaxPositionPct = ref(20);
+const portfolioMaxExposurePct = ref(95);
 interface PortfolioResult {
   metrics: { total_return: number; annualized_return?: number; max_drawdown: number;
-             sharpe: number; trades: number; win_rate: number; profit_factor: number | null };
-  per_bond: { code: string; total_return: number; max_drawdown: number;
-              sharpe: number; trades: number; win_rate: number }[];
-  significance: { n: number; verdict: string; p_value: number | null;
-                  ci95: number[] | null; benchmark_buy_hold: number; strategy_return: number };
+             sharpe: number; trades: number; win_rate: number; profit_factor: number | null;
+             final_equity?: number; cash?: number; max_exposure?: number; rejected_entries?: number };
+  account?: { model: string; initial_cash: number; ending_cash: number; open_positions: number;
+              max_positions: number; max_position_pct: number; max_total_exposure: number;
+              max_exposure_seen: number; rejected_entries: number;
+              open_holdings?: { code: string; shares: number; entry_time: string;
+                entry_price: number; mark_price: number; market_value: number; unrealized_pnl: number }[] };
+  per_bond: { code: string; total_return: number; max_drawdown: number | null;
+              sharpe: number | null; trades: number; win_rate: number; realized_pnl?: number }[];
+  significance: { n: number; clusters?: number; verdict: string; p_value: number | null;
+                  ci95: number[] | null; benchmark_buy_hold: number; strategy_return: number;
+                  method_note?: string };
   equity: { times: string[]; values: number[] };
   trades: Record<string, unknown>[];
 }
@@ -97,8 +108,11 @@ async function runPortfolio() {
   running.value = true;
   try {
     portfolioResult.value = await apiPost<PortfolioResult>("/api/backtest_portfolio", {
-      codes: codes.join(","), period: portfolioPeriod.value, cash: 100000,
+      codes: codes.join(","), period: portfolioPeriod.value, cash: portfolioCash.value,
       market_mode: "any", entry_mode: "breakout",
+      max_positions: portfolioMaxPositions.value,
+      max_position_pct: portfolioMaxPositionPct.value / 100,
+      max_total_exposure: portfolioMaxExposurePct.value / 100,
     });
   } catch (e) {
     ElMessage.error((e as Error).message);
@@ -312,16 +326,23 @@ onMounted(loadStrategies);
     <!-- ===== 组合回测 ===== -->
     <el-tab-pane label="组合回测" name="portfolio">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
-                title="等权组合回测：每只转债分配相同初始资金，统一交易成本与信号执行规则；样本外统计仅作辅助，不代表未来收益。" />
+                title="共享现金账户：所有转债共用初始资金；先执行卖单释放现金，再按放量强度排序分配买单。单券仓位、最大持仓数和组合总仓位均受约束。" />
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
         <el-input v-model="portfolioCodes" placeholder="输入2~20只转债代码，如 113001,123001"
-                  style="width:420px" />
-        <el-select v-model="portfolioPeriod" style="width:130px">
+                  style="width:360px" />
+        <el-input-number v-model="portfolioCash" :min="1000" :max="100000000" :step="10000" controls-position="right" />
+        <el-input-number v-model="portfolioMaxPositions" :min="1" :max="20" controls-position="right" />
+        <el-input-number v-model="portfolioMaxPositionPct" :min="1" :max="100" controls-position="right" />
+        <el-input-number v-model="portfolioMaxExposurePct" :min="10" :max="100" controls-position="right" />
+        <el-select v-model="portfolioPeriod" style="width:110px">
           <el-option value="daily" label="日线" />
           <el-option value="15" label="15分钟" />
           <el-option value="5" label="5分钟" />
         </el-select>
         <el-button type="primary" :loading="running" @click="runPortfolio">运行组合回测</el-button>
+      </div>
+      <div class="hint" style="margin:-4px 0 8px">
+        初始资金（元） · 最大持仓数 · 单券开仓上限（%） · 组合总仓位上限（%）
       </div>
       <template v-if="portfolioResult">
         <el-row :gutter="12" style="margin-bottom:8px">
@@ -339,27 +360,52 @@ onMounted(loadStrategies);
           <el-col :span="4"><el-card shadow="never"><div class="label">盈亏比</div>
             <div class="value">{{ portfolioResult.metrics.profit_factor ?? '-' }}</div></el-card></el-col>
         </el-row>
-        <el-alert :type="portfolioResult.significance.n >= 30 ? 'info' : 'warning'"
+        <el-alert type="success" :closable="false" style="margin-bottom:8px">
+          共享账户：初始资金 {{ portfolioResult.account?.initial_cash ?? portfolioCash }} 元 ·
+          期末现金 {{ portfolioResult.account?.ending_cash ?? portfolioResult.metrics.cash ?? '-' }} 元 ·
+          最大实际仓位 {{ pct(portfolioResult.account?.max_exposure_seen ?? portfolioResult.metrics.max_exposure ?? 0) }} ·
+          当前持仓 {{ portfolioResult.account?.open_positions ?? 0 }} ·
+          因仓位/资金约束未成交 {{ portfolioResult.account?.rejected_entries ?? 0 }} 笔
+        </el-alert>
+        <el-table v-if="portfolioResult.account?.open_holdings?.length"
+                  :data="portfolioResult.account.open_holdings" size="small" style="margin-bottom:8px">
+          <el-table-column prop="code" label="未平仓转债" width="110" />
+          <el-table-column prop="shares" label="张数" width="80" />
+          <el-table-column prop="entry_price" label="成本价" width="90" />
+          <el-table-column prop="mark_price" label="估值价" width="90" />
+          <el-table-column prop="market_value" label="市值" width="110" />
+          <el-table-column label="浮动盈亏">
+            <template #default="{ row }"><span :class="row.unrealized_pnl >= 0 ? 'pct-up' : 'pct-down'">
+              {{ row.unrealized_pnl.toFixed(2) }}</span></template>
+          </el-table-column>
+        </el-table>
+        <el-alert :type="portfolioResult.significance.n >= 30 && (portfolioResult.significance.clusters ?? 0) >= 20 ? 'info' : 'warning'"
                   :closable="false" style="margin-bottom:8px">
           <template #title>
             统计检验：{{ portfolioResult.significance.verdict }}；
-            样本 {{ portfolioResult.significance.n }} 笔；
-            买入持有等权基准 {{ pct(portfolioResult.significance.benchmark_buy_hold) }}
+            样本 {{ portfolioResult.significance.n }} 笔 / {{ portfolioResult.significance.clusters ?? '-' }} 个退出交易日；
+            等权买入持有参考 {{ pct(portfolioResult.significance.benchmark_buy_hold) }}
             <span v-if="portfolioResult.significance.ci95">
               · 交易均值95%区间 {{ pct(portfolioResult.significance.ci95[0]) }} ~ {{ pct(portfolioResult.significance.ci95[1]) }}
             </span>
+            <span v-if="portfolioResult.significance.method_note"> · {{ portfolioResult.significance.method_note }}</span>
           </template>
         </el-alert>
         <h4>单券贡献</h4>
         <el-table :data="portfolioResult.per_bond" size="small" max-height="220">
           <el-table-column prop="code" label="转债代码" width="100" />
-          <el-table-column label="收益" width="100">
+          <el-table-column label="组合收益贡献" width="120">
             <template #default="{ row }">{{ pct(row.total_return) }}</template>
           </el-table-column>
-          <el-table-column label="最大回撤" width="100">
-            <template #default="{ row }">{{ pct(row.max_drawdown) }}</template>
+          <el-table-column label="已实现盈亏" width="110">
+            <template #default="{ row }">{{ row.realized_pnl == null ? '-' : row.realized_pnl.toFixed(2) }}</template>
           </el-table-column>
-          <el-table-column prop="sharpe" label="夏普" width="80" />
+          <el-table-column label="最大回撤" width="100">
+            <template #default="{ row }">{{ row.max_drawdown == null ? '-' : pct(row.max_drawdown) }}</template>
+          </el-table-column>
+          <el-table-column prop="sharpe" label="夏普" width="80">
+            <template #default="{ row }">{{ row.sharpe == null ? '-' : row.sharpe }}</template>
+          </el-table-column>
           <el-table-column prop="trades" label="交易数" width="80" />
           <el-table-column label="胜率">
             <template #default="{ row }">{{ pct(row.win_rate) }}</template>
