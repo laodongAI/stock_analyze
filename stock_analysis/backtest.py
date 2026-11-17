@@ -261,7 +261,11 @@ def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame 
     total_ret = cash / initial_cash - 1
     bh_ret = closes.iloc[-1] / opens[0] - 1
     eq = pd.Series(equity, index=times)
-    dd = float((eq / eq.cummax() - 1).min()) if len(eq) else 0.0
+    # 日内回放同样把初始资金纳入高水位，避免第一笔开仓即亏损时漏算回撤。
+    eq_with_initial = pd.concat(
+        [pd.Series([initial_cash]), eq.reset_index(drop=True)], ignore_index=True
+    )
+    dd = float((eq_with_initial / eq_with_initial.cummax() - 1).min()) if len(eq) else 0.0
     metrics = {
         "total_return": total_ret,
         "buy_hold": bh_ret,
