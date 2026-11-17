@@ -145,3 +145,32 @@ def test_stock_linkage_does_not_forward_fill_mismatched_timestamps():
     assert result["stock_linkage_available"] is True
     assert not result["entry"].any()
 
+def test_validate_fusion_config_without_market_data():
+    from stock_analysis.strategy_fusion import validate_fusion_config
+
+    config = {
+        "dimensions": {
+            "trend": ["ma20_above", "ma20_rising"],
+            "momentum": {"mode": "any", "conditions": ["macd_turn_up", "kdj_turn_up"]},
+        },
+        "required_dimensions": ["trend", "momentum"],
+        "weights": {"trend": 0.6, "momentum": 0.4},
+        "min_score": 0.7,
+        "exit": {"mode": "any", "conditions": ["macd_bear", "ma20_falling"]},
+    }
+    assert validate_fusion_config(config) is config
+
+
+@pytest.mark.parametrize("config", [
+    {"dimensions": {"trend": ["unknown"]}},
+    {"dimensions": {"trend": ["ma20_above"]}, "required_dimensions": ["momentum"]},
+    {"dimensions": {"trend": ["ma20_above"]}, "weights": {"other": 1}},
+    {"dimensions": {"trend": ["ma20_above"]}, "weights": {"trend": 0}},
+    {"dimensions": {"trend": ["ma20_above"]}, "min_score": float("nan")},
+])
+def test_validate_fusion_config_rejects_invalid_saved_definitions(config):
+    from stock_analysis.strategy_fusion import validate_fusion_config
+
+    with pytest.raises(ValueError):
+        validate_fusion_config(config)
+
