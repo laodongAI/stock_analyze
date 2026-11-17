@@ -72,6 +72,16 @@ def test_daily_breakout_run_returns_metrics():
     assert set(out["equity"]) == {"times", "values"}
 
 
+def test_daily_breakout_requires_underlying_stock_context():
+    """日线放量突破必须有正股趋势锚；正股行情缺失时不允许仅凭转债量价开仓。"""
+    df = _daily(n=120, seed=42, trend=0.002)
+    macro_df = _macro_frame(df["date"], risk_on=True, vol_pct=40.0)
+    built = strategy_lab._build_daily_breakout(
+        df, strategy_lab.STRATEGIES["daily_vol_breakout"].defaults(),
+        {"macro": macro_df, "stock_min": None})
+    assert not built["entry"].any()
+
+
 def test_optimize_returns_guards_and_recommendation():
     """自动优化：必须给出推荐参数、训练/样本外两段指标与四项护栏。"""
     dfs = {"110001": _daily(seed=3), "110002": _daily(seed=4)}
