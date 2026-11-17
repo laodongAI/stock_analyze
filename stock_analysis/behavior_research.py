@@ -328,6 +328,12 @@ def _save_results(code: str, summary: dict, candidates: list[dict]) -> None:
     as_of = summary.get("source_as_of") or datetime.now().isoformat(timespec="seconds")
     payload = json.dumps(summary, ensure_ascii=False, allow_nan=False, default=str)
     with store.connect() as conn:
+        # 新画像生成时，先将该券上一次仍活跃的候选标为 stale；
+        # 本次重新发现的模式再以新 source_as_of 写入 research。
+        conn.execute(
+            "UPDATE behavior_discovery_candidate SET status='stale' WHERE code=? AND timeframe='5' AND status='research'",
+            (code,),
+        )
         conn.execute(
             """INSERT OR REPLACE INTO behavior_profile_snapshot
                (code,timeframe,as_of,profile_version,payload) VALUES (?,?,?,?,?)""",
@@ -597,7 +603,7 @@ def list_research_candidates(limit: int = 100) -> list[dict]:
     rows = store.connect().execute(
         """SELECT code,pattern_key,sample_count,win_rate,mean_return_3,mean_return_6,
                   mean_max_drawdown,source_as_of,status
-           FROM behavior_discovery_candidate
+           FROM behavior_discovery_candidate WHERE status='research'
            ORDER BY discovered_at DESC,sample_count DESC LIMIT ?""", (limit,)
     ).fetchall()
     return [{
