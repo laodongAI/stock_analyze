@@ -44,6 +44,22 @@ CREATE TABLE IF NOT EXISTS fusion_live_approval (
   risk_profile TEXT NOT NULL, evidence_json TEXT NOT NULL,
   approved INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL,
   PRIMARY KEY(strategy_id, strategy_version, regime)
+);,
+CREATE TABLE IF NOT EXISTS fusion_paper_order (
+  order_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
+  code TEXT NOT NULL, market_regime TEXT NOT NULL, variant_key TEXT NOT NULL,
+  signal_at TEXT NOT NULL, expires_at TEXT NOT NULL, requested_quantity INTEGER NOT NULL,
+  filled_quantity INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fusion_paper_order_status
+  ON fusion_paper_order(status, signal_at);
+CREATE TABLE IF NOT EXISTS fusion_paper_fill (
+  fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, bar_at TEXT NOT NULL,
+  price REAL NOT NULL, quantity INTEGER NOT NULL, fee REAL NOT NULL,
+  slippage REAL NOT NULL, created_at TEXT NOT NULL,
+  UNIQUE(order_id, bar_at),
+  FOREIGN KEY(order_id) REFERENCES fusion_paper_order(order_id)
 );
 """
 
@@ -332,3 +348,99 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
               "entry_at","entry_price","quantity","entry_fee","status","exit_at","exit_price",
               "exit_fee","realized_pnl")
     return {"positions": [dict(zip(fields, row)) for row in rows]}
+
+
+def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
+                        variant_key: str, signal_at: str, expires_at: str,
+                        quantity: int) -> dict:
+    """创建待撮合模拟委托；有效成交 bar 必须严格晚于信号 bar。"""
+    ensure_schema()
+    quantity = int(quantity)
+    if quantity < 10 or quantity % 10:
+        raise ValueError("委托数量必须是10张的整数倍")
+    try:
+        signal_ts = datetime.fromisoformat(str(signal_at).replace("Z", "+00:00"))
+        expiry_ts = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("信号和失效时间必须是ISO-8601时间戳") from exc
+    if signal_ts.tzinfo is None:
+        signal_ts = signal_ts.replace(tzinfo=timezone.utc)
+    if expiry_ts.tzinfo is None:
+        expiry_ts = expiry_ts.replace(tzinfo=timezone.utc)
+    if expiry_ts <= signal_ts:
+        raise ValueError("委托失效时间必须晚于信号时间")
+    approval = select_approved_variant(strategy_id, version, regime)
+    if not approval or approval["variant_key"] != variant_key:
+        raise ValueError("该市场状态下的规律组合未获批准，禁止创建模拟委托")
+    now = datetime.now(timezone.utc).isoformat()
+    order_id = uuid.uuid4().hex
+    store.connect().execute(
+        """INSERT INTO fusion_paper_order
+        (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+         signal_at,expires_at,requested_quantity,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (order_id,strategy_id,int(version),code,regime,variant_key,
+         signal_ts.isoformat(),expiry_ts.isoformat(),quantity,now,now))
+    store.connect().commit()
+    return {"order_id": order_id, "status": "pending",
+            "requested_quantity": quantity, "filled_quantity": 0}
+
+
+def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
+                     fee: float = 0.0, slippage: float = 0.0) -> dict:
+    """登记由行情适配器确认的模拟成交量；拒绝信号bar成交、超量和重复bar成交。
+
+    quantity 必须由撮合适配器按实际成交量单位/参与率换算后传入，本函数不猜测行情volume单位。
+    """
+    ensure_schema()
+    price = _finite(price, "模拟成交价格", 0.01)
+    fee = _finite(fee, "成交费用")
+    slippage = _finite(slippage, "滑点", 0.0)
+    quantity = int(quantity)
+    if quantity < 10 or quantity % 10:
+        raise ValueError("成交数量必须是10张的整数倍")
+    try:
+        bar_ts = datetime.fromisoformat(str(bar_at).replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("成交bar时间必须是ISO-8601时间戳") from exc
+    if bar_ts.tzinfo is None:
+        bar_ts = bar_ts.replace(tzinfo=timezone.utc)
+    conn = store.connect()
+    row = conn.execute(
+        """SELECT signal_at,expires_at,requested_quantity,filled_quantity,status
+           FROM fusion_paper_order WHERE order_id=?""", (order_id,)).fetchone()
+    if not row:
+        raise ValueError("模拟委托不存在")
+    signal_ts = datetime.fromisoformat(row[0])
+    expiry_ts = datetime.fromisoformat(row[1])
+    if signal_ts.tzinfo is None:
+        signal_ts = signal_ts.replace(tzinfo=timezone.utc)
+    if expiry_ts.tzinfo is None:
+        expiry_ts = expiry_ts.replace(tzinfo=timezone.utc)
+    if bar_ts <= signal_ts:
+        raise ValueError("成交bar必须严格晚于信号bar，禁止同bar前视成交")
+    if bar_ts > expiry_ts:
+        raise ValueError("委托已超过有效期")
+    if row[4] != "pending":
+        raise ValueError("委托已完成或已取消")
+    remaining = int(row[2]) - int(row[3])
+    if quantity > remaining:
+        raise ValueError("成交数量超过委托剩余数量")
+    fill_id = uuid.uuid4().hex
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        """INSERT INTO fusion_paper_fill
+        (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
+        VALUES (?,?,?,?,?,?,?,?)""",
+        (fill_id,order_id,bar_ts.isoformat(),price,quantity,fee,slippage,now))
+    filled = int(row[3]) + quantity
+    status = "filled" if filled == int(row[2]) else "pending"
+    conn.execute(
+        "UPDATE fusion_paper_order SET filled_quantity=?,status=?,updated_at=? WHERE order_id=?",
+        (filled,status,now,order_id))
+    conn.commit()
+    return {"fill_id": fill_id, "order_id": order_id, "status": status,
+            "fill_quantity": quantity, "filled_quantity": filled,
+            "remaining_quantity": int(row[2]) - filled,
+            "effective_price": round(price * (1 + slippage), 6),
+            "fee": fee}
