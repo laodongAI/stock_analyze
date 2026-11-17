@@ -220,9 +220,9 @@ function bindZoomSync() {
         if (target.chart === chart) return;
         if (target.kind !== "bond" && miniPeriodSel.value[target.kind] != null) return;
         // silent 防止目标图反向触发，避免多个图表间形成事件循环。
-        target.chart.dispatchAction({
-          type: "dataZoom", start: range.start, end: range.end,
-        }, { silent: true });
+        [0, 1].forEach((dataZoomIndex) => target.chart.dispatchAction({
+          type: "dataZoom", dataZoomIndex, start: range.start, end: range.end,
+        }, { silent: true }));
       });
     });
   });
