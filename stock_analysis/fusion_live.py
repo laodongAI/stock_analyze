@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS fusion_paper_fill (
 def ensure_schema() -> None:
     conn = store.connect()
     conn.executescript(SCHEMA)
+    # 同一策略版本/标的/市场状态/variant/信号Bar只能存在一笔委托。
+    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_order_signal
+        ON fusion_paper_order(strategy_id,strategy_version,code,market_regime,variant_key,signal_at)""")
     # 兼容已存在的模拟委托表：增量增加成交汇总持仓关联，不丢弃历史委托。
     columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_order)")}
     if "position_id" not in columns:
@@ -381,24 +384,47 @@ def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
         raise ValueError("该市场状态下的规律组合未获批准，禁止创建模拟委托")
     now = datetime.now(timezone.utc).isoformat()
     order_id = uuid.uuid4().hex
-    store.connect().execute(
-        """INSERT INTO fusion_paper_order
-        (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
-         signal_at,expires_at,requested_quantity,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-        (order_id,strategy_id,int(version),code,regime,variant_key,
-         signal_ts.isoformat(),expiry_ts.isoformat(),quantity,now,now))
-    store.connect().commit()
+    conn = store.connect()
+    try:
+        conn.execute(
+            """INSERT INTO fusion_paper_order
+            (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+             signal_at,expires_at,requested_quantity,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (order_id,strategy_id,int(version),code,regime,variant_key,
+             signal_ts.isoformat(),expiry_ts.isoformat(),quantity,now,now))
+        conn.commit()
+        created = True
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        existing = conn.execute(
+            """SELECT order_id,status,requested_quantity,filled_quantity
+               FROM fusion_paper_order
+               WHERE strategy_id=? AND strategy_version=? AND code=?
+                 AND market_regime=? AND variant_key=? AND signal_at=?""",
+            (strategy_id,int(version),code,regime,variant_key,signal_ts.isoformat()),
+        ).fetchone()
+        if not existing:
+            raise
+        order_id, status, requested_quantity, filled_quantity = existing
+        return {"order_id": order_id, "status": status,
+                "requested_quantity": int(requested_quantity),
+                "filled_quantity": int(filled_quantity), "idempotent_reuse": True}
     return {"order_id": order_id, "status": "pending",
-            "requested_quantity": quantity, "filled_quantity": 0}
+            "requested_quantity": quantity, "filled_quantity": 0,
+            "idempotent_reuse": not created}
 
 
 def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
-                     fee: float = 0.0, slippage: float = 0.0) -> dict:
+                     fee: float = 0.0, slippage: float = 0.0,
+                     volume_metadata: dict | None = None, bar_volume: float | None = None,
+                     max_participation: float = 0.05, bar_period: str = "1") -> dict:
     """登记部分/全部买入成交，并在同一事务内累计到模拟持仓。
 
     quantity 由撮合适配器按行情成交量单位、参与率和剩余委托量计算；
     本函数负责因果校验、成交幂等、委托状态和持仓均价/费用汇总。
+    必须提供可验证的单根Bar成交量元数据；成交量单位为“手”，转换为10张/手，
+    并按最大参与率计算成交上限，禁止调用方绕过成交量口径闸门。
     """
     ensure_schema()
     price = _finite(price, "模拟成交价格", 0.01)
@@ -409,6 +435,21 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
     quantity = int(quantity)
     if quantity < 10 or quantity % 10:
         raise ValueError("成交数量必须是10张的整数倍")
+    volume_check = store.validate_minute_volume_metadata(volume_metadata, bar_period)
+    if not volume_check["trusted"]:
+        raise ValueError(f"成交量口径不可信，禁止撮合：{volume_check['reason']}")
+    bar_volume = _finite(bar_volume, "单根Bar成交量")
+    max_participation = _finite(max_participation, "最大成交量参与率", 0.0001)
+    if max_participation > 0.2:
+        raise ValueError("最大成交量参与率不能超过20%")
+    # 数据源volume单位为手；1手转债=10张。按整手向下取整，绝不超参与率。
+    max_fill_quantity = int(bar_volume * max_participation) * 10
+    if max_fill_quantity < 10:
+        raise ValueError("单根Bar可参与成交量不足1手，no_fill")
+    quantity = min(quantity, max_fill_quantity)
+    quantity = quantity // 10 * 10
+    if quantity < 10:
+        raise ValueError("单根Bar参与率限制后不足1手，no_fill")
     try:
         bar_ts = datetime.fromisoformat(str(bar_at).replace("Z", "+00:00"))
     except (TypeError, ValueError) as exc:
