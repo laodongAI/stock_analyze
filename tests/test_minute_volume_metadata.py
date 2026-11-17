@@ -74,7 +74,7 @@ def test_bond_minute_fallback_source_metadata(monkeypatch):
     monkeypatch.setattr(bonds, "accumulate_minute", fake_accumulate)
     monkeypatch.setattr(bonds, "em_kline", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("primary down")))
     monkeypatch.setattr(bonds, "retry_call", lambda fn: fn())
-    monkeypatch.setattr(bonds.ak, "bond_zh_hs_cov_min", lambda **kwargs: frame)
+    monkeypatch.setattr(bonds.ak, "bond_zh_hs_cov_min", lambda **kwargs: frame, raising=False)
     result = bonds.fetch_bond_minute("123456", "1")
     assert not result.empty
     assert captured == {"source":"akshare_eastmoney_cov_min","unit":"手","mode":"per_bar","period":"1"}
