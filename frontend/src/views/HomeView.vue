@@ -358,31 +358,31 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
               @click.stop="toggleFav(row.code)">{{ isFav(row.code) ? "★" : "☆" }}</span>
       </template>
     </el-table-column>
-    <el-table-column prop="code" label="代码" width="80" sortable="custom" />
-    <el-table-column prop="name" label="名称" width="110" />
-    <el-table-column label="现价" width="90" sortable="custom" prop="price">
+    <el-table-column prop="code" label="代码" min-width="80" sortable="custom" />
+    <el-table-column prop="name" label="名称" min-width="110" show-overflow-tooltip />
+    <el-table-column label="现价" min-width="90" sortable="custom" prop="price">
       <template #default="{ row }">{{ row.price != null ? row.price.toFixed(3) : "-" }}</template>
     </el-table-column>
-    <el-table-column label="涨幅" width="90" sortable="custom" prop="chg_pct">
+    <el-table-column label="涨幅" min-width="90" sortable="custom" prop="chg_pct">
       <template #default="{ row }"><PctText :value="row.chg_pct" /></template>
     </el-table-column>
-    <el-table-column label="溢价率" width="90" sortable="custom" prop="premium">
+    <el-table-column label="溢价率" min-width="95" sortable="custom" prop="premium">
       <template #default="{ row }"><PctText :value="row.premium" /></template>
     </el-table-column>
-    <el-table-column label="双低" width="90" sortable="custom" prop="double_low">
+    <el-table-column label="双低" min-width="80" sortable="custom" prop="double_low">
       <template #default="{ row }">{{ row.double_low ?? "-" }}</template>
     </el-table-column>
-    <el-table-column prop="rating" label="评级" width="70" />
-    <el-table-column prop="industry" label="板块" width="90">
+    <el-table-column prop="rating" label="评级" min-width="60" />
+    <el-table-column prop="industry" label="板块" min-width="150" show-overflow-tooltip>
       <template #default="{ row }">
         <span v-if="row.industry">{{ row.industry }}</span>
         <span v-else class="hint">-</span>
       </template>
     </el-table-column>
-    <el-table-column label="换手%" width="80" sortable="custom" prop="turnover_amt_pct">
+    <el-table-column label="换手%" min-width="80" sortable="custom" prop="turnover_amt_pct">
       <template #default="{ row }">{{ row.turnover_amt_pct ?? "-" }}</template>
     </el-table-column>
-    <el-table-column label="临停" width="70">
+    <el-table-column label="临停" min-width="70">
       <template #default="{ row }">{{ row.halted ? (row.halted === 2 ? "停至14:57" : "临停") : "-" }}</template>
     </el-table-column>
   </el-table>
@@ -405,26 +405,26 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                   @click.stop="toggleFav(row.code)">★</span>
           </template>
         </el-table-column>
-        <el-table-column prop="code" label="代码" width="80" />
-        <el-table-column prop="name" label="名称" width="110" />
-        <el-table-column label="现价" width="90">
+        <el-table-column prop="code" label="代码" min-width="80" />
+        <el-table-column prop="name" label="名称" min-width="110" show-overflow-tooltip />
+        <el-table-column label="现价" min-width="90">
           <template #default="{ row }">{{ row.price != null ? row.price.toFixed(3) : "-" }}</template>
         </el-table-column>
-        <el-table-column label="涨幅" width="90">
+        <el-table-column label="涨幅" min-width="90">
           <template #default="{ row }"><PctText :value="row.chg_pct" /></template>
         </el-table-column>
-        <el-table-column label="溢价率" width="90">
+        <el-table-column label="溢价率" min-width="95">
           <template #default="{ row }"><PctText :value="row.premium" /></template>
         </el-table-column>
-        <el-table-column label="双低" width="80">
+        <el-table-column label="双低" min-width="80">
           <template #default="{ row }">{{ row.double_low ?? "-" }}</template>
         </el-table-column>
-        <el-table-column prop="rating" label="评级" width="70" />
-        <el-table-column prop="industry" label="板块" width="90" />
-        <el-table-column label="换手%" width="80">
+        <el-table-column prop="rating" label="评级" min-width="60" />
+        <el-table-column prop="industry" label="板块" min-width="150" show-overflow-tooltip />
+        <el-table-column label="换手%" min-width="80">
           <template #default="{ row }">{{ row.turnover_amt_pct ?? "-" }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="100">
+        <el-table-column label="操作" min-width="100">
           <template #default="{ row }">
             <el-button size="small" type="primary" plain @click="gotoChart(row.code)">看图</el-button>
           </template>
