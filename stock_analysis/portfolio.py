@@ -54,22 +54,26 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             raise ValueError(f"{code} 存在无效OHLC行情，拒绝执行组合回测")
         if not pd.to_numeric(df["volume"], errors="coerce").notna().all():
             raise ValueError(f"{code} 成交量存在无效值，拒绝执行组合回测")
-        sig = build_signals(df, p, sh_index, cyb_index, market_mode,
-                            index_min_df=index_min_df)
         override = (signal_overrides or {}).get(str(code))
         if override is not None:
+            # 融合策略已完成指标与信号计算，组合执行层直接消费信号，避免重复计算指标。
+            sig = df.copy()
             entry = pd.Series(override.get("entry", []), dtype=bool).reset_index(drop=True)
             exit_sig = pd.Series(override.get("exit", []), dtype=bool).reset_index(drop=True)
             if len(entry) != len(df) or len(exit_sig) != len(df):
                 raise ValueError(f"{code} 融合信号长度与行情长度不一致")
             sig["entry"] = entry
             sig["_fusion_exit"] = exit_sig
+            sig["trend_break"] = False
+            sig["stag_bear"] = False
         else:
+            sig = build_signals(df, p, sh_index, cyb_index, market_mode,
+                                index_min_df=index_min_df)
             sig["_fusion_exit"] = False
-        if entry_mode == "turn":
-            sig["entry"] = sig["turn_up"].fillna(False)
-        elif entry_mode != "breakout":
-            raise ValueError("不支持的入场模式")
+            if entry_mode == "turn":
+                sig["entry"] = sig["turn_up"].fillna(False)
+            elif entry_mode != "breakout":
+                raise ValueError("不支持的入场模式")
         sig = sig.copy()
         prior_vol = sig["volume"].shift(1).rolling(20, min_periods=5).mean()
         sig["_entry_strength"] = (sig["volume"] / prior_vol.replace(0, np.nan)).replace(
