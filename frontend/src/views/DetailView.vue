@@ -120,21 +120,50 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
 /** 增量刷新轮次：每 30 轮（约 5 分钟）做一次全量 loadQuad，
  *  重算信号标记/峰谷/支撑阻力，避免长期增量漂移。 */
 let tailRounds = 0;
+let quadRequestSeq = 0;
+let tailRequestSeq = 0;
+const subChartRequestSeq: Record<MiniKind, number> = { stock: 0, sh: 0, cyb: 0 };
+let tailInFlight = false;
+
 async function loadTail() {
-  if (!quad.value || loading.value) return;
+  if (!quad.value || loading.value || tailInFlight) return;
+  const requestCode = code.value;
+  const requestPeriod = period.value;
+  const requestQuadSeq = quadRequestSeq;
+  const requestId = ++tailRequestSeq;
+  tailInFlight = true;
   try {
-    const t = await apiGet<TailResp>(`/api/quad_tail?code=${code.value}&period=${period.value}`);
+    const t = await apiGet<TailResp>(`/api/quad_tail?code=${requestCode}&period=${requestPeriod}`);
+    if (requestId !== tailRequestSeq || requestQuadSeq !== quadRequestSeq ||
+        requestCode !== code.value || requestPeriod !== period.value) return;
     const q = quad.value;
+    if (!q) return;
     if (t.info.bond_price != null) q.info.bond_price = t.info.bond_price;
     if (t.info.bond_chg != null) q.info.bond_chg = t.info.bond_chg;
     if (t.info.stock_price != null) q.info.stock_price = t.info.stock_price;
     if (t.info.stock_chg != null) q.info.stock_chg = t.info.stock_chg;
     // 主图与跟随主图的小图增量合并；独立周期小图数据源不同（另一 period），跳过
     (["bond", "sh", "cyb"] as const).forEach((k) => {
-      if (t.charts?.[k]) mergeTailIntoChart(q.charts[k], t.charts[k]!);
+      const current = q.charts[k];
+      if (t.charts?.[k] && mergeTailIntoChart(current, t.charts[k]!)) {
+        q.charts[k] = { ...current, times: [...current.times], ohlc: [...current.ohlc],
+          volume: [...current.volume], macd: { ...current.macd },
+          rsi: current.rsi ? [...current.rsi] : undefined,
+          kdj: current.kdj ? { k: [...current.kdj.k], d: [...current.kdj.d], j: [...current.kdj.j] } : undefined,
+          ma: current.ma ? { ...current.ma } : undefined,
+          vwap: current.vwap ? [...current.vwap] : undefined };
+      }
     });
     if (miniPeriodSel.value.stock == null && t.charts?.stock) {
-      mergeTailIntoChart(q.charts.stock, t.charts.stock);
+      const current = q.charts.stock;
+      if (mergeTailIntoChart(current, t.charts.stock)) {
+        q.charts.stock = { ...current, times: [...current.times], ohlc: [...current.ohlc],
+          volume: [...current.volume], macd: { ...current.macd },
+          rsi: current.rsi ? [...current.rsi] : undefined,
+          kdj: current.kdj ? { k: [...current.kdj.k], d: [...current.kdj.d], j: [...current.kdj.j] } : undefined,
+          ma: current.ma ? { ...current.ma } : undefined,
+          vwap: current.vwap ? [...current.vwap] : undefined };
+      }
     }
     // 小图手动重渲（renderOne 全量 setOption）；主图由组件深度 watch 自动重渲
     renderOne(stockChart, miniData("stock"), true, false, false);
@@ -142,6 +171,9 @@ async function loadTail() {
     renderOne(cybChart, miniData("cyb"), true, false, false);
     if (++tailRounds % 30 === 0) void loadQuad();
   } catch { /* 增量失败静默：下一轮重试，周期性全量兜底 */ }
+  finally {
+    if (requestId === tailRequestSeq) tailInFlight = false;
+  }
 }
 
 const stockEl = ref<HTMLDivElement>();
@@ -162,15 +194,21 @@ function miniPeriod(kind: MiniKind): string {
 }
 /** 独立周期的小图拉 /api/sub_chart；跟随主图的直接用 quad 数据（随主图刷新）。 */
 async function loadSubChart(kind: MiniKind) {
+  const requestId = ++subChartRequestSeq[kind];
   if (miniPeriodSel.value[kind] == null) {   // 切回跟随：清独立缓存
     subCharts.value[kind] = undefined;
     return;
   }
+  const requestPeriod = miniPeriod(kind);
+  const requestBond = code.value;
+  const stockCode = kind === "stock" ? (quad.value?.info?.stock_code || "") : "";
   try {
-    const code = kind === "stock" ? (quad.value?.info?.stock_code || "") : "";
-    const qs = new URLSearchParams({ kind, period: miniPeriod(kind) });
-    if (code) qs.set("code", code);
-    subCharts.value[kind] = await apiGet<ChartData>(`/api/sub_chart?${qs}`);
+    const qs = new URLSearchParams({ kind, period: requestPeriod });
+    if (stockCode) qs.set("code", stockCode);
+    const result = await apiGet<ChartData>(`/api/sub_chart?${qs}`);
+    if (requestId !== subChartRequestSeq[kind] || requestBond !== code.value ||
+        requestPeriod !== miniPeriod(kind) || miniPeriodSel.value[kind] == null) return;
+    subCharts.value[kind] = result;
   } catch { /* 小图独立拉取失败保留旧数据 */ }
 }
 watch(miniPeriodSel, (v) => {
@@ -561,11 +599,18 @@ async function attachAlertMarks() {
 }
 
 async function loadQuad() {
+  const requestId = ++quadRequestSeq;
+  ++tailRequestSeq; // 让正在飞行的旧增量请求失效
+  tailInFlight = false;
+  const requestCode = code.value;
+  const requestPeriod = period.value;
   loading.value = true;
   err.value = "";
   let ok = false;
   try {
-    quad.value = await apiGet<QuadResp>(`/api/quad?code=${code.value}&period=${period.value}`);
+    const result = await apiGet<QuadResp>(`/api/quad?code=${requestCode}&period=${requestPeriod}`);
+    if (requestId !== quadRequestSeq || requestCode !== code.value || requestPeriod !== period.value) return;
+    quad.value = result;
     ok = true;
 
     // ---- 渐进式渲染（修复首屏不出图）：四图先画，慢叠加层异步补 ----
@@ -588,17 +633,23 @@ async function loadQuad() {
     void (async () => {
       try {
         await attachAlertMarks();
+        if (requestId !== quadRequestSeq || requestCode !== code.value || requestPeriod !== period.value) return;
         const bondSR = await computeMultiSR();
-        quadMultiSR.value = bondSR ?? null;
+        if (requestId === quadRequestSeq && requestCode === code.value && requestPeriod === period.value)
+          quadMultiSR.value = bondSR ?? null;
       } catch { /* 叠加失败不影响已渲染的主图 */ }
     })();
   } catch (e) {
-    err.value = (e as Error).message;
-    ElMessage.error(err.value);
+    if (requestId === quadRequestSeq) {
+      err.value = (e as Error).message;
+      ElMessage.error(err.value);
+    }
   } finally {
-    loading.value = false;
-    // 后端 SWR 缓存可能返回稍旧快照：全量落地后立刻增量校新末根与现价
-    if (ok) void loadTail();
+    if (requestId === quadRequestSeq) {
+      loading.value = false;
+      // 后端 SWR 缓存可能返回稍旧快照：全量落地后立刻增量校新末根与现价
+      if (ok) void loadTail();
+    }
   }
 }
 
@@ -728,7 +779,12 @@ watch(autoRefresh, (on) => {
   if (on) pollTimer = window.setInterval(() => { if (!document.hidden) loadTail(); }, 10000);
   else if (pollTimer !== null) { window.clearInterval(pollTimer); pollTimer = null; }
 });
-onUnmounted(() => { if (pollTimer !== null) window.clearInterval(pollTimer); });
+onUnmounted(() => {
+  ++quadRequestSeq;
+  ++tailRequestSeq;
+  (Object.keys(subChartRequestSeq) as MiniKind[]).forEach((k) => { subChartRequestSeq[k]++; });
+  if (pollTimer !== null) window.clearInterval(pollTimer);
+});
 
 onMounted(() => {
   const qc = String(route.query.code || "");

@@ -288,9 +288,10 @@ function candles(cd: { ohlc: number[][] }) {
   return cd.ohlc.map((o) => [o[0], o[1], o[2], o[3]]);
 }
 
-// 任一输入变化（数据/标记/峰谷/支撑阻力/面板开关/模式）都整体重渲
+// 只监听顶层引用与配置变化。深度监听会把每次末根 K 线更新放大成全量系列重建；
+// 增量更新由父组件以新 chart 对象替换数据快照触发本监听，避免遍历整段历史数组。
 watch(() => [props.chart, props.tradeMarks, props.swings, props.srLines, props.panels, props.mode],
-      render, { deep: true });
+      render);
 onMounted(() => {
   init();
   render();

@@ -7,6 +7,7 @@ export function usePolling(fn: () => void | Promise<void>,
                             intervalMs: number | (() => number),
                             active: () => boolean = () => true) {
   let timer: number | null = null;
+  let inFlight = false;
   const paused = ref(false);
 
   /** 读取当前轮询间隔：getter 形态下每次重排时取最新值，下限 1 秒防抖死。 */
@@ -15,8 +16,13 @@ export function usePolling(fn: () => void | Promise<void>,
   }
 
   async function tick() {
-    if (document.hidden || !active()) return;
-    await fn();
+    if (document.hidden || !active() || inFlight) return;
+    inFlight = true;
+    try {
+      await fn();
+    } finally {
+      inFlight = false;
+    }
   }
   /** 按当前间隔重排定时器（先清旧句柄，避免双链并行）。 */
   function schedule() {

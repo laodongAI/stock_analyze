@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 多面板 K 线（T+0 回放/单债详情共用）：K线+MA+买卖点标记/量/MACD/KDJ/RSI 五区联动。
     旧 app.js drawDaytradeChart 的组件化重写；useECharts 负责 resize/dispose 生命周期。 */
-import { onMounted, ref, watch } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
 import { useECharts } from "@/composables/useECharts";
 
 const props = defineProps<{
@@ -20,6 +20,7 @@ const { init, setOption, resize } = useECharts(el);
 onMounted(() => { init(); render(); });
 watch(() => [props.kline, props.trades], render, { deep: true });
 window.addEventListener("resize", resize);
+onUnmounted(() => window.removeEventListener("resize", resize));
 
 function render() {
   let times: string[];
