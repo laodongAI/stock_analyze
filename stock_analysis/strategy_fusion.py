@@ -50,7 +50,10 @@ def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -
     }
     # 正股联动严格按相同时间戳对齐；缺少正股分钟数据时全部 fail-closed。
     stock_prepared, stock_summary = extract_intraday_features(stock_bars)
-    stock_features = pd.DataFrame(columns=["datetime", "stock_ret_3"])
+    stock_features = pd.DataFrame({
+        "datetime": pd.Series(dtype="datetime64[ns]"),
+        "stock_ret_3": pd.Series(dtype="float64"),
+    })
     if stock_summary.get("available"):
         stock_features = stock_prepared[["datetime", "ret_3"]].rename(
             columns={"ret_3": "stock_ret_3"}
