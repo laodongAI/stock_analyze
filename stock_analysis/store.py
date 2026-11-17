@@ -547,6 +547,7 @@ def status() -> dict:
 TICK_RETAIN_DAYS = 100
 
 
+@timed("db.append_market_tick")
 def append_market_tick(comp: pd.DataFrame) -> int:
     """把一轮全市场比价快照按当前时间戳追加落库（追加模式，不覆盖历史）。
 
@@ -583,6 +584,7 @@ def append_market_tick(comp: pd.DataFrame) -> int:
     return len(rows)
 
 
+@timed("db.load_market_ticks")
 def load_market_ticks(code: str, start: str = "", end: str = "",
                       limit: int = 10000) -> pd.DataFrame:
     """读某只转债的 tick 历史（时间升序）。start/end 为 'YYYY-MM-DD HH:MM:SS' 前缀匹配。
@@ -635,6 +637,7 @@ def load_sync_state(name: str) -> dict | None:
         return None
 
 
+@timed("db.market_tick_health")
 def market_tick_health() -> dict:
     """直接核对 market_tick 实际落库新鲜度；不以线程状态代替数据状态。"""
     conn = _conn()
