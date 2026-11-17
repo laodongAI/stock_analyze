@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .indicators import kdj, macd, rsi
+from .performance import timed
 
 _MAX_KEYS = 96
 _LOCK = threading.RLock()
@@ -170,6 +171,7 @@ def _step(df: pd.DataFrame, old: _Snapshot, period: int, append: bool) -> _Snaps
     )
 
 
+@timed("indicator.incremental")
 def get_incremental_indicators(
     df: pd.DataFrame, key: str, rsi_period: int = 14
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
