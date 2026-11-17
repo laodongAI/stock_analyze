@@ -260,6 +260,7 @@ interface SelectionHistoryItem {
 const selectionHistory = ref<SelectionHistoryItem[]>([]);
 const selectionHistoryLoading = ref(false);
 const selectionSnapshotNote = ref("");
+const selectionSnapshotNoteType = ref<"info" | "warning">("info");
 async function loadSelectionHistory() {
   selectionHistoryLoading.value = true;
   try {
@@ -275,11 +276,13 @@ function viewSelectionSnapshot(item: SelectionHistoryItem) {
   selectionAsOf.value = item.source_as_of || item.snapshot_date;
   selectionMacro.value = item.macro || null;
   selectionSnapshotNote.value = `正在回看 ${item.snapshot_date} ${item.capture_phase === "post_close" ? "收盘后" : "盘中"}首次保存的候选池；这不是当前行情。`;
+  selectionSnapshotNoteType.value = "info";
   selectionSelectedCodes.value = [];
 }
 async function loadSelection() {
   selectionLoading.value = true;
   selectionSnapshotNote.value = "";
+  selectionSnapshotNoteType.value = "info";
   try {
     const d = await apiPost<{
       rows: SelectionRow[]; as_of: string; macro: SelectionResponseMacro;
@@ -290,7 +293,10 @@ async function loadSelection() {
     selectionMacro.value = d.macro || null;
     if (d.history_snapshot) {
       selectionSnapshotNote.value = d.history_snapshot.note || "";
-      if (!d.history_snapshot.persisted) selectionSnapshotNote.value = "本次候选池未成功保存历史快照，请检查服务端日志。";
+      if (!d.history_snapshot.persisted) {
+        selectionSnapshotNote.value = d.history_snapshot.note || "本次候选池未成功保存历史快照。";
+        selectionSnapshotNoteType.value = "warning";
+      }
     }
     await loadSelectionHistory();
   } catch (e) {
@@ -554,7 +560,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       </div>
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
         title="选券排名只用于建立研究候选池，不是买入信号。实际入场还需日线结构、量能、正股联动和分钟级峰谷确认；数据覆盖率低的标的应谨慎复核。" />
-      <el-alert v-if="selectionSnapshotNote" type="warning" :closable="false"
+      <el-alert v-if="selectionSnapshotNote" :type="selectionSnapshotNoteType" :closable="false"
         style="margin-bottom:8px" :title="selectionSnapshotNote" />
       <el-table :data="selectionRows" size="small" v-loading="selectionLoading"
                 row-key="code" @selection-change="onSelectionChange"
