@@ -207,3 +207,62 @@ npm run build
 ```
 
 后续迭代按顺序补齐：多指数/市场广度状态识别、训练窗口自动选参的严格 Walk-forward、独立封存测试集、实时模拟交易。所有实验必须保存数据截止时间、规则配置、成本参数和代码版本。
+
+
+## 8. 实时决策、模拟交易与策略退化监控（首版）
+
+本阶段增加 `stock_analysis/fusion_live.py`，并通过以下 API 提供受控实时评估和模拟交易账本：
+
+- `POST /api/strategy/fusion/live/evaluate`：提交单券行情快照、策略版本、市场状态、信号评分、账户权益/现金/仓位/当日亏损及风险政策，返回是否允许模拟开仓、建议数量和拒绝原因。每次评估自动追加 signal 或 risk_reject 事件。
+- `POST /api/strategy/fusion/live/approval`：人工批准或撤销某策略版本在某市场状态下的规律组合和风险画像。默认未批准，未批准策略不得开仓。
+- `POST /api/strategy/fusion/paper/event`：追加模拟 entry/exit 事件，保存时间、市场状态、策略版本、价格、数量、金额和已实现盈亏。
+- `GET /api/strategy/fusion/paper/summary`：读取模拟交易事件数量、事件盈亏汇总和最近500条事件。
+- `POST /api/strategy/fusion/paper/compare`：将模拟交易与调用方提供的样本外基准进行对照；只有相同资金、成本、标的池、观察区间和成交口径时才允许解释差值。
+
+实时评估安全闸门包括行情时间戳新鲜度、未来时间戳、市场状态未知、成交量、成交额、转股溢价率、剩余规模、价格异常、账户总仓位、当日亏损和最小交易单位。仓位按市场风险缩放、信号评分、单券上限、总仓位剩余空间和可用现金共同约束。高风险状态默认不新开仓。
+
+**关键边界与未完成项：**
+1. 当前实时评估 API 接收调用方提供的行情快照；尚未接入后台实时行情同步线程的统一快照推送，也不应把用户传入的任意数据视为可信行情。生产启用前必须由服务端行情源生成快照并附源时间戳。
+2. 策略批准是人工显式动作，服务端不会因回测收益高而自动批准。批准证据应包含策略版本、样本外窗口、正收益窗口比例、最差窗口回撤和成本压力结果。
+3. 模拟交易账本为追加事件模型，不连接券商、不发真实订单。entry/exit 事件应由后续模拟撮合器生成；当前 API 可用于记录和审计事件，但尚未实现完整自动撮合循环。
+4. 模拟交易与样本外回测退化比较当前提供对照接口和口径约束；尚未实现按日/按周自动滚动的显著性检验、漂移告警和策略自动熔断。
+5. 剩余规模、转股溢价率、成交额等必须来自服务端可信数据源并校验 as_of；缺字段/过期字段应拒绝，而不是默认通过。
+6. 这套功能只面向模拟交易。真实交易执行、券商连接和实盘授权不在本阶段范围。
+
+### 实时评估请求示例
+
+```json
+{
+  "snapshot": {
+    "code": "123456",
+    "as_of": "2026-11-17T10:15:00+08:00",
+    "price": 120.5,
+    "volume": 50000,
+    "amount": 8000000,
+    "premium": 12.5,
+    "remaining_scale": 5.0,
+    "signal_score": 0.85,
+    "market_regime": "bull",
+    "strategy_id": "strategy-id",
+    "strategy_version": 2,
+    "variant_key": "baseline",
+    "price_anomaly": false
+  },
+  "account": {
+    "equity": 100000,
+    "available_cash": 50000,
+    "exposure_ratio": 0.1,
+    "daily_loss_ratio": 0
+  },
+  "policy": {
+    "max_quote_age_seconds": 30,
+    "min_volume": 1000,
+    "min_amount": 1000000,
+    "max_premium": 35,
+    "min_remaining_scale": 1,
+    "max_total_exposure": 0.6,
+    "max_single_position": 0.1,
+    "max_daily_loss": 0.03
+  }
+}
+```
