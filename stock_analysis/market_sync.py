@@ -20,7 +20,7 @@ from . import store
 from .bonds import (comparison_last_ok_age, fetch_comparison,
                     record_spot_prices)
 from .log import get_logger
-from .performance import record_timing, timed
+from .performance import timed
 from .store import is_trading_day, is_trading_time
 
 log = get_logger("market_sync")
@@ -55,17 +55,7 @@ class MarketTickSync:
     @timed("market.sync_once")
     def sync_once(self) -> int:
         """拉一轮全市场行情并追加落库（写穿 TTL 缓存）。返回落库行数。"""
-        fetch_started = time.perf_counter()
-        fetch_failed = False
-        try:
-            df = fetch_comparison(force=True)
-        except Exception:
-            fetch_failed = True
-            raise
-        finally:
-            record_timing("market.fetch_comparison",
-                          (time.perf_counter() - fetch_started) * 1000,
-                          error=fetch_failed)
+        df = fetch_comparison(force=True)
         age = comparison_last_ok_age()
         if age is None or age > STALE_SKIP_SEC:
             # 降级副本：本轮结果与上轮同源，追加只会制造重复时间戳的旧数据
