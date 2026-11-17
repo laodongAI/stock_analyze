@@ -134,6 +134,7 @@ def performance_metrics():
         "ok": True,
         "performance": performance.performance_snapshot(),
         "indicator_cache": indicator_cache.indicator_cache_info(),
+        "incremental_indicators": __import__("stock_analysis.incremental_indicators", fromlist=["incremental_indicator_info"]).incremental_indicator_info(),
         "market_sync": market_sync.status(),
         "tick_store": store.tick_status(),
         "tick_database": store.market_tick_health(),
