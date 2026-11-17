@@ -1158,3 +1158,66 @@ def strategy_fusion_paper_compare(body: dict = Body(...)):
     except Exception:
         log.exception("模拟交易与样本外基准对照失败")
         return err("模拟交易对照失败，详情见服务端日志", 500)
+
+
+
+@bp.get("/api/strategy/fusion/live/selection")
+def strategy_fusion_live_selection(strategy_id: str, version: int, regime: str):
+    """按当前市场状态查找已批准规律组合；不批准或版本不匹配时明确返回不可交易。"""
+    try:
+        if regime not in ("bull", "sideways", "bear", "high_risk"):
+            return err("市场状态不合法")
+        selected = fusion_live.select_approved_variant(strategy_id, version, regime)
+        if not selected:
+            return {"approved": False, "strategy_id": strategy_id,
+                    "version": version, "regime": regime,
+                    "reason": "该策略版本在当前市场状态下没有已批准组合"}
+        return {"approved": True, "strategy_id": strategy_id,
+                "version": version, "regime": regime, "selection": selected}
+    except Exception:
+        log.exception("动态规律组合匹配失败")
+        return err("动态规律组合匹配失败", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/position/open")
+def strategy_fusion_paper_position_open(body: dict = Body(...)):
+    """创建模拟持仓；只记录模拟成交，不触发真实交易。"""
+    try:
+        result = fusion_live.open_paper_position(
+            str(body.get("strategy_id", "")), int(body.get("version", 0)),
+            str(body.get("code", "")), str(body.get("market_regime", "")),
+            str(body.get("variant_key", "")), str(body.get("occurred_at", "")),
+            float(body.get("price", 0)), int(body.get("quantity", 0)),
+            float(body.get("fee", 0)),
+        )
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"模拟开仓失败：{exc}")
+    except Exception:
+        log.exception("模拟开仓失败")
+        return err("模拟开仓失败", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/position/close")
+def strategy_fusion_paper_position_close(body: dict = Body(...)):
+    """平掉指定模拟持仓并计算费用后盈亏。"""
+    try:
+        return fusion_live.close_paper_position(
+            str(body.get("position_id", "")), str(body.get("occurred_at", "")),
+            float(body.get("price", 0)), float(body.get("fee", 0)),
+            str(body.get("reason", "策略退出")),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(f"模拟平仓失败：{exc}")
+    except Exception:
+        log.exception("模拟平仓失败")
+        return err("模拟平仓失败", 500)
+
+
+@bp.get("/api/strategy/fusion/paper/positions")
+def strategy_fusion_paper_positions(strategy_id: str | None = Query(default=None)):
+    try:
+        return fusion_live.list_paper_positions(strategy_id)
+    except Exception:
+        log.exception("模拟持仓查询失败")
+        return err("模拟持仓查询失败", 500)
