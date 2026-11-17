@@ -20,6 +20,7 @@ const tabs = [
   { path: "/trade", label: "交易下单" },
   { path: "/em", label: "持仓同步" },
   { path: "/backtest", label: "策略回测" },
+  { path: "/behavior", label: "波动规律" },
   { path: "/ops", label: "系统运维" },
 ];
 const activePath = computed(() => route.path);
