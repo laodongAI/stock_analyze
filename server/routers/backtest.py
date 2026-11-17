@@ -13,6 +13,7 @@ from ..helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
 from ..responses import err
 from stock_analysis import behavior, macro, selfopt, strategy_lab, store
 from stock_analysis import strategy_fusion
+from stock_analysis import fusion_live
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -1047,3 +1048,112 @@ def pd_isna(v):
 def behavior_rules():
     """返回系统内置波动规律定义及证据状态；不伪造个券画像或实时匹配结果。"""
     return behavior.registry_payload()
+
+
+@bp.post("/api/strategy/fusion/live/evaluate")
+def strategy_fusion_live_evaluate(body: dict = Body(...)):
+    """实时策略候选评估：只给模拟交易准入建议，不连接券商。"""
+    try:
+        snapshot = body.get("snapshot", {})
+        account = body.get("account", {})
+        policy = body.get("policy", {})
+        strategy_id = str(snapshot.get("strategy_id", ""))
+        version = int(snapshot.get("strategy_version", 0))
+        regime = str(snapshot.get("market_regime", "unknown"))
+        conn = store.connect()
+        row = conn.execute(
+            "SELECT variant_key,risk_profile,evidence_json,approved FROM fusion_live_approval "
+            "WHERE strategy_id=? AND strategy_version=? AND regime=?",
+            (strategy_id, version, regime),
+        ).fetchone()
+        approval = ({"variant_key": row[0], "risk_profile": row[1],
+                     "evidence": row[2], "approved": bool(row[3])} if row else None)
+        result = fusion_live.evaluate_live_candidate(snapshot, account, policy, approval)
+        event = {
+            "event_type": "signal" if result["allowed"] else "risk_reject",
+            "code": result["code"], "strategy_id": strategy_id,
+            "strategy_version": version, "occurred_at": result["as_of"],
+            "market_regime": regime, "signal_score": result["signal_score"],
+            "price": snapshot.get("price"), "quantity": result["quantity"],
+            "amount": result["estimated_amount"],
+            "reason": ";".join(result["reasons"]),
+            "decision": result,
+        }
+        result["event"] = fusion_live.record_paper_event(event)
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"实时策略评估参数不合法：{exc}")
+    except Exception:
+        log.exception("实时融合策略评估失败")
+        return err("实时融合策略评估失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/live/approval")
+def strategy_fusion_live_approval(body: dict = Body(...)):
+    """人工批准/撤销某个策略版本在某市场状态下的模拟交易资格。"""
+    try:
+        result = fusion_live.approve_live_variant(
+            str(body.get("strategy_id", "")), int(body.get("version", 0)),
+            str(body.get("regime", "")), str(body.get("variant_key", "")),
+            str(body.get("risk_profile", "")), body.get("evidence", {}),
+            bool(body.get("approved", False)),
+        )
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"策略批准参数不合法：{exc}")
+
+
+@bp.post("/api/strategy/fusion/paper/event")
+def strategy_fusion_paper_event(body: dict = Body(...)):
+    """记录模拟成交/退出事件，事件只追加不覆盖。"""
+    try:
+        return fusion_live.record_paper_event(body)
+    except (TypeError, ValueError) as exc:
+        return err(f"模拟交易事件参数不合法：{exc}")
+
+
+@bp.get("/api/strategy/fusion/paper/summary")
+def strategy_fusion_paper_summary(strategy_id: str | None = Query(default=None)):
+    try:
+        return fusion_live.paper_summary(strategy_id)
+    except Exception:
+        log.exception("模拟交易汇总失败")
+        return err("模拟交易汇总失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/compare")
+def strategy_fusion_paper_compare(body: dict = Body(...)):
+    """比较模拟交易已实现盈亏与同策略样本外基准；不把口径不一致的数据强行相减。"""
+    try:
+        strategy_id = str(body.get("strategy_id", "")).strip()
+        if not strategy_id:
+            return err("缺少strategy_id")
+        summary = fusion_live.paper_summary(strategy_id)
+        conn = store.connect()
+        exits = conn.execute(
+            "SELECT COUNT(*),COALESCE(SUM(pnl),0) FROM fusion_paper_event "
+            "WHERE strategy_id=? AND event_type='exit' AND pnl IS NOT NULL",
+            (strategy_id,),
+        ).fetchone()
+        benchmark = body.get("oos_benchmark")
+        if not isinstance(benchmark, dict) or benchmark.get("return") is None:
+            return {"strategy_id": strategy_id, "paper_exit_count": exits[0],
+                    "paper_realized_pnl": round(float(exits[1]), 2),
+                    "benchmark_comparison": None,
+                    "note": "请提供同一策略版本、相同观察区间和相同资金口径的样本外基准后再比较。"}
+        return {
+            "strategy_id": strategy_id, "paper_exit_count": exits[0],
+            "paper_realized_pnl": round(float(exits[1]), 2),
+            "oos_benchmark": benchmark,
+            "benchmark_comparison": {
+                "paper_return": body.get("paper_return"),
+                "oos_return": benchmark.get("return"),
+                "paper_drawdown": body.get("paper_drawdown"),
+                "oos_drawdown": benchmark.get("max_drawdown"),
+                "same_basis_required": True,
+            },
+            "note": "只有资金、成本、标的池、观察区间和成交口径一致时，差值才可解释为策略退化/改善。",
+        }
+    except Exception:
+        log.exception("模拟交易与样本外基准对照失败")
+        return err("模拟交易对照失败，详情见服务端日志", 500)
