@@ -5,8 +5,9 @@
  *  0 尺寸容器，待尺寸就绪后再真正渲染（旧版漏此防护）。 */
 import { onMounted, onUnmounted, shallowRef, type Ref } from "vue";
 import echarts from "@/lib/echarts";
+import { recordFrontendTiming } from "@/utils/performance";
 
-export function useECharts(el: Ref<HTMLDivElement | undefined>) {
+export function useECharts(el: Ref<HTMLDivElement | undefined>, metricName = "chart") {
   // ECharts 是大型第三方类实例，不需要 Vue 深层代理。
   const chart = shallowRef<echarts.ECharts | null>(null);
   let observer: ResizeObserver | null = null;
@@ -15,6 +16,8 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
   let lastHeight = 0;
   // 暂存最后一次 option：容器初次 0 尺寸导致 init 被跳过时，尺寸就绪后重放渲染
   let pending: { option: echarts.EChartsCoreOption; merge: boolean } | null = null;
+  let interactionStartedAt: number | null = null;
+  let interactionResetTimer = 0;
 
   /** 容器是否已有有效尺寸（宽高均 > 0）。 */
   function hasSize(): boolean {
@@ -28,6 +31,12 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
     if (chart.value) chart.value.dispose();
     const c = echarts.init(el.value!, { useDirtyRect: true });
     chart.value = c;
+    c.on("datazoom", () => {
+      if (interactionStartedAt == null) return;
+      const started = interactionStartedAt;
+      interactionStartedAt = null;
+      requestAnimationFrame(() => recordFrontendTiming(metricName + ".zoom_settle", performance.now() - started));
+    });
     lastWidth = el.value!.clientWidth;
     lastHeight = el.value!.clientHeight;
     // 调试钩子：供浏览器控制台定位 ECharts 内部状态（体积为零）
@@ -38,7 +47,13 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
     pending = { option, merge };       // 记录以便延迟重放
     // 惰性初始化：容器无尺寸时 init 返回 null，稍后由 ResizeObserver 回调补渲染
     const c = chart.value ?? init();
-    c?.setOption(option, { notMerge: !merge });
+    if (!c) return;
+    const started = performance.now();
+    c.setOption(option, { notMerge: !merge });
+    recordFrontendTiming(metricName + ".set_option", performance.now() - started);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      recordFrontendTiming(metricName + ".render_settle", performance.now() - started);
+    }));
   }
   function resize() {
     // ResizeObserver/窗口事件可能在同一帧触发多次，合并为一次布局更新。
@@ -52,11 +67,22 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
       if (width === lastWidth && height === lastHeight) return;
       lastWidth = width;
       lastHeight = height;
+      const started = performance.now();
       chart.value.resize({ width, height });
+      recordFrontendTiming(metricName + ".resize", performance.now() - started);
     });
   }
 
+  const markInteraction = () => {
+    interactionStartedAt = performance.now();
+    if (interactionResetTimer) window.clearTimeout(interactionResetTimer);
+    interactionResetTimer = window.setTimeout(() => { interactionStartedAt = null; }, 1500);
+  };
+
   onMounted(() => {
+    el.value?.addEventListener("wheel", markInteraction, { passive: true });
+    el.value?.addEventListener("pointerdown", markInteraction, { passive: true });
+    el.value?.addEventListener("touchstart", markInteraction, { passive: true });
     // 观察容器尺寸：首次获得尺寸时若尚未 init（因初次 0 尺寸被跳过），补 init 并重放 option
     observer = new ResizeObserver(() => {
       if (!chart.value && hasSize()) {
@@ -69,6 +95,10 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>) {
     if (el.value) observer.observe(el.value);
   });
   onUnmounted(() => {
+    if (interactionResetTimer) window.clearTimeout(interactionResetTimer);
+    el.value?.removeEventListener("wheel", markInteraction);
+    el.value?.removeEventListener("pointerdown", markInteraction);
+    el.value?.removeEventListener("touchstart", markInteraction);
     observer?.disconnect();
     if (resizeFrame) cancelAnimationFrame(resizeFrame);
     chart.value?.dispose();
