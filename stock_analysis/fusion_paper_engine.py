@@ -165,6 +165,178 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     return stats
 
 
+def _paper_timestamp_utc(value) -> datetime:
+    stamp = pd.Timestamp(value)
+    if stamp.tzinfo is None:
+        stamp = stamp.tz_localize(datetime.now().astimezone().tzinfo)
+    return stamp.tz_convert("UTC").to_pydatetime()
+
+
+def match_pending_paper_orders_once(now: datetime | None = None,
+                                    max_participation: float = 0.05) -> dict:
+    """用信号之后的首根已完成可执行分钟Bar撮合；状态或口径不明时只记no_fill。"""
+    from .config import BOND_COST
+
+    now = now or datetime.now().astimezone()
+    if now.tzinfo is None:
+        now = now.astimezone()
+    now_utc = now.astimezone(timezone.utc)
+    fusion_live.ensure_schema()
+    conn = store.connect()
+    conn.execute(
+        """UPDATE fusion_paper_order SET status='expired',updated_at=?
+           WHERE status='pending' AND expires_at<?""",
+        (now_utc.isoformat(), now_utc.isoformat()),
+    )
+    conn.commit()
+    orders = conn.execute(
+        """SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+                  signal_at,expires_at,requested_quantity,filled_quantity
+           FROM fusion_paper_order WHERE status='pending' ORDER BY signal_at LIMIT 200"""
+    ).fetchall()
+    stats = {"orders_checked": 0, "fills": 0, "no_fills": 0, "expired": 0,
+             "skipped": 0}
+    for order in orders:
+        (order_id, strategy_id, version, code, regime, variant_key, signal_at,
+         expires_at, requested, filled) = order
+        stats["orders_checked"] += 1
+        try:
+            signal_ts = _paper_timestamp_utc(signal_at)
+            expiry_ts = _paper_timestamp_utc(expires_at)
+            if now_utc > expiry_ts:
+                stats["expired"] += 1
+                continue
+            bars = bonds.fetch_bond_kline(code, "1")
+            if bars is None or bars.empty or "datetime" not in bars:
+                stats["skipped"] += 1
+                continue
+            work = bars.sort_values("datetime").reset_index(drop=True)
+            fill_row = conn.execute(
+                "SELECT MAX(bar_at) FROM fusion_paper_fill WHERE order_id=?",
+                (order_id,),
+            ).fetchone()[0]
+            last_fill_ts = _paper_timestamp_utc(fill_row) if fill_row else signal_ts
+            no_fill_rows = conn.execute(
+                "SELECT bar_at FROM fusion_paper_no_fill WHERE order_id=?",
+                (order_id,),
+            ).fetchall()
+            seen_no_fill = {_paper_timestamp_utc(row[0]) for row in no_fill_rows}
+            candidate = None
+            for _, row in work.iterrows():
+                bar_ts = _paper_timestamp_utc(row["datetime"])
+                if bar_ts <= last_fill_ts or bar_ts in seen_no_fill:
+                    continue
+                if bar_ts <= signal_ts or bar_ts + timedelta(minutes=1) > now_utc:
+                    continue
+                candidate = (bar_ts, row)
+                break
+            if candidate is None:
+                continue
+            bar_ts, bar = candidate
+            local_bar_time = bar_ts.astimezone()
+            minute_of_day = local_bar_time.hour * 60 + local_bar_time.minute
+            in_session = (570 <= minute_of_day < 690) or (780 <= minute_of_day < 900)
+            if not in_session:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "Bar不在连续交易时段")
+                stats["no_fills"] += 1
+                continue
+            metadata = {
+                "volume_source": bar.get("volume_source"),
+                "volume_unit": bar.get("volume_unit"),
+                "volume_mode": bar.get("volume_mode"),
+                "volume_period": bar.get("volume_period"),
+            }
+            volume_check = store.validate_minute_volume_metadata(metadata, "1")
+            if not volume_check["trusted"]:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(),
+                    "成交量口径不可信：" + str(volume_check["reason"]))
+                stats["no_fills"] += 1
+                continue
+            try:
+                volume = float(bar.get("volume"))
+                open_price = float(bar.get("open"))
+                high_price = float(bar.get("high"))
+                low_price = float(bar.get("low"))
+            except (TypeError, ValueError):
+                volume, open_price, high_price, low_price = 0.0, 0.0, 0.0, 0.0
+            if not all(pd.notna(v) for v in (volume, open_price, high_price, low_price)):
+                volume = 0.0
+            if volume <= 0 or open_price <= 0 or high_price < low_price:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "Bar无有效成交量或OHLC数据")
+                stats["no_fills"] += 1
+                continue
+
+            # 缺少上市日期/前收盘价时不能判断首日特殊规则和常规20%价格边界。
+            profile = conn.execute(
+                "SELECT listing_date,status FROM bond_profile WHERE code=?", (code,)
+            ).fetchone()
+            if not profile or not profile[0] or profile[1] != "active":
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "转债上市日期或在市状态缺失")
+                stats["no_fills"] += 1
+                continue
+            bar_day = local_bar_time.date()
+            if str(profile[0])[:10] == bar_day.isoformat():
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(),
+                    "上市首日价格笼子/临停需盘口与交易所状态数据，当前保守拒绝")
+                stats["no_fills"] += 1
+                continue
+            daily = bonds.fetch_bond_daily(code)
+            if daily is None or daily.empty or not {"date", "close"}.issubset(daily.columns):
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "缺少前收盘价，无法校验涨跌幅边界")
+                stats["no_fills"] += 1
+                continue
+            daily_work = daily.copy()
+            daily_work["date"] = pd.to_datetime(daily_work["date"]).dt.date
+            previous = daily_work[daily_work["date"] < bar_day].sort_values("date")
+            if previous.empty:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "缺少上一交易日收盘价")
+                stats["no_fills"] += 1
+                continue
+            previous_close = float(previous.iloc[-1]["close"])
+            if not pd.notna(previous_close) or previous_close <= 0:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "上一交易日收盘价无效")
+                stats["no_fills"] += 1
+                continue
+            # 非上市首日可转债匹配成交涨跌幅为±20%；价格最小变动单位0.001元。
+            upper = round(previous_close * 1.2 + 1e-9, 3)
+            lower = round(previous_close * 0.8 + 1e-9, 3)
+            tick = 0.001
+            if (open_price >= upper - tick / 2 or open_price <= lower + tick / 2
+                    or high_price > upper + tick or low_price < lower - tick):
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), "触及或越过涨跌幅价格边界，保守不模拟排队成交")
+                stats["no_fills"] += 1
+                continue
+
+            remaining = int(requested) - int(filled)
+            fee = max(float(BOND_COST.min_commission),
+                      open_price * remaining * float(BOND_COST.commission))
+            try:
+                result = fusion_live.apply_paper_fill(
+                    order_id, bar_ts.isoformat(), open_price, remaining,
+                    fee=fee, slippage=float(BOND_COST.slippage),
+                    volume_metadata=metadata, bar_volume=volume,
+                    max_participation=max_participation, bar_period="1",
+                )
+                stats["fills"] += 1
+            except ValueError as exc:
+                fusion_live.record_paper_no_fill(
+                    order_id, bar_ts.isoformat(), str(exc))
+                stats["no_fills"] += 1
+        except Exception as exc:
+            stats["skipped"] += 1
+            log.warning("模拟委托撮合跳过 order=%s code=%s: %s", order_id, code, exc)
+    return stats
+
+
 class FusionPaperEngine:
     """可停止、可重启、单实例的模拟信号扫描服务。"""
 
@@ -193,7 +365,9 @@ class FusionPaperEngine:
         while not self._stop_event.is_set():
             try:
                 if store.is_trading_time():
-                    self.last_result = self._scan_fn()
+                    scan_result = self._scan_fn()
+                    match_result = match_pending_paper_orders_once()
+                    self.last_result = {"scan": scan_result, "match": match_result}
                     self.last_scan_at = datetime.now().isoformat(timespec="seconds")
                     self.last_error = None
             except Exception as exc:
