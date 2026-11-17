@@ -187,6 +187,22 @@ async function loadTail() {
 const stockEl = ref<HTMLDivElement>();
 const shEl = ref<HTMLDivElement>();
 const cybEl = ref<HTMLDivElement>();
+/** O(n) 滚动均线：避免每根 K 线重复 slice/reduce 的 O(n²) 计算。 */
+function movingAverage(values: number[], windowSize: number): (number | null)[] {
+  const out: (number | null)[] = new Array(values.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    sum += Number.isFinite(value) ? value : 0;
+    if (i >= windowSize) {
+      const expired = values[i - windowSize];
+      sum -= Number.isFinite(expired) ? expired : 0;
+    }
+    if (i >= windowSize - 1) out[i] = sum / windowSize;
+  }
+  return out;
+}
+
 const stockChart = useECharts(stockEl);
 const shChart = useECharts(shEl);
 const cybChart = useECharts(cybEl);
@@ -489,8 +505,7 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   });
   if (withMa) {
     const closes = cd.ohlc.map((o) => o[1]);
-    const ma = (n: number) => closes.map((_, i) =>
-      i < n - 1 ? null : closes.slice(i - n + 1, i + 1).reduce((a, b) => a + b, 0) / n);
+    const ma = (n: number) => movingAverage(closes, n);
     series.push({ name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0,
                   data: ma(5), showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } });
     series.push({ name: "MA20", type: "line", xAxisIndex: 0, yAxisIndex: 0,
@@ -602,8 +617,9 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2,
                  splitLine: { show: false } });
     series.push({ name: "成交量", type: "bar", xAxisIndex: gi, yAxisIndex: gi,
-      data: cd.volume.map((v, i) => ({ value: v,
-        itemStyle: { color: cd.ohlc[i][1] >= cd.ohlc[i][0] ? "#e74c3c" : "#27ae60" } })) });
+      data: cd.volume,
+      itemStyle: { color: (p: { dataIndex: number }) =>
+        cd.ohlc[p.dataIndex]?.[1] >= cd.ohlc[p.dataIndex]?.[0] ? "#e74c3c" : "#27ae60" } });
     top += 13 + GAP;
     gi++;
   }
@@ -613,7 +629,9 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   yAxes.push({ gridIndex: gi, scale: true, axisLabel: { fontSize: 8 }, splitNumber: 2,
                splitLine: { show: false } });
   series.push({ name: "MACD柱", type: "bar", xAxisIndex: gi, yAxisIndex: gi,
-    data: cd.macd.hist.map((v) => ({ value: v, itemStyle: { color: v >= 0 ? "#e74c3c" : "#27ae60" } })) });
+    data: cd.macd.hist,
+    itemStyle: { color: (p: { dataIndex: number }) =>
+      (cd.macd.hist[p.dataIndex] ?? 0) >= 0 ? "#e74c3c" : "#27ae60" } });
   series.push({ name: "DIF", type: "line", xAxisIndex: gi, yAxisIndex: gi,
     data: cd.macd.dif, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } });
   series.push({ name: "DEA", type: "line", xAxisIndex: gi, yAxisIndex: gi,
