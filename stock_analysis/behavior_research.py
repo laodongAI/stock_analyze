@@ -1,0 +1,442 @@
+# -*- coding: utf-8 -*-
+"""可转债个券画像与候选规律挖掘。
+
+只读取 SQLite 已沉淀行情，不在研究扫描中触发网络抓取。
+所有自动发现结果初始均为 research，不自动晋升、不生成交易信号或订单。
+"""
+from __future__ import annotations
+
+import json
+import math
+from datetime import datetime
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from . import store
+from .indicators import kdj, macd
+
+
+PROFILE_VERSION = 1
+DISCOVERY_VERSION = 1
+DEFAULT_FORWARD_BARS = (3, 6)
+
+
+def _finite(value: Any) -> float | None:
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _ensure_tables() -> None:
+    conn = store.connect()
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS behavior_profile_snapshot(
+      code TEXT NOT NULL, timeframe TEXT NOT NULL, as_of TEXT NOT NULL,
+      profile_version INTEGER NOT NULL, payload TEXT NOT NULL,
+      PRIMARY KEY(code,timeframe,as_of));
+    CREATE INDEX IF NOT EXISTS idx_behavior_profile_code
+      ON behavior_profile_snapshot(code,timeframe,as_of);
+    CREATE TABLE IF NOT EXISTS behavior_discovery_candidate(
+      candidate_id TEXT PRIMARY KEY, code TEXT NOT NULL, timeframe TEXT NOT NULL,
+      discovered_at TEXT NOT NULL, source_as_of TEXT NOT NULL,
+      discovery_version INTEGER NOT NULL, pattern_key TEXT NOT NULL,
+      sample_count INTEGER NOT NULL, win_rate REAL, mean_return_3 REAL,
+      mean_return_6 REAL, median_return_6 REAL, mean_max_drawdown REAL,
+      status TEXT NOT NULL, evidence_json TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_behavior_candidate_code
+      ON behavior_discovery_candidate(code,pattern_key,discovered_at);
+    """)
+
+
+def _prepare_bars(df: pd.DataFrame | None) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame()
+    out = df.copy()
+    if "datetime" not in out:
+        if "dt" in out:
+            out = out.rename(columns={"dt": "datetime"})
+        else:
+            return pd.DataFrame()
+    out["datetime"] = pd.to_datetime(out["datetime"], errors="coerce")
+    for col in ("open", "high", "low", "close", "volume"):
+        if col not in out:
+            out[col] = np.nan
+        out[col] = pd.to_numeric(out[col], errors="coerce")
+    out = out.dropna(subset=["datetime", "open", "high", "low", "close", "volume"])
+    out = out.sort_values("datetime").drop_duplicates("datetime").reset_index(drop=True)
+    out["trade_date"] = out["datetime"].dt.date.astype(str)
+    return out
+
+
+def extract_intraday_features(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """计算因果分钟特征；所有滚动基准均 shift(1)，不含当前 bar。"""
+    bars = _prepare_bars(df)
+    if len(bars) < 30:
+        return pd.DataFrame(), {"available": False, "reason": "分钟样本不足30根",
+                                "bars": len(bars)}
+    close = bars["close"]
+    previous_close = close.shift(1)
+    bars["ret_1"] = close.pct_change()
+    bars["ret_3"] = close.pct_change(3)
+    bars["ret_6"] = close.pct_change(6)
+    bars["range_pct"] = (bars["high"] - bars["low"]) / close.replace(0, np.nan)
+    bars["volume_base"] = bars["volume"].shift(1).rolling(20, min_periods=8).median()
+    bars["volume_ratio"] = bars["volume"] / bars["volume_base"].replace(0, np.nan)
+    bars["ma5"] = close.rolling(5, min_periods=5).mean()
+    bars["ma20"] = close.rolling(20, min_periods=20).mean()
+    bars["ma20_slope"] = bars["ma20"].pct_change(3)
+    bars["atr_pct"] = (bars["high"] - bars["low"]).rolling(14, min_periods=5).mean() / close
+    m = macd(close)
+    k = kdj(bars)
+    bars["macd_dif"] = m["dif"]
+    bars["macd_dea"] = m["dea"]
+    bars["macd_hist"] = m["hist"]
+    bars["macd_turn_up"] = (bars["macd_dif"] > bars["macd_dea"]) & (
+        bars["macd_dif"].shift(1) <= bars["macd_dea"].shift(1))
+    bars["kdj_k"] = k["k"]
+    bars["kdj_d"] = k["d"]
+    bars["kdj_j"] = k["j"]
+    bars["kdj_turn_up"] = (k["k"] > k["d"]) & (k["k"].shift(1) <= k["d"].shift(1))
+    bars["bar_index"] = bars.groupby("trade_date").cumcount()
+    bars["bars_in_session"] = bars.groupby("trade_date")["close"].transform("size")
+    bars["minute_of_day"] = bars["datetime"].dt.hour * 60 + bars["datetime"].dt.minute
+    bars["session_bucket"] = pd.cut(
+        bars["minute_of_day"], bins=[0, 600, 720, 840, 960],
+        labels=["早盘前段", "早盘后段", "午盘前段", "午盘后段"], include_lowest=True
+    ).astype("string")
+
+    daily = bars.groupby("trade_date").agg(
+        open=("open", "first"), high=("high", "max"), low=("low", "min"),
+        close=("close", "last"), volume=("volume", "sum"), bars=("close", "size")
+    ).reset_index()
+    daily["prev_close"] = daily["close"].shift(1)
+    daily["day_return"] = daily["close"].pct_change()
+    daily["day_range_pct"] = (daily["high"] - daily["low"]) / daily["prev_close"]
+    daily["opening_gap_pct"] = daily["open"] / daily["prev_close"] - 1
+    daily["intraday_reversal"] = daily["close"] / daily["open"] - 1
+    valid = daily.dropna(subset=["day_return", "day_range_pct"])
+    session = bars.groupby("session_bucket", observed=False).agg(
+        count=("close", "count"), mean_return=("ret_1", "mean"),
+        mean_range=("range_pct", "mean"), mean_volume_ratio=("volume_ratio", "mean")
+    ).reset_index()
+    summary = {
+        "available": True,
+        "bars": int(len(bars)),
+        "trading_days": int(bars["trade_date"].nunique()),
+        "first_bar": str(bars["datetime"].iloc[0]),
+        "last_bar": str(bars["datetime"].iloc[-1]),
+        "source_as_of": str(bars["datetime"].iloc[-1]),
+        "volatility_5m_mean_pct": _finite(bars["range_pct"].mean()),
+        "volatility_5m_median_pct": _finite(bars["range_pct"].median()),
+        "return_3bar_std": _finite(bars["ret_3"].std()),
+        "volume_ratio_median": _finite(bars["volume_ratio"].median()),
+        "ma20_hold_ratio": _finite((bars["close"] >= bars["ma20"]).mean()),
+        "macd_bull_ratio": _finite((bars["macd_dif"] > bars["macd_dea"]).mean()),
+        "kdj_oversold_ratio": _finite((bars["kdj_j"] < 20).mean()),
+        "daily_mean_return": _finite(valid["day_return"].mean()),
+        "daily_mean_range_pct": _finite(valid["day_range_pct"].mean()),
+        "opening_gap_fade_rate": _finite((
+            (daily["opening_gap_pct"] > 0.01) &
+            (daily["intraday_reversal"] < -0.003)
+        ).sum() / max(1, (daily["opening_gap_pct"] > 0.01).sum())),
+        "session_profile": [
+            {k: (str(v) if isinstance(v, (np.generic,)) else _finite(v) if isinstance(v, (float, int)) else v)
+             for k, v in row.items()}
+            for row in session.to_dict("records")
+        ],
+    }
+    return bars, summary
+
+
+def _forward_metrics(bars: pd.DataFrame, signal_indices: list[int]) -> dict:
+    samples = []
+    for idx in signal_indices:
+        if idx + 6 >= len(bars):
+            continue
+        entry = float(bars.iloc[idx]["close"])
+        if not math.isfinite(entry) or entry <= 0:
+            continue
+        future3 = bars.iloc[idx + 1:idx + 4]
+        future6 = bars.iloc[idx + 1:idx + 7]
+        ret3 = float(future3.iloc[-1]["close"] / entry - 1)
+        ret6 = float(future6.iloc[-1]["close"] / entry - 1)
+        adverse = float(future6["low"].min() / entry - 1)
+        samples.append({"return_3": ret3, "return_6": ret6, "max_adverse_6": adverse})
+    if not samples:
+        return {"sample_count": 0}
+    df = pd.DataFrame(samples)
+    return {
+        "sample_count": len(df),
+        "win_rate_3": _finite((df["return_3"] > 0).mean()),
+        "win_rate_6": _finite((df["return_6"] > 0).mean()),
+        "mean_return_3": _finite(df["return_3"].mean()),
+        "mean_return_6": _finite(df["return_6"].mean()),
+        "median_return_6": _finite(df["return_6"].median()),
+        "mean_max_drawdown": _finite(df["max_adverse_6"].mean()),
+        "gross_only": True,
+        "cost_model_included": False,
+    }
+
+
+def _discover_double_bottom(bars: pd.DataFrame) -> dict:
+    """二次探底候选：局部低点在确认后才可使用，避免把未来低点回填到信号时刻。"""
+    lows = bars["low"].to_numpy(dtype=float)
+    volumes = bars["volume_ratio"].to_numpy(dtype=float)
+    signals = []
+    troughs = []
+    # 局部低点要等右侧两根 bar 完成后才确认；确认时间是 trough + 2。
+    for i in range(2, len(bars) - 2):
+        if lows[i] <= min(lows[i - 2:i + 3]):
+            troughs.append((i, i + 2))
+    for p in range(1, len(troughs)):
+        first_i, first_confirm = troughs[p - 1]
+        second_i, second_confirm = troughs[p]
+        if second_i - first_i < 3 or second_i - first_i > 18:
+            continue
+        first_low, second_low = lows[first_i], lows[second_i]
+        if first_low <= 0 or second_low < first_low * 0.992 or second_low > first_low * 1.012:
+            continue
+        # 确认信号时点不得早于第二个低点右侧两根 bar。
+        confirm = second_confirm
+        if confirm >= len(bars) - 6:
+            continue
+        first_vol = volumes[first_i]
+        second_vol = volumes[second_i]
+        # 量能未知不强行视为缩量；候选发现可以记录未知但不满足该经验子类。
+        if not np.isfinite(first_vol) or not np.isfinite(second_vol) or first_vol <= 0:
+            continue
+        if second_vol <= first_vol * 1.05:
+            signals.append(confirm)
+    return _forward_metrics(bars, signals)
+
+
+def _discover_ma_rebound(bars: pd.DataFrame) -> dict:
+    near_ma = (bars["low"] <= bars["ma20"] * 1.003) & (
+        bars["low"] >= bars["ma20"] * 0.985
+    )
+    held = (bars["close"] >= bars["ma20"]) & (bars["ma20_slope"] > 0)
+    signals = (near_ma & held).fillna(False)
+    # 相邻触发合并为一个事件，避免同一波反弹重复计数。
+    idx = np.flatnonzero(signals.to_numpy())
+    compact = []
+    for i in idx:
+        if not compact or i - compact[-1] >= 4:
+            compact.append(int(i))
+    return _forward_metrics(bars, compact)
+
+
+def _discover_opening_fade(bars: pd.DataFrame) -> dict:
+    signals = []
+    for _, day in bars.groupby("trade_date", sort=True):
+        if len(day) < 4:
+            continue
+        first = day.iloc[0]
+        previous = bars[bars["datetime"] < first["datetime"]]
+        if previous.empty:
+            continue
+        prev_day = previous[previous["trade_date"] != first["trade_date"]]
+        if prev_day.empty:
+            continue
+        prev_close = float(prev_day.iloc[-1]["close"])
+        opening_gap = float(first["open"] / prev_close - 1)
+        first_15_return = float(day.iloc[min(2, len(day)-1)]["close"] / first["open"] - 1)
+        if opening_gap >= 0.01 and first_15_return <= -0.003:
+            signals.append(int(day.index[min(2, len(day)-1)]))
+    return _forward_metrics(bars, signals)
+
+
+def _discover_relative_weakness(bond: pd.DataFrame, stock: pd.DataFrame | None) -> dict:
+    stock_bars = _prepare_bars(stock)
+    if stock_bars.empty:
+        return {"sample_count": 0, "unavailable": "本地没有对应正股分钟数据"}
+    left = bond[["datetime", "close", "ret_3"]].copy()
+    right = stock_bars[["datetime", "close", "ret_3"]].copy()
+    left = left.rename(columns={"close": "bond_close", "ret_3": "bond_ret_3"})
+    right = right.rename(columns={"close": "stock_close", "ret_3": "stock_ret_3"})
+    joined = left.merge(right, on="datetime", how="inner")
+    if len(joined) < 30:
+        return {"sample_count": 0, "unavailable": "正股与转债分钟时间戳重合样本不足"}
+    joined["relative"] = joined["bond_ret_3"] - joined["stock_ret_3"]
+    # 正股短线回落且转债进一步弱于正股，记录为弱势事件；信号之后评估转债继续回撤。
+    signals = joined.index[
+        (joined["stock_ret_3"] < -0.002) &
+        (joined["relative"] < -0.01)
+    ].tolist()
+    # 映射到转债原始 bars 的位置。
+    positions = {ts: i for i, ts in enumerate(bond["datetime"])}
+    indices = [positions[joined.iloc[i]["datetime"]] for i in signals
+               if joined.iloc[i]["datetime"] in positions]
+    return _forward_metrics(bond, indices)
+
+
+def discover_bond_patterns(code: str, bars: pd.DataFrame,
+                           stock_bars: pd.DataFrame | None = None) -> list[dict]:
+    prepared, summary = extract_intraday_features(bars)
+    if not summary["available"]:
+        return []
+    discovered_at = datetime.now().isoformat(timespec="seconds")
+    patterns = {
+        "opening_gap_fade": _discover_opening_fade(prepared),
+        "second_bottom_volume_contraction": _discover_double_bottom(prepared),
+        "ma20_hold_rebound": _discover_ma_rebound(prepared),
+        "bond_weak_vs_equity": _discover_relative_weakness(prepared, stock_bars),
+    }
+    results = []
+    for key, evidence in patterns.items():
+        count = int(evidence.get("sample_count", 0))
+        if count == 0:
+            continue
+        results.append({
+            "candidate_id": f"{code}:{key}:v{DISCOVERY_VERSION}",
+            "code": code,
+            "timeframe": "5",
+            "pattern_key": key,
+            "status": "research",
+            "sample_count": count,
+            "win_rate": evidence.get("win_rate_6"),
+            "mean_return_3": evidence.get("mean_return_3"),
+            "mean_return_6": evidence.get("mean_return_6"),
+            "median_return_6": evidence.get("median_return_6"),
+            "mean_max_drawdown": evidence.get("mean_max_drawdown"),
+            "discovered_at": discovered_at,
+            "source_as_of": summary["source_as_of"],
+            "evidence": evidence,
+            "validation": {
+                "validated": False,
+                "reason": "仅为单券历史候选统计，尚未完成费用滑点、样本外、跨券和市场环境验证",
+            },
+        })
+    return results
+
+
+def _save_results(code: str, summary: dict, candidates: list[dict]) -> None:
+    _ensure_tables()
+    as_of = summary.get("source_as_of") or datetime.now().isoformat(timespec="seconds")
+    payload = json.dumps(summary, ensure_ascii=False, allow_nan=False, default=str)
+    with store.connect() as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO behavior_profile_snapshot
+               (code,timeframe,as_of,profile_version,payload) VALUES (?,?,?,?,?)""",
+            (code, "5", as_of, PROFILE_VERSION, payload),
+        )
+        for item in candidates:
+            evidence = json.dumps(item["evidence"], ensure_ascii=False, allow_nan=False, default=str)
+            conn.execute(
+                """INSERT OR REPLACE INTO behavior_discovery_candidate
+                   (candidate_id,code,timeframe,discovered_at,source_as_of,discovery_version,
+                    pattern_key,sample_count,win_rate,mean_return_3,mean_return_6,
+                    median_return_6,mean_max_drawdown,status,evidence_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (item["candidate_id"], code, "5", item["discovered_at"], item["source_as_of"],
+                 DISCOVERY_VERSION, item["pattern_key"], item["sample_count"], item["win_rate"],
+                 item["mean_return_3"], item["mean_return_6"], item["median_return_6"],
+                 item["mean_max_drawdown"], "research", evidence),
+            )
+
+
+def scan_bond_universe(limit: int = 100, offset: int = 0) -> dict:
+    """扫描已有5分钟历史数据的转债；不主动抓取行情，支持分页逐批完成全市场。"""
+    limit = max(1, min(int(limit), 300))
+    offset = max(0, int(offset))
+    conn = store.connect()
+    rows = conn.execute(
+        """SELECT DISTINCT m.code, COALESCE(u.name, '') AS name,
+                  COALESCE(u.stock_code, '') AS stock_code
+           FROM minute_bar m LEFT JOIN universe u ON u.code=m.code
+           WHERE m.asset='bond' AND m.period='5'
+           ORDER BY m.code LIMIT ? OFFSET ?""", (limit, offset)
+    ).fetchall()
+    total = conn.execute(
+        "SELECT COUNT(DISTINCT code) FROM minute_bar WHERE asset='bond' AND period='5'"
+    ).fetchone()[0]
+    scanned, insufficient, errors, candidate_total = [], [], [], 0
+    for code, name, stock_code in rows:
+        try:
+            bars = store.load_minute("bond", code, "5")
+            prepared, summary = extract_intraday_features(bars)
+            if not summary["available"]:
+                insufficient.append({"code": code, "name": name, "bars": summary.get("bars", 0)})
+                continue
+            stock_bars = store.load_minute("stock", stock_code, "5") if stock_code else None
+            candidates = discover_bond_patterns(code, prepared, stock_bars)
+            _save_results(code, summary, candidates)
+            candidate_total += len(candidates)
+            scanned.append({
+                "code": code, "name": name, "bars": summary["bars"],
+                "trading_days": summary["trading_days"],
+                "source_as_of": summary["source_as_of"],
+                "candidate_count": len(candidates),
+            })
+        except Exception as exc:
+            errors.append({"code": code, "error": str(exc)[:300]})
+    return {
+        "total_with_5m_data": int(total),
+        "offset": offset,
+        "requested": limit,
+        "next_offset": offset + len(rows) if offset + len(rows) < total else None,
+        "scanned_count": len(scanned),
+        "insufficient_count": len(insufficient),
+        "error_count": len(errors),
+        "candidate_count": candidate_total,
+        "scanned": scanned,
+        "insufficient": insufficient,
+        "errors": errors,
+        "note": "只扫描本地已沉淀的5分钟数据；没有分钟历史的转债不会被伪造为已扫描。候选规律均为research，收益为毛收益且不含费用滑点。",
+    }
+
+
+def get_bond_behavior(code: str) -> dict:
+    _ensure_tables()
+    conn = store.connect()
+    profile = conn.execute(
+        """SELECT as_of,payload FROM behavior_profile_snapshot
+           WHERE code=? AND timeframe='5' ORDER BY as_of DESC LIMIT 1""", (code,)
+    ).fetchone()
+    rows = conn.execute(
+        """SELECT candidate_id,pattern_key,sample_count,win_rate,mean_return_3,
+                  mean_return_6,median_return_6,mean_max_drawdown,status,
+                  discovered_at,source_as_of,evidence_json
+           FROM behavior_discovery_candidate WHERE code=? ORDER BY discovered_at DESC,pattern_key""",
+        (code,)
+    ).fetchall()
+    candidates = [{
+        "candidate_id": r[0], "pattern_key": r[1], "sample_count": r[2],
+        "win_rate": r[3], "mean_return_3": r[4], "mean_return_6": r[5],
+        "median_return_6": r[6], "mean_max_drawdown": r[7], "status": r[8],
+        "discovered_at": r[9], "source_as_of": r[10], "evidence": json.loads(r[11]),
+    } for r in rows]
+    return {
+        "code": code,
+        "profile": json.loads(profile[1]) if profile else None,
+        "profile_as_of": profile[0] if profile else None,
+        "candidates": candidates,
+        "note": "历史画像和候选规律来自本地实际分钟数据；候选规律未经样本外和成本验证，不是交易建议。",
+    }
+
+
+def research_status() -> dict:
+    _ensure_tables()
+    conn = store.connect()
+    total = conn.execute(
+        "SELECT COUNT(DISTINCT code) FROM minute_bar WHERE asset='bond' AND period='5'"
+    ).fetchone()[0]
+    profiled = conn.execute(
+        "SELECT COUNT(DISTINCT code) FROM behavior_profile_snapshot WHERE timeframe='5'"
+    ).fetchone()[0]
+    candidates = conn.execute(
+        "SELECT COUNT(*) FROM behavior_discovery_candidate WHERE status='research'"
+    ).fetchone()[0]
+    return {
+        "timeframe": "5",
+        "total_with_5m_data": int(total),
+        "profiled_bonds": int(profiled),
+        "research_candidates": int(candidates),
+        "coverage_ratio": round(profiled / total, 4) if total else 0.0,
+        "auto_validation": False,
+        "auto_strategy_change": False,
+        "data_source": "local_sqlite_only",
+    }
