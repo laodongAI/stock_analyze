@@ -304,7 +304,9 @@ _gap_cooldown: dict[tuple[str, str, str], float] = {}
 GAP_COOLDOWN_SEC = 300.0
 
 
-def accumulate_minute(asset: str, code: str, period: str, fetch_window, ttl_seconds: float | None = None):
+def accumulate_minute(asset: str, code: str, period: str, fetch_window,
+                      ttl_seconds: float | None = None,
+                      volume_metadata: dict | None = None):
     """分钟线累计取数统一入口（正股/转债/指数共用，替代三份重复逻辑）。
 
     参数:
@@ -370,7 +372,7 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window, ttl_seco
             _gap_cooldown.pop(gap_key, None)   # 正常推进则清掉冷却
         df = df.copy()
         df["date"] = df["datetime"].dt.normalize()
-        store.merge_minute(asset, code, period, df)
+        store.merge_minute(asset, code, period, df, volume_metadata=volume_metadata)
         return store.load_minute(asset, code, period)
 
     return store.ttl(f"{asset}_min_{code}_{period}", seconds, _run)
