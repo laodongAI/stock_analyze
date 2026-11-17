@@ -14,6 +14,7 @@ const route = useRoute();
 const status = ref<TradeStatus | null>(null);
 const offline = ref(false);
 const positions = ref<TradePosition[]>([]);
+const positionsError = ref("");
 const orders = ref<{ ts: string; mode: string; side: string; code: string; name: string;
                      ratio: string; status: string; msg: string; pending?: boolean }[]>([]);
 const code = ref("");
@@ -42,11 +43,17 @@ async function loadStatus() {
 }
 
 async function loadPositions() {
-  positions.value = await apiGet<TradePosition[]>("/api/trade/positions").catch(() => []);
+  try {
+    positions.value = await apiGet<TradePosition[]>("/api/trade/positions");
+    positionsError.value = "";
+  } catch (e) {
+    // 保留最后一次成功的持仓快照；不能把接口故障伪装成「空仓」。
+    positionsError.value = (e as Error).message || "持仓读取失败";
+  }
 }
 
 function staleRowClass(d: { row: TradePosition }): string {
-  return (d.row.stale_seconds ?? 0) > 300 ? "stale-row" : "";
+  return (d.row.stale_seconds ?? Number.POSITIVE_INFINITY) > 300 ? "stale-row" : "";
 }
 
 async function loadOrders() {
@@ -187,6 +194,9 @@ onMounted(() => {
   </el-card>
 
   <h3>持仓（live + paper）</h3>
+  <el-alert v-if="positionsError" type="warning" :closable="false"
+            :title="`持仓数据刷新失败：${positionsError}。当前保留的是上次成功读取的数据，请勿据此直接下单。`"
+            style="margin-bottom:8px" />
   <el-table :data="positions" size="small" :row-class-name="staleRowClass">
     <el-table-column prop="code" label="代码" width="80" />
     <el-table-column prop="name" label="名称" width="110" />
@@ -208,7 +218,7 @@ onMounted(() => {
     </el-table-column>
     <el-table-column label="操作" width="150">
       <template #default="{ row }">
-        <el-button v-if="(row.stale_seconds ?? 0) <= 300 && row.price != null" size="small"
+        <el-button v-if="row.stale_seconds != null && row.stale_seconds <= 300 && row.price != null" size="small"
                    type="warning" plain @click="submit('sell', row.code, row.name)">卖出</el-button>
         <el-button size="small" @click="delPos(row)">删除</el-button>
       </template>
