@@ -502,15 +502,6 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
     if not pos:
         raise ValueError("模拟持仓不存在或已经平仓")
     strategy_id, version, code, regime, variant_key, open_quantity = pos
-    pending_sell = conn.execute(
-        """SELECT COALESCE(SUM(requested_quantity-filled_quantity),0)
-           FROM fusion_paper_order WHERE position_id=? AND side='SELL' AND status='pending'""",
-        (position_id,),
-    ).fetchone()[0]
-    available_to_reserve = int(open_quantity) - int(pending_sell or 0)
-    qty = int(available_to_reserve if quantity is None else quantity)
-    if qty < 10 or qty % 10 or qty > available_to_reserve:
-        raise ValueError("卖出数量必须是10张整数倍且不能超过未被其他卖出委托占用的持仓")
     try:
         signal_ts = datetime.fromisoformat(str(signal_at).replace("Z", "+00:00"))
         expiry_ts = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
@@ -528,6 +519,23 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
     signal_key = hashlib.sha256("\\0".join((
         "SELL", position_id, signal_ts.isoformat(), reason
     )).encode("utf-8")).hexdigest()
+    existing = conn.execute(
+        "SELECT order_id,status,requested_quantity,filled_quantity FROM fusion_paper_order WHERE signal_key=?",
+        (signal_key,),
+    ).fetchone()
+    if existing:
+        return {"order_id":existing[0],"position_id":position_id,"side":"SELL",
+                "status":existing[1],"requested_quantity":int(existing[2]),
+                "filled_quantity":int(existing[3]),"idempotent_reuse":True}
+    pending_sell = conn.execute(
+        """SELECT COALESCE(SUM(requested_quantity-filled_quantity),0)
+           FROM fusion_paper_order WHERE position_id=? AND side='SELL' AND status='pending'""",
+        (position_id,),
+    ).fetchone()[0]
+    available_to_reserve = int(open_quantity) - int(pending_sell or 0)
+    qty = int(available_to_reserve if quantity is None else quantity)
+    if qty < 10 or qty % 10 or qty > available_to_reserve:
+        raise ValueError("卖出数量必须是10张整数倍且不能超过未被其他卖出委托占用的持仓")
     now = datetime.now(timezone.utc).isoformat()
     order_id = uuid.uuid4().hex
     try:
