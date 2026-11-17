@@ -226,11 +226,6 @@ _thread_lock = threading.Lock()
 def start_sync_thread():
     """启动条款每日同步线程（幂等；表空时启动即拉，此后每日一次）。"""
     global _thread
-    with _thread_lock:
-        if _thread is not None and _thread.is_alive():
-            return False
-        _stop_event.clear()
-
     def _loop():
         while not _stop_event.is_set():
             try:
@@ -262,16 +257,21 @@ def start_sync_thread():
             if _stop_event.wait(3600):
                 break
 
-    _thread = threading.Thread(target=_loop, daemon=True, name="terms-sync")
-    _thread.start()
+    with _thread_lock:
+        if _thread is not None and _thread.is_alive():
+            return False
+        _stop_event.clear()
+        _thread = threading.Thread(target=_loop, daemon=True, name="terms-sync")
+        _thread.start()
     log.info("条款同步线程已启动")
     return True
 
 
 def stop_sync_thread(timeout: float = 10.0) -> bool:
     global _thread
-    _stop_event.set()
-    thread = _thread
+    with _thread_lock:
+        _stop_event.set()
+        thread = _thread
     if thread is None:
         return True
     thread.join(max(0.0, float(timeout)))
