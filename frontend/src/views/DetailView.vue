@@ -602,6 +602,7 @@ async function attachAlertMarks() {
 
 async function loadQuad() {
   const requestId = ++quadRequestSeq;
+  ++srRequestSeq; // 使上一次证券/周期快照上的 SR 计算失效
   ++tailRequestSeq; // 让正在飞行的旧增量请求失效
   tailInFlight = false;
   const requestCode = code.value;
