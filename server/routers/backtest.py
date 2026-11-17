@@ -455,10 +455,17 @@ def strategy_fusion_run(body: dict = Body(default={})):
         df = fetch_bond_kline(code, "5")
         if df is None or len(df) < 30:
             return err("该转债5分钟历史数据不足30根，暂不能执行融合回测")
+        stock_df = None
+        try:
+            stock_code = bond_stock_mapping(code).get("stock_code")
+            if stock_code:
+                stock_df = fetch_stock_kline(stock_code, "5")
+        except Exception:
+            log.exception("融合回测读取正股分钟行情失败 code=%s", code)
         return strategy_fusion.run_fusion_backtest(
             df, code, config, cash=cash, stop_loss=stop_loss,
             take_profit=take_profit, max_hold_bars=max_hold_bars,
-            intraday_only=intraday_only,
+            intraday_only=intraday_only, stock_bars=stock_df,
         )
     except ValueError as exc:
         return err(f"融合策略参数不合法：{exc}")
