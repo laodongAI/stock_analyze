@@ -253,6 +253,7 @@ def _discover_relative_weakness(bond: pd.DataFrame, stock: pd.DataFrame | None) 
     stock_bars = _prepare_bars(stock)
     if stock_bars.empty:
         return {"sample_count": 0, "unavailable": "本地没有对应正股分钟数据"}
+    stock_bars["ret_3"] = stock_bars["close"].pct_change(3)
     left = bond[["datetime", "close", "ret_3"]].copy()
     right = stock_bars[["datetime", "close", "ret_3"]].copy()
     left = left.rename(columns={"close": "bond_close", "ret_3": "bond_ret_3"})
@@ -291,7 +292,7 @@ def discover_bond_patterns(code: str, bars: pd.DataFrame,
         if count == 0:
             continue
         results.append({
-            "candidate_id": f"{code}:{key}:v{DISCOVERY_VERSION}",
+            "candidate_id": f"{code}:{key}:v{DISCOVERY_VERSION}:{summary['source_as_of']}",
             "code": code,
             "timeframe": "5",
             "pattern_key": key,
