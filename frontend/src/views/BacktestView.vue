@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 策略回测（旧 backtest tab）：四模式——单只/组合/T+0 日内回放/策略库。
     T+0 回放复用 KLineMultiPanel（K线+买卖点+五指标面板+每轮收益）。 */
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
@@ -33,7 +33,7 @@ onMounted(() => {
   const incoming = String(route.query.codes || "").split(/[,，\s]+/)
     .map(v => v.trim()).filter(v => /^\d{6}$/.test(v)).slice(0, 10);
   if (incoming.length) {
-    strategyCodes.value = incoming.join(",");
+    strategyCodes.value = incoming;
     portfolioCodes.value = incoming.join(",");
     mode.value = "lab";
     if (incoming.length === 1) code.value = incoming[0];
@@ -80,7 +80,7 @@ interface WalkForwardResult {
 }
 const strategies = ref<StrategyMeta[]>([]);
 const selectedStrategy = ref("");
-const strategyCodes = ref("");
+const strategyCodes = ref<string[]>([]);
 const strategyResult = ref<StrategyRunResult | null>(null);
 const optimizeResult = ref<OptimizeResult | null>(null);
 const walkForwardResult = ref<WalkForwardResult | null>(null);
@@ -176,10 +176,40 @@ async function runDaytrade() {
 
 function selectStrategy(row: StrategyMeta) { selectedStrategy.value = row.key; }
 
+const strategyBondOptions = computed(() => {
+  const rows = market.bonds || [];
+  const byCode = new Map(rows.map(row => [row.code, row]));
+  // 自选中可能有暂时不在行情列表中的代码，仍保留可见选项，后端会校验数据可用性。
+  for (const selected of strategyCodes.value) {
+    if (!byCode.has(selected)) byCode.set(selected, {
+      code: selected, name: "转债 " + selected, price: null,
+    } as (typeof rows)[number]);
+  }
+  return [...byCode.values()];
+});
+async function loadFavoriteCodes() {
+  try {
+    const result = await apiGet<{ ok: boolean; codes: string[] }>("/api/favorites");
+    const codes = [...new Set((result.codes || []).map(code => String(code).padStart(6, "0")))]
+      .filter(code => /^\d{6}$/.test(code));
+    if (!codes.length) {
+      ElMessage.info("自选股列表为空，请先在行情页面添加自选转债");
+      return;
+    }
+    strategyCodes.value = codes.slice(0, 10);
+    if (codes.length > 10) {
+      ElMessage.warning("自选股共 " + codes.length + " 只，策略验证最多选择10只，已载入前10只");
+    } else {
+      ElMessage.success("已载入 " + codes.length + " 只自选转债");
+    }
+  } catch (error) {
+    ElMessage.error((error as Error).message || "读取自选股失败");
+  }
+}
 function validStrategyCodes(): string[] | null {
-  const codes = strategyCodes.value.split(/[,，\s]+/).filter(Boolean);
+  const codes = [...new Set(strategyCodes.value.map(c => String(c).trim()))];
   if (!codes.length || codes.length > 10 || codes.some(c => !/^\d{6}$/.test(c))) {
-    ElMessage.warning("请输入 1~10 只有效的六位转债代码，以逗号或空格分隔");
+    ElMessage.warning("请选择 1~10 只有效的转债；可多选，也可一键载入自选股");
     return null;
   }
   return codes;
@@ -241,7 +271,12 @@ async function optimizeStrategy() {
 const pct = (v: number | null | undefined) =>
   v == null ? "-" : (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%";
 
-onMounted(loadStrategies);
+onMounted(async () => {
+  if (!market.bonds.length) {
+    try { await market.loadBonds(); } catch { /* 行情列表不可用时仍可手工载入自选代码 */ }
+  }
+  await loadStrategies();
+});
 </script>
 
 <template>
@@ -462,14 +497,22 @@ onMounted(loadStrategies);
     <!-- ===== 策略库 ===== -->
     <el-tab-pane label="策略库" name="lab">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
-                title="先用多只转债验证策略，再进行训练/样本外优化。优化结果默认只建议人工复核，不会自动启用。" />
+                title="可从下拉框单选/多选转债，也可一键载入服务端保存的自选股；最多10只。先验证策略，再进行训练/样本外优化。优化结果默认只建议人工复核，不会自动启用。" />
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
         <el-select v-model="selectedStrategy" filterable style="width:280px" placeholder="选择策略">
           <el-option v-for="item in strategies" :key="item.key" :value="item.key"
                      :label="item.name + ' · ' + item.timeframe" />
         </el-select>
-        <el-input v-model="strategyCodes" placeholder="输入转债代码，最多10只，如 113001,123001"
-                  style="width:390px" />
+        <el-select v-model="strategyCodes" multiple filterable clearable collapse-tags
+                   :max-collapse-tags="3" collapse-tags-tooltip
+                   placeholder="选择转债（支持多选，最多10只）"
+                   style="width:420px" :loading="market.loading">
+          <el-option v-for="bond in strategyBondOptions" :key="bond.code"
+                     :value="bond.code"
+                     :label="bond.name + ' · ' + bond.code" />
+        </el-select>
+        <el-button @click="loadFavoriteCodes">载入我的自选股</el-button>
+        <el-tag type="info">已选 {{ strategyCodes.length }} / 10</el-tag>
         <el-button type="primary" :loading="running" @click="runStrategy">验证策略</el-button>
         <el-button :loading="running" :disabled="!strategies.find(x => x.key === selectedStrategy)?.optimizable"
                    @click="optimizeStrategy">单次样本外优化</el-button>
