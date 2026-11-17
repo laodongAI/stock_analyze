@@ -44,6 +44,7 @@ def start_background_services() -> None:
     with _services_lock:
         if _services_started:
             return
+        _services_started = True
     setup_logging()
     try:
         ops.start_supervisor()
@@ -61,8 +62,6 @@ def start_background_services() -> None:
         engine.start()
         trade_manager.start_monitor(engine.push)
         fusion_paper_engine.paper_engine.start()
-        with _services_lock:
-            _services_started = True
         log.info("后台服务已启动：含融合策略模拟信号扫描引擎")
     except Exception:
         log.exception("后台服务启动失败，回滚本轮可停止的后台服务")
@@ -78,7 +77,9 @@ def stop_background_services(timeout: float = 10.0) -> dict:
     """停止模拟扫描、行情同步和WAL维护线程；超时明确报告，不伪报完成。"""
     global _services_started, _checkpoint_thread
     with _services_lock:
-        _services_started = False
+        if not _services_started:
+            # 允许重复停止；不会创建或影响新的后台服务实例。
+            pass
     paper_stopped = fusion_paper_engine.paper_engine.stop(timeout)
     market_stopped = market_sync.stop_sync(timeout)
     _checkpoint_stop.set()
@@ -88,6 +89,8 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         checkpoint_stopped = not _checkpoint_thread.is_alive()
         if checkpoint_stopped:
             _checkpoint_thread = None
+    with _services_lock:
+        _services_started = False
     result = {"paper_engine_stopped": paper_stopped,
               "market_sync_stopped": market_stopped,
               "checkpoint_stopped": checkpoint_stopped,
