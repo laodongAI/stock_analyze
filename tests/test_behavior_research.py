@@ -180,3 +180,27 @@ def test_oos_validation_marks_small_samples_insufficient():
         for i in range(20)
     ], min_train=20, min_test=20)
     assert result["status"] == "insufficient_evidence"
+
+
+
+def test_auto_feature_miner_discovers_non_predefined_patterns():
+    from stock_analysis.behavior_research import _mine_feature_patterns
+
+    rows = []
+    price = 100.0
+    dates = pd.bdate_range("2026-02-02", periods=10)
+    for day in dates:
+        for i in range(24):
+            dt = day + pd.Timedelta(hours=9, minutes=30 + i * 5)
+            price *= 1.003
+            rows.append({
+                "datetime": dt, "open": price * 0.999,
+                "high": price * 1.002, "low": price * 0.998,
+                "close": price, "volume": 1000 + (i % 3) * 100,
+            })
+    bars, summary = extract_intraday_features(pd.DataFrame(rows))
+    assert summary["available"] is True
+    discovered = _mine_feature_patterns(bars, min_events=2, max_candidates=30)
+    assert discovered
+    assert any("ma20_above" in key.split("+") for key in discovered)
+    assert all(item["discovery_kind"] == "automatic_feature_combination" for item in discovered.values())
