@@ -226,16 +226,20 @@ def daily_report() -> dict:
 
 
 _thread = None
+_stop_event = threading.Event()
+_thread_lock = threading.Lock()
 
 
 def start_review_thread():
     """每日收盘后自动复盘线程（幂等）：到点评估当日，落账本并重评分。"""
     global _thread
-    if _thread is not None and _thread.is_alive():
-        return
+    with _thread_lock:
+        if _thread is not None and _thread.is_alive():
+            return False
+        _stop_event.clear()
 
     def _loop():
-        while True:
+        while not _stop_event.is_set():
             try:
                 now = datetime.now()
                 today = now.strftime("%Y-%m-%d")
@@ -251,15 +255,31 @@ def start_review_thread():
                         except Exception:
                             log.exception("每日策略评估失败")
                 # 每天只尝试到 23:59，之后到次日 15:05 前每小时轮询一次
-                time.sleep(3600 if now.hour >= REVIEW_AT[0] else 600)
+                if _stop_event.wait(3600 if now.hour >= REVIEW_AT[0] else 600):
+                    break
             except Exception:
                 log.exception("自我优化线程异常")
-                time.sleep(600)
+                if _stop_event.wait(600):
+                    break
 
     _thread = threading.Thread(target=_loop, daemon=True, name="selfopt")
     _thread.start()
     log.info("策略自我优化线程已启动（每日 %02d:%02d 收盘复盘，滚动 %d 日评分）",
              *REVIEW_AT, EVAL_WINDOW)
+    return True
+
+
+def stop_review_thread(timeout: float = 10.0) -> bool:
+    global _thread
+    _stop_event.set()
+    thread = _thread
+    if thread is None:
+        return True
+    thread.join(max(0.0, float(timeout)))
+    stopped = not thread.is_alive()
+    if stopped:
+        _thread = None
+    return stopped
 
 
 def status() -> dict:
