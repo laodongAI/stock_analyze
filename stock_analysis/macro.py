@@ -80,11 +80,11 @@ def _rating_score(rating) -> float:
     """
     text = str(rating or "").strip().upper()
     if not text:
-        return 0.5
+        return float("nan")
     for grade in sorted(RATING_SCORE, key=len, reverse=True):
         if text.startswith(grade):
             return RATING_SCORE[grade]
-    return 0.5
+    return float("nan")
 
 
 def _index_features(code: str) -> dict:
@@ -382,9 +382,10 @@ def select_bonds(top_n: int = 10, macro: dict | None = None,
     rating = df["code"].map(lambda c: _rating_score((tmap.get(c) or {}).get("rating")))
     floor_pen = df["code"].map(lambda c: (tmap.get(c) or {}).get("floor_premium"))
     floor_pen = pd.to_numeric(floor_pen, errors="coerce")
-    df["f_safety"] = rating.fillna(0.5) * 60 + _pct_rank(floor_pen, ascending=False) * 0.4
-    df["f_liquidity"] = _pct_rank(df["amount"])
-    df["f_momentum"] = _pct_rank(df["stock_chg"])
+    floor_score = _pct_rank(floor_pen, ascending=False).where(floor_pen.notna())
+    df["f_safety"] = (rating * 60 + floor_score * 0.4).where(rating.notna() & floor_pen.notna())
+    df["f_liquidity"] = _pct_rank(df["amount"]).where(df["amount"].notna())
+    df["f_momentum"] = _pct_rank(df["stock_chg"]).where(df["stock_chg"].notna())
     scale = df["code"].map(lambda c: (tmap.get(c) or {}).get("issue_scale"))
     scale = pd.to_numeric(scale, errors="coerce")
     # 2~50 亿元作为适中规模区间；区间外平滑扣分，不把 20 亿设成唯一最优点。
