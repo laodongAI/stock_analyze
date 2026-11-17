@@ -27,7 +27,7 @@ _scan_lock = threading.Lock()
 _scan_thread: threading.Thread | None = None
 _scan_state = {
     "running": False, "phase": "idle", "total": 0, "processed": 0,
-    "candidate_count": 0, "error_count": 0, "offset": 0,
+    "candidate_count": 0, "error_count": 0, "insufficient_count": 0, "offset": 0,
     "last_batch": [], "started_at": None, "finished_at": None, "error": None,
 }
 
@@ -736,7 +736,7 @@ def start_universe_scan(batch_size: int = 100) -> dict:
             return {"started": False, "reason": "already_running", "scan": dict(_scan_state)}
         _scan_state.update({
             "running": True, "phase": "scanning", "total": 0, "processed": 0,
-            "candidate_count": 0, "error_count": 0, "offset": 0,
+            "candidate_count": 0, "error_count": 0, "insufficient_count": 0, "offset": 0,
             "last_batch": [], "started_at": datetime.now().isoformat(timespec="seconds"),
             "finished_at": None, "error": None,
         })
@@ -749,6 +749,7 @@ def start_universe_scan(batch_size: int = 100) -> dict:
                     _scan_state["processed"] += first["scanned_count"] + first["insufficient_count"] + first["error_count"]
                     _scan_state["candidate_count"] += first["candidate_count"]
                     _scan_state["error_count"] += first["error_count"]
+                    _scan_state["insufficient_count"] += first["insufficient_count"]
                     _scan_state["offset"] = first["next_offset"] if first["next_offset"] is not None else first["total_universe_bonds"]
                     _scan_state["last_batch"] = first["scanned"][-20:]
                 next_offset = first["next_offset"]
@@ -760,6 +761,7 @@ def start_universe_scan(batch_size: int = 100) -> dict:
                         )
                         _scan_state["candidate_count"] += result["candidate_count"]
                         _scan_state["error_count"] += result["error_count"]
+                        _scan_state["insufficient_count"] += result["insufficient_count"]
                         _scan_state["offset"] = result["next_offset"] if result["next_offset"] is not None else result["total_universe_bonds"]
                         _scan_state["last_batch"] = result["scanned"][-20:]
                     next_offset = result["next_offset"]
