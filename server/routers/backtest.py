@@ -11,6 +11,7 @@ from ..helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
                        QUAD_PERIODS, _CODE_RE)
 from ..responses import err
 from stock_analysis import behavior, macro, selfopt, strategy_lab
+from stock_analysis import strategy_fusion
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
@@ -431,6 +432,40 @@ def strategy_run(body: dict = Body(default={})):
     except Exception:
         log.exception("策略验证失败 strategy=%s codes=%s", key, ",".join(codes))
         return err("策略验证失败，请查看服务端日志中的 strategy/codes 与完整异常堆栈", 500)
+
+
+@bp.post("/api/strategy/fusion/run")
+def strategy_fusion_run(body: dict = Body(default={})):
+    """按多维规律配置执行可转债5分钟历史回测。"""
+    code = str(body.get("code", "")).strip()
+    e = code_error(code)
+    if e:
+        return err(e)
+    try:
+        config = body.get("config")
+        if not isinstance(config, dict):
+            return err("config必须是融合策略配置对象")
+        cash = float(body.get("cash", 100000))
+        stop_loss = body.get("stop_loss")
+        take_profit = body.get("take_profit")
+        max_hold_bars = int(body.get("max_hold_bars", 12))
+        intraday_only = body.get("intraday_only", True)
+        if not isinstance(intraday_only, bool):
+            return err("intraday_only必须是布尔值")
+        df = fetch_bond_kline(code, "5")
+        if df is None or len(df) < 30:
+            return err("该转债5分钟历史数据不足30根，暂不能执行融合回测")
+        return strategy_fusion.run_fusion_backtest(
+            df, code, config, cash=cash, stop_loss=stop_loss,
+            take_profit=take_profit, max_hold_bars=max_hold_bars,
+            intraday_only=intraday_only,
+        )
+    except ValueError as exc:
+        return err(f"融合策略参数不合法：{exc}")
+    except Exception:
+        log.exception("多规律融合策略回测失败 code=%s", code)
+        return err("融合策略回测失败，请查看服务端日志中的 code 与完整异常堆栈", 500)
+
 
 
 @bp.post("/api/strategy/optimize")
