@@ -166,7 +166,9 @@ def _conn() -> sqlite3.Connection:
           close REAL, volume REAL, PRIMARY KEY(asset, code, date));
         CREATE TABLE IF NOT EXISTS minute_bar(
           asset TEXT, code TEXT, period TEXT, dt TEXT, open REAL, high REAL,
-          low REAL, close REAL, volume REAL, PRIMARY KEY(asset, code, period, dt));
+          low REAL, close REAL, volume REAL,
+          volume_source TEXT, volume_unit TEXT, volume_mode TEXT, volume_period TEXT,
+          PRIMARY KEY(asset, code, period, dt));
         CREATE TABLE IF NOT EXISTS fetch_log(key TEXT PRIMARY KEY, last_date TEXT);
         CREATE TABLE IF NOT EXISTS snapshot(
           name TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -205,6 +207,12 @@ def _conn() -> sqlite3.Connection:
         CREATE INDEX IF NOT EXISTS idx_fusion_strategy_created
           ON fusion_strategy_version(created_at);
         """)
+        # 向后兼容：旧分钟线保留原始 OHLCV，但成交量口径未知，禁止自动撮合引用。
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(minute_bar)")}
+        for column in ("volume_source", "volume_unit", "volume_mode", "volume_period"):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE minute_bar ADD COLUMN {column} TEXT")
+        conn.commit()
         _local.conn = conn
     return conn
 
@@ -426,20 +434,32 @@ def load_daily(asset: str, code: str) -> pd.DataFrame:
 
 
 @timed("db.merge_minute")
-def merge_minute(asset: str, code: str, period: str, df: pd.DataFrame):
+def merge_minute(asset: str, code: str, period: str, df: pd.DataFrame,
+                 volume_metadata: dict | None = None):
+    """合并分钟线；成交量来源/单位/累计属性必须显式提供，否则标记 unknown。"""
     if df.empty:
         return
+    meta = volume_metadata or {}
+    source = meta.get("source")
+    unit = meta.get("unit")
+    mode = meta.get("mode")
+    metadata_period = meta.get("period")
     rows = [(asset, code, period, t.strftime("%Y-%m-%d %H:%M:%S"), float(r["open"]),
-             float(r["high"]), float(r["low"]), float(r["close"]), float(r["volume"]))
+             float(r["high"]), float(r["low"]), float(r["close"]), float(r["volume"]),
+             source, unit, mode, metadata_period)
             for _, r in df.iterrows() for t in [pd.Timestamp(r["datetime"])]]
     with _conn() as c:
-        c.executemany("INSERT OR REPLACE INTO minute_bar VALUES (?,?,?,?,?,?,?,?,?)", rows)
+        c.executemany(
+            """INSERT OR REPLACE INTO minute_bar
+               (asset,code,period,dt,open,high,low,close,volume,
+                volume_source,volume_unit,volume_mode,volume_period)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
 
 
 @timed("db.load_minute")
 def load_minute(asset: str, code: str, period: str) -> pd.DataFrame:
     df = pd.read_sql_query(
-        "SELECT dt,open,close,high,low,volume FROM minute_bar WHERE asset=? AND code=? AND period=? ORDER BY dt",
+        "SELECT dt,open,close,high,low,volume,volume_source,volume_unit,volume_mode,volume_period FROM minute_bar WHERE asset=? AND code=? AND period=? ORDER BY dt",
         _conn(), params=(asset, code, period))
     if df.empty:
         return df
