@@ -68,11 +68,22 @@ interface OptimizeResult {
   test?: { n: number; mean_ret: number | null; total_return: number };
   guards?: { name: string; ok: boolean; detail: string }[];
 }
+interface WalkForwardResult {
+  verdict: string; return_basis: string; skipped?: string[];
+  oos_summary: { valid_folds: number; total_folds: number; trades: number;
+    weighted_mean_trade_return: number | null; positive_folds: number;
+    positive_fold_ratio: number | null; mean_fold_security_return: number | null };
+  folds: { fold: number; test_start: string; test_end: string; status: string;
+    train?: { n: number; mean_ret: number | null };
+    test?: { n: number; mean_ret: number | null; total_return: number };
+    selected_params?: Record<string, number> | null }[];
+}
 const strategies = ref<StrategyMeta[]>([]);
 const selectedStrategy = ref("");
 const strategyCodes = ref("");
 const strategyResult = ref<StrategyRunResult | null>(null);
 const optimizeResult = ref<OptimizeResult | null>(null);
+const walkForwardResult = ref<WalkForwardResult | null>(null);
 
 const portfolioCodes = ref("");
 const portfolioPeriod = ref("daily");
@@ -182,9 +193,31 @@ async function runStrategy() {
       strategy: selectedStrategy.value, codes, cash: 100000,
     });
     optimizeResult.value = null;
+    walkForwardResult.value = null;
   } catch (e) {
     ElMessage.error((e as Error).message);
     strategyResult.value = null;
+  } finally { running.value = false; }
+}
+async function runWalkForward() {
+  const codes = validStrategyCodes();
+  if (!codes) return;
+  if (codes.length > 6) {
+    ElMessage.warning("滚动验证最多选择6只转债，以控制多窗口计算耗时");
+    return;
+  }
+  const meta = strategies.value.find(x => x.key === selectedStrategy.value);
+  if (!meta?.optimizable) { ElMessage.warning("该策略不支持交易类 Walk-forward"); return; }
+  running.value = true;
+  try {
+    walkForwardResult.value = await apiPost<WalkForwardResult>("/api/strategy/walk-forward", {
+      strategy: selectedStrategy.value, codes, cash: 100000,
+      n_splits: 4, initial_train_ratio: 0.5, max_evals: 20,
+    });
+    optimizeResult.value = null;
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    walkForwardResult.value = null;
   } finally { running.value = false; }
 }
 async function optimizeStrategy() {
@@ -194,6 +227,7 @@ async function optimizeStrategy() {
   if (!meta?.optimizable) { ElMessage.warning("该策略仅支持统计验证，不支持自动调参"); return; }
   running.value = true;
   try {
+    walkForwardResult.value = null;
     optimizeResult.value = await apiPost<OptimizeResult>("/api/strategy/optimize", {
       strategy: selectedStrategy.value, codes, cash: 100000, split: 0.7, max_evals: 60,
     });
@@ -438,7 +472,9 @@ onMounted(loadStrategies);
                   style="width:390px" />
         <el-button type="primary" :loading="running" @click="runStrategy">验证策略</el-button>
         <el-button :loading="running" :disabled="!strategies.find(x => x.key === selectedStrategy)?.optimizable"
-                   @click="optimizeStrategy">样本外优化</el-button>
+                   @click="optimizeStrategy">单次样本外优化</el-button>
+        <el-button :loading="running" :disabled="!strategies.find(x => x.key === selectedStrategy)?.optimizable"
+                   @click="runWalkForward">滚动 Walk-forward</el-button>
       </div>
       <el-table :data="strategies" size="small" max-height="240" highlight-current-row
                 @row-click="selectStrategy">
@@ -481,6 +517,42 @@ onMounted(loadStrategies);
           </el-table-column>
           <el-table-column label="下跌概率" width="120">
             <template #default="{ row }">{{ row.down_prob == null ? '-' : pct(row.down_prob) }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+      <template v-if="walkForwardResult">
+        <h4>滚动 Walk-forward：{{ walkForwardResult.verdict }}</h4>
+        <el-alert type="warning" :closable="false" style="margin-bottom:8px"
+          :title="'收益口径：' + walkForwardResult.return_basis + '。每个窗口独立选参，不能把各窗口收益理解为连续实盘复利。'" />
+        <el-row :gutter="12" style="margin-bottom:8px">
+          <el-col :span="6"><el-card shadow="never"><div class="label">有效测试窗口</div>
+            <div class="value">{{ walkForwardResult.oos_summary.valid_folds }} / {{ walkForwardResult.oos_summary.total_folds }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">样本外交易</div>
+            <div class="value">{{ walkForwardResult.oos_summary.trades }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">加权单笔均值</div>
+            <div class="value">{{ pct(walkForwardResult.oos_summary.weighted_mean_trade_return) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">正收益窗口</div>
+            <div class="value">{{ walkForwardResult.oos_summary.positive_folds }} / {{ walkForwardResult.oos_summary.valid_folds }}</div></el-card></el-col>
+        </el-row>
+        <el-table :data="walkForwardResult.folds" size="small">
+          <el-table-column prop="fold" label="窗口" width="65" />
+          <el-table-column prop="test_start" label="测试开始" min-width="120" />
+          <el-table-column prop="test_end" label="测试结束" min-width="120" />
+          <el-table-column prop="status" label="状态" width="105" />
+          <el-table-column label="训练交易" width="90">
+            <template #default="{ row }">{{ row.train?.n ?? "-" }}</template>
+          </el-table-column>
+          <el-table-column label="测试交易" width="90">
+            <template #default="{ row }">{{ row.test?.n ?? "-" }}</template>
+          </el-table-column>
+          <el-table-column label="样本外单笔均值" width="130">
+            <template #default="{ row }">{{ pct(row.test?.mean_ret) }}</template>
+          </el-table-column>
+          <el-table-column label="证券平均收益" width="120">
+            <template #default="{ row }">{{ pct(row.test?.total_return) }}</template>
+          </el-table-column>
+          <el-table-column label="该窗训练选参" min-width="190" show-overflow-tooltip>
+            <template #default="{ row }">{{ JSON.stringify(row.selected_params || {}) }}</template>
           </el-table-column>
         </el-table>
       </template>
