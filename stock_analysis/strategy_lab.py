@@ -916,7 +916,7 @@ def _eval_params(spec: StrategySpec, dfs: dict, cuts: dict, params: dict,
     返回:
         {"train": 统计, "test": 统计}；统计含 n/mean_ret/t_stat/win_rate/total_return。
     """
-    per_cash = cash / max(1, len(dfs))
+    per_cash = cash / max(1, len(cuts))
     buckets = {"train": {"trades": [], "rets": []},
                "test": {"trades": [], "rets": []}}
     for code, cut in cuts.items():
