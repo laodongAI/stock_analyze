@@ -83,10 +83,8 @@ def _step(df: pd.DataFrame, old: _Snapshot, period: int, append: bool) -> _Snaps
     low = float(df["low"].iloc[idx])
 
     if append:
-        base = old.length - 1
         previous = old.length - 1
     else:
-        base = old.length - 1
         previous = old.length - 2
 
     fast = old.ema_fast.copy()
@@ -217,10 +215,7 @@ def get_incremental_indicators(
             _CACHE[cache_key] = updated
             _CACHE.move_to_end(cache_key)
             while len(_CACHE) > _MAX_KEYS:
-                evicted, _ = _CACHE.popitem(last=False)
-                lock = _KEY_LOCKS.get(evicted)
-                if evicted != cache_key and evicted not in _CACHE and lock and not lock.locked():
-                    _KEY_LOCKS.pop(evicted, None)
+                _CACHE.popitem(last=False)
             return updated.macd_result, updated.kdj_result, updated.rsi_result
 
 
@@ -232,5 +227,6 @@ def incremental_indicator_info() -> dict:
 def clear_incremental_indicator_cache() -> None:
     with _LOCK:
         _CACHE.clear()
+        _KEY_LOCKS.clear()
         for key in _STATS:
             _STATS[key] = 0
