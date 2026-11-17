@@ -564,7 +564,7 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
             BOND_MINUTE_PARAMS, stop_loss=float(execution["stop_loss"]),
             take_profit=float(execution["take_profit"]),
         )
-        dfs, overrides, skipped = {}, {}, []
+        dfs, overrides, skipped, stock_linkage = {}, {}, [], {}
         for code in codes:
             df = fetch_bond_kline(code, "5")
             if df is None or len(df) < 60:
@@ -581,6 +581,10 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
                 df, definition["config"], stock_bars=stock_df)
             prepared = signals["bars"].reset_index(drop=True)
             dfs[code] = prepared
+            stock_linkage[code] = {
+                "available": signals["stock_linkage_available"],
+                "match_ratio": signals["stock_linkage_match_ratio"],
+            }
             overrides[code] = {
                 "entry": signals["entry"].reset_index(drop=True).tolist(),
                 "exit": signals["exit_sig"].reset_index(drop=True).tolist(),
@@ -600,6 +604,7 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
             "strategy": definition["name"], "strategy_id": strategy_id,
             "strategy_version": definition["version"],
             "codes": list(dfs), "skipped": skipped,
+            "stock_linkage": stock_linkage,
             "execution": execution,
             "note": "共享现金组合回测；同时刻信号按放量强度降序、代码升序分配资金；信号收盘确认后下一可执行bar开盘成交。",
         })
