@@ -43,3 +43,20 @@ def test_portfolio_engine_accepts_fusion_signal_overrides_and_shared_cash():
     assert result["metrics"]["trades"] >= 1
     assert all(trade["reason"] == "fusion_exit" for trade in result["trades"])
     assert result["account"]["max_positions"] == 2
+
+def test_fixed_config_walk_forward_splits_out_of_sample_windows():
+    from stock_analysis.strategy_fusion import run_fusion_portfolio_walk_forward
+
+    dfs = {code: _bars(offset=i) for i, code in enumerate(("110001", "110002"))}
+    result = run_fusion_portfolio_walk_forward(
+        dfs, {"110001": None, "110002": None}, list(dfs),
+        {"dimensions": {"trend": ["ma20_above"]},
+         "required_dimensions": ["trend"], "min_score": 0.0},
+        cash=100000, max_hold_bars=80, intraday_only=False,
+        n_splits=2, initial_history_ratio=0.4,
+    )
+    assert result["validation"]["method"] == "fixed_config_rolling_out_of_sample"
+    assert result["validation"]["total_folds"] == 2
+    assert len(result["folds"]) == 2
+    assert "不拼接复利" in result["validation"]["return_basis"]
+
