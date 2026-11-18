@@ -21,6 +21,7 @@ interface SingleResult {
 const single = ref<SingleResult | null>(null);
 import { useMarketStore } from "@/stores/market";
 import BondPicker from "@/components/BondPicker.vue";
+import BacktestUniversePicker from "@/components/BacktestUniversePicker.vue";
 import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
 import FusionEquityChart from "@/components/FusionEquityChart.vue";
 
@@ -35,7 +36,7 @@ onMounted(() => {
     .map(v => v.trim()).filter(v => /^\d{6}$/.test(v)).slice(0, 10);
   if (incoming.length) {
     strategyCodes.value = incoming;
-    portfolioCodes.value = incoming.join(",");
+    portfolioCodes.value = incoming;
     mode.value = "lab";
     if (incoming.length === 1) code.value = incoming[0];
   }
@@ -234,7 +235,7 @@ const fusionPortfolioMaxPositions = ref(5);
 const fusionPortfolioMaxPositionPct = ref(20);
 const fusionPortfolioMaxExposurePct = ref(95);
 
-const portfolioCodes = ref("");
+const portfolioCodes = ref<string[]>([]);
 const portfolioPeriod = ref("daily");
 const portfolioCash = ref(100000);
 const portfolioMaxPositions = ref(5);
@@ -260,9 +261,9 @@ interface PortfolioResult {
 const portfolioResult = ref<PortfolioResult | null>(null);
 
 async function runPortfolio() {
-  const codes = portfolioCodes.value.split(/[,，\s]+/).filter(Boolean);
+  const codes = [...new Set(portfolioCodes.value)];
   if (codes.length < 2 || codes.length > 20 || codes.some(c => !/^\d{6}$/.test(c))) {
-    ElMessage.warning("请输入 2~20 个有效的六位转债代码，以逗号或空格分隔");
+    ElMessage.warning("请选择 2~20 只有效转债");
     return;
   }
   running.value = true;
@@ -816,8 +817,7 @@ onMounted(async () => {
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
                 title="共享现金账户：所有转债共用初始资金；先执行卖单释放现金，再按放量强度排序分配买单。单券仓位、最大持仓数和组合总仓位均受约束。" />
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
-        <el-input v-model="portfolioCodes" placeholder="输入2~20只转债代码，如 113001,123001"
-                  style="width:360px" />
+        <BacktestUniversePicker v-model="portfolioCodes" style="width:min(100%, 560px)" />
         <el-input-number v-model="portfolioCash" :min="1000" :max="100000000" :step="10000" controls-position="right" />
         <el-input-number v-model="portfolioMaxPositions" :min="1" :max="20" controls-position="right" />
         <el-input-number v-model="portfolioMaxPositionPct" :min="1" :max="100" controls-position="right" />

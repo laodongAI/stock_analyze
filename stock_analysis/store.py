@@ -835,3 +835,59 @@ def tick_status() -> dict:
             "tick_last_rows": st.get("last_rows", 0),
             "tick_total_rows": st.get("total_rows", 0),
             "tick_retain_days": TICK_RETAIN_DAYS}
+
+
+def search_bond_profiles(q: str = "", status: str = "active",
+                         page: int = 1, page_size: int = 50) -> dict:
+    """分页检索完整可转债档案；同时补入尚未进入档案同步表的当前 universe 标的。
+
+    搜索范围覆盖转债代码/名称、正股代码/名称；不触发行情网络请求。
+    status 支持 active、delisted、all。
+    """
+    q = (q or "").strip()
+    status = (status or "active").strip().lower()
+    if status not in ("active", "delisted", "all"):
+        raise ValueError("标的状态仅支持 active、delisted、all")
+    page = max(1, int(page))
+    page_size = max(1, min(int(page_size), 100))
+    clauses = []
+    params: list = []
+    if status != "all":
+        clauses.append("status = ?")
+        params.append(status)
+    if q:
+        clauses.append("(code LIKE ? OR name LIKE ? OR stock_code LIKE ? OR stock_name LIKE ?)")
+        like = f"%{q}%"
+        params.extend([like, like, like, like])
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    cte = """
+      WITH bond_rows AS (
+        SELECT p.code, COALESCE(NULLIF(p.name,''),u.name) AS name, p.status,
+               p.listing_date, p.delist_date, p.expire_date, p.rating,
+               p.issue_scale, p.coupon_ir, COALESCE(p.convert_price,u.convert_price) AS convert_price,
+               COALESCE(NULLIF(p.stock_code,''),u.stock_code) AS stock_code,
+               COALESCE(NULLIF(p.stock_name,''),u.stock_name) AS stock_name,
+               COALESCE(NULLIF(p.industry,''),u.industry) AS industry
+          FROM bond_profile p LEFT JOIN universe u ON u.code=p.code
+        UNION ALL
+        SELECT u.code, u.name, 'active', NULL, NULL, NULL, NULL,
+               NULL, NULL, u.convert_price, u.stock_code, u.stock_name, u.industry
+          FROM universe u LEFT JOIN bond_profile p ON p.code=u.code
+         WHERE p.code IS NULL
+      )
+    """
+    conn = _conn()
+    total = conn.execute(cte + "SELECT COUNT(*) FROM bond_rows" + where, params).fetchone()[0]
+    rows = conn.execute(
+        cte + "SELECT code,name,status,listing_date,delist_date,expire_date,rating,"
+        "issue_scale,coupon_ir,convert_price,stock_code,stock_name,industry "
+        "FROM bond_rows" + where +
+        " ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, "
+        "COALESCE(listing_date,'') DESC, code LIMIT ? OFFSET ?",
+        (*params, page_size, (page - 1) * page_size),
+    ).fetchall()
+    columns = ("code", "name", "status", "listing_date", "delist_date", "expire_date",
+               "rating", "issue_scale", "coupon_ir", "convert_price",
+               "stock_code", "stock_name", "industry")
+    return {"rows": [row_to_dict(columns, row) for row in rows],
+            "total": int(total), "page": page, "page_size": page_size}

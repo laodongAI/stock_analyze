@@ -253,6 +253,25 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
             **spot_fresh}
 
 
+
+
+@bp.get("/api/backtest/universe")
+def backtest_universe(
+    q: str = Query(default="", max_length=80),
+    status: str = Query(default="active"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+):
+    """回测标的档案检索：覆盖在市与历史退市转债，不依赖当前行情列表。"""
+    try:
+        return {"ok": True, **store.search_bond_profiles(q, status, page, page_size)}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("回测标的档案检索失败")
+        return err("回测标的档案检索失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/bond_sectors")
 def bond_sectors():
     """行业板块下拉（全市场表过滤）：从 stock_industry.json 聚合去重，
