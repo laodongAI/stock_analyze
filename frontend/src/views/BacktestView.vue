@@ -244,12 +244,20 @@ const portfolioMaxPositions = ref(5);
 const portfolioMaxPositionPct = ref(20);
 const portfolioMaxExposurePct = ref(95);
 interface PortfolioResult {
+  universe_model?: string;
   metrics: { total_return: number; annualized_return?: number; max_drawdown: number;
              sharpe: number; trades: number; win_rate: number; profit_factor: number | null;
              final_equity?: number; cash?: number; max_exposure?: number; rejected_entries?: number };
   account?: { model: string; initial_cash: number; ending_cash: number; open_positions: number;
               max_positions: number; max_position_pct: number; max_total_exposure: number;
               max_exposure_seen: number; rejected_entries: number;
+              execution_model?: {
+                signal_confirmation: string; entry_execution: string; exit_execution: string;
+                daily_open_gap_limit: string; partial_fills: string;
+                volume_participation: string;
+                costs?: { commission_rate: number; minimum_commission: number;
+                  sell_stamp_tax_rate: number; slippage_rate: number; lot_size: number };
+              };
               open_holdings?: { code: string; shares: number; entry_time: string;
                 entry_price: number; mark_price: number; market_value: number; unrealized_pnl: number }[] };
   per_bond: { code: string; total_return: number; max_drawdown: number | null;
@@ -1161,6 +1169,19 @@ onMounted(async () => {
           最大实际仓位 {{ pct(portfolioResult.account?.max_exposure_seen ?? portfolioResult.metrics.max_exposure ?? 0) }} ·
           当前持仓 {{ portfolioResult.account?.open_positions ?? 0 }} ·
           因仓位/资金约束未成交 {{ portfolioResult.account?.rejected_entries ?? 0 }} 笔
+        </el-alert>
+        <el-alert type="info" :closable="false" style="margin-bottom:8px">
+          标的池口径：{{ portfolioResult.universe_model === "daily_historical_snapshots" ? "逐交易日历史成员快照（动态池）" : "固定代码池" }}；
+          信号：收盘确认；买卖：下一可执行 Bar 开盘；
+          开盘跳空：触及±20%阈值不假设开盘成交；
+          部分成交：{{ portfolioResult.account?.execution_model?.partial_fills === "not_modeled" ? "尚未模拟" : "见执行模型" }}。
+          <span v-if="portfolioResult.account?.execution_model?.costs">
+            费用：佣金 {{ (portfolioResult.account.execution_model.costs.commission_rate * 100).toFixed(3) }}%、
+            最低佣金 {{ portfolioResult.account.execution_model.costs.minimum_commission }} 元、
+            卖出印花税 {{ (portfolioResult.account.execution_model.costs.sell_stamp_tax_rate * 100).toFixed(3) }}%、
+            滑点 {{ (portfolioResult.account.execution_model.costs.slippage_rate * 100).toFixed(3) }}%、
+            交易单位 {{ portfolioResult.account.execution_model.costs.lot_size }} 张。
+          </span>
         </el-alert>
         <el-table v-if="portfolioResult.account?.open_holdings?.length"
                   :data="portfolioResult.account.open_holdings" size="small" style="margin-bottom:8px">
