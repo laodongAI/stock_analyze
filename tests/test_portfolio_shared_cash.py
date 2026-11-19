@@ -190,3 +190,18 @@ def test_zero_or_missing_volume_is_not_assumed_executable():
         "volume": [1000.0, 0.0, None],
     })
     assert portfolio._open_fill_mask(frame).tolist() == [True, False, False]
+
+
+def test_zero_volume_signal_bar_does_not_create_pending_entry(monkeypatch):
+    monkeypatch.setattr(portfolio, "build_signals", _fake_signals)
+    first = _bars("110001")
+    first.loc[0, "volume"] = 0
+    second = _bars("110002")
+    result = portfolio.run_portfolio(
+        dfs={"110001": first, "110002": second},
+        p=type("Params", (), {"stop_loss": 0.5, "take_profit": 0.0})(),
+        market_mode="off", cash=10_000, sh_index=None, cyb_index=None,
+        bars_per_year=252, max_positions=2, max_position_pct=0.5,
+        max_total_exposure=0.95,
+    )
+    assert all(trade["code"] != "110001" for trade in result["trades"])

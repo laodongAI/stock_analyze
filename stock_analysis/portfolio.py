@@ -111,7 +111,10 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         prior_vol = sig["volume"].shift(1).rolling(20, min_periods=5).mean()
         sig["_entry_strength"] = (sig["volume"] / prior_vol.replace(0, np.nan)).replace(
             [np.inf, -np.inf], np.nan).fillna(0)
-        sig["_tradable"] = _halt_mask(sig).to_numpy(dtype=bool)
+        tradable = _halt_mask(sig).to_numpy(dtype=bool)
+        if "volume" in sig.columns:
+            tradable &= pd.to_numeric(sig["volume"], errors="coerce").gt(0).fillna(False).to_numpy(dtype=bool)
+        sig["_tradable"] = tradable
         sig["_open_tradable"] = _open_fill_mask(sig).to_numpy(dtype=bool)
         # 指标和信号先在完整历史上计算，再裁剪执行区间，保留区间开始前的指标预热数据。
         if start_date or end_date:
