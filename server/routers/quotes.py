@@ -308,6 +308,49 @@ def backtest_universe_codes(status: str = Query(default="active")):
         return err("读取回测标的池代码失败，详情见服务端日志", 500)
 
 
+
+@bp.get("/api/backtest/universe/pools")
+def backtest_universe_pools():
+    try:
+        return {"ok": True, "pools": store.list_backtest_universe_pools()}
+    except Exception:
+        log.exception("读取已保存回测标的池失败")
+        return err("读取已保存回测标的池失败", 500)
+
+
+@bp.post("/api/backtest/universe/pools")
+def backtest_universe_pool_save(body: dict = Body(default={})):
+    try:
+        result = store.save_backtest_universe_pool(
+            str(body.get("name") or ""), body.get("codes") or [],
+            str(body.get("pool_id") or "") or None,
+        )
+        return {"ok": True, "pool": result}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("保存回测标的池失败")
+        return err("保存回测标的池失败", 500)
+
+
+@bp.get("/api/backtest/universe/pools/{pool_id}")
+def backtest_universe_pool_get(pool_id: str, as_of_date: str = Query(default="")):
+    try:
+        result = store.get_backtest_universe_pool(pool_id, as_of_date or None)
+        if result is None:
+            return err("标的池不存在", 404)
+        return {"ok": True, "pool": result}
+    except ValueError as exc:
+        return err(str(exc))
+
+
+@bp.post("/api/backtest/universe/pools/{pool_id}/delete")
+def backtest_universe_pool_delete(pool_id: str):
+    if not store.delete_backtest_universe_pool(pool_id):
+        return err("标的池不存在", 404)
+    return {"ok": True}
+
+
 @bp.get("/api/bond_sectors")
 def bond_sectors():
     """行业板块下拉（全市场表过滤）：从 stock_industry.json 聚合去重，
