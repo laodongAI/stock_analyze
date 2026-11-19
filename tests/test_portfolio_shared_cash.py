@@ -108,6 +108,7 @@ def test_portfolio_limits_equity_timeline_to_requested_backtest_range(monkeypatc
         max_position_pct=0.5, max_total_exposure=0.95,
         start_date="2026-01-07", end_date="2026-01-08",
     )
-    assert len(result["equity"]) == 2
-    assert str(result["equity"].index.min())[:10] == "2026-01-07"
-    assert str(result["equity"].index.max())[:10] == "2026-01-08"
+    times = result["equity"]["times"]
+    assert len(times) == 2
+    assert str(times[0])[:10] == "2026-01-07"
+    assert str(times[-1])[:10] == "2026-01-08"
