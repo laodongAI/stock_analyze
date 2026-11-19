@@ -260,6 +260,31 @@ interface PortfolioResult {
 }
 const portfolioResult = ref<PortfolioResult | null>(null);
 
+interface MarketSourceDiagnosticRow {
+  host: string; case: string; label: string; ok: boolean; http_status?: number;
+  records?: number; total?: number | null; latency_ms: number;
+  missing_required_fields?: string[]; error?: string;
+}
+interface MarketSourceDiagnostics {
+  tested_at: string; note: string;
+  summary: Record<string, { available_cases: number; total_cases: number; avg_latency_ms: number }>;
+  results: MarketSourceDiagnosticRow[];
+}
+const marketSourceDiagnostics = ref<MarketSourceDiagnostics | null>(null);
+const sourceDiagnosticsLoading = ref(false);
+async function diagnoseMarketSources() {
+  sourceDiagnosticsLoading.value = true;
+  try {
+    marketSourceDiagnostics.value = await apiGet<MarketSourceDiagnostics>(
+      "/api/market/data-source/diagnostics"
+    );
+  } catch (error) {
+    ElMessage.error((error as Error).message || "行情源诊断失败");
+    marketSourceDiagnostics.value = null;
+  } finally {
+    sourceDiagnosticsLoading.value = false;
+  }
+}
 interface BondDailyCoverageItem {
   code: string; name: string; status: string; bars: number;
   first_bar_date: string | null; last_bar_date: string | null;
@@ -856,6 +881,7 @@ onMounted(async () => {
                 <el-option label="全部档案" value="all" />
               </el-select>
               <el-button size="small" :loading="coverageLoading" @click="checkDailyCoverage">检查数据覆盖</el-button>
+              <el-button size="small" :loading="sourceDiagnosticsLoading" @click="diagnoseMarketSources">诊断东财行情源</el-button>
             </div>
           </div>
         </template>
@@ -884,6 +910,22 @@ onMounted(async () => {
           <div v-if="coverageIssues.length > 30" class="hint">仅展示前 30 只异常标的，共 {{ coverageIssues.length }} 只。</div>
         </template>
         <el-empty v-else description="运行回测前建议先检查标的池数据覆盖" :image-size="48" />
+        <div v-if="marketSourceDiagnostics" style="margin-top:12px">
+          <el-alert type="info" :closable="false" :title="marketSourceDiagnostics.note + '；诊断时间：' + marketSourceDiagnostics.tested_at" />
+          <el-table :data="Object.entries(marketSourceDiagnostics.summary).map(([host, value]) => ({ host, ...value }))" size="small" style="margin-top:8px">
+            <el-table-column prop="host" label="行情节点" min-width="190" />
+            <el-table-column label="成功用例" width="100"><template #default="{ row }">{{ row.available_cases }} / {{ row.total_cases }}</template></el-table-column>
+            <el-table-column label="平均耗时" width="110"><template #default="{ row }">{{ row.avg_latency_ms }} ms</template></el-table-column>
+          </el-table>
+          <el-table :data="marketSourceDiagnostics.results" size="small" max-height="260" style="margin-top:8px">
+            <el-table-column prop="host" label="节点" min-width="180" />
+            <el-table-column prop="label" label="数据类型" min-width="140" />
+            <el-table-column label="结果" width="90"><template #default="{ row }"><el-tag :type="row.ok ? 'success' : 'danger'">{{ row.ok ? "可用" : "失败" }}</el-tag></template></el-table-column>
+            <el-table-column label="记录数" width="90"><template #default="{ row }">{{ row.records ?? 0 }} / {{ row.total ?? "-" }}</template></el-table-column>
+            <el-table-column label="耗时" width="90"><template #default="{ row }">{{ row.latency_ms }} ms</template></el-table-column>
+            <el-table-column label="异常/缺失字段" min-width="220"><template #default="{ row }">{{ row.error || (row.missing_required_fields?.length ? "缺少：" + row.missing_required_fields.join(",") : "-") }}</template></el-table-column>
+          </el-table>
+        </div>
       </el-card>
 
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
