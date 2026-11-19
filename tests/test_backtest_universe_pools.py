@@ -24,6 +24,7 @@ def test_static_backtest_pool_save_load_and_historical_snapshot():
 def test_static_backtest_pool_rejects_invalid_codes_and_duplicate_names():
     with pytest.raises(ValueError):
         store.save_backtest_universe_pool("非法池", ["11A001"])
-    store.save_backtest_universe_pool("唯一池", ["110001"])
+    saved = store.save_backtest_universe_pool("唯一池", ["110001"])
     with pytest.raises(ValueError):
         store.save_backtest_universe_pool("唯一池", ["110002"])
+    store.delete_backtest_universe_pool(saved["id"])

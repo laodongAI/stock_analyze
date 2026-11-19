@@ -65,7 +65,7 @@ async function loadSelectedPool() {
     );
     selected.value = result.pool.codes || [];
     const catalog = await apiGet<{ rows: BondProfileOption[] }>(
-      "/api/backtest/universe?status=all&page=1&page_size=100",
+      "/api/backtest/universe/codes?status=all",
     );
     const byCode = new Map(options.value.map(row => [row.code, row]));
     for (const row of catalog.rows || []) {
