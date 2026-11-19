@@ -1246,11 +1246,14 @@ def get_backtest_universe_pool(pool_id: str,
             _date = date.fromisoformat(as_of_date)
         except ValueError as exc:
             raise ValueError("历史快照日期必须使用 YYYY-MM-DD") from exc
+        # 动态池必须有该日的精确收盘快照；不能把上一交易日成员沿用到缺失日期。
+        # 静态池则按最后一次保存且不晚于查询日期的成员快照读取。
+        date_operator = "=" if row[2] == "dynamic" else "<="
         snap = _conn().execute(
-            """SELECT snapshot_date,captured_at,codes_json,source,filters_json,metrics_json
-               FROM backtest_universe_pool_snapshot
-               WHERE pool_id=? AND snapshot_date<=?
-               ORDER BY snapshot_date DESC LIMIT 1""",
+            f"""SELECT snapshot_date,captured_at,codes_json,source,filters_json,metrics_json
+                FROM backtest_universe_pool_snapshot
+                WHERE pool_id=? AND snapshot_date {date_operator} ?
+                ORDER BY snapshot_date DESC LIMIT 1""",
             (pool_id, _date.isoformat()),
         ).fetchone()
         if not snap:

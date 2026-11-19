@@ -68,3 +68,14 @@ def test_dynamic_pool_rejects_unknown_and_invalid_ranges():
         store.save_dynamic_backtest_universe_pool("非法池", {"unknown": {"min": 1}})
     with pytest.raises(ValueError):
         store.save_dynamic_backtest_universe_pool("非法池", {"price": {"min": 120, "max": 100}})
+
+
+def test_dynamic_pool_historical_lookup_requires_exact_daily_snapshot():
+    _seed_dynamic_pool_rows()
+    pool = store.save_dynamic_backtest_universe_pool("每日精确快照池", {"ratings": ["AAA"]})
+    store.evaluate_dynamic_backtest_universe(pool["id"], "2026-11-18", persist=True)
+    exact = store.get_backtest_universe_pool(pool["id"], "2026-11-18")
+    missing = store.get_backtest_universe_pool(pool["id"], "2026-11-19")
+    assert exact["snapshot_available"] is True
+    assert missing["snapshot_available"] is False
+    assert missing["codes"] == []
