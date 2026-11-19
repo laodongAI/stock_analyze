@@ -312,7 +312,11 @@ async function diagnoseUlistFields() {
   ulistDiagnosticsLoading.value = true;
   try {
     const params = new URLSearchParams();
-    [...new Set(portfolioCodes.value)].forEach(code =>
+    const selectedCodes = [...new Set(portfolioCodes.value)];
+    if (selectedCodes.length > 30) {
+      ElMessage.info("ulist 单次诊断最多30只，已取当前选择的前30只作为样本");
+    }
+    selectedCodes.slice(0, 30).forEach(code =>
       params.append("secids", (code.startsWith("11") ? "1." : "0.") + code)
     );
     const suffix = params.toString() ? "?" + params.toString() : "";
@@ -371,6 +375,7 @@ async function checkRangeCoverage() {
       status: coverageStatus.value,
     });
     const selected = [...new Set(portfolioCodes.value)];
+    params.set("status", selected.length ? "all" : coverageStatus.value);
     if (selected.length) params.set("codes", selected.join(","));
     rangeCoverage.value = await apiGet<BondDailyRangeCoverage>(
       "/api/backtest/universe/coverage/range?" + params.toString()
