@@ -66,6 +66,14 @@ def build_oversold_rebound_signals(bars: pd.DataFrame, index_daily: pd.DataFrame
         raise ValueError("单笔账户风险预算必须在0~2%之间")
     if not 0 < float(cfg["max_position_pct"]) <= 0.5:
         raise ValueError("单券最大仓位必须在0~50%之间")
+    if not 0 <= float(cfg["take_profit"]) <= 1:
+        raise ValueError("止盈比例必须在0~100%之间")
+    if not 0 <= float(cfg["trail_activate"]) <= 0.5 or not 0 <= float(cfg["trail_drawdown"]) <= 0.5:
+        raise ValueError("移动止盈参数必须在0~50%之间")
+    if not 0 < float(cfg["weak_market_scale"]) <= 1:
+        raise ValueError("弱势市场仓位系数必须在0~1之间")
+    if not 1 <= int(cfg["failure_exit_bars"]) <= 64:
+        raise ValueError("反弹失败退出bar数必须在1~64之间")
     if not 1 <= int(cfg["max_hold_bars"]) <= 64:
         raise ValueError("最长持有bar数必须在1~64之间")
     work = bars.copy().reset_index(drop=True)

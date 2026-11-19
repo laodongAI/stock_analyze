@@ -457,20 +457,24 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
         # 默认关闭以保持既有策略结果不变；超跌反弹策略显式开启。
         if shares > 0 and intrabar_stop and lows[i] <= entry_price * (1 - p.stop_loss):
             stop_price = entry_price * (1 - p.stop_loss)
-            raw_fill = min(float(opens[i]), stop_price)
-            px = raw_fill * (1 - cost.slippage)
-            gross = shares * px
-            fee = max(gross * cost.commission, cost.min_commission) + gross * cost.stamp_tax_sell
-            cash += gross - fee
-            pnl = gross - fee - entry_cost_total
-            trades.append({"entry_time": entry_time, "exit_time": times[i],
-                           "entry_price": entry_price, "exit_price": px,
-                           "shares": shares, "pnl": pnl,
-                           "ret": pnl / entry_cost_total, "reason": "protective_stop_intrabar"})
-            shares = 0
-            pending_exit = None
-            entry_bar_idx = -1
-            peak_since_entry = 0.0
+            if not halts[i]:
+                # 停牌/无可交易量时只记录退出意图，下一可执行bar再成交。
+                pending_exit = pending_exit or "protective_stop_pending"
+            else:
+                raw_fill = min(float(opens[i]), stop_price)
+                px = raw_fill * (1 - cost.slippage)
+                gross = shares * px
+                fee = max(gross * cost.commission, cost.min_commission) + gross * cost.stamp_tax_sell
+                cash += gross - fee
+                pnl = gross - fee - entry_cost_total
+                trades.append({"entry_time": entry_time, "exit_time": times[i],
+                               "entry_price": entry_price, "exit_price": px,
+                               "shares": shares, "pnl": pnl,
+                               "ret": pnl / entry_cost_total, "reason": "protective_stop_intrabar"})
+                shares = 0
+                pending_exit = None
+                entry_bar_idx = -1
+                peak_since_entry = 0.0
 
         equity[i] = cash + shares * closes[i]
 
