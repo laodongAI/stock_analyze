@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import sqlite3
 import threading
+import pytest
 
 from stock_analysis import store
 
@@ -54,3 +55,53 @@ def test_concurrent_first_connections_migrate_minute_bar_once(tmp_path, monkeypa
         assert expected.issubset(set(columns))
     finally:
         check.close()
+
+
+def test_bond_profile_history_tracks_changes_and_never_backfills(tmp_path, monkeypatch):
+    db_path = tmp_path / "profile-history.db"
+    monkeypatch.setattr(store, "DB_PATH", str(db_path))
+    if hasattr(store._local, "conn"):
+        del store._local.conn
+    base = {
+        "code": "123456", "name": "测试转债", "status": "active",
+        "listing_date": "2020-01-01", "delist_date": None,
+        "expire_date": "2028-01-01", "rating": "AA",
+        "issue_scale": 5.0, "coupon_ir": 1.0, "convert_price": 10.0,
+        "stock_code": "600001", "stock_name": "测试正股",
+    }
+    store.upsert_bond_profiles([base])
+    upgraded = {**base, "rating": "AAA", "status": "delisted",
+                "delist_date": "2026-11-01"}
+    store.upsert_bond_profiles([upgraded])
+    history = store.get_bond_profile_history("123456")
+    assert len(history) == 2
+    assert "rating" in history[0]["change_fields"]
+    assert "delist_date" in history[0]["change_fields"]
+    assert store.get_bond_profile_as_of("123456", "2000-01-01") is None
+    current = store.get_bond_profile_as_of("123456", "2999-01-01")
+    assert current["profile"]["rating"] == "AAA"
+    assert current["profile"]["historical_status"] == "delisted"
+    with pytest.raises(ValueError):
+        store.get_bond_profile_history("bad")
+
+
+def test_bond_redemption_event_history_is_announcement_time_aware(tmp_path, monkeypatch):
+    db_path = tmp_path / "bond-events.db"
+    monkeypatch.setattr(store, "DB_PATH", str(db_path))
+    if hasattr(store._local, "conn"):
+        del store._local.conn
+    event = {
+        "code": "123456", "event_type": "call", "event_status": "announced",
+        "announced_date": "2026-11-18", "effective_date": "2026-12-01",
+        "last_trade_date": "2026-11-28", "redemption_date": "2026-12-05",
+        "raw": {"notice_id": "notice-1"},
+    }
+    assert store.upsert_bond_profile_events([event], "eastmoney_notice") == 1
+    assert store.get_bond_profile_events_as_of("123456", "2000-01-01") == []
+    visible = store.get_bond_profile_events_as_of("123456", "2999-01-01")
+    assert len(visible) == 1
+    assert visible[0]["event_type"] == "call"
+    assert visible[0]["announced_date"] == "2026-11-18"
+    assert visible[0]["effective_date"] == "2026-12-01"
+    with pytest.raises(ValueError):
+        store.upsert_bond_profile_events([{**event, "event_type": "unknown"}], "test")

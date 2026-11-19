@@ -746,6 +746,28 @@ def quad_tail(code: str = "", period: str = "15"):
     return {"info": info, "charts": tails, "trading": store.is_trading_time()}
 
 
+@bp.get("/api/bond/{code}/profile-history")
+def bond_profile_history(code: str, as_of_date: str = Query(default="")):
+    """档案实际观测版本与历史时点查询；无证据时不回退当前值。"""
+    try:
+        if as_of_date:
+            return {"ok": True, "profile": store.get_bond_profile_as_of(code, as_of_date)}
+        return {"ok": True, "history": store.get_bond_profile_history(code)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
+@bp.get("/api/bond/{code}/events")
+def bond_profile_events(code: str, as_of_date: str = Query(default="")):
+    """强赎/赎回公告历史；只返回指定日期前已观测到的版本。"""
+    try:
+        if not as_of_date:
+            return err("请提供 as_of_date（YYYY-MM-DD）")
+        return {"ok": True, "events": store.get_bond_profile_events_as_of(code, as_of_date)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
 @bp.get("/api/bond/{code}")
 def bond_detail(code: str, period: str = "15"):
     """单债详情：与四图同口径（按所选周期走累计架构），支持分钟/日/周。"""
