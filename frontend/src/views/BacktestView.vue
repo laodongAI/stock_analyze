@@ -296,9 +296,20 @@ interface UlistVariantResult {
   total?: number | null; latency_ms: number; error?: string;
   raw_samples?: Record<string, unknown>[]; field_stats?: Record<string, UlistFieldStat>;
 }
+interface UlistCrossCheckItem {
+  code: string; name: string; ulist_timestamp?: unknown; clist_timestamp?: unknown;
+  ulist_date?: unknown; clist_date?: unknown;
+  ulist_values: Record<string, unknown>; clist_values: Record<string, unknown>;
+  ulist_minus_clist: Record<string, number | null>;
+}
 interface UlistDiagnostics {
   tested_at: string; endpoint: string; note: string; secids: string[];
   results: UlistVariantResult[];
+  clist_cross_check?: {
+    ok: boolean; matched: number; clist_total?: number | null;
+    clist_returned?: number; error?: string; note?: string;
+    items: UlistCrossCheckItem[];
+  };
 }
 const ulistDiagnostics = ref<UlistDiagnostics | null>(null);
 const ulistDiagnosticsLoading = ref(false);
@@ -1088,6 +1099,24 @@ onMounted(async () => {
               <template #default="{ row }">{{ row.numeric_min ?? "-" }} ~ {{ row.numeric_max ?? "-" }}</template>
             </el-table-column>
           </el-table>
+          <el-divider content-position="left">ulist / clist 同证券字段交叉核对</el-divider>
+          <el-alert :type="ulistDiagnostics.clist_cross_check?.ok ? 'success' : 'warning'" :closable="false"
+            :title="ulistDiagnostics.clist_cross_check?.note || ulistDiagnostics.clist_cross_check?.error || '当前未获得可比对样本'" />
+          <el-table v-if="ulistDiagnostics.clist_cross_check?.items?.length"
+            :data="ulistDiagnostics.clist_cross_check.items" size="small" max-height="220">
+            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column prop="name" label="名称" min-width="120" />
+            <el-table-column label="ulist时间" prop="ulist_timestamp" min-width="120" />
+            <el-table-column label="clist时间" prop="clist_timestamp" min-width="120" />
+            <el-table-column label="ulist最新价" min-width="100"><template #default="{ row }">{{ row.ulist_values.f2 ?? "-" }}</template></el-table-column>
+            <el-table-column label="clist最新价" min-width="100"><template #default="{ row }">{{ row.clist_values.f2 ?? "-" }}</template></el-table-column>
+            <el-table-column label="f2差值" min-width="90"><template #default="{ row }">{{ row.ulist_minus_clist.f2 ?? "-" }}</template></el-table-column>
+            <el-table-column label="f3差值" min-width="90"><template #default="{ row }">{{ row.ulist_minus_clist.f3 ?? "-" }}</template></el-table-column>
+            <el-table-column label="f5差值" min-width="90"><template #default="{ row }">{{ row.ulist_minus_clist.f5 ?? "-" }}</template></el-table-column>
+            <el-table-column label="f6差值" min-width="90"><template #default="{ row }">{{ row.ulist_minus_clist.f6 ?? "-" }}</template></el-table-column>
+          </el-table>
+          <el-alert type="warning" :closable="false" style="margin-top:8px"
+            title="同代码字段差值仅是接口原值对照；若两个接口采样时间不同，不可据此断言字段定义或单位不同。还需与东方财富网页同一时点行情核验。" />
           <el-alert type="warning" :closable="false" style="margin-top:8px"
             title="此处显示东财原始返回值与统计信息，不代表字段单位和业务含义已确认；未经网页交叉验证的字段不得用于策略或回测。" />
         </div>
