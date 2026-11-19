@@ -863,6 +863,30 @@ const oversoldMaxHold = ref(16);
 const oversoldResult = ref<any>(null);
 const oversoldValidation = ref<any>(null);
 const oversoldCostStress = ref<any>(null);
+
+const oversoldPortfolioCodes = ref<string[]>([]);
+const oversoldPortfolioResult = ref<any>(null);
+async function runOversoldPortfolio() {
+  const codes = [...new Set(oversoldPortfolioCodes.value)].filter(v => /^\\d{6}$/.test(v));
+  if (codes.length < 2) { ElMessage.warning("组合回测至少选择2只可转债"); return; }
+  if (codes.length > 10) { ElMessage.warning("组合回测最多选择10只可转债"); return; }
+  running.value = true;
+  try {
+    oversoldPortfolioResult.value = await apiPost<any>("/api/strategy/oversold-rebound/portfolio", {
+      codes, cash: oversoldCash.value, max_positions: Math.min(5, codes.length),
+      max_total_exposure: 0.8,
+      params: { stop_loss: oversoldStopLoss.value / 100,
+        risk_budget_pct: oversoldRiskBudget.value / 100,
+        max_position_pct: oversoldMaxPosition.value / 100,
+        max_hold_bars: oversoldMaxHold.value },
+    });
+    if (oversoldPortfolioResult.value.error) ElMessage.warning(oversoldPortfolioResult.value.error);
+  } catch (error) {
+    ElMessage.error((error as Error).message || "超跌反弹组合回测失败");
+    oversoldPortfolioResult.value = null;
+  } finally { running.value = false; }
+}
+
 async function runOversoldValidation() {
   if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
   running.value = true;
@@ -1657,6 +1681,45 @@ onMounted(async () => {
         <span>最长持有bar</span><el-input-number v-model="oversoldMaxHold" :min="1" :max="64" :step="1" />
         <el-button type="primary" :loading="running" @click="runOversoldRebound">运行15分钟回测</el-button>
       </div>
+
+      <el-divider content-position="left">多转债共享资金组合回测</el-divider>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <el-select v-model="oversoldPortfolioCodes" multiple filterable clearable
+                   :multiple-limit="10" collapse-tags :max-collapse-tags="4"
+                   placeholder="选择2~10只可转债" style="width:420px" :loading="market.loading">
+          <el-option v-for="bond in strategyBondOptions" :key="bond.code"
+                     :value="bond.code" :label="bond.name + ' · ' + bond.code" />
+        </el-select>
+        <el-tag type="info">已选 {{ oversoldPortfolioCodes.length }} / 10</el-tag>
+        <el-button type="primary" :loading="running" @click="runOversoldPortfolio">运行组合回测</el-button>
+      </div>
+      <el-alert type="info" :closable="false" style="margin-bottom:8px"
+        title="组合共用一份资金；按账户风险预算和前一交易日市场状态缩放仓位，最多同时持有5只。组合版已加入bar内保护止损；成交量参与率与部分成交尚未建模。" />
+      <template v-if="oversoldPortfolioResult">
+        <el-row :gutter="12" style="margin-bottom:10px">
+          <el-col :span="6"><el-card shadow="never"><div class="label">组合收益</div><div class="value">{{ pct(oversoldPortfolioResult.metrics.total_return) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">最大回撤</div><div class="value">{{ pct(oversoldPortfolioResult.metrics.max_drawdown) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">交易数 / 胜率</div><div class="value">{{ oversoldPortfolioResult.metrics.trades }} / {{ pct(oversoldPortfolioResult.metrics.win_rate) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">最大仓位</div><div class="value">{{ pct(oversoldPortfolioResult.account.max_exposure_seen) }}</div></el-card></el-col>
+        </el-row>
+        <el-alert type="warning" :closable="false" style="margin-bottom:8px"
+          :title="'风险预算仓位：' + pct(oversoldPortfolioResult.risk.risk_sized_position_pct) + '；实际亏损超过2%的交易：' + oversoldPortfolioResult.risk.actual_losses_over_2pct + '笔；最差单笔：' + pct(oversoldPortfolioResult.risk.worst_trade_return) + '。' + oversoldPortfolioResult.risk.note" />
+        <el-table :data="oversoldPortfolioResult.per_bond" size="small" style="margin-bottom:8px">
+          <el-table-column prop="code" label="转债代码" width="100" />
+          <el-table-column label="已实现盈亏" width="120"><template #default="{ row }">{{ row.realized_pnl.toFixed(2) }}</template></el-table-column>
+          <el-table-column label="交易数" prop="trades" width="80" />
+          <el-table-column label="胜率" width="90"><template #default="{ row }">{{ pct(row.win_rate) }}</template></el-table-column>
+        </el-table>
+        <el-table :data="oversoldPortfolioResult.trades" size="small" max-height="300">
+          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column prop="entry_time" label="买入时间" min-width="145" />
+          <el-table-column prop="exit_time" label="卖出时间" min-width="145" />
+          <el-table-column prop="ret" label="收益率" width="90"><template #default="{ row }">{{ pct(row.ret) }}</template></el-table-column>
+          <el-table-column prop="pnl" label="盈亏" width="100" />
+          <el-table-column prop="reason" label="退出原因" min-width="130" />
+        </el-table>
+      </template>
+
       <template v-if="oversoldResult">
         <el-row :gutter="12" style="margin-bottom:10px">
           <el-col :span="6"><el-card shadow="never"><div class="label">策略收益</div><div class="value">{{ pct(oversoldResult.metrics.total_return) }}</div></el-card></el-col>
