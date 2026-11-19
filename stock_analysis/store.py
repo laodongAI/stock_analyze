@@ -1217,6 +1217,15 @@ def list_backtest_universe_pools() -> list[dict]:
             count = len(json.loads(codes_json))
         except (TypeError, ValueError):
             count = 0
+        if pool_type == "dynamic":
+            latest = _conn().execute(
+                "SELECT codes_json FROM backtest_universe_pool_snapshot "
+                "WHERE pool_id=? ORDER BY snapshot_date DESC LIMIT 1", (pool_id,)
+            ).fetchone()
+            try:
+                count = len(json.loads(latest[0])) if latest else 0
+            except (TypeError, ValueError):
+                count = 0
         result.append({"id": pool_id, "name": name, "pool_type": pool_type,
                        "count": count, "created_at": created_at, "updated_at": updated_at})
     return result

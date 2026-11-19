@@ -59,6 +59,8 @@ def test_dynamic_pool_persists_snapshot_and_historical_read_does_not_recompute()
     assert loaded["codes"] == ["110001"]
     assert loaded["filters"] == {"ratings": ["AAA"]}
     assert loaded["metrics"]["110001"]["rating"] == "AAA"
+    assert any(row["id"] == pool["id"] and row["pool_type"] == "dynamic"
+               and row["count"] == 1 for row in store.list_backtest_universe_pools())
 
 
 def test_dynamic_pool_rejects_unknown_and_invalid_ranges():
