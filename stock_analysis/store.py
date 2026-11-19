@@ -170,6 +170,27 @@ def _conn() -> sqlite3.Connection:
           rating TEXT, issue_scale REAL, coupon_ir REAL, convert_price REAL,
           stock_code TEXT, stock_name TEXT, industry TEXT,
           updated_at TEXT);
+        -- 只记录系统实际观测到的档案版本，不把当前字段回填成历史事实。
+        CREATE TABLE IF NOT EXISTS bond_profile_history(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          code TEXT NOT NULL, observed_at TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'eastmoney_profile_sync',
+          profile_json TEXT NOT NULL, change_fields_json TEXT NOT NULL DEFAULT '[]',
+          fingerprint TEXT NOT NULL,
+          UNIQUE(code, observed_at, fingerprint));
+        CREATE INDEX IF NOT EXISTS idx_bond_profile_history_asof
+          ON bond_profile_history(code, observed_at);
+        -- 强赎/赎回/回售事件的公告版本；公告日和生效日分开保存。
+        CREATE TABLE IF NOT EXISTS bond_profile_event_history(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          code TEXT NOT NULL, event_type TEXT NOT NULL,
+          event_status TEXT, announced_date TEXT, effective_date TEXT,
+          last_trade_date TEXT, redemption_date TEXT,
+          observed_at TEXT NOT NULL, source TEXT NOT NULL,
+          raw_json TEXT NOT NULL DEFAULT '{}',
+          UNIQUE(code,event_type,observed_at,source,raw_json));
+        CREATE INDEX IF NOT EXISTS idx_bond_event_history_asof
+          ON bond_profile_event_history(code, observed_at, event_type);
         CREATE TABLE IF NOT EXISTS universe_snapshot(date TEXT PRIMARY KEY, count INTEGER);
         CREATE TABLE IF NOT EXISTS backtest_universe_pool(
           id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
@@ -413,6 +434,119 @@ def upsert_bond_profiles(rows: list[dict]) -> None:
                  r["expire_date"], r["rating"], r["issue_scale"], r["coupon_ir"],
                  r["convert_price"], r["stock_code"], r["stock_name"],
                  r["code"], now))
+            # 同步源只证明 observed_at 时刻系统看到了这些值；不推断更早的生效日期。
+            profile = {
+                "code": str(r["code"]), "name": r.get("name"),
+                "status": r.get("status") or "active",
+                "listing_date": r.get("listing_date"), "delist_date": r.get("delist_date"),
+                "expire_date": r.get("expire_date"), "rating": r.get("rating"),
+                "issue_scale": r.get("issue_scale"), "coupon_ir": r.get("coupon_ir"),
+                "convert_price": r.get("convert_price"),
+                "stock_code": r.get("stock_code"), "stock_name": r.get("stock_name"),
+            }
+            encoded = json.dumps(profile, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            import hashlib as _hashlib
+            fingerprint = _hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            previous = c.execute(
+                "SELECT profile_json FROM bond_profile_history WHERE code=? "
+                "ORDER BY observed_at DESC,id DESC LIMIT 1", (profile["code"],)
+            ).fetchone()
+            if not previous or previous[0] != encoded:
+                previous_profile = json.loads(previous[0]) if previous else {}
+                changed = sorted(k for k, value in profile.items()
+                                 if previous_profile.get(k) != value)
+                c.execute(
+                    """INSERT OR IGNORE INTO bond_profile_history
+                       (code,observed_at,source,profile_json,change_fields_json,fingerprint)
+                       VALUES(?,?,?,?,?,?)""",
+                    (profile["code"], now, "eastmoney_profile_sync", encoded,
+                     json.dumps(changed, ensure_ascii=False), fingerprint),
+                )
+
+
+
+def get_bond_profile_history(code: str, limit: int = 100) -> list[dict]:
+    """返回实际观测到的档案版本；不补造历史记录。"""
+    code = str(code).strip()
+    if not code.isdigit() or len(code) != 6:
+        raise ValueError("转债代码必须是6位数字")
+    limit = max(1, min(int(limit), 500))
+    rows = _conn().execute(
+        """SELECT observed_at,source,profile_json,change_fields_json
+           FROM bond_profile_history WHERE code=?
+           ORDER BY observed_at DESC,id DESC LIMIT ?""", (code, limit)
+    ).fetchall()
+    return [{"observed_at": row[0], "source": row[1],
+             "profile": json.loads(row[2]), "change_fields": json.loads(row[3])}
+            for row in rows]
+
+
+def get_bond_profile_as_of(code: str, as_of_date: str) -> dict | None:
+    """按系统观测时间返回历史档案。无历史版本时返回 None，不回退当前档案。"""
+    code = str(code).strip()
+    try:
+        cutoff = date.fromisoformat(str(as_of_date)).isoformat() + " 23:59:59"
+    except ValueError as exc:
+        raise ValueError("历史日期必须使用 YYYY-MM-DD") from exc
+    row = _conn().execute(
+        """SELECT observed_at,source,profile_json FROM bond_profile_history
+           WHERE code=? AND observed_at<=? ORDER BY observed_at DESC,id DESC LIMIT 1""",
+        (code, cutoff),
+    ).fetchone()
+    if not row:
+        return None
+    profile = json.loads(row[2])
+    listing, delist = profile.get("listing_date"), profile.get("delist_date")
+    if listing and listing > as_of_date:
+        profile["historical_status"] = "not_listed"
+    elif delist and delist <= as_of_date:
+        profile["historical_status"] = "delisted"
+    else:
+        profile["historical_status"] = "active"
+    return {"code": code, "as_of_date": as_of_date, "observed_at": row[0],
+            "source": row[1], "profile": profile,
+            "historical_evidence": "observed_version"}
+
+
+def upsert_bond_profile_events(rows: list[dict], source: str) -> int:
+    """写入强赎/赎回/回售事件公告版本；公告日期和生效日期不可混用。"""
+    allowed = {"call", "redemption", "put", "resale"}
+    inserted = 0
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _conn() as c:
+        for item in rows:
+            code = str(item.get("code") or "").strip()
+            event_type = str(item.get("event_type") or "").strip().lower()
+            if len(code) != 6 or not code.isdigit() or event_type not in allowed:
+                raise ValueError("事件代码或事件类型不合法")
+            raw = item.get("raw") or {}
+            c.execute(
+                """INSERT OR IGNORE INTO bond_profile_event_history
+                   (code,event_type,event_status,announced_date,effective_date,
+                    last_trade_date,redemption_date,observed_at,source,raw_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (code,event_type,item.get("event_status"),item.get("announced_date"),
+                 item.get("effective_date"),item.get("last_trade_date"),
+                 item.get("redemption_date"),now,str(source)[:120],
+                 json.dumps(raw,ensure_ascii=False,sort_keys=True)),
+            )
+            inserted += c.execute("SELECT changes()").fetchone()[0]
+    return inserted
+
+
+def get_bond_profile_events_as_of(code: str, as_of_date: str) -> list[dict]:
+    """仅返回 as-of 当日之前已被系统观测到的事件公告版本。"""
+    cutoff = date.fromisoformat(str(as_of_date)).isoformat() + " 23:59:59"
+    rows = _conn().execute(
+        """SELECT event_type,event_status,announced_date,effective_date,
+                  last_trade_date,redemption_date,observed_at,source,raw_json
+           FROM bond_profile_event_history
+           WHERE code=? AND observed_at<=? ORDER BY observed_at,id""",
+        (str(code).strip(),cutoff),
+    ).fetchall()
+    return [{"event_type":r[0],"event_status":r[1],"announced_date":r[2],
+             "effective_date":r[3],"last_trade_date":r[4],"redemption_date":r[5],
+             "observed_at":r[6],"source":r[7],"raw":json.loads(r[8])} for r in rows]
 
 
 def update_profile_industry(stock_code: str, industry: str) -> None:
