@@ -39,3 +39,39 @@ def test_unknown_regime_disables_entries_and_sizes():
     assert len(result["position_frac"]) == len(result["bars"])
     assert not result["entry"].any()
     assert result["summary"]["unknown_regime_bars"] == len(result["bars"])
+
+from stock_analysis.backtest import run_backtest
+from stock_analysis.config import CostParams, SignalParams
+
+
+def test_intrabar_protective_stop_fills_at_stop_price_without_gap():
+    bars = pd.DataFrame({
+        "datetime": pd.date_range("2026-02-02 10:00", periods=3, freq="15min"),
+        "date": pd.date_range("2026-02-02", periods=3, freq="15min").normalize(),
+        "open": [100.0, 100.0, 99.0], "high": [100.5, 101.0, 99.5],
+        "low": [99.5, 97.0, 98.5], "close": [100.0, 99.0, 99.0],
+        "volume": [1000, 1000, 1000], "entry": [True, False, False],
+    })
+    cost = CostParams(commission=0, stamp_tax_sell=0, slippage=0,
+                      min_commission=0, lot_size=10, t_plus_1=False)
+    result = run_backtest(bars, "123456", SignalParams(stop_loss=0.02),
+                          cost=cost, initial_cash=10000, intrabar_stop=True)
+    assert len(result.trades) == 1
+    assert result.trades.iloc[0]["reason"] == "protective_stop_intrabar"
+    assert result.trades.iloc[0]["exit_price"] == pytest.approx(98.0)
+
+
+def test_failure_time_stop_exits_after_no_rebound_window():
+    bars = pd.DataFrame({
+        "datetime": pd.date_range("2026-02-02 10:00", periods=6, freq="15min"),
+        "date": pd.date_range("2026-02-02", periods=6, freq="15min").normalize(),
+        "open": [100.0] * 6, "high": [100.1] * 6, "low": [99.9] * 6,
+        "close": [100.0] * 6, "volume": [1000] * 6,
+        "entry": [True, False, False, False, False, False],
+    })
+    cost = CostParams(commission=0, stamp_tax_sell=0, slippage=0,
+                      min_commission=0, lot_size=10, t_plus_1=False)
+    result = run_backtest(bars, "123456", SignalParams(stop_loss=0.02),
+                          cost=cost, initial_cash=10000, failure_exit_bars=2)
+    assert len(result.trades) == 1
+    assert result.trades.iloc[0]["reason"] == "rebound_failure_time_stop"

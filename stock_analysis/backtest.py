@@ -339,7 +339,8 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
                  max_hold_bars: int = 0, intraday_only: bool = False,
                  trail_activate: float = 0.0, trail_dd: float = 0.0,
                  position_frac: pd.Series | None = None,
-                 intrabar_stop: bool = False) -> BacktestResult:
+                 intrabar_stop: bool = False,
+                 failure_exit_bars: int = 0) -> BacktestResult:
     """通用事件驱动回测引擎（策略库统一执行口径）。
 
     参数:
@@ -357,9 +358,13 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
         trail_dd: 跟踪止盈回撤阈值（自持仓期最高价回落比例），0=不启用。
         position_frac: 每根 bar 的下单资金占比（0~1，与 df 等长）。宏观模型用它把
             「建议仓位系数」落成实际下单金额；None 表示每笔满仓（旧口径不变）。
+        intrabar_stop: True 时保护性止损在当前 bar 内触发成交；默认 False 保持旧策略口径。
+        failure_exit_bars: 持仓达到指定 bar 数仍未反弹至成本+0.2%时，下一 bar 开盘退出；0=关闭。
     返回:
         BacktestResult（资金曲线/成交明细/绩效指标）。
     """
+    if not 0 <= int(failure_exit_bars) <= 64:
+        raise ValueError("failure_exit_bars需在0~64之间")
     cost = cost or CostParams()
     halts = _halt_mask(df).reset_index(drop=True)
     has_time = "datetime" in df.columns
@@ -496,6 +501,10 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
                 pending_exit = "stag_bear"
             elif custom_exit[i]:
                 pending_exit = "strategy_exit"      # 策略自定义离场（顶拐/双空头等）
+            elif (failure_exit_bars > 0 and entry_bar_idx >= 0
+                  and i - entry_bar_idx >= failure_exit_bars
+                  and closes[i] <= entry_price * 1.002):
+                pending_exit = "rebound_failure_time_stop"  # 到期仍无有效反弹，下一可执行bar退出
             elif late_session:
                 pending_exit = "尾盘强平(不隔夜)"    # T+0：14:45 后一律离场
             elif max_hold_bars > 0 and entry_bar_idx >= 0 and i - entry_bar_idx >= max_hold_bars:

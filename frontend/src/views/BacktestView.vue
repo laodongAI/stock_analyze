@@ -25,7 +25,7 @@ import BacktestUniversePicker from "@/components/BacktestUniversePicker.vue";
 import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
 import FusionEquityChart from "@/components/FusionEquityChart.vue";
 
-type Mode = "single" | "portfolio" | "daytrade" | "lab" | "fusion";
+type Mode = "single" | "portfolio" | "daytrade" | "lab" | "fusion" | "oversold";
 const mode = ref<Mode>("daytrade");
 const fusionWorkspaceTab = ref("build");
 const route = useRoute();

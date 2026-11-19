@@ -128,6 +128,7 @@ def run_oversold_rebound_backtest(bars: pd.DataFrame, index_daily: pd.DataFrame,
         signals["bars"], str(code), execution, cost=BOND_COST, initial_cash=float(cash),
         bars_per_year=48 * 242, exit_sig=signals["exit_sig"],
         max_hold_bars=int(cfg["max_hold_bars"]), intraday_only=False,
+        failure_exit_bars=int(cfg["failure_exit_bars"]),
         trail_activate=float(cfg["trail_activate"]), trail_dd=float(cfg["trail_drawdown"]),
         position_frac=fractions, intrabar_stop=True)
     trades = result.trades.copy()
