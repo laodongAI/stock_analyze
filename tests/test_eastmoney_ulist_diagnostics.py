@@ -33,7 +33,7 @@ def test_ulist_diagnostics_compares_parameter_matrix_and_preserves_raw_values(mo
     assert all(row["ok"] and row["records"] == 2 for row in result["results"])
     assert {params["invt"] for _, params, _ in ulist_calls} == {"2", "3"}
     assert {params["fltt"] for _, params, _ in ulist_calls} == {"1", "2"}
-    assert {params["ut"] for _, params, _ in calls} == {
+    assert {params["ut"] for _, params, _ in ulist_calls} == {
         "bd1d9ddb04089700cf9c27f6f7426281", "fa5fd1943c7b386f172d6893dbfba10b"
     }
     assert all(params["pz"] == "2" and params["pi"] == "0" for _, params, _ in ulist_calls)
