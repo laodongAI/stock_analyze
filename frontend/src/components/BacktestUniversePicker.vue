@@ -45,7 +45,11 @@ const dynamicRanges = reactive({
   remainingMin: "", remainingMax: "",
   scaleMin: "", scaleMax: "",
 });
-const dynamicPreview = ref<{ count: number; candidate_count: number; codes: string[]; unknown_metrics: Record<string, number>; snapshot_date: string } | null>(null);
+const dynamicPreview = ref<{
+  count: number; candidate_count: number; codes: string[];
+  unknown_metrics: Record<string, number>; snapshot_date: string;
+  snapshot_available: boolean; snapshot_complete: boolean;
+} | null>(null);
 let requestId = 0;
 
 async function loadSavedPools() {
@@ -295,10 +299,16 @@ onMounted(() => { void search(""); void loadSavedPools(); });
           <el-button size="small" :disabled="!selectedPoolId" @click="previewDynamicPool">预览当前动态池</el-button>
         </div>
         <div v-if="dynamicPreview" class="dynamic-preview">
-          {{ dynamicPreview.snapshot_date }}：筛选 {{ dynamicPreview.count }}/{{ dynamicPreview.candidate_count }} 只；
+          {{ dynamicPreview.snapshot_date }}：
+          <template v-if="dynamicPreview.snapshot_available">
+            筛选 {{ dynamicPreview.count }}/{{ dynamicPreview.candidate_count }} 只
+          </template>
+          <template v-else>当日数据不完整，暂不能生成有效成员快照</template>；
           未知字段 {{ Object.keys(dynamicPreview.unknown_metrics || {}).length }} 类
         </div>
-        <el-alert v-if="dynamicPreview && Object.keys(dynamicPreview.unknown_metrics || {}).length"
+        <el-alert v-if="dynamicPreview && !dynamicPreview.snapshot_available"
+          type="error" :closable="false" title="本次预览不完整，收盘任务不会保存该日期快照；请先补齐当日行情或档案字段。" />
+        <el-alert v-else-if="dynamicPreview && Object.keys(dynamicPreview.unknown_metrics || {}).length"
           type="warning" :closable="false" title="部分标的缺少条件所需数据，已排除；请检查行情覆盖后再用于回测。" />
       </el-collapse-item>
     </el-collapse>
