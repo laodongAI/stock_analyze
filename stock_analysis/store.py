@@ -898,25 +898,29 @@ def bond_daily_coverage_range(start_date: str, end_date: str,
         raise ValueError("所选区间没有可检查的交易日")
 
     actual = {}
-    if selected:
+    selected_set = set(selected)
+    # 分批查询，避免 SQLite 参数上限，也避免扫描/装载区间内全部债券日线。
+    for offset in range(0, len(selected), 500):
+        chunk = selected[offset:offset + 500]
+        placeholders = ",".join("?" for _ in chunk)
         rows = _conn().execute(
-            "SELECT code,date FROM daily_bar WHERE asset='bond' AND date>=? AND date<=?",
-            (start.isoformat(), end.isoformat()),
+            f"SELECT code,date FROM daily_bar WHERE asset='bond' AND date>=? AND date<=? "
+            f"AND code IN ({placeholders})",
+            (start.isoformat(), end.isoformat(), *chunk),
         ).fetchall()
-        selected_set = set(selected)
         for code, day in rows:
-            if code in selected_set:
-                actual.setdefault(str(code), set()).add(str(day))
+            actual.setdefault(str(code), set()).add(str(day))
 
     items = []
     expected_per_code = len(trading_days)
+    expected_set = set(trading_days)
     for code in selected:
-        days = actual.get(code, set())
+        days = actual.get(code, set()) & expected_set
         missing_days = [day for day in trading_days if day not in days]
         meta = eligible_map[code]
         items.append({
             **meta, "expected_bars": expected_per_code,
-            "actual_bars": sum(1 for day in days if day in set(trading_days)),
+            "actual_bars": len(days),
             "missing_bars": len(missing_days),
             "first_bar_date": min(days) if days else None,
             "last_bar_date": max(days) if days else None,
