@@ -214,7 +214,8 @@ def run_oversold_rebound_portfolio(dfs: dict[str, pd.DataFrame], index_daily: pd
         max_positions=int(max_positions), max_position_pct=risk_position,
         max_total_exposure=float(max_total_exposure), signal_overrides=overrides,
         max_hold_bars=int(cfg["max_hold_bars"]), intraday_only=False,
-        intrabar_stop=True, trail_activate=float(cfg["trail_activate"]),
+        intrabar_stop=True, failure_exit_bars=int(cfg["failure_exit_bars"]),
+        trail_activate=float(cfg["trail_activate"]),
         trail_dd=float(cfg["trail_drawdown"]),
     )
     trade_frame = pd.DataFrame(result["trades"])

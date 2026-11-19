@@ -88,3 +88,28 @@ def test_trailing_stop_uses_only_peak_confirmed_before_current_bar():
     )
     trade = next(t for t in result["trades"] if t["code"] == "110001")
     assert trade["reason"] == "end_of_data"
+
+
+def test_portfolio_rebound_failure_time_stop_exits_after_configured_bars():
+    frame = _bars()
+    frame.loc[1:, "low"] = 99.0
+    frame.loc[1:, "close"] = 100.0
+    dfs = {"110001": frame, "110002": _bars(2.0)}
+    overrides = {}
+    for code, bars in dfs.items():
+        entry = np.zeros(len(bars), dtype=bool)
+        entry[0] = code == "110001"
+        overrides[code] = {
+            "entry": entry,
+            "exit": np.zeros(len(bars), dtype=bool),
+            "position_frac": np.ones(len(bars)),
+        }
+    params = type("Params", (), {"stop_loss": 0.02, "take_profit": 0.0})()
+    result = portfolio.run_portfolio(
+        dfs, params, "off", 100000, None, None, 48 * 242,
+        max_positions=2, max_position_pct=0.4, max_total_exposure=0.8,
+        signal_overrides=overrides, intrabar_stop=True, failure_exit_bars=2,
+    )
+    trade = next(t for t in result["trades"] if t["code"] == "110001")
+    assert trade["reason"] == "rebound_failure_time_stop"
+    assert str(trade["exit_time"])[:10] == "2026-01-08"

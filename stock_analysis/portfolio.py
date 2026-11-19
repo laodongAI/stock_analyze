@@ -49,7 +49,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                   universe_membership: dict[str, set[str]] | None = None,
                   intrabar_stop: bool = False,
                   trail_activate: float = 0.0,
-                  trail_dd: float = 0.0) -> dict:
+                  trail_dd: float = 0.0,
+                  failure_exit_bars: int = 0) -> dict:
     """共享现金组合回测；不再为每只转债复制一份初始资金。"""
     cost = cost or BOND_COST
     if not 1 <= int(max_positions) <= 20:
@@ -66,6 +67,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         raise ValueError("移动止盈参数需在0~50%之间")
     if bool(trail_activate) != bool(trail_dd):
         raise ValueError("移动止盈启动比例与回撤比例必须同时设置")
+    if not 0 <= int(failure_exit_bars) <= 64:
+        raise ValueError("反弹失败退出bar数需在0~64之间")
     if universe_membership is not None:
         universe_membership = {
             pd.Timestamp(day).date().isoformat(): set(map(str, codes))
@@ -319,6 +322,10 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                     reason = "intraday_close"
                 elif bool(row.get("_fusion_exit", False)):
                     reason = "fusion_exit"
+                elif (failure_exit_bars > 0
+                      and i - int(pos["entry_idx"]) >= int(failure_exit_bars)
+                      and close <= float(pos["entry_price"]) * 1.002):
+                    reason = "rebound_failure_time_stop"
                 elif bool(row.get("trend_break", False)):
                     reason = "trend_break"
                 elif bool(row.get("stag_bear", False)):
@@ -400,6 +407,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             "same_bar_stop_take_profit_priority": "stop_loss_first",
             "intrabar_stop": bool(intrabar_stop),
             "trailing_stop": {"activation": float(trail_activate), "drawdown": float(trail_dd)},
+            "failure_exit_bars": int(failure_exit_bars),
             "partial_fills": "not_modeled",
             "volume_participation": "not_modeled_volume_unit_requires_validation",
             "costs": {
