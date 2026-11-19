@@ -236,6 +236,7 @@ const fusionPortfolioMaxPositionPct = ref(20);
 const fusionPortfolioMaxExposurePct = ref(95);
 
 const portfolioCodes = ref<string[]>([]);
+const portfolioPoolId = ref<string | null>(null);
 const portfolioPeriod = ref("daily");
 const portfolioCash = ref(100000);
 const portfolioMaxPositions = ref(5);
@@ -405,7 +406,8 @@ async function checkDailyCoverage() {
 async function runPortfolio() {
   const codes = [...new Set(portfolioCodes.value)];
   const maxCodes = ["daily", "weekly"].includes(portfolioPeriod.value) ? 1000 : 20;
-  if (codes.length < 2 || codes.length > maxCodes || codes.some(c => !/^\d{6}$/.test(c))) {
+  if (!portfolioPoolId.value &&
+      (codes.length < 2 || codes.length > maxCodes || codes.some(c => !/^\d{6}$/.test(c)))) {
     ElMessage.warning("当前周期请选择 2~" + maxCodes + " 只有效转债；分钟线为控制计算规模最多20只");
     return;
   }
@@ -414,6 +416,7 @@ async function runPortfolio() {
     portfolioResult.value = await apiPost<PortfolioResult>("/api/backtest_portfolio", {
       codes: codes.join(","), period: portfolioPeriod.value, cash: portfolioCash.value,
       start_date: rangeStartDate.value || undefined, end_date: rangeEndDate.value || undefined,
+      pool_id: portfolioPoolId.value || undefined,
       market_mode: "any", entry_mode: "breakout",
       max_positions: portfolioMaxPositions.value,
       max_position_pct: portfolioMaxPositionPct.value / 100,
@@ -1090,7 +1093,8 @@ onMounted(async () => {
       </el-card>
 
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
-        <BacktestUniversePicker v-model="portfolioCodes" style="width:min(100%, 560px)" />
+        <BacktestUniversePicker v-model="portfolioCodes" @pool-change="portfolioPoolId = $event"
+          style="width:min(100%, 560px)" />
         <el-input-number v-model="portfolioCash" :min="1000" :max="100000000" :step="10000" controls-position="right" />
         <el-input-number v-model="portfolioMaxPositions" :min="1" :max="20" controls-position="right" />
         <el-input-number v-model="portfolioMaxPositionPct" :min="1" :max="100" controls-position="right" />

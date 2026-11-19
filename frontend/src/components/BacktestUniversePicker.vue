@@ -16,10 +16,16 @@ interface BondProfileOption {
 }
 
 const props = defineProps<{ modelValue: string[] }>();
-const emit = defineEmits<{ (event: "update:modelValue", value: string[]): void }>();
+const emit = defineEmits<{
+  (event: "update:modelValue", value: string[]): void;
+  (event: "pool-change", value: string | null): void;
+}>();
 const selected = computed({
   get: () => props.modelValue,
-  set: (value: string[]) => emit("update:modelValue", value),
+  set: (value: string[]) => {
+    emit("update:modelValue", value);
+    emit("pool-change", null);
+  },
 });
 const status = ref("active");
 const options = ref<BondProfileOption[]>([]);
@@ -64,6 +70,7 @@ async function saveSelectedPool() {
     poolName.value = "";
     await loadSavedPools();
     selectedPoolId.value = result.pool.id;
+    emit("pool-change", result.pool.id);
   } catch (error) {
     ElMessage.error((error as Error).message || "保存标的池失败");
   }
@@ -111,6 +118,7 @@ async function previewDynamicPool() {
     );
     dynamicPreview.value = result.preview;
     selected.value = result.preview?.codes || [];
+    emit("pool-change", selectedPoolId.value);
     ElMessage.success("动态池预览完成：" + (result.preview?.count || 0) + " 只");
   } catch (error) {
     ElMessage.error((error as Error).message || "动态池预览失败");
@@ -130,6 +138,7 @@ async function loadSelectedPool() {
     }
     dynamicMode.value = false;
     selected.value = result.pool.codes || [];
+    emit("pool-change", selectedPoolId.value);
     const catalog = await apiGet<{ rows: BondProfileOption[] }>(
       "/api/backtest/universe/codes?status=all",
     );
