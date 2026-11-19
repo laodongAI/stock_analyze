@@ -247,6 +247,26 @@ def backtest_universe_coverage(status: str = Query(default="active")):
         return err("回测标的池日线覆盖检查失败，详情见服务端日志", 500)
 
 
+
+@bp.get("/api/backtest/universe/coverage/range")
+def backtest_universe_coverage_range(
+    start_date: str = Query(...),
+    end_date: str = Query(...),
+    status: str = Query(default="active"),
+    codes: str = Query(default=""),
+):
+    """检查指定日期区间的逐交易日日线完整性，不触发外部行情请求。"""
+    try:
+        selected = [item.strip() for item in codes.replace("，", ",").split(",") if item.strip()]
+        return {"ok": True, **store.bond_daily_coverage_range(
+            start_date, end_date, status, selected or None)}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("回测区间日线覆盖检查失败")
+        return err("回测区间日线覆盖检查失败，详情见服务端日志", 500)
+
+
 @bp.post("/api/backtest_portfolio")
 def backtest_portfolio(body: dict = Body(...)):
     try:

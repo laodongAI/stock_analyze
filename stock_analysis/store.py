@@ -837,6 +837,108 @@ def tick_status() -> dict:
             "tick_retain_days": TICK_RETAIN_DAYS}
 
 
+
+def bond_daily_coverage_range(start_date: str, end_date: str,
+                              status: str = "active",
+                              codes: list[str] | None = None) -> dict:
+    """按真实交易日历检查指定回测区间逐日覆盖；只读本地 daily_bar。"""
+    from datetime import date as _date, timedelta as _timedelta
+    import re
+
+    status = (status or "active").strip().lower()
+    if status not in ("active", "delisted", "all"):
+        raise ValueError("标的状态仅支持 active、delisted、all")
+    try:
+        start = _date.fromisoformat(str(start_date))
+        end = _date.fromisoformat(str(end_date))
+    except (TypeError, ValueError):
+        raise ValueError("回测区间必须使用 YYYY-MM-DD 日期")
+    if end < start:
+        raise ValueError("回测结束日期不能早于开始日期")
+    if (end - start).days > 3653:
+        raise ValueError("单次覆盖检查区间不能超过 10 年")
+
+    requested = []
+    for code in (codes or []):
+        value = str(code).strip()
+        if not re.fullmatch(r"\d{6}", value):
+            raise ValueError(f"非法转债代码：{value}")
+        if value not in requested:
+            requested.append(value)
+    if len(requested) > 1000:
+        raise ValueError("单次最多检查 1000 只转债")
+
+    status_clause = "" if status == "all" else "WHERE status = ?"
+    params = () if status == "all" else (status,)
+    universe_sql = """
+      WITH bond_rows AS (
+        SELECT p.code,p.name,p.status FROM bond_profile p
+        UNION ALL
+        SELECT u.code,u.name,'active' FROM universe u
+         LEFT JOIN bond_profile p ON p.code=u.code WHERE p.code IS NULL
+      )
+      SELECT code,name,status FROM bond_rows
+    """
+    eligible = _conn().execute(universe_sql + " " + status_clause, params).fetchall()
+    eligible_map = {str(row[0]): {"code": str(row[0]), "name": row[1], "status": row[2]}
+                    for row in eligible}
+    unknown = [code for code in requested if code not in eligible_map]
+    selected = requested if requested else sorted(eligible_map)
+    selected = [code for code in selected if code in eligible_map]
+    if len(selected) > 1000:
+        raise ValueError("当前标的池超过 1000 只，请先缩小范围")
+
+    trading_days = []
+    cursor = start
+    while cursor <= end:
+        if is_trading_day(cursor):
+            trading_days.append(cursor.isoformat())
+        cursor += _timedelta(days=1)
+    if not trading_days:
+        raise ValueError("所选区间没有可检查的交易日")
+
+    actual = {}
+    if selected:
+        rows = _conn().execute(
+            "SELECT code,date FROM daily_bar WHERE asset='bond' AND date>=? AND date<=?",
+            (start.isoformat(), end.isoformat()),
+        ).fetchall()
+        selected_set = set(selected)
+        for code, day in rows:
+            if code in selected_set:
+                actual.setdefault(str(code), set()).add(str(day))
+
+    items = []
+    expected_per_code = len(trading_days)
+    for code in selected:
+        days = actual.get(code, set())
+        missing_days = [day for day in trading_days if day not in days]
+        meta = eligible_map[code]
+        items.append({
+            **meta, "expected_bars": expected_per_code,
+            "actual_bars": sum(1 for day in days if day in set(trading_days)),
+            "missing_bars": len(missing_days),
+            "first_bar_date": min(days) if days else None,
+            "last_bar_date": max(days) if days else None,
+            "complete": not missing_days,
+            "missing_dates": missing_days[:30],
+        })
+    expected = len(selected) * expected_per_code
+    actual_count = sum(item["actual_bars"] for item in items)
+    missing_count = expected - actual_count
+    return {
+        "status": status, "start_date": start.isoformat(), "end_date": end.isoformat(),
+        "calendar_loaded": is_calendar_loaded(),
+        "calendar_note": None if is_calendar_loaded() else "交易所日历未加载，当前按周末过滤工作日；节假日/调休口径可能不完整",
+        "trading_days": len(trading_days), "total": len(selected),
+        "expected_bars": expected, "actual_bars": actual_count,
+        "missing_bars": max(0, missing_count),
+        "coverage_pct": round(actual_count / expected * 100, 2) if expected else 0.0,
+        "complete_codes": sum(1 for item in items if item["complete"]),
+        "incomplete_codes": sum(1 for item in items if not item["complete"]),
+        "unknown_codes": unknown, "items": items,
+    }
+
 def search_bond_profiles(q: str = "", status: str = "active",
                          page: int = 1, page_size: int = 50) -> dict:
     """分页检索完整可转债档案；同时补入尚未进入档案同步表的当前 universe 标的。
