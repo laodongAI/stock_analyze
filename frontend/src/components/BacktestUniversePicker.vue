@@ -61,9 +61,12 @@ function changeStatus(value: string) {
 async function selectAllCurrentPool() {
   loading.value = true;
   try {
-    const result = await apiGet<{ codes: string[]; total: number }>(
+    const result = await apiGet<{ codes: string[]; total: number; rows: BondProfileOption[] }>(
       "/api/backtest/universe/codes?status=" + encodeURIComponent(status.value),
     );
+    const byCode = new Map(options.value.map(row => [row.code, row]));
+    for (const row of result.rows || []) byCode.set(row.code, row);
+    options.value = [...byCode.values()];
     selected.value = [...new Set([...selected.value, ...(result.codes || [])])];
   } catch {
     // 保留已有选择，避免网络失败时清空。

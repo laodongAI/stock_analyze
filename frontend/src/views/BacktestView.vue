@@ -399,8 +399,9 @@ async function checkDailyCoverage() {
 
 async function runPortfolio() {
   const codes = [...new Set(portfolioCodes.value)];
-  if (codes.length < 2 || codes.length > 20 || codes.some(c => !/^\d{6}$/.test(c))) {
-    ElMessage.warning("请选择 2~20 只有效转债");
+  const maxCodes = ["daily", "weekly"].includes(portfolioPeriod.value) ? 1000 : 20;
+  if (codes.length < 2 || codes.length > maxCodes || codes.some(c => !/^\d{6}$/.test(c))) {
+    ElMessage.warning("当前周期请选择 2~" + maxCodes + " 只有效转债；分钟线为控制计算规模最多20只");
     return;
   }
   running.value = true;
