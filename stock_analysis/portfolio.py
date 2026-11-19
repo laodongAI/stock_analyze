@@ -40,7 +40,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                   max_hold_bars: int | None = None,
                   intraday_only: bool = False,
                   cost=None, start_date: str | None = None,
-                  end_date: str | None = None) -> dict:
+                  end_date: str | None = None,
+                  universe_membership: dict[str, set[str]] | None = None) -> dict:
     """共享现金组合回测；不再为每只转债复制一份初始资金。"""
     cost = cost or BOND_COST
     if not 1 <= int(max_positions) <= 20:
@@ -53,6 +54,11 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         raise ValueError("没有可回测的证券数据")
     if max_hold_bars is not None and not 1 <= int(max_hold_bars) <= 240:
         raise ValueError("最长持有bar数需在1~240之间")
+    if universe_membership is not None:
+        universe_membership = {
+            pd.Timestamp(day).date().isoformat(): set(map(str, codes))
+            for day, codes in universe_membership.items()
+        }
 
     signal_dfs = {}
     for code, source in dfs.items():
@@ -176,6 +182,12 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
     for timestamp in timeline:
         current = {code: idx_map[timestamp] for code, idx_map in rows.items()
                    if timestamp in idx_map}
+        day_key = pd.Timestamp(timestamp).date().isoformat()
+        day_members = None
+        if universe_membership is not None:
+            if day_key not in universe_membership:
+                raise ValueError(f"动态标的池缺少 {day_key} 的收盘成员快照，拒绝使用旧成员补齐")
+            day_members = universe_membership[day_key]
 
         # 先更新各券当前开盘可估值价格，再执行卖单释放现金。
         for code, i in current.items():
@@ -252,7 +264,12 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             row = df.iloc[i]
             close = float(row["close"])
             last_close[code] = close
-            if code in holdings and code not in pending_exit:
+            if code in holdings and day_members is not None and code not in day_members:
+                pending_exit[code] = {
+                    "reason": "universe_removed", "signal_time": timestamp,
+                    "signal_close": close, "intraday_deadline": False,
+                }
+            elif code in holdings and code not in pending_exit:
                 pos = holdings[code]
                 pos["peak"] = max(float(pos["peak"]), float(row["high"]))
                 reason = None
@@ -279,7 +296,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                             and pd.to_datetime(row["datetime"]).time() >= pd.Timestamp("14:45").time()
                         ),
                     }
-            elif code not in holdings and code not in pending_entry:
+            elif (code not in holdings and code not in pending_entry
+                  and (day_members is None or code in day_members)):
                 entry_allowed = (
                     not intraday_only or "datetime" not in df.columns
                     or pd.to_datetime(row["datetime"]).time() < pd.Timestamp("14:45").time()
@@ -346,6 +364,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
     sampled = equity.iloc[::step]
     return {
         "metrics": metrics, "per_bond": per_bond, "significance": significance,
+        "universe_model": "daily_historical_snapshots" if universe_membership is not None else "fixed_codes",
         "equity": {"times": sampled.index.astype(str).tolist(),
                    "values": sampled.round(2).tolist()},
         "trades": trades_df.round(4).to_dict("records"),
