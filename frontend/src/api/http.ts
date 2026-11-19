@@ -13,6 +13,26 @@ export class ApiError extends Error {
 // 401 提示在当前页面生命周期内只显示一次。用户刷新页面会重新访问 / 并取得 Cookie；
 // 不按固定 5 秒解锁，否则后台轮询持续收到 401 时会不断弹窗。
 let auth401Shown = false;
+let authBootstrapPromise: Promise<void> | null = null;
+
+async function ensureAuthCookie(force = false): Promise<void> {
+  if (force) authBootstrapPromise = null;
+  if (!authBootstrapPromise) {
+    authBootstrapPromise = fetch("/api/auth/bootstrap", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    }).then(async response => {
+      if (!response.ok) throw new ApiError("无法初始化登录会话（HTTP " + response.status + "）", response.status);
+      const body = await response.json() as Record<string, unknown>;
+      if (body.ok !== true) throw new ApiError("登录会话初始化失败", response.status);
+    }).catch(error => {
+      authBootstrapPromise = null;
+      throw error;
+    });
+  }
+  return authBootstrapPromise;
+}
 
 /** 401 统一处理：鉴权 Cookie 失效时提示刷新入口页重新取得 Cookie。 */
 function notifyUnauthorized() {
@@ -53,7 +73,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const started = performance.now();
   let failed = false;
   try {
-    return (await handle(await fetch(path, init))) as T;
+    await ensureAuthCookie();
+    let response = await fetch(path, { ...init, credentials: "same-origin" });
+    if (response.status === 401) {
+      // 可能是 Cookie 已过期或密钥刚刚变更：重新签发一次并重试，避免后台并发轮询各自弹窗。
+      await ensureAuthCookie(true);
+      response = await fetch(path, { ...init, credentials: "same-origin" });
+    }
+    return (await handle(response)) as T;
   } catch (error) {
     failed = true;
     throw error;

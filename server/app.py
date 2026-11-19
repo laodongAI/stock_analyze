@@ -57,6 +57,18 @@ for router in (quotes.bp, backtest.bp, trade.bp, em.bp, client.bp, ops.bp):
     app.include_router(router)
 
 
+
+@app.get("/api/auth/bootstrap")
+def auth_bootstrap():
+    """开发代理与入口页直达场景统一获取 HttpOnly 鉴权 Cookie。
+
+    Vite 5173 的根页面由开发服务器提供，不会经过 FastAPI GET /；
+    因此首次 API 请求前必须通过同源代理显式签发 Cookie。
+    """
+    response = JSONResponse(content={"ok": True})
+    return set_auth_cookie(response)
+
+
 @app.get("/health")
 def health():
     """存活与依赖健康（鉴权豁免：探活必须无凭证可调）。"""
