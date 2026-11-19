@@ -253,7 +253,7 @@ interface PortfolioResult {
               max_exposure_seen: number; rejected_entries: number;
               execution_model?: {
                 signal_confirmation: string; entry_execution: string; exit_execution: string;
-                daily_open_gap_limit: string; partial_fills: string;
+                daily_open_gap_limit: string; zero_volume_bar: string; partial_fills: string;
                 volume_participation: string;
                 costs?: { commission_rate: number; minimum_commission: number;
                   sell_stamp_tax_rate: number; slippage_rate: number; lot_size: number };
@@ -1173,7 +1173,7 @@ onMounted(async () => {
         <el-alert type="info" :closable="false" style="margin-bottom:8px">
           标的池口径：{{ portfolioResult.universe_model === "daily_historical_snapshots" ? "逐交易日历史成员快照（动态池）" : "固定代码池" }}；
           信号：收盘确认；买卖：下一可执行 Bar 开盘；
-          开盘跳空：触及±20%阈值不假设开盘成交；
+          开盘跳空：触及±20%阈值不假设开盘成交；零成交量bar不产生信号、不成交；
           部分成交：{{ portfolioResult.account?.execution_model?.partial_fills === "not_modeled" ? "尚未模拟" : "见执行模型" }}。
           <span v-if="portfolioResult.account?.execution_model?.costs">
             费用：佣金 {{ (portfolioResult.account.execution_model.costs.commission_rate * 100).toFixed(3) }}%、
