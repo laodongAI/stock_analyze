@@ -326,7 +326,19 @@ def backtest_portfolio(body: dict = Body(...)):
                 frame = fetch_bond_kline(code, period)
                 if frame is None or len(frame) < 60:
                     return code, None, "有效历史不足60根"
-                return code, frame, None
+                # 指标需要预热区间；按周期保留足够历史，避免全市场回测把多年全量 Bar 同时装入内存。
+                if start_bound or end_bound:
+                    date_values = pd.to_datetime(frame["date"]).dt.date
+                    if start_bound:
+                        from datetime import timedelta as _timedelta
+                        warmup_days = 2200 if period == "weekly" else (600 if period == "daily" else 45)
+                        lower_bound = start_bound - _timedelta(days=warmup_days)
+                        frame = frame.loc[date_values >= lower_bound].copy()
+                    if end_bound:
+                        frame = frame.loc[pd.to_datetime(frame["date"]).dt.date <= end_bound].copy()
+                if len(frame) < 60:
+                    return code, None, "所选区间及指标预热历史不足60根"
+                return code, frame.reset_index(drop=True), None
             except Exception as exc:
                 return code, None, f"{type(exc).__name__}: {str(exc)[:160]}"
         with ThreadPoolExecutor(max_workers=min(8, len(codes)),
