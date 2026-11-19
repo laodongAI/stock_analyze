@@ -308,6 +308,16 @@ def backtest_portfolio(body: dict = Body(...)):
         cash = float(body.get("cash", 100000))
         if not 1000 <= cash <= 100_000_000:
             return err("回测资金需在 1000~1亿元之间")
+        start_date = str(body.get("start_date") or "").strip() or None
+        end_date = str(body.get("end_date") or "").strip() or None
+        from datetime import date as _date
+        try:
+            start_bound = _date.fromisoformat(start_date) if start_date else None
+            end_bound = _date.fromisoformat(end_date) if end_date else None
+        except ValueError:
+            return err("回测区间日期必须使用 YYYY-MM-DD")
+        if start_bound and end_bound and end_bound < start_bound:
+            return err("回测结束日期不能早于开始日期")
         dfs, skipped, skipped_details = {}, [], []
         # 全市场日线只进行有界并发加载；分钟线仍限制在20只以内。
         from concurrent.futures import ThreadPoolExecutor
@@ -362,6 +372,7 @@ def backtest_portfolio(body: dict = Body(...)):
             max_positions=max_positions,
             max_position_pct=max_position_pct,
             max_total_exposure=max_total_exposure,
+            start_date=start_date, end_date=end_date,
         )
         for t in out["trades"]:
             for c in ["entry_time", "exit_time"]:

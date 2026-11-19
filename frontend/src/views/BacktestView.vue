@@ -408,6 +408,7 @@ async function runPortfolio() {
   try {
     portfolioResult.value = await apiPost<PortfolioResult>("/api/backtest_portfolio", {
       codes: codes.join(","), period: portfolioPeriod.value, cash: portfolioCash.value,
+      start_date: rangeStartDate.value || undefined, end_date: rangeEndDate.value || undefined,
       market_mode: "any", entry_mode: "breakout",
       max_positions: portfolioMaxPositions.value,
       max_position_pct: portfolioMaxPositionPct.value / 100,

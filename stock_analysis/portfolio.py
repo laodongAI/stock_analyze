@@ -20,7 +20,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                   signal_overrides: dict | None = None,
                   max_hold_bars: int | None = None,
                   intraday_only: bool = False,
-                  cost=None) -> dict:
+                  cost=None, start_date: str | None = None,
+                  end_date: str | None = None) -> dict:
     """共享现金组合回测；不再为每只转债复制一份初始资金。"""
     cost = cost or BOND_COST
     if not 1 <= int(max_positions) <= 20:
@@ -81,7 +82,18 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         sig["_entry_strength"] = (sig["volume"] / prior_vol.replace(0, np.nan)).replace(
             [np.inf, -np.inf], np.nan).fillna(0)
         sig["_tradable"] = _halt_mask(sig).to_numpy(dtype=bool)
-        signal_dfs[str(code)] = sig
+        # 指标和信号先在完整历史上计算，再裁剪执行区间，保留区间开始前的指标预热数据。
+        if start_date or end_date:
+            bar_dates = pd.to_datetime(sig["date"]).dt.date
+            if start_date:
+                start_bound = pd.Timestamp(start_date).date()
+                sig = sig.loc[bar_dates >= start_bound].copy()
+            if end_date:
+                end_bound = pd.Timestamp(end_date).date()
+                sig = sig.loc[pd.to_datetime(sig["date"]).dt.date <= end_bound].copy()
+            sig = sig.reset_index(drop=True)
+        if not sig.empty:
+            signal_dfs[str(code)] = sig
 
     if len(signal_dfs) < 2:
         raise ValueError("有效行情不足2只，无法执行组合回测")

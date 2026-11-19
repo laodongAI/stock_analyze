@@ -96,3 +96,18 @@ def test_portfolio_keeps_position_open_if_final_bar_is_not_tradable(monkeypatch)
     assert len(result["account"]["open_holdings"]) == 1
     assert result["trades"] == []
     assert result["metrics"]["final_equity"] > 0
+
+
+def test_portfolio_limits_equity_timeline_to_requested_backtest_range(monkeypatch):
+    monkeypatch.setattr(portfolio, "build_signals", _fake_signals)
+    result = portfolio.run_portfolio(
+        dfs={"110001": _bars("110001"), "110002": _bars("110002")},
+        p=type("Params", (), {"stop_loss": 0.5, "take_profit": 0.0})(),
+        market_mode="off", cash=10_000, sh_index=None, cyb_index=None,
+        bars_per_year=252, max_positions=1,
+        max_position_pct=0.5, max_total_exposure=0.95,
+        start_date="2026-01-07", end_date="2026-01-08",
+    )
+    assert len(result["equity"]) == 2
+    assert str(result["equity"].index.min())[:10] == "2026-01-07"
+    assert str(result["equity"].index.max())[:10] == "2026-01-08"
