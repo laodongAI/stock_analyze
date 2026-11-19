@@ -309,6 +309,40 @@ def backtest_universe_codes(status: str = Query(default="active")):
 
 
 
+
+@bp.post("/api/backtest/universe/pools/dynamic")
+def backtest_dynamic_universe_pool_save(body: dict = Body(default={})):
+    try:
+        pool = store.save_dynamic_backtest_universe_pool(
+            str(body.get("name") or ""), body.get("filters") or {},
+            str(body.get("pool_id") or "") or None,
+        )
+        return {"ok": True, "pool": pool}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("保存动态回测标的池失败")
+        return err("保存动态回测标的池失败", 500)
+
+
+@bp.post("/api/backtest/universe/pools/{pool_id}/preview")
+def backtest_dynamic_universe_pool_preview(pool_id: str, body: dict = Body(default={})):
+    try:
+        snapshot_date = str(body.get("snapshot_date") or "").strip()
+        if not snapshot_date:
+            from stock_analysis.store import last_trading_day
+            snapshot_date = last_trading_day().isoformat()
+        result = store.evaluate_dynamic_backtest_universe(pool_id, snapshot_date, persist=False)
+        if result is None:
+            return err("标的池不存在", 404)
+        return {"ok": True, "preview": result}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("预览动态回测标的池失败")
+        return err("预览动态回测标的池失败", 500)
+
+
 @bp.get("/api/backtest/universe/pools")
 def backtest_universe_pools():
     try:

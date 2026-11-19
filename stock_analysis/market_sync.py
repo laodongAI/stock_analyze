@@ -144,6 +144,13 @@ class MarketTickSync:
                             self._capture_post_close_selection_snapshots(today)
                         except Exception:
                             log.exception("收盘选券快照自动保存失败")
+                        try:
+                            dynamic_result = store.capture_dynamic_backtest_universe_pools(today)
+                            log.info("动态回测标的池收盘快照：日期=%s 成功=%d 跳过=%d 错误=%d",
+                                     today, len(dynamic_result["captured"]),
+                                     len(dynamic_result["skipped"]), len(dynamic_result["errors"]))
+                        except Exception:
+                            log.exception("动态回测标的池收盘快照自动保存失败")
                     if pruned_day != today:
                         pruned_day = today
                         deleted = store.prune_market_tick()
