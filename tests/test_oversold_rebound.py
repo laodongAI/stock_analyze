@@ -77,3 +77,22 @@ def test_failure_time_stop_exits_after_no_rebound_window():
                           cost=cost, initial_cash=10000, failure_exit_bars=2)
     assert len(result.trades) == 1
     assert result.trades.iloc[0]["reason"] == "rebound_failure_time_stop"
+
+
+from stock_analysis.oversold_rebound import (
+    run_oversold_rebound_cost_stress, run_oversold_rebound_walk_forward,
+)
+
+
+def test_cost_stress_compares_one_one_point_five_and_two_x_costs():
+    result = run_oversold_rebound_cost_stress(_bars(220), _index(), "123456")
+    assert [x["cost_multiplier"] for x in result["scenarios"]] == [1.0, 1.5, 2.0]
+    assert len({x["trades"] for x in result["scenarios"]}) == 1
+
+
+def test_walk_forward_keeps_rules_frozen_and_returns_three_folds():
+    result = run_oversold_rebound_walk_forward(
+        _bars(360), _index(), "123456", n_splits=3, initial_history_ratio=0.5)
+    assert result["validation"]["completed_folds"] == 3
+    assert result["validation"]["method"] == "frozen_rule_rolling_out_of_sample"
+    assert len(result["folds"]) == 3
