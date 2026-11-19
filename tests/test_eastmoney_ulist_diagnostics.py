@@ -44,7 +44,7 @@ def test_ulist_diagnostics_compares_parameter_matrix_and_preserves_raw_values(mo
     assert first["field_stats"]["f31"]["numeric_min"] == 100.11
 
 
-@pytest.mark.parametrize("secids", [["11.123001"], ["0.123001;1.110001"], ["0.123001"] * 31])
+@pytest.mark.parametrize("secids", [["11.123001"], ["0.123001;1.110001"], [f"0.{i:06d}" for i in range(100000, 100031)]])
 def test_ulist_diagnostics_rejects_invalid_or_oversized_secids(secids):
     with pytest.raises(ValueError):
         diagnose_eastmoney_ulist_fields(secids)
