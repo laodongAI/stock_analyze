@@ -55,7 +55,8 @@ def test_intrabar_protective_stop_fills_at_stop_or_worse_gap_open():
     trade = next(t for t in result["trades"] if t["code"] == "110001")
     assert trade["reason"] == "stop_loss"
     assert str(trade["exit_time"])[:10] == "2026-01-06"
-    assert trade["exit_price"] < 98.0
+    assert trade["exit_price"] <= 98.0
+    assert trade["exit_fee"] > 0
     assert result["account"]["execution_model"]["intrabar_stop"] is True
 
 
