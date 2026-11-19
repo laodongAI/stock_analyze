@@ -9,9 +9,9 @@ def test_bond_daily_coverage_range_reports_missing_trading_days(monkeypatch):
         conn.execute("DELETE FROM universe")
         conn.execute("DELETE FROM daily_bar")
     store.upsert_bond_profiles([
-        {"code":"110001","name":"覆盖完整","status":"active"},
-        {"code":"110002","name":"存在缺口","status":"active"},
-        {"code":"110003","name":"已退市","status":"delisted"},
+        {"code":"110001","name":"覆盖完整","status":"active","listing_date":"2020-01-01","delist_date":None,"expire_date":None,"rating":None,"issue_scale":None,"coupon_ir":None,"convert_price":None,"stock_code":None,"stock_name":None},
+        {"code":"110002","name":"存在缺口","status":"active","listing_date":"2020-01-01","delist_date":None,"expire_date":None,"rating":None,"issue_scale":None,"coupon_ir":None,"convert_price":None,"stock_code":None,"stock_name":None},
+        {"code":"110003","name":"已退市","status":"delisted","listing_date":"2020-01-01","delist_date":"2025-01-01","expire_date":None,"rating":None,"issue_scale":None,"coupon_ir":None,"convert_price":None,"stock_code":None,"stock_name":None},
     ])
     monkeypatch.setattr(store, "is_trading_day",
                         lambda day: day.weekday() < 5 and day.isoformat() != "2026-11-17")
