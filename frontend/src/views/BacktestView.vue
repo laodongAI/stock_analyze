@@ -855,6 +855,29 @@ async function optimizeStrategy() {
   } finally { running.value = false; }
 }
 
+const oversoldCash = ref(100000);
+const oversoldStopLoss = ref(2);
+const oversoldRiskBudget = ref(0.5);
+const oversoldMaxPosition = ref(20);
+const oversoldMaxHold = ref(16);
+const oversoldResult = ref<any>(null);
+async function runOversoldRebound() {
+  if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
+  running.value = true;
+  try {
+    oversoldResult.value = await apiPost<any>("/api/strategy/oversold-rebound/run", {
+      code: code.value, cash: oversoldCash.value,
+      params: { stop_loss: oversoldStopLoss.value / 100,
+        risk_budget_pct: oversoldRiskBudget.value / 100,
+        max_position_pct: oversoldMaxPosition.value / 100,
+        max_hold_bars: oversoldMaxHold.value },
+    });
+  } catch (error) {
+    ElMessage.error((error as Error).message || "超跌反弹策略回测失败");
+    oversoldResult.value = null;
+  } finally { running.value = false; }
+}
+
 const pct = (v: number | null | undefined) =>
   v == null ? "-" : (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%";
 
@@ -1587,7 +1610,41 @@ onMounted(async () => {
         
           <el-empty v-if="!fusionResult" description="完成规律配置后先运行单券验证；确认信号逻辑后再保存策略并开展组合与样本外研究" />
 </el-tab-pane>
-      </el-tabs>
+        <el-tab-pane label="超跌止跌反弹" name="oversold">
+      <el-alert type="warning" :closable="false" style="margin-bottom:10px"
+        title="15分钟收盘确认、下一可执行bar开盘入场；指数过滤只使用前一交易日数据。计划风险预算不保证实际最大亏损。" />
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <BondPicker v-model="code" style="width:260px" />
+        <span>资金</span><el-input-number v-model="oversoldCash" :min="1000" :max="100000000" :step="10000" />
+        <span>止损%</span><el-input-number v-model="oversoldStopLoss" :min="0.5" :max="2" :step="0.1" />
+        <span>账户风险%</span><el-input-number v-model="oversoldRiskBudget" :min="0.1" :max="2" :step="0.1" />
+        <span>单券仓位%</span><el-input-number v-model="oversoldMaxPosition" :min="1" :max="50" :step="1" />
+        <span>最长持有bar</span><el-input-number v-model="oversoldMaxHold" :min="1" :max="64" :step="1" />
+        <el-button type="primary" :loading="running" @click="runOversoldRebound">运行15分钟回测</el-button>
+      </div>
+      <template v-if="oversoldResult">
+        <el-row :gutter="12" style="margin-bottom:10px">
+          <el-col :span="6"><el-card shadow="never"><div class="label">策略收益</div><div class="value">{{ pct(oversoldResult.metrics.total_return) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">最大回撤</div><div class="value">{{ pct(oversoldResult.metrics.max_drawdown) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">交易次数 / 胜率</div><div class="value">{{ oversoldResult.metrics.trades }} / {{ pct(oversoldResult.metrics.win_rate) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">入场信号</div><div class="value">{{ oversoldResult.signal_count }}</div></el-card></el-col>
+        </el-row>
+        <el-alert type="info" :closable="false" style="margin-bottom:8px"
+          :title="'行情区间：' + oversoldResult.data_range.join(' 至 ') + '；市场状态：' + JSON.stringify(oversoldResult.market_regime)" />
+        <el-alert type="warning" :closable="false" style="margin-bottom:8px"
+          :title="'账户风险预算：' + (oversoldResult.risk.risk_budget_pct*100).toFixed(2) + '%；风险预算对应仓位：' + (oversoldResult.risk.risk_sized_position_pct*100).toFixed(1) + '%；跳空可能超预算。'" />
+        <el-table :data="oversoldResult.trades" size="small" max-height="360">
+          <el-table-column prop="entry_time" label="买入时间" min-width="155" />
+          <el-table-column prop="exit_time" label="卖出时间" min-width="155" />
+          <el-table-column prop="entry_price" label="买入价" width="95" />
+          <el-table-column prop="exit_price" label="卖出价" width="95" />
+          <el-table-column prop="ret" label="收益率" width="95"><template #default="{ row }">{{ pct(row.ret) }}</template></el-table-column>
+          <el-table-column prop="pnl" label="盈亏(元)" width="110" />
+          <el-table-column prop="reason" label="退出原因" min-width="160" />
+        </el-table>
+      </template>
+    </el-tab-pane>
+  </el-tabs>
 
       
       

@@ -338,7 +338,8 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
                  bars_per_year=252, exit_sig: pd.Series | None = None,
                  max_hold_bars: int = 0, intraday_only: bool = False,
                  trail_activate: float = 0.0, trail_dd: float = 0.0,
-                 position_frac: pd.Series | None = None) -> BacktestResult:
+                 position_frac: pd.Series | None = None,
+                 intrabar_stop: bool = False) -> BacktestResult:
     """通用事件驱动回测引擎（策略库统一执行口径）。
 
     参数:
@@ -446,6 +447,25 @@ def run_backtest(df: pd.DataFrame, symbol: str, p: SignalParams,
             peak_since_entry = 0.0      # 清仓后重置跟踪止盈锚点
         elif pending_exit and shares > 0:
             pass  # T+1 限制，挂起到下一交易日
+
+        # 可选保护性止损：bar内触及即执行；跳空穿越按开盘价，其他情况按止损价。
+        # 默认关闭以保持既有策略结果不变；超跌反弹策略显式开启。
+        if shares > 0 and intrabar_stop and lows[i] <= entry_price * (1 - p.stop_loss):
+            stop_price = entry_price * (1 - p.stop_loss)
+            raw_fill = min(float(opens[i]), stop_price)
+            px = raw_fill * (1 - cost.slippage)
+            gross = shares * px
+            fee = max(gross * cost.commission, cost.min_commission) + gross * cost.stamp_tax_sell
+            cash += gross - fee
+            pnl = gross - fee - entry_cost_total
+            trades.append({"entry_time": entry_time, "exit_time": times[i],
+                           "entry_price": entry_price, "exit_price": px,
+                           "shares": shares, "pnl": pnl,
+                           "ret": pnl / entry_cost_total, "reason": "protective_stop_intrabar"})
+            shares = 0
+            pending_exit = None
+            entry_bar_idx = -1
+            peak_since_entry = 0.0
 
         equity[i] = cash + shares * closes[i]
 

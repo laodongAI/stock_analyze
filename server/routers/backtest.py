@@ -599,6 +599,45 @@ def strategy_fusion_run(body: dict = Body(default={})):
 
 
 
+@bp.post("/api/strategy/oversold-rebound/run")
+def strategy_oversold_rebound_run(body: dict = Body(default={})):
+    """可转债15分钟超跌止跌反弹策略回测。"""
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    code = str(body.get("code", "")).strip()
+    e = code_error(code)
+    if e:
+        return err(e)
+    try:
+        from stock_analysis import oversold_rebound
+        cash = float(body.get("cash", 100000))
+        if not 1000 <= cash <= 100_000_000:
+            return err("回测资金需在1000~1亿元之间")
+        params = body.get("params") or {}
+        if not isinstance(params, dict):
+            return err("params必须是对象")
+        bars = fetch_bond_kline(code, "15")
+        if bars is None or len(bars) < 100:
+            return err("该转债15分钟历史行情不足100根，无法完成超跌窗口预热")
+        index_daily = fetch_index_daily("000001")
+        if index_daily is None or index_daily.empty:
+            return err("指数日线不可用，市场环境过滤失败关闭，本次不执行回测")
+        return oversold_rebound.run_oversold_rebound_backtest(
+            bars, index_daily, code, cash=cash, params=params)
+    except (TypeError, ValueError) as exc:
+        return err(f"超跌反弹策略参数不合法：{exc}")
+    except Exception:
+        log.exception("超跌反弹策略回测失败 code=%s", code)
+        return err("超跌反弹策略回测失败，请查看服务端日志", 500)
+
+
+@bp.get("/api/strategy/oversold-rebound/defaults")
+def strategy_oversold_rebound_defaults():
+    from stock_analysis.oversold_rebound import DEFAULTS
+    return {"strategy": "oversold_rebound_v1", "defaults": DEFAULTS,
+            "risk_note": "账户风险预算是计划值；跳空、临停和流动性可能导致实际损失超过预算。"}
+
+
 @bp.get("/api/strategy/fusion/definitions")
 def strategy_fusion_definitions():
     """列出每个融合策略的最新版本。"""
