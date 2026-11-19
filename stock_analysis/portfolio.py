@@ -12,6 +12,25 @@ from .config import BOND_COST
 from .signals import build_signals
 
 
+
+def _open_fill_mask(df: pd.DataFrame, limit_pct: float = 0.20) -> pd.Series:
+    """保守判断下一根 bar 开盘是否可成交。
+
+    日线无法重建盘中临停时刻：若开盘价已相对前收触及±20%临停阈值，
+    不假设能在该开盘价成交；分钟线同样过滤开盘跳空直接触发阈值的 bar。
+    这是开盘可成交性约束，不替代完整逐笔盘口/排队模型。
+    """
+    previous_close_by_day = df.groupby("date")["close"].last().shift(1)
+    previous_close = df["date"].map(previous_close_by_day)
+    open_price = pd.to_numeric(df["open"], errors="coerce")
+    upper = previous_close * (1 + float(limit_pct))
+    lower = previous_close * (1 - float(limit_pct))
+    blocked = previous_close.notna() & (
+        (open_price >= upper) | (open_price <= lower)
+    )
+    return (~blocked).fillna(True).reset_index(drop=True)
+
+
 def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                   sh_index, cyb_index, bars_per_year: int,
                   index_min_df=None, entry_mode: str = "breakout",
@@ -82,6 +101,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         sig["_entry_strength"] = (sig["volume"] / prior_vol.replace(0, np.nan)).replace(
             [np.inf, -np.inf], np.nan).fillna(0)
         sig["_tradable"] = _halt_mask(sig).to_numpy(dtype=bool)
+        sig["_open_tradable"] = _open_fill_mask(sig).to_numpy(dtype=bool)
         # 指标和信号先在完整历史上计算，再裁剪执行区间，保留区间开始前的指标预热数据。
         if start_date or end_date:
             bar_dates = pd.to_datetime(sig["date"]).dt.date
@@ -177,7 +197,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 close_position(code, signal_time, px, "intraday_close_data_gap")
                 pending_exit.pop(code, None)
                 continue
-            if bool(df.iloc[i]["_tradable"]):
+            if bool(df.iloc[i]["_tradable"]) and bool(df.iloc[i]["_open_tradable"]):
                 px = float(df.iloc[i]["open"]) * (1 - cost.slippage)
                 close_position(code, timestamp, px, reason)
                 pending_exit.pop(code, None)
@@ -188,7 +208,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             if code in current and code not in holdings:
                 i = current[code]
                 row = signal_dfs[code].iloc[i]
-                if bool(row["_tradable"]):
+                if bool(row["_tradable"]) and bool(row["_open_tradable"]):
                     candidates.append((float(row["_entry_strength"]), code, i))
         candidates.sort(key=lambda item: (-item[0], item[1]))
         pending_entry.difference_update(code for _, code, _ in candidates)
@@ -336,6 +356,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             "max_position_pct": float(max_position_pct),
             "max_total_exposure": float(max_total_exposure),
             "max_exposure_seen": round(max_exposure_seen, 4),
+            "execution_model": metrics["execution_model"],
             "max_hold_bars": int(max_hold_bars) if max_hold_bars is not None else None,
             "intraday_only": bool(intraday_only),
             "rejected_entries": int(rejected_entries),

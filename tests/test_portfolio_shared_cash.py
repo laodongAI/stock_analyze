@@ -112,3 +112,31 @@ def test_portfolio_limits_equity_timeline_to_requested_backtest_range(monkeypatc
     assert len(times) == 2
     assert str(times[0])[:10] == "2026-01-07"
     assert str(times[-1])[:10] == "2026-01-08"
+
+
+def test_entry_signal_at_close_executes_at_next_bar_open(monkeypatch):
+    result = _run(monkeypatch, max_positions=1)
+    assert len(result["trades"]) == 1
+    assert str(result["trades"][0]["entry_time"])[:10] == "2026-01-06"
+    assert result["metrics"]["execution_model"]["signal_confirmation"] == "bar_close"
+    assert result["metrics"]["execution_model"]["entry_execution"] == "next_available_tradable_bar_open"
+
+
+def test_open_gap_at_convertible_bond_halt_threshold_is_not_filled():
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-07"]),
+        "open": [100.0, 120.0, 121.0],
+        "high": [101.0, 122.0, 123.0],
+        "low": [99.0, 119.0, 120.0],
+        "close": [100.0, 121.0, 122.0],
+        "volume": [1000.0, 1000.0, 1000.0],
+    })
+    mask = portfolio._open_fill_mask(frame)
+    assert mask.tolist() == [True, False, True]
+
+
+def test_execution_report_discloses_partial_fills_are_not_modeled(monkeypatch):
+    result = _run(monkeypatch, max_positions=1)
+    execution = result["account"]["execution_model"]
+    assert execution["partial_fills"] == "not_modeled"
+    assert execution["volume_participation"] == "not_modeled_volume_unit_requires_validation"
