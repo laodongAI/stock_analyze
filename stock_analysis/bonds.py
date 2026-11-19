@@ -772,7 +772,7 @@ def diagnose_eastmoney_ulist_fields(secids: list[str] | None = None,
     fields = (
         "f1,f2,f3,f4,f5,f6,f8,f9,f12,f13,f14,f18,f19,"
         "f30,f31,f32,f33,f125,f139,f142,f143,f148,f152,"
-        "f229,f230,f232,f234,f235,f236,f237,f238,f239,f243"
+        "f229,f230,f232,f234,f235,f236,f237,f238,f239,f243,f124,f297"
     )
     variants = [
         {"invt": invt, "fltt": fltt, "ut_name": ut_name, "ut": ut}
@@ -804,7 +804,7 @@ def diagnose_eastmoney_ulist_fields(secids: list[str] | None = None,
             item.update({
                 "ok": bool(rows), "records": len(rows),
                 "total": (data or {}).get("total") if isinstance(data, dict) else None,
-                "raw_samples": rows[:5],
+                "raw_samples": rows[:30],
             })
             stats = {}
             for field in fields.split(","):
@@ -836,10 +836,71 @@ def diagnose_eastmoney_ulist_fields(secids: list[str] | None = None,
 
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="em-ulist-check") as pool:
         results = list(pool.map(probe, variants))
+    # 与 clist 全市场列表同一时点交叉核对；仅对原始字段值做差异记录，不推断单位。
+    comparison = {"ok": False, "matched": 0, "items": [], "error": None}
+    try:
+        clist_params = {
+            "np": "1", "fltt": "2", "invt": "2", "fs": "b:MK0354",
+            "fields": fields, "fid": "f3", "pn": "1", "pz": "1000",
+            "po": "1", "dect": "1", "ut": UT_LIST,
+        }
+        clist_response = http_get(
+            "https://push2.eastmoney.com/api/qt/clist/get",
+            params=clist_params, headers=dict(_EM_HEADERS), timeout=timeout,
+        )
+        clist_response.raise_for_status()
+        clist_payload = clist_response.json()
+        clist_data = clist_payload.get("data") if isinstance(clist_payload, dict) else None
+        clist_diff = (clist_data or {}).get("diff") if isinstance(clist_data, dict) else None
+        clist_rows = list(clist_diff.values()) if isinstance(clist_diff, dict) else (
+            clist_diff if isinstance(clist_diff, list) else [])
+        clist_map = {str(row.get("f12", "")).zfill(6): row
+                     for row in clist_rows if isinstance(row, dict) and row.get("f12")}
+        canonical = next((item for item in results
+                          if item.get("invt") == "2" and item.get("fltt") == "2"
+                          and item.get("ut_name") == "UT_LIST" and item.get("ok")), None)
+        ulist_rows = (canonical or {}).get("raw_samples", [])
+        compare_fields = ("f2", "f3", "f4", "f5", "f6", "f8", "f18")
+        compare_items = []
+        for urow in ulist_rows:
+            code = str(urow.get("f12", "")).zfill(6)
+            crow = clist_map.get(code)
+            if not crow:
+                continue
+            deltas = {}
+            for field in compare_fields:
+                try:
+                    left, right = float(urow[field]), float(crow[field])
+                    deltas[field] = round(left - right, 8)
+                except (KeyError, TypeError, ValueError):
+                    deltas[field] = None
+            compare_items.append({
+                "code": code, "name": urow.get("f14"),
+                "ulist_timestamp": urow.get("f124"),
+                "clist_timestamp": crow.get("f124"),
+                "ulist_date": urow.get("f297"),
+                "clist_date": crow.get("f297"),
+                "ulist_values": {field: urow.get(field) for field in compare_fields},
+                "clist_values": {field: crow.get(field) for field in compare_fields},
+                "ulist_minus_clist": deltas,
+            })
+        comparison = {
+            "ok": bool(compare_items), "matched": len(compare_items),
+            "clist_total": (clist_data or {}).get("total") if isinstance(clist_data, dict) else None,
+            "clist_returned": len(clist_rows),
+            "clist_timestamp_sample": clist_rows[0].get("f124") if clist_rows and isinstance(clist_rows[0], dict) else None,
+            "items": compare_items,
+            "note": "仅记录同代码原始值差异；时间戳不一致时不得将数值差异解释为字段定义或单位错误",
+        }
+        if not compare_items:
+            comparison["error"] = "clist 当前页未匹配到 ulist 样本证券"
+    except Exception as exc:
+        comparison["error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
+
     return {
         "tested_at": datetime.now().isoformat(timespec="seconds"),
         "endpoint": "41.push2.eastmoney.com/api/qt/ulist/get",
-        "secids": clean, "requested_fields": fields.split(","),
+        "secids": clean, "requested_fields": fields.split(","), "clist_cross_check": comparison,
         "note": "诊断数据为原始接口值；invt/fltt/ut 参数差异需结合网页行情和同一时点其他接口复核，未知字段不得直接用于策略",
         "results": results,
     }
