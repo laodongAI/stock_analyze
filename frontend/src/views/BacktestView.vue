@@ -888,7 +888,7 @@ async function runOversoldPortfolio() {
 }
 
 async function runOversoldValidation() {
-  if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
+  if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
   running.value = true;
   try {
     oversoldValidation.value = await apiPost<any>("/api/strategy/oversold-rebound/walk-forward", {
@@ -904,7 +904,7 @@ async function runOversoldValidation() {
   } finally { running.value = false; }
 }
 async function runOversoldCostStress() {
-  if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
+  if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
   running.value = true;
   try {
     oversoldCostStress.value = await apiPost<any>("/api/strategy/oversold-rebound/cost-stress", {
@@ -921,7 +921,7 @@ async function runOversoldCostStress() {
 }
 
 async function runOversoldRebound() {
-  if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
+  if (!/^\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
   running.value = true;
   try {
     oversoldResult.value = await apiPost<any>("/api/strategy/oversold-rebound/run", {
