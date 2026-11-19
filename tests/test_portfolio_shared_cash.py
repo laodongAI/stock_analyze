@@ -178,3 +178,15 @@ def test_dynamic_universe_rejects_missing_daily_snapshot(monkeypatch):
             max_total_exposure=0.95,
             universe_membership={"2026-01-05": {"110001", "110002"}},
         )
+
+
+def test_zero_or_missing_volume_is_not_assumed_executable():
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-07"]),
+        "open": [100.0, 101.0, 102.0],
+        "high": [101.0, 102.0, 103.0],
+        "low": [99.0, 100.0, 101.0],
+        "close": [100.0, 101.0, 102.0],
+        "volume": [1000.0, 0.0, None],
+    })
+    assert portfolio._open_fill_mask(frame).tolist() == [True, False, False]

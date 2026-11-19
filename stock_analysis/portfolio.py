@@ -25,10 +25,15 @@ def _open_fill_mask(df: pd.DataFrame, limit_pct: float = 0.20) -> pd.Series:
     open_price = pd.to_numeric(df["open"], errors="coerce")
     upper = previous_close * (1 + float(limit_pct))
     lower = previous_close * (1 - float(limit_pct))
-    blocked = previous_close.notna() & (
+    blocked_gap = previous_close.notna() & (
         (open_price >= upper) | (open_price <= lower)
     )
-    return (~blocked).fillna(True).reset_index(drop=True)
+    # 成交量为0或缺失时，不允许假设有可成交数量；单位未确认不影响零值判断。
+    if "volume" in df.columns:
+        volume_ok = pd.to_numeric(df["volume"], errors="coerce").gt(0).fillna(False)
+    else:
+        volume_ok = pd.Series(True, index=df.index)
+    return (~(blocked_gap | ~volume_ok)).fillna(False).reset_index(drop=True)
 
 
 def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
