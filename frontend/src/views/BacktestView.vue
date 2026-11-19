@@ -285,6 +285,48 @@ async function diagnoseMarketSources() {
     sourceDiagnosticsLoading.value = false;
   }
 }
+interface UlistFieldStat {
+  non_null: number; distinct_count: number; value_type: string[];
+  samples: string[]; numeric_min: number | null; numeric_max: number | null;
+}
+interface UlistVariantResult {
+  invt: string; fltt: string; ut_name: string; ok: boolean; records?: number;
+  total?: number | null; latency_ms: number; error?: string;
+  raw_samples?: Record<string, unknown>[]; field_stats?: Record<string, UlistFieldStat>;
+}
+interface UlistDiagnostics {
+  tested_at: string; endpoint: string; note: string; secids: string[];
+  results: UlistVariantResult[];
+}
+const ulistDiagnostics = ref<UlistDiagnostics | null>(null);
+const ulistDiagnosticsLoading = ref(false);
+const ulistVariantIndex = ref(0);
+const selectedUlistVariant = computed(() =>
+  ulistDiagnostics.value?.results[ulistVariantIndex.value] || null
+);
+const ulistFieldRows = computed(() =>
+  Object.entries(selectedUlistVariant.value?.field_stats || {})
+    .map(([field, stat]) => ({ field, ...stat }))
+);
+async function diagnoseUlistFields() {
+  ulistDiagnosticsLoading.value = true;
+  try {
+    const params = new URLSearchParams();
+    [...new Set(portfolioCodes.value)].forEach(code =>
+      params.append("secids", (code.startsWith("11") ? "1." : "0.") + code)
+    );
+    const suffix = params.toString() ? "?" + params.toString() : "";
+    ulistDiagnostics.value = await apiGet<UlistDiagnostics>(
+      "/api/market/ulist/diagnostics" + suffix
+    );
+    ulistVariantIndex.value = Math.max(0, ulistDiagnostics.value.results.findIndex(row => row.ok));
+  } catch (error) {
+    ElMessage.error((error as Error).message || "批量行情字段诊断失败");
+    ulistDiagnostics.value = null;
+  } finally {
+    ulistDiagnosticsLoading.value = false;
+  }
+}
 interface BondDailyCoverageItem {
   code: string; name: string; status: string; bars: number;
   first_bar_date: string | null; last_bar_date: string | null;
@@ -922,6 +964,7 @@ onMounted(async () => {
               </el-select>
               <el-button size="small" :loading="coverageLoading" @click="checkDailyCoverage">检查数据覆盖</el-button>
               <el-button size="small" :loading="sourceDiagnosticsLoading" @click="diagnoseMarketSources">诊断东财行情源</el-button>
+              <el-button size="small" :loading="ulistDiagnosticsLoading" @click="diagnoseUlistFields">诊断批量行情字段</el-button>
             </div>
           </div>
         </template>
@@ -1002,6 +1045,40 @@ onMounted(async () => {
             <el-table-column label="耗时" width="90"><template #default="{ row }">{{ row.latency_ms }} ms</template></el-table-column>
             <el-table-column label="异常/缺失字段" min-width="220"><template #default="{ row }">{{ row.error || (row.missing_required_fields?.length ? "缺少：" + row.missing_required_fields.join(",") : "-") }}</template></el-table-column>
           </el-table>
+        </div>
+        <div v-if="ulistDiagnostics" style="margin-top:12px">
+          <el-alert type="info" :closable="false"
+            :title="ulistDiagnostics.note + '；诊断时间：' + ulistDiagnostics.tested_at + '；样本：' + ulistDiagnostics.secids.join('、')" />
+          <el-table :data="ulistDiagnostics.results" size="small" max-height="220" style="margin-top:8px">
+            <el-table-column label="invt" prop="invt" width="70" />
+            <el-table-column label="fltt" prop="fltt" width="70" />
+            <el-table-column label="UT参数" prop="ut_name" width="110" />
+            <el-table-column label="结果" width="90"><template #default="{ row }"><el-tag :type="row.ok ? 'success' : 'danger'">{{ row.ok ? "有数据" : "失败" }}</el-tag></template></el-table-column>
+            <el-table-column label="记录数" width="90"><template #default="{ row }">{{ row.records ?? 0 }} / {{ row.total ?? "-" }}</template></el-table-column>
+            <el-table-column label="耗时" width="90"><template #default="{ row }">{{ row.latency_ms }} ms</template></el-table-column>
+            <el-table-column label="错误" min-width="180" prop="error" />
+          </el-table>
+          <div style="display:flex; gap:8px; align-items:center; margin:10px 0">
+            <span class="hint">字段统计参数组合：</span>
+            <el-select v-model="ulistVariantIndex" size="small" style="width:220px">
+              <el-option v-for="(row, index) in ulistDiagnostics.results" :key="index"
+                :label="'invt=' + row.invt + ' / fltt=' + row.fltt + ' / ' + row.ut_name"
+                :value="index" :disabled="!row.ok" />
+            </el-select>
+          </div>
+          <el-table :data="ulistFieldRows" size="small" max-height="300">
+            <el-table-column prop="field" label="字段" width="85" />
+            <el-table-column prop="non_null" label="非空数" width="85" />
+            <el-table-column prop="distinct_count" label="不同值" width="85" />
+            <el-table-column label="样例原始值" min-width="180">
+              <template #default="{ row }">{{ row.samples.join(" / ") }}</template>
+            </el-table-column>
+            <el-table-column label="数值范围" min-width="140">
+              <template #default="{ row }">{{ row.numeric_min ?? "-" }} ~ {{ row.numeric_max ?? "-" }}</template>
+            </el-table-column>
+          </el-table>
+          <el-alert type="warning" :closable="false" style="margin-top:8px"
+            title="此处显示东财原始返回值与统计信息，不代表字段单位和业务含义已确认；未经网页交叉验证的字段不得用于策略或回测。" />
         </div>
       </el-card>
 
