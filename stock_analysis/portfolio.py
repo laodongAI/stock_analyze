@@ -305,6 +305,20 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 if entry_allowed and bool(row.get("entry", False)):
                     pending_entry.add(code)
 
+        if day_members is not None:
+            # 动态池成员资格在当日收盘确认：未持仓的待开仓信号若已被移出池则取消；
+            # 已持仓但当日没有该证券bar时，也排队等待下一可执行bar退出。
+            for pending_code in list(pending_entry):
+                if pending_code not in day_members:
+                    pending_entry.discard(pending_code)
+            for held_code in list(holdings):
+                if held_code not in day_members and held_code not in pending_exit:
+                    pending_exit[held_code] = {
+                        "reason": "universe_removed", "signal_time": timestamp,
+                        "signal_close": float(last_close.get(held_code) or holdings[held_code]["entry_price"]),
+                        "intraday_deadline": False,
+                    }
+
             # 数据最后一根bar强制平仓，避免跨越各证券不同的数据终点。
             if i == len(df) - 1 and code in holdings and bool(row["_tradable"]):
                 px = close * (1 - cost.slippage)
