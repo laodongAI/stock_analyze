@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 回测标的选择器：从完整转债档案检索，包含当前在市与历史退市标的。 */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { apiGet, apiPost } from "@/api/http";
 import { ElMessage } from "element-plus";
 
@@ -29,6 +29,17 @@ interface SavedUniversePool { id: string; name: string; pool_type: string; count
 const poolName = ref("");
 const savedPools = ref<SavedUniversePool[]>([]);
 const selectedPoolId = ref("");
+const dynamicMode = ref(false);
+const dynamicName = ref("");
+const dynamicRatings = ref<string[]>(["AAA", "AA+", "AA"]);
+const dynamicRanges = reactive({
+  priceMin: "", priceMax: "",
+  premiumMin: "", premiumMax: "",
+  amountMin: "", amountMax: "",
+  remainingMin: "", remainingMax: "",
+  scaleMin: "", scaleMax: "",
+});
+const dynamicPreview = ref<{ count: number; candidate_count: number; codes: string[]; unknown_metrics: Record<string, number>; snapshot_date: string } | null>(null);
 let requestId = 0;
 
 async function loadSavedPools() {
@@ -57,12 +68,67 @@ async function saveSelectedPool() {
     ElMessage.error((error as Error).message || "保存标的池失败");
   }
 }
+
+function buildDynamicFilters() {
+  const filters: Record<string, unknown> = {};
+  const addRange = (key: string, min: string, max: string) => {
+    const spec: Record<string, number> = {};
+    if (min.trim() !== "") spec.min = Number(min);
+    if (max.trim() !== "") spec.max = Number(max);
+    if (Object.keys(spec).length) filters[key] = spec;
+  };
+  addRange("price", dynamicRanges.priceMin, dynamicRanges.priceMax);
+  addRange("premium", dynamicRanges.premiumMin, dynamicRanges.premiumMax);
+  addRange("amount", dynamicRanges.amountMin, dynamicRanges.amountMax);
+  addRange("remaining_days", dynamicRanges.remainingMin, dynamicRanges.remainingMax);
+  addRange("issue_scale", dynamicRanges.scaleMin, dynamicRanges.scaleMax);
+  if (dynamicRatings.value.length) filters.ratings = dynamicRatings.value;
+  return filters;
+}
+async function saveDynamicPool() {
+  if (!dynamicName.value.trim()) { ElMessage.warning("请填写动态池名称"); return; }
+  const filters = buildDynamicFilters();
+  if (!Object.keys(filters).length) { ElMessage.warning("请至少设置一项筛选条件"); return; }
+  try {
+    const result = await apiPost<{ pool: SavedUniversePool }>("/api/backtest/universe/pools/dynamic", {
+      name: dynamicName.value.trim(), filters,
+    });
+    ElMessage.success("动态标的池规则已保存；收盘后将自动沉淀成员快照");
+    dynamicName.value = "";
+    await loadSavedPools();
+    selectedPoolId.value = result.pool.id;
+    dynamicMode.value = true;
+    await previewDynamicPool();
+  } catch (error) {
+    ElMessage.error((error as Error).message || "保存动态池失败");
+  }
+}
+async function previewDynamicPool() {
+  if (!selectedPoolId.value) return;
+  try {
+    const result = await apiPost<{ preview: typeof dynamicPreview.value }>(
+      "/api/backtest/universe/pools/" + encodeURIComponent(selectedPoolId.value) + "/preview", {},
+    );
+    dynamicPreview.value = result.preview;
+    selected.value = result.preview?.codes || [];
+    ElMessage.success("动态池预览完成：" + (result.preview?.count || 0) + " 只");
+  } catch (error) {
+    ElMessage.error((error as Error).message || "动态池预览失败");
+  }
+}
+
 async function loadSelectedPool() {
   if (!selectedPoolId.value) return;
   try {
     const result = await apiGet<{ pool: { codes: string[] } }>(
       "/api/backtest/universe/pools/" + encodeURIComponent(selectedPoolId.value),
     );
+    if ((result.pool as { pool_type?: string }).pool_type === "dynamic") {
+      dynamicMode.value = true;
+      await previewDynamicPool();
+      return;
+    }
+    dynamicMode.value = false;
     selected.value = result.pool.codes || [];
     const catalog = await apiGet<{ rows: BondProfileOption[] }>(
       "/api/backtest/universe/codes?status=all",
@@ -194,12 +260,49 @@ onMounted(() => { void search(""); void loadSavedPools(); });
       <el-button size="small" :disabled="!selectedPoolId" @click="loadSelectedPool">载入</el-button>
       <el-button size="small" text type="danger" :disabled="!selectedPoolId" @click="deleteSelectedPool">删除</el-button>
     </div>
+    <el-collapse class="dynamic-pool-editor">
+      <el-collapse-item title="创建动态标的池（收盘后自动快照）" name="dynamic">
+        <el-input v-model="dynamicName" size="small" placeholder="动态池名称" style="max-width:240px; margin-bottom:8px" />
+        <div class="dynamic-range-grid">
+          <div v-for="item in [
+            {key:'price',label:'价格',min:'priceMin',max:'priceMax',step:0.01},
+            {key:'premium',label:'转股溢价率(%)',min:'premiumMin',max:'premiumMax',step:0.1},
+            {key:'amount',label:'成交额',min:'amountMin',max:'amountMax',step:100000},
+            {key:'remaining',label:'剩余期限(天)',min:'remainingMin',max:'remainingMax',step:1},
+            {key:'scale',label:'发行规模',min:'scaleMin',max:'scaleMax',step:1}
+          ]" :key="item.key" class="dynamic-range-item">
+            <span>{{ item.label }}</span>
+            <el-input v-model="dynamicRanges[item.min as keyof typeof dynamicRanges]" size="small" placeholder="最小" />
+            <el-input v-model="dynamicRanges[item.max as keyof typeof dynamicRanges]" size="small" placeholder="最大" />
+          </div>
+        </div>
+        <div class="dynamic-rating">
+          <span>评级：</span>
+          <el-select v-model="dynamicRatings" multiple collapse-tags size="small" placeholder="不限评级" style="min-width:240px">
+            <el-option v-for="rating in ['AAA','AA+','AA','AA-','A+','A']" :key="rating" :label="rating" :value="rating" />
+          </el-select>
+          <el-button size="small" type="primary" @click="saveDynamicPool">保存动态池</el-button>
+          <el-button size="small" :disabled="!selectedPoolId" @click="previewDynamicPool">预览当前动态池</el-button>
+        </div>
+        <div v-if="dynamicPreview" class="dynamic-preview">
+          {{ dynamicPreview.snapshot_date }}：筛选 {{ dynamicPreview.count }}/{{ dynamicPreview.candidate_count }} 只；
+          未知字段 {{ Object.keys(dynamicPreview.unknown_metrics || {}).length }} 类
+        </div>
+        <el-alert v-if="dynamicPreview && Object.keys(dynamicPreview.unknown_metrics || {}).length"
+          type="warning" :closable="false" title="部分标的缺少条件所需数据，已排除；请检查行情覆盖后再用于回测。" />
+      </el-collapse-item>
+    </el-collapse>
   </div>
 </template>
 
 <style scoped>
 .backtest-universe-picker { width: 100%; min-width: 280px; }
 .picker-saved-pools { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px; }
+.dynamic-pool-editor { margin-top: 8px; }
+.dynamic-range-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:8px; }
+.dynamic-range-item { display:grid; grid-template-columns:1fr 1fr 1fr; align-items:center; gap:6px; font-size:12px; }
+.dynamic-rating { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px; }
+.dynamic-preview { margin:8px 0; color:var(--el-text-color-secondary); font-size:12px; }
 .picker-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--el-text-color-secondary); font-size: 12px; }
 .bond-option { display: flex; align-items: center; gap: 8px; width: 100%; }
 .bond-code { color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }

@@ -7,6 +7,7 @@
 """
 import io
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -1072,7 +1073,7 @@ def evaluate_dynamic_backtest_universe(pool_id: str, snapshot_date: str,
            LEFT JOIN market_tick mt ON mt.code=p.code AND mt.ts=(
              SELECT MAX(mt2.ts) FROM market_tick mt2
              WHERE mt2.code=p.code AND substr(mt2.ts,1,10)=?)
-           WHERE p.status='active'
+           WHERE (p.status!='delisted' OR p.delist_date IS NOT NULL)
              AND (p.listing_date IS NULL OR p.listing_date<=?)
              AND (p.delist_date IS NULL OR p.delist_date>?)
              AND (p.expire_date IS NULL OR p.expire_date>=?)
