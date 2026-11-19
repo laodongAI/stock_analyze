@@ -62,3 +62,29 @@ def test_intrabar_protective_stop_fills_at_stop_or_worse_gap_open():
 def test_intrabar_stop_is_opt_in_for_existing_portfolio_strategies():
     result = _run(1.0, intrabar_stop=False)
     assert result["account"]["execution_model"]["intrabar_stop"] is False
+
+
+def test_trailing_stop_uses_only_peak_confirmed_before_current_bar():
+    frame = _bars()
+    frame.loc[1, "high"] = 103.0
+    frame.loc[1, "low"] = 101.5
+    frame.loc[2:, "low"] = 102.5
+    dfs = {"110001": frame, "110002": _bars(2.0)}
+    overrides = {}
+    for code, bars in dfs.items():
+        entry = np.zeros(len(bars), dtype=bool)
+        entry[0] = code == "110001"
+        overrides[code] = {
+            "entry": entry,
+            "exit": np.zeros(len(bars), dtype=bool),
+            "position_frac": np.ones(len(bars)),
+        }
+    params = type("Params", (), {"stop_loss": 0.02, "take_profit": 0.0})()
+    result = portfolio.run_portfolio(
+        dfs, params, "off", 100000, None, None, 48 * 242,
+        max_positions=2, max_position_pct=0.4, max_total_exposure=0.8,
+        signal_overrides=overrides, intrabar_stop=True,
+        trail_activate=0.015, trail_dd=0.01,
+    )
+    trade = next(t for t in result["trades"] if t["code"] == "110001")
+    assert trade["reason"] == "end_of_data"
