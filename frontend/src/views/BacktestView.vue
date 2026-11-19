@@ -1667,7 +1667,7 @@ onMounted(async () => {
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
           :title="'行情区间：' + oversoldResult.data_range.join(' 至 ') + '；市场状态：' + JSON.stringify(oversoldResult.market_regime)" />
         <el-alert type="warning" :closable="false" style="margin-bottom:8px"
-          :title="'账户风险预算：' + (oversoldResult.risk.risk_budget_pct*100).toFixed(2) + '%；风险预算对应仓位：' + (oversoldResult.risk.risk_sized_position_pct*100).toFixed(1) + '%；跳空可能超预算。'" />
+          :title="'账户风险预算：' + (oversoldResult.risk.risk_budget_pct*100).toFixed(2) + '%；风险预算对应仓位：' + (oversoldResult.risk.risk_sized_position_pct*100).toFixed(1) + '%；实际亏损超过2%的交易：' + oversoldResult.risk.actual_losses_over_2pct + '笔；最差单笔：' + pct(oversoldResult.risk.worst_trade_return) + '。跳空可能超预算。'" />
         <div style="display:flex;gap:8px;margin:10px 0">
           <el-button :loading="running" @click="runOversoldValidation">滚动样本外验证</el-button>
           <el-button :loading="running" @click="runOversoldCostStress">成本压力测试（1/1.5/2倍）</el-button>

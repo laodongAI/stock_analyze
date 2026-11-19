@@ -130,7 +130,8 @@ def run_oversold_rebound_backtest(bars: pd.DataFrame, index_daily: pd.DataFrame,
     signals = build_oversold_rebound_signals(bars, index_daily, params)
     cfg = signals["config"]
     stop = float(cfg["stop_loss"])
-    position_fraction = min(float(cfg["max_position_pct"]), float(cfg["risk_budget_pct"]) / stop)
+    effective_stop_risk = stop + 2 * BOND_COST.slippage + 2 * BOND_COST.commission
+    position_fraction = min(float(cfg["max_position_pct"]), float(cfg["risk_budget_pct"]) / effective_stop_risk)
     fractions = signals["position_frac"] * position_fraction
     if not math.isfinite(float(cost_multiplier)) or not 1.0 <= float(cost_multiplier) <= 3.0:
         raise ValueError("成本压力倍数必须在1~3之间")
@@ -147,6 +148,9 @@ def run_oversold_rebound_backtest(bars: pd.DataFrame, index_daily: pd.DataFrame,
         trail_activate=float(cfg["trail_activate"]), trail_dd=float(cfg["trail_drawdown"]),
         position_frac=fractions, intrabar_stop=True)
     trades = result.trades.copy()
+    over_2pct_losses = int((pd.to_numeric(trades.get("ret", pd.Series(dtype=float)), errors="coerce") < -0.02).sum()) if not trades.empty else 0
+    worst_trade_return = float(pd.to_numeric(trades["ret"], errors="coerce").min()) if not trades.empty else None
+    stop_trade_count = int(trades["reason"].astype(str).str.contains("stop", case=False).sum()) if not trades.empty and "reason" in trades else 0
     for col in ("entry_time", "exit_time"):
         if col in trades:
             trades[col] = trades[col].astype(str)
@@ -159,6 +163,9 @@ def run_oversold_rebound_backtest(bars: pd.DataFrame, index_daily: pd.DataFrame,
         "risk": {"risk_budget_pct": float(cfg["risk_budget_pct"]), "stop_loss_pct": stop,
             "max_position_pct": float(cfg["max_position_pct"]),
             "risk_sized_position_pct": position_fraction,
+            "actual_losses_over_2pct": over_2pct_losses,
+            "worst_trade_return": worst_trade_return,
+            "stop_trade_count": stop_trade_count,
             "actual_trade_loss_may_exceed_budget": True,
             "reason": "跳空、临停、流动性和成交量约束可能导致实际损失超过预算"},
         "execution": {"timeframe": "15m", "signal_confirmation": "15分钟bar收盘确认",
@@ -206,7 +213,8 @@ def run_oversold_rebound_walk_forward(bars: pd.DataFrame, index_daily: pd.DataFr
         raise ValueError("样本外数据不足，每个验证窗口至少需要20根bar")
     cfg = signals["config"]
     stop = float(cfg["stop_loss"])
-    position_fraction = min(float(cfg["max_position_pct"]), float(cfg["risk_budget_pct"]) / stop)
+    effective_stop_risk = stop + 2 * BOND_COST.slippage + 2 * BOND_COST.commission
+    position_fraction = min(float(cfg["max_position_pct"]), float(cfg["risk_budget_pct"]) / effective_stop_risk)
     execution = __import__("dataclasses").replace(
         BOND_MINUTE_PARAMS, stop_loss=stop, take_profit=float(cfg["take_profit"]))
     folds = []
