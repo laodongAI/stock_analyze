@@ -235,6 +235,18 @@ def backtest_daytrade(body: dict = Body(default={})):
         return err("日内回放执行失败，详情见服务端日志", 500)
 
 
+@bp.get("/api/backtest/universe/coverage")
+def backtest_universe_coverage(status: str = Query(default="active")):
+    """只读检查本地日线覆盖与末端新鲜度，不触发任何外部行情请求。"""
+    try:
+        return {"ok": True, **store.bond_daily_coverage(status)}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("回测标的池日线覆盖检查失败")
+        return err("回测标的池日线覆盖检查失败，详情见服务端日志", 500)
+
+
 @bp.post("/api/backtest_portfolio")
 def backtest_portfolio(body: dict = Body(...)):
     try:

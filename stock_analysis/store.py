@@ -891,3 +891,55 @@ def search_bond_profiles(q: str = "", status: str = "active",
                "stock_code", "stock_name", "industry")
     return {"rows": [row_to_dict(columns, row) for row in rows],
             "total": int(total), "page": page, "page_size": page_size}
+
+
+def bond_daily_coverage(status: str = "active") -> dict:
+    """统计回测标的池本地日线覆盖，不触发网络请求。
+
+    last_bar_date 与最近已收盘交易日比较，仅代表末端新鲜度；
+    bars/first_bar_date 用于判断历史样本深度，不能替代指定区间逐日完整性校验。
+    """
+    status = (status or "active").strip().lower()
+    if status not in ("active", "delisted", "all"):
+        raise ValueError("标的状态仅支持 active、delisted、all")
+    status_clause = "" if status == "all" else "WHERE status = ?"
+    params = () if status == "all" else (status,)
+    sql = f"""
+      WITH bond_rows AS (
+        SELECT p.code, COALESCE(NULLIF(p.name,''),u.name) AS name, p.status
+          FROM bond_profile p LEFT JOIN universe u ON u.code=p.code
+        UNION ALL
+        SELECT u.code, u.name, 'active'
+          FROM universe u LEFT JOIN bond_profile p ON p.code=u.code
+         WHERE p.code IS NULL
+      ),
+      coverage AS (
+        SELECT code, COUNT(*) AS bars, MIN(date) AS first_bar_date, MAX(date) AS last_bar_date
+          FROM daily_bar WHERE asset='bond' GROUP BY code
+      )
+      SELECT b.code,b.name,b.status,COALESCE(c.bars,0),c.first_bar_date,c.last_bar_date
+        FROM bond_rows b LEFT JOIN coverage c ON c.code=b.code
+        {status_clause}
+       ORDER BY CASE b.status WHEN 'active' THEN 0 ELSE 1 END,b.code
+    """
+    rows = _conn().execute(sql, params).fetchall()
+    as_of = last_trading_day().isoformat()
+    items = []
+    for code, name, bond_status, bars, first_date, last_date in rows:
+        items.append({
+            "code": code, "name": name, "status": bond_status,
+            "bars": int(bars or 0), "first_bar_date": first_date,
+            "last_bar_date": last_date,
+            "has_data": bool(bars),
+            "fresh": bool(last_date and str(last_date) >= as_of),
+        })
+    total = len(items)
+    covered = sum(1 for item in items if item["has_data"])
+    fresh = sum(1 for item in items if item["fresh"])
+    return {
+        "status": status, "as_of": as_of, "total": total,
+        "covered": covered, "missing": total - covered,
+        "fresh": fresh, "stale": covered - fresh,
+        "coverage_pct": round(covered / total * 100, 2) if total else 0.0,
+        "items": items,
+    }
