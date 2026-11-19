@@ -646,11 +646,13 @@ def fetch_stock_spot(code: str) -> dict:
         return fail_r
 
 
-def diagnose_eastmoney_list_sources(timeout: float = 6.0) -> dict:
+def diagnose_eastmoney_list_sources(timeout: float = 4.0) -> dict:
     """按用户提供的两组 clist 参数，对比东财列表节点；仅诊断，不参与生产行情切换。
 
     去掉 JSONP callback、浏览器 wbp2u 与动态时间戳；请求第一页验证节点与字段结构。
+    使用有限并发，避免单个节点故障导致诊断接口串行等待过久。
     """
+    from concurrent.futures import ThreadPoolExecutor
     from .http import http_get
 
     hosts = ("pushlogin.eastmoney.com", "push2.eastmoney.com",
@@ -681,44 +683,47 @@ def diagnose_eastmoney_list_sources(timeout: float = 6.0) -> dict:
             "required": ("f12", "f14", "f232", "f234", "f229", "f235", "f236", "f237"),
         },
     )
-    results = []
-    headers = dict(_EM_HEADERS)
-    for host in hosts:
-        for case in cases:
-            started = time.monotonic()
-            item = {"host": host, "case": case["key"], "label": case["label"]}
-            try:
-                response = http_get(
-                    f"https://{host}/api/qt/clist/get",
-                    params=case["params"], headers=headers, timeout=timeout,
-                )
-                item["http_status"] = response.status_code
-                response.raise_for_status()
-                payload = response.json()
-                data = payload.get("data") if isinstance(payload, dict) else None
-                diff = (data or {}).get("diff") if isinstance(data, dict) else None
-                if isinstance(diff, dict):
-                    rows = list(diff.values())
-                elif isinstance(diff, list):
-                    rows = diff
-                else:
-                    rows = []
-                first = rows[0] if rows and isinstance(rows[0], dict) else {}
-                item.update({
-                    "ok": bool(rows),
-                    "records": len(rows),
-                    "total": (data or {}).get("total") if isinstance(data, dict) else None,
-                    "missing_required_fields": [field for field in case["required"] if field not in first],
-                    "sample_code": first.get("f12"),
-                    "sample_name": first.get("f14"),
-                })
-                if not rows:
-                    item["error"] = "响应成功但 data.diff 为空或结构不匹配"
-            except Exception as exc:
-                item["ok"] = False
-                item["error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
-            item["latency_ms"] = round((time.monotonic() - started) * 1000, 1)
-            results.append(item)
+
+    def probe(args):
+        host, case = args
+        started = time.monotonic()
+        item = {"host": host, "case": case["key"], "label": case["label"]}
+        try:
+            response = http_get(
+                f"https://{host}/api/qt/clist/get",
+                params=case["params"], headers=dict(_EM_HEADERS), timeout=timeout,
+            )
+            item["http_status"] = response.status_code
+            response.raise_for_status()
+            payload = response.json()
+            data = payload.get("data") if isinstance(payload, dict) else None
+            diff = (data or {}).get("diff") if isinstance(data, dict) else None
+            if isinstance(diff, dict):
+                rows = list(diff.values())
+            elif isinstance(diff, list):
+                rows = diff
+            else:
+                rows = []
+            first = rows[0] if rows and isinstance(rows[0], dict) else {}
+            item.update({
+                "ok": bool(rows),
+                "records": len(rows),
+                "total": (data or {}).get("total") if isinstance(data, dict) else None,
+                "missing_required_fields": [field for field in case["required"] if field not in first],
+                "sample_code": first.get("f12"),
+                "sample_name": first.get("f14"),
+            })
+            if not rows:
+                item["error"] = "响应成功但 data.diff 为空或结构不匹配"
+        except Exception as exc:
+            item["ok"] = False
+            item["error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
+        item["latency_ms"] = round((time.monotonic() - started) * 1000, 1)
+        return item
+
+    tasks = [(host, case) for host in hosts for case in cases]
+    with ThreadPoolExecutor(max_workers=8, thread_name_prefix="em-source-check") as pool:
+        results = list(pool.map(probe, tasks))
     summary = {}
     for host in hosts:
         rows = [item for item in results if item["host"] == host]
