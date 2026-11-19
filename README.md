@@ -115,7 +115,7 @@
 
 | 目录/文件 | 作用 | 是否在这里安装环境 |
 |---|---|---|
-| 仓库根目录（例如 `E:\\stock-analyze`） | 项目入口；存放 `main_fastapi.py`、`requirements.txt`、`pyproject.toml` | **Python 虚拟环境建在这里**，Python 依赖也在这里安装 |
+| 仓库根目录（例如 `E:\stock-analyze`） | 项目入口；存放 `main_fastapi.py`、`requirements.txt`、`pyproject.toml` | **Python 虚拟环境建在这里**，Python 依赖也在这里安装 |
 | `stock_analysis/` | Python 核心业务包：行情、指标、策略、回测、数据存储等 | 不单独创建虚拟环境，不在这里执行 pip 安装 |
 | `server/` | FastAPI 服务端：API 路由、鉴权、应用状态和后台服务 | 不单独创建虚拟环境；使用根目录的 Python 环境 |
 | `frontend/` | Vue 3 + TypeScript + Vite 前端工程 | **Node.js/npm 依赖安装在这里**，执行 `npm ci` |
@@ -150,18 +150,18 @@ git clone https://github.com/laodongAI/stock_analyze.git
 cd stock_analyze
 ```
 
-如果代码已经下载到其他位置，例如 `E:\\stock-analyze`，则进入实际目录：
+如果代码已经下载到其他位置，例如 `E:\stock-analyze`，则进入实际目录：
 
 ```powershell
-cd E:\\stock-analyze
+cd E:\stock-analyze
 ```
 
 **以下 Python 环境创建、Python 依赖安装和后端启动命令，都要求当前目录是仓库根目录。** 可以用下面命令确认：
 
 ```powershell
 Get-Location
-Test-Path .\\requirements.txt
-Test-Path .\\main_fastapi.py
+Test-Path .\requirements.txt
+Test-Path .\main_fastapi.py
 ```
 
 后两条命令都应返回 `True`。如果返回 `False`，说明当前不在项目根目录，请先切换到包含 `requirements.txt` 和 `main_fastapi.py` 的目录。
@@ -175,7 +175,7 @@ Test-Path .\\main_fastapi.py
 py -3.11 -m venv .venv
 
 # 激活根目录下的虚拟环境
-.\\.venv\\Scripts\\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 
 # 更新 pip
 python -m pip install --upgrade pip
@@ -191,20 +191,20 @@ python --version
 python -c "import sys; print(sys.executable)"
 ```
 
-输出的 Python 路径应指向当前项目的 `.venv\\Scripts\\python.exe`，而不是系统全局 Python。
+输出的 Python 路径应指向当前项目的 `.venv\Scripts\python.exe`，而不是系统全局 Python。
 
 如果 PowerShell 提示禁止执行激活脚本，只需在**当前 PowerShell 窗口**临时放行后重新激活：
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\\.venv\\Scripts\\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 ```
 
 如果不希望激活虚拟环境，也可以直接使用虚拟环境解释器执行安装和启动，例如：
 
 ```powershell
-.\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
-.\\.venv\\Scripts\\python.exe main_fastapi.py
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe main_fastapi.py
 ```
 
 ### 4. 在 frontend 目录安装 Node.js 依赖
@@ -234,8 +234,8 @@ python main_fastapi.py
 如果新开了终端，需要重新激活虚拟环境：
 
 ```powershell
-cd E:\\stock-analyze
-.\\.venv\\Scripts\\Activate.ps1
+cd E:\stock-analyze
+.\.venv\Scripts\Activate.ps1
 python main_fastapi.py
 ```
 
@@ -253,7 +253,7 @@ python main_fastapi.py
 保留后端终端继续运行。另开一个 PowerShell 窗口，进入前端目录：
 
 ```powershell
-cd E:\\stock-analyze\\frontend
+cd E:\stock-analyze\frontend
 npm run dev
 ```
 
@@ -283,7 +283,7 @@ stock_analyze/                 # 仓库根目录；Python 环境和后端启动�
    └─ src/
 ```
 
-` .venv/` 和 `frontend/node_modules/` 都是本机依赖目录，不需要提交到 Git。
+`.venv/` 和 `frontend/node_modules/` 都是本机依赖目录，不需要提交到 Git。
 ## 前端开发与生产构建
 
 在 `frontend/` 目录执行：
