@@ -279,13 +279,6 @@ def backtest_portfolio(body: dict = Body(...)):
         period = body.get("period", "daily")
         if period not in QUAD_PERIODS:
             return err(f"不支持的周期 {period}")
-        max_codes = 1000 if period in ("daily", "weekly") else 20
-        if not 2 <= len(codes) <= max_codes:
-            limit_text = "2~1000" if max_codes == 1000 else "2~20"
-            return err(f"{period} 周期组合回测需选择 {limit_text} 个转债")
-        bad = [c for c in codes if not _CODE_RE.match(c)]
-        if bad:
-            return err(f"代码必须是6位数字：{'、'.join(bad)}")
         base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
         stop_loss = float(body.get("stop_loss", base.stop_loss))
         if 1 <= stop_loss <= 50:
