@@ -200,7 +200,9 @@ def scan_once(alert_fn=None) -> dict:
 
             # ---- 买入：底拐 + 放量 + 大盘/正股至少一个多头 ----
             confirm = (sh_bull is True) or (stock_bull is True)
-            if turn_up and vr >= T0_VOL_RATIO and confirm:
+            # 开盘 15 分钟观察期（用户 2026-11-20）：买点压制只观察；卖出/诱多警示保留
+            from .store import in_opening_window
+            if turn_up and vr >= T0_VOL_RATIO and confirm and not in_opening_window():
                 signals.append({"code": code, "kind": "T+0买点", "side": "buy",
                                 "detail": f"1分钟底拐+量比{vr:.1f}"
                                           f"+大盘{'多' if sh_bull else '-'}/正股{'多' if stock_bull else '-'}配合"})

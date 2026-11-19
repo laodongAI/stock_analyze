@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 应用外壳：固定顶部导航 + 全局状态条（交易时段/GUI占用/数据新鲜度）+ 全局快捷键。 */
+/** 应用外壳：左侧导航栏（查询→资金持仓动线）+ 顶部状态条（交易时段/GUI占用/数据新鲜度）+ 全局快捷键。 */
 import { computed, onMounted, onUnmounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { usePrefsStore } from "@/stores/prefs";
@@ -70,31 +70,43 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <header class="app-header">
-    <span class="brand">可转债预警系统</span>
-    <el-menu mode="horizontal" :default-active="activePath" :ellipsis="false"
-             style="flex:1; border-bottom:none" @select="switchTab">
+  <!-- 东财客户端同款动线（用户 2026-11-19）：左侧导航栏，查询分组下进资金持仓专页 -->
+  <aside class="app-sidebar">
+    <div class="brand">可转债预警系统</div>
+    <el-menu :default-active="activePath" class="app-menu" @select="switchTab">
       <el-menu-item v-for="t in tabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+      <el-sub-menu index="query">
+        <template #title>查询</template>
+        <el-menu-item index="/positions">资金持仓</el-menu-item>
+        <el-menu-item index="/data-audit">数据审查</el-menu-item>
+      </el-sub-menu>
     </el-menu>
-    <!-- 全局状态条（UX 清单第 2 项）：交易时段徽章 / 客户端状态机 / GUI 占用 / 数据新鲜度 -->
-    <el-tag :type="status.trading ? 'success' : 'info'" size="small" effect="dark">
-      {{ status.trading ? "交易时段" : "非交易时段" }}
-    </el-tag>
-    <el-tag :type="client.phaseType" size="small" effect="dark">
-      {{ client.phaseLabel }}
-    </el-tag>
-    <el-tag v-if="status.busy" type="warning" size="small" effect="dark">
-      GUI 占用{{ status.owner ? "：" + status.owner : "" }}
-    </el-tag>
-    <span class="freshness" :class="status.freshnessLevel"
-          :title="status.error ? '最近轮询失败：' + status.error : '状态数据新鲜度'">
-      {{ status.freshnessText }}
-    </span>
-    <el-switch v-model="prefs.dark" inline-prompt active-text="深" inactive-text="浅"
-               @change="toggleDark" />
-  </header>
-  <main class="app-main">
-    <router-view />
-  </main>
+    <div class="sidebar-foot">
+      <el-switch v-model="prefs.dark" inline-prompt active-text="深" inactive-text="浅"
+                 @change="toggleDark" />
+    </div>
+  </aside>
+  <div class="app-body">
+    <header class="app-header">
+      <!-- 全局状态条（UX 清单第 2 项）：交易时段徽章 / 客户端状态机 / GUI 占用 / 数据新鲜度 -->
+      <el-tag :type="status.trading ? 'success' : 'info'" size="small" effect="dark">
+        {{ status.trading ? "交易时段" : "非交易时段" }}
+      </el-tag>
+      <el-tag :type="client.phaseType" size="small" effect="dark">
+        {{ client.phaseLabel }}
+      </el-tag>
+      <el-tag v-if="status.busy" type="warning" size="small" effect="dark">
+        GUI 占用{{ status.owner ? "：" + status.owner : "" }}
+      </el-tag>
+      <span class="spacer" />
+      <span class="freshness" :class="status.freshnessLevel"
+            :title="status.error ? '最近轮询失败：' + status.error : '状态数据新鲜度'">
+        {{ status.freshnessText }}
+      </span>
+    </header>
+    <main class="app-main">
+      <router-view />
+    </main>
+  </div>
   <GuiMask />
 </template>

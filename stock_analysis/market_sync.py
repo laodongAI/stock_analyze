@@ -10,7 +10,9 @@
   - 数据保留：最少 TICK_RETAIN_DAYS(100) 天；更早的由 prune_market_tick 每天清一次
     （非交易时段执行，不抢盘中 IO）；
   - 降级保护：比价表连续失败走降级副本时（距上次真实网络成功 > STALE_SKIP_SEC）
-    本轮不追加，避免同一份旧数据以新时间戳反复落库。
+    本轮不追加，避免同一份旧数据以新时间戳反复落库；
+  - 盘后补采（2026-11-19）：交易日 15:00 后每开机日尝试一次——盘中线程没跑时
+    晚上开机也能补到当日收盘（东财列表盘后被拒时 fetch_comparison 内部走新浪兜底）。
 """
 import threading
 import time
@@ -120,9 +122,34 @@ class MarketTickSync:
         log.info("收盘选券快照完成：%s，新增 %d/4 种模式", today, saved)
         return saved
 
+    def _catchup_close_tick(self) -> None:
+        """盘后收盘补采：当日盘中线程没跑（服务晚上才开机）导致收盘 tick 缺失时，
+        用最新收盘行情补一条 tick。东财列表接口盘后被拒时，fetch_comparison
+        内部走新浪兜底刷新快照；只有快照确实变新鲜了才落库，不用旧数据贴新时间戳。"""
+        age_before = store.snapshot_age("bond_comparison")
+        if age_before is not None and age_before < 6 * 3600:
+            return   # 盘中线程已采过收盘行情，无需补
+        df = fetch_comparison(force=True)
+        age_after = store.snapshot_age("bond_comparison")
+        if age_after is None or age_after > 3600:
+            log.warning("盘后补采失败：未能获得新鲜收盘行情（快照 age=%.0fh），不落 tick",
+                        (age_after or -1) / 3600)
+            return
+        n = store.append_market_tick(df)
+        record_spot_prices(dict(zip(df["code"], df["price"], strict=False)))
+        self.last_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.last_rows = n
+        self.total_rows += n
+        self.error = None
+        store.save_sync_state("market_tick", {
+            "last_ts": self.last_ts, "last_rows": n, "total_rows": self.total_rows})
+        log.info("盘后收盘补采完成：追加 %d 行（补采前快照 age=%.0fh）",
+                 n, (age_before or 0) / 3600)
+
     def _loop(self):
         pruned_day = None
         selection_captured_day = None
+        catchup_day = None
         while not self._stop_event.is_set():
             try:
                 if is_trading_time():
@@ -147,16 +174,30 @@ class MarketTickSync:
                         try:
                             dynamic_result = store.capture_dynamic_backtest_universe_pools(today)
                             log.info("动态回测标的池收盘快照：日期=%s 成功=%d 跳过=%d 错误=%d",
-                                     today, len(dynamic_result["captured"]),
+                                     len(dynamic_result["captured"]),
                                      len(dynamic_result["skipped"]), len(dynamic_result["errors"]))
                         except Exception:
                             log.exception("动态回测标的池收盘快照自动保存失败")
+                    if catchup_day != today and is_trading_day(now.date()) \
+                            and now.hour * 100 + now.minute >= 1500:
+                        # 收盘补采每交易日一次：盘中线程没跑时晚上开机也能补到当日收盘
+                        catchup_day = today
+                        try:
+                            self._catchup_close_tick()
+                        except Exception:
+                            log.exception("盘后收盘补采失败")
                     if pruned_day != today:
                         pruned_day = today
                         deleted = store.prune_market_tick()
                         if deleted:
                             log.info("tick 保留期清理：删除 %d 行（> %d 天）",
                                      deleted, store.TICK_RETAIN_DAYS)
+                        # 分钟 K 分周期保留（用户 2026-11-20：1m=5 交易日，
+                        # 5/15/30m=30，60m=120，日线全量不清）
+                        pruned_bars = store.prune_minute_bars()
+                        if any(pruned_bars.values()):
+                            log.info("分钟K保留期清理：%s",
+                                     {k: v for k, v in pruned_bars.items() if v})
                     if self._stop_event.wait(IDLE_INTERVAL):
                         break
             except Exception as exc:

@@ -29,3 +29,6 @@ frontend/.tmp/
 
 # esbuild 项目内临时目录（杀软锁系统 Temp 的规避方案）
 .tmp-esbuild/
+
+# 构建临时目录（杀软锁 esbuild 规避用）
+.tmp-tmp/

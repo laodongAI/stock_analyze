@@ -25,9 +25,58 @@ import BacktestUniversePicker from "@/components/BacktestUniversePicker.vue";
 import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
 import FusionEquityChart from "@/components/FusionEquityChart.vue";
 
-type Mode = "single" | "portfolio" | "daytrade" | "lab" | "fusion" | "oversold";
+type Mode = "single" | "portfolio" | "daytrade" | "combo" | "lab" | "fusion" | "oversold";
 const mode = ref<Mode>("daytrade");
 const fusionWorkspaceTab = ref("build");
+
+// ---- 日内组合一键回测（合成组合 = macd_only 50% + strong 50%，2026-11-20 回测定论）----
+interface ComboMetrics { total_ret: number; ann_ret: number; max_dd: number; day_win: number; active_days: number }
+interface ComboReport {
+  combined: { dates: string[]; rets: number[]; equity: number[]; metrics: ComboMetrics };
+  variants: Record<string, Record<string, { total_ret: number; ann_ret: number; max_dd: number; day_win: number }> | undefined>;
+  trades: { date: string; code: string; mode?: string; ret: number; reason?: string }[];
+  generated_at: string;
+}
+const comboJob = ref<{ running: boolean; phase: string; started_at: string | null;
+                       finished_at: string | null; fresh?: Record<string, boolean> } | null>(null);
+const comboReport = ref<ComboReport | null>(null);
+const comboPolling = ref<number | null>(null);
+
+async function loadComboStatus() {
+  try {
+    comboJob.value = await apiGet("/api/backtest/intraday-combo/status");
+    const job = comboJob.value;
+    if (!job) return;
+    if (job.running && !comboPolling.value) return;
+    if (!job.running && comboPolling.value) {
+      window.clearInterval(comboPolling.value);
+      comboPolling.value = null;
+      await loadComboReport();   // 刚完成 → 自动拉报告
+    }
+  } catch { /* 服务不可达静默 */ }
+}
+async function loadComboReport() {
+  try { comboReport.value = await apiGet("/api/backtest/intraday-combo/report"); }
+  catch { comboReport.value = null; }   // 尚无结果静默
+}
+async function runCombo() {
+  try {
+    await apiPost("/api/backtest/intraday-combo/run", {});
+    ElMessage.success("回测已启动，后台运行约 5~15 分钟");
+    comboPolling.value = window.setInterval(loadComboStatus, 3000);
+    await loadComboStatus();
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
+}
+function comboPct(v: number | null | undefined, digits = 2): string {
+  return v == null ? "-" : (v > 0 ? "+" : "") + (v * 100).toFixed(digits) + "%";
+}
+const comboDailyRows = computed(() =>
+  (comboReport.value?.combined.dates ?? []).map((d, i) => ({
+    date: d, ret: comboReport.value?.combined.rets[i] ?? 0,
+    equity: comboReport.value?.combined.equity[i] ?? 1,
+  })));
 const route = useRoute();
 // 支持从其它视图跳转带 code（图表页直达等场景）
 const code = ref(String(route.query.code || ""));
@@ -38,7 +87,8 @@ onMounted(() => {
   if (incoming.length) {
     strategyCodes.value = incoming;
     portfolioCodes.value = incoming;
-    mode.value = "lab";
+    mode.value = "fusion";          // 策略库已并入策略实验室（2026-11-20 整理）
+    fusionWorkspaceTab.value = "lab";
     if (incoming.length === 1) code.value = incoming[0];
   }
 });
@@ -945,6 +995,8 @@ onMounted(async () => {
     try { await market.loadBonds(); } catch { /* 行情列表不可用时仍可手工载入自选代码 */ }
   }
   await Promise.all([loadStrategies(), loadFusionDefinitions()]);
+  void loadComboStatus();
+  void loadComboReport();
 });
 </script>
 
@@ -1010,6 +1062,74 @@ onMounted(async () => {
                          :trades="dtResult.trades" />
       </template>
       <el-empty v-else description="选择转债后运行回放" />
+    </el-tab-pane>
+    <!-- ===== 日内组合（合成组合一键回测，2026-11-20）===== -->
+    <el-tab-pane label="日内组合" name="combo">
+      <el-alert type="info" :closable="false" style="margin-bottom:8px"
+                title="合成组合 = 严选股 macd_only 引擎 50% + 强势横盘 strong 引擎 50%（2026-11-20 全市场回测定论：分散互补，回撤较单引擎减半）。口径：9:45 首根15分钟K选券 + 观察期禁买 + 14:45 尾盘强平，全市场 5 分钟重放，无未来函数。一键回测后台运行约 5~15 分钟。" />
+      <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px">
+        <el-button type="primary" :loading="comboJob?.running" @click="runCombo">一键回测（全市场最新数据）</el-button>
+        <span v-if="comboJob?.running" class="hint">{{ comboJob.phase }} · 启动于 {{ comboJob.started_at }}</span>
+        <span v-else-if="comboJob?.finished_at" class="hint">上次完成 {{ comboJob.finished_at }}</span>
+        <span v-else class="hint">尚无本轮结果；已有历史结果可直接查看</span>
+      </div>
+
+      <template v-if="comboReport">
+        <el-row :gutter="12" style="margin-bottom:12px">
+          <el-col :span="8">
+            <el-card shadow="never">
+              <div class="label">合成组合（50/50）</div>
+              <div class="big">{{ comboPct(comboReport.combined.metrics.total_ret) }}</div>
+              <div class="sub">年化 {{ comboPct(comboReport.combined.metrics.ann_ret) }} ·
+                回撤 {{ comboPct(comboReport.combined.metrics.max_dd) }} ·
+                有仓日 {{ comboReport.combined.metrics.active_days }} 天</div>
+            </el-card>
+          </el-col>
+          <el-col :span="8" v-if="comboReport.variants?.combo">
+            <el-card shadow="never">
+              <div class="label">引擎A：严选股 macd_only</div>
+              <div class="big">{{ comboPct(comboReport.variants.combo.macd_only?.total_ret) }}</div>
+              <div class="sub">年化 {{ comboPct(comboReport.variants.combo.macd_only?.ann_ret) }} ·
+                回撤 {{ comboPct(comboReport.variants.combo.macd_only?.max_dd) }}</div>
+            </el-card>
+          </el-col>
+          <el-col :span="8" v-if="comboReport.variants?.dual">
+            <el-card shadow="never">
+              <div class="label">引擎B：强势横盘 strong</div>
+              <div class="big">{{ comboPct(comboReport.variants.dual.strong_only?.total_ret) }}</div>
+              <div class="sub">年化 {{ comboPct(comboReport.variants.dual.strong_only?.ann_ret) }} ·
+                回撤 {{ comboPct(comboReport.variants.dual.strong_only?.max_dd) }}</div>
+            </el-card>
+          </el-col>
+        </el-row>
+
+        <h3 style="margin:8px 0">合成组合每日收益（{{ comboReport.combined.dates.length }} 日）</h3>
+        <el-card shadow="never" style="margin-bottom:12px">
+          <el-table :data="comboDailyRows" size="small" max-height="300">
+            <el-table-column prop="date" label="日期" width="110" />
+            <el-table-column label="日收益" width="100">
+              <template #default="{ row }">{{ comboPct(row.ret) }}</template>
+            </el-table-column>
+            <el-table-column label="净值" width="100">
+              <template #default="{ row }">{{ row.equity.toFixed(4) }}</template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+
+        <h3 style="margin:8px 0">引擎B 交易明细（近 {{ Math.min(comboReport.trades.length, 100) }} 笔）</h3>
+        <el-card shadow="never">
+          <el-table :data="comboReport.trades" size="small" max-height="300">
+            <el-table-column prop="date" label="日期" width="110" />
+            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column label="收益" width="100">
+              <template #default="{ row }">{{ comboPct(row.ret) }}</template>
+            </el-table-column>
+            <el-table-column prop="mode" label="引擎" width="90" />
+            <el-table-column prop="reason" label="离场" min-width="140" />
+          </el-table>
+        </el-card>
+      </template>
+      <el-empty v-else description="尚无回测结果——点上方按钮跑一轮全市场回测" />
     </el-tab-pane>
 
     <!-- ===== 单只回测 ===== -->
@@ -1772,18 +1892,6 @@ onMounted(async () => {
         </el-table>
       </template>
     </el-tab-pane>
-  </el-tabs>
-
-      
-      
-      
-      
-      
-      
-      
-      
-    </el-tab-pane>
-
     <!-- ===== 策略库 ===== -->
     <el-tab-pane label="策略库" name="lab">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
@@ -1912,6 +2020,18 @@ onMounted(async () => {
       </template>
     </el-tab-pane>
   </el-tabs>
+
+      
+      
+      
+      
+      
+      
+      
+      
+    </el-tab-pane>
+
+  </el-tabs>
 </template>
 
 <style scoped>
@@ -1927,5 +2047,8 @@ onMounted(async () => {
 .fusion-preview { width:100%; margin-top:10px; }
 .label { font-size: 12px; color: var(--el-text-color-secondary); }
 .value { font-size: 20px; font-weight: 700; }
+.big { font-size: 22px; font-weight: 700; margin: 4px 0; }
+.sub { font-size: 12px; color: var(--el-text-color-secondary); }
+.hint { color: var(--el-text-color-secondary); font-size: 12px; }
 h4 { margin: 12px 0 6px; }
 </style>

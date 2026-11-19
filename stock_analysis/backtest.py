@@ -30,7 +30,8 @@ def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame 
                           stock_df: pd.DataFrame | None, cost: CostParams,
                           initial_cash: float = 100_000.0,
                           use_kdj: bool = True, use_vol: bool = True,
-                          use_index: bool = True, entry_mode: str = "turn") -> BacktestResult:
+                          use_index: bool = True, entry_mode: str = "turn",
+                          opening_gate: bool = False) -> BacktestResult:
     """T+0 日内回放引擎（用户需求：取一天数据频繁操作，尾盘强制平仓不隔夜）。
 
     entry_mode:
@@ -146,6 +147,9 @@ def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame 
             equity[i] = cash + shares * closes[i]
             continue
         hold_to_end = hasattr(t, "time") and hm >= dtime(14, 45)
+        # 开盘观察期闸门（用户 2026-11-20）：9:45 首根 15 分钟K收线前不建仓。
+        # 分钟 bar 时间戳 = 区间收盘时刻，hm>=09:45 即该信号在 9:45 收线后确认
+        opening_ok = (not opening_gate) or not hasattr(t, "time") or hm >= dtime(9, 45)
 
         hist_up = hist[i] > hist[i - 1] and hist[i - 1] <= hist[i - 2] and hist[i - 2] < 0
         dif_cross_up = dif[i] > dea[i] and dif[i - 1] <= dea[i - 1]
@@ -201,11 +205,11 @@ def run_daytrade_backtest(df: pd.DataFrame, symbol: str, index_df: pd.DataFrame 
                 swing_buy = (jj[i] < 40 and closes[i] < vwap
                              and volumes[i] < vol_ma.iloc[i]
                              and hist[i] > hist[i - 1] and drop20 <= -0.005)
-                if swing_buy and cooldown_ok and not hold_to_end:
+                if swing_buy and cooldown_ok and not hold_to_end and opening_ok:
                     pending_entry = True
             elif macd_buy and kdj_state_long and momentum_ok and j_not_overbought \
                and vol_ok and (not use_index or confirm) and not hold_to_end \
-               and cooldown_ok and dip_ok:
+               and cooldown_ok and dip_ok and opening_ok:
                 pending_entry = True
         elif shares > 0 and not pending_exit:
             peak_since_entry = max(peak_since_entry, closes[i])

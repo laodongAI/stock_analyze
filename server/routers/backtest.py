@@ -1559,3 +1559,37 @@ def strategy_fusion_paper_order_fill(body: dict = Body(...)):
     except Exception:
         log.exception("模拟委托成交失败")
         return err("模拟委托成交失败，详情见服务端日志", 500)
+
+
+# ---------------- 日内组合一键回测（2026-11-20，subprocess 跑研究脚本） ----------------
+
+@bp.post("/api/backtest/intraday-combo/run")
+def intraday_combo_run():
+    """启动全市场日内组合回测（单飞，后台 5~15 分钟）。"""
+    try:
+        from stock_analysis import intraday_combo_job
+        return intraday_combo_job.run()
+    except ValueError as e:
+        return err(str(e))
+    except Exception as exc:
+        log.exception("日内组合回测启动失败")
+        return err(str(exc))
+
+
+@bp.get("/api/backtest/intraday-combo/status")
+def intraday_combo_status():
+    from stock_analysis import intraday_combo_job
+    return intraday_combo_job.status()
+
+
+@bp.get("/api/backtest/intraday-combo/report")
+def intraday_combo_report():
+    """合成组合报告（macd_only 50% + strong 50% 等权账本）。"""
+    try:
+        from stock_analysis import intraday_combo_job
+        return intraday_combo_job.report()
+    except ValueError as e:
+        return err(str(e))
+    except Exception as exc:
+        log.exception("日内组合报告读取失败")
+        return err(str(exc))

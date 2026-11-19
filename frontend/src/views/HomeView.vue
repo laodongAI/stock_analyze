@@ -10,7 +10,7 @@ import { usePolling } from "@/composables/usePolling";
 import { useFavBonds } from "@/composables/useFavBonds";
 import PctText from "@/components/PctText.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
-import { alertAlive, alertSide, alertTagType } from "@/utils/alertKind";
+import { alertAlive, alertSide, alertTagType, latestAlertPerCode } from "@/utils/alertKind";
 
 const router = useRouter();
 /** 自选（跨页共享）：全市场表星标列加/删自选，与图表页同一状态。 */
@@ -32,7 +32,8 @@ async function loadOverview() {
                      scanning: d.scanning, error: d.error };
   alerts.value = d.alerts || [];
   // 分级：止损置顶（D14），其余按时序
-  stopAlerts.value = alerts.value.filter((a) => a.kind.includes("止损"));
+  // 止损每债只留最新快照：后端 30 分钟重提一次（设计如此），条带不逐条堆叠历史
+  stopAlerts.value = latestAlertPerCode(alerts.value.filter((a) => a.kind.includes("止损")));
   otherAlerts.value = alerts.value.filter((a) => !a.kind.includes("止损"));
   // 扫描周期以后端为准（多标签页/重启后自动同步下拉选中值）
   if (d.scan_interval && d.scan_interval !== scanInterval.value) scanInterval.value = d.scan_interval;
@@ -57,14 +58,16 @@ async function changeInterval(v: number) {
 
 async function loadPulse() {
   interface Acct { account: { total: number | null; avail: number | null } | null }
-  interface Pos { num: number; code: string; pnl_pct: number | null }
+  interface Pos { num: number; code: string; pnl_pct: number | null; mode?: string }
   interface T0 { last_signals: { code: string; kind: string }[]; last_scan: string | null }
   const [acct, pos, t0s] = await Promise.all([
     apiGet<Acct>("/api/em/account").catch(() => ({ account: null })),
     apiGet<Pos[]>("/api/trade/positions").catch(() => [] as Pos[]),
     apiGet<T0>("/api/t0/status").catch(() => ({ last_signals: [], last_scan: null })),
   ]);
-  const held = (Array.isArray(pos) ? pos : []).filter((p) => p.num > 0);
+  // 速览标签是「在持（live）」：只统计 live 真实持仓，模拟仓混入会把同码债显示两遍
+  const held = (Array.isArray(pos) ? pos : [])
+    .filter((p) => p.num > 0 && p.mode !== "paper");
   pulse.value = {
     total: acct.account?.total ?? null,
     avail: acct.account?.avail ?? null,
@@ -211,8 +214,10 @@ function onPageChange(p: number) {
 }
 
 function gotoChart(code: string) { router.push({ path: "/detail", query: { code } }); }
-function gotoSell(code: string, name: string) {
-  router.push({ path: "/trade", query: { code, name, action: "sell" } });
+/** 下单直达：方向跟随预警语义——卖出/风险类预警预填卖出，买入类信号预填买入，
+ *  避免买点信号点「下单」却落在卖出方向（交易方向误导）。 */
+function gotoTrade(code: string, name: string, action: "buy" | "sell") {
+  router.push({ path: "/trade", query: { code, name, action } });
 }
 async function runScan() {
   await apiPost("/api/scan");
@@ -426,7 +431,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     <template #title>
       <b>⛔ 止损</b>　{{ a.name }} {{ a.code }}　{{ a.detail }}
       <el-button size="small" type="danger" style="margin-left:12px"
-                 @click="gotoSell(a.code, a.name)">立即卖出</el-button>
+                 @click="gotoTrade(a.code, a.name, 'sell')">立即卖出</el-button>
       <el-button size="small" @click="gotoChart(a.code)">看图</el-button>
     </template>
   </el-alert>
@@ -465,7 +470,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <el-table-column label="操作" width="140">
           <template #default="{ row }">
             <el-button size="small" @click="openSideChart(row.code)">看图</el-button>
-            <el-button size="small" type="primary" plain @click="gotoSell(row.code, row.name)">下单</el-button>
+            <el-button size="small" type="primary" plain
+                       @click="gotoTrade(row.code, row.name, alertSide(row.kind) === 'sell' ? 'sell' : 'buy')">下单</el-button>
           </template>
         </el-table-column>
       </el-table>

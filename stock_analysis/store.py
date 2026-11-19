@@ -138,6 +138,17 @@ def is_trading_time(now: datetime | None = None) -> bool:
     return (930 <= t <= 1130) or (1300 <= t <= 1500)
 
 
+def in_opening_window(now: datetime | None = None) -> bool:
+    """开盘 15 分钟观察期（9:30~9:45，用户 2026-11-20 规则）。
+
+    该窗口内买入冻结（下单闸门 + 买点推送压制），只观察不交易；
+    卖出/风控类信号不受限——止损必须随时可走。
+    """
+    now = now or datetime.now()
+    t = now.hour * 100 + now.minute
+    return 930 <= t < 945
+
+
 def last_trading_day(now: datetime | None = None) -> date:
     """最近一个已收盘的交易日（15:00 后算当天；有日历时跳过节假日）。"""
     now = now or datetime.now()
@@ -836,6 +847,39 @@ def load_market_ticks(code: str, start: str = "", end: str = "",
     sql += " ORDER BY ts LIMIT ?"
     args.append(max(1, int(limit)))
     return pd.read_sql_query(sql, _conn(), params=args)
+
+
+# 分钟 K 分周期保留窗口（交易日，用户 2026-11-20 定）：
+# 1 分钟找炒作风格 5 天足够；5/15/30 分钟操作与回测 30 天；60 分钟看趋势 120 天；
+# 日线全量（daily_bar 不参与清理）。
+MINUTE_RETAIN_DAYS = {"1": 5, "5": 30, "15": 30, "30": 30, "60": 120}
+
+
+def prune_minute_bars() -> dict:
+    """按周期保留窗口清理 minute_bar（保留最近 N 个有数据的交易日）。
+
+    cutoff 取「该周期现有数据的 distinct 日期降序第 N 个」——只依赖交易日历
+    有数据的日期，节假日自动跳过；DELETE 幂等可重复执行。返回各周期删除行数。
+    """
+    out = {}
+    with _conn() as c:
+        periods = [r[0] for r in c.execute(
+            "SELECT DISTINCT period FROM minute_bar").fetchall()]
+        for period in periods:
+            keep = MINUTE_RETAIN_DAYS.get(period)
+            if keep is None:
+                continue   # 未定义保留策略的周期不动（保守）
+            row = c.execute(
+                "SELECT substr(dt,1,10) FROM minute_bar WHERE period=? "
+                "GROUP BY substr(dt,1,10) ORDER BY 1 DESC LIMIT 1 OFFSET ?",
+                (period, keep - 1)).fetchone()
+            if row is None:
+                out[period] = 0   # 数据不足保留窗口，无需清理
+                continue
+            cur = c.execute("DELETE FROM minute_bar WHERE period=? AND substr(dt,1,10) < ?",
+                            (period, row[0]))
+            out[period] = cur.rowcount
+    return out
 
 
 def prune_market_tick(keep_days: int = TICK_RETAIN_DAYS) -> int:

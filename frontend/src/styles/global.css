@@ -1,6 +1,6 @@
-/* 全局布局：固定导航（用户指出的问题）+ 状态条 + 盯盘主题微调 */
+/* 全局布局：左侧导航 + 顶部状态条（用户 2026-11-19 东财动线改版）+ 盯盘主题微调 */
 html, body { margin: 0; padding: 0; height: 100%; }
-#app { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+#app { height: 100vh; display: flex; flex-direction: row; overflow: hidden; }
 
 /* 暗色调优（EP dark 基础上压暗背景、降对比噪点） */
 html.dark { --el-bg-color: #14181f; --el-bg-color-page: #0e1116;
@@ -8,13 +8,23 @@ html.dark { --el-bg-color: #14181f; --el-bg-color-page: #0e1116;
 html.dark body { background: var(--el-bg-color-page); }
 html.dark .el-card { --el-card-bg-color: #171c24; }
 
+/* 左侧导航栏 */
+.app-sidebar {
+  width: 172px; flex-shrink: 0; display: flex; flex-direction: column;
+  background: var(--el-bg-color); border-right: 1px solid var(--el-border-color-lighter);
+}
+.app-sidebar .brand { font-weight: 700; font-size: 15px; white-space: nowrap;
+  padding: 16px 14px 12px; }
+.app-sidebar .app-menu { border-right: none; flex: 1; overflow-y: auto; }
+.app-sidebar .sidebar-foot { padding: 10px 14px; border-top: 1px solid var(--el-border-color-lighter); }
+
+/* 右侧主列：顶部状态条 + 内容区 */
+.app-body { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 .app-header {
-  position: sticky; top: 0; z-index: 100;
-  display: flex; align-items: center; gap: 16px;
-  padding: 0 16px; height: 52px; flex-shrink: 0;
+  display: flex; align-items: center; gap: 12px;
+  padding: 0 16px; height: 44px; flex-shrink: 0;
   background: var(--el-bg-color); border-bottom: 1px solid var(--el-border-color-lighter);
 }
-.app-header .brand { font-weight: 700; font-size: 15px; white-space: nowrap; }
 .app-header .spacer { flex: 1; }
 
 .app-main { flex: 1; overflow: auto; padding: 12px 16px; min-height: 0; }

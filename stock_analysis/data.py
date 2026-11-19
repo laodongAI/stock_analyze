@@ -383,8 +383,21 @@ def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFra
     if use_cache and os.path.exists(path):
         df = pd.read_csv(path, parse_dates=["date"])
         return df
-    raw = retry_call(lambda: ak.stock_zh_a_hist(symbol=symbol, period="daily",
-                                            start_date=start, end_date=end, adjust="qfq"))
+    # akshare 1.20.46 把 stock_zh_a_hist 更名为 stock_zh_a_hist_em（列名未变）：
+    # 兼容新旧命名，避免钉版升级后正股日线静默失败
+    fn = getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist")
+    try:
+        raw = retry_call(lambda: fn(symbol=symbol, period="daily",
+                                    start_date=start, end_date=end, adjust="qfq"))
+    except Exception:
+        # 东财 push2 限流回退新浪源（全量返回，本地切窗口）——批量场景必需；
+        # akshare 1.20.46 已把 stock_zh_a_daily 更名为 stock_zh_a_hist_sina
+        sina = getattr(ak, "stock_zh_a_hist_sina", None) or getattr(ak, "stock_zh_a_daily")
+        prefix = "sh" if symbol.startswith(("6", "9", "5")) else \
+                 ("bj" if symbol.startswith(("4", "8")) else "sz")
+        raw = retry_call(lambda: sina(symbol=f"{prefix}{symbol}", adjust="qfq"))
+        raw = raw[(pd.to_datetime(raw["date"]) >= pd.Timestamp(start))
+                  & (pd.to_datetime(raw["date"]) <= pd.Timestamp(end))]
     df = normalize_ohlc(raw, "date")
     df.to_csv(path, index=False)
     return df

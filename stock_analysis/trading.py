@@ -718,6 +718,11 @@ class TradeManager:
             raise ValueError("代码需为6位数字")
         if ratio not in RATIO_BUTTONS:
             raise ValueError("仓位比例需为 1/4、1/3、1/2 或 1")
+        # 开盘 15 分钟观察期（用户规则 2026-11-20）：9:30~9:45 只观察不买入。
+        # 卖出/止损不受限——风控离场必须随时可走。
+        if side == OrderSide.BUY and store.in_opening_window():
+            raise ValueError("开盘15分钟观察期（9:30~9:45）禁止买入：先观察，"
+                             "待 9:45 首根15分钟K线收线后按「开盘上行观察」信号决策")
         if num is not None and (int(num) <= 0 or int(num) % LOT_SIZE != 0):
             raise ValueError("数量需为10的整数倍（转债1手10张）")
         if price is not None and not 0 < float(price) < 100000:

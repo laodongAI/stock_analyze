@@ -50,6 +50,37 @@ async function sync(target: string) {
   loadAll();
 }
 
+/** 把最近一次客户端同步的真实持仓导入止损监控（live 仓以客户端为准覆盖）。
+ *  后端带 30 分钟新鲜度闸门：数据太旧会拒绝并提示先重新同步。 */
+async function importToMonitor() {
+  try {
+    const d = await apiPost<{ ok?: boolean; msg?: string }>(
+      "/api/trade/positions/import-em", {});
+    ElMessage.success(d.msg || "已导入止损监控");
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
+}
+
+/** 一步到位：走客户端「查询→资金持仓」页 OCR 同步持仓，成功后直接导入止损监控。 */
+async function syncAndImport() {
+  syncing.value = true;
+  try {
+    const d = await apiPost<{ ok?: boolean; msg?: string }>("/api/em/sync", { target: "positions" });
+    if (d.ok === false) {
+      ElMessage.error(d.msg || "同步失败");
+      syncing.value = false;
+      return;
+    }
+    const imp = await apiPost<{ ok?: boolean; msg?: string }>("/api/trade/positions/import-em", {});
+    ElMessage.success(`${d.msg || "持仓已同步"}；${imp.msg || "已导入止损监控"}`);
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
+  syncing.value = false;
+  loadAll();
+}
+
 async function clientAction(name: "launch" | "open-trade" | "login-trade" | "dismiss-popups") {
   try {
     const d = await apiPost<{ ok?: boolean; msg?: string }>(`/api/client/${name}`);
@@ -138,10 +169,12 @@ onMounted(() => {
       <el-card shadow="never">
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px">
           <el-button size="small" :loading="syncing" @click="sync('all')">一键同步</el-button>
+          <el-button size="small" type="primary" :loading="syncing" @click="syncAndImport">同步持仓并导入监控</el-button>
           <el-button size="small" @click="sync('positions')">持仓</el-button>
           <el-button size="small" @click="sync('account')">资金</el-button>
           <el-button size="small" @click="sync('orders')">委托</el-button>
           <el-button size="small" @click="sync('deals')">成交</el-button>
+          <el-button size="small" type="primary" plain @click="importToMonitor">导入止损监控</el-button>
           <span v-if="(status?.stale_seconds ?? 0) > 1800" class="err">数据已超过 30 分钟未更新</span>
         </div>
         <el-table :data="positions" size="small" max-height="220">

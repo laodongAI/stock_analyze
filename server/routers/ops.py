@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """系统运维路由（自 ops_api.py 平移）：/api/ops/* 7 端点。仅本机使用。"""
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Body, Query, Request
 
 from ..responses import err
 from stock_analysis import docstore, ops, store, indicator_cache, incremental_indicators, market_sync, performance
+from stock_analysis import data_audit
 from stock_analysis.log import get_logger
 
 log = get_logger("api.ops")
@@ -183,3 +184,38 @@ async def ingest_frontend_performance(request: Request):
     except Exception as exc:
         log.warning("接收前端性能样本失败：%s", exc)
         return err("前端性能样本格式无效")
+
+
+# ---------------- 数据完整性审查与缺口回补（用户 2026-11-20） ----------------
+
+@bp.get("/api/data/audit")
+def data_audit_view():
+    """全量数据覆盖审计：分钟K覆盖矩阵/缺口日/快照与日频类状态。"""
+    try:
+        return data_audit.audit_all()
+    except Exception as exc:
+        log.exception("数据审计失败")
+        return err(str(exc))
+
+
+@bp.post("/api/data/backfill")
+def data_backfill(body: dict = Body(default={})):
+    """启动缺口回补（单飞）：body.key = bond_5min / stock_5min / index_5min。"""
+    key = str(body.get("key", "")).strip()
+    try:
+        return data_audit.start_backfill(key)
+    except ValueError as e:
+        return err(str(e))
+    except Exception as exc:
+        log.exception("启动回补失败")
+        return err(str(exc))
+
+
+@bp.get("/api/data/backfill/status")
+def data_backfill_status():
+    return data_audit.backfill_status()
+
+
+@bp.post("/api/data/backfill/stop")
+def data_backfill_stop():
+    return data_audit.stop_backfill()

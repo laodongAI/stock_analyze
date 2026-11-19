@@ -7,8 +7,11 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { apiDelete, apiGet, apiPost } from "@/api/http";
 import type { TradePosition, TradeStatus } from "@/api/types";
 import { usePolling } from "@/composables/usePolling";
+import { useMarketStore } from "@/stores/market";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
+
+const market = useMarketStore();
 
 const route = useRoute();
 const status = ref<TradeStatus | null>(null);
@@ -118,7 +121,10 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
     const d = await apiPost<{ msg: string; ok?: boolean }>("/api/trade/order",
       { side, code: targetCode, ratio: ratio.value, confirm: true,
         ...(estimatedPrice != null ? { price: estimatedPrice } : {}) });
-    ElMessage.success(d.msg || "已提交");
+    // 委托确认≠成交，成本/数量以客户端为准：引导对账，否则新仓进不了止损监控
+    const reconcile = live && side === "buy"
+      ? "；若已成交，请到「持仓同步」页同步持仓并导入止损监控" : "";
+    ElMessage.success((d.msg || "已提交") + reconcile);
   } catch (e) {
     ElMessage.error((e as Error).message);
   }
@@ -131,6 +137,19 @@ async function delPos(p: TradePosition) {
   if (!(await ElMessageBox.confirm(`删除${p.mode === "live" ? "实盘" : "模拟"}持仓 ${p.code}？（仅删除对应模式的本地登记，不影响真实账户）`)
       .then(() => true).catch(() => false))) return;
   await apiDelete(`/api/trade/positions/${p.code}?mode=${p.mode}`);
+  loadPositions();
+}
+
+/** 从「持仓同步」页最近一次客户端同步导入真实持仓（live 以客户端为准覆盖）。
+ *  这是止损监控唯一真实持仓来源：没有它监控表只会停留在陈旧登记。 */
+async function importEmPositions() {
+  try {
+    const d = await apiPost<{ ok?: boolean; msg?: string }>(
+      "/api/trade/positions/import-em", {});
+    ElMessage.success(d.msg || "已导入");
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
   loadPositions();
 }
 
@@ -155,8 +174,13 @@ onMounted(() => {
     // 卖出直达（止损「立即卖出」/图表浮层「卖出」）：提示补选仓位比例——防误全仓仍需显式选
     if (route.query.action === "sell") {
       ElMessage.info(`已预填卖出目标 ${code.value} ${pickedName.value}：选择仓位比例后点「卖出」`);
+    } else if (route.query.action === "buy") {
+      ElMessage.info(`已预填买入目标 ${code.value} ${pickedName.value}：确认仓位比例后点「买入」`);
     }
   }
+  // 全市场列表是选券搜索的数据源：直进交易页（预警流/止损条带下单直达）时
+  // 没有任何页面加载过它，搜索下拉为空、预填回显也映射不出名称
+  market.loadBonds().catch(() => { /* 行情列表不可用时仍可手工输码下单 */ });
   loadStatus(); loadPositions(); loadOrders();
   usePolling(() => loadStatus(), 5000).start();
   usePolling(() => loadPositions(), 5000).start();
@@ -203,7 +227,10 @@ onMounted(() => {
     </div>
   </el-card>
 
-  <h3>持仓（live + paper）</h3>
+  <h3>持仓（live + paper）
+    <el-button size="small" type="primary" plain style="margin-left:8px"
+               @click="importEmPositions">从持仓同步导入</el-button>
+  </h3>
   <el-alert v-if="positionsError" type="warning" :closable="false"
             :title="`持仓数据刷新失败：${positionsError}。当前保留的是上次成功读取的数据，请勿据此直接下单。`"
             style="margin-bottom:8px" />

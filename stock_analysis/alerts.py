@@ -15,7 +15,7 @@ import time
 import traceback
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
 
@@ -180,9 +180,15 @@ class AlertEngine:
                     self._seen[tuple(json.loads(key_json))] = ts
                 except Exception:
                     continue
+            # 恢复展示记录同样限 24 小时：前端口径「日线/联动类保留一天」，止损等
+            # 安全类只在会话内不过期；跨重启的更旧记录不该复活成横幅/预警流条目
+            # （否则每次重启都会把历史止损快照整批拉回首屏）。
+            show_horizon = (datetime.now() - timedelta(hours=24)).strftime(
+                "%Y-%m-%d %H:%M:%S")
             recent = conn.execute(
                 "SELECT pushed_at, code, name, kind, detail FROM recent_alert "
-                "ORDER BY id DESC LIMIT 200").fetchall()
+                "WHERE pushed_at >= ? ORDER BY id DESC LIMIT 200",
+                (show_horizon,)).fetchall()
             for pushed_at, code, name, kind, detail in reversed(recent):
                 self.alerts.append({"time": (pushed_at or "")[-8:], "ts": pushed_at,
                                     "code": code, "name": name, "kind": kind,
@@ -311,6 +317,49 @@ class AlertEngine:
         self._persist_push(key, now, record, dedup_extra)
         docstore.insert_alert(dict(record, ts=datetime.now().isoformat(timespec="seconds")))
 
+    def _opening_watch(self, code, name, df, comp, found):
+        """开盘 15 分钟观察评估（用户 2026-11-20 规则）。
+
+        9:45 首根 15 分钟 K 收线后评估「上行可能」，满足全部条件推观察预警
+        （dedup_extra=当天日期，每券每天最多一条）：
+          1. 首根 15 分钟 K 收红柱（收>开）；
+          2. 盘中有下探后收回（最低<开盘，收盘站稳开盘上方）；
+          3. 15 分钟 MACD 柱 > 0（红区）；
+          4. 正股当日涨幅 > 0。
+        显式排除冲高回落：从开盘起的冲高回吐过半不推；
+        跌破开盘价（收阴）与 MACD 绿区与正向条件互斥，天然排除。
+        """
+        now = datetime.now()
+        t = now.hour * 100 + now.minute
+        if not (945 <= t < 1000):
+            return
+        s_chg = (comp or {}).get("stock_chg")
+        try:
+            if s_chg is None or pd.isna(s_chg) or float(s_chg) <= 0:
+                return
+            day_df = df[df["date"].dt.date == now.date()] if "date" in df.columns else df.iloc[0:0]
+            if day_df.empty:
+                return
+            bar = day_df.iloc[0]
+            o, c, h, l = (float(bar[k]) for k in ("open", "close", "high", "low"))
+            if not (c > o and l < o and h > o):
+                return
+            if c < (h + o) / 2:   # 冲高回落：冲高部分回吐过半
+                return
+            from .indicators import macd
+            hist = macd(df["close"])["hist"]
+            if hist.empty or not (float(hist.iloc[-1]) > 0):
+                return
+        except Exception:
+            return   # 观察信号尽力而为，任何字段异常都不应打断正常扫描
+        dip = (o - l) / o * 100
+        retrace = (h - c) / (h - o) * 100
+        found.append((code, name, "开盘上行观察",
+                      f"首根15分钟K 开{o:.2f} 收{c:.2f} 低{l:.2f}"
+                      f"（下探{dip:.1f}%后收复） MACD红柱 正股{float(s_chg):+.2f}%"
+                      f" 冲高回吐{retrace:.0f}%",
+                      now.strftime("%Y-%m-%d")))
+
     def _scan_bond(self, row, comp_map, idx_daily=None):
         """扫描单只转债。
 
@@ -345,6 +394,7 @@ class AlertEngine:
                 if bool(last.get("turn_dn", False)):
                     found.append((code, name, "高位拐点",
                                   f"现价{row['trade']:.2f} MACD柱峰顶翻转+KDJ高位死叉+RSI回落 考虑减仓", ""))
+                self._opening_watch(code, name, df, comp_map.get(code), found)
                 # 盘中形态与坎位是「时点信号」，收盘后再推等于把几小时前的旧事当新预警，
                 # 会刷屏并掩盖真正的新信号；复盘需要时由图表页直接调用这两个函数
                 if trading:

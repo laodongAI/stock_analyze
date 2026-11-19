@@ -40,7 +40,61 @@ def _bond_symbol(code: str) -> str:
 def _local_comparison() -> pd.DataFrame:
     """本地比价表沉淀（盘外/失败时用，不走网络）。"""
     df, _ = store.load_snapshot("bond_comparison")
+    # 旧快照可能是 int64 代码（修复 2026-11-19 前落盘的）：读出时统一归一
+    if not df.empty and df["code"].dtype != object:
+        df["code"] = df["code"].astype(str)
     return df
+
+
+SNAPSHOT_STALE_SEC = 24 * 3600   # 快照超过 24h = 当日收盘没采到（如服务盘中没开机）
+
+
+def _fetch_sina_spot_df() -> pd.DataFrame:
+    """新浪转债全表现价（盘后可用；东财列表接口盘后常被拒，见 2026-11-19 实测）。"""
+    df = retry_call(_ak_bond_api("bond_cb_realtime_sina", "bond_zh_hs_cov_spot"))
+    df = df[df["symbol"].str.match(r"^(sh11|sz12)")].copy()
+    out = pd.DataFrame({
+        "code": df["symbol"].str[2:].astype(str),
+        "name": df["name"].astype(str),
+        "price": pd.to_numeric(df["trade"], errors="coerce"),
+        "chg_pct": pd.to_numeric(df["changepercent"], errors="coerce"),
+        "open": pd.to_numeric(df["open"], errors="coerce"),
+        "high": pd.to_numeric(df["high"], errors="coerce"),
+        "low": pd.to_numeric(df["low"], errors="coerce"),
+        "volume": pd.to_numeric(df["volume"], errors="coerce"),
+        "amount": pd.to_numeric(df["amount"], errors="coerce"),
+    })
+    return out[out["price"] > 0].reset_index(drop=True)
+
+
+def _freshen_if_stale(local: pd.DataFrame) -> pd.DataFrame:
+    """盘后兜底：比价快照过旧（当日收盘没采到）时用新浪收盘价刷新价格列。
+
+    只刷 price/chg_pct——溢价率/转股价值/正股行情等字段盘后不变，沿用旧值；
+    新浪也失败时原样返回旧快照（绝不抛错阻断调用方）。成功则回写快照，
+    snapshot_age 归零，同批次后续读者直接走快照不再重复拉新浪。
+    """
+    global _last_good_comp, _last_good_comp_at
+    try:
+        age = store.snapshot_age("bond_comparison")
+        if age is not None and age < SNAPSHOT_STALE_SEC:
+            return local
+        fresh = _fetch_sina_spot_df()
+        if fresh.empty:
+            return local
+        merged = local.drop(columns=["price", "chg_pct"]).merge(
+            fresh[["code", "price", "chg_pct"]], on="code", how="left")
+        # 新浪漏掉的券（停牌等）保留旧价
+        merged["price"] = merged["price"].fillna(local["price"])
+        merged["chg_pct"] = merged["chg_pct"].fillna(local["chg_pct"])
+        _last_good_comp, _last_good_comp_at = merged, time.monotonic()
+        store.save_snapshot("bond_comparison", merged)
+        log.info("盘后兜底：比价表已用新浪收盘价刷新（%d 行，价格覆盖 %d）",
+                 len(merged), int(merged["price"].notna().sum()))
+        return merged
+    except Exception as exc:
+        log.warning("新浪收盘价兜底失败，沿用本地快照：%s", exc)
+        return local
 
 
 def _spot_from_comparison(comp: pd.DataFrame) -> pd.DataFrame:
@@ -145,7 +199,7 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
     def _fetch():
         global _last_good_comp, _last_good_comp_at, _comp_net_ok_at
         if not is_trading_time() and not force:
-            local = _local_comparison()
+            local = _freshen_if_stale(_local_comparison())
             if not local.empty:
                 return local
         # 7 页相互独立 → 并行抓取（性能优化 2026-11-16）：串行 7 页在劣化网络上
@@ -173,6 +227,10 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
             "f229": "stock_price", "f230": "stock_chg", "f232": "stock_code",
             "f234": "stock_name", "f235": "convert_price",
             "f236": "convert_value", "f237": "premium"})
+        # 代码统一字符串：纯数字代码会被 pandas 推成 int64，而所有查找方
+        # （_bond_price/止损监控/velocity）都拿 SQLite/API 的字符串代码比对，
+        # 类型失配会让 == 与 in 永远落空（2026-11-19 持仓现价全 "-" 根因）
+        df["code"] = df["code"].astype(str)
         for c in ["price", "chg_pct", "volume", "amount", "high", "low", "open",
                   "stock_price", "stock_chg", "convert_price", "convert_value", "premium"]:
             df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -193,7 +251,7 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
                 log.warning("比价表抓取失败，回退 %.0f 分钟前的成功副本：%s",
                             (_time.monotonic() - _last_good_comp_at) / 60, exc)
                 return _last_good_comp
-            local = _local_comparison()
+            local = _freshen_if_stale(_local_comparison())
             if not local.empty:
                 log.warning("比价表抓取失败且无进程内副本，回退本地快照：%s", exc)
                 return local

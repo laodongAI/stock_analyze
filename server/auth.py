@@ -9,7 +9,8 @@ import secrets
 from pathlib import Path
 
 _AUTH_COOKIE = "sa_auth"
-_SENSITIVE_PREFIXES = ("/api/em/", "/api/trade/", "/api/ops/", "/api/client/", "/api/selfopt")
+_SENSITIVE_PREFIXES = ("/api/em/", "/api/trade/", "/api/ops/", "/api/client/",
+                       "/api/selfopt", "/api/data/")
 _COOKIE_MAX_AGE = 7 * 86400
 
 

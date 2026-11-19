@@ -13,6 +13,7 @@ const SELL_KINDS = [
 const BUY_KINDS = [
   "放量突破", "底部拐点", "买入信号", "筑底", "滞跌背离", "补涨预期", "股债共振",
   "开盘上穿", "开盘冲高", "午盘冲高", "尾盘拉升", "日线放量破前高", "15坎向上变", "T+0买点",
+  "开盘上行观察",
 ];
 
 /** 预警方向：按 kind 关键字匹配（含「止损」的已由预警中心置顶红条带，此处兜底归卖出侧）。 */
@@ -69,4 +70,21 @@ export function alertAgeMinutes(a: { ts?: string; time: string }): number | null
 export function alertAlive(a: { ts?: string; time: string; kind: string }): boolean {
   const age = alertAgeMinutes(a);
   return age == null ? true : age <= alertTtlMinutes(a.kind);
+}
+
+function tsValue(ts?: string): number {
+  if (!ts) return 0;
+  const t = new Date(ts).getTime();
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/** 止损条带按债去重：止损条件持续满足时后端每 30 分钟重提一次（设计如此），
+ *  条带只反映当前状态，每债保留 ts 最新的一条快照，避免同一转债堆多条横幅。 */
+export function latestAlertPerCode<T extends { code: string; ts?: string }>(rows: T[]): T[] {
+  const latest = new Map<string, T>();
+  for (const a of rows) {
+    const prev = latest.get(a.code);
+    if (!prev || tsValue(a.ts) > tsValue(prev.ts)) latest.set(a.code, a);
+  }
+  return [...latest.values()];
 }
