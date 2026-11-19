@@ -27,15 +27,16 @@ def test_ulist_diagnostics_compares_parameter_matrix_and_preserves_raw_values(mo
     monkeypatch.setattr("stock_analysis.http.http_get", fake_get)
     result = diagnose_eastmoney_ulist_fields(["0.123001", "1.110001"], timeout=1)
 
-    assert len(calls) == 8
+    ulist_calls = [call for call in calls if call[0].endswith("/api/qt/ulist/get")]
+    assert len(ulist_calls) == 8
     assert len(result["results"]) == 8
     assert all(row["ok"] and row["records"] == 2 for row in result["results"])
-    assert {params["invt"] for _, params, _ in calls} == {"2", "3"}
+    assert {params["invt"] for _, params, _ in ulist_calls} == {"2", "3"}
     assert {params["fltt"] for _, params, _ in calls} == {"1", "2"}
     assert {params["ut"] for _, params, _ in calls} == {
         "bd1d9ddb04089700cf9c27f6f7426281", "fa5fd1943c7b386f172d6893dbfba10b"
     }
-    assert all(params["pz"] == "2" and params["pi"] == "0" for _, params, _ in calls)
+    assert all(params["pz"] == "2" and params["pi"] == "0" for _, params, _ in ulist_calls)
     assert all("cb" not in params and "wbp2u" not in params and "_" not in params
                for _, params, _ in calls)
     first = result["results"][0]
