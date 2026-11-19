@@ -58,6 +58,19 @@ function changeStatus(value: string) {
   status.value = value;
   void search(keyword.value);
 }
+async function selectAllCurrentPool() {
+  loading.value = true;
+  try {
+    const result = await apiGet<{ codes: string[]; total: number }>(
+      "/api/backtest/universe/codes?status=" + encodeURIComponent(status.value),
+    );
+    selected.value = [...new Set([...selected.value, ...(result.codes || [])])];
+  } catch {
+    // 保留已有选择，避免网络失败时清空。
+  } finally {
+    loading.value = false;
+  }
+}
 
 onMounted(() => { void search(""); });
 </script>
@@ -100,7 +113,10 @@ onMounted(() => { void search(""); });
         <el-radio-button value="delisted">已退市</el-radio-button>
         <el-radio-button value="all">全部档案</el-radio-button>
       </el-radio-group>
-      <span>已选 {{ selected.length }} 只</span>
+      <div style="display:flex; align-items:center; gap:8px">
+        <el-button size="small" text :loading="loading" @click="selectAllCurrentPool">全选当前档案池</el-button>
+        <span>已选 {{ selected.length }} 只</span>
+      </div>
     </div>
   </div>
 </template>

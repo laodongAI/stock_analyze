@@ -295,6 +295,19 @@ def backtest_universe(
         return err("回测标的档案检索失败，详情见服务端日志", 500)
 
 
+
+@bp.get("/api/backtest/universe/codes")
+def backtest_universe_codes(status: str = Query(default="active")):
+    """返回完整档案代码列表，用于全选当前筛选池；不触发行情请求。"""
+    try:
+        return {"ok": True, **store.list_backtest_universe_codes(status)}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("读取回测标的池代码失败")
+        return err("读取回测标的池代码失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/bond_sectors")
 def bond_sectors():
     """行业板块下拉（全市场表过滤）：从 stock_industry.json 聚合去重，

@@ -270,15 +270,22 @@ def backtest_universe_coverage_range(
 @bp.post("/api/backtest_portfolio")
 def backtest_portfolio(body: dict = Body(...)):
     try:
-        codes = [c.strip() for c in str(body.get("codes", "")).replace("，", ",").split(",") if c.strip()]
-        if not 2 <= len(codes) <= 20:
-            return err("请输入2~20个转债代码，逗号分隔")
-        bad = [c for c in codes if not _CODE_RE.match(c)]
-        if bad:
-            return err(f"代码必须是6位数字：{'、'.join(bad)}")
+        raw_codes = body.get("codes", "")
+        if isinstance(raw_codes, (list, tuple)):
+            codes = [str(c).strip() for c in raw_codes if str(c).strip()]
+        else:
+            codes = [c.strip() for c in str(raw_codes).replace("，", ",").split(",") if c.strip()]
+        codes = list(dict.fromkeys(codes))
         period = body.get("period", "daily")
         if period not in QUAD_PERIODS:
             return err(f"不支持的周期 {period}")
+        max_codes = 1000 if period in ("daily", "weekly") else 20
+        if not 2 <= len(codes) <= max_codes:
+            limit_text = "2~1000" if max_codes == 1000 else "2~20"
+            return err(f"{period} 周期组合回测需选择 {limit_text} 个转债")
+        bad = [c for c in codes if not _CODE_RE.match(c)]
+        if bad:
+            return err(f"代码必须是6位数字：{'、'.join(bad)}")
         base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
         stop_loss = float(body.get("stop_loss", base.stop_loss))
         if 1 <= stop_loss <= 50:
@@ -301,19 +308,35 @@ def backtest_portfolio(body: dict = Body(...)):
         cash = float(body.get("cash", 100000))
         if not 1000 <= cash <= 100_000_000:
             return err("回测资金需在 1000~1亿元之间")
-        dfs, skipped = {}, []
-        for code in codes:
+        dfs, skipped, skipped_details = {}, [], []
+        # 全市场日线只进行有界并发加载；分钟线仍限制在20只以内。
+        from concurrent.futures import ThreadPoolExecutor
+        def _load_bond(code):
             try:
-                df = fetch_bond_kline(code, period)
-                if len(df) < 60:
-                    skipped.append(code)
-                    continue
-                dfs[code] = df
+                frame = fetch_bond_kline(code, period)
+                if frame is None or len(frame) < 60:
+                    return code, None, "有效历史不足60根"
+                return code, frame, None
             except Exception as exc:
-                log.warning("组合回测：%s %s 数据获取失败，已跳过：%s", code, period, exc)
+                return code, None, f"{type(exc).__name__}: {str(exc)[:160]}"
+        with ThreadPoolExecutor(max_workers=min(8, len(codes)),
+                                thread_name_prefix="portfolio-data") as executor:
+            loaded = list(executor.map(_load_bond, codes))
+        for code, frame, reason in loaded:
+            if frame is None:
                 skipped.append(code)
+                skipped_details.append({"code": code, "reason": reason})
+            else:
+                dfs[code] = frame
         if len(dfs) < 2:
             return err(f"有效数据不足2只（跳过：{','.join(skipped)}）")
+        total_bars = sum(len(frame) for frame in dfs.values())
+        max_total_bars = 1_200_000 if period in ("daily", "weekly") else 300_000
+        if total_bars > max_total_bars:
+            return err(
+                f"本次数据规模为 {total_bars:,} 根，超过 {max_total_bars:,} 根安全上限；"
+                "请缩小标的池或使用日线周期，避免回测占用过多内存"
+            )
         sh = fetch_index_daily("000001")
         cyb = fetch_index_daily("399006")
         bpy = 52 if period == "weekly" else (252 if period == "daily" else BARS_PER_YEAR_MIN[period])
@@ -344,6 +367,10 @@ def backtest_portfolio(body: dict = Body(...)):
             for c in ["entry_time", "exit_time"]:
                 t[c] = str(t[c])
         out["skipped"] = skipped
+        out["skipped_details"] = skipped_details
+        out["requested_codes"] = len(codes)
+        out["loaded_codes"] = len(dfs)
+        out["total_bars"] = total_bars
         return out
     except ValueError as exc:
         return err(f"回测参数不合法：{exc}")

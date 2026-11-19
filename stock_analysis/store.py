@@ -943,6 +943,35 @@ def bond_daily_coverage_range(start_date: str, end_date: str,
         "unknown_codes": unknown, "items": items,
     }
 
+
+def list_backtest_universe_codes(status: str = "active") -> dict:
+    """返回回测标的池完整代码列表，供全选/批量回测使用。"""
+    status = (status or "active").strip().lower()
+    if status not in ("active", "delisted", "all"):
+        raise ValueError("标的状态仅支持 active、delisted、all")
+    status_clause = "" if status == "all" else "WHERE status = ?"
+    params = () if status == "all" else (status,)
+    sql = """
+      WITH bond_rows AS (
+        SELECT p.code,COALESCE(NULLIF(p.name,''),u.name) AS name,p.status
+          FROM bond_profile p LEFT JOIN universe u ON u.code=p.code
+        UNION ALL
+        SELECT u.code,u.name,'active' FROM universe u
+          LEFT JOIN bond_profile p ON p.code=u.code WHERE p.code IS NULL
+      )
+      SELECT code,name,status FROM bond_rows
+    """
+    rows = _conn().execute(
+        sql + " " + status_clause + " ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,code",
+        params,
+    ).fetchall()
+    return {
+        "status": status, "total": len(rows),
+        "codes": [str(row[0]) for row in rows],
+        "rows": [{"code": str(row[0]), "name": row[1], "status": row[2]} for row in rows],
+    }
+
+
 def search_bond_profiles(q: str = "", status: str = "active",
                          page: int = 1, page_size: int = 50) -> dict:
     """分页检索完整可转债档案；同时补入尚未进入档案同步表的当前 universe 标的。
