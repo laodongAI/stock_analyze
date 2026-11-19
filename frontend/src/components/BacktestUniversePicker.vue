@@ -157,6 +157,7 @@ async function deleteSelectedPool() {
   try {
     await apiPost("/api/backtest/universe/pools/" + encodeURIComponent(selectedPoolId.value) + "/delete", {});
     selectedPoolId.value = "";
+    emit("pool-change", null);
     await loadSavedPools();
     ElMessage.success("已删除标的池");
   } catch (error) {
@@ -275,8 +276,8 @@ onMounted(() => { void search(""); void loadSavedPools(); });
         <div class="dynamic-range-grid">
           <div v-for="item in [
             {key:'price',label:'价格',min:'priceMin',max:'priceMax',step:0.01},
-            {key:'premium',label:'转股溢价率(%)',min:'premiumMin',max:'premiumMax',step:0.1},
-            {key:'amount',label:'成交额',min:'amountMin',max:'amountMax',step:100000},
+            {key:'premium',label:'转股溢价率（接口原值）',min:'premiumMin',max:'premiumMax',step:0.1},
+            {key:'amount',label:'成交额（接口原值）',min:'amountMin',max:'amountMax',step:100000},
             {key:'remaining',label:'剩余期限(天)',min:'remainingMin',max:'remainingMax',step:1},
             {key:'scale',label:'发行规模',min:'scaleMin',max:'scaleMax',step:1}
           ]" :key="item.key" class="dynamic-range-item">

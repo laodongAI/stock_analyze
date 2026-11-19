@@ -14,6 +14,7 @@ def _seed_dynamic_pool_rows():
                 ("110001","样本甲","active","2020-01-01",None,"2028-01-01","AAA",10.0),
                 ("110002","样本乙","active","2020-01-01",None,"2027-01-01","AA+",20.0),
                 ("110003","样本丙","delisted","2019-01-01","2025-01-01","2029-01-01","AAA",30.0),
+                ("110004","历史在市样本","delisted","2020-01-01","2026-11-20","2029-01-01","AAA",15.0),
             ],
         )
         conn.execute(
@@ -22,6 +23,9 @@ def _seed_dynamic_pool_rows():
         conn.execute(
             "INSERT OR REPLACE INTO daily_bar(asset,code,date,open,high,low,close,volume) "
             "VALUES('bond','110002','2026-11-18',120,122,119,121,1000)")
+        conn.execute(
+            "INSERT OR REPLACE INTO daily_bar(asset,code,date,open,high,low,close,volume) "
+            "VALUES('bond','110004','2026-11-18',100,102,99,100,1000)")
         conn.executemany(
             """INSERT OR REPLACE INTO market_tick
                (ts,code,name,price,amount,premium)
@@ -29,6 +33,7 @@ def _seed_dynamic_pool_rows():
             [
                 ("2026-11-18 14:59:50","110001","样本甲",101,5000000,15.0),
                 ("2026-11-18 14:59:50","110002","样本乙",121,9000000,35.0),
+                ("2026-11-18 14:59:50","110004","历史在市样本",100,2000000,10.0),
                 # 未来日期行情不得污染 11-18 的动态池判断
                 ("2026-11-19 10:00:00","110001","样本甲",130,90000000,1.0),
             ],
@@ -45,9 +50,11 @@ def test_dynamic_pool_evaluates_same_day_market_and_profile_conditions():
         "remaining_days": {"min": 300},
     })
     result = store.evaluate_dynamic_backtest_universe(pool["id"], "2026-11-18")
-    assert result["codes"] == ["110001"]
+    assert result["codes"] == ["110001", "110004"]
     assert result["metrics"]["110001"]["market_as_of"] == "2026-11-18 14:59:50"
     assert result["metrics"]["110001"]["price"] == 101
+    # 该债后来退市，但在 2026-11-18 仍处于上市期，必须保留在历史成员池。
+    assert result["metrics"]["110004"]["rating"] == "AAA"
 
 
 def test_dynamic_pool_persists_snapshot_and_historical_read_does_not_recompute():
