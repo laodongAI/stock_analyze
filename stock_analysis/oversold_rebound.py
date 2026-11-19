@@ -117,16 +117,22 @@ def build_oversold_rebound_signals(bars: pd.DataFrame, index_daily: pd.DataFrame
 
 def run_oversold_rebound_backtest(bars: pd.DataFrame, index_daily: pd.DataFrame,
                                   code: str, cash: float = 100000.0,
-                                  params: dict | None = None) -> dict:
+                                  params: dict | None = None,
+                                  cost_multiplier: float = 1.0) -> dict:
     signals = build_oversold_rebound_signals(bars, index_daily, params)
     cfg = signals["config"]
     stop = float(cfg["stop_loss"])
     position_fraction = min(float(cfg["max_position_pct"]), float(cfg["risk_budget_pct"]) / stop)
     fractions = signals["position_frac"] * position_fraction
+    if not math.isfinite(float(cost_multiplier)) or not 1.0 <= float(cost_multiplier) <= 3.0:
+        raise ValueError("成本压力倍数必须在1~3之间")
+    cost_model = __import__("dataclasses").replace(
+        BOND_COST, commission=BOND_COST.commission * float(cost_multiplier),
+        slippage=BOND_COST.slippage * float(cost_multiplier))
     execution = __import__("dataclasses").replace(
         BOND_MINUTE_PARAMS, stop_loss=stop, take_profit=float(cfg["take_profit"]))
     result = run_backtest(
-        signals["bars"], str(code), execution, cost=BOND_COST, initial_cash=float(cash),
+        signals["bars"], str(code), execution, cost=cost_model, initial_cash=float(cash),
         bars_per_year=48 * 242, exit_sig=signals["exit_sig"],
         max_hold_bars=int(cfg["max_hold_bars"]), intraday_only=False,
         failure_exit_bars=int(cfg["failure_exit_bars"]),
@@ -150,7 +156,80 @@ def run_oversold_rebound_backtest(bars: pd.DataFrame, index_daily: pd.DataFrame,
         "execution": {"timeframe": "15m", "signal_confirmation": "15分钟bar收盘确认",
             "entry_fill": "下一根可执行bar开盘价加买入滑点",
             "protective_stop": "bar内触发；跳空穿越按开盘价，其他情况按止损价，计入卖出滑点",
-            "max_hold_bars": int(cfg["max_hold_bars"]), "cost_model": "BOND_COST",
+            "max_hold_bars": int(cfg["max_hold_bars"]), "cost_model": "BOND_COST x " + str(float(cost_multiplier)),
             "partial_fills": "未建模；成交量单位确认后再实现"},
         "summary": signals["summary"],
         "note": "指数环境仅使用前一交易日已收盘数据；缺失指数历史时拒绝回测。"}
+
+
+def run_oversold_rebound_cost_stress(bars: pd.DataFrame, index_daily: pd.DataFrame,
+                                     code: str, cash: float = 100000.0,
+                                     params: dict | None = None,
+                                     multipliers: tuple[float, ...] = (1.0, 1.5, 2.0)) -> dict:
+    """固定信号与参数，仅放大佣金/滑点，评估成本敏感性。"""
+    scenarios = []
+    for multiplier in multipliers:
+        result = run_oversold_rebound_backtest(bars, index_daily, code,
+            cash=cash, params=params, cost_multiplier=float(multiplier))
+        scenarios.append({"cost_multiplier": float(multiplier),
+            "commission": BOND_COST.commission * float(multiplier),
+            "slippage": BOND_COST.slippage * float(multiplier),
+            "metrics": result["metrics"], "trades": len(result["trades"])})
+    return {"strategy": "oversold_rebound_v1", "code": str(code),
+        "scenarios": scenarios,
+        "note": "各场景使用相同信号、标的与参数，只放大佣金和滑点；不是样本外验证。"}
+
+
+def run_oversold_rebound_walk_forward(bars: pd.DataFrame, index_daily: pd.DataFrame,
+                                      code: str, cash: float = 100000.0,
+                                      params: dict | None = None,
+                                      n_splits: int = 3,
+                                      initial_history_ratio: float = 0.5) -> dict:
+    """冻结规则的滚动样本外验证；每折只执行测试区间。"""
+    if not 2 <= int(n_splits) <= 6:
+        raise ValueError("样本外窗口数必须在2~6之间")
+    if not 0.3 <= float(initial_history_ratio) <= 0.8:
+        raise ValueError("初始历史占比必须在0.3~0.8之间")
+    signals = build_oversold_rebound_signals(bars, index_daily, params)
+    total = len(signals["bars"])
+    first_test = int(total * float(initial_history_ratio))
+    remaining = total - first_test
+    if remaining < int(n_splits) * 20:
+        raise ValueError("样本外数据不足，每个验证窗口至少需要20根bar")
+    cfg = signals["config"]
+    stop = float(cfg["stop_loss"])
+    position_fraction = min(float(cfg["max_position_pct"]), float(cfg["risk_budget_pct"]) / stop)
+    execution = __import__("dataclasses").replace(
+        BOND_MINUTE_PARAMS, stop_loss=stop, take_profit=float(cfg["take_profit"]))
+    folds = []
+    for fold in range(int(n_splits)):
+        start = first_test + remaining * fold // int(n_splits)
+        end = first_test + remaining * (fold + 1) // int(n_splits)
+        frame = signals["bars"].iloc[start:end].copy().reset_index(drop=True)
+        frame["entry"] = signals["entry"].iloc[start:end].reset_index(drop=True)
+        fractions = signals["position_frac"].iloc[start:end].reset_index(drop=True) * position_fraction
+        result = run_backtest(frame, str(code), execution, cost=BOND_COST,
+            initial_cash=float(cash), bars_per_year=48 * 242,
+            exit_sig=signals["exit_sig"].iloc[start:end].reset_index(drop=True),
+            max_hold_bars=int(cfg["max_hold_bars"]), intraday_only=False,
+            failure_exit_bars=int(cfg["failure_exit_bars"]),
+            trail_activate=float(cfg["trail_activate"]),
+            trail_dd=float(cfg["trail_drawdown"]), position_frac=fractions,
+            intrabar_stop=True)
+        folds.append({"fold": fold + 1, "test_start": str(frame["datetime"].iloc[0]),
+            "test_end": str(frame["datetime"].iloc[-1]), "metrics": result.metrics,
+            "trades": int(result.metrics.get("trades", 0))})
+    returns = [float(x["metrics"]["total_return"]) for x in folds]
+    drawdowns = [float(x["metrics"]["max_drawdown"]) for x in folds]
+    return {"strategy": "oversold_rebound_v1",
+        "validation": {"method": "frozen_rule_rolling_out_of_sample",
+            "initial_history_ratio": float(initial_history_ratio),
+            "total_folds": int(n_splits), "completed_folds": len(folds),
+            "positive_folds": sum(x > 0 for x in returns),
+            "positive_fold_ratio": sum(x > 0 for x in returns) / len(returns) if returns else None,
+            "mean_fold_return": float(np.mean(returns)) if returns else None,
+            "worst_fold_return": min(returns) if returns else None,
+            "mean_fold_max_drawdown": float(np.mean(drawdowns)) if drawdowns else None,
+            "worst_fold_max_drawdown": min(drawdowns) if drawdowns else None},
+        "folds": folds,
+        "note": "规则在测试折中保持冻结；指标预热使用测试区间之前的历史bar，不使用未来bar。"}

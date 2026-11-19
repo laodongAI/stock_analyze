@@ -861,6 +861,41 @@ const oversoldRiskBudget = ref(0.5);
 const oversoldMaxPosition = ref(20);
 const oversoldMaxHold = ref(16);
 const oversoldResult = ref<any>(null);
+const oversoldValidation = ref<any>(null);
+const oversoldCostStress = ref<any>(null);
+async function runOversoldValidation() {
+  if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
+  running.value = true;
+  try {
+    oversoldValidation.value = await apiPost<any>("/api/strategy/oversold-rebound/walk-forward", {
+      code: code.value, cash: oversoldCash.value, n_splits: 3, initial_history_ratio: 0.5,
+      params: { stop_loss: oversoldStopLoss.value / 100,
+        risk_budget_pct: oversoldRiskBudget.value / 100,
+        max_position_pct: oversoldMaxPosition.value / 100,
+        max_hold_bars: oversoldMaxHold.value },
+    });
+  } catch (error) {
+    ElMessage.error((error as Error).message || "样本外验证失败");
+    oversoldValidation.value = null;
+  } finally { running.value = false; }
+}
+async function runOversoldCostStress() {
+  if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
+  running.value = true;
+  try {
+    oversoldCostStress.value = await apiPost<any>("/api/strategy/oversold-rebound/cost-stress", {
+      code: code.value, cash: oversoldCash.value,
+      params: { stop_loss: oversoldStopLoss.value / 100,
+        risk_budget_pct: oversoldRiskBudget.value / 100,
+        max_position_pct: oversoldMaxPosition.value / 100,
+        max_hold_bars: oversoldMaxHold.value },
+    });
+  } catch (error) {
+    ElMessage.error((error as Error).message || "成本压力测试失败");
+    oversoldCostStress.value = null;
+  } finally { running.value = false; }
+}
+
 async function runOversoldRebound() {
   if (!/^\\d{6}$/.test(code.value)) { ElMessage.warning("请先选择可转债"); return; }
   running.value = true;
@@ -1633,6 +1668,36 @@ onMounted(async () => {
           :title="'行情区间：' + oversoldResult.data_range.join(' 至 ') + '；市场状态：' + JSON.stringify(oversoldResult.market_regime)" />
         <el-alert type="warning" :closable="false" style="margin-bottom:8px"
           :title="'账户风险预算：' + (oversoldResult.risk.risk_budget_pct*100).toFixed(2) + '%；风险预算对应仓位：' + (oversoldResult.risk.risk_sized_position_pct*100).toFixed(1) + '%；跳空可能超预算。'" />
+        <div style="display:flex;gap:8px;margin:10px 0">
+          <el-button :loading="running" @click="runOversoldValidation">滚动样本外验证</el-button>
+          <el-button :loading="running" @click="runOversoldCostStress">成本压力测试（1/1.5/2倍）</el-button>
+        </div>
+        <el-card v-if="oversoldValidation" shadow="never" style="margin-bottom:8px">
+          <b>样本外验证</b>
+          <div>完成 {{ oversoldValidation.validation.completed_folds }} / {{ oversoldValidation.validation.total_folds }} 折；
+            正收益折数 {{ oversoldValidation.validation.positive_folds }}；
+            平均折收益 {{ pct(oversoldValidation.validation.mean_fold_return) }}；
+            最差折收益 {{ pct(oversoldValidation.validation.worst_fold_return) }}；
+            最差折回撤 {{ pct(oversoldValidation.validation.worst_fold_max_drawdown) }}</div>
+          <el-table :data="oversoldValidation.folds" size="small">
+            <el-table-column prop="fold" label="折" width="55" />
+            <el-table-column prop="test_start" label="测试开始" min-width="150" />
+            <el-table-column prop="test_end" label="测试结束" min-width="150" />
+            <el-table-column label="收益" width="90"><template #default="{ row }">{{ pct(row.metrics.total_return) }}</template></el-table-column>
+            <el-table-column label="最大回撤" width="100"><template #default="{ row }">{{ pct(row.metrics.max_drawdown) }}</template></el-table-column>
+            <el-table-column prop="trades" label="交易数" width="80" />
+          </el-table>
+        </el-card>
+        <el-card v-if="oversoldCostStress" shadow="never" style="margin-bottom:8px">
+          <b>成本压力测试</b>
+          <el-table :data="oversoldCostStress.scenarios" size="small">
+            <el-table-column prop="cost_multiplier" label="成本倍数" width="100" />
+            <el-table-column label="收益" width="100"><template #default="{ row }">{{ pct(row.metrics.total_return) }}</template></el-table-column>
+            <el-table-column label="最大回撤" width="100"><template #default="{ row }">{{ pct(row.metrics.max_drawdown) }}</template></el-table-column>
+            <el-table-column label="胜率" width="90"><template #default="{ row }">{{ pct(row.metrics.win_rate) }}</template></el-table-column>
+            <el-table-column prop="trades" label="交易数" width="80" />
+          </el-table>
+        </el-card>
         <el-table :data="oversoldResult.trades" size="small" max-height="360">
           <el-table-column prop="entry_time" label="买入时间" min-width="155" />
           <el-table-column prop="exit_time" label="卖出时间" min-width="155" />
