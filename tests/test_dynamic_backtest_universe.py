@@ -63,9 +63,10 @@ def test_dynamic_pool_persists_snapshot_and_historical_read_does_not_recompute()
     captured = store.evaluate_dynamic_backtest_universe(pool["id"], "2026-11-18", persist=True)
     assert captured["snapshot_source"] == "dynamic_eod"
     loaded = store.get_backtest_universe_pool(pool["id"], "2026-11-18")
-    assert loaded["codes"] == ["110001"]
+    assert loaded["codes"] == ["110001", "110004"]
     assert loaded["filters"] == {"ratings": ["AAA"]}
     assert loaded["metrics"]["110001"]["rating"] == "AAA"
+    assert loaded["metrics"]["110004"]["rating"] == "AAA"
     assert any(row["id"] == pool["id"] and row["pool_type"] == "dynamic"
                and row["count"] == 1 for row in store.list_backtest_universe_pools())
 
