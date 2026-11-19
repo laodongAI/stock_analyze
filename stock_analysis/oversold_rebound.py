@@ -177,6 +177,73 @@ def run_oversold_rebound_backtest(bars: pd.DataFrame, index_daily: pd.DataFrame,
         "note": "指数环境仅使用前一交易日已收盘数据；缺失指数历史时拒绝回测。"}
 
 
+
+def run_oversold_rebound_portfolio(dfs: dict[str, pd.DataFrame], index_daily: pd.DataFrame,
+                                   cash: float = 100000.0, params: dict | None = None,
+                                   max_positions: int = 5,
+                                   max_total_exposure: float = 0.80) -> dict:
+    """多只可转债共享现金的超跌反弹组合回测。"""
+    from dataclasses import replace
+    from .portfolio import run_portfolio
+
+    if not isinstance(dfs, dict) or len(dfs) < 2:
+        raise ValueError("组合回测至少需要2只可转债")
+    if not 1000 <= float(cash) <= 100_000_000:
+        raise ValueError("回测资金需在1000~1亿元之间")
+    cfg = dict(params or {})
+    prepared, overrides, summaries = {}, {}, {}
+    for code, bars in dfs.items():
+        signals = build_oversold_rebound_signals(bars, index_daily, cfg)
+        frame = signals["bars"].reset_index(drop=True)
+        prepared[str(code)] = frame
+        overrides[str(code)] = {
+            "entry": signals["entry"].reset_index(drop=True).to_numpy(dtype=bool),
+            "exit": signals["exit_sig"].reset_index(drop=True).to_numpy(dtype=bool),
+            "position_frac": signals["position_frac"].reset_index(drop=True).to_numpy(dtype=float),
+        }
+        summaries[str(code)] = signals["summary"]
+    cfg = signals["config"]
+    stop = float(cfg["stop_loss"])
+    effective_stop_risk = stop + 2 * BOND_COST.slippage + 2 * BOND_COST.commission
+    risk_position = min(float(cfg["max_position_pct"]),
+                        float(cfg["risk_budget_pct"]) / effective_stop_risk)
+    execution = replace(BOND_MINUTE_PARAMS, stop_loss=stop,
+                        take_profit=float(cfg["take_profit"]))
+    result = run_portfolio(
+        prepared, execution, "off", float(cash), None, None, 48 * 242,
+        max_positions=int(max_positions), max_position_pct=risk_position,
+        max_total_exposure=float(max_total_exposure), signal_overrides=overrides,
+        max_hold_bars=int(cfg["max_hold_bars"]), intraday_only=False,
+        intrabar_stop=True, trail_activate=float(cfg["trail_activate"]),
+        trail_dd=float(cfg["trail_drawdown"]),
+    )
+    trade_frame = pd.DataFrame(result["trades"])
+    returns = pd.to_numeric(trade_frame.get("ret", pd.Series(dtype=float)), errors="coerce")
+    return {
+        **result,
+        "strategy": "oversold_rebound_portfolio_v1",
+        "signals": summaries,
+        "risk": {
+            "risk_budget_pct": float(cfg["risk_budget_pct"]),
+            "stop_loss_pct": stop,
+            "risk_sized_position_pct": risk_position,
+            "max_position_pct": float(cfg["max_position_pct"]),
+            "actual_losses_over_2pct": int((returns < -0.02).sum()),
+            "worst_trade_return": float(returns.min()) if returns.notna().any() else None,
+            "actual_trade_loss_may_exceed_budget": True,
+            "note": "共享资金按风险预算与市场状态缩放；跳空、临停和流动性仍可能使实际损失超过2%。",
+        },
+        "execution": {
+            "timeframe": "15m", "signal_confirmation": "bar_close",
+            "entry_fill": "next_available_tradable_bar_open",
+            "protective_stop": "intrabar_stop_price_or_worse_gap_open",
+            "trailing_stop": {"activation": float(cfg["trail_activate"]),
+                              "drawdown": float(cfg["trail_drawdown"])},
+            "partial_fills": "not_modeled_volume_unit_requires_validation",
+        },
+    }
+
+
 def run_oversold_rebound_cost_stress(bars: pd.DataFrame, index_daily: pd.DataFrame,
                                      code: str, cash: float = 100000.0,
                                      params: dict | None = None,

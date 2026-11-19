@@ -631,6 +631,59 @@ def strategy_oversold_rebound_run(body: dict = Body(default={})):
         return err("超跌反弹策略回测失败，请查看服务端日志", 500)
 
 
+
+
+@bp.post("/api/strategy/oversold-rebound/portfolio")
+def strategy_oversold_rebound_portfolio(body: dict = Body(default={})):
+    """多只可转债共享现金的超跌反弹组合回测。"""
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    try:
+        raw_codes = body.get("codes", [])
+        if isinstance(raw_codes, str):
+            codes = [x.strip() for x in raw_codes.replace("，", ",").split(",") if x.strip()]
+        elif isinstance(raw_codes, (list, tuple)):
+            codes = [str(x).strip() for x in raw_codes if str(x).strip()]
+        else:
+            return err("codes必须是数组或逗号分隔字符串")
+        codes = list(dict.fromkeys(codes))
+        if not 2 <= len(codes) <= 10:
+            return err("组合回测需选择2~10只可转债")
+        for code in codes:
+            e = code_error(code)
+            if e:
+                return err(e)
+        from stock_analysis import oversold_rebound
+        cash = float(body.get("cash", 100000))
+        params = body.get("params") or {}
+        if not isinstance(params, dict) or not 1000 <= cash <= 100_000_000:
+            return err("资金或策略参数不合法")
+        index_daily = fetch_index_daily("000001")
+        if index_daily is None or index_daily.empty:
+            return err("指数日线不可用，市场环境过滤失败关闭，本次不执行组合回测")
+        dfs, skipped = {}, []
+        for code in codes:
+            bars = fetch_bond_kline(code, "15")
+            if bars is None or len(bars) < 100:
+                skipped.append(f"{code}:15分钟行情不足100根")
+                continue
+            dfs[code] = bars
+        if len(dfs) < 2:
+            return err(f"有效转债不足2只，无法执行共享资金组合回测（跳过：{';'.join(skipped)}）")
+        result = oversold_rebound.run_oversold_rebound_portfolio(
+            dfs, index_daily, cash=cash, params=params,
+            max_positions=int(body.get("max_positions", 5)),
+            max_total_exposure=float(body.get("max_total_exposure", 0.80)))
+        result["requested_codes"] = codes
+        result["skipped"] = skipped
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(f"超跌反弹组合回测参数不合法：{exc}")
+    except Exception:
+        log.exception("超跌反弹组合回测失败")
+        return err("超跌反弹组合回测失败，请查看服务端日志", 500)
+
+
 @bp.post("/api/strategy/oversold-rebound/cost-stress")
 def strategy_oversold_rebound_cost_stress(body: dict = Body(default={})):
     """超跌反弹策略成本压力测试。"""

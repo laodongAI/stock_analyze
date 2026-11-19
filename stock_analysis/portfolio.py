@@ -46,7 +46,10 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                   intraday_only: bool = False,
                   cost=None, start_date: str | None = None,
                   end_date: str | None = None,
-                  universe_membership: dict[str, set[str]] | None = None) -> dict:
+                  universe_membership: dict[str, set[str]] | None = None,
+                  intrabar_stop: bool = False,
+                  trail_activate: float = 0.0,
+                  trail_dd: float = 0.0) -> dict:
     """共享现金组合回测；不再为每只转债复制一份初始资金。"""
     cost = cost or BOND_COST
     if not 1 <= int(max_positions) <= 20:
@@ -59,6 +62,10 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         raise ValueError("没有可回测的证券数据")
     if max_hold_bars is not None and not 1 <= int(max_hold_bars) <= 240:
         raise ValueError("最长持有bar数需在1~240之间")
+    if not 0 <= float(trail_activate) <= 0.5 or not 0 <= float(trail_dd) <= 0.5:
+        raise ValueError("移动止盈参数需在0~50%之间")
+    if bool(trail_activate) != bool(trail_dd):
+        raise ValueError("移动止盈启动比例与回撤比例必须同时设置")
     if universe_membership is not None:
         universe_membership = {
             pd.Timestamp(day).date().isoformat(): set(map(str, codes))
@@ -97,12 +104,18 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 raise ValueError(f"{code} 融合信号长度与行情长度不一致")
             sig["entry"] = entry
             sig["_fusion_exit"] = exit_sig
+            raw_fraction = override.get("position_frac", np.ones(len(df)))
+            position_frac = pd.Series(raw_fraction, dtype=float).reset_index(drop=True)
+            if len(position_frac) != len(df) or not np.isfinite(position_frac).all() or not position_frac.between(0, 1).all():
+                raise ValueError(f"{code} position_frac长度或数值范围不合法")
+            sig["_position_frac"] = position_frac
             sig["trend_break"] = False
             sig["stag_bear"] = False
         else:
             sig = build_signals(df, p, sh_index, cyb_index, market_mode,
                                 index_min_df=index_min_df)
             sig["_fusion_exit"] = False
+            sig["_position_frac"] = 1.0
             if entry_mode == "turn":
                 sig["entry"] = sig["turn_up"].fillna(False)
             elif entry_mode != "breakout":
@@ -248,7 +261,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 for held_code, pos in holdings.items()
                 for current_price in [last_close.get(held_code)])
             total_room = max(0.0, equity_at_open * float(max_total_exposure) - invested)
-            budget = min(account_cash, equity_at_open * float(max_position_pct), total_room)
+            regime_scale = float(row.get("_position_frac", 1.0))
+            budget = min(account_cash, equity_at_open * float(max_position_pct) * regime_scale, total_room)
             lot_cost = px * cost.lot_size * (1 + cost.commission)
             lots = int(budget // lot_cost)
             if lots <= 0:
@@ -281,8 +295,21 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 pos = holdings[code]
                 pos["peak"] = max(float(pos["peak"]), float(row["high"]))
                 reason = None
-                if float(row["low"]) <= pos["entry_price"] * (1 - p.stop_loss):
-                    reason = "stop_loss"
+                stop_level = pos["entry_price"] * (1 - float(p.stop_loss))
+                stop_reason = "stop_loss"
+                if trail_activate > 0 and trail_dd > 0 and pos["peak"] >= pos["entry_price"] * (1 + trail_activate):
+                    trailing_level = pos["peak"] * (1 - trail_dd)
+                    if trailing_level > stop_level:
+                        stop_level = trailing_level
+                        stop_reason = "trailing_stop"
+                if float(row["low"]) <= stop_level:
+                    if intrabar_stop and bool(row["_tradable"]):
+                        # OHLC无法还原止损触发顺序：按止损价成交；若开盘已跳空穿越则按更差开盘价。
+                        raw_fill = min(float(row["open"]), float(stop_level))
+                        close_position(code, timestamp, raw_fill * (1 - cost.slippage), stop_reason)
+                        pending_exit.pop(code, None)
+                        continue
+                    reason = stop_reason
                 elif p.take_profit > 0 and float(row["high"]) >= pos["entry_price"] * (1 + p.take_profit):
                     reason = "take_profit"
                 elif max_hold_bars is not None and i - int(pos["entry_idx"]) >= int(max_hold_bars):
@@ -368,6 +395,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             "daily_open_gap_limit": "skip_open_fill_when_gap_reaches_20pct",
             "zero_volume_bar": "no_signal_or_fill",
             "same_bar_stop_take_profit_priority": "stop_loss_first",
+            "intrabar_stop": bool(intrabar_stop),
+            "trailing_stop": {"activation": float(trail_activate), "drawdown": float(trail_dd)},
             "partial_fills": "not_modeled",
             "volume_participation": "not_modeled_volume_unit_requires_validation",
             "costs": {
