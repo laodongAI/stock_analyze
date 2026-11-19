@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from stock_analysis import portfolio
 
@@ -140,3 +141,40 @@ def test_execution_report_discloses_partial_fills_are_not_modeled(monkeypatch):
     execution = result["account"]["execution_model"]
     assert execution["partial_fills"] == "not_modeled"
     assert execution["volume_participation"] == "not_modeled_volume_unit_requires_validation"
+
+
+def test_dynamic_universe_membership_controls_entries_and_forces_next_open_exit(monkeypatch):
+    monkeypatch.setattr(portfolio, "build_signals", _fake_signals)
+    dfs = {"110001": _bars("110001"), "110002": _bars("110002")}
+    membership = {
+        "2026-01-05": {"110001", "110002"},
+        "2026-01-06": {"110002"},
+        "2026-01-07": {"110002"},
+        "2026-01-08": {"110002"},
+        "2026-01-09": {"110002"},
+    }
+    result = portfolio.run_portfolio(
+        dfs=dfs, p=type("Params", (), {"stop_loss": 0.5, "take_profit": 0.0})(),
+        market_mode="off", cash=10_000, sh_index=None, cyb_index=None,
+        bars_per_year=252, max_positions=2, max_position_pct=0.5,
+        max_total_exposure=0.95, universe_membership=membership,
+    )
+    removed = [trade for trade in result["trades"]
+               if trade["code"] == "110001" and trade["reason"] == "universe_removed"]
+    assert len(removed) == 1
+    assert str(removed[0]["entry_time"])[:10] == "2026-01-06"
+    assert str(removed[0]["exit_time"])[:10] == "2026-01-07"
+    assert result["universe_model"] == "daily_historical_snapshots"
+
+
+def test_dynamic_universe_rejects_missing_daily_snapshot(monkeypatch):
+    monkeypatch.setattr(portfolio, "build_signals", _fake_signals)
+    with pytest.raises(ValueError, match="缺少 2026-01-06"):
+        portfolio.run_portfolio(
+            dfs={"110001": _bars("110001"), "110002": _bars("110002")},
+            p=type("Params", (), {"stop_loss": 0.5, "take_profit": 0.0})(),
+            market_mode="off", cash=10_000, sh_index=None, cyb_index=None,
+            bars_per_year=252, max_positions=2, max_position_pct=0.5,
+            max_total_exposure=0.95,
+            universe_membership={"2026-01-05": {"110001", "110002"}},
+        )
