@@ -1063,6 +1063,8 @@ def evaluate_dynamic_backtest_universe(pool_id: str, snapshot_date: str,
     if pool[2] != "dynamic":
         raise ValueError("该标的池不是动态池")
     filters = _validate_dynamic_pool_filters(json.loads(pool[3] or "{}"))
+    day_start = day.isoformat() + " 00:00:00"
+    day_end = (day + timedelta(days=1)).isoformat() + " 00:00:00"
     rows = _conn().execute(
         """SELECT p.code,p.name,p.status,p.listing_date,p.delist_date,p.expire_date,
                   p.rating,p.issue_scale,
@@ -1072,13 +1074,13 @@ def evaluate_dynamic_backtest_universe(pool_id: str, snapshot_date: str,
            LEFT JOIN daily_bar db ON db.asset='bond' AND db.code=p.code AND db.date=?
            LEFT JOIN market_tick mt ON mt.code=p.code AND mt.ts=(
              SELECT MAX(mt2.ts) FROM market_tick mt2
-             WHERE mt2.code=p.code AND substr(mt2.ts,1,10)=?)
+             WHERE mt2.code=p.code AND mt2.ts>=? AND mt2.ts<?)
            WHERE (p.status!='delisted' OR p.delist_date IS NOT NULL)
              AND (p.listing_date IS NULL OR p.listing_date<=?)
              AND (p.delist_date IS NULL OR p.delist_date>?)
              AND (p.expire_date IS NULL OR p.expire_date>=?)
            ORDER BY p.code""",
-        (day.isoformat(), day.isoformat(), day.isoformat(), day.isoformat(), day.isoformat()),
+        (day.isoformat(), day_start, day_end, day.isoformat(), day.isoformat(), day.isoformat()),
     ).fetchall()
     selected, metrics, unknown = [], {}, {}
     for row in rows:
