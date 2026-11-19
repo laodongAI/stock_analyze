@@ -27,6 +27,7 @@ import FusionEquityChart from "@/components/FusionEquityChart.vue";
 
 type Mode = "single" | "portfolio" | "daytrade" | "lab" | "fusion";
 const mode = ref<Mode>("daytrade");
+const fusionWorkspaceTab = ref("build");
 const route = useRoute();
 // 支持从其它视图跳转带 code（图表页直达等场景）
 const code = ref(String(route.query.code || ""));
@@ -1194,6 +1195,9 @@ onMounted(async () => {
     <el-tab-pane label="多规律融合" name="fusion">
       <el-alert type="info" :closable="false" style="margin-bottom:10px"
         title="策略构建：先设置必选硬条件，再用可选维度评分；正股联动严格按相同时间戳匹配，缺失数据会单独报告。信号收盘确认、下一可执行bar成交。" />
+      <el-tabs v-model="fusionWorkspaceTab" type="card" class="fusion-workspace-tabs">
+        <el-tab-pane label="策略构建" name="build">
+
       <el-card shadow="never" style="margin-bottom:10px">
         <template #header><div class="fusion-section-title">第一步 · 策略基本信息与单券验证</div></template>
         <div class="fusion-toolbar">
@@ -1310,7 +1314,10 @@ onMounted(async () => {
           <el-button :loading="running" @click="loadSelectedFusionDefinition">载入策略配置</el-button>
         </div>
       </el-card>
-      <el-card shadow="never" style="margin-bottom:10px">
+      
+        </el-tab-pane>
+        <el-tab-pane label="回测执行" name="execute">
+<el-card shadow="never" style="margin-bottom:10px">
         <template #header><div class="fusion-section-title">第五步 · 多转债共享资金组合回测</div></template>
         <div class="fusion-toolbar">
           <el-select v-model="fusionPortfolioCodes" multiple filterable clearable
@@ -1326,10 +1333,12 @@ onMounted(async () => {
           <el-button type="success" :loading="running" @click="runFusionPortfolio">运行组合回测</el-button>
         </div>
       </el-card>
-      <el-card shadow="never" style="margin-bottom:10px">
+      
+        </el-tab-pane>
+        <el-tab-pane label="实验比较" name="experiments">
+<el-card shadow="never" style="margin-bottom:10px">
         <template #header><div class="fusion-section-title">第六步 · 策略稳健性与市场适应性研究</div></template>
         <div class="fusion-toolbar" style="margin-bottom:10px">
-          <el-button type="primary" plain :loading="running" @click="runFusionWalkForward">固定配置滚动样本外</el-button>
           <el-button :loading="running" @click="runFusionCostStress">成本压力测试</el-button>
           <el-button type="warning" plain :loading="running" @click="runFusionAblation">规律消融实验</el-button>
         </div>
@@ -1343,8 +1352,7 @@ onMounted(async () => {
           <el-button type="danger" plain :loading="running" @click="runFusionRegimeMatrix">市场×规律×风险×成本矩阵</el-button>
         </div>
         <el-text type="info" size="small">实验使用已保存的不可变策略版本。建议先完成组合回测，再依次执行样本外、成本压力和消融，最后分析市场状态及矩阵；矩阵不是自动切换策略的交易指令。</el-text>
-      </el-card>
-      <template v-if="fusionAblationResult">
+      </el-card><template v-if="fusionAblationResult">
         <h4>规律消融实验：{{ fusionAblationResult.strategy_name }} · V{{ fusionAblationResult.strategy_version }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
           :title="fusionAblationResult.note + '；参与标的：' + fusionAblationResult.codes.join('、')" />
@@ -1361,8 +1369,7 @@ onMounted(async () => {
           <el-table-column label="最差单券收益" width="120"><template #default="{ row }">{{ pct(row.worst_bond_return) }}</template></el-table-column>
           <el-table-column label="正收益交易" prop="positive_trades" width="110" />
         </el-table>
-      </template>
-      <template v-if="fusionMarketRegimeResult">
+      </template><template v-if="fusionMarketRegimeResult">
         <h4>大盘状态识别：{{ fusionMarketRegimeResult.strategy_name }} · {{ fusionMarketRegimeResult.index_code }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
           :title="'指数数据：' + fusionMarketRegimeResult.index_range.join(' ~ ') + '；' + fusionMarketRegimeResult.regime_thresholds.mapping + '；' + fusionMarketRegimeResult.note" />
@@ -1383,8 +1390,7 @@ onMounted(async () => {
           <el-table-column label="胜率" width="90"><template #default="{ row }">{{ pct(row.metrics.win_rate) }}</template></el-table-column>
           <el-table-column prop="interpretation" label="观察重点" min-width="230" />
         </el-table>
-      </template>
-      <template v-if="fusionRegimeMatrixResult">
+      </template><template v-if="fusionRegimeMatrixResult">
         <h4>市场状态 × 规律组合 × 风险 × 成本 · 滚动样本外矩阵</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
           :title="fusionRegimeMatrixResult.note + '；' + fusionRegimeMatrixResult.validation.note + '；样本外窗口：' + fusionRegimeMatrixResult.validation.completed_folds + '；矩阵单元：' + fusionRegimeMatrixResult.cell_count" />
@@ -1412,8 +1418,7 @@ onMounted(async () => {
           <el-table-column label="最大回撤" width="100"><template #default="{ row }">{{ pct(row.metrics.max_drawdown) }}</template></el-table-column>
           <el-table-column prop="trades" label="交易数" width="80" />
         </el-table>
-      </template>
-      <template v-if="fusionCostStressResult">
+      </template><template v-if="fusionCostStressResult">
         <h4>成本压力测试：{{ fusionCostStressResult.strategy_name }} · V{{ fusionCostStressResult.strategy_version }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
           :title="fusionCostStressResult.note + '；参与标的：' + fusionCostStressResult!.codes.map(code => code + ' ' + fusionCostStressResult!.data_ranges[code]?.[0] + '~' + fusionCostStressResult!.data_ranges[code]?.[1]).join('；')" />
@@ -1428,8 +1433,16 @@ onMounted(async () => {
           <el-table-column label="胜率" width="90"><template #default="{ row }">{{ pct(row.metrics.win_rate) }}</template></el-table-column>
           <el-table-column label="买入持有基准" width="130"><template #default="{ row }">{{ pct(row.benchmark_buy_hold) }}</template></el-table-column>
         </el-table>
-      </template>
-      <template v-if="fusionWalkForwardResult">
+      </template>        </el-tab-pane>
+        <el-tab-pane label="验证" name="validation">
+          <el-card shadow="never" style="margin-bottom:10px">
+            <template #header>固定配置样本外验证</template>
+            <div class="fusion-toolbar">
+              <el-button type="primary" :loading="running" @click="runFusionWalkForward">运行滚动样本外验证</el-button>
+              <el-text type="info" size="small">固定已保存的策略版本，不在测试窗口重新调参；最多选择10只转债，防止验证窗口计算失控。</el-text>
+            </div>
+          </el-card>
+          <template v-if="fusionWalkForwardResult">
         <h4>固定策略滚动样本外验证：{{ fusionWalkForwardResult.strategy_name }} · V{{ fusionWalkForwardResult.strategy_version }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
           :title="fusionWalkForwardResult.validation.return_basis + (fusionWalkForwardResult.skipped.length ? '；跳过标的：' + fusionWalkForwardResult.skipped.join('、') : '')" />
@@ -1452,7 +1465,9 @@ onMounted(async () => {
           <el-table-column prop="reason" label="说明" min-width="180" />
         </el-table>
       </template>
-      <template v-if="fusionPortfolioResult">
+        </el-tab-pane>
+        <el-tab-pane label="报告" name="report">
+          <template v-if="fusionPortfolioResult">
         <h4>多转债组合结果：{{ fusionPortfolioResult.strategy }} · V{{ fusionPortfolioResult.strategy_version }}</h4>
         <el-alert type="info" :closable="false" style="margin-bottom:8px"
           :title="fusionPortfolioResult.note + '；数据范围：' + fusionPortfolioResult!.codes.map(code => code + ' ' + fusionPortfolioResult!.data_ranges[code]?.[0] + '~' + fusionPortfolioResult!.data_ranges[code]?.[1]).join('；') + (fusionPortfolioResult.skipped.length ? '；跳过：' + fusionPortfolioResult.skipped.join('；') : '')" />
@@ -1491,7 +1506,7 @@ onMounted(async () => {
           <el-table-column prop="reason" label="退出原因" min-width="110" />
         </el-table>
       </template>
-      <template v-if="fusionResult">
+          <template v-if="fusionResult">
         <el-row :gutter="12" style="margin-bottom:8px">
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">策略收益</div><div class="value" :class="fusionResult.metrics.total_return >= 0 ? 'pct-up' : 'pct-down'">{{ pct(fusionResult.metrics.total_return) }}</div></el-card></el-col>
           <el-col :xs="12" :md="4"><el-card shadow="never"><div class="label">最大回撤</div><div class="value">{{ pct(fusionResult.metrics.max_drawdown) }}</div></el-card></el-col>
@@ -1519,6 +1534,16 @@ onMounted(async () => {
           <el-table-column prop="reason" label="退出原因" min-width="120" />
         </el-table>
       </template>
+        </el-tab-pane>
+      </el-tabs>
+
+      
+      
+      
+      
+      
+      
+      
       <el-empty v-else description="完成规律配置后，先运行单券验证；确认信号逻辑后再保存策略并开展组合与样本外研究" />
     </el-tab-pane>
 
@@ -1653,6 +1678,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.fusion-workspace-tabs { margin-top: 8px; }
 .fusion-section-title { font-weight: 650; }
 .fusion-toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
 .dimension-card { height:100%; margin-bottom:10px; }
