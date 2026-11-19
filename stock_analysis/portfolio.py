@@ -277,7 +277,7 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
             account_cash -= gross + fee
             holdings[code] = {
                 "shares": shares, "entry_price": px, "entry_time": timestamp,
-                "entry_cost": gross + fee, "entry_idx": i, "peak": float(row["high"]),
+                "entry_cost": gross + fee, "entry_idx": i, "peak": px,
             }
 
         # 收盘估值及信号生成。所有信号只在当前 bar 收盘后进入待执行队列。
@@ -293,12 +293,13 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 }
             elif code in holdings and code not in pending_exit:
                 pos = holdings[code]
-                pos["peak"] = max(float(pos["peak"]), float(row["high"]))
+                # 当前bar的high/low先后顺序未知；止损只能使用前序bar已确认的峰值。
+                prior_peak = float(pos["peak"])
                 reason = None
                 stop_level = pos["entry_price"] * (1 - float(p.stop_loss))
                 stop_reason = "stop_loss"
-                if trail_activate > 0 and trail_dd > 0 and pos["peak"] >= pos["entry_price"] * (1 + trail_activate):
-                    trailing_level = pos["peak"] * (1 - trail_dd)
+                if trail_activate > 0 and trail_dd > 0 and prior_peak >= pos["entry_price"] * (1 + trail_activate):
+                    trailing_level = prior_peak * (1 - trail_dd)
                     if trailing_level > stop_level:
                         stop_level = trailing_level
                         stop_reason = "trailing_stop"
@@ -322,6 +323,8 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                     reason = "trend_break"
                 elif bool(row.get("stag_bear", False)):
                     reason = "stag_bear"
+                # 当前bar结束后才把其high纳入下一根bar可用的跟踪峰值，避免同bar高低点顺序偏差。
+                pos["peak"] = max(prior_peak, float(row["high"]))
                 if reason:
                     pending_exit[code] = {
                         "reason": reason, "signal_time": timestamp,
