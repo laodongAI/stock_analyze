@@ -12,7 +12,7 @@ import pandas as pd
 import requests
 
 from . import store
-from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS,
+from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
                    accumulate_minute, em_get_json, em_kline, em_trends,
                    normalize_ohlc, resample_minute_from5, resample_weekly,
                    retry_call)
@@ -736,5 +736,110 @@ def diagnose_eastmoney_list_sources(timeout: float = 4.0) -> dict:
         "tested_at": datetime.now().isoformat(timespec="seconds"),
         "note": "仅为手动诊断结果；pushlogin 未经持续性验证前不加入生产自动切换链路",
         "summary": summary,
+        "results": results,
+    }
+
+
+
+def diagnose_eastmoney_ulist_fields(secids: list[str] | None = None,
+                                    timeout: float = 4.0) -> dict:
+    """验证东财 ulist 批量行情字段；只诊断，不写入生产行情和策略数据。
+
+    对 invt=2/3、fltt=1/2、UT_LIST/UT_TRENDS 做小规模参数矩阵对照。
+    默认选取档案库前 8 只在市转债；调用方最多可传入 30 个 secid。
+    """
+    import math
+    import re
+    from concurrent.futures import ThreadPoolExecutor
+    from .http import http_get
+
+    if secids is None:
+        profiles = store.search_bond_profiles(status="active", page=1, page_size=8)["rows"]
+        secids = [("1." if str(row["code"]).startswith("11") else "0.") + str(row["code"])
+                  for row in profiles]
+    clean = []
+    for value in secids:
+        secid = str(value).strip()
+        if not re.fullmatch(r"[01]\.\d{6}", secid):
+            raise ValueError(f"非法 secid：{secid}，格式应为 0.123456 或 1.123456")
+        if secid not in clean:
+            clean.append(secid)
+    if not clean:
+        raise ValueError("没有可诊断的证券，请传入 secids 或先同步可转债档案")
+    if len(clean) > 30:
+        raise ValueError("单次最多诊断 30 个证券，避免请求规模过大")
+
+    fields = (
+        "f1,f2,f3,f4,f5,f6,f8,f9,f12,f13,f14,f18,f19,"
+        "f30,f31,f32,f33,f125,f139,f142,f143,f148,f152,"
+        "f229,f230,f232,f234,f235,f236,f237,f238,f239,f243"
+    )
+    variants = [
+        {"invt": invt, "fltt": fltt, "ut_name": ut_name, "ut": ut}
+        for invt in ("2", "3")
+        for fltt in ("1", "2")
+        for ut_name, ut in (("UT_LIST", UT_LIST), ("UT_TRENDS", UT_TRENDS))
+    ]
+
+    def probe(variant):
+        params = {
+            "secids": ",".join(clean), "fields": fields, "invt": variant["invt"],
+            "fltt": variant["fltt"], "ut": variant["ut"], "po": "1", "pi": "0",
+            "pz": str(len(clean)), "dect": "1",
+        }
+        started = time.monotonic()
+        item = {k: variant[k] for k in ("invt", "fltt", "ut_name")}
+        try:
+            response = http_get(
+                "https://41.push2.eastmoney.com/api/qt/ulist/get",
+                params=params, headers=dict(_EM_HEADERS), timeout=timeout,
+            )
+            item["http_status"] = response.status_code
+            response.raise_for_status()
+            payload = response.json()
+            data = payload.get("data") if isinstance(payload, dict) else None
+            diff = (data or {}).get("diff") if isinstance(data, dict) else None
+            rows = list(diff.values()) if isinstance(diff, dict) else (diff if isinstance(diff, list) else [])
+            rows = [row for row in rows if isinstance(row, dict)]
+            item.update({
+                "ok": bool(rows), "records": len(rows),
+                "total": (data or {}).get("total") if isinstance(data, dict) else None,
+                "raw_samples": rows[:5],
+            })
+            stats = {}
+            for field in fields.split(","):
+                values = [row.get(field) for row in rows if row.get(field) not in (None, "")]
+                numeric = []
+                for value in values:
+                    try:
+                        number = float(value)
+                        if math.isfinite(number):
+                            numeric.append(number)
+                    except (TypeError, ValueError):
+                        pass
+                stats[field] = {
+                    "non_null": len(values),
+                    "distinct_count": len({str(value) for value in values}),
+                    "value_type": sorted({type(value).__name__ for value in values}),
+                    "samples": list(dict.fromkeys(str(value) for value in values))[:5],
+                    "numeric_min": min(numeric) if numeric else None,
+                    "numeric_max": max(numeric) if numeric else None,
+                }
+            item["field_stats"] = stats
+            if not rows:
+                item["error"] = "响应成功但 data.diff 为空或结构不匹配"
+        except Exception as exc:
+            item["ok"] = False
+            item["error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
+        item["latency_ms"] = round((time.monotonic() - started) * 1000, 1)
+        return item
+
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="em-ulist-check") as pool:
+        results = list(pool.map(probe, variants))
+    return {
+        "tested_at": datetime.now().isoformat(timespec="seconds"),
+        "endpoint": "41.push2.eastmoney.com/api/qt/ulist/get",
+        "secids": clean, "requested_fields": fields.split(","),
+        "note": "诊断数据为原始接口值；invt/fltt/ut 参数差异需结合网页行情和同一时点其他接口复核，未知字段不得直接用于策略",
         "results": results,
     }

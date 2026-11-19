@@ -24,7 +24,7 @@ from stock_analysis import macro, opening, selfopt, store, t0, terms
 from stock_analysis.bond_risk import analyze_bond_risk
 # 注：fetch_bond_kline/fetch_stock_spot 由使用它们的函数内部延迟导入
 # （quad/quad_tail/bond_detail 三处），模块级不重复引入，避免 F401/F811
-from stock_analysis.bonds import (bond_stock_mapping, diagnose_eastmoney_list_sources, fetch_bond_spot,
+from stock_analysis.bonds import (bond_stock_mapping, diagnose_eastmoney_list_sources, diagnose_eastmoney_ulist_fields, fetch_bond_spot,
                                   fetch_comparison, fetch_index_kline,
                                   fetch_indices_spot, fetch_sector_daily,
                                   fetch_stock_industry, match_sector,
@@ -65,6 +65,19 @@ def market_data_source_diagnostics():
     except Exception as exc:
         log.exception("东财行情数据源诊断失败")
         return err(f"行情源诊断失败：{type(exc).__name__}", 502)
+
+
+
+@bp.get("/api/market/ulist/diagnostics")
+def market_ulist_diagnostics(secids: list[str] | None = Query(default=None)):
+    """手动诊断东财 ulist 字段与参数口径；只读，不改变生产行情链路。"""
+    try:
+        return {"ok": True, **diagnose_eastmoney_ulist_fields(secids=secids)}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("东财 ulist 字段诊断失败")
+        return err(f"ulist 诊断失败：{type(exc).__name__}", 502)
 
 
 @bp.get("/api/overview")
