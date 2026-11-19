@@ -11,6 +11,7 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 from datetime import date, datetime, time as dtime, timedelta
 
 import pandas as pd
@@ -169,6 +170,16 @@ def _conn() -> sqlite3.Connection:
           stock_code TEXT, stock_name TEXT, industry TEXT,
           updated_at TEXT);
         CREATE TABLE IF NOT EXISTS universe_snapshot(date TEXT PRIMARY KEY, count INTEGER);
+        CREATE TABLE IF NOT EXISTS backtest_universe_pool(
+          id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+          pool_type TEXT NOT NULL DEFAULT 'static',
+          codes_json TEXT NOT NULL, filters_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS backtest_universe_pool_snapshot(
+          pool_id TEXT NOT NULL, snapshot_date TEXT NOT NULL,
+          captured_at TEXT NOT NULL, codes_json TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'manual',
+          PRIMARY KEY(pool_id,snapshot_date));
         CREATE TABLE IF NOT EXISTS daily_bar(
           asset TEXT, code TEXT, date TEXT, open REAL, high REAL, low REAL,
           close REAL, volume REAL, PRIMARY KEY(asset, code, date));
@@ -942,6 +953,108 @@ def bond_daily_coverage_range(start_date: str, end_date: str,
         "incomplete_codes": sum(1 for item in items if not item["complete"]),
         "unknown_codes": unknown, "items": items,
     }
+
+
+
+def save_backtest_universe_pool(name: str, codes: list[str],
+                                pool_id: str | None = None) -> dict:
+    """保存静态回测标的池，并在保存日记录不可变成员快照。"""
+    import re
+    name = (name or "").strip()
+    if not name or len(name) > 80:
+        raise ValueError("标的池名称不能为空且不能超过80个字符")
+    clean = []
+    for raw in codes or []:
+        code = str(raw).strip()
+        if not re.fullmatch(r"\d{6}", code):
+            raise ValueError(f"非法转债代码：{code}")
+        if code not in clean:
+            clean.append(code)
+    if not 1 <= len(clean) <= 1000:
+        raise ValueError("静态标的池需包含1~1000只转债")
+    now = datetime.now().isoformat(timespec="seconds")
+    pool_id = pool_id or uuid.uuid4().hex
+    with _conn() as conn:
+        exists = conn.execute(
+            "SELECT created_at FROM backtest_universe_pool WHERE id=?", (pool_id,)
+        ).fetchone()
+        created_at = exists[0] if exists else now
+        try:
+            conn.execute(
+                """INSERT INTO backtest_universe_pool
+                   (id,name,pool_type,codes_json,filters_json,created_at,updated_at)
+                   VALUES(?,?,'static',?,'{}',?,?)
+                   ON CONFLICT(id) DO UPDATE SET name=excluded.name,
+                     codes_json=excluded.codes_json,updated_at=excluded.updated_at""",
+                (pool_id, name, json.dumps(clean, ensure_ascii=False), created_at, now),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("标的池名称已存在，请更换名称") from exc
+        conn.execute(
+            """INSERT OR REPLACE INTO backtest_universe_pool_snapshot
+               (pool_id,snapshot_date,captured_at,codes_json,source)
+               VALUES(?,?,?,?,?)""",
+            (pool_id, date.today().isoformat(), now,
+             json.dumps(clean, ensure_ascii=False), "pool_saved"),
+        )
+    return get_backtest_universe_pool(pool_id)
+
+
+def list_backtest_universe_pools() -> list[dict]:
+    rows = _conn().execute(
+        "SELECT id,name,pool_type,codes_json,created_at,updated_at "
+        "FROM backtest_universe_pool ORDER BY updated_at DESC,name"
+    ).fetchall()
+    result = []
+    for pool_id, name, pool_type, codes_json, created_at, updated_at in rows:
+        try:
+            count = len(json.loads(codes_json))
+        except (TypeError, ValueError):
+            count = 0
+        result.append({"id": pool_id, "name": name, "pool_type": pool_type,
+                       "count": count, "created_at": created_at, "updated_at": updated_at})
+    return result
+
+
+def get_backtest_universe_pool(pool_id: str,
+                               as_of_date: str | None = None) -> dict | None:
+    row = _conn().execute(
+        "SELECT id,name,pool_type,codes_json,filters_json,created_at,updated_at "
+        "FROM backtest_universe_pool WHERE id=?", (pool_id,)
+    ).fetchone()
+    if not row:
+        return None
+    if as_of_date:
+        try:
+            _date = date.fromisoformat(as_of_date)
+        except ValueError as exc:
+            raise ValueError("历史快照日期必须使用 YYYY-MM-DD") from exc
+        snap = _conn().execute(
+            """SELECT snapshot_date,captured_at,codes_json,source
+               FROM backtest_universe_pool_snapshot
+               WHERE pool_id=? AND snapshot_date<=?
+               ORDER BY snapshot_date DESC LIMIT 1""",
+            (pool_id, _date.isoformat()),
+        ).fetchone()
+        if not snap:
+            return {"id": row[0], "name": row[1], "pool_type": row[2],
+                    "codes": [], "as_of_date": _date.isoformat(),
+                    "snapshot_available": False, "snapshot_date": None}
+        return {"id": row[0], "name": row[1], "pool_type": row[2],
+                "codes": json.loads(snap[2]), "as_of_date": _date.isoformat(),
+                "snapshot_available": True, "snapshot_date": snap[0],
+                "captured_at": snap[1], "snapshot_source": snap[3]}
+    return {"id": row[0], "name": row[1], "pool_type": row[2],
+            "codes": json.loads(row[3]), "filters": json.loads(row[4]),
+            "created_at": row[5], "updated_at": row[6],
+            "snapshot_available": True}
+
+
+def delete_backtest_universe_pool(pool_id: str) -> bool:
+    with _conn() as conn:
+        conn.execute("DELETE FROM backtest_universe_pool_snapshot WHERE pool_id=?", (pool_id,))
+        cursor = conn.execute("DELETE FROM backtest_universe_pool WHERE id=?", (pool_id,))
+    return cursor.rowcount > 0
 
 
 def list_backtest_universe_codes(status: str = "active") -> dict:
