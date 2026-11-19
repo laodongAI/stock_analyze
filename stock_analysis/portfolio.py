@@ -310,7 +310,10 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                     not intraday_only or "datetime" not in df.columns
                     or pd.to_datetime(row["datetime"]).time() < pd.Timestamp("14:45").time()
                 )
-                if entry_allowed and bool(row.get("entry", False)):
+                                # 信号确认 bar 本身必须可交易；否则不能把零成交量/临停 bar 上的
+                # 指标事件排入下一根 bar 的开仓队列。
+                if (entry_allowed and bool(row.get("entry", False))
+                        and bool(row.get("_tradable", False))):
                     pending_entry.add(code)
 
         if day_members is not None:
