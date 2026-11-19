@@ -300,6 +300,46 @@ const coverageLoading = ref(false);
 const coverageIssues = computed(() =>
   (dailyCoverage.value?.items || []).filter(item => !item.has_data || !item.fresh)
 );
+interface BondDailyRangeItem {
+  code: string; name: string; status: string; expected_bars: number;
+  actual_bars: number; missing_bars: number; complete: boolean; missing_dates: string[];
+}
+interface BondDailyRangeCoverage {
+  start_date: string; end_date: string; calendar_loaded: boolean; calendar_note: string | null;
+  trading_days: number; total: number; expected_bars: number; actual_bars: number;
+  missing_bars: number; coverage_pct: number; complete_codes: number;
+  incomplete_codes: number; unknown_codes: string[]; items: BondDailyRangeItem[];
+}
+const rangeStartDate = ref("2025-01-01");
+const rangeEndDate = ref("2026-11-18");
+const rangeCoverage = ref<BondDailyRangeCoverage | null>(null);
+const rangeCoverageLoading = ref(false);
+const rangeCoverageIssues = computed(() =>
+  (rangeCoverage.value?.items || []).filter(item => !item.complete)
+);
+async function checkRangeCoverage() {
+  if (!rangeStartDate.value || !rangeEndDate.value) {
+    ElMessage.warning("请选择回测开始和结束日期");
+    return;
+  }
+  rangeCoverageLoading.value = true;
+  try {
+    const params = new URLSearchParams({
+      start_date: rangeStartDate.value, end_date: rangeEndDate.value,
+      status: coverageStatus.value,
+    });
+    const selected = [...new Set(portfolioCodes.value)];
+    if (selected.length) params.set("codes", selected.join(","));
+    rangeCoverage.value = await apiGet<BondDailyRangeCoverage>(
+      "/api/backtest/universe/coverage/range?" + params.toString()
+    );
+  } catch (error) {
+    ElMessage.error((error as Error).message || "区间覆盖检查失败");
+    rangeCoverage.value = null;
+  } finally {
+    rangeCoverageLoading.value = false;
+  }
+}
 async function checkDailyCoverage() {
   coverageLoading.value = true;
   try {
@@ -908,6 +948,43 @@ onMounted(async () => {
           </el-table>
           <el-empty v-else description="所选标的池均有日线数据且末端日期达到检查基准" :image-size="48" />
           <div v-if="coverageIssues.length > 30" class="hint">仅展示前 30 只异常标的，共 {{ coverageIssues.length }} 只。</div>
+        </template>
+        <el-divider content-position="left">指定回测区间逐交易日完整性</el-divider>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
+          <el-date-picker v-model="rangeStartDate" type="date" value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD" placeholder="开始日期" size="small" style="width:150px" />
+          <span>至</span>
+          <el-date-picker v-model="rangeEndDate" type="date" value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD" placeholder="结束日期" size="small" style="width:150px" />
+          <el-button size="small" type="primary" :loading="rangeCoverageLoading" @click="checkRangeCoverage">
+            检查区间完整性
+          </el-button>
+          <span class="hint">{{ portfolioCodes.length ? "按当前已选标的检查" : "未选标的时按上方档案状态检查整个标的池" }}</span>
+        </div>
+        <template v-if="rangeCoverage">
+          <el-row :gutter="10">
+            <el-col :xs="12" :sm="4"><div class="label">交易日</div><div class="value">{{ rangeCoverage.trading_days }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">标的数</div><div class="value">{{ rangeCoverage.total }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">应有 Bar</div><div class="value">{{ rangeCoverage.expected_bars }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">实际 Bar</div><div class="value">{{ rangeCoverage.actual_bars }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">缺失 Bar</div><div class="value" :class="rangeCoverage.missing_bars ? 'pct-down' : 'pct-up'">{{ rangeCoverage.missing_bars }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">区间覆盖率</div><div class="value">{{ rangeCoverage.coverage_pct.toFixed(2) }}%</div></el-col>
+          </el-row>
+          <el-alert v-if="rangeCoverage.calendar_note" type="warning" :closable="false" style="margin-top:8px"
+            :title="rangeCoverage.calendar_note" />
+          <el-alert v-if="rangeCoverage.unknown_codes.length" type="warning" :closable="false" style="margin-top:8px"
+            :title="'不在所选档案范围内的代码：' + rangeCoverage.unknown_codes.join('、')" />
+          <el-table v-if="rangeCoverageIssues.length" :data="rangeCoverageIssues.slice(0, 30)" size="small" max-height="220" style="margin-top:8px">
+            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column prop="name" label="转债名称" min-width="130" />
+            <el-table-column prop="expected_bars" label="应有Bar" width="90" />
+            <el-table-column prop="actual_bars" label="实际Bar" width="90" />
+            <el-table-column prop="missing_bars" label="缺失Bar" width="90" />
+            <el-table-column label="缺失日期示例" min-width="180">
+              <template #default="{ row }">{{ row.missing_dates.slice(0, 5).join("、") }}</template>
+            </el-table-column>
+          </el-table>
+          <el-empty v-else description="所选标的在该区间的日线覆盖完整" :image-size="48" />
         </template>
         <el-empty v-else description="运行回测前建议先检查标的池数据覆盖" :image-size="48" />
         <div v-if="marketSourceDiagnostics" style="margin-top:12px">
