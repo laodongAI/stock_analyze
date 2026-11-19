@@ -14,19 +14,39 @@ export class ApiError extends Error {
 // 不按固定 5 秒解锁，否则后台轮询持续收到 401 时会不断弹窗。
 let auth401Shown = false;
 let authBootstrapPromise: Promise<void> | null = null;
+let authRefreshPromise: Promise<void> | null = null;
+
+function bootstrapAuthCookie(): Promise<void> {
+  return fetch("/api/auth/bootstrap", {
+    method: "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+  }).then(async response => {
+    if (!response.ok) throw new ApiError("无法初始化登录会话（HTTP " + response.status + "）", response.status);
+    const body = await response.json() as Record<string, unknown>;
+    if (body.ok !== true) throw new ApiError("登录会话初始化失败", response.status);
+  });
+}
 
 async function ensureAuthCookie(force = false): Promise<void> {
-  if (force) authBootstrapPromise = null;
+  if (force) {
+    // 多个接口同时收到401时共用一次重签请求，避免并发刷新互相覆盖。
+    if (!authRefreshPromise) {
+      authBootstrapPromise = null;
+      authRefreshPromise = bootstrapAuthCookie()
+        .catch(error => {
+          authBootstrapPromise = null;
+          throw error;
+        })
+        .finally(() => {
+          authRefreshPromise = null;
+        });
+      authBootstrapPromise = authRefreshPromise;
+    }
+    return authRefreshPromise;
+  }
   if (!authBootstrapPromise) {
-    authBootstrapPromise = fetch("/api/auth/bootstrap", {
-      method: "GET",
-      credentials: "same-origin",
-      cache: "no-store",
-    }).then(async response => {
-      if (!response.ok) throw new ApiError("无法初始化登录会话（HTTP " + response.status + "）", response.status);
-      const body = await response.json() as Record<string, unknown>;
-      if (body.ok !== true) throw new ApiError("登录会话初始化失败", response.status);
-    }).catch(error => {
+    authBootstrapPromise = bootstrapAuthCookie().catch(error => {
       authBootstrapPromise = null;
       throw error;
     });
