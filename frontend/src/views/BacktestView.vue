@@ -260,6 +260,36 @@ interface PortfolioResult {
 }
 const portfolioResult = ref<PortfolioResult | null>(null);
 
+interface BondDailyCoverageItem {
+  code: string; name: string; status: string; bars: number;
+  first_bar_date: string | null; last_bar_date: string | null;
+  has_data: boolean; fresh: boolean;
+}
+interface BondDailyCoverage {
+  status: string; as_of: string; total: number; covered: number; missing: number;
+  fresh: number; stale: number; coverage_pct: number; items: BondDailyCoverageItem[];
+}
+const coverageStatus = ref("active");
+const dailyCoverage = ref<BondDailyCoverage | null>(null);
+const coverageLoading = ref(false);
+const coverageIssues = computed(() =>
+  (dailyCoverage.value?.items || []).filter(item => !item.has_data || !item.fresh)
+);
+async function checkDailyCoverage() {
+  coverageLoading.value = true;
+  try {
+    dailyCoverage.value = await apiGet<BondDailyCoverage>(
+      "/api/backtest/universe/coverage?status=" + encodeURIComponent(coverageStatus.value)
+    );
+  } catch (error) {
+    ElMessage.error((error as Error).message || "日线覆盖检查失败");
+    dailyCoverage.value = null;
+  } finally {
+    coverageLoading.value = false;
+  }
+}
+
+
 async function runPortfolio() {
   const codes = [...new Set(portfolioCodes.value)];
   if (codes.length < 2 || codes.length > 20 || codes.some(c => !/^\d{6}$/.test(c))) {
@@ -816,6 +846,46 @@ onMounted(async () => {
     <el-tab-pane label="组合回测" name="portfolio">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
                 title="共享现金账户：所有转债共用初始资金；先执行卖单释放现金，再按放量强度排序分配买单。单券仓位、最大持仓数和组合总仓位均受约束。" />
+      <el-card shadow="never" style="margin-bottom:10px">
+        <template #header>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap">
+            <b>回测标的池 · 日线数据覆盖检查</b>
+            <div style="display:flex; gap:8px; align-items:center">
+              <el-select v-model="coverageStatus" size="small" style="width:120px">
+                <el-option label="当前在市" value="active" />
+                <el-option label="全部档案" value="all" />
+              </el-select>
+              <el-button size="small" :loading="coverageLoading" @click="checkDailyCoverage">检查数据覆盖</el-button>
+            </div>
+          </div>
+        </template>
+        <template v-if="dailyCoverage">
+          <el-row :gutter="10">
+            <el-col :xs="12" :sm="4"><div class="label">标的总数</div><div class="value">{{ dailyCoverage.total }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">有日线数据</div><div class="value">{{ dailyCoverage.covered }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">缺失数据</div><div class="value" :class="dailyCoverage.missing ? 'pct-down' : 'pct-up'">{{ dailyCoverage.missing }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">最新日期达标</div><div class="value">{{ dailyCoverage.fresh }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">数据陈旧</div><div class="value" :class="dailyCoverage.stale ? 'pct-down' : 'pct-up'">{{ dailyCoverage.stale }}</div></el-col>
+            <el-col :xs="12" :sm="4"><div class="label">覆盖率</div><div class="value">{{ dailyCoverage.coverage_pct.toFixed(2) }}%</div></el-col>
+          </el-row>
+          <el-alert type="info" :closable="false" style="margin-top:8px"
+            :title="'检查基准日期：' + dailyCoverage.as_of + '。覆盖率只表示本地是否有日线及末端日期是否新鲜，不代表指定回测区间内每个交易日均无缺口。'" />
+          <el-table v-if="coverageIssues.length" :data="coverageIssues.slice(0, 30)" size="small" max-height="220" style="margin-top:8px">
+            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column prop="name" label="转债名称" min-width="140" />
+            <el-table-column label="数据状态" width="110">
+              <template #default="{ row }">{{ !row.has_data ? "无日线数据" : "末端日期陈旧" }}</template>
+            </el-table-column>
+            <el-table-column prop="bars" label="Bar数" width="80" />
+            <el-table-column prop="first_bar_date" label="首日" width="110" />
+            <el-table-column prop="last_bar_date" label="末日" width="110" />
+          </el-table>
+          <el-empty v-else description="所选标的池均有日线数据且末端日期达到检查基准" :image-size="48" />
+          <div v-if="coverageIssues.length > 30" class="hint">仅展示前 30 只异常标的，共 {{ coverageIssues.length }} 只。</div>
+        </template>
+        <el-empty v-else description="运行回测前建议先检查标的池数据覆盖" :image-size="48" />
+      </el-card>
+
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
         <BacktestUniversePicker v-model="portfolioCodes" style="width:min(100%, 560px)" />
         <el-input-number v-model="portfolioCash" :min="1000" :max="100000000" :step="10000" controls-position="right" />

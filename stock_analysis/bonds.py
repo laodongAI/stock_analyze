@@ -644,3 +644,92 @@ def fetch_stock_spot(code: str) -> dict:
         log.warning("正股现价抓取失败 %s（负缓存60s）：%s", code, exc)
         store.ttl(fail_key, 60, lambda: fail_r)
         return fail_r
+
+
+def diagnose_eastmoney_list_sources(timeout: float = 6.0) -> dict:
+    """按用户提供的两组 clist 参数，对比东财列表节点；仅诊断，不参与生产行情切换。
+
+    去掉 JSONP callback、浏览器 wbp2u 与动态时间戳；请求第一页验证节点与字段结构。
+    """
+    from .http import http_get
+
+    hosts = ("pushlogin.eastmoney.com", "push2.eastmoney.com",
+             "80.push2.eastmoney.com", "16.push2.eastmoney.com")
+    cases = (
+        {
+            "key": "basic_quote",
+            "label": "基础行情字段",
+            "params": {
+                "np": "1", "fltt": "1", "invt": "2",
+                "fs": "m:1+b:MK0354",
+                "fields": "f12,f13,f14,f1,f2,f4,f3,f152,f17,f18,f15,f16,f5,f6",
+                "fid": "f3", "pn": "1", "pz": "20", "po": "1",
+                "dect": "1", "ut": UT_TRENDS,
+            },
+            "required": ("f12", "f14", "f2", "f3", "f5", "f6"),
+        },
+        {
+            "key": "convertible_detail",
+            "label": "转股与正股关联字段",
+            "params": {
+                "np": "1", "fltt": "1", "invt": "2",
+                "fs": "b:MK0354",
+                "fields": "f12,f13,f14,f1,f2,f4,f3,f152,f232,f233,f234,f229,f230,f231,f235,f236,f237,f238,f239,f240,f241,f227,f242,f26,f243",
+                "fid": "f243", "pn": "1", "pz": "50", "po": "1",
+                "dect": "1", "ut": UT_TRENDS,
+            },
+            "required": ("f12", "f14", "f232", "f234", "f229", "f235", "f236", "f237"),
+        },
+    )
+    results = []
+    headers = dict(_EM_HEADERS)
+    for host in hosts:
+        for case in cases:
+            started = time.monotonic()
+            item = {"host": host, "case": case["key"], "label": case["label"]}
+            try:
+                response = http_get(
+                    f"https://{host}/api/qt/clist/get",
+                    params=case["params"], headers=headers, timeout=timeout,
+                )
+                item["http_status"] = response.status_code
+                response.raise_for_status()
+                payload = response.json()
+                data = payload.get("data") if isinstance(payload, dict) else None
+                diff = (data or {}).get("diff") if isinstance(data, dict) else None
+                if isinstance(diff, dict):
+                    rows = list(diff.values())
+                elif isinstance(diff, list):
+                    rows = diff
+                else:
+                    rows = []
+                first = rows[0] if rows and isinstance(rows[0], dict) else {}
+                item.update({
+                    "ok": bool(rows),
+                    "records": len(rows),
+                    "total": (data or {}).get("total") if isinstance(data, dict) else None,
+                    "missing_required_fields": [field for field in case["required"] if field not in first],
+                    "sample_code": first.get("f12"),
+                    "sample_name": first.get("f14"),
+                })
+                if not rows:
+                    item["error"] = "响应成功但 data.diff 为空或结构不匹配"
+            except Exception as exc:
+                item["ok"] = False
+                item["error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
+            item["latency_ms"] = round((time.monotonic() - started) * 1000, 1)
+            results.append(item)
+    summary = {}
+    for host in hosts:
+        rows = [item for item in results if item["host"] == host]
+        summary[host] = {
+            "available_cases": sum(1 for item in rows if item.get("ok")),
+            "total_cases": len(rows),
+            "avg_latency_ms": round(sum(item["latency_ms"] for item in rows) / len(rows), 1),
+        }
+    return {
+        "tested_at": datetime.now().isoformat(timespec="seconds"),
+        "note": "仅为手动诊断结果；pushlogin 未经持续性验证前不加入生产自动切换链路",
+        "summary": summary,
+        "results": results,
+    }
