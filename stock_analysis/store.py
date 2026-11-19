@@ -1121,14 +1121,16 @@ def evaluate_dynamic_backtest_universe(pool_id: str, snapshot_date: str,
                 "name": name, "rating": rating, **values,
                 "market_as_of": market_as_of, "bar_date": bar_date,
             }
+    complete = bool(rows) and not unknown
     result = {
         "id": pool[0], "name": pool[1], "pool_type": "dynamic",
         "snapshot_date": day.isoformat(), "codes": selected,
         "count": len(selected), "candidate_count": len(rows),
         "unknown_metrics": unknown, "filters": filters,
-        "metrics": metrics, "snapshot_available": bool(rows),
+        "metrics": metrics, "snapshot_available": complete,
+        "snapshot_complete": complete,
     }
-    if persist and rows:
+    if persist and complete:
         now = datetime.now().isoformat(timespec="seconds")
         with _conn() as conn:
             conn.execute(
@@ -1265,6 +1267,48 @@ def get_backtest_universe_pool(pool_id: str,
             "codes": json.loads(row[3]), "filters": json.loads(row[4]),
             "created_at": row[5], "updated_at": row[6],
             "snapshot_available": True}
+
+
+
+def list_backtest_universe_pool_snapshots(pool_id: str, start_date: str,
+                                          end_date: str) -> list[dict]:
+    """读取指定区间内真实落库的每日成员快照，不向前填充缺失日期。"""
+    try:
+        start = date.fromisoformat(start_date)
+        end = date.fromisoformat(end_date)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("快照区间必须使用 YYYY-MM-DD") from exc
+    if end < start:
+        raise ValueError("快照结束日期不能早于开始日期")
+    rows = _conn().execute(
+        """SELECT snapshot_date,captured_at,codes_json,source,filters_json,metrics_json
+           FROM backtest_universe_pool_snapshot
+           WHERE pool_id=? AND snapshot_date>=? AND snapshot_date<=?
+           ORDER BY snapshot_date""",
+        (pool_id, start.isoformat(), end.isoformat()),
+    ).fetchall()
+    return [{
+        "snapshot_date": row[0], "captured_at": row[1],
+        "codes": json.loads(row[2]), "source": row[3],
+        "filters": json.loads(row[4] or "{}"),
+        "metrics": json.loads(row[5] or "{}"),
+    } for row in rows]
+
+
+def list_bond_daily_trading_dates(start_date: str, end_date: str) -> list[str]:
+    """从本地可转债日线沉淀中读取真实存在的交易日期。"""
+    try:
+        start = date.fromisoformat(start_date)
+        end = date.fromisoformat(end_date)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("交易日期区间必须使用 YYYY-MM-DD") from exc
+    if end < start:
+        raise ValueError("结束日期不能早于开始日期")
+    return [row[0] for row in _conn().execute(
+        """SELECT DISTINCT date FROM daily_bar
+           WHERE asset='bond' AND date>=? AND date<=? ORDER BY date""",
+        (start.isoformat(), end.isoformat()),
+    ).fetchall()]
 
 
 def delete_backtest_universe_pool(pool_id: str) -> bool:
