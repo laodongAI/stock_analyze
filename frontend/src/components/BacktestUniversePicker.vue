@@ -269,7 +269,7 @@ onMounted(() => { void search(""); void loadSavedPools(); });
       <el-button size="small" :disabled="!selected.length" @click="saveSelectedPool">保存标的池</el-button>
       <el-select v-model="selectedPoolId" size="small" placeholder="我的标的池" style="min-width:180px">
         <el-option v-for="pool in savedPools" :key="pool.id" :value="pool.id"
-          :label="pool.name + ' · ' + pool.count + '只'" />
+          :label="pool.name + (pool.pool_type === 'dynamic' ? ' · 动态' : ' · ' + pool.count + '只')" />
       </el-select>
       <el-button size="small" :disabled="!selectedPoolId" @click="loadSelectedPool">载入</el-button>
       <el-button size="small" text type="danger" :disabled="!selectedPoolId" @click="deleteSelectedPool">删除</el-button>
