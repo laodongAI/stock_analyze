@@ -139,6 +139,7 @@ def performance_metrics():
         "tick_store": store.tick_status(),
         "tick_database": store.market_tick_health(),
         "process": {
+            "pid": process.pid,
             "rss_mb": round(process.memory_info().rss / 1024 / 1024, 1),
             "threads": process.num_threads(),
         },

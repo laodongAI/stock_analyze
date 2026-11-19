@@ -116,3 +116,26 @@ Remove-Item Env:ENABLE_INCREMENTAL_CHART_INDICATORS -ErrorAction SilentlyContinu
 - `process`：后端 RSS 和线程数。
 
 对比前后版本时，必须固定证券、周期、K 线数量、浏览器视口、刷新轮数和运行时长。P95 样本不足 30 次时只作观察，不作为性能门禁。
+
+
+## 7. 全市场组合回测真实性能基线
+
+在本机服务启动、行情数据库已准备好后执行：
+
+```powershell
+python scripts/benchmark_backtest.py --all-active --start-date 2024-01-01 --end-date 2026-11-18
+```
+
+也可用固定样本复现：
+
+```powershell
+python scripts/benchmark_backtest.py --codes 110001,110002,123001 --period daily
+```
+
+脚本通过同源 API bootstrap 获取鉴权 Cookie，从完整在市档案读取标的，并在请求执行期间每 100ms 采样一次后端 RSS，记录耗时、峰值 RSS、加载标的数、总 Bar 数和跳过原因。报告写入 `logs/backtest-benchmark-*.json`。
+
+注意：
+- 这是本机真实数据与硬件的基准，不使用 CI 合成数据替代。
+- 峰值 RSS 为 100ms 采样估计值，极短瞬时峰值可能被漏采。
+- 请固定日期范围、标的池、周期和服务启动状态重复运行至少 3 次，报告中位耗时和最大峰值。
+- 全市场结果必须同时检查 `skipped_count`；存在跳过标的时不能把收益结果称为完整全市场回测。
