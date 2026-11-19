@@ -101,6 +101,7 @@ def build_oversold_rebound_signals(bars: pd.DataFrame, index_daily: pd.DataFrame
     swing_floor = work["low"].shift(1).rolling(6, min_periods=6).min()
     weak_failure = (work["close"] < swing_floor) & (work["close"] < work["close"].rolling(5).mean())
     exit_sig = weak_failure.fillna(False)
+    work["entry"] = entry.fillna(False).astype(bool)
     position_frac = pd.Series(np.where(regimes.eq("normal"), 1.0,
         np.where(regimes.eq("weak"), float(cfg["weak_market_scale"]), 0.0)),
         index=work.index, dtype=float)

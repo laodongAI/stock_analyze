@@ -36,6 +36,8 @@ def test_unknown_regime_disables_entries_and_sizes():
     idx = pd.DataFrame({"date": pd.bdate_range("2025-12-01", periods=10), "close": np.linspace(3000, 3100, 10)})
     result = build_oversold_rebound_signals(_bars(), idx)
     assert len(result["entry"]) == len(result["bars"])
+    assert "entry" in result["bars"].columns
+    assert result["bars"]["entry"].dtype == bool
     assert len(result["position_frac"]) == len(result["bars"])
     assert not result["entry"].any()
     assert result["summary"]["unknown_regime_bars"] == len(result["bars"])
