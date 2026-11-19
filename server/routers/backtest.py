@@ -318,6 +318,46 @@ def backtest_portfolio(body: dict = Body(...)):
             return err("回测区间日期必须使用 YYYY-MM-DD")
         if start_bound and end_bound and end_bound < start_bound:
             return err("回测结束日期不能早于开始日期")
+        universe_membership = None
+        pool_id = str(body.get("pool_id") or "").strip()
+        if pool_id:
+            pool = store.get_backtest_universe_pool(pool_id)
+            if pool is None:
+                return err("指定的回测标的池不存在")
+            if pool["pool_type"] == "dynamic":
+                if period != "daily":
+                    return err("动态标的池首期仅支持日线回测，周线/分钟线暂不支持")
+                if not start_date or not end_date:
+                    return err("动态标的池回测必须明确开始和结束日期")
+                snapshots = store.list_backtest_universe_pool_snapshots(
+                    pool_id, start_date, end_date)
+                snapshot_map = {row["snapshot_date"]: set(row["codes"]) for row in snapshots}
+                trading_dates = store.list_bond_daily_trading_dates(start_date, end_date)
+                missing_dates = [day for day in trading_dates if day not in snapshot_map]
+                if not trading_dates:
+                    return err("指定区间没有本地可转债日线交易日期")
+                if missing_dates:
+                    return err(
+                        f"动态池缺少 {len(missing_dates)} 个交易日收盘快照（"
+                        f"{', '.join(missing_dates[:5])}）；禁止沿用旧成员或当前成员回填历史"
+                    )
+                universe_membership = snapshot_map
+                codes = sorted(set().union(*snapshot_map.values())) if snapshot_map else []
+                if len(codes) < 2:
+                    return err("该动态池区间内有效成员不足2只")
+            else:
+                as_of = start_date or store.last_trading_day().isoformat()
+                pool_snapshot = store.get_backtest_universe_pool(pool_id, as_of)
+                if not pool_snapshot or not pool_snapshot.get("snapshot_available"):
+                    return err(f"静态标的池在 {as_of} 之前没有可用成员快照，不能回填当前成员")
+                codes = list(pool_snapshot.get("codes") or [])
+        max_codes = 1000 if period in ("daily", "weekly") else 20
+        if not 2 <= len(codes) <= max_codes:
+            limit_text = "2~1000" if max_codes == 1000 else "2~20"
+            return err(f"{period} 周期组合回测需选择 {limit_text} 个转债")
+        bad = [c for c in codes if not _CODE_RE.match(c)]
+        if bad:
+            return err(f"代码必须是6位数字：{'、'.join(bad)}")
         dfs, skipped, skipped_details = {}, [], []
         # 全市场日线只进行有界并发加载；分钟线仍限制在20只以内。
         from concurrent.futures import ThreadPoolExecutor
@@ -385,6 +425,7 @@ def backtest_portfolio(body: dict = Body(...)):
             max_position_pct=max_position_pct,
             max_total_exposure=max_total_exposure,
             start_date=start_date, end_date=end_date,
+            universe_membership=universe_membership,
         )
         for t in out["trades"]:
             for c in ["entry_time", "exit_time"]:
@@ -393,6 +434,8 @@ def backtest_portfolio(body: dict = Body(...)):
         out["skipped_details"] = skipped_details
         out["requested_codes"] = len(codes)
         out["loaded_codes"] = len(dfs)
+        if pool_id:
+            out["universe_pool_id"] = pool_id
         out["total_bars"] = total_bars
         return out
     except ValueError as exc:
