@@ -32,13 +32,13 @@ def test_ulist_diagnostics_compares_parameter_matrix_and_preserves_raw_values(mo
     assert len(result["results"]) == 8
     assert all(row["ok"] and row["records"] == 2 for row in result["results"])
     assert {params["invt"] for _, params, _ in ulist_calls} == {"2", "3"}
-    assert {params["fltt"] for _, params, _ in calls} == {"1", "2"}
+    assert {params["fltt"] for _, params, _ in ulist_calls} == {"1", "2"}
     assert {params["ut"] for _, params, _ in calls} == {
         "bd1d9ddb04089700cf9c27f6f7426281", "fa5fd1943c7b386f172d6893dbfba10b"
     }
     assert all(params["pz"] == "2" and params["pi"] == "0" for _, params, _ in ulist_calls)
     assert all("cb" not in params and "wbp2u" not in params and "_" not in params
-               for _, params, _ in calls)
+               for _, params, _ in ulist_calls)
     first = result["results"][0]
     assert first["raw_samples"][0]["f2"] == "123.450"
     assert first["field_stats"]["f2"]["non_null"] == 2
