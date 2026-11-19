@@ -305,12 +305,6 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
                 if entry_allowed and bool(row.get("entry", False)):
                     pending_entry.add(code)
 
-            # 数据最后一根bar强制平仓，避免跨越各证券不同的数据终点。
-            if i == len(df) - 1 and code in holdings and bool(row["_tradable"]):
-                px = close * (1 - cost.slippage)
-                close_position(code, timestamp, px, "end_of_data")
-                pending_exit.pop(code, None)
-
         if day_members is not None:
             # 动态池成员资格在当日收盘确认：未持仓的待开仓信号若已被移出池则取消；
             # 已持仓但当日没有该证券bar时，也排队等待下一可执行bar退出。
@@ -332,6 +326,17 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         equity_values.append(eq)
         exposure = max(0.0, (eq - account_cash) / eq) if eq > 0 else 0.0
         max_exposure_seen = max(max_exposure_seen, exposure)
+
+    # 对每只证券在其自身最后一根可交易bar上收尾；不同证券数据终点可能不一致。
+    for code in list(holdings):
+        df = signal_dfs[code]
+        last_row = df.iloc[-1]
+        if bool(last_row["_tradable"]):
+            last_timestamp = pd.to_datetime(
+                last_row["datetime"] if "datetime" in df.columns else last_row["date"])
+            close_position(code, last_timestamp,
+                           float(last_row["close"]) * (1 - cost.slippage), "end_of_data")
+            pending_exit.pop(code, None)
 
     equity = pd.Series(equity_values, index=pd.Index(equity_times))
     trades_df = pd.DataFrame(trades)

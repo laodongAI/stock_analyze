@@ -1563,7 +1563,9 @@ onMounted(async () => {
           <el-table-column prop="reason" label="退出原因" min-width="120" />
         </el-table>
       </template>
-        </el-tab-pane>
+        
+          <el-empty v-if="!fusionResult" description="完成规律配置后先运行单券验证；确认信号逻辑后再保存策略并开展组合与样本外研究" />
+</el-tab-pane>
       </el-tabs>
 
       
@@ -1573,7 +1575,7 @@ onMounted(async () => {
       
       
       
-      <el-empty v-else description="完成规律配置后，先运行单券验证；确认信号逻辑后再保存策略并开展组合与样本外研究" />
+      
     </el-tab-pane>
 
     <!-- ===== 策略库 ===== -->
