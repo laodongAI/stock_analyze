@@ -111,67 +111,179 @@
 
 ## 安装与启动
 
-### 1. 获取代码
+本项目包含 **Python 后端、Vue 前端和 Python 核心业务代码**。三个目录的职责不同，安装依赖时不要混淆：
+
+| 目录/文件 | 作用 | 是否在这里安装环境 |
+|---|---|---|
+| 仓库根目录（例如 `E:\\stock-analyze`） | 项目入口；存放 `main_fastapi.py`、`requirements.txt`、`pyproject.toml` | **Python 虚拟环境建在这里**，Python 依赖也在这里安装 |
+| `stock_analysis/` | Python 核心业务包：行情、指标、策略、回测、数据存储等 | 不单独创建虚拟环境，不在这里执行 pip 安装 |
+| `server/` | FastAPI 服务端：API 路由、鉴权、应用状态和后台服务 | 不单独创建虚拟环境；使用根目录的 Python 环境 |
+| `frontend/` | Vue 3 + TypeScript + Vite 前端工程 | **Node.js/npm 依赖安装在这里**，执行 `npm ci` |
+| `server/dist/` | 前端生产构建输出目录，由 FastAPI 托管 | 不手动安装依赖；由前端构建命令生成 |
+
+### 1. 安装基础软件
+
+先在 Windows 安装以下软件，并确保安装后能在 PowerShell 中执行：
+
+- **Git**：用于克隆代码。
+- **Python 3.11（推荐）**：项目最低要求 Python 3.10；建议使用 3.11，与 CI 测试版本一致。安装时勾选将 Python 加入 PATH，或确保 `py` 启动器可用。
+- **Node.js 22 LTS**：安装 Node.js 后会同时安装 npm。
+- **东方财富客户端**：只有使用客户端 GUI 自动化、持仓同步或 OCR 等功能时才需要。
+
+检查安装是否成功：
+
+```powershell
+git --version
+py -3.11 --version
+node --version
+npm --version
+```
+
+如果 `py -3.11` 不可用，请先安装 Python 3.11，或将下面命令中的版本替换为本机已安装且不低于 3.10 的版本。
+
+### 2. 下载项目并进入仓库根目录
+
+在 PowerShell 中执行：
 
 ```powershell
 git clone https://github.com/laodongAI/stock_analyze.git
 cd stock_analyze
 ```
 
-如果已经有本地仓库，请先确认工作区状态，再执行更新。不要用强制重置覆盖自己的未提交修改。
-
-### 2. 创建 Python 虚拟环境
+如果代码已经下载到其他位置，例如 `E:\\stock-analyze`，则进入实际目录：
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
+cd E:\\stock-analyze
 ```
 
-如果 PowerShell 阻止激活脚本，可在当前终端临时执行：
+**以下 Python 环境创建、Python 依赖安装和后端启动命令，都要求当前目录是仓库根目录。** 可以用下面命令确认：
+
+```powershell
+Get-Location
+Test-Path .\\requirements.txt
+Test-Path .\\main_fastapi.py
+```
+
+后两条命令都应返回 `True`。如果返回 `False`，说明当前不在项目根目录，请先切换到包含 `requirements.txt` 和 `main_fastapi.py` 的目录。
+
+### 3. 在项目根目录创建 Python 虚拟环境
+
+**这一步不要进入 `frontend/`、`server/` 或 `stock_analysis/`。** 保持当前目录为仓库根目录，执行：
+
+```powershell
+# 当前目录：stock_analyze 项目根目录
+py -3.11 -m venv .venv
+
+# 激活根目录下的虚拟环境
+.\\.venv\\Scripts\\Activate.ps1
+
+# 更新 pip
+python -m pip install --upgrade pip
+
+# 从根目录的 requirements.txt 安装后端及项目依赖
+python -m pip install -r requirements.txt
+```
+
+激活成功后，PowerShell 提示符前通常会出现 `(.venv)`。也可以检查 Python 路径：
+
+```powershell
+python --version
+python -c "import sys; print(sys.executable)"
+```
+
+输出的 Python 路径应指向当前项目的 `.venv\\Scripts\\python.exe`，而不是系统全局 Python。
+
+如果 PowerShell 提示禁止执行激活脚本，只需在**当前 PowerShell 窗口**临时放行后重新激活：
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
+.\\.venv\\Scripts\\Activate.ps1
 ```
 
-### 3. 安装前端依赖
+如果不希望激活虚拟环境，也可以直接使用虚拟环境解释器执行安装和启动，例如：
 
 ```powershell
+.\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
+.\\.venv\\Scripts\\python.exe main_fastapi.py
+```
+
+### 4. 在 frontend 目录安装 Node.js 依赖
+
+Python 依赖安装完成后，再安装前端依赖。前端有自己独立的 `package.json` 和 `package-lock.json`，因此需要进入 `frontend/`：
+
+```powershell
+# 从项目根目录进入前端目录
 cd frontend
+
+# 按 package-lock.json 安装锁定版本
 npm ci
-cd ..
 ```
 
-### 4. 启动后端
+安装完成后，前端依赖位于 `frontend/node_modules/`。**不要在项目根目录执行 npm ci，也不要在 frontend 目录执行 pip install。**
 
-在项目根目录、已激活虚拟环境的终端执行：
+### 5. 启动后端服务（终端一）
+
+后端使用项目根目录的 Python 虚拟环境。先回到仓库根目录，再启动：
 
 ```powershell
+cd ..
+# 确认当前目录是项目根目录，且提示符前有 (.venv)
 python main_fastapi.py
 ```
 
-默认访问地址：
-
-- Web 页面（生产构建完成后）：http://127.0.0.1:8000/
-- 健康检查：http://127.0.0.1:8000/health
-
-首次启动会创建 `data_cache/` 下的本地数据库和运行状态，并启动行情同步、预警等后台服务。首次行情同步和交易日历加载可能需要等待。
-
-**不要使用多个 Uvicorn worker 启动服务。** 当前后台预警引擎、去重状态和部分服务是进程级单例；多 worker 会造成重复后台任务或状态不一致。推荐始终通过 `python main_fastapi.py` 启动，它会处理单实例锁和服务生命周期。
-
-### 5. 开发模式启动前端
-
-开发时另开一个终端：
+如果新开了终端，需要重新激活虚拟环境：
 
 ```powershell
-cd frontend
+cd E:\\stock-analyze
+.\\.venv\\Scripts\\Activate.ps1
+python main_fastapi.py
+```
+
+默认地址：
+
+- 后端 API / 健康检查：http://127.0.0.1:8000/health
+- 生产模式 Web 页面：http://127.0.0.1:8000/
+
+首次启动会创建或初始化项目根目录下的 `data_cache/` 数据目录，并启动行情同步、预警等后台服务。首次行情同步和交易日历加载可能需要等待。
+
+**必须通过 `python main_fastapi.py` 启动完整服务，不要自行使用多个 Uvicorn worker。** 后台预警引擎、去重状态和部分服务是进程级单例，多 worker 可能导致重复后台任务或状态不一致。
+
+### 6. 开发模式启动前端（终端二）
+
+保留后端终端继续运行。另开一个 PowerShell 窗口，进入前端目录：
+
+```powershell
+cd E:\\stock-analyze\\frontend
 npm run dev
 ```
 
-访问 http://127.0.0.1:5173/。Vite 会把 `/api` 请求转发到本机 8000 端口，因此后端必须同时运行。
+访问：
 
+- 前端开发页面：http://127.0.0.1:5173/
+- 前端发出的 `/api` 请求会由 Vite 代理到 http://127.0.0.1:8000，因此**后端和前端两个终端必须同时运行**。
+
+开发模式下，修改 `frontend/src/` 中的页面代码后，Vite 会自动刷新；通常不需要重新构建生产文件。
+
+### 7. 首次部署完成后的目录结构
+
+完成上述步骤后，关键目录大致如下：
+
+```text
+stock_analyze/                 # 仓库根目录；Python 环境和后端启动位置
+├─ .venv/                      # Python 虚拟环境（在根目录创建）
+├─ main_fastapi.py             # 从根目录启动后端
+├─ requirements.txt            # Python 依赖清单（根目录安装）
+├─ pyproject.toml
+├─ stock_analysis/             # Python 核心业务代码，不单独安装环境
+├─ server/                     # FastAPI 服务端代码
+│  └─ dist/                    # 前端生产构建输出
+└─ frontend/                   # Vue 前端工程
+   ├─ node_modules/            # npm ci 在此目录安装
+   ├─ package.json
+   └─ src/
+```
+
+` .venv/` 和 `frontend/node_modules/` 都是本机依赖目录，不需要提交到 Git。
 ## 前端开发与生产构建
 
 在 `frontend/` 目录执行：
