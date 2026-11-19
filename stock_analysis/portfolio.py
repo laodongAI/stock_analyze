@@ -343,6 +343,24 @@ def run_portfolio(dfs: dict, p, market_mode: str, cash: float,
         "max_exposure": round(max_exposure_seen, 4),
         "rejected_entries": int(rejected_entries),
         "account_model": "shared_cash",
+        "execution_model": {
+            "signal_confirmation": "bar_close",
+            "entry_execution": "next_available_tradable_bar_open",
+            "exit_execution": "next_available_tradable_bar_open",
+            "gap_handling": "use_actual_next_open_plus_or_minus_slippage",
+            "halt_handling": "convertible_bond_intraday_halt_20pct_30min_30pct_until_1457",
+            "daily_open_gap_limit": "skip_open_fill_when_gap_reaches_20pct",
+            "same_bar_stop_take_profit_priority": "stop_loss_first",
+            "partial_fills": "not_modeled",
+            "volume_participation": "not_modeled_volume_unit_requires_validation",
+            "costs": {
+                "commission_rate": float(cost.commission),
+                "minimum_commission": float(cost.min_commission),
+                "sell_stamp_tax_rate": float(cost.stamp_tax_sell),
+                "slippage_rate": float(cost.slippage),
+                "lot_size": int(cost.lot_size),
+            },
+        },
     })
     per_bond = []
     for code, code_trades in trades_by_code.items():
