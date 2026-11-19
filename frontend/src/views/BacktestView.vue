@@ -867,7 +867,7 @@ const oversoldCostStress = ref<any>(null);
 const oversoldPortfolioCodes = ref<string[]>([]);
 const oversoldPortfolioResult = ref<any>(null);
 async function runOversoldPortfolio() {
-  const codes = [...new Set(oversoldPortfolioCodes.value)].filter(v => /^\\d{6}$/.test(v));
+  const codes = [...new Set(oversoldPortfolioCodes.value)].filter(v => /^\d{6}$/.test(v));
   if (codes.length < 2) { ElMessage.warning("组合回测至少选择2只可转债"); return; }
   if (codes.length > 10) { ElMessage.warning("组合回测最多选择10只可转债"); return; }
   running.value = true;
