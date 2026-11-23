@@ -43,7 +43,12 @@ T0_VOL_RATIO = 2.0        # 1分钟量比阈值（最新量/30根均量）
 T0_TOP_RANK = 5           # 放量排名前 N 才推买点
 T0_SCAN_INTERVAL = 60     # 交易时段扫描间隔（秒，1分钟级）
 T0_POOL_TOP = 12          # 放量扫描池大小（持仓 + 比价表量比前 N）
+T0_MACRO_POOL_TOP = 8     # 宏观精选池注入数量（宏观多因子选券 top M）
 T0_PUMP_5M = 0.008        # 逆势拉升判定：转债 5 分钟涨幅阈值
+
+# 宏观池缓存 (时间戳, regime, codes)：select_bonds 依赖比价表/条款档案，5 分钟复用
+_macro_pool_cache = None
+_macro_pool_lock = threading.Lock()
 
 _state = {"last_scan": None, "last_signals": [], "volume_rank": [], "error": None}
 _state_lock = threading.Lock()
@@ -114,17 +119,55 @@ def volume_rank(top_n: int = T0_POOL_TOP) -> list:
 
 
 def _pool_codes() -> list:
-    """扫描池：真实持仓 + 放量热度前 N（并集，持仓永远在内）。"""
+    """扫描池（闭环修正：宏观选债结果注入微观执行）。
+
+    构成 = 真实持仓 ∪ 宏观精选池前 M ∪ 放量热度前 N，且随宏观闸门联动：
+      - 闸门正常（risk_on/neutral 等）：三路并集，微观热度主导；
+      - 闸门收紧（risk_off/high_risk）：收窄为 持仓 ∪ 宏观精选池——
+        高波动/下行期妖债放量多为高危形态（8问研究：天量长上影回调59%），
+        只做宏观因子选出的"值得做"的券。
+    宏观池带 5 分钟缓存（select_bonds 依赖比价表/条款档案，成本较高）。
+    """
     codes = []
     try:
         from .trading import manager
         codes += [p["code"] for p in manager.list_positions("live") if p["num"] > 0]
     except Exception as exc:
         log.debug("T+0 扫描池读持仓失败：%s", exc)
+
+    # 宏观闸门 + 精选池（缓存 5 分钟；失败按闸门正常处理，绝不阻断微观扫描）
+    global _macro_pool_cache
+    regime, macro_codes = "neutral", []
+    now = time.time()
+    with _macro_pool_lock:
+        cached = _macro_pool_cache
+    if cached and now - cached[0] < 300:
+        regime, macro_codes = cached[1], cached[2]
+    else:
+        try:
+            from .macro import macro_snapshot, select_bonds
+            snap = macro_snapshot()
+            # 闸门：趋势 risk_off，或波动处于高位（尾部风险大，见 t0 模块文档第2条）
+            regime = str(snap.get("trend") or "neutral")
+            if regime != "risk_off" and str(snap.get("vol_zone")) == "高波动":
+                regime = "risk_tight"
+            picked = select_bonds(top_n=T0_MACRO_POOL_TOP, macro=snap)
+            macro_codes = [str(b.get("code")) for b in (picked.get("rows") or [])
+                           if b.get("code")]
+        except Exception as exc:
+            log.debug("T+0 宏观池获取失败（按闸门正常处理）：%s", exc)
+        with _macro_pool_lock:
+            _macro_pool_cache = (time.time(), regime, list(macro_codes))
+    for c in macro_codes:
+        if c not in codes:
+            codes.append(c)
+
+    if regime in ("risk_off", "risk_tight"):
+        return codes[: T0_MACRO_POOL_TOP + 6]   # 收窄：持仓+宏观池，不放量扩展
     for item in volume_rank(T0_POOL_TOP):
         if item["code"] not in codes:
             codes.append(item["code"])
-    return codes[: T0_POOL_TOP + 6]
+    return codes[: T0_POOL_TOP + T0_MACRO_POOL_TOP + 6]
 
 
 def _fake_pump_check(code: str, bond_chg5: float, idx_chg5: float,

@@ -15,6 +15,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import store
+from .log import get_logger
+
+log = get_logger("fusion_live")
+
+# ---- 实盘审批门禁阈值（env 可覆盖；语义见 approval_gate）----
+import os as _os
+GATE_MIN_DAYS = int(_os.environ.get("SA_GATE_MIN_DAYS", "5"))        # 模拟验证最少天数
+GATE_MIN_TRADES = int(_os.environ.get("SA_GATE_MIN_TRADES", "10"))   # 已平仓最少笔数
+GATE_MIN_WINRATE = float(_os.environ.get("SA_GATE_MIN_WINRATE", "0.45"))
+GATE_MIN_AVG_PNL = float(_os.environ.get("SA_GATE_MIN_AVG_PNL", "-0.002"))  # 单笔均亏下限（元/张）
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fusion_paper_event (
@@ -302,14 +312,80 @@ def paper_summary(strategy_id: str | None = None) -> dict:
                                 "price","quantity","amount","pnl","reason"), row)) for row in events]}
 
 
+def approval_gate_stats(strategy_id: str) -> dict:
+    """统计某策略的模拟交易样本与业绩（审批门禁的输入）。
+
+    口径：以 exit 事件为已平仓交易（pnl 非空），以事件日为样本天数；
+    入场事件用于确认确有信号产生（防止 0 笔也放行的空壳验证）。
+    """
+    ensure_schema()
+    conn = store.connect()
+    rows = conn.execute(
+        "SELECT event_type, occurred_at, pnl FROM fusion_paper_event WHERE strategy_id=?",
+        (strategy_id,)).fetchall()
+    days = {str(r[1])[:10] for r in rows}
+    exits = [r for r in rows if r[0] == "exit" and r[2] is not None]
+    entries = sum(1 for r in rows if r[0] in ("entry", "open"))
+    pnls = [float(r[2]) for r in exits]
+    wins = sum(1 for p in pnls if p > 0)
+    return {
+        "paper_days": len(days),
+        "entries": entries,
+        "closed_trades": len(exits),
+        "win_rate": round(wins / len(exits), 4) if exits else None,
+        "avg_pnl": round(sum(pnls) / len(pnls), 4) if pnls else None,
+        "total_pnl": round(sum(pnls), 2) if pnls else 0.0,
+    }
+
+
+def approval_gate(strategy_id: str) -> dict:
+    """实盘审批门禁（fail-closed）：模拟验证不达标则拒绝批准。
+
+    闭环语义：回测（构建）→ 模拟验证（paper）→ 门禁 → 实盘。
+    门禁不替人做决定（批准仍是人工），但把"没验证过/验证很差"的策略
+    硬拦在实盘之外；force=True 是留给人工的显式越权通道（记录在 evidence）。
+    """
+    st = approval_gate_stats(strategy_id)
+    fails = []
+    if st["paper_days"] < GATE_MIN_DAYS:
+        fails.append(f"模拟验证天数不足（{st['paper_days']}/{GATE_MIN_DAYS}）")
+    if st["closed_trades"] < GATE_MIN_TRADES:
+        fails.append(f"已平仓样本不足（{st['closed_trades']}/{GATE_MIN_TRADES}）")
+    if st["closed_trades"] >= GATE_MIN_TRADES:
+        if (st["win_rate"] or 0) < GATE_MIN_WINRATE:
+            fails.append(f"模拟胜率低于下限（{(st['win_rate'] or 0):.0%} < {GATE_MIN_WINRATE:.0%}）")
+        if (st["avg_pnl"] or 0) < GATE_MIN_AVG_PNL:
+            fails.append(f"单笔均亏超出下限（{st['avg_pnl']:.4f} < {GATE_MIN_AVG_PNL}）")
+    passed = not fails
+    return {"passed": passed, "fail_reasons": fails, "stats": st,
+            "thresholds": {"min_days": GATE_MIN_DAYS, "min_trades": GATE_MIN_TRADES,
+                           "min_winrate": GATE_MIN_WINRATE, "min_avg_pnl": GATE_MIN_AVG_PNL}}
+
+
 def approve_live_variant(strategy_id: str, version: int, regime: str, variant_key: str,
-                         risk_profile: str, evidence: dict, approved: bool) -> dict:
-    """保存人工批准状态；不因回测收益自动批准。"""
+                         risk_profile: str, evidence: dict, approved: bool,
+                         force: bool = False) -> dict:
+    """保存人工批准状态；不因回测收益自动批准。
+
+    批准（approved=True）前必须通过 :func:`approval_gate` 模拟业绩门禁；
+    force=True 可显式越权（evidence 记录 forced 与当时门禁快照，留痕审计）。
+    """
     ensure_schema()
     if regime not in ("bull", "sideways", "bear", "high_risk"):
         raise ValueError("不支持的市场状态")
     if not strategy_id or version < 1 or not variant_key or not risk_profile:
         raise ValueError("策略版本、规律组合和风险画像不能为空")
+    gate = None
+    if approved:
+        gate = approval_gate(strategy_id)
+        if not gate["passed"] and not force:
+            raise ValueError("实盘门禁未通过：" + "；".join(gate["fail_reasons"])
+                             + "（继续模拟验证，或 force=true 显式越权并留痕）")
+        if not gate["passed"] and force:
+            evidence = dict(evidence or {})
+            evidence["forced"] = True
+            evidence["gate_snapshot"] = gate
+            log.warning("策略 %s 越过实盘门禁强制批准：%s", strategy_id, gate["fail_reasons"])
     now = datetime.now(timezone.utc).isoformat()
     store.connect().execute("""INSERT INTO fusion_live_approval
       (strategy_id,strategy_version,regime,variant_key,risk_profile,evidence_json,approved,updated_at)
@@ -320,9 +396,12 @@ def approve_live_variant(strategy_id: str, version: int, regime: str, variant_ke
       (strategy_id, version, regime, variant_key, risk_profile,
        json.dumps(evidence, ensure_ascii=False, default=str), int(bool(approved)), now))
     store.connect().commit()
-    return {"strategy_id": strategy_id, "version": version, "regime": regime,
-            "variant_key": variant_key, "risk_profile": risk_profile,
-            "approved": bool(approved), "updated_at": now}
+    out = {"strategy_id": strategy_id, "version": version, "regime": regime,
+           "variant_key": variant_key, "risk_profile": risk_profile,
+           "approved": bool(approved), "updated_at": now}
+    if gate is not None:
+        out["gate"] = gate
+    return out
 
 
 

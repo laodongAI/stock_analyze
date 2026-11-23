@@ -1357,13 +1357,18 @@ def strategy_fusion_live_evaluate(body: dict = Body(...)):
 
 @bp.post("/api/strategy/fusion/live/approval")
 def strategy_fusion_live_approval(body: dict = Body(...)):
-    """人工批准/撤销某个策略版本在某市场状态下的模拟交易资格。"""
+    """人工批准/撤销某个策略版本在某市场状态下的模拟交易资格。
+
+    批准受实盘门禁约束（模拟样本/胜率/单笔均亏），不达标默认拒绝；
+    force=true 可显式越权（evidence 留痕）。
+    """
     try:
         result = fusion_live.approve_live_variant(
             str(body.get("strategy_id", "")), int(body.get("version", 0)),
             str(body.get("regime", "")), str(body.get("variant_key", "")),
             str(body.get("risk_profile", "")), body.get("evidence", {}),
             bool(body.get("approved", False)),
+            force=bool(body.get("force", False)),
         )
         return result
     except (TypeError, ValueError) as exc:
@@ -1593,3 +1598,79 @@ def intraday_combo_report():
     except Exception as exc:
         log.exception("日内组合报告读取失败")
         return err(str(exc))
+
+
+@bp.get("/api/strategy/loop/overview")
+def strategy_loop_overview():
+    """策略闭环驾驶舱聚合（选债→交易→模拟验证→实盘门禁，一屏总览）。
+
+    数据源全部为已缓存/本地库的轻量读：宏观快照、多因子选债、T+0 池状态、
+    模拟业绩、退化警报、审批与门禁、selfopt 最优变体、实盘持仓。整体 60s TTL。
+    """
+    from stock_analysis.store import ttl as _ttl
+    from stock_analysis import fusion_paper_engine, macro, selfopt, t0
+    from stock_analysis import fusion_live
+    from stock_analysis.trading import manager as trade_manager
+
+    def _build() -> dict:
+        out: dict = {"as_of": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")}
+        # 1) 宏观选债（闸门 + 精选池）
+        try:
+            snap = macro.macro_snapshot()
+            picked = macro.select_bonds(top_n=10, macro=snap)
+            out["macro"] = snap
+            out["macro_pool"] = picked
+        except Exception as exc:
+            out["macro"] = {"error": str(exc)[:120]}
+            out["macro_pool"] = {"error": str(exc)[:120]}
+        # 2) 微观执行（T+0 扫描池状态）
+        try:
+            with t0._state_lock:
+                last_scan, last_signals, vol_rank = t0._state.get("last_scan"), \
+                    t0._state.get("last_signals", []), t0._state.get("volume_rank", [])
+            macro_cache = t0._macro_pool_cache
+            out["t0"] = {"last_scan": last_scan, "signal_count": len(last_signals or []),
+                         "last_signals": (last_signals or [])[:8],
+                         "volume_rank": (vol_rank or [])[:8],
+                         "macro_regime": macro_cache[1] if macro_cache else None,
+                         "macro_pool_codes": macro_cache[2] if macro_cache else []}
+        except Exception as exc:
+            out["t0"] = {"error": str(exc)[:120]}
+        # 3) 模拟验证（业绩 + 退化警报）
+        try:
+            out["paper"] = fusion_live.paper_summary()
+            out["degradation"] = fusion_paper_engine.list_paper_degradation_alerts(None, 10)
+        except Exception as exc:
+            out["paper"] = {"error": str(exc)[:120]}
+            out["degradation"] = []
+        # 4) 审批与门禁
+        try:
+            conn = store.connect()
+            rows = conn.execute(
+                "SELECT DISTINCT strategy_id FROM fusion_live_approval WHERE approved=1").fetchall()
+            approvals = []
+            for (sid,) in rows:
+                gate = fusion_live.approval_gate(sid)
+                approvals.append({"strategy_id": sid, "gate": gate})
+            out["approvals"] = approvals
+        except Exception:
+            out["approvals"] = []
+        # 5) selfopt 当前最优变体 + 实盘持仓摘要
+        try:
+            out["selfopt_best"] = selfopt.best_variant()
+        except Exception:
+            out["selfopt_best"] = None
+        try:
+            positions = trade_manager.list_positions("live")
+            out["live_positions"] = [{"code": p["code"], "name": p.get("name"),
+                                      "num": p["num"], "pnl_pct": p.get("pnl_pct")}
+                                     for p in positions if p.get("num", 0) > 0]
+        except Exception:
+            out["live_positions"] = []
+        return out
+
+    try:
+        return _ttl("strategy_loop_overview", 60, _build)
+    except Exception:
+        log.exception("策略闭环总览聚合失败")
+        return err("策略闭环总览聚合失败，详情见服务端日志", 500)
