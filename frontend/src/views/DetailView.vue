@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 图表详情（四图联动）：转债/正股/上证/创业板 2×2 + 信息卡 + 周期切换。
     数据源 /api/quad（并行抓取）；切换转债/周期/手动刷新触发全量加载。 */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { apiGet } from "@/api/http";
@@ -262,6 +262,103 @@ type ZoomChart = {
   dispatchAction: (payload: Record<string, unknown>, options?: { silent?: boolean }) => void;
 };
 const zoomSyncBound = new WeakSet<object>();
+const bondHistory = {
+  cursor: null as number | null,
+  hasMore: true,
+  loading: false,
+  requestSeq: 0,
+};
+
+async function loadOlderBondBars(chart: ZoomChart, range: { start?: number; end?: number }) {
+  const cd = quad.value?.charts?.bond;
+  if (!cd?.times?.length || bondHistory.loading || !bondHistory.hasMore ||
+      (typeof range.start === "number" && range.start > 2)) return;
+  const cursor = bondHistory.cursor ?? cd.timestamps?.[0] ?? null;
+  if (!cursor) { bondHistory.hasMore = false; return; }
+
+  const requestCode = code.value;
+  const requestPeriod = period.value;
+  const requestId = ++bondHistory.requestSeq;
+  const oldCount = cd.times.length;
+  const startedAt = performance.now();
+  bondHistory.loading = true;
+  try {
+    const result = await apiGet<{
+      chart: ChartData | null; has_more: boolean; next_before: number | null;
+    }>(`/api/bond/${encodeURIComponent(requestCode)}/kline/history?period=${encodeURIComponent(requestPeriod)}&before=${cursor}&limit=500`);
+    if (requestId !== bondHistory.requestSeq || requestCode !== code.value ||
+        requestPeriod !== period.value || !quad.value || quad.value.charts.bond !== cd) return;
+
+    const older = result.chart;
+    if (!older?.times?.length || !older.timestamps?.length) {
+      bondHistory.hasMore = false;
+      return;
+    }
+    const firstCurrent = cd.timestamps?.[0] ?? cursor;
+    const keep = older.timestamps.map((ts, i) => ({ ts, i })).filter(item => item.ts < firstCurrent);
+    if (!keep.length) {
+      bondHistory.hasMore = false;
+      return;
+    }
+    const indices = keep.map(item => item.i);
+    const pick = <T,>(values: T[] | undefined): T[] =>
+      values ? indices.map(i => values[i]).filter((v): v is T => v !== undefined) : [];
+    const prepend = <T,>(oldValues: T[], newValues: T[]) => [...newValues, ...oldValues];
+
+    const added = indices.length;
+    cd.times = prepend(cd.times, pick(older.times));
+    cd.timestamps = prepend(cd.timestamps || [], pick(older.timestamps));
+    cd.ohlc = prepend(cd.ohlc, pick(older.ohlc));
+    cd.volume = prepend(cd.volume, pick(older.volume));
+    cd.macd = {
+      dif: prepend(cd.macd.dif, pick(older.macd?.dif)),
+      dea: prepend(cd.macd.dea, pick(older.macd?.dea)),
+      hist: prepend(cd.macd.hist, pick(older.macd?.hist)),
+    };
+    if (cd.rsi && older.rsi) cd.rsi = prepend(cd.rsi, pick(older.rsi));
+    if (cd.kdj && older.kdj) {
+      cd.kdj = {
+        k: prepend(cd.kdj.k, pick(older.kdj.k)),
+        d: prepend(cd.kdj.d, pick(older.kdj.d)),
+        j: prepend(cd.kdj.j, pick(older.kdj.j)),
+      };
+    }
+    if (cd.ma && older.ma) {
+      cd.ma = {
+        ma5: cd.ma.ma5 && older.ma.ma5 ? prepend(cd.ma.ma5, pick(older.ma.ma5)) : cd.ma.ma5,
+        ma10: cd.ma.ma10 && older.ma.ma10 ? prepend(cd.ma.ma10, pick(older.ma.ma10)) : cd.ma.ma10,
+        ma20: cd.ma.ma20 && older.ma.ma20 ? prepend(cd.ma.ma20, pick(older.ma.ma20)) : cd.ma.ma20,
+      };
+    }
+    if (cd.vwap && older.vwap) cd.vwap = prepend(cd.vwap, pick(older.vwap));
+    if (cd.marks) cd.marks = cd.marks.map(mark => ({ ...mark, i: mark.i + added }));
+
+    bondHistory.cursor = keep[0].ts;
+    bondHistory.hasMore = Boolean(result.has_more);
+    if (showSwings.value) {
+      bondSwings.value = findSwingsFromOhlc(cd.ohlc, paramsForPeriod(requestPeriod));
+    }
+    chartDataVersion.value++;
+    await nextTick();
+
+    // 数据前插后，按新增Bar数修正 dataZoom 百分比，使用户视野保持在原来的K线上。
+    const startPct = typeof range.start === "number" ? range.start : 0;
+    const endPct = typeof range.end === "number" ? range.end : 100;
+    const newCount = cd.times.length;
+    const nextStart = Math.max(0, Math.min(100, (added + oldCount * startPct / 100) / newCount * 100));
+    const nextEnd = Math.max(nextStart, Math.min(100, (added + oldCount * endPct / 100) / newCount * 100));
+    [0, 1].forEach(dataZoomIndex => chart.dispatchAction({
+      type: "dataZoom", dataZoomIndex, start: nextStart, end: nextEnd,
+    }, { silent: true }));
+    recordFrontendTiming("chart.echarts.history_page", performance.now() - startedAt);
+    recordFrontendGauge("chart.echarts.history_page_bars", added);
+  } catch {
+    // 失败不清除旧图、不推进游标，用户再次拖到左侧时可以重试。
+    recordFrontendTiming("chart.echarts.history_page", performance.now() - startedAt, true);
+  } finally {
+    if (requestId === bondHistory.requestSeq) bondHistory.loading = false;
+  }
+}
 
 /** 同步主图与跟随主周期的小图缩放范围；独立周期图不参与，避免跨周期错位。 */
 function bindZoomSync() {
@@ -279,6 +376,7 @@ function bindZoomSync() {
       if (kind !== "bond" && miniPeriodSel.value[kind] != null) return;
       const range = payload.batch?.[0] ?? payload;
       if (typeof range.start !== "number" || typeof range.end !== "number") return;
+      if (kind === "bond" && range.start <= 2) void loadOlderBondBars(chart, range);
       entries.forEach((target) => {
         if (target.chart === chart) return;
         if (target.kind !== "bond" && miniPeriodSel.value[target.kind] != null) return;
@@ -792,6 +890,10 @@ async function loadQuad() {
     const result = await apiGet<QuadResp>(`/api/quad?code=${requestCode}&period=${requestPeriod}`);
     if (requestId !== quadRequestSeq || requestCode !== code.value || requestPeriod !== period.value) return;
     quad.value = result;
+    bondHistory.requestSeq += 1;
+    bondHistory.cursor = result.charts?.bond?.timestamps?.[0] ?? null;
+    bondHistory.hasMore = Boolean(bondHistory.cursor);
+    bondHistory.loading = false;
     chartRenderVersion.value++;
     ok = true;
 
@@ -806,6 +908,8 @@ async function loadQuad() {
     renderOne(stockChart, miniData("stock"), true, false, false);
     renderOne(shChart, miniData("sh"), true, false, false);
     renderOne(cybChart, miniData("cyb"), true, false, false);
+    await nextTick();
+    bindZoomSync();
     const qe = quad.value.errors;
     if (Object.keys(qe || {}).length) {
       ElMessage.warning(`部分图数据缺失：${Object.keys(qe).join("、")}`);
