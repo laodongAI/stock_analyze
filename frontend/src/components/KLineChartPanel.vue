@@ -5,6 +5,7 @@
  */
 import { onMounted, onUnmounted, useId, watch } from "vue";
 import { init, dispose } from "klinecharts";
+import { recordFrontendGauge, recordFrontendTiming } from "@/utils/performance";
 
 interface KLinePanelData {
   times: string[];
@@ -92,14 +93,22 @@ function initChart() {
   chartInstance.setDataLoader({
     getBars: ({ type, callback }) => {
       if (type === "init") {
-        callback(datasetReady ? allBars() : [], { forward: false, backward: false });
+        const startedAt = performance.now();
+        const bars = datasetReady ? allBars() : [];
+        callback(bars, { forward: false, backward: false });
+        recordFrontendTiming("chart.kline.get_bars", performance.now() - startedAt);
+        recordFrontendGauge("chart.kline.bar_count", bars.length);
       } else {
         // 当前后端只提供固定窗口历史；未接入 before/timestamp 分页前，明确告知没有更多历史。
         callback([], { forward: false, backward: false });
       }
     },
     subscribeBar: ({ callback }) => {
-      pushLatestBar = callback;
+      pushLatestBar = (bar) => {
+        const startedAt = performance.now();
+        callback(bar);
+        recordFrontendTiming("chart.kline.tail_update", performance.now() - startedAt);
+      };
     },
     unsubscribeBar: () => {
       pushLatestBar = null;
