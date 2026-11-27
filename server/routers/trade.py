@@ -110,6 +110,18 @@ def orders():
     return manager.list_orders()
 
 
+@bp.post("/api/trade/orders/{order_id}/resolve")
+def resolve_order(order_id: int, body: dict = Body(...)):
+    """人工核实状态不确定的实盘委托；不会自动向客户端补发或重试订单。"""
+    if body.get("confirm") is not True:
+        return err("人工核实必须显式确认（confirm=true）")
+    try:
+        return manager.resolve_unverified_order(
+            order_id, str(body.get("resolution", "")), str(body.get("reason", "")))
+    except ValueError as e:
+        return err(e)
+
+
 @bp.post("/api/trade/stoploss")
 def stoploss(body: dict = Body(...)):
     try:
