@@ -21,6 +21,7 @@ Session + HTTPAdapter 连接池让同主机后续请求复用已建连接（keep
 import os
 import threading
 import time
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -39,9 +40,33 @@ _lock = threading.Lock()
 _BODY_LIMIT = int(os.environ.get("SA_HTTP_LOG_BODY_LIMIT", "524288"))
 
 
+_SECRET_KEYS = {"authorization", "proxy-authorization", "cookie", "set-cookie",
+                "x-api-key", "api_key", "apikey", "access_token", "token",
+                "password", "passwd", "secret", "signature", "sign"}
+
+
+def _redact_mapping(values) -> dict:
+    """日志保留诊断字段，但不输出认证/密钥类参数。"""
+    safe = {}
+    for key, value in (values or {}).items():
+        safe[key] = "***REDACTED***" if str(key).lower() in _SECRET_KEYS else value
+    return safe
+
+
+def _redact_url(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        query = [(key, "***REDACTED***" if key.lower() in _SECRET_KEYS else value)
+                 for key, value in parse_qsl(parts.query, keep_blank_values=True)]
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+    except Exception:
+        return url
+
+
 def _fmt_headers(headers) -> str:
-    """请求/响应头转单行字符串（完整输出，便于排查数据源问题）。"""
-    return ", ".join(f"{k}={v}" for k, v in (headers or {}).items()) or "-"
+    """请求/响应头转单行字符串，敏感头字段脱敏。"""
+    safe = _redact_mapping(headers)
+    return ", ".join(f"{k}={v}" for k, v in safe.items()) or "-"
 
 
 def _log_request(method: str, url: str, params, headers, timeout: float):
@@ -54,7 +79,7 @@ def _log_request(method: str, url: str, params, headers, timeout: float):
         headers: 请求头字典。
         timeout: 超时秒数。"""
     log.info("[抓取请求] %s %s | params=%s | headers={%s} | timeout=%ss",
-             method.upper(), url, params if params else "-",
+             method.upper(), _redact_url(url), _redact_mapping(params) if params else "-",
              _fmt_headers(headers), timeout)
 
 
@@ -71,7 +96,7 @@ def _log_response(r: requests.Response, elapsed_ms: float, body_text: str):
     else:
         shown = body_text
     log.info("[抓取响应] %s %s | %d | %.0fms | headers={%s} | body(%d字节)=%s",
-             r.request.method.upper(), r.url, r.status_code, elapsed_ms,
+             r.request.method.upper(), _redact_url(r.url), r.status_code, elapsed_ms,
              _fmt_headers(dict(r.headers)), size, shown)
 
 
@@ -111,7 +136,7 @@ def http_get(url: str, params: dict | None = None, headers: dict | None = None,
     except Exception as exc:
         # 请求异常也要完整记录（网络重置/超时是排查重点）
         log.error("[抓取失败] GET %s | params=%s | 耗时 %.0fms | 异常: %s",
-                  url, params if params else "-",
+                  _redact_url(url), _redact_mapping(params) if params else "-",
                   (time.time() - start) * 1000, exc)
         raise
     _log_response(r, (time.time() - start) * 1000, _safe_text(r))
