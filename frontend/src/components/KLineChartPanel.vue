@@ -459,7 +459,6 @@ watch(() => props.dataVersion, () => {
   if (!pushLatestBar || !props.chart?.timestamps?.length) return;
   const latest = toBar(props.chart.timestamps.length - 1);
   if (latest) pushLatestBar(latest);
-  requestAnimationFrame(refreshBusinessOverlays);
 });
 watch(() => [props.swings, props.srLines, props.chart?.marks, props.renderVersion] as const,
   () => requestAnimationFrame(refreshBusinessOverlays), { deep: true });
