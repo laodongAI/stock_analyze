@@ -30,6 +30,15 @@ const perf = ref<{
     last_ms: number | null; errors: number }[] };
 } | null>(null);
 const positionsError = ref("");
+const brokerOrders = ref<{ trade_date: string; ts: string; code: string; name: string;
+  side: string; price: number; num: number; status: string; order_no?: string; pending?: boolean }[]>([]);
+const brokerDeals = ref<{ trade_date: string; ts: string; code: string; name: string;
+  side: string; price: number; num: number; amount: number }[]>([]);
+const brokerPending = ref<{ as_of: string | null; stale_seconds: number | null;
+  orders: { code: string; name: string; side: string; price: number; num: number;
+    status: string; ts: string; age_minutes: number | null; frozen: number }[] } | null>(null);
+const brokerSyncLog = ref<{ ts: string; kind: string; ok: boolean; msg: string }[]>([]);
+const brokerSyncError = ref("");
 
 async function pingFeeds() {
   pinging.value = true;
@@ -62,6 +71,10 @@ async function loadDashboard() {
     apiGet<typeof orders.value>("/api/trade/orders"),
     apiGet<typeof announcement.value>("/api/data/announcements/status"),
     apiGet<NonNullable<typeof perf.value>>("/api/ops/performance"),
+    apiGet<typeof brokerOrders.value>("/api/em/orders?limit=50"),
+    apiGet<typeof brokerDeals.value>("/api/em/deals?limit=50"),
+    apiGet<NonNullable<typeof brokerPending>>("/api/em/pending-orders"),
+    apiGet<typeof brokerSyncLog.value>("/api/em/sync-log?limit=20"),
   ]);
   if (results[0].status === "fulfilled") tradeStatus.value = results[0].value;
   if (results[1].status === "fulfilled") {
@@ -73,6 +86,15 @@ async function loadDashboard() {
   if (results[2].status === "fulfilled") orders.value = results[2].value || [];
   if (results[3].status === "fulfilled") announcement.value = results[3].value;
   if (results[4].status === "fulfilled") perf.value = results[4].value;
+  if (results[5].status === "fulfilled") brokerOrders.value = results[5].value || [];
+  if (results[6].status === "fulfilled") brokerDeals.value = results[6].value || [];
+  if (results[7].status === "fulfilled") {
+    brokerPending.value = results[7].value;
+    brokerSyncError.value = "";
+  } else {
+    brokerSyncError.value = "券商委托/成交同步状态不可读取，不能将空列表视为无在途委托";
+  }
+  if (results[8].status === "fulfilled") brokerSyncLog.value = results[8].value || [];
 }
 
 const stalePositions = () => positions.value.filter(p =>
@@ -202,6 +224,60 @@ onMounted(() => {
     <el-table-column prop="ratio" label="仓位" width="70" />
     <el-table-column prop="status" label="状态" width="100" />
     <el-table-column prop="msg" label="执行反馈" min-width="180" show-overflow-tooltip />
+  </el-table>
+
+  <h3>券商委托与成交回报</h3>
+  <el-alert v-if="brokerSyncError" type="warning" :closable="false"
+            :title="brokerSyncError" style="margin-bottom:8px" />
+  <el-row :gutter="10" style="margin-bottom:8px">
+    <el-col :xs="12" :sm="6">
+      <el-card shadow="never">
+        <div class="hint">券商在途委托</div>
+        <b>{{ brokerPending?.orders?.length ?? "未知" }}</b>
+        <div class="hint">冻结张数：{{ brokerPending?.frozen_total ?? "-" }}</div>
+      </el-card>
+    </el-col>
+    <el-col :xs="12" :sm="6">
+      <el-card shadow="never">
+        <div class="hint">当日成交回报</div>
+        <b>{{ brokerDeals.length }}</b>
+        <div class="hint">成交额：{{ brokerDeals.reduce((sum, d) => sum + (d.amount || 0), 0).toFixed(2) }}</div>
+      </el-card>
+    </el-col>
+    <el-col :xs="12" :sm="6">
+      <el-card shadow="never">
+        <div class="hint">委托同步年龄</div>
+        <b>{{ brokerPending?.stale_seconds == null ? "未知" : Math.round(brokerPending.stale_seconds) + "s" }}</b>
+        <div class="hint">同步时间：{{ brokerPending?.as_of || "-" }}</div>
+      </el-card>
+    </el-col>
+  </el-row>
+  <el-table :data="brokerOrders.slice(0, 20)" size="small" max-height="220" empty-text="暂无券商委托回报">
+    <el-table-column prop="ts" label="时间" width="90" />
+    <el-table-column prop="order_no" label="委托编号" width="120" />
+    <el-table-column prop="code" label="代码" width="85" />
+    <el-table-column prop="side" label="方向" width="70" />
+    <el-table-column prop="price" label="委托价" width="85" />
+    <el-table-column prop="num" label="数量" width="70" />
+    <el-table-column prop="status" label="券商状态" min-width="110" />
+  </el-table>
+  <el-table :data="brokerDeals.slice(0, 20)" size="small" max-height="220" empty-text="暂无成交回报" style="margin-top:8px">
+    <el-table-column prop="ts" label="成交时间" width="90" />
+    <el-table-column prop="code" label="代码" width="85" />
+    <el-table-column prop="side" label="方向" width="70" />
+    <el-table-column prop="price" label="成交价" width="85" />
+    <el-table-column prop="num" label="成交数量" width="85" />
+    <el-table-column prop="amount" label="成交金额" min-width="100" />
+  </el-table>
+  <el-table :data="brokerSyncLog.filter(x => x.kind === 'cancel').slice(0, 5)" size="small"
+            max-height="160" empty-text="暂无撤单操作记录" style="margin-top:8px">
+    <el-table-column prop="ts" label="撤单时间" width="150" />
+    <el-table-column label="结果" width="90">
+      <template #default="{ row }">
+        <el-tag :type="row.ok ? 'success' : 'danger'" size="small">{{ row.ok ? "成功" : "失败" }}</el-tag>
+      </template>
+    </el-table-column>
+    <el-table-column prop="msg" label="撤单反馈" min-width="180" />
   </el-table>
 
   <h3>后端性能热点（近 512 次采样窗口）</h3>
