@@ -847,13 +847,12 @@ class TradeManager:
         from .em_client import gui_session
         from . import em_sync
         try:
-            # 先记录客户端当前委托快照，后续只接受本次提交后新增的唯一记录。
-            baseline = em_sync.list_orders(200)
-            baseline_counts = Counter(EMClient._order_fingerprint(row) for row in baseline)
-            submitted_at = datetime.now()
-            # 点击与读回必须在同一段 GUI 互斥里完成，中间不能被同步流程插队
+            # 点击、基线快照、提交与读回共用 GUI 互斥，避免后台同步或其他窗口操作插入。
             with gui_session(f"实盘下单 {side} {code}"):
                 self.client.ensure_connected()
+                baseline = em_sync.list_orders(200)
+                baseline_counts = Counter(EMClient._order_fingerprint(row) for row in baseline)
+                submitted_at = datetime.now()  # 紧贴真实点击时间，缩小误匹配窗口
                 client_result = self.client.place_order(side, code, ratio, price=price) or {}
                 actual_num = client_result.get("qty") or est.get("num")
                 actual_price = client_result.get("price") or price
