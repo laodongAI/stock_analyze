@@ -539,7 +539,8 @@ def _build_quad(code: str, period: str) -> dict:
             pass
 
     max_bars = QUAD_MAX_BARS.get(period, 800)
-    from stock_analysis.bonds import fetch_bond_kline_initial_page
+    from stock_analysis.bonds import fetch_bond_kline_initial_page, fetch_index_kline_initial_page
+    from stock_analysis.data import fetch_stock_kline_initial_page
     import time as _pt
     _t0 = _pt.perf_counter()
 
@@ -581,12 +582,13 @@ def _build_quad(code: str, period: str) -> dict:
                       fetch_bond_kline_initial_page(code, period, max_bars)[0],
                       with_marks=True, period=period, max_bars=max_bars,
                       sig_params_=sig_params(period),
-                      mkt_df=fetch_index_kline("000001", period))),
-                  "sh": _timed("sh", lambda: chart_payload(fetch_index_kline("000001", period), max_bars=max_bars)),
-                  "cyb": _timed("cyb", lambda: chart_payload(fetch_index_kline("399006", period), max_bars=max_bars))}
+                      mkt_df=fetch_index_kline_initial_page("000001", period, 120)[0])),
+                  "sh": _timed("sh", lambda: chart_payload(fetch_index_kline_initial_page("000001", period, max_bars)[0], max_bars=max_bars)),
+                  "cyb": _timed("cyb", lambda: chart_payload(fetch_index_kline_initial_page("399006", period, max_bars)[0], max_bars=max_bars))}
     if info["stock_code"]:
-        jobs["stock"] = _timed("stock", lambda: chart_payload(fetch_stock_kline(info["stock_code"], period),
-                                              max_bars=max_bars))
+        jobs["stock"] = _timed("stock", lambda: chart_payload(
+            fetch_stock_kline_initial_page(info["stock_code"], period, max_bars)[0],
+            max_bars=max_bars))
     charts, errors, market = {}, {}, None
     futs = {key: chart_pool.submit(fn) for key, fn in jobs.items()}
     for key, fut in futs.items():
@@ -673,11 +675,14 @@ def sub_chart(kind: str = "stock", code: str = "", period: str = "15"):
     if kind == "stock":
         if not code:
             return err("正股需要 code")
-        df = fetch_stock_kline(code, period)
+        from stock_analysis.data import fetch_stock_kline_initial_page
+        df, _ = fetch_stock_kline_initial_page(code, period, max_bars)
     elif kind == "sh":
-        df = fetch_index_kline("000001", period)
+        from stock_analysis.bonds import fetch_index_kline_initial_page
+        df, _ = fetch_index_kline_initial_page("000001", period, max_bars)
     elif kind == "cyb":
-        df = fetch_index_kline("399006", period)
+        from stock_analysis.bonds import fetch_index_kline_initial_page
+        df, _ = fetch_index_kline_initial_page("399006", period, max_bars)
     else:
         return err(f"不支持的 kind {kind}")
     return chart_payload(df, max_bars=max_bars)
@@ -697,8 +702,8 @@ def bond_sr(code: str = "", period: str = "15"):
         return err(f"不支持的周期 {period}")
 
     def _load():
-        from stock_analysis.bonds import fetch_bond_kline
-        df = fetch_bond_kline(code, period)
+        from stock_analysis.bonds import fetch_bond_kline_tail
+        df = fetch_bond_kline_tail(code, period)
         if df is None or df.empty:
             return {"code": code, "period": period, "ohlc": []}
         return {"code": code, "period": period,
@@ -731,12 +736,13 @@ def quad_tail(code: str = "", period: str = "15"):
                      "stock_price": None if pd.isna(c["stock_price"]) else float(c["stock_price"]),
                      "stock_chg": None if pd.isna(c["stock_chg"]) else float(c["stock_chg"])})
     stock_code = str(c["stock_code"]) if c is not None and pd.notna(c.get("stock_code")) else None
-    from stock_analysis.bonds import fetch_bond_kline_tail
+    from stock_analysis.bonds import fetch_bond_kline_tail, fetch_index_kline_tail
+    from stock_analysis.data import fetch_stock_kline_tail
     jobs = {"bond": lambda: chart_tail(fetch_bond_kline_tail(code, period), f"bond:{code}:{period}"),
-            "sh": lambda: chart_tail(fetch_index_kline("000001", period), f"index:000001:{period}"),
-            "cyb": lambda: chart_tail(fetch_index_kline("399006", period), f"index:399006:{period}")}
+            "sh": lambda: chart_tail(fetch_index_kline_tail("000001", period), f"index:000001:{period}"),
+            "cyb": lambda: chart_tail(fetch_index_kline_tail("399006", period), f"index:399006:{period}")}
     if stock_code:
-        jobs["stock"] = lambda: chart_tail(fetch_stock_kline(stock_code, period), f"stock:{stock_code}:{period}")
+        jobs["stock"] = lambda: chart_tail(fetch_stock_kline_tail(stock_code, period), f"stock:{stock_code}:{period}")
     tails = {}
     futs = {key: chart_pool.submit(fn) for key, fn in jobs.items()}
     for key, fut in futs.items():
