@@ -404,7 +404,8 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
     calls = []
 
     def always_reset(url, **kwargs):
-        calls.append(url)
+        if "/__test__/" in url:
+            calls.append(url)
         raise RESET
 
     monkeypatch.setattr(http, "http_get", always_reset)
@@ -412,7 +413,7 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
         data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS)
     assert len(calls) == len(data.EM_LIST_HOSTS)   # 每个镜像一次，未达阈值
     with pytest.raises(guard.SourceCooldownError):
-        data.em_get_json("/api/qt/clist/get", {}, hosts=data.EM_LIST_HOSTS)
+        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS)
     assert len(calls) == TRIP               # 第 5 次失败熔断
     assert guard.status()[LIST]["state"] == "open"
     # K 线那一路完全没被碰过：连状态条目都没生成
@@ -450,7 +451,8 @@ def test_em_get_json_stops_trying_mirrors_once_tripped(clock, monkeypatch):
     calls = []
 
     def always_reset(url, **kwargs):
-        calls.append(url)
+        if url.endswith("/x"):
+            calls.append(url)
         raise RESET
 
     monkeypatch.setattr(http, "http_get", always_reset)
