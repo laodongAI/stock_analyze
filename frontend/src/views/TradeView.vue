@@ -126,13 +126,22 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
   // D3：确认框带现价/张数/金额/费用
   let estLine = "";
   let estimatedPrice: number | null = null;
+  const live = isLive.value;
   try {
     const est = await apiPost<{ price: number | null; num: number | null;
                                 amount: number | null; fee: number | null; basis: string;
                                 max_slippage_pct?: number;
                                 source_age_seconds?: number | null;
-                                max_quote_age_seconds?: number }>(
+                                max_quote_age_seconds?: number;
+                                lifecycle?: { block_buy: boolean; block_sell: boolean;
+                                  blockers: string[]; status: string } | null }>(
       "/api/trade/estimate", { side, code: targetCode, ratio: ratio.value });
+    if (live && ((side === "buy" && est.lifecycle?.block_buy)
+        || (side === "sell" && est.lifecycle?.block_sell))) {
+      const reasons = est.lifecycle?.blockers?.join("；") || "生命周期状态不满足实盘交易条件";
+      ElMessage.error("生命周期风险门禁已阻止下单：" + reasons);
+      return;
+    }
     if (est.price != null && Number.isFinite(est.price) && est.num != null) {
       estimatedPrice = est.price;
       const guard = est.max_slippage_pct != null
@@ -143,7 +152,6 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
       estLine = `\n现价 ${est.price.toFixed(3)} × ${est.num} 张 ≈ ${est.amount?.toFixed(0) ?? "?"} 元（费用约 ${est.fee?.toFixed(2) ?? "?"} 元）；${quoteAge}${guard}`;
     }
   } catch { /* 价格估算失败时由下面的实盘安全闸阻止下单 */ }
-  const live = isLive.value;
   if (live && estimatedPrice == null) {
     ElMessage.error("无法取得有效预估价格，已阻止实盘下单");
     return;

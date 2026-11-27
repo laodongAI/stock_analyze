@@ -22,6 +22,7 @@ from typing import TypedDict
 
 from . import store
 from .bonds import comparison_last_ok_age, fetch_comparison
+from .bond_lifecycle import load_bond_lifecycle
 from .log import get_logger
 
 log = get_logger("trading")
@@ -756,12 +757,14 @@ class TradeManager:
         fee = round(max(amount * BOND_COMMISSION, 0), 2) if amount is not None else None
         # A3.3：把滑点保护阈值一并返回，前端确认框明确展示「偏离超过多少会拒单」
         quote_age = comparison_last_ok_age()
+        lifecycle = load_bond_lifecycle(code) if self.mode == "live" else None
         return {"price": price, "num": est, "amount": amount, "fee": fee,
                 "ratio": ratio, "basis": basis,
                 "source_age_seconds": quote_age,
                 "max_quote_age_seconds": int(config_get("max_quote_age_seconds",
                                                        DEFAULT_MAX_QUOTE_AGE_SECONDS)),
-                "max_slippage_pct": float(config_get("max_slippage_pct", DEFAULT_MAX_SLIPPAGE))}
+                "max_slippage_pct": float(config_get("max_slippage_pct", DEFAULT_MAX_SLIPPAGE)),
+                "lifecycle": lifecycle}
 
     def place_order(self, side: str, code: str, ratio: str,
                     num: int | None = None, price: float | None = None,
@@ -834,6 +837,15 @@ class TradeManager:
                     raise ValueError(
                         f"行情已过期或不可确认（行情源最近成功 {age_text}，允许最大 "
                         f"{max_quote_age}秒），为避免使用陈旧价格，已阻止实盘下单")
+                # 生命周期门禁在交易时段与行情新鲜度检查之后执行，保持既有拒单语义。
+                # 仍位于客户端连接/点击之前；门禁拒绝不消耗重复下单冷却。
+                lifecycle = load_bond_lifecycle(code)
+                if side == OrderSide.BUY and lifecycle.get("block_buy"):
+                    reasons = "；".join(lifecycle.get("blockers") or [])
+                    raise ValueError(f"生命周期风险门禁：禁止新增买入。{reasons}")
+                if side == OrderSide.SELL and lifecycle.get("block_sell"):
+                    reasons = "；".join(lifecycle.get("blockers") or [])
+                    raise ValueError(f"生命周期风险门禁：当前证券状态不允许卖出。{reasons}")
             self._last_order[key] = time.time()
         name = self._bond_name(code)
         est = self.estimate(side, code, ratio, num, price=price)

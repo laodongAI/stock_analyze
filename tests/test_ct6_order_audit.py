@@ -15,6 +15,16 @@ from stock_analysis import store, trading
 CODE = "118062"
 
 
+@pytest.fixture(autouse=True)
+def isolate_legacy_order_tests_from_lifecycle_data(monkeypatch):
+    """旧交易审计测试只验证各自目标；生命周期门禁由专门测试覆盖。"""
+    monkeypatch.setattr(
+        trading, "load_bond_lifecycle",
+        lambda code: {"block_buy": False, "block_sell": False, "blockers": [],
+                      "status": "clear", "event_feed_complete": True},
+    )
+
+
 def _last_audit(mgr):
     rows = mgr.list_orders(1)
     return rows[0] if rows else None
@@ -262,3 +272,22 @@ class TestExactBrokerOrderMatching:
         assert status == "unverified"
         assert "2 条候选委托" in detail
 
+
+
+
+class TestLifecycleOrderGate:
+    def test_incomplete_lifecycle_feed_blocks_live_buy_before_client(self, trade_manager, monkeypatch):
+        """公告事件覆盖不完整时阻止新增实盘买入，且不得触达客户端。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
+        monkeypatch.setattr(
+            trading, "load_bond_lifecycle",
+            lambda code: {"block_buy": True, "block_sell": False,
+                          "blockers": ["公告事件采集尚未确认完整"],
+                          "status": "review_required", "event_feed_complete": False},
+        )
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: pytest.fail("生命周期门禁拒绝后不得连接交易客户端"))
+        with pytest.raises(ValueError, match="生命周期风险门禁"):
+            trade_manager.place_order("buy", CODE, "1/4")

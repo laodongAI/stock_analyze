@@ -73,6 +73,15 @@ interface BondRiskResult {
   factors: { name: string; score: number; max_score: number; severity: string; detail: string }[];
   warnings: string[];
   as_of: string;
+  lifecycle?: {
+    status: "blocked" | "review_required" | "clear";
+    block_buy: boolean;
+    block_sell: boolean;
+    coverage: number;
+    missing_fields: string[];
+    blockers: string[];
+    alerts: { level: string; code: string; message: string }[];
+  };
 }
 const bondRisk = ref<BondRiskResult | null>(null);
 const riskLoading = ref(false);
@@ -83,8 +92,10 @@ async function loadBondRisk() {
   bondRisk.value = null; // 切换证券时先清空旧风险画像，避免短暂显示上一只券的评分。
   riskLoading.value = true;
   try {
-    const payload = await apiGet<{ risk: BondRiskResult }>(`/api/bond_risk?code=${requestCode}`);
-    if (requestId === riskRequestSeq && requestCode === code.value) bondRisk.value = payload.risk;
+    const payload = await apiGet<{ risk: BondRiskResult; lifecycle?: BondRiskResult["lifecycle"] }>(`/api/bond_risk?code=${requestCode}`);
+    if (requestId === riskRequestSeq && requestCode === code.value) {
+      bondRisk.value = { ...payload.risk, lifecycle: payload.lifecycle };
+    }
   } catch {
     if (requestId === riskRequestSeq) bondRisk.value = null;
   } finally {
@@ -1125,8 +1136,24 @@ watch(() => route.query.code, (c) => {
             </el-tag>
           </el-tooltip>
         </div>
+        <div v-if="bondRisk?.lifecycle" class="risk-missing">
+          <b>生命周期：</b>
+          <el-tag size="small" :type="bondRisk.lifecycle.status === 'blocked' ? 'danger' :
+                   bondRisk.lifecycle.status === 'review_required' ? 'warning' : 'success'">
+            {{ bondRisk.lifecycle.status === 'blocked' ? '交易受限' :
+               bondRisk.lifecycle.status === 'review_required' ? '需核实' : '未发现硬阻断' }}
+          </el-tag>
+          <span>买入门禁：{{ bondRisk.lifecycle.block_buy ? '阻断' : '未触发' }}；
+            卖出门禁：{{ bondRisk.lifecycle.block_sell ? '阻断' : '未触发' }}；
+            事件数据覆盖 {{ Math.round(bondRisk.lifecycle.coverage * 100) }}%</span>
+          <div v-for="item in bondRisk.lifecycle.blockers" :key="item">⛔ {{ item }}</div>
+          <div v-for="item in bondRisk.lifecycle.alerts" :key="item.code">⚠ {{ item.message }}</div>
+        </div>
+        <div v-if="bondRisk?.lifecycle?.missing_fields.length" class="risk-missing">
+          生命周期数据缺口：{{ bondRisk.lifecycle.missing_fields.join('、') }}
+        </div>
         <div v-if="bondRisk?.missing_fields.length" class="risk-missing">
-          数据缺失：{{ bondRisk.missing_fields.join('、') }}
+          风险评分数据缺失：{{ bondRisk.missing_fields.join('、') }}
         </div>
         <div class="risk-disclaimer">规则化风险筛查，不是违约概率或收益预测；强赎价格接近度不代表累计触发条件已满足。</div>
       </el-card>
