@@ -704,7 +704,8 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     itemStyle: { color: "#e74c3c", color0: "#27ae60", borderColor: "#e74c3c", borderColor0: "#27ae60" },
   });
   if (withMa) {
-    const closes = cd.ma ? [] : cd.ohlc.map((o) => o[1]);
+    const hasServerMa = !!cd.ma?.ma5?.length && !!cd.ma?.ma20?.length;
+    const closes = hasServerMa ? [] : cd.ohlc.map((o) => o[1]);
     const ma5 = cd.ma?.ma5 ?? movingAverage(closes, 5);
     const ma20 = cd.ma?.ma20 ?? movingAverage(closes, 20);
     series.push({ name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0,
