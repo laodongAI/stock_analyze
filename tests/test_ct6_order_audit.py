@@ -149,6 +149,22 @@ class TestLiveGuards:
             trading.EMClient().place_order("buy", CODE, "1/4")
         assert ec.FLASH_SUBMIT_XY not in clicks   # 提交按钮未被点击
 
+    def test_broker_panel_price_must_follow_001_tick(self, monkeypatch):
+        """即使未传保护价，也必须校验客户端面板自动带出的申报价。"""
+        text = ("闪买 账户选择 证券代码 118062 买入价格 100.0001 可买数量 100张")
+        clicks = self._mock_flash(monkeypatch, text, qty=20)
+        with pytest.raises(RuntimeError, match="0.001"):
+            trading.EMClient().place_order("buy", CODE, "1/4")
+        assert ec.FLASH_SUBMIT_XY not in clicks
+
+    def test_broker_panel_buy_quantity_must_be_lot_multiple(self, monkeypatch):
+        """OCR读取到的实际下单张数也必须符合10张一手。"""
+        text = ("闪买 账户选择 证券代码 118062 买入价格 100.000 可买数量 100张")
+        clicks = self._mock_flash(monkeypatch, text, qty=5)
+        with pytest.raises(RuntimeError, match="10张"):
+            trading.EMClient().place_order("buy", CODE, "1/4")
+        assert ec.FLASH_SUBMIT_XY not in clicks
+
     def test_happy_path_clicks_ratio_then_submit(self, monkeypatch):
         """全部校验通过：按顺序点击仓位按钮与提交按钮，不点清空/关闭。"""
         text = ("闪买 账户选择 董建宇（5407****7751） 证券代码 118062 "
