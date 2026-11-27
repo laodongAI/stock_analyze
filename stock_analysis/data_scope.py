@@ -6,7 +6,10 @@
 """
 from __future__ import annotations
 
-from datetime import date
+import os
+import threading
+import time
+from datetime import date, datetime, timezone
 from typing import Any
 
 from . import store
@@ -85,10 +88,6 @@ def effective_sector_scope(as_of: date | None = None) -> dict[str, Any]:
 
 
 # 数据范围维护使用独立线程与独立停止事件，不占用行情同步线程的生命周期。
-import os
-import threading
-import time
-from datetime import datetime, timezone
 
 _SCOPE_LOCK = threading.RLock()
 _SCOPE_STOP = threading.Event()\n_SCOPE_WAKE = threading.Event()
