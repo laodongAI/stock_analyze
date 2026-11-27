@@ -11,7 +11,7 @@ import time
 
 from .responses import err  # noqa: F401  (router 统一从这里取响应工具)
 # 仅装配后台线程所需的模块；cache/docstore/macro/strategy_lab 由各使用方自行导入
-from stock_analysis import (bond_announcements, fusion_paper_engine, market_sync,
+from stock_analysis import (bond_announcements, data_scope, fusion_paper_engine, market_sync,
                             ops, selfopt, singleton, store, t0, terms)
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.log import get_logger, setup_logging
@@ -60,6 +60,8 @@ def start_background_services() -> None:
         selfopt.start_review_thread()
         t0.start_monitor(engine.push)
         market_sync.start_sync()
+        # 数据范围维护独立线程执行，不阻塞 10 秒行情同步循环。
+        data_scope.start_data_scope_sync()
         engine.start()
         trade_manager.start_monitor(engine.push)
         fusion_paper_engine.paper_engine.start()
@@ -69,6 +71,7 @@ def start_background_services() -> None:
         rollback = (
             fusion_paper_engine.paper_engine.stop(),
             market_sync.stop_sync(),
+            data_scope.stop_data_scope_sync(),
             terms.stop_sync_thread(),
             bond_announcements.stop_sync_thread(),
             selfopt.stop_review_thread(),
@@ -97,6 +100,8 @@ def stop_background_services(timeout: float = 10.0) -> dict:
             pass
     paper_stopped = fusion_paper_engine.paper_engine.stop(timeout)
     market_stopped = market_sync.stop_sync(timeout)
+    scope_status = data_scope.stop_data_scope_sync(timeout)
+    scope_stopped = bool(scope_status.get("stopped"))
     terms_stopped = terms.stop_sync_thread(timeout)
     announcements_stopped = bond_announcements.stop_sync_thread(timeout)
     selfopt_stopped = selfopt.stop_review_thread(timeout)
@@ -110,12 +115,13 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         checkpoint_stopped = not _checkpoint_thread.is_alive()
         if checkpoint_stopped:
             _checkpoint_thread = None
-    all_stopped = all((paper_stopped,market_stopped,terms_stopped,announcements_stopped,selfopt_stopped,
+    all_stopped = all((paper_stopped,market_stopped,scope_stopped,terms_stopped,announcements_stopped,selfopt_stopped,
                        t0_stopped,alert_stopped,trade_stopped,checkpoint_stopped))
     with _services_lock:
         _services_started = not all_stopped
     result = {"paper_engine_stopped": paper_stopped,
               "market_sync_stopped": market_stopped,
+              "data_scope_sync_stopped": scope_stopped,
               "terms_stopped": terms_stopped,
               "announcements_stopped": announcements_stopped,
               "selfopt_stopped": selfopt_stopped,
