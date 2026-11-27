@@ -33,6 +33,7 @@ let chartInstance: ReturnType<typeof init> | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let pushLatestBar: ((bar: KLineBar) => void) | null = null;
 let disposed = false;
+let datasetReady = false;
 
 const containerId = `kline-poc-${useId()}`;
 
@@ -83,6 +84,7 @@ function configureSymbolAndPeriod() {
 
 function initChart() {
   if (disposed || chartInstance) return;
+  datasetReady = Boolean(props.chart?.timestamps?.length);
   chartInstance = init(containerId);
   if (!chartInstance) return;
   chartInstance.setLocale("zh-CN");
@@ -90,7 +92,7 @@ function initChart() {
   chartInstance.setDataLoader({
     getBars: ({ type, callback }) => {
       if (type === "init") {
-        callback(allBars(), { forward: false, backward: false });
+        callback(datasetReady ? allBars() : [], { forward: false, backward: false });
       } else {
         // 当前后端只提供固定窗口历史；未接入 before/timestamp 分页前，明确告知没有更多历史。
         callback([], { forward: false, backward: false });
@@ -123,10 +125,13 @@ function initChart() {
 }
 
 watch(() => [props.code, props.period] as const, () => {
+  // 切换标的/周期时先清空旧数据，等待父页面完成新数据加载后再重置图表。
+  datasetReady = false;
   configureSymbolAndPeriod();
 });
 watch(() => props.renderVersion, () => {
   // 全量历史数据被父页面替换时，重新走 getBars；尾部更新仍只走 subscribeBar。
+  datasetReady = Boolean(props.chart?.timestamps?.length);
   chartInstance?.resetData();
 });
 
