@@ -4,7 +4,7 @@ from fastapi import APIRouter, Body, Query, Request
 
 from ..responses import err
 from stock_analysis import docstore, ops, store, indicator_cache, incremental_indicators, market_sync, performance
-from stock_analysis import data_audit
+from stock_analysis import data_audit, http as http_client
 from stock_analysis.log import get_logger
 
 log = get_logger("api.ops")
@@ -219,3 +219,23 @@ def data_backfill_status():
 @bp.post("/api/data/backfill/stop")
 def data_backfill_stop():
     return data_audit.stop_backfill()
+
+
+
+@bp.get("/api/ops/http-logging")
+def http_logging_status():
+    """读取全局 HTTP 请求/响应诊断日志开关。"""
+    return {"ok": True, **http_client.http_logging_status()}
+
+
+@bp.post("/api/ops/http-logging")
+def set_http_logging(body: dict = Body(default={})):
+    """运行时开启/关闭 HTTP 请求/响应详细日志；只影响后续请求。"""
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        return err("enabled 必须是布尔值")
+    try:
+        return {"ok": True, **http_client.set_http_logging_enabled(enabled)}
+    except Exception as exc:
+        log.exception("更新 HTTP 诊断日志开关失败")
+        return err("更新 HTTP 诊断日志开关失败")
