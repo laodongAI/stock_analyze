@@ -515,8 +515,14 @@ function bindZoomSync() {
     chart.on("updateAxisPointer", (payload) => {
       if (crosshairSyncing || (kind !== "bond" && miniPeriodSel.value[kind] != null)) return;
       const axisValue = payload.axesInfo?.[0]?.value;
+      if (axisValue == null) {
+        crosshairSyncing = true;
+        syncEchartsCrosshair(null, chart);
+        requestAnimationFrame(() => { crosshairSyncing = false; });
+        return;
+      }
       const sourceData = kind === "bond" ? quad.value?.charts?.bond : miniData(kind);
-      if (axisValue == null || !sourceData?.times?.length) return;
+      if (!sourceData?.times?.length) return;
       let index = sourceData.times.indexOf(String(axisValue));
       if (index < 0 && typeof axisValue === "number" &&
           Number.isInteger(axisValue) && axisValue >= 0 && axisValue < sourceData.times.length) {
