@@ -173,6 +173,11 @@ class TestLiveGuards:
 class TestSlippageGuard:
     """A3.3 滑点保护：确认价与提交瞬时现价偏离超过阈值必须拒单。"""
 
+    def test_bond_limit_price_must_follow_001_tick(self, trade_manager):
+        """可转债申报价格必须精确到 0.001 元。"""
+        with pytest.raises(ValueError, match="0.001"):
+            trade_manager.place_order("buy", CODE, "1/4", price=100.0001)
+
     def test_drift_over_limit_rejected(self, trade_manager, monkeypatch):
         """现价相对预估偏离 1% > 0.5% 阈值：拒单，避免按看不到的价格成交。"""
         monkeypatch.setattr(trade_manager, "_bond_price", lambda code: 101.0)
