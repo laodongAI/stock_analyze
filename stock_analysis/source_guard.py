@@ -123,6 +123,7 @@ class _Source:
         # 渐进放量：cap 为 None 表示不受限
         self.cap: float | None = None
         self.floor_rate = RECOVERY_START_RATE
+        self.slow_recovery = False
         self.tokens = 0.0
         self.last_refill = 0.0
         self.next_step_at = 0.0
@@ -157,7 +158,7 @@ def _persist_locked() -> None:
             remaining = max(0.0, st.open_until - _now()) if st.state == "open" else 0.0
             data[name] = {
                 "state": st.state, "deadline": _wall() + remaining,
-                "rung": st.rung, "trips": st.trips, "floor_rate": st.floor_rate,
+                "rung": st.rung, "trips": st.trips, "floor_rate": st.floor_rate,\n                "slow_recovery": st.slow_recovery,
                 "last_trip": st.last_trip_at.timestamp() if st.last_trip_at else None,
                 "recovered": st.recovered_at.timestamp() if st.recovered_at else None,
             }
@@ -187,7 +188,7 @@ def _restore() -> None:
         st = _get(name)
         st.rung = int(d.get("rung") or 0)
         st.trips = int(d.get("trips") or 0)
-        st.floor_rate = max(RATE_FLOOR, float(d.get("floor_rate") or RECOVERY_START_RATE))
+        st.floor_rate = max(RATE_FLOOR, float(d.get("floor_rate") or RECOVERY_START_RATE))\n        st.slow_recovery = bool(d.get("slow_recovery", False))
         if d.get("last_trip"):
             st.last_trip_at = datetime.fromtimestamp(float(d["last_trip"]))
         remaining = float(d.get("deadline") or 0) - now_wall
@@ -319,8 +320,7 @@ def after_request(source: str = EAST_HIS, exc: BaseException | None = None) -> N
                 st.state = "closed"
                 st.recovered_at = datetime.now()
                 # 被真实限流过（探针失败过）才需要从低速起步；单次抖动从较高速率起步
-                st.cap = TRANSIENT_START_RATE if st.rung == 0 else st.floor_rate
-                st.tokens = 0.0
+                st.cap = (st.floor_rate if st.slow_recovery or st.rung > 0\n                          else TRANSIENT_START_RATE)\n                st.slow_recovery = False\n                st.tokens = 0.0
                 st.last_refill = now
                 st.next_step_at = now + RAMP_STEP_SECONDS
                 log.info("%s 探针成功，熔断恢复；从 %.1f 次/秒渐进放量（每 %.0f 秒 ×%.1f）",
@@ -356,6 +356,7 @@ def block_source(source: str, seconds: float, reason: str = "服务端拒绝访�
         st.open_until = max(st.open_until, _now() + duration)
         st.probing = False
         st.cap = None
+        st.floor_rate = RECOVERY_START_RATE\n        st.slow_recovery = True
         st.consecutive_failures = max(st.consecutive_failures, TRIP_THRESHOLD)
         st.last_error = str(reason)[:200]
         st.last_trip_at = datetime.now()
@@ -404,7 +405,7 @@ def status() -> dict:
                 "cooldown_remaining": round(max(0.0, st.open_until - now), 1),
                 "rung": st.rung + 1 if st.trips else 0,
                 "rungs": len(COOLDOWN_LADDER),
-                "rate_cap": None if st.cap is None else round(st.cap, 2),
+                "rate_cap": None if st.cap is None else round(st.cap, 2),\n                "slow_recovery": st.slow_recovery,
                 "consecutive_failures": st.consecutive_failures,
                 "trips": st.trips,
                 "allowed": st.allowed,
