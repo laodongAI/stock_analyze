@@ -104,3 +104,48 @@ def test_http_diagnostics_redact_credentials():
     assert "***REDACTED***" in http._fmt_headers({"Authorization": "secret"})
     url = http._redact_url("https://example.test/path?token=abc&secid=1.123456")
     assert "abc" not in url and "secid=1.123456" in url
+
+
+
+def test_scheduler_prioritizes_critical_over_bulk_waiters():
+    scheduler = eastmoney_scheduler.EastmoneyRequestScheduler(max_concurrency=1, min_interval=0)
+    entered = []
+    first_inside = threading.Event()
+    release_first = threading.Event()
+
+    def first():
+        with scheduler.request(source_guard.EAST_HIS, "normal"):
+            entered.append("first")
+            first_inside.set()
+            release_first.wait(2)
+
+    def bulk():
+        with scheduler.request(source_guard.EAST_HIS, "bulk"):
+            entered.append("bulk")
+
+    def critical():
+        with scheduler.request(source_guard.EAST_HIS, "critical"):
+            entered.append("critical")
+
+    t_first = threading.Thread(target=first)
+    t_first.start()
+    assert first_inside.wait(1)
+    t_bulk = threading.Thread(target=bulk)
+    t_bulk.start()
+    deadline = __import__("time").monotonic() + 1
+    while __import__("time").monotonic() < deadline:
+        with scheduler._condition:
+            if scheduler._waiting["bulk"]:
+                break
+    t_critical = threading.Thread(target=critical)
+    t_critical.start()
+    deadline = __import__("time").monotonic() + 1
+    while __import__("time").monotonic() < deadline:
+        with scheduler._condition:
+            if scheduler._waiting["critical"]:
+                break
+    release_first.set()
+    for thread in (t_first, t_critical, t_bulk):
+        thread.join(2)
+    assert entered == ["first", "critical", "bulk"]
+    assert all(not thread.is_alive() for thread in (t_first, t_critical, t_bulk))
