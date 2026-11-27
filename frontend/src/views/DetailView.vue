@@ -1403,8 +1403,9 @@ watch(() => route.query.code, (c) => {
                 @click="toggleFav(code)">{{ isFav(code) ? "★ 已自选" : "☆ 加自选" }}</span>
         </div>
         <div class="bond-chart-wrap">
-          <KLineChartPanel v-if="chartEngine === 'kline'" :chart="bondChartData"
-                           :code="code" :period="period"
+          <!-- 1分钟分时必须保留 ECharts 的价格线/均价线；KLineChart 当前验证蜡烛图模式。 -->
+          <KLineChartPanel v-if="chartEngine === 'kline' && !(period === '1' && minuteView === 'minute')"
+                           :chart="bondChartData" :code="code" :period="period"
                            :render-version="chartRenderVersion" :data-version="chartDataVersion" />
           <EastMoneyPanels v-else ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
                            :render-version="chartRenderVersion" :data-version="chartDataVersion"
