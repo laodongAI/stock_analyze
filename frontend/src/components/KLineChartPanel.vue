@@ -13,7 +13,11 @@ interface KLinePanelData {
   timestamps?: number[];
   ohlc: number[][]; // 后端顺序：[open, close, low, high]
   volume: number[];
+  marks?: { i: number; type: string; text: string }[];
 }
+interface KLineSwing { i: number; kind: "peak" | "valley"; price: number }
+interface KLineSRLine { price: number; kind: "R" | "S"; period: string }
+interface VisibleRangePercent { start: number; end: number }
 interface KLineBar {
   [key: string]: number;
   timestamp: number;
@@ -30,6 +34,12 @@ const props = defineProps<{
   period: string;
   dataVersion?: number;
   renderVersion?: number;
+  swings?: KLineSwing[];
+  srLines?: KLineSRLine[];
+  syncRange?: VisibleRangePercent & { version: number };
+}>();
+const emit = defineEmits<{
+  (event: "visible-range-change", range: VisibleRangePercent): void;
 }>();
 
 let chartInstance: ReturnType<typeof init> | null = null;
@@ -42,6 +52,9 @@ let historyHasMore = true;
 let historyCursor: number | null = null;
 let historyRequestSeq = 0;
 let historyPages = 0;
+let syncingFromPeer = false;
+let lastEmittedRange = "";
+const OVERLAY_GROUP = "kline-business-overlays";
 
 const containerId = `kline-poc-${useId()}`;
 
@@ -175,6 +188,106 @@ function zoomByKeyboard(direction: "in" | "out") {
   chartInstance.zoomAtCoordinate(direction === "in" ? 1.2 : 1 / 1.2, undefined, 0);
 }
 
+function syncVisibleRange(range: VisibleRangePercent) {
+  if (!chartInstance || !Number.isFinite(range.start) || !Number.isFinite(range.end)) return;
+  const bars = chartInstance.getDataList();
+  if (!bars.length) return;
+  const start = Math.max(0, Math.min(100, range.start));
+  const end = Math.max(start, Math.min(100, range.end));
+  const visibleCount = Math.max(8, Math.round(bars.length * (end - start) / 100));
+  const width = chartInstance.getSize().width;
+  if (width > 0) chartInstance.setBarSpace(Math.max(2, Math.min(40, width / visibleCount)));
+  const targetIndex = Math.max(0, Math.min(bars.length - 1, Math.round((end / 100) * (bars.length - 1))));
+  syncingFromPeer = true;
+  chartInstance.scrollToDataIndex(targetIndex, 0);
+  requestAnimationFrame(() => { syncingFromPeer = false; });
+}
+
+function publishVisibleRange() {
+  if (!chartInstance || syncingFromPeer) return;
+  const range = chartInstance.getVisibleRange();
+  const bars = chartInstance.getDataList();
+  if (!bars.length || !Number.isFinite(range?.from) || !Number.isFinite(range?.to)) return;
+  const start = Math.max(0, Math.min(100, range.from / bars.length * 100));
+  const end = Math.max(start, Math.min(100, (range.to + 1) / bars.length * 100));
+  const key = `${start.toFixed(2)}:${end.toFixed(2)}`;
+  if (key === lastEmittedRange) return;
+  lastEmittedRange = key;
+  emit("visible-range-change", { start, end });
+}
+
+function refreshBusinessOverlays() {
+  if (!chartInstance) return;
+  chartInstance.removeOverlay({ groupId: OVERLAY_GROUP });
+  const timestamps = props.chart?.timestamps ?? [];
+  const validPoint = (index: number, price: number) =>
+    Number.isInteger(index) && index >= 0 && index < timestamps.length &&
+    Number.isFinite(timestamps[index]) && Number.isFinite(price) && price > 0;
+  const overlays: Record<string, unknown>[] = [];
+
+  // 后端交易信号：与 ECharts 的 marks 使用同一 bar 索引和价格坐标。
+  (props.chart?.marks ?? []).forEach((mark, index) => {
+    const bar = props.chart?.ohlc?.[mark.i];
+    const price = bar?.[3];
+    if (!validPoint(mark.i, price)) return;
+    overlays.push({
+      name: "simpleAnnotation",
+      id: `signal-${index}`,
+      groupId: OVERLAY_GROUP,
+      paneId: "candle_pane",
+      lock: true,
+      points: [{ timestamp: timestamps[mark.i], value: price }],
+      extendData: { text: mark.text, type: mark.type, category: "signal" },
+    });
+  });
+
+  // 峰谷：红色波峰、绿色波谷，位置严格使用 swing 算法输出的真实价格。
+  (props.swings ?? []).forEach((swing, index) => {
+    if (!validPoint(swing.i, swing.price)) return;
+    overlays.push({
+      name: "simpleAnnotation",
+      id: `swing-${index}`,
+      groupId: OVERLAY_GROUP,
+      paneId: "candle_pane",
+      lock: true,
+      points: [{ timestamp: timestamps[swing.i], value: swing.price }],
+      extendData: { text: swing.kind === "peak" ? "波峰" : "波谷", kind: swing.kind },
+    });
+  });
+
+  // 支撑阻力：价格超出当前行情区间时不绘制，避免误导性地压缩主图价格轴。
+  const bars = props.chart?.ohlc ?? [];
+  const lows = bars.map((bar) => bar?.[2]).filter((v) => Number.isFinite(v) && v > 0);
+  const highs = bars.map((bar) => bar?.[3]).filter((v) => Number.isFinite(v) && v > 0);
+  const minPrice = lows.length ? Math.min(...lows) : NaN;
+  const maxPrice = highs.length ? Math.max(...highs) : NaN;
+  const firstTs = timestamps[0], lastTs = timestamps[timestamps.length - 1];
+  (props.srLines ?? []).forEach((line, index) => {
+    if (!Number.isFinite(line.price) || line.price < minPrice || line.price > maxPrice ||
+        !Number.isFinite(firstTs) || !Number.isFinite(lastTs)) return;
+    overlays.push({
+      name: "horizontalStraightLine",
+      id: `sr-${line.kind}-${line.period}-${index}`,
+      groupId: OVERLAY_GROUP,
+      paneId: "candle_pane",
+      lock: true,
+      points: [
+        { timestamp: firstTs, value: line.price },
+        { timestamp: lastTs, value: line.price },
+      ],
+      styles: {
+        line: {
+          color: line.kind === "R" ? "rgba(231, 107, 104, .68)" : "rgba(56, 184, 121, .68)",
+          size: 1,
+          style: "dashed",
+        },
+      },
+      extendData: { text: `${line.kind === "R" ? "阻力" : "支撑"} ${line.period} ${line.price.toFixed(3)}` },
+    });
+  });
+  if (overlays.length) chartInstance.createOverlay(overlays as never);
+}
+
 function initChart() {
   if (disposed || chartInstance) return;
   datasetReady = Boolean(props.chart?.timestamps?.length);
@@ -240,7 +353,9 @@ function initChart() {
   chartInstance.createIndicator({ name: "MACD", id: "macd-indicator", paneId: "macd-pane" }, false);
   chartInstance.createIndicator({ name: "KDJ", id: "kdj-indicator", paneId: "kdj-pane" }, false);
   chartInstance.createIndicator({ name: "RSI", id: "rsi-indicator", paneId: "rsi-pane" }, false);
+  chartInstance.subscribeAction("onVisibleRangeChange", publishVisibleRange);
   applyPaneLayout();
+  requestAnimationFrame(refreshBusinessOverlays);
 
   const element = document.getElementById(containerId);
   if (element && typeof ResizeObserver !== "undefined") {
@@ -280,15 +395,23 @@ watch(() => props.dataVersion, () => {
   if (!pushLatestBar || !props.chart?.timestamps?.length) return;
   const latest = toBar(props.chart.timestamps.length - 1);
   if (latest) pushLatestBar(latest);
+  requestAnimationFrame(refreshBusinessOverlays);
+});
+watch(() => [props.swings, props.srLines, props.chart?.marks, props.renderVersion] as const,
+  () => requestAnimationFrame(refreshBusinessOverlays), { deep: true });
+watch(() => props.syncRange?.version, () => {
+  if (props.syncRange) syncVisibleRange(props.syncRange);
 });
 
 onMounted(initChart);
-defineExpose({ zoomByKeyboard });
+defineExpose({ zoomByKeyboard, syncVisibleRange });
 onUnmounted(() => {
   disposed = true;
   resizeObserver?.disconnect();
   resizeObserver = null;
   pushLatestBar = null;
+  chartInstance?.unsubscribeAction("onVisibleRangeChange", publishVisibleRange);
+  chartInstance?.removeOverlay({ groupId: OVERLAY_GROUP });
   chartInstance = null;
   dispose(containerId);
 });
