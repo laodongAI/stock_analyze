@@ -36,7 +36,8 @@ const brokerDeals = ref<{ trade_date: string; ts: string; code: string; name: st
   side: string; price: number; num: number; amount: number }[]>([]);
 const brokerPending = ref<{ as_of: string | null; stale_seconds: number | null;
   orders: { code: string; name: string; side: string; price: number; num: number;
-    status: string; ts: string; age_minutes: number | null; frozen: number }[] } | null>(null);
+    status: string; ts: string; age_minutes: number | null; frozen: number }[];
+  frozen_total: number; buy_frozen_amount: number } | null>(null);
 const brokerSyncLog = ref<{ ts: string; kind: string; ok: boolean; msg: string }[]>([]);
 const brokerSyncError = ref("");
 const dataScope = ref<{
@@ -78,9 +79,9 @@ async function loadDashboard() {
     apiGet<NonNullable<typeof perf.value>>("/api/ops/performance"),
     apiGet<typeof brokerOrders.value>("/api/em/orders?limit=50"),
     apiGet<typeof brokerDeals.value>("/api/em/deals?limit=50"),
-    apiGet<NonNullable<typeof brokerPending>>("/api/em/pending-orders"),
+    apiGet<NonNullable<typeof brokerPending.value>>("/api/em/pending-orders"),
     apiGet<typeof brokerSyncLog.value>("/api/em/sync-log?limit=20"),
-    apiGet<NonNullable<typeof dataScope>>("/api/ops/data-scope"),
+    apiGet<NonNullable<typeof dataScope.value>>("/api/ops/data-scope"),
   ]);
   if (results[0].status === "fulfilled") tradeStatus.value = results[0].value;
   if (results[1].status === "fulfilled") {
