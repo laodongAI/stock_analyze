@@ -204,7 +204,7 @@ const goto = (path: string) => router.push(path);
           <el-button size="small" style="margin-left:10px" @click="goto('/backtest')">审批入口（回测页）</el-button>
         </template>
         <div v-if="!data?.approvals?.length" class="empty">尚无已批准策略（批准受模拟业绩门禁 fail-closed）</div>
-        <div v-for="a in data.approvals" :key="a.strategy_id" class="gate-row">
+        <div v-for="a in (data?.approvals || [])" :key="a.strategy_id" class="gate-row">
           <b>{{ a.strategy_id }}</b>
           <el-tag :type="a.gate?.passed ? 'success' : 'danger'" size="small">
             {{ a.gate?.passed ? "门禁通过" : "门禁未通过" }}</el-tag>
