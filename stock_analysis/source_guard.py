@@ -357,16 +357,19 @@ def block_source(source: str, seconds: float, reason: str = "服务端拒绝访�
     duration = min(1800.0, max(30.0, float(seconds)))
     with _lock:
         st = _get(source)
+        now = _now()
+        already_open = st.state == "open" and st.open_until > now
         st.state = "open"
-        st.open_until = max(st.open_until, _now() + duration)
+        st.open_until = max(st.open_until, now + duration)
         st.probing = False
         st.cap = None
         st.floor_rate = RECOVERY_START_RATE
         st.slow_recovery = True
         st.consecutive_failures = max(st.consecutive_failures, TRIP_THRESHOLD)
         st.last_error = str(reason)[:200]
-        st.last_trip_at = datetime.now()
-        st.trips += 1
+        if not already_open:
+            st.last_trip_at = datetime.now()
+            st.trips += 1
         log.warning("%s 收到服务端拒绝响应，暂停请求 %.0f 秒：%s",
                     SOURCE_LABELS.get(source, source), duration, st.last_error)
         _persist_locked()
