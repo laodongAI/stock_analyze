@@ -11,7 +11,7 @@ from .log import get_logger
 from .performance import timed
 from .source_guard import (EASTMONEY, EAST_HIS, EAST_LIST, SINA, NORMAL, CRITICAL,
                            SourceBusyError, SourceUnavailableError, after_request,
-                           before_request, on_recover)
+                           before_request, block_source, on_recover)
 from . import sina_source as _sina
 
 log = get_logger("data")
@@ -110,38 +110,89 @@ _EM_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWeb
                "Referer": "https://quote.eastmoney.com/"}
 
 
+class EastmoneyResponseError(RuntimeError):
+    """东财HTTP/JSON业务响应异常；不等同于网络超时或IP封禁。"""
+
+    def __init__(self, message: str, status_code: int | None = None):
+        self.status_code = status_code
+        super().__init__(message)
+
+
+def _retry_after_seconds(response) -> float | None:
+    """解析 Retry-After 秒数；不支持的日期格式返回 None。"""
+    value = (getattr(response, "headers", {}) or {}).get("Retry-After")
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        try:
+            from email.utils import parsedate_to_datetime
+            from datetime import datetime, timezone
+            target = parsedate_to_datetime(value)
+            if target.tzinfo is None:
+                target = target.replace(tzinfo=timezone.utc)
+            return max(0.0, (target - datetime.now(timezone.utc)).total_seconds())
+        except Exception:
+            return None
+
+
 def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0,
                 priority: str = NORMAL) -> dict:
-    """东财接口多主机回退的公共实现（K线/分时/列表共用）。
+    """东财接口公共出口：统一调度、熔断、协议校验与镜像降级。
 
-    走共享 Session 连接池（见 stock_analysis.http）：同主机 keep-alive 复用，
-    省去每请求 300~700ms 的 TLS 握手——四图冷启 6s 的主要构成。
-
-    全部东财行情请求（K线/分时/列表）都经本函数，因此数据源熔断（source_guard）
-    设在这里：熔断冷却中直接抛 SourceCooldownError，不再轮试镜像——镜像与主站
-    同源同数据，被限流时一样被拒，继续试只会延长限流。实时列表与历史K线是东财
-    两组独立限流的服务器，按 hosts 归入各自的熔断器，互不连累。
-
-    priority：实时行情总入口（比价表）传 CRITICAL，批量同步传 BULK，其余默认。
+    403/418/429 是明确拒绝，立即暂停对应源，不再轮询同源镜像；普通网络错误
+    可以尝试下一个镜像。JSON业务 rc 非0视为本次数据请求失败，但不武断认定为封禁。
     """
     from .http import http_get
+    from .eastmoney_scheduler import SCHEDULER
+
     source = EAST_LIST if tuple(hosts) == tuple(EM_LIST_HOSTS) else EAST_HIS
     last = None
     for host in hosts:
         before_request(source, priority)
         try:
-            r = http_get(f"https://{host}{path}", params=params,
-                         headers=_EM_HEADERS, timeout=timeout)
+            with SCHEDULER.request(source):
+                r = http_get(f"https://{host}{path}", params=params,
+                             headers=_EM_HEADERS, timeout=timeout)
+            status = int(getattr(r, "status_code", 200))
+            if status in (403, 418, 429):
+                retry_after = _retry_after_seconds(r)
+                error = EastmoneyResponseError(
+                    f"东财返回HTTP {status}，停止同源镜像重试", status)
+                after_request(source, error)
+                block_source(source, retry_after or 90.0, str(error))
+                raise error
             r.raise_for_status()
-            j = r.json()
+            try:
+                payload = r.json()
+            except Exception as exc:
+                raise EastmoneyResponseError(f"东财响应不是有效JSON：{exc}") from exc
+            if not isinstance(payload, dict):
+                raise EastmoneyResponseError(
+                    f"东财响应结构异常：期望JSON对象，实际 {type(payload).__name__}")
+            rc = payload.get("rc")
+            if rc not in (None, 0, "0"):
+                error = EastmoneyResponseError(
+                    f"东财业务响应失败 rc={rc}, rt={payload.get('rt')}, "
+                    f"message={payload.get('message') or payload.get('msg') or payload.get('dsc')}")
+                after_request(source, error)
+                raise error
+        except SourceUnavailableError:
+            raise
+        except EastmoneyResponseError:
+            # 明确拒绝或业务协议错误不通过同源镜像重试，避免放大无效请求。
+            raise
         except Exception as exc:
             after_request(source, exc)
             last = exc
-            log.debug("东财 %s%s 失败，切换镜像：%s", host, path, exc)
+            log.debug("东财 %s%s 网络请求失败，尝试下一个镜像：%s", host, path, exc)
             continue
         after_request(source)
-        return j
-    raise last
+        return payload
+    if last is not None:
+        raise last
+    raise EastmoneyResponseError("东财没有可用镜像节点")
 
 
 def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0", end: str = "20500000",
