@@ -282,6 +282,7 @@ const stockChart = useECharts(stockEl, "chart.mini.stock");
 const shChart = useECharts(shEl, "chart.mini.sh");
 const cybChart = useECharts(cybEl, "chart.mini.cyb");
 const bondPanelsRef = ref<InstanceType<typeof EastMoneyPanels> | null>(null);
+const bondKlineRef = ref<InstanceType<typeof KLineChartPanel> | null>(null);
 
 type ZoomChart = {
   on: (event: "datazoom", handler: (payload: {
@@ -504,7 +505,23 @@ function bindZoomSync() {
           type: "dataZoom", dataZoomIndex, start: range.start, end: range.end,
         }, { silent: true }));
       });
+      // KLineChart 作为主图时，也把跟随周期的小图缩放范围反向同步到主图。
+      if (chartEngine.value === "kline" && kind !== "bond") {
+        bondKlineRef.value?.syncVisibleRange({ start: range.start, end: range.end });
+      }
     });
+  });
+}
+
+/** KLineChart 主图可见范围变化：同步到所有跟随主周期的小图。 */
+function onKlineVisibleRangeChange(range: { start: number; end: number }) {
+  (["stock", "sh", "cyb"] as MiniKind[]).forEach((kind) => {
+    if (miniPeriodSel.value[kind] != null) return;
+    const instance = kindChart(kind).chart.value as ZoomChart | null;
+    if (!instance) return;
+    [0, 1].forEach((dataZoomIndex) => instance.dispatchAction({
+      type: "dataZoom", dataZoomIndex, start: range.start, end: range.end,
+    }, { silent: true }));
   });
 }
 
@@ -570,7 +587,6 @@ const periods = [
 
 // KLineChart 键盘操作仅在主图容器获得焦点后生效，避免抢占输入框/下拉框的方向键。
 const bondChartWrapRef = ref<HTMLDivElement | null>(null);
-const bondKlineRef = ref<InstanceType<typeof KLineChartPanel> | null>(null);
 
 function focusBondChart(event: PointerEvent) {
   const target = event.target as HTMLElement | null;
@@ -1452,7 +1468,9 @@ watch(() => route.query.code, (c) => {
           <KLineChartPanel ref="bondKlineRef"
                            v-if="chartEngine === 'kline' && !(period === '1' && minuteView === 'minute')"
                            :chart="bondChartData" :code="code" :period="period"
-                           :render-version="chartRenderVersion" :data-version="chartDataVersion" />
+                           :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines"
+                           :render-version="chartRenderVersion" :data-version="chartDataVersion"
+                           @visible-range-change="onKlineVisibleRangeChange" />
           <EastMoneyPanels v-else ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
                            :render-version="chartRenderVersion" :data-version="chartDataVersion"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
