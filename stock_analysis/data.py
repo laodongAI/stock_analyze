@@ -9,6 +9,10 @@ import requests
 
 from .log import get_logger
 from .performance import timed
+from .source_guard import (EASTMONEY, EAST_HIS, EAST_LIST, SINA, NORMAL, CRITICAL,
+                           SourceBusyError, SourceUnavailableError, after_request,
+                           before_request, on_recover)
+from . import sina_source as _sina
 
 log = get_logger("data")
 
@@ -106,33 +110,48 @@ _EM_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWeb
                "Referer": "https://quote.eastmoney.com/"}
 
 
-def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0) -> dict:
+def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0,
+                priority: str = NORMAL) -> dict:
     """东财接口多主机回退的公共实现（K线/分时/列表共用）。
 
     走共享 Session 连接池（见 stock_analysis.http）：同主机 keep-alive 复用，
     省去每请求 300~700ms 的 TLS 握手——四图冷启 6s 的主要构成。
+
+    全部东财行情请求（K线/分时/列表）都经本函数，因此数据源熔断（source_guard）
+    设在这里：熔断冷却中直接抛 SourceCooldownError，不再轮试镜像——镜像与主站
+    同源同数据，被限流时一样被拒，继续试只会延长限流。实时列表与历史K线是东财
+    两组独立限流的服务器，按 hosts 归入各自的熔断器，互不连累。
+
+    priority：实时行情总入口（比价表）传 CRITICAL，批量同步传 BULK，其余默认。
     """
     from .http import http_get
+    source = EAST_LIST if tuple(hosts) == tuple(EM_LIST_HOSTS) else EAST_HIS
     last = None
     for host in hosts:
+        before_request(source, priority)
         try:
             r = http_get(f"https://{host}{path}", params=params,
                          headers=_EM_HEADERS, timeout=timeout)
             r.raise_for_status()
-            return r.json()
+            j = r.json()
         except Exception as exc:
+            after_request(source, exc)
             last = exc
             log.debug("东财 %s%s 失败，切换镜像：%s", host, path, exc)
+            continue
+        after_request(source)
+        return j
     raise last
 
 
-def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0", end: str = "20500000") -> pd.DataFrame:
+def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0", end: str = "20500000",
+             priority: str = NORMAL) -> pd.DataFrame:
     """东财 push2his K线直连。klt: 1/5/15/30/60=分钟 101=日 102=周；fq: 1=前复权 0=不复权。
 
     beg/end 为 YYYYMMDD 日期窗口（默认 "0"/"20500000" 取数据源全部可得历史）。
     增量取数只用 beg/end：lmt 单独传会被忽略，smplmt 是"等距抽样"会把K线打散，两者都不可用。
     """
-    j = em_get_json("/api/qt/stock/kline/get", params={
+    j = em_get_json("/api/qt/stock/kline/get", priority=priority, params={
         "secid": secid, "ut": UT_KLINE,
         "fields1": "f1,f2,f3,f4,f5,f6",
         "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
@@ -146,9 +165,9 @@ def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0", end: str = "20
     return normalize_ohlc(df, time_col)
 
 
-def em_trends(secid: str, ndays: int = 5) -> pd.DataFrame:
+def em_trends(secid: str, ndays: int = 5, priority: str = NORMAL) -> pd.DataFrame:
     """东财 1 分钟分时（trends2 只支持 ndays，不支持日期窗口，调用方自行裁剪）。"""
-    j = em_get_json("/api/qt/stock/trends2/get", params={
+    j = em_get_json("/api/qt/stock/trends2/get", priority=priority, params={
         "fields1": "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13",
         "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
         "ut": UT_TRENDS, "iscr": "0", "ndays": str(ndays), "secid": secid})
@@ -189,7 +208,8 @@ def _call_bounded(fn, timeout: float = FETCH_TIMEOUT):
     return outcome["value"]
 
 
-def retry_call(fn, tries=3, wait=2):
+def retry_call(fn, tries=3, wait=2, source: str | None = None,
+               priority: str = NORMAL):
     """带重试的数据源调用包装（所有外部抓取的唯一出口）。
 
     审计 C14：在这里统一确保 akshare 补丁已生效——凡是走数据源的调用
@@ -200,19 +220,34 @@ def retry_call(fn, tries=3, wait=2):
         fn: 无参可调用对象（通常是 lambda，内部完成一次数据源请求）。
         tries: 最多尝试次数（含首次）。
         wait: 线性退避基数（秒），第 i 次失败后等待 wait*i。
+        source: 数据源名（见 source_guard）。传入后本次调用纳入该数据源的熔断：
+            冷却中不发起请求直接上抛，结果计入全局连续失败计数。东财 push2/push2his
+            系的 akshare 接口必须传（它们与本模块直连打的是同一批服务器）；
+            新浪等其它数据源不传。
+        priority: 数据源受限时让位的优先级（见 source_guard），批量同步传 BULK。
     返回:
         fn 的返回值。
     """
     ensure_akshare_patch()
     for i in range(tries):
         try:
-            return _call_bounded(fn)
+            if source is not None:
+                before_request(source, priority)
+            value = _call_bounded(fn)
+        except SourceUnavailableError:
+            raise           # 熔断/让位：重试只会延长限流或挤占实时行情额度，立即上抛由调用方回退
         except Exception as exc:
+            if source is not None:
+                after_request(source, exc)
             if i == tries - 1:
                 log.warning("数据源调用连续 %d 次失败，放弃：%s", tries, exc)
                 raise
             log.debug("数据源调用第 %d 次失败，%.0fs 后重试：%s", i + 1, wait * (i + 1), exc)
             time.sleep(wait * (i + 1))
+        else:
+            if source is not None:
+                after_request(source)
+            return value
 
 
 # ---------------- 分钟线增量补缺（交易时段bar网格） ----------------
@@ -302,6 +337,10 @@ def initial_beg_date(period_min: int, initial_bars: int, now=None) -> str:
 # （实测 399006 15min 缺口使 /api/quad 热路径恒定 3.1s）。
 _gap_cooldown: dict[tuple[str, str, str], float] = {}
 GAP_COOLDOWN_SEC = 300.0
+BUSY_RETRY_SEC = 5.0        # 数据源恢复限速中被让位后的重试间隔
+# 数据源熔断恢复后清空各 key 的失败冷却：否则长冷却结束后，已进入 300s 冷却的券
+# 还要再等最多 5 分钟才续上实时数据
+on_recover(lambda: _gap_cooldown.clear())
 
 
 def accumulate_minute(asset: str, code: str, period: str, fetch_window,
@@ -353,12 +392,22 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window,
             df = normalize_ohlc(fetch_window(beg, end), "datetime")
         except Exception as exc:
             if not local.empty:
-                log.warning("%s %s %s分钟 增量抓取失败（beg=%s），退回本地沉淀 %d 根，"
-                            "冷却 %.0fs 内不再重试：%s",
-                            asset, code, period, beg, len(local), GAP_COOLDOWN_SEC, exc)
+                if isinstance(exc, SourceUnavailableError):
+                    # 数据源熔断/让位不是单个券的问题，已由 source_guard 统一告警；
+                    # 按券刷 WARNING 会淹没日志（实测 18 分钟 1177 条）
+                    log.info("%s %s %s分钟 数据源暂不可用，读本地沉淀 %d 根：%s",
+                             asset, code, period, len(local), exc)
+                else:
+                    log.warning("%s %s %s分钟 增量抓取失败（beg=%s），退回本地沉淀 %d 根，"
+                                "冷却 %.0fs 内不再重试：%s",
+                                asset, code, period, beg, len(local), GAP_COOLDOWN_SEC, exc)
                 # 异常回退同样进入冷却：否则每次 TTL 过期都重付整轮
                 # retry+多镜像的失败耗时（实测 2~4s/次，quad 热路径的元凶）
-                _gap_cooldown[gap_key] = _time.monotonic()
+                if isinstance(exc, SourceBusyError):
+                    # 让位不是失败：额度几秒后就会有，只做短退避，不能用 300s 把数据拖旧
+                    _gap_cooldown[gap_key] = _time.monotonic() - (GAP_COOLDOWN_SEC - BUSY_RETRY_SEC)
+                else:
+                    _gap_cooldown[gap_key] = _time.monotonic()
                 return local
             raise
         if df.empty:
@@ -388,7 +437,8 @@ def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFra
     fn = getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist")
     try:
         raw = retry_call(lambda: fn(symbol=symbol, period="daily",
-                                    start_date=start, end_date=end, adjust="qfq"))
+                                    start_date=start, end_date=end, adjust="qfq"),
+                         source=EASTMONEY)   # 东财熔断中直接上抛 → 立刻走下面的新浪源
     except Exception:
         # 东财 push2 限流回退新浪源（全量返回，本地切窗口）——批量场景必需；
         # akshare 1.20.46 已把 stock_zh_a_daily 更名为 stock_zh_a_hist_sina
@@ -407,16 +457,39 @@ def fetch_minute(symbol: str, period: str = "15") -> pd.DataFrame:
     """正股分钟线：按所选周期取数，本地沉淀 + 缺口精确回补（见 accumulate_minute）。
 
     不再走 akshare 分钟接口——它固定 beg=0 拉全量再本地切片，既无法增量也依赖私有代码表补丁。
+    主源东财；东财不可用（熔断/限流/接口失败）时回退新浪，成交量在 sina_source 出口已换算为手。
     """
     secid = stock_secid(symbol)
 
     def _window(beg: str, end: str) -> pd.DataFrame:
-        if period == "1":
-            df = em_trends(secid)
-            return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
-        return em_kline(secid, str(period), fq="1", beg=beg, end=end)
+        try:
+            if period == "1":
+                df = em_trends(secid)
+                return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
+            return em_kline(secid, str(period), fq="1", beg=beg, end=end)
+        except Exception as exc:
+            log.info("stock %s %s分钟 东财不可用，改用新浪：%s", symbol, period, exc)
+            return _sina.minute_window("stock", _sina.stock_symbol(symbol), int(period), beg, end)
 
     return accumulate_minute("stock", symbol, period, _window)
+
+
+def _stock_daily_sina(symbol: str) -> pd.DataFrame:
+    """正股全量日线的新浪兜底：前复权（与东财 fq=1 同口径），成交量换算为手。"""
+    sina = getattr(ak, "stock_zh_a_hist_sina", None) or getattr(ak, "stock_zh_a_daily")
+    raw = retry_call(lambda: sina(symbol=_sina.stock_symbol(symbol), adjust="qfq"), source=SINA)
+    df = normalize_ohlc(raw, "date")
+    df["volume"] = df["volume"] / 100.0      # 新浪日线成交量为股，东财为手
+    return df
+
+
+def _stock_daily(symbol: str) -> pd.DataFrame:
+    """正股全量日线（前复权）：主源东财，不可用时回退新浪。"""
+    try:
+        return em_kline(stock_secid(symbol), "101")
+    except Exception as exc:
+        log.info("stock %s 日线 东财不可用，改用新浪：%s", symbol, exc)
+        return _stock_daily_sina(symbol)
 
 
 def fetch_index_daily(start: str, end: str, use_cache=True) -> pd.DataFrame:
@@ -440,7 +513,7 @@ def fetch_stock_kline(symbol: str, period: str) -> pd.DataFrame:
         return resample_minute_from5(fetch_minute(symbol, "5"), int(period))
     if period in ("daily", "weekly"):
         from .store import ttl as _ttl
-        daily = _ttl(f"stock_kl_{symbol}_daily", 60, lambda: em_kline(stock_secid(symbol), "101"))
+        daily = _ttl(f"stock_kl_{symbol}_daily", 60, lambda: _stock_daily(symbol))
         if period == "daily":
             return daily
         return _ttl(f"stock_kl_{symbol}_weekly", 60, lambda: resample_weekly(daily))

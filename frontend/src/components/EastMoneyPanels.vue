@@ -262,7 +262,7 @@ function render(preserveZoom = false) {
 
   // 多周期支撑阻力虚线：markLine 挂主图系列（K线/价格线都有真实数据——
   // 空载体系列 + markLine 在 dataZoom 全量 update 时会触发 ECharts reset 崩溃）。
-  // 线体浅白虚线（用户反馈：红绿粗线太扎眼）；R/S 语义只留在末端小标签颜色上。
+  // 线体浅白虚线（用户反馈：红绿粗线太扎眼）；R/S 语义只留在左侧小标签颜色上。
   // 分时图同样显示（用户规则：自己周期+更大周期的 SR 都显示）。
   if (props.srLines?.length) {
     const periodLabel = (p: string) => (p === "daily" ? "日线" : `${p}分钟`);
@@ -283,7 +283,7 @@ function render(preserveZoom = false) {
       name: `${it.kind}${idx + 1} ${periodLabel(it.period)}`,
       yAxis: it.price,
       lineStyle: { color: "rgba(255,255,255,0.45)", width: 1, type: "dashed" as const },
-      label: { show: true, position: "end",
+      label: { show: true, position: "start",
                formatter: `${it.kind}${idx + 1} ${it.price.toFixed(3)}`,
                color: it.kind === "R" ? "#e8a49f" : "#8fd4a8", fontSize: 8 },
     }));
@@ -378,7 +378,9 @@ function updateData() {
   const cd = props.chart;
   if (!cd?.times?.length) return;
   // 容器尚未完成初始化时必须保留完整 option，不能用局部 option 覆盖待渲染配置。
-  if (!chart.value) { render(); return; }
+  // 首份数据晚于挂载到达时（首页 K 线快览先开卡片后取数）同理：坐标轴与系列尚未建立，
+  // 局部更新会提交空 option，图表此后一直空白——必须走完整渲染。
+  if (!chart.value || !renderedSeries.size) { render(); return; }
   const updates: Record<string, unknown>[] = [];
   const add = (name: string, data: unknown) => {
     if (renderedSeries.has(name)) updates.push({ name, data });

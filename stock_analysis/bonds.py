@@ -18,6 +18,8 @@ from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
                    retry_call)
 from .log import get_logger
 from .performance import timed
+from . import sina_source as _sina
+from .source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
 
 log = get_logger("bonds")
@@ -177,6 +179,28 @@ _last_good_comp_at = 0.0
 _comp_net_ok_at = 0.0
 # 失败副本最大可服时限：超过后宁可抛错也不给太陈旧的数据
 _STALE_COMP_MAX_SEC = 600.0
+# 比价表重建结果少于此行数视为数据源异常，拒绝落库（全市场约 320 只）
+MIN_COMPARISON_ROWS = 50
+
+
+def _snapshot_is_current() -> bool:
+    """本地比价快照是否已反映"此刻能拿到的最新行情"。
+
+    判据：交易日 09:30 之后，快照不得早于当天 09:30（午休时即上午收盘价）；其余时段
+    不得早于最近一个已收盘交易日的 15:00。不满足就真实抓取（东财不可用时由新浪重建）。
+    2026-11-25 实测的两起后果：收盘后未补采，页面前一晚一直显示 13:54 的成交价；
+    11-24 午休的手动扫描（不受"非交易时段不自动扫描"闸门限制）用的是前一天的收盘价，
+    却以"实时"预警的名义发出。
+    """
+    _, updated_at = store.load_snapshot("bond_comparison")
+    if not updated_at:
+        return False
+    now = datetime.now()
+    if store.is_trading_day(now.date()) and (now.hour, now.minute) >= (9, 30):
+        required = pd.Timestamp(now.date()) + pd.Timedelta(hours=9, minutes=30)
+    else:
+        required = pd.Timestamp(store.last_trading_day(now)) + pd.Timedelta(hours=15)
+    return pd.Timestamp(updated_at) >= required
 
 
 def comparison_last_ok_age() -> float | None:
@@ -199,9 +223,13 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
     def _fetch():
         global _last_good_comp, _last_good_comp_at, _comp_net_ok_at
         if not is_trading_time() and not force:
-            local = _freshen_if_stale(_local_comparison())
-            if not local.empty:
+            local = _local_comparison()
+            # 行数不足的残缺快照不算"最新"：它的时间戳再新也不能当现价用
+            if (not local.empty and len(local) >= MIN_COMPARISON_ROWS
+                    and _snapshot_is_current()):
                 return local
+            # 快照缺失，或早于此刻能拿到的最新行情（盘中停机、收盘后未补采、交易日午休
+            # 而快照还是前一天的）：真实抓取。否则盘外会把某个旧时刻的价格当"现价"。
         # 7 页相互独立 → 并行抓取（性能优化 2026-11-16）：串行 7 页在劣化网络上
         # 实测 4s+/轮（60s TTL 每过期一次付一次），并行后墙钟 ≈ 最慢一页
         from concurrent.futures import ThreadPoolExecutor
@@ -211,7 +239,9 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
                       "ut": UT_LIST, "fltt": "2", "invt": "2",
                       "fid": "f243", "fs": "b:MK0354",
                       "fields": "f2,f3,f5,f6,f12,f14,f15,f16,f17,f229,f230,f232,f234,f235,f236,f237"}
-            j = em_get_json("/api/qt/clist/get", params, hosts=EM_LIST_HOSTS)
+            # 比价表是实时行情总入口（tick/预警/止损都靠它）：数据源受限时最高优先
+            j = em_get_json("/api/qt/clist/get", params, hosts=EM_LIST_HOSTS,
+                            priority=CRITICAL)
             return (j.get("data") or {}).get("diff") or []
 
         with ThreadPoolExecutor(max_workers=7, thread_name_prefix="comp") as ex:
@@ -245,19 +275,66 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
         try:
             return _fetch()
         except Exception as exc:
+            # 数据源熔断/让位已由 source_guard 统一告警，这里降到 INFO（否则受限期间每轮刷屏）
+            emit = log.info if isinstance(exc, SourceUnavailableError) else log.warning
+            # 东财不可用：先用新浪重建比价表（另一家数据源，实时性不打折），
+            # 新浪也不可用才退到旧副本
+            try:
+                rebuilt = _fetch_sina_comparison()
+            except Exception as sina_exc:
+                emit("比价表抓取失败（%s），新浪重建也失败：%s", str(exc)[:120], sina_exc)
+            else:
+                log.info("东财比价表不可用（%s），已用新浪重建 %d 行", str(exc)[:80], len(rebuilt))
+                return rebuilt
             # 最近成功副本（≤10 分钟）优先：陈旧几分钟可接受，
             # 每次请求重付 5s 重试风暴不可接受
             if _last_good_comp is not None and _time.monotonic() - _last_good_comp_at < _STALE_COMP_MAX_SEC:
-                log.warning("比价表抓取失败，回退 %.0f 分钟前的成功副本：%s",
-                            (_time.monotonic() - _last_good_comp_at) / 60, exc)
+                emit("比价表抓取失败，回退 %.0f 分钟前的成功副本：%s",
+                     (_time.monotonic() - _last_good_comp_at) / 60, exc)
                 return _last_good_comp
             local = _freshen_if_stale(_local_comparison())
             if not local.empty:
-                log.warning("比价表抓取失败且无进程内副本，回退本地快照：%s", exc)
+                emit("比价表抓取失败且无进程内副本，回退本地快照：%s", exc)
                 return local
             raise
 
     return _ttl("bond_comparison", COMPARISON_TTL, _fetch_with_fallback, force=force)
+
+
+def _fetch_sina_comparison() -> pd.DataFrame:
+    """东财不可用时用新浪重建比价表（2026-11-25 东财对本机 IP 持续拒绝连接期间上线）。
+
+    与东财比价表同口径：转债成交量「手」，涨跌幅、溢价率为百分数。转债与正股行情都取
+    新浪批量报价，代码来自系统自己的转债清单；转股价同样取自清单（每日由比价表刷新，
+    除权除息外基本不变），据此算转股价值与溢价率。
+    """
+    global _last_good_comp, _last_good_comp_at, _comp_net_ok_at
+    universe = store.load_universe()[["code", "stock_code", "stock_name", "convert_price"]]
+    universe = universe.drop_duplicates("code").copy()
+    universe["code"] = universe["code"].astype(str)
+    universe["stock_code"] = universe["stock_code"].fillna("").astype(str)
+    spot = _sina.bond_quotes(universe["code"].tolist(), priority=CRITICAL)
+    if spot.empty:
+        raise ValueError("新浪转债行情为空")
+    df = spot.merge(universe, on="code", how="left")
+    stock_codes = sorted(c for c in universe["stock_code"] if c)
+    quotes = _sina.stock_quotes(stock_codes, priority=CRITICAL)
+    df["stock_price"] = pd.to_numeric(
+        df["stock_code"].map(lambda s: (quotes.get(s) or {}).get("price")), errors="coerce")
+    df["stock_chg"] = pd.to_numeric(
+        df["stock_code"].map(lambda s: (quotes.get(s) or {}).get("chg_pct")), errors="coerce")
+    convert_price = pd.to_numeric(df["convert_price"], errors="coerce")
+    df["convert_value"] = 100.0 / convert_price * df["stock_price"]
+    df["premium"] = (df["price"] / df["convert_value"] - 1.0) * 100.0
+    df = df.dropna(subset=["price"]).drop_duplicates("code").reset_index(drop=True)
+    # 残缺结果不得落库：2026-11-25 一次只重建出 2 行的结果被存成快照，整张比价表随之变成 2 行
+    if len(df) < MIN_COMPARISON_ROWS:
+        raise ValueError(f"新浪重建比价表只有 {len(df)} 行（清单 {len(universe)} 只），"
+                         f"疑似数据源异常，拒绝落库")
+    store.save_snapshot("bond_comparison", df)
+    _last_good_comp, _last_good_comp_at = df, time.monotonic()
+    _comp_net_ok_at = time.monotonic()
+    return df
 
 
 def _index_secid(code: str) -> str:
@@ -270,10 +347,16 @@ def fetch_index_minute(code: str, period: str = "15") -> pd.DataFrame:
     secid = _index_secid(code)
 
     def _window(beg: str, end: str) -> pd.DataFrame:
-        if period == "1":
-            df = em_trends(secid)
-            return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
-        return em_kline(secid, str(period), fq="1", beg=beg, end=end)
+        try:
+            if period == "1":
+                df = em_trends(secid)
+                return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
+            return em_kline(secid, str(period), fq="1", beg=beg, end=end)
+        except Exception as exc:
+            # 东财不可用 → 新浪（另一家数据源；指数成交量在 sina_source 出口换算为手）
+            log.info("index %s %s分钟 东财不可用，改用新浪：%s", code, period, exc)
+            return _sina.minute_window("index", ("sh" if code == "000001" else "sz") + code,
+                                       int(period), beg, end)
 
     return accumulate_minute("index", code, period, _window)
 
@@ -549,14 +632,25 @@ def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
             source_used["source"] = "eastmoney_push2his"
             return em_kline(secid, str(period), fq="0", beg=beg, end=end)
         except Exception as exc:
-            log.debug("转债 %s %s分钟 东财失败，回退AkShare东方财富接口：%s", code, period, exc)
-            span = {} if beg == "0" else {
-                "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
-                "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00")}
-            source_used["source"] = "akshare_eastmoney_cov_min"
-            minute_api = _ak_bond_api("bond_cb_hist_min_em", "bond_zh_hs_cov_min")
-            return retry_call(lambda: minute_api(
-                symbol=_bond_symbol(code), period=period, adjust="", **span))
+            # 东财已熔断/让位时不再试 akshare 的东财接口——它打的是同一批行情服务器，
+            # 回退只会绕过熔断继续给限流续期；其余失败仍按原顺序先试它
+            if not isinstance(exc, SourceUnavailableError):
+                try:
+                    log.debug("转债 %s %s分钟 东财失败，回退AkShare东方财富接口：%s", code, period, exc)
+                    span = {} if beg == "0" else {
+                        "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
+                        "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00")}
+                    source_used["source"] = "akshare_eastmoney_cov_min"
+                    minute_api = _ak_bond_api("bond_cb_hist_min_em", "bond_zh_hs_cov_min")
+                    return retry_call(lambda: minute_api(
+                        symbol=_bond_symbol(code), period=period, adjust="", **span),
+                        source=EASTMONEY)
+                except Exception as exc_retry:
+                    exc = exc_retry
+            # 最后兜底：新浪（另一家数据源，不受东财封禁影响；成交量已换算为手）
+            log.info("转债 %s %s分钟 东财不可用，改用新浪：%s", code, period, exc)
+            source_used["source"] = "sina_kline"
+            return _sina.minute_window("bond", _bond_symbol(code), int(period), beg, end)
 
     # AKShare 对该东方财富可转债分钟接口明确标注成交量单位为“手”；
     # 分钟K线 volume 是本周期成交量，不是快照累计量。旧沉淀缺少这些元数据，仍保持 unknown。
@@ -642,9 +736,16 @@ def fetch_indices_spot() -> list[dict]:
     def _fetch():
         params = {"secids": "1.000001,0.399006", "fields": "f2,f3,f12,f14",
                   "ut": UT_LIST, "fltt": "2", "invt": "2"}
-        j = em_get_json("/api/qt/ulist.np/get", params, hosts=EM_LIST_HOSTS, timeout=10)
-        return [{"code": r["f12"], "name": r["f14"], "price": float(r["f2"]),
-                 "chg_pct": float(r["f3"])} for r in (j.get("data") or {}).get("diff") or []]
+        try:
+            j = em_get_json("/api/qt/ulist.np/get", params, hosts=EM_LIST_HOSTS, timeout=10)
+            return [{"code": r["f12"], "name": r["f14"], "price": float(r["f2"]),
+                     "chg_pct": float(r["f3"])} for r in (j.get("data") or {}).get("diff") or []]
+        except Exception as exc:
+            # 东财不可用 → 新浪（指数代码即带前缀的 sh000001 / sz399006）
+            log.info("指数实时报价 东财不可用，改用新浪：%s", exc)
+            quotes = _sina.index_quotes(["sh000001", "sz399006"])
+            return [{"code": sym[2:], "name": q["name"], "price": q["price"], "chg_pct": q["chg_pct"]}
+                    for sym, q in quotes.items()]
     return _ttl("indices_spot", 10, _fetch)
 
 
@@ -692,7 +793,7 @@ def fetch_stock_spot(code: str) -> dict:
     if fail is not None:
         return fail
     def _fetch():
-        df = retry_call(lambda: ak.stock_bid_ask_em(symbol=code))
+        df = retry_call(lambda: ak.stock_bid_ask_em(symbol=code), source=EASTMONEY)
         kv = dict(zip(df["item"], df["value"], strict=False))
         return {"code": code, "price": float(kv.get("最新", 0) or 0),
                 "chg_pct": float(kv.get("涨幅", 0) or 0)}

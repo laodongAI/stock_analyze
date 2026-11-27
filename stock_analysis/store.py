@@ -347,7 +347,10 @@ def refresh_trading_calendar() -> bool:
             return True
         try:
             import akshare as ak
-            df = ak.tool_trade_date_hist_sina()
+            # akshare 1.20.44 起 tool_trade_date_hist_sina 更名 calendar_trade_date_hist_sina
+            calendar_hist = (getattr(ak, "calendar_trade_date_hist_sina", None)
+                             or getattr(ak, "tool_trade_date_hist_sina"))
+            df = calendar_hist()
             trade_days = {str(d) for d in df["trade_date"]}
             # 全部工作日 - 交易日 = 节假日调休休市日（含 2024 前后一年，覆盖今天±1年）
             holidays = set()
@@ -631,7 +634,9 @@ def validate_minute_volume_metadata(metadata, expected_period: str | None = None
     unit = str(metadata.get("volume_unit") or metadata.get("unit") or "").strip()
     mode = str(metadata.get("volume_mode") or metadata.get("mode") or "").strip()
     period = str(metadata.get("volume_period") or metadata.get("period") or "").strip()
-    allowed_sources = {"eastmoney_push2his", "akshare_eastmoney_cov_min"}
+    # sina_kline：新浪 K 线经 sina_source.to_em_volume 换算后与东财同为「手/单根Bar」
+    # （2026-11-25 逐根实测核对，见 tests/test_sina_source.py）
+    allowed_sources = {"eastmoney_push2his", "akshare_eastmoney_cov_min", "sina_kline"}
     if source not in allowed_sources:
         return {"trusted": False, "reason": "成交量来源未知或不在可信来源白名单"}
     if unit != "手":

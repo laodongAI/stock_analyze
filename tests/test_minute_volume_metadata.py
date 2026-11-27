@@ -73,7 +73,7 @@ def test_bond_minute_fallback_source_metadata(monkeypatch):
         return fetched
     monkeypatch.setattr(bonds, "accumulate_minute", fake_accumulate)
     monkeypatch.setattr(bonds, "em_kline", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("primary down")))
-    monkeypatch.setattr(bonds, "retry_call", lambda fn: fn())
+    monkeypatch.setattr(bonds, "retry_call", lambda fn, **kwargs: fn())
     monkeypatch.setattr(bonds.ak, "bond_cb_hist_min_em", lambda **kwargs: frame)
     result = bonds.fetch_bond_minute("123456", "1")
     assert not result.empty
@@ -99,7 +99,7 @@ def test_bond_daily_uses_current_akshare_fallback_name(monkeypatch):
     monkeypatch.setattr(bonds.store, "fetched_today", lambda key: False)
     monkeypatch.setattr(bonds, "em_kline",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("primary down")))
-    monkeypatch.setattr(bonds, "retry_call", lambda fn: fn())
+    monkeypatch.setattr(bonds, "retry_call", lambda fn, **kwargs: fn())
     monkeypatch.setattr(bonds.ak, "bond_cb_daily_sina", fake_daily)
     monkeypatch.setattr(bonds.store, "merge_daily", lambda *a, **k: None)
     monkeypatch.setattr(bonds.store, "mark_fetched", lambda *a, **k: None)
@@ -121,7 +121,7 @@ def test_bond_spot_uses_current_akshare_sina_fallback_name(monkeypatch):
     })
     monkeypatch.setattr(bonds, "is_trading_time", lambda: True)
     monkeypatch.setattr(bonds, "_ttl", lambda key, ttl, fn: fn())
-    monkeypatch.setattr(bonds, "retry_call", lambda fn: fn())
+    monkeypatch.setattr(bonds, "retry_call", lambda fn, **kwargs: fn())
     monkeypatch.setattr(bonds.ak, "bond_cb_realtime_sina", lambda: frame)
     result = bonds.fetch_bond_spot()
     assert len(result) == rows

@@ -1,17 +1,48 @@
 <script setup lang="ts">
 /** 交易下单（旧 trade tab）：三步流——选券带现价 → estimate 确认（张数/金额/费用）
-    → 执行读回三态反馈。持仓表陈旧置灰、委托表挂单时长、实盘红色大条（UX D1-D4 落地）。 */
-import { computed, onMounted, ref, watch } from "vue";
+    → 执行读回三态反馈。持仓表陈旧置灰、委托表挂单时长、实盘红色大条（UX D1-D4 落地）。
+    顶部客户端状态条+快捷指令：闭环走查补齐（复用 stores/client 与 /api/client/hotkey）。 */
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { apiDelete, apiGet, apiPost } from "@/api/http";
 import type { TradePosition, TradeStatus } from "@/api/types";
 import { usePolling } from "@/composables/usePolling";
 import { useMarketStore } from "@/stores/market";
+import { useClientStore } from "@/stores/client";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 
 const market = useMarketStore();
+const client = useClientStore();
+
+// ---- 客户端状态条（交易前确认行情/交易登录；完整三步引导在「持仓同步」页） ----
+let clientTimer: number | null = null;
+async function clientAction(name: "launch" | "open-trade") {
+  const busyText = name === "launch" ? "启动客户端" : "打开交易界面";
+  try {
+    const r = (await client.action(name)) as { msg?: string; ok?: boolean } | undefined;
+    ElMessage({ message: r?.msg || `${busyText}已执行`, type: r?.ok ? "success" : "warning" });
+  } catch (e) {
+    ElMessage.error(`${busyText}失败：${(e as Error).message}`);
+  }
+  client.pollStatus();
+}
+
+// ---- 客户端快捷指令（键盘精灵，白名单由后端校验） ----
+const HOTKEYS: { keys: string; label: string }[] = [
+  { keys: "21", label: "闪买面板" }, { keys: "23", label: "闪卖面板" },
+  { keys: "22", label: "撤单界面" }, { keys: "65", label: "沪债券涨幅" },
+  { keys: "66", label: "深债券涨幅" }, { keys: "302", label: "概念板块" },
+];
+async function sendHotkey(keys: string) {
+  try {
+    const r = (await client.hotkey(keys)) as { msg?: string; ok?: boolean } | undefined;
+    ElMessage({ message: r?.msg || "指令已发送", type: r?.ok ? "success" : "warning" });
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
+}
 
 const route = useRoute();
 const status = ref<TradeStatus | null>(null);
@@ -194,6 +225,23 @@ onMounted(() => {
   <el-alert v-if="isLive" type="warning" :closable="false
             " title="当前为实盘模式：下单将真实操作东方财富客户端！每单仍需确认，止损只提醒不自动卖。"
             style="margin-bottom:8px" />
+
+  <!-- 客户端状态条 + 快捷指令（闭环走查补齐：交易前确认客户端，指令直达键盘精灵） -->
+  <el-card shadow="never" style="margin-bottom:12px">
+    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap">
+      <el-tag :type="client.phaseType" effect="dark" size="small">客户端：{{ client.phaseLabel }}</el-tag>
+      <el-button v-if="client.status?.phase === 'closed'" size="small" @click="clientAction('launch')">
+        启动客户端</el-button>
+      <el-button v-if="client.status?.phase && client.status.phase !== 'closed'"
+                 size="small" @click="clientAction('open-trade')">打开交易界面 (F12)</el-button>
+      <span class="label" style="opacity:.7">完整登录引导（含自动登录开关）在「持仓同步」页</span>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px">
+      <span class="label">客户端快捷指令：</span>
+      <el-button v-for="hk in HOTKEYS" :key="hk.keys" size="small" plain
+                 @click="sendHotkey(hk.keys)">{{ hk.label }} ({{ hk.keys }})</el-button>
+    </div>
+  </el-card>
 
   <el-card shadow="never" style="margin-bottom:12px">
     <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap">

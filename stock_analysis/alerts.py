@@ -2,6 +2,7 @@
 
 类别：
   结构类：放量突破 / 滞跌背离（15分钟信号）
+  反弹类：15分钟反弹过前开（当前收盘价超过前一根15分钟开盘价）
   联动类：补涨预期 / 股债共振（比价表一次调用拿全市场正股涨幅）
   时段类：开盘冲高 / 高开回落 / 午盘冲高 / 尾盘拉升 / 尾盘砸盘（按最新交易日15分钟K线评估）
   开盘类：开盘上穿（首根先抑、10:30前放量上穿开盘价，仅交易时段刚发生时报警）
@@ -115,6 +116,22 @@ def boundary_flip(df5: pd.DataFrame):
             return ("15坎向下变", f"{ts:%H:%M}坎 前5分钟{r_before:+.2%}→后5分钟{r_after:.2%}")
         return None  # 只检查最近一个已完成的坎
     return None
+
+
+def rebound_above_previous_open(df15: pd.DataFrame):
+    """当前15分钟收盘价超过前一根15分钟开盘价时返回反弹预警。"""
+    if len(df15) < 2:
+        return None
+    previous, current = df15.iloc[-2], df15.iloc[-1]
+    previous_open = float(previous["open"])
+    current_close = float(current["close"])
+    if previous_open <= 0 or current_close <= previous_open:
+        return None
+    return ("15分钟反弹过前开",
+            f"{current['datetime']:%H:%M} 收盘{current_close:.3f} "
+            f"超过前一根15分钟开盘价{previous_open:.3f}"
+            f"（{current_close / previous_open - 1:+.2%}）",
+            f"{previous['datetime']:%Y-%m-%d %H:%M}")
 
 
 class AlertEngine:
@@ -372,6 +389,10 @@ class AlertEngine:
         sh, cyb = idx_daily if idx_daily else (None, None)
         try:
             df = fetch_bond_kline(code, "15")   # 与图表同口径：5分钟沉淀重采样，历史更深信号更稳
+            if trading:
+                rebound = rebound_above_previous_open(df)
+                if rebound:
+                    found.append((code, name, *rebound))
             if len(df) >= 40:
                 from .bonds import fetch_index_kline as _fik
                 try:

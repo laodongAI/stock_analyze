@@ -23,6 +23,37 @@ const alerts = ref<AlertItem[]>([]);
 const stopAlerts = ref<AlertItem[]>([]);
 const otherAlerts = ref<AlertItem[]>([]);
 const filterKind = ref("");
+// 新信号弹窗（盯盘一键买卖）：首次加载不弹，之后新到的高价值信号 ElNotification
+const seenAlertKeys = ref<Set<string>>(new Set());
+let alertsInitialized = false;
+
+/** 信号类别 -> 买卖方向（弹窗按钮）：底部拐点/放量突破/补涨/共振=买，高位拐点/滞涨=卖。 */
+function alertSideOf(kind: string): "buy" | "sell" | null {
+  if (/底部拐点|放量突破|补涨预期|股债共振|开盘上穿|15坎向上/.test(kind)) return "buy";
+  if (/高位拐点|滞涨预警|尾盘砸盘|15坎向下/.test(kind)) return "sell";
+  return null;
+}
+function notifySignalArrivals(list: AlertItem[]) {
+  const fresh = list.filter((a) => !seenAlertKeys.value.has(`${a.time}${a.code}${a.kind}`));
+  fresh.forEach((a) => seenAlertKeys.value.add(`${a.time}${a.code}${a.kind}`));
+  if (!alertsInitialized) { alertsInitialized = true; return; }   // 首次加载不弹
+  const actionable = fresh.filter((a) => alertSideOf(a.kind));
+  actionable.slice(0, 3).forEach((a) => {
+    const side = alertSideOf(a.kind)!;
+    const n = ElNotification({
+      title: `【${a.kind}】${a.name} ${a.code}`,
+      message: `${a.detail}\n${side === "buy" ? "→ 一键买入" : "→ 一键卖出"}（预填交易页，确认后执行）`,
+      type: side === "buy" ? "success" : "warning",
+      duration: 12000,
+    });
+    // ElNotification 不支持按钮插槽的简单用法：弹窗正文提示 + 预警表直达按钮兜底
+    void n;
+  });
+  if (actionable.length && "Notification" in window && Notification.permission === "granted") {
+    const a = actionable[0];
+    new Notification(`可转债信号 · ${a.kind}`, { body: `${a.name} ${a.code}\n${a.detail}` });
+  }
+}
 
 async function loadOverview() {
   interface OverviewResp { trading: boolean; alerts: AlertItem[]; last_scan: string | null;
@@ -31,6 +62,7 @@ async function loadOverview() {
   overview.value = { trading: d.trading, last_scan: d.last_scan,
                      scanning: d.scanning, error: d.error };
   alerts.value = d.alerts || [];
+  notifySignalArrivals(alerts.value);
   // 分级：止损置顶（D14），其余按时序
   // 止损每债只留最新快照：后端 30 分钟重提一次（设计如此），条带不逐条堆叠历史
   stopAlerts.value = latestAlertPerCode(alerts.value.filter((a) => a.kind.includes("止损")));

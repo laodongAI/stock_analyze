@@ -21,6 +21,7 @@ const tabs = [
   { path: "/em", label: "持仓同步" },
   { path: "/backtest", label: "策略回测" },
   { path: "/strategy-loop", label: "策略闭环" },
+  { path: "/paper-live", label: "实盘模拟" },
   { path: "/behavior", label: "波动规律" },
   { path: "/ops", label: "系统运维" },
 ];

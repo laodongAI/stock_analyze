@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """回测与策略库路由（自 app.py 平移）：4 回测端点 + 策略库 4 端点。"""
+import json
 import re
 import uuid
 
@@ -116,6 +117,9 @@ def backtest(body: dict = Body(...)):
                 marks.append({"i": bi, "kind": "buy", "price": t["entry_price"], "ret": t["ret"]})
             if si is not None:
                 marks.append({"i": si, "kind": "sell", "price": t["exit_price"], "ret": t["ret"]})
+        _record_backtest_run("single", code, period, res.metrics,
+                             strategy=f"entry:{entry_mode}",
+                             detail={"range": [str(df[tcol].iloc[0]), str(df[tcol].iloc[-1])], "bars": len(df)})
         return {"metrics": res.metrics,
                 "equity": {"times": eq.index.astype(str).tolist(),
                            "values": eq.round(2).tolist()},
@@ -1674,3 +1678,74 @@ def strategy_loop_overview():
     except Exception:
         log.exception("策略闭环总览聚合失败")
         return err("策略闭环总览聚合失败，详情见服务端日志", 500)
+
+
+# ---------------- 模拟引擎控制 + 回测任务入库（闭环操作化） ----------------
+
+@bp.post("/api/strategy/fusion/paper/engine/start")
+def strategy_fusion_paper_engine_start():
+    """启动融合策略模拟引擎（交易时段自动扫描已批准策略并生成模拟委托）。"""
+    try:
+        started = fusion_paper_engine.paper_engine.start()
+        return {"ok": started, "running": fusion_paper_engine.paper_engine.status().get("running")}
+    except Exception as exc:
+        log.exception("模拟引擎启动失败")
+        return err(f"模拟引擎启动失败：{exc}", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/engine/stop")
+def strategy_fusion_paper_engine_stop():
+    """停止融合策略模拟引擎。"""
+    try:
+        stopped = fusion_paper_engine.paper_engine.stop()
+        return {"ok": stopped, "running": fusion_paper_engine.paper_engine.status().get("running")}
+    except Exception as exc:
+        log.exception("模拟引擎停止失败")
+        return err(f"模拟引擎停止失败：{exc}", 500)
+
+
+_BT_RUN_SCHEMA = """
+CREATE TABLE IF NOT EXISTS backtest_run (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, kind TEXT NOT NULL,
+  strategy TEXT, codes TEXT, period TEXT,
+  total_ret REAL, max_dd REAL, win_rate REAL, trades INTEGER, sharpe REAL,
+  detail_json TEXT
+);
+"""
+
+
+def _record_backtest_run(kind: str, codes: str, period: str, metrics: dict,
+                         strategy: str | None = None, detail: dict | None = None):
+    """回测任务结果入库（闭环第④步：每个回测任务可回看对比，表格呈现）。失败不影响回测返回。"""
+    try:
+        conn = store.connect()
+        conn.executescript(_BT_RUN_SCHEMA)
+        m = metrics or {}
+        conn.execute(
+            "INSERT INTO backtest_run(ts,kind,strategy,codes,period,total_ret,max_dd,win_rate,trades,sharpe,detail_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"), kind, strategy, codes[:200], period,
+             float(m.get("total_return") or 0), float(m.get("max_drawdown") or 0),
+             float(m.get("win_rate") or 0), int(m.get("trades") or 0),
+             float(m.get("sharpe") or 0),
+             json.dumps(detail or {}, ensure_ascii=False, default=str)[:4000]))
+        conn.commit()
+    except Exception:
+        log.exception("回测任务入库失败（不影响回测结果）")
+
+
+@bp.get("/api/backtest/runs")
+def backtest_runs(limit: int = Query(default=50, ge=1, le=200)):
+    """最近回测任务结果（表格呈现：策略/标的/周期/收益/回撤/胜率/笔数/时间）。"""
+    try:
+        conn = store.connect()
+        conn.executescript(_BT_RUN_SCHEMA)
+        rows = conn.execute(
+            "SELECT id,ts,kind,strategy,codes,period,total_ret,max_dd,win_rate,trades,sharpe "
+            "FROM backtest_run ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+        cols = ("id", "ts", "kind", "strategy", "codes", "period",
+                "total_ret", "max_dd", "win_rate", "trades", "sharpe")
+        return {"runs": [dict(zip(cols, r)) for r in rows]}
+    except Exception as exc:
+        log.exception("回测任务列表读取失败")
+        return err(f"回测任务列表读取失败：{exc}", 500)

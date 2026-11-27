@@ -2,7 +2,7 @@
 """可转债条款与静态数据层（审计 A1.5/A1.7/A1.8/A1.9/A1.10/A1.15）。
 
 数据源（全部免费东财接口；集思录 jsl 接口实测被反爬拦截，2026-11-10 定论）：
-  - akshare ``bond_zh_cov_info``（逐只 72 列）：信用评级 / 剩余规模 / 到期日 /
+  - akshare ``bond_cb_info_em``（原 bond_zh_cov_info，逐只 72 列）：信用评级 / 剩余规模 / 到期日 /
     赎回与回售条款及触发价 / 当前与初始转股价 / 是否已触发赎回或回售（A1.15 全列落 raw）
   - 东财 ``RPTA_WEB_KZZ_LS``（逐只历史价值分析）：最新一行的纯债价值（债底）与
     底价溢价率（akshare 封装因东财加列而崩，这里直连原始端点）
@@ -14,8 +14,6 @@ import json
 import threading
 import time
 from datetime import datetime
-
-import requests
 
 from . import store
 from .log import get_logger
@@ -98,7 +96,10 @@ def fetch_terms_one(code: str) -> dict | None:
     """
     import akshare as ak
 
-    info = ak.bond_zh_cov_info(symbol=code, indicator="基本信息")
+    # akshare 1.20.44 起 bond_zh_cov_info 更名 bond_cb_info_em（参数与72列结构不变，实测兼容）
+    # hasattr 写法替代 getattr(常量名)（ruff B009）
+    bond_info = ak.bond_cb_info_em if hasattr(ak, "bond_cb_info_em") else ak.bond_zh_cov_info
+    info = bond_info(symbol=code, indicator="基本信息")
     if info is None or info.empty:
         return None
     row = info.iloc[0]
@@ -129,8 +130,10 @@ def fetch_terms_one(code: str) -> dict | None:
                            for k in info.columns}, ensure_ascii=False),
     }
     # 债底：东财历史价值分析最新一行（akshare 列映射已过时，直连原始端点）
+    # 走共享 http_get：连接池复用 + 请求/响应完整日志（2026-11-27）
     try:
-        r = requests.get("https://datacenter-web.eastmoney.com/api/data/get", params={
+        from .http import http_get
+        r = http_get("https://datacenter-web.eastmoney.com/api/data/get", params={
             "sty": "ALL", "token": "894050c76af8597a853f5b408b759f5d", "st": "date",
             "sr": "-1", "source": "WEB", "type": "RPTA_WEB_KZZ_LS",
             "filter": f'(zcode="{code}")', "p": "1", "ps": "1"}, timeout=FETCH_TIMEOUT)
