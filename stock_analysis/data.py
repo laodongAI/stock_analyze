@@ -172,10 +172,14 @@ def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15
             try:
                 payload = r.json()
             except Exception as exc:
-                raise EastmoneyResponseError(f"东财响应不是有效JSON：{exc}") from exc
+                error = EastmoneyResponseError(f"东财响应不是有效JSON：{exc}")
+                after_request(source, error)
+                raise error from exc
             if not isinstance(payload, dict):
-                raise EastmoneyResponseError(
+                error = EastmoneyResponseError(
                     f"东财响应结构异常：期望JSON对象，实际 {type(payload).__name__}")
+                after_request(source, error)
+                raise error
             rc = payload.get("rc")
             if rc not in (None, 0, "0"):
                 error = EastmoneyResponseError(
