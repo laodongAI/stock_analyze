@@ -513,10 +513,9 @@ function bindZoomSync() {
       }
     });
     chart.on("updateAxisPointer", (payload) => {
-      if (crosshairSyncing || chartEngine.value !== "kline" ||
-          kind === "bond" || miniPeriodSel.value[kind] != null) return;
+      if (crosshairSyncing || (kind !== "bond" && miniPeriodSel.value[kind] != null)) return;
       const axisValue = payload.axesInfo?.[0]?.value;
-      const sourceData = miniData(kind);
+      const sourceData = kind === "bond" ? quad.value?.charts?.bond : miniData(kind);
       if (axisValue == null || !sourceData?.times?.length) return;
       let index = sourceData.times.indexOf(String(axisValue));
       if (index < 0 && typeof axisValue === "number" &&
@@ -526,24 +525,37 @@ function bindZoomSync() {
       const timestamp = index >= 0 ? sourceData.timestamps?.[index] : undefined;
       if (timestamp == null) return;
       crosshairSyncing = true;
-      bondKlineRef.value?.syncCrosshair(timestamp);
-      syncMiniCrosshair(timestamp);
+      if (chartEngine.value === "kline") bondKlineRef.value?.syncCrosshair(timestamp);
+      syncEchartsCrosshair(timestamp, chart);
       requestAnimationFrame(() => { crosshairSyncing = false; });
     });
   });
 }
 
-/** 四图十字光标按时间戳对齐，避免不同标的/数据长度造成像素错位。 */
-function syncMiniCrosshair(timestamp: number | null) {
+/** ECharts 图表之间按时间戳同步十字光标；不依赖不同标的的 bar 索引相同。 */
+function syncEchartsCrosshair(timestamp: number | null, sourceChart?: ZoomChart) {
+  const bondChart = chartEngine.value === "echarts"
+    ? bondPanelsRef.value?.getChart() as ZoomChart | null | undefined : null;
+  const bondData = quad.value?.charts?.bond;
+  if (bondChart && bondChart !== sourceChart && bondData?.timestamps?.length) {
+    const index = timestamp == null ? -1 : bondData.timestamps.indexOf(timestamp);
+    if (index >= 0) bondChart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: index });
+    else bondChart.dispatchAction({ type: "hideTip" });
+  }
   (["stock", "sh", "cyb"] as MiniKind[]).forEach((kind) => {
     if (miniPeriodSel.value[kind] != null) return;
     const data = miniData(kind);
     const instance = kindChart(kind).chart.value as ZoomChart | null;
-    if (!instance || !data?.times?.length) return;
-    const index = timestamp == null ? -1 : (data.timestamps?.indexOf(timestamp) ?? -1);
+    if (!instance || instance === sourceChart || !data?.timestamps?.length) return;
+    const index = timestamp == null ? -1 : data.timestamps.indexOf(timestamp);
     if (index >= 0) instance.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: index });
     else instance.dispatchAction({ type: "hideTip" });
   });
+}
+
+/** KLineChart 主图十字光标事件桥接到 ECharts 图表。 */
+function syncMiniCrosshair(timestamp: number | null) {
+  syncEchartsCrosshair(timestamp);
 }
 
 /** KLineChart 主图十字光标事件桥接到三个同周期 ECharts 小图。 */
