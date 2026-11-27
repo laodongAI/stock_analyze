@@ -5,6 +5,8 @@
 绝不能呈现为成功。
 """
 import pytest
+from collections import Counter
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from stock_analysis import em_client as ec
@@ -191,3 +193,53 @@ class TestCooldown:
             trade_manager.place_order("sell", CODE, "1/4")   # 无持仓 → 失败
         with pytest.raises(ValueError, match="重复下单"):
             trade_manager.place_order("sell", CODE, "1/4")   # 仍应被冷却拦住
+
+class TestExactBrokerOrderMatching:
+    def _row(self, *, order_no="A10001", ts=None, status="已报"):
+        return {
+            "trade_date": datetime.now().strftime("%Y-%m-%d"),
+            "ts": (ts or datetime.now()).strftime("%H:%M:%S"),
+            "code": CODE, "name": "测试转债", "side": "买入",
+            "price": 101.234, "num": 20, "status": status, "order_no": order_no,
+        }
+
+    def test_matches_new_order_by_broker_order_number(self, monkeypatch):
+        from stock_analysis import em_sync
+        from stock_analysis.trading import EMClient
+
+        row = self._row()
+        monkeypatch.setattr(em_sync, "sync_orders", lambda: {"ok": True})
+        monkeypatch.setattr(em_sync, "list_orders", lambda limit=200: [row])
+        status, detail = EMClient().verify_order(
+            "buy", CODE, submitted_at=datetime.now() - timedelta(seconds=2),
+            baseline_counts=Counter(), expected_num=20, expected_price=101.234,
+            receipt="委托已成功提交，委托编号：A10001")
+        assert status == "confirmed"
+        assert "A10001" in detail
+
+    def test_old_order_is_not_mistaken_for_current_submission(self, monkeypatch):
+        from stock_analysis import em_sync
+        from stock_analysis.trading import EMClient
+
+        row = self._row(ts=datetime.now() - timedelta(minutes=2))
+        monkeypatch.setattr(em_sync, "sync_orders", lambda: {"ok": True})
+        monkeypatch.setattr(em_sync, "list_orders", lambda limit=200: [row])
+        status, detail = EMClient().verify_order(
+            "buy", CODE, submitted_at=datetime.now(),
+            baseline_counts=Counter(), expected_num=20, expected_price=101.234)
+        assert status == "unverified"
+        assert "唯一新增委托" in detail
+
+    def test_ambiguous_new_orders_are_not_reported_as_confirmed(self, monkeypatch):
+        from stock_analysis import em_sync
+        from stock_analysis.trading import EMClient
+
+        rows = [self._row(order_no="A10001"), self._row(order_no="A10002")]
+        monkeypatch.setattr(em_sync, "sync_orders", lambda: {"ok": True})
+        monkeypatch.setattr(em_sync, "list_orders", lambda limit=200: rows)
+        status, detail = EMClient().verify_order(
+            "buy", CODE, submitted_at=datetime.now() - timedelta(seconds=2),
+            baseline_counts=Counter(), expected_num=20, expected_price=101.234)
+        assert status == "unverified"
+        assert "2 条候选委托" in detail
+
