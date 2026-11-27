@@ -1330,6 +1330,7 @@ watch(() => route.query.code, (c) => {
           <el-radio-button value="echarts">ECharts</el-radio-button>
           <el-radio-button value="kline">KLineChart 实验</el-radio-button>
         </el-radio-group>
+        <span v-if="chartEngine === 'kline'" class="chart-key-hint">图表内点击后：↑ 放大 · ↓ 缩小 · ← 上一周期 · → 下一周期</span>
         <el-popover placement="bottom-start" :width="340" trigger="click">
           <template #reference>
             <el-button size="small">⚙ 设置</el-button>
@@ -1511,7 +1512,9 @@ watch(() => route.query.code, (c) => {
 .side-rail:hover { background: var(--el-fill-color-light); }
 /* 转债大图上区（flex 比例 7）+ 下排小图区（比例 3）：空间向主图倾斜 */
 .bond-zone { flex: 7; min-height: 0; }
-.bond-chart-wrap { flex: 1; min-height: 0; position: relative; }
+.bond-chart-wrap { flex: 1; min-height: 0; position: relative; outline: none; }
+.bond-chart-wrap:focus-visible { box-shadow: inset 0 0 0 1px var(--el-color-primary); }
+.chart-key-hint { color: var(--el-text-color-secondary); font-size: 11px; white-space: nowrap; }
 .mini-zone { display: grid; gap: 8px; flex: 3; min-height: 0; }
 .quad-cell { background: var(--el-bg-color); border-radius: 6px; position: relative;
   border: 1px solid var(--el-border-color-lighter); padding: 4px;
