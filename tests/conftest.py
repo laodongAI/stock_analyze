@@ -41,7 +41,7 @@ def _clean_trade_tables():
     with store.connect() as c:
         existing = {r[0] for r in c.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
-        for table in ("trade_position", "trade_order", "trade_config"):
+        for table in ("trade_position", "trade_order", "trade_order_audit", "trade_config"):
             if table in existing:
                 c.execute(f"DELETE FROM {table}")
         c.commit()
