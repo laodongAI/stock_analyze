@@ -109,6 +109,7 @@ function initChart() {
       bars: [{ upColor: "rgba(245, 108, 108, .75)", downColor: "rgba(38, 166, 154, .75)", noChangeColor: "#909399" }],
     },
   });
+  configureSymbolAndPeriod();
   chartInstance.setDataLoader({
     getBars: ({ type, callback }) => {
       if (type === "init") {
@@ -133,7 +134,6 @@ function initChart() {
       pushLatestBar = null;
     },
   });
-  configureSymbolAndPeriod();
 
   // 使用图表原生指标和独立 pane；业务自定义信号、SR/峰谷后续逐项接入 overlay。
   chartInstance.createIndicator("MA", true);
