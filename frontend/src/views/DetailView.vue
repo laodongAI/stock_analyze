@@ -125,6 +125,26 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
   const sameBar = tail.timestamp != null && currentTimestamp != null
     ? tail.timestamp === currentTimestamp : tail.time === cd.times[last];
   if (sameBar) {
+    const sameArray = (current: number[] | undefined, incoming: number[] | undefined) =>
+      (!current && !incoming) || (!!current && !!incoming && current.length === incoming.length &&
+        current.every((value, index) => Object.is(value, incoming[index])));
+    const unchanged =
+      cd.times[last] === tail.time &&
+      (tail.timestamp == null || currentTimestamp === tail.timestamp) &&
+      sameArray(cd.ohlc[last], tail.ohlc) &&
+      Object.is(cd.volume[last], tail.volume) &&
+      Object.is(cd.macd?.dif[last], tail.macd.dif) &&
+      Object.is(cd.macd?.dea[last], tail.macd.dea) &&
+      Object.is(cd.macd?.hist[last], tail.macd.hist) &&
+      (tail.rsi == null || Object.is(cd.rsi?.[last] ?? null, tail.rsi)) &&
+      (!tail.kdj_last || (Object.is(cd.kdj?.k[last], tail.kdj_last[0]) &&
+        Object.is(cd.kdj?.d[last], tail.kdj_last[1]) &&
+        Object.is(cd.kdj?.j[last], tail.kdj_last[2]))) &&
+      (tail.ma5 == null || Object.is(cd.ma?.ma5?.[last], tail.ma5)) &&
+      (tail.ma10 == null || Object.is(cd.ma?.ma10?.[last], tail.ma10)) &&
+      (tail.ma20 == null || Object.is(cd.ma?.ma20?.[last], tail.ma20)) &&
+      (tail.vwap == null || Object.is(cd.vwap?.[last] ?? null, tail.vwap));
+    if (unchanged) return false; // 相同 Bar 没有变化，不通知 Vue、不触发 setOption。
     if (tail.timestamp != null && cd.timestamps) cd.timestamps[last] = tail.timestamp;
     cd.ohlc[last] = tail.ohlc;
     cd.volume[last] = tail.volume;
