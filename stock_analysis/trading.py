@@ -22,6 +22,7 @@ from typing import TypedDict
 
 from . import store
 from .bonds import comparison_last_ok_age, fetch_comparison
+from .bond_trading_rules import validate_quantity
 from .bond_lifecycle import load_bond_lifecycle
 from .log import get_logger
 
@@ -350,6 +351,13 @@ class EMClient:
             if qty is None or qty <= 0:
                 raise RuntimeError(f"按 {ratio} 折算后委托数量为空或 0，已拒绝下单"
                                    "（资金/持仓不足一手时请调整仓位或到客户端手动下单）")
+            available_match = re.search(
+                rf"{avail_label}\\s*[:：]?\\s*([0-9,]+)", text)
+            available_qty = (int(available_match.group(1).replace(",", ""))
+                             if available_match else None)
+            quantity_rule = validate_quantity(code, side, qty, available_qty)
+            if not quantity_rule["allowed"]:
+                raise RuntimeError(f"可转债数量规则门禁：{quantity_rule['reason']}")
             log.info("闪电面板就绪：%s %s 仓位=%s 数量=%d 张 价格=%s",
                      side_text, code, ratio, qty, f"{price:.3f}" if price else "自动带出")
 
@@ -787,8 +795,10 @@ class TradeManager:
         if side == OrderSide.BUY and store.in_opening_window():
             raise ValueError("开盘15分钟观察期（9:30~9:45）禁止买入：先观察，"
                              "待 9:45 首根15分钟K线收线后按「开盘上行观察」信号决策")
-        if num is not None and (int(num) <= 0 or int(num) % LOT_SIZE != 0):
-            raise ValueError("数量需为10的整数倍（转债1手10张）")
+        if num is not None:
+            quantity_rule = validate_quantity(code, side, int(num))
+            if not quantity_rule["allowed"]:
+                raise ValueError(f"可转债数量规则门禁：{quantity_rule['reason']}")
         if price is not None:
             try:
                 limit_price = Decimal(str(price))
