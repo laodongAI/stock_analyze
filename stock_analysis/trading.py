@@ -757,12 +757,14 @@ class TradeManager:
         fee = round(max(amount * BOND_COMMISSION, 0), 2) if amount is not None else None
         # A3.3：把滑点保护阈值一并返回，前端确认框明确展示「偏离超过多少会拒单」
         quote_age = comparison_last_ok_age()
+        lifecycle = load_bond_lifecycle(code) if self.mode == "live" else None
         return {"price": price, "num": est, "amount": amount, "fee": fee,
                 "ratio": ratio, "basis": basis,
                 "source_age_seconds": quote_age,
                 "max_quote_age_seconds": int(config_get("max_quote_age_seconds",
                                                        DEFAULT_MAX_QUOTE_AGE_SECONDS)),
-                "max_slippage_pct": float(config_get("max_slippage_pct", DEFAULT_MAX_SLIPPAGE))}
+                "max_slippage_pct": float(config_get("max_slippage_pct", DEFAULT_MAX_SLIPPAGE)),
+                "lifecycle": lifecycle}
 
     def place_order(self, side: str, code: str, ratio: str,
                     num: int | None = None, price: float | None = None,
