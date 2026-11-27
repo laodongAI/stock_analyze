@@ -285,12 +285,14 @@ const bondPanelsRef = ref<InstanceType<typeof EastMoneyPanels> | null>(null);
 const bondKlineRef = ref<InstanceType<typeof KLineChartPanel> | null>(null);
 
 type ZoomChart = {
-  on: (event: "datazoom", handler: (payload: {
+  on: (event: "datazoom" | "updateAxisPointer", handler: (payload: {
     start?: number; end?: number; batch?: { start?: number; end?: number }[];
+    axesInfo?: { value?: string | number }[];
   }) => void) => void;
   dispatchAction: (payload: Record<string, unknown>, options?: { silent?: boolean }) => void;
 };
 const zoomSyncBound = new WeakSet<object>();
+let crosshairSyncing = false;
 const bondHistory = {
   cursor: null as number | null,
   hasMore: true,
@@ -510,7 +512,46 @@ function bindZoomSync() {
         bondKlineRef.value?.syncVisibleRange({ start: range.start, end: range.end });
       }
     });
+    chart.on("updateAxisPointer", (payload) => {
+      if (crosshairSyncing || chartEngine.value !== "kline" ||
+          kind === "bond" || miniPeriodSel.value[kind] != null) return;
+      const axisValue = payload.axesInfo?.[0]?.value;
+      const sourceData = miniData(kind);
+      if (axisValue == null || !sourceData?.times?.length) return;
+      let index = sourceData.times.indexOf(String(axisValue));
+      if (index < 0 && typeof axisValue === "number" &&
+          Number.isInteger(axisValue) && axisValue >= 0 && axisValue < sourceData.times.length) {
+        index = axisValue;
+      }
+      const timestamp = index >= 0 ? sourceData.timestamps?.[index] : undefined;
+      if (timestamp == null) return;
+      crosshairSyncing = true;
+      bondKlineRef.value?.syncCrosshair(timestamp);
+      syncMiniCrosshair(timestamp);
+      requestAnimationFrame(() => { crosshairSyncing = false; });
+    });
   });
+}
+
+/** 四图十字光标按时间戳对齐，避免不同标的/数据长度造成像素错位。 */
+function syncMiniCrosshair(timestamp: number | null) {
+  (["stock", "sh", "cyb"] as MiniKind[]).forEach((kind) => {
+    if (miniPeriodSel.value[kind] != null) return;
+    const data = miniData(kind);
+    const instance = kindChart(kind).chart.value as ZoomChart | null;
+    if (!instance || !data?.times?.length) return;
+    const index = timestamp == null ? -1 : (data.timestamps?.indexOf(timestamp) ?? -1);
+    if (index >= 0) instance.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: index });
+    else instance.dispatchAction({ type: "hideTip" });
+  });
+}
+
+/** KLineChart 主图十字光标事件桥接到三个同周期 ECharts 小图。 */
+function onKlineCrosshairChange(timestamp: number | null) {
+  if (crosshairSyncing) return;
+  crosshairSyncing = true;
+  syncMiniCrosshair(timestamp);
+  requestAnimationFrame(() => { crosshairSyncing = false; });
 }
 
 /** KLineChart 主图可见范围变化：同步到所有跟随主周期的小图。 */
@@ -1470,7 +1511,8 @@ watch(() => route.query.code, (c) => {
                            :chart="bondChartData" :code="code" :period="period"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines"
                            :render-version="chartRenderVersion" :data-version="chartDataVersion"
-                           @visible-range-change="onKlineVisibleRangeChange" />
+                           @visible-range-change="onKlineVisibleRangeChange"
+                           @crosshair-change="onKlineCrosshairChange" />
           <EastMoneyPanels v-else ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
                            :render-version="chartRenderVersion" :data-version="chartDataVersion"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
