@@ -339,6 +339,21 @@ class EMClient:
             if avail_label not in text:
                 raise RuntimeError(f"未读到{avail_label}，面板信息不完整，已拒绝下单")
 
+            # 委托面板的实际价格也必须符合0.001元最小变动单位；
+            # 不传保护价时校验客户端自动带出的价格，不能只校验API参数。
+            panel_price_match = re.search(
+                rf"{price_label}\\s*[:：]?\\s*([0-9]+(?:\\.[0-9]+)?)", text)
+            panel_price = panel_price_match.group(1) if panel_price_match else None
+            checked_price = price if price is not None else panel_price
+            if checked_price is None:
+                raise RuntimeError("未能从交易面板确认委托价格，已拒绝下单")
+            try:
+                checked_decimal = Decimal(str(checked_price))
+            except (InvalidOperation, TypeError, ValueError):
+                raise RuntimeError("交易面板委托价格无效，已拒绝下单") from None
+            if checked_decimal <= 0 or checked_decimal != checked_decimal.quantize(Decimal("0.001")):
+                raise RuntimeError("交易面板委托价格不符合0.001元最小变动单位，已拒绝下单")
+
             # ---- 可选：改写保护价（OCR 回读校验，失败即拒单）----
             if price is not None:
                 if not 0 < float(price) < 100000:
