@@ -451,10 +451,13 @@ def sync_bond_profiles() -> dict:
         total = int((r.get("result") or {}).get("count") or 0)
         page += 1
     stats = _store.profile_stats()
-    log.info("转债档案同步完成：接口 total=%s upsert=%s 库内=%s (active=%s delisted=%s "
-             "industry=%s)", total, upserted, stats["total"], stats["active"],
+    sync_complete = bool(total > 0 and upserted >= total)
+    log.info("转债档案同步完成：接口 total=%s upsert=%s complete=%s 库内=%s "
+             "(active=%s delisted=%s industry=%s)",
+             total, upserted, sync_complete, stats["total"], stats["active"],
              stats["delisted"], stats["with_industry"])
-    return stats
+    return {**stats, "source_total": total, "upserted": upserted,
+            "sync_complete": sync_complete}
 
 
 def sync_stock_industries() -> int:
