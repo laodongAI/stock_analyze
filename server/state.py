@@ -11,7 +11,7 @@ import time
 
 from .responses import err  # noqa: F401  (router 统一从这里取响应工具)
 # 仅装配后台线程所需的模块；cache/docstore/macro/strategy_lab 由各使用方自行导入
-from stock_analysis import (fusion_paper_engine, market_sync, ops, selfopt,
+from stock_analysis import (bond_announcements, fusion_paper_engine, market_sync, ops, selfopt,
                             singleton, store, t0, terms)
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.log import get_logger, setup_logging
@@ -56,6 +56,7 @@ def start_background_services() -> None:
             target=_checkpoint_loop, daemon=True, name="wal-checkpoint")
         _checkpoint_thread.start()
         terms.start_sync_thread()
+        bond_announcements.start_sync_thread()
         selfopt.start_review_thread()
         t0.start_monitor(engine.push)
         market_sync.start_sync()
@@ -69,6 +70,7 @@ def start_background_services() -> None:
             fusion_paper_engine.paper_engine.stop(),
             market_sync.stop_sync(),
             terms.stop_sync_thread(),
+            bond_announcements.stop_sync_thread(),
             selfopt.stop_review_thread(),
             t0.stop_monitor(),
             engine.stop(),
@@ -96,6 +98,7 @@ def stop_background_services(timeout: float = 10.0) -> dict:
     paper_stopped = fusion_paper_engine.paper_engine.stop(timeout)
     market_stopped = market_sync.stop_sync(timeout)
     terms_stopped = terms.stop_sync_thread(timeout)
+    announcements_stopped = bond_announcements.stop_sync_thread(timeout)
     selfopt_stopped = selfopt.stop_review_thread(timeout)
     t0_stopped = t0.stop_monitor(timeout)
     alert_stopped = engine.stop(timeout)
@@ -107,13 +110,14 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         checkpoint_stopped = not _checkpoint_thread.is_alive()
         if checkpoint_stopped:
             _checkpoint_thread = None
-    all_stopped = all((paper_stopped,market_stopped,terms_stopped,selfopt_stopped,
+    all_stopped = all((paper_stopped,market_stopped,terms_stopped,announcements_stopped,selfopt_stopped,
                        t0_stopped,alert_stopped,trade_stopped,checkpoint_stopped))
     with _services_lock:
         _services_started = not all_stopped
     result = {"paper_engine_stopped": paper_stopped,
               "market_sync_stopped": market_stopped,
               "terms_stopped": terms_stopped,
+              "announcements_stopped": announcements_stopped,
               "selfopt_stopped": selfopt_stopped,
               "t0_stopped": t0_stopped,
               "alert_engine_stopped": alert_stopped,
