@@ -472,16 +472,20 @@ def sync_stock_industries() -> int:
         log.warning("正股行业同步跳过：当前有效可转债档案没有可用的关联正股代码")
         return 0
 
-    cache = {}
+    # 档案已知行业优先，减少对同一正股的重复 F10 请求。
+    cache = {str(code).zfill(6): str(industry)
+             for code, industry in scope.get("stock_industries", {}).items()
+             if str(code).zfill(6) in stock_codes and industry and industry != "未知"}
     if os.path.exists(_INDUSTRY_FILE):
         try:
             with open(_INDUSTRY_FILE, encoding="utf-8") as f:
                 old = json.load(f)
             if isinstance(old, dict):
                 # 清理旧版本全市场扫描留下的非目标代码，避免其继续污染默认数据域。
-                cache = {str(code).zfill(6): str(industry)
-                         for code, industry in old.items()
-                         if str(code).zfill(6) in stock_codes and industry}
+                for code, industry in old.items():
+                    normalized = str(code).zfill(6)
+                    if normalized in stock_codes and industry:
+                        cache.setdefault(normalized, str(industry))
         except Exception as exc:
             log.warning("正股行业缓存读取失败，将按当前有效正股范围重建：%s", exc)
 
