@@ -91,7 +91,7 @@ import time
 from datetime import datetime, timezone
 
 _SCOPE_LOCK = threading.RLock()
-_SCOPE_STOP = threading.Event()
+_SCOPE_STOP = threading.Event()\n_SCOPE_WAKE = threading.Event()
 _SCOPE_THREAD: threading.Thread | None = None
 _SCOPE_STATE: dict[str, Any] = {
     "enabled": False, "running": False, "phase": "stopped",
@@ -173,7 +173,13 @@ def _scope_loop():
                     "next_run_at": datetime.fromtimestamp(time.time() + wait_seconds).astimezone().isoformat(timespec="seconds"),
                     "retry_in_seconds": wait_seconds,
                 })
-        if _SCOPE_STOP.wait(wait_seconds):
+        if _SCOPE_WAKE.wait(wait_seconds):
+            _SCOPE_WAKE.clear()
+            if _SCOPE_STOP.is_set():
+                break
+            # 手动重试只唤醒当前工作线程，不创建第二个同步线程。
+            continue
+        if _SCOPE_STOP.is_set():
             break
     with _SCOPE_LOCK:
         _SCOPE_STATE.update({"enabled": False, "phase": "stopped", "next_run_at": None,
@@ -222,7 +228,5 @@ def retry_data_scope_sync() -> dict[str, Any]:
         alive = bool(thread and thread.is_alive())
     if not alive:
         return start_data_scope_sync()
-    _SCOPE_STOP.set()
-    if thread:
-        thread.join(10.0)
-    return start_data_scope_sync()
+    _SCOPE_WAKE.set()
+    return data_scope_status()
