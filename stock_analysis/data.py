@@ -294,10 +294,15 @@ def retry_call(fn, tries=3, wait=2, source: str | None = None,
             if source is not None:
                 before_request(source, priority)
             if source in (EAST_HIS, EAST_LIST):
-                # AKShare内部请求也进入同一调度器，不能成为绕过直连接口限速的旁路。
+                # 调度槽在工作线程内获取：_call_bounded超时后若底层请求仍未结束，
+                # 槽位继续被占用，避免遗留daemon线程与新请求叠加突破并发上限。
                 from .eastmoney_scheduler import SCHEDULER
-                with SCHEDULER.request(source):
-                    value = _call_bounded(fn)
+
+                def _scheduled_call():
+                    with SCHEDULER.request(source):
+                        return fn()
+
+                value = _call_bounded(_scheduled_call)
             else:
                 value = _call_bounded(fn)
         except SourceUnavailableError:
