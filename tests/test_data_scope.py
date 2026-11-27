@@ -43,3 +43,31 @@ def test_sector_scope_is_derived_only_from_active_underlyings(monkeypatch):
 
     assert scope["sector_names"] == ["计算机", "银行"]
     assert scope["sector_count"] == 2
+
+
+def test_industry_sync_queries_only_current_underlying_stocks(monkeypatch, tmp_path):
+    from stock_analysis import bonds
+
+    monkeypatch.setattr(data_scope, "effective_bond_stock_scope", lambda as_of=None: {
+        "as_of": "2026-11-28", "source": "bond_profile",
+        "bond_codes": ["110001", "110002"], "stock_codes": ["600000", "000001"],
+        "stock_industries": {}, "bond_count": 2, "stock_count": 2,
+    })
+    cache_file = tmp_path / "stock_industry.json"
+    cache_file.write_text('{"600000":"银行","300001":"旧全市场缓存"}', encoding="utf-8")
+    monkeypatch.setattr(bonds, "_INDUSTRY_FILE", str(cache_file))
+    queried = []
+    monkeypatch.setattr(bonds, "fetch_stock_industry",
+                        lambda code: queried.append(code) or {"000001": "计算机", "600000": "银行"}[code])
+    persisted = []
+    monkeypatch.setattr(bonds.store, "upsert_industry_bulk",
+                        lambda mapping: persisted.append(dict(mapping)))
+
+    changed = bonds.sync_stock_industries()
+
+    assert queried == ["000001"]
+    assert changed == 1
+    assert persisted == [{"000001": "计算机", "600000": "银行"}]
+    import json
+    saved = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert saved == {"000001": "计算机", "600000": "银行"}
