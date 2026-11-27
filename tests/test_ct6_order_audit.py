@@ -25,6 +25,7 @@ class TestLiveOrderFailureAudit:
         """ensure_connected 抛错：审计记「失败」，绝不出现「已提交」。"""
         trade_manager.set_mode("live")
         monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
 
         def _boom():
             raise RuntimeError("客户端未运行")
@@ -39,6 +40,7 @@ class TestLiveOrderFailureAudit:
         """读回失败：返回 ok=False + 状态「已点击未确认」，前端据此弹强警告。"""
         trade_manager.set_mode("live")
         monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
         trade_manager.client = SimpleNamespace(
             ensure_connected=lambda: None,
             place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
@@ -54,6 +56,7 @@ class TestLiveOrderFailureAudit:
         """读回确认：ok=True + 审计「已确认委托」。"""
         trade_manager.set_mode("live")
         monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
         trade_manager.client = SimpleNamespace(
             ensure_connected=lambda: None,
             place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
@@ -68,6 +71,7 @@ class TestLiveOrderFailureAudit:
         """读回废单：抛错 + 审计记「废单」。"""
         trade_manager.set_mode("live")
         monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
         trade_manager.client = SimpleNamespace(
             ensure_connected=lambda: None,
             place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
