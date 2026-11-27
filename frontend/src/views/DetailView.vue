@@ -688,6 +688,17 @@ const minuteView = ref<"minute" | "candle">(
 watch(minuteView, (v) => {
   try { localStorage.setItem("minute_view", v); } catch { /* 忽略 */ }
 });
+watch([chartEngine, period], ([engine, selectedPeriod]) => {
+  // KLineChart 当前只实现蜡烛图；1分钟分时仍由 ECharts 价格线模式负责。
+  if (engine === "kline" && selectedPeriod === "1" && minuteView.value === "minute") {
+    minuteView.value = "candle";
+  }
+}, { immediate: true });
+watch(minuteView, (value) => {
+  if (period.value === "1" && value === "minute" && chartEngine.value === "kline") {
+    chartEngine.value = "echarts";
+  }
+});
 
 /** 转债主图数据：1分+分时视图 → 当天切片；1分+K线视图 → 1分钟全量（约1.5天）；
  *  其余周期 → 全量。 */
