@@ -152,3 +152,43 @@ def test_accumulate_minute_page_mode_never_loads_full_history(monkeypatch):
 
     assert len(result) == 3
     assert seen == [("bond", "118062", "5", 3)]
+
+
+def test_page_sync_never_uses_full_history_fallback_for_large_gap(monkeypatch):
+    from stock_analysis import data, store
+
+    old = pd.DataFrame({
+        "datetime": pd.to_datetime(["2026-01-05 15:00:00"]),
+        "date": pd.to_datetime(["2026-01-05"]),
+        "open": [1.0], "high": [2.0], "low": [0.5], "close": [1.5], "volume": [10.0],
+    })
+    latest = pd.DataFrame({
+        "datetime": pd.to_datetime(["2026-11-27 14:55:00", "2026-11-27 15:00:00"]),
+        "date": pd.to_datetime(["2026-11-27", "2026-11-27"]),
+        "open": [1.0, 1.0], "high": [2.0, 2.0], "low": [0.5, 0.5],
+        "close": [1.5, 1.5], "volume": [10.0, 10.0],
+    })
+    fetch_args = []
+    reads = [old, latest]
+    def page_loader(*args, **kwargs):
+        return reads.pop(0)
+
+    def fetch_window(beg, end):
+        fetch_args.append((beg, end))
+        return latest
+
+    monkeypatch.setattr(store, "load_minute_page", page_loader)
+    monkeypatch.setattr(store, "load_minute",
+                        lambda *args: (_ for _ in ()).throw(AssertionError("full history read")))
+    monkeypatch.setattr(store, "merge_minute", lambda *args, **kwargs: None)
+    monkeypatch.setattr(store, "ttl", lambda name, seconds, fn: fn())
+    monkeypatch.setattr(store, "is_trading_time", lambda now: True)
+    monkeypatch.setattr(data, "_now", lambda: pd.Timestamp("2026-11-27 15:05:00"))
+    monkeypatch.setattr(data, "count_missing_bars", lambda *args, **kwargs: 99999)
+    monkeypatch.setattr(data, "initial_beg_date", lambda *args, **kwargs: "20261101")
+
+    result = data.accumulate_minute("bond", "118062", "5", fetch_window, page_limit=2)
+
+    assert fetch_args and fetch_args[0][0] == "20261101"
+    assert fetch_args[0][0] != "0"
+    assert len(result) == 2
