@@ -90,6 +90,25 @@ function initChart() {
   if (!chartInstance) return;
   chartInstance.setLocale("zh-CN");
   chartInstance.setTimezone("Asia/Shanghai");
+  // 中国市场红涨绿跌；图表颜色与现有 ECharts 主图保持一致。
+  chartInstance.setStyles({
+    grid: {
+      horizontal: { color: "rgba(148, 163, 184, 0.14)" },
+      vertical: { color: "rgba(148, 163, 184, 0.10)" },
+    },
+    candle: {
+      bar: {
+        upColor: "#F56C6C", downColor: "#26A69A", noChangeColor: "#909399",
+        upBorderColor: "#F56C6C", downBorderColor: "#26A69A", noChangeBorderColor: "#909399",
+        upWickColor: "#F56C6C", downWickColor: "#26A69A", noChangeWickColor: "#909399",
+      },
+      priceMark: { last: { upColor: "#F56C6C", downColor: "#26A69A", noChangeColor: "#909399" } },
+    },
+    indicator: {
+      ohlc: { upColor: "#F56C6C", downColor: "#26A69A", noChangeColor: "#909399" },
+      bars: [{ upColor: "rgba(245, 108, 108, .75)", downColor: "rgba(38, 166, 154, .75)", noChangeColor: "#909399" }],
+    },
+  });
   chartInstance.setDataLoader({
     getBars: ({ type, callback }) => {
       if (type === "init") {
