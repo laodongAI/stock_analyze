@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from stock_analysis import data, eastmoney_scheduler, source_guard
+from stock_analysis import data, eastmoney_scheduler, source_guard, http
 
 
 class Response:
@@ -96,3 +96,11 @@ def test_scheduler_limits_concurrent_requests():
     for thread in threads:
         thread.join(2)
     assert all(not thread.is_alive() for thread in threads)
+
+
+
+def test_http_diagnostics_redact_credentials():
+    assert "secret" not in http._fmt_headers({"Authorization": "secret"})
+    assert "***REDACTED***" in http._fmt_headers({"Authorization": "secret"})
+    url = http._redact_url("https://example.test/path?token=abc&secid=1.123456")
+    assert "abc" not in url and "secid=1.123456" in url
