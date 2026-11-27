@@ -244,7 +244,7 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
                             priority=CRITICAL)
             return (j.get("data") or {}).get("diff") or []
 
-        with ThreadPoolExecutor(max_workers=7, thread_name_prefix="comp") as ex:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="comp") as ex:
             pages = list(ex.map(_page, range(1, 8)))
         rows = []
         for diff in pages:            # 保持页序，遇到空页截断（与串行语义一致）
