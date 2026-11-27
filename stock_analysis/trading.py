@@ -10,6 +10,7 @@
 """
 import json
 import re
+from collections import Counter
 import sqlite3
 import threading
 import time
@@ -400,15 +401,39 @@ class EMClient:
                 pass
             raise
 
-    def verify_order(self, side: str, code: str) -> tuple[str, str]:
-        """读回客户端「当日委托」，确认刚才那一笔是否真的进了队列。
+    @staticmethod
+    def _order_fingerprint(row: dict) -> tuple:
+        """用于比较委托同步前后的新增记录；不把可变化的委托状态纳入指纹。"""
+        order_no = str(row.get("order_no") or "").strip()
+        if order_no:
+            return ("order_no", order_no)
+        try:
+            price = round(float(row.get("price") or 0), 3)
+        except (TypeError, ValueError):
+            price = 0.0
+        try:
+            num = int(float(row.get("num") or 0))
+        except (TypeError, ValueError):
+            num = 0
+        return (str(row.get("trade_date") or ""), str(row.get("ts") or ""),
+                str(row.get("code") or ""), str(row.get("side") or ""), num, price)
 
-        返回:
-            (verify_status, detail)。confirmed=读到匹配的新委托；
-            failed=读到匹配的废单；unverified=读不到或读回失败（需人工核对）。
+    def verify_order(self, side: str, code: str, *, submitted_at: datetime | None = None,
+                     baseline_counts: Counter | None = None, expected_num: int | None = None,
+                     expected_price: float | None = None, receipt: str | None = None) -> tuple[str, str]:
+        """同步委托并验证本次新增记录，禁止仅凭代码/方向/近5分钟旧委托误报成功。
+
+        优先使用客户端成功回执中的委托编号；没有编号时，必须是同步前基线中
+        不存在的新增记录，并同时匹配提交时间、数量及可用的委托价格。
         """
         from . import em_sync
         want = "买" if side == "buy" else "卖"
+        baseline_counts = baseline_counts or Counter()
+        receipt_no = ""
+        if receipt:
+            import re as _re
+            match = _re.search(r"(?:委托编号|委托号)\\s*[:：]?\\s*([A-Za-z0-9-]+)", receipt)
+            receipt_no = match.group(1) if match else ""
         try:
             res = em_sync.sync_orders()
         except Exception as exc:
@@ -416,28 +441,58 @@ class EMClient:
             return "unverified", f"委托读回失败（{exc}），无法确认是否提交成功，请立即到客户端核对"
         if not res.get("ok"):
             return "unverified", "委托读回未成功，无法确认是否提交成功，请立即到客户端核对"
+        rows = em_sync.list_orders(200)
+        after_counts = Counter(self._order_fingerprint(row) for row in rows)
+        remaining = Counter({key: max(0, count - baseline_counts.get(key, 0))
+                             for key, count in after_counts.items()})
+        new_rows = []
+        for row in rows:  # list_orders 为时间倒序
+            fingerprint = self._order_fingerprint(row)
+            if remaining[fingerprint] > 0:
+                new_rows.append(row)
+                remaining[fingerprint] -= 1
+
         now = datetime.now()
-        matched, rejected = None, None
-        for r in em_sync.list_orders(200):
-            if r["code"] != code or want not in (r["side"] or ""):
+        candidates = []
+        for row in new_rows:
+            if row.get("code") != code or want not in (row.get("side") or ""):
+                continue
+            if receipt_no and str(row.get("order_no") or "") != receipt_no:
                 continue
             try:
-                ts = datetime.strptime(f"{r['trade_date']} {r['ts']}", "%Y-%m-%d %H:%M:%S")
-            except (ValueError, KeyError):
+                ts = datetime.strptime(f"{row['trade_date']} {row['ts']}", "%Y-%m-%d %H:%M:%S")
+            except (ValueError, KeyError, TypeError):
                 continue
-            # 只认最近 5 分钟内的委托，避免把历史同名委托误判成本次结果
-            if not -60 <= (now - ts).total_seconds() <= 300:
+            if submitted_at is not None and ts < submitted_at.replace(microsecond=0):
                 continue
-            if "废单" in (r["status"] or ""):
-                rejected = r
-            else:
-                matched = r
-        if rejected:
-            return "failed", f"客户端返回废单：{rejected['status']} {rejected['ts']}"
-        if matched:
-            return "confirmed", (f"已读到客户端委托：{matched['ts']} {matched['side']} "
-                                 f"{matched['num']}张 @ {matched['price']} 状态「{matched['status']}」")
-        return "unverified", "未在客户端当日委托中读到本次下单，可能未提交或 OCR 未识别，请立即人工核对"
+            if (now - ts).total_seconds() > 90 or (now - ts).total_seconds() < -5:
+                continue
+            if expected_num is not None:
+                try:
+                    if int(float(row.get("num") or 0)) != int(expected_num):
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            if expected_price is not None:
+                try:
+                    if abs(float(row.get("price") or 0) - float(expected_price)) > 0.002:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            candidates.append(row)
+
+        if len(candidates) != 1:
+            reason = "没有找到符合本次提交时间、代码、方向、数量和价格的唯一新增委托" if not candidates else (
+                f"匹配到 {len(candidates)} 条候选委托，无法唯一关联本次提交")
+            return "unverified", f"{reason}；可能已提交，请立即到客户端核对，系统不会自动重试"
+        matched = candidates[0]
+        status = str(matched.get("status") or "")
+        detail = (f"已读到本次新增委托：{matched['ts']} {matched['side']} "
+                  f"{matched['num']}张 @ {matched['price']} 状态「{status}」"
+                  + (f" 委托编号 {matched['order_no']}" if matched.get("order_no") else ""))
+        if any(word in status for word in ("废单", "拒绝", "失败")):
+            return "failed", f"客户端返回废单：{detail}"
+        return "confirmed", detail
 
 
 class PositionRepo:
@@ -768,12 +823,22 @@ class TradeManager:
                     "order_id": order_id, "verify_status": "confirmed", "detail": fill["msg"],
                     "estimated_num": fill["num"], "estimated_amount": est["amount"]}
         from .em_client import gui_session
+        from . import em_sync
         try:
+            # 先记录客户端当前委托快照，后续只接受本次提交后新增的唯一记录。
+            baseline = em_sync.list_orders(200)
+            baseline_counts = Counter(self.client._order_fingerprint(row) for row in baseline)
+            submitted_at = datetime.now()
             # 点击与读回必须在同一段 GUI 互斥里完成，中间不能被同步流程插队
             with gui_session(f"实盘下单 {side} {code}"):
                 self.client.ensure_connected()
-                self.client.place_order(side, code, ratio, price=price)
-                verify_status, detail = self.client.verify_order(side, code)
+                client_result = self.client.place_order(side, code, ratio, price=price) or {}
+                actual_num = client_result.get("qty") or est.get("num")
+                actual_price = client_result.get("price") or price
+                verify_status, detail = self.client.verify_order(
+                    side, code, submitted_at=submitted_at, baseline_counts=baseline_counts,
+                    expected_num=actual_num, expected_price=actual_price,
+                    receipt=client_result.get("receipt"))
         except Exception as e:
             self._log_order("live", side, code, name, ratio, "失败", str(e)[:300])
             raise
