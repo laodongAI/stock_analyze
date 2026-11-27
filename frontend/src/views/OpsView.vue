@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 系统运维（旧 ops tab）：服务卡片启停 + 预警历史 + 日志查看。 */
 import { onMounted, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 import { usePolling } from "@/composables/usePolling";
 import { useRouter } from "vue-router";
@@ -18,7 +18,7 @@ const pinging = ref(false);
 const router = useRouter();
 const tradeStatus = ref<TradeStatus | null>(null);
 const positions = ref<TradePosition[]>([]);
-const orders = ref<{ ts: string; mode: string; side: string; code: string; name: string;
+const orders = ref<{ id: number; ts: string; mode: string; side: string; code: string; name: string;
   ratio: string; status: string; msg: string; pending?: boolean }[]>([]);
 const announcement = ref<{
   bonds_tracked: number; transport_complete_bonds: number; semantic_complete_bonds: number;
@@ -114,6 +114,27 @@ const pendingOrders = () => orders.value.filter(o =>
 async function toggle(name: string, action: "start" | "stop" | "restart") {
   await apiPost(`/api/ops/service/${name}/${action}`);
   loadAll();
+}
+
+async function resolveUncertainOrder(row: typeof orders.value[number], resolution: "submitted" | "not_submitted") {
+  const resolutionText = resolution === "submitted"
+    ? "已在券商客户端确认该委托存在"
+    : "已在券商客户端确认该委托不存在";
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `请先核对券商客户端当日委托和成交列表。当前选择：${resolutionText}。请填写核对依据（至少8个字符）。`,
+      "人工核实实盘委托状态",
+      { confirmButtonText: "提交核实记录", cancelButtonText: "取消", inputType: "textarea",
+        inputValidator: value => value.trim().length >= 8 || "请填写至少8个字符的核对依据" },
+    );
+    await apiPost(`/api/trade/orders/${row.id}/resolve`, {
+      confirm: true, resolution, reason: value,
+    });
+    ElMessage.success("人工核实结果已记录");
+    await loadDashboard();
+  } catch (error) {
+    if (error !== "cancel" && error !== "close") ElMessage.error((error as Error).message);
+  }
 }
 
 const logText = ref("");
@@ -232,6 +253,15 @@ onMounted(() => {
     <el-table-column prop="ratio" label="仓位" width="70" />
     <el-table-column prop="status" label="状态" width="100" />
     <el-table-column prop="msg" label="执行反馈" min-width="180" show-overflow-tooltip />
+    <el-table-column label="人工核实" width="190" fixed="right">
+      <template #default="{ row }">
+        <template v-if="row.mode === 'live' && ['状态不确定', '已点击未确认'].includes(row.status)">
+          <el-button size="small" type="success" @click="resolveUncertainOrder(row, 'submitted')">确认委托存在</el-button>
+          <el-button size="small" type="warning" @click="resolveUncertainOrder(row, 'not_submitted')">确认未提交</el-button>
+        </template>
+        <span v-else class="hint">-</span>
+      </template>
+    </el-table-column>
   </el-table>
 
   <h3>券商委托与成交回报</h3>
