@@ -59,3 +59,13 @@ def test_empty_event_history_is_explicitly_incomplete():
         as_of=date(2026, 11, 27))
     assert any(x["code"] == "event_feed_missing" for x in result["alerts"])
     assert "交易所公告事件历史（强赎/回售/停复牌/最后交易日）" in result["missing_fields"]
+
+
+def test_confirmed_suspension_blocks_both_sides():
+    event = {"event_type": "suspension", "event_status": "suspended",
+             "announced_date": "2026-11-27"}
+    result = evaluate_bond_lifecycle(
+        _profile(), {"expire_date": "2029-01-01"}, [event],
+        as_of=date(2026, 11, 27))
+    assert result["block_buy"] is True
+    assert result["block_sell"] is True
