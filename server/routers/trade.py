@@ -110,6 +110,15 @@ def orders():
     return manager.list_orders()
 
 
+@bp.get("/api/trade/orders/{order_id}/audit")
+def order_audit(order_id: int):
+    try:
+        return manager.list_order_audit(order_id)
+    except Exception as e:
+        log.exception("读取委托审计失败 order_id=%s", order_id)
+        return err(f"读取委托审计失败：{e}", 500)
+
+
 @bp.post("/api/trade/orders/{order_id}/resolve")
 def resolve_order(order_id: int, body: dict = Body(...)):
     """人工核实状态不确定的实盘委托；不会自动向客户端补发或重试订单。"""
