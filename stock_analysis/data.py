@@ -152,7 +152,7 @@ def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15
     for host in hosts:
         before_request(source, priority)
         try:
-            with SCHEDULER.request(source):
+            with SCHEDULER.request(source, priority):
                 r = http_get(f"https://{host}{path}", params=params,
                              headers=_EM_HEADERS, timeout=timeout)
             status = int(getattr(r, "status_code", 200))
@@ -299,7 +299,7 @@ def retry_call(fn, tries=3, wait=2, source: str | None = None,
                 from .eastmoney_scheduler import SCHEDULER
 
                 def _scheduled_call():
-                    with SCHEDULER.request(source):
+                    with SCHEDULER.request(source, priority):
                         return fn()
 
                 value = _call_bounded(_scheduled_call)
