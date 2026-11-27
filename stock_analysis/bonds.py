@@ -458,43 +458,60 @@ def sync_bond_profiles() -> dict:
 
 
 def sync_stock_industries() -> int:
-    """全量同步正股→行业映射（东财行业板块成分，~86 板块×1 请求）。
-    落 _INDUSTRY_FILE 缓存，fetch_stock_industry 的磁盘缓存直接受益——
-    全市场表「板块」过滤与板块下拉的数据源。新增条数返回（日志用）。"""
-    import json as _json
-    import akshare as ak
+    """仅同步当前有效可转债关联正股的行业映射，不再遍历全市场板块成分股。
+
+    范围由 bond_profile 的有效状态计算；退市/到期档案只用于历史回溯，
+    不会扩张当前正股或板块采集范围。行业缺失时按目标正股逐只查询 F10。
+    """
+    from .data_scope import effective_bond_stock_scope
+    from . import store as _store
+
+    scope = effective_bond_stock_scope()
+    stock_codes = set(scope["stock_codes"])
+    if not stock_codes:
+        log.warning("正股行业同步跳过：当前有效可转债档案没有可用的关联正股代码")
+        return 0
+
     cache = {}
     if os.path.exists(_INDUSTRY_FILE):
         try:
             with open(_INDUSTRY_FILE, encoding="utf-8") as f:
-                cache = _json.load(f)
-        except Exception:
-            cache = {}
-    n0 = len(cache)
-    try:
-        boards = ak.stock_board_industry_name_em()
-    except Exception as exc:
-        log.warning("行业板块列表拉取失败：%s", exc)
-        return 0
-    for _, b in boards.iterrows():
-        name = str(b["板块名称"])
-        try:
-            cons = ak.stock_board_industry_cons_em(symbol=name)
-            for code in cons["代码"].astype(str):
-                cache[str(code).zfill(6)] = name
+                old = json.load(f)
+            if isinstance(old, dict):
+                # 清理旧版本全市场扫描留下的非目标代码，避免其继续污染默认数据域。
+                cache = {str(code).zfill(6): str(industry)
+                         for code, industry in old.items()
+                         if str(code).zfill(6) in stock_codes and industry}
         except Exception as exc:
-            log.debug("板块 %s 成分拉取失败：%s", name, exc)
+            log.warning("正股行业缓存读取失败，将按当前有效正股范围重建：%s", exc)
+
+    before = dict(cache)
+    for stock_code in sorted(stock_codes):
+        if cache.get(stock_code) and cache[stock_code] != "未知":
             continue
+        try:
+            industry = fetch_stock_industry(stock_code)
+        except Exception as exc:
+            log.warning("正股 %s 行业信息获取失败：%s", stock_code, exc)
+            continue
+        if industry and industry != "未知":
+            cache[stock_code] = industry
+
+    # 只持久化当前有效正股集合；不把全市场板块成分重新下载进来。
+    cache = {code: value for code, value in cache.items()
+             if code in stock_codes and value and value != "未知"}
     with open(_INDUSTRY_FILE, "w", encoding="utf-8") as f:
-        _json.dump(cache, f, ensure_ascii=False)
-    # 行业落 bond_profile 档案表（正股→行业，覆盖全档案库的在市+退市转债）
+        json.dump(cache, f, ensure_ascii=False, indent=1)
+
     try:
-        from . import store as _store
         _store.upsert_industry_bulk(cache)
     except Exception as exc:
-        log.debug("行业写档案表失败（json 已落盘）：%s", exc)
-    return len(cache) - n0
+        log.warning("正股行业映射写入转债档案失败：%s", exc)
 
+    changed = sum(1 for code, value in cache.items() if before.get(code) != value)
+    log.info("有效可转债关联正股行业同步完成：有效转债=%d，目标正股=%d，已映射=%d，新增/变更=%d",
+             scope["bond_count"], len(stock_codes), len(cache), changed)
+    return changed
 
 def fetch_stock_industry(stock_code: str) -> str:
     """东财 F10 行业（akshare 该接口当前有列数 bug，直接调 F10），磁盘缓存。"""
