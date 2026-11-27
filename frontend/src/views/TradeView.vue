@@ -131,8 +131,16 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
                                 amount: number | null; fee: number | null; basis: string;
                                 max_slippage_pct?: number;
                                 source_age_seconds?: number | null;
-                                max_quote_age_seconds?: number }>(
+                                max_quote_age_seconds?: number;
+                                lifecycle?: { block_buy: boolean; block_sell: boolean;
+                                  blockers: string[]; status: string } | null }>(
       "/api/trade/estimate", { side, code: targetCode, ratio: ratio.value });
+    if (live && ((side === "buy" && est.lifecycle?.block_buy)
+        || (side === "sell" && est.lifecycle?.block_sell))) {
+      const reasons = est.lifecycle?.blockers?.join("；") || "生命周期状态不满足实盘交易条件";
+      ElMessage.error("生命周期风险门禁已阻止下单：" + reasons);
+      return;
+    }
     if (est.price != null && Number.isFinite(est.price) && est.num != null) {
       estimatedPrice = est.price;
       const guard = est.max_slippage_pct != null
