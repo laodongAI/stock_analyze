@@ -269,8 +269,15 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
         if len(df) < MIN_COMPARISON_ROWS:
             raise ValueError(
                 f"东财可转债比价表仅返回 {len(df)} 行（最低要求 {MIN_COMPARISON_ROWS}），拒绝落库")
-        if df["price"].isna().mean() > 0.20 or (df["price"].dropna() <= 0).any():
-            raise ValueError("东财可转债比价表价格字段异常，拒绝落库")
+        invalid_price = df["price"].isna() | (df["price"] <= 0)
+        if invalid_price.mean() > 0.20:
+            raise ValueError("东财可转债比价表价格字段异常比例超过20%，拒绝落库")
+        if invalid_price.any():
+            log.warning("东财可转债比价表过滤 %d 行无效价格数据", int(invalid_price.sum()))
+            df = df.loc[~invalid_price].reset_index(drop=True)
+        if len(df) < MIN_COMPARISON_ROWS:
+            raise ValueError(
+                f"过滤无效价格后仅剩 {len(df)} 行（最低要求 {MIN_COMPARISON_ROWS}），拒绝落库")
         store.save_universe(df)
         store.save_snapshot("bond_comparison", df)
         _last_good_comp, _last_good_comp_at = df, _time.monotonic()
