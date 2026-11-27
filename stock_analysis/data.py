@@ -111,6 +111,11 @@ _EM_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWeb
                "Referer": "https://quote.eastmoney.com/"}
 
 
+def _eastmoney_source_for_hosts(hosts) -> str:
+    """按接口镜像组区分列表与历史K线熔断器。"""
+    return EAST_LIST if tuple(hosts) == tuple(EM_LIST_HOSTS) else EAST_HIS
+
+
 class EastmoneyResponseError(RuntimeError):
     """东财HTTP/JSON业务响应异常；不等同于网络超时或IP封禁。"""
 
@@ -149,7 +154,7 @@ def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15
     from .http import http_get
     from .eastmoney_scheduler import SCHEDULER
 
-    source = source or (EAST_LIST if tuple(hosts) == tuple(EM_LIST_HOSTS) else EAST_HIS)
+    source = source or _eastmoney_source_for_hosts(hosts)
     last = None
     for host in hosts:
         before_request(source, priority)
