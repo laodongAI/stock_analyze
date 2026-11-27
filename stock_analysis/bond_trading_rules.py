@@ -25,6 +25,8 @@ def resolve_exchange(code: str, exchange: str | None = None) -> str | None:
         return "SSE"
     if value in ("szse", "sz", "深圳", "深交所"):
         return "SZSE"
+    if value:
+        return None
     code = str(code or "").strip()
     if code.startswith("11"):
         return "SSE"
@@ -62,7 +64,10 @@ def validate_quantity(
     if side not in ("buy", "sell"):
         return {"allowed": False, "status": "blocked", "reason": "非法买卖方向"}
     try:
-        qty = int(quantity)
+        raw_qty = _decimal(quantity, "申报数量")
+        if raw_qty != raw_qty.to_integral_value():
+            raise ValueError("申报数量必须为整数张")
+        qty = int(raw_qty)
     except (TypeError, ValueError):
         return {"allowed": False, "status": "blocked", "reason": "申报数量必须为整数张"}
     if qty <= 0:
@@ -75,7 +80,8 @@ def validate_quantity(
                 "quantity": qty, "odd_lot": False}
     if side == "sell" and venue == "SZSE":
         try:
-            available = int(available_quantity) if available_quantity is not None else None
+            raw_available = _decimal(available_quantity, "可用数量") if available_quantity is not None else None
+            available = int(raw_available) if raw_available is not None and raw_available == raw_available.to_integral_value() else None
         except (TypeError, ValueError):
             available = None
         if available is not None and available == qty and available > 0:
@@ -118,9 +124,10 @@ def evaluate_order_rules(context: RuleContext) -> dict:
     missing: list[str] = []
     if venue is None:
         missing.append("交易所")
-    if context.trading_status in ("suspended", "halted", "temporary_halt", "停牌", "临时停牌"):
+    trading_status = str(context.trading_status or "unknown").strip().lower()
+    if trading_status in ("suspended", "halted", "temporary_halt", "停牌", "临时停牌"):
         blockers.append("证券当前处于停牌/临时停牌状态，禁止新申报")
-    elif context.trading_status == "unknown":
+    elif trading_status not in ("normal", "trading", "active", "continuous", "正常", "正常交易", "复牌"):
         missing.append("交易所实时停复牌状态")
 
     quantity_result = None
@@ -138,6 +145,8 @@ def evaluate_order_rules(context: RuleContext) -> dict:
     effective_range = None
     if context.listing_date is None:
         missing.append("上市日期")
+    elif context.listing_date > context.trade_date:
+        blockers.append(f"证券尚未上市（上市日期 {context.listing_date.isoformat()}）")
     first_day = bool(context.listing_date and context.listing_date == context.trade_date)
     reference = None
     if first_day:
