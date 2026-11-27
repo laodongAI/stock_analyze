@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 
 
 ACTIVE_STATUSES = {
-    "active", "announced", "pending", "in_progress", "effective", "confirmed",
+    "active", "announced", "pending", "in_progress", "effective", "confirmed", "suspended",
     "已公告", "待实施", "实施中", "已生效", "进行中", "确认",
 }
 INACTIVE_STATUSES = {
@@ -16,15 +16,15 @@ INACTIVE_STATUSES = {
     "已完成", "已终止", "已取消", "已撤销", "不强赎", "暂不强赎",
 }
 EVENT_LABELS = {
-    "forced_redemption": "强赎",
+    "forced_redemption": "强赎", "强赎": "强赎", "强制赎回": "强赎",
     "redeem": "赎回",
     "redemption": "赎回",
-    "resale": "回售",
+    "resale": "回售", "回售": "回售",
     "put": "回售",
     "maturity": "到期",
     "delist": "摘牌",
-    "suspension": "停牌",
-    "resumption": "复牌",
+    "suspension": "停牌", "停牌": "停牌",
+    "resumption": "复牌", "复牌": "复牌",
     "rating": "信用评级",
 }
 
@@ -128,8 +128,12 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
             continue
         if event_type in ("forced_redemption", "redeem", "redemption") and active:
             when = last_trade or effective or redemption
-            if when and when >= today:
+            if when and when > today:
                 blockers.append(f"{label}事件处于有效/待执行状态，最后交易/生效日期 {when.isoformat()}；禁止新增买入")
+            elif when == today:
+                blockers.append(f"{label}事件进入最后交易/生效日期 {when.isoformat()}；禁止新增买入")
+            elif when and when < today:
+                blockers.append(f"{label}最后交易/生效日期 {when.isoformat()} 已过，禁止继续交易")
             else:
                 alerts.append({"level": "high", "code": "redemption_event",
                                "message": f"存在{label}事件记录，日期或状态需核验"})
@@ -157,7 +161,7 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
         "hard_block": hard_block,
         "block_buy": hard_block,
         "block_sell": hard_block and any(
-            "退市" in item or "摘牌" in item or "到期日" in item or "停牌" in item or "禁止交易" in item
+            "退市" in item or "摘牌" in item or "到期日" in item or "停牌" in item or "禁止交易" in item or "最后交易/生效日期" in item or "日期" in item
             for item in unique_blockers
         ),
         "coverage": coverage,
@@ -185,16 +189,16 @@ def load_bond_lifecycle(code, as_of=None):
     try:
         profile_cols = {row[1] for row in conn.execute("PRAGMA table_info(bond_profile)")}
         if profile_cols:
-            row = conn.execute("SELECT * FROM bond_profile WHERE code=?", (code,)).fetchone()
+            cursor = conn.execute("SELECT * FROM bond_profile WHERE code=?", (code,))
+            row = cursor.fetchone()
             if row:
-                profile = dict(zip([d[0] for d in conn.execute(
-                    "SELECT * FROM bond_profile WHERE code=? LIMIT 0").description], row))
+                profile = dict(zip([column[0] for column in cursor.description], row))
         term_cols = {row[1] for row in conn.execute("PRAGMA table_info(bond_terms)")}
         if term_cols:
-            row = conn.execute("SELECT * FROM bond_terms WHERE code=?", (code,)).fetchone()
+            cursor = conn.execute("SELECT * FROM bond_terms WHERE code=?", (code,))
+            row = cursor.fetchone()
             if row:
-                terms = dict(zip([d[0] for d in conn.execute(
-                    "SELECT * FROM bond_terms WHERE code=? LIMIT 0").description], row))
+                terms = dict(zip([column[0] for column in cursor.description], row))
         event_cols = {row[1] for row in conn.execute(
             "PRAGMA table_info(bond_profile_event_history)")}
         if event_cols:
