@@ -679,7 +679,8 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
   // 后端 ohlc 已是 [开, 收, 低, 高]，正好等于 ECharts 蜡烛图要求的
   // [open, close, lowest, highest] 顺序——绝不能再交换后两项（旧代码把低/高对调，
   // 导致最低价>最高价、y 轴值域错乱、K 线溢出压到成交量/MACD 区并抛 TypeError）
-  const candles = cd.ohlc.map((o) => [o[0], o[1], o[2], o[3]]);
+  // chart_payload 已按 ECharts [open,close,low,high] 口径生成，直接复用数组避免重复分配。
+  const candles = cd.ohlc;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const grids: any[] = [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -703,12 +704,13 @@ function renderOne(chart: ReturnType<typeof useECharts>, cd: ChartData | undefin
     itemStyle: { color: "#e74c3c", color0: "#27ae60", borderColor: "#e74c3c", borderColor0: "#27ae60" },
   });
   if (withMa) {
-    const closes = cd.ohlc.map((o) => o[1]);
-    const ma = (n: number) => movingAverage(closes, n);
+    const closes = cd.ma ? [] : cd.ohlc.map((o) => o[1]);
+    const ma5 = cd.ma?.ma5 ?? movingAverage(closes, 5);
+    const ma20 = cd.ma?.ma20 ?? movingAverage(closes, 20);
     series.push({ name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0,
-                  data: ma(5), showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } });
+                  data: ma5, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } });
     series.push({ name: "MA20", type: "line", xAxisIndex: 0, yAxisIndex: 0,
-                  data: ma(20), showSymbol: false, lineStyle: { width: 1, color: "#2f81f7" } });
+                  data: ma20, showSymbol: false, lineStyle: { width: 1, color: "#2f81f7" } });
   }
   if (marks && cd.marks?.length) {
     series.push({
