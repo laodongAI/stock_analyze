@@ -138,8 +138,8 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
       const guard = est.max_slippage_pct != null
         ? `；偏离预估价超过 ${(est.max_slippage_pct * 100).toFixed(2)}% 自动拒单` : "";
       const quoteAge = est.source_age_seconds == null
-        ? "行情更新时间未知"
-        : `行情数据 ${est.quote_age_seconds.toFixed(1)}秒前`;
+        ? "行情源最近成功时间未知"
+        : `行情源最近成功 ${est.source_age_seconds.toFixed(1)}秒前`;
       estLine = `\n现价 ${est.price.toFixed(3)} × ${est.num} 张 ≈ ${est.amount?.toFixed(0) ?? "?"} 元（费用约 ${est.fee?.toFixed(2) ?? "?"} 元）；${quoteAge}${guard}`;
     }
   } catch { /* 价格估算失败时由下面的实盘安全闸阻止下单 */ }
