@@ -118,10 +118,10 @@ def evaluate_order_rules(context: RuleContext) -> dict:
     missing: list[str] = []
     if venue is None:
         missing.append("交易所")
-    if context.trading_status in ("suspended", "halted", "停牌", "临时停牌"):
+    if context.trading_status in ("suspended", "halted", "temporary_halt", "停牌", "临时停牌"):
         blockers.append("证券当前处于停牌/临时停牌状态，禁止新申报")
     elif context.trading_status == "unknown":
-        warnings.append("未取得交易所实时停复牌状态；请以券商交易端为准")
+        missing.append("交易所实时停复牌状态")
 
     quantity_result = None
     if context.quantity is not None:
