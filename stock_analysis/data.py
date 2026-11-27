@@ -163,6 +163,11 @@ def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15
                 after_request(source, error)
                 block_source(source, retry_after or 90.0, str(error))
                 raise error
+            if 400 <= status < 500:
+                error = EastmoneyResponseError(
+                    f"东财返回HTTP {status}，检查接口路径/参数，不再尝试同源镜像", status)
+                after_request(source, error)
+                raise error
             r.raise_for_status()
             try:
                 payload = r.json()
