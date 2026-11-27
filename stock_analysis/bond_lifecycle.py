@@ -4,7 +4,7 @@
 不能把缺少事件记录解释为没有风险。规则不推断强赎累计交易日条件。
 """
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 
 
 ACTIVE_STATUSES = {
@@ -106,17 +106,9 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
         event_type = _status(event.get("event_type"))
         event_status = _status(event.get("event_status"))
         label = EVENT_LABELS.get(event_type, event_type or "未知事件")
-        announced = _as_date(event.get("announced_date"))
         effective = _as_date(event.get("effective_date"))
         last_trade = _as_date(event.get("last_trade_date"))
         redemption = _as_date(event.get("redemption_date"))
-        raw = event.get("raw_json")
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except (TypeError, ValueError):
-                raw = {}
-        raw = raw if isinstance(raw, dict) else {}
         active = event_status in ACTIVE_STATUSES
         inactive = event_status in INACTIVE_STATUSES
 
