@@ -429,7 +429,8 @@ on_recover(lambda: _gap_cooldown.clear())
 
 def accumulate_minute(asset: str, code: str, period: str, fetch_window,
                       ttl_seconds: float | None = None,
-                      volume_metadata: dict | None = None):
+                      volume_metadata: dict | None = None,
+                      page_limit: int | None = None):
     """分钟线累计取数统一入口（正股/转债/指数共用，替代三份重复逻辑）。
 
     参数:
@@ -453,7 +454,12 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window,
     gap_key = (asset, str(code), period)
 
     def _run():
-        local = store.load_minute(asset, code, period)
+        def _load_local():
+            if page_limit is None:
+                return store.load_minute(asset, code, period)
+            return store.load_minute_page(asset, code, period, limit=max(1, int(page_limit)))
+
+        local = _load_local()
         now = _now()
         last = None if local.empty else local["datetime"].max()
         trading = store.is_trading_time(now.to_pydatetime())
@@ -508,7 +514,8 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window,
         store.merge_minute(asset, code, period, df, volume_metadata=volume_metadata)
         return store.load_minute(asset, code, period)
 
-    return store.ttl(f"{asset}_min_{code}_{period}", seconds, _run)
+    cache_key = f"{asset}_min_{code}_{period}" + (f"_page_{int(page_limit)}" if page_limit is not None else "")
+    return store.ttl(cache_key, seconds, _run)
 
 
 def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFrame:
