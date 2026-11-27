@@ -148,19 +148,35 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
       "下单确认", { type: live ? "warning" : "info" }).then(() => true).catch(() => false))) return;
   submitting.value = true;   // D2：执行期间按钮锁（全局遮罩由客户端 busy 状态驱动）
   try {
-    const d = await apiPost<{ msg: string; ok?: boolean }>("/api/trade/order",
+    const d = await apiPost<{ msg: string; ok?: boolean;
+                              verify_status?: "confirmed" | "failed" | "unverified" }>(
+      "/api/trade/order",
       { side, code: targetCode, ratio: ratio.value, confirm: true,
         ...(estimatedPrice != null ? { price: estimatedPrice } : {}) });
-    // 委托确认≠成交，成本/数量以客户端为准：引导对账，否则新仓进不了止损监控
-    const reconcile = live && side === "buy"
-      ? "；若已成交，请到「持仓同步」页同步持仓并导入止损监控" : "";
-    ElMessage.success((d.msg || "已提交") + reconcile);
+    // 实盘只有后端读回唯一匹配的新增委托才允许显示成功；委托确认不等于成交。
+    if (d.ok === true && (!live || d.verify_status === "confirmed")) {
+      const reconcile = live && side === "buy"
+        ? "；若已成交，请到「持仓同步」页同步持仓并导入止损监控" : "";
+      ElMessage.success((d.msg || "委托已确认") + reconcile);
+    } else if (live && d.verify_status === "unverified") {
+      // 未确认状态必须持续醒目提示，且明确禁止用户因不确定而重复点击下单。
+      await ElMessageBox.alert(
+        (d.msg || "客户端未能确认本次委托状态。") +
+        "\\n请立即打开东方财富客户端核对当日委托；核对前不要重复下单。",
+        "委托状态未确认", {
+          type: "warning", confirmButtonText: "我已知晓",
+          closeOnClickModal: false, closeOnPressEscape: false,
+        });
+    } else {
+      ElMessage.error(d.msg || "委托未确认或已被拒绝，未报告为成功");
+    }
   } catch (e) {
     ElMessage.error((e as Error).message);
+  } finally {
+    submitting.value = false;
+    if (side === "sell") ratioExplicit.value = false;
+    loadStatus(); loadPositions(); loadOrders();
   }
-  submitting.value = false;
-  if (side === "sell") ratioExplicit.value = false;
-  loadStatus(); loadPositions(); loadOrders();
 }
 
 async function delPos(p: TradePosition) {
