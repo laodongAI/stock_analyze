@@ -1,0 +1,98 @@
+import threading
+
+import pytest
+
+from stock_analysis import data, eastmoney_scheduler, source_guard
+
+
+class Response:
+    def __init__(self, payload=None, status_code=200, headers=None):
+        self.payload = payload or {}
+        self.status_code = status_code
+        self.headers = headers or {}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+    def json(self):
+        return self.payload
+
+
+def _mock_guard(monkeypatch):
+    events = []
+    monkeypatch.setattr(data, "before_request", lambda source, priority: events.append(("before", source)))
+    monkeypatch.setattr(data, "after_request",
+                        lambda source, exc=None: events.append(("after", source, type(exc).__name__ if exc else None)))
+    monkeypatch.setattr(data, "block_source",
+                        lambda source, seconds, reason: events.append(("block", source, seconds, reason)))
+    return events
+
+
+def test_eastmoney_429_stops_mirror_fallback_and_honors_retry_after(monkeypatch):
+    events = _mock_guard(monkeypatch)
+    calls = []
+    monkeypatch.setattr("stock_analysis.http.http_get", lambda *a, **k: (
+        calls.append(a[0]) or Response(status_code=429, headers={"Retry-After": "120"})))
+    with pytest.raises(data.EastmoneyResponseError, match="HTTP 429"):
+        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",
+                                                               "1.push2his.eastmoney.com"))
+    assert calls == ["https://push2his.eastmoney.com/api/qt/stock/kline/get"]
+    assert any(item[0] == "block" and item[2] == 120.0 for item in events)
+
+
+def test_eastmoney_business_rc_error_is_not_reported_as_success(monkeypatch):
+    events = _mock_guard(monkeypatch)
+    calls = []
+    monkeypatch.setattr("stock_analysis.http.http_get", lambda *a, **k: (
+        calls.append(a[0]) or Response({"rc": 100, "rt": 1, "data": None})))
+    with pytest.raises(data.EastmoneyResponseError, match="rc=100"):
+        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",
+                                                               "1.push2his.eastmoney.com"))
+    assert len(calls) == 1
+    assert ("after", source_guard.EAST_HIS, "EastmoneyResponseError") in events
+    assert not any(item[0] == "block" for item in events)
+
+
+def test_eastmoney_success_requires_json_object(monkeypatch):
+    events = _mock_guard(monkeypatch)
+    monkeypatch.setattr("stock_analysis.http.http_get", lambda *a, **k: Response(["not", "object"]))
+    with pytest.raises(data.EastmoneyResponseError, match="JSON对象"):
+        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",))
+    assert ("after", source_guard.EAST_HIS, "EastmoneyResponseError") in events
+
+
+def test_scheduler_limits_concurrent_requests():
+    scheduler = eastmoney_scheduler.EastmoneyRequestScheduler(max_concurrency=2, min_interval=0)
+    entered = 0
+    peak = 0
+    lock = threading.Lock()
+    release = threading.Event()
+
+    def worker():
+        nonlocal entered, peak
+        with scheduler.request(source_guard.EAST_HIS):
+            with lock:
+                entered += 1
+                peak = max(peak, entered)
+            release.wait(1)
+            with lock:
+                entered -= 1
+
+    threads = [threading.Thread(target=worker) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    # 让并发请求进入调度器后检查峰值，再统一释放。
+    import time
+    deadline = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        with lock:
+            if peak >= 2:
+                break
+        time.sleep(0.01)
+    with lock:
+        assert peak == 2
+    release.set()
+    for thread in threads:
+        thread.join(2)
+    assert all(not thread.is_alive() for thread in threads)
