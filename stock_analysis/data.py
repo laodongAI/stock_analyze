@@ -1,4 +1,5 @@
 """akshare（东方财富接口）数据抓取 + 本地 CSV 缓存。"""
+import math
 import os
 import threading
 import time
@@ -124,7 +125,8 @@ def _retry_after_seconds(response) -> float | None:
     if not value:
         return None
     try:
-        return max(0.0, float(value))
+        seconds = float(value)
+        return max(0.0, seconds) if math.isfinite(seconds) else None
     except (TypeError, ValueError):
         try:
             from email.utils import parsedate_to_datetime
