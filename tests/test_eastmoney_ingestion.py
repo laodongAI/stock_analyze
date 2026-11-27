@@ -167,3 +167,10 @@ def test_eastmoney_rejects_non_object_data_payload(monkeypatch):
     with pytest.raises(data.EastmoneyResponseError, match="data字段结构异常"):
         data.em_get_json("/api/qt/stock/kline/get", {}, source="test_eastmoney_data")
     assert ("after", "test_eastmoney_data", "EastmoneyResponseError") in events
+
+
+
+def test_eastmoney_host_groups_select_distinct_breakers():
+    assert data._eastmoney_source_for_hosts(data.EM_LIST_HOSTS) == data.EAST_LIST
+    assert data._eastmoney_source_for_hosts(data.EM_HIS_HOSTS) == data.EAST_HIS
+    assert data._eastmoney_source_for_hosts(("custom-mirror.example",)) == data.EAST_HIS
