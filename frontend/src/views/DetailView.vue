@@ -118,7 +118,10 @@ interface TailResp {
 function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean {
   if (!cd?.times?.length || !tail?.time) return false;
   const last = cd.times.length - 1;
-  if (tail.time === cd.times[last]) {
+  const currentTimestamp = cd.timestamps?.[last];
+  const sameBar = tail.timestamp != null && currentTimestamp != null
+    ? tail.timestamp === currentTimestamp : tail.time === cd.times[last];
+  if (sameBar) {
     if (tail.timestamp != null && cd.timestamps) cd.timestamps[last] = tail.timestamp;
     cd.ohlc[last] = tail.ohlc;
     cd.volume[last] = tail.volume;
@@ -139,7 +142,9 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
     if (cd.vwap && tail.vwap != null) cd.vwap[last] = tail.vwap;
     return true;
   }
-  if (tail.time > cd.times[last]) {
+  const isNewer = tail.timestamp != null && currentTimestamp != null
+    ? tail.timestamp > currentTimestamp : tail.time > cd.times[last];
+  if (isNewer) {
     cd.times.push(tail.time);
     if (tail.timestamp != null && cd.timestamps) cd.timestamps.push(tail.timestamp);
     cd.ohlc.push(tail.ohlc);
