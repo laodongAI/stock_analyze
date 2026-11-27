@@ -31,8 +31,55 @@ async function clientAction(name: "launch" | "open-trade") {
 // ---- 客户端快捷指令（键盘精灵，白名单由后端校验） ----
 const HOTKEYS: { keys: string; label: string }[] = [
   { keys: "21", label: "闪买面板" }, { keys: "23", label: "闪卖面板" },
-  { keys: "22", label: "撤单界面" }, { keys: "65", label: "沪债券涨幅" },
+  { keys: "65", label: "沪债券涨幅" },
   { keys: "66", label: "深债券涨幅" }, { keys: "302", label: "概念板块" },
+];
+const HOTKEY_GROUPS: { label: string; commands: { keys: string; label: string }[] }[] = [
+  {
+    label: "交易入口",
+    commands: [
+      { keys: "24", label: "买入委托面板" }, { keys: "26", label: "卖出委托面板" },
+      { keys: "12", label: "委托下单入口 (F12)" },
+    ],
+  },
+  {
+    label: "自选与行情",
+    commands: [
+      { keys: "06", label: "自选股 (F6)" },
+      ...Array.from({ length: 9 }, (_, i) => ({ keys: `06${i + 1}`, label: `自选股${i + 1}` })),
+      { keys: "03", label: "上证指数走势 (F3)" }, { keys: "04", label: "深证成指走势 (F4)" },
+      ...[
+        ["1", "上证A股"], ["2", "上证B股"], ["3", "深证A股"], ["4", "深证B股"],
+        ["5", "上证债券"], ["6", "深证债券"], ["7", "上证基金"], ["8", "深证基金"], ["9", "北证A股"],
+      ].map(([keys, label]) => ({ keys, label: `${label}行情` })),
+    ],
+  },
+  {
+    label: "排行与板块",
+    commands: [
+      { keys: "30", label: "全部板块列表" },
+      { keys: "301", label: "行业板块" }, { keys: "302", label: "概念板块" },
+      { keys: "303", label: "地区板块" },
+      ...[
+        ["60", "沪深两市"], ["61", "上证A股"], ["62", "上证B股"], ["63", "深证A股"],
+        ["64", "深证B股"], ["65", "上证债券"], ["66", "深证债券"],
+        ["67", "上证基金"], ["68", "深证基金"], ["69", "北证A股"],
+        ["80", "沪深两市"], ["81", "上证A股"], ["82", "上证B股"], ["83", "深证A股"],
+        ["84", "深证B股"], ["85", "上证债券"], ["86", "深证债券"], ["87", "创业板"],
+      ].map(([keys, label]) => ({ keys, label: `${label}${Number(keys) < 70 ? "涨幅排行" : "综合排行"}` })),
+    ],
+  },
+  {
+    label: "资料与工具",
+    commands: [
+      { keys: "01", label: "个股成交明细 (F1)" }, { keys: "02", label: "个股当日分价 (F2)" },
+      { keys: "05", label: "切换K线/分时图 (F5)" }, { keys: "07", label: "高级选股 (F7)" },
+      { keys: "09", label: "个股深度资料 (F9)" }, { keys: "10", label: "个股基本资料 (F10)" },
+      { keys: "ZCPM", label: "增仓排名" }, { keys: "ZJLX", label: "资金流向" },
+      { keys: "YBZX", label: "研报中心" }, { keys: "YLYC", label: "盈利预测" },
+      { keys: "CWSJ", label: "财务数据" }, { keys: "XGQ", label: "选股器" },
+    ],
+  },
 ];
 async function sendHotkey(keys: string) {
   try {
@@ -268,6 +315,20 @@ onMounted(() => {
       <span class="label">客户端快捷指令：</span>
       <el-button v-for="hk in HOTKEYS" :key="hk.keys" size="small" plain
                  @click="sendHotkey(hk.keys)">{{ hk.label }} ({{ hk.keys }})</el-button>
+      <el-dropdown v-for="group in HOTKEY_GROUPS" :key="group.label" trigger="click"
+                   @command="sendHotkey">
+        <el-button size="small" plain>{{ group.label }} ▾</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item v-for="hk in group.commands" :key="hk.keys" :command="hk.keys">
+              {{ hk.label }} ({{ hk.keys }})
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+    </div>
+    <div class="label" style="margin-top:6px; opacity:.72">
+      快捷指令仅用于行情导航或打开界面；撤单执行、市价委托、盘口价下单及条件单暂不开放。
     </div>
   </el-card>
 
