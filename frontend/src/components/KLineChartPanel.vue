@@ -3,7 +3,7 @@
  * KLineChart 10.x 双引擎验证组件。
  * 仅负责 Canvas K 线绘制；数据仍由父页面统一获取，不在图表内重复访问行情源。
  */
-import { onMounted, onUnmounted, watch } from "vue";
+import { onMounted, onUnmounted, useId, watch } from "vue";
 import { init, dispose } from "klinecharts";
 
 interface KLinePanelData {
@@ -34,8 +34,7 @@ let resizeObserver: ResizeObserver | null = null;
 let pushLatestBar: ((bar: KLineBar) => void) | null = null;
 let disposed = false;
 
-let instanceSeed = 0;
-const containerId = `kline-poc-${++instanceSeed}`;
+const containerId = `kline-poc-${useId()}`;
 
 function toBar(index: number): KLineBar | null {
   const data = props.chart;
@@ -123,9 +122,12 @@ function initChart() {
   }
 }
 
-watch(() => [props.code, props.period, props.renderVersion] as const, () => {
-  if (!chartInstance) return;
+watch(() => [props.code, props.period] as const, () => {
   configureSymbolAndPeriod();
+});
+watch(() => props.renderVersion, () => {
+  // 全量历史数据被父页面替换时，重新走 getBars；尾部更新仍只走 subscribeBar。
+  chartInstance?.resetData();
 });
 
 watch(() => props.dataVersion, () => {
