@@ -675,7 +675,7 @@ def _validate_minute_source_frame(raw, source: str, beg: str, end: str) -> pd.Da
     return df
 
 
-def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
+def fetch_bond_minute(code: str, period: str = "15", page_limit: int | None = None) -> pd.DataFrame:
     """转债分钟线：东财主源→AKShare兼容端点→新浪异源兜底→本地累计。
 
     每个源必须先通过字段、OHLC、成交量和日期窗口校验，空响应/坏数据不能被当作成功。
@@ -729,7 +729,7 @@ def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
             ) from exc
 
     return accumulate_minute("bond", code, period, _window,
-                             volume_metadata=source_used)
+                             volume_metadata=source_used, page_limit=page_limit)
 
 
 def _bond_secid(code: str) -> str:
@@ -760,6 +760,80 @@ def fetch_bond_daily(code: str) -> pd.DataFrame:
     store.merge_daily("bond", code, raw)
     store.mark_fetched(f"bond_daily_{code}")
     return store.load_daily("bond", code)
+
+
+@timed("market.fetch_bond_daily_page")
+def fetch_bond_daily_page(code: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:
+    """同步并返回最近一页日线；只读取最新游标窗口，不物化完整日线历史。"""
+    limit = max(100, min(int(limit), 1000))
+    latest = store.load_daily_page("bond", code, limit=1)
+    last = latest["date"].iloc[-1] if not latest.empty else None
+    today = datetime.now()
+    if last is not None and pd.Timestamp(last).date() >= store.last_trading_day():
+        page = store.load_daily_page("bond", code, limit=limit + 1)
+    elif last is not None and store.fetched_today(f"bond_daily_{code}"):
+        page = store.load_daily_page("bond", code, limit=limit + 1)
+    else:
+        # 首次建库按页大小推导有限回溯区间；已有数据只回看 10 天覆盖修订。
+        days = max(800, limit * 3) if last is None else 10
+        beg = ((pd.Timestamp(last) - pd.Timedelta(days=days)).strftime("%Y%m%d")
+               if last is not None else
+               (today - pd.Timedelta(days=days)).strftime("%Y%m%d"))
+        end = today.strftime("%Y%m%d")
+        try:
+            raw = em_kline(_bond_secid(code), "101", fq="0", beg=beg, end=end)
+        except Exception as exc:
+            log.info("转债 %s 日线东财窗口同步失败，尝试新浪：%s", code, exc)
+            daily_api = _ak_bond_api("bond_cb_daily_sina", "bond_zh_hs_cov_daily")
+            raw = retry_call(lambda: normalize_ohlc(daily_api(symbol=_bond_symbol(code)), "date"))
+            raw = raw[(raw["date"] >= pd.to_datetime(beg)) &
+                      (raw["date"] <= pd.to_datetime(end))]
+        store.merge_daily("bond", code, raw)
+        store.mark_fetched(f"bond_daily_{code}")
+        page = store.load_daily_page("bond", code, limit=limit + 1)
+    has_more = len(page) > limit
+    return page.tail(limit).reset_index(drop=True), has_more
+
+
+@timed("market.fetch_bond_kline_initial_page")
+def fetch_bond_kline_initial_page(code: str, period: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:
+    """首屏 K 线入口：有限同步 + SQLite 最近页，不返回全历史 DataFrame。"""
+    limit = max(100, min(int(limit), 1000))
+    if period in ("1", "5"):
+        rows = fetch_bond_minute(code, period, page_limit=limit + 1)
+    elif period in ("15", "30", "60"):
+        factor = int(period) // 5
+        base = fetch_bond_minute(code, "5", page_limit=min(5000, (limit + 2) * factor + factor))
+        derived = resample_minute_from5(base, int(period)) if not base.empty else base
+        legacy = store.load_minute_page("bond", code, period, limit=limit + 1)
+        if legacy.empty:
+            rows = derived
+        elif derived.empty:
+            rows = legacy
+        else:
+            rows = pd.concat(
+                [legacy[~legacy["datetime"].isin(derived["datetime"])], derived],
+                ignore_index=True,
+            ).sort_values("datetime").drop_duplicates("datetime", keep="last")
+        rows = rows.tail(limit + 1).reset_index(drop=True)
+    elif period == "daily":
+        rows, has_more = fetch_bond_daily_page(code, limit)
+        return rows, has_more
+    elif period == "weekly":
+        daily, _ = fetch_bond_daily_page(code, min(1000, limit * 6 + 30))
+        rows = resample_weekly(daily) if not daily.empty else daily
+        rows = rows.tail(limit + 1).reset_index(drop=True)
+    else:
+        raise ValueError(f"不支持的转债K线周期：{period}")
+    has_more = len(rows) > limit
+    return rows.tail(limit).reset_index(drop=True), has_more
+
+
+def fetch_bond_kline_tail(code: str, period: str, warmup_bars: int = 80) -> pd.DataFrame:
+    """最新行情增量计算专用：只同步并读取有限预热窗口。"""
+    rows, _ = fetch_bond_kline_initial_page(code, period, max(100, warmup_bars))
+    return rows
+
 
 
 @timed("market.fetch_bond_kline")
