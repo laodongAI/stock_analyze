@@ -728,6 +728,9 @@ def fetch_bond_minute(code: str, period: str = "15", page_limit: int | None = No
                 + "；".join(str(item)[:160] for item in errors)
             ) from exc
 
+    if page_limit is None:
+        return accumulate_minute("bond", code, period, _window,
+                                 volume_metadata=source_used)
     return accumulate_minute("bond", code, period, _window,
                              volume_metadata=source_used, page_limit=page_limit)
 
