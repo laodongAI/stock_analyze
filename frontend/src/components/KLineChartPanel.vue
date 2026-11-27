@@ -121,6 +121,9 @@ function initChart() {
         callback(bars, { forward: false, backward: false });
         recordFrontendTiming("chart.kline.get_bars", performance.now() - startedAt);
         recordFrontendGauge("chart.kline.bar_count", bars.length);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          recordFrontendTiming("chart.kline.initial_render_settle", performance.now() - startedAt);
+        }));
       } else {
         // 当前后端只提供固定窗口历史；未接入 before/timestamp 分页前，明确告知没有更多历史。
         callback([], { forward: false, backward: false });
