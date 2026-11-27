@@ -141,16 +141,7 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
   }
   if (tail.time > cd.times[last]) {
     cd.times.push(tail.time);
-    if (tail.timestamp != null) {
-      cd.timestamps ??= cd.times.slice(0, -1).map((time) => {
-        const [monthDay, clock] = time.split(" ");
-        const [month, day] = monthDay.split("-").map(Number);
-        const [hour, minute] = (clock || "00:00").split(":").map(Number);
-        const year = new Date().getFullYear();
-        return Date.UTC(year, month - 1, day, hour - 8, minute);
-      });
-      cd.timestamps.push(tail.timestamp);
-    }
+    if (tail.timestamp != null && cd.timestamps) cd.timestamps.push(tail.timestamp);
     cd.ohlc.push(tail.ohlc);
     cd.volume.push(tail.volume);
     cd.macd?.dif.push(tail.macd.dif);
