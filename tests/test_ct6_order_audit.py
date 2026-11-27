@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-"""CT6：下单校验与冷却——客户端抛错时审计必须记「失败」而非「已提交」。
+"""CT6：下单校验、冷却与不确定委托的持久化去重锁。
 
-守护审计 A3.1（假成功缺陷）：只要没读到客户端确认，审计状态与返回值
-绝不能呈现为成功。
+只要无法证明实盘委托未提交，就必须记录为状态不确定并禁止重复下单。
 """
 import pytest
 from collections import Counter
@@ -31,8 +30,8 @@ def _last_audit(mgr):
 
 
 class TestLiveOrderFailureAudit:
-    def test_client_error_logged_as_failed(self, trade_manager, monkeypatch):
-        """ensure_connected 抛错：审计记「失败」，绝不出现「已提交」。"""
+    def test_client_error_logged_as_uncertain_and_locked(self, trade_manager, monkeypatch):
+        """客户端连接/提交链路异常缺少未提交证据，必须按不确定状态锁定。"""
         trade_manager.set_mode("live")
         monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
         monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
@@ -44,7 +43,7 @@ class TestLiveOrderFailureAudit:
         with pytest.raises(RuntimeError, match="客户端未运行"):
             trade_manager.place_order("buy", CODE, "1/4")
         audit = _last_audit(trade_manager)
-        assert audit is not None and audit["status"] == "失败"
+        assert audit is not None and audit["status"] == "状态不确定"
 
     def test_unverified_not_shown_as_success(self, trade_manager, monkeypatch):
         """读回失败：返回 ok=False + 状态「已点击未确认」，前端据此弹强警告。"""
@@ -61,6 +60,48 @@ class TestLiveOrderFailureAudit:
         assert r["ok"] is False
         assert r["verify_status"] == "unverified"
         assert _last_audit(trade_manager)["status"] == "已点击未确认"
+
+
+    def test_unverified_order_blocks_duplicate_after_cooldown(self, trade_manager, monkeypatch):
+        """即使本地短冷却已过，状态不确定的实盘委托仍必须持久化阻止重下。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: None,
+            place_order=lambda side, code, ratio, price=None: {"clicked": True},
+            verify_order=lambda side, code, **kwargs: ("unverified", "客户端委托读回失败"),
+        )
+        result = trade_manager.place_order("buy", CODE, "1/4")
+        assert result["verify_status"] == "unverified"
+        trade_manager._last_order[("buy", CODE)] = 0
+        with pytest.raises(ValueError, match="尚未核实的实盘委托"):
+            trade_manager.place_order("buy", CODE, "1/4")
+
+    def test_manual_not_submitted_resolution_is_audited_and_unlocks(self, trade_manager, monkeypatch):
+        """人工确认券商端不存在该委托后，记录不可变审计事件并允许重新下单。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: None,
+            place_order=lambda side, code, ratio, price=None: {"clicked": True},
+            verify_order=lambda side, code, **kwargs: ("unverified", "客户端委托读回失败"),
+        )
+        result = trade_manager.place_order("buy", CODE, "1/4")
+        order_id = result["order_id"]
+        resolved = trade_manager.resolve_unverified_order(
+            order_id, "not_submitted", "已核对券商当日委托和成交列表，均无该笔记录")
+        assert resolved["status"] == "人工核实-未提交"
+        audit = trade_manager.list_order_audit(order_id)
+        assert [row["action"] for row in audit] == ["manual_not_submitted", "created"]
+        trade_manager._last_order[("buy", CODE)] = 0
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: None,
+            place_order=lambda side, code, ratio, price=None: {"clicked": True},
+            verify_order=lambda side, code, **kwargs: ("confirmed", "读回到新委托"),
+        )
+        assert trade_manager.place_order("buy", CODE, "1/4")["verify_status"] == "confirmed"
 
     def test_confirmed_is_success(self, trade_manager, monkeypatch):
         """读回确认：ok=True + 审计「已确认委托」。"""
