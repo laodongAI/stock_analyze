@@ -26,7 +26,6 @@ def effective_bond_stock_scope(as_of: date | None = None) -> dict[str, Any]:
         SELECT code, stock_code, industry
           FROM bond_profile
          WHERE lower(coalesce(status, 'active')) = 'active'
-           AND coalesce(trim(stock_code), '') <> ''
            AND (delist_date IS NULL OR trim(delist_date) = '')
            AND (listing_date IS NULL OR trim(listing_date) = '' OR date(listing_date) <= date(?))
            AND (expire_date IS NULL OR trim(expire_date) = '' OR date(expire_date) >= date(?))
@@ -37,12 +36,17 @@ def effective_bond_stock_scope(as_of: date | None = None) -> dict[str, Any]:
     bonds: list[str] = []
     stocks: set[str] = set()
     industries: dict[str, str] = {}
+    unmapped_bonds: list[str] = []
     for code, stock_code, industry in rows:
         bond = str(code or "").zfill(6)
-        stock = str(stock_code or "").strip().zfill(6)
-        if not bond or not stock or stock == "000000":
+        stock_raw = str(stock_code or "").strip()
+        if not bond:
             continue
         bonds.append(bond)
+        if not stock_raw or stock_raw == "000000":
+            unmapped_bonds.append(bond)
+            continue
+        stock = stock_raw.zfill(6)
         stocks.add(stock)
         value = str(industry or "").strip()
         if value and value != "未知":
@@ -51,6 +55,8 @@ def effective_bond_stock_scope(as_of: date | None = None) -> dict[str, Any]:
         "as_of": day,
         "source": "bond_profile",
         "bond_codes": sorted(set(bonds)),
+        "unmapped_bond_codes": sorted(set(unmapped_bonds)),
+        "unmapped_bond_count": len(set(unmapped_bonds)),
         "stock_codes": sorted(stocks),
         "stock_industries": industries,
         "bond_count": len(set(bonds)),
@@ -67,6 +73,8 @@ def effective_sector_scope(as_of: date | None = None) -> dict[str, Any]:
         "as_of": scope["as_of"],
         "source": scope["source"],
         "bond_count": scope["bond_count"],
+        "unmapped_bond_codes": scope["unmapped_bond_codes"],
+        "unmapped_bond_count": scope["unmapped_bond_count"],
         "stock_count": scope["stock_count"],
         "mapped_stock_count": len(scope["stock_industries"]),
         "unmapped_stock_codes": unmapped,
