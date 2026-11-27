@@ -17,7 +17,7 @@ import requests
 
 from stock_analysis import source_guard as guard
 
-HIS, LIST = guard.EAST_HIS, guard.EAST_LIST
+HIS, LIST = "test_eastmoney_his", "test_eastmoney_list"
 TRIP = guard.TRIP_THRESHOLD
 LADDER = guard.COOLDOWN_LADDER
 RESET = requests.exceptions.ConnectionError(
@@ -44,6 +44,9 @@ class FakeClock:
 
 @pytest.fixture
 def clock(monkeypatch, tmp_path):
+    from stock_analysis import data
+    monkeypatch.setattr(data, "EAST_HIS", HIS)
+    monkeypatch.setattr(data, "EAST_LIST", LIST)
     monkeypatch.setattr(guard, "STATE_FILE", str(tmp_path / "guard.json"))
     guard.reset()
     c = FakeClock()
@@ -406,7 +409,7 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
 
     monkeypatch.setattr(http, "http_get", always_reset)
     with pytest.raises(requests.exceptions.ConnectionError):
-        data.em_get_json("/api/qt/clist/get", {}, hosts=data.EM_LIST_HOSTS)
+        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS)
     assert len(calls) == len(data.EM_LIST_HOSTS)   # 每个镜像一次，未达阈值
     with pytest.raises(guard.SourceCooldownError):
         data.em_get_json("/api/qt/clist/get", {}, hosts=data.EM_LIST_HOSTS)
@@ -421,7 +424,7 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
         data.em_get_json("/api/qt/clist/get", {}, hosts=data.EM_LIST_HOSTS)
     assert calls == []                      # 列表这一路熔断后一个包都不发
     with pytest.raises(requests.exceptions.ConnectionError):
-        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("h1",))
+        data.em_get_json("/__test__/kline", {}, hosts=("h1",))
     assert len(calls) == 1                  # K 线那一路不受连累
 
 
