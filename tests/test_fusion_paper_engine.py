@@ -19,7 +19,7 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
     conn = _install_memory_db(monkeypatch)
     fusion_live.approve_live_variant(
         "scanner-demo", 3, "bull", "approved-variant", "balanced",
-        {"oos_positive_ratio": 0.8}, True,
+        {"oos_positive_ratio": 0.8}, True, force=True,
     )
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
         "strategy_id": sid, "version": ver,
@@ -60,7 +60,7 @@ def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monke
     _install_memory_db(monkeypatch)
     fusion_live.approve_live_variant(
         "scanner-demo", 3, "bull", "approved-variant", "balanced",
-        {"oos_positive_ratio": 0.8}, True,
+        {"oos_positive_ratio": 0.8}, True, force=True,
     )
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
                         lambda code: pd.DataFrame())
@@ -75,7 +75,7 @@ def _create_pending_order(monkeypatch, quantity=100):
     conn = _install_memory_db(monkeypatch)
     fusion_live.approve_live_variant(
         "matcher-demo", 1, "bull", "baseline", "balanced",
-        {"oos": "passed"}, True,
+        {"oos": "passed"}, True, force=True,
     )
     local_tz = datetime.now().astimezone().tzinfo
     today = datetime.now().astimezone().date()
@@ -159,7 +159,7 @@ def test_exit_monitor_creates_sell_order_after_stop_loss_signal(monkeypatch):
     conn = _install_memory_db(monkeypatch)
     now = datetime.now().astimezone()
     fusion_live.approve_live_variant(
-        "exit-demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+        "exit-demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True, force=True,
     )
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
         "config": {}, "execution": {"stop_loss_pct": 0.05},
@@ -243,7 +243,7 @@ def test_degradation_monitor_compares_rolling_paper_with_oos_and_deduplicates(mo
     conn = _install_memory_db(monkeypatch)
     fusion_live.approve_live_variant(
         "degrade-demo", 4, "bull", "baseline", "balanced",
-        {"oos_baseline":{"oos_win_rate":0.7,"oos_avg_return_pct":0.01}}, True,
+        {"oos_baseline":{"oos_win_rate":0.7,"oos_avg_return_pct":0.01}}, True, force=True,
     )
     for index in range(5):
         conn.execute(
