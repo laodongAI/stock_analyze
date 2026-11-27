@@ -750,28 +750,42 @@ def quad_tail(code: str = "", period: str = "15"):
 def bond_kline_history(code: str, period: str = "15",
                        before: int = Query(default=0, ge=0),
                        limit: int = Query(default=500, ge=100, le=1000)):
-    """K线历史分页：按当前可见最早Bar的Unix毫秒时间戳向前取一页。"""
+    """数据库级K线历史分页：复合主键时间游标查询，不调用全量 fetch_bond_kline。"""
     ve = code_error(code)
     if ve:
         return err(ve)
     if period not in QUAD_PERIODS:
         return err(f"不支持的周期 {period}")
     try:
-        from stock_analysis.bonds import fetch_bond_kline
-        df = fetch_bond_kline(code, period)
-        if df is None or df.empty:
-            return {"bars": [], "has_more": False, "next_before": None}
-        time_col = "datetime" if "datetime" in df.columns else "date"
-        older = df
-        if before:
-            boundary = pd.to_datetime(before, unit="ms", utc=True).tz_convert(
-                "Asia/Shanghai").tz_localize(None)
-            older = df[df[time_col] < boundary]
-        has_more = len(older) > limit
-        page = older.tail(limit)
+        from stock_analysis.bonds import fetch_bond_kline_page
+        boundary = (pd.to_datetime(before, unit="ms", utc=True)
+                    .tz_convert("Asia/Shanghai").tz_localize(None)
+                    if before else None)
+        page, has_more = fetch_bond_kline_page(code, period, boundary, limit)
+        if page is None or page.empty:
+            return {"bars": [], "chart": None, "has_more": False,
+                    "next_before": None, "count": 0}
+
+        # 为 EMA/RSI/KDJ 等指标补充页前预热数据，预热数据不返回前端。
+        first_time_col = "datetime" if "datetime" in page.columns else "date"
+        warmup, _ = fetch_bond_kline_page(
+            code, period, pd.Timestamp(page[first_time_col].iloc[0]), 60)
+        combined = (pd.concat([warmup, page], ignore_index=True)
+                    if warmup is not None and not warmup.empty else page.copy())
+        chart = chart_payload(combined, with_marks=False, period=period,
+                              max_bars=len(combined))
+        offset = len(combined) - len(page)
+        for key in ("times", "timestamps", "ohlc", "volume", "rsi", "vwap"):
+            if isinstance(chart.get(key), list):
+                chart[key] = chart[key][offset:]
+        for key in ("macd", "kdj", "ma"):
+            if isinstance(chart.get(key), dict):
+                chart[key] = {name: values[offset:] if isinstance(values, list) else values
+                              for name, values in chart[key].items()}
+
         bars = []
         for _, row in page.iterrows():
-            ts = pd.Timestamp(row[time_col])
+            ts = pd.Timestamp(row[first_time_col])
             ts = ts.tz_localize("Asia/Shanghai") if ts.tzinfo is None else ts.tz_convert("Asia/Shanghai")
             bars.append({
                 "timestamp": int(ts.timestamp() * 1000),
@@ -779,11 +793,11 @@ def bond_kline_history(code: str, period: str = "15",
                 "low": float(row["low"]), "close": float(row["close"]),
                 "volume": float(row["volume"]) if pd.notna(row["volume"]) else 0.0,
             })
-        return {"bars": bars, "has_more": has_more,
+        return {"bars": bars, "chart": chart, "has_more": has_more,
                 "next_before": bars[0]["timestamp"] if bars else None,
-                "count": len(bars)}
+                "count": len(bars), "warmup_bars": offset}
     except Exception as exc:
-        log.exception("读取转债 %s %s K线历史分页失败", code, period)
+        log.exception("读取转债 %s %s K线数据库分页失败", code, period)
         return err(f"K线历史分页读取失败：{str(exc)[:160]}", 500)
 
 
