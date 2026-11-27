@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """正股与指数图表分页入口回归测试。"""
 import pandas as pd
+import pytest
 
 from stock_analysis import data, bonds, store
 
@@ -148,4 +149,4 @@ def test_all_assets_and_periods_history_pages_are_bounded(monkeypatch, asset, pe
     assert has_more is True
     assert calls
     assert all(call[0] in ("daily", "minute") for call in calls)
-    assert all(call[3] != "0" for call in calls if call[0] == "minute")
+    assert all(isinstance(call[4], int) and 1 <= call[4] <= 5000 for call in calls if call[0] == "minute")
