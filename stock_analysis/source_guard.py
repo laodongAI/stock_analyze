@@ -38,6 +38,7 @@
 "请求成功但无数据"之类的业务异常在请求返回之后才产生，不计入失败。
 """
 import json
+import math
 import os
 import threading
 import time
@@ -354,7 +355,13 @@ def block_source(source: str, seconds: float, reason: str = "服务端拒绝访�
     seconds 由调用方根据 Retry-After 或保守默认值提供；状态与普通熔断一样落盘，
     重启不会绕过暂停。不会触发任何代理/IP轮换或认证绕过行为。
     """
-    duration = min(1800.0, max(30.0, float(seconds)))
+    try:
+        duration = float(seconds)
+    except (TypeError, ValueError):
+        duration = 90.0
+    if not math.isfinite(duration):
+        duration = 90.0
+    duration = max(30.0, duration)
     with _lock:
         st = _get(source)
         now = _now()
