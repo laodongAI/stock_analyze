@@ -4,7 +4,7 @@
  * 仅负责 Canvas K 线绘制；数据仍由父页面统一获取，不在图表内重复访问行情源。
  */
 import { onMounted, onUnmounted, useId, watch } from "vue";
-import { init, dispose } from "klinecharts";
+import { init, dispose, registerOverlay } from "klinecharts";
 import { recordFrontendGauge, recordFrontendTiming } from "@/utils/performance";
 import { apiGet } from "@/api/http";
 
@@ -55,6 +55,31 @@ let historyPages = 0;
 let syncingFromPeer = false;
 let lastEmittedRange = "";
 const OVERLAY_GROUP = "kline-business-overlays";
+const BUSINESS_MARKER_OVERLAY = "bondBusinessMarker";
+let businessMarkerRegistered = false;
+
+function ensureBusinessMarkerOverlay() {
+  if (businessMarkerRegistered) return;
+  registerOverlay({
+    name: BUSINESS_MARKER_OVERLAY,
+    totalStep: 1,
+    createPointFigures: ({ coordinates, overlay }: any) => {
+      const point = coordinates?.[0];
+      if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return [];
+      const meta = overlay?.extendData ?? {};
+      const color = typeof meta.color === "string" ? meta.color : "#e6b84a";
+      const text = typeof meta.text === "string" ? meta.text : "";
+      return [
+        { type: "circle", attrs: { x: point.x, y: point.y, r: 3.5 },
+          styles: { style: "fill", color, borderColor: "#15191f", borderSize: 1 } },
+        ...(text ? [{ type: "text", attrs: {
+          x: point.x + 6, y: point.y - 5, text, align: "left", baseline: "bottom",
+        }, styles: { color, size: 10, weight: "bold" } }] : []),
+      ];
+    },
+  } as never);
+  businessMarkerRegistered = true;
+}
 
 const containerId = `kline-poc-${useId()}`;
 
@@ -231,13 +256,17 @@ function refreshBusinessOverlays() {
     const price = bar?.[3];
     if (!validPoint(mark.i, price)) return;
     overlays.push({
-      name: "simpleAnnotation",
+      name: BUSINESS_MARKER_OVERLAY,
       id: `signal-${index}`,
       groupId: OVERLAY_GROUP,
       paneId: "candle_pane",
       lock: true,
       points: [{ timestamp: timestamps[mark.i], value: price }],
-      extendData: { text: mark.text, type: mark.type, category: "signal" },
+      extendData: {
+        text: mark.text,
+        type: mark.type,
+        color: (mark.type || "").includes("up") || mark.type === "entry" ? "#e76b68" : "#38b879",
+      },
     });
   });
 
@@ -245,13 +274,17 @@ function refreshBusinessOverlays() {
   (props.swings ?? []).forEach((swing, index) => {
     if (!validPoint(swing.i, swing.price)) return;
     overlays.push({
-      name: "simpleAnnotation",
+      name: BUSINESS_MARKER_OVERLAY,
       id: `swing-${index}`,
       groupId: OVERLAY_GROUP,
       paneId: "candle_pane",
       lock: true,
       points: [{ timestamp: timestamps[swing.i], value: swing.price }],
-      extendData: { text: swing.kind === "peak" ? "波峰" : "波谷", kind: swing.kind },
+      extendData: {
+        text: swing.kind === "peak" ? "波峰" : "波谷",
+        color: swing.kind === "peak" ? "#e76b68" : "#38b879",
+        kind: swing.kind,
+      },
     });
   });
 
@@ -293,6 +326,7 @@ function initChart() {
   datasetReady = Boolean(props.chart?.timestamps?.length);
   chartInstance = init(containerId);
   if (!chartInstance) return;
+  ensureBusinessMarkerOverlay();
   chartInstance.setLocale("zh-CN");
   chartInstance.setTimezone("Asia/Shanghai");
   // 中国市场红涨绿跌；图表颜色与现有 ECharts 主图保持一致。
