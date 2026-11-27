@@ -475,8 +475,14 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window,
             missing = count_missing_bars(last, p, now, cap=FETCH_PARAMS.max_gap_bars)
             if missing <= 0 and not trading:
                 return local
-            beg = ("0" if missing > FETCH_PARAMS.max_gap_bars else
-                   (last - pd.Timedelta(minutes=p * FETCH_PARAMS.overlap_bars)).strftime("%Y%m%d"))
+            if missing > FETCH_PARAMS.max_gap_bars:
+                # 首屏分页模式只需要最近窗口，绝不因历史缺口退化为 beg=0 全量拉取。
+                # 完整历史补洞由独立后台维护任务负责，避免首屏请求物化/下载全历史。
+                beg = (initial_beg_date(
+                    p, max(FETCH_PARAMS.initial_bars, int(page_limit or 0) * 2), now)
+                    if page_limit is not None else "0")
+            else:
+                beg = (last - pd.Timedelta(minutes=p * FETCH_PARAMS.overlap_bars)).strftime("%Y%m%d")
         end = now.strftime("%Y%m%d")
         try:
             df = normalize_ohlc(fetch_window(beg, end), "datetime")
