@@ -14,7 +14,7 @@ from contextlib import contextmanager
 class EastmoneyRequestScheduler:
     PRIORITY_ORDER = {"critical": 0, "normal": 1, "bulk": 2}
 
-    def __init__(self, max_concurrency: int = 2, min_interval: float = 0.12):
+    def __init__(self, max_concurrency: int = 2, min_interval: float = 0.25):
         self.max_concurrency = max(1, int(max_concurrency))
         self.min_interval = max(0.0, float(min_interval))
         self._condition = threading.Condition()
@@ -75,5 +75,5 @@ def _env_number(name: str, default: float, integer: bool = False):
 
 SCHEDULER = EastmoneyRequestScheduler(
     max_concurrency=_env_number("EASTMONEY_MAX_CONCURRENCY", 2, integer=True),
-    min_interval=_env_number("EASTMONEY_MIN_INTERVAL", 0.12),
+    min_interval=_env_number("EASTMONEY_MIN_INTERVAL", 0.25),
 )
