@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """东财行情请求的进程级调度器。
 
-所有业务入口共享同一组并发槽和请求间隔，避免多个后台任务各自限速、
-叠加后仍形成请求峰值。此调度器只做客户端节流，不尝试绕过服务端访问控制。
+所有业务入口共享并发槽和请求间隔，并按 critical/normal/bulk 优先级排队。
+该调度器只做客户端节流，不尝试绕过服务端访问控制。
 """
 import math
 import os
@@ -12,11 +12,14 @@ from contextlib import contextmanager
 
 
 class EastmoneyRequestScheduler:
+    PRIORITY_ORDER = {"critical": 0, "normal": 1, "bulk": 2}
+
     def __init__(self, max_concurrency: int = 2, min_interval: float = 0.12):
         self.max_concurrency = max(1, int(max_concurrency))
         self.min_interval = max(0.0, float(min_interval))
-        # 全局共享并发槽，避免列表、K线两个任务组叠加突破总并发。
-        self._slots = threading.BoundedSemaphore(self.max_concurrency)
+        self._condition = threading.Condition()
+        self._active = 0
+        self._waiting = {name: 0 for name in self.PRIORITY_ORDER}
         self._locks = {
             "eastmoney_list": threading.Lock(),
             "eastmoney_his": threading.Lock(),
@@ -24,13 +27,27 @@ class EastmoneyRequestScheduler:
         self._next_at = {name: 0.0 for name in self._locks}
 
     @contextmanager
-    def request(self, source: str):
-        """获取并发槽，并按数据源维度平滑请求启动时间。"""
+    def request(self, source: str, priority: str = "normal"):
+        """按优先级获取全局并发槽，再平滑同一接口组的请求启动时间。"""
         lock = self._locks.get(source)
         if lock is None:
             yield
             return
-        self._slots.acquire()
+        rank = self.PRIORITY_ORDER.get(priority, self.PRIORITY_ORDER["normal"])
+        name = next(key for key, value in self.PRIORITY_ORDER.items() if value == rank)
+        with self._condition:
+            self._waiting[name] += 1
+            try:
+                while (self._active >= self.max_concurrency
+                       or any(self._waiting[higher] for higher, value in self.PRIORITY_ORDER.items()
+                              if value < rank)):
+                    self._condition.wait()
+                self._waiting[name] -= 1
+                self._active += 1
+            except BaseException:
+                self._waiting[name] -= 1
+                self._condition.notify_all()
+                raise
         try:
             with lock:
                 now = time.monotonic()
@@ -41,7 +58,9 @@ class EastmoneyRequestScheduler:
                 time.sleep(delay)
             yield
         finally:
-            self._slots.release()
+            with self._condition:
+                self._active -= 1
+                self._condition.notify_all()
 
 
 def _env_number(name: str, default: float, integer: bool = False):
