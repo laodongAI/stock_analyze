@@ -1,0 +1,161 @@
+<script setup lang="ts">
+/**
+ * KLineChart 10.x 双引擎验证组件。
+ * 仅负责 Canvas K 线绘制；数据仍由父页面统一获取，不在图表内重复访问行情源。
+ */
+import { onMounted, onUnmounted, watch } from "vue";
+import { init, dispose } from "klinecharts";
+
+interface KLinePanelData {
+  times: string[];
+  timestamps?: number[];
+  ohlc: number[][]; // 后端顺序：[open, close, low, high]
+  volume: number[];
+}
+interface KLineBar {
+  timestamp: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+const props = defineProps<{
+  chart?: KLinePanelData;
+  code: string;
+  period: string;
+  dataVersion?: number;
+  renderVersion?: number;
+}>();
+
+let chartInstance: ReturnType<typeof init> | null = null;
+let resizeObserver: ResizeObserver | null = null;
+let pushLatestBar: ((bar: KLineBar) => void) | null = null;
+let disposed = false;
+
+let instanceSeed = 0;
+const containerId = `kline-poc-${++instanceSeed}`;
+
+function toBar(index: number): KLineBar | null {
+  const data = props.chart;
+  const ohlc = data?.ohlc?.[index];
+  const timestamp = data?.timestamps?.[index];
+  if (!data || !Number.isFinite(timestamp) || !Array.isArray(ohlc) || ohlc.length < 4) return null;
+  const [open, close, low, high] = ohlc;
+  if (![open, close, low, high].every(Number.isFinite) || !Number.isFinite(data.volume[index])) return null;
+  return {
+    timestamp: Number(timestamp),
+    open: Number(open),
+    high: Number(high),
+    low: Number(low),
+    close: Number(close),
+    volume: Number(data.volume[index]),
+  };
+}
+
+function allBars(): KLineBar[] {
+  const count = Math.min(
+    props.chart?.timestamps?.length ?? 0,
+    props.chart?.ohlc?.length ?? 0,
+    props.chart?.volume?.length ?? 0,
+  );
+  const bars: KLineBar[] = [];
+  for (let i = 0; i < count; i++) {
+    const bar = toBar(i);
+    if (bar) bars.push(bar);
+  }
+  return bars.sort((a, b) => a.timestamp - b.timestamp)
+    .filter((bar, index, rows) => index === 0 || bar.timestamp > rows[index - 1].timestamp);
+}
+
+function periodConfig(period: string) {
+  if (period === "daily") return { span: 1, type: "day" as const };
+  if (period === "weekly") return { span: 1, type: "week" as const };
+  if (period === "monthly") return { span: 1, type: "month" as const };
+  return { span: Math.max(1, Number(period) || 1), type: "minute" as const };
+}
+
+function configureSymbolAndPeriod() {
+  if (!chartInstance) return;
+  chartInstance.setSymbol({ ticker: props.code, pricePrecision: 3, volumePrecision: 0 });
+  chartInstance.setPeriod(periodConfig(props.period));
+}
+
+function initChart() {
+  if (disposed || chartInstance) return;
+  chartInstance = init(containerId);
+  if (!chartInstance) return;
+  chartInstance.setLocale("zh-CN");
+  chartInstance.setTimezone("Asia/Shanghai");
+  chartInstance.setDataLoader({
+    getBars: ({ type, callback }) => {
+      if (type === "init") {
+        callback(allBars(), { forward: false, backward: false });
+      } else {
+        // 当前后端只提供固定窗口历史；未接入 before/timestamp 分页前，明确告知没有更多历史。
+        callback([], { forward: false, backward: false });
+      }
+    },
+    subscribeBar: ({ callback }) => {
+      pushLatestBar = callback;
+    },
+    unsubscribeBar: () => {
+      pushLatestBar = null;
+    },
+  });
+  configureSymbolAndPeriod();
+
+  // 使用图表原生指标和独立 pane；业务自定义信号、SR/峰谷后续逐项接入 overlay。
+  chartInstance.createIndicator("MA", true);
+  chartInstance.createIndicator("VOL", false);
+  chartInstance.createIndicator("MACD", false);
+  chartInstance.createIndicator("KDJ", false);
+  chartInstance.createIndicator("RSI", false);
+
+  const element = document.getElementById(containerId);
+  if (element && typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(() => {
+      if (!chartInstance) return;
+      requestAnimationFrame(() => chartInstance?.resize());
+    });
+    resizeObserver.observe(element);
+  }
+}
+
+watch(() => [props.code, props.period, props.renderVersion] as const, () => {
+  if (!chartInstance) return;
+  configureSymbolAndPeriod();
+});
+
+watch(() => props.dataVersion, () => {
+  if (!pushLatestBar || !props.chart?.timestamps?.length) return;
+  const latest = toBar(props.chart.timestamps.length - 1);
+  if (latest) pushLatestBar(latest);
+});
+
+onMounted(initChart);
+onUnmounted(() => {
+  disposed = true;
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  pushLatestBar = null;
+  chartInstance = null;
+  dispose(containerId);
+});
+</script>
+
+<template>
+  <div :id="containerId" class="kline-chart-poc" />
+</template>
+
+<style scoped>
+.kline-chart-poc {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 280px;
+  background: #15191f;
+  overflow: hidden;
+}
+</style>
