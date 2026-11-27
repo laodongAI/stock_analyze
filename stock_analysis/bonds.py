@@ -355,7 +355,7 @@ def _index_secid(code: str) -> str:
     return ("1." if code == "000001" else "0.") + code
 
 
-def fetch_index_minute(code: str, period: str = "15") -> pd.DataFrame:
+def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = None) -> pd.DataFrame:
     """指数分钟线（东财），code: 000001 / 399006。按所选周期取数，本地沉淀 + 缺口精确回补。"""
     secid = _index_secid(code)
 
@@ -371,7 +371,7 @@ def fetch_index_minute(code: str, period: str = "15") -> pd.DataFrame:
             return _sina.minute_window("index", ("sh" if code == "000001" else "sz") + code,
                                        int(period), beg, end)
 
-    return accumulate_minute("index", code, period, _window)
+    return accumulate_minute("index", code, period, _window, page_limit=page_limit)
 
 
 def fetch_sector_minute(industry: str, period: str = "1") -> pd.DataFrame:
@@ -987,6 +987,83 @@ def fetch_index_daily(code: str) -> pd.DataFrame:
 
 
 @timed("market.fetch_index_kline")
+def fetch_index_kline_page(code: str, period: str, before: pd.Timestamp | None = None,
+                           limit: int = 500) -> tuple[pd.DataFrame, bool]:
+    """从 SQLite 按时间游标读取指数历史页，不触发网络采集。"""
+    limit = max(1, min(int(limit), 1000))
+    before_text = None
+    if before is not None:
+        stamp = pd.Timestamp(before)
+        before_text = stamp.strftime("%Y-%m-%d") if period in ("daily", "weekly") else stamp.strftime("%Y-%m-%d %H:%M:%S")
+    if period == "daily":
+        rows = store.load_daily_page("index", code, before_text, limit + 1)
+    elif period == "weekly":
+        daily = store.load_daily_page("index", code, before_text, min(5000, (limit + 3) * 7 + 10))
+        rows = resample_weekly(daily) if not daily.empty else daily
+        if before_text and not rows.empty:
+            rows = rows[rows["date"] < pd.Timestamp(before_text)]
+        rows = rows.tail(limit + 1).reset_index(drop=True)
+    elif period in ("1", "5"):
+        rows = store.load_minute_page("index", code, period, before_text, limit + 1)
+    elif period in ("15", "30", "60"):
+        factor = int(period) // 5
+        base = store.load_minute_page("index", code, "5", before_text,
+                                      min(5000, (limit + 3) * factor),
+                                      inclusive=bool(before_text))
+        rows = resample_minute_from5(base, int(period)) if not base.empty else base
+        if before_text and not rows.empty:
+            rows = rows[rows["datetime"] < pd.Timestamp(before_text)]
+        rows = rows.tail(limit + 1).reset_index(drop=True)
+    else:
+        raise ValueError(f"不支持的指数K线周期：{period}")
+    has_more = len(rows) > limit
+    return rows.tail(limit).reset_index(drop=True), has_more
+
+
+def _index_daily_page(code: str, limit: int, before: pd.Timestamp | None = None):
+    """有限同步指数日线，并从 SQLite 读取最近页。"""
+    latest = store.load_daily_page("index", code, limit=1)
+    last_date = latest["date"].max() if not latest.empty else None
+    target = pd.Timestamp(store.last_trading_day())
+    if last_date is None or last_date.date() < target.date():
+        beg = (last_date - pd.Timedelta(days=10)).strftime("%Y%m%d") if last_date is not None else (pd.Timestamp.now() - pd.Timedelta(days=5 * 365)).strftime("%Y%m%d")
+        try:
+            raw = em_kline(_index_secid(code), "101", fq="1", beg=beg, end=pd.Timestamp.now().strftime("%Y%m%d"))
+            daily = normalize_ohlc(raw, "date")
+            if not daily.empty:
+                store.merge_daily("index", code, daily)
+        except Exception as exc:
+            log.info("指数%s日线有限同步失败，使用本地数据：%s", code, exc)
+    before_text = pd.Timestamp(before).strftime("%Y-%m-%d") if before is not None else None
+    return store.load_daily_page("index", code, before_text, limit + 1)
+
+
+def fetch_index_kline_initial_page(code: str, period: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:
+    """指数K线首屏：有限分钟/日线窗口，不返回全历史 DataFrame。"""
+    limit = max(100, min(int(limit), 1000))
+    if period in ("1", "5"):
+        rows = fetch_index_minute(code, period, page_limit=limit + 1)
+    elif period in ("15", "30", "60"):
+        factor = int(period) // 5
+        base = fetch_index_minute(code, "5", page_limit=min(5000, (limit + 2) * factor + factor))
+        rows = resample_minute_from5(base, int(period)) if not base.empty else base
+        rows = rows.tail(limit + 1).reset_index(drop=True)
+    elif period in ("daily", "weekly"):
+        daily_limit = limit + 1 if period == "daily" else min(5000, (limit + 3) * 7 + 10)
+        daily = _index_daily_page(code, daily_limit)
+        rows = daily if period == "daily" else (resample_weekly(daily) if not daily.empty else daily)
+        rows = rows.tail(limit + 1).reset_index(drop=True)
+    else:
+        raise ValueError(f"不支持的指数K线周期：{period}")
+    has_more = len(rows) > limit
+    return rows.tail(limit).reset_index(drop=True), has_more
+
+
+def fetch_index_kline_tail(code: str, period: str, warmup_bars: int = 120) -> pd.DataFrame:
+    """指数最新行情增量入口，只同步和读取有限预热窗口。"""
+    return fetch_index_kline_initial_page(code, period, max(100, warmup_bars))[0]
+
+
 def fetch_index_kline(code: str, period: str) -> pd.DataFrame:
     """指数K线统一入口（累计架构）：分钟由5分钟重采样；daily 走沉淀；weekly 由沉淀日线聚合。"""
     if period in ("15", "30", "60"):
