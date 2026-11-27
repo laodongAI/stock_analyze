@@ -119,7 +119,7 @@ def test_initial_bond_kline_page_uses_bounded_minute_sync(monkeypatch):
 
 
 def test_accumulate_minute_page_mode_never_loads_full_history(monkeypatch):
-    from stock_analysis import data
+    from stock_analysis import data, store
 
     frame = pd.DataFrame({
         "datetime": pd.to_datetime([
@@ -136,12 +136,12 @@ def test_accumulate_minute_page_mode_never_loads_full_history(monkeypatch):
         seen.append((asset, code, period, limit))
         return frame.tail(limit).reset_index(drop=True)
 
-    monkeypatch.setattr(data.store, "load_minute_page", page_loader)
-    monkeypatch.setattr(data.store, "load_minute",
+    monkeypatch.setattr(store, "load_minute_page", page_loader)
+    monkeypatch.setattr(store, "load_minute",
                         lambda *args: (_ for _ in ()).throw(AssertionError("full history read")))
-    monkeypatch.setattr(data.store, "ttl", lambda name, seconds, fn: fn())
+    monkeypatch.setattr(store, "ttl", lambda name, seconds, fn: fn())
     monkeypatch.setattr(data, "_now", lambda: pd.Timestamp("2026-11-27 16:00:00"))
-    monkeypatch.setattr(data.store, "is_trading_time", lambda now: False)
+    monkeypatch.setattr(store, "is_trading_time", lambda now: False)
     monkeypatch.setattr(data, "expected_last_bar",
                         lambda period, now: pd.Timestamp("2026-11-27 15:00:00"))
 
