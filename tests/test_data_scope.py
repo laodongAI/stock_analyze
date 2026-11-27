@@ -24,7 +24,9 @@ def test_effective_scope_excludes_delisted_expired_and_future_bonds(monkeypatch)
 
     scope = data_scope.effective_bond_stock_scope(date(2026, 11, 28))
 
-    assert scope["bond_codes"] == ["110001", "110002"]
+    assert scope["bond_codes"] == ["110001", "110002", "110006"]
+    assert scope["unmapped_bond_codes"] == ["110006"]
+    assert scope["unmapped_bond_count"] == 1
     assert scope["stock_codes"] == ["600000"]
     assert scope["stock_industries"] == {"600000": "银行"}
     assert scope["bond_count"] == 2
