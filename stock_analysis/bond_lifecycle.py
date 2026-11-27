@@ -44,7 +44,7 @@ def _status(value):
     return str(value or "").strip().lower().replace(" ", "_")
 
 
-def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
+def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None, event_feed_complete=False):
     """返回可解释生命周期状态；profile/terms/events 均为已观测数据。"""
     profile = profile or {}
     terms = terms or {}
@@ -95,12 +95,15 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
                        "message": f"条款数据存在赎回相关公告日 {notice.isoformat()}，需核对公告原文"})
         evidence.append("redeem_notice_date")
 
-    if events:
+    if event_feed_complete:
         evidence.append("bond_profile_event_history")
+        if not events:
+            alerts.append({"level": "info", "code": "no_current_events",
+                           "message": "公告事件源已确认覆盖完整，当前未检出有效事件"})
     else:
-        missing.append("交易所公告事件历史（强赎/回售/停复牌/最后交易日）")
-        alerts.append({"level": "review", "code": "event_feed_missing",
-                       "message": "系统没有可用的公告事件历史；空记录不代表没有强赎、回售或停牌风险"})
+        missing.append("交易所公告事件历史完整性（强赎/回售/停复牌/最后交易日）")
+        alerts.append({"level": "review", "code": "event_feed_incomplete",
+                       "message": "公告事件采集尚未声明覆盖完整；即使当前没有事件记录，也不能据此认定无风险"})
 
     for event in events:
         event_type = _status(event.get("event_type"))
@@ -115,9 +118,13 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
         if not event_status:
             alerts.append({"level": "review", "code": "event_status_unknown",
                            "message": f"{label}事件状态未知，需人工核对公告"})
+            if event_type in ("forced_redemption", "redeem", "redemption", "delist", "maturity", "suspension"):
+                blockers.append(f"存在状态未知的{label}关键事件，核验前禁止新增买入")
         elif not active and not inactive:
             alerts.append({"level": "review", "code": "event_status_unrecognized",
                            "message": f"{label}事件状态“{event.get('event_status')}”无法识别，未自动判定"})
+            if event_type in ("forced_redemption", "redeem", "redemption", "delist", "maturity", "suspension"):
+                blockers.append(f"存在状态无法识别的{label}关键事件，核验前禁止新增买入")
 
         if inactive:
             continue
@@ -157,7 +164,7 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
         "as_of": today.isoformat(),
         "status": "blocked" if hard_block else ("review_required" if missing or alerts else "clear"),
         "hard_block": hard_block,
-        "block_buy": hard_block,
+        "block_buy": hard_block or not event_feed_complete,
         "block_sell": bool(sell_blockers),
         "coverage": coverage,
         "evidence_sources": evidence,
@@ -165,6 +172,7 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
         "blockers": unique_blockers,
         "alerts": alerts,
         "event_count": len(events),
+        "event_feed_complete": bool(event_feed_complete),
         "warnings": [
             "规则只依据已观测档案和公告记录；没有事件记录不代表没有风险。",
             "强赎价格触发比例不等于交易所累计交易日条件已满足。",
