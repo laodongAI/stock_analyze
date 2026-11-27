@@ -3,6 +3,7 @@
 import sqlite3
 
 import pandas as pd
+import pytest
 
 from stock_analysis import store
 from stock_analysis.bonds import fetch_bond_kline_page
@@ -93,3 +94,61 @@ def test_intraday_15m_page_merges_legacy_and_resampled_five_minute(monkeypatch):
     assert page.iloc[0]["volume"] == 6
     assert page.iloc[1]["volume"] == 15
     assert has_more is False
+
+
+def test_initial_bond_kline_page_uses_bounded_minute_sync(monkeypatch):
+    from stock_analysis import bonds
+
+    frame = pd.DataFrame({
+        "datetime": pd.date_range("2026-11-27 09:30", periods=101, freq="5min"),
+        "date": pd.to_datetime(["2026-11-27"] * 101),
+        "open": [100.0] * 101, "high": [101.0] * 101, "low": [99.0] * 101,
+        "close": [100.5] * 101, "volume": [10.0] * 101,
+    })
+    calls = []
+    def sync(code, period, page_limit=None):
+        calls.append((code, period, page_limit))
+        return frame.copy()
+
+    monkeypatch.setattr(bonds, "fetch_bond_minute", sync)
+    page, has_more = bonds.fetch_bond_kline_initial_page("118062", "5", 100)
+
+    assert calls == [("118062", "5", 101)]
+    assert len(page) == 100
+    assert has_more is True
+
+
+def test_accumulate_minute_page_mode_never_loads_full_history(monkeypatch):
+    from stock_analysis import data
+
+    frame = pd.DataFrame({
+        "datetime": pd.to_datetime([
+            "2026-11-27 14:40:00", "2026-11-27 14:45:00",
+            "2026-11-27 14:50:00", "2026-11-27 14:55:00",
+            "2026-11-27 15:00:00",
+        ]),
+        "date": pd.to_datetime(["2026-11-27"] * 5),
+        "open": [1.0] * 5, "high": [2.0] * 5, "low": [0.5] * 5,
+        "close": [1.5] * 5, "volume": [10.0] * 5,
+    })
+    seen = []
+    def page_loader(asset, code, period, before=None, limit=501, inclusive=False):
+        seen.append((asset, code, period, limit))
+        return frame.tail(limit).reset_index(drop=True)
+
+    monkeypatch.setattr(data.store, "load_minute_page", page_loader)
+    monkeypatch.setattr(data.store, "load_minute",
+                        lambda *args: (_ for _ in ()).throw(AssertionError("full history read")))
+    monkeypatch.setattr(data.store, "ttl", lambda name, seconds, fn: fn())
+    monkeypatch.setattr(data, "_now", lambda: pd.Timestamp("2026-11-27 16:00:00"))
+    monkeypatch.setattr(data.store, "is_trading_time", lambda now: False)
+    monkeypatch.setattr(data, "expected_last_bar",
+                        lambda period, now: pd.Timestamp("2026-11-27 15:00:00"))
+
+    result = data.accumulate_minute(
+        "bond", "118062", "5", lambda beg, end: pytest.fail("unexpected network sync"),
+        page_limit=3,
+    )
+
+    assert len(result) == 3
+    assert seen == [("bond", "118062", "5", 3)]
