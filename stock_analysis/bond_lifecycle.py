@@ -9,7 +9,7 @@ from datetime import date, datetime, timezone
 
 ACTIVE_STATUSES = {
     "active", "announced", "pending", "in_progress", "effective", "confirmed", "suspended",
-    "已公告", "待实施", "实施中", "已生效", "进行中", "确认",
+    "已公告", "待实施", "实施中", "已生效", "进行中", "确认", "停牌",
 }
 INACTIVE_STATUSES = {
     "completed", "terminated", "cancelled", "canceled", "revoked", "not_redeem",
@@ -50,7 +50,7 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
     terms = terms or {}
     events = events or []
     today = as_of or date.today()
-    alerts, blockers, missing, evidence = [], [], [], []
+    alerts, blockers, sell_blockers, missing, evidence = [], [], [], [], []
 
     status = str(profile.get("status") or "").strip().lower()
     listing = _as_date(profile.get("listing_date"))
@@ -63,11 +63,13 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
     else:
         evidence.append("bond_profile")
         if status == "delisted" or (delist and delist <= today):
-            blockers.extend(["证券档案已标记退市/摘牌，禁止交易"])
+            blockers.append("证券档案已标记退市/摘牌，禁止交易")
+            sell_blockers.append("证券档案已标记退市/摘牌，禁止交易")
         elif status not in ("active", "delisted"):
             missing.append("证券存续状态")
         if listing and listing > today:
             blockers.append(f"证券尚未上市（上市日期 {listing.isoformat()}）")
+            sell_blockers.append(f"证券尚未上市（上市日期 {listing.isoformat()}）")
         elif not listing:
             missing.append("上市日期")
 
@@ -76,6 +78,7 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
         days = (expiry - today).days
         if days < 0:
             blockers.append(f"已超过债券到期日 {expiry.isoformat()}，需核实兑付/摘牌状态")
+            sell_blockers.append(f"已超过债券到期日 {expiry.isoformat()}，需核实兑付/摘牌状态")
         elif days <= 30:
             alerts.append({"level": "critical", "code": "maturity_30d",
                            "message": f"距离到期仅 {days} 天（{expiry.isoformat()}）"})
@@ -134,13 +137,16 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
                 blockers.append(f"{label}事件进入最后交易/生效日期 {when.isoformat()}；禁止新增买入")
             elif when and when < today:
                 blockers.append(f"{label}最后交易/生效日期 {when.isoformat()} 已过，禁止继续交易")
+                sell_blockers.append(f"{label}最后交易/生效日期 {when.isoformat()} 已过，禁止继续交易")
             else:
                 alerts.append({"level": "high", "code": "redemption_event",
                                "message": f"存在{label}事件记录，日期或状态需核验"})
         if event_type in ("delist", "maturity") and active:
             blockers.append(f"存在有效的{label}事件，禁止交易")
+            sell_blockers.append(f"存在有效的{label}事件，禁止交易")
         if event_type == "suspension" and active:
             blockers.append("存在有效停牌事件，禁止下单")
+            sell_blockers.append("存在有效停牌事件，禁止下单")
         if event_type == "resale" and active:
             when = effective or last_trade or redemption
             alerts.append({"level": "high", "code": "resale_event",
@@ -160,10 +166,7 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None):
         "status": "blocked" if hard_block else ("review_required" if missing or alerts else "clear"),
         "hard_block": hard_block,
         "block_buy": hard_block,
-        "block_sell": hard_block and any(
-            "退市" in item or "摘牌" in item or "到期日" in item or "停牌" in item or "禁止交易" in item or "最后交易/生效日期" in item or "日期" in item
-            for item in unique_blockers
-        ),
+        "block_sell": bool(sell_blockers),
         "coverage": coverage,
         "evidence_sources": evidence,
         "missing_fields": missing,
