@@ -39,6 +39,11 @@ const brokerPending = ref<{ as_of: string | null; stale_seconds: number | null;
     status: string; ts: string; age_minutes: number | null; frozen: number }[] } | null>(null);
 const brokerSyncLog = ref<{ ts: string; kind: string; ok: boolean; msg: string }[]>([]);
 const brokerSyncError = ref("");
+const dataScope = ref<{
+  as_of: string; active_bond_count: number; underlying_stock_count: number;
+  mapped_stock_count: number; unmapped_stock_count: number; unmapped_stock_codes: string[];
+  sector_count: number; sector_names: string[];
+} | null>(null);
 
 async function pingFeeds() {
   pinging.value = true;
@@ -75,6 +80,7 @@ async function loadDashboard() {
     apiGet<typeof brokerDeals.value>("/api/em/deals?limit=50"),
     apiGet<NonNullable<typeof brokerPending>>("/api/em/pending-orders"),
     apiGet<typeof brokerSyncLog.value>("/api/em/sync-log?limit=20"),
+    apiGet<NonNullable<typeof dataScope>>("/api/ops/data-scope"),
   ]);
   if (results[0].status === "fulfilled") tradeStatus.value = results[0].value;
   if (results[1].status === "fulfilled") {
@@ -95,6 +101,7 @@ async function loadDashboard() {
     brokerSyncError.value = "券商委托/成交同步状态不可读取，不能将空列表视为无在途委托";
   }
   if (results[8].status === "fulfilled") brokerSyncLog.value = results[8].value || [];
+  if (results[9].status === "fulfilled") dataScope.value = results[9].value;
 }
 
 const stalePositions = () => positions.value.filter(p =>
@@ -288,6 +295,21 @@ onMounted(() => {
     <el-table-column prop="last_ms" label="最近(ms)" width="90" />
     <el-table-column prop="errors" label="错误" width="70" />
   </el-table>
+
+  <h3>可转债关联数据采集范围</h3>
+  <el-card shadow="never" style="margin-bottom:10px">
+    <div v-if="dataScope" style="display:flex; gap:16px; flex-wrap:wrap">
+      <span>有效可转债 {{ dataScope.active_bond_count }} 只</span>
+      <span>关联正股 {{ dataScope.underlying_stock_count }} 只</span>
+      <span>行业已映射 {{ dataScope.mapped_stock_count }} 只</span>
+      <span>关联板块 {{ dataScope.sector_count }} 个</span>
+      <span>未映射 {{ dataScope.unmapped_stock_count }} 只</span>
+      <span>统计日期 {{ dataScope.as_of }}</span>
+    </div>
+    <div v-else class="hint">数据范围暂不可读取</div>
+    <el-alert v-if="dataScope?.unmapped_stock_count" type="warning" :closable="false"
+      :title="'以下关联正股缺少行业映射：' + dataScope.unmapped_stock_codes.join('、')" style="margin-top:8px" />
+  </el-card>
 
   <h3>数据采集接口健康</h3>
   <el-alert type="info" :closable="false" style="margin-bottom:6px"
