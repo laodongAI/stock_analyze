@@ -4,7 +4,7 @@ from fastapi import APIRouter, Body, Query, Request
 
 from ..responses import err
 from stock_analysis import docstore, ops, store, indicator_cache, incremental_indicators, market_sync, performance
-from stock_analysis import data_audit
+from stock_analysis import data_audit, bond_announcements
 from stock_analysis.log import get_logger
 
 log = get_logger("api.ops")
@@ -219,3 +219,23 @@ def data_backfill_status():
 @bp.post("/api/data/backfill/stop")
 def data_backfill_stop():
     return data_audit.stop_backfill()
+
+
+@bp.get("/api/data/announcements/status")
+def announcement_status():
+    """发行人公告采集覆盖与待复核数量。"""
+    try:
+        return {"ok": True, **bond_announcements.announcement_sync_status()}
+    except Exception as exc:
+        log.exception("读取公告采集状态失败")
+        return err(str(exc))
+
+
+@bp.get("/api/data/announcements/review-queue")
+def announcement_review_queue(limit: int = Query(default=100)):
+    """只读公告待复核列表；确认/入库生命周期事件需单独审核流程。"""
+    try:
+        return {"ok": True, "items": bond_announcements.list_review_queue(limit)}
+    except Exception as exc:
+        log.exception("读取公告复核队列失败")
+        return err(str(exc))

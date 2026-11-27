@@ -16,6 +16,23 @@ interface Cat {
 }
 const audit = ref<{ categories: Cat[]; audited_at: string; trading_today: boolean } | null>(null);
 const loading = ref(false);
+interface AnnouncementStatus {
+  bonds_tracked: number; transport_complete_bonds: number;
+  semantic_complete_bonds: number; bonds_with_errors: number;
+  last_success_at: string | null; review_queue: Record<string, number>;
+  live_buy_gate: string;
+}
+const announcementStatus = ref<AnnouncementStatus | null>(null);
+const announcementItems = ref<{ bond_code: string; notice_date: string | null;
+  title: string; article_url: string | null; event_type: string | null }[]>([]);
+async function loadAnnouncements() {
+  try {
+    announcementStatus.value = await apiGet<AnnouncementStatus>("/api/data/announcements/status");
+    const queue = await apiGet<{ items: typeof announcementItems.value }>(
+      "/api/data/announcements/review-queue?limit=8");
+    announcementItems.value = queue.items || [];
+  } catch { /* 新服务启动前允许审计页面正常展示 */ }
+}
 const job = ref<{ running: boolean; key: string | null; done: number; total: number;
                    ok: number; fail: number; current: string; errors: string[];
                    started_at: string | null; finished_at: string | null;
@@ -29,6 +46,7 @@ async function loadAudit() {
     ElMessage.error((e as Error).message);
   }
   loading.value = false;
+  loadAnnouncements();
 }
 
 async function loadJob() {
@@ -66,6 +84,7 @@ const progress = computed(() =>
 
 onMounted(() => {
   loadAudit();
+  loadAnnouncements();
   loadJob();
   usePolling(() => { loadJob(); }, 2000).start();
   usePolling(() => { if (!job.value?.running) loadAudit(); }, 10000).start();
@@ -97,6 +116,32 @@ onMounted(() => {
       <div v-if="job.errors?.length" class="err" style="margin-top:6px">
         失败示例：{{ job.errors.slice(0, 3).join("；") }}
       </div>
+    </el-card>
+
+    <el-card v-if="announcementStatus" shadow="never" style="margin-bottom:12px">
+      <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:center">
+        <b>发行人公告采集</b>
+        <span>已跟踪 {{ announcementStatus.bonds_tracked }} 只</span>
+        <span>分页传输完整 {{ announcementStatus.transport_complete_bonds }} 只</span>
+        <span>语义完整 {{ announcementStatus.semantic_complete_bonds }} 只</span>
+        <span>采集异常 {{ announcementStatus.bonds_with_errors }} 只</span>
+        <span>待复核 {{ announcementStatus.review_queue?.pending || 0 }} 条</span>
+        <span class="hint">最近成功 {{ announcementStatus.last_success_at || "-" }}</span>
+      </div>
+      <el-alert type="warning" :closable="false" show-icon
+        :title="announcementStatus.live_buy_gate" style="margin-top:8px" />
+      <el-table v-if="announcementItems.length" :data="announcementItems" size="small"
+                style="margin-top:8px" max-height="220">
+        <el-table-column prop="bond_code" label="转债" width="90" />
+        <el-table-column prop="notice_date" label="公告日期" width="110" />
+        <el-table-column prop="title" label="待复核公告" min-width="300" show-overflow-tooltip />
+        <el-table-column label="原文" width="70">
+          <template #default="{ row }">
+            <a v-if="row.article_url" :href="row.article_url" target="_blank" rel="noopener">查看</a>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+      </el-table>
     </el-card>
 
     <el-card shadow="never">

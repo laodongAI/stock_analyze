@@ -325,3 +325,18 @@ def stop_sync_thread(timeout: float = 10.0) -> bool:
     if stopped:
         _thread = None
     return stopped
+
+ 
+def list_review_queue(limit: int = 100) -> list[dict]:
+    """返回低置信度待复核公告，保留原始链接供人工打开核验。"""
+    ensure_schema()
+    limit = max(1, min(int(limit), 500))
+    rows = store.connect().execute("""
+      SELECT bond_code,issuer_stock_code,announcement_id,notice_date,title,
+             article_url,event_type,classification_confidence
+      FROM bond_announcements WHERE review_status='pending'
+      ORDER BY notice_date DESC,first_seen_at DESC LIMIT ?
+    """, (limit,)).fetchall()
+    return [{"bond_code": r[0], "issuer_stock_code": r[1], "announcement_id": r[2],
+             "notice_date": r[3], "title": r[4], "article_url": r[5],
+             "event_type": r[6], "confidence": r[7]} for r in rows]
