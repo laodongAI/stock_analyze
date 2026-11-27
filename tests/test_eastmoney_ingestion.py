@@ -117,7 +117,7 @@ def test_scheduler_prioritizes_critical_over_bulk_waiters():
         with scheduler.request(source_guard.EAST_HIS, "normal"):
             entered.append("first")
             first_inside.set()
-            release_first.wait(2)
+            release_first.wait(5)
 
     def bulk():
         with scheduler.request(source_guard.EAST_HIS, "bulk"):
@@ -132,18 +132,25 @@ def test_scheduler_prioritizes_critical_over_bulk_waiters():
     assert first_inside.wait(1)
     t_bulk = threading.Thread(target=bulk)
     t_bulk.start()
-    deadline = __import__("time").monotonic() + 1
-    while __import__("time").monotonic() < deadline:
+    import time
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
         with scheduler._condition:
             if scheduler._waiting["bulk"]:
                 break
+        time.sleep(0.001)
+    with scheduler._condition:
+        assert scheduler._waiting["bulk"] == 1
     t_critical = threading.Thread(target=critical)
     t_critical.start()
-    deadline = __import__("time").monotonic() + 1
-    while __import__("time").monotonic() < deadline:
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
         with scheduler._condition:
             if scheduler._waiting["critical"]:
                 break
+        time.sleep(0.001)
+    with scheduler._condition:
+        assert scheduler._waiting["critical"] == 1
     release_first.set()
     for thread in (t_first, t_critical, t_bulk):
         thread.join(2)
