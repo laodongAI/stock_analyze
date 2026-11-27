@@ -310,3 +310,97 @@ def test_read_endpoints_shape(path):
     assert isinstance(body, (dict, list))
     if isinstance(body, dict) and body.get("ok") is False:
         assert "error" in body, f"{path} 错误响应缺 error 字段"
+
+
+def _pagination_fixture_frame(start, count, column):
+    stamps = pd.date_range(start, periods=count, freq="5min" if column == "datetime" else "B")
+    frame = pd.DataFrame({
+        column: stamps,
+        "open": [100.0] * count, "high": [101.0] * count,
+        "low": [99.0] * count, "close": [100.5] * count,
+        "volume": [10.0] * count,
+    })
+    if column == "datetime":
+        frame["date"] = frame[column].dt.normalize()
+    return frame
+
+
+def _stub_chart_payload(monkeypatch, quotes_module):
+    def payload(frame, **kwargs):
+        count = len(frame)
+        return {
+            "times": list(range(count)), "timestamps": list(range(count)),
+            "ohlc": [[100.0, 101.0, 99.0, 100.5] for _ in range(count)],
+            "volume": [10.0] * count, "rsi": [50.0] * count, "vwap": [100.0] * count,
+            "macd": {"dif": [0.0] * count, "dea": [0.0] * count, "hist": [0.0] * count},
+            "kdj": {"k": [50.0] * count, "d": [50.0] * count, "j": [50.0] * count},
+            "ma": {"ma5": [100.0] * count, "ma10": [100.0] * count, "ma20": [100.0] * count},
+            "marks": [{"i": i, "type": "test", "text": "x"} for i in range(count)],
+        }
+    monkeypatch.setattr(quotes_module, "chart_payload", payload)
+
+
+@pytest.mark.parametrize("kind,code", [("stock", "600000"), ("sh", "000001"), ("cyb", "399006")])
+@pytest.mark.parametrize("period", ["1", "5", "15", "30", "60", "daily", "weekly"])
+def test_stock_index_history_api_excludes_indicator_warmup_from_page(monkeypatch, kind, code, period):
+    """正股/指数历史接口各周期返回有限页，指标预热Bar不得泄漏到页面。"""
+    from server.routers import quotes as q
+    from stock_analysis import bonds, data
+
+    _stub_chart_payload(monkeypatch, q)
+    column = "date" if period in ("daily", "weekly") else "datetime"
+    page = _pagination_fixture_frame("2026-11-02" if column == "date" else "2026-11-27 10:00", 100, column)
+    warmup = _pagination_fixture_frame("2026-10-20" if column == "date" else "2026-11-27 08:00", 2, column)
+    calls = []
+
+    def loader(symbol, selected_period, before=None, limit=500):
+        calls.append((symbol, selected_period, limit))
+        return (warmup.copy(), False) if limit == 60 else (page.copy(), True)
+
+    if kind == "stock":
+        monkeypatch.setattr(data, "fetch_stock_kline_page", loader)
+    else:
+        monkeypatch.setattr(bonds, "fetch_index_kline_page", loader)
+
+    response = client.get(
+        f"/api/chart/{kind}/{code}/kline/history?period={period}&limit=100",
+        headers=_auth(),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["count"] == 100 and body["has_more"] is True
+    assert body["warmup_bars"] == 2
+    assert len(body["chart"]["times"]) == 100
+    assert body["chart"]["times"][0] == 2
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("period", ["1", "5", "15", "30", "60", "daily", "weekly"])
+def test_bond_history_api_excludes_indicator_warmup_from_page(monkeypatch, period):
+    """转债历史接口所有周期只返回请求页；预热数据只参与指标计算。"""
+    from server.routers import quotes as q
+    from stock_analysis import bonds
+
+    _stub_chart_payload(monkeypatch, q)
+    column = "date" if period in ("daily", "weekly") else "datetime"
+    page = _pagination_fixture_frame("2026-11-02" if column == "date" else "2026-11-27 10:00", 100, column)
+    warmup = _pagination_fixture_frame("2026-10-20" if column == "date" else "2026-11-27 08:00", 2, column)
+    calls = []
+
+    def loader(code, selected_period, before=None, limit=500):
+        calls.append((code, selected_period, limit))
+        return (warmup.copy(), False) if limit == 60 else (page.copy(), True)
+
+    monkeypatch.setattr(bonds, "fetch_bond_kline_page", loader)
+    response = client.get(
+        f"/api/bond/118062/kline/history?period={period}&limit=100",
+        headers=_auth(),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["count"] == 100 and body["has_more"] is True
+    assert body["warmup_bars"] == 2
+    assert len(body["bars"]) == 100
+    assert len(body["chart"]["times"]) == 100
+    assert body["chart"]["times"][0] == 2
+    assert len(calls) == 2
