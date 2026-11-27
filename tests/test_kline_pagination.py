@@ -1,0 +1,95 @@
+# -*- coding: utf-8 -*-
+"""K线数据库 keyset 分页与周期聚合测试。"""
+import sqlite3
+
+import pandas as pd
+
+from stock_analysis import store
+from stock_analysis.bonds import fetch_bond_kline_page
+
+
+def test_minute_page_uses_primary_key_cursor_and_returns_only_requested_window():
+    previous = getattr(store._local, "conn", None)
+    conn = sqlite3.connect(":memory:")
+    store._local.conn = conn
+    try:
+        conn.execute("""
+            CREATE TABLE minute_bar(
+              asset TEXT, code TEXT, period TEXT, dt TEXT,
+              open REAL, high REAL, low REAL, close REAL, volume REAL,
+              volume_source TEXT, volume_unit TEXT, volume_mode TEXT, volume_period TEXT,
+              PRIMARY KEY(asset,code,period,dt))
+        """)
+        rows = [
+            ("bond", "118062", "5", f"2026-11-27 09:{minute:02d}:00",
+             100, 101, 99, 100.5, 10, "eastmoney_push2his", "手", "per_bar", "5")
+            for minute in range(30, 60, 5)
+        ]
+        conn.executemany("INSERT INTO minute_bar VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        page = store.load_minute_page("bond", "118062", "5",
+                                      "2026-11-27 09:55:00", limit=3)
+        assert len(page) == 3
+        assert page["datetime"].dt.strftime("%H:%M").tolist() == ["09:40", "09:45", "09:50"]
+        plan = conn.execute(
+            "EXPLAIN QUERY PLAN SELECT dt FROM minute_bar "
+            "WHERE asset=? AND code=? AND period=? AND dt<? ORDER BY dt DESC LIMIT ?",
+            ("bond", "118062", "5", "2026-11-27 09:55:00", 3)
+        ).fetchall()
+        assert any("PRIMARY KEY" in str(row).upper() or "SQLITE_AUTOINDEX" in str(row).upper()
+                   for row in plan)
+    finally:
+        conn.close()
+        if previous is None:
+            try:
+                del store._local.conn
+            except AttributeError:
+                pass
+        else:
+            store._local.conn = previous
+
+
+def test_daily_page_uses_cursor_and_limit(monkeypatch):
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25"]),
+        "open": [1, 2, 3, 4], "high": [2, 3, 4, 5], "low": [0, 1, 2, 3],
+        "close": [1.5, 2.5, 3.5, 4.5], "volume": [10, 20, 30, 40],
+    })
+    calls = []
+    def load(asset, code, before, limit):
+        calls.append((asset, code, before, limit))
+        return frame[frame["date"] < pd.Timestamp(before)].tail(limit).reset_index(drop=True)
+    monkeypatch.setattr(store, "load_daily_page", load)
+    page, has_more = fetch_bond_kline_page("118062", "daily",
+                                           pd.Timestamp("2026-11-25"), 2)
+    assert calls[0] == ("bond", "118062", "2026-11-25", 3)
+    assert page["date"].dt.strftime("%Y-%m-%d").tolist() == ["2026-11-20", "2026-11-23"]
+    assert has_more is False
+
+
+def test_intraday_15m_page_merges_legacy_and_resampled_five_minute(monkeypatch):
+    base = pd.DataFrame({
+        "datetime": pd.to_datetime([
+            "2026-11-27 09:35:00", "2026-11-27 09:40:00", "2026-11-27 09:45:00",
+            "2026-11-27 09:50:00", "2026-11-27 09:55:00", "2026-11-27 10:00:00",
+        ]),
+        "open": [100, 101, 102, 103, 104, 105],
+        "high": [101, 102, 103, 104, 105, 106],
+        "low": [99, 100, 101, 102, 103, 104],
+        "close": [100.5, 101.5, 102.5, 103.5, 104.5, 105.5],
+        "volume": [1, 2, 3, 4, 5, 6],
+        "date": pd.to_datetime(["2026-11-27"] * 6),
+    })
+    legacy = base.iloc[0:0].copy()
+    calls = []
+    def load(asset, code, period, before, limit, inclusive=False):
+        calls.append((period, before, limit, inclusive))
+        return base.copy() if period == "5" else legacy.copy()
+    monkeypatch.setattr(store, "load_minute_page", load)
+    page, has_more = fetch_bond_kline_page(
+        "118062", "15", pd.Timestamp("2026-11-27 10:01:00"), 10)
+    assert calls[0][0] == "15"
+    assert calls[1][0] == "5" and calls[1][3] is True
+    assert page["datetime"].dt.strftime("%H:%M").tolist() == ["09:45", "10:00"]
+    assert page.iloc[0]["volume"] == 6
+    assert page.iloc[1]["volume"] == 15
+    assert has_more is False
