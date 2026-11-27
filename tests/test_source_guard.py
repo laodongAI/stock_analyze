@@ -170,6 +170,12 @@ def test_explicit_http_throttle_recovers_at_slow_rate(clock):
     assert guard.status()[HIS]["rate_cap"] == guard.RECOVERY_START_RATE
 
 
+
+def test_explicit_retry_after_is_not_shortened(clock):
+    guard.block_source(HIS, 3600, "HTTP 429 Retry-After")
+    assert guard.remaining(HIS) == pytest.approx(3600.0)
+
+
 def test_failed_probe_escalates_through_ladder_and_caps(clock):
     trip(clock)
     for rung, cooldown in enumerate(LADDER, start=1):
