@@ -758,7 +758,7 @@ class TradeManager:
         quote_age = comparison_last_ok_age()
         return {"price": price, "num": est, "amount": amount, "fee": fee,
                 "ratio": ratio, "basis": basis,
-                "quote_age_seconds": quote_age,
+                "source_age_seconds": quote_age,
                 "max_quote_age_seconds": int(config_get("max_quote_age_seconds",
                                                        DEFAULT_MAX_QUOTE_AGE_SECONDS)),
                 "max_slippage_pct": float(config_get("max_slippage_pct", DEFAULT_MAX_SLIPPAGE))}
@@ -832,7 +832,7 @@ class TradeManager:
                 if quote_age is None or quote_age > max_quote_age:
                     age_text = "未知" if quote_age is None else f"{quote_age:.1f}秒"
                     raise ValueError(
-                        f"行情已过期或不可确认（最近真实行情 {age_text}，允许最大 "
+                        f"行情已过期或不可确认（行情源最近成功 {age_text}，允许最大 "
                         f"{max_quote_age}秒），为避免使用陈旧价格，已阻止实盘下单")
             self._last_order[key] = time.time()
         name = self._bond_name(code)
