@@ -183,7 +183,8 @@ def http_get(url: str, params: dict | None = None, headers: dict | None = None,
                       _redact_url(url), _redact_mapping(params) if params else "-",
                       (time.time() - start) * 1000, exc)
         raise
-    _log_response(r, (time.time() - start) * 1000, _safe_text(r))
+    if _logging_enabled():
+        _log_response(r, (time.time() - start) * 1000, _safe_text(r))
     return r
 
 
