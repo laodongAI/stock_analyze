@@ -231,12 +231,13 @@ const fusionResult = ref<FusionResult | null>(null);
 const fusionTrend = ref<string[]>(["ma20_above", "ma20_rising"]);
 const fusionMomentum = ref<string[]>(["macd_turn_up", "kdj_turn_up"]);
 const fusionVolume = ref<string[]>(["volume_surge"]);
+const fusionVwap = ref<string[]>([]);
 const fusionStock = ref<string[]>(["stock_bond_aligned_up", "bond_outperforming_stock_while_stock_rising"]);
 const fusionVolatility = ref<string[]>(["range_expand"]);
 const fusionPriceAction = ref<string[]>([]);
-const fusionModes = ref<Record<string, "all" | "any">>({ trend: "all", momentum: "any", volume: "any", volatility: "any", price_action: "any", stock_linkage: "any" });
+const fusionModes = ref<Record<string, "all" | "any">>({ trend: "all", momentum: "any", volume: "any", vwap: "any", volatility: "any", price_action: "any", stock_linkage: "any" });
 const fusionRequired = ref<string[]>(["trend", "momentum"]);
-const fusionWeights = ref<Record<string, number>>({ trend: 1, momentum: 1, volume: 1, volatility: 1, price_action: 1, stock_linkage: 1 });
+const fusionWeights = ref<Record<string, number>>({ trend: 1, momentum: 1, volume: 1, vwap: 1, volatility: 1, price_action: 1, stock_linkage: 1 });
 const fusionMinScore = ref(0.5);
 const fusionScoreScope = ref<"optional_dimensions" | "all_dimensions">("optional_dimensions");
 const fusionExitMode = ref<"all" | "any">("any");
@@ -244,7 +245,8 @@ const fusionExitConditions = ref<string[]>(["macd_bear", "ma20_falling"]);
 const fusionNormalizedWeights = computed<Record<string, number>>(() => {
   const conditions: Record<string, string[]> = {
     trend: fusionTrend.value, momentum: fusionMomentum.value, volume: fusionVolume.value,
-    volatility: fusionVolatility.value, price_action: fusionPriceAction.value, stock_linkage: fusionStock.value,
+    volatility: fusionVolatility.value, vwap: fusionVwap.value,
+    price_action: fusionPriceAction.value, stock_linkage: fusionStock.value,
   };
   const scoring = Object.keys(conditions).filter(key => conditions[key].length
     && (fusionScoreScope.value === "all_dimensions" || !fusionRequired.value.includes(key)));
@@ -256,7 +258,7 @@ const fusionNormalizedWeights = computed<Record<string, number>>(() => {
 const fusionLogicPreview = computed(() => {
   const names: Record<string, string> = {
     trend: "趋势", momentum: "动量", stock_linkage: "正股联动",
-    volume: "成交量", volatility: "波动", price_action: "价格行为",
+    volume: "成交量", vwap: "VWAP", volatility: "波动", price_action: "价格行为",
   };
   const required = fusionRequired.value.map(key => names[key]).filter(Boolean);
   const scored = Object.keys(fusionNormalizedWeights.value).map(key =>
@@ -270,7 +272,7 @@ const fusionMaxHold = ref(12);
 const fusionStopLoss = ref(2);
 const fusionTakeProfit = ref(3);
 const fusionStrategyName = ref("趋势动量正股共振");
-const fusionStrategyDescription = ref("趋势与动量作为必选硬条件；正股联动、成交量、波动和价格行为参与可选维度加权评分");
+const fusionStrategyDescription = ref("趋势与动量作为必选硬条件；VWAP回踩、正股联动、成交量、波动和价格行为参与可选维度加权评分");
 const savedFusionStrategies = ref<SavedFusionStrategy[]>([]);
 const selectedFusionStrategyId = ref("");
 const fusionPortfolioCodes = ref<string[]>([]);
@@ -599,8 +601,9 @@ async function runStrategy() {
 function currentFusionConfig() {
   const candidates: Record<string, string[]> = {
     trend: fusionTrend.value, momentum: fusionMomentum.value,
-    volume: fusionVolume.value, volatility: fusionVolatility.value,
-    price_action: fusionPriceAction.value, stock_linkage: fusionStock.value,
+    volume: fusionVolume.value, vwap: fusionVwap.value,
+    volatility: fusionVolatility.value, price_action: fusionPriceAction.value,
+    stock_linkage: fusionStock.value,
   };
   const dimensions: Record<string, unknown> = {};
   const weights: Record<string, number> = {};
@@ -659,6 +662,7 @@ async function loadSelectedFusionDefinition() {
     fusionMomentum.value = conditions("momentum");
     fusionStock.value = conditions("stock_linkage");
     fusionVolume.value = conditions("volume");
+    fusionVwap.value = conditions("vwap");
     fusionVolatility.value = conditions("volatility");
     fusionPriceAction.value = conditions("price_action");
     fusionRequired.value = Array.isArray(config.required_dimensions) ? config.required_dimensions : Object.keys(config.dimensions || {});
@@ -1520,6 +1524,22 @@ onMounted(async () => {
           </el-col>
           <el-col :xs="24" :md="8">
             <el-card shadow="never" class="dimension-card">
+              <template #header>日内 VWAP 维度 <el-tag v-if="fusionRequired.includes('vwap')" type="success">必选</el-tag><el-tag v-else>可选评分</el-tag></template>
+              <el-checkbox-group v-model="fusionVwap">
+                <el-checkbox label="vwap_above">价格站上日内 VWAP</el-checkbox>
+                <el-checkbox label="vwap_reclaim">回踩后重新收复 VWAP</el-checkbox>
+                <el-checkbox label="vwap_pullback">VWAP 回踩确认</el-checkbox>
+                <el-checkbox label="vwap_slope_up">VWAP 斜率向上</el-checkbox>
+              </el-checkbox-group>
+              <div class="dimension-options">
+                <el-select v-model="fusionModes.vwap" size="small"><el-option label="全部满足 AND" value="all"/><el-option label="满足任一 OR" value="any"/></el-select>
+                <el-input-number v-model="fusionWeights.vwap" :min="0" :max="100" :step="0.1" size="small"/>
+              </div>
+              <el-text type="info" size="small">按交易日重置；适合趋势行情回踩，不建议在单边下跌中单独使用。</el-text>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :md="8">
+            <el-card shadow="never" class="dimension-card">
               <template #header>波动维度 <el-tag v-if="fusionRequired.includes('volatility')" type="success">必选</el-tag><el-tag v-else>可选评分</el-tag></template>
               <el-checkbox-group v-model="fusionVolatility"><el-checkbox label="range_expand">振幅扩张</el-checkbox></el-checkbox-group>
               <div class="dimension-options"><el-select v-model="fusionModes.volatility" size="small"><el-option label="AND" value="all"/><el-option label="OR" value="any"/></el-select><el-input-number v-model="fusionWeights.volatility" :min="0" :max="100" :step="0.1" size="small"/></div>
@@ -1534,7 +1554,7 @@ onMounted(async () => {
           </el-col>
         </el-row>
         <div class="fusion-logic-panel">
-          <div><strong>必选硬条件</strong><el-checkbox-group v-model="fusionRequired"><el-checkbox label="trend">趋势</el-checkbox><el-checkbox label="momentum">动量</el-checkbox><el-checkbox label="stock_linkage">正股</el-checkbox><el-checkbox label="volume">成交量</el-checkbox><el-checkbox label="volatility">波动</el-checkbox><el-checkbox label="price_action">价格行为</el-checkbox></el-checkbox-group></div>
+          <div><strong>必选硬条件</strong><el-checkbox-group v-model="fusionRequired"><el-checkbox label="trend">趋势</el-checkbox><el-checkbox label="momentum">动量</el-checkbox><el-checkbox label="vwap">VWAP</el-checkbox><el-checkbox label="stock_linkage">正股</el-checkbox><el-checkbox label="volume">成交量</el-checkbox><el-checkbox label="volatility">波动</el-checkbox><el-checkbox label="price_action">价格行为</el-checkbox></el-checkbox-group></div>
           <div class="fusion-toolbar">
             <span>评分范围</span><el-select v-model="fusionScoreScope" style="width:190px"><el-option label="仅可选维度评分" value="optional_dimensions"/><el-option label="全部配置维度评分" value="all_dimensions"/></el-select>
             <span>最低评分</span><el-slider v-model="fusionMinScore" :min="0" :max="1" :step="0.05" style="width:180px"/>
