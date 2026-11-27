@@ -746,6 +746,47 @@ def quad_tail(code: str = "", period: str = "15"):
     return {"info": info, "charts": tails, "trading": store.is_trading_time()}
 
 
+@bp.get("/api/bond/{code}/kline/history")
+def bond_kline_history(code: str, period: str = "15",
+                       before: int = Query(default=0, ge=0),
+                       limit: int = Query(default=500, ge=100, le=1000)):
+    """K线历史分页：按当前可见最早Bar的Unix毫秒时间戳向前取一页。"""
+    ve = code_error(code)
+    if ve:
+        return err(ve)
+    if period not in QUAD_PERIODS:
+        return err(f"不支持的周期 {period}")
+    try:
+        from stock_analysis.bonds import fetch_bond_kline
+        df = fetch_bond_kline(code, period)
+        if df is None or df.empty:
+            return {"bars": [], "has_more": False, "next_before": None}
+        time_col = "datetime" if "datetime" in df.columns else "date"
+        older = df
+        if before:
+            boundary = pd.to_datetime(before, unit="ms", utc=True).tz_convert(
+                "Asia/Shanghai").tz_localize(None)
+            older = df[df[time_col] < boundary]
+        has_more = len(older) > limit
+        page = older.tail(limit)
+        bars = []
+        for _, row in page.iterrows():
+            ts = pd.Timestamp(row[time_col])
+            ts = ts.tz_localize("Asia/Shanghai") if ts.tzinfo is None else ts.tz_convert("Asia/Shanghai")
+            bars.append({
+                "timestamp": int(ts.timestamp() * 1000),
+                "open": float(row["open"]), "high": float(row["high"]),
+                "low": float(row["low"]), "close": float(row["close"]),
+                "volume": float(row["volume"]) if pd.notna(row["volume"]) else 0.0,
+            })
+        return {"bars": bars, "has_more": has_more,
+                "next_before": bars[0]["timestamp"] if bars else None,
+                "count": len(bars)}
+    except Exception as exc:
+        log.exception("读取转债 %s %s K线历史分页失败", code, period)
+        return err(f"K线历史分页读取失败：{str(exc)[:160]}", 500)
+
+
 @bp.get("/api/bond/{code}/profile-history")
 def bond_profile_history(code: str, as_of_date: str = Query(default="")):
     """档案实际观测版本与历史时点查询；无证据时不回退当前值。"""
