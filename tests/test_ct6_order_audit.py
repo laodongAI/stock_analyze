@@ -41,7 +41,7 @@ class TestLiveOrderFailureAudit:
             ensure_connected=lambda: None,
             place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
                                                    "dialog_text": ""},
-            verify_order=lambda side, code: ("unverified", "委托读回失败"),
+            verify_order=lambda side, code, **kwargs: ("unverified", "委托读回失败"),
         )
         r = trade_manager.place_order("buy", CODE, "1/4")
         assert r["ok"] is False
@@ -56,7 +56,7 @@ class TestLiveOrderFailureAudit:
             ensure_connected=lambda: None,
             place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
                                                    "dialog_text": ""},
-            verify_order=lambda side, code: ("confirmed", "已读到客户端委托"),
+            verify_order=lambda side, code, **kwargs: ("confirmed", "已读到客户端委托"),
         )
         r = trade_manager.place_order("buy", CODE, "1/4")
         assert r["ok"] is True
@@ -70,7 +70,7 @@ class TestLiveOrderFailureAudit:
             ensure_connected=lambda: None,
             place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
                                                    "dialog_text": ""},
-            verify_order=lambda side, code: ("failed", "客户端返回废单"),
+            verify_order=lambda side, code, **kwargs: ("failed", "客户端返回废单"),
         )
         with pytest.raises(RuntimeError, match="废单|拒绝"):
             trade_manager.place_order("buy", CODE, "1/4")
