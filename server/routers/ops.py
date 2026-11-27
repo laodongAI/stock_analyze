@@ -113,6 +113,32 @@ def datafeeds():
     return {"ok": True, "feeds": feeds}
 
 
+@bp.post("/api/ops/data-scope/sync")
+def sync_data_scope():
+    """刷新可转债档案，再按有效转债关联范围同步正股行业；不扫描全市场成分股。"""
+    try:
+        from stock_analysis.bonds import sync_bond_profiles, sync_stock_industries
+        profile = sync_bond_profiles()
+        if not profile.get("sync_complete"):
+            return err(
+                f"可转债档案同步不完整（接口总数 {profile.get('source_total', 0)}，"
+                f"已写入 {profile.get('upserted', 0)}），为避免基于残缺标的池扩展采集，"
+                "本次跳过正股/板块范围更新。"
+            )
+        mapped = sync_stock_industries()
+        from stock_analysis.data_scope import effective_sector_scope
+        scope = effective_sector_scope()
+        return {
+            "ok": True,
+            "profile": profile,
+            "industry_changed": mapped,
+            "scope": scope,
+        }
+    except Exception as exc:
+        log.exception("刷新可转债关联数据范围失败")
+        return err(f"刷新数据范围失败：{exc}", 500)
+
+
 @bp.get("/api/ops/data-scope")
 def data_scope_status():
     """当前有效可转债驱动的正股/板块采集范围与行业映射覆盖率。"""
