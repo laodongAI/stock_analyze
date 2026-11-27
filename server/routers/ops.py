@@ -151,6 +151,8 @@ def data_scope_status():
             "as_of": bonds["as_of"],
             "source": bonds["source"],
             "active_bond_count": bonds["bond_count"],
+            "unmapped_bond_count": bonds["unmapped_bond_count"],
+            "unmapped_bond_codes": bonds["unmapped_bond_codes"],
             "underlying_stock_count": bonds["stock_count"],
             "mapped_stock_count": sectors["mapped_stock_count"],
             "unmapped_stock_count": sectors["unmapped_stock_count"],
