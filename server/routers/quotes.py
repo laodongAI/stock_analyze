@@ -998,7 +998,10 @@ def bond_risk(code: str = Query(...)):
         except Exception:
             term = {}
         result = analyze_bond_risk(snapshot, term)
-        return {"ok": True, "code": code, "snapshot": snapshot, "risk": result}
+        from stock_analysis.bond_lifecycle import load_bond_lifecycle
+        lifecycle = load_bond_lifecycle(code)
+        return {"ok": True, "code": code, "snapshot": snapshot,
+                "risk": result, "lifecycle": lifecycle}
     except Exception:
         log.exception("可转债风险分析失败 code=%s", code)
         return err("风险分析暂不可用，请检查行情与条款数据；详情见服务端日志", 503)
