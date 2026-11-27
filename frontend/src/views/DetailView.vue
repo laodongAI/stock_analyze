@@ -568,6 +568,37 @@ const periods = [
   { v: "daily", label: "日线" }, { v: "weekly", label: "周线" },
 ];
 
+// KLineChart 键盘操作仅在主图容器获得焦点后生效，避免抢占输入框/下拉框的方向键。
+const bondChartWrapRef = ref<HTMLDivElement | null>(null);
+const bondKlineRef = ref<InstanceType<typeof KLineChartPanel> | null>(null);
+
+function focusBondChart(event: PointerEvent) {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, input, textarea, select, [contenteditable='true']")) return;
+  bondChartWrapRef.value?.focus({ preventScroll: true });
+}
+
+function handleBondChartKeydown(event: KeyboardEvent) {
+  if (chartEngine.value !== "kline") return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("input, textarea, select, button, [contenteditable='true'], .el-select")) return;
+
+  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+    event.preventDefault();
+    event.stopPropagation();
+    bondKlineRef.value?.zoomByKeyboard(event.key === "ArrowUp" ? "in" : "out");
+    return;
+  }
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    event.stopPropagation();
+    const current = periods.findIndex((item) => item.v === period.value);
+    const delta = event.key === "ArrowLeft" ? -1 : 1;
+    const next = Math.min(periods.length - 1, Math.max(0, current + delta));
+    if (next !== current && current >= 0) period.value = periods[next].v;
+  }
+}
+
 // ---- 侧栏筛选与排序（恢复旧版能力，精简版）----
 const sideSort = ref<"chg_pct" | "premium" | "amount" | "double_low" | "price">("chg_pct");
 const filterMaxPrem = ref<number | null>(null);
@@ -1413,9 +1444,12 @@ watch(() => route.query.code, (c) => {
                 :title="isFav(code) ? '点击移出自选' : '点击加入自选'"
                 @click="toggleFav(code)">{{ isFav(code) ? "★ 已自选" : "☆ 加自选" }}</span>
         </div>
-        <div class="bond-chart-wrap">
+        <div ref="bondChartWrapRef" class="bond-chart-wrap" tabindex="0"
+             :aria-label="chartEngine === 'kline' ? 'K线图键盘操作区域：上下缩放，左右切换周期' : '转债K线图'"
+             @pointerdown="focusBondChart" @keydown="handleBondChartKeydown">
           <!-- 1分钟分时必须保留 ECharts 的价格线/均价线；KLineChart 当前验证蜡烛图模式。 -->
-          <KLineChartPanel v-if="chartEngine === 'kline' && !(period === '1' && minuteView === 'minute')"
+          <KLineChartPanel ref="bondKlineRef"
+                           v-if="chartEngine === 'kline' && !(period === '1' && minuteView === 'minute')"
                            :chart="bondChartData" :code="code" :period="period"
                            :render-version="chartRenderVersion" :data-version="chartDataVersion" />
           <EastMoneyPanels v-else ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
