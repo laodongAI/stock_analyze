@@ -113,6 +113,30 @@ def datafeeds():
     return {"ok": True, "feeds": feeds}
 
 
+@bp.get("/api/ops/data-scope")
+def data_scope_status():
+    """当前有效可转债驱动的正股/板块采集范围与行业映射覆盖率。"""
+    try:
+        from stock_analysis.data_scope import effective_bond_stock_scope, effective_sector_scope
+        bonds = effective_bond_stock_scope()
+        sectors = effective_sector_scope()
+        return {
+            "ok": True,
+            "as_of": bonds["as_of"],
+            "source": bonds["source"],
+            "active_bond_count": bonds["bond_count"],
+            "underlying_stock_count": bonds["stock_count"],
+            "mapped_stock_count": sectors["mapped_stock_count"],
+            "unmapped_stock_count": sectors["unmapped_stock_count"],
+            "unmapped_stock_codes": sectors["unmapped_stock_codes"],
+            "sector_count": sectors["sector_count"],
+            "sector_names": sectors["sector_names"],
+        }
+    except Exception as exc:
+        log.exception("读取可转债关联数据范围失败")
+        return err(f"读取数据范围失败：{exc}", 500)
+
+
 @bp.get("/api/ops/alerts")
 def alerts(limit: int = Query(default=100), code: str | None = Query(default=None)):
     """读取 MongoDB 中的预警历史（limit/code 过滤）。"""
