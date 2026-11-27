@@ -39,7 +39,7 @@ def test_eastmoney_429_stops_mirror_fallback_and_honors_retry_after(monkeypatch)
         data.em_get_json("/__test__/eastmoney-429", {}, hosts=("push2his.eastmoney.com",
                                                                "1.push2his.eastmoney.com"),
                          source="test_eastmoney_429")
-    assert calls == ["https://push2his.eastmoney.com/api/qt/stock/kline/get"]
+    assert calls == ["https://push2his.eastmoney.com/__test__/eastmoney-429"]
     assert any(item[0] == "block" and item[1] == "test_eastmoney_429" and item[2] == 120.0 for item in events)
 
 
@@ -51,7 +51,7 @@ def test_eastmoney_business_rc_error_is_not_reported_as_success(monkeypatch):
         Response({"rc": 100, "rt": 1, "data": None}))
     with pytest.raises(data.EastmoneyResponseError, match="rc=100"):
         data.em_get_json("/__test__/eastmoney-rc", {}, hosts=("push2his.eastmoney.com",
-                                                               "1.push2his.eastmoney.com"))
+                                                               "1.push2his.eastmoney.com"), source="test_eastmoney_rc")
     assert len(calls) == 1
     assert ("after", "test_eastmoney_rc", "EastmoneyResponseError") in events
     assert not any(item[0] == "block" and item[1] == "test_eastmoney_rc" for item in events)
