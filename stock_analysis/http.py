@@ -6,11 +6,11 @@
 且本机网络对东财 TLS 频繁重置），四图一次要打 6~8 个请求，握手开销占大头。
 Session + HTTPAdapter 连接池让同主机后续请求复用已建连接（keep-alive）。
 
-请求/响应完整日志（2026-11-27 用户要求）：
-  - INFO 级：每个请求打印完整 URL（含 query）、params、请求头；
-  - INFO 级：响应打印状态码、耗时、响应头、响应体全文；
-  - 响应体默认全量打印，超过 SA_HTTP_LOG_BODY_LIMIT（默认 512KB）截断并标注，
-    防止 K 线大 JSON 撑爆日志文件；设 SA_HTTP_LOG_BODY_LIMIT=0 关闭截断。
+请求/响应诊断日志（默认关闭，可通过环境变量或运维 API 开关）：
+  - 开启后打印最终请求 URL（含 query）、请求参数/请求头；
+  - 打印响应状态码、耗时、响应头和响应体；
+  - 响应体按 SA_HTTP_LOG_BODY_LIMIT（默认 512KB）截断；设为 0 表示不截断。
+  - 敏感请求头、认证参数始终脱敏；日志开关不改变业务请求行为。
 
 用法：
     from .http import http_get_json
@@ -36,8 +36,41 @@ _session: requests.Session | None = None
 # 保护 Session 初始化与日志开关读取的线程锁
 _lock = threading.Lock()
 
-# 响应体日志截断上限（字节）：0=不截断全量打印；默认 512KB 防日志爆炸
-_BODY_LIMIT = int(os.environ.get("SA_HTTP_LOG_BODY_LIMIT", "524288"))
+def _env_bool(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+# 详细请求/响应日志默认关闭，避免高频行情把磁盘日志打满。
+_LOG_ENABLED = _env_bool("SA_HTTP_LOG_ENABLED", False)
+# 响应体日志截断上限（字节）：0=不截断；默认 512KB。
+_BODY_LIMIT = max(0, int(os.environ.get("SA_HTTP_LOG_BODY_LIMIT", "524288")))
+
+
+def http_logging_status() -> dict:
+    """返回 HTTP 请求/响应诊断日志配置。"""
+    with _lock:
+        return {"enabled": _LOG_ENABLED, "body_limit_bytes": _BODY_LIMIT,
+                "body_limit_unlimited": _BODY_LIMIT == 0}
+
+
+def set_http_logging_enabled(enabled: bool) -> dict:
+    """运行时开关 HTTP 请求/响应诊断日志；仅影响后续请求。"""
+    if not isinstance(enabled, bool):
+        raise TypeError("enabled 必须是布尔值")
+    global _LOG_ENABLED
+    with _lock:
+        _LOG_ENABLED = enabled
+        result = {"enabled": _LOG_ENABLED, "body_limit_bytes": _BODY_LIMIT,
+                  "body_limit_unlimited": _BODY_LIMIT == 0}
+    log.warning("HTTP 请求/响应详细日志已%s", "开启" if enabled else "关闭")
+    return result
+
+
+def _logging_enabled() -> bool:
+    with _lock:
+        return _LOG_ENABLED
 
 
 _SECRET_KEYS = {"authorization", "proxy-authorization", "cookie", "set-cookie",
@@ -78,9 +111,16 @@ def _log_request(method: str, url: str, params, headers, timeout: float):
         params: 查询参数字典。
         headers: 请求头字典。
         timeout: 超时秒数。"""
+    if not _logging_enabled():
+        return
+    # 使用 requests 的 URL 编码规则构造最终 URL，避免只打印基础 URL 而漏掉 query。
+    try:
+        final_url = requests.Request(method.upper(), url, params=params).prepare().url or url
+    except Exception:
+        final_url = url
     log.info("[抓取请求] %s %s | params=%s | headers={%s} | timeout=%ss",
-             method.upper(), _redact_url(url), _redact_mapping(params) if params else "-",
-             _fmt_headers(headers), timeout)
+             method.upper(), _redact_url(final_url),
+             _redact_mapping(params) if params else "-", _fmt_headers(headers), timeout)
 
 
 def _log_response(r: requests.Response, elapsed_ms: float, body_text: str):
@@ -90,6 +130,8 @@ def _log_response(r: requests.Response, elapsed_ms: float, body_text: str):
         r: requests 响应对象。
         elapsed_ms: 请求耗时（毫秒）。
         body_text: 响应体文本（已安全解码）。"""
+    if not _logging_enabled():
+        return
     size = len(body_text.encode("utf-8", errors="ignore"))
     if _BODY_LIMIT and size > _BODY_LIMIT:
         shown = body_text[:_BODY_LIMIT] + f"...(截断，全文 {size} 字节)"
@@ -129,15 +171,17 @@ def http_get(url: str, params: dict | None = None, headers: dict | None = None,
 
     每次请求/响应都完整打印日志（用户要求 2026-11-27）：
     URL+params+headers → 状态码+耗时+响应头+响应体。"""
-    _log_request("GET", url, params, headers, timeout)
+    if _logging_enabled():
+        _log_request("GET", url, params, headers, timeout)
     start = time.time()
     try:
         r = _get_session().get(url, params=params, headers=headers, timeout=timeout)
     except Exception as exc:
         # 请求异常也要完整记录（网络重置/超时是排查重点）
-        log.error("[抓取失败] GET %s | params=%s | 耗时 %.0fms | 异常: %s",
-                  _redact_url(url), _redact_mapping(params) if params else "-",
-                  (time.time() - start) * 1000, exc)
+        if _logging_enabled():
+            log.error("[抓取失败] GET %s | params=%s | 耗时 %.0fms | 异常: %s",
+                      _redact_url(url), _redact_mapping(params) if params else "-",
+                      (time.time() - start) * 1000, exc)
         raise
     _log_response(r, (time.time() - start) * 1000, _safe_text(r))
     return r
