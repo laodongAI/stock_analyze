@@ -130,14 +130,14 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
     const est = await apiPost<{ price: number | null; num: number | null;
                                 amount: number | null; fee: number | null; basis: string;
                                 max_slippage_pct?: number;
-                                quote_age_seconds?: number | null;
+                                source_age_seconds?: number | null;
                                 max_quote_age_seconds?: number }>(
       "/api/trade/estimate", { side, code: targetCode, ratio: ratio.value });
     if (est.price != null && Number.isFinite(est.price) && est.num != null) {
       estimatedPrice = est.price;
       const guard = est.max_slippage_pct != null
         ? `；偏离预估价超过 ${(est.max_slippage_pct * 100).toFixed(2)}% 自动拒单` : "";
-      const quoteAge = est.quote_age_seconds == null
+      const quoteAge = est.source_age_seconds == null
         ? "行情更新时间未知"
         : `行情数据 ${est.quote_age_seconds.toFixed(1)}秒前`;
       estLine = `\n现价 ${est.price.toFixed(3)} × ${est.num} 张 ≈ ${est.amount?.toFixed(0) ?? "?"} 元（费用约 ${est.fee?.toFixed(2) ?? "?"} 元）；${quoteAge}${guard}`;
