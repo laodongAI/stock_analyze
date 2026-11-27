@@ -18,6 +18,7 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>, metricName = "ch
   let pending: { option: echarts.EChartsCoreOption; merge: boolean } | null = null;
   let interactionStartedAt: number | null = null;
   let interactionResetTimer = 0;
+  let crosshairPointerAt: number | null = null;
 
   /** 容器是否已有有效尺寸（宽高均 > 0）。 */
   function hasSize(): boolean {
@@ -36,6 +37,13 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>, metricName = "ch
       const started = interactionStartedAt;
       interactionStartedAt = null;
       requestAnimationFrame(() => recordFrontendTiming(metricName + ".zoom_settle", performance.now() - started));
+    });
+    c.on("updateAxisPointer", () => {
+      if (crosshairPointerAt == null) return;
+      const started = crosshairPointerAt;
+      crosshairPointerAt = null;
+      requestAnimationFrame(() =>
+        recordFrontendTiming(metricName + ".crosshair_frame", performance.now() - started));
     });
     lastWidth = el.value!.clientWidth;
     lastHeight = el.value!.clientHeight;
@@ -78,11 +86,13 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>, metricName = "ch
     if (interactionResetTimer) window.clearTimeout(interactionResetTimer);
     interactionResetTimer = window.setTimeout(() => { interactionStartedAt = null; }, 1500);
   };
+  const markCrosshairPointer = () => { crosshairPointerAt = performance.now(); };
 
   onMounted(() => {
     el.value?.addEventListener("wheel", markInteraction, { passive: true });
     el.value?.addEventListener("pointerdown", markInteraction, { passive: true });
     el.value?.addEventListener("touchstart", markInteraction, { passive: true });
+    el.value?.addEventListener("pointermove", markCrosshairPointer, { passive: true });
     // 观察容器尺寸：首次获得尺寸时若尚未 init（因初次 0 尺寸被跳过），补 init 并重放 option
     observer = new ResizeObserver(() => {
       if (!chart.value && hasSize()) {
@@ -99,6 +109,7 @@ export function useECharts(el: Ref<HTMLDivElement | undefined>, metricName = "ch
     el.value?.removeEventListener("wheel", markInteraction);
     el.value?.removeEventListener("pointerdown", markInteraction);
     el.value?.removeEventListener("touchstart", markInteraction);
+    el.value?.removeEventListener("pointermove", markCrosshairPointer);
     observer?.disconnect();
     if (resizeFrame) cancelAnimationFrame(resizeFrame);
     chart.value?.dispose();
