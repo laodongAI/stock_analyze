@@ -22,6 +22,7 @@ from typing import TypedDict
 
 from . import store
 from .bonds import comparison_last_ok_age, fetch_comparison
+from .bond_lifecycle import load_bond_lifecycle
 from .log import get_logger
 
 log = get_logger("trading")
@@ -819,6 +820,17 @@ class TradeManager:
                     f"{drift * 100:+.2f}%，超过阈值 {limit * 100:.2f}%，已拒单（请刷新价格后重试）")
             log.info("滑点校验通过 %s %s：预估 %.3f / 现价 %.3f / 偏离 %+.3f%%",
                      side, code, expect, current, drift * 100)
+        # P0 生命周期硬门禁：只对实盘启用；依据档案/公告的可验证事实阻断。
+        # 缺少事件历史会在风险接口明确提示 review_required，不伪装成“无风险”。
+        if self.mode == "live":
+            lifecycle = load_bond_lifecycle(code)
+            if side == OrderSide.BUY and lifecycle.get("block_buy"):
+                reasons = "；".join(lifecycle.get("blockers") or [])
+                raise ValueError(f"生命周期风险门禁：禁止新增买入。{reasons}")
+            if side == OrderSide.SELL and lifecycle.get("block_sell"):
+                reasons = "；".join(lifecycle.get("blockers") or [])
+                raise ValueError(f"生命周期风险门禁：当前证券状态不允许卖出。{reasons}")
+
         with self._lock:
             key = (side, code)
             if time.time() - self._last_order.get(key, 0) < ORDER_COOLDOWN:
