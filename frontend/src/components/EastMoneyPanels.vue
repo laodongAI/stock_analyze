@@ -48,6 +48,10 @@ const el = ref<HTMLDivElement>();
 const { init, setOption, chart } = useECharts(el, "chart.bond");
 let axisCount = 0;
 let renderedSeries = new Set<string>();
+// VOL 均线只在全量渲染时完整计算；10 秒尾部更新只重算最后一个窗口。
+let cachedVma5: (number | null)[] = [];
+let cachedVma10: (number | null)[] = [];
+let cachedVolumeLength = 0;
 
 function pct(v: number) { return (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%"; }
 
@@ -314,11 +318,13 @@ function render(preserveZoom = false) {
       data: cd.volume,
       itemStyle: { color: (p: { dataIndex: number }) =>
         cd.ohlc[p.dataIndex]?.[1] >= cd.ohlc[p.dataIndex]?.[0] ? "#e74c3c" : "#27ae60" } });
-    const vma = (n: number) => rollingAverage(cd.volume, n);
+    cachedVma5 = rollingAverage(cd.volume, 5);
+    cachedVma10 = rollingAverage(cd.volume, 10);
+    cachedVolumeLength = cd.volume.length;
     series.push({ name: "VMA5", type: "line", xAxisIndex: volIdx, yAxisIndex: volIdx,
-      data: vma(5), showSymbol: false, lineStyle: { width: 1, color: "#f5c542" } });
+      data: cachedVma5, showSymbol: false, lineStyle: { width: 1, color: "#f5c542" } });
     series.push({ name: "VMA10", type: "line", xAxisIndex: volIdx, yAxisIndex: volIdx,
-      data: vma(10), showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
+      data: cachedVma10, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } });
   }
   if (macdIdx > 0) {
     series.push({ name: "DIF", type: "line", xAxisIndex: macdIdx, yAxisIndex: macdIdx,
@@ -391,7 +397,7 @@ function updateData() {
     if (renderedSeries.has(name)) updates.push({ name, data });
   };
   const isMin = (props.mode ?? "candle") === "minute";
-  const closes = cd.ohlc.map((o) => o[1]);
+  const closes = isMin ? cd.ohlc.map((o) => o[1]) : [];
   if (isMin) {
     add("价格", closes);
     add("均价", cd.vwap ?? []);
@@ -402,11 +408,30 @@ function updateData() {
     if (cd.ma?.ma10) add("MA10", cd.ma.ma10);
     if (cd.ma?.ma20) add("MA20", cd.ma.ma20);
   }
-  const vma = (n: number) => rollingAverage(cd.volume, n);
   add("VOL", cd.volume);
-
-  add("VMA5", vma(5));
-  add("VMA10", vma(10));
+  if (renderedSeries.has("VMA5") || renderedSeries.has("VMA10")) {
+    const nextLength = cd.volume.length;
+    const updateLastAverage = (windowSize: number, cache: (number | null)[]) => {
+      // 历史前缀发生变化或跳跃式增量时，安全回退全量计算。
+      if (cache.length !== cachedVolumeLength || nextLength < cachedVolumeLength ||
+          nextLength > cachedVolumeLength + 1) {
+        return rollingAverage(cd.volume, windowSize);
+      }
+      if (!nextLength) return [];
+      let sum = 0;
+      const start = Math.max(0, nextLength - windowSize);
+      for (let i = start; i < nextLength; i++) sum += cd.volume[i] ?? 0;
+      const value = nextLength >= windowSize ? sum / windowSize : null;
+      if (nextLength === cachedVolumeLength) cache[nextLength - 1] = value;
+      else cache.push(value);
+      return cache;
+    };
+    cachedVma5 = updateLastAverage(5, cachedVma5);
+    cachedVma10 = updateLastAverage(10, cachedVma10);
+    cachedVolumeLength = nextLength;
+    add("VMA5", cachedVma5);
+    add("VMA10", cachedVma10);
+  }
   add("DIF", cd.macd.dif);
   add("DEA", cd.macd.dea);
   add("MACD", cd.macd.hist);
