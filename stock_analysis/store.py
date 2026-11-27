@@ -624,6 +624,60 @@ def load_daily(asset: str, code: str) -> pd.DataFrame:
     return df
 
 
+
+
+@timed("db.load_minute_page")
+def load_minute_page(asset: str, code: str, period: str, before: str | None = None,
+                     limit: int = 501, inclusive: bool = False) -> pd.DataFrame:
+    """按复合主键索引倒序 keyset 读取分钟线窗口，不扫描/物化全历史。
+
+    返回按时间正序排列的数据；limit 建议传 page_size + 1，用多出的一根判断 has_more。
+    before 为本地交易所时间字符串，inclusive=True 仅用于重采样基础周期边界。
+    """
+    limit = max(1, min(int(limit), 5000))
+    clauses = ["asset=?", "code=?", "period=?"]
+    params: list = [str(asset), str(code), str(period)]
+    if before:
+        clauses.append("dt<=?" if inclusive else "dt<?")
+        params.append(str(before))
+    params.append(limit)
+    sql = (
+        "SELECT dt,open,high,low,close,volume,volume_source,volume_unit,"
+        "volume_mode,volume_period FROM minute_bar WHERE "
+        + " AND ".join(clauses) + " ORDER BY dt DESC LIMIT ?"
+    )
+    df = pd.read_sql_query(sql, _conn(), params=tuple(params))
+    if df.empty:
+        return df
+    df = df.iloc[::-1].reset_index(drop=True).rename(columns={"dt": "datetime"})
+    df["datetime"] = pd.to_datetime(df["datetime"])
+    df["date"] = df["datetime"].dt.normalize()
+    return df
+
+
+@timed("db.load_daily_page")
+def load_daily_page(asset: str, code: str, before: str | None = None,
+                    limit: int = 501, inclusive: bool = False) -> pd.DataFrame:
+    """按 (asset,code,date) 主键倒序 keyset 读取日线窗口。"""
+    limit = max(1, min(int(limit), 5000))
+    clauses = ["asset=?", "code=?"]
+    params: list = [str(asset), str(code)]
+    if before:
+        clauses.append("date<=?" if inclusive else "date<?")
+        params.append(str(before)[:10])
+    params.append(limit)
+    sql = (
+        "SELECT date,open,high,low,close,volume FROM daily_bar WHERE "
+        + " AND ".join(clauses) + " ORDER BY date DESC LIMIT ?"
+    )
+    df = pd.read_sql_query(sql, _conn(), params=tuple(params))
+    if df.empty:
+        return df
+    df = df.iloc[::-1].reset_index(drop=True)
+    df["date"] = pd.to_datetime(df["date"])
+    return df
+
+
 def validate_minute_volume_metadata(metadata, expected_period: str | None = None) -> dict:
     """撮合前成交量口径闸门；缺少任一可信元数据时必须拒绝参与率计算。"""
     if hasattr(metadata, "to_dict"):
