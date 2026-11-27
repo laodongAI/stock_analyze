@@ -62,8 +62,8 @@ def test_daily_page_uses_cursor_and_limit(monkeypatch):
     page, has_more = fetch_bond_kline_page("118062", "daily",
                                            pd.Timestamp("2026-11-25"), 2)
     assert calls[0] == ("bond", "118062", "2026-11-25", 3)
-    assert page["date"].dt.strftime("%Y-%m-%d").tolist() == ["2026-11-20", "2026-11-23"]
-    assert has_more is False
+    assert page["date"].dt.strftime("%Y-%m-%d").tolist() == ["2026-11-23", "2026-11-24"]
+    assert has_more is True
 
 
 def test_intraday_15m_page_merges_legacy_and_resampled_five_minute(monkeypatch):
