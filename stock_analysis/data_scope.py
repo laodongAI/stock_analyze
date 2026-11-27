@@ -62,11 +62,15 @@ def effective_sector_scope(as_of: date | None = None) -> dict[str, Any]:
     """从有效可转债关联正股推导行业板块集合，不扫描全市场板块成分股。"""
     scope = effective_bond_stock_scope(as_of)
     sectors = sorted(set(scope["stock_industries"].values()))
+    unmapped = sorted(set(scope["stock_codes"]) - set(scope["stock_industries"]))
     return {
         "as_of": scope["as_of"],
         "source": scope["source"],
         "bond_count": scope["bond_count"],
         "stock_count": scope["stock_count"],
+        "mapped_stock_count": len(scope["stock_industries"]),
+        "unmapped_stock_codes": unmapped,
+        "unmapped_stock_count": len(unmapped),
         "sector_names": sectors,
         "sector_count": len(sectors),
     }
