@@ -139,6 +139,42 @@ async function loadOlderBars(callback: (bars: KLineBar[], more: { forward: boole
   }
 }
 
+function applyPaneLayout() {
+  if (!chartInstance) return;
+  const element = document.getElementById(containerId);
+  const totalHeight = element?.clientHeight ?? 0;
+  if (totalHeight < 220) return;
+
+  // 与 ECharts 主图保持同一套纵向权重：主图 36，VOL 12，MACD 14，KDJ 13，RSI 11。
+  // 顶部/底部留白及面板间距沿用 EastMoneyPanels 的 6% / 3% / 2% 规则。
+  const top = totalHeight * 0.06;
+  const bottom = totalHeight * 0.03;
+  const gap = totalHeight * 0.02;
+  const usable = Math.max(0, totalHeight - top - bottom - gap * 5);
+  const weights = [
+    ["candle_pane", 36, 72],
+    ["vol-pane", 12, 32],
+    ["macd-pane", 14, 32],
+    ["kdj-pane", 13, 32],
+    ["rsi-pane", 11, 32],
+  ] as const;
+  const totalWeight = weights.reduce((sum, item) => sum + item[1], 0);
+  weights.forEach(([id, weight, minHeight]) => {
+    chartInstance?.setPaneOptions({
+      id,
+      height: Math.max(minHeight, usable * weight / totalWeight),
+      minHeight,
+      dragEnabled: true,
+    });
+  });
+}
+
+function zoomByKeyboard(direction: "in" | "out") {
+  if (!chartInstance) return;
+  // 以绘图区中心缩放，保留当前视口中心；缩小视图时图表数据加载器会按需补齐左侧历史。
+  chartInstance.zoomAtCoordinate(direction === "in" ? 1.2 : 1 / 1.2, undefined, 0);
+}
+
 function initChart() {
   if (disposed || chartInstance) return;
   datasetReady = Boolean(props.chart?.timestamps?.length);
@@ -200,16 +236,20 @@ function initChart() {
 
   // 使用图表原生指标和独立 pane；业务自定义信号、SR/峰谷后续逐项接入 overlay。
   chartInstance.createIndicator("MA", true);
-  chartInstance.createIndicator("VOL", false);
-  chartInstance.createIndicator("MACD", false);
-  chartInstance.createIndicator("KDJ", false);
-  chartInstance.createIndicator("RSI", false);
+  chartInstance.createIndicator({ name: "VOL", id: "vol-indicator", paneId: "vol-pane" }, false);
+  chartInstance.createIndicator({ name: "MACD", id: "macd-indicator", paneId: "macd-pane" }, false);
+  chartInstance.createIndicator({ name: "KDJ", id: "kdj-indicator", paneId: "kdj-pane" }, false);
+  chartInstance.createIndicator({ name: "RSI", id: "rsi-indicator", paneId: "rsi-pane" }, false);
+  applyPaneLayout();
 
   const element = document.getElementById(containerId);
   if (element && typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(() => {
       if (!chartInstance) return;
-      requestAnimationFrame(() => chartInstance?.resize());
+      requestAnimationFrame(() => {
+        chartInstance?.resize();
+        applyPaneLayout();
+      });
     });
     resizeObserver.observe(element);
   }
@@ -243,6 +283,7 @@ watch(() => props.dataVersion, () => {
 });
 
 onMounted(initChart);
+defineExpose({ zoomByKeyboard });
 onUnmounted(() => {
   disposed = true;
   resizeObserver?.disconnect();
