@@ -5,6 +5,8 @@
 绝不能呈现为成功。
 """
 import pytest
+from collections import Counter
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from stock_analysis import em_client as ec
@@ -23,6 +25,7 @@ class TestLiveOrderFailureAudit:
         """ensure_connected 抛错：审计记「失败」，绝不出现「已提交」。"""
         trade_manager.set_mode("live")
         monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
 
         def _boom():
             raise RuntimeError("客户端未运行")
@@ -37,11 +40,12 @@ class TestLiveOrderFailureAudit:
         """读回失败：返回 ok=False + 状态「已点击未确认」，前端据此弹强警告。"""
         trade_manager.set_mode("live")
         monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
         trade_manager.client = SimpleNamespace(
             ensure_connected=lambda: None,
             place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
                                                    "dialog_text": ""},
-            verify_order=lambda side, code: ("unverified", "委托读回失败"),
+            verify_order=lambda side, code, **kwargs: ("unverified", "委托读回失败"),
         )
         r = trade_manager.place_order("buy", CODE, "1/4")
         assert r["ok"] is False
@@ -52,11 +56,12 @@ class TestLiveOrderFailureAudit:
         """读回确认：ok=True + 审计「已确认委托」。"""
         trade_manager.set_mode("live")
         monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
         trade_manager.client = SimpleNamespace(
             ensure_connected=lambda: None,
             place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
                                                    "dialog_text": ""},
-            verify_order=lambda side, code: ("confirmed", "已读到客户端委托"),
+            verify_order=lambda side, code, **kwargs: ("confirmed", "已读到客户端委托"),
         )
         r = trade_manager.place_order("buy", CODE, "1/4")
         assert r["ok"] is True
@@ -66,11 +71,12 @@ class TestLiveOrderFailureAudit:
         """读回废单：抛错 + 审计记「废单」。"""
         trade_manager.set_mode("live")
         monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
         trade_manager.client = SimpleNamespace(
             ensure_connected=lambda: None,
             place_order=lambda side, code, ratio, price=None: {"clicked": True, "rejected": False,
                                                    "dialog_text": ""},
-            verify_order=lambda side, code: ("failed", "客户端返回废单"),
+            verify_order=lambda side, code, **kwargs: ("failed", "客户端返回废单"),
         )
         with pytest.raises(RuntimeError, match="废单|拒绝"):
             trade_manager.place_order("buy", CODE, "1/4")
@@ -153,9 +159,24 @@ class TestLiveGuards:
         with pytest.raises(ValueError, match="非交易时段"):
             trade_manager.place_order("buy", CODE, "1/4")
 
+    def test_stale_quote_rejects_live_order(self, trade_manager, monkeypatch):
+        """实盘行情超过最大允许年龄时必须 fail-closed。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 30.0)
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: pytest.fail("陈旧行情不应触达交易客户端"))
+        with pytest.raises(ValueError, match="行情已过期"):
+            trade_manager.place_order("buy", CODE, "1/4")
+
 
 class TestSlippageGuard:
     """A3.3 滑点保护：确认价与提交瞬时现价偏离超过阈值必须拒单。"""
+
+    def test_bond_limit_price_must_follow_001_tick(self, trade_manager):
+        """可转债申报价格必须精确到 0.001 元。"""
+        with pytest.raises(ValueError, match="0.001"):
+            trade_manager.place_order("buy", CODE, "1/4", price=100.0001)
 
     def test_drift_over_limit_rejected(self, trade_manager, monkeypatch):
         """现价相对预估偏离 1% > 0.5% 阈值：拒单，避免按看不到的价格成交。"""
@@ -191,3 +212,53 @@ class TestCooldown:
             trade_manager.place_order("sell", CODE, "1/4")   # 无持仓 → 失败
         with pytest.raises(ValueError, match="重复下单"):
             trade_manager.place_order("sell", CODE, "1/4")   # 仍应被冷却拦住
+
+class TestExactBrokerOrderMatching:
+    def _row(self, *, order_no="A10001", ts=None, status="已报"):
+        return {
+            "trade_date": datetime.now().strftime("%Y-%m-%d"),
+            "ts": (ts or datetime.now()).strftime("%H:%M:%S"),
+            "code": CODE, "name": "测试转债", "side": "买入",
+            "price": 101.234, "num": 20, "status": status, "order_no": order_no,
+        }
+
+    def test_matches_new_order_by_broker_order_number(self, monkeypatch):
+        from stock_analysis import em_sync
+        from stock_analysis.trading import EMClient
+
+        row = self._row()
+        monkeypatch.setattr(em_sync, "sync_orders", lambda: {"ok": True})
+        monkeypatch.setattr(em_sync, "list_orders", lambda limit=200: [row])
+        status, detail = EMClient().verify_order(
+            "buy", CODE, submitted_at=datetime.now() - timedelta(seconds=2),
+            baseline_counts=Counter(), expected_num=20, expected_price=101.234,
+            receipt="委托已成功提交，委托编号：A10001")
+        assert status == "confirmed"
+        assert "A10001" in detail
+
+    def test_old_order_is_not_mistaken_for_current_submission(self, monkeypatch):
+        from stock_analysis import em_sync
+        from stock_analysis.trading import EMClient
+
+        row = self._row(ts=datetime.now() - timedelta(minutes=2))
+        monkeypatch.setattr(em_sync, "sync_orders", lambda: {"ok": True})
+        monkeypatch.setattr(em_sync, "list_orders", lambda limit=200: [row])
+        status, detail = EMClient().verify_order(
+            "buy", CODE, submitted_at=datetime.now(),
+            baseline_counts=Counter(), expected_num=20, expected_price=101.234)
+        assert status == "unverified"
+        assert "唯一新增委托" in detail
+
+    def test_ambiguous_new_orders_are_not_reported_as_confirmed(self, monkeypatch):
+        from stock_analysis import em_sync
+        from stock_analysis.trading import EMClient
+
+        rows = [self._row(order_no="A10001"), self._row(order_no="A10002")]
+        monkeypatch.setattr(em_sync, "sync_orders", lambda: {"ok": True})
+        monkeypatch.setattr(em_sync, "list_orders", lambda limit=200: rows)
+        status, detail = EMClient().verify_order(
+            "buy", CODE, submitted_at=datetime.now() - timedelta(seconds=2),
+            baseline_counts=Counter(), expected_num=20, expected_price=101.234)
+        assert status == "unverified"
+        assert "2 条候选委托" in detail
+

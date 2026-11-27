@@ -14,6 +14,9 @@ importers:
       echarts:
         specifier: ^5.5.1
         version: 5.5.1
+      klinecharts:
+        specifier: 10.1.0
+        version: 10.1.0
       element-plus:
         specifier: ^2.9.1
         version: 2.14.8(vue@3.5.45(typescript@5.7.2))
@@ -506,6 +509,9 @@ packages:
 
   echarts@5.5.1:
     resolution: {integrity: sha512-Fce8upazaAXUVUVsjgV6mBnGuqgO+JNDlcgF79Dksy4+wgGpQB2lmYoO4TSweFg/mZITdpGHomw/cNBJZj1icA==}
+
+  klinecharts@10.1.0:
+    resolution: {integrity: sha512-sExME3Tv1Ey1zHzTjEc203xd5/B8e6WI6sEB2wg6SQjYwuQRB/sGDIZ6IKEfKEDhaBUXVgVXXO1OX5Giasrbew==}
 
   element-plus@2.14.8:
     resolution: {integrity: sha512-Z4Br45W9b8vWKvVHSTvbS6rRKmsLjmHCPXICJR6osl35+i+S2LCBs4NN8apLBkQiUh0pzS9labK5eCS7yzDhWw==}
@@ -1265,3 +1271,5 @@ snapshots:
   zrender@5.6.0:
     dependencies:
       tslib: 2.3.0
+
+  klinecharts@10.1.0: {}

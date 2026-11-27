@@ -11,6 +11,7 @@ import { recordFrontendTiming } from "@/utils/performance";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
+import KLineChartPanel from "@/components/KLineChartPanel.vue";
 import type { SRLine } from "@/components/EastMoneyPanels.vue";
 import { useFavBonds } from "@/composables/useFavBonds";
 import { alertColor } from "@/utils/alertKind";
@@ -23,11 +24,18 @@ const router = useRouter();   // 快捷下单浮层跳转交易页用
 const market = useMarketStore();
 const code = ref(String(route.query.code || market.currentBond || "118062"));
 const period = ref(String(route.query.period || market.currentPeriod || "15"));
+const chartEngine = ref<"echarts" | "kline">((() => {
+  try { return localStorage.getItem("bond_chart_engine") === "kline" ? "kline" : "echarts"; }
+  catch { return "echarts"; }
+})());
+watch(chartEngine, (value) => {
+  try { localStorage.setItem("bond_chart_engine", value); } catch { /* 隐私模式忽略 */ }
+});
 const loading = ref(false);
 const err = ref("");
 
 interface ChartData {
-  times: string[]; ohlc: number[][]; volume: number[];
+  times: string[]; timestamps?: number[]; ohlc: number[][]; volume: number[];
   macd: { dif: number[]; dea: number[]; hist: number[] };
   marks?: { i: number; type: string; text: string }[];
   rsi?: (number | null)[];
@@ -92,7 +100,7 @@ const chartDataVersion = ref(0);
 // ---- 10 秒增量刷新（用户 2026-11-17）：/api/quad_tail 只回每图最后一根K线+现价 ----
 /** quad_tail 单图增量（chart_tail 口径；ma/vwap 为末值标量）。 */
 interface TailChart {
-  time: string; ohlc: number[]; volume: number;
+  time: string; timestamp?: number; ohlc: number[]; volume: number;
   macd: { dif: number; dea: number; hist: number };
   rsi: number | null; kdj_last?: number[];
   ma5?: number; ma10?: number; ma20?: number; vwap?: number | null;
@@ -110,7 +118,11 @@ interface TailResp {
 function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean {
   if (!cd?.times?.length || !tail?.time) return false;
   const last = cd.times.length - 1;
-  if (tail.time === cd.times[last]) {
+  const currentTimestamp = cd.timestamps?.[last];
+  const sameBar = tail.timestamp != null && currentTimestamp != null
+    ? tail.timestamp === currentTimestamp : tail.time === cd.times[last];
+  if (sameBar) {
+    if (tail.timestamp != null && cd.timestamps) cd.timestamps[last] = tail.timestamp;
     cd.ohlc[last] = tail.ohlc;
     cd.volume[last] = tail.volume;
     if (cd.macd) {
@@ -130,8 +142,11 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
     if (cd.vwap && tail.vwap != null) cd.vwap[last] = tail.vwap;
     return true;
   }
-  if (tail.time > cd.times[last]) {
+  const isNewer = tail.timestamp != null && currentTimestamp != null
+    ? tail.timestamp > currentTimestamp : tail.time > cd.times[last];
+  if (isNewer) {
     cd.times.push(tail.time);
+    if (tail.timestamp != null && cd.timestamps) cd.timestamps.push(tail.timestamp);
     cd.ohlc.push(tail.ohlc);
     cd.volume.push(tail.volume);
     cd.macd?.dif.push(tail.macd.dif);
@@ -431,6 +446,7 @@ const minuteChart = computed(() => {
   return {
     ...cd,
     times: cd.times.slice(start),
+    timestamps: cd.timestamps?.slice(start),
     ohlc: cd.ohlc.slice(start),
     volume: cd.volume.slice(start),
     macd: { dif: cut(cd.macd?.dif), dea: cut(cd.macd?.dea), hist: cut(cd.macd?.hist) },
@@ -1028,6 +1044,10 @@ watch(() => route.query.code, (c) => {
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="loadQuad">刷新</el-button>
         <el-switch v-model="autoRefresh" active-text="10秒增量" inline-prompt />
+        <el-radio-group v-model="chartEngine" size="small" aria-label="K线渲染引擎">
+          <el-radio-button value="echarts">ECharts</el-radio-button>
+          <el-radio-button value="kline">KLineChart POC</el-radio-button>
+        </el-radio-group>
         <el-popover placement="bottom-start" :width="340" trigger="click">
           <template #reference>
             <el-button size="small">⚙ 设置</el-button>
@@ -1127,7 +1147,10 @@ watch(() => route.query.code, (c) => {
                 @click="toggleFav(code)">{{ isFav(code) ? "★ 已自选" : "☆ 加自选" }}</span>
         </div>
         <div class="bond-chart-wrap">
-          <EastMoneyPanels ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
+          <KLineChartPanel v-if="chartEngine === 'kline'" :chart="bondChartData"
+                           :code="code" :period="period"
+                           :render-version="chartRenderVersion" :data-version="chartDataVersion" />
+          <EastMoneyPanels v-else ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
                            :render-version="chartRenderVersion" :data-version="chartDataVersion"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->

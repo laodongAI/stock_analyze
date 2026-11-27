@@ -33,3 +33,11 @@ def test_other_quad_periods_keep_existing_limits():
     assert QUAD_MAX_BARS["1"] == 260
     assert QUAD_MAX_BARS["5"] == 900
     assert QUAD_MAX_BARS["weekly"] == 800
+
+
+def test_chart_payload_exposes_full_year_shanghai_timestamps():
+    frame = _bars(2)
+    payload = chart_payload(frame, max_bars=2)
+    expected = int(pd.Timestamp("2026-11-02 10:00").tz_localize("Asia/Shanghai").timestamp() * 1000)
+    assert payload["timestamps"][0] == expected
+    assert payload["timestamps"] == sorted(payload["timestamps"])

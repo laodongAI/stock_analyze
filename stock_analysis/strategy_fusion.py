@@ -23,6 +23,7 @@ FEATURE_DIMENSIONS = {
     "momentum": {"macd_bull", "macd_bear", "macd_turn_up", "kdj_oversold", "kdj_turn_up"},
     "volume": {"volume_surge", "volume_dry"},
     "volatility": {"range_expand"},
+    "vwap": {"vwap_above", "vwap_reclaim", "vwap_pullback", "vwap_slope_up"},
     "price_action": {"ret3_up", "ret3_down"},
     "stock_linkage": {
         "stock_rising", "stock_falling", "bond_outperforming_stock",
@@ -33,6 +34,41 @@ FEATURE_DIMENSIONS = {
 
 def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -> tuple[dict[str, pd.Series], bool, float, pd.Series]:
     range_base = bars["range_pct"].shift(1).rolling(20, min_periods=8).median()
+    # 日内 VWAP 必须按交易日重置，不能把前一交易日成交量带入当天；
+    # 只使用当前及已完成 bar，作为可选规律维度，不改变现有默认策略。
+    time_col = "datetime" if "datetime" in bars.columns else "date"
+    session = pd.to_datetime(bars[time_col], errors="coerce").dt.normalize()
+    volume = pd.to_numeric(bars["volume"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    typical = (
+        pd.to_numeric(bars["high"], errors="coerce")
+        + pd.to_numeric(bars["low"], errors="coerce")
+        + pd.to_numeric(bars["close"], errors="coerce")
+    ) / 3.0
+    cumulative_value = (typical * volume).groupby(session).cumsum()
+    cumulative_volume = volume.groupby(session).cumsum()
+    vwap = cumulative_value / cumulative_volume.where(cumulative_volume > 0)
+    close = pd.to_numeric(bars["close"], errors="coerce")
+    open_price = pd.to_numeric(bars["open"], errors="coerce")
+    low = pd.to_numeric(bars["low"], errors="coerce")
+    prev_close = close.groupby(session).shift(1)
+    prev_vwap = vwap.groupby(session).shift(1)
+    touch = low <= vwap * 1.003
+    recent_touch = touch.groupby(session).transform(
+        lambda values: values.shift(1).rolling(5, min_periods=1).max()
+    ).fillna(0).astype(bool)
+    volume_ratio = pd.to_numeric(bars["volume_ratio"], errors="coerce").fillna(0.0)
+    ma20 = pd.to_numeric(bars["ma20"], errors="coerce")
+    ma20_slope = pd.to_numeric(bars["ma20_slope"], errors="coerce")
+    above_vwap = close > (vwap + 1e-8)  # 消除浮点误差，避免价格恰好等于 VWAP 时误报
+    vwap_masks = {
+        "vwap_above": above_vwap,
+        "vwap_reclaim": above_vwap & (prev_close <= prev_vwap) & (touch | recent_touch),
+        "vwap_pullback": (
+            (touch | recent_touch) & above_vwap & (close > open_price)
+            & (close >= ma20) & (ma20_slope > 0) & (volume_ratio >= 0.8)
+        ),
+        "vwap_slope_up": vwap > vwap.groupby(session).shift(3),
+    }
     masks = {
         "ret3_down": bars["ret_3"] <= -0.005,
         "ret3_up": bars["ret_3"] >= 0.005,
@@ -49,6 +85,7 @@ def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -
         "kdj_turn_up": bars["kdj_turn_up"],
         "range_expand": bars["range_pct"] > range_base * 1.5,
     }
+    masks.update(vwap_masks)
     # 正股联动严格按相同时间戳对齐；缺少正股分钟数据时全部 fail-closed。
     stock_prepared, stock_summary = extract_intraday_features(stock_bars)
     stock_features = pd.DataFrame({

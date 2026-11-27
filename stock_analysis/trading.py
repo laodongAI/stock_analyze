@@ -10,16 +10,18 @@
 """
 import json
 import re
+from collections import Counter
 import sqlite3
 import threading
 import time
 import traceback
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import TypedDict
 
 from . import store
-from .bonds import fetch_comparison
+from .bonds import comparison_last_ok_age, fetch_comparison
 from .log import get_logger
 
 log = get_logger("trading")
@@ -73,6 +75,7 @@ PAPER_CASH = 10000           # 模拟模式基准资金（元），按仓位比�
 LOT_SIZE = 10                # 转债 1 手 = 10 张
 BOND_COMMISSION = 0.00005    # 转债佣金（单边），无印花税
 DEFAULT_MAX_SLIPPAGE = 0.005  # 滑点保护默认阈值：现价相对预估价偏离 0.5% 即拒单（A3.3）
+DEFAULT_MAX_QUOTE_AGE_SECONDS = 15  # 实盘下单允许的行情最大年龄；超时 fail-closed
 
 # 客户端确认弹窗里出现这些字样，说明委托被拒绝，不能当成已提交
 _ORDER_REJECT_WORDS = ("失败", "错误", "不足", "超出", "超过", "无效", "禁止", "不允许",
@@ -400,15 +403,39 @@ class EMClient:
                 pass
             raise
 
-    def verify_order(self, side: str, code: str) -> tuple[str, str]:
-        """读回客户端「当日委托」，确认刚才那一笔是否真的进了队列。
+    @staticmethod
+    def _order_fingerprint(row: dict) -> tuple:
+        """用于比较委托同步前后的新增记录；不把可变化的委托状态纳入指纹。"""
+        order_no = str(row.get("order_no") or "").strip()
+        if order_no:
+            return ("order_no", order_no)
+        try:
+            price = round(float(row.get("price") or 0), 3)
+        except (TypeError, ValueError):
+            price = 0.0
+        try:
+            num = int(float(row.get("num") or 0))
+        except (TypeError, ValueError):
+            num = 0
+        return (str(row.get("trade_date") or ""), str(row.get("ts") or ""),
+                str(row.get("code") or ""), str(row.get("side") or ""), num, price)
 
-        返回:
-            (verify_status, detail)。confirmed=读到匹配的新委托；
-            failed=读到匹配的废单；unverified=读不到或读回失败（需人工核对）。
+    def verify_order(self, side: str, code: str, *, submitted_at: datetime | None = None,
+                     baseline_counts: Counter | None = None, expected_num: int | None = None,
+                     expected_price: float | None = None, receipt: str | None = None) -> tuple[str, str]:
+        """同步委托并验证本次新增记录，禁止仅凭代码/方向/近5分钟旧委托误报成功。
+
+        优先使用客户端成功回执中的委托编号；没有编号时，必须是同步前基线中
+        不存在的新增记录，并同时匹配提交时间、数量及可用的委托价格。
         """
         from . import em_sync
         want = "买" if side == "buy" else "卖"
+        baseline_counts = baseline_counts or Counter()
+        receipt_no = ""
+        if receipt:
+            import re as _re
+            match = _re.search(r"(?:委托编号|委托号)\s*[:：]?\s*([A-Za-z0-9-]+)", receipt)
+            receipt_no = match.group(1) if match else ""
         try:
             res = em_sync.sync_orders()
         except Exception as exc:
@@ -416,28 +443,58 @@ class EMClient:
             return "unverified", f"委托读回失败（{exc}），无法确认是否提交成功，请立即到客户端核对"
         if not res.get("ok"):
             return "unverified", "委托读回未成功，无法确认是否提交成功，请立即到客户端核对"
+        rows = em_sync.list_orders(200)
+        after_counts = Counter(self._order_fingerprint(row) for row in rows)
+        remaining = Counter({key: max(0, count - baseline_counts.get(key, 0))
+                             for key, count in after_counts.items()})
+        new_rows = []
+        for row in rows:  # list_orders 为时间倒序
+            fingerprint = self._order_fingerprint(row)
+            if remaining[fingerprint] > 0:
+                new_rows.append(row)
+                remaining[fingerprint] -= 1
+
         now = datetime.now()
-        matched, rejected = None, None
-        for r in em_sync.list_orders(200):
-            if r["code"] != code or want not in (r["side"] or ""):
+        candidates = []
+        for row in new_rows:
+            if row.get("code") != code or want not in (row.get("side") or ""):
+                continue
+            if receipt_no and str(row.get("order_no") or "") != receipt_no:
                 continue
             try:
-                ts = datetime.strptime(f"{r['trade_date']} {r['ts']}", "%Y-%m-%d %H:%M:%S")
-            except (ValueError, KeyError):
+                ts = datetime.strptime(f"{row['trade_date']} {row['ts']}", "%Y-%m-%d %H:%M:%S")
+            except (ValueError, KeyError, TypeError):
                 continue
-            # 只认最近 5 分钟内的委托，避免把历史同名委托误判成本次结果
-            if not -60 <= (now - ts).total_seconds() <= 300:
+            if submitted_at is not None and ts < submitted_at.replace(microsecond=0):
                 continue
-            if "废单" in (r["status"] or ""):
-                rejected = r
-            else:
-                matched = r
-        if rejected:
-            return "failed", f"客户端返回废单：{rejected['status']} {rejected['ts']}"
-        if matched:
-            return "confirmed", (f"已读到客户端委托：{matched['ts']} {matched['side']} "
-                                 f"{matched['num']}张 @ {matched['price']} 状态「{matched['status']}」")
-        return "unverified", "未在客户端当日委托中读到本次下单，可能未提交或 OCR 未识别，请立即人工核对"
+            if (now - ts).total_seconds() > 90 or (now - ts).total_seconds() < -5:
+                continue
+            if expected_num is not None:
+                try:
+                    if int(float(row.get("num") or 0)) != int(expected_num):
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            if expected_price is not None:
+                try:
+                    if abs(float(row.get("price") or 0) - float(expected_price)) > 0.002:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            candidates.append(row)
+
+        if len(candidates) != 1:
+            reason = "没有找到符合本次提交时间、代码、方向、数量和价格的唯一新增委托" if not candidates else (
+                f"匹配到 {len(candidates)} 条候选委托，无法唯一关联本次提交")
+            return "unverified", f"{reason}；可能已提交，请立即到客户端核对，系统不会自动重试"
+        matched = candidates[0]
+        status = str(matched.get("status") or "")
+        detail = (f"已读到本次新增委托：{matched['ts']} {matched['side']} "
+                  f"{matched['num']}张 @ {matched['price']} 状态「{status}」"
+                  + (f" 委托编号 {matched['order_no']}" if matched.get("order_no") else ""))
+        if any(word in status for word in ("废单", "拒绝", "失败")):
+            return "failed", f"客户端返回废单：{detail}"
+        return "confirmed", detail
 
 
 class PositionRepo:
@@ -698,8 +755,12 @@ class TradeManager:
         amount = round(est * price, 2) if est is not None and price else None
         fee = round(max(amount * BOND_COMMISSION, 0), 2) if amount is not None else None
         # A3.3：把滑点保护阈值一并返回，前端确认框明确展示「偏离超过多少会拒单」
+        quote_age = comparison_last_ok_age()
         return {"price": price, "num": est, "amount": amount, "fee": fee,
                 "ratio": ratio, "basis": basis,
+                "source_age_seconds": quote_age,
+                "max_quote_age_seconds": int(config_get("max_quote_age_seconds",
+                                                       DEFAULT_MAX_QUOTE_AGE_SECONDS)),
                 "max_slippage_pct": float(config_get("max_slippage_pct", DEFAULT_MAX_SLIPPAGE))}
 
     def place_order(self, side: str, code: str, ratio: str,
@@ -725,8 +786,15 @@ class TradeManager:
                              "待 9:45 首根15分钟K线收线后按「开盘上行观察」信号决策")
         if num is not None and (int(num) <= 0 or int(num) % LOT_SIZE != 0):
             raise ValueError("数量需为10的整数倍（转债1手10张）")
-        if price is not None and not 0 < float(price) < 100000:
-            raise ValueError("保护价需在 0 ~ 100000 之间")
+        if price is not None:
+            try:
+                limit_price = Decimal(str(price))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("保护价必须是有效数字") from None
+            if not Decimal("0") < limit_price < Decimal("100000"):
+                raise ValueError("保护价需在 0 ~ 100000 之间")
+            if limit_price != limit_price.quantize(Decimal("0.001")):
+                raise ValueError("可转债申报价格最小变动单位为 0.001 元，请调整价格精度")
         # A3.3 滑点保护：用户确认时看到的预估价格与提交瞬间的现价偏离过大 → 拒单，
         # 避免「确认的是 100.0，实际按 101.5 成交」这类看不见的滑点损失
         if expect_price is not None:
@@ -757,6 +825,15 @@ class TradeManager:
                 raise ValueError(f"同代码同方向 {ORDER_COOLDOWN} 秒内请勿重复下单")
             if self.mode == "live" and not store.is_trading_time():
                 raise ValueError("非交易时段禁止实盘下单")
+            if self.mode == "live":
+                quote_age = comparison_last_ok_age()
+                max_quote_age = int(config_get("max_quote_age_seconds",
+                                               DEFAULT_MAX_QUOTE_AGE_SECONDS))
+                if quote_age is None or quote_age > max_quote_age:
+                    age_text = "未知" if quote_age is None else f"{quote_age:.1f}秒"
+                    raise ValueError(
+                        f"行情已过期或不可确认（行情源最近成功 {age_text}，允许最大 "
+                        f"{max_quote_age}秒），为避免使用陈旧价格，已阻止实盘下单")
             self._last_order[key] = time.time()
         name = self._bond_name(code)
         est = self.estimate(side, code, ratio, num, price=price)
@@ -768,12 +845,21 @@ class TradeManager:
                     "order_id": order_id, "verify_status": "confirmed", "detail": fill["msg"],
                     "estimated_num": fill["num"], "estimated_amount": est["amount"]}
         from .em_client import gui_session
+        from . import em_sync
         try:
-            # 点击与读回必须在同一段 GUI 互斥里完成，中间不能被同步流程插队
+            # 点击、基线快照、提交与读回共用 GUI 互斥，避免后台同步或其他窗口操作插入。
             with gui_session(f"实盘下单 {side} {code}"):
                 self.client.ensure_connected()
-                self.client.place_order(side, code, ratio, price=price)
-                verify_status, detail = self.client.verify_order(side, code)
+                baseline = em_sync.list_orders(200)
+                baseline_counts = Counter(EMClient._order_fingerprint(row) for row in baseline)
+                submitted_at = datetime.now()  # 紧贴真实点击时间，缩小误匹配窗口
+                client_result = self.client.place_order(side, code, ratio, price=price) or {}
+                actual_num = client_result.get("qty") or est.get("num")
+                actual_price = client_result.get("price") or price
+                verify_status, detail = self.client.verify_order(
+                    side, code, submitted_at=submitted_at, baseline_counts=baseline_counts,
+                    expected_num=actual_num, expected_price=actual_price,
+                    receipt=client_result.get("receipt"))
         except Exception as e:
             self._log_order("live", side, code, name, ratio, "失败", str(e)[:300])
             raise

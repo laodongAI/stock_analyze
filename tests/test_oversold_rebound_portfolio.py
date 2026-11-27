@@ -67,8 +67,12 @@ def test_intrabar_stop_is_opt_in_for_existing_portfolio_strategies():
 
 def test_trailing_stop_uses_only_peak_confirmed_before_current_bar():
     frame = _bars()
+    frame.loc[1, "open"] = 102.0
+    frame.loc[1, "close"] = 102.0
     frame.loc[1, "high"] = 103.0
     frame.loc[1, "low"] = 101.5
+    frame.loc[2:, "open"] = 102.8
+    frame.loc[2:, "close"] = 102.8
     frame.loc[2:, "low"] = 102.5
     frame.loc[2:, "high"] = 103.0
     dfs = {"110001": frame, "110002": _bars(2.0)}

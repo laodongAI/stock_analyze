@@ -68,6 +68,14 @@ def index_states(period: str = "daily"):
 
 
 @timed("chart.payload")
+def _chart_timestamps_ms(values: pd.Series) -> list[int]:
+    """把 K 线时间统一为 Asia/Shanghai 语义的 Unix 毫秒时间戳。"""
+    parsed = pd.to_datetime(values)
+    timezone = getattr(parsed.dt, "tz", None)
+    parsed = parsed.dt.tz_localize("Asia/Shanghai") if timezone is None else parsed.dt.tz_convert("Asia/Shanghai")
+    return (parsed.astype("int64") // 1_000_000).astype("int64").tolist()
+
+
 def chart_payload(df: pd.DataFrame, with_marks=False, period=None, max_bars=800,
                   sig_params_=None, mkt_df: pd.DataFrame | None = None) -> dict:
     """K线图数据。指标/信号先在完整序列上计算（EMA/KDJ 预热正确），
@@ -81,8 +89,10 @@ def chart_payload(df: pd.DataFrame, with_marks=False, period=None, max_bars=800,
         r = r.iloc[-max_bars:].reset_index(drop=True)
         if sig is not None:
             sig = sig.iloc[-max_bars:].reset_index(drop=True)
+    time_col = "datetime" if "datetime" in df.columns else "date"
     times = df["datetime"].dt.strftime("%m-%d %H:%M").tolist() if "datetime" in df.columns \
         else df["date"].dt.strftime("%Y-%m-%d").tolist()
+    timestamps = _chart_timestamps_ms(df[time_col])
     # 均价线（VWAP，分时用）：逐 bar 收盘价加权成交量，跨日重置
     vwap_series = pd.Series(dtype="float64")
     if "volume" in df.columns:
@@ -94,7 +104,7 @@ def chart_payload(df: pd.DataFrame, with_marks=False, period=None, max_bars=800,
     ma5 = df["close"].rolling(5, min_periods=1).mean().round(4)
     ma10 = df["close"].rolling(10, min_periods=1).mean().round(4)
     ma20 = df["close"].rolling(20, min_periods=1).mean().round(4)
-    payload = {"times": times,
+    payload = {"times": times, "timestamps": timestamps,
                "ohlc": df[["open", "close", "low", "high"]].values.tolist(),
                "volume": df["volume"].tolist(),
                "macd": {c: m[c].round(4).tolist() for c in ["dif", "dea", "hist"]},
@@ -142,6 +152,7 @@ def chart_tail(df: pd.DataFrame, cache_key: str | None = None) -> dict | None:
     tcol = "datetime" if has_time else "date"
     fmt = "%m-%d %H:%M" if has_time else "%Y-%m-%d"
     out = {"time": df[tcol].iloc[-1].strftime(fmt),
+           "timestamp": _chart_timestamps_ms(df[tcol].iloc[-1:])[0],
            "ohlc": [float(df["open"].iloc[-1]), float(df["close"].iloc[-1]),
                     float(df["low"].iloc[-1]), float(df["high"].iloc[-1])],
            "volume": float(df["volume"].iloc[-1]),

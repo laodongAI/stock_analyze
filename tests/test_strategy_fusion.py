@@ -257,3 +257,34 @@ def test_validate_fusion_config_rejects_invalid_saved_definitions(config):
     with pytest.raises(ValueError):
         validate_fusion_config(config)
 
+def test_vwap_features_reset_at_each_trading_day_and_are_selectable():
+    bars = _bars(days=5)
+    # 将每根 bar 的 high/low/open 与 close 对齐，使每个交易日第一根 bar 的 VWAP=close。
+    bars["open"] = bars["close"]
+    bars["high"] = bars["close"]
+    bars["low"] = bars["close"]
+    config = {"dimensions": {"vwap": ["vwap_above", "vwap_slope_up"]}}
+    result = build_fusion_signals(bars, config)
+    second_day_first_bar = 24
+    assert result["feature_masks"]["vwap_above"].dtype == bool
+    assert not bool(result["feature_masks"]["vwap_above"].iloc[second_day_first_bar])
+    assert "vwap" in result["dimension_pass"]
+    assert result["entry"].equals(result["dimension_pass"]["vwap"])
+
+
+def test_vwap_features_are_causal_when_future_bars_change():
+    bars = _bars(days=5)
+    config = {
+        "dimensions": {
+            "trend": ["ma20_above", "ma20_rising"],
+            "vwap": ["vwap_above", "vwap_reclaim", "vwap_pullback", "vwap_slope_up"],
+        }
+    }
+    original = build_fusion_signals(bars, config)["entry"]
+    changed = bars.copy()
+    changed.loc[80:, ["open", "high", "low", "close", "volume"]] *= 1.2
+    revised = build_fusion_signals(changed, config)["entry"]
+    assert original.iloc[:80].reset_index(drop=True).equals(
+        revised.iloc[:80].reset_index(drop=True)
+    )
+

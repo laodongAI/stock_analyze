@@ -407,6 +407,7 @@ def parse_orders(items, img=None) -> list:
             "price": to_num(rec.get("price")),
             "num": to_num(rec.get("num")),
             "status": rec.get("status", "").strip(),
+            "order_no": str(rec.get("order_no", "") or "").strip(),
             "raw": rec,
         })
     log.info("解析委托 %d 条", len(out))
