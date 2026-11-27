@@ -342,6 +342,29 @@ def after_request(source: str = EAST_HIS, exc: BaseException | None = None) -> N
             log.warning("数据源恢复钩子失败：%s", exc)
 
 
+
+def block_source(source: str, seconds: float, reason: str = "服务端拒绝访问") -> None:
+    """服务端明确返回 403/429 等拒绝时立即暂停该源，避免逐镜像重试。
+
+    seconds 由调用方根据 Retry-After 或保守默认值提供；状态与普通熔断一样落盘，
+    重启不会绕过暂停。不会触发任何代理/IP轮换或认证绕过行为。
+    """
+    duration = min(1800.0, max(30.0, float(seconds)))
+    with _lock:
+        st = _get(source)
+        st.state = "open"
+        st.open_until = max(st.open_until, _now() + duration)
+        st.probing = False
+        st.cap = None
+        st.consecutive_failures = max(st.consecutive_failures, TRIP_THRESHOLD)
+        st.last_error = str(reason)[:200]
+        st.last_trip_at = datetime.now()
+        st.trips += 1
+        log.warning("%s 收到服务端拒绝响应，暂停请求 %.0f 秒：%s",
+                    SOURCE_LABELS.get(source, source), duration, st.last_error)
+        _persist_locked()
+
+
 def on_recover(hook) -> None:
     """注册"熔断恢复"回调（如清空各调用方的失败冷却表，让实时数据立刻续上）。"""
     with _lock:
