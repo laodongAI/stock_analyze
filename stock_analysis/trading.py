@@ -97,6 +97,10 @@ CREATE TABLE IF NOT EXISTS trade_position(
   mode TEXT NOT NULL DEFAULT 'live', source TEXT NOT NULL DEFAULT 'manual',
   PRIMARY KEY(code, mode));
 CREATE TABLE IF NOT EXISTS trade_config(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS trade_order_audit(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL,
+  ts TEXT NOT NULL, action TEXT NOT NULL, from_status TEXT, to_status TEXT,
+  reason TEXT NOT NULL DEFAULT '');
 """
 
 
@@ -847,6 +851,18 @@ class TradeManager:
                      side, code, expect, current, drift * 100)
         with self._lock:
             key = (side, code)
+            if self.mode == "live":
+                unresolved = _conn().execute(
+                    "SELECT id,ts,status FROM trade_order WHERE mode='live' AND code=? "
+                    "AND status IN ('已点击未确认','状态不确定') ORDER BY id DESC LIMIT 1",
+                    (code,),
+                ).fetchone()
+                if unresolved:
+                    raise ValueError(
+                        f"存在尚未核实的实盘委托 #{unresolved[0]}（{unresolved[2]}，{unresolved[1]}），"
+                        "为防止重复下单，已锁定该标的。请先同步当日委托/成交并核对客户端，"
+                        "再通过人工核实流程解除锁定。"
+                    )
             if time.time() - self._last_order.get(key, 0) < ORDER_COOLDOWN:
                 raise ValueError(f"同代码同方向 {ORDER_COOLDOWN} 秒内请勿重复下单")
             if self.mode == "live" and not store.is_trading_time():
@@ -896,8 +912,10 @@ class TradeManager:
                     expected_num=actual_num, expected_price=actual_price,
                     receipt=client_result.get("receipt"))
         except Exception as e:
-            self._log_order("live", side, code, name, ratio, "失败", str(e)[:300])
-            raise
+            # GUI 提交链路异常可能发生在点击之后；没有可证明的“未提交”证据时必须锁定标的。
+            message = f"交易客户端操作异常，提交状态无法证明：{str(e)[:260]}"
+            self._log_order("live", side, code, name, ratio, "状态不确定", message)
+            raise RuntimeError(message + "。请核对客户端当日委托/成交，核实前禁止重复下单。") from e
         status = {"confirmed": "已确认委托", "failed": "废单",
                   "unverified": "已点击未确认"}[verify_status]
         order_id = self._log_order("live", side, code, name, ratio, status, detail)
@@ -915,18 +933,51 @@ class TradeManager:
                 "price": price}
 
     def _log_order(self, mode, side, code, name, ratio, status, msg) -> int:
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with _conn() as c:
             cur = c.execute(
                 "INSERT INTO trade_order(ts,mode,side,code,name,ratio,status,msg) VALUES (?,?,?,?,?,?,?,?)",
-                (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), mode, side, code,
-                 name, ratio, status, msg))
-            return int(cur.lastrowid)
+                (now, mode, side, code, name, ratio, status, msg))
+            order_id = int(cur.lastrowid)
+            c.execute(
+                "INSERT INTO trade_order_audit(order_id,ts,action,from_status,to_status,reason) "
+                "VALUES (?,?,?,?,?,?)",
+                (order_id, now, "created", None, status, str(msg)[:500]))
+            return order_id
+
+    def resolve_unverified_order(self, order_id: int, resolution: str, reason: str) -> dict:
+        """人工核实不确定委托；必须明确确认券商客户端的当日委托/成交结果。"""
+        if resolution not in ("submitted", "not_submitted"):
+            raise ValueError("resolution 只能是 submitted 或 not_submitted")
+        reason = str(reason or "").strip()
+        if len(reason) < 8:
+            raise ValueError("人工核实原因至少填写 8 个字符")
+        with _conn() as c:
+            row = c.execute(
+                "SELECT status,mode,code FROM trade_order WHERE id=?", (int(order_id),)
+            ).fetchone()
+            if not row:
+                raise ValueError("委托审计记录不存在")
+            old_status, mode, code = row
+            if mode != "live" or old_status not in ("已点击未确认", "状态不确定"):
+                raise ValueError("该委托不是待人工核实的实盘委托")
+            new_status = "人工核实-委托存在" if resolution == "submitted" else "人工核实-未提交"
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            c.execute(
+                "UPDATE trade_order SET status=?,msg=msg || ? WHERE id=?",
+                (new_status, f"；人工核实：{reason}", int(order_id)))
+            c.execute(
+                "INSERT INTO trade_order_audit(order_id,ts,action,from_status,to_status,reason) "
+                "VALUES (?,?,?,?,?,?)",
+                (int(order_id), now, f"manual_{resolution}", old_status, new_status, reason))
+        return {"ok": True, "order_id": int(order_id), "code": code,
+                "status": new_status, "msg": "已记录人工核实结果"}
 
     def list_orders(self, limit=100):
         rows = _conn().execute(
-            "SELECT ts,mode,side,code,name,ratio,status,msg FROM trade_order ORDER BY id DESC LIMIT ?",
+            "SELECT id,ts,mode,side,code,name,ratio,status,msg FROM trade_order ORDER BY id DESC LIMIT ?",
             (limit,)).fetchall()
-        return [store.row_to_dict(["ts", "mode", "side", "code", "name", "ratio", "status", "msg"], r)
+        return [store.row_to_dict(["id", "ts", "mode", "side", "code", "name", "ratio", "status", "msg"], r)
                 for r in rows]
 
     # ---------- 持仓 ----------
