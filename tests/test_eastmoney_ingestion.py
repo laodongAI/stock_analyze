@@ -7,7 +7,7 @@ from stock_analysis import data, eastmoney_scheduler, source_guard
 
 class Response:
     def __init__(self, payload=None, status_code=200, headers=None):
-        self.payload = payload or {}
+        self.payload = {} if payload is None else payload
         self.status_code = status_code
         self.headers = headers or {}
 
