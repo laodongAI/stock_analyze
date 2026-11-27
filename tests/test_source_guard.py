@@ -44,9 +44,6 @@ class FakeClock:
 
 @pytest.fixture
 def clock(monkeypatch, tmp_path):
-    from stock_analysis import data
-    monkeypatch.setattr(data, "EAST_HIS", HIS)
-    monkeypatch.setattr(data, "EAST_LIST", LIST)
     monkeypatch.setattr(guard, "STATE_FILE", str(tmp_path / "guard.json"))
     guard.reset()
     c = FakeClock()
@@ -410,7 +407,7 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
 
     monkeypatch.setattr(http, "http_get", always_reset)
     with pytest.raises(requests.exceptions.ConnectionError):
-        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS)
+        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS, source=LIST)
     assert len(calls) == len(data.EM_LIST_HOSTS)   # 每个镜像一次，未达阈值
     with pytest.raises(guard.SourceCooldownError):
         data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS)
@@ -425,7 +422,7 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
         data.em_get_json("/api/qt/clist/get", {}, hosts=data.EM_LIST_HOSTS)
     assert calls == []                      # 列表这一路熔断后一个包都不发
     with pytest.raises(requests.exceptions.ConnectionError):
-        data.em_get_json("/__test__/kline", {}, hosts=("h1",))
+        data.em_get_json("/__test__/kline", {}, hosts=("h1",), source=HIS)
     assert len(calls) == 1                  # K 线那一路不受连累
 
 
@@ -441,7 +438,7 @@ def test_em_get_json_makes_no_http_call_while_open(clock, monkeypatch):
     monkeypatch.setattr(http, "http_get", never_called)
     trip(clock)
     with pytest.raises(guard.SourceCooldownError):
-        data.em_kline("1.600000", "101")
+        data.em_get_json("/__test__/kline", {}, source=HIS)
     assert calls == []
 
 
@@ -457,7 +454,7 @@ def test_em_get_json_stops_trying_mirrors_once_tripped(clock, monkeypatch):
 
     monkeypatch.setattr(http, "http_get", always_reset)
     with pytest.raises(requests.exceptions.ConnectionError):
-        data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"))
+        data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"), source=HIS)
     assert len(calls) == 4                  # 首次调用：4 个镜像各试一次（未达阈值）
     with pytest.raises(guard.SourceCooldownError):
         data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"))
@@ -481,7 +478,7 @@ def test_em_get_json_success_on_mirror_keeps_circuit_closed(clock, monkeypatch):
 
     monkeypatch.setattr(http, "http_get", main_reset_mirrors_ok)
     for _ in range(20):                     # 主站偶发重置、镜像正常：不得误熔断
-        assert data.em_get_json("/x", {})["data"]
+        assert data.em_get_json("/x", {}, source=HIS)["data"]
     assert guard.status()[HIS]["state"] == "closed"
 
 
@@ -500,9 +497,9 @@ def test_em_get_json_refuses_low_priority_when_constrained(clock, monkeypatch):
     monkeypatch.setattr(http, "http_get", ok)
     throttled(clock)
     clock.advance(1.0)                     # 桶从空开始，先回补一秒额度
-    data.em_get_json("/x", {}, priority=guard.CRITICAL)   # 唯一额度给高优先级
+    data.em_get_json("/x", {}, priority=guard.CRITICAL, source=HIS)   # 唯一额度给高优先级
     with pytest.raises(guard.SourceBusyError):
-        data.em_get_json("/x", {}, priority=guard.BULK)   # 批量让位，不发请求
+        data.em_get_json("/x", {}, priority=guard.BULK, source=HIS)   # 批量让位，不发请求
 
 
 def test_retry_call_reraises_unavailable_without_retry_or_sleep(clock, monkeypatch):
