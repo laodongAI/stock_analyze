@@ -160,6 +160,16 @@ def test_cooldown_then_single_probe_recovers_and_fires_hooks(clock):
     assert in_thread(lambda: guard.before_request(HIS)).get("value") is None  # 之后并发放行
 
 
+
+def test_explicit_http_throttle_recovers_at_slow_rate(clock):
+    guard.block_source(HIS, 60, "HTTP 429")
+    assert guard.status()[HIS]["state"] == "open"
+    clock.advance(61)
+    guard.before_request(HIS)              # 单探针
+    guard.after_request(HIS)               # 明确限流后应从低速恢复
+    assert guard.status()[HIS]["rate_cap"] == guard.RECOVERY_START_RATE
+
+
 def test_failed_probe_escalates_through_ladder_and_caps(clock):
     trip(clock)
     for rung, cooldown in enumerate(LADDER, start=1):
