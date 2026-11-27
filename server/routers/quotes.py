@@ -539,7 +539,7 @@ def _build_quad(code: str, period: str) -> dict:
             pass
 
     max_bars = QUAD_MAX_BARS.get(period, 800)
-    from stock_analysis.bonds import fetch_bond_kline
+    from stock_analysis.bonds import fetch_bond_kline_initial_page
     import time as _pt
     _t0 = _pt.perf_counter()
 
@@ -577,10 +577,11 @@ def _build_quad(code: str, period: str) -> dict:
 
     jobs: dict = {"info_extras": _timed("info_extras", _info_extras),
                   "market": _timed("market", lambda: index_states(period)),
-                  "bond": _timed("bond", lambda: chart_payload(fetch_bond_kline(code, period), with_marks=True,
-                                                   period=period, max_bars=max_bars,
-                                                   sig_params_=sig_params(period),
-                                                   mkt_df=fetch_index_kline("000001", period))),
+                  "bond": _timed("bond", lambda: chart_payload(
+                      fetch_bond_kline_initial_page(code, period, max_bars)[0],
+                      with_marks=True, period=period, max_bars=max_bars,
+                      sig_params_=sig_params(period),
+                      mkt_df=fetch_index_kline("000001", period))),
                   "sh": _timed("sh", lambda: chart_payload(fetch_index_kline("000001", period), max_bars=max_bars)),
                   "cyb": _timed("cyb", lambda: chart_payload(fetch_index_kline("399006", period), max_bars=max_bars))}
     if info["stock_code"]:
@@ -730,8 +731,8 @@ def quad_tail(code: str = "", period: str = "15"):
                      "stock_price": None if pd.isna(c["stock_price"]) else float(c["stock_price"]),
                      "stock_chg": None if pd.isna(c["stock_chg"]) else float(c["stock_chg"])})
     stock_code = str(c["stock_code"]) if c is not None and pd.notna(c.get("stock_code")) else None
-    from stock_analysis.bonds import fetch_bond_kline
-    jobs = {"bond": lambda: chart_tail(fetch_bond_kline(code, period), f"bond:{code}:{period}"),
+    from stock_analysis.bonds import fetch_bond_kline_tail
+    jobs = {"bond": lambda: chart_tail(fetch_bond_kline_tail(code, period), f"bond:{code}:{period}"),
             "sh": lambda: chart_tail(fetch_index_kline("000001", period), f"index:000001:{period}"),
             "cyb": lambda: chart_tail(fetch_index_kline("399006", period), f"index:399006:{period}")}
     if stock_code:
