@@ -980,6 +980,16 @@ class TradeManager:
         return [store.row_to_dict(["id", "ts", "mode", "side", "code", "name", "ratio", "status", "msg"], r)
                 for r in rows]
 
+    def list_order_audit(self, order_id: int, limit: int = 100) -> list[dict]:
+        """读取单笔委托的不可变操作审计事件。"""
+        rows = _conn().execute(
+            "SELECT id,order_id,ts,action,from_status,to_status,reason "
+            "FROM trade_order_audit WHERE order_id=? ORDER BY id DESC LIMIT ?",
+            (int(order_id), max(1, min(int(limit), 500))),
+        ).fetchall()
+        keys = ["id", "order_id", "ts", "action", "from_status", "to_status", "reason"]
+        return [store.row_to_dict(keys, row) for row in rows]
+
     # ---------- 持仓 ----------
     def _bond_name(self, code):
         try:
