@@ -73,3 +73,48 @@ def test_industry_sync_queries_only_current_underlying_stocks(monkeypatch, tmp_p
     import json
     saved = json.loads(cache_file.read_text(encoding="utf-8"))
     assert saved == {"000001": "计算机", "600000": "银行"}
+
+
+def test_scope_worker_reports_success_and_stops(monkeypatch):
+    import time
+    monkeypatch.setenv("SA_DATA_SCOPE_INTERVAL_SECONDS", "3600")
+    monkeypatch.setattr(data_scope, "_scope_sync_once", lambda: {"scope": {"bond_count": 2}})
+    try:
+        started = data_scope.start_data_scope_sync()
+        assert started["enabled"] is True
+        deadline = time.time() + 2
+        status = data_scope.data_scope_status()
+        while status["successes"] < 1 and time.time() < deadline:
+            time.sleep(0.01)
+            status = data_scope.data_scope_status()
+        assert status["successes"] >= 1
+        assert status["last_success_at"]
+        assert status["last_error"] is None
+        stopped = data_scope.stop_data_scope_sync(2)
+        assert stopped["stopped"] is True
+        assert stopped["phase"] == "stopped"
+    finally:
+        data_scope.stop_data_scope_sync(2)
+
+
+def test_scope_worker_records_failure_and_retry_delay(monkeypatch):
+    import time
+    monkeypatch.setenv("SA_DATA_SCOPE_INTERVAL_SECONDS", "3600")
+    monkeypatch.setenv("SA_DATA_SCOPE_RETRY_SECONDS", "60")
+    monkeypatch.setattr(data_scope, "_scope_sync_once",
+                        lambda: (_ for _ in ()).throw(RuntimeError("profile feed incomplete")))
+    try:
+        data_scope.start_data_scope_sync()
+        deadline = time.time() + 2
+        status = data_scope.data_scope_status()
+        while status["failures"] < 1 and time.time() < deadline:
+            time.sleep(0.01)
+            status = data_scope.data_scope_status()
+        assert status["failures"] >= 1
+        assert status["last_error"] == "profile feed incomplete"
+        assert status["phase"] == "retry_wait"
+        assert status["retry_in_seconds"] >= 60
+        stopped = data_scope.stop_data_scope_sync(2)
+        assert stopped["stopped"] is True
+    finally:
+        data_scope.stop_data_scope_sync(2)
