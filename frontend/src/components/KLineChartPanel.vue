@@ -40,6 +40,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (event: "visible-range-change", range: VisibleRangePercent): void;
+  (event: "crosshair-change", timestamp: number | null): void;
 }>();
 
 let chartInstance: ReturnType<typeof init> | null = null;
@@ -228,6 +229,32 @@ function syncVisibleRange(range: VisibleRangePercent) {
   requestAnimationFrame(() => { syncingFromPeer = false; });
 }
 
+function syncCrosshair(timestamp: number | null) {
+  if (!chartInstance) return;
+  if (timestamp == null) {
+    // KLineChart 的 executeAction 只接受有效坐标；鼠标离开时由父组件清理其它图表 tooltip。
+    return;
+  }
+  const coordinate = chartInstance.convertToPixel({ timestamp }, { paneId: "candle_pane" });
+  if (!coordinate || !Number.isFinite(coordinate.x)) return;
+  chartInstance.executeAction("onCrosshairChange", { x: coordinate.x, paneId: "candle_pane" });
+}
+
+function publishCrosshair(data: unknown) {
+  if (!chartInstance || syncingFromPeer) return;
+  const raw = data as { x?: number; paneId?: string } | null;
+  if (!raw || !Number.isFinite(raw.x)) {
+    emit("crosshair-change", null);
+    return;
+  }
+  const converted = chartInstance.convertFromPixel(
+    { x: raw.x },
+    { paneId: raw.paneId || "candle_pane" },
+  );
+  const point = Array.isArray(converted) ? converted[0] : converted;
+  emit("crosshair-change", Number.isFinite(point?.timestamp) ? Number(point.timestamp) : null);
+}
+
 function publishVisibleRange() {
   if (!chartInstance || syncingFromPeer) return;
   const range = chartInstance.getVisibleRange();
@@ -388,6 +415,9 @@ function initChart() {
   chartInstance.createIndicator({ name: "KDJ", id: "kdj-indicator", paneId: "kdj-pane" }, false);
   chartInstance.createIndicator({ name: "RSI", id: "rsi-indicator", paneId: "rsi-pane" }, false);
   chartInstance.subscribeAction("onVisibleRangeChange", publishVisibleRange);
+  chartInstance.subscribeAction("onCrosshairChange", publishCrosshair);
+  const root = chartInstance.getDom();
+  root?.addEventListener("mouseleave", () => emit("crosshair-change", null));
   applyPaneLayout();
   requestAnimationFrame(refreshBusinessOverlays);
 
@@ -438,13 +468,14 @@ watch(() => props.syncRange?.version, () => {
 });
 
 onMounted(initChart);
-defineExpose({ zoomByKeyboard, syncVisibleRange });
+defineExpose({ zoomByKeyboard, syncVisibleRange, syncCrosshair });
 onUnmounted(() => {
   disposed = true;
   resizeObserver?.disconnect();
   resizeObserver = null;
   pushLatestBar = null;
   chartInstance?.unsubscribeAction("onVisibleRangeChange", publishVisibleRange);
+  chartInstance?.unsubscribeAction("onCrosshairChange", publishCrosshair);
   chartInstance?.removeOverlay({ groupId: OVERLAY_GROUP });
   chartInstance = null;
   dispose(containerId);
