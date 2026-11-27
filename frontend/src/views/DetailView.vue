@@ -289,6 +289,88 @@ const bondHistory = {
   requestSeq: 0,
 };
 
+const miniHistory: Record<MiniKind, { cursor: number | null; hasMore: boolean; loading: boolean; requestSeq: number }> = {
+  stock: { cursor: null, hasMore: true, loading: false, requestSeq: 0 },
+  sh: { cursor: null, hasMore: true, loading: false, requestSeq: 0 },
+  cyb: { cursor: null, hasMore: true, loading: false, requestSeq: 0 },
+};
+
+/** 小图历史游标分页：仅在左边界附近触发，前插数据并保持用户当前视野。 */
+async function loadOlderMiniBars(kind: MiniKind, chart: ZoomChart, range: { start?: number; end?: number }) {
+  const state = miniHistory[kind];
+  const cd = miniData(kind);
+  if (!cd?.times?.length || state.loading || !state.hasMore ||
+      (typeof range.start === "number" && range.start > 2)) return;
+  const cursor = state.cursor ?? cd.timestamps?.[0] ?? null;
+  if (!cursor) { state.hasMore = false; return; }
+  const requestBond = code.value;
+  const requestPeriod = miniPeriod(kind);
+  const requestId = ++state.requestSeq;
+  const startedAt = performance.now();
+  const oldCount = cd.times.length;
+  state.loading = true;
+  try {
+    const stockCode = kind === "stock" ? (quad.value?.info?.stock_code || "") : "";
+    const pathCode = kind === "stock" ? stockCode : (kind === "sh" ? "000001" : "399006");
+    if (!pathCode) { state.hasMore = false; return; }
+    const result = await apiGet<{ chart: ChartData | null; has_more: boolean; next_before: number | null }>(
+      `/api/chart/${kind}/${encodeURIComponent(pathCode)}/kline/history?period=${encodeURIComponent(requestPeriod)}&before=${cursor}&limit=500`);
+    if (requestId !== state.requestSeq || requestBond !== code.value ||
+        requestPeriod !== miniPeriod(kind) || miniData(kind) !== cd) return;
+    const older = result.chart;
+    if (!older?.times?.length || !older.timestamps?.length) {
+      state.hasMore = false;
+      return;
+    }
+    const firstCurrent = cd.timestamps?.[0] ?? cursor;
+    const indices = older.timestamps.map((ts, i) => ({ ts, i })).filter(item => item.ts < firstCurrent).map(item => item.i);
+    if (!indices.length) { state.hasMore = false; return; }
+    const pick = <T,>(values: T[] | undefined): T[] =>
+      values ? indices.map(i => values[i]).filter((v): v is T => v !== undefined) : [];
+    const prepend = <T,>(oldValues: T[], newValues: T[]) => [...newValues, ...oldValues];
+    const added = indices.length;
+    cd.times = prepend(cd.times, pick(older.times));
+    cd.timestamps = prepend(cd.timestamps || [], pick(older.timestamps));
+    cd.ohlc = prepend(cd.ohlc, pick(older.ohlc));
+    cd.volume = prepend(cd.volume, pick(older.volume));
+    cd.macd = {
+      dif: prepend(cd.macd.dif, pick(older.macd?.dif)),
+      dea: prepend(cd.macd.dea, pick(older.macd?.dea)),
+      hist: prepend(cd.macd.hist, pick(older.macd?.hist)),
+    };
+    if (cd.rsi && older.rsi) cd.rsi = prepend(cd.rsi, pick(older.rsi));
+    if (cd.kdj && older.kdj) cd.kdj = {
+      k: prepend(cd.kdj.k, pick(older.kdj.k)),
+      d: prepend(cd.kdj.d, pick(older.kdj.d)),
+      j: prepend(cd.kdj.j, pick(older.kdj.j)),
+    };
+    if (cd.ma && older.ma) cd.ma = {
+      ma5: cd.ma.ma5 && older.ma.ma5 ? prepend(cd.ma.ma5, pick(older.ma.ma5)) : cd.ma.ma5,
+      ma10: cd.ma.ma10 && older.ma.ma10 ? prepend(cd.ma.ma10, pick(older.ma.ma10)) : cd.ma.ma10,
+      ma20: cd.ma.ma20 && older.ma.ma20 ? prepend(cd.ma.ma20, pick(older.ma.ma20)) : cd.ma.ma20,
+    };
+    if (cd.vwap && older.vwap) cd.vwap = prepend(cd.vwap, pick(older.vwap));
+    state.cursor = older.timestamps[indices[0]];
+    state.hasMore = Boolean(result.has_more);
+    renderOne(kindChart(kind), cd, true, false, false, undefined, undefined, true);
+    await nextTick();
+    const startPct = typeof range.start === "number" ? range.start : 0;
+    const endPct = typeof range.end === "number" ? range.end : 100;
+    const newCount = cd.times.length;
+    const nextStart = Math.max(0, Math.min(100, (added + oldCount * startPct / 100) / newCount * 100));
+    const nextEnd = Math.max(nextStart, Math.min(100, (added + oldCount * endPct / 100) / newCount * 100));
+    [0, 1].forEach(dataZoomIndex => chart.dispatchAction({
+      type: "dataZoom", dataZoomIndex, start: nextStart, end: nextEnd,
+    }, { silent: true }));
+    recordFrontendTiming(`chart.echarts.history_page.${kind}`, performance.now() - startedAt);
+    recordFrontendGauge(`chart.echarts.history_page_bars.${kind}`, added);
+  } catch {
+    recordFrontendTiming(`chart.echarts.history_page.${kind}`, performance.now() - startedAt, true);
+  } finally {
+    if (requestId === state.requestSeq) state.loading = false;
+  }
+}
+
 async function loadOlderBondBars(chart: ZoomChart, range: { start?: number; end?: number }) {
   const cd = quad.value?.charts?.bond;
   if (!cd?.times?.length || bondHistory.loading || !bondHistory.hasMore ||
@@ -405,6 +487,7 @@ function bindZoomSync() {
       const range = payload.batch?.[0] ?? payload;
       if (typeof range.start !== "number" || typeof range.end !== "number") return;
       if (kind === "bond" && range.start <= 2) void loadOlderBondBars(chart, range);
+      if (kind !== "bond" && range.start <= 2) void loadOlderMiniBars(kind, chart, range);
       entries.forEach((target) => {
         if (target.chart === chart) return;
         if (target.kind !== "bond" && miniPeriodSel.value[target.kind] != null) return;
@@ -443,6 +526,9 @@ async function loadSubChart(kind: MiniKind) {
     if (requestId !== subChartRequestSeq[kind] || requestBond !== code.value ||
         requestPeriod !== miniPeriod(kind) || miniPeriodSel.value[kind] == null) return;
     subCharts.value[kind] = result;
+    miniHistory[kind].cursor = result.timestamps?.[0] ?? null;
+    miniHistory[kind].hasMore = Boolean(miniHistory[kind].cursor);
+    miniHistory[kind].loading = false;
   } catch { /* 小图独立拉取失败保留旧数据 */ }
 }
 watch(miniPeriodSel, (v) => {
@@ -921,6 +1007,14 @@ async function loadQuad() {
     const result = await apiGet<QuadResp>(`/api/quad?code=${requestCode}&period=${requestPeriod}`);
     if (requestId !== quadRequestSeq || requestCode !== code.value || requestPeriod !== period.value) return;
     quad.value = result;
+    (["stock", "sh", "cyb"] as MiniKind[]).forEach((kind) => {
+      if (miniPeriodSel.value[kind] == null) {
+        miniHistory[kind].cursor = result.charts?.[kind]?.timestamps?.[0] ?? null;
+        miniHistory[kind].hasMore = Boolean(miniHistory[kind].cursor);
+        miniHistory[kind].loading = false;
+        miniHistory[kind].requestSeq += 1;
+      }
+    });
     bondHistory.requestSeq += 1;
     bondHistory.cursor = result.charts?.bond?.timestamps?.[0] ?? null;
     bondHistory.hasMore = Boolean(bondHistory.cursor);
