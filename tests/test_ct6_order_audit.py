@@ -159,6 +159,16 @@ class TestLiveGuards:
         with pytest.raises(ValueError, match="非交易时段"):
             trade_manager.place_order("buy", CODE, "1/4")
 
+    def test_stale_quote_rejects_live_order(self, trade_manager, monkeypatch):
+        """实盘行情超过最大允许年龄时必须 fail-closed。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 30.0)
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: pytest.fail("陈旧行情不应触达交易客户端"))
+        with pytest.raises(ValueError, match="行情已过期"):
+            trade_manager.place_order("buy", CODE, "1/4")
+
 
 class TestSlippageGuard:
     """A3.3 滑点保护：确认价与提交瞬时现价偏离超过阈值必须拒单。"""
