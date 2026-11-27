@@ -131,7 +131,7 @@ onMounted(() => {
       <el-card shadow="never">
         <div class="hint">交易模式 / 客户端</div>
         <b>{{ tradeStatus?.mode === "live" ? "实盘" : tradeStatus?.mode === "paper" ? "模拟" : "未知" }}</b>
-        <el-tag size="small" :type="tradeStatus?.connected ? "success" : "warning"">
+        <el-tag size="small" :type="tradeStatus?.connected ? 'success' : 'warning'">
           {{ tradeStatus?.connected ? "客户端已连接" : "未连接/未知" }}
         </el-tag>
       </el-card>
