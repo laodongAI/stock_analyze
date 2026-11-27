@@ -307,6 +307,28 @@ def test_bond_minute_still_tries_akshare_eastmoney_first_on_other_errors(monkeyp
     assert order == ["ak_em"]                              # 原有回退顺序不变
 
 
+
+def test_bond_minute_empty_primary_and_akshare_results_fall_back_to_sina(monkeypatch):
+    captured = {}
+
+    def fake_accumulate(asset, code, period, window, volume_metadata=None):
+        result = window("20261124", "20261124")
+        captured.update(volume_metadata or {})
+        return result
+
+    monkeypatch.setattr(bonds, "em_kline", lambda *a, **k: pd.DataFrame())
+    monkeypatch.setattr(bonds, "_ak_bond_api",
+                        lambda *a: (lambda **k: pd.DataFrame()))
+    monkeypatch.setattr(bonds, "retry_call", lambda fn, **k: fn())
+    monkeypatch.setattr(s, "minute_window", lambda *a, **k: _frame())
+    monkeypatch.setattr(bonds, "accumulate_minute", fake_accumulate)
+
+    result = bonds.fetch_bond_minute("127080", "5")
+    assert len(result) == 1
+    assert captured == {"source": "sina_kline", "unit": "手",
+                        "mode": "per_bar", "period": "5"}
+
+
 def test_stock_and_index_minute_fall_back_to_sina(monkeypatch):
     from stock_analysis import data
 
