@@ -133,7 +133,7 @@ function configureSymbolAndPeriod() {
 
 async function loadOlderBars(callback: (bars: KLineBar[], more: { forward: boolean; backward: boolean }) => void) {
   if (historyLoading || !historyHasMore || disposed) {
-    callback([], { forward: false, backward: historyHasMore && !disposed });
+    callback([], { forward: historyHasMore && !disposed, backward: false });
     return;
   }
   const currentBars = allBars();
@@ -165,13 +165,13 @@ async function loadOlderBars(callback: (bars: KLineBar[], more: { forward: boole
       historyCursor = older[0].timestamp;
       historyPages += 1;
     }
-    callback(older, { forward: false, backward: historyHasMore });
+    callback(older, { forward: historyHasMore, backward: false });
     recordFrontendTiming("chart.kline.history_page", performance.now() - startedAt);
     recordFrontendGauge("chart.kline.history_page_bars", older.length);
     recordFrontendGauge("chart.kline.history_pages", historyPages);
   } catch {
     // 失败时保留 backward=true，用户再次向左滚动仍可重试；不伪装成历史已到底。
-    callback([], { forward: false, backward: true });
+    callback([], { forward: true, backward: false });
     recordFrontendTiming("chart.kline.history_page", performance.now() - startedAt, true);
   } finally {
     if (requestId === historyRequestSeq) historyLoading = false;
@@ -384,13 +384,13 @@ function initChart() {
         historyCursor = bars[0]?.timestamp ?? null;
         historyHasMore = bars.length > 0;
         historyPages = 0;
-        callback(bars, { forward: false, backward: historyHasMore });
+        callback(bars, { forward: historyHasMore, backward: false });
         recordFrontendTiming("chart.kline.get_bars", performance.now() - startedAt);
         recordFrontendGauge("chart.kline.bar_count", bars.length);
         requestAnimationFrame(() => requestAnimationFrame(() => {
           recordFrontendTiming("chart.kline.initial_render_settle", performance.now() - startedAt);
         }));
-      } else if (type === "backward") {
+      } else if (type === "forward") {
         void loadOlderBars(callback);
       } else {
         callback([], { forward: false, backward: false });
