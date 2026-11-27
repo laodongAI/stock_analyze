@@ -13,7 +13,7 @@
 
 ## 2. 客户端节流配置
 
-默认采用进程级共享调度器：
+默认采用进程级共享调度器，统一并发槽并按 critical（实时）→ normal（普通）→ bulk（批量补缺）优先排队：
 - EASTMONEY_MAX_CONCURRENCY=2：所有东财列表与历史K线请求共享的最大并发数。
 - EASTMONEY_MIN_INTERVAL=0.12：同类接口请求启动间隔（秒）。
 
