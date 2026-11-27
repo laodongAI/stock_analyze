@@ -298,7 +298,7 @@ def test_eastmoney_hotkey_whitelist_includes_safe_navigation_commands():
     safe = {
         "06", "061", "069", "03", "04", "01", "02", "05", "07", "09", "10", "12",
         "5", "6", "30", "301", "302", "303", "60", "65", "66", "80", "85", "86",
-        "ZCPM", "ZJLX", "YBZX", "YLYC", "CWSJ", "XGQ", "21", "23", "22", "24", "26",
+        "ZCPM", "ZJLX", "YBZX", "YLYC", "CWSJ", "XGQ", "21", "23", "24", "26",
     }
     assert safe.issubset(set(ec.HOTKEY_COMMANDS))
     assert "222" not in ec.HOTKEY_COMMANDS
@@ -310,7 +310,14 @@ def test_eastmoney_hotkey_whitelist_includes_safe_navigation_commands():
 
 def test_eastmoney_hotkey_rejects_unlisted_or_dangerous_commands():
     """白名单外的危险快捷键不会触发任何键盘输入。"""
-    for command in ("222", "244", "266", "DJMR", "ZYZS", "+1", "ALT+X"):
+    for command in ("22", "222", "223", "224", "244", "266", "DJMR", "ZYZS", "+1", "ALT+X"):
         result = ec.send_hotkey(command)
         assert result["ok"] is False
         assert "非法指令" in result["msg"]
+
+
+def test_ambiguous_cancel_hotkey_is_explicitly_disabled():
+    """22在用户提供的版本表中表示撤当前，未实测前不能当作打开界面。"""
+    result = ec.open_cancel_ui()
+    assert result["ok"] is False
+    assert "可能直接撤销当前委托" in result["msg"]
