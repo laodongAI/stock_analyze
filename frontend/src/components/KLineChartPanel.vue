@@ -6,6 +6,7 @@
 import { onMounted, onUnmounted, useId, watch } from "vue";
 import { init, dispose } from "klinecharts";
 import { recordFrontendGauge, recordFrontendTiming } from "@/utils/performance";
+import { apiGet } from "@/api/http";
 
 interface KLinePanelData {
   times: string[];
@@ -36,6 +37,11 @@ let resizeObserver: ResizeObserver | null = null;
 let pushLatestBar: ((bar: KLineBar) => void) | null = null;
 let disposed = false;
 let datasetReady = false;
+let historyLoading = false;
+let historyHasMore = true;
+let historyCursor: number | null = null;
+let historyRequestSeq = 0;
+let historyPages = 0;
 
 const containerId = `kline-poc-${useId()}`;
 
@@ -86,6 +92,53 @@ function configureSymbolAndPeriod() {
   chartInstance.setPeriod(periodConfig(props.period));
 }
 
+async function loadOlderBars(callback: (bars: KLineBar[], more: { forward: boolean; backward: boolean }) => void) {
+  if (historyLoading || !historyHasMore || disposed) {
+    callback([], { forward: false, backward: historyHasMore && !disposed });
+    return;
+  }
+  const currentBars = allBars();
+  const before = historyCursor ?? currentBars[0]?.timestamp ?? null;
+  if (!before) {
+    historyHasMore = false;
+    callback([], { forward: false, backward: false });
+    return;
+  }
+  const requestCode = props.code;
+  const requestPeriod = props.period;
+  const requestId = ++historyRequestSeq;
+  const startedAt = performance.now();
+  historyLoading = true;
+  try {
+    const result = await apiGet<{ bars: KLineBar[]; has_more: boolean; count: number }>(
+      `/api/bond/${encodeURIComponent(requestCode)}/kline/history?period=${encodeURIComponent(requestPeriod)}&before=${before}&limit=500`
+    );
+    if (disposed || requestId !== historyRequestSeq ||
+        requestCode !== props.code || requestPeriod !== props.period) {
+      callback([], { forward: false, backward: false });
+      return;
+    }
+    const older = (result.bars || [])
+      .filter((bar) => Number.isFinite(bar.timestamp) && bar.timestamp < before)
+      .sort((a, b) => a.timestamp - b.timestamp);
+    historyHasMore = Boolean(result.has_more && older.length);
+    if (older.length) {
+      historyCursor = older[0].timestamp;
+      historyPages += 1;
+    }
+    callback(older, { forward: false, backward: historyHasMore });
+    recordFrontendTiming("chart.kline.history_page", performance.now() - startedAt);
+    recordFrontendGauge("chart.kline.history_page_bars", older.length);
+    recordFrontendGauge("chart.kline.history_pages", historyPages);
+  } catch {
+    // 失败时保留 backward=true，用户再次向左滚动仍可重试；不伪装成历史已到底。
+    callback([], { forward: false, backward: true });
+    recordFrontendTiming("chart.kline.history_page", performance.now() - startedAt, true);
+  } finally {
+    if (requestId === historyRequestSeq) historyLoading = false;
+  }
+}
+
 function initChart() {
   if (disposed || chartInstance) return;
   datasetReady = Boolean(props.chart?.timestamps?.length);
@@ -118,14 +171,18 @@ function initChart() {
       if (type === "init") {
         const startedAt = performance.now();
         const bars = datasetReady ? allBars() : [];
-        callback(bars, { forward: false, backward: false });
+        historyCursor = bars[0]?.timestamp ?? null;
+        historyHasMore = bars.length > 0;
+        historyPages = 0;
+        callback(bars, { forward: false, backward: historyHasMore });
         recordFrontendTiming("chart.kline.get_bars", performance.now() - startedAt);
         recordFrontendGauge("chart.kline.bar_count", bars.length);
         requestAnimationFrame(() => requestAnimationFrame(() => {
           recordFrontendTiming("chart.kline.initial_render_settle", performance.now() - startedAt);
         }));
+      } else if (type === "backward") {
+        void loadOlderBars(callback);
       } else {
-        // 当前后端只提供固定窗口历史；未接入 before/timestamp 分页前，明确告知没有更多历史。
         callback([], { forward: false, backward: false });
       }
     },
@@ -161,11 +218,21 @@ function initChart() {
 watch(() => [props.code, props.period] as const, () => {
   // 切换标的/周期时先清空旧数据，等待父页面完成新数据加载后再重置图表。
   datasetReady = false;
+  historyRequestSeq += 1;
+  historyLoading = false;
+  historyCursor = null;
+  historyHasMore = true;
+  historyPages = 0;
   configureSymbolAndPeriod();
 });
 watch(() => props.renderVersion, () => {
   // 全量历史数据被父页面替换时，重新走 getBars；尾部更新仍只走 subscribeBar。
   datasetReady = Boolean(props.chart?.timestamps?.length);
+  historyRequestSeq += 1;
+  historyLoading = false;
+  historyCursor = allBars()[0]?.timestamp ?? null;
+  historyHasMore = Boolean(historyCursor);
+  historyPages = 0;
   chartInstance?.resetData();
 });
 
