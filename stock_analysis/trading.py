@@ -20,7 +20,7 @@ from enum import Enum
 from typing import TypedDict
 
 from . import store
-from .bonds import fetch_comparison
+from .bonds import comparison_last_ok_age, fetch_comparison
 from .log import get_logger
 
 log = get_logger("trading")
@@ -74,6 +74,7 @@ PAPER_CASH = 10000           # 模拟模式基准资金（元），按仓位比�
 LOT_SIZE = 10                # 转债 1 手 = 10 张
 BOND_COMMISSION = 0.00005    # 转债佣金（单边），无印花税
 DEFAULT_MAX_SLIPPAGE = 0.005  # 滑点保护默认阈值：现价相对预估价偏离 0.5% 即拒单（A3.3）
+DEFAULT_MAX_QUOTE_AGE_SECONDS = 15  # 实盘下单允许的行情最大年龄；超时 fail-closed
 
 # 客户端确认弹窗里出现这些字样，说明委托被拒绝，不能当成已提交
 _ORDER_REJECT_WORDS = ("失败", "错误", "不足", "超出", "超过", "无效", "禁止", "不允许",
@@ -753,8 +754,12 @@ class TradeManager:
         amount = round(est * price, 2) if est is not None and price else None
         fee = round(max(amount * BOND_COMMISSION, 0), 2) if amount is not None else None
         # A3.3：把滑点保护阈值一并返回，前端确认框明确展示「偏离超过多少会拒单」
+        quote_age = comparison_last_ok_age()
         return {"price": price, "num": est, "amount": amount, "fee": fee,
                 "ratio": ratio, "basis": basis,
+                "quote_age_seconds": quote_age,
+                "max_quote_age_seconds": int(config_get("max_quote_age_seconds",
+                                                       DEFAULT_MAX_QUOTE_AGE_SECONDS)),
                 "max_slippage_pct": float(config_get("max_slippage_pct", DEFAULT_MAX_SLIPPAGE))}
 
     def place_order(self, side: str, code: str, ratio: str,
@@ -812,6 +817,15 @@ class TradeManager:
                 raise ValueError(f"同代码同方向 {ORDER_COOLDOWN} 秒内请勿重复下单")
             if self.mode == "live" and not store.is_trading_time():
                 raise ValueError("非交易时段禁止实盘下单")
+            if self.mode == "live":
+                quote_age = comparison_last_ok_age()
+                max_quote_age = int(config_get("max_quote_age_seconds",
+                                               DEFAULT_MAX_QUOTE_AGE_SECONDS))
+                if quote_age is None or quote_age > max_quote_age:
+                    age_text = "未知" if quote_age is None else f"{quote_age:.1f}秒"
+                    raise ValueError(
+                        f"行情已过期或不可确认（最近真实行情 {age_text}，允许最大 "
+                        f"{max_quote_age}秒），为避免使用陈旧价格，已阻止实盘下单")
             self._last_order[key] = time.time()
         name = self._bond_name(code)
         est = self.estimate(side, code, ratio, num, price=price)
