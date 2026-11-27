@@ -307,6 +307,28 @@ def test_bond_minute_still_tries_akshare_eastmoney_first_on_other_errors(monkeyp
     assert order == ["ak_em"]                              # 原有回退顺序不变
 
 
+
+def test_bond_minute_empty_primary_and_akshare_results_fall_back_to_sina(monkeypatch):
+    captured = {}
+
+    def fake_accumulate(asset, code, period, window, volume_metadata=None):
+        result = window("20261124", "20261124")
+        captured.update(volume_metadata or {})
+        return result
+
+    monkeypatch.setattr(bonds, "em_kline", lambda *a, **k: pd.DataFrame())
+    monkeypatch.setattr(bonds, "_ak_bond_api",
+                        lambda *a: (lambda **k: pd.DataFrame()))
+    monkeypatch.setattr(bonds, "retry_call", lambda fn, **k: fn())
+    monkeypatch.setattr(s, "minute_window", lambda *a, **k: _frame())
+    monkeypatch.setattr(bonds, "accumulate_minute", fake_accumulate)
+
+    result = bonds.fetch_bond_minute("127080", "5")
+    assert len(result) == 1
+    assert captured == {"source": "sina_kline", "unit": "手",
+                        "mode": "per_bar", "period": "5"}
+
+
 def test_stock_and_index_minute_fall_back_to_sina(monkeypatch):
     from stock_analysis import data
 
@@ -527,3 +549,32 @@ def test_offhours_current_snapshot_is_served_without_network(monkeypatch):
 
     monkeypatch.setattr(bonds, "em_get_json", no_network)
     assert bonds.fetch_comparison() is local
+
+
+
+def test_incomplete_eastmoney_comparison_does_not_overwrite_snapshot(monkeypatch):
+    saved = []
+    monkeypatch.setattr(bonds, "MIN_COMPARISON_ROWS", 50)
+    monkeypatch.setattr(bonds, "_ttl", lambda key, seconds, fn, **kwargs: fn())
+    monkeypatch.setattr(bonds, "is_trading_time", lambda now=None: True)
+    monkeypatch.setattr(bonds, "_last_good_comp", None)
+    monkeypatch.setattr(bonds, "_last_good_comp_at", 0.0)
+    monkeypatch.setattr(bonds, "_comp_net_ok_at", 0.0)
+    monkeypatch.setattr(bonds, "_local_comparison", pd.DataFrame)
+    monkeypatch.setattr(bonds, "_freshen_if_stale", lambda frame: frame)
+    monkeypatch.setattr(bonds, "_fetch_sina_comparison",
+                        lambda: (_ for _ in ()).throw(RuntimeError("sina unavailable")))
+    monkeypatch.setattr(store, "save_universe", lambda frame: saved.append("universe"))
+    monkeypatch.setattr(store, "save_snapshot", lambda name, frame: saved.append("snapshot"))
+
+    def fake_em_get_json(path, params, **kwargs):
+        row = {"f12": "127080", "f14": "测试转债", "f2": "100", "f3": "0",
+               "f5": "1", "f6": "100", "f15": "100", "f16": "100", "f17": "100",
+               "f229": "10", "f230": "0", "f232": "600000", "f234": "测试正股",
+               "f235": "10", "f236": "100", "f237": "0"}
+        return {"data": {"diff": [row] if params["pn"] == "1" else []}}
+
+    monkeypatch.setattr(bonds, "em_get_json", fake_em_get_json)
+    with pytest.raises(ValueError, match="最低要求 50"):
+        bonds.fetch_comparison(force=True)
+    assert saved == []

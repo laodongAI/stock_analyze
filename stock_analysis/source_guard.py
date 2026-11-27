@@ -38,6 +38,7 @@
 "请求成功但无数据"之类的业务异常在请求返回之后才产生，不计入失败。
 """
 import json
+import math
 import os
 import threading
 import time
@@ -123,6 +124,7 @@ class _Source:
         # 渐进放量：cap 为 None 表示不受限
         self.cap: float | None = None
         self.floor_rate = RECOVERY_START_RATE
+        self.slow_recovery = False
         self.tokens = 0.0
         self.last_refill = 0.0
         self.next_step_at = 0.0
@@ -158,6 +160,7 @@ def _persist_locked() -> None:
             data[name] = {
                 "state": st.state, "deadline": _wall() + remaining,
                 "rung": st.rung, "trips": st.trips, "floor_rate": st.floor_rate,
+                "slow_recovery": st.slow_recovery,
                 "last_trip": st.last_trip_at.timestamp() if st.last_trip_at else None,
                 "recovered": st.recovered_at.timestamp() if st.recovered_at else None,
             }
@@ -188,6 +191,7 @@ def _restore() -> None:
         st.rung = int(d.get("rung") or 0)
         st.trips = int(d.get("trips") or 0)
         st.floor_rate = max(RATE_FLOOR, float(d.get("floor_rate") or RECOVERY_START_RATE))
+        st.slow_recovery = bool(d.get("slow_recovery", False))
         if d.get("last_trip"):
             st.last_trip_at = datetime.fromtimestamp(float(d["last_trip"]))
         remaining = float(d.get("deadline") or 0) - now_wall
@@ -319,7 +323,9 @@ def after_request(source: str = EAST_HIS, exc: BaseException | None = None) -> N
                 st.state = "closed"
                 st.recovered_at = datetime.now()
                 # 被真实限流过（探针失败过）才需要从低速起步；单次抖动从较高速率起步
-                st.cap = TRANSIENT_START_RATE if st.rung == 0 else st.floor_rate
+                st.cap = (st.floor_rate if st.slow_recovery or st.rung > 0
+                          else TRANSIENT_START_RATE)
+                st.slow_recovery = False
                 st.tokens = 0.0
                 st.last_refill = now
                 st.next_step_at = now + RAMP_STEP_SECONDS
@@ -340,6 +346,40 @@ def after_request(source: str = EAST_HIS, exc: BaseException | None = None) -> N
             hook()
         except Exception as exc:        # noqa: BLE001 - 钩子失败不影响恢复
             log.warning("数据源恢复钩子失败：%s", exc)
+
+
+
+def block_source(source: str, seconds: float, reason: str = "服务端拒绝访问") -> None:
+    """服务端明确返回 403/429 等拒绝时立即暂停该源，避免逐镜像重试。
+
+    seconds 由调用方根据 Retry-After 或保守默认值提供；状态与普通熔断一样落盘，
+    重启不会绕过暂停。不会触发任何代理/IP轮换或认证绕过行为。
+    """
+    try:
+        duration = float(seconds)
+    except (TypeError, ValueError):
+        duration = 90.0
+    if not math.isfinite(duration):
+        duration = 90.0
+    duration = max(30.0, duration)
+    with _lock:
+        st = _get(source)
+        now = _now()
+        already_open = st.state == "open" and st.open_until > now
+        st.state = "open"
+        st.open_until = max(st.open_until, now + duration)
+        st.probing = False
+        st.cap = None
+        st.floor_rate = RECOVERY_START_RATE
+        st.slow_recovery = True
+        st.consecutive_failures = max(st.consecutive_failures, TRIP_THRESHOLD)
+        st.last_error = str(reason)[:200]
+        if not already_open:
+            st.last_trip_at = datetime.now()
+            st.trips += 1
+        log.warning("%s 收到服务端拒绝响应，暂停请求 %.0f 秒：%s",
+                    SOURCE_LABELS.get(source, source), duration, st.last_error)
+        _persist_locked()
 
 
 def on_recover(hook) -> None:
@@ -382,6 +422,7 @@ def status() -> dict:
                 "rung": st.rung + 1 if st.trips else 0,
                 "rungs": len(COOLDOWN_LADDER),
                 "rate_cap": None if st.cap is None else round(st.cap, 2),
+                "slow_recovery": st.slow_recovery,
                 "consecutive_failures": st.consecutive_failures,
                 "trips": st.trips,
                 "allowed": st.allowed,

@@ -90,7 +90,7 @@ def test_approval_is_explicit_and_version_scoped(monkeypatch):
     monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
     approved = fusion_live.approve_live_variant(
         "demo", 2, "bull", "baseline", "balanced",
-        {"positive_oos_ratio": 0.8}, True,
+        {"positive_oos_ratio": 0.8}, True, force=True,
     )
     assert approved["approved"] is True
     row = connection.execute(
@@ -106,7 +106,7 @@ def test_approved_variant_is_selected_only_for_exact_regime_and_version(monkeypa
     monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
     fusion_live.approve_live_variant(
         "demo", 3, "bull", "trend_volume", "balanced",
-        {"oos_positive_ratio": 0.75}, True,
+        {"oos_positive_ratio": 0.75}, True, force=True,
     )
     selected = fusion_live.select_approved_variant("demo", 3, "bull")
     assert selected["variant_key"] == "trend_volume"
@@ -120,7 +120,7 @@ def test_paper_position_open_close_is_single_use_and_net_of_fees(monkeypatch):
     monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
     now = datetime.now(timezone.utc).isoformat()
     fusion_live.approve_live_variant(
-        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True, force=True,
     )
     opened = fusion_live.open_paper_position(
         "demo", 1, "123456", "bull", "baseline", now, 100.0, 20, 2.0,
@@ -146,7 +146,7 @@ def test_paper_position_rejects_non_lot_quantity(monkeypatch):
     connection.row_factory = sqlite3.Row
     monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
     fusion_live.approve_live_variant(
-        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True, force=True,
     )
     with pytest.raises(ValueError, match="10张的整数倍"):
         fusion_live.open_paper_position(
@@ -179,7 +179,7 @@ def test_paper_order_requires_approval_and_only_fills_after_signal(monkeypatch):
             "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 20,
         )
     fusion_live.approve_live_variant(
-        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True, force=True,
     )
     order = fusion_live.enqueue_paper_order(
         "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 20,
@@ -226,7 +226,7 @@ def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch
     signal_at = now.isoformat()
     expiry = (now.replace(year=now.year + 1)).isoformat()
     fusion_live.approve_live_variant(
-        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True, force=True,
     )
     with pytest.raises(ValueError, match="整数倍"):
         fusion_live.enqueue_paper_order(
@@ -254,7 +254,7 @@ def test_paper_fill_rejects_unknown_volume_metadata_and_caps_participation(monke
     signal_at = now.isoformat()
     expiry = (now.replace(year=now.year + 1)).isoformat()
     fusion_live.approve_live_variant(
-        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+        "demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True, force=True,
     )
     order = fusion_live.enqueue_paper_order(
         "demo", 1, "123456", "bull", "baseline", signal_at, expiry, 100,
@@ -287,7 +287,7 @@ def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypat
     signal_at = now.isoformat()
     expiry = (now + timedelta(minutes=10)).isoformat()
     fusion_live.approve_live_variant(
-        "sell-demo", 2, "bull", "baseline", "balanced", {"oos": "passed"}, True,
+        "sell-demo", 2, "bull", "baseline", "balanced", {"oos": "passed"}, True, force=True,
     )
     buy = fusion_live.enqueue_paper_order(
         "sell-demo", 2, "123456", "bull", "baseline", signal_at, expiry, 20,
@@ -356,7 +356,7 @@ def test_paper_exit_fill_rejects_revoked_approval(monkeypatch):
     now = datetime.now(timezone.utc)
     expiry = (now + timedelta(minutes=10)).isoformat()
     fusion_live.approve_live_variant(
-        "sell-revoke", 1, "bull", "baseline", "balanced", {}, True,
+        "sell-revoke", 1, "bull", "baseline", "balanced", {}, True, force=True,
     )
     buy = fusion_live.enqueue_paper_order(
         "sell-revoke", 1, "123456", "bull", "baseline", now.isoformat(), expiry, 10,

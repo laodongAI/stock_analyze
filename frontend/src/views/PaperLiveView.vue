@@ -19,9 +19,9 @@ let timer: number | null = null;
 async function load() {
   try {
     [engine.value, positions.value, summary.value] = await Promise.all([
-      apiGet("/api/strategy/fusion/paper/engine/status").catch(() => null),
-      apiGet("/api/strategy/fusion/paper/positions").catch(() => []),
-      apiGet("/api/strategy/fusion/paper/summary").catch(() => null),
+      apiGet<{ running?: boolean; last_scan_at?: string | null; last_result?: any; error?: string } | null>("/api/strategy/fusion/paper/engine/status").catch(() => null),
+      apiGet<any[]>("/api/strategy/fusion/paper/positions").catch(() => []),
+      apiGet<{ counts?: Record<string, number>; pnl_by_event?: Record<string, number>; events?: any[] } | null>("/api/strategy/fusion/paper/summary").catch(() => null),
     ]);
     loadErr.value = "";
   } catch (e: any) { loadErr.value = e?.message || String(e); }
@@ -50,8 +50,6 @@ onMounted(() => {
   timer = window.setInterval(load, 15000);
 });
 onUnmounted(() => { if (timer) window.clearInterval(timer); });
-const fmtPct = (v: number | null | undefined) =>
-  v == null ? "-" : (v > 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
 </script>
 
 <template>

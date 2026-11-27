@@ -2,7 +2,7 @@
 /** 交易下单（旧 trade tab）：三步流——选券带现价 → estimate 确认（张数/金额/费用）
     → 执行读回三态反馈。持仓表陈旧置灰、委托表挂单时长、实盘红色大条（UX D1-D4 落地）。
     顶部客户端状态条+快捷指令：闭环走查补齐（复用 stores/client 与 /api/client/hotkey）。 */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { apiDelete, apiGet, apiPost } from "@/api/http";
@@ -17,7 +17,6 @@ const market = useMarketStore();
 const client = useClientStore();
 
 // ---- 客户端状态条（交易前确认行情/交易登录；完整三步引导在「持仓同步」页） ----
-let clientTimer: number | null = null;
 async function clientAction(name: "launch" | "open-trade") {
   const busyText = name === "launch" ? "启动客户端" : "打开交易界面";
   try {

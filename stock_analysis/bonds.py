@@ -244,7 +244,7 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
                             priority=CRITICAL)
             return (j.get("data") or {}).get("diff") or []
 
-        with ThreadPoolExecutor(max_workers=7, thread_name_prefix="comp") as ex:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="comp") as ex:
             pages = list(ex.map(_page, range(1, 8)))
         rows = []
         for diff in pages:            # 保持页序，遇到空页截断（与串行语义一致）
@@ -265,6 +265,19 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
                   "stock_price", "stock_chg", "convert_price", "convert_value", "premium"]:
             df[c] = pd.to_numeric(df[c], errors="coerce")
         df = df.drop_duplicates("code").reset_index(drop=True)
+        # 不完整分页不能覆盖全市场快照/标的池；宁可触发新浪或本地副本回退。
+        if len(df) < MIN_COMPARISON_ROWS:
+            raise ValueError(
+                f"东财可转债比价表仅返回 {len(df)} 行（最低要求 {MIN_COMPARISON_ROWS}），拒绝落库")
+        invalid_price = df["price"].isna() | (df["price"] <= 0)
+        if invalid_price.mean() > 0.20:
+            raise ValueError("东财可转债比价表价格字段异常比例超过20%，拒绝落库")
+        if invalid_price.any():
+            log.warning("东财可转债比价表过滤 %d 行无效价格数据", int(invalid_price.sum()))
+            df = df.loc[~invalid_price].reset_index(drop=True)
+        if len(df) < MIN_COMPARISON_ROWS:
+            raise ValueError(
+                f"过滤无效价格后仅剩 {len(df)} 行（最低要求 {MIN_COMPARISON_ROWS}），拒绝落库")
         store.save_universe(df)
         store.save_snapshot("bond_comparison", df)
         _last_good_comp, _last_good_comp_at = df, _time.monotonic()
@@ -617,43 +630,87 @@ def fetch_sector_daily(industry: str) -> pd.DataFrame:
     return store.load_daily("sector", sector)
 
 
+def _validate_minute_source_frame(raw, source: str, beg: str, end: str) -> pd.DataFrame:
+    """在数据源切换前完成统一校验，防止HTTP成功/空DataFrame阻断备用源。"""
+    if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:
+        raise ValueError(f"{source} 返回空分钟线")
+    df = normalize_ohlc(raw, "datetime")
+    if df.empty:
+        raise ValueError(f"{source} 标准化后无有效分钟线")
+    required = ["datetime", "open", "high", "low", "close", "volume"]
+    if any(name not in df.columns for name in required):
+        raise ValueError(f"{source} 分钟线字段不完整")
+    invalid = (
+        (df["high"] < df["low"])
+        | (df["open"] < df["low"]) | (df["open"] > df["high"])
+        | (df["close"] < df["low"]) | (df["close"] > df["high"])
+        | (df["volume"] < 0)
+    )
+    if invalid.any():
+        raise ValueError(f"{source} 分钟线存在 {int(invalid.sum())} 根OHLC/成交量异常bar")
+    if beg != "0":
+        begin = pd.to_datetime(beg).normalize()
+        finish = pd.to_datetime(end).normalize() + pd.Timedelta(days=1)
+        df = df[(df["datetime"] >= begin) & (df["datetime"] < finish)]
+    df = df.drop_duplicates("datetime").sort_values("datetime").reset_index(drop=True)
+    if df.empty:
+        raise ValueError(f"{source} 在请求日期窗口内无分钟线")
+    return df
+
+
 def fetch_bond_minute(code: str, period: str = "15") -> pd.DataFrame:
-    """转债分钟线：按所选周期取数，本地沉淀 + 缺口精确回补（见 accumulate_minute）。
+    """转债分钟线：东财主源→AKShare兼容端点→新浪异源兜底→本地累计。
 
-    主源东财直连（beg/end 日期窗口，只拉缺口），失败回退新浪（只给最近数日）。
+    每个源必须先通过字段、OHLC、成交量和日期窗口校验，空响应/坏数据不能被当作成功。
+    熔断/明确拒绝时不再尝试同源AKShare端点，避免绕过同一数据源的熔断保护。
     """
+    if str(period) not in {"1", "5", "15", "30", "60"}:
+        raise ValueError(f"不支持的转债分钟周期：{period}")
     secid = _bond_secid(code)
-
     source_used = {"source": "eastmoney_push2his", "unit": "手",
                    "mode": "per_bar", "period": str(period)}
 
     def _window(beg: str, end: str) -> pd.DataFrame:
+        errors = []
         try:
+            raw = em_kline(secid, str(period), fq="0", beg=beg, end=end)
+            checked = _validate_minute_source_frame(raw, "东财push2his", beg, end)
             source_used["source"] = "eastmoney_push2his"
-            return em_kline(secid, str(period), fq="0", beg=beg, end=end)
+            return checked
         except Exception as exc:
-            # 东财已熔断/让位时不再试 akshare 的东财接口——它打的是同一批行情服务器，
-            # 回退只会绕过熔断继续给限流续期；其余失败仍按原顺序先试它
-            if not isinstance(exc, SourceUnavailableError):
-                try:
-                    log.debug("转债 %s %s分钟 东财失败，回退AkShare东方财富接口：%s", code, period, exc)
-                    span = {} if beg == "0" else {
-                        "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
-                        "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00")}
-                    source_used["source"] = "akshare_eastmoney_cov_min"
-                    minute_api = _ak_bond_api("bond_cb_hist_min_em", "bond_zh_hs_cov_min")
-                    return retry_call(lambda: minute_api(
-                        symbol=_bond_symbol(code), period=period, adjust="", **span),
-                        source=EASTMONEY)
-                except Exception as exc_retry:
-                    exc = exc_retry
-            # 最后兜底：新浪（另一家数据源，不受东财封禁影响；成交量已换算为手）
-            log.info("转债 %s %s分钟 东财不可用，改用新浪：%s", code, period, exc)
-            source_used["source"] = "sina_kline"
-            return _sina.minute_window("bond", _bond_symbol(code), int(period), beg, end)
+            errors.append(exc)
+            log.info("转债 %s %s分钟 东财主源失败/数据无效：%s", code, period, exc)
 
-    # AKShare 对该东方财富可转债分钟接口明确标注成交量单位为“手”；
-    # 分钟K线 volume 是本周期成交量，不是快照累计量。旧沉淀缺少这些元数据，仍保持 unknown。
+        # AKShare 端点仍属于东财体系，只在没有触发全局熔断/让位时做一次兼容尝试。
+        if not any(isinstance(exc, SourceUnavailableError) for exc in errors):
+            try:
+                span = {} if beg == "0" else {
+                    "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
+                    "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00")}
+                minute_api = _ak_bond_api("bond_cb_hist_min_em", "bond_zh_hs_cov_min")
+                raw = retry_call(lambda: minute_api(
+                    symbol=_bond_symbol(code), period=str(period), adjust="", **span),
+                    tries=1, source=EASTMONEY)
+                checked = _validate_minute_source_frame(raw, "AKShare东财分钟接口", beg, end)
+                source_used["source"] = "akshare_eastmoney_cov_min"
+                return checked
+            except Exception as exc:
+                errors.append(exc)
+                log.info("转债 %s %s分钟 AKShare兼容端点失败/数据无效：%s", code, period, exc)
+
+        # 新浪是异源回退；若东财熔断，不能再调用同源镜像，但可以调用新浪。
+        try:
+            raw = _sina.minute_window("bond", _bond_symbol(code), int(period), beg, end)
+            checked = _validate_minute_source_frame(raw, "新浪分钟接口", beg, end)
+            source_used["source"] = "sina_kline"
+            return checked
+        except Exception as exc:
+            errors.append(exc)
+            raise RuntimeError(
+                f"转债 {code} {period}分钟所有数据源均失败："
+                + "；".join(str(item)[:160] for item in errors)
+            ) from exc
+
     return accumulate_minute("bond", code, period, _window,
                              volume_metadata=source_used)
 

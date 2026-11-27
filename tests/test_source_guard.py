@@ -17,7 +17,7 @@ import requests
 
 from stock_analysis import source_guard as guard
 
-HIS, LIST = guard.EAST_HIS, guard.EAST_LIST
+HIS, LIST = "test_eastmoney_his", "test_eastmoney_list"
 TRIP = guard.TRIP_THRESHOLD
 LADDER = guard.COOLDOWN_LADDER
 RESET = requests.exceptions.ConnectionError(
@@ -158,6 +158,22 @@ def test_cooldown_then_single_probe_recovers_and_fires_hooks(clock):
     assert st["state"] == "closed" and seen == [1] and st["recovered_at"] is not None
     clock.advance(1.0)                     # 桶从空开始：恢复后第一秒内只有探针那一次额度
     assert in_thread(lambda: guard.before_request(HIS)).get("value") is None  # 之后并发放行
+
+
+
+def test_explicit_http_throttle_recovers_at_slow_rate(clock):
+    guard.block_source(HIS, 60, "HTTP 429")
+    assert guard.status()[HIS]["state"] == "open"
+    clock.advance(61)
+    guard.before_request(HIS)              # 单探针
+    guard.after_request(HIS)               # 明确限流后应从低速恢复
+    assert guard.status()[HIS]["rate_cap"] == guard.RECOVERY_START_RATE
+
+
+
+def test_explicit_retry_after_is_not_shortened(clock):
+    guard.block_source(HIS, 3600, "HTTP 429 Retry-After")
+    assert guard.remaining(HIS) == pytest.approx(3600.0)
 
 
 def test_failed_probe_escalates_through_ladder_and_caps(clock):
@@ -385,15 +401,16 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
     calls = []
 
     def always_reset(url, **kwargs):
-        calls.append(url)
+        if "/__test__/" in url:
+            calls.append(url)
         raise RESET
 
     monkeypatch.setattr(http, "http_get", always_reset)
     with pytest.raises(requests.exceptions.ConnectionError):
-        data.em_get_json("/api/qt/clist/get", {}, hosts=data.EM_LIST_HOSTS)
+        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS, source=LIST)
     assert len(calls) == len(data.EM_LIST_HOSTS)   # 每个镜像一次，未达阈值
     with pytest.raises(guard.SourceCooldownError):
-        data.em_get_json("/api/qt/clist/get", {}, hosts=data.EM_LIST_HOSTS)
+        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS, source=LIST)
     assert len(calls) == TRIP               # 第 5 次失败熔断
     assert guard.status()[LIST]["state"] == "open"
     # K 线那一路完全没被碰过：连状态条目都没生成
@@ -402,10 +419,10 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
     assert all("push2.eastmoney.com" in u for u in calls)
     calls.clear()
     with pytest.raises(guard.SourceCooldownError):
-        data.em_get_json("/api/qt/clist/get", {}, hosts=data.EM_LIST_HOSTS)
+        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS, source=LIST)
     assert calls == []                      # 列表这一路熔断后一个包都不发
     with pytest.raises(requests.exceptions.ConnectionError):
-        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("h1",))
+        data.em_get_json("/__test__/kline", {}, hosts=("h1",), source=HIS)
     assert len(calls) == 1                  # K 线那一路不受连累
 
 
@@ -421,7 +438,7 @@ def test_em_get_json_makes_no_http_call_while_open(clock, monkeypatch):
     monkeypatch.setattr(http, "http_get", never_called)
     trip(clock)
     with pytest.raises(guard.SourceCooldownError):
-        data.em_kline("1.600000", "101")
+        data.em_get_json("/__test__/kline", {}, source=HIS)
     assert calls == []
 
 
@@ -431,15 +448,16 @@ def test_em_get_json_stops_trying_mirrors_once_tripped(clock, monkeypatch):
     calls = []
 
     def always_reset(url, **kwargs):
-        calls.append(url)
+        if url.endswith("/x"):
+            calls.append(url)
         raise RESET
 
     monkeypatch.setattr(http, "http_get", always_reset)
     with pytest.raises(requests.exceptions.ConnectionError):
-        data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"))
+        data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"), source=HIS)
     assert len(calls) == 4                  # 首次调用：4 个镜像各试一次（未达阈值）
     with pytest.raises(guard.SourceCooldownError):
-        data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"))
+        data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"), source=HIS)
     assert len(calls) == TRIP               # 第 5 次失败即熔断，后 3 个镜像不再尝试
 
 
@@ -460,7 +478,7 @@ def test_em_get_json_success_on_mirror_keeps_circuit_closed(clock, monkeypatch):
 
     monkeypatch.setattr(http, "http_get", main_reset_mirrors_ok)
     for _ in range(20):                     # 主站偶发重置、镜像正常：不得误熔断
-        assert data.em_get_json("/x", {})["data"]
+        assert data.em_get_json("/x", {}, source=HIS)["data"]
     assert guard.status()[HIS]["state"] == "closed"
 
 
@@ -479,9 +497,9 @@ def test_em_get_json_refuses_low_priority_when_constrained(clock, monkeypatch):
     monkeypatch.setattr(http, "http_get", ok)
     throttled(clock)
     clock.advance(1.0)                     # 桶从空开始，先回补一秒额度
-    data.em_get_json("/x", {}, priority=guard.CRITICAL)   # 唯一额度给高优先级
+    data.em_get_json("/x", {}, priority=guard.CRITICAL, source=HIS)   # 唯一额度给高优先级
     with pytest.raises(guard.SourceBusyError):
-        data.em_get_json("/x", {}, priority=guard.BULK)   # 批量让位，不发请求
+        data.em_get_json("/x", {}, priority=guard.BULK, source=HIS)   # 批量让位，不发请求
 
 
 def test_retry_call_reraises_unavailable_without_retry_or_sleep(clock, monkeypatch):
@@ -562,8 +580,9 @@ def test_bond_minute_skips_akshare_eastmoney_when_unavailable_and_uses_sina(cloc
     sina_calls = []
     monkeypatch.setattr(sina_source, "minute_window",
                         lambda *a: sina_calls.append(a) or pd.DataFrame())
-    result = bonds.fetch_bond_minute("127080", "5")
-    assert fallbacks == [] and result.empty   # 不打东财的 akshare 接口，直接改走新浪
+    with pytest.raises(RuntimeError, match="所有数据源均失败"):
+        bonds.fetch_bond_minute("127080", "5")
+    assert fallbacks == []   # 不打东财的 akshare 接口，直接改走新浪；新浪空数据也不能伪装成功
     assert sina_calls == [("bond", "sz127080", 5, "20261124", "20261124")]
 
 
@@ -581,6 +600,7 @@ def test_comparison_is_fetched_as_critical(clock, monkeypatch):
 
     monkeypatch.setattr(bonds, "em_get_json", fake_em_get_json)
     monkeypatch.setattr(bonds, "_ttl", lambda key, seconds, fn, **kw: fn())
+    monkeypatch.setattr(bonds, "MIN_COMPARISON_ROWS", 1)  # 本用例用一条模拟数据验证优先级
     df = bonds.fetch_comparison(force=True)
     assert len(df) == 1 and priorities and set(priorities) == {guard.CRITICAL}
 
