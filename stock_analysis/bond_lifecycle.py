@@ -3,7 +3,6 @@
 只对有来源证据的事实执行硬阻断；公告/事件覆盖不足必须显式返回，
 不能把缺少事件记录解释为没有风险。规则不推断强赎累计交易日条件。
 """
-import json
 from datetime import date, datetime
 
 
@@ -138,6 +137,7 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None, e
                 blockers.append(f"{label}最后交易/生效日期 {when.isoformat()} 已过，禁止继续交易")
                 sell_blockers.append(f"{label}最后交易/生效日期 {when.isoformat()} 已过，禁止继续交易")
             else:
+                blockers.append(f"有效{label}事件缺少最后交易/生效/赎回日期，核验前禁止新增买入")
                 alerts.append({"level": "high", "code": "redemption_event",
                                "message": f"存在{label}事件记录，日期或状态需核验"})
         if event_type in ("delist", "maturity") and active:
@@ -164,7 +164,10 @@ def evaluate_bond_lifecycle(profile=None, terms=None, events=None, as_of=None, e
         "as_of": today.isoformat(),
         "status": "blocked" if hard_block else ("review_required" if missing or alerts else "clear"),
         "hard_block": hard_block,
-        "block_buy": hard_block or not event_feed_complete,
+        "block_buy": (
+            hard_block or not event_feed_complete
+            or any(item in missing for item in ("证券存续状态", "上市日期", "债券到期日"))
+        ),
         "block_sell": bool(sell_blockers),
         "coverage": coverage,
         "evidence_sources": evidence,
