@@ -159,10 +159,45 @@ def data_scope_status():
             "unmapped_stock_codes": sectors["unmapped_stock_codes"],
             "sector_count": sectors["sector_count"],
             "sector_names": sectors["sector_names"],
+            "maintenance": __import__("stock_analysis.data_scope", fromlist=["data_scope_status"]).data_scope_status(),
         }
     except Exception as exc:
         log.exception("读取可转债关联数据范围失败")
         return err(f"读取数据范围失败：{exc}", 500)
+
+
+@bp.post("/api/ops/data-scope/start")
+def start_data_scope_maintenance():
+    """启动每日数据范围维护后台任务。"""
+    try:
+        from stock_analysis.data_scope import start_data_scope_sync
+        return {"ok": True, "maintenance": start_data_scope_sync()}
+    except Exception as exc:
+        log.exception("启动数据范围维护任务失败")
+        return err(f"启动数据范围维护任务失败：{exc}", 500)
+
+
+@bp.post("/api/ops/data-scope/stop")
+def stop_data_scope_maintenance():
+    """停止数据范围维护任务；若同步调用尚未返回则明确报告停止超时。"""
+    try:
+        from stock_analysis.data_scope import stop_data_scope_sync
+        result = stop_data_scope_sync(10.0)
+        return {"ok": bool(result.get("stopped")), "maintenance": result}
+    except Exception as exc:
+        log.exception("停止数据范围维护任务失败")
+        return err(f"停止数据范围维护任务失败：{exc}", 500)
+
+
+@bp.post("/api/ops/data-scope/retry")
+def retry_data_scope_maintenance():
+    """立即重试数据范围维护；仍在运行时先停止等待线程，再重新启动。"""
+    try:
+        from stock_analysis.data_scope import retry_data_scope_sync
+        return {"ok": True, "maintenance": retry_data_scope_sync()}
+    except Exception as exc:
+        log.exception("重试数据范围维护任务失败")
+        return err(f"重试数据范围维护任务失败：{exc}", 500)
 
 
 @bp.get("/api/ops/alerts")
