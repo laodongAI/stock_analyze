@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
@@ -136,26 +136,36 @@ def evaluate_order_rules(context: RuleContext) -> dict:
 
     daily_range = None
     effective_range = None
+    if context.listing_date is None:
+        missing.append("上市日期")
     first_day = bool(context.listing_date and context.listing_date == context.trade_date)
     reference = None
     if first_day:
         if context.issue_price is None:
             missing.append("发行价")
         else:
-            reference = _decimal(context.issue_price, "发行价")
-            daily_range = (
-                round_to_tick(reference * Decimal("0.567")),
-                round_to_tick(reference * Decimal("1.573")),
-            )
+            try:
+                reference = _decimal(context.issue_price, "发行价")
+            except ValueError as exc:
+                missing.append(str(exc))
+            if reference is not None:
+                daily_range = (
+                    round_to_tick(reference * Decimal("0.567")),
+                    round_to_tick(reference * Decimal("1.573")),
+                )
     else:
         if context.previous_close is None:
             missing.append("前收盘价")
         else:
-            reference = _decimal(context.previous_close, "前收盘价")
-            daily_range = (
-                round_to_tick(reference * Decimal("0.8")),
-                round_to_tick(reference * Decimal("1.2")),
-            )
+            try:
+                reference = _decimal(context.previous_close, "前收盘价")
+            except ValueError as exc:
+                missing.append(str(exc))
+            if reference is not None:
+                daily_range = (
+                    round_to_tick(reference * Decimal("0.8")),
+                    round_to_tick(reference * Decimal("1.2")),
+                )
 
     phase = (context.market_phase or "").strip().lower()
     if daily_range:
