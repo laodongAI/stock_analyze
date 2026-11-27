@@ -331,14 +331,22 @@ async function loadOlderBondBars(chart: ZoomChart, range: { start?: number; end?
       };
     }
     if (cd.vwap && older.vwap) cd.vwap = prepend(cd.vwap, pick(older.vwap));
-    if (cd.marks) cd.marks = cd.marks.map(mark => ({ ...mark, i: mark.i + added }));
+    if (cd.marks) {
+      const olderMarks = pick(older.marks).map(mark => ({ ...mark }));
+      cd.marks = [
+        ...olderMarks,
+        ...cd.marks.map(mark => ({ ...mark, i: mark.i + added })),
+      ];
+    } else if (older.marks) {
+      cd.marks = pick(older.marks).map(mark => ({ ...mark }));
+    }
 
     bondHistory.cursor = keep[0].ts;
     bondHistory.hasMore = Boolean(result.has_more);
     if (showSwings.value) {
       bondSwings.value = findSwingsFromOhlc(cd.ohlc, paramsForPeriod(requestPeriod));
     }
-    chartDataVersion.value++;
+    chartRenderVersion.value++;
     await nextTick();
 
     // 数据前插后，按新增Bar数修正 dataZoom 百分比，使用户视野保持在原来的K线上。
