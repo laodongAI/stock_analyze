@@ -676,16 +676,19 @@ def sub_chart(kind: str = "stock", code: str = "", period: str = "15"):
         if not code:
             return err("正股需要 code")
         from stock_analysis.data import fetch_stock_kline_initial_page
-        df, _ = fetch_stock_kline_initial_page(code, period, max_bars)
+        df, has_more = fetch_stock_kline_initial_page(code, period, max_bars)
     elif kind == "sh":
         from stock_analysis.bonds import fetch_index_kline_initial_page
-        df, _ = fetch_index_kline_initial_page("000001", period, max_bars)
+        df, has_more = fetch_index_kline_initial_page("000001", period, max_bars)
     elif kind == "cyb":
         from stock_analysis.bonds import fetch_index_kline_initial_page
-        df, _ = fetch_index_kline_initial_page("399006", period, max_bars)
+        df, has_more = fetch_index_kline_initial_page("399006", period, max_bars)
     else:
         return err(f"不支持的 kind {kind}")
-    return chart_payload(df, max_bars=max_bars)
+    chart = chart_payload(df, max_bars=max_bars)
+    timestamps = chart.get("timestamps") or []
+    return {**chart, "has_more": has_more,
+            "next_before": timestamps[0] if timestamps else None}
 
 
 @bp.get("/api/bond_sr")
@@ -751,6 +754,54 @@ def quad_tail(code: str = "", period: str = "15"):
         except Exception:
             tails[key] = None
     return {"info": info, "charts": tails, "trading": store.is_trading_time()}
+
+
+@bp.get("/api/chart/{kind}/{code}/kline/history")
+def chart_kline_history(kind: str, code: str, period: str = "15",
+                        before: int = Query(default=0, ge=0),
+                        limit: int = Query(default=500, ge=100, le=1000)):
+    """正股/指数K线数据库游标分页；历史翻页只读 SQLite，不触发数据源请求。"""
+    if kind not in ("stock", "sh", "cyb"):
+        return err(f"不支持的 kind {kind}")
+    if period not in QUAD_PERIODS:
+        return err(f"不支持的周期 {period}")
+    if kind != "stock":
+        code = "000001" if kind == "sh" else "399006"
+    elif code_error(code):
+        return err(code_error(code))
+    try:
+        boundary = (pd.to_datetime(before, unit="ms", utc=True)
+                    .tz_convert("Asia/Shanghai").tz_localize(None)
+                    if before else None)
+        if kind == "stock":
+            from stock_analysis.data import fetch_stock_kline_page
+            page, has_more = fetch_stock_kline_page(code, period, boundary, limit)
+            page_loader = fetch_stock_kline_page
+        else:
+            from stock_analysis.bonds import fetch_index_kline_page
+            page, has_more = fetch_index_kline_page(code, period, boundary, limit)
+            page_loader = fetch_index_kline_page
+        if page is None or page.empty:
+            return {"chart": None, "has_more": False, "next_before": None, "count": 0}
+        time_col = "datetime" if "datetime" in page.columns else "date"
+        warmup, _ = page_loader(code, period, pd.Timestamp(page[time_col].iloc[0]), 60)
+        combined = (pd.concat([warmup, page], ignore_index=True)
+                    if warmup is not None and not warmup.empty else page.copy())
+        chart = chart_payload(combined, max_bars=len(combined))
+        offset = len(combined) - len(page)
+        for key in ("times", "timestamps", "ohlc", "volume", "rsi", "vwap"):
+            if isinstance(chart.get(key), list):
+                chart[key] = chart[key][offset:]
+        for key in ("macd", "kdj", "ma"):
+            if isinstance(chart.get(key), dict):
+                chart[key] = {name: values[offset:] if isinstance(values, list) else values
+                              for name, values in chart[key].items()}
+        next_before = int(pd.Timestamp(page[time_col].iloc[0]).tz_localize("Asia/Shanghai").timestamp() * 1000) if pd.Timestamp(page[time_col].iloc[0]).tzinfo is None else int(pd.Timestamp(page[time_col].iloc[0]).timestamp() * 1000)
+        return {"chart": chart, "has_more": has_more, "next_before": next_before,
+                "count": len(page), "warmup_bars": offset}
+    except Exception as exc:
+        log.exception("读取%s %s K线历史分页失败", kind, code)
+        return err(f"K线历史分页读取失败：{str(exc)[:160]}", 500)
 
 
 @bp.get("/api/bond/{code}/kline/history")
