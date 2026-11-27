@@ -162,7 +162,7 @@ async function submit(side: "buy" | "sell", targetCode = code.value, targetName 
       // 未确认状态必须持续醒目提示，且明确禁止用户因不确定而重复点击下单。
       await ElMessageBox.alert(
         (d.msg || "客户端未能确认本次委托状态。") +
-        "\\n请立即打开东方财富客户端核对当日委托；核对前不要重复下单。",
+        "\n请立即打开东方财富客户端核对当日委托；核对前不要重复下单。",
         "委托状态未确认", {
           type: "warning", confirmButtonText: "我已知晓",
           closeOnClickModal: false, closeOnPressEscape: false,
