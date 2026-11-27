@@ -11,6 +11,7 @@ import { recordFrontendGauge, recordFrontendTiming } from "@/utils/performance";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
+import KLineChartPanel from "@/components/KLineChartPanel.vue";
 import type { SRLine } from "@/components/EastMoneyPanels.vue";
 import { useFavBonds } from "@/composables/useFavBonds";
 import { alertColor } from "@/utils/alertKind";
@@ -23,6 +24,13 @@ const router = useRouter();   // 快捷下单浮层跳转交易页用
 const market = useMarketStore();
 const code = ref(String(route.query.code || market.currentBond || "118062"));
 const period = ref(String(route.query.period || market.currentPeriod || "15"));
+const chartEngine = ref<"echarts" | "kline">((() => {
+  try { return localStorage.getItem("bond_chart_engine") === "kline" ? "kline" : "echarts"; }
+  catch { return "echarts"; }
+})());
+watch(chartEngine, (value) => {
+  try { localStorage.setItem("bond_chart_engine", value); } catch { /* 隐私模式忽略 */ }
+});
 const loading = ref(false);
 const err = ref("");
 
@@ -1276,6 +1284,10 @@ watch(() => route.query.code, (c) => {
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="loadQuad">刷新</el-button>
         <el-switch v-model="autoRefresh" active-text="10秒增量" inline-prompt />
+        <el-radio-group v-model="chartEngine" size="small" aria-label="K线渲染引擎">
+          <el-radio-button value="echarts">ECharts</el-radio-button>
+          <el-radio-button value="kline">KLineChart 实验</el-radio-button>
+        </el-radio-group>
         <el-popover placement="bottom-start" :width="340" trigger="click">
           <template #reference>
             <el-button size="small">⚙ 设置</el-button>
@@ -1391,7 +1403,10 @@ watch(() => route.query.code, (c) => {
                 @click="toggleFav(code)">{{ isFav(code) ? "★ 已自选" : "☆ 加自选" }}</span>
         </div>
         <div class="bond-chart-wrap">
-          <EastMoneyPanels ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
+          <KLineChartPanel v-if="chartEngine === 'kline'" :chart="bondChartData"
+                           :code="code" :period="period"
+                           :render-version="chartRenderVersion" :data-version="chartDataVersion" />
+          <EastMoneyPanels v-else ref="bondPanelsRef" :chart="bondChartData" :mode="bondMode"
                            :render-version="chartRenderVersion" :data-version="chartDataVersion"
                            :swings="showSwings ? bondSwingsView : []" :sr-lines="bondSRLines" />
           <!-- 快捷下单浮层（UX 清单：图表页直达交易，预填代码/方向） -->
