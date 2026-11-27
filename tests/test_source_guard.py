@@ -562,8 +562,9 @@ def test_bond_minute_skips_akshare_eastmoney_when_unavailable_and_uses_sina(cloc
     sina_calls = []
     monkeypatch.setattr(sina_source, "minute_window",
                         lambda *a: sina_calls.append(a) or pd.DataFrame())
-    result = bonds.fetch_bond_minute("127080", "5")
-    assert fallbacks == [] and result.empty   # 不打东财的 akshare 接口，直接改走新浪
+    with pytest.raises(RuntimeError, match="所有数据源均失败"):
+        bonds.fetch_bond_minute("127080", "5")
+    assert fallbacks == []   # 不打东财的 akshare 接口，直接改走新浪；新浪空数据也不能伪装成功
     assert sina_calls == [("bond", "sz127080", 5, "20261124", "20261124")]
 
 
@@ -581,6 +582,7 @@ def test_comparison_is_fetched_as_critical(clock, monkeypatch):
 
     monkeypatch.setattr(bonds, "em_get_json", fake_em_get_json)
     monkeypatch.setattr(bonds, "_ttl", lambda key, seconds, fn, **kw: fn())
+    monkeypatch.setattr(bonds, "MIN_COMPARISON_ROWS", 1)  # 本用例用一条模拟数据验证优先级
     df = bonds.fetch_comparison(force=True)
     assert len(df) == 1 and priorities and set(priorities) == {guard.CRITICAL}
 
