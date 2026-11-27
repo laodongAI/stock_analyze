@@ -3,7 +3,7 @@
     UX 落地：止损预警整卡红色高亮 + 每条预警 [看图][下单] 直达操作。 */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ElMessage, type TableInstance } from "element-plus";
+import { ElMessage, ElNotification, type TableInstance } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 import type { AlertItem, BondRow } from "@/api/types";
 import { usePolling } from "@/composables/usePolling";
