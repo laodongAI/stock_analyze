@@ -71,3 +71,14 @@ def test_confirmed_suspension_blocks_both_sides():
         as_of=date(2026, 11, 27), event_feed_complete=True)
     assert result["block_buy"] is True
     assert result["block_sell"] is True
+
+
+def test_missing_critical_lifecycle_dates_blocks_live_buy_when_feed_complete():
+    result = evaluate_bond_lifecycle(
+        {**_profile(), "listing_date": None},
+        {"expire_date": None}, [], as_of=date(2026, 11, 27),
+        event_feed_complete=True)
+    assert result["block_buy"] is True
+    assert result["hard_block"] is False
+    assert "上市日期" in result["missing_fields"]
+    assert "债券到期日" in result["missing_fields"]
