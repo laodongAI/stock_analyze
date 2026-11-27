@@ -1,6 +1,4 @@
 from datetime import date
-from decimal import Decimal
-
 from stock_analysis.bond_trading_rules import (
     RuleContext,
     evaluate_order_rules,
@@ -136,3 +134,30 @@ def test_price_tick_must_be_exactly_one_mill():
         trading_status="normal"))
     assert result["status"] == "blocked"
     assert any("0.001" in item for item in result["blockers"])
+
+
+def test_fractional_bond_quantity_is_rejected_not_truncated():
+    result = validate_quantity("123456", "buy", 10.5)
+    assert result["allowed"] is False
+    assert "整数张" in result["reason"]
+
+
+def test_unknown_trading_status_requires_review():
+    result = evaluate_order_rules(RuleContext(
+        code="123456", side="buy", trade_date=date(2026, 11, 27),
+        listing_date=date(2024, 1, 1), price="100", quantity=10,
+        previous_close="100", market_phase="continuous",
+        trading_status="unverified"))
+    assert result["allowed"] is False
+    assert result["status"] == "review_required"
+    assert "交易所实时停复牌状态" in result["missing_fields"]
+
+
+def test_future_listing_date_blocks_order():
+    result = evaluate_order_rules(RuleContext(
+        code="123456", side="buy", trade_date=date(2026, 11, 27),
+        listing_date=date(2026, 11, 30), price="100", quantity=10,
+        previous_close="100", market_phase="continuous",
+        trading_status="normal"))
+    assert result["status"] == "blocked"
+    assert any("尚未上市" in item for item in result["blockers"])
