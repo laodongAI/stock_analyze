@@ -512,7 +512,7 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window,
         df = df.copy()
         df["date"] = df["datetime"].dt.normalize()
         store.merge_minute(asset, code, period, df, volume_metadata=volume_metadata)
-        return store.load_minute(asset, code, period)
+        return _load_local()
 
     cache_key = f"{asset}_min_{code}_{period}" + (f"_page_{int(page_limit)}" if page_limit is not None else "")
     return store.ttl(cache_key, seconds, _run)
