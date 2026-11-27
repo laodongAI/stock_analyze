@@ -31,7 +31,7 @@ async function clientAction(name: "launch" | "open-trade") {
 // ---- 客户端快捷指令（键盘精灵，白名单由后端校验） ----
 const HOTKEYS: { keys: string; label: string }[] = [
   { keys: "21", label: "闪买面板" }, { keys: "23", label: "闪卖面板" },
-  { keys: "22", label: "撤单界面" }, { keys: "65", label: "沪债券涨幅" },
+  { keys: "65", label: "沪债券涨幅" },
   { keys: "66", label: "深债券涨幅" }, { keys: "302", label: "概念板块" },
 ];
 const HOTKEY_GROUPS: { label: string; commands: { keys: string; label: string }[] }[] = [
