@@ -341,7 +341,7 @@ class EMClient:
 
             # 委托面板实际价格必须符合0.001元最小变动单位；不传保护价时校验客户端带出价。
             panel_price_match = re.search(
-                rf"{price_label}\\s*[:：]?\\s*([0-9]+(?:\\.[0-9]+)?)", text)
+                rf"{price_label}\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?)", text)
             panel_price = panel_price_match.group(1) if panel_price_match else None
             checked_price = price if price is not None else panel_price
             if checked_price is None:
@@ -365,7 +365,7 @@ class EMClient:
             if qty is None or qty <= 0:
                 raise RuntimeError(f"按 {ratio} 折算后委托数量为空或 0，已拒绝下单"
                                    "（资金/持仓不足一手时请调整仓位或到客户端手动下单）")
-            available_match = re.search(rf"{avail_label}\\s*[:：]?\\s*([0-9,]+)", text)
+            available_match = re.search(rf"{avail_label}\s*[:：]?\s*([0-9,]+)", text)
             available_qty = (int(available_match.group(1).replace(",", ""))
                              if available_match else None)
             quantity_rule = validate_quantity(code, side, qty, available_qty)
