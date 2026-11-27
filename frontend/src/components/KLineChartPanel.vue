@@ -14,6 +14,7 @@ interface KLinePanelData {
   volume: number[];
 }
 interface KLineBar {
+  [key: string]: number;
   timestamp: number;
   open: number;
   high: number;
