@@ -432,7 +432,7 @@ class EMClient:
         receipt_no = ""
         if receipt:
             import re as _re
-            match = _re.search(r"(?:委托编号|委托号)\\s*[:：]?\\s*([A-Za-z0-9-]+)", receipt)
+            match = _re.search(r"(?:委托编号|委托号)\s*[:：]?\s*([A-Za-z0-9-]+)", receipt)
             receipt_no = match.group(1) if match else ""
         try:
             res = em_sync.sync_orders()
@@ -827,7 +827,7 @@ class TradeManager:
         try:
             # 先记录客户端当前委托快照，后续只接受本次提交后新增的唯一记录。
             baseline = em_sync.list_orders(200)
-            baseline_counts = Counter(self.client._order_fingerprint(row) for row in baseline)
+            baseline_counts = Counter(EMClient._order_fingerprint(row) for row in baseline)
             submitted_at = datetime.now()
             # 点击与读回必须在同一段 GUI 互斥里完成，中间不能被同步流程插队
             with gui_session(f"实盘下单 {side} {code}"):
