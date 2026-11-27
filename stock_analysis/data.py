@@ -140,7 +140,7 @@ def _retry_after_seconds(response) -> float | None:
 
 
 def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0,
-                priority: str = NORMAL) -> dict:
+                priority: str = NORMAL, source: str | None = None) -> dict:
     """东财接口公共出口：统一调度、熔断、协议校验与镜像降级。
 
     403/418/429 是明确拒绝，立即暂停对应源，不再轮询同源镜像；普通网络错误
@@ -149,7 +149,7 @@ def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15
     from .http import http_get
     from .eastmoney_scheduler import SCHEDULER
 
-    source = EAST_LIST if tuple(hosts) == tuple(EM_LIST_HOSTS) else EAST_HIS
+    source = source or (EAST_LIST if tuple(hosts) == tuple(EM_LIST_HOSTS) else EAST_HIS)
     last = None
     for host in hosts:
         before_request(source, priority)
