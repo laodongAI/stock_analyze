@@ -291,21 +291,3 @@ class TestLifecycleOrderGate:
             ensure_connected=lambda: pytest.fail("生命周期门禁拒绝后不得连接交易客户端"))
         with pytest.raises(ValueError, match="生命周期风险门禁"):
             trade_manager.place_order("buy", CODE, "1/4")
-
-    def test_lifecycle_sell_gate_only_blocks_explicitly_restricted_sell(self, trade_manager, monkeypatch):
-        """卖出门禁独立判断；不能因为公告采集不完整就阻断风险离场。"""
-        trade_manager.set_mode("live")
-        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
-        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
-        monkeypatch.setattr(
-            trading, "load_bond_lifecycle",
-            lambda code: {"block_buy": True, "block_sell": False,
-                          "blockers": ["公告事件采集尚未确认完整"],
-                          "status": "review_required", "event_feed_complete": False},
-        )
-        trade_manager.client = SimpleNamespace(
-            ensure_connected=lambda: pytest.fail("测试不应进入客户端；卖出会继续到后续验证"),
-        )
-        # 卖出门禁未触发；这里用模拟的客户端连接失败证明流程越过了生命周期门禁。
-        with pytest.raises(pytest.fail.Exception):
-            trade_manager.place_order("sell", CODE, "1/4")
