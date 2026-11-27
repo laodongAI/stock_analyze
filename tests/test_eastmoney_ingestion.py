@@ -33,9 +33,10 @@ def test_eastmoney_429_stops_mirror_fallback_and_honors_retry_after(monkeypatch)
     events = _mock_guard(monkeypatch)
     calls = []
     monkeypatch.setattr("stock_analysis.http.http_get", lambda *a, **k: (
-        calls.append(a[0]) or Response(status_code=429, headers={"Retry-After": "120"})))
+        calls.append(a[0]) if "/__test__/" in a[0] else None) or
+        Response(status_code=429, headers={"Retry-After": "120"}))
     with pytest.raises(data.EastmoneyResponseError, match="HTTP 429"):
-        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",
+        data.em_get_json("/__test__/eastmoney-429", {}, hosts=("push2his.eastmoney.com",
                                                                "1.push2his.eastmoney.com"),
                          source="test_eastmoney_429")
     assert calls == ["https://push2his.eastmoney.com/api/qt/stock/kline/get"]
@@ -46,9 +47,10 @@ def test_eastmoney_business_rc_error_is_not_reported_as_success(monkeypatch):
     events = _mock_guard(monkeypatch)
     calls = []
     monkeypatch.setattr("stock_analysis.http.http_get", lambda *a, **k: (
-        calls.append(a[0]) or Response({"rc": 100, "rt": 1, "data": None})))
+        calls.append(a[0]) if "/__test__/" in a[0] else None) or
+        Response({"rc": 100, "rt": 1, "data": None}))
     with pytest.raises(data.EastmoneyResponseError, match="rc=100"):
-        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",
+        data.em_get_json("/__test__/eastmoney-rc", {}, hosts=("push2his.eastmoney.com",
                                                                "1.push2his.eastmoney.com"))
     assert len(calls) == 1
     assert ("after", "test_eastmoney_rc", "EastmoneyResponseError") in events
@@ -59,7 +61,7 @@ def test_eastmoney_success_requires_json_object(monkeypatch):
     events = _mock_guard(monkeypatch)
     monkeypatch.setattr("stock_analysis.http.http_get", lambda *a, **k: Response(["not", "object"]))
     with pytest.raises(data.EastmoneyResponseError, match="JSON对象"):
-        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",), source="test_eastmoney_json")
+        data.em_get_json("/__test__/eastmoney-json", {}, hosts=("push2his.eastmoney.com",), source="test_eastmoney_json")
     assert ("after", "test_eastmoney_json", "EastmoneyResponseError") in events
 
 
@@ -165,7 +167,7 @@ def test_eastmoney_rejects_non_object_data_payload(monkeypatch):
     monkeypatch.setattr("stock_analysis.http.http_get",
                         lambda *a, **k: Response({"rc": 0, "data": []}))
     with pytest.raises(data.EastmoneyResponseError, match="data字段结构异常"):
-        data.em_get_json("/api/qt/stock/kline/get", {}, source="test_eastmoney_data")
+        data.em_get_json("/__test__/eastmoney-data", {}, source="test_eastmoney_data")
     assert ("after", "test_eastmoney_data", "EastmoneyResponseError") in events
 
 
