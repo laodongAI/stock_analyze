@@ -763,6 +763,8 @@ def list_orders(limit: int = 100) -> list:
             raw_data = json.loads(raw) if raw else {}
         except (TypeError, ValueError):
             raw_data = {}
+        if not isinstance(raw_data, dict):
+            raw_data = {}
         d["order_no"] = str(raw_data.get("order_no") or raw_data.get("委托编号") or "").strip()
         d["ts"] = _clean_clock(d["ts"])
         d["pending"] = not any(k in (d["status"] or "") for k in _ORDER_DONE)
