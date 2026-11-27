@@ -182,6 +182,12 @@ def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15
                     f"东财响应结构异常：期望JSON对象，实际 {type(payload).__name__}")
                 after_request(source, error)
                 raise error
+            data_node = payload.get("data")
+            if data_node is not None and not isinstance(data_node, dict):
+                error = EastmoneyResponseError(
+                    f"东财响应data字段结构异常：期望对象，实际 {type(data_node).__name__}")
+                after_request(source, error)
+                raise error
             rc = payload.get("rc")
             if rc not in (None, 0, "0"):
                 error = EastmoneyResponseError(
