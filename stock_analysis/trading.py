@@ -16,6 +16,7 @@ import threading
 import time
 import traceback
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import TypedDict
 
@@ -785,8 +786,15 @@ class TradeManager:
                              "待 9:45 首根15分钟K线收线后按「开盘上行观察」信号决策")
         if num is not None and (int(num) <= 0 or int(num) % LOT_SIZE != 0):
             raise ValueError("数量需为10的整数倍（转债1手10张）")
-        if price is not None and not 0 < float(price) < 100000:
-            raise ValueError("保护价需在 0 ~ 100000 之间")
+        if price is not None:
+            try:
+                limit_price = Decimal(str(price))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("保护价必须是有效数字") from None
+            if not Decimal("0") < limit_price < Decimal("100000"):
+                raise ValueError("保护价需在 0 ~ 100000 之间")
+            if limit_price != limit_price.quantize(Decimal("0.001")):
+                raise ValueError("可转债申报价格最小变动单位为 0.001 元，请调整价格精度")
         # A3.3 滑点保护：用户确认时看到的预估价格与提交瞬间的现价偏离过大 → 拒单，
         # 避免「确认的是 100.0，实际按 101.5 成交」这类看不见的滑点损失
         if expect_price is not None:
