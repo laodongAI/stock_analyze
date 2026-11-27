@@ -59,11 +59,12 @@ def _feature_masks(bars: pd.DataFrame, stock_bars: pd.DataFrame | None = None) -
     volume_ratio = pd.to_numeric(bars["volume_ratio"], errors="coerce").fillna(0.0)
     ma20 = pd.to_numeric(bars["ma20"], errors="coerce")
     ma20_slope = pd.to_numeric(bars["ma20_slope"], errors="coerce")
+    above_vwap = close > (vwap + 1e-8)  # 消除浮点误差，避免价格恰好等于 VWAP 时误报
     vwap_masks = {
-        "vwap_above": close > vwap,
-        "vwap_reclaim": (close > vwap) & (prev_close <= prev_vwap) & (touch | recent_touch),
+        "vwap_above": above_vwap,
+        "vwap_reclaim": above_vwap & (prev_close <= prev_vwap) & (touch | recent_touch),
         "vwap_pullback": (
-            (touch | recent_touch) & (close > vwap) & (close > open_price)
+            (touch | recent_touch) & above_vwap & (close > open_price)
             & (close >= ma20) & (ma20_slope > 0) & (volume_ratio >= 0.8)
         ),
         "vwap_slope_up": vwap > vwap.groupby(session).shift(3),
