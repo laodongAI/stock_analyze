@@ -772,8 +772,8 @@ def bond_kline_history(code: str, period: str = "15",
             code, period, pd.Timestamp(page[first_time_col].iloc[0]), 60)
         combined = (pd.concat([warmup, page], ignore_index=True)
                     if warmup is not None and not warmup.empty else page.copy())
-        chart = chart_payload(combined, with_marks=False, period=period,
-                              max_bars=len(combined))
+        chart = chart_payload(combined, with_marks=True, period=period,
+                              max_bars=len(combined), sig_params_=sig_params(period))
         offset = len(combined) - len(page)
         for key in ("times", "timestamps", "ohlc", "volume", "rsi", "vwap"):
             if isinstance(chart.get(key), list):
@@ -782,6 +782,12 @@ def bond_kline_history(code: str, period: str = "15",
             if isinstance(chart.get(key), dict):
                 chart[key] = {name: values[offset:] if isinstance(values, list) else values
                               for name, values in chart[key].items()}
+        chart["marks"] = [
+            {**mark, "i": int(mark["i"]) - offset}
+            for mark in chart.get("marks", [])
+            if isinstance(mark, dict) and isinstance(mark.get("i"), int)
+            and int(mark["i"]) >= offset
+        ]
 
         bars = []
         for _, row in page.iterrows():
