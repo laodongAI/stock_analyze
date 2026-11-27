@@ -765,7 +765,7 @@ def fetch_bond_daily(code: str) -> pd.DataFrame:
 @timed("market.fetch_bond_daily_page")
 def fetch_bond_daily_page(code: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:
     """同步并返回最近一页日线；只读取最新游标窗口，不物化完整日线历史。"""
-    limit = max(100, min(int(limit), 1000))
+    limit = max(100, min(int(limit), 5000))
     latest = store.load_daily_page("bond", code, limit=1)
     last = latest["date"].iloc[-1] if not latest.empty else None
     today = datetime.now()
