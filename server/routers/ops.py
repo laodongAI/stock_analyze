@@ -4,7 +4,7 @@ from fastapi import APIRouter, Body, Query, Request
 
 from ..responses import err
 from stock_analysis import docstore, ops, store, indicator_cache, incremental_indicators, market_sync, performance
-from stock_analysis import data_audit, http as http_client
+from stock_analysis import data_audit, http as http_client, bond_announcements
 from stock_analysis.log import get_logger
 
 log = get_logger("api.ops")
@@ -239,3 +239,24 @@ def set_http_logging(body: dict = Body(default={})):
     except Exception as exc:
         log.exception("更新 HTTP 诊断日志开关失败")
         return err("更新 HTTP 诊断日志开关失败")
+
+
+
+@bp.get("/api/data/announcements/status")
+def announcement_status():
+    """发行人公告采集覆盖与待复核数量。"""
+    try:
+        return {"ok": True, **bond_announcements.announcement_sync_status()}
+    except Exception as exc:
+        log.exception("读取公告采集状态失败")
+        return err(str(exc))
+
+
+@bp.get("/api/data/announcements/review-queue")
+def announcement_review_queue(limit: int = Query(default=100)):
+    """只读公告待复核列表；确认/入库生命周期事件需单独审核流程。"""
+    try:
+        return {"ok": True, "items": bond_announcements.list_review_queue(limit)}
+    except Exception as exc:
+        log.exception("读取公告复核队列失败")
+        return err(str(exc))
