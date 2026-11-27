@@ -42,7 +42,8 @@ const brokerSyncLog = ref<{ ts: string; kind: string; ok: boolean; msg: string }
 const brokerSyncError = ref("");
 const syncingScope = ref(false);
 const dataScope = ref<{
-  as_of: string; active_bond_count: number; underlying_stock_count: number;
+  as_of: string; active_bond_count: number; unmapped_bond_count: number;
+  unmapped_bond_codes: string[]; underlying_stock_count: number;
   mapped_stock_count: number; unmapped_stock_count: number; unmapped_stock_codes: string[];
   sector_count: number; sector_names: string[];
 } | null>(null);
@@ -345,6 +346,7 @@ onMounted(() => {
   <el-card shadow="never" style="margin-bottom:10px">
     <div v-if="dataScope" style="display:flex; gap:16px; flex-wrap:wrap">
       <span>有效可转债 {{ dataScope.active_bond_count }} 只</span>
+      <span>缺少正股关联 {{ dataScope.unmapped_bond_count }} 只</span>
       <span>关联正股 {{ dataScope.underlying_stock_count }} 只</span>
       <span>行业已映射 {{ dataScope.mapped_stock_count }} 只</span>
       <span>关联板块 {{ dataScope.sector_count }} 个</span>
@@ -352,6 +354,8 @@ onMounted(() => {
       <span>统计日期 {{ dataScope.as_of }}</span>
     </div>
     <div v-else class="hint">数据范围暂不可读取</div>
+    <el-alert v-if="dataScope?.unmapped_bond_count" type="warning" :closable="false"
+      :title="'以下有效转债缺少正股关联：' + dataScope.unmapped_bond_codes.join('、')" style="margin-top:8px" />
     <el-alert v-if="dataScope?.unmapped_stock_count" type="warning" :closable="false"
       :title="'以下关联正股缺少行业映射：' + dataScope.unmapped_stock_codes.join('、')" style="margin-top:8px" />
     <div style="display:flex; justify-content:flex-end; margin-top:8px">
