@@ -4,6 +4,8 @@ import { onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 import { usePolling } from "@/composables/usePolling";
+import { useRouter } from "vue-router";
+import type { TradePosition, TradeStatus } from "@/api/types";
 
 interface Service { name: string; label: string; running: boolean; detail: string }
 const services = ref<Service[]>([]);
@@ -13,6 +15,21 @@ interface Feed { name: string; ok: boolean; latency_ms: number;
                  detail: string; stale_seconds: number | null }
 const feeds = ref<Feed[]>([]);
 const pinging = ref(false);
+const router = useRouter();
+const tradeStatus = ref<TradeStatus | null>(null);
+const positions = ref<TradePosition[]>([]);
+const orders = ref<{ ts: string; mode: string; side: string; code: string; name: string;
+  ratio: string; status: string; msg: string; pending?: boolean }[]>([]);
+const announcement = ref<{
+  bonds_tracked: number; transport_complete_bonds: number; semantic_complete_bonds: number;
+  bonds_with_errors: number; last_success_at: string | null; live_buy_gate: string;
+} | null>(null);
+const perf = ref<{
+  process?: { rss_mb?: number; threads?: number };
+  performance?: { metrics?: { name: string; count: number; p95_ms: number | null;
+    last_ms: number | null; errors: number }[] };
+} | null>(null);
+const positionsError = ref("");
 
 async function pingFeeds() {
   pinging.value = true;
@@ -35,7 +52,34 @@ async function loadAll() {
     alerts.value = a.items || [];
     alertsAvailable.value = a.available;
   } catch { /* 静默 */ }
+  await loadDashboard();
 }
+
+async function loadDashboard() {
+  const results = await Promise.allSettled([
+    apiGet<TradeStatus>("/api/trade/status"),
+    apiGet<TradePosition[]>("/api/trade/positions"),
+    apiGet<typeof orders.value>("/api/trade/orders"),
+    apiGet<typeof announcement.value>("/api/data/announcements/status"),
+    apiGet<NonNullable<typeof perf.value>>("/api/ops/performance"),
+  ]);
+  if (results[0].status === "fulfilled") tradeStatus.value = results[0].value;
+  if (results[1].status === "fulfilled") {
+    positions.value = results[1].value || [];
+    positionsError.value = "";
+  } else {
+    positionsError.value = "持仓刷新失败，保留上次成功快照";
+  }
+  if (results[2].status === "fulfilled") orders.value = results[2].value || [];
+  if (results[3].status === "fulfilled") announcement.value = results[3].value;
+  if (results[4].status === "fulfilled") perf.value = results[4].value;
+}
+
+const stalePositions = () => positions.value.filter(p =>
+  p.stale_seconds == null || p.stale_seconds > 300).length;
+const totalPnl = () => positions.value.reduce((sum, p) => sum + (p.pnl_amt ?? 0), 0);
+const pendingOrders = () => orders.value.filter(o =>
+  o.pending || /在途|待报|已报|部分成交/.test(o.status || "")).length;
 
 async function toggle(name: string, action: "start" | "stop" | "restart") {
   await apiPost(`/api/ops/service/${name}/${action}`);
@@ -80,6 +124,94 @@ onMounted(() => {
       </el-card>
     </el-col>
   </el-row>
+
+  <h3>运行与交易总览</h3>
+  <el-row :gutter="10" style="margin-bottom:10px">
+    <el-col :xs="12" :sm="6">
+      <el-card shadow="never">
+        <div class="hint">交易模式 / 客户端</div>
+        <b>{{ tradeStatus?.mode === "live" ? "实盘" : tradeStatus?.mode === "paper" ? "模拟" : "未知" }}</b>
+        <el-tag size="small" :type="tradeStatus?.connected ? "success" : "warning"">
+          {{ tradeStatus?.connected ? "客户端已连接" : "未连接/未知" }}
+        </el-tag>
+      </el-card>
+    </el-col>
+    <el-col :xs="12" :sm="6">
+      <el-card shadow="never">
+        <div class="hint">持仓 / 陈旧行情</div>
+        <b>{{ positions.length }} 只 / {{ stalePositions() }} 只</b>
+        <div class="hint">持仓浮动盈亏：{{ totalPnl().toFixed(2) }}</div>
+      </el-card>
+    </el-col>
+    <el-col :xs="12" :sm="6">
+      <el-card shadow="never">
+        <div class="hint">未完成委托</div>
+        <b>{{ pendingOrders() }}</b>
+        <div class="hint">记录总数：{{ orders.length }}</div>
+      </el-card>
+    </el-col>
+    <el-col :xs="12" :sm="6">
+      <el-card shadow="never">
+        <div class="hint">后端资源</div>
+        <b>{{ perf?.process?.rss_mb ?? "-" }} MB</b>
+        <div class="hint">线程：{{ perf?.process?.threads ?? "-" }}</div>
+      </el-card>
+    </el-col>
+  </el-row>
+  <el-alert v-if="positionsError" type="warning" :closable="false"
+            :title="positionsError + '；不要依据陈旧持仓快照执行交易。'" style="margin-bottom:8px" />
+  <el-alert v-if="tradeStatus?.mode === 'live'" type="warning" :closable="false"
+            title="当前为实盘模式。监控页只展示状态，不自动发单；请在交易页完成二次确认。" style="margin-bottom:8px" />
+  <div style="display:flex; justify-content:flex-end; margin-bottom:6px">
+    <el-button size="small" type="primary" @click="router.push('/trade')">进入交易工作台</el-button>
+  </div>
+
+  <h3>发行人公告采集覆盖</h3>
+  <el-card v-if="announcement" shadow="never" style="margin-bottom:10px">
+    <div style="display:flex; gap:16px; flex-wrap:wrap">
+      <span>跟踪 {{ announcement.bonds_tracked }} 只</span>
+      <span>传输完整 {{ announcement.transport_complete_bonds }} 只</span>
+      <span>语义完整 {{ announcement.semantic_complete_bonds }} 只</span>
+      <span>异常 {{ announcement.bonds_with_errors }} 只</span>
+      <span>最近成功 {{ announcement.last_success_at || "-" }}</span>
+    </div>
+    <el-alert type="warning" :closable="false" style="margin-top:8px"
+              :title="announcement.live_buy_gate || '公告语义完整性尚未验证；实盘买入保持 fail-closed。'" />
+  </el-card>
+
+  <h3>交易持仓风险</h3>
+  <el-table :data="positions" size="small" max-height="240" empty-text="暂无持仓快照">
+    <el-table-column prop="code" label="代码" width="85" />
+    <el-table-column prop="name" label="名称" min-width="110" />
+    <el-table-column prop="mode" label="模式" width="70" />
+    <el-table-column prop="num" label="数量" width="75" />
+    <el-table-column prop="price" label="现价" width="85" />
+    <el-table-column prop="pnl_pct" label="盈亏%" width="85" />
+    <el-table-column prop="pnl_amt" label="盈亏额" width="90" />
+    <el-table-column label="行情年龄" width="95">
+      <template #default="{ row }">{{ row.stale_seconds == null ? "未知" : Math.round(row.stale_seconds) + "s" }}</template>
+    </el-table-column>
+  </el-table>
+
+  <h3>最新委托与执行状态</h3>
+  <el-table :data="orders.slice(0, 20)" size="small" max-height="240" empty-text="暂无委托记录">
+    <el-table-column prop="ts" label="时间" width="150" />
+    <el-table-column prop="mode" label="模式" width="70" />
+    <el-table-column prop="side" label="方向" width="70" />
+    <el-table-column prop="code" label="代码" width="85" />
+    <el-table-column prop="ratio" label="仓位" width="70" />
+    <el-table-column prop="status" label="状态" width="100" />
+    <el-table-column prop="msg" label="执行反馈" min-width="180" show-overflow-tooltip />
+  </el-table>
+
+  <h3>后端性能热点（近 512 次采样窗口）</h3>
+  <el-table :data="(perf?.performance?.metrics || []).slice(0, 10)" size="small" max-height="240">
+    <el-table-column prop="name" label="指标" min-width="180" />
+    <el-table-column prop="count" label="累计次数" width="90" />
+    <el-table-column prop="p95_ms" label="P95(ms)" width="90" />
+    <el-table-column prop="last_ms" label="最近(ms)" width="90" />
+    <el-table-column prop="errors" label="错误" width="70" />
+  </el-table>
 
   <h3>数据采集接口健康</h3>
   <el-alert type="info" :closable="false" style="margin-bottom:6px"
