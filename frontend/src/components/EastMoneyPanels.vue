@@ -6,6 +6,7 @@
  *  每面板左上角参数标签（title 数组），dataZoom inside+slider 绑全部轴。 */
 import { onMounted, ref, watch } from "vue";
 import { useECharts } from "@/composables/useECharts";
+import { recordFrontendGauge, recordFrontendTiming } from "@/utils/performance";
 
 interface PanelChart {
   times: string[];
@@ -118,6 +119,7 @@ function render(preserveZoom = false) {
     : [];
   const cd = props.chart;
   if (!cd?.times?.length) return;
+  const renderStartedAt = performance.now();
   const isMin = (props.mode ?? "candle") === "minute";
   const closes = cd.ohlc.map((o) => o[1]);
   const pn = {
@@ -371,12 +373,15 @@ function render(preserveZoom = false) {
     ],
     series,
   }, false);
+  recordFrontendTiming("chart.bond.full_update", performance.now() - renderStartedAt);
+  recordFrontendGauge("chart.bond.bar_count", cd.times.length);
 }
 
 /** 尾部行情更新：只替换现有系列的数据，不重新计算网格、坐标轴、标记和支撑阻力布局。 */
 function updateData() {
   const cd = props.chart;
   if (!cd?.times?.length) return;
+  const updateStartedAt = performance.now();
   // 容器尚未完成初始化时必须保留完整 option，不能用局部 option 覆盖待渲染配置。
   // 首份数据晚于挂载到达时（首页 K 线快览先开卡片后取数）同理：坐标轴与系列尚未建立，
   // 局部更新会提交空 option，图表此后一直空白——必须走完整渲染。
@@ -415,6 +420,8 @@ function updateData() {
     xAxis: Array.from({ length: axisCount }, () => ({ data: cd.times })),
     series: updates,
   }, true);
+  recordFrontendTiming("chart.bond.tail_update", performance.now() - updateStartedAt);
+  recordFrontendGauge("chart.bond.bar_count", cd.times.length);
 }
 
 // 全量版本或叠加配置变化时重建；仅 chart 引用变化（尾部增量）时更新系列数据。
