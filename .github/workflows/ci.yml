@@ -61,6 +61,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        working-directory: frontend
+        run: |
+          if (-not (Test-Path pnpm-lock.yaml)) { throw "frontend/pnpm-lock.yaml not found" }
+          pnpm install --frozen-lockfile
       - name: Typecheck and build
+        working-directory: frontend
         run: pnpm run build
