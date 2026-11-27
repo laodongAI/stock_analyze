@@ -44,6 +44,23 @@ class TestLiveOrderFailureAudit:
             trade_manager.place_order("buy", CODE, "1/4")
         audit = _last_audit(trade_manager)
         assert audit is not None and audit["status"] == "状态不确定"
+        trade_manager._last_order[("buy", CODE)] = 0
+        with pytest.raises(ValueError, match="尚未核实的实盘委托"):
+            trade_manager.place_order("buy", CODE, "1/4")
+
+    def test_announcement_feed_missing_blocks_live_buy(self, trade_manager, monkeypatch):
+        """公告完整性未知时必须阻止买入，不能把“没有采集到事件”当成无风险。"""
+        trade_manager.set_mode("live")
+        monkeypatch.setattr(store, "is_trading_time", lambda now=None: True)
+        monkeypatch.setattr(trading, "comparison_last_ok_age", lambda: 1.0)
+        monkeypatch.setattr(trading, "load_bond_lifecycle", lambda code: {
+            "block_buy": True, "block_sell": False,
+            "blockers": ["公告事件历史完整性未知"], "status": "review_required",
+        })
+        trade_manager.client = SimpleNamespace(
+            ensure_connected=lambda: pytest.fail("公告不完整时不得触达交易客户端"))
+        with pytest.raises(ValueError, match="生命周期风险门禁"):
+            trade_manager.place_order("buy", CODE, "1/4")
 
     def test_unverified_not_shown_as_success(self, trade_manager, monkeypatch):
         """读回失败：返回 ok=False + 状态「已点击未确认」，前端据此弹强警告。"""
