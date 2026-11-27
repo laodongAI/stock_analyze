@@ -7,7 +7,7 @@ import { ElMessage } from "element-plus";
 import { apiGet } from "@/api/http";
 import { useMarketStore } from "@/stores/market";
 import { useECharts } from "@/composables/useECharts";
-import { recordFrontendTiming } from "@/utils/performance";
+import { recordFrontendGauge, recordFrontendTiming } from "@/utils/performance";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
