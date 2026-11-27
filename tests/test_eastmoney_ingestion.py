@@ -36,9 +36,10 @@ def test_eastmoney_429_stops_mirror_fallback_and_honors_retry_after(monkeypatch)
         calls.append(a[0]) or Response(status_code=429, headers={"Retry-After": "120"})))
     with pytest.raises(data.EastmoneyResponseError, match="HTTP 429"):
         data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",
-                                                               "1.push2his.eastmoney.com"))
+                                                               "1.push2his.eastmoney.com"),
+                         source="test_eastmoney_429")
     assert calls == ["https://push2his.eastmoney.com/api/qt/stock/kline/get"]
-    assert any(item[0] == "block" and item[2] == 120.0 for item in events)
+    assert any(item[0] == "block" and item[1] == "test_eastmoney_429" and item[2] == 120.0 for item in events)
 
 
 def test_eastmoney_business_rc_error_is_not_reported_as_success(monkeypatch):
@@ -50,16 +51,16 @@ def test_eastmoney_business_rc_error_is_not_reported_as_success(monkeypatch):
         data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",
                                                                "1.push2his.eastmoney.com"))
     assert len(calls) == 1
-    assert ("after", source_guard.EAST_HIS, "EastmoneyResponseError") in events
-    assert not any(item[0] == "block" for item in events)
+    assert ("after", "test_eastmoney_rc", "EastmoneyResponseError") in events
+    assert not any(item[0] == "block" and item[1] == "test_eastmoney_rc" for item in events)
 
 
 def test_eastmoney_success_requires_json_object(monkeypatch):
     events = _mock_guard(monkeypatch)
     monkeypatch.setattr("stock_analysis.http.http_get", lambda *a, **k: Response(["not", "object"]))
     with pytest.raises(data.EastmoneyResponseError, match="JSON对象"):
-        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",))
-    assert ("after", source_guard.EAST_HIS, "EastmoneyResponseError") in events
+        data.em_get_json("/api/qt/stock/kline/get", {}, hosts=("push2his.eastmoney.com",), source="test_eastmoney_json")
+    assert ("after", "test_eastmoney_json", "EastmoneyResponseError") in events
 
 
 def test_scheduler_limits_concurrent_requests():
