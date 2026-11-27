@@ -11,6 +11,7 @@ import { recordFrontendTiming } from "@/utils/performance";
 import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
+import KLineChartPanel from "@/components/KLineChartPanel.vue";
 import type { SRLine } from "@/components/EastMoneyPanels.vue";
 import { useFavBonds } from "@/composables/useFavBonds";
 import { alertColor } from "@/utils/alertKind";
@@ -27,7 +28,7 @@ const loading = ref(false);
 const err = ref("");
 
 interface ChartData {
-  times: string[]; ohlc: number[][]; volume: number[];
+  times: string[]; timestamps?: number[]; ohlc: number[][]; volume: number[];
   macd: { dif: number[]; dea: number[]; hist: number[] };
   marks?: { i: number; type: string; text: string }[];
   rsi?: (number | null)[];
@@ -92,7 +93,7 @@ const chartDataVersion = ref(0);
 // ---- 10 秒增量刷新（用户 2026-11-17）：/api/quad_tail 只回每图最后一根K线+现价 ----
 /** quad_tail 单图增量（chart_tail 口径；ma/vwap 为末值标量）。 */
 interface TailChart {
-  time: string; ohlc: number[]; volume: number;
+  time: string; timestamp?: number; ohlc: number[]; volume: number;
   macd: { dif: number; dea: number; hist: number };
   rsi: number | null; kdj_last?: number[];
   ma5?: number; ma10?: number; ma20?: number; vwap?: number | null;
@@ -111,6 +112,7 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
   if (!cd?.times?.length || !tail?.time) return false;
   const last = cd.times.length - 1;
   if (tail.time === cd.times[last]) {
+    if (tail.timestamp != null && cd.timestamps) cd.timestamps[last] = tail.timestamp;
     cd.ohlc[last] = tail.ohlc;
     cd.volume[last] = tail.volume;
     if (cd.macd) {
@@ -132,6 +134,16 @@ function mergeTailIntoChart(cd: ChartData | undefined, tail: TailChart): boolean
   }
   if (tail.time > cd.times[last]) {
     cd.times.push(tail.time);
+    if (tail.timestamp != null) {
+      cd.timestamps ??= cd.times.slice(0, -1).map((time) => {
+        const [monthDay, clock] = time.split(" ");
+        const [month, day] = monthDay.split("-").map(Number);
+        const [hour, minute] = (clock || "00:00").split(":").map(Number);
+        const year = new Date().getFullYear();
+        return Date.UTC(year, month - 1, day, hour - 8, minute);
+      });
+      cd.timestamps.push(tail.timestamp);
+    }
     cd.ohlc.push(tail.ohlc);
     cd.volume.push(tail.volume);
     cd.macd?.dif.push(tail.macd.dif);
@@ -431,6 +443,7 @@ const minuteChart = computed(() => {
   return {
     ...cd,
     times: cd.times.slice(start),
+    timestamps: cd.timestamps?.slice(start),
     ohlc: cd.ohlc.slice(start),
     volume: cd.volume.slice(start),
     macd: { dif: cut(cd.macd?.dif), dea: cut(cd.macd?.dea), hist: cut(cd.macd?.hist) },
