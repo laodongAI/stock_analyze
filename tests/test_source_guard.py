@@ -410,7 +410,7 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
         data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS, source=LIST)
     assert len(calls) == len(data.EM_LIST_HOSTS)   # 每个镜像一次，未达阈值
     with pytest.raises(guard.SourceCooldownError):
-        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS)
+        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS, source=LIST)
     assert len(calls) == TRIP               # 第 5 次失败熔断
     assert guard.status()[LIST]["state"] == "open"
     # K 线那一路完全没被碰过：连状态条目都没生成
@@ -419,7 +419,7 @@ def test_em_get_json_routes_list_and_kline_to_separate_breakers(clock, monkeypat
     assert all("push2.eastmoney.com" in u for u in calls)
     calls.clear()
     with pytest.raises(guard.SourceCooldownError):
-        data.em_get_json("/api/qt/clist/get", {}, hosts=data.EM_LIST_HOSTS)
+        data.em_get_json("/__test__/clist", {}, hosts=data.EM_LIST_HOSTS, source=LIST)
     assert calls == []                      # 列表这一路熔断后一个包都不发
     with pytest.raises(requests.exceptions.ConnectionError):
         data.em_get_json("/__test__/kline", {}, hosts=("h1",), source=HIS)
@@ -457,7 +457,7 @@ def test_em_get_json_stops_trying_mirrors_once_tripped(clock, monkeypatch):
         data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"), source=HIS)
     assert len(calls) == 4                  # 首次调用：4 个镜像各试一次（未达阈值）
     with pytest.raises(guard.SourceCooldownError):
-        data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"))
+        data.em_get_json("/x", {}, hosts=("h1", "h2", "h3", "h4"), source=HIS)
     assert len(calls) == TRIP               # 第 5 次失败即熔断，后 3 个镜像不再尝试
 
 
