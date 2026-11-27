@@ -157,6 +157,9 @@ def evaluate_order_rules(context: RuleContext) -> dict:
                 reference = _decimal(context.issue_price, "发行价")
             except ValueError as exc:
                 missing.append(str(exc))
+            if reference is not None and reference <= 0:
+                missing.append("发行价必须大于0")
+                reference = None
             if reference is not None:
                 daily_range = (
                     round_to_tick(reference * Decimal("0.567")),
@@ -170,6 +173,9 @@ def evaluate_order_rules(context: RuleContext) -> dict:
                 reference = _decimal(context.previous_close, "前收盘价")
             except ValueError as exc:
                 missing.append(str(exc))
+            if reference is not None and reference <= 0:
+                missing.append("前收盘价必须大于0")
+                reference = None
             if reference is not None:
                 daily_range = (
                     round_to_tick(reference * Decimal("0.8")),
