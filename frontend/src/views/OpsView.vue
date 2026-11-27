@@ -40,11 +40,25 @@ const brokerPending = ref<{ as_of: string | null; stale_seconds: number | null;
   frozen_total: number; buy_frozen_amount: number } | null>(null);
 const brokerSyncLog = ref<{ ts: string; kind: string; ok: boolean; msg: string }[]>([]);
 const brokerSyncError = ref("");
+const syncingScope = ref(false);
 const dataScope = ref<{
   as_of: string; active_bond_count: number; underlying_stock_count: number;
   mapped_stock_count: number; unmapped_stock_count: number; unmapped_stock_codes: string[];
   sector_count: number; sector_names: string[];
 } | null>(null);
+
+async function syncDataScope() {
+  syncingScope.value = true;
+  try {
+    await apiPost("/api/ops/data-scope/sync");
+    ElMessage.success("可转债档案与关联正股行业范围已刷新");
+    await loadDashboard();
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    syncingScope.value = false;
+  }
+}
 
 async function pingFeeds() {
   pinging.value = true;
@@ -340,6 +354,11 @@ onMounted(() => {
     <div v-else class="hint">数据范围暂不可读取</div>
     <el-alert v-if="dataScope?.unmapped_stock_count" type="warning" :closable="false"
       :title="'以下关联正股缺少行业映射：' + dataScope.unmapped_stock_codes.join('、')" style="margin-top:8px" />
+    <div style="display:flex; justify-content:flex-end; margin-top:8px">
+      <el-button size="small" type="primary" :loading="syncingScope" @click="syncDataScope">
+        刷新可转债关联数据范围
+      </el-button>
+    </div>
   </el-card>
 
   <h3>数据采集接口健康</h3>
