@@ -750,14 +750,20 @@ def pending_orders() -> dict:
 
 
 def list_orders(limit: int = 100) -> list:
-    """读取当日委托记录（按时间倒序）。"""
+    """读取当日委托记录（按时间倒序），并暴露 OCR 捕获的券商委托编号。"""
     rows = _conn().execute(
-        "SELECT trade_date,ts,code,name,side,price,num,status FROM em_order "
+        "SELECT trade_date,ts,code,name,side,price,num,status,raw FROM em_order "
         "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "status"]
+    keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "status", "raw"]
     out = []
     for r in rows:
         d = store.row_to_dict(keys, r)
+        raw = d.pop("raw", None)
+        try:
+            raw_data = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            raw_data = {}
+        d["order_no"] = str(raw_data.get("order_no") or raw_data.get("委托编号") or "").strip()
         d["ts"] = _clean_clock(d["ts"])
         d["pending"] = not any(k in (d["status"] or "") for k in _ORDER_DONE)
         out.append(d)
