@@ -45,14 +45,16 @@ function toBar(index: number): KLineBar | null {
   const timestamp = data?.timestamps?.[index];
   if (!data || !Number.isFinite(timestamp) || !Array.isArray(ohlc) || ohlc.length < 4) return null;
   const [open, close, low, high] = ohlc;
-  if (![open, close, low, high].every(Number.isFinite) || !Number.isFinite(data.volume[index])) return null;
+  if (![open, close, low, high].every(Number.isFinite)) return null;
+  const volume = Number(data.volume[index] ?? 0);
+  if (!Number.isFinite(volume)) return null;
   return {
     timestamp: Number(timestamp),
     open: Number(open),
     high: Number(high),
     low: Number(low),
     close: Number(close),
-    volume: Number(data.volume[index]),
+    volume,
   };
 }
 
