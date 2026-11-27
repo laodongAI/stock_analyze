@@ -46,7 +46,32 @@ const dataScope = ref<{
   unmapped_bond_codes: string[]; underlying_stock_count: number;
   mapped_stock_count: number; unmapped_stock_count: number; unmapped_stock_codes: string[];
   sector_count: number; sector_names: string[];
+  maintenance?: {
+    enabled: boolean; running: boolean; phase: string; last_started_at: string | null;
+    last_success_at: string | null; last_error: string | null; attempts: number;
+    successes: number; failures: number; next_run_at: string | null; retry_in_seconds: number | null;
+  };
 } | null>(null);
+const scopeActionLoading = ref(false);
+
+async function scopeAction(action: "start" | "stop" | "retry") {
+  scopeActionLoading.value = true;
+  try {
+    const result = await apiPost<{ ok: boolean; maintenance: NonNullable<typeof dataScope.value>["maintenance"] }>(
+      `/api/ops/data-scope/${action}`);
+    if (action === "stop" && !result.ok) {
+      ElMessage.warning("任务尚未停止：当前同步操作仍在执行，请稍后检查状态");
+    } else {
+      ElMessage.success(action === "start" ? "数据范围自动维护已启动"
+        : action === "stop" ? "数据范围自动维护已停止" : "已触发数据范围维护重试");
+    }
+    await loadDashboard();
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    scopeActionLoading.value = false;
+  }
+}
 
 async function syncDataScope() {
   syncingScope.value = true;
@@ -358,9 +383,25 @@ onMounted(() => {
       :title="'以下有效转债缺少正股关联：' + dataScope.unmapped_bond_codes.join('、')" style="margin-top:8px" />
     <el-alert v-if="dataScope?.unmapped_stock_count" type="warning" :closable="false"
       :title="'以下关联正股缺少行业映射：' + dataScope.unmapped_stock_codes.join('、')" style="margin-top:8px" />
-    <div style="display:flex; justify-content:flex-end; margin-top:8px">
+    <div v-if="dataScope.maintenance" style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; align-items:center">
+      <el-tag size="small" :type="dataScope.maintenance.running ? 'success' : 'info'">
+        自动维护：{{ dataScope.maintenance.phase }}
+      </el-tag>
+      <span class="hint">最近启动 {{ dataScope.maintenance.last_started_at || "-" }}</span>
+      <span class="hint">最近成功 {{ dataScope.maintenance.last_success_at || "-" }}</span>
+      <span class="hint">执行 {{ dataScope.maintenance.attempts }} 次 / 成功 {{ dataScope.maintenance.successes }} 次 / 失败 {{ dataScope.maintenance.failures }} 次</span>
+      <span class="hint">下次执行 {{ dataScope.maintenance.next_run_at || "-" }}</span>
+    </div>
+    <el-alert v-if="dataScope?.maintenance?.last_error" type="error" :closable="false"
+      :title="'最近失败：' + dataScope.maintenance.last_error" style="margin-top:8px" />
+    <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap; margin-top:8px">
+      <el-button size="small" :disabled="scopeActionLoading || !!dataScope.maintenance?.running"
+                 @click="scopeAction('start')">启动自动维护</el-button>
+      <el-button size="small" :disabled="scopeActionLoading || !dataScope.maintenance?.running"
+                 @click="scopeAction('stop')">停止自动维护</el-button>
+      <el-button size="small" :loading="scopeActionLoading" @click="scopeAction('retry')">立即重试</el-button>
       <el-button size="small" type="primary" :loading="syncingScope" @click="syncDataScope">
-        刷新可转债关联数据范围
+        手动刷新数据范围
       </el-button>
     </div>
   </el-card>
