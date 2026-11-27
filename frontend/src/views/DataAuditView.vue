@@ -16,6 +16,32 @@ interface Cat {
 }
 const audit = ref<{ categories: Cat[]; audited_at: string; trading_today: boolean } | null>(null);
 const loading = ref(false);
+const httpLogEnabled = ref(false);
+const httpLogBodyLimit = ref(524288);
+const httpLogSaving = ref(false);
+
+async function loadHttpLogging() {
+  try {
+    const state = await apiGet<{ enabled: boolean; body_limit_bytes: number }>("/api/ops/http-logging");
+    httpLogEnabled.value = Boolean(state.enabled);
+    httpLogBodyLimit.value = Number(state.body_limit_bytes ?? 524288);
+  } catch { /* 旧版本后端未部署该运维接口时不影响数据审查 */ }
+}
+
+async function toggleHttpLogging(enabled: boolean) {
+  httpLogSaving.value = true;
+  try {
+    const state = await apiPost<{ enabled: boolean }>("/api/ops/http-logging", { enabled });
+    httpLogEnabled.value = Boolean(state.enabled);
+    ElMessage.success(enabled ? "已开启 HTTP 请求/响应详细日志" : "已关闭 HTTP 请求/响应详细日志");
+  } catch (e) {
+    httpLogEnabled.value = !enabled;
+    ElMessage.error("更新采集日志开关失败：" + (e as Error).message);
+  } finally {
+    httpLogSaving.value = false;
+  }
+}
+
 const job = ref<{ running: boolean; key: string | null; done: number; total: number;
                    ok: number; fail: number; current: string; errors: string[];
                    started_at: string | null; finished_at: string | null;
@@ -67,6 +93,7 @@ const progress = computed(() =>
 onMounted(() => {
   loadAudit();
   loadJob();
+  loadHttpLogging();
   usePolling(() => { loadJob(); }, 2000).start();
   usePolling(() => { if (!job.value?.running) loadAudit(); }, 10000).start();
 });
@@ -80,6 +107,15 @@ onMounted(() => {
         · 今日{{ audit?.trading_today ? "是" : "非" }}交易日
         · 缺口判定：当日覆盖 &lt; 80% 应有券数</span>
       <el-button size="small" @click="loadAudit" :loading="loading">重新审计</el-button>
+      <span style="margin-left:auto; display:flex; align-items:center; gap:8px">
+        <el-tooltip content="开启后记录数据请求最终 URL、请求头（敏感字段脱敏）、响应状态/耗时/响应头和响应体。默认关闭，避免高频 K 线日志占满磁盘。">
+          <span class="hint">HTTP 采集诊断日志</span>
+        </el-tooltip>
+        <el-switch :model-value="httpLogEnabled" :loading="httpLogSaving"
+                   active-text="开启" inactive-text="关闭"
+                   @change="toggleHttpLogging" />
+        <span class="hint">响应体上限 {{ Math.round(httpLogBodyLimit / 1024) }} KB</span>
+      </span>
     </div>
 
     <!-- 回补任务进度条 -->
