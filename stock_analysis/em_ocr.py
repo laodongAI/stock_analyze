@@ -124,6 +124,29 @@ def ocr(img) -> list:
     return items
 
 
+def recognize_cell(img) -> tuple[str, float]:
+    """识别单个单元格，跳过文本检测与方向分类。"""
+    engine = _get_engine()
+    scale = 2
+    crop = img.convert("RGB").resize(
+        (max(img.width * scale, 8), max(img.height * scale, 8)), Image.Resampling.LANCZOS,
+    )
+    arr = np.array(crop)[:, :, ::-1]
+    out = engine(arr, use_det=False, use_cls=False)
+    result = out[0] if isinstance(out, tuple) else out
+    if not result:
+        return "", 0.0
+    text, score = result[0][0], result[0][1]
+    return str(text or "").strip(), float(score or 0.0)
+
+
+def ocr_region(img) -> list:
+    """仅对指定区域做检测 OCR，坐标相对于输入图片。"""
+    if img.width < 4 or img.height < 4:
+        return []
+    return ocr(img)
+
+
 def normalize(text: str) -> str:
     """去掉空格、全角空格与冒号，便于表头/关键字比对。
 
@@ -499,20 +522,17 @@ def pick_metrics(items, labels: dict) -> dict:
         if not hits:
             continue
         for hit in hits:
-            # 先看标签与数值是否被识别在同一个文本块里（OCR 常见）
-            same = to_num(hit["text"])
-            if same is not None:
-                out[field] = same
-                break
-            # 否则在同一行、位于标签右侧的文本块里取最近的一个数字
+            # 标签右侧的独立数值优先，避免把标签末尾误识的图标“0”当成指标值。
             candidates = [it for it in items
                           if abs(it["y"] - hit["y"]) <= 14 and it["x"] > hit["x"]]
             candidates.sort(key=lambda it: it["x"])
-            for cell in candidates:
-                value = to_num(cell["text"])
-                if value is not None:
-                    out[field] = value
-                    break
+            value = next((to_num(cell["text"]) for cell in candidates
+                          if to_num(cell["text"]) is not None), None)
+            if value is None:
+                value = to_num(hit["text"])
+            if value is not None:
+                out[field] = value
+                break
             if field in out:
                 break
     log.debug("资金指标解析：%s", out)

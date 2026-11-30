@@ -11,9 +11,13 @@ const status = ref<{ running: boolean; pane_open: boolean; state: string;
                      stale_seconds: number | null;
                      credential: { masked: string | null; has_password: boolean };
                      auto_login_enabled?: boolean; busy?: boolean } | null>(null);
-const account = ref<{ total: number | null; avail: number | null; as_of: string | null } | null>(null);
-const positions = ref<{ code: string; name: string; num: number; cost: number;
-                        last: number | null; pnl_pct: number | null }[]>([]);
+const account = ref<{ total: number | null; avail: number | null; market_value: number | null;
+                      withdraw: number | null; position_pnl: number | null; day_pnl: number | null;
+                      as_of: string | null } | null>(null);
+const positions = ref<{ code: string; name: string; num: number; avail: number | null;
+                        cost: number; buy_price: number | null; last: number | null;
+                        pnl_pct: number | null; day_pnl: number | null;
+                        day_pnl_pct: number | null }[]>([]);
 const pending = ref<{ as_of: string | null; orders: { ts: string; code: string; name: string;
                         side: string; price: number | null; num: number; status: string;
                         age_minutes: number | null }[]; buy_frozen_amount: number } | null>(null);
@@ -159,9 +163,15 @@ onMounted(() => {
   <el-row :gutter="12" style="margin-bottom:12px">
     <el-col :span="8">
       <el-card shadow="never">
-        <div class="label">总资产 / 可用</div>
-        <div class="value">{{ account?.total != null ? account.total.toFixed(0) : "-" }} /
-          {{ account?.avail != null ? account.avail.toFixed(0) : "-" }}</div>
+        <div class="label">总资产</div>
+        <div class="value">{{ account?.total != null ? account.total.toFixed(2) : "-" }}</div>
+        <div class="funds-grid">
+          <span>可用 {{ account?.avail?.toFixed(2) ?? "-" }}</span>
+          <span>可取 {{ account?.withdraw?.toFixed(2) ?? "-" }}</span>
+          <span>市值 {{ account?.market_value?.toFixed(2) ?? "-" }}</span>
+          <span>持仓盈亏 {{ account?.position_pnl?.toFixed(2) ?? "-" }}</span>
+          <span>当日盈亏 {{ account?.day_pnl?.toFixed(2) ?? "-" }}</span>
+        </div>
         <div class="sub">{{ account?.as_of || "-" }}</div>
       </el-card>
     </el-col>
@@ -181,12 +191,22 @@ onMounted(() => {
           <el-table-column prop="code" label="代码" width="80" />
           <el-table-column prop="name" label="名称" width="110" />
           <el-table-column prop="num" label="数量" width="70" />
+          <el-table-column prop="avail" label="可用" width="70" />
           <el-table-column prop="cost" label="成本" width="80" />
+          <el-table-column label="买入均价" width="90">
+            <template #default="{ row }">{{ row.buy_price != null ? row.buy_price.toFixed(3) : "-" }}</template>
+          </el-table-column>
           <el-table-column label="现价" width="90">
             <template #default="{ row }">{{ row.last != null ? row.last.toFixed(3) : "-" }}</template>
           </el-table-column>
           <el-table-column label="盈亏%">
             <template #default="{ row }"><PctText :value="row.pnl_pct" /></template>
+          </el-table-column>
+          <el-table-column label="当日盈亏" width="90">
+            <template #default="{ row }">{{ row.day_pnl != null ? row.day_pnl.toFixed(2) : "-" }}</template>
+          </el-table-column>
+          <el-table-column label="当日盈亏%">
+            <template #default="{ row }"><PctText :value="row.day_pnl_pct" /></template>
           </el-table-column>
         </el-table>
       </el-card>
@@ -224,6 +244,8 @@ onMounted(() => {
 <style scoped>
 .label { font-size: 12px; color: var(--el-text-color-secondary); }
 .value { font-size: 20px; font-weight: 700; }
+.funds-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px;
+              margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
 .sub { font-size: 12px; color: var(--el-text-color-secondary); }
 .hint { font-size: 12px; color: var(--el-text-color-secondary); }
 .err { font-size: 12px; color: var(--el-color-danger); }

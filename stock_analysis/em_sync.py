@@ -23,7 +23,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from . import em_client, em_ocr, secrets, store
+from . import em_client, em_grid, em_ocr, secrets, store
 from .bonds import fetch_comparison
 from .log import get_logger
 # 复用交易模块的配置读写（同一个 store.db，避免重复实现）
@@ -52,13 +52,17 @@ CREATE TABLE IF NOT EXISTS em_position(
   pnl_amt REAL, pnl_pct REAL, day_pnl REAL, day_pnl_pct REAL,
   updated_at TEXT);
 CREATE TABLE IF NOT EXISTS em_account(
-  ts TEXT PRIMARY KEY, total REAL, avail REAL, market_value REAL, raw TEXT);
+  ts TEXT PRIMARY KEY, total REAL, avail REAL, market_value REAL,
+  withdraw REAL, position_pnl REAL, day_pnl REAL, raw TEXT);
 CREATE TABLE IF NOT EXISTS em_order(
   id INTEGER PRIMARY KEY AUTOINCREMENT, trade_date TEXT, ts TEXT,
-  code TEXT, name TEXT, side TEXT, price REAL, num INTEGER, status TEXT, raw TEXT);
+  code TEXT, name TEXT, side TEXT, price REAL, num INTEGER, status TEXT,
+  order_no TEXT, filled_num INTEGER, filled_amount REAL, avg_price REAL,
+  market TEXT, raw TEXT);
 CREATE TABLE IF NOT EXISTS em_deal(
   id INTEGER PRIMARY KEY AUTOINCREMENT, trade_date TEXT, ts TEXT,
-  code TEXT, name TEXT, side TEXT, price REAL, num INTEGER, amount REAL, raw TEXT);
+  code TEXT, name TEXT, side TEXT, price REAL, num INTEGER, amount REAL,
+  deal_no TEXT, order_no TEXT, market TEXT, shareholder TEXT, raw TEXT);
 CREATE TABLE IF NOT EXISTS em_sync_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, kind TEXT, ok INTEGER, msg TEXT);
 CREATE TABLE IF NOT EXISTS gui_audit(
@@ -112,6 +116,18 @@ def _conn():
     conn = store.connect()
     if not getattr(_schema_ready, "done", False):
         conn.executescript(_SCHEMA)
+        additions = {
+            "em_account": ("withdraw REAL", "position_pnl REAL", "day_pnl REAL"),
+            "em_order": ("order_no TEXT", "filled_num INTEGER", "filled_amount REAL",
+                         "avg_price REAL", "market TEXT"),
+            "em_deal": ("deal_no TEXT", "order_no TEXT", "market TEXT", "shareholder TEXT"),
+        }
+        columns = {table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+                   for table in additions}
+        for table, definitions in additions.items():
+            for definition in definitions:
+                if definition.split()[0] not in columns[table]:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {definition}")
         conn.commit()
         _schema_ready.done = True
     return conn
@@ -350,8 +366,13 @@ def _fingerprint_gate(tab: str, force: bool = False):
         with _state_lock:
             _fp_cache[tab] = (time.time(), fp)   # 刷新指纹；页签已正确无需再点
         return img
-    # 换页签 / 首次 / 过期 / force：点击页签后截图并建立新指纹
-    em_client.click_tab(tab)
+    # 换页签 / 首次 / 过期 / force：文本锚点优先，旧坐标仅作兼容兜底
+    current, _rect = em_client.capture_pane()
+    label = {"position": "资金持仓", "order": "当日委托", "deal": "当日成交"}[tab]
+    if not _click_text(current, label, (0.02, 0.08, 0.13, 0.65)):
+        em_client.click_tab(tab)
+    else:
+        time.sleep(0.5)
     img, _rect = em_client.capture_pane()
     fp = em_client.frame_fingerprint(img)
     with _state_lock:
@@ -398,6 +419,41 @@ def _check_pane_text(items, expect: tuple[str, ...], label: str) -> str:
 _EMPTY_MARKERS = ("无数据", "没有数据", "暂无数据", "暂无记录", "无记录", "没有记录", "空仓")
 
 
+def _grid_table(img, kind: str) -> dict | None:
+    table = em_grid.parse_table(img, em_ocr.recognize_cell)
+    if not table.get("fields"):
+        return None
+    if "code" not in table["fields"] or "name" not in table["fields"]:
+        return None
+    if table.get("table_type") != kind:
+        raise RuntimeError(f"识别到「{table.get('table_type')}」表格，与目标「{kind}」页签不一致；"
+                           "本次不落库，请刷新重试")
+    rows = []
+    for source in table["rows"]:
+        row = dict(source)
+        for field in ("time", "name", "side", "status", "order_no", "deal_no", "market",
+                      "shareholder", "avg_price", "filled_num", "filled_amount"):
+            row.setdefault(field, "" if field in ("time", "name", "side", "status", "order_no",
+                                                   "deal_no", "market", "shareholder") else None)
+        if str(row.get("shareholder") or "").endswith(":"):
+            row["shareholder"] = row["shareholder"][:-1] + "3"
+        rows.append(row)
+    scores = [float(row.get("confidence", 0)) for row in rows]
+    score = round(sum(scores) / len(scores), 4) if scores else None
+    return {**table, "rows": rows,
+            "items": [{"text": " ".join(table["fields"]), "score": score or 0.0,
+                       "x": 0, "y": table.get("header_y") or 0}]}
+
+
+def _grid_has_empty_marker(img, table: dict) -> bool:
+    if table.get("rows"):
+        return False
+    y0 = int(table.get("header_y") or img.height * 0.65)
+    crop = img.crop((0, max(0, y0), img.width, img.height))
+    text = em_ocr.all_text(em_ocr.ocr_region(crop))
+    return any(marker in text for marker in _EMPTY_MARKERS)
+
+
 def sync_positions(force: bool = False) -> dict:
     """同步「资金持仓」页签（带增量识别门控）。
 
@@ -419,15 +475,24 @@ def sync_positions(force: bool = False) -> dict:
                 return {**last, "skipped": True}
             # 缓存缺失（首次即被判无变化的极端时序）：兜底截图走完整流程
             img, _rect = em_client.capture_pane()
-        items = em_ocr.ocr(img)
-        if "交易密码" in em_ocr.all_text(items):
-            raise RuntimeError("交易未登录，请先点击「自动登录」或在客户端按 F12 手动登录")
+        table = _grid_table(img, "position")
+        if table is not None:
+            items = table["items"]
+            text = "证券代码证券名称" + "".join(table["fields"])
+            rows = table["rows"]
+            if not rows and not _grid_has_empty_marker(img, table):
+                raise RuntimeError("持仓页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
+                                   "本次不落库，本地保留上次同步结果")
+        else:
+            items = em_ocr.ocr(img)
+            if "交易密码" in em_ocr.all_text(items):
+                raise RuntimeError("交易未登录，请先点击「自动登录」或在客户端按 F12 手动登录")
+            text = _check_pane_text(items, ("资金持仓", "证券代码", "持仓数量", "当前持仓"), "资金持仓")
+            rows = em_ocr.parse_positions(items, img)
+            if not rows and not any(m in text for m in _EMPTY_MARKERS):
+                raise RuntimeError("持仓页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
+                                   "本次不落库，本地保留上次同步结果")
         snap = save_snapshot(img)
-        text = _check_pane_text(items, ("资金持仓", "证券代码", "持仓数量", "当前持仓"), "资金持仓")
-        rows = em_ocr.parse_positions(items, img)
-        if not rows and not any(m in text for m in _EMPTY_MARKERS):
-            raise RuntimeError("持仓页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
-                               "本次不落库，本地保留上次同步结果")
 
         prices = _price_map()
         now = _now()
@@ -456,14 +521,21 @@ def sync_positions(force: bool = False) -> dict:
             # 用系统现价重算盈亏，规避 OCR 丢失负号的问题
             pnl_pct = round((price / cost - 1) * 100, 2) if price and cost else row["pnl_pct"]
             pnl_amt = round((price - cost) * num, 2) if price and cost and num else row["pnl_amt"]
+            day_pnl_pct = row["day_pnl_pct"]
+            if day_pnl_pct is None and row["day_pnl"] is not None and row.get("last") and num:
+                previous_value = (row["last"] - row["day_pnl"] / num) * num
+                if previous_value:
+                    day_pnl_pct = round(row["day_pnl"] / previous_value * 100, 2)
             saved.append({"code": code, "name": row["name"], "num": num,
                           "avail": avail, "cost": cost, "price": price,
                           "pnl_pct": pnl_pct, "pnl_amt": pnl_amt,
-                          "day_pnl": row["day_pnl"], "day_pnl_pct": row["day_pnl_pct"],
+                          "day_pnl": row["day_pnl"], "day_pnl_pct": day_pnl_pct,
                           "buy_price": row["buy_price"], "updated_at": now})
 
         # 只有「完整读到」才允许删除本地多出的代码；残缺读一律只增不删
-        complete = not incomplete
+        # 视口填满 8 行时可能仍有屏外持仓；没有明确空表证据时不做差集删除。
+        list_complete = not rows or (len(rows) < 8 and (table is None or table.get("table_complete")))
+        complete = not incomplete and list_complete
         with _conn() as c:
             for r in saved:
                 c.execute("""INSERT OR REPLACE INTO em_position
@@ -488,14 +560,32 @@ def sync_positions(force: bool = False) -> dict:
                   # 统一识别语义模型（P2）：识别条数+来源区域+时间+置信度+是否完整校验，
                   # 独立 _meta 键与业务数据并存，不覆盖原始/校验结果
                   "_meta": em_ocr.with_meta(len(saved), "holdings_table", items,
-                                            validated=complete),
-                  "msg": msg + ("；因读取残缺，本次未删除本地多出的持仓" if incomplete else "")}
+                                            validated=complete,
+                                            method="grid_roi" if table else "rapidocr"),
+                  "msg": msg + ("；因读取残缺或视口可能未到底，本次未删除本地多出的持仓"
+                                if not complete else "")}
         with _state_lock:
             _last_result["position"] = result   # 供增量快速路径复用（不含 skipped）
         return result
 
 
 # ---------------- 同步：委托 / 成交 ----------------
+
+def _record_content(kind: str, raw: dict) -> tuple:
+    def number(value):
+        try:
+            return float(value) if value not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+
+    identity = (str(raw.get("time") or "").strip(), str(raw.get("code") or ""),
+                str(raw.get("side") or "").strip())
+    if kind == "deal":
+        return (*identity, number(raw.get("price")), number(raw.get("num")),
+                number(raw.get("amount")))
+    # 查询布局没有委托编号，部分成交会改变价格/数量；用时间+代码+方向更新原委托。
+    return identity
+
 
 def _sync_records(kind: str, force: bool = False) -> dict:
     """同步「当日委托」或「当日成交」（两者结构相似，共用一套流程，带增量门控）。
@@ -517,40 +607,93 @@ def _sync_records(kind: str, force: bool = False) -> dict:
             if last:
                 return {**last, "skipped": True}
             img, _rect = em_client.capture_pane()
-        items = em_ocr.ocr(img)
-        if "交易密码" in em_ocr.all_text(items):
-            raise RuntimeError("交易未登录，请先点击「自动登录」或在客户端按 F12 手动登录")
+        table = _grid_table(img, kind)
+        if table is not None:
+            items = table["items"]
+            text = "证券代码证券名称" + "".join(table["fields"])
+            rows = table["rows"]
+            if not rows and not _grid_has_empty_marker(img, table):
+                raise RuntimeError(f"当日{label}页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
+                                   f"本次不落库，保留上次同步结果")
+        else:
+            items = em_ocr.ocr(img)
+            if "交易密码" in em_ocr.all_text(items):
+                raise RuntimeError("交易未登录，请先点击「自动登录」或在客户端按 F12 手动登录")
+            text = _check_pane_text(items, (f"当日{label}", "委托编号", "成交编号", "证券代码"), f"当日{label}")
+            rows = (em_ocr.parse_orders(items, img) if kind == "order"
+                    else em_ocr.parse_deals(items, img))
+            if not rows and not any(m in text for m in _EMPTY_MARKERS):
+                raise RuntimeError(f"当日{label}页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
+                                   f"本次不落库，保留上次同步结果")
         snap = save_snapshot(img)
-        text = _check_pane_text(items, (f"当日{label}", "委托编号", "成交编号", "证券代码"), f"当日{label}")
-        rows = (em_ocr.parse_orders(items, img) if kind == "order"
-                else em_ocr.parse_deals(items, img))
-        if not rows and not any(m in text for m in _EMPTY_MARKERS):
-            raise RuntimeError(f"当日{label}页未解析出任何行，也未见「无数据」提示，判定为 OCR 失败；"
-                               f"本次不落库，保留上次同步结果")
         today = date.today().isoformat()
-        table = "em_order" if kind == "order" else "em_deal"
+        db_table = "em_order" if kind == "order" else "em_deal"
 
         with _conn() as c:
-            # 当日数据每次全量覆盖，天然去重（仅在表头校验通过后才执行）
-            c.execute(f"DELETE FROM {table} WHERE trade_date=?", (today,))
+            existing = c.execute(f"SELECT id,raw FROM {db_table} WHERE trade_date=?",
+                                 (today,)).fetchall()
+            by_identifier = {}
+            by_content = {}
+            for row_id, raw_text in existing:
+                try:
+                    raw = json.loads(raw_text or "{}")
+                except (TypeError, ValueError):
+                    raw = {}
+                if not isinstance(raw, dict):
+                    raw = {}
+                identifier = str(raw.get("order_no") or raw.get("deal_no") or "")
+                if identifier:
+                    by_identifier[identifier] = row_id
+                if not identifier:
+                    by_content.setdefault(_record_content(kind, raw), row_id)
             for r in rows:
                 raw = json.dumps(r.get("raw", {}), ensure_ascii=False)
+                num = int(r["num"]) if r.get("num") else None
                 if kind == "order":
-                    c.execute("""INSERT INTO em_order(trade_date,ts,code,name,side,price,num,status,raw)
-                                 VALUES (?,?,?,?,?,?,?,?,?)""",
-                              (today, r["time"], r["code"], r["name"], r["side"],
-                               r["price"], int(r["num"]) if r["num"] else None, r["status"], raw))
+                    identifier = str(r.get("order_no") or "")
+                    content = (str(r.get("time") or "").strip(), str(r.get("code") or ""),
+                               str(r.get("side") or "").strip())
+                    row_id = by_identifier.get(identifier) if identifier else None
+                    if row_id is None and not identifier:
+                        row_id = by_content.get(content)
+                    values = (r.get("time"), r.get("code"), r.get("name"), r.get("side"),
+                              r.get("price"), num, r.get("status"), identifier or None,
+                              int(r["filled_num"]) if r.get("filled_num") else None,
+                              r.get("filled_amount"), r.get("avg_price"), r.get("market"), raw)
+                    if row_id is None:
+                        c.execute("""INSERT INTO em_order(trade_date,ts,code,name,side,price,num,status,
+                                     order_no,filled_num,filled_amount,avg_price,market,raw)
+                                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (today, *values))
+                    else:
+                        c.execute("""UPDATE em_order SET ts=?,code=?,name=?,side=?,price=?,num=?,status=?,
+                                     order_no=?,filled_num=?,filled_amount=?,avg_price=?,market=?,raw=?
+                                     WHERE id=?""", (*values, row_id))
                 else:
-                    c.execute("""INSERT INTO em_deal(trade_date,ts,code,name,side,price,num,amount,raw)
-                                 VALUES (?,?,?,?,?,?,?,?,?)""",
-                              (today, r["time"], r["code"], r["name"], r["side"],
-                               r["price"], int(r["num"]) if r["num"] else None, r["amount"], raw))
+                    identifier = str(r.get("deal_no") or "")
+                    content = (r.get("time"), r.get("code"), r.get("side"),
+                               r.get("price"), num, r.get("amount"))
+                    row_id = by_identifier.get(identifier) if identifier else None
+                    if row_id is None and not identifier:
+                        row_id = by_content.get(content)
+                    values = (r.get("time"), r.get("code"), r.get("name"), r.get("side"),
+                              r.get("price"), num, r.get("amount"), identifier or None,
+                              str(r.get("order_no") or "") or None, r.get("market"),
+                              r.get("shareholder"), raw)
+                    if row_id is None:
+                        c.execute("""INSERT INTO em_deal(trade_date,ts,code,name,side,price,num,amount,
+                                     deal_no,order_no,market,shareholder,raw)
+                                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (today, *values))
+                    else:
+                        c.execute("""UPDATE em_deal SET ts=?,code=?,name=?,side=?,price=?,num=?,amount=?,
+                                     deal_no=?,order_no=?,market=?,shareholder=?,raw=? WHERE id=?""",
+                                  (*values, row_id))
 
         _log_sync(kind, True, f"同步当日{label} {len(rows)} 条")
         result = {"ok": True, "count": len(rows), "snapshot": snap, "rows": rows,
                   "as_of": _now(),
                   # 语义模型（P2）：识别条数+来源区域+置信度+校验标记，独立 _meta 并存
-                  "_meta": em_ocr.with_meta(len(rows), f"{kind}s_table", items, validated=True)}
+                  "_meta": em_ocr.with_meta(len(rows), f"{kind}s_table", items, validated=True,
+                                            method="grid_roi" if table else "rapidocr")}
         with _state_lock:
             _last_result[kind] = result
         return result
@@ -568,6 +711,28 @@ def sync_deals(force: bool = False) -> dict:
 
 # ---------------- 同步：资金 ----------------
 
+def _click_text(img, label: str, box: tuple[float, float, float, float]) -> bool:
+    if label not in ("资金持仓", "当日委托", "当日成交", "显示资金信息"):
+        raise ValueError("仅允许通过文本锚点点击只读导航控件")
+    left, top, right, bottom = (int(img.width * box[0]), int(img.height * box[1]),
+                                int(img.width * box[2]), int(img.height * box[3]))
+    crop = img.crop((left, top, right, bottom))
+    hit = next((item for item in em_ocr.ocr_region(crop)
+                if label in em_ocr.normalize(item.get("text", ""))
+                and 0 <= item["x"] < crop.width and 0 <= item["y"] < crop.height), None)
+    if hit is None:
+        return False
+    import pyautogui
+
+    pane = em_client.find_trade_pane()
+    if not pane:
+        raise RuntimeError("交易面板已关闭，无法执行文本锚点点击")
+    em_client.focus_window(pane)
+    rect = em_client.pane_rect(pane)
+    pyautogui.click(rect[0] + left + int(hit["x"]), rect[1] + top + int(hit["y"]))
+    return True
+
+
 def sync_account() -> dict:
     """同步资金信息（总资产 / 可用 / 市值）。
 
@@ -575,25 +740,37 @@ def sync_account() -> dict:
     所以在读取资金信息前必须先切回资金持仓页签。
     """
     with em_client.gui_session("同步资金"):
-        # 1) 资金信息按钮只在资金持仓页签存在，先切页签
-        em_client.click_tab("position")
-        items, snap, _img = _ocr_pane()
-        text = em_ocr.all_text(items)
-        if "总资产" not in text:
-            # 2) 「显示资金信息」是开关按钮：当前未展开才点击，避免点两次又关掉
-            em_client.click_pane(*em_client.FUND_TOGGLE_XY)
+        img, _rect = em_client.capture_pane()
+        if not _click_text(img, "资金持仓", (0.02, 0.08, 0.13, 0.65)):
+            raise RuntimeError("未定位到「资金持仓」页签，已停止；请确认交易面板可见")
+        time.sleep(0.5)
+        img, _rect = em_client.capture_pane()
+        metrics, items, grid = em_grid.parse_account_metrics(img, em_ocr.ocr_region)
+        if grid is not None and "总资产" not in em_ocr.all_text(items):
+            found_toggle = (_click_text(img, "显示资金信息", (0.55, 0.08, 0.99, 0.35))
+                            or _click_text(img, "显示资金信息", (0.60, 0.53, 0.99, 0.615)))
+            if not found_toggle:
+                raise RuntimeError("未定位到「显示资金信息」开关，已停止")
             time.sleep(0.8)
-            items, snap, _img = _ocr_pane()
+            img, _rect = em_client.capture_pane()
+            metrics, items, grid = em_grid.parse_account_metrics(img, em_ocr.ocr_region)
+        if grid is None or metrics.get("total") is None or metrics.get("avail") is None:
+            grid = None
+            items = em_ocr.ocr(img)
+            if "交易密码" in em_ocr.all_text(items):
+                raise RuntimeError("交易未登录，请先登录后同步资金")
+            metrics = em_ocr.pick_metrics(items, {
+                "total": "总资产", "avail": "可用", "market_value": "总市值",
+                "withdraw": "可取资金", "position_pnl": "持仓盈亏", "day_pnl": "当日参考盈亏",
+            })
+            backup = em_ocr.pick_metrics(items, {
+                "total": "资产总值", "avail": "可用资金", "market_value": "证券市值",
+                "withdraw": "可取", "position_pnl": "持仓盈亏", "day_pnl": "当日盈亏",
+            })
+            for key, value in backup.items():
+                metrics.setdefault(key, value)
+        snap = save_snapshot(img)
 
-        metrics = em_ocr.pick_metrics(items, {"total": "总资产", "avail": "可用",
-                                              "market_value": "总市值"})
-        # 不同版本客户端叫法略有差异，做一组同义词兜底
-        backup = em_ocr.pick_metrics(items, {"total": "资产总值", "avail": "可用资金",
-                                             "market_value": "证券市值"})
-        for key, value in backup.items():
-            metrics.setdefault(key, value)
-
-        # 市值仍缺失时，用持仓行里的“数量 × 最新价”估算
         if "market_value" not in metrics:
             rows = list_positions()
             if rows:
@@ -603,7 +780,6 @@ def sync_account() -> dict:
         if not metrics:
             _log_sync("account", False, "未识别到资金信息，请确认交易已登录且资金面板可见")
             return {"ok": False, "msg": "未识别到资金信息", "snapshot": snap, "metrics": {}}
-        # 总资产与可用资金是盯盘首屏的核心数字，缺任一即视为读取不完整，不落库
         if metrics.get("total") is None or metrics.get("avail") is None:
             _log_sync("account", False, "资金信息残缺（总资产或可用未识别），本次不落库")
             return {"ok": False, "msg": "资金信息读取不完整，已保留上次同步结果",
@@ -611,14 +787,18 @@ def sync_account() -> dict:
 
         ts = _now()
         with _conn() as c:
-            c.execute("INSERT OR REPLACE INTO em_account(ts,total,avail,market_value,raw) VALUES (?,?,?,?,?)",
+            c.execute("""INSERT OR REPLACE INTO em_account
+                         (ts,total,avail,market_value,withdraw,position_pnl,day_pnl,raw)
+                         VALUES (?,?,?,?,?,?,?,?)""",
                       (ts, metrics.get("total"), metrics.get("avail"), metrics.get("market_value"),
+                       metrics.get("withdraw"), metrics.get("position_pnl"), metrics.get("day_pnl"),
                        json.dumps(metrics, ensure_ascii=False)))
-            # 只保留最近 500 条快照，防止库无限膨胀
             c.execute("DELETE FROM em_account WHERE ts NOT IN "
                       "(SELECT ts FROM em_account ORDER BY ts DESC LIMIT 500)")
         _log_sync("account", True, "同步资金信息成功")
-        return {"ok": True, "snapshot": snap, "metrics": metrics, "ts": ts, "as_of": ts}
+        return {"ok": True, "snapshot": snap, "metrics": metrics, "ts": ts, "as_of": ts,
+                "_meta": em_ocr.with_meta(metrics, "account_panel", items, validated=True,
+                                          method="grid_roi" if grid else "rapidocr")}
 
 
 # ---------------- 撤销全部在途委托（A2.7，2026-11-10 实测链路） ----------------
@@ -803,10 +983,12 @@ def list_positions() -> list:
 def latest_account():
     """读取最近一次资金快照；没有则返回 None。"""
     row = _conn().execute(
-        "SELECT ts,total,avail,market_value FROM em_account ORDER BY ts DESC LIMIT 1").fetchone()
+        "SELECT ts,total,avail,market_value,withdraw,position_pnl,day_pnl "
+        "FROM em_account ORDER BY ts DESC LIMIT 1").fetchone()
     if not row:
         return None
-    d = store.row_to_dict(["ts", "total", "avail", "market_value"], row)
+    d = store.row_to_dict(["ts", "total", "avail", "market_value", "withdraw",
+                           "position_pnl", "day_pnl"], row)
     d["as_of"] = d["ts"]
     d["stale_seconds"] = _age_seconds(d["ts"])
     return d
@@ -862,9 +1044,10 @@ def pending_orders() -> dict:
 def list_orders(limit: int = 100) -> list:
     """读取当日委托记录（按时间倒序），并暴露 OCR 捕获的券商委托编号。"""
     rows = _conn().execute(
-        "SELECT trade_date,ts,code,name,side,price,num,status,raw FROM em_order "
-        "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "status", "raw"]
+        "SELECT trade_date,ts,code,name,side,price,num,status,order_no,filled_num,"
+        "filled_amount,avg_price,market,raw FROM em_order ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "status", "order_no",
+            "filled_num", "filled_amount", "avg_price", "market", "raw"]
     out = []
     for r in rows:
         d = store.row_to_dict(keys, r)
@@ -885,9 +1068,10 @@ def list_orders(limit: int = 100) -> list:
 def list_deals(limit: int = 100) -> list:
     """读取当日成交记录（按时间倒序）。"""
     rows = _conn().execute(
-        "SELECT trade_date,ts,code,name,side,price,num,amount FROM em_deal "
-        "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "amount"]
+        "SELECT trade_date,ts,code,name,side,price,num,amount,deal_no,order_no,market,shareholder "
+        "FROM em_deal ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    keys = ["trade_date", "ts", "code", "name", "side", "price", "num", "amount", "deal_no",
+            "order_no", "market", "shareholder"]
     return [store.row_to_dict(keys, r) for r in rows]
 
 

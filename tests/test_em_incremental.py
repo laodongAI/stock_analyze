@@ -65,6 +65,7 @@ def patched_sync(monkeypatch):
     monkeypatch.setattr(em_ocr, "ocr", fake_ocr)
     monkeypatch.setattr(em_sync, "save_snapshot", lambda img=None: "fake.png")
     monkeypatch.setattr(em_sync, "_price_map", lambda: {})
+    monkeypatch.setattr(em_sync, "_click_text", lambda *args: False)
     em_sync.reset_incremental()            # 用例间零状态泄漏
     yield counters, state
     em_sync.reset_incremental()
@@ -121,7 +122,7 @@ def test_100_nochange_only_one_ocr(patched_sync):
     results = [em_sync.sync_positions() for _ in range(100)]
     assert counters["ocr"] == 1, f"OCR 应只跑 1 次，实际 {counters['ocr']} 次"
     assert counters["click_tab"] == 1, "click_tab 也应只在首轮发生"
-    assert counters["capture"] == 100, "每轮仍需轻量截图对比指纹"
+    assert counters["capture"] == 101, "首轮额外截图用于定位文本锚点，后续每轮仍轻量对比指纹"
     assert results[0].get("skipped") is None          # 首轮完整识别
     assert all(r.get("skipped") for r in results[1:])  # 后续全部跳过
     assert all(r["count"] == 1 for r in results)       # 结果一致可用
