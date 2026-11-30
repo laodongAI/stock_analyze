@@ -13,6 +13,7 @@
 """
 import re
 import threading
+from datetime import datetime
 
 import numpy as np
 from PIL import Image
@@ -315,6 +316,45 @@ def _header_x(items):
         mapped = [(field_of(c["text"]), c["x"]) for c in row["cells"]]
         return [x for f, x in mapped if f]
     return []
+
+
+def mean_score(items) -> float | None:
+    """OCR 文本块平均置信度（供语义模型标注；空输入返回 None）。
+
+    参数:
+        items: :func:`ocr` 的返回值。
+    返回:
+        平均 score（0~1），无文本块时 None。"""
+    scores = [it.get("score") for it in (items or []) if it.get("score") is not None]
+    return round(sum(scores) / len(scores), 4) if scores else None
+
+
+def with_meta(value, source: str, items=None, validated: bool = False,
+              method: str = "rapidocr") -> dict:
+    """统一识别语义模型（P2，2026-11-30）。
+
+    把「识别值、来源区域、识别时间、置信度、是否业务校验、识别方法」
+    封装为独立元数据对象。约定：
+      - 原始数据、识别结果、业务校验结果分别保存，绝不互相覆盖；
+      - 调用方把本对象挂在结果的 `_meta` 键下（向后兼容，只增不改）。
+
+    参数:
+        value: 识别/业务值（如行数、字段值）。
+        source: 来源区域标识（holdings_table / orders_table / deals_table /
+                depth_panel / account_panel …）。
+        items: 对应的 OCR 文本块（用于计算平均置信度，可 None）。
+        validated: 是否已通过业务校验（表头完整、价格区间、数量区间等）。
+        method: 识别方法标识（默认 rapidocr，未来混合识别可区分来源）。
+    返回:
+        {value, source, recognized_at, confidence, validated, method}。"""
+    return {
+        "value": value,                                   # 识别/业务值
+        "source": source,                                 # 来源窗口区域
+        "recognized_at": datetime.now().isoformat(timespec="seconds"),  # 识别时间
+        "confidence": mean_score(items),                  # OCR 平均置信度
+        "validated": bool(validated),                     # 是否经业务校验
+        "method": method,                                 # 识别方法
+    }
 
 
 def to_num(text):

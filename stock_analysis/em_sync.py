@@ -61,7 +61,43 @@ CREATE TABLE IF NOT EXISTS em_deal(
   code TEXT, name TEXT, side TEXT, price REAL, num INTEGER, amount REAL, raw TEXT);
 CREATE TABLE IF NOT EXISTS em_sync_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, kind TEXT, ok INTEGER, msg TEXT);
+CREATE TABLE IF NOT EXISTS gui_audit(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, action TEXT,
+  ok INTEGER, seconds REAL, detail TEXT);
 """
+
+# ---- 增量识别状态（P0，2026-11-30）----
+# 目标：界面连续无变化时避免重复完整 OCR（性能验收：100 次无变化 → OCR 仅 1 次）。
+# 机制：后台截图 → 帧指纹（em_client.frame_fingerprint，抗光标/高亮抖动）→
+#   指纹一致且 TTL 内 → 直接返回上次结果（skipped=True），不 click_tab 不 OCR；
+#   指纹变化 → 走原有完整 OCR 流程并刷新缓存。
+# 底线保护不变：不完整识别只增不删、OCR 失败不覆盖旧持仓（_check_pane_text）。
+_FP_TTL = 5.0                                        # 指纹有效期（秒）
+_fp_cache: dict[str, tuple[float, bytes]] = {}       # tab → (时间戳, 指纹)
+_last_result: dict[str, dict] = {}                   # tab → 上次完整同步结果
+_current_tab: str | None = None                      # 面板当前停留页签
+_state_lock = threading.Lock()                       # 保护上述三个状态
+
+
+def reset_incremental():
+    """清空增量识别缓存（客户端重启/页签被外部切换/测试隔离时调用）。"""
+    global _current_tab
+    with _state_lock:
+        _fp_cache.clear()
+        _last_result.clear()
+        _current_tab = None
+    log.debug("增量识别缓存已重置")
+
+
+def _audit_gui(action: str, seconds: float, ok: bool, detail: str = ""):
+    """GUI 操作审计落库（P2）：只记流程名/耗时/成败，绝不写账号密码与持仓明细。"""
+    try:
+        with _conn() as c:
+            c.execute("INSERT INTO gui_audit(ts,action,ok,seconds,detail) VALUES (?,?,?,?,?)",
+                      (_now(), action, int(ok), seconds, detail[:200]))
+    except Exception as exc:
+        # 审计失败绝不影响业务主流程
+        log.warning("gui_audit 写入失败（忽略）：%s", exc)
 
 
 def _conn():
@@ -288,6 +324,42 @@ def _ocr_pane(check_login: bool = True):
     return items, name, img
 
 
+def _fingerprint_gate(tab: str, force: bool = False):
+    """增量识别门控：判断面板是否需要完整 OCR。
+
+    路径成本（实测目标）：
+      - 无变化快速路径：后台截图 + 指纹 ≈ 50~100ms（不 click_tab、不 OCR）；
+      - 有变化/首次/过期/force：click_tab + 截图 + 指纹，返回新图供调用方 OCR。
+
+    参数:
+        tab: 页签名（position/order/deal）。
+        force: True=无视指纹缓存，强制走完整识别（用户点「刷新」按钮时用）。
+    返回:
+        PIL.Image=需要 OCR；None=指纹无变化，调用方应直接返回 _last_result 缓存。"""
+    global _current_tab
+    with _state_lock:
+        cached = _fp_cache.get(tab)
+        fresh = cached is not None and (time.time() - cached[0]) < _FP_TTL
+        same_tab = _current_tab == tab
+    if same_tab and fresh and not force:
+        img, _rect = em_client.capture_pane()
+        fp = em_client.frame_fingerprint(img)
+        if not em_client.frame_changed(cached[1], fp):
+            log.debug("面板 %s 指纹无变化（TTL %.0fs 内），跳过 OCR", tab, _FP_TTL)
+            return None
+        with _state_lock:
+            _fp_cache[tab] = (time.time(), fp)   # 刷新指纹；页签已正确无需再点
+        return img
+    # 换页签 / 首次 / 过期 / force：点击页签后截图并建立新指纹
+    em_client.click_tab(tab)
+    img, _rect = em_client.capture_pane()
+    fp = em_client.frame_fingerprint(img)
+    with _state_lock:
+        _fp_cache[tab] = (time.time(), fp)
+        _current_tab = tab
+    return img
+
+
 def _price_map() -> dict:
     """取转债现价映射 {代码: 现价}；取不到时返回空字典（不阻断同步）。"""
     try:
@@ -326,18 +398,31 @@ def _check_pane_text(items, expect: tuple[str, ...], label: str) -> str:
 _EMPTY_MARKERS = ("无数据", "没有数据", "暂无数据", "暂无记录", "无记录", "没有记录", "空仓")
 
 
-def sync_positions() -> dict:
-    """同步「资金持仓」页签。
+def sync_positions(force: bool = False) -> dict:
+    """同步「资金持仓」页签（带增量识别门控）。
 
     落库前先校验 OCR 完整性：表头未识别、或存在关键字段缺失的行，一律拒绝
     写入/删除，避免把「读不到」误判成「已清仓」而抹掉真实持仓镜像。
+    增量路径（P0）：面板指纹在 TTL 内无变化时直接复用上轮结果（skipped=True），
+    不 click_tab 不 OCR；force=True 或指纹变化走完整流程。
 
+    参数:
+        force: True=跳过指纹门控强制完整识别（用户手动刷新时用）。
     返回:
-        {ok, count, snapshot, rows, degraded}。
+        {ok, count, snapshot, rows, degraded, skipped?}。
     """
     with em_client.gui_session("同步持仓"):
-        em_client.click_tab("position")
-        items, snap, img = _ocr_pane()
+        img = _fingerprint_gate("position", force)
+        if img is None:
+            last = _last_result.get("position")
+            if last:
+                return {**last, "skipped": True}
+            # 缓存缺失（首次即被判无变化的极端时序）：兜底截图走完整流程
+            img, _rect = em_client.capture_pane()
+        items = em_ocr.ocr(img)
+        if "交易密码" in em_ocr.all_text(items):
+            raise RuntimeError("交易未登录，请先点击「自动登录」或在客户端按 F12 手动登录")
+        snap = save_snapshot(img)
         text = _check_pane_text(items, ("资金持仓", "证券代码", "持仓数量", "当前持仓"), "资金持仓")
         rows = em_ocr.parse_positions(items, img)
         if not rows and not any(m in text for m in _EMPTY_MARKERS):
@@ -398,25 +483,44 @@ def sync_positions() -> dict:
         # 日志只记条数，不记真实持仓代码清单
         msg = f"同步持仓 {len(saved)} 条" + (f"，{len(incomplete)} 行字段残缺已保留旧值/跳过" if incomplete else "")
         _log_sync("positions", True, msg)
-        return {"ok": True, "count": len(saved), "snapshot": snap, "rows": saved,
-                "degraded": incomplete, "as_of": now,
-                "msg": msg + ("；因读取残缺，本次未删除本地多出的持仓" if incomplete else "")}
+        result = {"ok": True, "count": len(saved), "snapshot": snap, "rows": saved,
+                  "degraded": incomplete, "as_of": now,
+                  # 统一识别语义模型（P2）：识别条数+来源区域+时间+置信度+是否完整校验，
+                  # 独立 _meta 键与业务数据并存，不覆盖原始/校验结果
+                  "_meta": em_ocr.with_meta(len(saved), "holdings_table", items,
+                                            validated=complete),
+                  "msg": msg + ("；因读取残缺，本次未删除本地多出的持仓" if incomplete else "")}
+        with _state_lock:
+            _last_result["position"] = result   # 供增量快速路径复用（不含 skipped）
+        return result
 
 
 # ---------------- 同步：委托 / 成交 ----------------
 
-def _sync_records(kind: str) -> dict:
-    """同步「当日委托」或「当日成交」（两者结构相似，共用一套流程）。
+def _sync_records(kind: str, force: bool = False) -> dict:
+    """同步「当日委托」或「当日成交」（两者结构相似，共用一套流程，带增量门控）。
+
+    增量路径（P0）：面板指纹 TTL 内无变化 → 复用上轮结果（skipped=True），
+    不 click_tab 不 OCR；有变化才走完整识别。表头校验保护逻辑不变。
 
     参数:
         kind: order（当日委托）/ deal（当日成交）。
+        force: True=跳过指纹门控强制完整识别。
     返回:
-        {ok, count, snapshot, rows}。
+        {ok, count, snapshot, rows, skipped?}。
     """
     label = "委托" if kind == "order" else "成交"
     with em_client.gui_session(f"同步当日{label}"):
-        em_client.click_tab(kind)
-        items, snap, img = _ocr_pane()
+        img = _fingerprint_gate(kind, force)
+        if img is None:
+            last = _last_result.get(kind)
+            if last:
+                return {**last, "skipped": True}
+            img, _rect = em_client.capture_pane()
+        items = em_ocr.ocr(img)
+        if "交易密码" in em_ocr.all_text(items):
+            raise RuntimeError("交易未登录，请先点击「自动登录」或在客户端按 F12 手动登录")
+        snap = save_snapshot(img)
         text = _check_pane_text(items, (f"当日{label}", "委托编号", "成交编号", "证券代码"), f"当日{label}")
         rows = (em_ocr.parse_orders(items, img) if kind == "order"
                 else em_ocr.parse_deals(items, img))
@@ -443,17 +547,23 @@ def _sync_records(kind: str) -> dict:
                                r["price"], int(r["num"]) if r["num"] else None, r["amount"], raw))
 
         _log_sync(kind, True, f"同步当日{label} {len(rows)} 条")
-        return {"ok": True, "count": len(rows), "snapshot": snap, "rows": rows, "as_of": _now()}
+        result = {"ok": True, "count": len(rows), "snapshot": snap, "rows": rows,
+                  "as_of": _now(),
+                  # 语义模型（P2）：识别条数+来源区域+置信度+校验标记，独立 _meta 并存
+                  "_meta": em_ocr.with_meta(len(rows), f"{kind}s_table", items, validated=True)}
+        with _state_lock:
+            _last_result[kind] = result
+        return result
 
 
-def sync_orders() -> dict:
-    """同步「当日委托」。"""
-    return _sync_records("order")
+def sync_orders(force: bool = False) -> dict:
+    """同步「当日委托」（force=True 跳过增量门控强制识别）。"""
+    return _sync_records("order", force)
 
 
-def sync_deals() -> dict:
-    """同步「当日成交」。"""
-    return _sync_records("deal")
+def sync_deals(force: bool = False) -> dict:
+    """同步「当日成交」（force=True 跳过增量门控强制识别）。"""
+    return _sync_records("deal", force)
 
 
 # ---------------- 同步：资金 ----------------
@@ -797,3 +907,10 @@ def latest_snapshot():
         return None
     names = [n for n in os.listdir(SNAPSHOT_DIR) if n.lower().endswith(".png")]
     return max(names) if names else None
+
+
+# ---- GUI 操作审计接线（P2）----
+# em_sync 导入 em_client（单向依赖成立），在模块加载时把审计回调注册进
+# em_client.gui_session 的结束钩子；所有 GUI 流程（同步/登录/面板操作）
+# 自动落 gui_audit 表，供运维页审计。
+em_client.set_audit_hook(_audit_gui)

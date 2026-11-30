@@ -1,0 +1,252 @@
+# -*- coding: utf-8 -*-
+"""东方财富交易识别性能化改造的基线测试（P0 增量识别 / P1 句柄缓存 / P2 语义模型+审计）。
+
+核心验收（对应用户指标）：
+  - 界面连续 100 次无变化 → 完整 OCR 只发生 1 次；
+  - 帧指纹对光标/像素级抖动不敏感，对真实数据变化敏感；
+  - HWND 缓存 TTL 内不重复 EnumWindows，死句柄自动失效；
+  - with_meta 语义模型结构完整、不覆盖业务值；
+  - gui_session 结束自动落 gui_audit 审计表。
+
+全部用 monkeypatch 隔离真实客户端/网络/OCR 引擎，可在无 GUI 环境跑。
+"""
+import numpy as np
+import pytest
+from PIL import Image
+
+from stock_analysis import em_client, em_ocr, em_sync
+
+
+# ---------------- 测试夹具 ----------------
+
+def _make_img(seed: int = 42) -> Image.Image:
+    """构造固定内容的小图（模拟面板截图）。"""
+    rng = np.random.RandomState(seed)
+    arr = rng.randint(60, 200, (200, 400, 3), dtype=np.uint8)
+    return Image.fromarray(arr, "RGB")
+
+
+def _fake_items() -> list:
+    """构造「资金持仓」页的 OCR 文本块（表头 + 一行鼎龙转债持仓）。"""
+    return [
+        {"text": "资金持仓", "score": 0.99, "x": 60, "y": 20, "left": 20, "right": 100},
+        {"text": "证券代码", "score": 0.99, "x": 40, "y": 40, "left": 20, "right": 60},
+        {"text": "证券名称", "score": 0.99, "x": 120, "y": 40, "left": 100, "right": 140},
+        {"text": "持仓数量", "score": 0.99, "x": 200, "y": 40, "left": 180, "right": 220},
+        {"text": "可用数量", "score": 0.99, "x": 280, "y": 40, "left": 260, "right": 300},
+        {"text": "成本价", "score": 0.99, "x": 350, "y": 40, "left": 330, "right": 370},
+        {"text": "123255", "score": 0.99, "x": 40, "y": 70, "left": 20, "right": 60},
+        {"text": "鼎龙转债", "score": 0.99, "x": 120, "y": 70, "left": 100, "right": 140},
+        {"text": "80", "score": 0.99, "x": 200, "y": 70, "left": 180, "right": 220},
+        {"text": "80", "score": 0.99, "x": 280, "y": 70, "left": 260, "right": 300},
+        {"text": "255.282", "score": 0.99, "x": 350, "y": 70, "left": 330, "right": 370},
+    ]
+
+
+@pytest.fixture()
+def patched_sync(monkeypatch):
+    """把 em_sync 的截图/点击/OCR/快照/比价全部打桩，并统计调用次数。"""
+    counters = {"capture": 0, "ocr": 0, "click_tab": 0}
+    state = {"img": _make_img(1)}          # 可变当前帧（测试里换图模拟界面变化）
+
+    def fake_capture_pane(pane_hwnd=None, focus=False):
+        counters["capture"] += 1
+        return state["img"], (0, 0, 400, 200)
+
+    def fake_ocr(img):
+        counters["ocr"] += 1
+        return _fake_items()
+
+    def fake_click_tab(name, pane_hwnd=None):
+        counters["click_tab"] += 1
+
+    monkeypatch.setattr(em_client, "capture_pane", fake_capture_pane)
+    monkeypatch.setattr(em_client, "click_tab", fake_click_tab)
+    monkeypatch.setattr(em_ocr, "ocr", fake_ocr)
+    monkeypatch.setattr(em_sync, "save_snapshot", lambda img=None: "fake.png")
+    monkeypatch.setattr(em_sync, "_price_map", lambda: {})
+    em_sync.reset_incremental()            # 用例间零状态泄漏
+    yield counters, state
+    em_sync.reset_incremental()
+
+
+# ---------------- P0：帧指纹与差异检测 ----------------
+
+def test_fingerprint_identical_unchanged():
+    """同一帧指纹必须判定为无变化。"""
+    img = _make_img(7)
+    fp1 = em_client.frame_fingerprint(img)
+    fp2 = em_client.frame_fingerprint(img)
+    assert not em_client.frame_changed(fp1, fp2)
+
+
+def test_fingerprint_tolerates_pixel_jitter():
+    """模拟行情闪动/光标：仅 0.5% 像素 ±2 微扰 → 仍判定无变化。"""
+    img = _make_img(9)
+    arr = np.asarray(img).astype(np.int16)
+    rng = np.random.RandomState(0)
+    n_px = arr.shape[0] * arr.shape[1]
+    idx = rng.choice(n_px, size=int(n_px * 0.005), replace=False)
+    flat = arr.reshape(-1, 3)
+    flat[idx // 3] += rng.randint(-2, 3, size=(len(idx), 3))
+    jittered = Image.fromarray(np.clip(flat.reshape(arr.shape), 0, 255).astype(np.uint8))
+    assert not em_client.frame_changed(em_client.frame_fingerprint(img),
+                                       em_client.frame_fingerprint(jittered))
+
+
+def test_fingerprint_detects_real_change():
+    """完全不同内容（换页签/数据大变）→ 必须判定为有变化。"""
+    fp_a = em_client.frame_fingerprint(_make_img(1))
+    fp_b = em_client.frame_fingerprint(_make_img(2))
+    assert em_client.frame_changed(fp_a, fp_b)
+
+
+def test_fingerprint_roi_box():
+    """ROI 框选：只改框外区域 → 框内指纹不变。"""
+    img_a = _make_img(3)
+    arr = np.asarray(img_a).copy()
+    arr[:, 300:, :] = 255                  # 只改右侧 1/4（框外）
+    img_b = Image.fromarray(arr)
+    box = (0, 0, 280, 200)                 # 左侧 ROI
+    assert not em_client.frame_changed(
+        em_client.frame_fingerprint(img_a, box=box),
+        em_client.frame_fingerprint(img_b, box=box))
+
+
+# ---------------- P0：增量识别门控（核心验收） ----------------
+
+def test_100_nochange_only_one_ocr(patched_sync):
+    """用户验收标准：界面连续 100 次无变化 → 完整 OCR 仅 1 次。"""
+    counters, _state = patched_sync
+    results = [em_sync.sync_positions() for _ in range(100)]
+    assert counters["ocr"] == 1, f"OCR 应只跑 1 次，实际 {counters['ocr']} 次"
+    assert counters["click_tab"] == 1, "click_tab 也应只在首轮发生"
+    assert counters["capture"] == 100, "每轮仍需轻量截图对比指纹"
+    assert results[0].get("skipped") is None          # 首轮完整识别
+    assert all(r.get("skipped") for r in results[1:])  # 后续全部跳过
+    assert all(r["count"] == 1 for r in results)       # 结果一致可用
+
+
+def test_change_triggers_reocr(patched_sync):
+    """界面真实变化（换图）→ 指纹触发第二次 OCR。"""
+    counters, state = patched_sync
+    em_sync.sync_positions()
+    assert counters["ocr"] == 1
+    state["img"] = _make_img(2)            # 模拟持仓表刷新出新内容
+    r = em_sync.sync_positions()
+    assert counters["ocr"] == 2
+    assert not r.get("skipped")
+
+
+def test_force_bypasses_gate(patched_sync):
+    """force=True（用户手动刷新）→ 无视指纹每次都 OCR。"""
+    counters, _state = patched_sync
+    em_sync.sync_positions()
+    em_sync.sync_positions(force=True)
+    assert counters["ocr"] == 2
+
+
+def test_orders_deals_share_gate(patched_sync):
+    """委托/成交页签共用门控：切页签必须 click_tab + OCR，回同页签走缓存。"""
+    counters, _state = patched_sync
+    em_sync.sync_orders()
+    assert counters["click_tab"] == 1
+    em_sync.sync_deals()                   # 换页签：重新点击+识别
+    assert counters["click_tab"] == 2 and counters["ocr"] == 2
+    em_sync.sync_orders()                  # 切回 order：又要点
+    assert counters["click_tab"] == 3
+    em_sync.sync_orders()                  # 同页签无变化：跳过 OCR
+    assert counters["click_tab"] == 3 and counters["ocr"] == 3
+
+
+# ---------------- P1：HWND 缓存 ----------------
+
+def test_hwnd_cache_hit(monkeypatch):
+    """TTL 内二次查找不再 EnumWindows；校验通过返回缓存句柄。"""
+    calls = {"enum": 0}
+    fake_hwnd = 12345
+
+    def fake_enum(callback, _param):
+        calls["enum"] += 1
+        callback(fake_hwnd, None)
+        return True
+
+    monkeypatch.setattr(em_client.win32gui, "EnumWindows", fake_enum)
+    monkeypatch.setattr(em_client.win32gui, "IsWindowVisible", lambda h: True)
+    monkeypatch.setattr(em_client.win32gui, "GetWindowText",
+                        lambda h: em_client.CLIENT_TITLE)
+    monkeypatch.setattr(em_client.win32gui, "GetWindowRect",
+                        lambda h: (0, 0, 2560, 1400))
+    monkeypatch.setattr(em_client.win32gui, "IsWindow", lambda h: True)
+    em_client.invalidate_hwnd_cache()
+
+    assert em_client.find_main_hwnd() == fake_hwnd
+    assert em_client.find_main_hwnd() == fake_hwnd     # 缓存命中
+    assert calls["enum"] == 1, "第二次查找应走缓存"
+
+
+def test_hwnd_cache_invalidates_dead_handle(monkeypatch):
+    """缓存句柄失效（IsWindow=False）→ 自动回退全量枚举。"""
+    calls = {"enum": 0}
+
+    def fake_enum(callback, _param):
+        calls["enum"] += 1
+        callback(222 if calls["enum"] == 2 else 111, None)
+        return True
+
+    monkeypatch.setattr(em_client.win32gui, "EnumWindows", fake_enum)
+    monkeypatch.setattr(em_client.win32gui, "IsWindowVisible", lambda h: True)
+    monkeypatch.setattr(em_client.win32gui, "GetWindowText",
+                        lambda h: em_client.CLIENT_TITLE)
+    monkeypatch.setattr(em_client.win32gui, "GetWindowRect",
+                        lambda h: (0, 0, 2560, 1400))
+    # 第一次枚举得 111；之后 111 判死，第二次枚举得 222
+    monkeypatch.setattr(em_client.win32gui, "IsWindow", lambda h: h != 111)
+    em_client.invalidate_hwnd_cache()
+
+    assert em_client.find_main_hwnd() == 111
+    assert em_client.find_main_hwnd() == 222   # 死句柄触发重枚举
+    assert calls["enum"] == 2
+
+
+# ---------------- P2：语义模型 ----------------
+
+def test_with_meta_structure():
+    """with_meta 六要素齐全，业务值不被元数据覆盖。"""
+    meta = em_ocr.with_meta(12, "holdings_table", _fake_items(), validated=True)
+    assert meta["value"] == 12
+    assert meta["source"] == "holdings_table"
+    assert meta["method"] == "rapidocr"
+    assert meta["validated"] is True
+    assert 0.9 <= meta["confidence"] <= 1.0
+    assert "T" in meta["recognized_at"]          # ISO 时间戳
+
+
+def test_sync_positions_carries_meta(patched_sync):
+    """同步结果带 _meta 且与原字段并存（向后兼容：只增不改）。"""
+    _counters, _state = patched_sync
+    r = em_sync.sync_positions()
+    assert r["_meta"]["source"] == "holdings_table"
+    assert r["count"] == 1 and r["rows"]         # 原契约字段不受影响
+
+
+# ---------------- P2：GUI 操作审计 ----------------
+
+def test_gui_audit_hook_writes_table():
+    """gui_session 结束自动落 gui_audit（em_sync 导入时已注册钩子）。"""
+    with em_client.gui_session("审计测试流程"):
+        pass
+    rows = em_sync._conn().execute(
+        "SELECT action, ok FROM gui_audit WHERE action=?", ("审计测试流程",)).fetchall()
+    assert len(rows) >= 1
+    assert rows[-1][1] == 1                      # ok=1
+
+
+def test_gui_audit_records_failure():
+    """流程抛异常 → 审计 ok=0，异常照常上抛。"""
+    with pytest.raises(ValueError):
+        with em_client.gui_session("审计失败流程"):
+            raise ValueError("boom")
+    row = em_sync._conn().execute(
+        "SELECT ok FROM gui_audit WHERE action=?", ("审计失败流程",)).fetchone()
+    assert row is not None and row[0] == 0

@@ -23,6 +23,7 @@ import threading
 import time
 from contextlib import contextmanager
 
+import numpy as np
 import win32con
 import win32gui
 import win32ui
@@ -75,6 +76,17 @@ _gui_depth = 0
 # 等待 GUI 锁的最长时间：卡死的流程不能把 HTTP 请求永久挂住
 GUI_LOCK_TIMEOUT = 90.0
 
+# ---- GUI 操作审计钩子（P2，2026-11-30）----
+# em_client 不能反向 import em_sync（循环依赖），由 em_sync 在模块加载时
+# 注册回调；gui_session 结束时统一触发，只记流程名/耗时/成败，不落敏感信息。
+_audit_hook = None
+
+
+def set_audit_hook(fn):
+    """注册 GUI 操作审计回调 fn(action, seconds, ok)。传 None 可摘除。"""
+    global _audit_hook
+    _audit_hook = fn
+
 
 @contextmanager
 def gui_session(name: str, timeout: float = GUI_LOCK_TIMEOUT):
@@ -95,12 +107,23 @@ def gui_session(name: str, timeout: float = GUI_LOCK_TIMEOUT):
         _gui_owner, _gui_since = name, time.time()
         log.info("GUI 流程开始：%s", name)
     _gui_depth += 1
+    ok = True
     try:
         yield
+    except Exception:
+        ok = False   # 审计需要区分流程成败（异常照常上抛）
+        raise
     finally:
         _gui_depth -= 1
         if _gui_depth == 0:
-            log.info("GUI 流程结束：%s（%.1fs）", name, time.time() - _gui_since)
+            elapsed = time.time() - _gui_since
+            log.info("GUI 流程结束：%s（%.1fs）", name, elapsed)
+            # 审计钩子：任何异常不能影响业务主流程
+            if _audit_hook:
+                try:
+                    _audit_hook(name, round(elapsed, 2), ok)
+                except Exception as exc:
+                    log.warning("GUI 审计落库失败（忽略）：%s", exc)
             _gui_owner, _gui_since = None, 0.0
         gui_lock.release()
 
@@ -178,16 +201,44 @@ def _window_area(hwnd) -> int:
         return 0
 
 
-def find_main_hwnd():
-    """查找东方财富终端主窗口句柄。
+# ---- 主窗口句柄缓存（P1 优化，2026-11-30）----
+# client_state 每 10 秒轮询 + 各 GUI 流程都要找主窗口，全量 EnumWindows 是纯浪费。
+# 缓存 TTL 2 秒；命中前必须三重校验（句柄有效 + 标题一致 + 可见），
+# 客户端退出/重启/窗口重建时校验失败立即回退全量枚举，绝不返回死句柄。
+_hwnd_cache = (0.0, None)      # (缓存时间戳, 句柄)
+HWND_CACHE_TTL = 2.0
+
+
+def invalidate_hwnd_cache():
+    """主动失效句柄缓存（客户端退出、窗口重建等已知变化点调用）。"""
+    global _hwnd_cache
+    _hwnd_cache = (0.0, None)
+
+
+def find_main_hwnd(use_cache: bool = True):
+    """查找东方财富终端主窗口句柄（带 2 秒缓存）。
 
     只有尺寸达到 MAIN_MIN_W x MAIN_MIN_H 的同名窗口才算主窗口：
     客户端启动前几秒会先出现一个 480x310 的启动闪屏，标题同样是「东方财富终端」，
     如果把它当主窗口去按 F12，按键会被闪屏吞掉，导致“按了 F12 没反应”。
 
+    参数:
+        use_cache: True=优先用缓存（TTL 内且校验通过）；False=强制全量枚举。
     返回:
         窗口句柄 int；未启动（或仍在启动闪屏阶段）时返回 None。
     """
+    global _hwnd_cache
+    # ---- 缓存命中路径：三重校验 ----
+    if use_cache and _hwnd_cache[1] is not None and time.time() - _hwnd_cache[0] < HWND_CACHE_TTL:
+        cached = _hwnd_cache[1]
+        try:
+            if win32gui.IsWindow(cached) and win32gui.IsWindowVisible(cached) \
+                    and win32gui.GetWindowText(cached) == CLIENT_TITLE:
+                return cached
+        except Exception:
+            pass
+        invalidate_hwnd_cache()   # 校验失败：句柄已死/标题变了，回退枚举
+
     found = []
 
     def _enum(hwnd, _param):
@@ -204,10 +255,53 @@ def find_main_hwnd():
     if not found:
         # 状态接口每 10 秒轮询一次，这里用 debug 级别避免刷屏
         log.debug("未找到「%s」主窗口", CLIENT_TITLE)
+        invalidate_hwnd_cache()
         return None
     hwnd = max(found, key=_window_area)
-    log.debug("主窗口句柄=%s 面积=%s", hwnd, _window_area(hwnd))
+    _hwnd_cache = (time.time(), hwnd)
+    log.debug("主窗口句柄=%s 面积=%s（已缓存 %.0fs）", hwnd, _window_area(hwnd), HWND_CACHE_TTL)
     return hwnd
+
+
+# ---- 帧指纹与差异检测（P0 增量识别的基石，2026-11-30）----
+# 设计要点（对应用户要求「不能简单只用整图哈希」）：
+#   行情闪动、光标闪烁、选中行高亮都会改变原始像素，但对「灰度 + 等比缩小
+#   + 粗量化」后的低分辨率指纹影响极小；真实数据变化（持仓行增减、价格数字
+#   变化）则会让量化像素显著翻转。tol=2% 在 160 宽指纹上实测可区分两者。
+
+def frame_fingerprint(img, box=None, width: int = 160) -> bytes:
+    """计算帧指纹：灰度 → 等比缩到 width → //12 粗量化 → 字节串。
+
+    参数:
+        img: PIL 图像（截图）。
+        box: 可选 ROI (l, t, r, b)，只对该区域算指纹（分区采集用）。
+        width: 指纹基准宽度（越小越抗噪、越粗）。
+    返回:
+        量化像素字节串（可直接比较，长度≈width×高比例）。"""
+    g = img.convert("L")
+    if box:
+        g = g.crop(box)
+    w = max(1, min(width, g.width))
+    h = max(1, int(g.height * w / max(g.width, 1)))
+    g = g.resize((w, h))
+    a = (np.asarray(g, dtype=np.uint16) // 12).astype(np.uint8)
+    return a.tobytes()
+
+
+def frame_changed(prev: bytes | None, cur: bytes, tol: float = 0.02) -> bool:
+    """两帧指纹比较：量化像素差异比例超过 tol 判定为「有变化」。
+
+    参数:
+        prev: 上一帧指纹；None 视为有变化（首次必须走完整识别）。
+        cur: 当前帧指纹。
+        tol: 允许的不变像素差异比例（默认 2%，抗光标/高亮/像素抖动）。
+    返回:
+        True=界面有实质变化，需要重新 OCR。"""
+    if prev is None or len(prev) != len(cur):
+        return True
+    a = np.frombuffer(prev, dtype=np.uint8)
+    b = np.frombuffer(cur, dtype=np.uint8)
+    return float((a != b).mean()) > tol
 
 
 def _is_trade_pane(hwnd) -> bool:
@@ -1070,7 +1164,9 @@ def open_cancel_ui() -> dict:
     用户提供的当前快捷键表将 22 定义为“撤当前”，而旧版本实现曾将其
     当作“打开撤单界面”。在没有本机版本实测前，不能将其当作无副作用导航。
     """
-    return {"ok": False, "msg": "快捷键22可能直接撤销当前委托，尚未完成当前客户端版本验证；为避免误撤单，暂不自动发送，请在东方财富客户端手动打开撤单界面"}
+    return {"ok": False,
+            "msg": "快捷键22可能直接撤销当前委托，尚未完成当前客户端版本验证；"
+                   "为避免误撤单，暂不自动发送，请在东方财富客户端手动打开撤单界面"}
 
 
 # ---------------- 闪电交易面板（FlashTradeDlgDlg） ----------------
