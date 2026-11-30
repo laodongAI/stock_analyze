@@ -102,7 +102,8 @@ def run(engine_tag: str, n: int) -> dict:
         print(f"  [{i}/{len(files)}] {os.path.basename(f)} {dt:.1f}s "
               f"表头={'✓' if m['header_hit'] else '✗'} 行数={m['rows']} 可疑={m['suspicious']}")
     if not times:
-        print("全部失败"); sys.exit(1)
+        print("全部失败")
+        sys.exit(1)
     times_sorted = sorted(times)
     report = {
         "engine": engine_tag, "samples": len(times),
