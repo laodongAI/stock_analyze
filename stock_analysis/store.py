@@ -139,13 +139,20 @@ def is_trading_time(now: datetime | None = None) -> bool:
 
 
 def in_opening_window(now: datetime | None = None) -> bool:
-    """开盘 15 分钟观察期（9:30~9:45，用户 2026-11-20 规则）。
+    """按中国交易所时区判断开盘15分钟观察期（9:30~9:45）。
 
-    该窗口内买入冻结（下单闸门 + 买点推送压制），只观察不交易；
-    卖出/风控类信号不受限——止损必须随时可走。
+    无论服务部署在 UTC、美国或其他时区，都必须转换到 Asia/Shanghai；
+    传入 naive datetime 时按交易所本地时间解释，便于业务测试和本地调用。
     """
-    now = now or datetime.now()
-    t = now.hour * 100 + now.minute
+    from zoneinfo import ZoneInfo
+
+    exchange_tz = ZoneInfo("Asia/Shanghai")
+    current = now if now is not None else datetime.now(exchange_tz)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=exchange_tz)
+    else:
+        current = current.astimezone(exchange_tz)
+    t = current.hour * 100 + current.minute
     return 930 <= t < 945
 
 
