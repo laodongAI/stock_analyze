@@ -351,7 +351,7 @@ def test_manual_paper_buy_enforces_two_percent_equity_risk_budget(monkeypatch):
         now.isoformat(), (now + timedelta(hours=1)).isoformat(),
         stop_price=90,
     )
-    assert accepted["risk_amount"] <= accepted["risk_budget"] * 0.02 + accepted["risk_budget"]
+    assert accepted["risk_amount"] <= accepted["risk_budget"]
     assert accepted["risk_pct"] <= 0.02
 
 
