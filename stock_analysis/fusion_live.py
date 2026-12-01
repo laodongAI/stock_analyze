@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS fusion_manual_order (
   side TEXT NOT NULL, order_type TEXT NOT NULL DEFAULT 'LIMIT',
   limit_price REAL NOT NULL, requested_quantity INTEGER NOT NULL,
   filled_quantity INTEGER NOT NULL DEFAULT 0, reserved_cash REAL NOT NULL DEFAULT 0,
+  reserved_quantity INTEGER NOT NULL DEFAULT 0, stop_price REAL, risk_amount REAL, risk_pct REAL,
   status TEXT NOT NULL DEFAULT 'pending', signal_at TEXT NOT NULL,
   expires_at TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -142,6 +143,12 @@ def ensure_schema() -> None:
     manual_order_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_order)")}
     if "reserved_quantity" not in manual_order_columns:
         conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN reserved_quantity INTEGER NOT NULL DEFAULT 0")
+    if "stop_price" not in manual_order_columns:
+        conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN stop_price REAL")
+    if "risk_amount" not in manual_order_columns:
+        conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN risk_amount REAL")
+    if "risk_pct" not in manual_order_columns:
+        conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN risk_pct REAL")
     position_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_position)")}
     if "exit_quantity" not in position_columns:
         conn.execute("ALTER TABLE fusion_paper_position ADD COLUMN exit_quantity INTEGER NOT NULL DEFAULT 0")
