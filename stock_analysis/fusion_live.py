@@ -1068,7 +1068,11 @@ def list_manual_paper_accounts() -> dict:
             "realized_pnl":round(float(row[5]),2),"status":row[6],
             "market_value":round(market_value,2),"unrealized_pnl":round(unrealized,2),
             "equity":round(float(row[3])+float(row[4])+market_value,2),
-            "position_count":len(positions),"created_at":row[7],"updated_at":row[8],
+            "position_count":len(positions),
+            "positions":[{"code":p[0],"quantity":int(p[1]),"average_cost":float(p[2]),
+                          "last_price":float(p[3]),"entry_fee":float(p[4]),
+                          "realized_pnl":round(float(p[5]),2)} for p in positions],
+            "created_at":row[7],"updated_at":row[8],
         })
     return {"accounts":result}
 
