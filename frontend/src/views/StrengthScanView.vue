@@ -36,6 +36,11 @@ const feedbackLabels: Record<string, string> = {
   missed_candidate: "漏选/应该入选", data_issue: "数据异常", other: "其他意见",
 };
 const selectedReasons = computed(() => selectedItem.value?.result?.reasons || []);
+const selectedFeedback = computed(() => selected.value?.feedback?.filter(
+  feedback => feedback.code === selectedItem.value?.code,
+) || []);
+function onRunRowClick(row: ScanRun) { void loadRun(row.run_id); }
+function onItemRowClick(row: ScanItem) { selectedItem.value = row; }
 const factorRows = computed(() => Object.entries(selectedItem.value?.result?.factors || {})
   .map(([name, value]) => ({ name, value })));
 const skippedRows = computed(() => Object.entries(selected.value?.summary?.skipped || {})
@@ -154,7 +159,7 @@ onMounted(async () => {
       <span class="hint">点击任一记录可复盘；每次扫描的原始数据与因子结果不可变</span>
     </div>
     <el-table :data="runs" size="small" stripe v-loading="loading" height="210"
-              highlight-current-row @row-click="(row: ScanRun) => loadRun(row.run_id)">
+              highlight-current-row @row-click="onRunRowClick">
       <el-table-column prop="as_of" label="扫描日期" width="110" />
       <el-table-column prop="started_at" label="运行时间" min-width="165" />
       <el-table-column prop="algorithm_version" label="算法版本" min-width="190" />
@@ -186,7 +191,7 @@ onMounted(async () => {
         <span>结束 {{ selected.finished_at }}</span>
       </div>
       <el-table :data="items" size="small" stripe height="330"
-                @row-click="(row: ScanItem) => selectedItem = row">
+                @row-click="onItemRowClick">
         <el-table-column prop="rank" label="排名" width="65">
           <template #default="{ row }">{{ row.rank || "-" }}</template>
         </el-table-column>
@@ -242,7 +247,7 @@ onMounted(async () => {
                         placeholder="补充你的判断：例如这只债为什么强/为什么不该入选，实际盘中表现如何" />
               <el-button size="small" type="primary" :loading="feedbackSaving" @click="saveFeedback">保存对该标的的反馈</el-button>
             </div>
-            <div v-for="(feedback, index) in selected?.feedback?.filter((x: any) => x.code === selectedItem?.code) || []"
+            <div v-for="(feedback, index) in selectedFeedback"
                  :key="index" class="hint">
               {{ feedbackLabels[feedback.feedback_type] || feedback.feedback_type }}：{{ feedback.notes }}（{{ feedback.created_at }}）
             </div>
