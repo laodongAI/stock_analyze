@@ -26,8 +26,13 @@ def strength_scan_run(top_n: int = Query(default=10, ge=1, le=30),
         return {"ok": True, **strength_scan.scan_local_strength(top_n=top_n, as_of=as_of)}
     except ValueError as exc:
         return err(str(exc))
-    except Exception:
-        return err("强势扫描失败，详情见服务端日志", 500)
+    except Exception as exc:
+        try:
+            failed_run_id = strength_scan.record_scan_failure(top_n, as_of, repr(exc))
+        except Exception:
+            failed_run_id = None
+        return {"ok": False, "error": "强势扫描失败，详情见服务端日志",
+                "run_id": failed_run_id}
 
 
 @bp.get("/api/strength-scan/runs")
