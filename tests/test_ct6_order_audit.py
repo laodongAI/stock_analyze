@@ -29,6 +29,20 @@ def _last_audit(mgr):
     return rows[0] if rows else None
 
 
+def test_opening_window_uses_shanghai_exchange_timezone():
+    from datetime import datetime, timezone
+    from stock_analysis.store import in_opening_window
+
+    # 01:35 UTC = 09:35 Shanghai，必须处于开盘观察期。
+    assert in_opening_window(datetime(2026, 12, 1, 1, 35, tzinfo=timezone.utc))
+    # 01:45 UTC = 09:45 Shanghai，观察期刚结束。
+    assert not in_opening_window(datetime(2026, 12, 1, 1, 45, tzinfo=timezone.utc))
+    # 17:44 UTC = 01:44 次日上海时间，不应被识别为开盘观察期。
+    assert not in_opening_window(datetime(2026, 12, 1, 17, 44, tzinfo=timezone.utc))
+    # naive datetime 按交易所本地时间解释。
+    assert in_opening_window(datetime(2026, 12, 1, 9, 35))
+
+
 class TestLiveOrderFailureAudit:
     def test_client_error_logged_as_uncertain_and_locked(self, trade_manager, monkeypatch):
         """客户端连接/提交链路异常缺少未提交证据，必须按不确定状态锁定。"""
