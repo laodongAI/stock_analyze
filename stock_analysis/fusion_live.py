@@ -126,6 +126,23 @@ CREATE TABLE IF NOT EXISTS fusion_manual_fill (
   UNIQUE(order_id,bar_at),
   FOREIGN KEY(order_id) REFERENCES fusion_manual_order(order_id)
 );
+CREATE TABLE IF NOT EXISTS fusion_manual_stop (
+  stop_id TEXT PRIMARY KEY, parent_order_id TEXT NOT NULL UNIQUE,
+  account_id TEXT NOT NULL, code TEXT NOT NULL, stop_price REAL NOT NULL,
+  requested_quantity INTEGER NOT NULL DEFAULT 0, filled_quantity INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active', last_checked_at TEXT,
+  triggered_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  FOREIGN KEY(parent_order_id) REFERENCES fusion_manual_order(order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_fusion_manual_stop_status
+  ON fusion_manual_stop(status,account_id,code);
+CREATE TABLE IF NOT EXISTS fusion_manual_stop_fill (
+  fill_id TEXT PRIMARY KEY, stop_id TEXT NOT NULL, bar_at TEXT NOT NULL,
+  price REAL NOT NULL, quantity INTEGER NOT NULL, fee REAL NOT NULL DEFAULT 0,
+  slippage REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+  UNIQUE(stop_id,bar_at),
+  FOREIGN KEY(stop_id) REFERENCES fusion_manual_stop(stop_id)
+);
 """
 
 
