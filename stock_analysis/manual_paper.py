@@ -199,3 +199,20 @@ def match_pending(account_id: str | None = None, period: str = "15",
                 conn.rollback(); raise
     return {"fills":fills,"no_fill":no_fill,"expired":expired,
             "filled_count":len(fills),"expired_count":len(expired)}
+
+
+def list_fills(account_id: str | None = None, limit: int = 200) -> dict:
+    """查询手动模拟成交回报，保留每根Bar的成交价格、数量、费用与滑点。"""
+    ensure_schema()
+    limit=max(1,min(int(limit),500))
+    sql="""SELECT f.fill_id,f.order_id,o.account_id,o.code,o.side,f.bar_at,
+                  f.price,f.quantity,f.fee,f.slippage,f.created_at
+           FROM fusion_manual_fill f JOIN fusion_manual_order o ON o.order_id=f.order_id"""
+    args=[]
+    if account_id:
+        sql+=" WHERE o.account_id=?"; args.append(account_id)
+    sql+=" ORDER BY f.bar_at DESC LIMIT ?"; args.append(limit)
+    rows=store.connect().execute(sql,args).fetchall()
+    fields=("fill_id","order_id","account_id","code","side","bar_at","price",
+            "quantity","fee","slippage","created_at")
+    return {"fills":[dict(zip(fields,row)) for row in rows]}
