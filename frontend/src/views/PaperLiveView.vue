@@ -13,6 +13,7 @@ type PaperPosition = {
   entry_at?: string; status?: string; realized_pnl?: number;
   strategy_id?: string; strategy_version?: number; market_regime?: string;
 };
+type PaperOrder = { order_id: string; code: string; side: string; status: string; requested_quantity: number; filled_quantity: number; signal_at?: string; expires_at?: string; strategy_id?: string; };
 type PaperEvent = {
   event_type: string; code?: string; occurred_at?: string; price?: number;
   quantity?: number; pnl?: number; reason?: string; market_regime?: string;
@@ -21,6 +22,7 @@ type PaperEvent = {
 const router = useRouter();
 const engine = ref<any>(null);
 const positions = ref<PaperPosition[]>([]);
+const orders = ref<PaperOrder[]>([]);
 const summary = ref<any>(null);
 const strategies = ref<any[]>([]);
 const approvals = ref<any[]>([]);
@@ -33,6 +35,7 @@ const eventRows = computed<PaperEvent[]>(() => (summary.value?.events || []).sli
 const openPositions = computed(() => positions.value.filter(p =>
   p.status === "open" || (p.status == null && Number(p.quantity || 0) > 0)));
 const closedPositions = computed(() => positions.value.filter(p => p.status === "closed"));
+const activeOrders = computed(() => orders.value.filter(o => ["pending", "partial", "partially_filled"].includes(String(o.status).toLowerCase())));
 const realizedPnl = computed(() => Number(summary.value?.pnl_by_event?.exit || 0));
 const entryCount = computed(() => Number(summary.value?.counts?.entry || 0) +
   Number(summary.value?.counts?.open || 0));
@@ -50,6 +53,7 @@ async function load() {
   const results = await Promise.allSettled([
     apiGet<any>("/api/strategy/fusion/paper/engine/status"),
     apiGet<any>("/api/strategy/fusion/paper/positions"),
+    apiGet<any>("/api/strategy/fusion/paper/orders?limit=200"),
     apiGet<any>("/api/strategy/fusion/paper/summary"),
   ]);
   const errors: string[] = [];
@@ -57,7 +61,9 @@ async function load() {
   else errors.push("引擎状态");
   if (results[1].status === "fulfilled") positions.value = normalizePositions(results[1].value);
   else errors.push("模拟持仓");
-  if (results[2].status === "fulfilled") summary.value = results[2].value;
+  if (results[2].status === "fulfilled") orders.value = Array.isArray(results[2].value?.orders) ? results[2].value.orders : [];
+  else errors.push("模拟委托");
+  if (results[3].status === "fulfilled") summary.value = results[3].value;
   else errors.push("模拟事件");
   loadErr.value = errors.length ? "部分数据加载失败：" + errors.join("、") + "。请检查后端服务和接口。" : "";
   loading.value = false;
@@ -188,6 +194,20 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <div v-if="closedPositions.length" class="hint closed-hint">历史平仓记录：{{ closedPositions.length }} 笔</div>
       </el-card>
     </div>
+
+    <el-card shadow="never" class="events-card">
+      <template #header><div class="card-title"><b>模拟委托队列</b><el-tag size="small">{{ activeOrders.length }} 笔待处理</el-tag></div></template>
+      <el-table v-if="orders.length" :data="orders.slice(0, 30)" size="small" stripe>
+        <el-table-column label="信号时间" min-width="145"><template #default="{ row }">{{ String(row.signal_at || "-").replace("T", " ").slice(0, 19) }}</template></el-table-column>
+        <el-table-column prop="code" label="代码" width="90" />
+        <el-table-column label="方向" width="75"><template #default="{ row }">{{ row.side === "SELL" ? "卖出" : "买入" }}</template></el-table-column>
+        <el-table-column label="委托数量" width="85" align="right"><template #default="{ row }">{{ row.requested_quantity }}</template></el-table-column>
+        <el-table-column label="已成交" width="85" align="right"><template #default="{ row }">{{ row.filled_quantity || 0 }}</template></el-table-column>
+        <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.status === 'filled' ? 'success' : (row.status === 'expired' ? 'info' : 'warning')">{{ row.status }}</el-tag></template></el-table-column>
+        <el-table-column label="失效时间" min-width="145"><template #default="{ row }">{{ String(row.expires_at || "-").replace("T", " ").slice(0, 19) }}</template></el-table-column>
+      </el-table>
+      <el-empty v-else description="暂无模拟委托" :image-size="48" />
+    </el-card>
 
     <el-card shadow="never" class="events-card">
       <template #header><div class="card-title"><b>模拟交易事件流水</b><span class="hint">最近50条 · 信号、成交、退出与未成交原因</span></div></template>
