@@ -27,6 +27,9 @@ const summary = ref<any>(null);
 const strategies = ref<any[]>([]);
 const approvals = ref<any[]>([]);
 const manualAccounts = ref<any[]>([]);
+const manualOrders = ref<any[]>([]);
+const bondOptions = ref<any[]>([]);
+const manualForm = ref({ account_id: "", code: "", side: "BUY", limit_price: 0, quantity: 10, reason: "" });
 const loadErr = ref("");
 const loading = ref(false);
 const actionLoading = ref(false);
@@ -55,6 +58,7 @@ async function load() {
     apiGet<any>("/api/strategy/fusion/paper/orders?limit=200"),
     apiGet<any>("/api/strategy/fusion/paper/summary"),
     apiGet<any>("/api/strategy/fusion/manual/accounts"),
+    apiGet<any>("/api/strategy/fusion/manual/orders?limit=200"),
   ]);
   const errors: string[] = [];
   if (results[0].status === "fulfilled") engine.value = results[0].value;
@@ -67,6 +71,9 @@ async function load() {
   else errors.push("模拟事件");
   if (results[4].status === "fulfilled") manualAccounts.value = results[4].value?.accounts || [];
   else errors.push("手动模拟账户");
+  if (results[5].status === "fulfilled") manualOrders.value = results[5].value?.orders || [];
+  else errors.push("手动模拟委托");
+  if (!manualForm.value.account_id && manualAccounts.value.length) manualForm.value.account_id = manualAccounts.value[0].account_id;
   loadErr.value = errors.length ? "部分数据加载失败：" + errors.join("、") + "。请检查后端服务和接口。" : "";
   loading.value = false;
 }
@@ -97,6 +104,52 @@ async function createManualAccount() {
     if (e !== "cancel" && e !== "close") ElMessage.error((e as Error).message || "创建账户失败");
   } finally { actionLoading.value = false; }
 }
+async function loadBondOptions() {
+  try {
+    const d: any = await apiGet("/api/bonds?page=1&page_size=600");
+    bondOptions.value = d?.rows || [];
+  } catch { bondOptions.value = []; }
+}
+function onManualCodeChange(code: string) {
+  const item = bondOptions.value.find(x => x.code === code);
+  if (item?.price != null) manualForm.value.limit_price = Number(item.price);
+}
+async function submitManualOrder() {
+  if (actionLoading.value) return;
+  if (!manualForm.value.account_id || !manualForm.value.code || !manualForm.value.limit_price || manualForm.value.quantity < 10) {
+    ElMessage.warning("请选择账户、转债并填写有效价格和数量"); return;
+  }
+  actionLoading.value = true;
+  try {
+    const now = new Date();
+    await apiPost("/api/strategy/fusion/manual/orders", {
+      ...manualForm.value, signal_at: now.toISOString(),
+      expires_at: new Date(now.getTime() + 24 * 3600 * 1000).toISOString(),
+    });
+    ElMessage.success("模拟限价委托已提交；将等待信号之后的本地可执行Bar撮合");
+    await load();
+  } catch (e) { ElMessage.error((e as Error).message || "委托提交失败"); }
+  finally { actionLoading.value = false; }
+}
+async function cancelManualOrder(orderId: string) {
+  try {
+    await apiPost(`/api/strategy/fusion/manual/orders/${orderId}/cancel`, {});
+    ElMessage.success("模拟委托已撤销，未使用冻结资金已释放");
+    await load();
+  } catch (e) { ElMessage.error((e as Error).message || "撤单失败"); }
+}
+async function matchManualOrders() {
+  if (actionLoading.value) return;
+  actionLoading.value = true;
+  try {
+    const d: any = await apiPost("/api/strategy/fusion/manual/orders/match", {
+      account_id: manualForm.value.account_id || undefined, period: "15", max_participation: 0.05,
+    });
+    ElMessage.success(`撮合完成：新增成交 ${d.filled_count || 0} 笔，过期 ${d.expired_count || 0} 笔`);
+    await load();
+  } catch (e) { ElMessage.error((e as Error).message || "撮合失败"); }
+  finally { actionLoading.value = false; }
+}
 async function toggleEngine() {
   if (actionLoading.value) return;
   actionLoading.value = true;
@@ -120,7 +173,7 @@ function eventLabel(type: string) {
   return labels[type] || type || "-";
 }
 onMounted(() => {
-  void load(); void loadStrategies();
+  void load(); void loadStrategies(); void loadBondOptions();
   timer = window.setInterval(() => void load(), 10000);
 });
 onUnmounted(() => { if (timer) window.clearInterval(timer); });
@@ -196,6 +249,61 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </div>
       <el-empty v-else description="尚未创建手动模拟账户；创建后可独立记录手动交易资金和持仓" :image-size="48" />
       <div class="hint account-note">当前阶段已完成账户初始化与权益汇总；手动委托、下一根可执行Bar撮合和成交回写仍在后续阶段实现，当前不会模拟即时成交。</div>
+    </el-card>
+
+    <el-card shadow="never" class="manual-trading-card">
+      <template #header>
+        <div class="card-title">
+          <b>手动模拟交易</b>
+          <div class="head-actions">
+            <span class="hint">限价委托 · 下一根可执行15分钟Bar撮合 · 最大参与率5%</span>
+            <el-button size="small" :loading="actionLoading" @click="matchManualOrders">撮合待处理委托</el-button>
+          </div>
+        </div>
+      </template>
+      <el-form :model="manualForm" inline label-width="72px" class="manual-order-form">
+        <el-form-item label="模拟账户">
+          <el-select v-model="manualForm.account_id" placeholder="选择账户" style="width:190px">
+            <el-option v-for="a in manualAccounts" :key="a.account_id" :label="a.account_name" :value="a.account_id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="转债">
+          <el-select v-model="manualForm.code" filterable placeholder="从可转债池选择" style="width:220px" @change="onManualCodeChange">
+            <el-option v-for="b in bondOptions" :key="b.code" :label="`${b.code} ${b.name}`" :value="b.code" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="方向">
+          <el-radio-group v-model="manualForm.side" size="small">
+            <el-radio-button value="BUY">买入</el-radio-button>
+            <el-radio-button value="SELL">卖出</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="限价">
+          <el-input-number v-model="manualForm.limit_price" :min="0.01" :precision="3" :step="0.001" />
+        </el-form-item>
+        <el-form-item label="数量">
+          <el-input-number v-model="manualForm.quantity" :min="10" :step="10" :precision="0" />
+        </el-form-item>
+        <el-form-item label="交易理由">
+          <el-input v-model="manualForm.reason" maxlength="240" placeholder="可选：超跌反弹/止损/结构破位" style="width:220px" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="actionLoading" :disabled="!manualAccounts.length || !bondOptions.length" @click="submitManualOrder">提交模拟委托</el-button>
+        </el-form-item>
+      </el-form>
+      <div class="hint manual-note">提交时记录当前时间，撮合器只读取本地行情数据库；成交Bar必须晚于委托信号时间。买单冻结资金，卖单冻结可卖持仓。当前按限价规则成交，未实现部分成交会继续等待后续Bar。</div>
+      <el-table v-if="manualOrders.length" :data="manualOrders.slice(0,30)" size="small" stripe>
+        <el-table-column prop="created_at" label="创建时间" min-width="145" />
+        <el-table-column prop="code" label="代码" width="90" />
+        <el-table-column label="方向" width="70"><template #default="{ row }">{{ row.side === "BUY" ? "买入" : "卖出" }}</template></el-table-column>
+        <el-table-column label="限价" width="85" align="right"><template #default="{ row }">{{ fmt(row.limit_price,3) }}</template></el-table-column>
+        <el-table-column label="委托/成交" width="110" align="right"><template #default="{ row }">{{ row.requested_quantity }} / {{ row.filled_quantity }}</template></el-table-column>
+        <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.status === 'filled' ? 'success' : row.status === 'cancelled' || row.status === 'expired' ? 'info' : 'warning'">{{ row.status }}</el-tag></template></el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ row }"><el-button v-if="['pending','partial'].includes(row.status)" size="small" type="danger" link @click="cancelManualOrder(row.order_id)">撤单</el-button><span v-else class="hint">-</span></template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-else description="暂无手动模拟委托" :image-size="42" />
     </el-card>
 
     <div class="pl-grid">
@@ -304,6 +412,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .account-equity span { font-size:12px; font-weight:400; color:var(--el-text-color-secondary); }
 .account-stats { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:10px; color:var(--el-text-color-secondary); font-size:12px; }
 .account-note { margin-top:10px; }
+.manual-order-form { display:flex; flex-wrap:wrap; align-items:flex-start; }
+.manual-note { margin:0 0 10px; line-height:1.6; }
 .pl-card { min-width:0; }
 .card-title { justify-content:space-between; }
 .ap-row { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px dashed var(--el-border-color-lighter); flex-wrap:wrap; }
