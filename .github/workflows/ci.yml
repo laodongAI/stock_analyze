@@ -30,7 +30,7 @@ jobs:
           python -m pip install --upgrade pip
           # The project lock references an AkShare release no longer published
           # on the configured index. Keep requirements.txt unchanged in CI.
-          grep -Ev '^\s*akshare\s*==' requirements.txt > .ci-requirements.txt
+          grep -Eiv '^\\s*(akshare|pywin32|pywinauto|pyautogui)\\s*==' requirements.txt > .ci-requirements.txt
           python -m pip install -r .ci-requirements.txt
           python -m pip install "akshare>=1.16.72,<2" httpx2
       - name: Run tests
