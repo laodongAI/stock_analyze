@@ -30,7 +30,18 @@ const manualAccounts = ref<any[]>([]);
 const manualOrders = ref<any[]>([]);
 const manualFills = ref<any[]>([]);
 const bondOptions = ref<any[]>([]);
-const manualForm = ref({ account_id: "", code: "", side: "BUY", limit_price: 0, quantity: 10, reason: "" });
+const manualForm = ref({ account_id: "", code: "", side: "BUY", limit_price: 0, stop_price: 0, quantity: 10, reason: "" });
+const selectedManualAccount = computed(() => manualAccounts.value.find(a => a.account_id === manualForm.value.account_id));
+const manualRiskEstimate = computed(() => {
+  const equity = Number(selectedManualAccount.value?.equity || 0);
+  const price = Number(manualForm.value.limit_price || 0);
+  const stop = Number(manualForm.value.stop_price || 0);
+  const qty = Number(manualForm.value.quantity || 0);
+  if (manualForm.value.side !== "BUY" || equity <= 0 || price <= 0 || stop <= 0 || stop >= price || qty <= 0) return null;
+  const perBond = price - stop + price * (0.0003 + 0.0002 + 0.0001);
+  const amount = perBond * qty;
+  return { amount, pct: amount / equity, budget: equity * 0.02, within: amount <= equity * 0.02 };
+});
 const loadErr = ref("");
 const loading = ref(false);
 const actionLoading = ref(false);
@@ -123,11 +134,18 @@ async function submitManualOrder() {
   if (!manualForm.value.account_id || !manualForm.value.code || !manualForm.value.limit_price || manualForm.value.quantity < 10) {
     ElMessage.warning("请选择账户、转债并填写有效价格和数量"); return;
   }
+  if (manualForm.value.side === "BUY" && (!manualForm.value.stop_price || manualForm.value.stop_price >= manualForm.value.limit_price)) {
+    ElMessage.warning("买入委托必须填写低于限价的止损价"); return;
+  }
+  if (manualForm.value.side === "BUY" && manualRiskEstimate.value && !manualRiskEstimate.value.within) {
+    ElMessage.warning("单笔风险超过账户权益2%，请降低数量或调整止损价"); return;
+  }
   actionLoading.value = true;
   try {
     const now = new Date();
     await apiPost("/api/strategy/fusion/manual/orders", {
-      ...manualForm.value, signal_at: now.toISOString(),
+      ...manualForm.value, stop_price: manualForm.value.side === "BUY" ? manualForm.value.stop_price : null,
+      signal_at: now.toISOString(),
       expires_at: new Date(now.getTime() + 24 * 3600 * 1000).toISOString(),
     });
     ElMessage.success("模拟限价委托已提交；将等待信号之后的本地可执行Bar撮合");
@@ -253,13 +271,14 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
             <div v-for="p in a.positions" :key="p.code">
               <b>{{ p.code }}</b><span>{{ p.quantity }}张</span>
               <span>成本 {{ fmt(p.average_cost,3) }}</span>
-              <span>最新记录价 {{ fmt(p.last_price,3) }}</span>
+              <span>估值 {{ fmt(p.last_price,3) }}</span>
+              <el-tag size="small" :type="p.quote_stale ? 'warning' : 'success'">{{ p.quote_stale ? "行情过期/沿用旧价" : "本地行情" }}</el-tag>
             </div>
           </div>
         </div>
       </div>
       <el-empty v-else description="尚未创建手动模拟账户；创建后可独立记录手动交易资金和持仓" :image-size="48" />
-      <div class="hint account-note">当前阶段已完成账户初始化与权益汇总；手动委托、下一根可执行Bar撮合和成交回写仍在后续阶段实现，当前不会模拟即时成交。</div>
+      <div class="hint account-note">持仓市值优先使用本地最新1分钟Bar收盘价（缺失时回退15分钟Bar）；超过30分钟未更新会标记行情过期，不把旧价格伪装成实时行情。</div>
     </el-card>
 
     <el-card shadow="never" class="manual-trading-card">
@@ -292,6 +311,9 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-form-item label="限价">
           <el-input-number v-model="manualForm.limit_price" :min="0.01" :precision="3" :step="0.001" />
         </el-form-item>
+        <el-form-item v-if="manualForm.side === 'BUY'" label="止损价">
+          <el-input-number v-model="manualForm.stop_price" :min="0.01" :max="Math.max(0.01, manualForm.limit_price - 0.001)" :precision="3" :step="0.001" />
+        </el-form-item>
         <el-form-item label="数量">
           <el-input-number v-model="manualForm.quantity" :min="10" :step="10" :precision="0" />
         </el-form-item>
@@ -302,12 +324,22 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-button type="primary" :loading="actionLoading" :disabled="!manualAccounts.length || !bondOptions.length" @click="submitManualOrder">提交模拟委托</el-button>
         </el-form-item>
       </el-form>
-      <div class="hint manual-note">提交时记录当前时间；自动模拟引擎在交易时段每15秒读取本地行情数据库撮合，亦可手动触发。成交Bar必须晚于委托信号时间。买单冻结资金，卖单冻结可卖持仓；部分成交会继续等待后续Bar。</div>
+      <div v-if="manualForm.side === 'BUY'" class="manual-risk-preview" :class="{ 'risk-over': manualRiskEstimate && !manualRiskEstimate.within }">
+        <template v-if="manualRiskEstimate">
+          预计单笔风险 {{ fmt(manualRiskEstimate.amount) }} 元（{{ (manualRiskEstimate.pct * 100).toFixed(2) }}%），
+          账户2%风险预算 {{ fmt(manualRiskEstimate.budget) }} 元
+          <b>{{ manualRiskEstimate.within ? "风险预算内" : "超过风险上限" }}</b>
+        </template>
+        <span v-else>请填写低于买入限价的止损价，系统按止损价差、双边费用和滑点估算单笔风险</span>
+      </div>
+      <div class="hint manual-note">提交时记录当前时间；自动模拟引擎在交易时段每15秒读取本地行情数据库撮合，亦可手动触发。成交Bar必须晚于委托信号时间。买单冻结资金，卖单冻结可卖持仓；部分成交会继续等待后续Bar。止损价目前用于下单前风险预算校验，不代表已接入自动止损触发/卖出。</div>
       <el-table v-if="manualOrders.length" :data="manualOrders.slice(0,30)" size="small" stripe>
         <el-table-column prop="created_at" label="创建时间" min-width="145" />
         <el-table-column prop="code" label="代码" width="90" />
         <el-table-column label="方向" width="70"><template #default="{ row }">{{ row.side === "BUY" ? "买入" : "卖出" }}</template></el-table-column>
         <el-table-column label="限价" width="85" align="right"><template #default="{ row }">{{ fmt(row.limit_price,3) }}</template></el-table-column>
+        <el-table-column label="止损价" width="85" align="right"><template #default="{ row }">{{ row.stop_price == null ? "-" : fmt(row.stop_price,3) }}</template></el-table-column>
+        <el-table-column label="风险" width="95" align="right"><template #default="{ row }">{{ row.risk_amount == null ? "-" : fmt(row.risk_amount) }}</template></el-table-column>
         <el-table-column label="委托/成交" width="110" align="right"><template #default="{ row }">{{ row.requested_quantity }} / {{ row.filled_quantity }}</template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.status === 'filled' ? 'success' : row.status === 'cancelled' || row.status === 'expired' ? 'info' : 'warning'">{{ row.status }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="80">
@@ -439,6 +471,10 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .account-positions b { color:var(--el-text-color-primary); }
 .manual-order-form { display:flex; flex-wrap:wrap; align-items:flex-start; }
 .manual-note { margin:0 0 10px; line-height:1.6; }
+.manual-risk-preview { margin:0 0 10px; padding:8px 10px; border:1px solid var(--el-border-color-lighter); border-radius:6px; color:var(--el-text-color-regular); font-size:12px; }
+.manual-risk-preview b { margin-left:8px; color:var(--el-color-success); }
+.manual-risk-preview.risk-over { border-color:var(--el-color-danger-light-5); color:var(--el-color-danger); }
+.manual-risk-preview.risk-over b { color:var(--el-color-danger); }
 .pl-card { min-width:0; }
 .card-title { justify-content:space-between; }
 .ap-row { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px dashed var(--el-border-color-lighter); flex-wrap:wrap; }
