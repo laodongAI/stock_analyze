@@ -86,7 +86,7 @@ def score_bond_features(
     history = bars[bars["date"] < target].tail(120)
     macd_score = None
     macd_hist = None
-    if len(history) >= 35:
+    if len(history) >= 26:
         hist = macd(history["close"].astype(float))["hist"]
         macd_hist = float(hist.iloc[-1])
         prev_hist = float(hist.iloc[-4]) if len(hist) >= 4 else macd_hist
