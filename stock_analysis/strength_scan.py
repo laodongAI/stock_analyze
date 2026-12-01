@@ -183,11 +183,17 @@ def score_bond_features(
 
 def _load_bars(asset: str, code: str, limit: int = 240) -> pd.DataFrame:
     rows = store.load_minute_page(asset, code, "15", limit=limit)
+    source_period = "15m"
     if rows.empty:
         base = store.load_minute_page(asset, code, "5", limit=min(5000, limit * 3 + 30))
         if not base.empty:
             rows = resample_minute_from5(base, 15)
-    return rows.tail(limit).reset_index(drop=True) if rows is not None else pd.DataFrame()
+            source_period = "5m_resampled_to_15m"
+    if rows is None:
+        return pd.DataFrame()
+    rows = rows.tail(limit).reset_index(drop=True)
+    rows.attrs["source_period"] = source_period
+    return rows
 
 
 def data_readiness() -> dict:
@@ -407,6 +413,7 @@ def scan_local_strength(top_n: int = 10, as_of: str | None = None) -> dict:
         bars = _load_bars("bond", code, SOURCE_WINDOW_15M)
         if bars is None:
             bars = pd.DataFrame()
+        bond_source_period = bars.attrs.get("source_period", "unknown")
         bars = bars.copy()
         if not bars.empty:
             bars["datetime"] = pd.to_datetime(bars["datetime"])
@@ -417,6 +424,7 @@ def scan_local_strength(top_n: int = 10, as_of: str | None = None) -> dict:
         stock_bars = _load_bars("stock", stock_code, SOURCE_WINDOW_15M) if stock_code else pd.DataFrame()
         if stock_bars is None:
             stock_bars = pd.DataFrame()
+        stock_source_period = stock_bars.attrs.get("source_period", "unknown")
         stock_bars = stock_bars.copy()
         if not stock_bars.empty:
             stock_bars["datetime"] = pd.to_datetime(stock_bars["datetime"])
@@ -429,6 +437,7 @@ def scan_local_strength(top_n: int = 10, as_of: str | None = None) -> dict:
             "target_date": target.isoformat(),
             "window_limit": SOURCE_WINDOW_15M,
             "source_tables": ["minute_bar"],
+            "source_period": {"bond": bond_source_period, "stock": stock_source_period},
             "source_asset": {"bond": code, "stock": stock_code},
         }
         if bars.empty:
