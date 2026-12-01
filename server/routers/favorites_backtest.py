@@ -65,8 +65,19 @@ def favorites_daily_backtest(body: dict = Body(default={})):
                     if (not start or date.fromisoformat(row["date"]) >= start)
                     and (not end or date.fromisoformat(row["date"]) <= end)
                 ]
+                range_equity, range_peak, range_drawdown = cash, cash, 0.0
+                for daily in curve:
+                    range_equity *= 1 + float(daily["daily_return"])
+                    range_peak = max(range_peak, range_equity)
+                    range_drawdown = min(range_drawdown, range_equity / range_peak - 1)
+                range_metrics = dict(item["metrics"])
+                range_metrics.update({
+                    "period_total_return": range_equity / cash - 1,
+                    "period_max_drawdown": range_drawdown,
+                    "period_final_equity": round(range_equity, 2),
+                })
                 results.append({
-                    "code": code, "metrics": item["metrics"], "daily_curve": curve,
+                    "code": code, "metrics": range_metrics, "daily_curve": curve,
                     "trades": item["trades"], "signal_count": item["signal_count"],
                     "bars": item["bars"], "risk": item["risk"],
                     "data_range": ([curve[0]["date"], curve[-1]["date"]] if curve else item["data_range"]),
@@ -96,7 +107,7 @@ def favorites_daily_backtest(body: dict = Body(default={})):
                 "equity": round(equity, 2),
                 "by_code": {code: round(value, 8) for code, value in day_map[day].items()},
             })
-        avg_return = sum(float(x["metrics"].get("total_return", 0)) for x in results) / len(results)
+        avg_return = sum(float(x["metrics"].get("period_total_return", 0)) for x in results) / len(results)
         return {
             "strategy": "oversold_rebound_v1", "timeframe": "15m",
             "execution": "15分钟收盘确认，下一根可执行Bar开盘成交；日末权益盯市",
