@@ -115,7 +115,7 @@ def test_scan_run_persists_all_universe_rows_and_signal_time_source(monkeypatch)
     candidate = next(x for x in saved["items"] if x["code"] == "123001")
     target_rows = [x for x in candidate["source_data"]["bond_15m"] if x["datetime"].startswith(target.isoformat())]
     assert len(target_rows) == 1
-    assert target_rows[0]["datetime"].endswith("09:45:00")
+    assert pd.Timestamp(target_rows[0]["datetime"]).strftime("%H:%M") == "09:45"
     assert candidate["source_sha256"]
     missing = next(x for x in saved["items"] if x["code"] == "123002")
     assert missing["skip_reason"] == "缺少转债15分钟数据"
@@ -148,7 +148,7 @@ def test_scan_outcomes_are_saved_separately_from_signal_inputs(monkeypatch):
     result = strength_scan.scan_local_strength(top_n=1, as_of=target.isoformat())
     before = strength_scan.get_scan_run(result["run_id"], include_source=True)
     signal_source = next(x for x in before["items"] if x["eligible"])["source_data"]["bond_15m"]
-    assert all(not x["datetime"].startswith(target.isoformat()) or x["datetime"].endswith("09:45:00")
+    assert all(not x["datetime"].startswith(target.isoformat()) or pd.Timestamp(x["datetime"]).strftime("%H:%M") == "09:45"
                for x in signal_source)
 
     evaluated = strength_scan.evaluate_scan_run(result["run_id"])
