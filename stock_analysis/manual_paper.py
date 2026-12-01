@@ -20,7 +20,7 @@ def list_orders(account_id: str | None = None, limit: int = 200) -> dict:
     limit = max(1, min(int(limit), 500))
     sql = """SELECT order_id,account_id,code,side,order_type,limit_price,
                     requested_quantity,filled_quantity,reserved_cash,reserved_quantity,
-                    status,signal_at,expires_at,reason,created_at,updated_at
+                    stop_price,risk_amount,risk_pct,status,signal_at,expires_at,reason,created_at,updated_at
              FROM fusion_manual_order"""
     args = []
     if account_id:
@@ -28,12 +28,45 @@ def list_orders(account_id: str | None = None, limit: int = 200) -> dict:
     rows = store.connect().execute(sql+" ORDER BY created_at DESC LIMIT ?",args+[limit]).fetchall()
     fields = ("order_id","account_id","code","side","order_type","limit_price",
               "requested_quantity","filled_quantity","reserved_cash","reserved_quantity",
-              "status","signal_at","expires_at","reason","created_at","updated_at")
+              "stop_price","risk_amount","risk_pct","status","signal_at","expires_at","reason","created_at","updated_at")
     return {"orders":[dict(zip(fields,row)) for row in rows]}
 
 
+def _buy_risk_assessment(conn, account_id: str, limit_price: float,
+                         stop_price: float, quantity: int) -> dict:
+    """以账户实时账面权益的2%作为单笔风险预算，计入双边费用和滑点缓冲。"""
+    if stop_price <= 0 or stop_price >= limit_price:
+        raise ValueError("买入止损价必须大于0且低于委托限价")
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account_id,),
+    ).fetchone()
+    if not account:
+        raise ValueError("模拟账户不存在")
+    positions = conn.execute(
+        "SELECT quantity,last_price FROM fusion_manual_position WHERE account_id=? AND quantity>0",
+        (account_id,),
+    ).fetchall()
+    market_value = sum(int(row[0]) * float(row[1]) for row in positions)
+    equity = max(0.0, float(account[0]) + float(account[1]) + market_value)
+    budget = equity * 0.02
+    # 止损价差 + 买卖双边佣金/滑点 + 卖出印花税，避免只按裸价差低估风险。
+    cost_buffer = limit_price * (2 * BOND_COST.commission + 2 * BOND_COST.slippage + 0.0001)
+    risk_per_bond = (limit_price - stop_price) + cost_buffer
+    max_quantity = int(budget / risk_per_bond / 10) * 10 if risk_per_bond > 0 else 0
+    risk_amount = risk_per_bond * quantity
+    risk_pct = risk_amount / equity if equity > 0 else 1.0
+    return {
+        "equity": round(equity, 2), "risk_budget": round(budget, 2),
+        "risk_per_bond": round(risk_per_bond, 6),
+        "risk_amount": round(risk_amount, 2), "risk_pct": round(risk_pct, 8),
+        "max_quantity": max_quantity,
+    }
+
+
 def create_order(account_id: str, code: str, side: str, limit_price: float,
-                 quantity: int, signal_at: str, expires_at: str, reason: str = "") -> dict:
+                 quantity: int, signal_at: str, expires_at: str, reason: str = "",
+                 stop_price: float | None = None) -> dict:
     ensure_schema()
     code,side=str(code).strip(),str(side).upper().strip()
     if not code.isdigit() or len(code)!=6: raise ValueError("转债代码必须是6位数字")
@@ -44,6 +77,8 @@ def create_order(account_id: str, code: str, side: str, limit_price: float,
     if expiry_ts<=signal_ts: raise ValueError("委托失效时间必须晚于信号时间")
     now=datetime.now(timezone.utc).isoformat(); oid=uuid.uuid4().hex
     reserve=price*qty*(1+BOND_COST.commission+BOND_COST.slippage+0.0001) if side=="BUY" else 0.0
+    stop = _finite(stop_price, "止损价格", 0.01) if stop_price is not None else None
+    risk = None
     conn=store.connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -51,8 +86,18 @@ def create_order(account_id: str, code: str, side: str, limit_price: float,
         if not account or account[1]!="active": raise ValueError("模拟账户不存在或已停用")
         reserve_qty=0
         if side=="BUY":
+            if stop is None:
+                raise ValueError("买入委托必须设置止损价，系统才能计算单笔风险")
+            risk = _buy_risk_assessment(conn, account_id, price, stop, qty)
+            if risk["risk_amount"] > risk["risk_budget"] + 1e-8:
+                raise ValueError(
+                    f"单笔风险超出账户权益2%上限：预计风险{risk['risk_amount']:.2f}元，"
+                    f"预算{risk['risk_budget']:.2f}元；当前止损价下最大建议数量为{risk['max_quantity']}张"
+                )
             if float(account[0])+1e-8<reserve: raise ValueError("可用资金不足")
             conn.execute("UPDATE fusion_manual_account SET available_cash=available_cash-?,frozen_cash=frozen_cash+?,updated_at=? WHERE account_id=?",(reserve,reserve,now,account_id))
+        elif stop is not None:
+            raise ValueError("卖出委托无需填写买入止损价")
         else:
             pos=conn.execute("SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code=?",(account_id,code)).fetchone()
             held=int(pos[0]) if pos else 0
@@ -62,17 +107,21 @@ def create_order(account_id: str, code: str, side: str, limit_price: float,
             reserve_qty=qty
         conn.execute("""INSERT INTO fusion_manual_order
           (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
-           filled_quantity,reserved_cash,reserved_quantity,status,signal_at,expires_at,
-           reason,created_at,updated_at)
-          VALUES (?,?,?,?, 'LIMIT',?,?,0,?,?, 'pending',?,?,?,?,?)""",
-          (oid,account_id,code,side,price,qty,reserve,reserve_qty,signal_ts.isoformat(),
-           expiry_ts.isoformat(),str(reason or "")[:240],now,now))
+           filled_quantity,reserved_cash,reserved_quantity,stop_price,risk_amount,risk_pct,
+           status,signal_at,expires_at,reason,created_at,updated_at)
+          VALUES (?,?,?,?, 'LIMIT',?,?,0,?,?,?,?,?, 'pending',?,?,?,?,?)""",
+          (oid,account_id,code,side,price,qty,reserve,reserve_qty,stop,
+           risk["risk_amount"] if risk else None,risk["risk_pct"] if risk else None,
+           signal_ts.isoformat(),expiry_ts.isoformat(),str(reason or "")[:240],now,now))
         conn.commit()
     except Exception:
         conn.rollback(); raise
     return {"order_id":oid,"account_id":account_id,"code":code,"side":side,
             "status":"pending","requested_quantity":qty,"reserved_cash":round(reserve,2),
-            "reserved_quantity":reserve_qty}
+            "reserved_quantity":reserve_qty,"stop_price":stop,
+            "risk_amount":risk["risk_amount"] if risk else None,
+            "risk_pct":risk["risk_pct"] if risk else None,
+            "risk_budget":risk["risk_budget"] if risk else None}
 
 
 def cancel_order(order_id: str) -> dict:
