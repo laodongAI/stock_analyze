@@ -36,6 +36,38 @@ _session: requests.Session | None = None
 # 保护 Session 初始化与日志开关读取的线程锁
 _lock = threading.Lock()
 
+# ---- 同源串行化（需求1，2026-12-01）----
+# 用户要求：同一个获取地址（host）同时只允许一个请求线程，不同地址并行
+# （例如一个线程读新浪、一个线程读东方财富）。目的：避免同源并发触发
+# 东财 push2 等数据源的限流熔断（实测多 worker 并发拉同一 host 是熔断主因）。
+_host_locks: dict[str, threading.Lock] = {}      # host → 串行锁
+_host_locks_guard = threading.Lock()              # 保护锁字典本身
+
+
+def _host_lock(url: str) -> threading.Lock:
+    """取 url 所属 host 的串行锁（懒创建，双检锁保证每 host 仅一把）。
+
+    参数:
+        url: 完整请求地址。
+    返回:
+        该 host 专属的 threading.Lock。
+    """
+    host = (urlsplit(url).netloc or url).lower()
+    lock = _host_locks.get(host)
+    if lock is None:
+        with _host_locks_guard:
+            lock = _host_locks.get(host)
+            if lock is None:
+                lock = threading.Lock()
+                _host_locks[host] = lock
+    return lock
+
+
+def host_serialization_status() -> dict:
+    """同源串行化诊断：已登记的 host 数量（供运维页展示，不含敏感信息）。"""
+    with _host_locks_guard:
+        return {"hosts": sorted(_host_locks.keys())}
+
 def _env_bool(name: str, default: bool = False) -> bool:
     value = os.environ.get(name)
     if value is None:
@@ -175,7 +207,9 @@ def http_get(url: str, params: dict | None = None, headers: dict | None = None,
         _log_request("GET", url, params, headers, timeout)
     start = time.time()
     try:
-        r = _get_session().get(url, params=params, headers=headers, timeout=timeout)
+        # 需求1：同一 host 串行发出（不同 host 互不阻塞），避免同源并发限流
+        with _host_lock(url):
+            r = _get_session().get(url, params=params, headers=headers, timeout=timeout)
     except Exception as exc:
         # 请求异常也要完整记录（网络重置/超时是排查重点）
         if _logging_enabled():

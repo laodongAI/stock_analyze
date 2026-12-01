@@ -675,9 +675,25 @@ function handleBondChartKeydown(event: KeyboardEvent) {
 }
 
 // ---- 侧栏筛选与排序（恢复旧版能力，精简版）----
-const sideSort = ref<"chg_pct" | "premium" | "amount" | "double_low" | "price">("chg_pct");
+// 需求4（2026-12-01）：侧栏排序字段扩展到 涨幅/正股涨幅/换手率/溢价/双低/成交额，
+// 点选排序条切换字段、再点切换升降序；自选券恒置顶。
+const sideSort = ref<"chg_pct" | "premium" | "amount" | "double_low" | "price"
+  | "stock_chg" | "turnover_amt_pct">("chg_pct");
+const sideDesc = ref(true);                      // true=降序（值大在前）
 const filterMaxPrem = ref<number | null>(null);
 const filterMinPrice = ref<number | null>(null);
+const filterMinTurnover = ref<number | null>(null);  // 换手率下限（%）：筛活跃券
+const showSideFilters = ref(false);              // 筛选面板开合（低频操作收进弹层）
+/** 排序条选项：键 → 表头短标签（换手率/正股为需求点名的新增列）。 */
+const SIDE_SORTS: Array<[typeof sideSort.value, string]> = [
+  ["chg_pct", "涨幅"], ["stock_chg", "正股"], ["turnover_amt_pct", "换手"],
+  ["premium", "溢价"], ["double_low", "双低"], ["amount", "额"],
+];
+/** 点击排序条：同字段翻转方向，异字段切过去并默认降序。 */
+function pickSideSort(key: typeof sideSort.value) {
+  if (sideSort.value === key) sideDesc.value = !sideDesc.value;
+  else { sideSort.value = key; sideDesc.value = true; }
+}
 
 /** 自选转债代码集合（localStorage 持久化，键=fav_bonds）。
  *  侧栏列表星标切换；开启「仅自选」后列表只展示自选券，排序时自选优先。 */
@@ -699,7 +715,9 @@ const onlyFav = ref(false);
  *  与预警中心自选 tab 完全同源——/api/bonds?codes= 全量拉取。
  *  （market.bonds 本身也来自 /api/bonds 同表；此前「不全」是 slice(0,40) 截断） */
 interface SideBond { code: string; name: string; price: number | null;
-                     chg_pct: number | null; premium: number | null }
+                     chg_pct: number | null; premium: number | null;
+                     stock_chg?: number | null; turnover_amt_pct?: number | null;
+                     double_low?: number | null; amount?: number | null }
 const favSideRows = ref<SideBond[]>([]);
 async function loadFavSide() {
   if (!favorites.value.length) { favSideRows.value = []; return; }
@@ -714,28 +732,34 @@ watch([onlyFav, favorites], () => { if (onlyFav.value) loadFavSide(); }, { deep:
 watch(code, () => { if (onlyFav.value) loadFavSide(); void loadBondRisk(); });
 
 const sideList = computed(() => {
-  // 仅自选模式：与预警中心自选 tab 同源（favorites → /api/bonds?codes=）
-  if (onlyFav.value) {
-    return [...favSideRows.value].sort(
-      (a, b) => (b.chg_pct ?? -1e18) - (a.chg_pct ?? -1e18));
-  }
+  // 需求4：统一排序/过滤管线（仅自选模式只是数据源不同，排序规则完全一致）
+  const favSet = new Set(favorites.value);
+  const dir = sideDesc.value ? -1 : 1;            // 排序方向系数
+  const bySort = (a: SideBond, b: SideBond) =>
+    ((a[sideSort.value] ?? -1e18) - (b[sideSort.value] ?? -1e18)) * dir;
+  const withFav = (a: SideBond, b: SideBond) => {
+    // 自选永远排在最前（无论按什么字段排序），方便盯盘
+    const fa = favSet.has(a.code) ? 1 : 0, fb = favSet.has(b.code) ? 1 : 0;
+    return fa !== fb ? fb - fa : bySort(a, b);
+  };
+  if (onlyFav.value) return [...favSideRows.value].sort(withFav);
   // 当前券保留在列表内（active 高亮）：旧实现点选即把新券移出、旧券插回，
   // 用户看到「点的那行变成别的名字」+ 整列上下窜动（2026-11-17 用户报告）
-  let rows = market.bonds;
+  let rows: SideBond[] = market.bonds;
   if (filterMaxPrem.value != null && rows.some((b) => b.premium != null))
     rows = rows.filter((b) => b.premium != null && b.premium <= filterMaxPrem.value!);
   if (filterMinPrice.value != null)
     rows = rows.filter((b) => b.price != null && b.price >= filterMinPrice.value!);
-  const favSet = new Set(favorites.value);
-  return [...rows].sort((a, b) => {
-    // 自选永远排在最前（无论按什么字段排序），方便盯盘
-    const fa = favSet.has(a.code) ? 1 : 0, fb = favSet.has(b.code) ? 1 : 0;
-    if (fa !== fb) return fb - fa;
-    return ((a[sideSort.value] ?? -1e18) - (b[sideSort.value] ?? -1e18)) * -1;
-  });
+  if (filterMinTurnover.value != null)
+    rows = rows.filter((b) => (b.turnover_amt_pct ?? 0) >= filterMinTurnover.value!);
+  return [...rows].sort(withFav);
   // 不再 slice(0,40)——312 只全量与全市场同源（用户反馈「显示不全」），
   // 侧栏 el-card overflow:auto 滚动
 });
+/** 生效中的筛选条件数（筛选按钮角标，避免收起面板后用户忘记有过滤）。 */
+const activeFilterCount = computed(() =>
+  [filterMaxPrem.value, filterMinPrice.value, filterMinTurnover.value]
+    .filter((v) => v != null).length);
 
 // ---- 四图可见性与灵活布局（用户建议 #2/#3）----
 /** 每张图的显示开关；持久化到 localStorage，刷新后保持上次布局。 */
@@ -1358,17 +1382,33 @@ watch(() => route.query.code, (c) => {
       </div>
       <BondPicker v-model="code" label="代码/名称搜索" @select="() => pickBond(code)" />
       <el-divider style="margin:8px 0" />
-      <div style="display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap">
-        <el-select v-model="sideSort" size="small" style="width:110px">
-          <el-option value="chg_pct" label="按涨幅" />
-          <el-option value="premium" label="按溢价率" />
-          <el-option value="double_low" label="按双低" />
-          <el-option value="amount" label="按成交额" />
-        </el-select>
-        <el-input-number v-model="filterMaxPrem" size="small" :min="0" :max="500"
-                         placeholder="溢价上限" style="width:120px" controls-position="right" />
-        <el-input-number v-model="filterMinPrice" size="small" :min="0" :max="1000"
-                         placeholder="价格下限" style="width:120px" controls-position="right" />
+      <!-- 需求4：排序条（点字段切换、再点翻转方向）+ 筛选收进弹层，工具行不再拥挤 -->
+      <div class="side-sortbar">
+        <span v-for="[k, label] in SIDE_SORTS" :key="k" class="sort-chip"
+              :class="{ on: sideSort === k }" @click="pickSideSort(k)">
+          {{ label }}<template v-if="sideSort === k">{{ sideDesc ? "↓" : "↑" }}</template>
+        </span>
+        <el-popover v-model:visible="showSideFilters" placement="bottom-start" :width="210" trigger="click">
+          <template #reference>
+            <span class="sort-chip filter-chip" :class="{ on: activeFilterCount > 0 }">
+              筛选{{ activeFilterCount ? `(${activeFilterCount})` : "" }}
+            </span>
+          </template>
+          <div class="side-filter">
+            <div class="sf-row"><span>溢价率 ≤</span>
+              <el-input-number v-model="filterMaxPrem" size="small" :min="0" :max="500"
+                               placeholder="不限" style="width:110px" controls-position="right" /></div>
+            <div class="sf-row"><span>价格 ≥</span>
+              <el-input-number v-model="filterMinPrice" size="small" :min="0" :max="1000"
+                               placeholder="不限" style="width:110px" controls-position="right" /></div>
+            <div class="sf-row"><span>换手率 ≥%</span>
+              <el-input-number v-model="filterMinTurnover" size="small" :min="0" :max="500"
+                               placeholder="不限" style="width:110px" controls-position="right" /></div>
+            <el-button size="small" text @click="filterMaxPrem = null; filterMinPrice = null; filterMinTurnover = null">
+              清空筛选
+            </el-button>
+          </div>
+        </el-popover>
         <!-- 仅自选：过滤出星标券（数据与预警中心自选 tab 同源） -->
         <el-switch v-model="onlyFav" active-text="仅自选" inline-prompt size="small"
                    class="onlyfav-switch" />
@@ -1377,16 +1417,25 @@ watch(() => route.query.code, (c) => {
       <div v-if="onlyFav && sideList.length === 0" class="fav-empty">
         还没有自选券——点列表行首 ☆、大图标题栏「☆ 加自选」、或预警中心全市场表加入
       </div>
-      <div v-for="b in sideList" :key="b.code" class="side-item"
+      <!-- 需求4：双行紧凑布局，一行看名称+涨幅，二行看价格/正股/换手/溢价 -->
+      <div v-for="b in sideList" :key="b.code" class="side-item side-item-2l"
            :class="{ active: b.code === code }" @click="pickBond(b.code)"
            @mouseenter="warmOnHover(b.code)" @mouseleave="cancelWarm">
-        <!-- 星标：点击切换自选（stop 防止触发选券跳转） -->
-        <span class="fav-star" :class="{ on: favorites.includes(b.code) }"
-              title="加自选/移出自选"
-              @click.stop="toggleFav(b.code)">{{ favorites.includes(b.code) ? "★" : "☆" }}</span>
-        <span>{{ b.name }}</span>
-        <span>{{ b.price != null ? b.price.toFixed(3) : "-" }}</span>
-        <PctText :value="b.chg_pct" />
+        <div class="si-line1">
+          <!-- 星标：点击切换自选（stop 防止触发选券跳转） -->
+          <span class="fav-star" :class="{ on: favorites.includes(b.code) }"
+                title="加自选/移出自选"
+                @click.stop="toggleFav(b.code)">{{ favorites.includes(b.code) ? "★" : "☆" }}</span>
+          <span class="si-name">{{ b.name }}</span>
+          <PctText :value="b.chg_pct" />
+        </div>
+        <div class="si-line2">
+          <span>{{ b.price != null ? b.price.toFixed(2) : "-" }}</span>
+          <span title="正股涨幅"><PctText :value="b.stock_chg ?? null" /></span>
+          <span title="成交额换手率">{{ b.turnover_amt_pct != null ? b.turnover_amt_pct.toFixed(1) + "%" : "-" }}</span>
+          <span title="溢价率">{{ b.premium != null ? b.premium.toFixed(1) : "-" }}</span>
+          <span title="双低值">{{ b.double_low != null ? b.double_low.toFixed(1) : "-" }}</span>
+        </div>
       </div>
     </el-card>
     <div v-else class="side-rail" title="展开列表" @click="sideCollapsed = false">⟩</div>
@@ -1620,6 +1669,24 @@ watch(() => route.query.code, (c) => {
   cursor: pointer; border-radius: 4px; }
 .side-item:hover { background: var(--el-fill-color-light); }
 .side-item.active { background: var(--el-color-primary-light-9); }
+/* 需求4（2026-12-01）：侧栏排序条 + 双行紧凑列表 */
+.side-sortbar { display: flex; gap: 4px; margin-bottom: 6px; flex-wrap: wrap;
+  align-items: center; }
+.sort-chip { font-size: 12px; padding: 2px 7px; border-radius: 10px; cursor: pointer;
+  color: var(--el-text-color-secondary); background: var(--el-fill-color-lighter);
+  user-select: none; border: 1px solid transparent; }
+.sort-chip:hover { color: var(--el-color-primary); }
+.sort-chip.on { color: #fff; background: var(--el-color-primary); border-color: var(--el-color-primary); }
+.filter-chip { border: 1px dashed var(--el-border-color); background: transparent; }
+.side-filter { display: flex; flex-direction: column; gap: 8px; }
+.sf-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+.side-item-2l { flex-direction: column; gap: 1px; padding: 5px 6px; }
+.si-line1 { display: flex; gap: 6px; align-items: center; width: 100%; }
+.si-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-weight: 500; }
+.si-line2 { display: flex; gap: 8px; align-items: center; width: 100%;
+  padding-left: 19px; font-size: 11px; color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums; }
 /* 自选星标：金色实心=已自选，灰色空心=未自选 */
 .fav-star { cursor: pointer; font-size: 13px; color: var(--el-text-color-placeholder);
   user-select: none; }

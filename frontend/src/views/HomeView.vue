@@ -37,17 +37,21 @@ function notifySignalArrivals(list: AlertItem[]) {
   const fresh = list.filter((a) => !seenAlertKeys.value.has(`${a.time}${a.code}${a.kind}`));
   fresh.forEach((a) => seenAlertKeys.value.add(`${a.time}${a.code}${a.kind}`));
   if (!alertsInitialized) { alertsInitialized = true; return; }   // 首次加载不弹
-  const actionable = fresh.filter((a) => alertSideOf(a.kind));
+  // 需求3（2026-12-01）：弹窗带可点击链接直达「图表详情」看对应转债K线；
+  // 止损类风险预警同样弹窗（用户反馈示例即止损，风险信号不应只躺在列表里）。
+  const actionable = fresh.filter((a) => alertSideOf(a.kind) || a.kind.includes("止损"));
   actionable.slice(0, 3).forEach((a) => {
-    const side = alertSideOf(a.kind)!;
-    const n = ElNotification({
+    const side = alertSideOf(a.kind);
+    const hint = side ? (side === "buy" ? "→ 一键买入" : "→ 一键卖出") : "⚠ 风险提醒";
+    const link = `<a href="#/detail?code=${encodeURIComponent(a.code)}&period=15" `
+      + `style="color:#4da3ff;text-decoration:none;font-weight:600">📈 查看K线详情 →</a>`;
+    ElNotification({
       title: `【${a.kind}】${a.name} ${a.code}`,
-      message: `${a.detail}\n${side === "buy" ? "→ 一键买入" : "→ 一键卖出"}（预填交易页，确认后执行）`,
+      message: `${a.detail}<br/>${hint}（预填交易页，确认后执行）&nbsp;｜&nbsp;${link}`,
+      dangerouslyUseHTMLString: true,   // 渲染可点击跳转链接
       type: side === "buy" ? "success" : "warning",
-      duration: 12000,
+      duration: 15000,
     });
-    // ElNotification 不支持按钮插槽的简单用法：弹窗正文提示 + 预警表直达按钮兜底
-    void n;
   });
   if (actionable.length && "Notification" in window && Notification.permission === "granted") {
     const a = actionable[0];

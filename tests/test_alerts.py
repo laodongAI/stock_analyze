@@ -54,3 +54,26 @@ def test_scan_bond_includes_rebound_alert_during_trading(monkeypatch):
     found = engine._scan_bond(row, {}, (None, None))
 
     assert any(item[2] == "15分钟反弹过前开" for item in found)
+
+
+def test_prune_old_alerts_removes_expired_rows_and_memory():
+    """需求2（2026-12-01）：超过保留时长的历史预警被定时清理（SQLite+内存）。"""
+    from stock_analysis import alerts
+    engine = alerts.AlertEngine()
+    conn = engine._persist_db()
+    old_ts = "2020-01-01 09:00:00"        # 远超 ALERT_RETENTION_HOURS 的时龄
+    fresh_ts = "2099-01-01 09:00:00"      # 未来时间：永不过期，验证不误删
+    with conn:
+        conn.execute("INSERT INTO recent_alert(pushed_at,code,name,kind,detail,dedup_extra)"
+                     " VALUES (?,?,?,?,?,?)", (old_ts, "113000", "旧券", "止损", "旧", ""))
+        conn.execute("INSERT INTO recent_alert(pushed_at,code,name,kind,detail,dedup_extra)"
+                     " VALUES (?,?,?,?,?,?)", (fresh_ts, "113001", "新券", "止损", "新", ""))
+    engine.alerts.appendleft({"time": "09:00:00", "ts": old_ts, "code": "113000",
+                              "name": "旧券", "kind": "止损", "detail": "旧"})
+    removed = engine._prune_old_alerts()
+    assert removed >= 1
+    assert conn.execute("SELECT COUNT(*) FROM recent_alert WHERE pushed_at=?",
+                        (old_ts,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM recent_alert WHERE pushed_at=?",
+                        (fresh_ts,)).fetchone()[0] == 1   # 未超龄的不动
+    assert all(str(a.get("ts") or "") >= "2021" for a in engine.alerts)  # 内存同步清掉

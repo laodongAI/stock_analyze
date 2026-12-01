@@ -37,6 +37,10 @@ SCAN_INTERVAL = 60
 # 扫描周期白名单（秒，用户可选）：前端「预警中心」下拉与 API 校验共用同一口径
 SCAN_INTERVAL_CHOICES = (5, 10, 20, 30, 60)
 DEDUP_MINUTES = 30
+# 预警保留时长（小时，需求2 2026-12-01）：超过该时龄的历史预警由扫描循环
+# 定时清理（SQLite recent_alert + 内存队列 + 去重表），与前端「日线/联动类
+# 保留一天」口径统一；止损快照类靠前端按券折叠最新一条，不受影响。
+ALERT_RETENTION_HOURS = 24
 # 每轮扫描上限：持仓必扫 + 全市场轮转窗口，避免只盯成交额前20只而漏掉持仓
 SCAN_POOL_SIZE = 40
 ROTATE_STEP = 20
@@ -292,9 +296,48 @@ class AlertEngine:
                  seconds, "均匀轮询" if seconds < SCAN_INTERVAL else "保持15分钟节点对齐")
         return seconds
 
+    def _prune_old_alerts(self) -> int:
+        """需求2：定时清理超过保留时长（ALERT_RETENTION_HOURS）的历史预警。
+
+        三层同步清理：
+          - SQLite recent_alert：删除超龄行（表本身另有 500 行硬上限）；
+          - 内存 deque：过滤 ts 超龄的记录（重启恢复/会话内推送都会进这里）；
+          - 去重表 alert_seen：删除早已过窗的 key（原先只在启动时清一次）。
+
+        返回:
+            SQLite 删除行数（内存清理不计入，异常吞掉并记日志——清理绝不影响扫描）。
+        """
+        try:
+            cutoff = (datetime.now() - timedelta(hours=ALERT_RETENTION_HOURS)
+                      ).strftime("%Y-%m-%d %H:%M:%S")
+            conn = self._persist_db()
+            with conn:   # with 事务保证 DELETE 提交（历史事故：漏 commit 锁库）
+                cur = conn.execute("DELETE FROM recent_alert WHERE pushed_at < ?",
+                                   (cutoff,))
+                conn.execute("DELETE FROM alert_seen WHERE ts < ?",
+                             (time.time() - DEDUP_MINUTES * 120,))
+            with self._lock:
+                fresh = [r for r in self.alerts if str(r.get("ts") or "") >= cutoff]
+                dropped_mem = len(self.alerts) - len(fresh)
+                if dropped_mem:
+                    self.alerts.clear()
+                    self.alerts.extend(fresh)
+            if cur.rowcount or dropped_mem:
+                log.info("预警定时清理：SQLite 删除 %d 条、内存移除 %d 条（保留 %d 小时）",
+                         cur.rowcount, dropped_mem, ALERT_RETENTION_HOURS)
+            return cur.rowcount
+        except Exception as exc:
+            log.warning("预警定时清理失败（忽略）：%s", exc)
+            return 0
+
     def _loop(self):
+        last_prune = 0.0
         while not self._stop_event.is_set():
             try:
+                # 需求2：每小时一轮历史预警清理（远小于扫描频率开销，不抢盘中 IO）
+                if time.time() - last_prune > 3600:
+                    last_prune = time.time()
+                    self._prune_old_alerts()
                 # 非交易时段不再自动扫描（收盘后每 60 秒重推盘中旧信号毫无意义）；
                 # 手动触发走 /api/scan -> start_scan_async，不受此闸门限制
                 if is_trading_time():
