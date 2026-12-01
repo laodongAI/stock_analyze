@@ -524,3 +524,48 @@ def test_manual_partial_buy_is_cancelled_when_following_bar_triggers_stop(monkey
     assert account_state["frozen_cash"] == pytest.approx(0)
     assert account_state["positions"] == []
     assert result["stop_filled_count"] == 1
+
+
+def test_manual_partial_sell_reduces_fifo_protective_stop_quantity(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-stop-fifo", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    buy = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now + timedelta(hours=1)).isoformat(), stop_price=98,
+    )
+    first, second, third = [now - timedelta(minutes=n) for n in (5, 3, 2)]
+    def bar(ts, op, hi, lo, close, volume):
+        return {"datetime": ts.replace(tzinfo=None), "open": op, "high": hi,
+                "low": lo, "close": close, "volume": volume,
+                "volume_source": "eastmoney_push2his", "volume_unit": "手",
+                "volume_mode": "per_bar", "volume_period": "15"}
+    bars = pd.DataFrame([bar(first, 99.5, 100, 99, 99.8, 1000)])
+    monkeypatch.setattr(manual_paper.store, "load_minute", lambda *args: bars)
+    manual_paper.match_pending(account["account_id"], "15", 0.05)
+    sell = manual_paper.create_order(
+        account["account_id"], "123456", "SELL", 100, 50,
+        (now - timedelta(minutes=4)).isoformat(),
+        (now + timedelta(hours=1)).isoformat(),
+    )
+    bars = pd.concat([bars, pd.DataFrame([bar(second, 100, 101, 99, 100, 1000)])],
+                     ignore_index=True)
+    manual_paper.match_pending(account["account_id"], "15", 0.05)
+    stop = conn.execute(
+        "SELECT status,requested_quantity,filled_quantity FROM fusion_manual_stop WHERE parent_order_id=?",
+        (buy["order_id"],),
+    ).fetchone()
+    assert tuple(stop) == ("active", 50, 0)
+    assert fusion_live.get_manual_paper_account(account["account_id"])["positions"][0]["quantity"] == 50
+    bars = pd.concat([bars, pd.DataFrame([bar(third, 97, 98, 96, 96.5, 1000)])],
+                     ignore_index=True)
+    result = manual_paper.match_pending(account["account_id"], "15", 0.05)
+    stop = conn.execute(
+        "SELECT status,requested_quantity,filled_quantity FROM fusion_manual_stop WHERE parent_order_id=?",
+        (buy["order_id"],),
+    ).fetchone()
+    assert tuple(stop) == ("filled", 50, 50)
+    assert fusion_live.get_manual_paper_account(account["account_id"])["positions"] == []
+    assert result["stop_filled_count"] == 1
