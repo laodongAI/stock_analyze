@@ -614,9 +614,13 @@ class FusionPaperEngine:
                     scan_result = self._scan_fn()
                     exit_result = monitor_paper_exits_once()
                     match_result = match_pending_paper_orders_once()
+                    # 手动模拟账户与策略模拟账户隔离，但共享本地Bar撮合周期和成交量闸门。
+                    from . import manual_paper
+                    manual_match_result = manual_paper.match_pending(period="15")
                     degradation_result = evaluate_paper_degradation_once()
                     self.last_result = {"scan": scan_result, "exits": exit_result,
                                         "match": match_result,
+                                        "manual_match": manual_match_result,
                                         "degradation": degradation_result}
                     self.last_scan_at = datetime.now().isoformat(timespec="seconds")
                     self.last_error = None
