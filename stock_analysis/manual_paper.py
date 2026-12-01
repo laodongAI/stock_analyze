@@ -25,16 +25,24 @@ def list_orders(account_id: str | None = None, limit: int = 200) -> dict:
     args = []
     if account_id:
         sql += " WHERE account_id=?"; args.append(account_id)
-    rows = store.connect().execute(sql+" ORDER BY created_at DESC LIMIT ?",args+[limit]).fetchall()
+    conn=store.connect()
+    rows = conn.execute(sql+" ORDER BY created_at DESC LIMIT ?",args+[limit]).fetchall()
     fields = ("order_id","account_id","code","side","order_type","limit_price",
               "requested_quantity","filled_quantity","reserved_cash","reserved_quantity",
               "stop_price","risk_amount","risk_pct","status","signal_at","expires_at","reason","created_at","updated_at")
     orders=[dict(zip(fields,row)) for row in rows]
+    order_ids=[order["order_id"] for order in orders]
+    stop_by_order={}
+    if order_ids:
+        placeholders=",".join("?" for _ in order_ids)
+        stop_rows=conn.execute(
+            f"""SELECT parent_order_id,status,requested_quantity,filled_quantity,triggered_at
+                FROM fusion_manual_stop WHERE parent_order_id IN ({placeholders})""",
+            order_ids,
+        ).fetchall()
+        stop_by_order={row[0]:row[1:] for row in stop_rows}
     for order in orders:
-        stop=store.connect().execute(
-            "SELECT status,requested_quantity,filled_quantity,triggered_at FROM fusion_manual_stop WHERE parent_order_id=?",
-            (order["order_id"],),
-        ).fetchone()
+        stop=stop_by_order.get(order["order_id"])
         order["stop_status"]=stop[0] if stop else ("waiting_buy_fill" if order["stop_price"] is not None else None)
         order["stop_requested_quantity"]=int(stop[1]) if stop else 0
         order["stop_filled_quantity"]=int(stop[2]) if stop else 0
