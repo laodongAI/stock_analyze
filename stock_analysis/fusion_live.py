@@ -1076,7 +1076,7 @@ def list_manual_paper_accounts() -> dict:
             # 优先使用本地1分钟Bar收盘价，缺失时回退15分钟Bar；不请求网络、不伪造行情。
             for period in ("1", "15"):
                 try:
-                    bars = store.load_minute("bond", str(code), period)
+                    bars = store.load_minute_page("bond", str(code), period, limit=1)
                     if bars is None or bars.empty:
                         continue
                     latest = bars.iloc[-1]
