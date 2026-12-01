@@ -16,6 +16,7 @@ interface ScanRun {
   top_n: number; universe_count: number; scanned_count: number;
   eligible_count: number; selected_count: number;
   summary?: Record<string, any>; items?: ScanItem[];
+  feedback?: { code: string; feedback_type: string; notes: string; created_at: string }[];
 }
 const readiness = ref<Record<string, any> | null>(null);
 const runs = ref<ScanRun[]>([]);
