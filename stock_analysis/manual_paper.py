@@ -262,8 +262,135 @@ def match_pending(account_id: str | None = None, period: str = "15",
                 if remaining<=0: break
             except Exception:
                 conn.rollback(); raise
-    return {"fills":fills,"no_fill":no_fill,"expired":expired,
-            "filled_count":len(fills),"expired_count":len(expired)}
+    stop_result=_match_stop_losses(conn,period,participation)
+    return {"fills":fills,"stop_loss":stop_result,"no_fill":no_fill,"expired":expired,
+            "filled_count":len(fills),"expired_count":len(expired),
+            "stop_filled_count":stop_result["filled_count"]}
+
+
+def _match_stop_losses(conn, period: str, participation: float) -> dict:
+    """监控买入成交后的保护止损；触价后按本地Bar与成交量上限模拟卖出。"""
+    stops=conn.execute(
+        """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+                  filled_quantity,status,last_checked_at
+           FROM fusion_manual_stop WHERE status IN ('active','triggered')
+           ORDER BY created_at"""
+    ).fetchall()
+    stop_fills=[]; triggered=[]; warnings=[]
+    for row in stops:
+        stop_id,parent_id,aid,code,stop_price,requested,filled,status,last_checked=row
+        bars=store.load_minute("bond",str(code),period)
+        if bars is None or bars.empty:
+            warnings.append({"stop_id":stop_id,"reason":"本地无分钟Bar，止损无法判断"})
+            continue
+        times=pd.to_datetime(bars["datetime"])
+        if times.dt.tz is None:
+            times=times.dt.tz_localize("Asia/Shanghai")
+        cursor=_aware(last_checked) if last_checked else None
+        candidates=bars.loc[times>cursor] if cursor is not None else bars
+        for _,bar in candidates.iterrows():
+            bar_ts=_aware(bar["datetime"])
+            op=float(bar["open"]); lo=float(bar["low"])
+            is_triggered=status=="triggered" or lo<=float(stop_price)
+            if not is_triggered:
+                conn.execute("UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
+                             (bar_ts.isoformat(),datetime.now(timezone.utc).isoformat(),stop_id))
+                conn.commit()
+                last_checked=bar_ts.isoformat()
+                continue
+            if status!="triggered":
+                status="triggered"
+                triggered.append({"stop_id":stop_id,"code":code,"stop_price":float(stop_price),
+                                  "triggered_at":bar_ts.isoformat()})
+                # 止损优先于尚未成交的普通卖单，释放其冻结数量，防止重复卖出。
+                pending=conn.execute(
+                    """SELECT order_id,reserved_quantity FROM fusion_manual_order
+                       WHERE account_id=? AND code=? AND side='SELL' AND status IN ('pending','partial')""",
+                    (aid,code),
+                ).fetchall()
+                for order_id,reserved in pending:
+                    conn.execute(
+                        "UPDATE fusion_manual_order SET status='cancelled',reserved_quantity=0,updated_at=? WHERE order_id=?",
+                        (datetime.now(timezone.utc).isoformat(),order_id),
+                    )
+                conn.execute(
+                    "UPDATE fusion_manual_stop SET status='triggered',triggered_at=?,last_checked_at=?,updated_at=? WHERE stop_id=?",
+                    (bar_ts.isoformat(),bar_ts.isoformat(),datetime.now(timezone.utc).isoformat(),stop_id),
+                )
+                conn.commit()
+            metadata={k:bar.get(k) for k in ("volume_source","volume_unit","volume_mode","volume_period")}
+            trusted=store.validate_minute_volume_metadata(metadata,period)
+            if not trusted.get("trusted"):
+                warnings.append({"stop_id":stop_id,"bar_at":bar_ts.isoformat(),
+                                 "reason":trusted.get("reason","成交量口径不可信")})
+                conn.execute("UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
+                             (bar_ts.isoformat(),datetime.now(timezone.utc).isoformat(),stop_id))
+                conn.commit()
+                last_checked=bar_ts.isoformat()
+                continue
+            volume=_finite(bar.get("volume"),"止损Bar成交量")
+            cap=int(volume*participation)//10*10
+            position=conn.execute(
+                "SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position WHERE account_id=? AND code=?",
+                (aid,code),
+            ).fetchone()
+            if not position or int(position[1])<=0:
+                conn.execute("UPDATE fusion_manual_stop SET status='cancelled',last_checked_at=?,updated_at=? WHERE stop_id=?",
+                             (bar_ts.isoformat(),datetime.now(timezone.utc).isoformat(),stop_id))
+                conn.commit()
+                break
+            available=int(position[1])
+            qty=min(int(requested)-int(filled),cap,available)//10*10
+            if qty<10:
+                conn.execute("UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
+                             (bar_ts.isoformat(),datetime.now(timezone.utc).isoformat(),stop_id))
+                conn.commit()
+                last_checked=bar_ts.isoformat()
+                continue
+            # 跳空低开按开盘价止损；普通跌破按止损价，另扣除不利滑点。
+            base_px=min(op,float(stop_price))
+            px=max(0.001,base_px*(1-BOND_COST.slippage))
+            gross=px*qty
+            fee=max(gross*BOND_COST.commission,BOND_COST.min_commission)+gross*BOND_COST.stamp_tax_sell
+            now=datetime.now(timezone.utc).isoformat()
+            pid,pqty,avg,entry_fee=position
+            allocated=float(entry_fee)*qty/int(pqty)
+            pnl=gross-fee-float(avg)*qty-allocated
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    """UPDATE fusion_manual_position SET quantity=quantity-?,entry_fee=entry_fee-?,
+                       last_price=?,realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
+                    (qty,allocated,px,pnl,now,pid),
+                )
+                conn.execute(
+                    "UPDATE fusion_manual_account SET available_cash=available_cash+?,realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?",
+                    (gross-fee,pnl,now,aid),
+                )
+                conn.execute(
+                    """INSERT INTO fusion_manual_stop_fill
+                       (fill_id,stop_id,bar_at,price,quantity,fee,slippage,created_at)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (uuid.uuid4().hex,stop_id,bar_ts.isoformat(),px,qty,fee,BOND_COST.slippage,now),
+                )
+                new_filled=int(filled)+qty
+                new_status="filled" if new_filled>=int(requested) else "triggered"
+                conn.execute(
+                    """UPDATE fusion_manual_stop SET filled_quantity=?,status=?,last_checked_at=?,updated_at=?
+                       WHERE stop_id=?""",
+                    (new_filled,new_status,bar_ts.isoformat(),now,stop_id),
+                )
+                conn.commit()
+                filled=new_filled; status=new_status; last_checked=bar_ts.isoformat()
+                stop_fills.append({"stop_id":stop_id,"parent_order_id":parent_id,"code":code,
+                    "side":"SELL","bar_at":bar_ts.isoformat(),"price":px,"quantity":qty,
+                    "fee":fee,"stop_loss":True})
+                if status=="filled": break
+            except Exception:
+                conn.rollback()
+                raise
+    return {"fills":stop_fills,"triggered":triggered,"warnings":warnings,
+            "filled_count":len(stop_fills),"triggered_count":len(triggered)}
 
 
 def list_fills(account_id: str | None = None, limit: int = 200) -> dict:
