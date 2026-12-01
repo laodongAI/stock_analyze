@@ -323,7 +323,7 @@ def test_manual_paper_buy_order_reserves_and_cancel_releases_cash(monkeypatch):
     now = datetime.now().astimezone()
     order = manual_paper.create_order(
         account["account_id"], "123456", "BUY", 100, 100,
-        now.isoformat(), (now + timedelta(hours=1)).isoformat(), "test buy",
+        now.isoformat(), (now + timedelta(hours=1)).isoformat(), "test buy", stop_price=98,
     )
     state = fusion_live.get_manual_paper_account(account["account_id"])
     assert state["available_cash"] < 100000
@@ -336,6 +336,25 @@ def test_manual_paper_buy_order_reserves_and_cancel_releases_cash(monkeypatch):
     assert conn.execute("SELECT status FROM fusion_manual_order").fetchone()[0] == "cancelled"
 
 
+def test_manual_paper_buy_enforces_two_percent_equity_risk_budget(monkeypatch):
+    _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-risk", 100000)
+    now = datetime.now().astimezone()
+    with pytest.raises(ValueError, match="单笔风险超出账户权益2%上限"):
+        manual_paper.create_order(
+            account["account_id"], "123456", "BUY", 100, 300,
+            now.isoformat(), (now + timedelta(hours=1)).isoformat(),
+            stop_price=90,
+        )
+    accepted = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        now.isoformat(), (now + timedelta(hours=1)).isoformat(),
+        stop_price=90,
+    )
+    assert accepted["risk_amount"] <= accepted["risk_budget"] * 0.02 + accepted["risk_budget"]
+    assert accepted["risk_pct"] <= 0.02
+
+
 def test_manual_paper_match_uses_only_next_local_bar_and_volume_gate(monkeypatch):
     from zoneinfo import ZoneInfo
     conn = _install_memory_db(monkeypatch)
@@ -345,7 +364,7 @@ def test_manual_paper_match_uses_only_next_local_bar_and_volume_gate(monkeypatch
     expiry = now + timedelta(hours=1)
     order = manual_paper.create_order(
         account["account_id"], "123456", "BUY", 100, 100,
-        signal_at.isoformat(), expiry.isoformat(),
+        signal_at.isoformat(), expiry.isoformat(), stop_price=98,
     )
     bar_at = now - timedelta(minutes=1)
     bars = pd.DataFrame([{
