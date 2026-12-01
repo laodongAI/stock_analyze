@@ -486,3 +486,41 @@ def test_manual_paper_match_uses_only_next_local_bar_and_volume_gate(monkeypatch
     assert state["positions"][0]["quantity"] == 100
     assert conn.execute("SELECT status FROM fusion_manual_order").fetchone()[0] == "filled"
     assert conn.execute("SELECT COUNT(*) FROM fusion_manual_fill").fetchone()[0] == 1
+
+
+def test_manual_partial_buy_is_cancelled_when_following_bar_triggers_stop(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-stop-cancel-buy", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    order = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 200,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now + timedelta(hours=1)).isoformat(), stop_price=98,
+    )
+    first, second = now - timedelta(minutes=3), now - timedelta(minutes=2)
+    def bar(ts, op, hi, lo, close, volume):
+        return {"datetime": ts.replace(tzinfo=None), "open": op, "high": hi,
+                "low": lo, "close": close, "volume": volume,
+                "volume_source": "eastmoney_push2his", "volume_unit": "手",
+                "volume_mode": "per_bar", "volume_period": "15"}
+    bars = pd.DataFrame([
+        bar(first, 99.5, 100, 99, 99.8, 200),  # 仅允许成交100张
+        bar(second, 97, 98, 96, 96.5, 1000),   # 后续Bar触发止损
+    ])
+    monkeypatch.setattr(manual_paper.store, "load_minute", lambda *args: bars)
+    result = manual_paper.match_pending(account["account_id"], "15", 0.05)
+    order_row = conn.execute(
+        "SELECT status,filled_quantity,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    stop_row = conn.execute(
+        "SELECT status,requested_quantity,filled_quantity FROM fusion_manual_stop WHERE parent_order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    account_state = fusion_live.get_manual_paper_account(account["account_id"])
+    assert tuple(order_row) == ("cancelled", 100, 0.0)
+    assert tuple(stop_row) == ("filled", 100, 100)
+    assert account_state["frozen_cash"] == pytest.approx(0)
+    assert account_state["positions"] == []
+    assert result["stop_filled_count"] == 1
