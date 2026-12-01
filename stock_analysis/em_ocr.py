@@ -116,9 +116,10 @@ def _get_engine():
     """懒加载 OCR 引擎（进程内单例），支持 SA_OCR_ENGINE 环境变量切换。
 
     引擎档位（A/B 评测结论见 docs/agent_sync.md 工作日志）：
-      - v5（默认）：rapidocr_onnxruntime + PP-OCRv5 模型，现网基线；
-      - v6_small / v6_medium：新版 rapidocr 包 + PP-OCRv6 检测/识别模型，
-        实测 P50 5.26s→3.82s、可疑字段率 16%→5%，经 _V6Adapter 保持返回结构不变。
+      - v6_small（默认）：新版 rapidocr 包 + PP-OCRv6 small 检测/识别模型，
+        实测 P50 5.26s→3.82s、可疑字段率 16.3%→5.0%，经 _V6Adapter 保持返回结构不变；
+      - v5：rapidocr_onnxruntime + PP-OCRv5 模型，原现网基线（回退档位）；
+      - v6_medium：实测 60.9s/张且可疑率不降反升，仅留档不再推荐。
     注意：单例只在首次调用时按环境变量定型，运行中改环境变量需重启进程。
 
     返回:
@@ -129,7 +130,9 @@ def _get_engine():
         with _engine_lock:
             if _engine is None:
                 # 引擎开关：唯一接线点就在本函数（协调区约定）
-                tag = (os.environ.get("SA_OCR_ENGINE") or "v5").strip().lower()
+                # 默认 v6_small：10 张真实截图 A/B 全面优于 v5（2026-12-01，
+                # 报告 data_cache/ocr_benchmark/），需回退时设 SA_OCR_ENGINE=v5
+                tag = (os.environ.get("SA_OCR_ENGINE") or "v6_small").strip().lower()
                 if tag in ("v6_small", "v6_medium"):
                     from rapidocr import ModelType, RapidOCR
                     log.info("正在加载 PP-OCRv6 %s 模型…", tag.split("_", 1)[1])
