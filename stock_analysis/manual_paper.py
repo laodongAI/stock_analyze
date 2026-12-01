@@ -175,6 +175,8 @@ def match_pending(account_id: str | None = None, period: str = "15",
     participation=_finite(max_participation,"成交量参与率",0.0001)
     if participation>0.2: raise ValueError("成交量参与率不能超过20%")
     conn=store.connect()
+    # 先处理已存在的保护止损，确保触发止损优先于同一轮普通卖单撮合。
+    stop_before=_match_stop_losses(conn,period,participation)
     sql="""SELECT order_id,account_id,code,side,limit_price,requested_quantity,
         filled_quantity,reserved_cash,reserved_quantity,signal_at,expires_at,stop_price
         FROM fusion_manual_order WHERE status IN ('pending','partial')"""
@@ -277,6 +279,27 @@ def match_pending(account_id: str | None = None, period: str = "15",
                     pnl=gross-fee-float(avg)*qty-allocated
                     conn.execute("UPDATE fusion_manual_position SET quantity=quantity-?,entry_fee=entry_fee-?,last_price=?,realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?",(qty,allocated,px,pnl,now,pid))
                     conn.execute("UPDATE fusion_manual_account SET available_cash=available_cash+?,realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?",(gross-fee,pnl,now,aid))
+                    # 手动卖出按买入批次FIFO减少保护数量，避免已卖出的旧批次止损误卖新批次持仓。
+                    remaining_to_unprotect=qty
+                    protected=conn.execute(
+                        """SELECT stop_id,requested_quantity,filled_quantity FROM fusion_manual_stop
+                           WHERE account_id=? AND code=? AND status='active' ORDER BY created_at""",
+                        (aid,code),
+                    ).fetchall()
+                    for stop_id,stop_requested,stop_filled in protected:
+                        unfilled=max(0,int(stop_requested)-int(stop_filled))
+                        reduce=min(remaining_to_unprotect,unfilled)
+                        if reduce<=0:
+                            continue
+                        adjusted=max(int(stop_filled),int(stop_requested)-reduce)
+                        stop_status="cancelled" if adjusted<=int(stop_filled) else "active"
+                        conn.execute(
+                            "UPDATE fusion_manual_stop SET requested_quantity=?,status=?,updated_at=? WHERE stop_id=?",
+                            (adjusted,stop_status,now,stop_id),
+                        )
+                        remaining_to_unprotect-=reduce
+                        if remaining_to_unprotect<=0:
+                            break
                 conn.execute("""INSERT INTO fusion_manual_fill
                     (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
                     VALUES (?,?,?,?,?,?,?,?)""",(fill_id,oid,bar_ts.isoformat(),px,qty,fee,BOND_COST.slippage,now))
@@ -294,7 +317,14 @@ def match_pending(account_id: str | None = None, period: str = "15",
                 if remaining<=0: break
             except Exception:
                 conn.rollback(); raise
-    stop_result=_match_stop_losses(conn,period,participation)
+    stop_after=_match_stop_losses(conn,period,participation)
+    stop_result={
+        "fills":stop_before["fills"]+stop_after["fills"],
+        "triggered":stop_before["triggered"]+stop_after["triggered"],
+        "warnings":stop_before["warnings"]+stop_after["warnings"],
+        "filled_count":stop_before["filled_count"]+stop_after["filled_count"],
+        "triggered_count":stop_before["triggered_count"]+stop_after["triggered_count"],
+    }
     return {"fills":fills,"stop_loss":stop_result,"no_fill":no_fill,"expired":expired,
             "filled_count":len(fills),"expired_count":len(expired),
             "stop_filled_count":stop_result["filled_count"]}
