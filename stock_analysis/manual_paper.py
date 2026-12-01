@@ -7,6 +7,7 @@ import pandas as pd
 
 from . import store
 from .fusion_live import ensure_schema, _finite
+from .config import BOND_COST
 
 
 def _aware(value):
@@ -42,7 +43,7 @@ def create_order(account_id: str, code: str, side: str, limit_price: float,
     signal_ts,expiry_ts=_aware(signal_at),_aware(expires_at)
     if expiry_ts<=signal_ts: raise ValueError("委托失效时间必须晚于信号时间")
     now=datetime.now(timezone.utc).isoformat(); oid=uuid.uuid4().hex
-    reserve=price*qty*1.001 if side=="BUY" else 0.0
+    reserve=price*qty*(1+BOND_COST.commission+BOND_COST.slippage+0.0001) if side=="BUY" else 0.0
     conn=store.connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -138,11 +139,15 @@ def match_pending(account_id: str | None = None, period: str = "15",
             op,hi,lo=float(bar["open"]),float(bar["high"]),float(bar["low"])
             if side=="BUY":
                 if lo>float(limit): continue
-                px=min(op,float(limit))
+                base_px=min(op,float(limit))
+                px=min(base_px*(1+BOND_COST.slippage),float(limit))
             else:
                 if hi<float(limit): continue
-                px=max(op,float(limit))
-            gross=px*qty; fee=gross*0.0005; now=datetime.now(timezone.utc).isoformat()
+                base_px=max(op,float(limit))
+                px=max(base_px*(1-BOND_COST.slippage),float(limit))
+            gross=px*qty
+            fee=max(gross*BOND_COST.commission,BOND_COST.min_commission)+gross*BOND_COST.stamp_tax_sell
+            now=datetime.now(timezone.utc).isoformat()
             fill_id=uuid.uuid4().hex
             try:
                 conn.execute("BEGIN IMMEDIATE")
@@ -151,7 +156,7 @@ def match_pending(account_id: str | None = None, period: str = "15",
                 old_filled,old_reserve,old_res_qty,_=current
                 left=int(requested)-int(old_filled); qty=min(qty,left)//10*10
                 if qty<10: conn.rollback(); break
-                gross=px*qty; fee=gross*0.0005
+                gross=px*qty; fee=max(gross*BOND_COST.commission,BOND_COST.min_commission)+gross*BOND_COST.stamp_tax_sell
                 if side=="BUY":
                     reserve_part=float(old_reserve)*qty/max(left,1); actual=gross+fee
                     if actual>reserve_part+0.02:
@@ -178,7 +183,7 @@ def match_pending(account_id: str | None = None, period: str = "15",
                     conn.execute("UPDATE fusion_manual_account SET available_cash=available_cash+?,realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?",(gross-fee,pnl,now,aid))
                 conn.execute("""INSERT INTO fusion_manual_fill
                     (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
-                    VALUES (?,?,?,?,?,?,0,?)""",(fill_id,oid,bar_ts.isoformat(),px,qty,fee,now))
+                    VALUES (?,?,?,?,?,?,?,?)""",(fill_id,oid,bar_ts.isoformat(),px,qty,fee,BOND_COST.slippage,now))
                 new_filled=int(old_filled)+qty
                 new_reserve=max(0.0,float(old_reserve)-(reserve_part if side=="BUY" else 0.0))
                 new_res_qty=max(0,int(old_res_qty)-(qty if side=="SELL" else 0))
