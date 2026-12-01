@@ -154,8 +154,22 @@ def run_oversold_rebound_backtest(bars: pd.DataFrame, index_daily: pd.DataFrame,
     for col in ("entry_time", "exit_time"):
         if col in trades:
             trades[col] = trades[col].astype(str)
+    # 以每个交易日最后一根15分钟Bar的账户权益计算日收益，包含未平仓持仓的盯市盈亏。
+    # 首个交易日相对初始资金计算，不把未平仓浮盈/浮亏误当成零。
+    daily_equity = result.equity.groupby(pd.to_datetime(result.equity.index).date).last()
+    daily_dates = pd.to_datetime(daily_equity.index)
+    daily_values = daily_equity.astype(float).to_numpy()
+    previous = np.concatenate(([float(cash)], daily_values[:-1]))
+    daily_pnl = daily_values - previous
+    daily_return = np.divide(daily_pnl, previous, out=np.zeros_like(daily_pnl), where=previous > 0)
+    daily_curve = [
+        {"date": day.strftime("%Y-%m-%d"), "equity": round(float(value), 2),
+         "daily_pnl": round(float(pnl), 2), "daily_return": round(float(ret), 8)}
+        for day, value, pnl, ret in zip(daily_dates, daily_values, daily_pnl, daily_return)
+    ]
     return {
         "strategy": "oversold_rebound_v1", "code": str(code), "metrics": result.metrics,
+        "daily_curve": daily_curve,
         "trades": trades.round(6).to_dict("records"),
         "signal_count": signals["summary"]["entry_signals"], "bars": signals["summary"]["bars"],
         "data_range": [str(signals["bars"]["datetime"].iloc[0]), str(signals["bars"]["datetime"].iloc[-1])],
