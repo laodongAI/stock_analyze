@@ -36,7 +36,8 @@ def manual_order_create(body: dict = Body(...)):
             str(body.get("account_id","")),code,str(body.get("side","")),
             body.get("limit_price"),body.get("quantity"),
             str(body.get("signal_at","")),str(body.get("expires_at","")),
-            str(body.get("reason","")))
+            str(body.get("reason","")),
+            body.get("stop_price"))
     except (TypeError,ValueError) as exc: return err(str(exc))
     except Exception:
         log.exception("手动模拟委托创建失败")
