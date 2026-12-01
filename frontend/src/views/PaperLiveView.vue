@@ -28,6 +28,7 @@ const strategies = ref<any[]>([]);
 const approvals = ref<any[]>([]);
 const manualAccounts = ref<any[]>([]);
 const manualOrders = ref<any[]>([]);
+const manualFills = ref<any[]>([]);
 const bondOptions = ref<any[]>([]);
 const manualForm = ref({ account_id: "", code: "", side: "BUY", limit_price: 0, quantity: 10, reason: "" });
 const loadErr = ref("");
@@ -59,6 +60,7 @@ async function load() {
     apiGet<any>("/api/strategy/fusion/paper/summary"),
     apiGet<any>("/api/strategy/fusion/manual/accounts"),
     apiGet<any>("/api/strategy/fusion/manual/orders?limit=200"),
+    apiGet<any>("/api/strategy/fusion/manual/fills?limit=200"),
   ]);
   const errors: string[] = [];
   if (results[0].status === "fulfilled") engine.value = results[0].value;
@@ -73,6 +75,8 @@ async function load() {
   else errors.push("手动模拟账户");
   if (results[5].status === "fulfilled") manualOrders.value = results[5].value?.orders || [];
   else errors.push("手动模拟委托");
+  if (results[6].status === "fulfilled") manualFills.value = results[6].value?.fills || [];
+  else errors.push("手动模拟成交");
   if (!manualForm.value.account_id && manualAccounts.value.length) manualForm.value.account_id = manualAccounts.value[0].account_id;
   loadErr.value = errors.length ? "部分数据加载失败：" + errors.join("、") + "。请检查后端服务和接口。" : "";
   loading.value = false;
@@ -311,6 +315,17 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         </el-table-column>
       </el-table>
       <el-empty v-else description="暂无手动模拟委托" :image-size="42" />
+      <el-divider content-position="left">成交回报</el-divider>
+      <el-table v-if="manualFills.length" :data="manualFills.slice(0,30)" size="small" stripe>
+        <el-table-column label="成交时间" min-width="145"><template #default="{ row }">{{ String(row.bar_at || "-").replace("T"," ").slice(0,19) }}</template></el-table-column>
+        <el-table-column prop="code" label="代码" width="90" />
+        <el-table-column label="方向" width="70"><template #default="{ row }">{{ row.side === "BUY" ? "买入" : "卖出" }}</template></el-table-column>
+        <el-table-column label="成交价" width="85" align="right"><template #default="{ row }">{{ fmt(row.price,3) }}</template></el-table-column>
+        <el-table-column prop="quantity" label="数量" width="80" align="right" />
+        <el-table-column label="费用" width="85" align="right"><template #default="{ row }">{{ fmt(row.fee) }}</template></el-table-column>
+        <el-table-column label="滑点" width="80" align="right"><template #default="{ row }">{{ (Number(row.slippage || 0) * 100).toFixed(3) }}%</template></el-table-column>
+      </el-table>
+      <el-empty v-else description="暂无成交回报" :image-size="36" />
     </el-card>
 
     <div class="pl-grid">
