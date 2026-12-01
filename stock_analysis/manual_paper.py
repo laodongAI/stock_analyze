@@ -222,6 +222,22 @@ def match_pending(account_id: str | None = None, period: str = "15",
                         conn.execute("""INSERT INTO fusion_manual_position
                             (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,realized_pnl,opened_at,updated_at)
                             VALUES (?,?,?,?,?,?,?,0,?,?)""",(pid,aid,code,qty,px,fee,px,bar_ts.isoformat(),now))
+                    stop_price_row=conn.execute(
+                        "SELECT stop_price FROM fusion_manual_order WHERE order_id=?", (oid,)
+                    ).fetchone()
+                    if stop_price_row and stop_price_row[0] is not None:
+                        stop_row=conn.execute(
+                            "SELECT stop_id FROM fusion_manual_stop WHERE parent_order_id=?", (oid,)
+                        ).fetchone()
+                        if stop_row:
+                            conn.execute("""UPDATE fusion_manual_stop SET requested_quantity=requested_quantity+?,
+                                updated_at=? WHERE stop_id=?""",(qty,now,stop_row[0]))
+                        else:
+                            conn.execute("""INSERT INTO fusion_manual_stop
+                                (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+                                 filled_quantity,status,last_checked_at,created_at,updated_at)
+                                VALUES (?,?,?,?,?,?,0,'active',?,?,?)""",
+                                (uuid.uuid4().hex,oid,aid,code,float(stop_price_row[0]),qty,bar_ts.isoformat(),now,now))
                 else:
                     pos=conn.execute("SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position WHERE account_id=? AND code=?",(aid,code)).fetchone()
                     if not pos or int(pos[1])<qty:
