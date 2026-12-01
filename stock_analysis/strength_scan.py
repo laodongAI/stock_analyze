@@ -342,7 +342,41 @@ def _store_scan_run(run: dict, records: list[dict], shared_source: dict):
 
 def _code_revision() -> str | None:
     import os
-    return os.getenv("GIT_COMMIT_SHA") or os.getenv("SOURCE_VERSION") or os.getenv("APP_COMMIT")
+    import subprocess
+    from pathlib import Path
+    configured = os.getenv("GIT_COMMIT_SHA") or os.getenv("SOURCE_VERSION") or os.getenv("APP_COMMIT")
+    if configured:
+        return configured
+    try:
+        root = Path(__file__).resolve().parents[1]
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
+            text=True, timeout=1, check=True,
+        )
+        return result.stdout.strip() or None
+    except Exception:
+        return None
+
+
+def record_scan_failure(top_n: int, as_of: str | None, error: str) -> str:
+    """记录扫描失败的时间、版本和错误摘要，避免失败过程无迹可查。"""
+    import uuid
+    now = datetime.now(SHANGHAI)
+    target = date.fromisoformat(as_of) if as_of else now.date()
+    run_id = uuid.uuid4().hex
+    run = {
+        "run_id": run_id, "as_of": target.isoformat(),
+        "started_at": now.isoformat(), "finished_at": now.isoformat(),
+        "status": "failed", "algorithm_version": ALGORITHM_VERSION,
+        "code_revision": _code_revision(), "top_n": max(1, min(int(top_n), 30)),
+        "universe_count": 0, "scanned_count": 0, "eligible_count": 0,
+        "selected_count": 0, "readiness": {},
+        "config": {"weights": WEIGHTS, "source_window_15m": SOURCE_WINDOW_15M},
+        "summary": {"stage": "scan_execution"},
+        "error": str(error)[:2000],
+    }
+    _store_scan_run(run, [], {})
+    return run_id
 
 
 def scan_local_strength(top_n: int = 10, as_of: str | None = None) -> dict:
