@@ -354,7 +354,7 @@ def _match_stop_losses(conn, period: str, participation: float) -> dict:
                 last_checked=bar_ts.isoformat()
                 continue
             volume=_finite(bar.get("volume"),"止损Bar成交量")
-            cap=int(volume*participation)//10*10
+            cap=int(volume*participation)*10
             position=conn.execute(
                 "SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position WHERE account_id=? AND code=?",
                 (aid,code),
