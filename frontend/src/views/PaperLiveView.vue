@@ -332,7 +332,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         </template>
         <span v-else>请填写低于买入限价的止损价，系统按止损价差、双边费用和滑点估算单笔风险</span>
       </div>
-      <div class="hint manual-note">提交时记录当前时间；自动模拟引擎在交易时段每15秒读取本地行情数据库撮合，亦可手动触发。成交Bar必须晚于委托信号时间。买单冻结资金，卖单冻结可卖持仓；部分成交会继续等待后续Bar。止损价目前用于下单前风险预算校验，不代表已接入自动止损触发/卖出。</div>
+      <div class="hint manual-note">提交时记录当前时间；自动模拟引擎在交易时段每15秒读取本地行情数据库撮合，亦可手动触发。成交Bar必须晚于委托信号时间。买单冻结资金，卖单冻结可卖持仓；部分成交会继续等待后续Bar。买入成交后自动建立保护止损；后续本地分钟Bar触及止损价时按成交量上限模拟卖出，跳空低开按开盘价并计入不利滑点。若本地行情或成交量口径不可信，止损会保持触发待执行并显示告警，不伪造成交。</div>
       <el-table v-if="manualOrders.length" :data="manualOrders.slice(0,30)" size="small" stripe>
         <el-table-column prop="created_at" label="创建时间" min-width="145" />
         <el-table-column prop="code" label="代码" width="90" />
@@ -340,6 +340,12 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-table-column label="限价" width="85" align="right"><template #default="{ row }">{{ fmt(row.limit_price,3) }}</template></el-table-column>
         <el-table-column label="止损价" width="85" align="right"><template #default="{ row }">{{ row.stop_price == null ? "-" : fmt(row.stop_price,3) }}</template></el-table-column>
         <el-table-column label="风险" width="95" align="right"><template #default="{ row }">{{ row.risk_amount == null ? "-" : fmt(row.risk_amount) }}</template></el-table-column>
+        <el-table-column label="止损执行" width="115"><template #default="{ row }">
+          <el-tag v-if="row.stop_status === 'filled'" size="small" type="success">已止损</el-tag>
+          <el-tag v-else-if="row.stop_status === 'triggered'" size="small" type="danger">触发待执行</el-tag>
+          <el-tag v-else-if="row.stop_status === 'active'" size="small" type="warning">保护中</el-tag>
+          <span v-else class="hint">{{ row.stop_status === 'waiting_buy_fill' ? '待买入成交' : '-' }}</span>
+        </template></el-table-column>
         <el-table-column label="委托/成交" width="110" align="right"><template #default="{ row }">{{ row.requested_quantity }} / {{ row.filled_quantity }}</template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.status === 'filled' ? 'success' : row.status === 'cancelled' || row.status === 'expired' ? 'info' : 'warning'">{{ row.status }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="80">
@@ -351,7 +357,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <el-table v-if="manualFills.length" :data="manualFills.slice(0,30)" size="small" stripe>
         <el-table-column label="成交时间" min-width="145"><template #default="{ row }">{{ String(row.bar_at || "-").replace("T"," ").slice(0,19) }}</template></el-table-column>
         <el-table-column prop="code" label="代码" width="90" />
-        <el-table-column label="方向" width="70"><template #default="{ row }">{{ row.side === "BUY" ? "买入" : "卖出" }}</template></el-table-column>
+        <el-table-column label="方向" width="70"><template #default="{ row }">{{ row.stop_loss ? "止损卖出" : row.side === "BUY" ? "买入" : "卖出" }}</template></el-table-column>
         <el-table-column label="成交价" width="85" align="right"><template #default="{ row }">{{ fmt(row.price,3) }}</template></el-table-column>
         <el-table-column prop="quantity" label="数量" width="80" align="right" />
         <el-table-column label="费用" width="85" align="right"><template #default="{ row }">{{ fmt(row.fee) }}</template></el-table-column>
