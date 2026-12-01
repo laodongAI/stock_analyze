@@ -117,6 +117,12 @@ def create_order(account_id: str, code: str, side: str, limit_price: float,
         elif stop is not None:
             raise ValueError("卖出委托无需填写买入止损价")
         else:
+            triggered_stop=conn.execute(
+                "SELECT 1 FROM fusion_manual_stop WHERE account_id=? AND code=? AND status='triggered' LIMIT 1",
+                (account_id,code),
+            ).fetchone()
+            if triggered_stop:
+                raise ValueError("该转债保护止损已触发并等待执行，暂不接受新的手动卖出委托")
             pos=conn.execute("SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code=?",(account_id,code)).fetchone()
             held=int(pos[0]) if pos else 0
             pending=conn.execute("""SELECT COALESCE(SUM(reserved_quantity),0) FROM fusion_manual_order
@@ -249,7 +255,8 @@ def match_pending(account_id: str | None = None, period: str = "15",
                         ).fetchone()
                         if stop_row:
                             conn.execute("""UPDATE fusion_manual_stop SET requested_quantity=requested_quantity+?,
-                                updated_at=? WHERE stop_id=?""",(qty,now,stop_row[0]))
+                                last_checked_at=?,updated_at=? WHERE stop_id=?""",
+                                (qty,bar_ts.isoformat(),now,stop_row[0]))
                         else:
                             conn.execute("""INSERT INTO fusion_manual_stop
                                 (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
