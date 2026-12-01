@@ -49,6 +49,22 @@ def strength_scan_run_detail(run_id: str, include_source: bool = False):
         return err("读取扫描记录失败，详情见服务端日志", 500)
 
 
+@bp.post("/api/strength-scan/runs/{run_id}/feedback")
+def strength_scan_feedback(run_id: str, payload: dict):
+    """保存人工反馈标签，随完整实验包一并导出。"""
+    try:
+        result = strength_scan.save_scan_feedback(
+            run_id, str(payload.get("code", "")),
+            str(payload.get("feedback_type", "")),
+            str(payload.get("notes", "")),
+        )
+        return {"ok": True, **result}
+    except ValueError as exc:
+        return err(str(exc), 400)
+    except Exception:
+        return err("保存人工反馈失败，详情见服务端日志", 500)
+
+
 @bp.post("/api/strength-scan/runs/{run_id}/evaluate")
 def strength_scan_evaluate(run_id: str):
     """用信号之后的行情更新表现标签，不修改原始评分。"""
