@@ -267,3 +267,25 @@ def test_degradation_monitor_compares_rolling_paper_with_oos_and_deduplicates(mo
     assert second["alerts_count"] == 0
     alerts = fusion_paper_engine.list_paper_degradation_alerts("degrade-demo")
     assert len(alerts["alerts"]) == 2
+
+
+def test_list_paper_orders_exposes_order_lifecycle_for_workbench(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "workbench-demo", 2, "bull", "baseline", "balanced",
+        {"oos": "passed"}, True, force=True,
+    )
+    now = datetime.now().astimezone()
+    order = fusion_live.enqueue_paper_order(
+        "workbench-demo", 2, "123456", "bull", "baseline",
+        now.isoformat(), (now + timedelta(minutes=3)).isoformat(), 20,
+    )
+    result = fusion_live.list_paper_orders("workbench-demo", limit=10)
+    assert len(result["orders"]) == 1
+    row = result["orders"][0]
+    assert row["order_id"] == order["order_id"]
+    assert row["status"] == "pending"
+    assert row["requested_quantity"] == 20
+    assert row["filled_quantity"] == 0
+    assert row["side"] == "BUY"
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_order").fetchone()[0] == 1
