@@ -263,7 +263,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <div class="card-title">
           <b>手动模拟交易</b>
           <div class="head-actions">
-            <span class="hint">限价委托 · 下一根可执行15分钟Bar撮合 · 最大参与率5%</span>
+            <span class="hint">限价委托 · 交易时段自动按15分钟Bar撮合 · 最大参与率5%</span>
             <el-button size="small" :loading="actionLoading" @click="matchManualOrders">撮合待处理委托</el-button>
           </div>
         </div>
@@ -298,7 +298,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-button type="primary" :loading="actionLoading" :disabled="!manualAccounts.length || !bondOptions.length" @click="submitManualOrder">提交模拟委托</el-button>
         </el-form-item>
       </el-form>
-      <div class="hint manual-note">提交时记录当前时间，撮合器只读取本地行情数据库；成交Bar必须晚于委托信号时间。买单冻结资金，卖单冻结可卖持仓。当前按限价规则成交，未实现部分成交会继续等待后续Bar。</div>
+      <div class="hint manual-note">提交时记录当前时间；自动模拟引擎在交易时段每15秒读取本地行情数据库撮合，亦可手动触发。成交Bar必须晚于委托信号时间。买单冻结资金，卖单冻结可卖持仓；部分成交会继续等待后续Bar。</div>
       <el-table v-if="manualOrders.length" :data="manualOrders.slice(0,30)" size="small" stripe>
         <el-table-column prop="created_at" label="创建时间" min-width="145" />
         <el-table-column prop="code" label="代码" width="90" />
