@@ -1096,7 +1096,8 @@ def list_manual_paper_accounts() -> dict:
                                 "UPDATE fusion_manual_position SET last_price=?,updated_at=? WHERE account_id=? AND code=?",
                                 (mark_price, now_utc.isoformat(), row[0], code),
                             )
-                    break
+                            break
+                    # 1分钟Bar已过期时继续尝试15分钟Bar，选取仍然新鲜的本地行情。
                 except Exception:
                     # 单只债券行情异常不应阻断其他账户和持仓的展示。
                     continue
