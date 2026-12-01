@@ -57,3 +57,105 @@ def test_missing_factors_are_penalized_not_filled_with_neutral_values():
     without_stock = score_bond_features(bars, stock_bars=None, as_of=target)
     assert with_stock["data_coverage"] > without_stock["data_coverage"]
     assert with_stock["score"] >= without_stock["score"]
+
+
+def _audit_bars():
+    frames = []
+    dates = pd.bdate_range("2026-11-23", periods=5)
+    for day_i, day in enumerate(dates):
+        base = 100 + day_i * 0.4
+        for slot in range(15):
+            ts = pd.Timestamp(day).replace(hour=9, minute=45) + pd.Timedelta(minutes=15 * slot)
+            px = base + slot * 0.03
+            frames.append({
+                "datetime": ts, "open": px, "high": px + 0.12,
+                "low": px - 0.12, "close": px + 0.04, "volume": 900 + slot * 10,
+            })
+    # 追加下一个交易日的行情，专供结果评价；不能进入前一日的信号输入。
+    next_day = dates[-1] + pd.offsets.BDay(1)
+    for slot in range(15):
+        ts = pd.Timestamp(next_day).replace(hour=9, minute=45) + pd.Timedelta(minutes=15 * slot)
+        px = 103 + slot * 0.02
+        frames.append({
+            "datetime": ts, "open": px, "high": px + 0.15,
+            "low": px - 0.10, "close": px + 0.05, "volume": 1100,
+        })
+    return pd.DataFrame(frames)
+
+
+def test_scan_run_persists_all_universe_rows_and_signal_time_source(monkeypatch):
+    import sqlite3
+    from stock_analysis import strength_scan
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+      CREATE TABLE universe(code TEXT PRIMARY KEY,name TEXT,stock_code TEXT);
+      CREATE TABLE bond_profile(code TEXT PRIMARY KEY,status TEXT,stock_code TEXT);
+      CREATE TABLE minute_bar(asset TEXT,code TEXT,period TEXT,dt TEXT);
+      CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT);
+      INSERT INTO universe VALUES('123001','样例转债',NULL);
+      INSERT INTO universe VALUES('123002','无数据转债',NULL);
+    """)
+    bars = _audit_bars()
+    target = bars["datetime"].dt.date.unique()[-2]
+    monkeypatch.setattr(strength_scan.store, "connect", lambda: conn)
+    monkeypatch.setattr(strength_scan.store, "load_daily_page", lambda *a, **k: pd.DataFrame())
+    monkeypatch.setattr(
+        strength_scan, "_load_bars",
+        lambda asset, code, limit=240: bars.copy() if asset == "bond" and code == "123001"
+        else pd.DataFrame(),
+    )
+
+    result = strength_scan.scan_local_strength(top_n=1, as_of=target.isoformat())
+    assert result["universe_count"] == 2
+    assert result["selected_count"] == 1
+    saved = strength_scan.get_scan_run(result["run_id"], include_source=True)
+    assert len(saved["items"]) == 2  # 未入选/缺行情标的也必须留档
+    candidate = next(x for x in saved["items"] if x["code"] == "123001")
+    target_rows = [x for x in candidate["source_data"]["bond_15m"] if x["datetime"].startswith(target.isoformat())]
+    assert len(target_rows) == 1
+    assert target_rows[0]["datetime"].endswith("09:45:00")
+    assert candidate["source_sha256"]
+    missing = next(x for x in saved["items"] if x["code"] == "123002")
+    assert missing["skip_reason"] == "缺少转债15分钟数据"
+    assert missing["source_sha256"]
+    assert strength_scan.export_scan_run(result["run_id"])["export_schema"].endswith("v1")
+
+
+def test_scan_outcomes_are_saved_separately_from_signal_inputs(monkeypatch):
+    import sqlite3
+    from stock_analysis import strength_scan
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+      CREATE TABLE universe(code TEXT PRIMARY KEY,name TEXT,stock_code TEXT);
+      CREATE TABLE bond_profile(code TEXT PRIMARY KEY,status TEXT,stock_code TEXT);
+      CREATE TABLE minute_bar(asset TEXT,code TEXT,period TEXT,dt TEXT);
+      CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT);
+      INSERT INTO universe VALUES('123001','样例转债',NULL);
+    """)
+    bars = _audit_bars()
+    target = bars["datetime"].dt.date.unique()[-2]
+    monkeypatch.setattr(strength_scan.store, "connect", lambda: conn)
+    monkeypatch.setattr(strength_scan.store, "load_daily_page", lambda *a, **k: pd.DataFrame())
+    monkeypatch.setattr(
+        strength_scan, "_load_bars",
+        lambda asset, code, limit=240: bars.copy() if asset == "bond" and code == "123001"
+        else pd.DataFrame(),
+    )
+    result = strength_scan.scan_local_strength(top_n=1, as_of=target.isoformat())
+    before = strength_scan.get_scan_run(result["run_id"], include_source=True)
+    signal_source = next(x for x in before["items"] if x["eligible"])["source_data"]["bond_15m"]
+    assert all(not x["datetime"].startswith(target.isoformat()) or x["datetime"].endswith("09:45:00")
+               for x in signal_source)
+
+    evaluated = strength_scan.evaluate_scan_run(result["run_id"])
+    item = next(x for x in evaluated["items"] if x["eligible"])
+    assert item["outcome"]["same_day_max_favorable_pct"] is not None
+    after = strength_scan.get_scan_run(result["run_id"], include_source=True)
+    after_item = next(x for x in after["items"] if x["eligible"])
+    assert after_item["source_sha256"] == next(x for x in before["items"] if x["eligible"])["source_sha256"]
+    assert after_item["outcome_sha256"]
+    assert after_item["outcome"]["evaluation_rule"].startswith("以09:45")
