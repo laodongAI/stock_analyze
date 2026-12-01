@@ -573,6 +573,8 @@ def get_scan_run(run_id: str, include_source: bool = False) -> dict | None:
     }
     if include_source:
         result["shared_source"] = _unpack_json(row[15])
+        _, shared_hash_check = _pack_json(result["shared_source"] or {})
+        result["shared_source_integrity_ok"] = shared_hash_check == row[16]
     item_rows = conn.execute("""
       SELECT code,name,stock_code,rank_no,eligible,score,data_coverage,skip_reason,
              result_json,source_z,source_sha256,outcome_json,outcome_source_z,
@@ -594,6 +596,13 @@ def get_scan_run(run_id: str, include_source: bool = False) -> dict | None:
         if include_source:
             value["source_data"] = _unpack_json(item[9])
             value["outcome_source_data"] = _unpack_json(item[12])
+            _, source_hash_check = _pack_json(value["source_data"] or {})
+            value["source_integrity_ok"] = source_hash_check == item[10]
+            if item[12]:
+                _, outcome_hash_check = _pack_json(value["outcome_source_data"] or {})
+                value["outcome_integrity_ok"] = outcome_hash_check == item[13]
+            else:
+                value["outcome_integrity_ok"] = None
         items.append(value)
     result["items"] = items
     feedback_rows = conn.execute("""
