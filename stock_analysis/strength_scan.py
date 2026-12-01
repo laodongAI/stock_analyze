@@ -291,6 +291,14 @@ def _ensure_audit_tables(conn):
     );
     CREATE INDEX IF NOT EXISTS idx_strength_scan_item_rank
       ON strength_scan_item(run_id, rank_no);
+    CREATE TABLE IF NOT EXISTS strength_scan_feedback(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+      code TEXT NOT NULL, feedback_type TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+      FOREIGN KEY(run_id,code) REFERENCES strength_scan_item(run_id,code)
+    );
+    CREATE INDEX IF NOT EXISTS idx_strength_scan_feedback_run
+      ON strength_scan_feedback(run_id,code,created_at);
     """)
 
 
@@ -530,7 +538,38 @@ def get_scan_run(run_id: str, include_source: bool = False) -> dict | None:
             value["outcome_source_data"] = _unpack_json(item[12])
         items.append(value)
     result["items"] = items
+    feedback_rows = conn.execute("""
+      SELECT code,feedback_type,notes,created_at
+      FROM strength_scan_feedback WHERE run_id=? ORDER BY created_at,id
+    """, (run_id,)).fetchall()
+    result["feedback"] = [
+        {"code": row[0], "feedback_type": row[1], "notes": row[2], "created_at": row[3]}
+        for row in feedback_rows
+    ]
     return result
+
+
+def save_scan_feedback(run_id: str, code: str, feedback_type: str, notes: str = "") -> dict:
+    allowed = {"good_pick", "false_positive", "missed_candidate", "data_issue", "other"}
+    if feedback_type not in allowed:
+        raise ValueError("反馈类型无效")
+    conn = store.connect()
+    _ensure_audit_tables(conn)
+    exists = conn.execute(
+        "SELECT 1 FROM strength_scan_item WHERE run_id=? AND code=?",
+        (run_id, str(code).zfill(6)),
+    ).fetchone()
+    if not exists:
+        raise ValueError("该扫描记录中不存在此转债")
+    created_at = datetime.now(SHANGHAI).isoformat()
+    with conn:
+        cursor = conn.execute("""
+          INSERT INTO strength_scan_feedback(run_id,code,feedback_type,notes,created_at)
+          VALUES(?,?,?,?,?)
+        """, (run_id, str(code).zfill(6), feedback_type, str(notes or "")[:2000], created_at))
+    return {"id": cursor.lastrowid, "run_id": run_id, "code": str(code).zfill(6),
+            "feedback_type": feedback_type, "notes": str(notes or "")[:2000],
+            "created_at": created_at}
 
 
 def evaluate_scan_run(run_id: str) -> dict:
