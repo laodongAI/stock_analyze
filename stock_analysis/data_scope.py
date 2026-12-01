@@ -90,7 +90,8 @@ def effective_sector_scope(as_of: date | None = None) -> dict[str, Any]:
 # 数据范围维护使用独立线程与独立停止事件，不占用行情同步线程的生命周期。
 
 _SCOPE_LOCK = threading.RLock()
-_SCOPE_STOP = threading.Event()\n_SCOPE_WAKE = threading.Event()
+_SCOPE_STOP = threading.Event()
+_SCOPE_WAKE = threading.Event()
 _SCOPE_THREAD: threading.Thread | None = None
 _SCOPE_STATE: dict[str, Any] = {
     "enabled": False, "running": False, "phase": "stopped",
@@ -169,7 +170,8 @@ def _scope_loop():
                 _SCOPE_STATE.update({
                     "phase": "retry_wait", "last_error": str(exc)[:500],
                     "failures": _SCOPE_STATE["failures"] + 1,
-                    "next_run_at": datetime.fromtimestamp(time.time() + wait_seconds).astimezone().isoformat(timespec="seconds"),
+                    "next_run_at": datetime.fromtimestamp(
+                        time.time() + wait_seconds).astimezone().isoformat(timespec="seconds"),
                     "retry_in_seconds": wait_seconds,
                 })
         if _SCOPE_WAKE.wait(wait_seconds):
@@ -193,6 +195,8 @@ def start_data_scope_sync() -> dict[str, Any]:
             _SCOPE_STATE["enabled"] = True
             return data_scope_status()
         _SCOPE_STOP.clear()
+        _SCOPE_WAKE.clear()
+        _SCOPE_STATE.update({"enabled": True, "running": True, "phase": "running"})
         _SCOPE_THREAD = threading.Thread(
             target=_scope_loop, name="data-scope-sync", daemon=True
         )
@@ -204,6 +208,7 @@ def stop_data_scope_sync(timeout: float = 10.0) -> dict[str, Any]:
     """请求停止并等待独立线程退出；返回值明确表达是否真正停止。"""
     global _SCOPE_THREAD
     _SCOPE_STOP.set()
+    _SCOPE_WAKE.set()
     with _SCOPE_LOCK:
         thread = _SCOPE_THREAD
     if thread and thread.is_alive():

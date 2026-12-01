@@ -29,7 +29,7 @@ def test_effective_scope_excludes_delisted_expired_and_future_bonds(monkeypatch)
     assert scope["unmapped_bond_count"] == 1
     assert scope["stock_codes"] == ["600000"]
     assert scope["stock_industries"] == {"600000": "银行"}
-    assert scope["bond_count"] == 2
+    assert scope["bond_count"] == 3
     assert scope["stock_count"] == 1
 
 

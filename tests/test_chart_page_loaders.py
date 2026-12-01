@@ -114,7 +114,7 @@ def test_all_assets_and_periods_history_pages_are_bounded(monkeypatch, asset, pe
     limit = 2
     calls = []
     daily = _daily_frame(20)
-    minute_count = 3 if period in ("1", "5") else (int(period) // 5) * (limit + 3)
+    minute_count = (int(period) // 5) * (limit + 3) if period.isdigit() else 0
 
     def load_daily(db_asset, code, before=None, limit=501, inclusive=False):
         calls.append(("daily", db_asset, before, limit, inclusive))

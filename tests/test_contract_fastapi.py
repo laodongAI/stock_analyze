@@ -177,12 +177,15 @@ def test_quad_swr_cache_and_shape(monkeypatch):
     二连击命中响应缓存返回同一份对象（点击切换秒开的服务端依据）。"""
     from server import helpers as srv_helpers
     from server.routers import quotes as q
-    from stock_analysis import attribution, store
+    from stock_analysis import attribution, bonds, data, store
 
     def _raise(*a, **k):
         raise RuntimeError("network disabled in contract tests")
 
     # quotes/helpers 模块级绑定的抓取函数逐个打桩（from-import 不受 bonds 层补丁影响）
+    monkeypatch.setattr(bonds, "fetch_bond_kline_initial_page", _raise)
+    monkeypatch.setattr(bonds, "fetch_index_kline_initial_page", _raise)
+    monkeypatch.setattr(data, "fetch_stock_kline_initial_page", _raise)
     monkeypatch.setattr(q, "fetch_index_kline", _raise)
     monkeypatch.setattr(q, "fetch_stock_kline", _raise)
     monkeypatch.setattr(q, "fetch_stock_industry", lambda code: "测试行业")
@@ -191,7 +194,10 @@ def test_quad_swr_cache_and_shape(monkeypatch):
     monkeypatch.setattr(srv_helpers, "fetch_index_kline", _raise)
     monkeypatch.setattr(attribution, "compute_attribution_cached",
                         lambda code, stock_code=None: {"ok": False, "reason": "stub"})
-    # 清响应缓存保证冷启动（L1；Redis 无此键——首次运行）
+    # 隔离 Redis，确保冷启动并验证 L1 响应缓存；同时避免测试数据污染运行中的服务。
+    monkeypatch.setattr(store._cache, "cache_get", lambda key: store._cache.MISS)
+    monkeypatch.setattr(store._cache, "cache_set", lambda key, value, seconds: None)
+    # 清响应缓存保证冷启动（L1；Redis 已隔离）
     with store._ttl_lock:
         store._ttl_cache.pop("quad_resp_118062_15", None)
 
