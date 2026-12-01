@@ -130,37 +130,37 @@ def ttl_put(key: str, val, seconds: float = 60):
     _cache.cache_set(key, val, max(seconds, 1))
 
 
-def is_trading_time(now: datetime | None = None) -> bool:
-    now = now or datetime.now()
-    if not is_trading_day(now.date()):
-        return False
-    t = now.hour * 100 + now.minute
-    return (930 <= t <= 1130) or (1300 <= t <= 1500)
-
-
-def in_opening_window(now: datetime | None = None) -> bool:
-    """按中国交易所时区判断开盘15分钟观察期（9:30~9:45）。
-
-    无论服务部署在 UTC、美国或其他时区，都必须转换到 Asia/Shanghai；
-    传入 naive datetime 时按交易所本地时间解释，便于业务测试和本地调用。
-    """
+def _exchange_local_datetime(now: datetime | None = None) -> datetime:
+    """将当前/传入时间统一解释为中国交易所本地时间。"""
     from zoneinfo import ZoneInfo
 
     exchange_tz = ZoneInfo("Asia/Shanghai")
     current = now if now is not None else datetime.now(exchange_tz)
     if current.tzinfo is None:
-        current = current.replace(tzinfo=exchange_tz)
-    else:
-        current = current.astimezone(exchange_tz)
+        return current.replace(tzinfo=exchange_tz)
+    return current.astimezone(exchange_tz)
+
+
+def is_trading_time(now: datetime | None = None) -> bool:
+    current = _exchange_local_datetime(now)
+    if not is_trading_day(current.date()):
+        return False
+    t = current.hour * 100 + current.minute
+    return (930 <= t <= 1130) or (1300 <= t <= 1500)
+
+
+def in_opening_window(now: datetime | None = None) -> bool:
+    """开盘15分钟观察期（9:30~9:45），始终按 Asia/Shanghai 判断。"""
+    current = _exchange_local_datetime(now)
     t = current.hour * 100 + current.minute
     return 930 <= t < 945
 
 
 def last_trading_day(now: datetime | None = None) -> date:
-    """最近一个已收盘的交易日（15:00 后算当天；有日历时跳过节假日）。"""
-    now = now or datetime.now()
-    d = now.date()
-    if not (is_trading_day(d) and now.time() >= dtime(15, 0)):
+    """最近一个已收盘的交易日（15:00 后算当天；按交易所时区跳过节假日）。"""
+    current = _exchange_local_datetime(now)
+    d = current.date()
+    if not (is_trading_day(d) and current.time() >= dtime(15, 0)):
         d -= timedelta(days=1)
     while not is_trading_day(d):
         d -= timedelta(days=1)
