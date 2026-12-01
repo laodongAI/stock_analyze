@@ -1109,6 +1109,8 @@ def list_manual_paper_accounts() -> dict:
                 "quote_stale": quote_age is None or quote_age > 30 * 60,
                 "quote_source": quote_source,
             })
+        # 将新鲜行情估值持久化，确保后续风险预算计算和账户详情读取使用同一权益口径。
+        conn.commit()
         market_value = sum(p["quantity"] * p["last_price"] for p in marked_positions)
         unrealized = sum(
             (p["last_price"]-p["average_cost"])*p["quantity"]-p["entry_fee"]
