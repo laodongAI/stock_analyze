@@ -24,9 +24,16 @@ import time
 from contextlib import contextmanager
 
 import numpy as np
-import win32con
-import win32gui
-import win32ui
+try:
+    import win32con
+    import win32gui
+    import win32ui
+except ImportError:  # 允许 Linux CI 导入服务与测试；实际桌面自动化仍仅支持 Windows
+    class _WindowsGuiUnavailable:
+        def __getattr__(self, name):
+            raise RuntimeError("东方财富客户端 GUI 自动化仅支持安装了 pywin32 的 Windows 环境")
+
+    win32con = win32gui = win32ui = _WindowsGuiUnavailable()
 from PIL import Image, ImageGrab
 
 from . import em_cdp, em_ocr
