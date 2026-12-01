@@ -132,7 +132,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-button :type="engine?.running ? 'danger' : 'primary'" :loading="actionLoading"
           @click="toggleEngine">{{ engine?.running ? "停止模拟引擎" : "启动模拟引擎" }}</el-button>
       </div>
-      <div v-if="engine?.error" class="engine-error">引擎错误：{{ engine.error }}</div>
+      <div v-if="engine?.last_error" class="engine-error">引擎错误：{{ engine.last_error }}</div>
     </el-card>
 
     <div class="metric-grid">
