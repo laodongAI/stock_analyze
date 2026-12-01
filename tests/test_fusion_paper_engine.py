@@ -353,7 +353,7 @@ def test_manual_account_equity_marks_to_fresh_local_minute_bar(monkeypatch):
     bars = pd.DataFrame([{
         "datetime": now.replace(tzinfo=None), "close": 101.25,
     }])
-    monkeypatch.setattr(fusion_live.store, "load_minute", lambda *args: bars)
+    monkeypatch.setattr(fusion_live.store, "load_minute_page", lambda *args, **kwargs: bars)
     listed = fusion_live.list_manual_paper_accounts()["accounts"][0]
     position = listed["positions"][0]
     assert position["last_price"] == pytest.approx(101.25)
