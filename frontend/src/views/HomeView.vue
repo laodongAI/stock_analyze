@@ -717,7 +717,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             @click="runFavoriteBacktest">自选股策略回测</el-button>
         </div>
       </div>
-      <el-table v-else :data="favRows" size="small" v-loading="favLoading"
+      <el-table v-if="favorites.length" :data="favRows" size="small" v-loading="favLoading"
                 @row-click="(b: BondRow) => openSideChart(b.code)">
         <el-table-column label="删" width="44" align="center">
           <template #default="{ row }">
