@@ -245,6 +245,13 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
             <span>浮动盈亏 <b :class="Number(a.unrealized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(a.unrealized_pnl) }}</b></span>
             <span>已实现盈亏 {{ fmt(a.realized_pnl) }}</span>
           </div>
+          <div v-if="a.positions?.length" class="account-positions">
+            <div v-for="p in a.positions" :key="p.code">
+              <b>{{ p.code }}</b><span>{{ p.quantity }}张</span>
+              <span>成本 {{ fmt(p.average_cost,3) }}</span>
+              <span>最新记录价 {{ fmt(p.last_price,3) }}</span>
+            </div>
+          </div>
         </div>
       </div>
       <el-empty v-else description="尚未创建手动模拟账户；创建后可独立记录手动交易资金和持仓" :image-size="48" />
@@ -412,6 +419,9 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .account-equity span { font-size:12px; font-weight:400; color:var(--el-text-color-secondary); }
 .account-stats { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:10px; color:var(--el-text-color-secondary); font-size:12px; }
 .account-note { margin-top:10px; }
+.account-positions { border-top:1px dashed var(--el-border-color-lighter); margin-top:10px; padding-top:8px; display:flex; flex-direction:column; gap:5px; font-size:12px; }
+.account-positions > div { display:flex; flex-wrap:wrap; gap:10px; color:var(--el-text-color-secondary); }
+.account-positions b { color:var(--el-text-color-primary); }
 .manual-order-form { display:flex; flex-wrap:wrap; align-items:flex-start; }
 .manual-note { margin:0 0 10px; line-height:1.6; }
 .pl-card { min-width:0; }
