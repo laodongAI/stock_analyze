@@ -393,6 +393,55 @@ class AlertEngine:
             if self._stop_event.wait(wait_seconds):
                 break
 
+    def clear_alerts_for_closed_positions(self, held_codes: set[str]) -> int:
+        """平仓自动清理（2026-12-01 用户报告）：不再持有的券，其止损预警自动消失。
+
+        背景：止损条带按「每券最新一条止损」展示，24 小时保留期内即使已卖出，
+        历史止损仍会挂在顶部误导决策（持仓为0还提示止损）。本方法把预警与
+        「实际在持集合」对账：不在集合内的止损类预警从三层同步移除——
+          - 内存 deque（列表/条带即时消失）；
+          - SQLite recent_alert（重启不再复活）；
+          - 去重表 _seen（日后重新买入并触发时可再次提醒，不被旧窗口压制）。
+        只清「止损」类预警；拐点/信号类与持仓无关，绝不误删。
+
+        参数:
+            held_codes: 调用方校验过新鲜度的实际在持代码集合。
+                空集=确实全部清仓（清空所有止损预警）；调用方负责在
+                「无法判定」时不要调用本方法（见 em_sync.live_held_codes）。
+        返回:
+            内存中被移除的止损预警条数。
+        """
+        held = {str(c) for c in held_codes}
+        removed = 0
+        with self._lock:
+            keep = [r for r in self.alerts
+                    if "止损" not in str(r.get("kind") or "")
+                    or str(r.get("code")) in held]
+            removed = len(self.alerts) - len(keep)
+            if removed:
+                self.alerts.clear()
+                self.alerts.extend(keep)
+            # 去重 key 结构：(code, kind, dedup_extra)
+            for key in list(self._seen):
+                if "止损" in str(key[1]) and str(key[0]) not in held:
+                    del self._seen[key]
+        try:
+            conn = self._persist_db()
+            with conn:   # with 事务保证 DELETE 提交
+                if held:
+                    marks = ",".join("?" * len(held))
+                    conn.execute(
+                        f"DELETE FROM recent_alert "
+                        f"WHERE kind LIKE '%止损%' AND code NOT IN ({marks})",
+                        tuple(held))
+                else:
+                    conn.execute("DELETE FROM recent_alert WHERE kind LIKE '%止损%'")
+        except Exception as exc:
+            log.warning("平仓止损预警 SQLite 清理失败（内存已清）：%s", exc)
+        if removed:
+            log.info("平仓止损预警已自动清理：%d 条（当前在持 %d 只）", removed, len(held))
+        return removed
+
     def push(self, code, name, kind, detail, dedup_extra=""):
         """推送一条预警（公开入口：扫描线程与止损监控共用，内部做原子去重）。"""
         key = (code, kind, dedup_extra)

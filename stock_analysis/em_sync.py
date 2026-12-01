@@ -1201,6 +1201,29 @@ def list_positions() -> list:
     return out
 
 
+def live_held_codes(max_age_seconds: float = 180.0) -> set[str] | None:
+    """返回客户端真实在持（num>0）的转债代码集合；数据不新鲜时返回 None。
+
+    用途（止损预警平仓清理，2026-12-01）：止损监控以本函数为「实际持仓」的
+    唯一权威来源——em_position 由 1 分钟自动同步线程刷新，卖出/清仓后代码会
+    立即离开集合。返回 None 表示同步从未跑或数据过旧（>max_age 秒），调用方
+    必须跳过清理与过滤，绝不能把「没同步到」当成「没持仓」而误清预警。
+
+    参数:
+        max_age_seconds: 新鲜度上限（默认 180 秒 = 自动同步 3 个周期的容差）。
+    返回:
+        在持代码集合（可能为空集=确实清仓）；不可判定返回 None。
+    """
+    row = _conn().execute("SELECT MAX(updated_at) FROM em_position").fetchone()
+    if not row or not row[0]:
+        return None
+    age = _age_seconds(row[0])
+    if age is None or age > max_age_seconds:
+        return None
+    return {str(r[0]) for r in _conn().execute(
+        "SELECT code FROM em_position WHERE num > 0")}
+
+
 def latest_account():
     """读取最近一次资金快照；没有则返回 None。"""
     row = _conn().execute(

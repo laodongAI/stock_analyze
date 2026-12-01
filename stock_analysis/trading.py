@@ -1144,10 +1144,15 @@ class TradeManager:
                 "msg": "本地与客户端持仓一致" if not diff else f"发现 {len(diff)} 处差异，请核对后决定是否重新导入"}
 
     # ---------- 止损监控（仅提醒） ----------
-    def start_monitor(self, alert_fn):
+    def start_monitor(self, alert_fn, clear_fn=None):
         """启动止损监控线程（幂等：已有线程不重复启动）。
 
         审计 C14：配置在此处才从库里加载，保证 import 期不碰数据库。
+
+        参数:
+            alert_fn: 推送预警回调（engine.push）。
+            clear_fn: 平仓清理回调（engine.clear_alerts_for_closed_positions），
+                每轮把「不再持有的券」的历史止损预警从预警流移除；None=不清理。
         """
         self._ensure_config()
         with self._monitor_lock:
@@ -1155,7 +1160,7 @@ class TradeManager:
                 return False
             self._monitor_stop_event.clear()
             self._monitor_thread = threading.Thread(
-                target=self._monitor_loop, args=(alert_fn,), daemon=True,
+                target=self._monitor_loop, args=(alert_fn, clear_fn), daemon=True,
                 name="trade-stoploss-monitor")
             self._monitor_thread.start()
         return True
@@ -1172,7 +1177,7 @@ class TradeManager:
             self._monitor_thread = None
         return stopped
 
-    def _monitor_loop(self, alert_fn):
+    def _monitor_loop(self, alert_fn, clear_fn=None):
         while not self._monitor_stop_event.is_set():
             try:
                 if self.stoploss_enabled and store.is_trading_time():
@@ -1180,6 +1185,18 @@ class TradeManager:
                     # 更糟的是让用户以为真实持仓已被监控
                     positions = _conn().execute(
                         "SELECT code,name,cost,num FROM trade_position WHERE mode='live' AND num>0").fetchall()
+                    # 平仓校验（2026-12-01 用户报告「持仓为0还提示止损」）：
+                    # trade_position 是导入快照，卖出后可能滞后；以 em_position
+                    # （客户端 1 分钟自动同步）为实际持仓权威，过滤已卖出的券。
+                    # live_held_codes 返回 None=同步不新鲜/从未跑，此时不改数据不误清。
+                    held = None
+                    try:
+                        from . import em_sync
+                        held = em_sync.live_held_codes()
+                    except Exception as exc:
+                        log.debug("平仓校验读取实际持仓失败（本轮按 trade_position 处理）：%s", exc)
+                    if positions and held is not None:
+                        positions = [p for p in positions if str(p[0]) in held]
                     if positions:
                         comp = fetch_comparison().set_index("code")
                         for code, name, cost, num in positions:
@@ -1198,6 +1215,13 @@ class TradeManager:
                                          f"已达止损线-{self.stoploss_pct:.1f}%"
                                          f"（持仓{num}张，仅提醒，请手动决策）",
                                          datetime.now().strftime("%Y-%m-%d"))
+                    # 已卖出的券：把它残留的历史止损预警从预警流/库/去重表清掉，
+                    # 顶部止损条带随之消失。held 为空集（确实清仓）也要执行。
+                    if clear_fn is not None and held is not None:
+                        try:
+                            clear_fn(held)
+                        except Exception as exc:
+                            log.debug("平仓止损预警清理失败（忽略）：%s", exc)
                 self.monitor_error = None
             except Exception:
                 self.monitor_error = traceback.format_exc(limit=2)

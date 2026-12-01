@@ -66,7 +66,8 @@ def start_background_services() -> None:
         from stock_analysis import em_sync
         em_sync.start_position_auto_sync()
         engine.start()
-        trade_manager.start_monitor(engine.push)
+        # 传入平仓清理回调：已卖出转债的历史止损预警自动从预警流移除（2026-12-01）
+        trade_manager.start_monitor(engine.push, engine.clear_alerts_for_closed_positions)
         fusion_paper_engine.paper_engine.start()
         log.info("后台服务已启动：含融合策略模拟信号扫描引擎")
     except Exception:

@@ -56,6 +56,52 @@ def test_scan_bond_includes_rebound_alert_during_trading(monkeypatch):
     assert any(item[2] == "15分钟反弹过前开" for item in found)
 
 
+def test_clear_alerts_for_closed_positions_only_touches_stoploss():
+    """平仓清理（2026-12-01 用户报告）：已卖出的券止损预警三层移除，其余不误删。"""
+    from stock_analysis import alerts
+    engine = alerts.AlertEngine()
+    # 两只券的止损 + 一只券的非止损预警
+    engine.push("118062", "天准转债", "止损提醒", "亏-6.44%", "2026-12-01")
+    engine.push("127053", "豪美转债", "止损提醒", "亏-18.27%", "2026-12-01")
+    engine.push("118062", "天准转债", "放量突破", "突破信号", "2026-12-01")
+    # 实际只持有 127053 → 118062 的止损应被清掉，非止损类保留
+    removed = engine.clear_alerts_for_closed_positions({"127053"})
+    assert removed == 1
+    kinds = {(r["code"], r["kind"]) for r in engine.alerts}
+    assert ("118062", "止损提醒") not in kinds
+    assert ("127053", "止损提醒") in kinds
+    assert ("118062", "放量突破") in kinds          # 与持仓无关的预警绝不误删
+    conn = engine._persist_db()
+    assert conn.execute("SELECT COUNT(*) FROM recent_alert WHERE code='118062' "
+                        "AND kind LIKE '%止损%'").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM recent_alert WHERE code='118062' "
+                        "AND kind='放量突破'").fetchone()[0] == 1
+    # 去重表同步清理：日后重新买入可再次提醒
+    assert not any(k[0] == "118062" and "止损" in k[1] for k in engine._seen)
+
+
+def test_live_held_codes_freshness_gate():
+    """em_sync.live_held_codes：新鲜返回在持集合；过旧/无数据返回 None（绝不误判清仓）。"""
+    from datetime import datetime, timedelta
+    from stock_analysis import em_sync
+    em_sync.reset_incremental()
+    conn = em_sync._conn()
+    with conn:
+        conn.execute("DELETE FROM em_position")
+        assert em_sync.live_held_codes() is None          # 空表=从未同步
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        old = (datetime.now() - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute("INSERT OR REPLACE INTO em_position(code,name,num,updated_at)"
+                     " VALUES ('127053','豪美转债',60,?)", (now,))
+        conn.execute("INSERT OR REPLACE INTO em_position(code,name,num,updated_at)"
+                     " VALUES ('118062','天准转债',0,?)", (now,))
+        assert em_sync.live_held_codes() == {"127053"}    # num=0 不算在持
+        conn.execute("UPDATE em_position SET updated_at=?", (old,))
+        assert em_sync.live_held_codes() is None          # 过旧=不可判定
+        with conn:
+            conn.execute("DELETE FROM em_position")
+
+
 def test_alert_retention_config_roundtrip_and_validation():
     """预警保留时长可配置：档位校验、落库读回、非法值拒绝（复原默认）。"""
     import pytest
