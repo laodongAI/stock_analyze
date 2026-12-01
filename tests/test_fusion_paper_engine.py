@@ -423,6 +423,43 @@ def test_manual_paper_stop_loss_triggers_and_sells_on_next_bar(monkeypatch):
     assert stop_fill["price"] < 98
 
 
+def test_manual_paper_stop_loss_partial_fill_stays_triggered_until_complete(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-stop-partial", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    order = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now + timedelta(hours=1)).isoformat(), stop_price=98,
+    )
+    first, second, third = [now - timedelta(minutes=n) for n in (3, 2, 1)]
+    def bar(ts, op, hi, lo, close, volume):
+        return {"datetime":ts.replace(tzinfo=None),"open":op,"high":hi,"low":lo,
+                "close":close,"volume":volume,"volume_source":"eastmoney_push2his",
+                "volume_unit":"手","volume_mode":"per_bar","volume_period":"15"}
+    bars = pd.DataFrame([
+        bar(first,99.5,100,99,99.8,1000),
+        bar(second,97,98,96,96.5,100),
+    ])
+    monkeypatch.setattr(manual_paper.store,"load_minute",lambda *args: bars)
+    first_result=manual_paper.match_pending(account["account_id"],"15",0.05)
+    stop=conn.execute("SELECT status,filled_quantity FROM fusion_manual_stop").fetchone()
+    assert first_result["stop_filled_count"] == 1
+    assert tuple(stop) == ("triggered",50)
+    with pytest.raises(ValueError,match="保护止损已触发"):
+        manual_paper.create_order(
+            account["account_id"],"123456","SELL",96,50,
+            now.isoformat(),(now+timedelta(hours=1)).isoformat(),
+        )
+    bars = pd.concat([bars,pd.DataFrame([bar(third,96,97,95,95.5,1000)])],ignore_index=True)
+    second_result=manual_paper.match_pending(account["account_id"],"15",0.05)
+    stop=conn.execute("SELECT status,filled_quantity FROM fusion_manual_stop").fetchone()
+    assert second_result["stop_filled_count"] == 1
+    assert tuple(stop) == ("filled",100)
+    assert fusion_live.get_manual_paper_account(account["account_id"])["positions"] == []
+
+
 def test_manual_paper_match_uses_only_next_local_bar_and_volume_gate(monkeypatch):
     from zoneinfo import ZoneInfo
     conn = _install_memory_db(monkeypatch)
