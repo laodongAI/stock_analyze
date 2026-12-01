@@ -91,6 +91,40 @@ CREATE TABLE IF NOT EXISTS fusion_paper_degradation_alert (
   evaluated_at TEXT NOT NULL,
   UNIQUE(strategy_id,strategy_version,market_regime,variant_key,code,window_end,metric)
 );
+CREATE TABLE IF NOT EXISTS fusion_manual_account (
+  account_id TEXT PRIMARY KEY, account_name TEXT NOT NULL UNIQUE,
+  initial_cash REAL NOT NULL, available_cash REAL NOT NULL,
+  frozen_cash REAL NOT NULL DEFAULT 0, realized_pnl REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fusion_manual_position (
+  position_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, code TEXT NOT NULL,
+  quantity INTEGER NOT NULL, average_cost REAL NOT NULL, entry_fee REAL NOT NULL DEFAULT 0,
+  last_price REAL NOT NULL, realized_pnl REAL NOT NULL DEFAULT 0,
+  opened_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  UNIQUE(account_id,code),
+  FOREIGN KEY(account_id) REFERENCES fusion_manual_account(account_id)
+);
+CREATE TABLE IF NOT EXISTS fusion_manual_order (
+  order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, code TEXT NOT NULL,
+  side TEXT NOT NULL, order_type TEXT NOT NULL DEFAULT 'LIMIT',
+  limit_price REAL NOT NULL, requested_quantity INTEGER NOT NULL,
+  filled_quantity INTEGER NOT NULL DEFAULT 0, reserved_cash REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending', signal_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  FOREIGN KEY(account_id) REFERENCES fusion_manual_account(account_id)
+);
+CREATE INDEX IF NOT EXISTS idx_fusion_manual_order_status
+  ON fusion_manual_order(status,signal_at);
+CREATE TABLE IF NOT EXISTS fusion_manual_fill (
+  fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, bar_at TEXT NOT NULL,
+  price REAL NOT NULL, quantity INTEGER NOT NULL, fee REAL NOT NULL DEFAULT 0,
+  slippage REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+  UNIQUE(order_id,bar_at),
+  FOREIGN KEY(order_id) REFERENCES fusion_manual_order(order_id)
+);
 """
 
 
@@ -973,3 +1007,86 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
             "status": new_status, "fill_quantity": quantity,
             "filled_quantity": filled, "remaining_quantity": int(requested)-filled,
             "effective_price": round(effective_price, 6), "fee": fee}
+
+
+def create_manual_paper_account(account_name: str, initial_cash: float = 1_000_000) -> dict:
+    """创建独立手动模拟账户；与策略模拟账本完全隔离。"""
+    ensure_schema()
+    name = str(account_name or "").strip()
+    if not name or len(name) > 40:
+        raise ValueError("账户名称不能为空且不能超过40个字符")
+    cash = _finite(initial_cash, "初始资金", 1000)
+    if cash > 100_000_000:
+        raise ValueError("初始资金不能超过1亿元")
+    now = datetime.now(timezone.utc).isoformat()
+    account_id = uuid.uuid4().hex
+    conn = store.connect()
+    try:
+        conn.execute(
+            """INSERT INTO fusion_manual_account
+               (account_id,account_name,initial_cash,available_cash,frozen_cash,
+                realized_pnl,status,created_at,updated_at)
+               VALUES (?,?,?,?,0,0,'active',?,?)""",
+            (account_id,name,cash,cash,now,now),
+        )
+        conn.commit()
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        raise ValueError("模拟账户名称已存在") from exc
+    return {"account_id":account_id,"account_name":name,"initial_cash":cash,
+            "available_cash":cash,"frozen_cash":0.0,"realized_pnl":0.0,
+            "market_value":0.0,"unrealized_pnl":0.0,"equity":cash,
+            "status":"active","created_at":now}
+
+
+def list_manual_paper_accounts() -> dict:
+    """列出手动模拟账户及资金/持仓权益快照。"""
+    ensure_schema()
+    conn = store.connect()
+    accounts = conn.execute(
+        """SELECT account_id,account_name,initial_cash,available_cash,frozen_cash,
+                  realized_pnl,status,created_at,updated_at
+           FROM fusion_manual_account ORDER BY created_at"""
+    ).fetchall()
+    result = []
+    for row in accounts:
+        positions = conn.execute(
+            """SELECT code,quantity,average_cost,last_price,entry_fee,realized_pnl
+               FROM fusion_manual_position WHERE account_id=? AND quantity>0""",
+            (row[0],),
+        ).fetchall()
+        market_value = sum(int(p[1]) * float(p[3]) for p in positions)
+        unrealized = sum(
+            (float(p[3])-float(p[2]))*int(p[1])-float(p[4]) for p in positions
+        )
+        result.append({
+            "account_id":row[0],"account_name":row[1],"initial_cash":float(row[2]),
+            "available_cash":float(row[3]),"frozen_cash":float(row[4]),
+            "realized_pnl":round(float(row[5]),2),"status":row[6],
+            "market_value":round(market_value,2),"unrealized_pnl":round(unrealized,2),
+            "equity":round(float(row[3])+float(row[4])+market_value,2),
+            "position_count":len(positions),"created_at":row[7],"updated_at":row[8],
+        })
+    return {"accounts":result}
+
+
+def get_manual_paper_account(account_id: str) -> dict:
+    """读取单个手动模拟账户和明细持仓；不存在时明确报错。"""
+    ensure_schema()
+    account = next((a for a in list_manual_paper_accounts()["accounts"]
+                    if a["account_id"] == str(account_id)), None)
+    if not account:
+        raise ValueError("手动模拟账户不存在")
+    rows = store.connect().execute(
+        """SELECT position_id,code,quantity,average_cost,last_price,entry_fee,
+                  realized_pnl,opened_at,updated_at
+           FROM fusion_manual_position WHERE account_id=? AND quantity>0
+           ORDER BY updated_at DESC""",
+        (account_id,),
+    ).fetchall()
+    account["positions"] = [
+        dict(zip(("position_id","code","quantity","average_cost","last_price",
+                  "entry_fee","realized_pnl","opened_at","updated_at"),r))
+        for r in rows
+    ]
+    return account
