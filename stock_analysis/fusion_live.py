@@ -508,6 +508,30 @@ def close_paper_position(position_id: str, occurred_at: str, price: float,
             "exit_price": round(average_exit_price, 6), "quantity": quantity}
 
 
+def list_paper_orders(strategy_id: str | None = None, limit: int = 200) -> dict:
+    """查询模拟委托生命周期，供模拟操盘台展示待成交、部分成交、完成和过期委托。"""
+    ensure_schema()
+    limit = max(1, min(int(limit), 500))
+    sql = (
+        "SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,"
+        "side,signal_at,expires_at,requested_quantity,filled_quantity,status,position_id,"
+        "created_at,updated_at FROM fusion_paper_order"
+    )
+    args: list = []
+    if strategy_id:
+        sql += " WHERE strategy_id=?"
+        args.append(strategy_id)
+    sql += " ORDER BY created_at DESC LIMIT ?"
+    args.append(limit)
+    rows = store.connect().execute(sql, args).fetchall()
+    fields = (
+        "order_id","strategy_id","strategy_version","code","market_regime","variant_key",
+        "side","signal_at","expires_at","requested_quantity","filled_quantity","status",
+        "position_id","created_at","updated_at"
+    )
+    return {"orders": [dict(zip(fields, row)) for row in rows]}
+
+
 def list_paper_positions(strategy_id: str | None = None) -> dict:
     ensure_schema()
     sql = ("SELECT position_id,strategy_id,strategy_version,code,market_regime,variant_key,"
