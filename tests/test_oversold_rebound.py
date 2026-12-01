@@ -96,3 +96,15 @@ def test_walk_forward_keeps_rules_frozen_and_returns_three_folds():
     assert result["validation"]["completed_folds"] == 3
     assert result["validation"]["method"] == "frozen_rule_rolling_out_of_sample"
     assert len(result["folds"]) == 3
+
+
+from stock_analysis.oversold_rebound import run_oversold_rebound_backtest
+
+
+def test_single_bond_backtest_exposes_daily_marked_to_market_returns():
+    result = run_oversold_rebound_backtest(_bars(220), _index(), "123456", cash=100000)
+    curve = result["daily_curve"]
+    assert curve
+    assert all({"date", "equity", "daily_pnl", "daily_return"} <= set(row) for row in curve)
+    assert curve[0]["equity"] == pytest.approx(100000 + curve[0]["daily_pnl"])
+    assert all(np.isfinite(row["daily_return"]) for row in curve)
