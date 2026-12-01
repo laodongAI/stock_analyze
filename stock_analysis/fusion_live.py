@@ -139,6 +139,9 @@ def ensure_schema() -> None:
         conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN signal_key TEXT")
     if "side" not in columns:
         conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN side TEXT NOT NULL DEFAULT 'BUY'")
+    manual_order_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_order)")}
+    if "reserved_quantity" not in manual_order_columns:
+        conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN reserved_quantity INTEGER NOT NULL DEFAULT 0")
     position_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_position)")}
     if "exit_quantity" not in position_columns:
         conn.execute("ALTER TABLE fusion_paper_position ADD COLUMN exit_quantity INTEGER NOT NULL DEFAULT 0")
