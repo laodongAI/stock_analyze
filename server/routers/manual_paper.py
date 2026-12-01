@@ -1,0 +1,58 @@
+# -*- coding: utf-8 -*-
+"""手动模拟交易委托API。"""
+from fastapi import APIRouter, Body, Query
+from ..responses import err
+from ..helpers import code_error
+from stock_analysis import manual_paper
+from stock_analysis.log import get_logger
+
+bp=APIRouter()
+log=get_logger("api.manual_paper")
+
+
+@bp.get("/api/strategy/fusion/manual/orders")
+def manual_orders(account_id: str | None = None, limit: int = Query(default=200,ge=1,le=500)):
+    try: return manual_paper.list_orders(account_id,limit)
+    except Exception:
+        log.exception("手动模拟委托查询失败")
+        return err("手动模拟委托查询失败，详情见服务端日志",500)
+
+
+@bp.post("/api/strategy/fusion/manual/orders")
+def manual_order_create(body: dict = Body(...)):
+    try:
+        code=str(body.get("code","")).strip()
+        message=code_error(code)
+        if message: return err(message)
+        return manual_paper.create_order(
+            str(body.get("account_id","")),code,str(body.get("side","")),
+            body.get("limit_price"),body.get("quantity"),
+            str(body.get("signal_at","")),str(body.get("expires_at","")),
+            str(body.get("reason","")))
+    except (TypeError,ValueError) as exc: return err(str(exc))
+    except Exception:
+        log.exception("手动模拟委托创建失败")
+        return err("手动模拟委托创建失败，详情见服务端日志",500)
+
+
+@bp.post("/api/strategy/fusion/manual/orders/{order_id}/cancel")
+def manual_order_cancel(order_id: str):
+    try: return manual_paper.cancel_order(order_id)
+    except ValueError as exc: return err(str(exc))
+    except Exception:
+        log.exception("手动模拟委托撤销失败 order_id=%s",order_id)
+        return err("手动模拟委托撤销失败，详情见服务端日志",500)
+
+
+@bp.post("/api/strategy/fusion/manual/orders/match")
+def manual_order_match(body: dict = Body(default={})):
+    """使用服务端本地分钟Bar撮合，不接受客户端伪造OHLC数据。"""
+    try:
+        return manual_paper.match_pending(
+            str(body.get("account_id") or "") or None,
+            str(body.get("period","15")),
+            float(body.get("max_participation",0.05)))
+    except (TypeError,ValueError) as exc: return err(str(exc))
+    except Exception:
+        log.exception("手动模拟委托撮合失败")
+        return err("手动模拟委托撮合失败，详情见服务端日志",500)
