@@ -337,9 +337,10 @@ def test_manual_paper_buy_order_reserves_and_cancel_releases_cash(monkeypatch):
 
 
 def test_manual_paper_match_uses_only_next_local_bar_and_volume_gate(monkeypatch):
+    from zoneinfo import ZoneInfo
     conn = _install_memory_db(monkeypatch)
     account = fusion_live.create_manual_paper_account("manual-match", 100000)
-    now = datetime.now().astimezone()
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
     signal_at = now - timedelta(minutes=3)
     expiry = now + timedelta(hours=1)
     order = manual_paper.create_order(
