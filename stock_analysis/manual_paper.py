@@ -29,7 +29,17 @@ def list_orders(account_id: str | None = None, limit: int = 200) -> dict:
     fields = ("order_id","account_id","code","side","order_type","limit_price",
               "requested_quantity","filled_quantity","reserved_cash","reserved_quantity",
               "stop_price","risk_amount","risk_pct","status","signal_at","expires_at","reason","created_at","updated_at")
-    return {"orders":[dict(zip(fields,row)) for row in rows]}
+    orders=[dict(zip(fields,row)) for row in rows]
+    for order in orders:
+        stop=store.connect().execute(
+            "SELECT status,requested_quantity,filled_quantity,triggered_at FROM fusion_manual_stop WHERE parent_order_id=?",
+            (order["order_id"],),
+        ).fetchone()
+        order["stop_status"]=stop[0] if stop else ("waiting_buy_fill" if order["stop_price"] is not None else None)
+        order["stop_requested_quantity"]=int(stop[1]) if stop else 0
+        order["stop_filled_quantity"]=int(stop[2]) if stop else 0
+        order["stop_triggered_at"]=stop[3] if stop else None
+    return {"orders":orders}
 
 
 def _buy_risk_assessment(conn, account_id: str, limit_price: float,
@@ -407,4 +417,15 @@ def list_fills(account_id: str | None = None, limit: int = 200) -> dict:
     rows=store.connect().execute(sql,args).fetchall()
     fields=("fill_id","order_id","account_id","code","side","bar_at","price",
             "quantity","fee","slippage","created_at")
-    return {"fills":[dict(zip(fields,row)) for row in rows]}
+    result=[dict(zip(fields,row)) for row in rows]
+    stop_sql="""SELECT sf.fill_id,s.parent_order_id,s.account_id,s.code,'SELL',
+                       sf.bar_at,sf.price,sf.quantity,sf.fee,sf.slippage,sf.created_at
+                FROM fusion_manual_stop_fill sf
+                JOIN fusion_manual_stop s ON s.stop_id=sf.stop_id"""
+    stop_args=[]
+    if account_id:
+        stop_sql+=" WHERE s.account_id=?"; stop_args.append(account_id)
+    for row in store.connect().execute(stop_sql,stop_args).fetchall():
+        item=dict(zip(fields,row)); item["stop_loss"]=True; result.append(item)
+    result.sort(key=lambda item:item["bar_at"],reverse=True)
+    return {"fills":result[:limit]}
