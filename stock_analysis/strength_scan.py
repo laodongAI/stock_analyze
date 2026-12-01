@@ -193,7 +193,7 @@ def data_readiness() -> dict:
     """读取本地覆盖率；不抓取网络、不装载全历史。"""
     conn = store.connect()
     universe = conn.execute(
-        "SELECT COUNT(*), COUNT(stock_code) FROM universe WHERE stock_code IS NOT NULL AND stock_code!=''"
+        "SELECT COUNT(*), SUM(CASE WHEN stock_code IS NOT NULL AND stock_code!='' THEN 1 ELSE 0 END) FROM universe"
     ).fetchone()
     active_profiles = conn.execute(
         "SELECT COUNT(*), SUM(CASE WHEN stock_code IS NOT NULL AND stock_code!='' THEN 1 ELSE 0 END) "
@@ -368,6 +368,9 @@ def scan_local_strength(top_n: int = 10, as_of: str | None = None) -> dict:
         if not bars.empty:
             bars["datetime"] = pd.to_datetime(bars["datetime"])
             bars = bars[bars["datetime"].dt.date <= target].reset_index(drop=True)
+            # 审计快照严格截断在信号确认时刻，后续Bar只允许进入结果评价数据集。
+            cutoff = pd.Timestamp(datetime.combine(target, datetime.strptime("09:45", "%H:%M").time()))
+            bars = bars[bars["datetime"] <= cutoff].reset_index(drop=True)
         stock_bars = _load_bars("stock", stock_code, SOURCE_WINDOW_15M) if stock_code else pd.DataFrame()
         if stock_bars is None:
             stock_bars = pd.DataFrame()
@@ -375,6 +378,8 @@ def scan_local_strength(top_n: int = 10, as_of: str | None = None) -> dict:
         if not stock_bars.empty:
             stock_bars["datetime"] = pd.to_datetime(stock_bars["datetime"])
             stock_bars = stock_bars[stock_bars["datetime"].dt.date <= target].reset_index(drop=True)
+            cutoff = pd.Timestamp(datetime.combine(target, datetime.strptime("09:45", "%H:%M").time()))
+            stock_bars = stock_bars[stock_bars["datetime"] <= cutoff].reset_index(drop=True)
         source_data = {
             "bond_15m": _frame_records(bars),
             "stock_15m": _frame_records(stock_bars),
