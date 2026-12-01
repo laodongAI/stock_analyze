@@ -1,0 +1,196 @@
+# -*- coding: utf-8 -*-
+"""独立手动模拟账户的委托、冻结资金和本地Bar撮合。"""
+from __future__ import annotations
+import uuid
+from datetime import datetime, timezone
+import pandas as pd
+
+from . import store
+from .fusion_live import ensure_schema, _finite
+
+
+def _aware(value):
+    stamp = pd.Timestamp(value)
+    return stamp.tz_localize("Asia/Shanghai") if stamp.tzinfo is None else stamp
+
+
+def list_orders(account_id: str | None = None, limit: int = 200) -> dict:
+    ensure_schema()
+    limit = max(1, min(int(limit), 500))
+    sql = """SELECT order_id,account_id,code,side,order_type,limit_price,
+                    requested_quantity,filled_quantity,reserved_cash,reserved_quantity,
+                    status,signal_at,expires_at,reason,created_at,updated_at
+             FROM fusion_manual_order"""
+    args = []
+    if account_id:
+        sql += " WHERE account_id=?"; args.append(account_id)
+    rows = store.connect().execute(sql+" ORDER BY created_at DESC LIMIT ?",args+[limit]).fetchall()
+    fields = ("order_id","account_id","code","side","order_type","limit_price",
+              "requested_quantity","filled_quantity","reserved_cash","reserved_quantity",
+              "status","signal_at","expires_at","reason","created_at","updated_at")
+    return {"orders":[dict(zip(fields,row)) for row in rows]}
+
+
+def create_order(account_id: str, code: str, side: str, limit_price: float,
+                 quantity: int, signal_at: str, expires_at: str, reason: str = "") -> dict:
+    ensure_schema()
+    code,side=str(code).strip(),str(side).upper().strip()
+    if not code.isdigit() or len(code)!=6: raise ValueError("转债代码必须是6位数字")
+    if side not in ("BUY","SELL"): raise ValueError("委托方向仅支持BUY/SELL")
+    price=_finite(limit_price,"委托价格",0.01); qty=int(quantity)
+    if qty<10 or qty%10: raise ValueError("委托数量必须是10张的整数倍")
+    signal_ts,expiry_ts=_aware(signal_at),_aware(expires_at)
+    if expiry_ts<=signal_ts: raise ValueError("委托失效时间必须晚于信号时间")
+    now=datetime.now(timezone.utc).isoformat(); oid=uuid.uuid4().hex
+    reserve=price*qty*1.001 if side=="BUY" else 0.0
+    conn=store.connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        account=conn.execute("SELECT available_cash,status FROM fusion_manual_account WHERE account_id=?",(account_id,)).fetchone()
+        if not account or account[1]!="active": raise ValueError("模拟账户不存在或已停用")
+        reserve_qty=0
+        if side=="BUY":
+            if float(account[0])+1e-8<reserve: raise ValueError("可用资金不足")
+            conn.execute("UPDATE fusion_manual_account SET available_cash=available_cash-?,frozen_cash=frozen_cash+?,updated_at=? WHERE account_id=?",(reserve,reserve,now,account_id))
+        else:
+            pos=conn.execute("SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code=?",(account_id,code)).fetchone()
+            held=int(pos[0]) if pos else 0
+            pending=conn.execute("""SELECT COALESCE(SUM(reserved_quantity),0) FROM fusion_manual_order
+                WHERE account_id=? AND code=? AND side='SELL' AND status IN ('pending','partial')""",(account_id,code)).fetchone()[0]
+            if qty>held-int(pending or 0): raise ValueError("可卖持仓不足（已扣除其他卖单冻结数量）")
+            reserve_qty=qty
+        conn.execute("""INSERT INTO fusion_manual_order
+          (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
+           filled_quantity,reserved_cash,reserved_quantity,status,signal_at,expires_at,
+           reason,created_at,updated_at)
+          VALUES (?,?,?,?, 'LIMIT',?,?,0,?,?, 'pending',?,?,?,?,?)""",
+          (oid,account_id,code,side,price,qty,reserve,reserve_qty,signal_ts.isoformat(),
+           expiry_ts.isoformat(),str(reason or "")[:240],now,now))
+        conn.commit()
+    except Exception:
+        conn.rollback(); raise
+    return {"order_id":oid,"account_id":account_id,"code":code,"side":side,
+            "status":"pending","requested_quantity":qty,"reserved_cash":round(reserve,2),
+            "reserved_quantity":reserve_qty}
+
+
+def cancel_order(order_id: str) -> dict:
+    ensure_schema(); conn=store.connect(); now=datetime.now(timezone.utc).isoformat()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row=conn.execute("SELECT account_id,reserved_cash,reserved_quantity,status FROM fusion_manual_order WHERE order_id=?",(order_id,)).fetchone()
+        if not row: raise ValueError("模拟委托不存在")
+        aid,reserve,reserve_qty,status=row
+        if status not in ("pending","partial"): raise ValueError("只有待处理或部分成交委托可以撤销")
+        if float(reserve or 0)>0:
+            conn.execute("""UPDATE fusion_manual_account SET available_cash=available_cash+?,
+                frozen_cash=MAX(0,frozen_cash-?),updated_at=? WHERE account_id=?""",(reserve,reserve,now,aid))
+        conn.execute("UPDATE fusion_manual_order SET reserved_cash=0,reserved_quantity=0,status='cancelled',updated_at=? WHERE order_id=?",(now,order_id))
+        conn.commit()
+    except Exception:
+        conn.rollback(); raise
+    return {"order_id":order_id,"status":"cancelled","released_cash":round(float(reserve or 0),2),
+            "released_quantity":int(reserve_qty or 0)}
+
+
+def match_pending(account_id: str | None = None, period: str = "15",
+                  max_participation: float = 0.05) -> dict:
+    """只从本地沉淀Bar撮合；不接受前端传入行情，严格禁止信号Bar成交。"""
+    ensure_schema()
+    if period not in ("1","5","15"): raise ValueError("撮合周期仅支持1/5/15分钟")
+    participation=_finite(max_participation,"成交量参与率",0.0001)
+    if participation>0.2: raise ValueError("成交量参与率不能超过20%")
+    conn=store.connect()
+    sql="""SELECT order_id,account_id,code,side,limit_price,requested_quantity,
+        filled_quantity,reserved_cash,reserved_quantity,signal_at,expires_at
+        FROM fusion_manual_order WHERE status IN ('pending','partial')"""
+    args=[]
+    if account_id: sql+=" AND account_id=?"; args.append(account_id)
+    orders=conn.execute(sql+" ORDER BY signal_at",args).fetchall()
+    fills=[]; no_fill=[]; expired=[]
+    for row in orders:
+        oid,aid,code,side,limit,requested,filled,reserve,reserve_qty,signal_at,expires_at=row
+        signal_ts,expiry_ts=_aware(signal_at),_aware(expires_at)
+        if pd.Timestamp.now(tz="UTC")>expiry_ts.tz_convert("UTC"):
+            cancel_order(oid)
+            conn.execute("UPDATE fusion_manual_order SET status='expired' WHERE order_id=?",(oid,)); conn.commit()
+            expired.append(oid); continue
+        bars=store.load_minute("bond",str(code),period)
+        if bars is None or bars.empty:
+            no_fill.append({"order_id":oid,"reason":"本地没有可用分钟Bar"}); continue
+        times=pd.to_datetime(bars["datetime"])
+        if times.dt.tz is None: times=times.dt.tz_localize("Asia/Shanghai")
+        last=conn.execute("SELECT MAX(bar_at) FROM fusion_manual_fill WHERE order_id=?",(oid,)).fetchone()[0]
+        cursor=_aware(last) if last else signal_ts
+        mask=(times>cursor)&(times<=expiry_ts)
+        remaining=int(requested)-int(filled)
+        for idx,bar in bars.loc[mask].iterrows():
+            bar_ts=_aware(bar["datetime"])
+            if bar_ts<=signal_ts: continue
+            metadata={k:bar.get(k) for k in ("volume_source","volume_unit","volume_mode","volume_period")}
+            trusted=store.validate_minute_volume_metadata(metadata,period)
+            if not trusted.get("trusted"):
+                no_fill.append({"order_id":oid,"bar_at":bar_ts.isoformat(),"reason":trusted.get("reason","成交量口径不可信")}); continue
+            volume=_finite(bar.get("volume"),"Bar成交量")
+            cap=int(volume*participation)*10
+            qty=min(remaining,cap)//10*10
+            if qty<10: continue
+            op,hi,lo=float(bar["open"]),float(bar["high"]),float(bar["low"])
+            if side=="BUY":
+                if lo>float(limit): continue
+                px=min(op,float(limit))
+            else:
+                if hi<float(limit): continue
+                px=max(op,float(limit))
+            gross=px*qty; fee=gross*0.0005; now=datetime.now(timezone.utc).isoformat()
+            fill_id=uuid.uuid4().hex
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                current=conn.execute("SELECT filled_quantity,reserved_cash,reserved_quantity,status FROM fusion_manual_order WHERE order_id=?",(oid,)).fetchone()
+                if not current or current[3] not in ("pending","partial"): conn.rollback(); break
+                old_filled,old_reserve,old_res_qty,_=current
+                left=int(requested)-int(old_filled); qty=min(qty,left)//10*10
+                if qty<10: conn.rollback(); break
+                gross=px*qty; fee=gross*0.0005
+                if side=="BUY":
+                    reserve_part=float(old_reserve)*qty/max(left,1); actual=gross+fee
+                    if actual>reserve_part+0.02:
+                        conn.rollback(); no_fill.append({"order_id":oid,"bar_at":bar_ts.isoformat(),"reason":"冻结资金不足以覆盖成交"}); break
+                    conn.execute("""UPDATE fusion_manual_account SET frozen_cash=MAX(0,frozen_cash-?),
+                        available_cash=available_cash+?-?,updated_at=? WHERE account_id=?""",(reserve_part,reserve_part,actual,now,aid))
+                    pos=conn.execute("SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position WHERE account_id=? AND code=?",(aid,code)).fetchone()
+                    if pos:
+                        pid,pqty,avg,old_fee=pos; new_qty=int(pqty)+qty
+                        new_avg=(float(avg)*int(pqty)+px*qty)/new_qty
+                        conn.execute("UPDATE fusion_manual_position SET quantity=?,average_cost=?,entry_fee=entry_fee+?,last_price=?,updated_at=? WHERE position_id=?",(new_qty,new_avg,fee,px,now,pid))
+                    else:
+                        pid=uuid.uuid4().hex
+                        conn.execute("""INSERT INTO fusion_manual_position
+                            (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,realized_pnl,opened_at,updated_at)
+                            VALUES (?,?,?,?,?,?,?,0,?,?)""",(pid,aid,code,qty,px,fee,px,bar_ts.isoformat(),now))
+                else:
+                    pos=conn.execute("SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position WHERE account_id=? AND code=?",(aid,code)).fetchone()
+                    if not pos or int(pos[1])<qty:
+                        conn.rollback(); no_fill.append({"order_id":oid,"reason":"持仓不足，拒绝卖出成交"}); break
+                    pid,pqty,avg,entry_fee=pos; allocated=float(entry_fee)*qty/int(pqty)
+                    pnl=gross-fee-float(avg)*qty-allocated
+                    conn.execute("UPDATE fusion_manual_position SET quantity=quantity-?,entry_fee=entry_fee-?,last_price=?,realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?",(qty,allocated,px,pnl,now,pid))
+                    conn.execute("UPDATE fusion_manual_account SET available_cash=available_cash+?,realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?",(gross-fee,pnl,now,aid))
+                conn.execute("""INSERT INTO fusion_manual_fill
+                    (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
+                    VALUES (?,?,?,?,?,?,0,?)""",(fill_id,oid,bar_ts.isoformat(),px,qty,fee,now))
+                new_filled=int(old_filled)+qty
+                new_reserve=max(0.0,float(old_reserve)-(reserve_part if side=="BUY" else 0.0))
+                new_res_qty=max(0,int(old_res_qty)-(qty if side=="SELL" else 0))
+                status="filled" if new_filled>=int(requested) else "partial"
+                conn.execute("""UPDATE fusion_manual_order SET filled_quantity=?,reserved_cash=?,
+                    reserved_quantity=?,status=?,updated_at=? WHERE order_id=?""",(new_filled,new_reserve,new_res_qty,status,now,oid))
+                conn.commit()
+                fills.append({"order_id":oid,"fill_id":fill_id,"code":code,"side":side,
+                    "bar_at":bar_ts.isoformat(),"price":px,"quantity":qty,"fee":fee})
+                remaining=int(requested)-new_filled
+                if remaining<=0: break
+            except Exception:
+                conn.rollback(); raise
+    return {"fills":fills,"no_fill":no_fill,"expired":expired,
+            "filled_count":len(fills),"expired_count":len(expired)}
