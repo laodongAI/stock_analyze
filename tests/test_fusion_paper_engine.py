@@ -289,3 +289,26 @@ def test_list_paper_orders_exposes_order_lifecycle_for_workbench(monkeypatch):
     assert row["filled_quantity"] == 0
     assert row["side"] == "BUY"
     assert conn.execute("SELECT COUNT(*) FROM fusion_paper_order").fetchone()[0] == 1
+
+def test_manual_paper_account_is_isolated_and_reports_equity(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("手动账户A", 200000)
+    assert account["available_cash"] == 200000
+    assert account["equity"] == 200000
+    listed = fusion_live.list_manual_paper_accounts()["accounts"]
+    assert len(listed) == 1
+    assert listed[0]["account_id"] == account["account_id"]
+    assert listed[0]["position_count"] == 0
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_position").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_event").fetchone()[0] == 0
+    detail = fusion_live.get_manual_paper_account(account["account_id"])
+    assert detail["positions"] == []
+
+
+def test_manual_paper_account_rejects_duplicate_name_and_invalid_cash(monkeypatch):
+    _install_memory_db(monkeypatch)
+    fusion_live.create_manual_paper_account("手动账户A", 10000)
+    with pytest.raises(ValueError, match="已存在"):
+        fusion_live.create_manual_paper_account("手动账户A", 10000)
+    with pytest.raises(ValueError, match="初始资金"):
+        fusion_live.create_manual_paper_account("手动账户B", 999)
