@@ -188,6 +188,18 @@ function render(preserveZoom = false) {
     series.push({ name: "均价", type: "line", xAxisIndex: 0, yAxisIndex: 0,
       data: cd.vwap ?? [], showSymbol: false, lineStyle: { width: 1.2, color: "#f5c542" } });
     legendData.push("价格", "均价");
+    // 需求1（2026-12-01）：1分钟分时图增加均线 MA5/MA10/MA20。
+    // 数据来自后端 chart_payload 的全量滚动均线（分时切片已同步截取，日首根有前日预热值）。
+    const minMa = cd.ma ?? {};
+    ([["MA5", minMa.ma5, "#f39c12"],
+      ["MA10", minMa.ma10, "#8e44ad"],
+      ["MA20", minMa.ma20, "#2f81f7"]] as Array<[string, number[] | undefined, string]>)
+      .forEach(([name, data, color]) => {
+        if (!data?.length) return;
+        series.push({ name, type: "line", xAxisIndex: 0, yAxisIndex: 0,
+          data, showSymbol: false, lineStyle: { width: 1, color } });
+        legendData.push(name);
+      });
   } else {
     series.push({ name: "K线", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0, data: cd.ohlc,
       itemStyle: { color: "#e74c3c", color0: "#27ae60",
@@ -401,6 +413,10 @@ function updateData() {
   if (isMin) {
     add("价格", closes);
     add("均价", cd.vwap ?? []);
+    // 需求1：分时图均线随尾部行情同步刷新（未渲染对应系列时 add 自动跳过）
+    add("MA5", cd.ma?.ma5 ?? []);
+    add("MA10", cd.ma?.ma10 ?? []);
+    add("MA20", cd.ma?.ma20 ?? []);
   } else {
     // 只复制外层数组，避免逐根重建 OHLC 元组；新数组引用可触发 ECharts 数据 diff。
     add("K线", cd.ohlc.slice());

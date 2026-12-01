@@ -59,6 +59,11 @@ const OVERLAY_GROUP = "kline-business-overlays";
 const BUSINESS_MARKER_OVERLAY = "bondBusinessMarker";
 let businessMarkerRegistered = false;
 
+// 需求2（2026-12-01 用户确认）：klinecharts 面板只保留 成交量/MACD/KDJ/RSI 四个副图，
+// 主图保留 MA 均线，隐藏全部业务标注（信号、峰谷、支撑/阻力线）。
+// 绘制逻辑整体保留：如需恢复业务标注，把此开关改回 true 即可。
+const SHOW_BUSINESS_OVERLAYS = false;
+
 function ensureBusinessMarkerOverlay() {
   if (businessMarkerRegistered) return;
   registerOverlay({
@@ -221,7 +226,7 @@ function syncVisibleRange(range: VisibleRangePercent) {
   const start = Math.max(0, Math.min(100, range.start));
   const end = Math.max(start, Math.min(100, range.end));
   const visibleCount = Math.max(8, Math.round(bars.length * (end - start) / 100));
-  const width = chartInstance.getSize().width;
+  const width = chartInstance?.getSize()?.width ?? 0;
   if (width > 0) chartInstance.setBarSpace(Math.max(2, Math.min(40, width / visibleCount)));
   const targetIndex = Math.max(0, Math.min(bars.length - 1, Math.round((end / 100) * (bars.length - 1))));
   syncingFromPeer = true;
@@ -236,20 +241,23 @@ function syncCrosshair(timestamp: number | null) {
     return;
   }
   const coordinate = chartInstance.convertToPixel({ timestamp }, { paneId: "candle_pane" });
-  if (!coordinate || !Number.isFinite(coordinate.x)) return;
-  chartInstance.executeAction("onCrosshairChange", { x: coordinate.x, paneId: "candle_pane" });
+  const point = Array.isArray(coordinate) ? coordinate[0] : coordinate;
+  const x = point?.x;
+  if (x == null || !Number.isFinite(x)) return;
+  chartInstance.executeAction("onCrosshairChange", { x, paneId: "candle_pane" });
 }
 
 function publishCrosshair(data: unknown) {
   if (!chartInstance || syncingFromPeer) return;
   const raw = data as { x?: number; paneId?: string } | null;
-  if (!raw || !Number.isFinite(raw.x)) {
+  const x = raw?.x;
+  if (x == null || !Number.isFinite(x)) {
     emit("crosshair-change", null);
     return;
   }
   const converted = chartInstance.convertFromPixel(
-    { x: raw.x },
-    { paneId: raw.paneId || "candle_pane" },
+    [{ x }],
+    { paneId: raw?.paneId || "candle_pane" },
   );
   const point = Array.isArray(converted) ? converted[0] : converted;
   emit("crosshair-change", Number.isFinite(point?.timestamp) ? Number(point.timestamp) : null);
@@ -271,6 +279,8 @@ function publishVisibleRange() {
 function refreshBusinessOverlays() {
   if (!chartInstance) return;
   chartInstance.removeOverlay({ groupId: OVERLAY_GROUP });
+  // 需求2：业务标注（信号/峰谷/支撑阻力）默认隐藏——清场后直接返回，主图保持纯净K线+MA
+  if (!SHOW_BUSINESS_OVERLAYS) return;
   const timestamps = props.chart?.timestamps ?? [];
   const validPoint = (index: number, price: number) =>
     Number.isInteger(index) && index >= 0 && index < timestamps.length &&
@@ -280,7 +290,7 @@ function refreshBusinessOverlays() {
   // 后端交易信号：与 ECharts 的 marks 使用同一 bar 索引和价格坐标。
   (props.chart?.marks ?? []).forEach((mark, index) => {
     const bar = props.chart?.ohlc?.[mark.i];
-    const price = bar?.[3];
+    const price = bar?.[3] ?? Number.NaN;
     if (!validPoint(mark.i, price)) return;
     overlays.push({
       name: BUSINESS_MARKER_OVERLAY,
