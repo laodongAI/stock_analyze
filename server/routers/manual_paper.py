@@ -18,6 +18,14 @@ def manual_orders(account_id: str | None = None, limit: int = Query(default=200,
         return err("手动模拟委托查询失败，详情见服务端日志",500)
 
 
+@bp.get("/api/strategy/fusion/manual/fills")
+def manual_fills(account_id: str | None = None, limit: int = Query(default=200,ge=1,le=500)):
+    try: return manual_paper.list_fills(account_id,limit)
+    except Exception:
+        log.exception("手动模拟成交查询失败")
+        return err("手动模拟成交查询失败，详情见服务端日志",500)
+
+
 @bp.post("/api/strategy/fusion/manual/orders")
 def manual_order_create(body: dict = Body(...)):
     try:
