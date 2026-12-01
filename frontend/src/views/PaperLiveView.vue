@@ -40,8 +40,6 @@ const realizedPnl = computed(() => Number(summary.value?.pnl_by_event?.exit || 0
 const entryCount = computed(() => Number(summary.value?.counts?.entry || 0) +
   Number(summary.value?.counts?.open || 0));
 const exitCount = computed(() => Number(summary.value?.counts?.exit || 0));
-const pendingCount = computed(() => Number(summary.value?.counts?.signal || 0) -
-  Number(summary.value?.counts?.entry || 0) - Number(summary.value?.counts?.open || 0));
 
 function normalizePositions(payload: any): PaperPosition[] {
   // 后端 list_paper_positions 返回 { positions: [...] }，兼容历史数组响应。
