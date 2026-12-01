@@ -207,26 +207,6 @@ def match_pending(account_id: str | None = None, period: str = "15",
                 no_fill.append({"order_id":oid,"bar_at":bar_ts.isoformat(),
                                 "reason":"部分买入后已触及保护止损，停止剩余买入"})
                 break
-            # 保护止损触发后，撤销关联买单尚未成交的余量并释放冻结资金。
-            parent=conn.execute(
-                "SELECT side,status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
-                (parent_id,),
-            ).fetchone()
-            if parent and parent[0]=="BUY" and parent[1] in ("pending","partial"):
-                release=max(0.0,float(parent[2] or 0))
-                now_cancel=datetime.now(timezone.utc).isoformat()
-                if release>0:
-                    conn.execute(
-                        """UPDATE fusion_manual_account SET available_cash=available_cash+?,
-                           frozen_cash=MAX(0,frozen_cash-?),updated_at=? WHERE account_id=?""",
-                        (release,release,now_cancel,aid),
-                    )
-                conn.execute(
-                    """UPDATE fusion_manual_order SET status='cancelled',reserved_cash=0,
-                       updated_at=? WHERE order_id=?""",
-                    (now_cancel,parent_id),
-                )
-                conn.commit()
             metadata={k:bar.get(k) for k in ("volume_source","volume_unit","volume_mode","volume_period")}
             trusted=store.validate_minute_volume_metadata(metadata,period)
             if not trusted.get("trusted"):
@@ -368,6 +348,26 @@ def _match_stop_losses(conn, period: str, participation: float) -> dict:
                 conn.execute(
                     "UPDATE fusion_manual_stop SET status='triggered',triggered_at=?,last_checked_at=?,updated_at=? WHERE stop_id=?",
                     (bar_ts.isoformat(),bar_ts.isoformat(),datetime.now(timezone.utc).isoformat(),stop_id),
+                )
+                conn.commit()
+            # 保护止损触发后，撤销关联买单尚未成交的余量并释放冻结资金。
+            parent=conn.execute(
+                "SELECT side,status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+                (parent_id,),
+            ).fetchone()
+            if parent and parent[0]=="BUY" and parent[1] in ("pending","partial"):
+                release=max(0.0,float(parent[2] or 0))
+                now_cancel=datetime.now(timezone.utc).isoformat()
+                if release>0:
+                    conn.execute(
+                        """UPDATE fusion_manual_account SET available_cash=available_cash+?,
+                           frozen_cash=MAX(0,frozen_cash-?),updated_at=? WHERE account_id=?""",
+                        (release,release,now_cancel,aid),
+                    )
+                conn.execute(
+                    """UPDATE fusion_manual_order SET status='cancelled',reserved_cash=0,
+                       updated_at=? WHERE order_id=?""",
+                    (now_cancel,parent_id),
                 )
                 conn.commit()
             metadata={k:bar.get(k) for k in ("volume_source","volume_unit","volume_mode","volume_period")}
