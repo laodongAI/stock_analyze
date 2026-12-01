@@ -23,6 +23,24 @@ const pending = ref<{ as_of: string | null; orders: { ts: string; code: string; 
                         age_minutes: number | null }[]; buy_frozen_amount: number } | null>(null);
 const syncing = ref(false);
 
+// 需求3（2026-12-01）：持仓/资金自动同步——交易时段每 60 秒一轮（可配），
+// 走零点击快速路径；开关与状态来自 /api/em/auto-sync。
+const autoSync = ref<{ enabled: boolean; seconds: number; thread_alive: boolean;
+  last_ts: string | null; last_ok: boolean | null; last_msg: string } | null>(null);
+async function loadAutoSync() {
+  try { autoSync.value = await apiGet("/api/em/auto-sync"); } catch { /* 静默重试 */ }
+}
+async function toggleAutoSync(v: boolean) {
+  try {
+    autoSync.value = await apiPost("/api/em/auto-sync", { enabled: v });
+    ElMessage(v ? `持仓自动同步已开启（交易时段每 ${autoSync.value?.seconds ?? 60} 秒）`
+                : "持仓自动同步已关闭");
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    loadAutoSync();
+  }
+}
+
 const stateLabel = computed(() => {
   if (!status.value) return "加载中";
   if (!status.value.running) return "客户端未启动";
@@ -37,6 +55,7 @@ async function loadAll() {
     account.value = (await apiGet<{ account: null } & Record<string, unknown>>("/api/em/account")).account;
     positions.value = await apiGet("/api/em/positions");
     pending.value = await apiGet("/api/em/pending-orders");
+    loadAutoSync();   // 需求3：自动同步状态随页轮询刷新
   } catch (e) {
     // 状态加载失败不弹错误（轮询，静默重试）
   }
@@ -165,6 +184,12 @@ onMounted(() => {
       <el-button size="small" @click="clientAction('login-trade')">仅重试登录</el-button>
       <el-switch :model-value="status?.auto_login_enabled ?? false" active-text="允许自动登录"
                  inline-prompt @change="(v: string | number | boolean) => toggleAutoLogin(!!v)" />
+      <!-- 需求3：持仓/资金自动同步开关（交易时段每 60 秒，零点击快速路径） -->
+      <el-switch :model-value="autoSync?.enabled ?? true" active-text="持仓自动同步"
+                 inline-prompt @change="(v: string | number | boolean) => toggleAutoSync(!!v)" />
+      <span v-if="autoSync" class="hint">
+        每{{ autoSync.seconds }}s<span v-if="autoSync.last_ts"> · 最近 {{ autoSync.last_ts.slice(11) }}{{ autoSync.last_ok === false ? "（失败）" : "" }}</span>
+      </span>
       <el-button size="small" type="danger" plain @click="clearCredentials">清除已保存密码</el-button>
       <span class="hint">{{ stateLabel }} · 账号 {{ status?.credential?.masked || "未配置" }}</span>
     </div>

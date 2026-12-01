@@ -74,7 +74,9 @@ def test_metrics_accept_separate_label_and_value():
 
 def _mock_grid_sync(monkeypatch, table):
     monkeypatch.setattr(em_sync.em_client, "gui_session", lambda name: nullcontext())
-    monkeypatch.setattr(em_sync, "_fingerprint_gate", lambda kind, force=False: _table_image())
+    # reanchor 参数（持仓自动同步用）需透传：mock 接受但不使用，恒返回新图
+    monkeypatch.setattr(em_sync, "_fingerprint_gate",
+                        lambda kind, force=False, reanchor=True: _table_image())
     monkeypatch.setattr(em_sync, "save_snapshot", lambda img=None: "fake.png")
     monkeypatch.setattr(em_sync, "_grid_table", lambda img, kind: table)
     monkeypatch.setattr(em_sync, "_price_map", lambda: {})

@@ -381,7 +381,7 @@ def _ocr_pane(check_login: bool = True):
     return items, name, img
 
 
-def _fingerprint_gate(tab: str, force: bool = False):
+def _fingerprint_gate(tab: str, force: bool = False, reanchor: bool = True):
     """增量识别门控：判断面板是否需要完整 OCR。
 
     路径成本（实测目标）：
@@ -391,13 +391,18 @@ def _fingerprint_gate(tab: str, force: bool = False):
     参数:
         tab: 页签名（position/order/deal）。
         force: True=无视指纹缓存，强制走完整识别（用户点「刷新」按钮时用）。
+        reanchor: True=缓存过期时点页签锚定（默认）；False=自动同步专用——
+            只要面板仍停留在本页签，无论缓存是否过期都不点击（零焦点干扰），
+            页签被外部切走时由表格类型校验抛错，调用方降级重试 reanchor=True。
     返回:
         PIL.Image=需要 OCR；None=指纹无变化，调用方应直接返回 _last_result 缓存。"""
     global _current_tab
     with _state_lock:
         cached = _fp_cache.get(tab)
-        fresh = cached is not None and (time.time() - cached[0]) < _FP_TTL
         same_tab = _current_tab == tab
+        # reanchor=False 时同页签不设过期（快速路径永不过期，直到页签变化/force）
+        fresh = cached is not None and ((same_tab and not reanchor)
+                                        or (time.time() - cached[0]) < _FP_TTL)
     if same_tab and fresh and not force:
         img, _rect = em_client.capture_pane()
         fp = em_client.frame_fingerprint(img)
@@ -495,7 +500,7 @@ def _grid_has_empty_marker(img, table: dict) -> bool:
     return any(marker in text for marker in _EMPTY_MARKERS)
 
 
-def sync_positions(force: bool = False) -> dict:
+def sync_positions(force: bool = False, reanchor: bool = True) -> dict:
     """同步「资金持仓」页签（带增量识别门控）。
 
     落库前先校验 OCR 完整性：表头未识别、或存在关键字段缺失的行，一律拒绝
@@ -505,11 +510,12 @@ def sync_positions(force: bool = False) -> dict:
 
     参数:
         force: True=跳过指纹门控强制完整识别（用户手动刷新时用）。
+        reanchor: False=自动同步模式，页签未变时永不点击（零焦点干扰）。
     返回:
         {ok, count, snapshot, rows, degraded, skipped?}。
     """
     with em_client.gui_session("同步持仓"):
-        img = _fingerprint_gate("position", force)
+        img = _fingerprint_gate("position", force, reanchor)
         if img is None:
             last = _last_result.get("position")
             if last:
@@ -1058,6 +1064,106 @@ def sync_all() -> dict:
     core_ok = all(k not in failed for k in ("account", "positions"))
     return {"ok": core_ok and not failed, "results": results, "failed": failed,
             "msg": "同步完成" if not failed else f"部分失败：{'、'.join(failed)}（本地保留上次成功数据）"}
+
+
+# ---------------- 持仓/资金自动同步线程（需求3，2026-12-01） ----------------
+# 用户要求：持仓与收益数据每 1 分钟同步一次保证正确性。
+# 成本保障：sync_positions(reanchor=False) 走零点击快速路径——页签未变时只做
+# 后台 PrintWindow 截图+帧指纹（~100ms），有变化才 OCR（v6 引擎 ~4s）；
+# 资金随持仓内联更新（需求1）。非交易时段/客户端未启动/GUI 被占用时自动跳过。
+KEY_AUTO_SYNC = "em_auto_sync_enabled"             # 总开关（默认开：用户明确要求）
+KEY_AUTO_SYNC_SECONDS = "em_auto_sync_seconds"     # 同步周期（默认 60 秒）
+AUTO_SYNC_DEFAULT_SECONDS = 60
+_auto_sync_thread: threading.Thread | None = None  # 同步线程句柄
+_auto_sync_stop: threading.Event | None = None     # 停止信号
+_auto_sync_info = {"last_ts": None, "last_ok": None, "last_msg": ""}  # 最近一轮结果
+
+
+def auto_sync_config() -> dict:
+    """读取自动同步配置（开关 + 周期秒数）。"""
+    try:
+        seconds = int(config_get(KEY_AUTO_SYNC_SECONDS, AUTO_SYNC_DEFAULT_SECONDS))
+    except (TypeError, ValueError):
+        seconds = AUTO_SYNC_DEFAULT_SECONDS
+    return {"enabled": bool(config_get(KEY_AUTO_SYNC, True)),
+            "seconds": seconds if seconds >= 10 else AUTO_SYNC_DEFAULT_SECONDS}
+
+
+def _auto_sync_loop(stop: threading.Event):
+    """自动同步主循环：每周期现读配置（改开关/周期即时生效，无需重启）。"""
+    log.info("持仓自动同步线程已启动（默认每 %d 秒一轮，交易时段内执行）",
+             AUTO_SYNC_DEFAULT_SECONDS)
+    while not stop.is_set():
+        cfg = auto_sync_config()
+        if stop.wait(cfg["seconds"]):
+            break
+        if not cfg["enabled"] or not store.is_trading_time():
+            continue
+        if not em_client.find_main_hwnd():
+            continue                      # 客户端未启动：静默跳过（不自动拉起客户端）
+        if em_client.gui_busy()["busy"]:
+            continue                      # 手动流程占用 GUI：让路，本轮跳过
+        try:
+            r = sync_positions(reanchor=False)   # 零点击快速路径优先
+            _auto_sync_info.update(last_ts=_now(), last_ok=True,
+                                   msg=f"{r.get('count', 0)} 条"
+                                       + ("（无变化复用）" if r.get("skipped") else ""))
+        except Exception as exc:
+            # 页签可能被外部切走（reanchor=False 下表格类型校验会拒绝）→ 锚定重试一次
+            log.debug("持仓自动同步快速路径失败，改锚定页签重试：%s", exc)
+            try:
+                r = sync_positions(reanchor=True)
+                _auto_sync_info.update(last_ts=_now(), last_ok=True,
+                                       msg=f"锚定页签后同步 {r.get('count', 0)} 条")
+            except Exception as exc2:
+                log.warning("持仓自动同步失败（下轮重试）：%s", exc2)
+                _auto_sync_info.update(last_ts=_now(), last_ok=False,
+                                       msg=str(exc2)[:120])
+    log.info("持仓自动同步线程已退出")
+
+
+def start_position_auto_sync() -> bool:
+    """启动自动同步线程（幂等）；由 server.state 后台服务入口调用。"""
+    global _auto_sync_thread, _auto_sync_stop
+    if _auto_sync_thread is not None and _auto_sync_thread.is_alive():
+        return False
+    _auto_sync_stop = threading.Event()
+    _auto_sync_thread = threading.Thread(target=_auto_sync_loop, args=(_auto_sync_stop,),
+                                         daemon=True, name="em-position-auto-sync")
+    _auto_sync_thread.start()
+    return True
+
+
+def stop_position_auto_sync(timeout: float = 5.0) -> bool:
+    """停止自动同步线程（服务关停/测试隔离用）；可安全重复调用。"""
+    global _auto_sync_thread, _auto_sync_stop
+    if _auto_sync_stop is not None:
+        _auto_sync_stop.set()
+    thread = _auto_sync_thread
+    if thread is not None:
+        thread.join(max(0.0, timeout))
+    _auto_sync_thread = None
+    return thread is None or not thread.is_alive()
+
+
+def set_position_auto_sync(enabled: bool | None = None, seconds: int | None = None) -> dict:
+    """更新自动同步配置；周期下限 10 秒（OCR 单轮 ~4s，再快会重叠）。"""
+    if enabled is not None:
+        config_set(KEY_AUTO_SYNC, bool(enabled))
+    if seconds is not None:
+        seconds = int(seconds)
+        if seconds < 10:
+            raise ValueError("自动同步周期不得小于 10 秒")
+        config_set(KEY_AUTO_SYNC_SECONDS, seconds)
+    return auto_sync_status()
+
+
+def auto_sync_status() -> dict:
+    """自动同步状态（供前端展示：开关/周期/线程存活/最近结果）。"""
+    cfg = auto_sync_config()
+    return {"ok": True, **cfg,
+            "thread_alive": bool(_auto_sync_thread and _auto_sync_thread.is_alive()),
+            **_auto_sync_info}
 
 
 # ---------------- 查询 ----------------

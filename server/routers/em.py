@@ -46,6 +46,32 @@ def autologin_toggle(body: dict = Body(default={})):
         return err(f"设置失败：{exc}", 500)
 
 
+@bp.get("/api/em/auto-sync")
+def position_auto_sync_status():
+    """需求3：持仓/资金自动同步状态（开关、周期、线程存活、最近一轮结果）。"""
+    try:
+        return em_sync.auto_sync_status()
+    except Exception as exc:
+        log.exception("读取持仓自动同步状态失败")
+        return err(f"读取失败：{exc}", 500)
+
+
+@bp.post("/api/em/auto-sync")
+def position_auto_sync_set(body: dict = Body(default={})):
+    """需求3：更新持仓自动同步配置。请求体: {enabled?: bool, seconds?: int(≥10)}"""
+    try:
+        enabled = body.get("enabled")
+        seconds = body.get("seconds")
+        return em_sync.set_position_auto_sync(
+            None if enabled is None else bool(enabled),
+            None if seconds is None else int(seconds))
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("设置持仓自动同步失败")
+        return err(f"设置失败：{exc}", 500)
+
+
 @bp.get("/api/em/detect")
 def detect():
     """主动识别交易面板状态（会截屏并跑 OCR，约数秒）。"""

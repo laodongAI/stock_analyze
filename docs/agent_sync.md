@@ -73,7 +73,8 @@
 
 | 时间 | AI | commit | 摘要 |
 |---|---|---|---|
-| 2026-12-01 | Trae-Qwen3.8 | (本次提交) | **图表调整**：① ECharts 1分钟分时图主图新增 MA5/MA10/MA20（渲染+尾部更新）；② klinecharts 面板按用户确认隐藏业务标注（信号/峰谷/支撑阻力，`SHOW_BUSINESS_OVERLAYS=false` 开关保留绘制逻辑），MA 均线与 VOL/MACD/KDJ/RSI 保留。浏览器实测两项 PASS |
+| 2026-12-01 | Trae-Qwen3.8 | (本次提交) | **三需求批次**：① 新模块 `intraday_pattern.py`——高开低走/低开高走（跳空≥0.3%+收盘方向）与早盘/尾盘拉升跳水（±1.5%，09:30-10:00 / 14:30-15:00 窗口）逐日判定+近5日计数，端点 `/api/behavior/intraday-patterns[/{code}]`（60s缓存），BehaviorView 新增统计卡片+逐日明细下钻；② 持仓/资金自动同步线程（默认开、60s、`reanchor=False` 零点击快速路径，交易时段/客户端在/GUI空闲三条件）端点 `/api/em/auto-sync`，EmView 加开关；③ 行情同步周期可配 10/20/30 秒（sync_state 持久化、每轮现读、`set_quote_interval` 保存即唤醒线程全量同步）端点 `/api/ops/quote-interval`，OpsView 加设置卡。测试：新增3用例，em+market 43 全绿；前端 build 通过；后端已重启。注：OpsView 提交内吸收 HungerG 遗留的 2 处 `dataScope?.` 空值安全小修 |
+| 2026-12-01 | Trae-Qwen3.8 | d9941bb0 | **图表调整**：① ECharts 1分钟分时图主图新增 MA5/MA10/MA20（渲染+尾部更新）；② klinecharts 面板按用户确认隐藏业务标注（信号/峰谷/支撑阻力，`SHOW_BUSINESS_OVERLAYS=false` 开关保留绘制逻辑），MA 均线与 VOL/MACD/KDJ/RSI 保留。浏览器实测两项 PASS |
 | 2026-12-01 | Trae-Qwen3.8 | 2c7ebad2 | **需求1+需求2**：① 持仓同步内联解析并落库资金（同「资金持仓」弹窗一次截图两用，`_read_account`/`_persist_account` 抽公共逻辑，sync_account 复用，sync_all 去重）；② `/api/client/open-trade` 合并为「打开界面+已登录跳过/未登录自动登录」(`ensure_trade_ready`)，前端按钮合并为「启动交易界面（自动登录）」。新增 6 测试，em 全量 33 项全绿，前端 build 通过，后端已重启 |
 | 2026-12-01 | Trae-Qwen3.8 | 25a76071 | 默认 OCR 引擎切换为 PP-OCRv6_small |
 | 2026-12-01 | Trae-Qwen3.8 | c2a3d820 | L3 v6 接线 + A/B 评测 + market_sync 日志修复 |：em_ocr SA_OCR_ENGINE 开关 + _V6Adapter（返回结构零变化）+ 5 适配器单测（28 项全绿）；ocr_benchmark 支持 v6_small/v6_medium 同图评测（统一预热口径）；修复 market_sync.py:176 日志缺参。**A/B 结果（终）**：v6_small P50=3.82s/P95=4.87s/可疑率 5% 全面胜出；v5 为 5.26s/7.73s/16.3%；v6_medium 60.9s/80.8s/13.8% 出局。建议默认切 v6_small 待用户拍板 |

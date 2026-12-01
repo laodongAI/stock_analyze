@@ -60,8 +60,11 @@ def start_background_services() -> None:
         selfopt.start_review_thread()
         t0.start_monitor(engine.push)
         market_sync.start_sync()
-        # 数据范围维护独立线程执行，不阻塞 10 秒行情同步循环。
+        # 数据范围维护独立线程执行，不阻塞行情同步循环。
         data_scope.start_data_scope_sync()
+        # 需求3（2026-12-01）：持仓/资金每 1 分钟自动同步（交易时段内，零点击快速路径）
+        from stock_analysis import em_sync
+        em_sync.start_position_auto_sync()
         engine.start()
         trade_manager.start_monitor(engine.push)
         fusion_paper_engine.paper_engine.start()
@@ -108,6 +111,9 @@ def stop_background_services(timeout: float = 10.0) -> dict:
     t0_stopped = t0.stop_monitor(timeout)
     alert_stopped = engine.stop(timeout)
     trade_stopped = trade_manager.stop_monitor(timeout)
+    # 需求3：持仓自动同步线程（daemon，join 超时不阻塞退出流程）
+    from stock_analysis import em_sync
+    em_sync_stopped = em_sync.stop_position_auto_sync(min(timeout, 5.0))
     _checkpoint_stop.set()
     checkpoint_stopped = True
     if _checkpoint_thread is not None:
@@ -116,11 +122,12 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         if checkpoint_stopped:
             _checkpoint_thread = None
     all_stopped = all((paper_stopped,market_stopped,scope_stopped,terms_stopped,announcements_stopped,selfopt_stopped,
-                       t0_stopped,alert_stopped,trade_stopped,checkpoint_stopped))
+                       t0_stopped,alert_stopped,trade_stopped,em_sync_stopped,checkpoint_stopped))
     with _services_lock:
         _services_started = not all_stopped
     result = {"paper_engine_stopped": paper_stopped,
               "market_sync_stopped": market_stopped,
+              "em_position_auto_sync_stopped": em_sync_stopped,
               "data_scope_sync_stopped": scope_stopped,
               "terms_stopped": terms_stopped,
               "announcements_stopped": announcements_stopped,

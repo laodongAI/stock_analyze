@@ -405,3 +405,25 @@ def test_ensure_trade_ready_autologin_disabled(monkeypatch):
     r = em_sync.ensure_trade_ready()
     assert r["ok"] is True and r["logged_in"] is False
     assert r["phase"] == "login_required"
+
+
+# ---------------- 需求3：持仓自动同步配置 ----------------
+
+def test_position_auto_sync_config():
+    """开关/周期可配置并读回；周期下限 10 秒拒绝非法值；配置复原。"""
+    st = em_sync.set_position_auto_sync(enabled=False, seconds=90)
+    assert st["enabled"] is False and st["seconds"] == 90
+    with pytest.raises(ValueError):
+        em_sync.set_position_auto_sync(seconds=5)          # 小于 10 秒拒绝
+    st = em_sync.set_position_auto_sync(enabled=True, seconds=60)   # 复原默认
+    assert st["enabled"] is True and st["seconds"] == 60
+
+
+def test_fingerprint_gate_no_reanchor_never_clicks(patched_sync):
+    """reanchor=False：同页签即使缓存过期也不 click_tab（自动同步零干扰）。"""
+    counters, state = patched_sync
+    em_sync.sync_positions(reanchor=False)                 # 首次建立页签状态
+    assert counters["click_tab"] == 1
+    state["img"] = _make_img(7)                            # 真实变化 → 触发 OCR 但不点击
+    em_sync.sync_positions(reanchor=False)
+    assert counters["click_tab"] == 1                      # 关键：始终不再点击

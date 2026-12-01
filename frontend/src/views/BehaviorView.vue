@@ -44,6 +44,22 @@ interface BondBehavior {
   candidates: Candidate[]; note: string;
 }
 
+/** 盘中形态统计行（需求1+2：高开低走/低开高走/早盘尾盘拉升跳水，近N日次数）。 */
+interface PatternRow {
+  code: string; name: string; days_analyzed: number; total_events: number;
+  counts: Record<string, number>;
+}
+interface PatternScan {
+  as_of: string | null; days: number; bond_count: number; rows: PatternRow[];
+  labels: Record<string, string>;
+  thresholds: { gap_pct: number; move_pct: number }; msg?: string;
+}
+interface PatternDaily {
+  date: string; bars: number; open: number; close: number;
+  prev_close: number | null; gap_pct: number | null; day_return: number | null;
+  flags: string[];
+}
+
 const router = useRouter();
 const status = ref<ResearchStatus | null>(null);
 const candidates = ref<Candidate[]>([]);
@@ -53,6 +69,13 @@ const roundTripCostBps = ref(30);
 const detailVisible = ref(false);
 const detailLoading = ref(false);
 const selectedBond = ref<BondBehavior | null>(null);
+// 盘中形态：统计列表 + 单券逐日明细弹窗
+const patterns = ref<PatternScan | null>(null);
+const patternDays = ref(5);
+const patternsLoading = ref(false);
+const patternDetailVisible = ref(false);
+const patternDetailLoading = ref(false);
+const patternDetail = ref<{ code: string; name: string; daily: PatternDaily[]; msg?: string } | null>(null);
 let pollTimer: number | null = null;
 const scan = computed(() => status.value?.scan);
 const progress = computed(() => {
@@ -106,6 +129,34 @@ async function loadAll() {
     ElMessage.error((error as Error).message || "读取规律研究状态失败");
   } finally {
     loading.value = false;
+  }
+  void loadPatterns();
+}
+/** 拉取盘中形态统计（后端 60 秒缓存；refresh=1 强制重算）。 */
+async function loadPatterns(refresh = false) {
+  patternsLoading.value = true;
+  try {
+    patterns.value = await apiGet<PatternScan>(
+      `/api/behavior/intraday-patterns?days=${patternDays.value}${refresh ? "&refresh=1" : ""}`);
+  } catch (error) {
+    ElMessage.error((error as Error).message || "盘中形态统计失败");
+  } finally {
+    patternsLoading.value = false;
+  }
+}
+/** 下钻：单券逐日形态明细。 */
+async function openPatternDetail(row: PatternRow) {
+  patternDetailVisible.value = true;
+  patternDetailLoading.value = true;
+  patternDetail.value = null;
+  try {
+    patternDetail.value = await apiGet(
+      `/api/behavior/intraday-patterns/${row.code}?days=${patternDays.value}`);
+  } catch (error) {
+    ElMessage.error((error as Error).message || "读取单券明细失败");
+    patternDetailVisible.value = false;
+  } finally {
+    patternDetailLoading.value = false;
   }
 }
 async function startScan() {
@@ -215,6 +266,68 @@ onUnmounted(() => {
         </el-tag>
       </div>
     </el-card>
+    <!-- 需求1+2：盘中形态统计（高开低走/低开高走/早盘尾盘拉升跳水，近N日次数） -->
+    <el-card shadow="never">
+      <template #header>
+        <div class="card-header">
+          <span>盘中形态统计（近{{ patternDays }}个交易日）</span>
+          <div style="display:flex;gap:8px;align-items:center">
+            <el-radio-group v-model="patternDays" size="small" @change="loadPatterns()">
+              <el-radio-button :value="3">3日</el-radio-button>
+              <el-radio-button :value="5">5日</el-radio-button>
+            </el-radio-group>
+            <el-button size="small" :loading="patternsLoading" @click="loadPatterns(true)">重算</el-button>
+          </div>
+        </div>
+      </template>
+      <div class="scan-meta">
+        <span>跳空门槛 ≥{{ ((patterns?.thresholds?.gap_pct ?? 0) * 100).toFixed(1) }}% ·
+              急变门槛 ≥{{ ((patterns?.thresholds?.move_pct ?? 0) * 100).toFixed(1) }}%</span>
+        <span>覆盖 {{ patterns?.bond_count ?? 0 }} 只</span>
+        <span v-if="patterns?.as_of">统计截至 {{ patterns.as_of }}（60秒缓存）</span>
+      </div>
+      <el-alert v-if="patterns?.msg" type="warning" :closable="false" :title="patterns.msg" />
+      <el-table :data="patterns?.rows || []" v-loading="patternsLoading" stripe size="small"
+                max-height="420" empty-text="暂无1分钟数据（交易时段自动沉淀）"
+                @row-click="openPatternDetail">
+        <el-table-column prop="code" label="代码" width="85" />
+        <el-table-column prop="name" label="名称" min-width="110" />
+        <el-table-column prop="days_analyzed" label="天数" width="60" align="center" />
+        <el-table-column v-for="(label, key) in (patterns?.labels || {})" :key="key"
+                         :label="label" :prop="`counts.${key}`" width="92" align="center" sortable>
+          <template #default="{ row }">
+            <span :style="{ color: row.counts[key] ? '#e6b84a' : 'inherit',
+                            fontWeight: row.counts[key] ? 600 : 400 }">
+              {{ row.counts[key] || "·" }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="total_events" label="合计" width="70" align="center" sortable />
+      </el-table>
+      <div class="scan-meta"><span>点击行可查看该券逐日形态明细</span></div>
+    </el-card>
+    <el-dialog v-model="patternDetailVisible" width="680px"
+               :title="`盘中形态逐日明细 · ${patternDetail?.name || patternDetail?.code || ''}`">
+      <div v-loading="patternDetailLoading" style="min-height:120px">
+        <el-alert v-if="patternDetail?.msg" type="info" :closable="false" :title="patternDetail.msg" />
+        <el-table :data="patternDetail?.daily || []" size="small" max-height="360">
+          <el-table-column prop="date" label="日期" width="105" />
+          <el-table-column label="跳空%" width="85" align="center">
+            <template #default="{ row }">{{ row.gap_pct ?? "—" }}</template>
+          </el-table-column>
+          <el-table-column label="涨跌%" width="85" align="center">
+            <template #default="{ row }">{{ row.day_return ?? "—" }}</template>
+          </el-table-column>
+          <el-table-column label="触发形态">
+            <template #default="{ row }">
+              <el-tag v-for="f in row.flags" :key="f" size="small" effect="plain"
+                      style="margin-right:4px">{{ f }}</el-tag>
+              <span v-if="!row.flags?.length" style="color:#8a97a5">无</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-dialog>
     <el-card shadow="never">
       <template #header>
         <div class="card-header">

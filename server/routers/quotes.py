@@ -1137,6 +1137,41 @@ def behavior_research_status():
         return err("读取波动规律研究状态失败，详情见服务端日志", 500)
 
 
+@bp.get("/api/behavior/intraday-patterns")
+def behavior_intraday_patterns(days: int = Query(default=5, ge=1, le=10),
+                               gap_pct: float | None = Query(default=None, ge=0, le=10),
+                               move_pct: float | None = Query(default=None, ge=0, le=20),
+                               refresh: int = Query(default=0, ge=0, le=1)):
+    """需求1+2：全市场盘中形态统计（高开低走/低开高走/早盘尾盘拉升跳水，近N日次数）。
+
+    参数: days 统计交易日数；gap_pct/move_pct 百分比门槛（可选覆盖默认 0.3%/1.5%）；
+          refresh=1 跳过 60 秒缓存强制重算。
+    """
+    try:
+        from stock_analysis import intraday_pattern
+        gap = gap_pct / 100.0 if gap_pct is not None else None
+        move = move_pct / 100.0 if move_pct is not None else None
+        return intraday_pattern.scan(days=days, gap_th=gap, move_th=move,
+                                     use_cache=not refresh)
+    except Exception:
+        log.exception("盘中形态统计失败")
+        return err("盘中形态统计失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/behavior/intraday-patterns/{code}")
+def behavior_intraday_pattern_detail(code: str, days: int = Query(default=5, ge=1, le=10)):
+    """单券盘中形态逐日明细（下钻用）。"""
+    try:
+        ve = code_error(code)
+        if ve:
+            return err(ve)
+        from stock_analysis import intraday_pattern
+        return intraday_pattern.bond_detail(code, days=days)
+    except Exception:
+        log.exception("读取单券盘中形态明细失败")
+        return err("读取单券盘中形态明细失败，详情见服务端日志", 500)
+
+
 @bp.post("/api/behavior/research/start")
 def behavior_research_start(body: dict = Body(default={})):
     """启动后台全市场个券画像和候选规律扫描。"""

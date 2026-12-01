@@ -115,6 +115,19 @@ def test_chart_tail_ma_and_vwap_match_payload_convention():
 
 
 
+def test_quote_interval_validate_and_roundtrip(monkeypatch):
+    """需求3：行情周期仅支持 10/20/30；设置后 get 读回一致，非法值抛 ValueError。"""
+    monkeypatch.setattr(market_sync.market_sync, "_wake_event",
+                        __import__("threading").Event())   # 隔离单例唤醒信号
+    import pytest
+    with pytest.raises(ValueError):
+        market_sync.set_quote_interval(15)                 # 非法档位
+    market_sync.set_quote_interval(20)
+    assert market_sync.get_quote_interval() == 20
+    market_sync.set_quote_interval(10)                     # 复原默认
+    assert market_sync.get_quote_interval() == 10
+
+
 def test_market_sync_thread_can_stop_and_restart(monkeypatch):
     monkeypatch.setattr(market_sync, "is_trading_time", lambda: False)
     monkeypatch.setattr(market_sync.store, "load_sync_state", lambda name: None)

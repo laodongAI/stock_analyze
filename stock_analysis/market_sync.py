@@ -27,9 +27,42 @@ from .store import is_trading_day, is_trading_time
 
 log = get_logger("market_sync")
 
-SYNC_INTERVAL = 10     # 交易时段同步周期（秒）
+SYNC_INTERVAL = 10     # 交易时段同步周期默认值（秒）
 IDLE_INTERVAL = 30     # 非交易时段空转周期（秒）
 STALE_SKIP_SEC = 20    # 距上次真实网络成功超过该秒数 → 本轮跳过落库
+
+# ---- 需求3（2026-12-01）：行情同步周期用户可配（10/20/30 秒） ----
+# 配置持久化在 sync_state 表（复用现有 KV 机制，不新增依赖）；
+# 修改后立即唤醒同步线程做一次全量同步（fetch_comparison 本身就是全市场）。
+KEY_QUOTE_INTERVAL = "quote_interval"
+VALID_QUOTE_INTERVALS = (10, 20, 30)
+
+
+def get_quote_interval() -> int:
+    """读取当前行情同步周期（秒）；未配置或值非法时回退默认 10 秒。"""
+    try:
+        state = store.load_sync_state(KEY_QUOTE_INTERVAL) or {}
+        value = int(state.get("seconds", SYNC_INTERVAL))
+    except (TypeError, ValueError):
+        return SYNC_INTERVAL
+    return value if value in VALID_QUOTE_INTERVALS else SYNC_INTERVAL
+
+
+def set_quote_interval(seconds: int) -> dict:
+    """设置行情同步周期并立即触发一次全量同步（需求3：设置后全量同步）。
+
+    参数:
+        seconds: 仅允许 10/20/30。
+    返回:
+        {ok, interval, msg}。
+    """
+    seconds = int(seconds)
+    if seconds not in VALID_QUOTE_INTERVALS:
+        raise ValueError(f"行情同步周期仅支持 {'/'.join(map(str, VALID_QUOTE_INTERVALS))} 秒")
+    store.save_sync_state(KEY_QUOTE_INTERVAL, {"seconds": seconds})
+    log.info("行情同步周期已设置为 %d 秒，立即触发一次全量同步", seconds)
+    market_sync.trigger_now()   # 唤醒线程：下一轮立刻跑（不等旧周期）
+    return {"ok": True, "interval": seconds, "msg": f"行情同步周期已设为 {seconds} 秒，已触发全量同步"}
 
 
 class MarketTickSync:
@@ -42,6 +75,11 @@ class MarketTickSync:
         self.total_rows = 0        # 累计落库行数（含重启前，从 sync_state 恢复）
         self.error = None
         self._stop_event = threading.Event()
+        self._wake_event = threading.Event()   # 提前唤醒信号（改周期/手动触发用）
+
+    def trigger_now(self):
+        """唤醒同步线程立即执行一轮全量同步（不等待当前周期结束）。"""
+        self._wake_event.set()
 
     def start(self):
         """启动同步线程（幂等）；首次启动恢复历史累计数。"""
@@ -51,6 +89,8 @@ class MarketTickSync:
         if self._thread is not None and self._thread.is_alive():
             return False
         self._stop_event = threading.Event()
+        # 清理上次 stop() 遗留的唤醒信号：否则重启后会立刻误触发一轮强制同步
+        self._wake_event.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True,
                                         name="market-tick-sync")
         self._thread.start()
@@ -61,6 +101,7 @@ class MarketTickSync:
     def stop(self, timeout: float = 10.0) -> bool:
         """请求停止并等待线程退出；超时返回False，不伪报停止成功。"""
         self._stop_event.set()
+        self._wake_event.set()   # 唤醒等待中的线程让它尽快看到停止标志退出
         thread = self._thread
         if thread is None:
             return True
@@ -152,13 +193,23 @@ class MarketTickSync:
         catchup_day = None
         while not self._stop_event.is_set():
             try:
-                if is_trading_time():
+                # forced：改周期/手动触发要求立即做一次全量同步（盘后同样执行，
+                # fetch_comparison 内部有新浪兜底，收盘后拿到的是当日收盘行情）
+                forced = self._wake_event.is_set()
+                if is_trading_time() or forced:
+                    self._wake_event.clear()
                     started = time.time()
                     n = self.sync_once()
                     if n:
-                        log.debug("tick 同步 %d 行 %.2fs（累计 %d）",
-                                  n, time.time() - started, self.total_rows)
-                    if self._stop_event.wait(SYNC_INTERVAL):
+                        log.debug("tick 同步 %d 行 %.2fs（累计 %d%s）",
+                                  n, time.time() - started, self.total_rows,
+                                  "，强制触发" if forced and not is_trading_time() else "")
+                    if not is_trading_time():
+                        continue   # 盘后强制同步完成，回到空转分支
+                    # 需求3：周期每轮现读（改设置即时生效）；stop() 同时置位 wake，
+                    # 因此等 wake 即可覆盖「到点/提前唤醒/停止」三种情况。
+                    self._wake_event.wait(timeout=get_quote_interval())
+                    if self._stop_event.is_set():
                         break
                 else:
                     now = datetime.now()
@@ -199,12 +250,16 @@ class MarketTickSync:
                         if any(pruned_bars.values()):
                             log.info("分钟K保留期清理：%s",
                                      {k: v for k, v in pruned_bars.items() if v})
-                    if self._stop_event.wait(IDLE_INTERVAL):
+                    # 空转也等 wake：盘后改设置能立即被唤醒做强制同步
+                    self._wake_event.wait(IDLE_INTERVAL)
+                    if self._stop_event.is_set():
                         break
             except Exception as exc:
                 self.error = str(exc)[:200]
-                log.warning("tick 同步失败，%d 秒后重试：%s", SYNC_INTERVAL, exc)
-                if self._stop_event.wait(SYNC_INTERVAL):
+                retry = get_quote_interval()
+                log.warning("tick 同步失败，%d 秒后重试：%s", retry, exc)
+                self._wake_event.wait(retry)
+                if self._stop_event.is_set():
                     break
 
 
@@ -231,6 +286,7 @@ def status() -> dict:
         "last_rows": market_sync.last_rows,
         "total_rows": market_sync.total_rows,
         "error": market_sync.error,
-        "interval": SYNC_INTERVAL,
+        "interval": get_quote_interval(),   # 需求3：实际生效周期（用户可配 10/20/30）
+        "valid_intervals": list(VALID_QUOTE_INTERVALS),
         "retain_days": store.TICK_RETAIN_DAYS,
     }

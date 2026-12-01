@@ -323,7 +323,7 @@ def set_http_logging(body: dict = Body(default={})):
         return err("enabled 必须是布尔值")
     try:
         return {"ok": True, **http_client.set_http_logging_enabled(enabled)}
-    except Exception as exc:
+    except Exception:
         log.exception("更新 HTTP 诊断日志开关失败")
         return err("更新 HTTP 诊断日志开关失败")
 
@@ -347,3 +347,22 @@ def announcement_review_queue(limit: int = Query(default=100)):
     except Exception as exc:
         log.exception("读取公告复核队列失败")
         return err(str(exc))
+
+
+@bp.get("/api/ops/quote-interval")
+def quote_interval_get():
+    """需求3：读取行情同步周期（10/20/30 秒）与当前生效值。"""
+    return {"ok": True, "interval": market_sync.get_quote_interval(),
+            "valid": list(market_sync.VALID_QUOTE_INTERVALS)}
+
+
+@bp.post("/api/ops/quote-interval")
+def quote_interval_set(body: dict = Body(default={})):
+    """需求3：设置行情同步周期并立即触发一次全量同步。请求体: {seconds: 10|20|30}"""
+    try:
+        return market_sync.set_quote_interval(int(body.get("seconds", 0)))
+    except (TypeError, ValueError) as exc:
+        return err(str(exc) or "seconds 必须是 10/20/30 的整数")
+    except Exception as exc:
+        log.exception("设置行情同步周期失败")
+        return err(f"设置失败：{exc}")
