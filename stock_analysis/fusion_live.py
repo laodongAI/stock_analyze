@@ -1065,9 +1065,53 @@ def list_manual_paper_accounts() -> dict:
                FROM fusion_manual_position WHERE account_id=? AND quantity>0""",
             (row[0],),
         ).fetchall()
-        market_value = sum(int(p[1]) * float(p[3]) for p in positions)
+        marked_positions = []
+        now_utc = datetime.now(timezone.utc)
+        for p in positions:
+            code, quantity, average_cost, stored_price, entry_fee, position_realized = p
+            mark_price = float(stored_price)
+            quote_at = None
+            quote_age = None
+            quote_source = "last_fill"
+            # 优先使用本地1分钟Bar收盘价，缺失时回退15分钟Bar；不请求网络、不伪造行情。
+            for period in ("1", "15"):
+                try:
+                    bars = store.load_minute("bond", str(code), period)
+                    if bars is None or bars.empty:
+                        continue
+                    latest = bars.iloc[-1]
+                    raw_time = latest.get("datetime")
+                    quote_time = datetime.fromisoformat(str(raw_time))
+                    if quote_time.tzinfo is None:
+                        from zoneinfo import ZoneInfo
+                        quote_time = quote_time.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+                    quote_age = max(0.0, (now_utc - quote_time.astimezone(timezone.utc)).total_seconds())
+                    quote_at = quote_time.isoformat()
+                    if quote_age <= 30 * 60:
+                        candidate = float(latest.get("close"))
+                        if math.isfinite(candidate) and candidate > 0:
+                            mark_price = candidate
+                            quote_source = f"local_{period}m_bar"
+                            conn.execute(
+                                "UPDATE fusion_manual_position SET last_price=?,updated_at=? WHERE account_id=? AND code=?",
+                                (mark_price, now_utc.isoformat(), row[0], code),
+                            )
+                    break
+                except Exception:
+                    # 单只债券行情异常不应阻断其他账户和持仓的展示。
+                    continue
+            marked_positions.append({
+                "code": code, "quantity": int(quantity), "average_cost": float(average_cost),
+                "last_price": mark_price, "entry_fee": float(entry_fee),
+                "realized_pnl": round(float(position_realized), 2),
+                "quote_at": quote_at, "quote_age_seconds": round(quote_age, 1) if quote_age is not None else None,
+                "quote_stale": quote_age is None or quote_age > 30 * 60,
+                "quote_source": quote_source,
+            })
+        market_value = sum(p["quantity"] * p["last_price"] for p in marked_positions)
         unrealized = sum(
-            (float(p[3])-float(p[2]))*int(p[1])-float(p[4]) for p in positions
+            (p["last_price"]-p["average_cost"])*p["quantity"]-p["entry_fee"]
+            for p in marked_positions
         )
         result.append({
             "account_id":row[0],"account_name":row[1],"initial_cash":float(row[2]),
@@ -1076,9 +1120,7 @@ def list_manual_paper_accounts() -> dict:
             "market_value":round(market_value,2),"unrealized_pnl":round(unrealized,2),
             "equity":round(float(row[3])+float(row[4])+market_value,2),
             "position_count":len(positions),
-            "positions":[{"code":p[0],"quantity":int(p[1]),"average_cost":float(p[2]),
-                          "last_price":float(p[3]),"entry_fee":float(p[4]),
-                          "realized_pnl":round(float(p[5]),2)} for p in positions],
+            "positions":marked_positions,
             "created_at":row[7],"updated_at":row[8],
         })
     return {"accounts":result}
