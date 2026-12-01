@@ -94,10 +94,10 @@ def score_bond_features(
             daily_returns.append(ret)
     prior_trend = float(np.mean(daily_returns)) if daily_returns else None
 
-    history = bars[bars["date"] < target].tail(120)
+    history = bars[bars["date"] < target].tail(MACD_CONFIG["history_bars"])
     macd_score = None
     macd_hist = None
-    if len(history) >= 26:
+    if len(history) >= MACD_CONFIG["slow"]:
         hist = macd(history["close"].astype(float), fast=MACD_CONFIG["fast"],
                     slow=MACD_CONFIG["slow"], signal=MACD_CONFIG["signal"])["hist"]
         macd_hist = float(hist.iloc[-1])
