@@ -159,3 +159,34 @@ def test_scan_outcomes_are_saved_separately_from_signal_inputs(monkeypatch):
     assert after_item["source_sha256"] == next(x for x in before["items"] if x["eligible"])["source_sha256"]
     assert after_item["outcome_sha256"]
     assert after_item["outcome"]["evaluation_rule"].startswith("以09:45")
+
+
+def test_human_feedback_is_saved_and_included_in_export(monkeypatch):
+    import sqlite3
+    from stock_analysis import strength_scan
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    strength_scan._ensure_audit_tables(conn)
+    strength_scan._store_scan_run({
+        "run_id": "feedback-run", "as_of": "2026-11-27",
+        "started_at": "2026-11-27T09:45:00+08:00",
+        "finished_at": "2026-11-27T09:45:02+08:00",
+        "status": "completed", "algorithm_version": "test",
+        "code_revision": "abc", "top_n": 1, "universe_count": 1,
+        "scanned_count": 1, "eligible_count": 1, "selected_count": 1,
+        "readiness": {}, "config": {}, "summary": {},
+    }, [{
+        "code": "123001", "name": "样例", "stock_code": None,
+        "eligible": True, "score": 80, "data_coverage": 1,
+        "result": {"eligible": True}, "source_data": {"bond_15m": []},
+    }], {})
+    monkeypatch.setattr(strength_scan.store, "connect", lambda: conn)
+
+    feedback = strength_scan.save_scan_feedback(
+        "feedback-run", "123001", "false_positive", "正股走弱，转债冲高回落"
+    )
+    exported = strength_scan.export_scan_run("feedback-run")
+    assert feedback["feedback_type"] == "false_positive"
+    assert exported["feedback"][0]["notes"] == "正股走弱，转债冲高回落"
+    assert exported["items"][0]["source_data"]["bond_15m"] == []
