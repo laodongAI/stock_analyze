@@ -29,6 +29,19 @@ def _last_audit(mgr):
     return rows[0] if rows else None
 
 
+def test_trading_session_and_last_trading_day_use_shanghai_timezone(monkeypatch):
+    from datetime import datetime, timezone, date
+    monkeypatch.setattr(store, "is_trading_day", lambda day: day.weekday() < 5)
+    # 01:45 UTC = 09:45 Shanghai，处于A股上午交易时段。
+    assert store.is_trading_time(datetime(2026, 12, 1, 1, 45, tzinfo=timezone.utc))
+    # 17:44 UTC = 次日01:44 Shanghai，不能误判为交易时段。
+    assert not store.is_trading_time(datetime(2026, 12, 1, 17, 44, tzinfo=timezone.utc))
+    # 07:30 UTC = 15:30 Shanghai，最近已收盘交易日仍为12月1日。
+    assert store.last_trading_day(datetime(2026, 12, 1, 7, 30, tzinfo=timezone.utc)) == date(2026, 12, 1)
+    # 06:00 UTC = 14:00 Shanghai，当日尚未收盘，回退到前一交易日。
+    assert store.last_trading_day(datetime(2026, 12, 1, 6, 0, tzinfo=timezone.utc)) == date(2026, 11, 30)
+
+
 def test_opening_window_uses_shanghai_exchange_timezone():
     from datetime import datetime, timezone
     from stock_analysis.store import in_opening_window
