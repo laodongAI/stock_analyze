@@ -5,7 +5,7 @@
  */
 import { onMounted, onUnmounted, ref, computed } from "vue";
 import { useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 
 type PaperPosition = {
@@ -26,6 +26,7 @@ const orders = ref<PaperOrder[]>([]);
 const summary = ref<any>(null);
 const strategies = ref<any[]>([]);
 const approvals = ref<any[]>([]);
+const manualAccounts = ref<any[]>([]);
 const loadErr = ref("");
 const loading = ref(false);
 const actionLoading = ref(false);
@@ -53,6 +54,7 @@ async function load() {
     apiGet<any>("/api/strategy/fusion/paper/positions"),
     apiGet<any>("/api/strategy/fusion/paper/orders?limit=200"),
     apiGet<any>("/api/strategy/fusion/paper/summary"),
+    apiGet<any>("/api/strategy/fusion/manual/accounts"),
   ]);
   const errors: string[] = [];
   if (results[0].status === "fulfilled") engine.value = results[0].value;
@@ -63,6 +65,8 @@ async function load() {
   else errors.push("模拟委托");
   if (results[3].status === "fulfilled") summary.value = results[3].value;
   else errors.push("模拟事件");
+  if (results[4].status === "fulfilled") manualAccounts.value = results[4].value?.accounts || [];
+  else errors.push("手动模拟账户");
   loadErr.value = errors.length ? "部分数据加载失败：" + errors.join("、") + "。请检查后端服务和接口。" : "";
   loading.value = false;
 }
@@ -75,6 +79,23 @@ async function loadStrategies() {
     const loop: any = await apiGet("/api/strategy/loop/overview");
     approvals.value = loop?.approvals || [];
   } catch { approvals.value = []; }
+}
+async function createManualAccount() {
+  if (actionLoading.value) return;
+  try {
+    const { value } = await ElMessageBox.prompt("请输入账户名称（初始虚拟资金默认为100万元）", "新建手动模拟账户", {
+      confirmButtonText: "创建账户", cancelButtonText: "取消",
+      inputPlaceholder: "例如：短线练习账户", inputValidator: v => !!String(v || "").trim() || "账户名称不能为空",
+    });
+    actionLoading.value = true;
+    await apiPost("/api/strategy/fusion/manual/accounts", {
+      account_name: String(value).trim(), initial_cash: 1_000_000,
+    });
+    ElMessage.success("手动模拟账户已创建");
+    await load();
+  } catch (e) {
+    if (e !== "cancel" && e !== "close") ElMessage.error((e as Error).message || "创建账户失败");
+  } finally { actionLoading.value = false; }
 }
 async function toggleEngine() {
   if (actionLoading.value) return;
@@ -150,6 +171,32 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <strong :class="realizedPnl >= 0 ? 'up' : 'down'">{{ fmt(realizedPnl) }}</strong>
       </el-card>
     </div>
+
+    <el-card shadow="never" class="manual-accounts">
+      <template #header>
+        <div class="card-title">
+          <b>手动模拟账户</b>
+          <div class="head-actions">
+            <span class="hint">独立于策略自动模拟账本 · 不连接真实券商</span>
+            <el-button size="small" type="primary" :loading="actionLoading" @click="createManualAccount">新建虚拟账户</el-button>
+          </div>
+        </div>
+      </template>
+      <div v-if="manualAccounts.length" class="account-grid">
+        <div v-for="a in manualAccounts" :key="a.account_id" class="account-item">
+          <div class="account-name">{{ a.account_name }}</div>
+          <div class="account-equity">{{ fmt(a.equity) }} <span>总权益</span></div>
+          <div class="account-stats">
+            <span>可用资金 {{ fmt(a.available_cash) }}</span>
+            <span>持仓市值 {{ fmt(a.market_value) }}</span>
+            <span>浮动盈亏 <b :class="Number(a.unrealized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(a.unrealized_pnl) }}</b></span>
+            <span>已实现盈亏 {{ fmt(a.realized_pnl) }}</span>
+          </div>
+        </div>
+      </div>
+      <el-empty v-else description="尚未创建手动模拟账户；创建后可独立记录手动交易资金和持仓" :image-size="48" />
+      <div class="hint account-note">当前阶段已完成账户初始化与权益汇总；手动委托、下一根可执行Bar撮合和成交回写仍在后续阶段实现，当前不会模拟即时成交。</div>
+    </el-card>
 
     <div class="pl-grid">
       <el-card shadow="never" class="pl-card">
@@ -250,6 +297,13 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .metric-label { color:var(--el-text-color-secondary); font-size:12px; }
 .metric strong { font-size:22px; font-variant-numeric:tabular-nums; }
 .pl-grid { display:grid; grid-template-columns:1fr 1.2fr; gap:12px; }
+.account-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; }
+.account-item { border:1px solid var(--el-border-color-lighter); border-radius:8px; padding:12px; min-width:0; }
+.account-name { font-weight:600; margin-bottom:8px; }
+.account-equity { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
+.account-equity span { font-size:12px; font-weight:400; color:var(--el-text-color-secondary); }
+.account-stats { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:10px; color:var(--el-text-color-secondary); font-size:12px; }
+.account-note { margin-top:10px; }
 .pl-card { min-width:0; }
 .card-title { justify-content:space-between; }
 .ap-row { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px dashed var(--el-border-color-lighter); flex-wrap:wrap; }
