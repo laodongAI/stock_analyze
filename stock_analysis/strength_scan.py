@@ -27,6 +27,16 @@ WEIGHTS = {
     "stock_link": 0.15,
     "market": 0.10,
 }
+SCORING_BOUNDS = {
+    "opening_return_pct": [-1.5, 2.5],
+    "opening_volume_ratio": [0.5, 2.5],
+    "prior_two_day_return_pct": [-4.0, 4.0],
+    "macd_hist_momentum": [-0.8, 0.8],
+    "stock_link_composite": [-2.0, 3.0],
+    "market_regime": [-2.0, 2.0],
+}
+MACD_CONFIG = {"fast": 12, "slow": 26, "signal": 9, "history_bars": 120, "momentum_lag_bars": 3}
+SIGNAL_THRESHOLDS = {"opening_positive_pct": 0.3, "volume_ratio_strong": 1.3, "macd_score_strong": 60.0}
 
 
 def _bounded_score(value: float, low: float, high: float) -> float:
@@ -88,11 +98,13 @@ def score_bond_features(
     macd_score = None
     macd_hist = None
     if len(history) >= 26:
-        hist = macd(history["close"].astype(float))["hist"]
+        hist = macd(history["close"].astype(float), fast=MACD_CONFIG["fast"],
+                    slow=MACD_CONFIG["slow"], signal=MACD_CONFIG["signal"])["hist"]
         macd_hist = float(hist.iloc[-1])
-        prev_hist = float(hist.iloc[-4]) if len(hist) >= 4 else macd_hist
+        lag = MACD_CONFIG["momentum_lag_bars"]
+        prev_hist = float(hist.iloc[-1 - lag]) if len(hist) > lag else macd_hist
         macd_score = _bounded_score((macd_hist - prev_hist) / max(abs(float(history["close"].iloc[-1])), 1e-9) * 1000,
-                                    -0.8, 0.8)
+                                    *SCORING_BOUNDS["macd_hist_momentum"])
 
     prior_first_volumes = []
     for _, day in bars[bars["date"].isin(previous_days)].groupby("date", sort=True):
@@ -106,9 +118,9 @@ def score_bond_features(
             volume_ratio = float(opening["volume"]) / baseline
 
     opening_ret = (float(opening["close"]) / float(opening["open"]) - 1) * 100
-    opening_score = _bounded_score(opening_ret, -1.5, 2.5)
-    volume_score = _bounded_score(volume_ratio, 0.5, 2.5) if volume_ratio is not None else None
-    trend_score = _bounded_score(prior_trend, -4.0, 4.0) if prior_trend is not None else None
+    opening_score = _bounded_score(opening_ret, *SCORING_BOUNDS["opening_return_pct"])
+    volume_score = _bounded_score(volume_ratio, *SCORING_BOUNDS["opening_volume_ratio"]) if volume_ratio is not None else None
+    trend_score = _bounded_score(prior_trend, *SCORING_BOUNDS["prior_two_day_return_pct"]) if prior_trend is not None else None
 
     stock_ret = None
     stock_link_score = None
@@ -121,7 +133,7 @@ def score_bond_features(
             stock_ret = (float(stock_open["close"]) / float(stock_open["open"]) - 1) * 100
             # 正股涨幅越强越好；转债明显落后时不给满分。
             relative = stock_ret - opening_ret
-            stock_link_score = _bounded_score(stock_ret * 0.6 + relative * 0.4, -2.0, 3.0)
+            stock_link_score = _bounded_score(stock_ret * 0.6 + relative * 0.4, *SCORING_BOUNDS["stock_link_composite"])
 
     market_score = None
     market_label = "未知"
@@ -134,7 +146,7 @@ def score_bond_features(
             ma20 = float(close.tail(20).mean())
             ret5 = float(close.iloc[-1] / close.iloc[-6] - 1) * 100 if len(close) >= 6 else 0
             market_score = _bounded_score((float(close.iloc[-1]) / ma20 - 1) * 100 + ret5 * 0.3,
-                                          -2.0, 2.0)
+                                          *SCORING_BOUNDS["market_regime"])
             market_label = "偏强" if market_score >= 60 else "偏弱" if market_score <= 40 else "震荡"
 
     factor_values = {
@@ -152,13 +164,13 @@ def score_bond_features(
     # 数据缺失显式折扣，避免缺少正股或历史数据的标的靠中性填充值上榜。
     final_score = raw_score * coverage
     reasons = []
-    if opening_ret > 0.3:
+    if opening_ret > SIGNAL_THRESHOLDS["opening_positive_pct"]:
         reasons.append("开盘首根15分钟收阳")
-    if volume_ratio is not None and volume_ratio >= 1.3:
+    if volume_ratio is not None and volume_ratio >= SIGNAL_THRESHOLDS["volume_ratio_strong"]:
         reasons.append("开盘成交量高于前两日首根均量")
     if prior_trend is not None and prior_trend > 0:
         reasons.append("前两日走势偏强")
-    if macd_score is not None and macd_score >= 60:
+    if macd_score is not None and macd_score >= SIGNAL_THRESHOLDS["macd_score_strong"]:
         reasons.append("MACD柱体动能改善")
     if stock_ret is not None and stock_ret > 0:
         reasons.append("正股开盘同步走强")
@@ -377,7 +389,9 @@ def record_scan_failure(top_n: int, as_of: str | None, error: str) -> str:
         "code_revision": _code_revision(), "top_n": max(1, min(int(top_n), 30)),
         "universe_count": 0, "scanned_count": 0, "eligible_count": 0,
         "selected_count": 0, "readiness": {},
-        "config": {"weights": WEIGHTS, "source_window_15m": SOURCE_WINDOW_15M},
+        "config": {"weights": WEIGHTS, "scoring_bounds": SCORING_BOUNDS,
+                   "macd": MACD_CONFIG, "signal_thresholds": SIGNAL_THRESHOLDS,
+                   "source_window_15m": SOURCE_WINDOW_15M},
         "summary": {"stage": "scan_execution"},
         "error": str(error)[:2000],
     }
@@ -501,7 +515,8 @@ def scan_local_strength(top_n: int = 10, as_of: str | None = None) -> dict:
         "code_revision": _code_revision(), "top_n": top_n,
         "universe_count": len(rows), "scanned_count": scanned,
         "eligible_count": len(scored), "selected_count": len(selected),
-        "readiness": readiness, "config": {"weights": WEIGHTS,
+        "readiness": readiness, "config": {"weights": WEIGHTS, "scoring_bounds": SCORING_BOUNDS,
+          "macd": MACD_CONFIG, "signal_thresholds": SIGNAL_THRESHOLDS,
           "source_window_15m": SOURCE_WINDOW_15M,
           "signal_bar_end": "09:45", "score_uses_future_bars": False},
         "summary": summary,
