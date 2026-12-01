@@ -1,53 +1,102 @@
 <script setup lang="ts">
-/** 实盘模拟（paper trading）：选择策略 → 引擎随实盘行情自动运行 →
-    界面实时看到模拟持仓/委托/事件流/业绩与门禁状态。闭环第④步的操作台。 */
+/**
+ * 模拟操盘工作台：策略自动模拟、模拟持仓、事件流水与运行状态。
+ * 所有数据均来自 paper API；此页面不触发真实交易客户端。
+ */
 import { onMounted, onUnmounted, ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 
+type PaperPosition = {
+  position_id: string; code: string; quantity: number; entry_price: number;
+  entry_at?: string; status?: string; realized_pnl?: number;
+  strategy_id?: string; strategy_version?: number; market_regime?: string;
+};
+type PaperEvent = {
+  event_type: string; code?: string; occurred_at?: string; price?: number;
+  quantity?: number; pnl?: number; reason?: string; market_regime?: string;
+  signal_score?: number;
+};
 const router = useRouter();
-
-const engine = ref<{ running?: boolean; last_scan_at?: string | null; last_result?: any; error?: string } | null>(null);
-const positions = ref<any[]>([]);
-const summary = ref<{ counts?: Record<string, number>; pnl_by_event?: Record<string, number>; events?: any[] } | null>(null);
+const engine = ref<any>(null);
+const positions = ref<PaperPosition[]>([]);
+const summary = ref<any>(null);
 const strategies = ref<any[]>([]);
-const approvals = ref<{ strategy_id: string; gate?: { passed?: boolean; stats?: any } }[]>([]);
+const approvals = ref<any[]>([]);
 const loadErr = ref("");
+const loading = ref(false);
+const actionLoading = ref(false);
 let timer: number | null = null;
 
+const eventRows = computed<PaperEvent[]>(() => (summary.value?.events || []).slice(0, 50));
+const openPositions = computed(() => positions.value.filter(p =>
+  p.status === "open" || (p.status == null && Number(p.quantity || 0) > 0)));
+const closedPositions = computed(() => positions.value.filter(p => p.status === "closed"));
+const realizedPnl = computed(() => Number(summary.value?.pnl_by_event?.exit || 0));
+const entryCount = computed(() => Number(summary.value?.counts?.entry || 0) +
+  Number(summary.value?.counts?.open || 0));
+const exitCount = computed(() => Number(summary.value?.counts?.exit || 0));
+const pendingCount = computed(() => Number(summary.value?.counts?.signal || 0) -
+  Number(summary.value?.counts?.entry || 0) - Number(summary.value?.counts?.open || 0));
+
+function normalizePositions(payload: any): PaperPosition[] {
+  // 后端 list_paper_positions 返回 { positions: [...] }，兼容历史数组响应。
+  const rows = Array.isArray(payload) ? payload : payload?.positions;
+  return Array.isArray(rows) ? rows : [];
+}
 async function load() {
-  try {
-    [engine.value, positions.value, summary.value] = await Promise.all([
-      apiGet<{ running?: boolean; last_scan_at?: string | null; last_result?: any; error?: string } | null>("/api/strategy/fusion/paper/engine/status").catch(() => null),
-      apiGet<any[]>("/api/strategy/fusion/paper/positions").catch(() => []),
-      apiGet<{ counts?: Record<string, number>; pnl_by_event?: Record<string, number>; events?: any[] } | null>("/api/strategy/fusion/paper/summary").catch(() => null),
-    ]);
-    loadErr.value = "";
-  } catch (e: any) { loadErr.value = e?.message || String(e); }
+  loading.value = true;
+  const results = await Promise.allSettled([
+    apiGet<any>("/api/strategy/fusion/paper/engine/status"),
+    apiGet<any>("/api/strategy/fusion/paper/positions"),
+    apiGet<any>("/api/strategy/fusion/paper/summary"),
+  ]);
+  const errors: string[] = [];
+  if (results[0].status === "fulfilled") engine.value = results[0].value;
+  else errors.push("引擎状态");
+  if (results[1].status === "fulfilled") positions.value = normalizePositions(results[1].value);
+  else errors.push("模拟持仓");
+  if (results[2].status === "fulfilled") summary.value = results[2].value;
+  else errors.push("模拟事件");
+  loadErr.value = errors.length ? "部分数据加载失败：" + errors.join("、") + "。请检查后端服务和接口。" : "";
+  loading.value = false;
 }
 async function loadStrategies() {
   try {
-    const r = await apiGet("/api/strategy/fusion/definitions");
-    strategies.value = (r as any)?.definitions || (r as any)?.strategies || [];
+    const r: any = await apiGet("/api/strategy/fusion/definitions");
+    strategies.value = r?.definitions || r?.strategies || [];
   } catch { strategies.value = []; }
   try {
-    const loop = await apiGet("/api/strategy/loop/overview");
-    approvals.value = (loop as any)?.approvals || [];
-  } catch { /* 驾驶舱聚合失败不阻塞本页 */ }
+    const loop: any = await apiGet("/api/strategy/loop/overview");
+    approvals.value = loop?.approvals || [];
+  } catch { approvals.value = []; }
 }
 async function toggleEngine() {
-  const running = engine.value?.running;
+  if (actionLoading.value) return;
+  actionLoading.value = true;
+  const running = Boolean(engine.value?.running);
   try {
     await apiPost(`/api/strategy/fusion/paper/engine/${running ? "stop" : "start"}`, {});
-    ElMessage.success(running ? "模拟引擎已停止" : "模拟引擎已启动");
-    setTimeout(load, 1500);
-  } catch (e) { ElMessage.error((e as Error).message); }
+    ElMessage.success(running ? "模拟引擎停止请求已提交" : "模拟引擎启动请求已提交");
+    await load();
+  } catch (e) { ElMessage.error((e as Error).message || "操作失败"); }
+  finally { actionLoading.value = false; }
 }
-const eventRows = computed(() => (summary.value?.events || []).slice(0, 30));
+function fmt(value: unknown, digits = 2) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(digits) : "-";
+}
+function eventLabel(type: string) {
+  const labels: Record<string, string> = {
+    signal: "策略信号", entry: "模拟买入", open: "开仓", fill: "成交",
+    exit: "模拟卖出", no_fill: "未成交", stop_loss: "止损信号",
+  };
+  return labels[type] || type || "-";
+}
 onMounted(() => {
-  load(); loadStrategies();
-  timer = window.setInterval(load, 15000);
+  void load(); void loadStrategies();
+  timer = window.setInterval(() => void load(), 10000);
 });
 onUnmounted(() => { if (timer) window.clearInterval(timer); });
 </script>
@@ -55,98 +104,143 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 <template>
   <div class="pl-page">
     <div class="pl-head">
-      <h2>实盘模拟（Paper Trading）</h2>
-      <span class="hint">引擎按已批准策略随实盘行情自动生成模拟委托；15s 自动刷新</span>
-    </div>
-    <el-alert v-if="loadErr" type="error" :closable="false" :title="loadErr" />
-
-    <!-- 引擎控制条 -->
-    <el-card shadow="never" style="margin-bottom:12px">
-      <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap">
-        <el-tag :type="engine?.running ? 'success' : 'info'" effect="dark">
-          引擎{{ engine?.running ? "运行中" : "未启动" }}</el-tag>
-        <span class="hint">最近扫描：{{ engine?.last_scan_at || "-" }}</span>
-        <el-button :type="engine?.running ? 'danger' : 'primary'" plain @click="toggleEngine">
-          {{ engine?.running ? "停止引擎" : "启动模拟引擎" }}</el-button>
-        <el-button @click="router.push('/strategy-loop')">返回闭环驾驶舱</el-button>
-        <span class="hint" style="margin-left:auto">
-          模拟业绩：入场 {{ summary?.counts?.entry ?? 0 }} · 平仓 {{ summary?.counts?.exit ?? 0 }} ·
-          已实现盈亏 <b>{{ summary?.pnl_by_event?.exit ?? 0 }}</b></span>
+      <div>
+        <h2>模拟操盘工作台</h2>
+        <span class="hint">仅使用模拟账户，不会向东方财富客户端发送真实委托；每10秒刷新</span>
       </div>
-      <div v-if="engine?.error" class="hint" style="color:var(--el-color-danger); margin-top:6px">
-        引擎错误：{{ engine.error }}</div>
+      <div class="head-actions">
+        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-button @click="router.push('/strategy-loop')">策略闭环驾驶舱</el-button>
+      </div>
+    </div>
+    <el-alert v-if="loadErr" type="warning" :closable="false" :title="loadErr" show-icon />
+
+    <el-card shadow="never" class="engine-card">
+      <div class="engine-row">
+        <div class="engine-state">
+          <el-tag :type="engine?.running ? 'success' : 'info'" effect="dark">
+            模拟引擎{{ engine?.running ? "运行中" : "未启动" }}
+          </el-tag>
+          <span class="hint">最近扫描：{{ engine?.last_scan_at || "-" }}</span>
+          <span class="hint">最近结果：{{ engine?.last_result?.reason || engine?.last_result?.orders_created != null
+            ? (engine?.last_result?.reason || `新增委托 ${engine.last_result.orders_created} 笔`) : "-" }}</span>
+        </div>
+        <el-button :type="engine?.running ? 'danger' : 'primary'" :loading="actionLoading"
+          @click="toggleEngine">{{ engine?.running ? "停止模拟引擎" : "启动模拟引擎" }}</el-button>
+      </div>
+      <div v-if="engine?.error" class="engine-error">引擎错误：{{ engine.error }}</div>
     </el-card>
 
-    <div class="pl-grid">
-      <!-- 已批准策略与门禁 -->
-      <el-card shadow="never" class="pl-card">
-        <template #header><b>已批准策略（引擎执行范围）</b></template>
-        <div v-if="!approvals.length" class="hint">
-          尚无已批准策略：先在「策略回测 → 融合策略」完成回测与实盘审批（受模拟业绩门禁）。</div>
-        <div v-for="a in approvals" :key="a.strategy_id" class="ap-row">
-          <b>{{ a.strategy_id }}</b>
-          <el-tag :type="a.gate?.passed ? 'success' : 'danger'" size="small">
-            {{ a.gate?.passed ? "门禁通过" : "未达标" }}</el-tag>
-          <span class="hint">{{ a.gate?.stats?.paper_days ?? 0 }}天/{{ a.gate?.stats?.closed_trades ?? 0 }}笔/
-            胜率{{ a.gate?.stats?.win_rate != null ? (a.gate.stats.win_rate * 100).toFixed(0) + "%" : "-" }}</span>
-        </div>
-        <el-divider style="margin:10px 0" />
-        <div class="hint">可用策略定义（{{ strategies.length }} 个）：</div>
-        <div class="hint" style="margin-top:4px">
-          {{ strategies.slice(0, 8).map((s) => s.name || s.strategy_id || s.id).join("、") || "（加载中）" }}</div>
+    <div class="metric-grid">
+      <el-card shadow="never" class="metric">
+        <span class="metric-label">模拟开仓次数</span><strong>{{ entryCount }}</strong>
       </el-card>
-
-      <!-- 模拟持仓 -->
-      <el-card shadow="never" class="pl-card">
-        <template #header><b>当前模拟持仓</b></template>
-        <table v-if="positions.length" class="mini-table">
-          <thead><tr><th>代码</th><th>数量</th><th>开仓价</th><th>状态</th></tr></thead>
-          <tbody>
-            <tr v-for="p in positions" :key="p.code || p.position_id">
-              <td>{{ p.code }}</td><td>{{ p.quantity ?? p.num ?? "-" }}</td>
-              <td>{{ p.price ?? p.entry_price ?? "-" }}</td>
-              <td>{{ p.status || (p.pending_exit ? "退出挂单中" : "持有") }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-else class="hint">（空仓——引擎运行后信号触发会自动开模拟仓）</div>
+      <el-card shadow="never" class="metric">
+        <span class="metric-label">已平仓次数</span><strong>{{ exitCount }}</strong>
+      </el-card>
+      <el-card shadow="never" class="metric">
+        <span class="metric-label">当前模拟持仓</span><strong>{{ openPositions.length }}</strong>
+      </el-card>
+      <el-card shadow="never" class="metric">
+        <span class="metric-label">已实现盈亏（事件口径）</span>
+        <strong :class="realizedPnl >= 0 ? 'up' : 'down'">{{ fmt(realizedPnl) }}</strong>
       </el-card>
     </div>
 
-    <!-- 模拟事件流 -->
-    <el-card shadow="never" style="margin-top:12px">
-      <template #header><b>模拟事件流（最近 30 条）</b></template>
-      <table v-if="eventRows.length" class="mini-table">
-        <thead><tr><th>时间</th><th>类型</th><th>代码</th><th>价</th><th>量</th><th>盈亏</th><th>说明</th></tr></thead>
-        <tbody>
-          <tr v-for="(e, i) in eventRows" :key="i">
-            <td>{{ String(e.occurred_at || "").replace("T", " ").slice(5, 19) }}</td>
-            <td><el-tag size="small" :type="e.event_type === 'exit' ? 'warning' : 'primary'">{{ e.event_type }}</el-tag></td>
-            <td>{{ e.code }}</td><td>{{ e.price ?? "-" }}</td><td>{{ e.quantity ?? "-" }}</td>
-            <td :class="(e.pnl ?? 0) > 0 ? 'up' : ((e.pnl ?? 0) < 0 ? 'down' : '')">{{ e.pnl ?? "-" }}</td>
-            <td class="reason">{{ e.reason || "-" }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <div v-else class="hint">尚无模拟事件（引擎启动 + 交易时段信号触发后产生）</div>
+    <div class="pl-grid">
+      <el-card shadow="never" class="pl-card">
+        <template #header><div class="card-title"><b>策略审批与执行范围</b><el-tag size="small">{{ approvals.length }} 个审批项</el-tag></div></template>
+        <div v-if="!approvals.length" class="empty">
+          尚无已批准策略。请先在策略回测与融合策略中完成样本外验证、模拟验证和人工审批。
+        </div>
+        <div v-for="a in approvals" :key="`${a.strategy_id}-${a.regime || ''}`" class="ap-row">
+          <div class="ap-main"><b>{{ a.strategy_id }}</b><span class="hint">{{ a.regime || "市场状态未标注" }}</span></div>
+          <el-tag :type="a.gate?.passed ? 'success' : 'warning'" size="small">
+            {{ a.gate?.passed ? "门禁通过" : "待验证/未达标" }}</el-tag>
+          <span class="hint">{{ a.gate?.stats?.paper_days ?? 0 }}天 /
+            {{ a.gate?.stats?.closed_trades ?? 0 }}笔 /
+            胜率{{ a.gate?.stats?.win_rate != null ? (a.gate.stats.win_rate * 100).toFixed(0) + "%" : "-" }}</span>
+        </div>
+        <el-divider />
+        <div class="hint">策略定义：{{ strategies.length }} 个</div>
+        <div class="strategy-names">{{ strategies.slice(0, 10).map(s =>
+          s.name || s.strategy_id || s.id).join("、") || "暂无可用策略定义" }}</div>
+      </el-card>
+
+      <el-card shadow="never" class="pl-card">
+        <template #header><div class="card-title"><b>当前模拟持仓</b><el-tag size="small">{{ openPositions.length }} 只</el-tag></div></template>
+        <el-table v-if="openPositions.length" :data="openPositions" size="small" stripe>
+          <el-table-column prop="code" label="转债代码" min-width="95" />
+          <el-table-column label="数量" width="75" align="right">
+            <template #default="{ row }">{{ row.quantity }}</template>
+          </el-table-column>
+          <el-table-column label="开仓价" width="85" align="right">
+            <template #default="{ row }">{{ fmt(row.entry_price, 3) }}</template>
+          </el-table-column>
+          <el-table-column label="开仓时间" min-width="130">
+            <template #default="{ row }">{{ String(row.entry_at || "-").replace("T", " ").slice(0, 16) }}</template>
+          </el-table-column>
+          <el-table-column label="策略" min-width="100">
+            <template #default="{ row }">{{ row.strategy_id || "-" }}</template>
+          </el-table-column>
+        </el-table>
+        <el-empty v-else description="暂无模拟持仓；策略信号成交后将在此展示" :image-size="56" />
+        <div v-if="closedPositions.length" class="hint closed-hint">历史平仓记录：{{ closedPositions.length }} 笔</div>
+      </el-card>
+    </div>
+
+    <el-card shadow="never" class="events-card">
+      <template #header><div class="card-title"><b>模拟交易事件流水</b><span class="hint">最近50条 · 信号、成交、退出与未成交原因</span></div></template>
+      <el-table v-if="eventRows.length" :data="eventRows" size="small" stripe>
+        <el-table-column label="时间" min-width="145">
+          <template #default="{ row }">{{ String(row.occurred_at || "-").replace("T", " ").slice(0, 19) }}</template>
+        </el-table-column>
+        <el-table-column label="事件" width="100">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.event_type === 'exit' ? 'warning' :
+              (row.event_type === 'no_fill' ? 'info' : 'primary')">{{ eventLabel(row.event_type) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="code" label="代码" width="90" />
+        <el-table-column label="价格" width="90" align="right">
+          <template #default="{ row }">{{ fmt(row.price, 3) }}</template>
+        </el-table-column>
+        <el-table-column prop="quantity" label="数量" width="75" align="right" />
+        <el-table-column label="盈亏" width="95" align="right">
+          <template #default="{ row }"><span :class="Number(row.pnl) >= 0 ? 'up' : 'down'">
+            {{ row.pnl == null ? "-" : fmt(row.pnl) }}</span></template>
+        </el-table-column>
+        <el-table-column prop="market_regime" label="市场环境" width="95" />
+        <el-table-column prop="reason" label="原因/说明" min-width="220" show-overflow-tooltip />
+      </el-table>
+      <el-empty v-else description="暂无模拟事件" :image-size="56" />
     </el-card>
   </div>
 </template>
 
 <style scoped>
-.pl-page { padding: 4px 0 24px; }
-.pl-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 10px; flex-wrap: wrap; }
-.pl-head h2 { margin: 0; font-size: 17px; color: var(--el-text-color-primary); }
-.hint { color: var(--el-text-color-secondary); font-size: 12px; }
-.pl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-@media (max-width: 1100px) { .pl-grid { grid-template-columns: 1fr; } }
-.ap-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; flex-wrap: wrap;
-  border-bottom: 1px dashed var(--el-border-color-lighter); color: var(--el-text-color-regular); font-size: 13px; }
-.mini-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.mini-table th, .mini-table td { border-bottom: 1px solid var(--el-border-color-lighter);
-  padding: 4px 6px; text-align: left; color: var(--el-text-color-regular); }
-.mini-table th { color: var(--el-text-color-secondary); font-weight: 600; }
-.reason { color: var(--el-text-color-secondary); font-size: 11px; max-width: 340px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.up { color: var(--el-color-danger); } .down { color: var(--el-color-success); }
+.pl-page { padding: 4px 0 24px; display: flex; flex-direction: column; gap: 12px; }
+.pl-head, .head-actions, .engine-row, .engine-state, .card-title { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.pl-head { justify-content:space-between; }
+.pl-head h2 { margin:0 0 4px; font-size:18px; color:var(--el-text-color-primary); }
+.hint { color:var(--el-text-color-secondary); font-size:12px; }
+.engine-row { justify-content:space-between; }
+.engine-error { color:var(--el-color-danger); margin-top:8px; font-size:12px; }
+.metric-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.metric { min-width:0; }
+.metric :deep(.el-card__body) { display:flex; flex-direction:column; gap:8px; }
+.metric-label { color:var(--el-text-color-secondary); font-size:12px; }
+.metric strong { font-size:22px; font-variant-numeric:tabular-nums; }
+.pl-grid { display:grid; grid-template-columns:1fr 1.2fr; gap:12px; }
+.pl-card { min-width:0; }
+.card-title { justify-content:space-between; }
+.ap-row { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px dashed var(--el-border-color-lighter); flex-wrap:wrap; }
+.ap-main { display:flex; flex-direction:column; min-width:120px; gap:3px; }
+.strategy-names { margin-top:6px; color:var(--el-text-color-regular); font-size:12px; line-height:1.7; }
+.empty { color:var(--el-text-color-secondary); font-size:12px; padding:12px 0; line-height:1.7; }
+.closed-hint { margin-top:8px; }
+.events-card { min-width:0; }
+.up { color:var(--el-color-danger); } .down { color:var(--el-color-success); }
+@media (max-width:1100px) { .pl-grid { grid-template-columns:1fr; } }
+@media (max-width:760px) { .metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>
