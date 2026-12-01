@@ -27,6 +27,13 @@ const evaluating = ref(false);
 const topN = ref(10);
 const selectedRunId = ref("");
 const selectedItem = ref<ScanItem | null>(null);
+const feedbackType = ref("good_pick");
+const feedbackNotes = ref("");
+const feedbackSaving = ref(false);
+const feedbackLabels: Record<string, string> = {
+  good_pick: "选得准确", false_positive: "误选/不应入选",
+  missed_candidate: "漏选/应该入选", data_issue: "数据异常", other: "其他意见",
+};
 const selectedReasons = computed(() => selectedItem.value?.result?.reasons || []);
 const factorRows = computed(() => Object.entries(selectedItem.value?.result?.factors || {})
   .map(([name, value]) => ({ name, value })));
@@ -73,6 +80,22 @@ async function evaluateRun() {
     ElMessage.error((error as Error).message);
   } finally {
     evaluating.value = false;
+  }
+}
+async function saveFeedback() {
+  if (!selectedRunId.value || !selectedItem.value) return;
+  feedbackSaving.value = true;
+  try {
+    await apiPost(`/api/strength-scan/runs/${encodeURIComponent(selectedRunId.value)}/feedback`, {
+      code: selectedItem.value.code, feedback_type: feedbackType.value, notes: feedbackNotes.value,
+    });
+    await loadRun(selectedRunId.value);
+    feedbackNotes.value = "";
+    ElMessage.success("人工反馈已保存，并会包含在实验包导出中");
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    feedbackSaving.value = false;
   }
 }
 function exportRun() {
@@ -209,6 +232,19 @@ onMounted(async () => {
             <b>入选理由 / 风险</b>
             <ul><li v-for="reason in selectedReasons" :key="reason">{{ reason }}</li></ul>
             <div v-if="selectedItem.result?.signal_rule" class="hint">{{ selectedItem.result.signal_rule }}</div>
+            <b>人工反馈</b>
+            <div class="feedback-form">
+              <el-select v-model="feedbackType" size="small" style="width:180px">
+                <el-option v-for="(label, key) in feedbackLabels" :key="key" :label="label" :value="key" />
+              </el-select>
+              <el-input v-model="feedbackNotes" type="textarea" :rows="2"
+                        placeholder="补充你的判断：例如这只债为什么强/为什么不该入选，实际盘中表现如何" />
+              <el-button size="small" type="primary" :loading="feedbackSaving" @click="saveFeedback">保存对该标的的反馈</el-button>
+            </div>
+            <div v-for="(feedback, index) in selected?.feedback?.filter((x: any) => x.code === selectedItem?.code) || []"
+                 :key="index" class="hint">
+              {{ feedbackLabels[feedback.feedback_type] || feedback.feedback_type }}：{{ feedback.notes }}（{{ feedback.created_at }}）
+            </div>
             <b>后续走势（不参与原评分）</b>
             <div class="hint">当日最大有利：{{ pct(selectedItem.outcome?.same_day_max_favorable_pct) }}</div>
             <div class="hint">当日最大不利：{{ pct(selectedItem.outcome?.same_day_max_adverse_pct) }}</div>
@@ -243,5 +279,6 @@ onMounted(async () => {
 .hint { color:var(--el-text-color-secondary); font-size:12px; }
 .detail-grid { display:grid; grid-template-columns:minmax(260px,1fr) minmax(260px,1fr); gap:18px; }
 .detail-grid ul { padding-left:18px; }
+.feedback-form { display:grid; gap:6px; margin:8px 0; }
 @media(max-width:900px) { .detail-grid { grid-template-columns:1fr; } }
 </style>
