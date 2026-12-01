@@ -167,6 +167,7 @@ def test_human_feedback_is_saved_and_included_in_export(monkeypatch):
 
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
+    monkeypatch.setattr(strength_scan.store, "connect", lambda: conn)
     strength_scan._ensure_audit_tables(conn)
     strength_scan._store_scan_run({
         "run_id": "feedback-run", "as_of": "2026-11-27",
@@ -181,7 +182,6 @@ def test_human_feedback_is_saved_and_included_in_export(monkeypatch):
         "eligible": True, "score": 80, "data_coverage": 1,
         "result": {"eligible": True}, "source_data": {"bond_15m": []},
     }], {})
-    monkeypatch.setattr(strength_scan.store, "connect", lambda: conn)
 
     feedback = strength_scan.save_scan_feedback(
         "feedback-run", "123001", "false_positive", "正股走弱，转债冲高回落"
