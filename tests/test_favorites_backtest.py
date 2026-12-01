@@ -10,7 +10,7 @@ def test_favorites_daily_backtest_respects_date_range_and_builds_equal_weight_cu
     monkeypatch.setattr(favorites_backtest, "fetch_index_daily",
                         lambda code: pd.DataFrame({"date": ["2026-01-01"], "close": [3000]}))
     monkeypatch.setattr(favorites_backtest, "fetch_bond_kline",
-                        lambda code, period: pd.DataFrame({"datetime": ["2026-01-01 09:45"]}))
+                        lambda code, period: pd.DataFrame({"datetime": pd.date_range("2026-01-01 09:45", periods=120, freq="15min")}))
     def fake_run(bars, index_daily, code, cash, params):
         return {
             "metrics": {"total_return": 0.02, "max_drawdown": -0.03, "trades": 2, "win_rate": 0.5},
