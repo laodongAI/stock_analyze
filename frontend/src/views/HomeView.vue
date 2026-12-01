@@ -765,8 +765,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             <h4>单券策略表现</h4>
             <el-table :data="favoriteBacktest.results" size="small" stripe max-height="260">
               <el-table-column prop="code" label="转债代码" width="95" />
-              <el-table-column label="区间收益" width="100" align="right"><template #default="{ row }">{{ formatReturn(row.metrics?.total_return) }}</template></el-table-column>
-              <el-table-column label="最大回撤" width="100" align="right"><template #default="{ row }">{{ formatReturn(row.metrics?.max_drawdown) }}</template></el-table-column>
+              <el-table-column label="区间收益" width="100" align="right"><template #default="{ row }">{{ formatReturn(row.metrics?.period_total_return ?? row.metrics?.total_return) }}</template></el-table-column>
+              <el-table-column label="最大回撤" width="100" align="right"><template #default="{ row }">{{ formatReturn(row.metrics?.period_max_drawdown ?? row.metrics?.max_drawdown) }}</template></el-table-column>
               <el-table-column label="交易次数" width="85" align="right"><template #default="{ row }">{{ row.metrics?.trades ?? 0 }}</template></el-table-column>
               <el-table-column label="胜率" width="85" align="right"><template #default="{ row }">{{ formatReturn(row.metrics?.win_rate) }}</template></el-table-column>
               <el-table-column label="信号数" width="75" align="right"><template #default="{ row }">{{ row.signal_count ?? 0 }}</template></el-table-column>
