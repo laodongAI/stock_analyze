@@ -79,6 +79,31 @@ async function saveQuoteInterval(seconds: number) {
   }
 }
 
+// 预警保留时长可配置（1/6/12/24/48/72/168 小时），保存后立即执行一轮清理
+const alertRetention = ref(24);
+const alertRetentionChoices = ref<number[]>([1, 6, 12, 24, 48, 72, 168]);
+const alertRetentionLoading = ref(false);
+async function loadAlertRetention() {
+  try {
+    const d = await apiGet<{ hours: number; choices: number[] }>("/api/alerts/retention");
+    alertRetention.value = d.hours;
+    alertRetentionChoices.value = d.choices;
+  } catch { /* 静默：轮询页失败不打扰 */ }
+}
+async function saveAlertRetention(hours: number) {
+  alertRetentionLoading.value = true;
+  try {
+    const d = await apiPost<{ ok: boolean; msg: string }>("/api/alerts/retention", { hours });
+    ElMessage.success(d.msg || `预警保留时长已设为 ${hours} 小时`);
+    alertRetention.value = hours;
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    loadAlertRetention();   // 失败回滚显示
+  } finally {
+    alertRetentionLoading.value = false;
+  }
+}
+
 async function scopeAction(action: "start" | "stop" | "retry") {
   scopeActionLoading.value = true;
   try {
@@ -218,6 +243,7 @@ async function viewLog(name: string) {
 onMounted(() => {
   loadAll();
   loadQuoteInterval();
+  loadAlertRetention();
   viewLog("app");
   pingFeeds();
   usePolling(loadAll, 10000).start();
@@ -442,6 +468,21 @@ onMounted(() => {
         <el-radio-button v-for="s in quoteIntervalValid" :key="s" :value="s">{{ s }}秒</el-radio-button>
       </el-radio-group>
       <span class="hint">修改后立即触发一次全量同步（全市场转债+正股比价表）</span>
+    </div>
+  </el-card>
+
+  <!-- 预警保留时长（可配置）：超龄历史预警由清理线程按此值删除 -->
+  <h3>预警保留时长</h3>
+  <el-card shadow="never" style="margin-bottom:10px">
+    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap">
+      <span>预警中心历史保留：</span>
+      <el-radio-group v-model="alertRetention" size="small" :disabled="alertRetentionLoading"
+                      @change="(v: string | number | boolean) => saveAlertRetention(Number(v))">
+        <el-radio-button v-for="h in alertRetentionChoices" :key="h" :value="h">
+          {{ h >= 24 ? `${h / 24}天` : `${h}小时` }}
+        </el-radio-button>
+      </el-radio-group>
+      <span class="hint">修改后立即清理超龄预警（SQLite+内存+去重表）</span>
     </div>
   </el-card>
 

@@ -40,7 +40,44 @@ DEDUP_MINUTES = 30
 # 预警保留时长（小时，需求2 2026-12-01）：超过该时龄的历史预警由扫描循环
 # 定时清理（SQLite recent_alert + 内存队列 + 去重表），与前端「日线/联动类
 # 保留一天」口径统一；止损快照类靠前端按券折叠最新一条，不受影响。
+# 可配置化（2026-12-01 用户确认）：持久化在 trade_config 键 alert_retention_hours，
+# 默认 24 小时，允许范围 1~168（1小时~7天），清理线程每轮现读、改后下一轮生效。
 ALERT_RETENTION_HOURS = 24
+ALERT_RETENTION_CHOICES = (1, 6, 12, 24, 48, 72, 168)
+KEY_ALERT_RETENTION = "alert_retention_hours"
+
+
+def get_alert_retention_hours() -> int:
+    """读取预警保留时长（小时）；未配置或非法值回退默认 24。"""
+    try:
+        from . import trading   # 延迟导入：配置读写走 trade_config 通用键值表
+        value = int(trading.config_get(KEY_ALERT_RETENTION, ALERT_RETENTION_HOURS))
+    except (TypeError, ValueError):
+        return ALERT_RETENTION_HOURS
+    return value if 1 <= value <= 168 else ALERT_RETENTION_HOURS
+
+
+def set_alert_retention_hours(hours: int, engine=None) -> dict:
+    """设置预警保留时长；传入运行中的 AlertEngine 时立即执行一轮清理。
+
+    参数:
+        hours: 保留小时数，仅允许 ALERT_RETENTION_CHOICES 档位。
+        engine: 进程内唯一 AlertEngine 实例（server.state 持有）；None=只存配置，
+            等清理线程下一轮（≤1小时）自动按新时长生效。
+    返回:
+        {ok, hours, removed, msg}。
+    """
+    hours = int(hours)
+    if hours not in ALERT_RETENTION_CHOICES:
+        raise ValueError(f"预警保留时长仅支持 {'/'.join(map(str, ALERT_RETENTION_CHOICES))} 小时")
+    from . import trading
+    trading.config_set(KEY_ALERT_RETENTION, hours)
+    removed = engine._prune_old_alerts() if engine is not None else 0
+    log.info("预警保留时长已设置为 %d 小时%s", hours,
+             f"，立即清理 {removed} 条" if engine is not None else "（≤1小时内自动清理）")
+    return {"ok": True, "hours": hours, "removed": removed,
+            "msg": f"预警保留时长已设为 {hours} 小时"
+                   + (f"，已清理 {removed} 条" if engine is not None else "")}
 # 每轮扫描上限：持仓必扫 + 全市场轮转窗口，避免只盯成交额前20只而漏掉持仓
 SCAN_POOL_SIZE = 40
 ROTATE_STEP = 20
@@ -308,7 +345,8 @@ class AlertEngine:
             SQLite 删除行数（内存清理不计入，异常吞掉并记日志——清理绝不影响扫描）。
         """
         try:
-            cutoff = (datetime.now() - timedelta(hours=ALERT_RETENTION_HOURS)
+            retention = get_alert_retention_hours()   # 每轮现读：改配置即时生效
+            cutoff = (datetime.now() - timedelta(hours=retention)
                       ).strftime("%Y-%m-%d %H:%M:%S")
             conn = self._persist_db()
             with conn:   # with 事务保证 DELETE 提交（历史事故：漏 commit 锁库）
@@ -324,7 +362,7 @@ class AlertEngine:
                     self.alerts.extend(fresh)
             if cur.rowcount or dropped_mem:
                 log.info("预警定时清理：SQLite 删除 %d 条、内存移除 %d 条（保留 %d 小时）",
-                         cur.rowcount, dropped_mem, ALERT_RETENTION_HOURS)
+                         cur.rowcount, dropped_mem, retention)
             return cur.rowcount
         except Exception as exc:
             log.warning("预警定时清理失败（忽略）：%s", exc)

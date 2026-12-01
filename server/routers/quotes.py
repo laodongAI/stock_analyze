@@ -987,6 +987,23 @@ def scan_interval_set(body: dict = Body(default={})):
         return err(f"扫描周期设置失败：{exc}")
 
 
+@bp.get("/api/alerts/retention")
+def alerts_retention_get():
+    """需求2可配置化：预警保留时长（小时）与可选档位。"""
+    return {"ok": True, "hours": alerts_mod.get_alert_retention_hours(),
+            "choices": list(alerts_mod.ALERT_RETENTION_CHOICES)}
+
+
+@bp.post("/api/alerts/retention")
+def alerts_retention_set(body: dict = Body(default={})):
+    """设置预警保留时长并立即清理（传入进程内唯一引擎实例）。"""
+    try:
+        return alerts_mod.set_alert_retention_hours(int(body.get("hours", 0)),
+                                                    engine=engine)
+    except (ValueError, TypeError) as exc:
+        return err(f"预警保留时长设置失败：{exc}")
+
+
 @bp.get("/api/selfopt/report")
 def selfopt_report():
     """T+0 日内策略自我优化报告：变体排名、当前自选变体。"""

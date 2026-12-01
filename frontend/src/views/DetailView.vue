@@ -677,17 +677,19 @@ function handleBondChartKeydown(event: KeyboardEvent) {
 // ---- 侧栏筛选与排序（恢复旧版能力，精简版）----
 // 需求4（2026-12-01）：侧栏排序字段扩展到 涨幅/正股涨幅/换手率/溢价/双低/成交额，
 // 点选排序条切换字段、再点切换升降序；自选券恒置顶。
+// 追加「涨速」（后端 /api/bonds 的 speed5=5分钟涨速%，tick 快照差分）。
 const sideSort = ref<"chg_pct" | "premium" | "amount" | "double_low" | "price"
-  | "stock_chg" | "turnover_amt_pct">("chg_pct");
+  | "stock_chg" | "turnover_amt_pct" | "speed5">("chg_pct");
 const sideDesc = ref(true);                      // true=降序（值大在前）
 const filterMaxPrem = ref<number | null>(null);
 const filterMinPrice = ref<number | null>(null);
 const filterMinTurnover = ref<number | null>(null);  // 换手率下限（%）：筛活跃券
 const showSideFilters = ref(false);              // 筛选面板开合（低频操作收进弹层）
-/** 排序条选项：键 → 表头短标签（换手率/正股为需求点名的新增列）。 */
+/** 排序条选项：键 → 表头短标签（换手率/正股为需求点名的新增列；涨速=5分钟急拉急跌）。 */
 const SIDE_SORTS: Array<[typeof sideSort.value, string]> = [
-  ["chg_pct", "涨幅"], ["stock_chg", "正股"], ["turnover_amt_pct", "换手"],
-  ["premium", "溢价"], ["double_low", "双低"], ["amount", "额"],
+  ["chg_pct", "涨幅"], ["speed5", "涨速"], ["stock_chg", "正股"],
+  ["turnover_amt_pct", "换手"], ["premium", "溢价"], ["double_low", "双低"],
+  ["amount", "额"],
 ];
 /** 点击排序条：同字段翻转方向，异字段切过去并默认降序。 */
 function pickSideSort(key: typeof sideSort.value) {
@@ -717,7 +719,8 @@ const onlyFav = ref(false);
 interface SideBond { code: string; name: string; price: number | null;
                      chg_pct: number | null; premium: number | null;
                      stock_chg?: number | null; turnover_amt_pct?: number | null;
-                     double_low?: number | null; amount?: number | null }
+                     double_low?: number | null; amount?: number | null;
+                     speed5?: number | null }
 const favSideRows = ref<SideBond[]>([]);
 async function loadFavSide() {
   if (!favorites.value.length) { favSideRows.value = []; return; }
@@ -1432,6 +1435,7 @@ watch(() => route.query.code, (c) => {
         <div class="si-line2">
           <span>{{ b.price != null ? b.price.toFixed(2) : "-" }}</span>
           <span title="正股涨幅"><PctText :value="b.stock_chg ?? null" /></span>
+          <span title="5分钟涨速（tick差分）"><PctText :value="b.speed5 ?? null" /></span>
           <span title="成交额换手率">{{ b.turnover_amt_pct != null ? b.turnover_amt_pct.toFixed(1) + "%" : "-" }}</span>
           <span title="溢价率">{{ b.premium != null ? b.premium.toFixed(1) : "-" }}</span>
           <span title="双低值">{{ b.double_low != null ? b.double_low.toFixed(1) : "-" }}</span>

@@ -43,8 +43,11 @@ function notifySignalArrivals(list: AlertItem[]) {
   actionable.slice(0, 3).forEach((a) => {
     const side = alertSideOf(a.kind);
     const hint = side ? (side === "buy" ? "→ 一键买入" : "→ 一键卖出") : "⚠ 风险提醒";
-    const link = `<a href="#/detail?code=${encodeURIComponent(a.code)}&period=15" `
-      + `style="color:#4da3ff;text-decoration:none;font-weight:600">📈 查看K线详情 →</a>`;
+    const detailUrl = `#/detail?code=${encodeURIComponent(a.code)}&period=15`;
+    // 同标签页直达 + 新标签页打开（盯盘页不丢；也可右键/中键自行处理）
+    const link = `<a href="${detailUrl}" style="color:#4da3ff;text-decoration:none;font-weight:600">📈 查看K线详情 →</a>`
+      + `&nbsp;<a href="${detailUrl}" target="_blank" rel="noopener" `
+      + `style="color:#8a97a5;text-decoration:none" title="在新标签页打开，保留预警中心">⧉ 新窗口</a>`;
     ElNotification({
       title: `【${a.kind}】${a.name} ${a.code}`,
       message: `${a.detail}<br/>${hint}（预填交易页，确认后执行）&nbsp;｜&nbsp;${link}`,

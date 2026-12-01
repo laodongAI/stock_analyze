@@ -56,6 +56,22 @@ def test_scan_bond_includes_rebound_alert_during_trading(monkeypatch):
     assert any(item[2] == "15分钟反弹过前开" for item in found)
 
 
+def test_alert_retention_config_roundtrip_and_validation():
+    """预警保留时长可配置：档位校验、落库读回、非法值拒绝（复原默认）。"""
+    import pytest
+    from stock_analysis import alerts
+    original = alerts.get_alert_retention_hours()
+    try:
+        r = alerts.set_alert_retention_hours(6)          # 不传引擎：只存配置不清理
+        assert r["ok"] is True and r["removed"] == 0
+        assert alerts.get_alert_retention_hours() == 6
+        with pytest.raises(ValueError):
+            alerts.set_alert_retention_hours(7)          # 非白名单档位拒绝
+    finally:
+        back = original if original in alerts.ALERT_RETENTION_CHOICES else 24
+        alerts.set_alert_retention_hours(back)
+
+
 def test_prune_old_alerts_removes_expired_rows_and_memory():
     """需求2（2026-12-01）：超过保留时长的历史预警被定时清理（SQLite+内存）。"""
     from stock_analysis import alerts
