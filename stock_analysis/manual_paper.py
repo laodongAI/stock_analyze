@@ -176,14 +176,14 @@ def match_pending(account_id: str | None = None, period: str = "15",
     if participation>0.2: raise ValueError("成交量参与率不能超过20%")
     conn=store.connect()
     sql="""SELECT order_id,account_id,code,side,limit_price,requested_quantity,
-        filled_quantity,reserved_cash,reserved_quantity,signal_at,expires_at
+        filled_quantity,reserved_cash,reserved_quantity,signal_at,expires_at,stop_price
         FROM fusion_manual_order WHERE status IN ('pending','partial')"""
     args=[]
     if account_id: sql+=" AND account_id=?"; args.append(account_id)
     orders=conn.execute(sql+" ORDER BY signal_at",args).fetchall()
     fills=[]; no_fill=[]; expired=[]
     for row in orders:
-        oid,aid,code,side,limit,requested,filled,reserve,reserve_qty,signal_at,expires_at=row
+        oid,aid,code,side,limit,requested,filled,reserve,reserve_qty,signal_at,expires_at,stop_price=row
         signal_ts,expiry_ts=_aware(signal_at),_aware(expires_at)
         if pd.Timestamp.now(tz="UTC")>expiry_ts.tz_convert("UTC"):
             cancel_order(oid)
@@ -201,6 +201,32 @@ def match_pending(account_id: str | None = None, period: str = "15",
         for idx,bar in bars.loc[mask].iterrows():
             bar_ts=_aware(bar["datetime"])
             if bar_ts<=signal_ts: continue
+            # 买入已部分成交后，若后续Bar先触及保护价，不允许继续补买；
+            # 交由止损撮合器处理该Bar，避免历史顺序上“先止损、后继续买入”。
+            if side=="BUY" and int(filled)>0 and stop_price is not None and float(bar["low"])<=float(stop_price):
+                no_fill.append({"order_id":oid,"bar_at":bar_ts.isoformat(),
+                                "reason":"部分买入后已触及保护止损，停止剩余买入"})
+                break
+            # 保护止损触发后，撤销关联买单尚未成交的余量并释放冻结资金。
+            parent=conn.execute(
+                "SELECT side,status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+                (parent_id,),
+            ).fetchone()
+            if parent and parent[0]=="BUY" and parent[1] in ("pending","partial"):
+                release=max(0.0,float(parent[2] or 0))
+                now_cancel=datetime.now(timezone.utc).isoformat()
+                if release>0:
+                    conn.execute(
+                        """UPDATE fusion_manual_account SET available_cash=available_cash+?,
+                           frozen_cash=MAX(0,frozen_cash-?),updated_at=? WHERE account_id=?""",
+                        (release,release,now_cancel,aid),
+                    )
+                conn.execute(
+                    """UPDATE fusion_manual_order SET status='cancelled',reserved_cash=0,
+                       updated_at=? WHERE order_id=?""",
+                    (now_cancel,parent_id),
+                )
+                conn.commit()
             metadata={k:bar.get(k) for k in ("volume_source","volume_unit","volume_mode","volume_period")}
             trusted=store.validate_minute_volume_metadata(metadata,period)
             if not trusted.get("trusted"):
@@ -283,6 +309,7 @@ def match_pending(account_id: str | None = None, period: str = "15",
                 conn.commit()
                 fills.append({"order_id":oid,"fill_id":fill_id,"code":code,"side":side,
                     "bar_at":bar_ts.isoformat(),"price":px,"quantity":qty,"fee":fee})
+                filled=new_filled
                 remaining=int(requested)-new_filled
                 if remaining<=0: break
             except Exception:
