@@ -66,6 +66,9 @@ def patched_sync(monkeypatch):
     monkeypatch.setattr(em_sync, "save_snapshot", lambda img=None: "fake.png")
     monkeypatch.setattr(em_sync, "_price_map", lambda: {})
     monkeypatch.setattr(em_sync, "_click_text", lambda *args: False)
+    # 资金内联解析默认打桩为空（不触发额外 OCR）：本夹具专注验证持仓「指纹门控」
+    # 的 OCR 次数；资金内联逻辑由 test_sync_positions_inline_account 等专项用例覆盖。
+    monkeypatch.setattr(em_sync, "_read_account", lambda img: ({}, [], None, img))
     em_sync.reset_incremental()            # 用例间零状态泄漏
     yield counters, state
     em_sync.reset_incremental()
@@ -328,3 +331,77 @@ def test_v6_adapter_recognize_cell_end_to_end(monkeypatch):
     monkeypatch.setattr(em_ocr, "_engine", em_ocr._V6Adapter(_StubV6Engine(out)))
     text, score = em_ocr.recognize_cell(Image.new("RGB", (30, 16)))
     assert text == "80" and score == 0.88
+
+
+# ---------------- 需求1：持仓同步内联解析资金 ----------------
+
+def test_sync_positions_inline_account(patched_sync, monkeypatch):
+    """持仓同步时一并解析并落库资金（同弹窗一次截图两用），account_ok=True。"""
+    _counters, _state = patched_sync
+    metrics = {"total": 45705.66, "avail": 9100.15, "market_value": 36605.41,
+               "withdraw": 9100.15, "position_pnl": -77.84, "day_pnl": 719.22}
+    # 资金解析打桩为完整结果（真实环境依赖网格 OCR，这里只验证内联接线）
+    monkeypatch.setattr(em_sync, "_read_account",
+                        lambda img: (dict(metrics), [], "grid", img))
+    r = em_sync.sync_positions()
+    assert r["ok"] is True and r["account_ok"] is True
+    assert r["account"]["total"] == 45705.66
+    # 资金确实写入了 em_account 表
+    row = em_sync._conn().execute(
+        "SELECT total, avail FROM em_account ORDER BY ts DESC LIMIT 1").fetchone()
+    assert row is not None and row[0] == 45705.66
+
+
+def test_sync_positions_account_failure_not_break(patched_sync, monkeypatch):
+    """资金解析抛异常不能影响持仓同步：持仓仍 ok，account_ok=False。"""
+    _counters, _state = patched_sync
+
+    def boom(img):
+        raise RuntimeError("资金区 OCR 失败")
+
+    monkeypatch.setattr(em_sync, "_read_account", boom)
+    r = em_sync.sync_positions()
+    assert r["ok"] is True and r["count"] == 1     # 持仓不受影响
+    assert r["account_ok"] is False and r["account"] is None
+
+
+# ---------------- 需求2：启动交易界面与登录合并 ----------------
+
+def test_ensure_trade_ready_skips_login(monkeypatch):
+    """已登录时合并入口只打开界面、跳过登录（不调用 auto_login）。"""
+    monkeypatch.setattr(em_client, "open_trade_ui", lambda *a, **k: ("pane", 1))
+    monkeypatch.setattr(em_client, "detect_state", lambda *a, **k: "trade")
+    called = {"login": False}
+
+    def fake_auto_login():
+        called["login"] = True
+        return {"ok": True, "msg": ""}
+
+    monkeypatch.setattr(em_sync, "auto_login", fake_auto_login)
+    r = em_sync.ensure_trade_ready()
+    assert r["ok"] is True and r["logged_in"] is True and r["already"] is True
+    assert called["login"] is False                # 已登录绝不重复登录
+
+
+def test_ensure_trade_ready_login_when_not(monkeypatch):
+    """未登录时合并入口自动走登录流程，登录成功 logged_in=True。"""
+    monkeypatch.setattr(em_client, "open_trade_ui", lambda *a, **k: ("login", 1))
+    monkeypatch.setattr(em_client, "detect_state", lambda *a, **k: "login")
+    monkeypatch.setattr(em_sync, "auto_login", lambda: {"ok": True, "msg": "交易登录成功"})
+    r = em_sync.ensure_trade_ready()
+    assert r["ok"] is True and r["logged_in"] is True and r["already"] is False
+    assert r["phase"] == "trade_ready"
+
+
+def test_ensure_trade_ready_autologin_disabled(monkeypatch):
+    """自动登录开关关闭时：界面已打开但 logged_in=False，不算失败（ok=True）。"""
+    monkeypatch.setattr(em_client, "open_trade_ui", lambda *a, **k: ("login", 1))
+    monkeypatch.setattr(em_client, "detect_state", lambda *a, **k: "login")
+
+    def raise_disabled():
+        raise ValueError("自动登录未启用")
+
+    monkeypatch.setattr(em_sync, "auto_login", raise_disabled)
+    r = em_sync.ensure_trade_ready()
+    assert r["ok"] is True and r["logged_in"] is False
+    assert r["phase"] == "login_required"

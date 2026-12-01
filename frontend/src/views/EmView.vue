@@ -87,8 +87,18 @@ async function syncAndImport() {
 
 async function clientAction(name: "launch" | "open-trade" | "login-trade" | "dismiss-popups") {
   try {
-    const d = await apiPost<{ ok?: boolean; msg?: string }>(`/api/client/${name}`);
-    ElMessage(d.msg || "已执行");
+    const d = await apiPost<{ ok?: boolean; msg?: string; logged_in?: boolean; already?: boolean }>(
+      `/api/client/${name}`);
+    // 合并入口：open-trade 现在同时负责打开界面与登录，按登录结果给不同提示
+    if (name === "open-trade") {
+      if (d.logged_in) {
+        ElMessage.success(d.already ? "交易已登录（无需重复登录）" : "交易界面已打开并登录成功");
+      } else {
+        ElMessage.warning(d.msg || "交易界面已打开，但未自动登录，请手动登录或开启自动登录开关");
+      }
+    } else {
+      ElMessage(d.msg || "已执行");
+    }
   } catch (e) {
     ElMessage.error((e as Error).message);
   }
@@ -151,8 +161,8 @@ onMounted(() => {
   <el-card shadow="never" style="margin-bottom:12px">
     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center">
       <el-button size="small" @click="clientAction('launch')">启动客户端</el-button>
-      <el-button size="small" @click="clientAction('open-trade')">打开交易界面</el-button>
-      <el-button size="small" @click="clientAction('login-trade')">自动登录交易</el-button>
+      <el-button size="small" type="primary" @click="clientAction('open-trade')">启动交易界面（自动登录）</el-button>
+      <el-button size="small" @click="clientAction('login-trade')">仅重试登录</el-button>
       <el-switch :model-value="status?.auto_login_enabled ?? false" active-text="允许自动登录"
                  inline-prompt @change="(v: string | number | boolean) => toggleAutoLogin(!!v)" />
       <el-button size="small" type="danger" plain @click="clearCredentials">清除已保存密码</el-button>

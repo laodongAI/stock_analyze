@@ -34,17 +34,14 @@ def launch(body: dict = Body(default={})):
 
 @bp.post("/api/client/open-trade")
 def open_trade():
-    """打开交易界面（面板或登录弹窗）；客户端未运行时自动先启动。"""
+    """需求2：打开交易界面 + 登录合并为一个动作。
+
+    已登录则跳过登录；未登录则自动登录（受「允许自动登录」开关与凭据约束，
+    开关关闭时界面仍会打开并返回手动登录指引）。客户端未运行会自动先启动。
+    """
     try:
-        if not em_client.find_main_hwnd() and not em_client.find_boot_splash():
-            launched = em_client.launch_client()
-            if not launched.get("ok"):
-                return err(launched.get("msg", "客户端启动失败"))
-        kind, hwnd = em_client.open_trade_ui()
-        phase = em_client.client_state()["phase"]
-        return {"ok": True, "kind": kind,
-                "msg": "交易面板已打开" if kind == "pane" else "交易登录框已弹出，请登录",
-                "phase": phase}
+        from stock_analysis import em_sync
+        return em_sync.ensure_trade_ready()
     except RuntimeError as exc:
         return err(exc)
     except Exception as exc:

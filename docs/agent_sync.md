@@ -19,8 +19,11 @@
 
 | AI 标识 | 占用文件 | 任务 | 开始时间 | 状态 |
 |---|---|---|---|---|
-| Trae-Qwen3.8（本会话） | stock_analysis/em_ocr.py | L3 v6 引擎开关（SA_OCR_ENGINE + _V6Adapter） | 2026-12-01 | ✅ 完成，正在 commit |
-| Trae-Qwen3.8（本会话） | ocr_benchmark.py / tests/test_em_incremental.py | v6 A/B 评测 + 适配器单测 | 2026-12-01 | ✅ 完成，正在 commit |
+| Trae-Qwen3.8（本会话） | stock_analysis/em_ocr.py | L3 v6 引擎开关（SA_OCR_ENGINE + _V6Adapter） | 2026-12-01 | ✅ 完成，已 commit 25a76071 |
+| Trae-Qwen3.8（本会话） | ocr_benchmark.py / tests/test_em_incremental.py | v6 A/B 评测 + 适配器单测 | 2026-12-01 | ✅ 完成，已 commit 25a76071 |
+| Trae-Qwen3.8（本会话） | stock_analysis/em_sync.py | 需求1：持仓同步内联解析资金；需求2：open-trade+登录合并 ensure_trade_ready | 2026-12-01 | ✅ 完成，正在 commit |
+| Trae-Qwen3.8（本会话） | server/routers/client.py | 需求2：/api/client/open-trade 改为合并入口 | 2026-12-01 | ✅ 完成，正在 commit |
+| Trae-Qwen3.8（本会话） | frontend/src/views/EmView.vue | 需求2：合并「打开交易界面/自动登录」按钮 | 2026-12-01 | ✅ 完成，正在 commit |
 
 > （2026-12-01 清理：本人 818345f7 已 commit 的 4 条过期占用行移除；HungerG 已退出项目，
 > 其 2c2fb7a4 后的遗留未提交改动见通信区公告，未经用户确认不代为提交。）
@@ -70,7 +73,9 @@
 
 | 时间 | AI | commit | 摘要 |
 |---|---|---|---|
-| 2026-12-01 | Trae-Qwen3.8 | (本次提交) | **L3 v6 接线**：em_ocr SA_OCR_ENGINE 开关 + _V6Adapter（返回结构零变化）+ 5 适配器单测（28 项全绿）；ocr_benchmark 支持 v6_small/v6_medium 同图评测（统一预热口径）；修复 market_sync.py:176 日志缺参。**A/B 结果（终）**：v6_small P50=3.82s/P95=4.87s/可疑率 5% 全面胜出；v5 为 5.26s/7.73s/16.3%；v6_medium 60.9s/80.8s/13.8% 出局。建议默认切 v6_small 待用户拍板 |
+| 2026-12-01 | Trae-Qwen3.8 | (本次提交) | **需求1+需求2**：① 持仓同步内联解析并落库资金（同「资金持仓」弹窗一次截图两用，`_read_account`/`_persist_account` 抽公共逻辑，sync_account 复用，sync_all 去重）；② `/api/client/open-trade` 合并为「打开界面+已登录跳过/未登录自动登录」(`ensure_trade_ready`)，前端按钮合并为「启动交易界面（自动登录）」。新增 6 测试，em 全量 33 项全绿，前端 build 通过，后端已重启 |
+| 2026-12-01 | Trae-Qwen3.8 | 25a76071 | 默认 OCR 引擎切换为 PP-OCRv6_small |
+| 2026-12-01 | Trae-Qwen3.8 | c2a3d820 | L3 v6 接线 + A/B 评测 + market_sync 日志修复 |：em_ocr SA_OCR_ENGINE 开关 + _V6Adapter（返回结构零变化）+ 5 适配器单测（28 项全绿）；ocr_benchmark 支持 v6_small/v6_medium 同图评测（统一预热口径）；修复 market_sync.py:176 日志缺参。**A/B 结果（终）**：v6_small P50=3.82s/P95=4.87s/可疑率 5% 全面胜出；v5 为 5.26s/7.73s/16.3%；v6_medium 60.9s/80.8s/13.8% 出局。建议默认切 v6_small 待用户拍板 |
 | 2026-11-30 | HungerG | 2c2fb7a4 | 网格 ROI 识别、资金/持仓/委托/成交字段扩展、当日记录合并去重、持仓页展示与 23 项相关测试 |
 | 2026-11-27 | Trae-Qwen3.8 | （持仓流水线） | em_position_pipeline.py / em_position_monitor.py：登录+OCR持仓+5/15分钟自建柱轮动监控 |
 | 2026-11-27 | Trae-Qwen3.8 | e7b07a5..c5b5e9d 等 | 峰谷标注/归因档案/支撑阻力Top3/周期勾选/ECharts修复（详见 git log） |

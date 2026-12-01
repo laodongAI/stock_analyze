@@ -293,6 +293,47 @@ def auto_login_info() -> dict:
     return {"auto_login_enabled": bool(config_get(KEY_AUTOLOGIN, False))}
 
 
+def ensure_trade_ready() -> dict:
+    """需求2：把「启动交易界面」与「登录」合并为一个动作。
+
+    流程（幂等）：
+      1. 确保客户端运行并打开交易界面（面板或登录弹窗，未运行会自动启动）；
+      2. 判定登录态：已登录 → 直接返回，不做任何登录动作；
+      3. 未登录 → 走自动登录（受「允许自动登录」开关与凭据约束）；
+         开关关闭或无凭据时不报错，界面已打开，返回手动登录指引。
+
+    返回:
+        {ok, logged_in, already, phase, msg}。
+        - ok：界面是否成功打开（登录是否成功另看 logged_in）；
+        - already：True 表示本来就登录、本次跳过了登录。
+    """
+    # 1) 打开界面 + 判定登录态（持锁，detect_state 会跑一次 OCR）
+    with em_client.gui_session("启动交易界面"):
+        kind, _hwnd = em_client.open_trade_ui()
+        state = em_client.detect_state(ttl=0)
+    # 2) 已登录：无需登录，直接返回
+    if state == "trade":
+        log.info("交易界面已打开且已登录，跳过登录")
+        return {"ok": True, "logged_in": True, "already": True,
+                "phase": "trade_ready", "msg": "交易已登录，无需重复登录"}
+    # 3) 未登录：锁外尝试自动登录（auto_login 内部自持锁并会等待就绪）
+    try:
+        r = auto_login()
+        ok = bool(r.get("ok"))
+        _log_sync("open_trade", ok, r.get("msg", ""))
+        return {"ok": True, "logged_in": ok, "already": False,
+                "phase": "trade_ready" if ok else "login_required",
+                "msg": r.get("msg", "")}
+    except ValueError as exc:
+        # 自动登录开关关闭 / 无凭据：界面已打开，交人工登录，不算失败
+        log.info("交易界面已打开，但未自动登录：%s", exc)
+        return {"ok": True, "logged_in": False, "already": False,
+                "phase": "login_required",
+                "msg": f"交易界面已打开，但未自动登录：{exc}"}
+
+
+
+
 # ---------------- 截图与采集 ----------------
 
 def save_snapshot(img=None) -> str:
@@ -552,8 +593,33 @@ def sync_positions(force: bool = False) -> dict:
                 else:
                     c.execute("DELETE FROM em_position")
 
+        # 需求1：持仓与资金在同一「资金持仓」弹窗，解析持仓的同时一并解析并落库资金。
+        # 用同一张截图（必要时 _read_account 内部点「显示资金信息」开关后重截）；
+        # best-effort：资金解析失败绝不影响持仓同步结果，仅标记 account_ok=False。
+        account_metrics, account_meta, account_ok = None, None, False
+        try:
+            acc, acc_items, acc_grid, acc_img = _read_account(img)
+            if acc.get("market_value") is None and saved:
+                acc["market_value"] = round(sum(
+                    (r["num"] or 0) * (r["price"] or r["cost"] or 0) for r in saved), 2)
+            if acc.get("total") is not None and acc.get("avail") is not None:
+                _persist_account(acc, now)
+                account_metrics, account_ok = acc, True
+                account_meta = em_ocr.with_meta(acc, "account_panel", acc_items,
+                                                validated=True,
+                                                method="grid_roi" if acc_grid else "rapidocr")
+                # 资金区展开会改变面板指纹，刷新缓存避免下次误判「无变化」
+                with _state_lock:
+                    _fp_cache.pop("position", None)
+            else:
+                _log_sync("account", False, "持仓同步时资金信息残缺（总资产或可用未识别），本次未更新资金")
+        except Exception as acc_exc:
+            log.warning("持仓同步内联解析资金失败（不影响持仓）：%s", acc_exc)
+
         # 日志只记条数，不记真实持仓代码清单
         msg = f"同步持仓 {len(saved)} 条" + (f"，{len(incomplete)} 行字段残缺已保留旧值/跳过" if incomplete else "")
+        if account_ok:
+            msg += "，并同步更新资金信息"
         _log_sync("positions", True, msg)
         result = {"ok": True, "count": len(saved), "snapshot": snap, "rows": saved,
                   "degraded": incomplete, "as_of": now,
@@ -562,6 +628,9 @@ def sync_positions(force: bool = False) -> dict:
                   "_meta": em_ocr.with_meta(len(saved), "holdings_table", items,
                                             validated=complete,
                                             method="grid_roi" if table else "rapidocr"),
+                  # 需求1：持仓同步同时带出资金（同弹窗一次解析）
+                  "account": account_metrics, "account_ok": account_ok,
+                  "account_meta": account_meta,
                   "msg": msg + ("；因读取残缺或视口可能未到底，本次未删除本地多出的持仓"
                                 if not complete else "")}
         with _state_lock:
@@ -733,11 +802,73 @@ def _click_text(img, label: str, box: tuple[float, float, float, float]) -> bool
     return True
 
 
+def _read_account(img):
+    """从「资金持仓」页截图解析资金指标（持仓/资金共用同一弹窗，一次截图两用）。
+
+    解析顺序与历史 sync_account 完全一致：
+      1. 先走网格资金区（parse_account_metrics）；
+      2. 网格命中但「总资产」没读到 → 点「显示资金信息」开关后重截再解析；
+      3. 仍读不全（无网格 / 总资产或可用缺失）→ 整窗 OCR 兜底（pick_metrics 主+备两套表头）。
+
+    参数:
+        img: 资金持仓页截图（PIL）。
+    返回:
+        (metrics, items, grid, img_final)；img_final 可能是开关后重截的新图。
+    异常:
+        RuntimeError: 整窗兜底时识别到「交易密码」，判定未登录。
+    """
+    metrics, items, grid = em_grid.parse_account_metrics(img, em_ocr.ocr_region)
+    if grid is not None and "总资产" not in em_ocr.all_text(items):
+        # 资金区在但数值被折叠：点开关展开后重新截图解析
+        found_toggle = (_click_text(img, "显示资金信息", (0.55, 0.08, 0.99, 0.35))
+                        or _click_text(img, "显示资金信息", (0.60, 0.53, 0.99, 0.615)))
+        if found_toggle:
+            time.sleep(0.8)
+            img, _rect = em_client.capture_pane()
+            metrics, items, grid = em_grid.parse_account_metrics(img, em_ocr.ocr_region)
+    if grid is None or metrics.get("total") is None or metrics.get("avail") is None:
+        # 网格/资金区没读全 → 整窗 OCR 兜底
+        grid = None
+        items = em_ocr.ocr(img)
+        if "交易密码" in em_ocr.all_text(items):
+            raise RuntimeError("交易未登录，请先登录后同步资金")
+        metrics = em_ocr.pick_metrics(items, {
+            "total": "总资产", "avail": "可用", "market_value": "总市值",
+            "withdraw": "可取资金", "position_pnl": "持仓盈亏", "day_pnl": "当日参考盈亏",
+        })
+        backup = em_ocr.pick_metrics(items, {
+            "total": "资产总值", "avail": "可用资金", "market_value": "证券市值",
+            "withdraw": "可取", "position_pnl": "持仓盈亏", "day_pnl": "当日盈亏",
+        })
+        for key, value in backup.items():
+            metrics.setdefault(key, value)
+    return metrics, items, grid, img
+
+
+def _persist_account(metrics: dict, ts: str):
+    """把资金指标写入 em_account，并裁剪只保留最近 500 条。
+
+    参数:
+        metrics: 资金指标字典（total/avail/market_value/withdraw/position_pnl/day_pnl）。
+        ts: 落库时间字符串。
+    """
+    with _conn() as c:
+        c.execute("""INSERT OR REPLACE INTO em_account
+                     (ts,total,avail,market_value,withdraw,position_pnl,day_pnl,raw)
+                     VALUES (?,?,?,?,?,?,?,?)""",
+                  (ts, metrics.get("total"), metrics.get("avail"), metrics.get("market_value"),
+                   metrics.get("withdraw"), metrics.get("position_pnl"), metrics.get("day_pnl"),
+                   json.dumps(metrics, ensure_ascii=False)))
+        c.execute("DELETE FROM em_account WHERE ts NOT IN "
+                  "(SELECT ts FROM em_account ORDER BY ts DESC LIMIT 500)")
+
+
 def sync_account() -> dict:
     """同步资金信息（总资产 / 可用 / 市值）。
 
     注意：「显示资金信息」按钮只在“资金持仓”页签的工具栏出现，
-    所以在读取资金信息前必须先切回资金持仓页签。
+    所以在读取资金信息前必须先切回资金持仓页签。解析逻辑已抽到
+    :func:`_read_account`，与持仓同步共用（同一弹窗一次截图两用）。
     """
     with em_client.gui_session("同步资金"):
         img, _rect = em_client.capture_pane()
@@ -745,30 +876,7 @@ def sync_account() -> dict:
             raise RuntimeError("未定位到「资金持仓」页签，已停止；请确认交易面板可见")
         time.sleep(0.5)
         img, _rect = em_client.capture_pane()
-        metrics, items, grid = em_grid.parse_account_metrics(img, em_ocr.ocr_region)
-        if grid is not None and "总资产" not in em_ocr.all_text(items):
-            found_toggle = (_click_text(img, "显示资金信息", (0.55, 0.08, 0.99, 0.35))
-                            or _click_text(img, "显示资金信息", (0.60, 0.53, 0.99, 0.615)))
-            if not found_toggle:
-                raise RuntimeError("未定位到「显示资金信息」开关，已停止")
-            time.sleep(0.8)
-            img, _rect = em_client.capture_pane()
-            metrics, items, grid = em_grid.parse_account_metrics(img, em_ocr.ocr_region)
-        if grid is None or metrics.get("total") is None or metrics.get("avail") is None:
-            grid = None
-            items = em_ocr.ocr(img)
-            if "交易密码" in em_ocr.all_text(items):
-                raise RuntimeError("交易未登录，请先登录后同步资金")
-            metrics = em_ocr.pick_metrics(items, {
-                "total": "总资产", "avail": "可用", "market_value": "总市值",
-                "withdraw": "可取资金", "position_pnl": "持仓盈亏", "day_pnl": "当日参考盈亏",
-            })
-            backup = em_ocr.pick_metrics(items, {
-                "total": "资产总值", "avail": "可用资金", "market_value": "证券市值",
-                "withdraw": "可取", "position_pnl": "持仓盈亏", "day_pnl": "当日盈亏",
-            })
-            for key, value in backup.items():
-                metrics.setdefault(key, value)
+        metrics, items, grid, img = _read_account(img)
         snap = save_snapshot(img)
 
         if "market_value" not in metrics:
@@ -786,15 +894,7 @@ def sync_account() -> dict:
                     "snapshot": snap, "metrics": metrics}
 
         ts = _now()
-        with _conn() as c:
-            c.execute("""INSERT OR REPLACE INTO em_account
-                         (ts,total,avail,market_value,withdraw,position_pnl,day_pnl,raw)
-                         VALUES (?,?,?,?,?,?,?,?)""",
-                      (ts, metrics.get("total"), metrics.get("avail"), metrics.get("market_value"),
-                       metrics.get("withdraw"), metrics.get("position_pnl"), metrics.get("day_pnl"),
-                       json.dumps(metrics, ensure_ascii=False)))
-            c.execute("DELETE FROM em_account WHERE ts NOT IN "
-                      "(SELECT ts FROM em_account ORDER BY ts DESC LIMIT 500)")
+        _persist_account(metrics, ts)
         _log_sync("account", True, "同步资金信息成功")
         return {"ok": True, "snapshot": snap, "metrics": metrics, "ts": ts, "as_of": ts,
                 "_meta": em_ocr.with_meta(metrics, "account_panel", items, validated=True,
@@ -920,18 +1020,21 @@ def cancel_all_orders() -> dict:
 # ---------------- 一键同步 ----------------
 
 def sync_all() -> dict:
-    """依次同步资金、持仓、委托、成交（整段持 GUI 锁，不被下单流程插队）。
+    """依次同步持仓（含资金）、委托、成交（整段持 GUI 锁，不被下单流程插队）。
+
+    需求1：持仓与资金同在「资金持仓」弹窗，sync_positions 已内联解析并落库资金，
+    故不再单独跑一遍 sync_account（避免重复切页签/截图/点开关）。仅当持仓同步
+    未能带出完整资金时，才补一次独立 sync_account 兜底。
 
     单个环节失败不影响其它环节，最终汇总返回。
-    ok 的判据是「持仓与资金都成功」——这两个是盯盘与止损的数据源，
-    只成功一个委托同步不能算整体成功。
+    ok 的判据是「持仓与资金都成功」——这两个是盯盘与止损的数据源。
 
     返回:
         {ok, results: {环节: 结果/错误}, failed: [环节名]}。
     """
     results = {}
     with em_client.gui_session("一键同步"):
-        for name, func in (("account", sync_account), ("positions", sync_positions),
+        for name, func in (("positions", sync_positions),
                            ("orders", sync_orders), ("deals", sync_deals)):
             try:
                 results[name] = func()
@@ -939,6 +1042,18 @@ def sync_all() -> dict:
                 log.exception("同步 %s 失败", name)
                 _log_sync(name, False, str(exc))
                 results[name] = {"ok": False, "msg": str(exc)}
+        # 资金状态取自持仓同步的内联结果；未带出完整资金时补一次独立同步兜底
+        pos = results.get("positions") or {}
+        if pos.get("account_ok"):
+            results["account"] = {"ok": True, "metrics": pos.get("account"),
+                                  "as_of": pos.get("as_of"), "inline": True}
+        else:
+            try:
+                results["account"] = sync_account()
+            except Exception as exc:
+                log.exception("同步 account 失败", )
+                _log_sync("account", False, str(exc))
+                results["account"] = {"ok": False, "msg": str(exc)}
     failed = [k for k, v in results.items() if not (isinstance(v, dict) and v.get("ok"))]
     core_ok = all(k not in failed for k in ("account", "positions"))
     return {"ok": core_ok and not failed, "results": results, "failed": failed,
