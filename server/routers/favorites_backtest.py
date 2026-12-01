@@ -91,34 +91,34 @@ def favorites_daily_backtest(body: dict = Body(default={})):
             return err("自选股均无可用回测结果：" + "；".join(
                 f"{x['code']} {x['reason']}" for x in skipped[:8]))
 
-        # 等额初始资金独立子账户：每只券各使用cash，不做每日再平衡。
-        # 组合每日盈亏直接汇总各子账户daily_pnl，避免简单平均日收益造成隐含每日再平衡。
+        # 区间起点等额初始化独立子账户：每只券初始分配cash，不做每日再平衡。
+        # 用单券逐日收益率更新各自权益，避免直接平均收益率产生隐含每日再平衡。
         day_map = {}
         for item in results:
             for row in item["daily_curve"]:
-                day_map.setdefault(row["date"], {})[item["code"]] = {
-                    "daily_return": float(row["daily_return"]),
-                    "daily_pnl": float(row.get("daily_pnl", 0.0)),
-                }
+                day_map.setdefault(row["date"], {})[item["code"]] = float(row["daily_return"])
         initial_equity = cash * len(results)
+        sub_equity = {item["code"]: cash for item in results}
         daily_rows, equity = [], initial_equity
         for day in sorted(day_map):
-            by_code = day_map[day]
-            daily_pnl = sum(by_code.get(x["code"], {}).get("daily_pnl", 0.0) for x in results)
             previous_equity = equity
+            for item in results:
+                code = item["code"]
+                sub_equity[code] *= 1 + day_map[day].get(code, 0.0)
+            equity = sum(sub_equity.values())
+            daily_pnl = equity - previous_equity
             daily_return = daily_pnl / previous_equity if previous_equity > 0 else 0.0
-            equity += daily_pnl
             daily_rows.append({
                 "date": day, "daily_return": round(daily_return, 8),
                 "daily_pnl": round(daily_pnl, 2),
                 "equity": round(equity, 2),
-                "by_code": {code: round(value["daily_return"], 8) for code, value in by_code.items()},
+                "by_code": {code: round(value, 8) for code, value in day_map[day].items()},
             })
         avg_return = sum(float(x["metrics"].get("period_total_return", 0)) for x in results) / len(results)
         return {
             "strategy": "oversold_rebound_v1", "timeframe": "15m",
             "execution": "15分钟收盘确认，下一根可执行Bar开盘成交；日末权益盯市",
-            "portfolio_method": "等额初始资金独立子账户；不做每日再平衡；无Bar/无持仓子账户当日盈亏按0计",
+            "portfolio_method": "区间起点等额初始化独立子账户；不做每日再平衡；无Bar/无持仓子账户当日收益按0计",
             "cash_per_bond": cash, "requested_codes": codes,
             "loaded_codes": [x["code"] for x in results], "skipped": skipped,
             "results": results, "daily_rows": daily_rows,
