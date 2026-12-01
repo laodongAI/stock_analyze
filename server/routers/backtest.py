@@ -1524,6 +1524,19 @@ def strategy_fusion_paper_degradation_alerts(
         return err("模拟策略退化告警查询失败", 500)
 
 
+@bp.get("/api/strategy/fusion/paper/orders")
+def strategy_fusion_paper_orders(
+    strategy_id: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+):
+    """查询模拟委托生命周期；只读，不触发撮合或真实交易。"""
+    try:
+        return fusion_live.list_paper_orders(strategy_id, limit)
+    except Exception:
+        log.exception("模拟委托查询失败")
+        return err("模拟委托查询失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/strategy/fusion/paper/positions")
 def strategy_fusion_paper_positions(strategy_id: str | None = Query(default=None)):
     try:
