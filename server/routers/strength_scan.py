@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
 """开盘强势扫描 API 与可复盘实验记录。"""
-import json
-
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
@@ -69,7 +67,6 @@ def strength_scan_export(run_id: str):
         result = strength_scan.export_scan_run(run_id)
         if result is None:
             return err("扫描记录不存在", 404)
-        payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
         return JSONResponse(
             content=result,
             headers={"Content-Disposition": f'attachment; filename="strength-scan-{run_id}.json"'},
