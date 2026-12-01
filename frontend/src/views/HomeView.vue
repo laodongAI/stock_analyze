@@ -756,6 +756,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <template v-if="favoriteBacktest">
             <el-alert type="info" :closable="false" show-icon
               title="15分钟超跌反弹策略；按收盘确认、下一根可执行Bar成交；日末权益盯市。结果为历史模拟，不代表未来收益。" />
+            <div class="hint">组合初始权益：{{ Number(favoriteBacktest.summary?.portfolio_initial_equity || 0).toLocaleString() }}（每只成功回测转债独立分配 {{ Number(favoriteBacktest.cash_per_bond || 0).toLocaleString() }}；不做每日再平衡）</div>
             <div class="fav-bt-metrics">
               <div><span>成功回测</span><b>{{ favoriteBacktest.summary?.loaded }}/{{ favoriteBacktest.summary?.requested }}</b></div>
               <div><span>等权组合区间收益</span><b :class="Number(favoriteBacktest.summary?.portfolio_total_return) >= 0 ? 'up' : 'down'">{{ formatReturn(favoriteBacktest.summary?.portfolio_total_return) }}</b></div>
