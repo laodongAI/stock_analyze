@@ -267,3 +267,305 @@ def test_degradation_monitor_compares_rolling_paper_with_oos_and_deduplicates(mo
     assert second["alerts_count"] == 0
     alerts = fusion_paper_engine.list_paper_degradation_alerts("degrade-demo")
     assert len(alerts["alerts"]) == 2
+
+
+def test_list_paper_orders_exposes_order_lifecycle_for_workbench(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "workbench-demo", 2, "bull", "baseline", "balanced",
+        {"oos": "passed"}, True, force=True,
+    )
+    now = datetime.now().astimezone()
+    order = fusion_live.enqueue_paper_order(
+        "workbench-demo", 2, "123456", "bull", "baseline",
+        now.isoformat(), (now + timedelta(minutes=3)).isoformat(), 20,
+    )
+    result = fusion_live.list_paper_orders("workbench-demo", limit=10)
+    assert len(result["orders"]) == 1
+    row = result["orders"][0]
+    assert row["order_id"] == order["order_id"]
+    assert row["status"] == "pending"
+    assert row["requested_quantity"] == 20
+    assert row["filled_quantity"] == 0
+    assert row["side"] == "BUY"
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_order").fetchone()[0] == 1
+
+def test_manual_paper_account_is_isolated_and_reports_equity(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("手动账户A", 200000)
+    assert account["available_cash"] == 200000
+    assert account["equity"] == 200000
+    listed = fusion_live.list_manual_paper_accounts()["accounts"]
+    assert len(listed) == 1
+    assert listed[0]["account_id"] == account["account_id"]
+    assert listed[0]["position_count"] == 0
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_position").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_event").fetchone()[0] == 0
+    detail = fusion_live.get_manual_paper_account(account["account_id"])
+    assert detail["positions"] == []
+
+
+def test_manual_paper_account_rejects_duplicate_name_and_invalid_cash(monkeypatch):
+    _install_memory_db(monkeypatch)
+    fusion_live.create_manual_paper_account("手动账户A", 10000)
+    with pytest.raises(ValueError, match="已存在"):
+        fusion_live.create_manual_paper_account("手动账户A", 10000)
+    with pytest.raises(ValueError, match="初始资金"):
+        fusion_live.create_manual_paper_account("手动账户B", 999)
+
+
+from stock_analysis import manual_paper
+
+
+def test_manual_paper_buy_order_reserves_and_cancel_releases_cash(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-cash", 100000)
+    now = datetime.now().astimezone()
+    order = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        now.isoformat(), (now + timedelta(hours=1)).isoformat(), "test buy", stop_price=98,
+    )
+    state = fusion_live.get_manual_paper_account(account["account_id"])
+    assert state["available_cash"] < 100000
+    assert state["frozen_cash"] > 10000
+    cancelled = manual_paper.cancel_order(order["order_id"])
+    assert cancelled["status"] == "cancelled"
+    state = fusion_live.get_manual_paper_account(account["account_id"])
+    assert state["available_cash"] == pytest.approx(100000)
+    assert state["frozen_cash"] == pytest.approx(0)
+    assert conn.execute("SELECT status FROM fusion_manual_order").fetchone()[0] == "cancelled"
+
+
+def test_manual_account_equity_marks_to_fresh_local_minute_bar(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-mark", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES (?,?,?,?,?,?,?,0,?,?)""",
+        ("position-mark", account["account_id"], "123456", 100, 95, 0, 90,
+         now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+    bars = pd.DataFrame([{
+        "datetime": now.replace(tzinfo=None), "close": 101.25,
+    }])
+    monkeypatch.setattr(fusion_live.store, "load_minute_page", lambda *args, **kwargs: bars)
+    listed = fusion_live.list_manual_paper_accounts()["accounts"][0]
+    position = listed["positions"][0]
+    assert position["last_price"] == pytest.approx(101.25)
+    assert position["quote_stale"] is False
+    assert position["quote_source"] == "local_1m_bar"
+    assert listed["market_value"] == pytest.approx(10125)
+    assert conn.execute(
+        "SELECT last_price FROM fusion_manual_position WHERE account_id=? AND code=?",
+        (account["account_id"], "123456"),
+    ).fetchone()[0] == pytest.approx(101.25)
+
+
+def test_manual_paper_buy_enforces_two_percent_equity_risk_budget(monkeypatch):
+    _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-risk", 100000)
+    now = datetime.now().astimezone()
+    with pytest.raises(ValueError, match="单笔风险超出账户权益2%上限"):
+        manual_paper.create_order(
+            account["account_id"], "123456", "BUY", 100, 300,
+            now.isoformat(), (now + timedelta(hours=1)).isoformat(),
+            stop_price=90,
+        )
+    accepted = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        now.isoformat(), (now + timedelta(hours=1)).isoformat(),
+        stop_price=90,
+    )
+    assert accepted["risk_amount"] <= accepted["risk_budget"]
+    assert accepted["risk_pct"] <= 0.02
+
+
+def test_manual_paper_stop_loss_triggers_and_sells_on_next_bar(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-stop", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    signal_at = now - timedelta(minutes=10)
+    expiry = now + timedelta(hours=1)
+    order = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        signal_at.isoformat(), expiry.isoformat(), stop_price=98,
+    )
+    first = now - timedelta(minutes=2)
+    second = now - timedelta(minutes=1)
+    bars = pd.DataFrame([
+        {"datetime": first.replace(tzinfo=None), "open": 99.5, "high": 100,
+         "low": 99, "close": 99.8, "volume": 1000,
+         "volume_source": "eastmoney_push2his", "volume_unit": "手",
+         "volume_mode": "per_bar", "volume_period": "15"},
+        {"datetime": second.replace(tzinfo=None), "open": 97, "high": 98,
+         "low": 96, "close": 96.5, "volume": 1000,
+         "volume_source": "eastmoney_push2his", "volume_unit": "手",
+         "volume_mode": "per_bar", "volume_period": "15"},
+    ])
+    monkeypatch.setattr(manual_paper.store, "load_minute", lambda *args: bars)
+    result = manual_paper.match_pending(account["account_id"], "15", 0.05)
+    assert result["filled_count"] == 1
+    assert result["stop_filled_count"] == 1
+    assert result["stop_loss"]["triggered_count"] == 1
+    assert conn.execute("SELECT status FROM fusion_manual_stop").fetchone()[0] == "filled"
+    state = fusion_live.get_manual_paper_account(account["account_id"])
+    assert state["positions"] == []
+    fills = manual_paper.list_fills(account["account_id"])["fills"]
+    stop_fill = next(fill for fill in fills if fill.get("stop_loss"))
+    assert stop_fill["side"] == "SELL"
+    assert stop_fill["quantity"] == 100
+    assert stop_fill["price"] < 98
+
+
+def test_manual_paper_stop_loss_partial_fill_stays_triggered_until_complete(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-stop-partial", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    order = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now + timedelta(hours=1)).isoformat(), stop_price=98,
+    )
+    first, second, third = [now - timedelta(minutes=n) for n in (3, 2, 1)]
+    def bar(ts, op, hi, lo, close, volume):
+        return {"datetime":ts.replace(tzinfo=None),"open":op,"high":hi,"low":lo,
+                "close":close,"volume":volume,"volume_source":"eastmoney_push2his",
+                "volume_unit":"手","volume_mode":"per_bar","volume_period":"15"}
+    bars = pd.DataFrame([
+        bar(first,99.5,100,99,99.8,1000),
+        bar(second,97,98,96,96.5,100),
+    ])
+    monkeypatch.setattr(manual_paper.store,"load_minute",lambda *args: bars)
+    first_result=manual_paper.match_pending(account["account_id"],"15",0.05)
+    stop=conn.execute("SELECT status,filled_quantity FROM fusion_manual_stop").fetchone()
+    assert first_result["stop_filled_count"] == 1
+    assert tuple(stop) == ("triggered",50)
+    with pytest.raises(ValueError,match="保护止损已触发"):
+        manual_paper.create_order(
+            account["account_id"],"123456","SELL",96,50,
+            now.isoformat(),(now+timedelta(hours=1)).isoformat(),
+        )
+    bars = pd.concat([bars,pd.DataFrame([bar(third,96,97,95,95.5,1000)])],ignore_index=True)
+    second_result=manual_paper.match_pending(account["account_id"],"15",0.05)
+    stop=conn.execute("SELECT status,filled_quantity FROM fusion_manual_stop").fetchone()
+    assert second_result["stop_filled_count"] == 1
+    assert tuple(stop) == ("filled",100)
+    assert fusion_live.get_manual_paper_account(account["account_id"])["positions"] == []
+
+
+def test_manual_paper_match_uses_only_next_local_bar_and_volume_gate(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-match", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    signal_at = now - timedelta(minutes=3)
+    expiry = now + timedelta(hours=1)
+    order = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        signal_at.isoformat(), expiry.isoformat(), stop_price=98,
+    )
+    bar_at = now - timedelta(minutes=1)
+    bars = pd.DataFrame([{
+        "datetime": bar_at.replace(tzinfo=None), "open": 99.5, "high": 100.0,
+        "low": 99.0, "close": 99.8, "volume": 1000.0,
+        "volume_source": "eastmoney_push2his", "volume_unit": "手",
+        "volume_mode": "per_bar", "volume_period": "15",
+    }])
+    monkeypatch.setattr(manual_paper.store, "load_minute", lambda *args: bars)
+    result = manual_paper.match_pending(account["account_id"], "15", 0.05)
+    assert result["filled_count"] == 1
+    assert result["fills"][0]["quantity"] == 100
+    state = fusion_live.get_manual_paper_account(account["account_id"])
+    assert state["positions"][0]["quantity"] == 100
+    assert conn.execute("SELECT status FROM fusion_manual_order").fetchone()[0] == "filled"
+    assert conn.execute("SELECT COUNT(*) FROM fusion_manual_fill").fetchone()[0] == 1
+
+
+def test_manual_partial_buy_is_cancelled_when_following_bar_triggers_stop(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-stop-cancel-buy", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    order = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 200,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now + timedelta(hours=1)).isoformat(), stop_price=98,
+    )
+    first, second = now - timedelta(minutes=3), now - timedelta(minutes=2)
+    def bar(ts, op, hi, lo, close, volume):
+        return {"datetime": ts.replace(tzinfo=None), "open": op, "high": hi,
+                "low": lo, "close": close, "volume": volume,
+                "volume_source": "eastmoney_push2his", "volume_unit": "手",
+                "volume_mode": "per_bar", "volume_period": "15"}
+    bars = pd.DataFrame([
+        bar(first, 99.5, 100, 99, 99.8, 200),  # 仅允许成交100张
+        bar(second, 97, 98, 96, 96.5, 1000),   # 后续Bar触发止损
+    ])
+    monkeypatch.setattr(manual_paper.store, "load_minute", lambda *args: bars)
+    result = manual_paper.match_pending(account["account_id"], "15", 0.05)
+    order_row = conn.execute(
+        "SELECT status,filled_quantity,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    stop_row = conn.execute(
+        "SELECT status,requested_quantity,filled_quantity FROM fusion_manual_stop WHERE parent_order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    account_state = fusion_live.get_manual_paper_account(account["account_id"])
+    assert tuple(order_row) == ("cancelled", 100, 0.0)
+    assert tuple(stop_row) == ("filled", 100, 100)
+    assert account_state["frozen_cash"] == pytest.approx(0)
+    assert account_state["positions"] == []
+    assert result["stop_filled_count"] == 1
+
+
+def test_manual_partial_sell_reduces_fifo_protective_stop_quantity(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-stop-fifo", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    buy = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now + timedelta(hours=1)).isoformat(), stop_price=98,
+    )
+    first, second, third = [now - timedelta(minutes=n) for n in (5, 3, 2)]
+    def bar(ts, op, hi, lo, close, volume):
+        return {"datetime": ts.replace(tzinfo=None), "open": op, "high": hi,
+                "low": lo, "close": close, "volume": volume,
+                "volume_source": "eastmoney_push2his", "volume_unit": "手",
+                "volume_mode": "per_bar", "volume_period": "15"}
+    bars = pd.DataFrame([bar(first, 99.5, 100, 99, 99.8, 1000)])
+    monkeypatch.setattr(manual_paper.store, "load_minute", lambda *args: bars)
+    manual_paper.match_pending(account["account_id"], "15", 0.05)
+    sell = manual_paper.create_order(
+        account["account_id"], "123456", "SELL", 100, 50,
+        (now - timedelta(minutes=4)).isoformat(),
+        (now + timedelta(hours=1)).isoformat(),
+    )
+    bars = pd.concat([bars, pd.DataFrame([bar(second, 100, 101, 99, 100, 1000)])],
+                     ignore_index=True)
+    manual_paper.match_pending(account["account_id"], "15", 0.05)
+    stop = conn.execute(
+        "SELECT status,requested_quantity,filled_quantity FROM fusion_manual_stop WHERE parent_order_id=?",
+        (buy["order_id"],),
+    ).fetchone()
+    assert tuple(stop) == ("active", 50, 0)
+    assert fusion_live.get_manual_paper_account(account["account_id"])["positions"][0]["quantity"] == 50
+    bars = pd.concat([bars, pd.DataFrame([bar(third, 97, 98, 96, 96.5, 1000)])],
+                     ignore_index=True)
+    result = manual_paper.match_pending(account["account_id"], "15", 0.05)
+    stop = conn.execute(
+        "SELECT status,requested_quantity,filled_quantity FROM fusion_manual_stop WHERE parent_order_id=?",
+        (buy["order_id"],),
+    ).fetchone()
+    assert tuple(stop) == ("filled", 50, 50)
+    assert fusion_live.get_manual_paper_account(account["account_id"])["positions"] == []
+    assert result["stop_filled_count"] == 1

@@ -1524,6 +1524,54 @@ def strategy_fusion_paper_degradation_alerts(
         return err("模拟策略退化告警查询失败", 500)
 
 
+@bp.get("/api/strategy/fusion/manual/accounts")
+def strategy_fusion_manual_paper_accounts():
+    """查询独立手动模拟账户，不混入策略模拟账本。"""
+    try:
+        return fusion_live.list_manual_paper_accounts()
+    except Exception:
+        log.exception("手动模拟账户查询失败")
+        return err("手动模拟账户查询失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/manual/accounts")
+def strategy_fusion_manual_paper_account_create(body: dict = Body(...)):
+    """创建手动模拟账户；仅初始化虚拟资金，不触发真实交易。"""
+    try:
+        return fusion_live.create_manual_paper_account(
+            str(body.get("account_name", "")), body.get("initial_cash", 1_000_000)
+        )
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("手动模拟账户创建失败")
+        return err("手动模拟账户创建失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/fusion/manual/accounts/{account_id}")
+def strategy_fusion_manual_paper_account_detail(account_id: str):
+    try:
+        return fusion_live.get_manual_paper_account(account_id)
+    except ValueError as exc:
+        return err(str(exc), 404)
+    except Exception:
+        log.exception("手动模拟账户明细查询失败")
+        return err("手动模拟账户明细查询失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/fusion/paper/orders")
+def strategy_fusion_paper_orders(
+    strategy_id: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+):
+    """查询模拟委托生命周期；只读，不触发撮合或真实交易。"""
+    try:
+        return fusion_live.list_paper_orders(strategy_id, limit)
+    except Exception:
+        log.exception("模拟委托查询失败")
+        return err("模拟委托查询失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/strategy/fusion/paper/positions")
 def strategy_fusion_paper_positions(strategy_id: str | None = Query(default=None)):
     try:

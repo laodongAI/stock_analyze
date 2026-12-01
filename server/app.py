@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .auth import _auth_token, _SENSITIVE_PREFIXES, set_auth_cookie
-from .routers import backtest, client, em, ops, quotes, trade
+from .routers import backtest, client, em, favorites_backtest, manual_paper, ops, quotes, trade
 # 仅 /health 需要的依赖在此导入；后台线程模块（terms/t0/selfopt 等）由 state.py 统一装配
 from stock_analysis import cache as _cache, docstore, singleton, store
 from .state import (STARTED_AT, engine, start_background_services,
@@ -53,7 +53,7 @@ async def sensitive_auth(request: Request, call_next):
                                          "error": "未授权访问：请从系统页面操作，并刷新页面后重试"})
     return await call_next(request)
 
-for router in (quotes.bp, backtest.bp, trade.bp, em.bp, client.bp, ops.bp):
+for router in (quotes.bp, backtest.bp, favorites_backtest.bp, manual_paper.bp, trade.bp, em.bp, client.bp, ops.bp):
     app.include_router(router)
 
 
