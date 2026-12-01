@@ -38,7 +38,7 @@ const manualRiskEstimate = computed(() => {
   const stop = Number(manualForm.value.stop_price || 0);
   const qty = Number(manualForm.value.quantity || 0);
   if (manualForm.value.side !== "BUY" || equity <= 0 || price <= 0 || stop <= 0 || stop >= price || qty <= 0) return null;
-  const perBond = price - stop + price * (0.0003 + 0.0002 + 0.0001);
+  const perBond = price - stop + price * (2 * 0.00005 + 2 * 0.0005 + 0.0001);
   const amount = perBond * qty;
   return { amount, pct: amount / equity, budget: equity * 0.02, within: amount <= equity * 0.02 };
 });
