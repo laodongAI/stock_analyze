@@ -336,6 +336,36 @@ def test_manual_paper_buy_order_reserves_and_cancel_releases_cash(monkeypatch):
     assert conn.execute("SELECT status FROM fusion_manual_order").fetchone()[0] == "cancelled"
 
 
+def test_manual_account_equity_marks_to_fresh_local_minute_bar(monkeypatch):
+    from zoneinfo import ZoneInfo
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-mark", 100000)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES (?,?,?,?,?,?,?,0,?,?)""",
+        ("position-mark", account["account_id"], "123456", 100, 95, 0, 90,
+         now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+    bars = pd.DataFrame([{
+        "datetime": now.replace(tzinfo=None), "close": 101.25,
+    }])
+    monkeypatch.setattr(fusion_live.store, "load_minute", lambda *args: bars)
+    listed = fusion_live.list_manual_paper_accounts()["accounts"][0]
+    position = listed["positions"][0]
+    assert position["last_price"] == pytest.approx(101.25)
+    assert position["quote_stale"] is False
+    assert position["quote_source"] == "local_1m_bar"
+    assert listed["market_value"] == pytest.approx(10125)
+    assert conn.execute(
+        "SELECT last_price FROM fusion_manual_position WHERE account_id=? AND code=?",
+        (account["account_id"], "123456"),
+    ).fetchone()[0] == pytest.approx(101.25)
+
+
 def test_manual_paper_buy_enforces_two_percent_equity_risk_budget(monkeypatch):
     _install_memory_db(monkeypatch)
     account = fusion_live.create_manual_paper_account("manual-risk", 100000)
