@@ -353,6 +353,45 @@ interface SelectionResponseMacro { trend?: string; position_mult?: number; vol_z
 // ---- 自选 tab（用户 2026-11-17）：favorites → /api/bonds?codes= 一次拉全 ----
 const favRows = ref<BondRow[]>([]);
 const favLoading = ref(false);
+const favoriteBacktestVisible = ref(false);
+const favoriteBacktestLoading = ref(false);
+const favoriteBacktestRange = ref<string[]>([
+  new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10),
+  new Date().toISOString().slice(0, 10),
+]);
+const favoriteBacktest = ref<any>(null);
+function formatReturn(value: unknown) {
+  const n = Number(value);
+  return Number.isFinite(n) ? (n * 100).toFixed(2) + "%" : "-";
+}
+async function runFavoriteBacktest() {
+  if (!favorites.value.length) {
+    ElMessage.warning("自选列表为空，请先添加转债");
+    return;
+  }
+  if (favorites.value.length > 30) {
+    ElMessage.warning("自选股回测一次最多支持30只，请先精简自选列表");
+    return;
+  }
+  favoriteBacktestLoading.value = true;
+  favoriteBacktest.value = null;
+  favoriteBacktestVisible.value = true;
+  try {
+    const d = await apiPost<any>("/api/backtest/favorites/daily", {
+      codes: [...favorites.value],
+      start_date: favoriteBacktestRange.value?.[0] || undefined,
+      end_date: favoriteBacktestRange.value?.[1] || undefined,
+      cash: 100000,
+    });
+    if (d?.ok === false || d?.error) throw new Error(d.error || "回测失败");
+    favoriteBacktest.value = d;
+  } catch (e) {
+    ElMessage.error("自选股回测失败：" + ((e as Error).message || "请检查数据和服务"));
+    favoriteBacktestVisible.value = false;
+  } finally {
+    favoriteBacktestLoading.value = false;
+  }
+}
 async function loadFavTable() {
   if (!favorites.value.length) { favRows.value = []; return; }
   favLoading.value = true;
@@ -668,6 +707,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         还没有自选券。加自选入口：① 全市场表行首 ☆ 列 ② 图表页大图标题栏「☆ 加自选」
         ③ 图表页侧栏列表行首 ☆。加完后本页自动出现。
       </div>
+      <div v-if="favorites.length" class="fav-backtest-toolbar">
+        <div class="hint">基于15分钟超跌反弹策略 · 下一根可执行Bar成交 · 当前自选 {{ favorites.length }} 只</div>
+        <div class="fav-backtest-actions">
+          <el-date-picker v-model="favoriteBacktestRange" type="daterange" value-format="YYYY-MM-DD"
+            range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期"
+            size="small" :clearable="true" />
+          <el-button type="primary" size="small" :loading="favoriteBacktestLoading"
+            @click="runFavoriteBacktest">自选股策略回测</el-button>
+        </div>
+      </div>
       <el-table v-else :data="favRows" size="small" v-loading="favLoading"
                 @row-click="(b: BondRow) => openSideChart(b.code)">
         <el-table-column label="删" width="44" align="center">
@@ -701,6 +750,48 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           </template>
         </el-table-column>
       </el-table>
+      <el-dialog v-model="favoriteBacktestVisible" title="自选转债策略回测" width="min(1120px, 94vw)"
+        top="5vh" destroy-on-close>
+        <div v-loading="favoriteBacktestLoading" class="fav-backtest-result">
+          <template v-if="favoriteBacktest">
+            <el-alert type="info" :closable="false" show-icon
+              title="15分钟超跌反弹策略；按收盘确认、下一根可执行Bar成交；日末权益盯市。结果为历史模拟，不代表未来收益。" />
+            <div class="fav-bt-metrics">
+              <div><span>成功回测</span><b>{{ favoriteBacktest.summary?.loaded }}/{{ favoriteBacktest.summary?.requested }}</b></div>
+              <div><span>等权组合区间收益</span><b :class="Number(favoriteBacktest.summary?.portfolio_total_return) >= 0 ? 'up' : 'down'">{{ formatReturn(favoriteBacktest.summary?.portfolio_total_return) }}</b></div>
+              <div><span>组合期末权益</span><b>{{ Number(favoriteBacktest.summary?.portfolio_final_equity || 0).toLocaleString() }}</b></div>
+              <div><span>上涨/下跌交易日</span><b>{{ favoriteBacktest.summary?.positive_days || 0 }} / {{ favoriteBacktest.summary?.negative_days || 0 }}</b></div>
+            </div>
+            <h4>单券策略表现</h4>
+            <el-table :data="favoriteBacktest.results" size="small" stripe max-height="260">
+              <el-table-column prop="code" label="转债代码" width="95" />
+              <el-table-column label="区间收益" width="100" align="right"><template #default="{ row }">{{ formatReturn(row.metrics?.total_return) }}</template></el-table-column>
+              <el-table-column label="最大回撤" width="100" align="right"><template #default="{ row }">{{ formatReturn(row.metrics?.max_drawdown) }}</template></el-table-column>
+              <el-table-column label="交易次数" width="85" align="right"><template #default="{ row }">{{ row.metrics?.trades ?? 0 }}</template></el-table-column>
+              <el-table-column label="胜率" width="85" align="right"><template #default="{ row }">{{ formatReturn(row.metrics?.win_rate) }}</template></el-table-column>
+              <el-table-column label="信号数" width="75" align="right"><template #default="{ row }">{{ row.signal_count ?? 0 }}</template></el-table-column>
+              <el-table-column label="数据区间" min-width="150"><template #default="{ row }">{{ row.data_range?.join(" ~ ") || "-" }}</template></el-table-column>
+            </el-table>
+            <h4>逐日收益率（等权组合及单券）</h4>
+            <el-table :data="favoriteBacktest.daily_rows || []" size="small" stripe max-height="300">
+              <el-table-column prop="date" label="交易日" width="110" fixed />
+              <el-table-column label="组合日收益" width="110" align="right">
+                <template #default="{ row }"><span :class="Number(row.daily_return) >= 0 ? 'up' : 'down'">{{ formatReturn(row.daily_return) }}</span></template>
+              </el-table-column>
+              <el-table-column label="组合日盈亏" width="110" align="right"><template #default="{ row }">{{ Number(row.daily_pnl || 0).toFixed(2) }}</template></el-table-column>
+              <el-table-column v-for="item in favoriteBacktest.results" :key="item.code" :label="item.code" min-width="95" align="right">
+                <template #default="{ row }"><span :class="Number(row.by_code?.[item.code] || 0) >= 0 ? 'up' : 'down'">{{ row.by_code?.[item.code] != null ? formatReturn(row.by_code[item.code]) : "-" }}</span></template>
+              </el-table-column>
+            </el-table>
+            <div v-if="favoriteBacktest.skipped?.length" class="fav-bt-skipped">
+              <b>未纳入回测（数据不足或策略预热失败）</b>
+              <span v-for="item in favoriteBacktest.skipped" :key="item.code">{{ item.code }}：{{ item.reason }}</span>
+            </div>
+            <p class="hint">{{ favoriteBacktest.risk_note }}</p>
+          </template>
+          <el-empty v-else-if="!favoriteBacktestLoading" description="暂无回测结果" />
+        </div>
+      </el-dialog>
     </el-tab-pane>
   </el-tabs>
   </div>
@@ -765,6 +856,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   margin-bottom: 8px; }
 .f-label { font-size: 12px; color: var(--el-text-color-secondary); margin-left: 4px; }
 .f-sep { color: var(--el-text-color-placeholder); font-size: 12px; }
+.fav-backtest-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:0 0 10px; }
+.fav-backtest-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.fav-backtest-result { min-height:120px; }
+.fav-bt-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:14px 0; }
+.fav-bt-metrics > div { border:1px solid var(--el-border-color-lighter); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:6px; min-width:0; }
+.fav-bt-metrics span { color:var(--el-text-color-secondary); font-size:12px; }
+.fav-bt-metrics b { font-size:18px; font-variant-numeric:tabular-nums; }
+.fav-backtest-result h4 { margin:14px 0 8px; }
+.fav-bt-skipped { display:flex; flex-direction:column; gap:4px; margin-top:12px; color:var(--el-color-warning); font-size:12px; }
+@media (max-width:760px) { .fav-bt-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 .fav-guide { font-size: 13px; color: var(--el-text-color-secondary);
   padding: 24px 16px; line-height: 2; }
 </style>
