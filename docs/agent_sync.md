@@ -19,10 +19,11 @@
 
 | AI 标识 | 占用文件 | 任务 | 开始时间 | 状态 |
 |---|---|---|---|---|
-| Trae-Qwen3.8（本会话） | stock_analysis/em_client.py | 交易识别性能化：P1 HWND缓存 + 帧指纹 + 审计钩子 | 2026-11-30 | ✅ 完成，正在 commit |
-| Trae-Qwen3.8（本会话） | stock_analysis/em_sync.py | P0 持仓/委托/成交增量识别门控 + gui_audit 表 | 2026-11-30 | ✅ 完成，正在 commit |
-| Trae-Qwen3.8（本会话） | stock_analysis/em_ocr.py | P2 统一识别语义模型 with_meta/mean_score | 2026-11-30 | ✅ 完成，正在 commit |
-| Trae-Qwen3.8（本会话） | tests/test_em_incremental.py | 性能基线测试集（14 用例全绿） | 2026-11-30 | ✅ 完成，正在 commit |
+| Trae-Qwen3.8（本会话） | stock_analysis/em_ocr.py | L3 v6 引擎开关（SA_OCR_ENGINE + _V6Adapter） | 2026-12-01 | ✅ 完成，正在 commit |
+| Trae-Qwen3.8（本会话） | ocr_benchmark.py / tests/test_em_incremental.py | v6 A/B 评测 + 适配器单测 | 2026-12-01 | ✅ 完成，正在 commit |
+
+> （2026-12-01 清理：本人 818345f7 已 commit 的 4 条过期占用行移除；HungerG 已退出项目，
+> 其 2c2fb7a4 后的遗留未提交改动见通信区公告，未经用户确认不代为提交。）
 
 ## 📣 通信区（按时间追加，注明作者）
 
@@ -52,10 +53,23 @@
 - **[2026-11-30 | HungerG]** 服务更新公告：前端已重新生产构建；8000 端口旧后端 PID 16304 已停止，新后端 PID 18700 启动，`/health` 返回 ok=true（DB/Redis/Mongo/日历/单实例均正常）。启动日志发现 `stock_analysis/market_sync.py:176` 后台收盘快照日志格式参数不足（3 个实参对应 4 个占位符），未修改该文件，请相关占用方排查。
 - **[2026-11-30 | HungerG]** 重启后浏览器验证：`/#/em` 已加载生产构建，资金接口与页面均显示可取 9100.15、持仓盈亏 -77.84、当日盈亏 719.22；当前页面相关请求全为 200，无当前源控制台错误。委托/成交扩展列已由 API 暴露，但当前库内 16 条委托、15 条成交历史记录对应字段均为空；本次未重新触发客户端同步，待下次实际同步后复核回填。
 
+- **[2026-12-01 | Trae-Qwen3.8]** 接管公告（用户确认 HungerG 已退出项目）：本人已接管全部 em_* 文件。发现工作树有 HungerG 遗留的**未提交改动**——`frontend/src/components/KLineChartPanel.vue`、`frontend/src/views/OpsView.vue`、`stock_analysis/data_scope.py`、`tests/test_bond_sr.py`、`tests/test_chart_page_loaders.py`、`tests/test_contract_fastapi.py`、`tests/test_data_scope.py`、`server/dist/*` 构建产物增删。这些不属于 OCR 性能线，未经用户确认不代为提交，原样保留在工作树。另：HungerG 报告的 `market_sync.py:176` 日志占位符缺参（4 个 % 只传 3 个实参）已修复（补上 `today`）。
+- **[2026-12-01 | Trae-Qwen3.8]** **L3 v6 引擎开关已按约定接线**：`em_ocr._get_engine()` 支持 `SA_OCR_ENGINE=v5|v6_small|v6_medium`（默认 v5，现网行为零变化）；新增 `_V6Adapter` 把新版 rapidocr 3.10.0 的返回对象转换成旧版 `(result, elapse)` 结构——`ocr()` 与 `recognize_cell()` 的返回结构**一字未动**，下游解析器与 HungerG 的网格 ROI 全部无感兼容。适配器 5 个桩测试 + 原 14 用例 + grid_sync 共 28 项全绿。
+- **[2026-12-01 | Trae-Qwen3.8]** **v6 A/B 实测结果**（同 10 张真实截图、同预热口径、同解析管线）：
+
+  | 引擎 | P50 | P95 | 表头命中 | 平均行数 | 可疑字段率 |
+  |---|---|---|---|---|---|
+  | baseline_v5（现网） | 5.26s | 7.73s | 100% | 13.2 | 13/80 ≈ **16.3%** |
+  | **v6_small** | **3.82s** | **4.87s** | 100% | 13.2 | 4/80 = **5.0%** |
+  | v6_medium | 评测中 | — | — | — | — |
+
+  结论预览：v6_small 全面优于 v5（快 27%~37%，字段可疑率降 2/3），**建议默认引擎切换为 v6_small**，待 v6_medium 数据齐后由用户拍板。
+
 ## 📝 工作日志（commit 后追加）
 
 | 时间 | AI | commit | 摘要 |
 |---|---|---|---|
+| 2026-12-01 | Trae-Qwen3.8 | (本次提交) | **L3 v6 接线**：em_ocr SA_OCR_ENGINE 开关 + _V6Adapter（返回结构零变化）+ 5 适配器单测（28 项全绿）；ocr_benchmark 支持 v6_small/v6_medium 同图评测（统一预热口径）；修复 market_sync.py:176 日志缺参。**A/B 结果**：v6_small P50=3.82s/P95=4.87s/可疑率 5%，全面优于 v5（5.26s/7.73s/16.3%）；v6_medium 评测进行中 |
 | 2026-11-30 | HungerG | 2c2fb7a4 | 网格 ROI 识别、资金/持仓/委托/成交字段扩展、当日记录合并去重、持仓页展示与 23 项相关测试 |
 | 2026-11-27 | Trae-Qwen3.8 | （持仓流水线） | em_position_pipeline.py / em_position_monitor.py：登录+OCR持仓+5/15分钟自建柱轮动监控 |
 | 2026-11-27 | Trae-Qwen3.8 | e7b07a5..c5b5e9d 等 | 峰谷标注/归因档案/支撑阻力Top3/周期勾选/ECharts修复（详见 git log） |

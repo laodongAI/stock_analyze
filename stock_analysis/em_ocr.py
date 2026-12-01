@@ -11,6 +11,7 @@
     3. 数据行的每个文本块按 x 距离归到最近的表头列，得到 {字段: 文本}。
     这样「资金持仓 / 当日委托 / 当日成交」三张表可共用同一套解析逻辑。
 """
+import os
 import re
 import threading
 from datetime import datetime
@@ -67,20 +68,83 @@ _FIELD_RULES = [
 _NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
 
 
+class _V6Adapter:
+    """PP-OCRv6 引擎适配器（新版 rapidocr 包 → 旧版返回结构）。
+
+    背景：下游 ocr()/recognize_cell() 全部按旧版 rapidocr_onnxruntime 的
+    `(result, elapse)` 元组解析，v6 接入红线是「返回结构不许改」。
+    本适配器把新版 RapidOCROutput 对象转换成同样的元组：
+      - 整图模式（use_det=True）：result = [[四点坐标, 文本, 置信度], ...]
+      - 单元格模式（use_det=False）：result = [[文本, 置信度], ...]
+    """
+
+    def __init__(self, engine):
+        """保存新版引擎实例。
+
+        参数:
+            engine: rapidocr.RapidOCR 实例（已按 model_type 配置好 v6 模型）。
+        """
+        self._engine = engine
+
+    def __call__(self, arr, use_det: bool = True, use_cls: bool = True, use_rec: bool = True):
+        """执行识别并转换成旧版返回结构。
+
+        参数:
+            arr: BGR numpy 数组（与旧版输入约定一致）。
+            use_det: 是否跑文本检测（False=仅识别，单元格模式）。
+            use_cls: 是否跑方向分类。
+            use_rec: 是否跑文本识别。
+        返回:
+            (result, None)，result 结构见类注释；无结果时返回 (None, None)。
+        """
+        out = self._engine(arr, use_det=use_det, use_cls=use_cls, use_rec=use_rec)
+        txts = getattr(out, "txts", None)
+        if use_det:
+            boxes, scores = getattr(out, "boxes", None), getattr(out, "scores", None)
+            if txts is None or boxes is None or scores is None:
+                return None, None
+            # 整图：每行 [box(4x2), text, score]，与旧版逐字段对齐
+            return [[np.asarray(b, dtype=np.float32), t, float(s)]
+                    for b, t, s in zip(boxes, txts, scores, strict=False)], None
+        # 仅识别：每行 [text, score]（recognize_cell 依赖此结构）
+        if txts is None or getattr(out, "scores", None) is None:
+            return None, None
+        return [[t, float(s)] for t, s in zip(txts, out.scores, strict=False)], None
+
+
 def _get_engine():
-    """懒加载 RapidOCR 引擎（进程内单例）。
+    """懒加载 OCR 引擎（进程内单例），支持 SA_OCR_ENGINE 环境变量切换。
+
+    引擎档位（A/B 评测结论见 docs/agent_sync.md 工作日志）：
+      - v5（默认）：rapidocr_onnxruntime + PP-OCRv5 模型，现网基线；
+      - v6_small / v6_medium：新版 rapidocr 包 + PP-OCRv6 检测/识别模型，
+        实测 P50 5.26s→3.82s、可疑字段率 16%→5%，经 _V6Adapter 保持返回结构不变。
+    注意：单例只在首次调用时按环境变量定型，运行中改环境变量需重启进程。
 
     返回:
-        RapidOCR 实例；首次调用会加载 onnx 模型（约 1~3 秒）。
+        可调用引擎实例（旧版 RapidOCR 或 _V6Adapter）。
     """
     global _engine
     if _engine is None:
         with _engine_lock:
             if _engine is None:
-                from rapidocr_onnxruntime import RapidOCR
-                log.info("正在加载 RapidOCR 模型…")
-                _engine = RapidOCR()
-                log.info("RapidOCR 模型加载完成")
+                # 引擎开关：唯一接线点就在本函数（协调区约定）
+                tag = (os.environ.get("SA_OCR_ENGINE") or "v5").strip().lower()
+                if tag in ("v6_small", "v6_medium"):
+                    from rapidocr import ModelType, RapidOCR
+                    log.info("正在加载 PP-OCRv6 %s 模型…", tag.split("_", 1)[1])
+                    mt = ModelType(tag.split("_", 1)[1])
+                    # det/rec 同步升档；cls 沿用默认（面板文字均水平，方向分类影响极小）
+                    raw = RapidOCR(params={"Det.model_type": mt, "Rec.model_type": mt})
+                    _engine = _V6Adapter(raw)
+                    log.info("PP-OCRv6 %s 模型加载完成（适配器模式）", tag)
+                else:
+                    if tag != "v5":
+                        log.warning("未知 SA_OCR_ENGINE=%r，回退 v5 基线引擎", tag)
+                    from rapidocr_onnxruntime import RapidOCR
+                    log.info("正在加载 RapidOCR(v5) 模型…")
+                    _engine = RapidOCR()
+                    log.info("RapidOCR(v5) 模型加载完成")
     return _engine
 
 

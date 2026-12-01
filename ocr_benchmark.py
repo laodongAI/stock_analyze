@@ -15,10 +15,17 @@
 红线（协调区约定）：本工具只读截图与调用 em_ocr 公开接口，绝不修改任何引擎文件；
 v6 接入点唯一约定在 em_ocr._get_engine() 的 SA_OCR_ENGINE 开关。
 
+v6 评测说明（2026-12-01）：em_ocr.py 目前由 HungerG 占用，为避免并行冲突，
+v6_small/v6_medium 在本工具内直接调用新版 rapidocr 包（3.10.0），并把返回结构
+转换成与 em_ocr.ocr() 完全一致的 items 列表（text/score/x/y/left/right），
+保证下游解析与质量指标口径不变。将来正式接线时只需在 em_ocr._get_engine()
+做同样的引擎切换。
+
 运行：
-    python ocr_benchmark.py                # 默认抽样 20 张，引擎=当前
-    python ocr_benchmark.py --n 50         # 加大样本
-    python ocr_benchmark.py --engine v6_small   # 候选引擎（需 em_ocr 已支持）
+    python ocr_benchmark.py                     # 默认抽样 20 张，引擎=当前(v5基线)
+    python ocr_benchmark.py --n 50              # 加大样本
+    python ocr_benchmark.py --engine v6_small   # PP-OCRv6 small（新版 rapidocr）
+    python ocr_benchmark.py --engine v6_medium  # PP-OCRv6 medium
 """
 import argparse
 import glob
@@ -31,6 +38,7 @@ import time
 
 sys.path.insert(0, ".")
 
+import numpy as np
 from PIL import Image
 
 from stock_analysis import em_ocr
@@ -49,6 +57,65 @@ def _sample_images(n: int) -> list:
         return []
     step = max(1, len(files) // n)
     return files[::step][:n]
+
+
+def _make_v6_ocr(model_type: str):
+    """构造 PP-OCRv6 引擎的 OCR 函数（新版 rapidocr 包，独立于 em_ocr）。
+
+    参数:
+        model_type: 模型档位，"small" 或 "medium"（rapidocr 的 ModelType 枚举值）。
+    返回:
+        可调用对象 fn(PIL.Image) -> list[dict]，每项为
+        {text, score, x, y, left, right}，与 em_ocr.ocr() 返回结构完全一致。
+    """
+    from rapidocr import ModelType, RapidOCR
+
+    mt = ModelType(model_type)
+    # det/rec 同步升档；cls 沿用默认（面板文字均为水平，方向分类影响极小）
+    engine = RapidOCR(params={"Det.model_type": mt, "Rec.model_type": mt})
+
+    def _ocr(img):
+        """对单张 PIL 图跑 v6 OCR，输出 em_ocr 兼容的文本块列表。"""
+        # 与 em_ocr.ocr 相同：PIL(RGB) → numpy(BGR)，保证两引擎看到同样的像素
+        arr = np.array(img.convert("RGB"))[:, :, ::-1]
+        out = engine(arr)
+        items = []
+        if out.boxes is None:
+            return items
+        for box, text, score in zip(out.boxes, out.txts, out.scores, strict=False):
+            text = str(text).strip()
+            if not text:
+                continue
+            xs = [float(p[0]) for p in box]
+            ys = [float(p[1]) for p in box]
+            items.append({
+                "text": text,
+                "score": float(score),
+                "x": sum(xs) / len(xs),
+                "y": sum(ys) / len(ys),
+                "left": min(xs),
+                "right": max(xs),
+            })
+        return items
+
+    return _ocr
+
+
+def _resolve_ocr(engine_tag: str):
+    """按引擎标识返回对应的 OCR 函数。
+
+    参数:
+        engine_tag: baseline_v5=当前 em_ocr（rapidocr_onnxruntime/v5）；
+                    v6_small / v6_medium=新版 rapidocr PP-OCRv6。
+    返回:
+        可调用对象 fn(PIL.Image) -> items 列表。
+    """
+    if engine_tag in ("v6_small", "v6_medium"):
+        return _make_v6_ocr(engine_tag.split("_", 1)[1])
+    if engine_tag == "grid_roi":
+        print("grid_roi 依赖 HungerG 的 em_grid 接线完成，暂由对方自测，本工具跳过")
+        sys.exit(2)
+    return em_ocr.ocr
 
 
 def _quality_metrics(items) -> dict:
@@ -85,13 +152,18 @@ def run(engine_tag: str, n: int) -> dict:
     if not files:
         print(f"em_snapshots 无截图（{SNAPSHOT_DIR}），先在客户端跑一次持仓同步")
         sys.exit(1)
-    print(f"[{engine_tag}] 抽样 {len(files)} 张，逐张 OCR 计时中…")
+    ocr_fn = _resolve_ocr(engine_tag)
+    # 预热：把模型加载耗时排除在计时之外（各引擎同口径，保证可比）
+    warm = Image.new("RGB", (64, 32), (255, 255, 255))
+    t0 = time.time()
+    ocr_fn(warm)
+    print(f"[{engine_tag}] 引擎预热完成（{time.time() - t0:.1f}s），抽样 {len(files)} 张逐张计时…")
     times, metrics = [], []
     for i, f in enumerate(files, 1):
         img = Image.open(f).convert("RGB")
         t0 = time.time()
         try:
-            items = em_ocr.ocr(img)
+            items = ocr_fn(img)
         except Exception as exc:
             print(f"  [{i}/{len(files)}] {os.path.basename(f)} 失败: {exc}")
             continue

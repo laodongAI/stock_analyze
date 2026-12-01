@@ -174,6 +174,7 @@ class MarketTickSync:
                         try:
                             dynamic_result = store.capture_dynamic_backtest_universe_pools(today)
                             log.info("动态回测标的池收盘快照：日期=%s 成功=%d 跳过=%d 错误=%d",
+                                     today,
                                      len(dynamic_result["captured"]),
                                      len(dynamic_result["skipped"]), len(dynamic_result["errors"]))
                         except Exception:

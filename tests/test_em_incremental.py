@@ -251,3 +251,80 @@ def test_gui_audit_records_failure():
     row = em_sync._conn().execute(
         "SELECT ok FROM gui_audit WHERE action=?", ("审计失败流程",)).fetchone()
     assert row is not None and row[0] == 0
+
+
+# ---------------- PP-OCRv6 适配器（L3 引擎开关，2026-12-01） ----------------
+# 红线：v6 接入后 ocr()/recognize_cell() 的返回结构不许变。
+# 以下用例用桩引擎验证 _V6Adapter 两种模式的转换正确性（不加载真实模型）。
+
+class _StubV6Output:
+    """新版 rapidocr 返回对象的桩（只含适配器用到的三个字段）。"""
+
+    def __init__(self, boxes=None, txts=None, scores=None):
+        self.boxes = boxes      # 文本框数组 (N,4,2)
+        self.txts = txts        # 文本列表
+        self.scores = scores    # 置信度数组
+
+
+class _StubV6Engine:
+    """新版 RapidOCR 引擎桩：返回预置输出并记录调用参数。"""
+
+    def __init__(self, out):
+        self.out = out          # 预置的 _StubV6Output
+        self.calls = []         # 每次调用的 kwargs，用于断言 use_det/use_cls 透传
+
+    def __call__(self, arr, **kwargs):
+        self.calls.append(kwargs)
+        return self.out
+
+
+def test_v6_adapter_full_pipeline_structure():
+    """整图模式 → [[box, text, score], ...]，与旧版 ocr() 解析口径一致。"""
+    out = _StubV6Output(
+        boxes=np.array([[[0, 0], [10, 0], [10, 5], [0, 5]]], dtype=np.float32),
+        txts=["123255"], scores=np.array([0.98]))
+    adapter = em_ocr._V6Adapter(_StubV6Engine(out))
+    result, elapse = adapter(np.zeros((8, 16, 3), dtype=np.uint8))
+    assert elapse is None
+    assert len(result) == 1
+    box, text, score = result[0]
+    assert text == "123255" and score == 0.98
+    assert np.asarray(box).shape == (4, 2)
+
+
+def test_v6_adapter_rec_only_structure():
+    """单元格模式（use_det=False）→ [[text, score], ...]，recognize_cell 依赖此结构。"""
+    out = _StubV6Output(txts=["鼎龙转债"], scores=np.array([0.95]))
+    engine = _StubV6Engine(out)
+    adapter = em_ocr._V6Adapter(engine)
+    result, _ = adapter(np.zeros((8, 16, 3), dtype=np.uint8), use_det=False, use_cls=False)
+    assert engine.calls[0]["use_det"] is False      # 参数透传
+    assert result == [["鼎龙转债", 0.95]]
+
+
+def test_v6_adapter_empty_result():
+    """无识别结果 → (None, None)，与旧版约定一致（下游按空列表处理）。"""
+    adapter = em_ocr._V6Adapter(_StubV6Engine(_StubV6Output()))
+    assert adapter(np.zeros((8, 16, 3), dtype=np.uint8)) == (None, None)
+
+
+def test_v6_adapter_ocr_end_to_end(monkeypatch):
+    """单例换成适配器后，em_ocr.ocr() 输出字段（x/y/left/right）完全兼容。"""
+    out = _StubV6Output(
+        boxes=np.array([[[2, 3], [12, 3], [12, 8], [2, 8]]], dtype=np.float32),
+        txts=[" 12.35 "], scores=np.array([0.9]))
+    monkeypatch.setattr(em_ocr, "_engine", em_ocr._V6Adapter(_StubV6Engine(out)))
+    items = em_ocr.ocr(Image.new("RGB", (16, 12)))
+    assert len(items) == 1
+    it = items[0]
+    assert it["text"] == "12.35"                     # 首尾空白已去除
+    assert it["x"] == 7.0 and it["y"] == 5.5         # 中心坐标
+    assert it["left"] == 2.0 and it["right"] == 12.0  # 左右边界
+
+
+def test_v6_adapter_recognize_cell_end_to_end(monkeypatch):
+    """recognize_cell 直接消费适配器 rec-only 结构，文本与置信度正确返回。"""
+    out = _StubV6Output(txts=["80"], scores=np.array([0.88]))
+    monkeypatch.setattr(em_ocr, "_engine", em_ocr._V6Adapter(_StubV6Engine(out)))
+    text, score = em_ocr.recognize_cell(Image.new("RGB", (30, 16)))
+    assert text == "80" and score == 0.88
