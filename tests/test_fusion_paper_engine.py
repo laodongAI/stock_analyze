@@ -312,3 +312,52 @@ def test_manual_paper_account_rejects_duplicate_name_and_invalid_cash(monkeypatc
         fusion_live.create_manual_paper_account("手动账户A", 10000)
     with pytest.raises(ValueError, match="初始资金"):
         fusion_live.create_manual_paper_account("手动账户B", 999)
+
+
+from stock_analysis import manual_paper
+
+
+def test_manual_paper_buy_order_reserves_and_cancel_releases_cash(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-cash", 100000)
+    now = datetime.now().astimezone()
+    order = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        now.isoformat(), (now + timedelta(hours=1)).isoformat(), "test buy",
+    )
+    state = fusion_live.get_manual_paper_account(account["account_id"])
+    assert state["available_cash"] < 100000
+    assert state["frozen_cash"] > 10000
+    cancelled = manual_paper.cancel_order(order["order_id"])
+    assert cancelled["status"] == "cancelled"
+    state = fusion_live.get_manual_paper_account(account["account_id"])
+    assert state["available_cash"] == pytest.approx(100000)
+    assert state["frozen_cash"] == pytest.approx(0)
+    assert conn.execute("SELECT status FROM fusion_manual_order").fetchone()[0] == "cancelled"
+
+
+def test_manual_paper_match_uses_only_next_local_bar_and_volume_gate(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    account = fusion_live.create_manual_paper_account("manual-match", 100000)
+    now = datetime.now().astimezone()
+    signal_at = now - timedelta(minutes=3)
+    expiry = now + timedelta(hours=1)
+    order = manual_paper.create_order(
+        account["account_id"], "123456", "BUY", 100, 100,
+        signal_at.isoformat(), expiry.isoformat(),
+    )
+    bar_at = now - timedelta(minutes=1)
+    bars = pd.DataFrame([{
+        "datetime": bar_at.replace(tzinfo=None), "open": 99.5, "high": 100.0,
+        "low": 99.0, "close": 99.8, "volume": 1000.0,
+        "volume_source": "eastmoney_push2his", "volume_unit": "手",
+        "volume_mode": "per_bar", "volume_period": "15",
+    }])
+    monkeypatch.setattr(manual_paper.store, "load_minute", lambda *args: bars)
+    result = manual_paper.match_pending(account["account_id"], "15", 0.05)
+    assert result["filled_count"] == 1
+    assert result["fills"][0]["quantity"] == 100
+    state = fusion_live.get_manual_paper_account(account["account_id"])
+    assert state["positions"][0]["quantity"] == 100
+    assert conn.execute("SELECT status FROM fusion_manual_order").fetchone()[0] == "filled"
+    assert conn.execute("SELECT COUNT(*) FROM fusion_manual_fill").fetchone()[0] == 1
