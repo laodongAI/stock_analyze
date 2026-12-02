@@ -39,10 +39,17 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
     # （evaluate_paper_strategy → paper_intraday_rules）。mock 放行试探阶段，
     # 本用例聚焦「审批信号 + 幂等下单」链路；行为规则本身由
     # tests/test_paper_intraday_rules.py 覆盖。
+    # 同日远程再升级：融合信号改由决策 runtime 统一承载——必须提供
+    # fusion_available/signal_bar_at/fusion_score/signal_price 四个字段。
     from stock_analysis import paper_strategy_runtime
+    _sig_at = (datetime.now() - timedelta(minutes=2)).isoformat(timespec="seconds")
     monkeypatch.setattr(paper_strategy_runtime, "evaluate_paper_strategy",
                         lambda *a, **k: {"action": "BUY", "stage": "probe_20pct",
-                                         "reason": "测试行为规则放行", "evidence": {}})
+                                         "reason": "测试行为规则放行", "evidence": {},
+                                         "runtime": {"fusion_available": True,
+                                                     "signal_bar_at": _sig_at,
+                                                     "fusion_score": 0.9,
+                                                     "signal_price": 100.0}})
     # 正股映射会触发真实网络请求（akshare），mock 为空映射保持用例离线且快速。
     monkeypatch.setattr(fusion_paper_engine.bonds, "bond_stock_mapping",
                         lambda code: {})
