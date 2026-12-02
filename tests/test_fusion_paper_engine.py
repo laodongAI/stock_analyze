@@ -31,8 +31,21 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
         "strategy_id": sid, "version": ver,
         "config": {"dimensions": {"trend": ["ma20_above"]}},
-        "execution": {"paper_quantity": 10},
+        # 2026-12-03 远程新规则：首次只开 20% 试探仓且委托须为 10 的整数倍，
+        # 总额度 10 张的 20%=2 张不足最小委托量，改为 100 张（试探 20 张）。
+        "execution": {"paper_quantity": 100},
     })
+    # 2026-12-03 双重确认新逻辑：下单还要求统一行为规则判定 BUY
+    # （evaluate_paper_strategy → paper_intraday_rules）。mock 放行试探阶段，
+    # 本用例聚焦「审批信号 + 幂等下单」链路；行为规则本身由
+    # tests/test_paper_intraday_rules.py 覆盖。
+    from stock_analysis import paper_strategy_runtime
+    monkeypatch.setattr(paper_strategy_runtime, "evaluate_paper_strategy",
+                        lambda *a, **k: {"action": "BUY", "stage": "probe_20pct",
+                                         "reason": "测试行为规则放行", "evidence": {}})
+    # 正股映射会触发真实网络请求（akshare），mock 为空映射保持用例离线且快速。
+    monkeypatch.setattr(fusion_paper_engine.bonds, "bond_stock_mapping",
+                        lambda code: {})
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
                         lambda code: pd.DataFrame({"date": pd.date_range("2026-01-01", periods=40),
                                                    "close": range(100, 140)}))
