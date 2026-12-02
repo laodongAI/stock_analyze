@@ -204,10 +204,12 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         stock_bars = fetch_stock_kline(stock_code, "1")
                 except Exception:
                     stock_bars = None
+                previous_day = bonds.fetch_bond_kline(code, "15")
                 from .paper_strategy_runtime import evaluate_paper_strategy
                 behavior_decision = evaluate_paper_strategy(
                     bars, now_local_naive, stock_1m=stock_bars,
                     market_5m=market_5m, market_15m=market_15m,
+                    previous_day=previous_day,
                     strategy_config=definition["config"],
                     position_ratio=current_ratio,
                 )
@@ -523,9 +525,11 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
                         stock_1m = fetch_stock_kline(stock_code, "1")
                 except Exception:
                     stock_1m = None
+                previous_day = bonds.fetch_bond_kline(code, "15")
                 behavior_decision = evaluate_paper_strategy(
                     completed.drop(columns=["_bar_utc"]), now_local_naive,
-                    stock_1m=stock_1m, strategy_config=config if config else None,
+                    stock_1m=stock_1m, previous_day=previous_day,
+                    strategy_config=config if config else None,
                     position_ratio=1.0,
                 )
                 if behavior_decision.get("action") == "SELL":
