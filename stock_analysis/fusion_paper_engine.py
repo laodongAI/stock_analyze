@@ -66,6 +66,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     # 创业板指数作为市场级总控：只有15m MACD红区且放量时才允许策略新开仓。
     # 卖出监控/已有持仓风控在独立循环中继续运行，不受此开仓闸门阻断。
     market_gate = growth_index_market_gate(include_bars=True)
+    market_5m = market_gate.pop("_bars_5m", None)
+    market_15m = market_gate.pop("_bars_15m", None)
     if not market_gate.get("buy_environment"):
         return {
             "scanned": 0, "signals": 0, "orders_created": 0,
@@ -142,8 +144,6 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
             "growth_index_gate": market_gate,
         }
 
-    market_5m = market_gate.pop("_bars_5m", None)
-    market_15m = market_gate.pop("_bars_15m", None)
     stats = {"scanned": 0, "signals": 0, "orders_created": 0,
              "orders_reused": 0, "skipped": 0, "market_regime": current_regime,
              "growth_index_gate": market_gate}
