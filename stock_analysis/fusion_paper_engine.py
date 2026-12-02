@@ -168,19 +168,23 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
         for code in codes:
             stats["scanned"] += 1
             try:
-                # 已有持仓或未过期委托时不再叠加同策略同券敞口。
-                active = conn.execute(
-                    """SELECT 1 FROM fusion_paper_position
-                       WHERE strategy_id=? AND strategy_version=? AND code=? AND status='open'
-                       UNION ALL
-                       SELECT 1 FROM fusion_paper_order
+                # 待成交委托期间不重复发单；已有持仓允许按策略阶段追加，但必须复用原持仓。
+                pending = conn.execute(
+                    """SELECT 1 FROM fusion_paper_order
                        WHERE strategy_id=? AND strategy_version=? AND code=? AND status='pending'
                        LIMIT 1""",
-                    (strategy_id, int(version), code,
-                     strategy_id, int(version), code),
+                    (strategy_id, int(version), code),
                 ).fetchone()
-                if active:
+                if pending:
                     continue
+                open_position = conn.execute(
+                    """SELECT position_id,quantity FROM fusion_paper_position
+                       WHERE strategy_id=? AND code=? AND status='open' LIMIT 1""",
+                    (strategy_id, code),
+                ).fetchone()
+                position_id = open_position[0] if open_position else None
+                current_quantity = int(open_position[1]) if open_position else 0
+                current_ratio = min(1.0, current_quantity / quantity)
                 bars = bonds.fetch_bond_kline(code, "1")
                 if bars is None or len(bars) < 60:
                     stats["skipped"] += 1
@@ -200,7 +204,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 from .paper_strategy_runtime import evaluate_paper_strategy
                 behavior_decision = evaluate_paper_strategy(
                     bars, now_local_naive, stock_1m=stock_bars,
-                    market_5m=market_5m, position_ratio=0.0,
+                    market_5m=market_5m, position_ratio=current_ratio,
                 )
                 signal_bars = signals["bars"].reset_index(drop=True)
                 stamps = pd.to_datetime(signal_bars["datetime"])
@@ -213,6 +217,15 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 idx = completed_indices[-1]
                 # 策略审批信号与行为模式规则必须同时成立；行为规则不能绕过审批。
                 if not bool(signals["entry"].iloc[idx]) or behavior_decision.get("action") != "BUY":
+                    continue
+                from .paper_strategy_runtime import target_position_ratio
+                target_ratio = target_position_ratio(behavior_decision)
+                # 首次只允许20%试探仓；后续由统一阶段映射提升至50%/100%。
+                if current_quantity == 0:
+                    target_ratio = min(target_ratio, 0.20)
+                target_quantity = int(quantity * target_ratio // 10) * 10
+                order_quantity = max(0, target_quantity - current_quantity)
+                if order_quantity < 10:
                     continue
                 stats["signals"] += 1
                 signal_at = pd.Timestamp(signal_bars.iloc[idx]["datetime"]).to_pydatetime()
@@ -228,7 +241,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 expires_at = signal_at + timedelta(minutes=3)
                 result = fusion_live.enqueue_paper_order(
                     strategy_id, int(version), code, current_regime, variant_key,
-                    signal_at.isoformat(), expires_at.isoformat(), quantity)
+                    signal_at.isoformat(), expires_at.isoformat(), order_quantity,
+                    position_id=position_id)
                 if result.get("idempotent_reuse"):
                     stats["orders_reused"] += 1
                 else:
@@ -240,7 +254,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         "market_regime": current_regime,
                         "signal_score": float(signals["score"].iloc[idx]),
                         "price": float(signal_bars.iloc[idx]["close"]),
-                        "quantity": quantity,
+                        "quantity": order_quantity,
                         "reason": behavior_decision.get("reason") or "策略审批与盘中行为规则共同确认",
                         "decision": {"variant_key": variant_key, "risk_profile": risk_profile,
                                      "order_id": result["order_id"],
