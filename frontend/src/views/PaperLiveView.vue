@@ -7,7 +7,6 @@ import { onMounted, onUnmounted, ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { apiGet, apiPost, apiPut } from "@/api/http";
-import StrategyRegressionPanel from "@/components/strategy/StrategyRegressionPanel.vue";
 
 type PaperPosition = {
   position_id: string; code: string; quantity: number; entry_price: number;
@@ -33,6 +32,7 @@ const manualFills = ref<any[]>([]);
 const bondOptions = ref<any[]>([]);
 const watchlistCodes = ref<string[]>([]);
 const watchlistConfigured = ref(false);
+const workspaceTab = ref("auto");
 const manualForm = ref({ account_id: "", code: "", side: "BUY", limit_price: 0, stop_price: 0, quantity: 10, reason: "" });
 const selectedManualAccount = computed(() => manualAccounts.value.find(a => a.account_id === manualForm.value.account_id));
 const manualRiskEstimate = computed(() => {
@@ -234,6 +234,15 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
     </div>
     <el-alert v-if="loadErr" type="warning" :closable="false" :title="loadErr" show-icon />
 
+    <el-tabs v-model="workspaceTab" class="paper-workspace-tabs">
+      <el-tab-pane label="自动策略模拟" name="auto">
+        <div class="tab-intro">策略自动扫描、市场环境、持仓风险和委托事件。模拟引擎只操作虚拟账户。</div>
+      </el-tab-pane>
+      <el-tab-pane label="手动模拟交易" name="manual">
+        <div class="tab-intro">独立虚拟账户和手动委托，不与自动策略模拟资金混用。</div>
+      </el-tab-pane>
+    </el-tabs>
+    <div v-show="workspaceTab === 'auto'" class="paper-tab-content">
     <el-card shadow="never" class="engine-card">
       <div class="engine-row">
         <div class="engine-state">
@@ -265,8 +274,6 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </div>
       <div class="hint">保存后，自动策略扫描只扫描这10只转债；未配置或所选债券不在有效行情池时，自动开仓扫描将保持关闭。调整监控池前建议先停止模拟引擎。</div>
     </el-card>
-
-    <StrategyRegressionPanel :strategies="strategies" :bonds="bondOptions" />
 
     <el-card shadow="never" class="index-regime-card">
       <div class="index-regime-head">
@@ -316,6 +323,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </el-card>
     </div>
 
+    </div>
+    <div v-show="workspaceTab === 'manual'" class="paper-tab-content">
     <el-card shadow="never" class="manual-accounts">
       <template #header>
         <div class="card-title">
@@ -435,6 +444,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <el-empty v-else description="暂无成交回报" :image-size="36" />
     </el-card>
 
+    </div>
+    <div v-show="workspaceTab === 'auto'" class="paper-tab-content">
     <div class="pl-grid">
       <el-card shadow="never" class="pl-card">
         <template #header><div class="card-title"><b>策略审批与执行范围</b><el-tag size="small">{{ approvals.length }} 个审批项</el-tag></div></template>
@@ -517,11 +528,16 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </el-table>
       <el-empty v-else description="暂无模拟事件" :image-size="56" />
     </el-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .pl-page { padding: 4px 0 24px; display: flex; flex-direction: column; gap: 12px; }
+.paper-workspace-tabs { margin: 2px 0 -8px; }
+.paper-workspace-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
+.tab-intro { color:var(--el-text-color-secondary); font-size:12px; padding:0 2px 4px; }
+.paper-tab-content { display:flex; flex-direction:column; gap:12px; min-width:0; }
 .pl-head, .head-actions, .engine-row, .engine-state, .card-title { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .pl-head { justify-content:space-between; }
 .pl-head h2 { margin:0 0 4px; font-size:18px; color:var(--el-text-color-primary); }
