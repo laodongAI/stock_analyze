@@ -440,6 +440,7 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
     if now.tzinfo is None:
         now = now.astimezone()
     now_utc = now.astimezone(timezone.utc)
+    now_local_naive = now.replace(tzinfo=None)
     fusion_live.ensure_schema()
     conn = store.connect()
     positions = conn.execute(
