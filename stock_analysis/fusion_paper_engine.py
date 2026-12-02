@@ -17,6 +17,29 @@ from .log import get_logger
 log = get_logger("fusion_paper_engine")
 
 
+def growth_index_market_gate() -> dict:
+    """读取创业板指数已落库15m/5m行情，返回统一的市场开仓闸门。"""
+    from .paper_market_regime import evaluate_growth_index_regime
+
+    try:
+        index_15m = bonds.fetch_index_kline("399006", "15")
+        index_5m = bonds.fetch_index_kline("399006", "5")
+        result = evaluate_growth_index_regime(index_15m, index_5m)
+        result["index_code"] = "399006"
+        result["index_name"] = "创业板指"
+        return result
+    except Exception as exc:
+        log.warning("创业板指数市场闸门读取失败: %s", exc)
+        return {
+            "available": False, "buy_environment": False, "risk_off": False,
+            "five_minute_warning": False, "index_code": "399006",
+            "index_name": "创业板指", "reason": f"创业板指数行情读取失败：{exc}",
+            "rule_version": "chinext_macd_regime_v1",
+        }
+
+
+
+
 def scan_approved_signals_once(now: datetime | None = None) -> dict:
     """扫描已完成分钟Bar；按上一已完成交易日市场状态与审批版本生成幂等委托。"""
     now = now or datetime.now().astimezone()
@@ -24,6 +47,17 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
         now = now.astimezone()
     now_utc = now.astimezone(timezone.utc)
     now_local_naive = now.replace(tzinfo=None)
+    # 创业板指数作为市场级总控：只有15m MACD红区且放量时才允许策略新开仓。
+    # 卖出监控/已有持仓风控在独立循环中继续运行，不受此开仓闸门阻断。
+    market_gate = growth_index_market_gate()
+    if not market_gate.get("buy_environment"):
+        return {
+            "scanned": 0, "signals": 0, "orders_created": 0,
+            "orders_reused": 0, "skipped": 0,
+            "market_regime": "growth_index_risk_off" if market_gate.get("risk_off") else "growth_index_unconfirmed",
+            "market_gate": market_gate,
+            "reason": market_gate.get("reason") or "创业板指数环境不支持新开仓",
+        }
     fusion_live.ensure_schema()
     conn = store.connect()
     conn.execute(
@@ -72,7 +106,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
              ["code"].astype(str).head(30).tolist())
 
     stats = {"scanned": 0, "signals": 0, "orders_created": 0,
-             "orders_reused": 0, "skipped": 0, "market_regime": current_regime}
+             "orders_reused": 0, "skipped": 0, "market_regime": current_regime,
+             "growth_index_gate": market_gate}
     for strategy_id, version, approved_regime, variant_key, risk_profile in approvals:
         if approved_regime != current_regime:
             continue
@@ -596,6 +631,7 @@ class FusionPaperEngine:
         self.last_scan_at: str | None = None
         self.last_result: dict | None = None
         self.last_error: str | None = None
+        self.last_market_gate: dict | None = None
 
     def start(self) -> bool:
         with self._lock:
@@ -611,6 +647,7 @@ class FusionPaperEngine:
         while not self._stop_event.is_set():
             try:
                 if store.is_trading_time():
+                    self.last_market_gate = growth_index_market_gate()
                     scan_result = self._scan_fn()
                     exit_result = monitor_paper_exits_once()
                     match_result = match_pending_paper_orders_once()
@@ -647,6 +684,7 @@ class FusionPaperEngine:
                 "last_scan_at": self.last_scan_at,
                 "last_result": self.last_result,
                 "last_error": self.last_error,
+                "growth_index_gate": self.last_market_gate,
                 "interval_seconds": self.interval_seconds}
 
 
