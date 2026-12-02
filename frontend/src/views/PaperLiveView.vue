@@ -7,6 +7,7 @@ import { onMounted, onUnmounted, ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { apiGet, apiPost, apiPut } from "@/api/http";
+import StrategyRegressionPanel from "@/components/strategy/StrategyRegressionPanel.vue";
 
 type PaperPosition = {
   position_id: string; code: string; quantity: number; entry_price: number;
@@ -32,13 +33,6 @@ const manualFills = ref<any[]>([]);
 const bondOptions = ref<any[]>([]);
 const watchlistCodes = ref<string[]>([]);
 const watchlistConfigured = ref(false);
-const regressionCode = ref("");
-const regressionStrategyId = ref("");
-const regressionInitialCash = ref(100000);
-const regressionResult = ref<any>(null);
-const regressionLoading = ref(false);
-const regressionStrategies = computed(() => strategies.value.filter(s =>
-  Number(s?.execution?.paper_quantity || 0) >= 50));
 const manualForm = ref({ account_id: "", code: "", side: "BUY", limit_price: 0, stop_price: 0, quantity: 10, reason: "" });
 const selectedManualAccount = computed(() => manualAccounts.value.find(a => a.account_id === manualForm.value.account_id));
 const manualRiskEstimate = computed(() => {
@@ -113,30 +107,6 @@ async function loadStrategies() {
     const loop: any = await apiGet("/api/strategy/loop/overview");
     approvals.value = loop?.approvals || [];
   } catch { approvals.value = []; }
-  if (!regressionStrategyId.value && regressionStrategies.value.length) {
-    regressionStrategyId.value = regressionStrategies.value[0].strategy_id;
-  }
-}
-async function runHistoricalRegression() {
-  if (regressionLoading.value) return;
-  if (!regressionCode.value || !regressionStrategyId.value) {
-    ElMessage.warning("请选择转债和策略版本"); return;
-  }
-  const selected = regressionStrategies.value.find(s => s.strategy_id === regressionStrategyId.value);
-  if (!selected) { ElMessage.warning("所选策略没有配置有效的分批模拟仓位"); return; }
-  regressionLoading.value = true;
-  try {
-    regressionResult.value = await apiPost("/api/strategy/fusion/regression/run", {
-      code: regressionCode.value,
-      strategy_id: selected.strategy_id,
-      strategy_version: selected.version,
-      initial_cash: regressionInitialCash.value,
-    });
-    ElMessage.success("历史逐Bar回归完成");
-  } catch (e) {
-    ElMessage.error((e as Error).message || "历史回归失败");
-  } finally { regressionLoading.value = false; }
-}
 async function createManualAccount() {
   if (actionLoading.value) return;
   try {
@@ -295,44 +265,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <div class="hint">保存后，自动策略扫描只扫描这10只转债；未配置或所选债券不在有效行情池时，自动开仓扫描将保持关闭。调整监控池前建议先停止模拟引擎。</div>
     </el-card>
 
-    <el-card shadow="never" class="regression-card">
-      <template #header>
-        <div class="card-title">
-          <b>历史策略回归</b>
-          <span class="hint">与实时模拟共用策略决策、分批仓位和下一分钟开盘撮合逻辑</span>
-        </div>
-      </template>
-      <div class="watchlist-controls">
-        <el-select v-model="regressionCode" filterable placeholder="选择可转债" style="width:220px">
-          <el-option v-for="b in bondOptions" :key="b.code" :label="String(b.code) + ' ' + b.name" :value="String(b.code)" />
-        </el-select>
-        <el-select v-model="regressionStrategyId" filterable placeholder="选择策略版本" style="width:320px">
-          <el-option v-for="st in regressionStrategies" :key="st.strategy_id" :label="st.name + ' v' + st.version" :value="st.strategy_id" />
-        </el-select>
-        <el-input-number v-model="regressionInitialCash" :min="1000" :max="100000000" :step="10000" />
-        <el-button type="primary" :loading="regressionLoading" @click="runHistoricalRegression">运行历史回归</el-button>
-      </div>
-      <div v-if="regressionResult?.metrics" class="regression-metrics">
-        <div><span>区间收益率</span><b :class="regressionResult.metrics.total_return >= 0 ? 'up' : 'down'">{{ fmt(regressionResult.metrics.total_return * 100) }}%</b></div>
-        <div><span>最大回撤</span><b class="down">{{ fmt(regressionResult.metrics.max_drawdown * 100) }}%</b></div>
-        <div><span>胜率</span><b>{{ fmt(regressionResult.metrics.win_rate * 100) }}%</b></div>
-        <div><span>平仓笔数</span><b>{{ regressionResult.metrics.closed_trades }}</b></div>
-        <div><span>盈亏比</span><b>{{ regressionResult.metrics.profit_factor == null ? "-" : fmt(regressionResult.metrics.profit_factor) }}</b></div>
-        <div><span>期末权益</span><b>{{ fmt(regressionResult.metrics.final_equity) }}</b></div>
-      </div>
-      <div v-if="regressionResult" class="hint">
-        回归区间：{{ regressionResult.data_range?.[0] }} 至 {{ regressionResult.data_range?.[1] }}；
-        Bar数：{{ regressionResult.bars }}；未成交/拒绝：{{ regressionResult.metrics?.no_fills || 0 }}
-      </div>
-      <el-table v-if="regressionResult?.trades?.length" :data="regressionResult.trades.slice(-10)" size="small" max-height="260">
-        <el-table-column prop="entry_time" label="买入时间" min-width="150" />
-        <el-table-column prop="exit_time" label="卖出时间" min-width="150" />
-        <el-table-column prop="quantity" label="数量" width="90" />
-        <el-table-column prop="pnl" label="盈亏" width="100" />
-        <el-table-column prop="entry_reason" label="买入原因" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="exit_reason" label="卖出原因" min-width="180" show-overflow-tooltip />
-      </el-table>
-    </el-card>
+    <StrategyRegressionPanel :strategies="strategies" :bonds="bondOptions" />
 
     <el-card shadow="never" class="index-regime-card">
       <div class="index-regime-head">
@@ -595,16 +528,6 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .engine-row { justify-content:space-between; }
 .engine-error { color:var(--el-color-danger); margin-top:8px; font-size:12px; }
 .watchlist-controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0; }
-.regression-metrics {
-  display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr));
-  gap:12px; margin:14px 0;
-}
-.regression-metrics > div {
-  display:flex; flex-direction:column; gap:5px; padding:10px 12px;
-  border:1px solid var(--el-border-color-lighter); border-radius:8px;
-}
-.regression-metrics span { color:var(--el-text-color-secondary); font-size:12px; }
-.regression-metrics b { font-size:18px; font-variant-numeric:tabular-nums; }
 .index-regime-card { border-left:3px solid var(--el-color-primary); }
 .index-regime-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 .index-regime-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-top:14px; }
