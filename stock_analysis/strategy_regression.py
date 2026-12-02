@@ -28,14 +28,14 @@ def run_intraday_regression(
     """历史回放：收盘确认信号、下一可执行1m Bar开盘成交、分阶段调整目标仓位。"""
     if initial_cash <= 0 or not np.isfinite(initial_cash):
         raise ValueError("initial_cash必须为正数")
-    if max_position_quantity is not None:
-        max_position_quantity = int(max_position_quantity)
-        if max_position_quantity < 50 or max_position_quantity % lot_size:
-            raise ValueError("max_position_quantity必须至少50张且为最小交易单位整数倍")
     if not 0 <= commission <= 0.02 or min_commission < 0:
         raise ValueError("手续费参数无效")
     if not 0 <= slippage <= 0.2 or lot_size <= 0:
         raise ValueError("滑点或最小交易单位无效")
+    if max_position_quantity is not None:
+        max_position_quantity = int(max_position_quantity)
+        if max_position_quantity < 50 or max_position_quantity % lot_size:
+            raise ValueError("max_position_quantity必须至少50张且为最小交易单位整数倍")
     required = {"datetime", "open", "high", "low", "close", "volume"}
     if bond_1m is None or bond_1m.empty or not required.issubset(bond_1m.columns):
         raise ValueError("历史转债1分钟行情缺失或字段不完整")
