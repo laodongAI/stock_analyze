@@ -191,4 +191,6 @@ def target_position_ratio(decision: dict[str, Any], current_ratio: float = 0.0) 
     current = min(1.0, max(0.0, float(current_ratio)))
     stage = str(decision.get("stage") or "")
     increments = {"probe_20pct": 0.20, "add_30pct": 0.30, "add_50pct": 0.50}
+    if current <= 0 and stage in increments:
+        return 0.20
     return min(1.0, current + increments.get(stage, 0.0))
