@@ -1797,3 +1797,72 @@ def backtest_runs(limit: int = Query(default=50, ge=1, le=200)):
     except Exception as exc:
         log.exception("回测任务列表读取失败")
         return err(f"回测任务列表读取失败：{exc}", 500)
+
+
+@bp.post("/api/strategy/fusion/regression/run")
+def run_shared_strategy_regression(body: dict = Body(...)):
+    """用与实时模拟相同的策略运行时执行历史逐Bar回归。"""
+    try:
+        code = str(body.get("code", "")).strip()
+        error = code_error(code)
+        if error:
+            return err(error)
+        strategy_id = str(body.get("strategy_id", "")).strip()
+        version = int(body.get("strategy_version", 0))
+        if not strategy_id or version < 1:
+            return err("必须指定有效的策略ID和版本")
+        definition = store.get_fusion_strategy(strategy_id, version)
+        if not definition:
+            return err("策略版本不存在")
+        bond_1m = fetch_bond_kline(code, "1")
+        if bond_1m is None or bond_1m.empty:
+            return err("该转债没有可用的1分钟历史行情")
+        start = body.get("start")
+        end = body.get("end")
+        if start:
+            bond_1m = bond_1m[pd.to_datetime(bond_1m["datetime"]) >= pd.Timestamp(start)]
+        if end:
+            bond_1m = bond_1m[pd.to_datetime(bond_1m["datetime"]) <= pd.Timestamp(end)]
+        if len(bond_1m) < 60:
+            return err(f"回归区间内1分钟行情不足60根：{len(bond_1m)}")
+        stock_1m = None
+        try:
+            mapping = bond_stock_mapping(code)
+            stock_code = mapping.get("stock_code")
+            if stock_code:
+                stock_1m = fetch_stock_kline(stock_code, "1")
+        except Exception:
+            stock_1m = None
+        try:
+            market_5m = fetch_index_kline("399006", "5")
+        except Exception:
+            market_5m = None
+        try:
+            previous_day = fetch_bond_kline(code, "15")
+        except Exception:
+            previous_day = None
+        initial_cash = float(body.get("initial_cash", 100_000))
+        result = __import__(
+            "stock_analysis.strategy_regression", fromlist=["run_intraday_regression"]
+        ).run_intraday_regression(
+            bond_1m, stock_1m=stock_1m, market_5m=market_5m,
+            previous_day=previous_day, strategy_config=definition.get("config") or {},
+            initial_cash=initial_cash,
+            commission=float(body.get("commission", BOND_COST.commission)),
+            min_commission=float(body.get("min_commission", BOND_COST.min_commission)),
+            slippage=float(body.get("slippage", BOND_COST.slippage)),
+            lot_size=10, step_minutes=int(body.get("step_minutes", 5)),
+        )
+        metrics = result["metrics"]
+        _record_backtest_run(
+            "shared_intraday", code, "1m", metrics,
+            strategy=f"{strategy_id}@{version}",
+            detail={"data_range": result["data_range"], "bars": result["bars"],
+                    "execution_model": result["execution_model"]},
+        )
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("统一策略历史回归失败")
+        return err(f"统一策略历史回归失败：{exc}")
