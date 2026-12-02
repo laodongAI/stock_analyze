@@ -83,8 +83,9 @@ def iter_historical_decisions(
         )
 
 
-def target_position_ratio(decision: dict[str, Any]) -> float:
-    """把统一策略阶段映射为目标仓位；实盘与历史回放共用。"""
+def target_position_ratio(decision: dict[str, Any], current_ratio: float = 0.0) -> float:
+    """把策略阶段映射为增量目标仓位；实盘与历史回放共用同一口径。"""
+    current = min(1.0, max(0.0, float(current_ratio)))
     stage = str(decision.get("stage") or "")
-    targets = {"probe_20pct": 0.20, "add_30pct": 0.50, "add_50pct": 1.0}
-    return targets.get(stage, 0.0)
+    increments = {"probe_20pct": 0.20, "add_30pct": 0.30, "add_50pct": 0.50}
+    return min(1.0, current + increments.get(stage, 0.0))
