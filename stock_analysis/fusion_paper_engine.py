@@ -648,7 +648,7 @@ class FusionPaperEngine:
             try:
                 if store.is_trading_time():
                     scan_result = self._scan_fn()
-                    self.last_market_gate = scan_result.get("market_gate") or growth_index_market_gate()
+                    self.last_market_gate = (scan_result.get("growth_index_gate") or scan_result.get("market_gate") or growth_index_market_gate())
                     exit_result = monitor_paper_exits_once()
                     match_result = match_pending_paper_orders_once()
                     # 手动模拟账户与策略模拟账户隔离，但共享本地Bar撮合周期和成交量闸门。
