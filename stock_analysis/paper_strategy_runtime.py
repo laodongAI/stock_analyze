@@ -2,7 +2,7 @@
 """统一策略运行时：实时模拟与历史回放共用同一份因果决策逻辑。"""
 from __future__ import annotations
 
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import pandas as pd
 
@@ -46,7 +46,7 @@ def iter_historical_decisions(
     stock_1m: pd.DataFrame | None = None,
     market_5m: pd.DataFrame | None = None,
     previous_day: pd.DataFrame | None = None,
-    position_ratio: float = 0.0,
+    position_ratio: float | Callable[[pd.Timestamp], float] = 0.0,
     step_minutes: int = 5,
 ) -> Iterator[dict[str, Any]]:
     """按时间顺序回放；每个时点只向决策器提供当时及之前的行情。
@@ -75,8 +75,16 @@ def iter_historical_decisions(
             continue
         stock_prefix = stock[stock["datetime"] <= current] if stock is not None else None
         market_prefix = market[market["datetime"] <= current] if market is not None else None
+        current_ratio = position_ratio(current) if callable(position_ratio) else position_ratio
         yield evaluate_paper_strategy(
             frame.iloc[:end], current + pd.Timedelta(minutes=1),
             stock_1m=stock_prefix, market_5m=market_prefix,
-            previous_day=previous_day, position_ratio=position_ratio,
+            previous_day=previous_day, position_ratio=float(current_ratio),
         )
+
+
+def target_position_ratio(decision: dict[str, Any]) -> float:
+    """把统一策略阶段映射为目标仓位；实盘与历史回放共用。"""
+    stage = str(decision.get("stage") or "")
+    targets = {"probe_20pct": 0.20, "add_30pct": 0.50, "add_50pct": 1.0}
+    return targets.get(stage, 0.0)
