@@ -73,11 +73,19 @@ function fmt(value: unknown, digits = 2) {
     <el-alert v-if="!eligibleStrategies.length" type="info" :closable="false"
       title="暂无配置有效分批模拟仓位上限（至少50张）的策略版本" />
     <div v-if="result?.metrics" class="regression-metrics">
-      <div><span>区间收益率</span><b :class="result.metrics.total_return >= 0 ? 'up' : 'down'">{{ fmt(result.metrics.total_return * 100) }}%</b></div>
+      <div>
+        <span>区间收益率</span>
+        <b :class="result.metrics.total_return >= 0 ? 'up' : 'down'">
+          {{ fmt(result.metrics.total_return * 100) }}%
+        </b>
+      </div>
       <div><span>最大回撤</span><b class="down">{{ fmt(result.metrics.max_drawdown * 100) }}%</b></div>
       <div><span>胜率</span><b>{{ fmt(result.metrics.win_rate * 100) }}%</b></div>
       <div><span>平仓笔数</span><b>{{ result.metrics.closed_trades }}</b></div>
-      <div><span>盈亏比</span><b>{{ result.metrics.profit_factor == null ? "-" : fmt(result.metrics.profit_factor) }}</b></div>
+      <div>
+        <span>盈亏比</span>
+        <b>{{ result.metrics.profit_factor == null ? "-" : fmt(result.metrics.profit_factor) }}</b>
+      </div>
       <div><span>期末权益</span><b>{{ fmt(result.metrics.final_equity) }}</b></div>
     </div>
     <div v-if="result" class="hint">
@@ -101,7 +109,10 @@ function fmt(value: unknown, digits = 2) {
 .card-title { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .hint { color:var(--el-text-color-secondary); font-size:12px; }
 .regression-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:12px; margin:14px 0; }
-.regression-metrics > div { display:flex; flex-direction:column; gap:5px; padding:10px 12px; border:1px solid var(--el-border-color-lighter); border-radius:8px; }
+ .regression-metrics > div {
+  display:flex; flex-direction:column; gap:5px; padding:10px 12px;
+  border:1px solid var(--el-border-color-lighter); border-radius:8px;
+}
 .regression-metrics span { color:var(--el-text-color-secondary); font-size:12px; }
 .regression-metrics b { font-size:18px; font-variant-numeric:tabular-nums; }
 .up { color:var(--el-color-danger); } .down { color:var(--el-color-success); }
