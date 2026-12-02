@@ -179,10 +179,13 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 if pending:
                     continue
                 open_position = conn.execute(
-                    """SELECT position_id,quantity FROM fusion_paper_position
+                    """SELECT position_id,quantity,strategy_version FROM fusion_paper_position
                        WHERE strategy_id=? AND code=? AND status='open' LIMIT 1""",
                     (strategy_id, code),
                 ).fetchone()
+                if open_position and int(open_position[2]) != int(version):
+                    # 不同策略版本不能共用同一持仓，避免版本归属和绩效统计混淆。
+                    continue
                 position_id = open_position[0] if open_position else None
                 current_quantity = int(open_position[1]) if open_position else 0
                 current_ratio = min(1.0, current_quantity / quantity)
