@@ -70,7 +70,7 @@ def run_intraday_regression(
             break
         action = decision.get("action")
         if action == "BUY":
-            target_ratio = target_position_ratio(decision)
+            target_ratio = target_position_ratio(decision, position_ratio)
             if target_ratio > position_ratio:
                 row = bars.iloc[index]
                 price = float(row["open"]) * (1 + slippage)
