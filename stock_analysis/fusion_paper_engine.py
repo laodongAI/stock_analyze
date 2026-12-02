@@ -562,15 +562,15 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
             result = fusion_live.enqueue_paper_exit_order(
                 position_id,bar_at.isoformat(),expiry.isoformat(),int(quantity),reason)
             stats["orders_created" if not result.get("idempotent_reuse") else "orders_reused"] += 1
-            if (not result.get("idempotent_reuse") and behavior_decision
-                    and behavior_decision.get("action") == "SELL"):
+            if not result.get("idempotent_reuse"):
                 fusion_live.record_paper_event({
                     "event_type": "signal", "code": code,
                     "strategy_id": strategy_id, "strategy_version": int(version),
                     "occurred_at": bar_at.isoformat(), "market_regime": regime,
                     "price": close_price, "quantity": int(quantity),
                     "reason": reason or "持仓退出信号",
-                    "decision": behavior_decision, "position_id": position_id,
+                    "decision": behavior_decision or {"source": "risk_engine", "action": "SELL"},
+                    "position_id": position_id,
                 })
         except Exception as exc:
             stats["skipped"] += 1
