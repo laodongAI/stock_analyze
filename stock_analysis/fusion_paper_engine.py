@@ -440,6 +440,7 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
     if now.tzinfo is None:
         now = now.astimezone()
     now_utc = now.astimezone(timezone.utc)
+    now_local_naive = now.replace(tzinfo=None)
     fusion_live.ensure_schema()
     conn = store.connect()
     positions = conn.execute(
@@ -483,6 +484,43 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
             entry_price = float(entry_price)
             pnl_ratio = close_price / entry_price - 1
             reason = None
+
+            # 用户定义的15m KDJ高位拐头 + 5m MACD绿柱 + 跌破前低规则，
+            # 统一复用1m行情适配器，严格只输入完整5m/15m Bar。
+            try:
+                from .paper_bar_adapter import resample_completed_bars
+                from .paper_intraday_rules import evaluate_intraday
+                bond_15m = resample_completed_bars(
+                    completed.drop(columns=["_bar_utc"]), 15, now=now_local_naive)
+                bond_5m = resample_completed_bars(
+                    completed.drop(columns=["_bar_utc"]), 5, now=now_local_naive)
+                stock_5m = None
+                try:
+                    mapping = bonds.bond_stock_mapping(code)
+                    stock_code = mapping.get("stock_code")
+                    if stock_code:
+                        from .bonds import fetch_stock_kline
+                        stock_1m = fetch_stock_kline(stock_code, "1")
+                        stock_5m = resample_completed_bars(stock_1m, 5, now=now_local_naive)
+                except Exception:
+                    stock_5m = None
+                decision = evaluate_intraday(
+                    bond_15m, bond_5m, stock_5m=stock_5m,
+                    position_ratio=0.0,
+                )
+                if decision.get("action") == "SELL":
+                    reason = decision.get("reason") or "盘中行为规则触发卖出"
+                    fusion_live.record_paper_event({
+                        "event_type": "signal", "code": code,
+                        "strategy_id": strategy_id, "strategy_version": int(version),
+                        "occurred_at": bar_at.isoformat(), "market_regime": regime,
+                        "price": close_price, "quantity": int(quantity),
+                        "reason": reason, "decision": decision,
+                        "position_id": position_id,
+                    })
+            except Exception as rule_exc:
+                log.warning("盘中行为卖出规则评估失败 position=%s: %s",
+                            position_id, rule_exc)
             if stop_loss is not None:
                 sl = float(stop_loss)
                 if not 0 < sl <= 0.5:
