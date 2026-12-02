@@ -142,6 +142,10 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     stats = {"scanned": 0, "signals": 0, "orders_created": 0,
              "orders_reused": 0, "skipped": 0, "market_regime": current_regime,
              "growth_index_gate": market_gate}
+    try:
+        market_5m = bonds.fetch_index_kline("399006", "5")
+    except Exception:
+        market_5m = None
     for strategy_id, version, approved_regime, variant_key, risk_profile in approvals:
         if approved_regime != current_regime:
             continue
@@ -194,10 +198,6 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 signals = strategy_fusion.build_fusion_signals(
                     bars, definition["config"], stock_bars=stock_bars)
                 from .paper_strategy_runtime import evaluate_paper_strategy
-                try:
-                    market_5m = bonds.fetch_index_kline("399006", "5")
-                except Exception:
-                    market_5m = None
                 behavior_decision = evaluate_paper_strategy(
                     bars, now_local_naive, stock_1m=stock_bars,
                     market_5m=market_5m, position_ratio=0.0,
@@ -553,7 +553,8 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
             result = fusion_live.enqueue_paper_exit_order(
                 position_id,bar_at.isoformat(),expiry.isoformat(),int(quantity),reason)
             stats["orders_created" if not result.get("idempotent_reuse") else "orders_reused"] += 1
-            if not result.get("idempotent_reuse") and behavior_decision:
+            if (not result.get("idempotent_reuse") and behavior_decision
+                    and behavior_decision.get("action") == "SELL"):
                 fusion_live.record_paper_event({
                     "event_type": "signal", "code": code,
                     "strategy_id": strategy_id, "strategy_version": int(version),
