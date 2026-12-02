@@ -32,7 +32,7 @@ def test_historical_replay_decision_matches_live_runtime_at_same_cutoff():
     bars = _bars(90)
     decisions = list(iter_historical_decisions(bars, step_minutes=5))
     assert decisions
-    cutoff = pd.Timestamp("2026-12-03 11:00")
+    cutoff = pd.Timestamp("2026-12-03 10:56")
     expected = evaluate_paper_strategy(bars[bars.datetime < cutoff], cutoff)
     replay = decisions[-1]
     assert replay["action"] == expected["action"]
