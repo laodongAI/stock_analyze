@@ -17,7 +17,7 @@ from .log import get_logger
 log = get_logger("fusion_paper_engine")
 
 
-def growth_index_market_gate() -> dict:
+def growth_index_market_gate(include_bars: bool = False) -> dict:
     """读取创业板指数已落库15m/5m行情，返回统一的市场开仓闸门。"""
     from .paper_market_regime import evaluate_growth_index_regime
 
@@ -40,6 +40,9 @@ def growth_index_market_gate() -> dict:
                 result["reason"] = f"创业板指数15分钟行情已陈旧（{age_minutes:.1f}分钟），禁止新开仓"
         result["index_code"] = "399006"
         result["index_name"] = "创业板指"
+        if include_bars:
+            result["_bars_15m"] = index_15m
+            result["_bars_5m"] = index_5m
         return result
     except Exception as exc:
         log.warning("创业板指数市场闸门读取失败: %s", exc)
@@ -62,7 +65,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     now_local_naive = now.replace(tzinfo=None)
     # 创业板指数作为市场级总控：只有15m MACD红区且放量时才允许策略新开仓。
     # 卖出监控/已有持仓风控在独立循环中继续运行，不受此开仓闸门阻断。
-    market_gate = growth_index_market_gate()
+    market_gate = growth_index_market_gate(include_bars=True)
     if not market_gate.get("buy_environment"):
         return {
             "scanned": 0, "signals": 0, "orders_created": 0,
@@ -139,15 +142,11 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
             "growth_index_gate": market_gate,
         }
 
+    market_5m = market_gate.pop("_bars_5m", None)
+    market_15m = market_gate.pop("_bars_15m", None)
     stats = {"scanned": 0, "signals": 0, "orders_created": 0,
              "orders_reused": 0, "skipped": 0, "market_regime": current_regime,
              "growth_index_gate": market_gate}
-    try:
-        market_5m = bonds.fetch_index_kline("399006", "5")
-        market_15m = bonds.fetch_index_kline("399006", "15")
-    except Exception:
-        market_5m = None
-        market_15m = None
     for strategy_id, version, approved_regime, variant_key, risk_profile in approvals:
         if approved_regime != current_regime:
             continue
