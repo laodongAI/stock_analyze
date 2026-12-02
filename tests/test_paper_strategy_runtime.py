@@ -52,6 +52,8 @@ def test_staged_target_ratio_is_incremental_and_shared():
     from stock_analysis.paper_strategy_runtime import target_position_ratio
 
     assert target_position_ratio({"stage": "probe_20pct"}, 0.0) == 0.2
+    assert target_position_ratio({"stage": "add_30pct"}, 0.0) == 0.2
+    assert target_position_ratio({"stage": "add_50pct"}, 0.0) == 0.2
     assert target_position_ratio({"stage": "add_30pct"}, 0.2) == 0.5
     assert target_position_ratio({"stage": "add_50pct"}, 0.5) == 1.0
     assert target_position_ratio({"stage": "add_50pct"}, 1.0) == 1.0
