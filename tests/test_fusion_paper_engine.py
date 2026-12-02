@@ -21,6 +21,13 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
         "scanner-demo", 3, "bull", "approved-variant", "balanced",
         {"oos_positive_ratio": 0.8}, True, force=True,
     )
+    # 远程新前置闸门（2026-12-02）：扫描先过创业板15m市场闸门，再要求监控池
+    # 全部券在有效行情池内。用例 mock 两道闸门放行，保持原断言语义不变。
+    monkeypatch.setattr(fusion_paper_engine, "growth_index_market_gate",
+                        lambda: {"available": True, "buy_environment": True, "risk_off": False})
+    from stock_analysis import paper_watchlist
+    monkeypatch.setattr(paper_watchlist, "list_watchlist",
+                        lambda: {"configured": True, "codes": ["123456"]})
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
         "strategy_id": sid, "version": ver,
         "config": {"dimensions": {"trend": ["ma20_above"]}},
@@ -62,6 +69,11 @@ def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monke
         "scanner-demo", 3, "bull", "approved-variant", "balanced",
         {"oos_positive_ratio": 0.8}, True, force=True,
     )
+    # 市场闸门 mock 放行：本用例要验证的是「指数日线缺失 fail-closed」分支，
+    # 该分支在新逻辑里位于创业板闸门之后（闸门本身的行为由
+    # test_fusion_paper_growth_index_gate.py 覆盖）。
+    monkeypatch.setattr(fusion_paper_engine, "growth_index_market_gate",
+                        lambda: {"available": True, "buy_environment": True, "risk_off": False})
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
                         lambda code: pd.DataFrame())
     result = fusion_paper_engine.scan_approved_signals_once(datetime.now())
