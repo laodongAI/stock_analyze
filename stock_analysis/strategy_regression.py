@@ -49,7 +49,6 @@ def run_intraday_regression(
     cash = float(initial_cash)
     quantity = 0
     average_cost = 0.0
-    total_entry_fees = 0.0
     entry_at = None
     entry_reason = ""
     trades: list[dict[str, Any]] = []
@@ -98,7 +97,6 @@ def run_intraday_regression(
                             (average_cost * quantity + gross + fee) / (quantity + add_qty)
                         )
                         quantity += add_qty
-                        total_entry_fees += fee
                         if entry_at is None:
                             entry_at = row["datetime"]
                             entry_reason = str(decision.get("reason") or "")
@@ -123,7 +121,6 @@ def run_intraday_regression(
             })
             quantity = 0
             average_cost = 0.0
-            total_entry_fees = 0.0
             entry_at = None
             entry_reason = ""
             fills += 1
