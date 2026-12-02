@@ -23,9 +23,27 @@ def evaluate_paper_strategy(
     bond_5m = resample_completed_bars(bond_1m, 5, now=now)
     bond_15m = resample_completed_bars(bond_1m, 15, now=now)
     stock_5m = resample_completed_bars(stock_1m, 5, now=now)
+    cutoff = pd.Timestamp(now)
+    market_completed = market_5m
+    if market_5m is not None and not market_5m.empty and "datetime" in market_5m:
+        market_completed = market_5m.copy()
+        market_completed["datetime"] = pd.to_datetime(market_completed["datetime"], errors="coerce")
+        market_completed = market_completed.dropna(subset=["datetime"])
+        market_completed = market_completed[
+            market_completed["datetime"] + pd.Timedelta(minutes=5) <= cutoff
+        ]
+    previous_completed = previous_day
+    if previous_day is not None and not previous_day.empty:
+        previous_completed = previous_day.copy()
+        date_column = "datetime" if "datetime" in previous_completed else "date"
+        if date_column in previous_completed:
+            previous_completed[date_column] = pd.to_datetime(previous_completed[date_column], errors="coerce")
+            previous_completed = previous_completed[
+                previous_completed[date_column].dt.normalize() < cutoff.normalize()
+            ]
     decision = evaluate_intraday(
         bond_15m, bond_5m, stock_5m=stock_5m,
-        previous_day=previous_day, market_5m=market_5m,
+        previous_day=previous_completed, market_5m=market_completed,
         position_ratio=position_ratio,
     )
     result = dict(decision)
@@ -34,6 +52,7 @@ def evaluate_paper_strategy(
         "bond_5m_bars": len(bond_5m),
         "bond_15m_bars": len(bond_15m),
         "stock_5m_bars": len(stock_5m),
+        "market_5m_bars": len(market_completed) if market_completed is not None else 0,
         "rule_version": result.get("evidence", {}).get("rule_version"),
         "data_mode": "shared_causal_runtime",
     }
