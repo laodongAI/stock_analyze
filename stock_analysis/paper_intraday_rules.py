@@ -60,7 +60,7 @@ def _indicators(frame: pd.DataFrame) -> pd.DataFrame:
     out["ma5"] = out["close"].rolling(5, min_periods=5).mean()
     out["ma20"] = out["close"].rolling(20, min_periods=20).mean()
     out["volume_base"] = out["volume"].shift(1).rolling(20, min_periods=8).median()
-    out["volume_ratio"] = out["volume"] / out["volume_base"].replace(0, np.nan)
+    out["volume_ratio"] = out["volume"] / out["volume_base"].where(out["volume_base"] != 0)
     return out
 
 
@@ -103,7 +103,7 @@ def evaluate_intraday(bond_15m: pd.DataFrame, bond_5m: pd.DataFrame,
     rebound_up = float(a.close) > float(a.open) and float(a.close) > float(b15.close.iloc[-2])
     volume_confirmed = volume_ratio >= 1.25
     above_ma = bool(a.close >= a.ma20) if pd.notna(a.ma20) else False
-    five_green = bool(z.hist < 0 and z.hist < b5.hist.iloc[-2])
+    five_green = bool(z.hist < 0)
     break_prev_low = bool(z.close < b5.low.iloc[-2])
     kdj_top_turn = bool(a.j >= 80 and a.j < b15.j.iloc[-2])
     sell_confirmed = kdj_top_turn and five_green and break_prev_low
@@ -166,7 +166,7 @@ def evaluate_intraday(bond_15m: pd.DataFrame, bond_5m: pd.DataFrame,
         action, stage, score = "SELL", "exit_confirmed", 1.0
         reasons = [
             "15分钟KDJ高位拐头向下",
-            "5分钟MACD绿柱扩大/走弱",
+            "5分钟MACD出现绿柱",
             "最新5分钟收盘跌破前一根5分钟K线最低点",
             "三项卖出条件同时满足，触发模拟减仓/清仓规则",
         ]
