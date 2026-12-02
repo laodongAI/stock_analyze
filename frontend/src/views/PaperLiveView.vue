@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 模拟操盘工作台：策略自动模拟、模拟持仓、事件流水与运行状态。
+ * 实时策略模拟工作台：策略自动模拟、模拟持仓、事件流水与运行状态。
  * 所有数据均来自 paper API；此页面不触发真实交易客户端。
  */
 import { onMounted, onUnmounted, ref, computed } from "vue";
@@ -229,6 +229,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </div>
       <div class="head-actions">
         <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-button @click="router.push('/strategy-regression')">历史策略回归</el-button>
         <el-button @click="router.push('/strategy-loop')">策略闭环驾驶舱</el-button>
       </div>
     </div>
