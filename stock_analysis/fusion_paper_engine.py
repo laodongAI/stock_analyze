@@ -25,6 +25,19 @@ def growth_index_market_gate() -> dict:
         index_15m = bonds.fetch_index_kline("399006", "15")
         index_5m = bonds.fetch_index_kline("399006", "5")
         result = evaluate_growth_index_regime(index_15m, index_5m)
+        # 行情时间戳按数据源Bar时间处理；15分钟Bar超过30分钟未更新视为陈旧。
+        latest_at = (result.get("index_15m") or {}).get("datetime")
+        if result.get("available") and latest_at:
+            stamp = pd.Timestamp(latest_at)
+            if stamp.tzinfo is None:
+                stamp = stamp.tz_localize(datetime.now().astimezone().tzinfo)
+            age_minutes = (datetime.now().astimezone() - stamp.to_pydatetime().astimezone()).total_seconds() / 60
+            result["index_15m"]["age_minutes"] = round(age_minutes, 2)
+            if age_minutes > 30:
+                result["available"] = False
+                result["buy_environment"] = False
+                result["risk_off"] = False
+                result["reason"] = f"创业板指数15分钟行情已陈旧（{age_minutes:.1f}分钟），禁止新开仓"
         result["index_code"] = "399006"
         result["index_name"] = "创业板指"
         return result
