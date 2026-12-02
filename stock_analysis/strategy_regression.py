@@ -17,6 +17,7 @@ def run_intraday_regression(
     market_5m: pd.DataFrame | None = None,
     previous_day: pd.DataFrame | None = None,
     strategy_config: dict[str, Any] | None = None,
+    max_position_quantity: int | None = None,
     initial_cash: float = 100_000.0,
     commission: float = 0.0005,
     min_commission: float = 5.0,
@@ -27,6 +28,10 @@ def run_intraday_regression(
     """历史回放：收盘确认信号、下一可执行1m Bar开盘成交、分阶段调整目标仓位。"""
     if initial_cash <= 0 or not np.isfinite(initial_cash):
         raise ValueError("initial_cash必须为正数")
+    if max_position_quantity is not None:
+        max_position_quantity = int(max_position_quantity)
+        if max_position_quantity < 50 or max_position_quantity % lot_size:
+            raise ValueError("max_position_quantity必须至少50张且为最小交易单位整数倍")
     if not 0 <= commission <= 0.02 or min_commission < 0:
         raise ValueError("手续费参数无效")
     if not 0 <= slippage <= 0.2 or lot_size <= 0:
@@ -75,9 +80,12 @@ def run_intraday_regression(
             if target_ratio > position_ratio:
                 row = bars.iloc[index]
                 price = float(row["open"]) * (1 + slippage)
-                equity = cash + quantity * float(row["open"])
-                target_value = equity * target_ratio
-                target_qty = int(target_value / (price * (1 + commission)) // lot_size) * lot_size
+                if max_position_quantity is None:
+                    equity = cash + quantity * float(row["open"])
+                    target_value = equity * target_ratio
+                    target_qty = int(target_value / (price * (1 + commission)) // lot_size) * lot_size
+                else:
+                    target_qty = int(max_position_quantity * target_ratio // lot_size) * lot_size
                 add_qty = max(0, target_qty - quantity)
                 if add_qty >= lot_size:
                     gross = add_qty * price
@@ -118,6 +126,8 @@ def run_intraday_regression(
             entry_reason = ""
             fills += 1
         position_ratio = (
+            min(1.0, quantity / max_position_quantity)
+            if max_position_quantity else
             quantity * float(bars.iloc[index]["close"]) /
             max(cash + quantity * float(bars.iloc[index]["close"]), 1e-9)
         )
