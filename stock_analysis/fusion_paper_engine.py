@@ -144,8 +144,10 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
              "growth_index_gate": market_gate}
     try:
         market_5m = bonds.fetch_index_kline("399006", "5")
+        market_15m = bonds.fetch_index_kline("399006", "15")
     except Exception:
         market_5m = None
+        market_15m = None
     for strategy_id, version, approved_regime, variant_key, risk_profile in approvals:
         if approved_regime != current_regime:
             continue
@@ -206,7 +208,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 from .paper_strategy_runtime import evaluate_paper_strategy
                 behavior_decision = evaluate_paper_strategy(
                     bars, now_local_naive, stock_1m=stock_bars,
-                    market_5m=market_5m, strategy_config=definition["config"],
+                    market_5m=market_5m, market_15m=market_15m,
+                    strategy_config=definition["config"],
                     position_ratio=current_ratio,
                 )
                 # 决策运行时已统一融合行为规则与策略编译器；不在引擎重复计算信号。
