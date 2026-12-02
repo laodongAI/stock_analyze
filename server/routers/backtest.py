@@ -1836,8 +1836,10 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             stock_1m = None
         try:
             market_5m = fetch_index_kline("399006", "5")
+            market_15m = fetch_index_kline("399006", "15")
         except Exception:
             market_5m = None
+            market_15m = None
         try:
             previous_day = fetch_bond_kline(code, "15")
         except Exception:
@@ -1851,6 +1853,7 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             return err("该策略未配置有效的分批模拟仓位上限paper_quantity（至少50张）")
         result = run_intraday_regression(
             bond_1m, stock_1m=stock_1m, market_5m=market_5m,
+            market_15m=market_15m,
             previous_day=previous_day, strategy_config=definition.get("config") or {},
             max_position_quantity=max_position_quantity, initial_cash=initial_cash,
             commission=float(body.get("commission", BOND_COST.commission)),
