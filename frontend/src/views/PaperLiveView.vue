@@ -231,6 +231,38 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <div v-if="engine?.last_error" class="engine-error">引擎错误：{{ engine.last_error }}</div>
     </el-card>
 
+    <el-card shadow="never" class="index-regime-card">
+      <div class="index-regime-head">
+        <b>创业板指数市场环境</b>
+        <el-tag v-if="engine?.growth_index_gate?.risk_off" type="danger">15分钟MACD绿区 · 风险收缩</el-tag>
+        <el-tag v-else-if="engine?.growth_index_gate?.buy_environment" type="success">15分钟MACD红区且放量</el-tag>
+        <el-tag v-else type="warning">环境未确认 · 禁止新开仓</el-tag>
+      </div>
+      <div class="index-regime-grid">
+        <div>
+          <span class="metric-label">15分钟 MACD</span>
+          <strong>{{ engine?.growth_index_gate?.index_15m?.hist == null ? "-" : fmt(engine.growth_index_gate.index_15m.hist, 4) }}</strong>
+          <small>{{ engine?.growth_index_gate?.index_15m?.regime === "red" ? "红区" : engine?.growth_index_gate?.index_15m?.regime === "green" ? "绿区" : "未知/中性" }}</small>
+        </div>
+        <div>
+          <span class="metric-label">15分钟量比</span>
+          <strong>{{ engine?.growth_index_gate?.index_15m?.volume_ratio == null ? "-" : fmt(engine.growth_index_gate.index_15m.volume_ratio, 2) + "x" }}</strong>
+          <small>{{ engine?.growth_index_gate?.index_15m?.volume_confirmed ? "放量确认" : "未放量" }}</small>
+        </div>
+        <div>
+          <span class="metric-label">5分钟 MACD</span>
+          <strong>{{ engine?.growth_index_gate?.index_5m?.hist == null ? "-" : fmt(engine.growth_index_gate.index_5m.hist, 4) }}</strong>
+          <small>{{ engine?.growth_index_gate?.five_minute_warning ? "绿区变盘预警" : "未触发绿区预警" }}</small>
+        </div>
+        <div>
+          <span class="metric-label">指数数据时间</span>
+          <strong class="index-time">{{ engine?.growth_index_gate?.index_15m?.datetime || "-" }}</strong>
+          <small>代码 399006 · 创业板指</small>
+        </div>
+      </div>
+      <div class="hint index-regime-reason">{{ engine?.growth_index_gate?.reason || "启动模拟引擎后获取创业板指数状态" }}</div>
+    </el-card>
+
     <div class="metric-grid">
       <el-card shadow="never" class="metric">
         <span class="metric-label">模拟开仓次数</span><strong>{{ entryCount }}</strong>
@@ -459,6 +491,15 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .hint { color:var(--el-text-color-secondary); font-size:12px; }
 .engine-row { justify-content:space-between; }
 .engine-error { color:var(--el-color-danger); margin-top:8px; font-size:12px; }
+.index-regime-card { border-left:3px solid var(--el-color-primary); }
+.index-regime-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.index-regime-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-top:14px; }
+.index-regime-grid > div { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.index-regime-grid strong { font-size:17px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.index-regime-grid small { color:var(--el-text-color-secondary); }
+.index-time { font-size:12px !important; }
+.index-regime-reason { margin-top:12px; line-height:1.6; }
+@media (max-width:760px) { .index-regime-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 .metric-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
 .metric { min-width:0; }
 .metric :deep(.el-card__body) { display:flex; flex-direction:column; gap:8px; }
