@@ -6,7 +6,7 @@
 import { onMounted, onUnmounted, ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { apiGet, apiPost } from "@/api/http";
+import { apiGet, apiPost, apiPut } from "@/api/http";
 
 type PaperPosition = {
   position_id: string; code: string; quantity: number; entry_price: number;
@@ -30,6 +30,8 @@ const manualAccounts = ref<any[]>([]);
 const manualOrders = ref<any[]>([]);
 const manualFills = ref<any[]>([]);
 const bondOptions = ref<any[]>([]);
+const watchlistCodes = ref<string[]>([]);
+const watchlistConfigured = ref(false);
 const manualForm = ref({ account_id: "", code: "", side: "BUY", limit_price: 0, stop_price: 0, quantity: 10, reason: "" });
 const selectedManualAccount = computed(() => manualAccounts.value.find(a => a.account_id === manualForm.value.account_id));
 const manualRiskEstimate = computed(() => {
@@ -72,6 +74,7 @@ async function load() {
     apiGet<any>("/api/strategy/fusion/manual/accounts"),
     apiGet<any>("/api/strategy/fusion/manual/orders?limit=200"),
     apiGet<any>("/api/strategy/fusion/manual/fills?limit=200"),
+    apiGet<any>("/api/strategy/fusion/paper/watchlist"),
   ]);
   const errors: string[] = [];
   if (results[0].status === "fulfilled") engine.value = results[0].value;
@@ -88,6 +91,8 @@ async function load() {
   else errors.push("手动模拟委托");
   if (results[6].status === "fulfilled") manualFills.value = results[6].value?.fills || [];
   else errors.push("手动模拟成交");
+  if (results[7].status === "fulfilled") { watchlistCodes.value = results[7].value?.codes || []; watchlistConfigured.value = Boolean(results[7].value?.configured); }
+  else errors.push("10只监控池");
   if (!manualForm.value.account_id && manualAccounts.value.length) manualForm.value.account_id = manualAccounts.value[0].account_id;
   loadErr.value = errors.length ? "部分数据加载失败：" + errors.join("、") + "。请检查后端服务和接口。" : "";
   loading.value = false;
@@ -118,6 +123,19 @@ async function createManualAccount() {
   } catch (e) {
     if (e !== "cancel" && e !== "close") ElMessage.error((e as Error).message || "创建账户失败");
   } finally { actionLoading.value = false; }
+}
+async function saveWatchlist() {
+  if (watchlistCodes.value.length !== 10) { ElMessage.warning("自动模拟监控池必须恰好选择10只可转债"); return; }
+  if (actionLoading.value) return;
+  actionLoading.value = true;
+  try {
+    const result: any = await apiPut("/api/strategy/fusion/paper/watchlist", { codes: watchlistCodes.value });
+    watchlistCodes.value = result?.codes || watchlistCodes.value;
+    watchlistConfigured.value = Boolean(result?.configured);
+    ElMessage.success("10只可转债监控池已保存；自动扫描将只覆盖这些标的");
+    await load();
+  } catch (e) { ElMessage.error((e as Error).message || "监控池保存失败"); }
+  finally { actionLoading.value = false; }
 }
 async function loadBondOptions() {
   try {
@@ -226,9 +244,25 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
             ? (engine?.last_result?.reason || `新增委托 ${engine.last_result.orders_created} 笔`) : "-" }}</span>
         </div>
         <el-button :type="engine?.running ? 'danger' : 'primary'" :loading="actionLoading"
-          @click="toggleEngine">{{ engine?.running ? "停止模拟引擎" : "启动模拟引擎" }}</el-button>
+          :disabled="!engine?.running && !watchlistConfigured" @click="toggleEngine">{{ engine?.running ? "停止模拟引擎" : "启动模拟引擎" }}</el-button>
       </div>
       <div v-if="engine?.last_error" class="engine-error">引擎错误：{{ engine.last_error }}</div>
+    </el-card>
+
+    <el-card shadow="never" class="watchlist-card">
+      <div class="index-regime-head">
+        <b>自动模拟监控池（固定10只）</b>
+        <el-tag :type="watchlistConfigured ? 'success' : 'warning'">{{ watchlistCodes.length }}/10 {{ watchlistConfigured ? "已配置" : "待配置" }}</el-tag>
+      </div>
+      <div class="watchlist-controls">
+        <el-select v-model="watchlistCodes" multiple filterable collapse-tags collapse-tags-tooltip
+          :max-collapse-tags="5" placeholder="从可转债池选择10只监控标的" style="width:min(760px,100%)">
+          <el-option v-for="b in bondOptions" :key="b.code" :label="String(b.code) + ' ' + b.name" :value="String(b.code)" />
+        </el-select>
+        <el-button type="primary" :loading="actionLoading" :disabled="watchlistCodes.length !== 10"
+          @click="saveWatchlist">保存10只监控池</el-button>
+      </div>
+      <div class="hint">保存后，自动策略扫描只扫描这10只转债；未配置或所选债券不在有效行情池时，自动开仓扫描将保持关闭。调整监控池前建议先停止模拟引擎。</div>
     </el-card>
 
     <el-card shadow="never" class="index-regime-card">
@@ -491,6 +525,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .hint { color:var(--el-text-color-secondary); font-size:12px; }
 .engine-row { justify-content:space-between; }
 .engine-error { color:var(--el-color-danger); margin-top:8px; font-size:12px; }
+.watchlist-controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0; }
 .index-regime-card { border-left:3px solid var(--el-color-primary); }
 .index-regime-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 .index-regime-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-top:14px; }
