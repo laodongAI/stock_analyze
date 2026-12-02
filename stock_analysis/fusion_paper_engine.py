@@ -114,9 +114,30 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
         return {"scanned": 0, "signals": 0, "orders_created": 0,
                 "orders_reused": 0, "skipped": len(approvals),
                 "market_regime": current_regime, "reason": "转债行情池缺失，fail-closed"}
-    codes = (spot.assign(amount=pd.to_numeric(spot["amount"], errors="coerce"))
-             .dropna(subset=["amount"]).sort_values("amount", ascending=False)
-             ["code"].astype(str).head(30).tolist())
+    # 模拟自动操盘必须先配置固定10只监控债券；不再默认扫描成交额前30只。
+    from . import paper_watchlist
+    watchlist = paper_watchlist.list_watchlist()
+    if not watchlist.get("configured"):
+        return {
+            "scanned": 0, "signals": 0, "orders_created": 0,
+            "orders_reused": 0, "skipped": 0,
+            "market_regime": current_regime,
+            "reason": "尚未配置恰好10只可转债监控池，自动模拟扫描保持关闭",
+            "watchlist": watchlist,
+            "growth_index_gate": market_gate,
+        }
+    codes = watchlist["codes"]
+    available_codes = set(spot["code"].astype(str))
+    missing_codes = [code for code in codes if code not in available_codes]
+    if missing_codes:
+        return {
+            "scanned": 0, "signals": 0, "orders_created": 0,
+            "orders_reused": 0, "skipped": len(missing_codes),
+            "market_regime": current_regime,
+            "reason": "监控池债券不在当前有效行情池，禁止启动自动模拟",
+            "missing_watchlist_codes": missing_codes,
+            "growth_index_gate": market_gate,
+        }
 
     stats = {"scanned": 0, "signals": 0, "orders_created": 0,
              "orders_reused": 0, "skipped": 0, "market_regime": current_regime,
