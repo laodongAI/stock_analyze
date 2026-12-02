@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { apiPost } from "@/api/http";
 
@@ -16,6 +16,10 @@ const loading = ref(false);
 
 const eligibleStrategies = computed(() => props.strategies.filter(item =>
   Number(item?.execution?.paper_quantity || 0) >= 50));
+
+watch(eligibleStrategies, items => {
+  if (!strategyId.value && items.length) strategyId.value = items[0].strategy_id;
+}, { immediate: true });
 
 async function runRegression() {
   if (loading.value) return;
