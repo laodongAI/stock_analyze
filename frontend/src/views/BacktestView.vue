@@ -2,7 +2,7 @@
 /** 策略回测工作台：单只/组合/T+0日内回放/策略库/多规律融合。
     T+0 回放复用 KLineMultiPanel（K线+买卖点+五指标面板+每轮收益）。 */
 import { computed, onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 import type { DaytradeResult } from "@/api/types";
@@ -78,6 +78,7 @@ const comboDailyRows = computed(() =>
     equity: comboReport.value?.combined.equity[i] ?? 1,
   })));
 const route = useRoute();
+const router = useRouter();
 // 支持从其它视图跳转带 code（图表页直达等场景）
 const code = ref(String(route.query.code || ""));
 onMounted(() => {
@@ -1005,6 +1006,13 @@ onMounted(async () => {
 </script>
 
 <template>
+  <div class="research-page-head">
+    <div><h2>策略研究与回测</h2><span>策略构建、历史数据实验、样本外验证与研究报告</span></div>
+    <div class="research-page-actions">
+      <el-button @click="router.push('/strategy-regression')">历史策略回归</el-button>
+      <el-button type="primary" @click="router.push('/paper-live')">实时模拟</el-button>
+    </div>
+  </div>
   <el-alert type="info" :closable="false" style="margin-bottom:8px"
             title="统一执行假设：可转债佣金万0.5、滑点0.05%、无印花税、10张/手、T+0；信号收盘确认后下一根开盘成交。单根K线无法还原止盈/止损先后顺序，同时触及时按止损优先，结果仍可能与真实成交有差异。" />
   <el-tabs v-model="mode" type="card">
@@ -2055,6 +2063,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.research-page-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:4px 0 12px; }
+.research-page-head h2 { margin:0 0 4px; font-size:18px; color:var(--el-text-color-primary); }
+.research-page-head span { color:var(--el-text-color-secondary); font-size:12px; }
+.research-page-actions { display:flex; gap:8px; flex-wrap:wrap; }
 .fusion-workspace-tabs { margin-top: 8px; }
 .fusion-section-title { font-weight: 650; }
 .fusion-toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
