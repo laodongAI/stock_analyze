@@ -26,7 +26,7 @@ import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
 import FusionEquityChart from "@/components/FusionEquityChart.vue";
 
 type Mode = "single" | "portfolio" | "daytrade" | "combo" | "lab" | "fusion" | "oversold";
-const mode = ref<Mode>("daytrade");
+const mode = ref<Mode>("fusion");
 const fusionWorkspaceTab = ref("build");
 
 // ---- 日内组合一键回测（合成组合 = macd_only 50% + strong 50%，2026-11-20 回测定论）----
@@ -1456,7 +1456,14 @@ onMounted(async () => {
     </el-tab-pane>
 
     <!-- ===== 多规律融合 ===== -->
-    <el-tab-pane label="多规律融合" name="fusion">
+    <el-tab-pane label="策略实验室" name="fusion">
+      <div class="fusion-flow-bar">
+        <div><b>01 策略构建</b><span>定义买卖条件与风险参数</span></div>
+        <div><b>02 回测执行</b><span>验证单券与组合表现</span></div>
+        <div><b>03 实验比较</b><span>消融、市场状态和成本压力</span></div>
+        <div><b>04 样本外验证</b><span>固定版本滚动验证</span></div>
+        <div><b>05 研究报告</b><span>汇总收益、风险和交易证据</span></div>
+      </div>
       <el-alert type="info" :closable="false" style="margin-bottom:10px"
         title="策略构建：先设置必选硬条件，再用可选维度评分；正股联动严格按相同时间戳匹配，缺失数据会单独报告。信号收盘确认、下一可执行bar成交。" />
       <el-tabs v-model="fusionWorkspaceTab" type="card" class="fusion-workspace-tabs">
@@ -2063,6 +2070,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.fusion-flow-bar { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin:4px 0 12px; }
+.fusion-flow-bar > div { display:flex; flex-direction:column; gap:4px; padding:9px 10px; border:1px solid var(--el-border-color-lighter); border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
+.fusion-flow-bar b { color:var(--el-text-color-primary); font-size:12px; }
+.fusion-flow-bar span { color:var(--el-text-color-secondary); font-size:11px; line-height:1.4; }
+@media (max-width:1100px) { .fusion-flow-bar { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width:620px) { .fusion-flow-bar { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 .research-page-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:4px 0 12px; }
 .research-page-head h2 { margin:0 0 4px; font-size:18px; color:var(--el-text-color-primary); }
 .research-page-head span { color:var(--el-text-color-secondary); font-size:12px; }
