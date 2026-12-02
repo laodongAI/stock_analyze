@@ -11,6 +11,8 @@ const props = defineProps<{
 const code = ref("");
 const strategyId = ref("");
 const initialCash = ref(100000);
+const startDate = ref("");
+const endDate = ref("");
 const result = ref<any>(null);
 const loading = ref(false);
 
@@ -32,6 +34,10 @@ async function runRegression() {
     ElMessage.warning("所选策略没有配置有效的分批模拟仓位");
     return;
   }
+  if (startDate.value && endDate.value && startDate.value > endDate.value) {
+    ElMessage.warning("回归开始日期不能晚于结束日期");
+    return;
+  }
   loading.value = true;
   try {
     result.value = await apiPost("/api/strategy/fusion/regression/run", {
@@ -39,6 +45,8 @@ async function runRegression() {
       strategy_id: selected.strategy_id,
       strategy_version: selected.version,
       initial_cash: initialCash.value,
+      start: startDate.value || undefined,
+      end: endDate.value || undefined,
     });
     ElMessage.success("历史逐Bar回归完成");
   } catch (error) {
@@ -59,7 +67,7 @@ function fmt(value: unknown, digits = 2) {
     <template #header>
       <div class="card-title">
         <b>历史策略回归</b>
-        <span class="hint">与实时模拟共用策略决策、分批仓位和下一分钟开盘撮合逻辑</span>
+        <span class="hint">历史行情逐Bar回放 · 与实时模拟共用策略决策核心</span>
       </div>
     </template>
     <div class="regression-controls">
@@ -71,9 +79,13 @@ function fmt(value: unknown, digits = 2) {
         <el-option v-for="strategy in eligibleStrategies" :key="strategy.strategy_id"
           :label="strategy.name + ' v' + strategy.version" :value="strategy.strategy_id" />
       </el-select>
+      <el-date-picker v-model="startDate" type="date" value-format="YYYY-MM-DD" placeholder="开始日期（可选）" />
+      <el-date-picker v-model="endDate" type="date" value-format="YYYY-MM-DD" placeholder="结束日期（可选）" />
       <el-input-number v-model="initialCash" :min="1000" :max="100000000" :step="10000" />
       <el-button type="primary" :loading="loading" @click="runRegression">运行历史回归</el-button>
     </div>
+    <el-alert type="info" :closable="false" show-icon
+      title="历史模式只读取所选区间的历史行情；信号在已完成Bar确认，按下一根可执行1分钟Bar开盘价模拟成交。此页面不会触发实时模拟账户委托。" />
     <el-alert v-if="!eligibleStrategies.length" type="info" :closable="false"
       title="暂无配置有效分批模拟仓位上限（至少50张）的策略版本" />
     <div v-if="result?.metrics" class="regression-metrics">
@@ -109,7 +121,7 @@ function fmt(value: unknown, digits = 2) {
 </template>
 
 <style scoped>
-.regression-controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:12px 0; }
+ .regression-controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:12px 0; }
 .card-title { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .hint { color:var(--el-text-color-secondary); font-size:12px; }
 .regression-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:12px; margin:14px 0; }
