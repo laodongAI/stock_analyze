@@ -219,7 +219,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 if not bool(signals["entry"].iloc[idx]) or behavior_decision.get("action") != "BUY":
                     continue
                 from .paper_strategy_runtime import target_position_ratio
-                target_ratio = target_position_ratio(behavior_decision)
+                target_ratio = target_position_ratio(behavior_decision, current_ratio)
                 # 首次只允许20%试探仓；后续由统一阶段映射提升至50%/100%。
                 if current_quantity == 0:
                     target_ratio = min(target_ratio, 0.20)
