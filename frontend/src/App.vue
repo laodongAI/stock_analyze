@@ -19,10 +19,11 @@ const tabs = [
   { path: "/detail", label: "图表详情" },
   { path: "/trade", label: "交易下单" },
   { path: "/em", label: "持仓同步" },
-  { path: "/backtest", label: "策略回测" },
+  { path: "/backtest", label: "策略研究" },
+  { path: "/strategy-regression", label: "历史策略回归" },
   { path: "/strength-scan", label: "强势扫描" },
   { path: "/strategy-loop", label: "策略闭环" },
-  { path: "/paper-live", label: "实盘模拟" },
+  { path: "/paper-live", label: "实时模拟" },
   { path: "/behavior", label: "波动规律" },
   { path: "/ops", label: "系统运维" },
 ];
