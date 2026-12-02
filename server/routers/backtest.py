@@ -1865,12 +1865,18 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             slippage=float(body.get("slippage", BOND_COST.slippage)),
             lot_size=10, step_minutes=int(body.get("step_minutes", 5)),
         )
+        result["strategy"] = {
+            "strategy_id": strategy_id, "strategy_version": version,
+            "name": definition.get("name"),
+            "rule_version": "intraday_v1",
+        }
         metrics = result["metrics"]
         _record_backtest_run(
             "shared_intraday", code, "1m",
             {**metrics, "trades": metrics.get("closed_trades", 0)},
             strategy=f"{strategy_id}@{version}",
             detail={"data_range": result["data_range"], "bars": result["bars"],
+                    "strategy_id": strategy_id, "strategy_version": version,
                     "execution_model": result["execution_model"]},
         )
         return result
