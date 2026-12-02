@@ -50,6 +50,7 @@ def run_intraday_regression(
     fills = 0
     no_fills = 0
     position_ratio = 0.0
+    execution_snapshots: dict[int, tuple[float, int]] = {}
 
     def ratio_provider(_at):
         return position_ratio
@@ -119,9 +120,13 @@ def run_intraday_regression(
             quantity * float(bars.iloc[index]["close"]) /
             max(cash + quantity * float(bars.iloc[index]["close"]), 1e-9)
         )
-    for row in bars.itertuples(index=False):
-        market_value = quantity * float(row.close)
-        equity_rows.append({"datetime": str(row.datetime), "equity": cash + market_value})
+        execution_snapshots[index] = (cash, quantity)
+    mark_cash, mark_quantity = float(initial_cash), 0
+    for bar_index, row in enumerate(bars.itertuples(index=False)):
+        if bar_index in execution_snapshots:
+            mark_cash, mark_quantity = execution_snapshots[bar_index]
+        market_value = mark_quantity * float(row.close)
+        equity_rows.append({"datetime": str(row.datetime), "equity": mark_cash + market_value})
     equity = pd.DataFrame(equity_rows)
     values = equity["equity"].astype(float) if not equity.empty else pd.Series([initial_cash])
     peak = values.cummax()
