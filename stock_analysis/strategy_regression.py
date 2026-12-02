@@ -16,6 +16,7 @@ def run_intraday_regression(
     stock_1m: pd.DataFrame | None = None,
     market_5m: pd.DataFrame | None = None,
     previous_day: pd.DataFrame | None = None,
+    strategy_config: dict[str, Any] | None = None,
     initial_cash: float = 100_000.0,
     commission: float = 0.0005,
     min_commission: float = 5.0,
@@ -58,7 +59,7 @@ def run_intraday_regression(
     decisions = iter_historical_decisions(
         bars, stock_1m=stock_1m, market_5m=market_5m,
         previous_day=previous_day, position_ratio=ratio_provider,
-        step_minutes=step_minutes,
+        strategy_config=strategy_config, step_minutes=step_minutes,
     )
     index = 0
     for decision in decisions:
