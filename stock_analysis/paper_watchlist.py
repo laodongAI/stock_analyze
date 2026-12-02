@@ -34,7 +34,6 @@ def list_watchlist() -> dict:
 
 
 def replace_watchlist(codes: list[str]) -> dict:
-    ensure_schema()
     normalized = [str(code).strip() for code in codes]
     if len(normalized) != 10:
         raise ValueError("模拟监控池必须恰好选择10只可转债")
@@ -42,6 +41,7 @@ def replace_watchlist(codes: list[str]) -> dict:
         raise ValueError("监控池包含无效可转债代码")
     if len(set(normalized)) != 10:
         raise ValueError("监控池不能包含重复代码")
+    ensure_schema()
     now = datetime.now(timezone.utc).isoformat()
     conn = store.connect()
     try:
