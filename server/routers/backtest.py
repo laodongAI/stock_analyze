@@ -1820,10 +1820,14 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             return err("该转债没有可用的1分钟历史行情")
         start = body.get("start")
         end = body.get("end")
-        if start:
-            bond_1m = bond_1m[pd.to_datetime(bond_1m["datetime"]) >= pd.Timestamp(start)]
-        if end:
-            bond_1m = bond_1m[pd.to_datetime(bond_1m["datetime"]) <= pd.Timestamp(end)]
+        start_at = pd.Timestamp(start) if start else None
+        end_at = pd.Timestamp(end) if end else None
+        if start_at is not None and end_at is not None and start_at > end_at:
+            return err("回归开始时间不能晚于结束时间")
+        if start_at is not None:
+            bond_1m = bond_1m[pd.to_datetime(bond_1m["datetime"]) >= start_at]
+        if end_at is not None:
+            bond_1m = bond_1m[pd.to_datetime(bond_1m["datetime"]) <= end_at]
         if len(bond_1m) < 60:
             return err(f"回归区间内1分钟行情不足60根：{len(bond_1m)}")
         stock_1m = None
