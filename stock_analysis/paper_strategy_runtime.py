@@ -16,6 +16,7 @@ def evaluate_paper_strategy(
     *,
     stock_1m: pd.DataFrame | None = None,
     market_5m: pd.DataFrame | None = None,
+    market_15m: pd.DataFrame | None = None,
     previous_day: pd.DataFrame | None = None,
     strategy_config: dict[str, Any] | None = None,
     position_ratio: float = 0.0,
@@ -47,6 +48,14 @@ def evaluate_paper_strategy(
         market_completed = market_completed[
             market_completed["datetime"] + pd.Timedelta(minutes=5) <= cutoff
         ]
+    market_15m_completed = market_15m
+    if market_15m is not None and not market_15m.empty and "datetime" in market_15m:
+        market_15m_completed = market_15m.copy()
+        market_15m_completed["datetime"] = pd.to_datetime(market_15m_completed["datetime"], errors="coerce")
+        market_15m_completed = market_15m_completed.dropna(subset=["datetime"])
+        market_15m_completed = market_15m_completed[
+            market_15m_completed["datetime"] + pd.Timedelta(minutes=15) <= cutoff
+        ]
     previous_completed = previous_day
     if previous_day is not None and not previous_day.empty:
         previous_completed = previous_day.copy()
@@ -61,6 +70,23 @@ def evaluate_paper_strategy(
         previous_day=previous_completed, market_5m=market_completed,
         position_ratio=position_ratio,
     )
+    market_gate = None
+    if strategy_config is not None:
+        from .paper_market_regime import evaluate_growth_index_regime
+        market_gate = evaluate_growth_index_regime(market_15m_completed, market_completed)
+        latest_index_at = (market_gate.get("index_15m") or {}).get("datetime")
+        if market_gate.get("available") and latest_index_at:
+            index_stamp = pd.Timestamp(latest_index_at)
+            age = (cutoff - index_stamp).total_seconds() / 60
+            if age > 30:
+                market_gate["available"] = False
+                market_gate["buy_environment"] = False
+                market_gate["reason"] = f"创业板指数15分钟数据陈旧{age:.1f}分钟"
+        if decision.get("action") == "BUY" and not market_gate.get("buy_environment"):
+            decision["action"] = "HOLD"
+            decision["reason"] = str(decision.get("reason") or "") + "；" + str(
+                market_gate.get("reason") or "创业板指数环境未确认，禁止开仓"
+            )
     fusion_result = None
     if strategy_config is not None:
         try:
@@ -94,6 +120,7 @@ def evaluate_paper_strategy(
         "signal_bar_at": str(latest_row["datetime"]) if latest_row is not None else None,
         "signal_price": float(latest_row["close"]) if latest_row is not None else None,
         "fusion_available": fusion_result is not None if strategy_config is not None else None,
+        "market_gate": market_gate,
         "fusion_entry": bool(fusion_result["entry"].iloc[-1]) if fusion_result is not None and len(fusion_result["entry"]) else False,
         "fusion_exit": bool(fusion_result["exit_sig"].iloc[-1]) if fusion_result is not None and len(fusion_result["exit_sig"]) else False,
         "fusion_score": fusion_score,
@@ -112,6 +139,7 @@ def iter_historical_decisions(
     *,
     stock_1m: pd.DataFrame | None = None,
     market_5m: pd.DataFrame | None = None,
+    market_15m: pd.DataFrame | None = None,
     previous_day: pd.DataFrame | None = None,
     position_ratio: float | Callable[[pd.Timestamp], float] = 0.0,
     strategy_config: dict[str, Any] | None = None,
@@ -134,20 +162,26 @@ def iter_historical_decisions(
         stock["datetime"] = pd.to_datetime(stock["datetime"], errors="coerce")
         stock = stock.dropna(subset=["datetime"]).sort_values("datetime")
     market = market_5m.copy() if market_5m is not None else None
+    market15 = market_15m.copy() if market_15m is not None else None
     if market is not None and "datetime" in market:
         market["datetime"] = pd.to_datetime(market["datetime"], errors="coerce")
         market = market.dropna(subset=["datetime"]).sort_values("datetime")
+    if market15 is not None and "datetime" in market15:
+        market15["datetime"] = pd.to_datetime(market15["datetime"], errors="coerce")
+        market15 = market15.dropna(subset=["datetime"]).sort_values("datetime")
     for end in range(1, len(frame) + 1):
         current = frame.iloc[end - 1]["datetime"]
         if end > 1 and current.minute % step_minutes != 0:
             continue
         stock_prefix = stock[stock["datetime"] <= current] if stock is not None else None
         market_prefix = market[market["datetime"] <= current] if market is not None else None
+        market15_prefix = market15[market15["datetime"] <= current] if market15 is not None else None
         current_ratio = position_ratio(current) if callable(position_ratio) else position_ratio
         yield evaluate_paper_strategy(
             frame.iloc[:end], current + pd.Timedelta(minutes=1),
             stock_1m=stock_prefix, market_5m=market_prefix,
-            previous_day=previous_day, strategy_config=strategy_config,
+            market_15m=market15_prefix, previous_day=previous_day,
+            strategy_config=strategy_config,
             position_ratio=float(current_ratio),
         )
 
