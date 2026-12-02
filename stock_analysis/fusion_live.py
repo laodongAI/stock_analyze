@@ -612,7 +612,7 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
 
 def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
                         variant_key: str, signal_at: str, expires_at: str,
-                        quantity: int) -> dict:
+                        quantity: int, position_id: str | None = None) -> dict:
     """创建待撮合模拟委托；有效成交 bar 必须严格晚于信号 bar。"""
     ensure_schema()
     quantity = int(quantity)
@@ -635,17 +635,18 @@ def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
     now = datetime.now(timezone.utc).isoformat()
     order_id = uuid.uuid4().hex
     signal_key = hashlib.sha256("\\0".join((
-        strategy_id, str(int(version)), code, regime, variant_key, signal_ts.isoformat()
+        strategy_id, str(int(version)), code, regime, variant_key,
+        str(position_id or ""), signal_ts.isoformat()
     )).encode("utf-8")).hexdigest()
     conn = store.connect()
     try:
         conn.execute(
             """INSERT INTO fusion_paper_order
             (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
-             signal_at,expires_at,requested_quantity,signal_key,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+             signal_at,expires_at,requested_quantity,signal_key,position_id,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (order_id,strategy_id,int(version),code,regime,variant_key,
-             signal_ts.isoformat(),expiry_ts.isoformat(),quantity,signal_key,now,now))
+             signal_ts.isoformat(),expiry_ts.isoformat(),quantity,signal_key,position_id,now,now))
         conn.commit()
         created = True
     except sqlite3.IntegrityError:
