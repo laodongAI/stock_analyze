@@ -24,6 +24,16 @@ def growth_index_market_gate(include_bars: bool = False) -> dict:
     try:
         index_15m = bonds.fetch_index_kline("399006", "15")
         index_5m = bonds.fetch_index_kline("399006", "5")
+        cutoff = datetime.now().astimezone().replace(tzinfo=None)
+        def completed(frame, minutes):
+            if frame is None or frame.empty or "datetime" not in frame:
+                return frame
+            data = frame.copy()
+            data["datetime"] = pd.to_datetime(data["datetime"], errors="coerce")
+            data = data.dropna(subset=["datetime"])
+            return data[data["datetime"] + pd.Timedelta(minutes=minutes) <= cutoff]
+        index_15m = completed(index_15m, 15)
+        index_5m = completed(index_5m, 5)
         result = evaluate_growth_index_regime(index_15m, index_5m)
         # 行情时间戳按数据源Bar时间处理；15分钟Bar超过30分钟未更新视为陈旧。
         latest_at = (result.get("index_15m") or {}).get("datetime")
