@@ -121,8 +121,14 @@ def evaluate_paper_strategy(
         "signal_price": float(latest_row["close"]) if latest_row is not None else None,
         "fusion_available": fusion_result is not None if strategy_config is not None else None,
         "market_gate": market_gate,
-        "fusion_entry": bool(fusion_result["entry"].iloc[-1]) if fusion_result is not None and len(fusion_result["entry"]) else False,
-        "fusion_exit": bool(fusion_result["exit_sig"].iloc[-1]) if fusion_result is not None and len(fusion_result["exit_sig"]) else False,
+        "fusion_entry": (
+            bool(fusion_result["entry"].iloc[-1])
+            if fusion_result is not None and len(fusion_result["entry"]) else False
+        ),
+        "fusion_exit": (
+            bool(fusion_result["exit_sig"].iloc[-1])
+            if fusion_result is not None and len(fusion_result["exit_sig"]) else False
+        ),
         "fusion_score": fusion_score,
         "bond_5m_bars": len(bond_5m),
         "bond_15m_bars": len(bond_15m),
