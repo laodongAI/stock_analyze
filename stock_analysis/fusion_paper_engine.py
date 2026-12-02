@@ -203,24 +203,15 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         stock_bars = fetch_stock_kline(stock_code, "1")
                 except Exception:
                     stock_bars = None
-                signals = strategy_fusion.build_fusion_signals(
-                    bars, definition["config"], stock_bars=stock_bars)
                 from .paper_strategy_runtime import evaluate_paper_strategy
                 behavior_decision = evaluate_paper_strategy(
                     bars, now_local_naive, stock_1m=stock_bars,
-                    market_5m=market_5m, position_ratio=current_ratio,
+                    market_5m=market_5m, strategy_config=definition["config"],
+                    position_ratio=current_ratio,
                 )
-                signal_bars = signals["bars"].reset_index(drop=True)
-                stamps = pd.to_datetime(signal_bars["datetime"])
-                # 保守假设数据源时间戳是Bar起始时刻，至少再经过完整1分钟才允许确认。
-                completed = stamps + pd.Timedelta(minutes=1) <= pd.Timestamp(now_local_naive)
-                completed_indices = signal_bars.index[completed].tolist()
-                if not completed_indices:
-                    stats["skipped"] += 1
-                    continue
-                idx = completed_indices[-1]
-                # 策略审批信号与行为模式规则必须同时成立；行为规则不能绕过审批。
-                if not bool(signals["entry"].iloc[idx]) or behavior_decision.get("action") != "BUY":
+                # 决策运行时已统一融合行为规则与策略编译器；不在引擎重复计算信号。
+                if (behavior_decision.get("action") != "BUY"
+                        or behavior_decision.get("runtime", {}).get("fusion_available") is not True):
                     continue
                 from .paper_strategy_runtime import target_position_ratio
                 target_ratio = target_position_ratio(behavior_decision, current_ratio)
@@ -232,7 +223,11 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 if order_quantity < 10:
                     continue
                 stats["signals"] += 1
-                signal_at = pd.Timestamp(signal_bars.iloc[idx]["datetime"]).to_pydatetime()
+                signal_bar_at = behavior_decision.get("runtime", {}).get("signal_bar_at")
+                if not signal_bar_at:
+                    stats["skipped"] += 1
+                    continue
+                signal_at = pd.Timestamp(signal_bar_at).to_pydatetime()
                 if signal_at.tzinfo is None:
                     signal_at = signal_at.astimezone()
                 signal_at = signal_at.astimezone(timezone.utc)
@@ -256,8 +251,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         "strategy_id": strategy_id, "strategy_version": int(version),
                         "occurred_at": signal_at.isoformat(),
                         "market_regime": current_regime,
-                        "signal_score": float(signals["score"].iloc[idx]),
-                        "price": float(signal_bars.iloc[idx]["close"]),
+                        "signal_score": float(behavior_decision.get("runtime", {}).get("fusion_score") or 0.0),
+                        "price": float(behavior_decision.get("runtime", {}).get("signal_price") or 0.0),
                         "quantity": order_quantity,
                         "reason": behavior_decision.get("reason") or "策略审批与盘中行为规则共同确认",
                         "decision": {"variant_key": variant_key, "risk_profile": risk_profile,
