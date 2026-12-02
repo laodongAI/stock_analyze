@@ -224,7 +224,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
   <div class="pl-page">
     <div class="pl-head">
       <div>
-        <h2>模拟操盘工作台</h2>
+        <h2>实时策略模拟工作台</h2>
         <span class="hint">仅使用模拟账户，不会向东方财富客户端发送真实委托；每10秒刷新</span>
       </div>
       <div class="head-actions">
