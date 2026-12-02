@@ -1843,6 +1843,8 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         except Exception:
             previous_day = None
         initial_cash = float(body.get("initial_cash", 100_000))
+        if not definition.get("config"):
+            return err("策略配置为空，无法执行统一回归")
         execution = definition.get("execution") or {}
         max_position_quantity = int(execution.get("paper_quantity") or 0)
         if max_position_quantity < 50:
@@ -1858,7 +1860,8 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         )
         metrics = result["metrics"]
         _record_backtest_run(
-            "shared_intraday", code, "1m", metrics,
+            "shared_intraday", code, "1m",
+            {**metrics, "trades": metrics.get("closed_trades", 0)},
             strategy=f"{strategy_id}@{version}",
             detail={"data_range": result["data_range"], "bars": result["bars"],
                     "execution_model": result["execution_model"]},
