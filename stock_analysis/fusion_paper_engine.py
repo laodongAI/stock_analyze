@@ -523,7 +523,8 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
                     stock_1m = None
                 behavior_decision = evaluate_paper_strategy(
                     completed.drop(columns=["_bar_utc"]), now_local_naive,
-                    stock_1m=stock_1m, position_ratio=1.0,
+                    stock_1m=stock_1m, strategy_config=config if config else None,
+                    position_ratio=1.0,
                 )
                 if behavior_decision.get("action") == "SELL":
                     reason = behavior_decision.get("reason") or "盘中行为规则触发卖出"
@@ -542,11 +543,6 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
                     raise ValueError("take_profit_pct必须在0到1之间")
                 if pnl_ratio >= tp:
                     reason = "止盈触发"
-            if reason is None and config:
-                signals = strategy_fusion.build_fusion_signals(
-                    completed.drop(columns=["_bar_utc"]), config)
-                if bool(signals["exit_sig"].iloc[-1]):
-                    reason = "策略退出信号"
             local_time = bar_at.to_pydatetime().astimezone()
             if reason is None and local_time.hour == 14 and local_time.minute >= 57:
                 reason = "日内尾盘强制退出"
