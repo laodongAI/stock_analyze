@@ -157,7 +157,7 @@ def evaluate_intraday(bond_15m: pd.DataFrame, bond_5m: pd.DataFrame,
         if kdj_turn_up and volume_confirmed and rebound_up and stock_up is not False:
             stage, score = "add_30pct", max(score, 0.50)
             reasons.append("KDJ拐头、放量反弹与正股确认同时成立，可追加30%")
-        if score >= 0.60 and position_ratio < 0.50:
+        if score >= 0.60 and position_ratio < 1.0:
             stage = "add_50pct"
             score = min(score, 0.70)
             reasons.append("多周期确认较强，允许继续分批加仓，但总仓位仍受账户风控限制")
