@@ -181,20 +181,27 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 if bars is None or len(bars) < 60:
                     stats["skipped"] += 1
                     continue
+                # 正股5m联动与行为规则共用同一份映射行情，避免重复请求。
                 stock_bars = None
-                if "stock_linkage" in (definition.get("config") or {}).get("dimensions", {}):
-                    try:
-                        mapping = bonds.bond_stock_mapping(code)
-                        stock_code = mapping.get("stock_code")
-                        if stock_code:
-                            from .bonds import fetch_stock_kline
-                            stock_bars = fetch_stock_kline(stock_code, "1")
-                    except Exception:
-                        # 联动维度数据缺失时，build_fusion_signals 会按不可用处理；
-                        # 不允许用其他代码/时间戳的数据代替。
-                        stock_bars = None
+                try:
+                    mapping = bonds.bond_stock_mapping(code)
+                    stock_code = mapping.get("stock_code")
+                    if stock_code:
+                        from .bonds import fetch_stock_kline
+                        stock_bars = fetch_stock_kline(stock_code, "1")
+                except Exception:
+                    stock_bars = None
                 signals = strategy_fusion.build_fusion_signals(
                     bars, definition["config"], stock_bars=stock_bars)
+                from .paper_strategy_runtime import evaluate_paper_strategy
+                try:
+                    market_5m = bonds.fetch_index_kline("399006", "5")
+                except Exception:
+                    market_5m = None
+                behavior_decision = evaluate_paper_strategy(
+                    bars, now_local_naive, stock_1m=stock_bars,
+                    market_5m=market_5m, position_ratio=0.0,
+                )
                 signal_bars = signals["bars"].reset_index(drop=True)
                 stamps = pd.to_datetime(signal_bars["datetime"])
                 # 保守假设数据源时间戳是Bar起始时刻，至少再经过完整1分钟才允许确认。
@@ -204,7 +211,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                     stats["skipped"] += 1
                     continue
                 idx = completed_indices[-1]
-                if not bool(signals["entry"].iloc[idx]):
+                # 策略审批信号与行为模式规则必须同时成立；行为规则不能绕过审批。
+                if not bool(signals["entry"].iloc[idx]) or behavior_decision.get("action") != "BUY":
                     continue
                 stats["signals"] += 1
                 signal_at = pd.Timestamp(signal_bars.iloc[idx]["datetime"]).to_pydatetime()
@@ -232,9 +240,12 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         "market_regime": current_regime,
                         "signal_score": float(signals["score"].iloc[idx]),
                         "price": float(signal_bars.iloc[idx]["close"]),
-                        "quantity": quantity, "reason": "已完成分钟Bar确认且策略审批有效",
+                        "quantity": quantity,
+                        "reason": behavior_decision.get("reason") or "策略审批与盘中行为规则共同确认",
                         "decision": {"variant_key": variant_key, "risk_profile": risk_profile,
-                                     "order_id": result["order_id"]},
+                                     "order_id": result["order_id"],
+                                     "behavior": behavior_decision,
+                                     "entry_score": float(signals["score"].iloc[idx])},
                     })
             except Exception as exc:
                 stats["skipped"] += 1
