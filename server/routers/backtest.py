@@ -1822,6 +1822,8 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         end = body.get("end")
         start_at = pd.Timestamp(start) if start else None
         end_at = pd.Timestamp(end) if end else None
+        if end_at is not None and len(str(end).strip()) == 10:
+            end_at = end_at + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
         if start_at is not None and end_at is not None and start_at > end_at:
             return err("回归开始时间不能晚于结束时间")
         if start_at is not None:
@@ -1849,6 +1851,8 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         except Exception:
             previous_day = None
         initial_cash = float(body.get("initial_cash", 100_000))
+        if not 1_000 <= initial_cash <= 100_000_000:
+            return err("回归初始资金需在1000至1亿元之间")
         if not definition.get("config"):
             return err("策略配置为空，无法执行统一回归")
         execution = definition.get("execution") or {}
