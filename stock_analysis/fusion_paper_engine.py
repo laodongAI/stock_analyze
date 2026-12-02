@@ -161,8 +161,9 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
             stats["skipped"] += len(codes)
             continue
         quantity = int(configured_quantity)
-        if quantity < 10 or quantity % 10:
-            log.warning("模拟扫描跳过非法委托数量 strategy=%s version=%s", strategy_id, version)
+        if quantity < 50 or quantity % 10:
+            log.warning("分批建仓要求paper_quantity至少50张且为10张整数倍 strategy=%s version=%s",
+                        strategy_id, version)
             stats["skipped"] += len(codes)
             continue
         for code in codes:
