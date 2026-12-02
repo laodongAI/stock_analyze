@@ -17,23 +17,90 @@ def evaluate_paper_strategy(
     stock_1m: pd.DataFrame | None = None,
     market_5m: pd.DataFrame | None = None,
     previous_day: pd.DataFrame | None = None,
+    strategy_config: dict[str, Any] | None = None,
     position_ratio: float = 0.0,
 ) -> dict[str, Any]:
     """将统一的1m行情输入转换为已完成多周期Bar，并调用唯一策略决策器。"""
-    bond_5m = resample_completed_bars(bond_1m, 5, now=now)
-    bond_15m = resample_completed_bars(bond_1m, 15, now=now)
-    stock_5m = resample_completed_bars(stock_1m, 5, now=now)
+    cutoff = pd.Timestamp(now)
+    bond_completed = bond_1m.copy() if bond_1m is not None else pd.DataFrame()
+    if not bond_completed.empty and "datetime" in bond_completed:
+        bond_completed["datetime"] = pd.to_datetime(bond_completed["datetime"], errors="coerce")
+        bond_completed = bond_completed.dropna(subset=["datetime"])
+        bond_completed = bond_completed[
+            bond_completed["datetime"] + pd.Timedelta(minutes=1) <= cutoff
+        ]
+    stock_completed = stock_1m.copy() if stock_1m is not None else None
+    if stock_completed is not None and not stock_completed.empty and "datetime" in stock_completed:
+        stock_completed["datetime"] = pd.to_datetime(stock_completed["datetime"], errors="coerce")
+        stock_completed = stock_completed.dropna(subset=["datetime"])
+        stock_completed = stock_completed[
+            stock_completed["datetime"] + pd.Timedelta(minutes=1) <= cutoff
+        ]
+    bond_5m = resample_completed_bars(bond_completed, 5, now=now)
+    bond_15m = resample_completed_bars(bond_completed, 15, now=now)
+    stock_5m = resample_completed_bars(stock_completed, 5, now=now)
+    market_completed = market_5m
+    if market_5m is not None and not market_5m.empty and "datetime" in market_5m:
+        market_completed = market_5m.copy()
+        market_completed["datetime"] = pd.to_datetime(market_completed["datetime"], errors="coerce")
+        market_completed = market_completed.dropna(subset=["datetime"])
+        market_completed = market_completed[
+            market_completed["datetime"] + pd.Timedelta(minutes=5) <= cutoff
+        ]
+    previous_completed = previous_day
+    if previous_day is not None and not previous_day.empty:
+        previous_completed = previous_day.copy()
+        date_column = "datetime" if "datetime" in previous_completed else "date"
+        if date_column in previous_completed:
+            previous_completed[date_column] = pd.to_datetime(previous_completed[date_column], errors="coerce")
+            previous_completed = previous_completed[
+                previous_completed[date_column].dt.normalize() < cutoff.normalize()
+            ]
     decision = evaluate_intraday(
         bond_15m, bond_5m, stock_5m=stock_5m,
-        previous_day=previous_day, market_5m=market_5m,
+        previous_day=previous_completed, market_5m=market_completed,
         position_ratio=position_ratio,
     )
+    fusion_result = None
+    if strategy_config is not None:
+        try:
+            from . import strategy_fusion
+            fusion_result = strategy_fusion.build_fusion_signals(
+                bond_completed, strategy_config, stock_bars=stock_completed
+            )
+            fusion_entry = bool(fusion_result["entry"].iloc[-1]) if len(fusion_result["entry"]) else False
+            fusion_exit = bool(fusion_result["exit_sig"].iloc[-1]) if len(fusion_result["exit_sig"]) else False
+            if decision.get("action") == "BUY" and not fusion_entry:
+                decision["action"] = "HOLD"
+                decision["reason"] = str(decision.get("reason") or "") + "；融合策略入场条件未确认"
+            elif decision.get("action") != "SELL" and fusion_exit:
+                decision["action"] = "SELL"
+                decision["stage"] = "fusion_exit"
+                decision["score"] = 1.0
+                decision["reason"] = "融合策略退出条件确认"
+        except Exception as exc:
+            fusion_result = None
+            if decision.get("action") == "BUY":
+                decision["action"] = "HOLD"
+                decision["reason"] = str(decision.get("reason") or "") + f"；融合策略评估失败，禁止开仓：{exc}"
     result = dict(decision)
+    latest_row = bond_completed.iloc[-1] if not bond_completed.empty else None
+    fusion_score = (
+        float(fusion_result["score"].iloc[-1])
+        if fusion_result is not None and len(fusion_result.get("score", [])) else None
+    )
     result["runtime"] = {
         "decision_at": str(pd.Timestamp(now)),
+        "signal_bar_at": str(latest_row["datetime"]) if latest_row is not None else None,
+        "signal_price": float(latest_row["close"]) if latest_row is not None else None,
+        "fusion_available": fusion_result is not None if strategy_config is not None else None,
+        "fusion_entry": bool(fusion_result["entry"].iloc[-1]) if fusion_result is not None and len(fusion_result["entry"]) else False,
+        "fusion_exit": bool(fusion_result["exit_sig"].iloc[-1]) if fusion_result is not None and len(fusion_result["exit_sig"]) else False,
+        "fusion_score": fusion_score,
         "bond_5m_bars": len(bond_5m),
         "bond_15m_bars": len(bond_15m),
         "stock_5m_bars": len(stock_5m),
+        "market_5m_bars": len(market_completed) if market_completed is not None else 0,
         "rule_version": result.get("evidence", {}).get("rule_version"),
         "data_mode": "shared_causal_runtime",
     }
@@ -47,6 +114,7 @@ def iter_historical_decisions(
     market_5m: pd.DataFrame | None = None,
     previous_day: pd.DataFrame | None = None,
     position_ratio: float | Callable[[pd.Timestamp], float] = 0.0,
+    strategy_config: dict[str, Any] | None = None,
     step_minutes: int = 5,
 ) -> Iterator[dict[str, Any]]:
     """按时间顺序回放；每个时点只向决策器提供当时及之前的行情。
@@ -79,7 +147,8 @@ def iter_historical_decisions(
         yield evaluate_paper_strategy(
             frame.iloc[:end], current + pd.Timedelta(minutes=1),
             stock_1m=stock_prefix, market_5m=market_prefix,
-            previous_day=previous_day, position_ratio=float(current_ratio),
+            previous_day=previous_day, strategy_config=strategy_config,
+            position_ratio=float(current_ratio),
         )
 
 
