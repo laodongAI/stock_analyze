@@ -16,6 +16,7 @@ from stock_analysis import behavior, macro, selfopt, strategy_lab, store
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
+from stock_analysis.strategy_regression import run_intraday_regression
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
                                   fetch_index_daily, fetch_index_kline,
@@ -1842,12 +1843,14 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         except Exception:
             previous_day = None
         initial_cash = float(body.get("initial_cash", 100_000))
-        result = __import__(
-            "stock_analysis.strategy_regression", fromlist=["run_intraday_regression"]
-        ).run_intraday_regression(
+        execution = definition.get("execution") or {}
+        max_position_quantity = int(execution.get("paper_quantity") or 0)
+        if max_position_quantity < 50:
+            return err("该策略未配置有效的分批模拟仓位上限paper_quantity（至少50张）")
+        result = run_intraday_regression(
             bond_1m, stock_1m=stock_1m, market_5m=market_5m,
             previous_day=previous_day, strategy_config=definition.get("config") or {},
-            initial_cash=initial_cash,
+            max_position_quantity=max_position_quantity, initial_cash=initial_cash,
             commission=float(body.get("commission", BOND_COST.commission)),
             min_commission=float(body.get("min_commission", BOND_COST.min_commission)),
             slippage=float(body.get("slippage", BOND_COST.slippage)),
