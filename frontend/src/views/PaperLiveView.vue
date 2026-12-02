@@ -107,6 +107,7 @@ async function loadStrategies() {
     const loop: any = await apiGet("/api/strategy/loop/overview");
     approvals.value = loop?.approvals || [];
   } catch { approvals.value = []; }
+}
 async function createManualAccount() {
   if (actionLoading.value) return;
   try {
