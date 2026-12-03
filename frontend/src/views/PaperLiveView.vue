@@ -763,6 +763,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
               <el-tag size="small" :type="positionRiskLabel(row) === '正常' ? 'success' : (positionRiskLabel(row) === '接近止损线' ? 'warning' : 'danger')">
                 {{ positionRiskLabel(row) }}
               </el-tag>
+              <div v-if="row.risk_message" class="hint">{{ row.risk_message }}</div>
             </template>
           </el-table-column>
           <el-table-column label="开仓时间" min-width="130">
