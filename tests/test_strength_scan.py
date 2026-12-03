@@ -190,3 +190,22 @@ def test_human_feedback_is_saved_and_included_in_export(monkeypatch):
     assert feedback["feedback_type"] == "false_positive"
     assert exported["feedback"][0]["notes"] == "正股走弱，转债冲高回落"
     assert exported["items"][0]["source_data"]["bond_15m"] == []
+
+
+def test_strength_candidates_require_current_15m_macd_red_zone():
+    bars = _bars(days=5)
+    target = bars["datetime"].dt.date.max()
+    red = score_bond_features(bars, as_of=target)
+    assert red["eligible"] is True
+    assert red["macd_zone"] == "red"
+
+    # 对价格序列做镜像变换，构造相反的下降动能；MACD柱应进入绿区并被硬性排除。
+    green_bars = bars.copy()
+    green_bars["open"] = 300 - bars["open"]
+    green_bars["close"] = 300 - bars["close"]
+    green_bars["high"] = 300 - bars["low"]
+    green_bars["low"] = 300 - bars["high"]
+    green = score_bond_features(green_bars, as_of=target)
+    assert green["eligible"] is False
+    assert green["macd_zone"] == "green"
+    assert "绿区" in green["reason"]
