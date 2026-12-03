@@ -7,8 +7,15 @@
 import pytest
 
 from stock_analysis.trading import LOT_SIZE, PAPER_CASH
+from stock_analysis import store
 
 CODE = "118062"
+
+
+@pytest.fixture(autouse=True)
+def isolate_paper_order_tests_from_wall_clock_opening_window(monkeypatch):
+    # 本文件验证模拟仓数量/手数规则；开盘15分钟买入保护由专门的时间门禁测试覆盖。
+    monkeypatch.setattr(store, "in_opening_window", lambda now=None: False)
 
 
 def _seed(mgr, num):
