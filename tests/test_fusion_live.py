@@ -366,6 +366,17 @@ def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypat
     assert position[3] == pytest.approx(1)
     assert position[4] == pytest.approx(16.98)
     assert position[5] == "open"
+    quote_time = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+    monkeypatch.setattr(fusion_live.store, "load_minute_page", lambda *args, **kwargs: pd.DataFrame([{
+        "datetime": quote_time, "close": 103.0,
+    }]))
+    monkeypatch.setattr(fusion_live.store, "get_fusion_strategy",
+                        lambda *args: {"execution": {"stop_loss_pct": 0.02, "take_profit_pct": 0.05}})
+    open_position = fusion_live.list_paper_positions()["positions"][0]
+    assert open_position["quantity"] == 10
+    assert open_position["exit_quantity"] == 10
+    assert open_position["remaining_quantity"] == 10
+    assert open_position["unrealized_pnl"] == pytest.approx(29.0)
     second = fusion_live.apply_paper_exit_fill(
         sell["order_id"], (now + timedelta(minutes=4)).isoformat(), 103, 10,
         fee=1, volume_metadata=volume, bar_volume=100,
