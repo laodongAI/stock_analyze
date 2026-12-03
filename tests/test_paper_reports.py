@@ -55,7 +55,7 @@ def test_daily_report_uses_enabled_strategy_account_capital_for_realized_return(
     _memory_store(monkeypatch)
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, version: {
         "strategy_id": sid, "version": version, "name": sid,
-        "execution": {"paper_quantity": 500},
+        "execution": {"paper_quantity": 500, "stop_loss_pct": 0.02},
     })
     fusion_live.approve_live_variant(
         "report-method", 1, "bull", "baseline", "balanced",
