@@ -23,7 +23,7 @@ def test_scan_fails_closed_when_growth_index_data_is_missing(monkeypatch):
     monkeypatch.setattr(
         fusion_paper_engine,
         "growth_index_market_gate",
-        lambda: {
+                        lambda **kwargs: {
             "available": False,
             "buy_environment": False,
             "risk_off": False,
