@@ -1740,13 +1740,14 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
         historical_quantity = sum(int(item.get("quantity") or 0) for item in historical_fills)
         live_quantity = sum(int(item.get("quantity") or 0) for item in live_fills)
         live_signal_rows = conn.execute(
-            """SELECT occurred_at,payload_json FROM fusion_paper_event
-               WHERE strategy_id=? AND strategy_version=? AND code=? AND event_type='signal'
+            """SELECT event_type,occurred_at,payload_json FROM fusion_paper_event
+               WHERE strategy_id=? AND strategy_version=? AND code=?
+                 AND event_type IN ('signal','risk_reject')
                  AND occurred_at>=? AND occurred_at<=? ORDER BY occurred_at""",
             (strategy_id, version, code, start_utc, end_utc),
         ).fetchall()
         live_signal_keys = set()
-        for occurred_at, payload_json in live_signal_rows:
+        for event_type, occurred_at, payload_json in live_signal_rows:
             try:
                 payload = json.loads(payload_json or "{}")
             except (TypeError, ValueError):
@@ -1778,7 +1779,9 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
             "strategy_version": version, "code": code,
             "data_range": result["data_range"],
             "live": {
-                "signal_count": len(live_signal_keys), "fill_count": len(live_fills),
+                "signal_count": len(live_signal_keys),
+                "risk_reject_count": sum(1 for row in live_signal_rows if row[0] == "risk_reject"),
+                "fill_count": len(live_fills),
                 "filled_quantity": live_quantity, "fees": round(live_fees, 4),
                 "realized_pnl": round(live_realized, 4), "closed_exit_events": int(live_exit[1]),
             },
