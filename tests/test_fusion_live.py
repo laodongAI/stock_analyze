@@ -402,3 +402,32 @@ def test_schema_rebackfills_legacy_closed_positions_with_zero_exit_quantity(monk
         "SELECT exit_quantity FROM fusion_paper_position WHERE position_id='legacy'"
     ).fetchone()
     assert row[0] == 20
+
+def test_paper_positions_return_backend_stop_loss_risk_status(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    fusion_live.ensure_schema()
+    now = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+    connection.execute(
+        """INSERT INTO fusion_paper_position
+           (position_id,strategy_id,strategy_version,code,market_regime,variant_key,
+            entry_at,entry_price,quantity,entry_fee,status)
+           VALUES ('risk-pos','risk-demo',1,'123456','bull','baseline',?,100,100,0,'open')""",
+        (now.isoformat(),),
+    )
+    connection.commit()
+    monkeypatch.setattr(fusion_live.store, "get_fusion_strategy",
+                        lambda *args: {"execution": {"stop_loss_pct": 0.02, "take_profit_pct": 0.05}})
+    monkeypatch.setattr(fusion_live.store, "load_minute_page", lambda *args, **kwargs: pd.DataFrame([{
+        "datetime": now, "close": 97.5,
+    }]))
+
+    result = fusion_live.list_paper_positions()
+    position = result["positions"][0]
+    assert position["risk_level"] == "stop_triggered"
+    assert position["stop_loss_price"] == 98.0
+    assert position["risk_message"] == "浮亏已达到策略止损阈值"
+
+
+
