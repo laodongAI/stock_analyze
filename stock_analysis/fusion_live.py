@@ -1201,9 +1201,7 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
     ).fetchone()[0]
     if last_fill and bar_ts <= datetime.fromisoformat(last_fill):
         raise ValueError("卖出成交Bar必须晚于上一笔成交Bar")
-    approval = select_approved_variant(strategy_id, int(version), regime)
-    if not approval or approval["variant_key"] != variant_key:
-        raise ValueError("策略批准已撤销，禁止继续卖出成交")
+    # 卖出是降低风险的退出动作，不应因策略审批撤销而被阻断。
     pos = conn.execute(
         """SELECT entry_price,quantity,entry_fee,exit_fee,realized_pnl,exit_quantity,exit_price
            FROM fusion_paper_position WHERE position_id=? AND status='open'""",
