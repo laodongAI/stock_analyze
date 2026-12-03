@@ -14,7 +14,19 @@ def ensure_schema() -> None:
             code TEXT PRIMARY KEY,
             sort_order INTEGER NOT NULL,
             updated_at TEXT NOT NULL
-        )
+        );
+        CREATE TABLE IF NOT EXISTS paper_monitor_watchlist_run (
+            run_id TEXT PRIMARY KEY, as_of TEXT NOT NULL, rule_version TEXT,
+            selected_count INTEGER NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS paper_monitor_watchlist_snapshot (
+            run_id TEXT NOT NULL, code TEXT NOT NULL, sort_order INTEGER NOT NULL,
+            score REAL, snapshot_json TEXT NOT NULL,
+            PRIMARY KEY(run_id,code),
+            FOREIGN KEY(run_id) REFERENCES paper_monitor_watchlist_run(run_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_paper_watchlist_snapshot_code
+            ON paper_monitor_watchlist_snapshot(code,run_id)
     """)
     conn.commit()
 
@@ -24,16 +36,44 @@ def list_watchlist() -> dict:
     rows = store.connect().execute(
         "SELECT code,sort_order,updated_at FROM paper_monitor_watchlist ORDER BY sort_order,code"
     ).fetchall()
+    latest = store.connect().execute(
+        """SELECT run_id,as_of,rule_version,selected_count,created_at
+           FROM paper_monitor_watchlist_run ORDER BY created_at DESC LIMIT 1"""
+    ).fetchone()
     return {
         "codes": [str(row[0]) for row in rows],
         "items": [{"code": str(row[0]), "sort_order": int(row[1]), "updated_at": row[2]}
                   for row in rows],
         "required_count": 10,
         "configured": len(rows) == 10,
+        "latest_snapshot": ({"run_id": latest[0], "as_of": latest[1],
+                             "rule_version": latest[2], "selected_count": int(latest[3]),
+                             "created_at": latest[4]} if latest else None),
     }
 
 
-def replace_watchlist(codes: list[str]) -> dict:
+def list_watchlist_history(limit: int = 30) -> dict:
+    ensure_schema()
+    conn = store.connect()
+    runs = conn.execute(
+        """SELECT run_id,as_of,rule_version,selected_count,created_at
+           FROM paper_monitor_watchlist_run ORDER BY created_at DESC LIMIT ?""",
+        (max(1, min(int(limit), 180)),),
+    ).fetchall()
+    return {"runs": [
+        {"run_id": row[0], "as_of": row[1], "rule_version": row[2],
+         "selected_count": int(row[3]), "created_at": row[4]}
+        for row in runs
+    ]}
+
+
+def replace_watchlist(
+    codes: list[str], items: list[dict] | None = None,
+    rule_version: str | None = None, as_of: str | None = None,
+) -> dict:
+    import json
+    import uuid
+
     normalized = [str(code).strip() for code in codes]
     if len(normalized) != 10:
         raise ValueError("模拟监控池必须恰好选择10只可转债")
@@ -50,6 +90,25 @@ def replace_watchlist(codes: list[str]) -> dict:
         conn.executemany(
             "INSERT INTO paper_monitor_watchlist(code,sort_order,updated_at) VALUES(?,?,?)",
             [(code, index + 1, now) for index, code in enumerate(normalized)],
+        )
+        run_id = uuid.uuid4().hex
+        by_code = {
+            str(item.get("code") or "").strip(): item
+            for item in (items or []) if isinstance(item, dict)
+        }
+        conn.execute(
+            """INSERT INTO paper_monitor_watchlist_run
+               (run_id,as_of,rule_version,selected_count,created_at)
+               VALUES(?,?,?,?,?)""",
+            (run_id, as_of or now, rule_version, len(normalized), now),
+        )
+        conn.executemany(
+            """INSERT INTO paper_monitor_watchlist_snapshot
+               (run_id,code,sort_order,score,snapshot_json) VALUES(?,?,?,?,?)""",
+            [(run_id, code, index + 1,
+              float(by_code[code]["score"]) if code in by_code and by_code[code].get("score") is not None else None,
+              json.dumps(by_code.get(code, {"code": code}), ensure_ascii=False, default=str))
+             for index, code in enumerate(normalized)],
         )
         conn.commit()
     except Exception:
