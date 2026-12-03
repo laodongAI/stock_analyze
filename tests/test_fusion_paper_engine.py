@@ -33,7 +33,7 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
         "config": {"dimensions": {"trend": ["ma20_above"]}},
         # 2026-12-03 远程新规则：首次只开 20% 试探仓且委托须为 10 的整数倍，
         # 总额度 10 张的 20%=2 张不足最小委托量，改为 100 张（试探 20 张）。
-        "execution": {"paper_quantity": 100},
+        "execution": {"paper_quantity": 100, "stop_loss_pct": 0.02},
     })
     from stock_analysis import paper_methods
     paper_methods.save_methods([{
@@ -67,7 +67,7 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
     monkeypatch.setattr(fusion_paper_engine.strategy_fusion, "classify_market_regimes",
                         lambda df: pd.DataFrame({"regime": ["bull"]}))
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
-                        lambda: pd.DataFrame({"code": ["123456"], "amount": [5_000_000]}))
+                        lambda: pd.DataFrame({"code": ["123456"], "amount": [5_000_000], "price": [100.0]}))
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline",
                         lambda code, period: pd.DataFrame({"datetime": pd.date_range(
                             datetime.now() - timedelta(minutes=80), periods=80, freq="min")}))
