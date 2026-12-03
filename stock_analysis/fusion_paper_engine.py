@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import threading
 import uuid
@@ -438,6 +439,7 @@ def match_pending_paper_orders_once(now: datetime | None = None,
                 continue
             daily_work = daily.copy()
             daily_work["date"] = pd.to_datetime(daily_work["date"]).dt.date
+            bar_day = pd.Timestamp(bar_check["exchange_time"]).date()
             previous = daily_work[daily_work["date"] < bar_day].sort_values("date")
             if previous.empty:
                 fusion_live.record_paper_no_fill(
