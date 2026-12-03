@@ -83,8 +83,10 @@ def generate_daily_report(report_date: str | date | None = None,
         "unrealized_pnl": round(unrealized, 4) if unrealized is not None else None,
         "unrealized_complete": unrealized is not None,
         "capital_base": capital,
-        "return_pct": round(realized / capital * 100, 4) if capital else None,
-        "return_note": None if capital else "未配置自动模拟账户资金基数，暂不计算收益率",
+        "return_pct": None,
+        "realized_return_pct": round(realized / capital * 100, 4) if capital else None,
+        "return_note": ("完整日收益率需账户期初/期末权益与资金流水；此处仅提供已实现盈亏占资金基数比例"
+                        if capital else "未配置自动模拟账户资金基数，暂不计算已实现收益率"),
         "bond_contributions": [
             {"code": code, "realized_pnl": round(pnl, 4)}
             for code, pnl in sorted(by_bond.items(), key=lambda item: item[1], reverse=True)
@@ -98,8 +100,8 @@ def generate_daily_report(report_date: str | date | None = None,
         "open_positions": len(open_positions),
         "stale_open_quotes": sum(1 for item in open_positions if item.get("quote_stale")),
         "missing_open_quotes": sum(1 for item in open_positions if item.get("last_price") is None),
-        "data_quality": "complete" if unrealized is not None else (
-            "no_open_positions" if not open_positions else "partial_open_quote"),
+        "data_quality": ("no_open_positions" if not open_positions else
+                         "complete" if unrealized is not None else "partial_open_quote"),
     }
     for row in events:
         report["event_counts"][str(row[0])] = report["event_counts"].get(str(row[0]), 0) + 1
