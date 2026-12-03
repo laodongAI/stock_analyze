@@ -78,7 +78,9 @@ def test_regression_position_size_respects_single_trade_two_percent_risk_budget(
 
     monkeypatch.setattr(strategy_regression, "iter_historical_decisions", one_buy)
     result = strategy_regression.run_intraday_regression(
-        _bars(), initial_cash=100_000, commission=0, min_commission=0,
+        _bars(), daily_bars=pd.DataFrame({"date": ["2026-12-02"], "close": [100.0]}),
+        listing_date="2020-01-01", bond_status="active",
+        initial_cash=100_000, commission=0, min_commission=0,
         slippage=0, max_single_position_ratio=0.5, max_total_exposure=0.5,
         stop_loss_pct=0.02, max_trade_risk_ratio=0.002,
     )
