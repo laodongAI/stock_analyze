@@ -51,13 +51,28 @@ def auto_select_paper_watchlist():
         return err(f"模拟监控池智能筛选失败：{exc}", 500)
 
 
+@bp.get("/api/strategy/fusion/paper/watchlist/history")
+def get_paper_watchlist_history(limit: int = 30):
+    try:
+        return paper_watchlist.list_watchlist_history(limit)
+    except Exception:
+        log.exception("模拟监控池历史快照查询失败")
+        return err("模拟监控池历史快照查询失败，详情见服务端日志", 500)
+
+
 @bp.put("/api/strategy/fusion/paper/watchlist")
 def put_paper_watchlist(body: dict = Body(...)):
     try:
         codes = body.get("codes")
         if not isinstance(codes, list):
             return err("codes必须是数组")
-        return paper_watchlist.replace_watchlist(codes)
+        items = body.get("items") or []
+        if not isinstance(items, list):
+            return err("items必须是数组")
+        return paper_watchlist.replace_watchlist(
+            codes, items=items, rule_version=body.get("rule_version"),
+            as_of=body.get("as_of"),
+        )
     except (TypeError, ValueError) as exc:
         return err(str(exc))
     except Exception:
