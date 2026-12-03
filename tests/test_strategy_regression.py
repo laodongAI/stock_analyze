@@ -65,3 +65,32 @@ def test_regression_empty_signal_path_preserves_initial_equity(monkeypatch):
     result = strategy_regression.run_intraday_regression(_bars(), initial_cash=50_000)
     assert result["metrics"]["final_equity"] == 50_000
     assert result["metrics"]["total_return"] == 0
+
+
+
+def test_regression_position_size_respects_single_trade_two_percent_risk_budget(monkeypatch):
+    def one_buy(*args, **kwargs):
+        yield {
+            "action": "BUY", "stage": "probe_20pct", "reason": "risk-budget",
+            "runtime": {"decision_at": "2026-12-03 09:40:00",
+                        "signal_bar_at": "2026-12-03 09:39:00"},
+        }
+
+    monkeypatch.setattr(strategy_regression, "iter_historical_decisions", one_buy)
+    result = strategy_regression.run_intraday_regression(
+        _bars(), initial_cash=100_000, commission=0, min_commission=0,
+        slippage=0, max_single_position_ratio=0.5, max_total_exposure=0.5,
+        stop_loss_pct=0.02, max_trade_risk_ratio=0.002,
+    )
+    bought = sum(item["quantity"] for item in result["fill_records"] if item["side"] == "BUY")
+    assert bought == 100
+    assert result["execution_model"]["max_trade_risk_ratio"] == 0.002
+
+
+def test_regression_rejects_invalid_live_risk_configuration():
+    import pytest
+
+    with pytest.raises(ValueError, match="单日亏损保护或单笔风险预算无效"):
+        strategy_regression.run_intraday_regression(
+            _bars(), max_trade_risk_ratio=0.03,
+        )
