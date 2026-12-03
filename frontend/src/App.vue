@@ -20,6 +20,7 @@ const tabs = [
   { path: "/trade", label: "交易下单" },
   { path: "/em", label: "持仓同步" },
   { path: "/backtest", label: "策略研究" },
+  { path: "/strategy-center", label: "策略中心" },
   { path: "/strategy-regression", label: "历史策略回归" },
   { path: "/strength-scan", label: "强势扫描" },
   { path: "/strategy-loop", label: "策略闭环" },
