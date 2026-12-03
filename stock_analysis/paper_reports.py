@@ -66,14 +66,20 @@ def generate_daily_report(report_date: str | date | None = None,
     if capital is None:
         try:
             from . import paper_methods
-            enabled_accounts = [
-                item for item in paper_methods.list_accounts()["accounts"]
-                if item.get("enabled")
-            ]
-            enabled_capital = sum(float(item["initial_cash"]) for item in enabled_accounts)
-            if enabled_capital > 0:
-                capital = enabled_capital
-                capital_source = "enabled_strategy_accounts"
+            active_accounts = []
+            for item in paper_methods.list_accounts()["accounts"]:
+                has_daily_activity = conn.execute(
+                    """SELECT 1 FROM fusion_paper_event
+                       WHERE strategy_id=? AND strategy_version=?
+                         AND substr(occurred_at,1,10)=? LIMIT 1""",
+                    (item["strategy_id"], item["strategy_version"], day_text),
+                ).fetchone() is not None
+                if item.get("enabled") or item.get("position_count", 0) > 0 or has_daily_activity:
+                    active_accounts.append(item)
+            active_capital = sum(float(item["initial_cash"]) for item in active_accounts)
+            if active_capital > 0:
+                capital = active_capital
+                capital_source = "active_strategy_accounts"
         except Exception:
             capital = None
     if capital is not None and capital <= 0:
