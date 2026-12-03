@@ -533,6 +533,7 @@ def scan_local_strength(top_n: int = 10, as_of: str | None = None) -> dict:
         "readiness": readiness, "config": {"weights": WEIGHTS, "scoring_bounds": SCORING_BOUNDS,
           "macd": MACD_CONFIG, "signal_thresholds": SIGNAL_THRESHOLDS,
           "source_window_15m": SOURCE_WINDOW_15M,
+          "strength_gate": {"period": "15m", "macd_zone_required": "red", "zero_or_green": "reject"},
           "signal_bar_end": "09:45", "score_uses_future_bars": False},
         "summary": summary,
     }
