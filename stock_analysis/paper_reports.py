@@ -174,20 +174,34 @@ def generate_daily_report(report_date: str | date | None = None,
             (day_text,),
         ).fetchall()
         equity_snapshot_count = len(snapshot_rows)
-        grouped: dict[str, dict[str, float]] = {}
-        latest_initial_by_account: dict[str, float] = {}
+        grouped: dict[str, dict[str, Any]] = {}
+        initial_by_account: dict[str, float] = {}
         for account_id, captured_at, initial_cash, equity in snapshot_rows:
-            point = grouped.setdefault(str(captured_at), {"equity": 0.0, "accounts": 0.0})
+            point = grouped.setdefault(str(captured_at), {"equity": 0.0, "accounts": set()})
             point["equity"] += float(equity)
-            point["accounts"] += 1
-            latest_initial_by_account[str(account_id)] = float(initial_cash)
-        equity_curve = [
-            {"captured_at": stamp, "equity": round(values["equity"], 4),
-             "account_count": int(values["accounts"])}
-            for stamp, values in sorted(grouped.items())
+            point["accounts"].add(str(account_id))
+            initial_by_account[str(account_id)] = float(initial_cash)
+        try:
+            from . import paper_methods
+            expected_accounts = len(paper_methods.list_accounts().get("accounts", []))
+        except Exception:
+            expected_accounts = 0
+        if expected_accounts <= 0:
+            expected_accounts = max((len(item["accounts"]) for item in grouped.values()), default=0)
+        latest_observed = max((len(item["accounts"]) for item in grouped.values()), default=0)
+        equity_coverage = round(min(1.0, latest_observed / expected_accounts), 4) if expected_accounts else 0.0
+        # 仅使用同一采样时点覆盖全部策略模拟账户的完整组合快照，避免缺失行情账户被当作零市值。
+        complete_points = [
+            (stamp, values) for stamp, values in sorted(grouped.items())
+            if expected_accounts > 0 and len(values["accounts"]) == expected_accounts
         ]
-        if equity_curve and latest_initial_by_account:
-            initial_equity = sum(latest_initial_by_account.values())
+        equity_curve = [
+            {"captured_at": stamp, "equity": round(float(values["equity"]), 4),
+             "account_count": len(values["accounts"])}
+            for stamp, values in complete_points
+        ]
+        if equity_curve:
+            initial_equity = sum(initial_by_account.values())
             latest_equity = float(equity_curve[-1]["equity"])
             if initial_equity > 0:
                 account_equity_return_pct = round((latest_equity / initial_equity - 1) * 100, 4)
@@ -203,13 +217,6 @@ def generate_daily_report(report_date: str | date | None = None,
                 max_dd_pct = max(max_dd_pct, drawdown_pct)
             account_max_drawdown = round(max_dd, 4)
             account_max_drawdown_pct = round(max_dd_pct, 4)
-        try:
-            from . import paper_methods
-            account_count = len(paper_methods.list_accounts().get("accounts", []))
-            latest_count = int(equity_curve[-1]["account_count"]) if equity_curve else 0
-            equity_coverage = round(latest_count / account_count, 4) if account_count else 1.0
-        except Exception:
-            equity_coverage = 0.0
     except Exception:
         # 历史库尚未创建权益快照表或历史数据不存在时，明确返回不可用，不伪造权益曲线。
         equity_curve = []
