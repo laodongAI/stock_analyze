@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import time
 
 from . import store
+
+_AUTO_SELECTION_LAST_ATTEMPT = 0.0
+_AUTO_SELECTION_FAILURE_COOLDOWN_SECONDS = 300
 
 
 def ensure_schema() -> None:
@@ -177,7 +181,8 @@ def replace_watchlist(
 
 
 def ensure_daily_auto_watchlist(spot=None, force: bool = False) -> dict:
-    """每个交易日自动筛选并固化10只监控债；数据不足时不沿用旧池冒充当日结果。"""
+    """每个交易日自动筛选并固化10只监控债；失败重试限流，避免扫描循环重复拉取全市场行情。"""
+    global _AUTO_SELECTION_LAST_ATTEMPT
     from . import bonds
     today = store._exchange_local_datetime().date().isoformat()
     current = list_watchlist()
@@ -186,7 +191,12 @@ def ensure_daily_auto_watchlist(spot=None, force: bool = False) -> dict:
             and len(current.get("codes") or []) == 10):
         return {"updated": False, "automatic": True, "watchlist": current,
                 "reason": "今日自动选债快照已存在"}
+    if (not force and spot is None and not current.get("configured")
+            and time.monotonic() - _AUTO_SELECTION_LAST_ATTEMPT < _AUTO_SELECTION_FAILURE_COOLDOWN_SECONDS):
+        return {"updated": False, "automatic": True, "watchlist": current,
+                "reason": "上次自动选债未达到10只合格标的，5分钟后重试"}
     if spot is None:
+        _AUTO_SELECTION_LAST_ATTEMPT = time.monotonic()
         spot = bonds.fetch_bond_spot()
     result = rank_watchlist_candidates(spot, limit=100)
     selected = [str(code) for code in (result.get("selected") or [])]
