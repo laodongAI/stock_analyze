@@ -64,6 +64,7 @@ const openPositions = computed(() => positions.value.filter(p =>
   p.status === "open" || (p.status == null && Number(p.quantity || 0) > 0)));
 const closedPositions = computed(() => positions.value.filter(p => p.status === "closed"));
 const activeOrders = computed(() => orders.value.filter(o => ["pending", "partial", "partially_filled"].includes(String(o.status).toLowerCase())));
+// 主指标统一采用交易所本地日口径；全历史统计保留在事件与每日报告面板中。
 const todayStats = computed(() => summary.value?.today || {});
 const realizedPnl = computed(() => Number(todayStats.value?.realized_pnl ?? summary.value?.pnl_by_event?.exit ?? 0));
 const floatingPnl = computed(() => openPositions.value.reduce(
