@@ -16,13 +16,14 @@ def test_parity_endpoint_matches_same_bar_signal_fill_and_fee(monkeypatch):
         {"oos": True}, True, force=True,
     )
     tz = ZoneInfo("Asia/Shanghai")
-    signal_at = datetime(2026, 12, 3, 9, 39, tzinfo=tz)
-    fill_at = datetime(2026, 12, 3, 9, 40, tzinfo=tz)
+    fill_at = datetime.now(tz).replace(second=0, microsecond=0)
+    signal_at = fill_at - __import__("datetime").timedelta(minutes=1)
+    expiry_at = fill_at + __import__("datetime").timedelta(minutes=2)
     signal_utc = signal_at.astimezone(timezone.utc).isoformat()
     fill_utc = fill_at.astimezone(timezone.utc).isoformat()
     order = fusion_live.enqueue_paper_order(
         "parity-demo", 1, "123456", "bull", "baseline",
-        signal_utc, datetime(2026, 12, 3, 9, 42, tzinfo=tz).astimezone(timezone.utc).isoformat(), 10,
+        signal_utc, expiry_at.astimezone(timezone.utc).isoformat(), 10,
     )
     fusion_live.apply_paper_fill(
         order["order_id"], fill_utc, 100, 10, fee=0.5, slippage=0,
