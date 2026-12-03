@@ -12,6 +12,8 @@ type PaperPosition = {
   position_id: string; code: string; quantity: number; entry_price: number;
   entry_at?: string; status?: string; realized_pnl?: number;
   strategy_id?: string; strategy_version?: number; market_regime?: string;
+  last_price?: number | null; unrealized_pnl?: number | null; unrealized_return_pct?: number | null;
+  quote_stale?: boolean; quote_at?: string | null;
 };
 type PaperOrder = { order_id: string; code: string; side: string; status: string; requested_quantity: number; filled_quantity: number; signal_at?: string; expires_at?: string; strategy_id?: string; };
 type PaperEvent = {
@@ -549,6 +551,18 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-table-column label="开仓价" width="85" align="right">
             <template #default="{ row }">{{ fmt(row.entry_price, 3) }}</template>
           </el-table-column>
+          <el-table-column label="现价" width="100" align="right">
+            <template #default="{ row }">
+              <span>{{ row.last_price == null ? "-" : fmt(row.last_price, 3) }}</span>
+              <el-tag v-if="row.quote_stale" size="small" type="warning">过期</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="浮动盈亏" width="105" align="right">
+            <template #default="{ row }">
+              <span v-if="row.unrealized_pnl != null" :class="Number(row.unrealized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.unrealized_pnl) }}</span>
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
           <el-table-column label="开仓时间" min-width="130">
             <template #default="{ row }">{{ String(row.entry_at || "-").replace("T", " ").slice(0, 16) }}</template>
           </el-table-column>
@@ -578,6 +592,15 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
     <el-card shadow="never" class="events-card">
       <template #header><div class="card-title"><b>模拟交易事件流水</b><span class="hint">最近50条 · 信号、成交、退出与未成交原因</span></div></template>
       <el-table v-if="eventRows.length" :data="eventRows" size="small" stripe>
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <div class="event-evidence">
+              <b>策略决策证据</b>
+              <div class="hint">策略 {{ row.payload?.strategy_id || row.strategy_id || "-" }} · 版本 {{ row.payload?.strategy_version || "-" }} · 数据模式 {{ row.payload?.decision?.behavior?.runtime?.data_mode || "shared_causal_runtime" }}</div>
+              <pre>{{ JSON.stringify(row.payload?.decision?.behavior?.evidence || row.payload?.decision || row.payload || {}, null, 2) }}</pre>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="时间" min-width="145">
           <template #default="{ row }">{{ String(row.occurred_at || "-").replace("T", " ").slice(0, 19) }}</template>
         </el-table-column>
@@ -666,6 +689,9 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .empty { color:var(--el-text-color-secondary); font-size:12px; padding:12px 0; line-height:1.7; }
 .closed-hint { margin-top:8px; }
 .events-card { min-width:0; }
+.event-evidence { padding:8px 14px; max-width:100%; }
+.event-evidence b { color:var(--el-text-color-primary); font-size:13px; }
+.event-evidence pre { max-height:260px; overflow:auto; padding:10px; margin:8px 0 0; border-radius:6px; background:var(--el-fill-color-lighter); color:var(--el-text-color-regular); font-size:11px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
 .up { color:var(--el-color-danger); } .down { color:var(--el-color-success); }
 @media (max-width:1100px) { .pl-grid { grid-template-columns:1fr; } }
 @media (max-width:760px) { .metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
