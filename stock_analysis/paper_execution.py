@@ -130,6 +130,8 @@ def calculate_risk_limited_target_quantity(
     max_daily_loss_ratio: float = 0.03,
     max_trade_risk_ratio: float = 0.02,
     lot_size: int = 10,
+    available_cash: float | None = None,
+    reserved_exposure: float = 0.0,
 ) -> dict:
     """实时与历史共用的仓位预算：单券/总暴露/日亏损/单笔止损风险。"""
     values = (price, equity, market_value, stop_loss_pct, initial_cash,
@@ -157,7 +159,12 @@ def calculate_risk_limited_target_quantity(
         return {"allowed": False, "target_quantity": int(current_quantity),
                 "reason": f"当日已实现亏损达到账户资金{abs(daily_loss_ratio)*100:.2f}%，触发日亏损保护",
                 "daily_loss_ratio": daily_loss_ratio}
-    total_capacity = max(0.0, equity * float(max_total_exposure) - market_value)
+    reserved_exposure = float(reserved_exposure)
+    if not pd.notna(reserved_exposure) or reserved_exposure < 0:
+        return {"allowed": False, "target_quantity": int(current_quantity),
+                "reason": "待成交委托预留暴露无效"}
+    total_capacity = max(0.0, equity * float(max_total_exposure)
+                         - market_value - reserved_exposure)
     max_total_target = int(
         (int(current_quantity) + total_capacity / price) // lot_size
     ) * lot_size
@@ -167,15 +174,22 @@ def calculate_risk_limited_target_quantity(
     max_risk_target = int(
         (equity * float(max_trade_risk_ratio) / (price * stop)) // lot_size
     ) * lot_size
+    cash_available = (equity - market_value - reserved_exposure
+                      if available_cash is None else float(available_cash))
+    if not pd.notna(cash_available) or cash_available < 0:
+        return {"allowed": False, "target_quantity": int(current_quantity),
+                "reason": "可用资金无效"}
+    max_cash_target = int(current_quantity) + int(cash_available / price // lot_size) * lot_size
     allowed_target = min(int(requested_target_quantity), max_total_target,
-                         max_single_target, max_risk_target)
+                         max_single_target, max_risk_target, max_cash_target)
     if allowed_target <= int(current_quantity):
         return {"allowed": False, "target_quantity": int(current_quantity),
                 "reason": "单券仓位、总仓位或单笔2%风险预算已达到上限",
                 "daily_loss_ratio": daily_loss_ratio,
                 "max_total_target": max_total_target,
                 "max_single_target": max_single_target,
-                "max_risk_target": max_risk_target}
+                "max_risk_target": max_risk_target,
+                "max_cash_target": max_cash_target}
     return {
         "allowed": True, "target_quantity": allowed_target,
         "reason": "账户风险预算校验通过",
@@ -183,4 +197,5 @@ def calculate_risk_limited_target_quantity(
         "max_total_target": max_total_target,
         "max_single_target": max_single_target,
         "max_risk_target": max_risk_target,
+        "max_cash_target": max_cash_target,
     }
