@@ -112,6 +112,11 @@ def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monke
         "strategy_id": "scanner-demo", "strategy_version": 3,
         "enabled": True, "initial_cash": 100000, "max_position_quantity": 100,
     }])
+    from stock_analysis import paper_watchlist
+    monkeypatch.setattr(paper_watchlist, "list_watchlist",
+                        lambda: {"configured": True, "codes": ["123456"]})
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
+                        lambda: pd.DataFrame({"code": ["123456"], "amount": [5_000_000], "price": [100.0]}))
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
                         lambda code: pd.DataFrame())
     result = fusion_paper_engine.scan_approved_signals_once(datetime.now())
