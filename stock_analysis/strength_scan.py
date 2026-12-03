@@ -94,17 +94,30 @@ def score_bond_features(
             daily_returns.append(ret)
     prior_trend = float(np.mean(daily_returns)) if daily_returns else None
 
-    history = bars[bars["date"] < target].tail(MACD_CONFIG["history_bars"])
+    # MACD 必须基于截至目标日已完成的 15m Bar 计算，包含当日首根 09:45 Bar。
+    # 不得只看前一交易日 MACD 动能，也不得读取 09:45 之后的未来 Bar。
+    macd_input = bars.tail(MACD_CONFIG["history_bars"])
     macd_score = None
     macd_hist = None
-    if len(history) >= MACD_CONFIG["slow"]:
-        hist = macd(history["close"].astype(float), fast=MACD_CONFIG["fast"],
+    macd_zone = "unknown"
+    if len(macd_input) >= MACD_CONFIG["slow"] + MACD_CONFIG["signal"]:
+        hist = macd(macd_input["close"].astype(float), fast=MACD_CONFIG["fast"],
                     slow=MACD_CONFIG["slow"], signal=MACD_CONFIG["signal"])["hist"]
         macd_hist = float(hist.iloc[-1])
+        macd_zone = "red" if macd_hist > 0 else "green" if macd_hist < 0 else "zero"
         lag = MACD_CONFIG["momentum_lag_bars"]
         prev_hist = float(hist.iloc[-1 - lag]) if len(hist) > lag else macd_hist
-        macd_score = _bounded_score((macd_hist - prev_hist) / max(abs(float(history["close"].iloc[-1])), 1e-9) * 1000,
+        macd_score = _bounded_score((macd_hist - prev_hist) / max(abs(float(macd_input["close"].iloc[-1])), 1e-9) * 1000,
                                     *SCORING_BOUNDS["macd_hist_momentum"])
+    if macd_zone != "red":
+        zone_text = {"green": "绿区", "zero": "零轴附近", "unknown": "数据不足/无法确认"}.get(macd_zone, "未知")
+        return {
+            "eligible": False, "score": None, "macd_zone": macd_zone,
+            "macd_hist": round(macd_hist, 6) if macd_hist is not None else None,\n        "macd_zone": macd_zone,
+            "reason": f"15分钟MACD未进入红区（当前：{zone_text}），按弱势或未确认处理",
+            "as_of": target.isoformat(),
+            "signal_time": pd.Timestamp(opening["datetime"]).strftime("%Y-%m-%d %H:%M:%S"),
+        }
 
     prior_first_volumes = []
     for _, day in bars[bars["date"].isin(previous_days)].groupby("date", sort=True):
@@ -240,7 +253,7 @@ def data_readiness() -> dict:
 
 
 # 扫描算法版本：修改因子、权重、数据窗口或时间规则时必须升级。
-ALGORITHM_VERSION = "opening-strength-v1.1-audit"
+ALGORITHM_VERSION = "opening-strength-v1.2-15m-macd-red-gate"
 SOURCE_WINDOW_15M = 240
 
 
@@ -391,7 +404,7 @@ def record_scan_failure(top_n: int, as_of: str | None, error: str) -> str:
         "selected_count": 0, "readiness": {},
         "config": {"weights": WEIGHTS, "scoring_bounds": SCORING_BOUNDS,
                    "macd": MACD_CONFIG, "signal_thresholds": SIGNAL_THRESHOLDS,
-                   "source_window_15m": SOURCE_WINDOW_15M},
+                   "source_window_15m": SOURCE_WINDOW_15M,\n                    "strength_gate": {"period": "15m", "macd_zone_required": "red", "zero_or_green": "reject"}},
         "summary": {"stage": "scan_execution"},
         "error": str(error)[:2000],
     }
