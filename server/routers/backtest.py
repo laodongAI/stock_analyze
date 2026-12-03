@@ -933,6 +933,12 @@ def strategy_fusion_research_compare(body: dict = Body(default={})):
             "bond_stock_link": {"stock_linkage_15m": 0.35, "stock_strength": 0.25, "macd_5m": 0.15, "bond_momentum": 0.10, "liquidity": 0.10, "premium": 0.05},
             "bond_ma_pullback": {"kdj_15m": 0.25, "rebound": 0.20, "macd_acceleration_15m": 0.20, "premium": 0.15, "volume": 0.10, "liquidity": 0.10},
         }
+        selector_maxima = {
+            "liquidity": 15.0, "stock_strength": 12.0, "bond_momentum": 8.0,
+            "premium": 12.0, "rebound": 10.0, "volume": 10.0,
+            "kdj_15m": 12.0, "macd_acceleration_15m": 10.0,
+            "macd_5m": 6.0, "stock_linkage_15m": 5.0,
+        }
         cash = float(body.get("cash", 100000))
         max_positions = int(body.get("max_positions", 5))
         max_position_pct = float(body.get("max_position_pct", 0.2))
@@ -947,7 +953,10 @@ def strategy_fusion_research_compare(body: dict = Body(default={})):
             weights = selector_weights[strategy_id]
             def selector_score(item):
                 parts = item.get("score_parts") or {}
-                return sum(float(parts.get(key) or 0) * weight for key, weight in weights.items())
+                return sum(
+                    min(1.0, max(0.0, float(parts.get(key) or 0) / selector_maxima[key])) * weight
+                    for key, weight in weights.items()
+                )
             selected = sorted(candidates, key=lambda item: (-selector_score(item), str(item.get("code"))))[:10]
             codes = [str(item["code"]) for item in selected]
             if len(codes) < 2:
@@ -977,7 +986,7 @@ def strategy_fusion_research_compare(body: dict = Body(default={})):
                 "selected_codes": codes,
                 "selected_candidates": [
                     {"code": item["code"], "name": item.get("name"),
-                     "score": round(selector_score(item), 4),
+                     "score": round(selector_score(item) * 100, 2),
                      "score_parts": item.get("score_parts")}
                     for item in selected
                 ],
