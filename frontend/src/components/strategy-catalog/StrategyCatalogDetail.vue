@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { StrategyCatalogItem, StrategyVersionRecord, StrategyLifecycleEvent } from "@/api/strategyCatalog";
+import type { StrategyCatalogItem, StrategyVersionRecord, StrategyLifecycleEvent, StrategyEvidenceRecord, StrategyLifecycleAudit } from "@/api/strategyCatalog";
 
 defineProps<{
   item: StrategyCatalogItem | null;
@@ -7,6 +7,8 @@ defineProps<{
   events?: StrategyLifecycleEvent[];
   historyLoading?: boolean;
   historyError?: string;
+  evidence?: StrategyEvidenceRecord[];
+  audit?: StrategyLifecycleAudit | null;
 }>();
 
 function pretty(value: unknown): string {
@@ -95,6 +97,23 @@ const statusNames: Record<string, string> = {
           <el-table-column prop="digest" label="内容摘要" min-width="140"><template #default="{ row }"><code>{{ row.digest?.slice(0, 12) }}…</code></template></el-table-column>
         </el-table>
 
+        <div class="audit-status">
+          <span>状态投影一致性</span>
+          <el-tag v-if="audit?.consistent" type="success">一致</el-tag>
+          <el-tag v-else-if="audit" type="danger">不一致</el-tag>
+          <el-tag v-else type="info">未检查</el-tag>
+          <small v-if="audit">事件 {{ audit.event_count }} 条 · 当前 {{ eventStatus(audit.projected_status) }}</small>
+        </div>
+        <el-alert v-if="audit && !audit.consistent" type="error" :closable="false"
+          :title="(audit.errors || []).join('；')" />
+        <h4>已登记审批证据</h4>
+        <el-table :data="evidence || []" size="small" max-height="170" empty-text="暂无已登记的真实审批证据">
+          <el-table-column prop="evidence_kind" label="证据类型" width="95" />
+          <el-table-column prop="source_type" label="来源类型" min-width="105" />
+          <el-table-column prop="source_id" label="来源 ID" min-width="110" />
+          <el-table-column label="摘要" min-width="120"><template #default="{ row }"><code>{{ row.content_digest?.slice(0, 12) }}…</code></template></el-table-column>
+          <el-table-column prop="status" label="状态" width="70" />
+        </el-table>
         <h4>生命周期审计时间线</h4>
         <el-empty v-if="!history-loading && !(events || []).length" description="该版本暂无生命周期事件" :image-size="56" />
         <el-timeline v-else>
@@ -126,7 +145,7 @@ const statusNames: Record<string, string> = {
 h4 { font-size:13px; margin:16px 0 8px; color:var(--el-text-color-primary); }
 pre { max-height:220px; overflow:auto; padding:10px; border-radius:6px; background:var(--el-fill-color-light); color:var(--el-text-color-regular); font-size:11px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
 .json-collapse { margin-top:8px; }
-.history-head { display:flex; align-items:center; justify-content:space-between; }
+.audit-status { display:flex; align-items:center; gap:10px; margin:10px 0; font-size:12px; color:var(--el-text-color-secondary); }\n.audit-status small { margin-left:auto; }\n.history-head { display:flex; align-items:center; justify-content:space-between; }
 .event-title { color:var(--el-text-color-primary); font-size:12px; font-weight:600; }
 .event-meta { color:var(--el-text-color-secondary); font-size:11px; margin-top:4px; }
 @media(max-width:600px) { .facts { grid-template-columns:1fr; } }
