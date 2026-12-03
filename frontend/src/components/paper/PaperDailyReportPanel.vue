@@ -1,0 +1,62 @@
+<script setup lang="ts">
+defineProps<{ report: any }>();
+function fmt(value: unknown, digits = 2) {
+  if (value == null || value === "") return "-";
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toFixed(digits) : "-";
+}
+</script>
+
+<template>
+  <el-card shadow="never" class="daily-report-card">
+    <template #header>
+      <div class="card-title">
+        <b>每日模拟收益报告</b>
+        <div class="head-actions">
+          <el-tag :type="report?.is_final ? 'success' : 'warning'">{{ report?.is_final ? "收盘报告" : "盘中暂估" }}</el-tag>
+          <span class="hint">{{ report?.report_date || "-" }}</span>
+        </div>
+      </div>
+    </template>
+    <div class="daily-metric-grid">
+      <div><span>已实现盈亏</span><b :class="Number(report?.realized_pnl || 0) >= 0 ? 'up' : 'down'">{{ fmt(report?.realized_pnl) }}</b></div>
+      <div><span>未实现盈亏</span><b>{{ report?.unrealized_pnl == null ? "行情不完整" : fmt(report.unrealized_pnl) }}</b></div>
+      <div><span>平仓交易</span><b>{{ report?.trade_count ?? 0 }} 笔</b></div>
+      <div><span>胜率</span><b>{{ report?.win_rate == null ? "-" : (Number(report.win_rate) * 100).toFixed(1) + "%" }}</b></div>
+      <div><span>盈亏比</span><b>{{ report?.profit_loss_ratio == null ? "-" : fmt(report.profit_loss_ratio) }}</b></div>
+      <div><span>已实现收益率</span><b>{{ report?.realized_return_pct == null ? "未配置资金基数" : fmt(report.realized_return_pct) + "%" }}</b></div>
+    </div>
+    <div class="daily-report-columns">
+      <div>
+        <b>转债收益贡献</b>
+        <el-table v-if="report?.bond_contributions?.length" :data="report.bond_contributions.slice(0,8)" size="small">
+          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column label="已实现盈亏" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
+        </el-table>
+        <el-empty v-else description="当日暂无已平仓交易" :image-size="38" />
+      </div>
+      <div>
+        <b>策略版本表现</b>
+        <el-table v-if="report?.strategy_versions?.length" :data="report.strategy_versions" size="small">
+          <el-table-column label="策略版本" min-width="130"><template #default="{ row }">{{ row.strategy_id }}@{{ row.strategy_version }}</template></el-table-column>
+          <el-table-column label="交易" width="60" align="right"><template #default="{ row }">{{ row.trades }}</template></el-table-column>
+          <el-table-column label="盈亏" width="95" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
+        </el-table>
+        <el-empty v-else description="暂无策略版本交易贡献" :image-size="38" />
+      </div>
+    </div>
+    <div class="hint">报告状态：{{ report?.report_state || "-" }} · 未实现盈亏完整性：{{ report?.data_quality === "no_open_positions" ? "无未平仓持仓" : report?.unrealized_complete ? "完整" : "不完整" }} · 过期持仓行情 {{ report?.stale_open_quotes ?? 0 }} 个。{{ report?.return_note || "收益率按配置的账户资金基数计算" }}</div>
+  </el-card>
+</template>
+
+<style scoped>
+.daily-metric-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; }
+.daily-metric-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
+.daily-metric-grid span { color:var(--el-text-color-secondary); font-size:11px; }
+.daily-metric-grid b { color:var(--el-text-color-primary); font-size:17px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.daily-report-columns { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
+.daily-report-columns > div { min-width:0; }
+.daily-report-columns > div > b { display:block; margin-bottom:8px; font-size:13px; }
+@media (max-width:1100px) { .daily-metric-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width:700px) { .daily-metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .daily-report-columns { grid-template-columns:1fr; } }
+</style>
