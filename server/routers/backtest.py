@@ -754,6 +754,16 @@ def strategy_oversold_rebound_defaults():
             "risk_note": "账户风险预算是计划值；跳空、临停和流动性可能导致实际损失超过预算。"}
 
 
+@bp.get("/api/strategy/catalog")
+def strategy_catalog(category: str | None = Query(default=None)):
+    """统一策略目录；聚合现有定义但不隐式初始化策略或授予交易权限。"""
+    from stock_analysis import strategy_catalog as catalog
+    try:
+        return catalog.list_strategy_catalog(category)
+    except ValueError as exc:
+        return err(str(exc))
+
+
 @bp.get("/api/strategy/fusion/definitions")
 def strategy_fusion_definitions():
     """列出每个融合策略的最新版本。"""
