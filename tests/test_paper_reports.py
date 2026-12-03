@@ -174,6 +174,28 @@ def test_equity_curve_ignores_incomplete_portfolio_marks(monkeypatch):
     assert report["account_equity_return_pct"] == 0.0
 
 
+def test_daily_report_groups_no_trade_and_risk_rejection_reasons(monkeypatch):
+    _memory_store(monkeypatch)
+    today = datetime.now(timezone.utc).date().isoformat()
+    for event_type, code, reason in [
+        ("risk_reject", "123001", "单笔风险超过2%"),
+        ("risk_reject", "123002", "单笔风险超过2%"),
+        ("no_fill", "123003", "成交量口径不可信"),
+        ("signal", "123004", "趋势条件未确认"),
+    ]:
+        fusion_live.record_paper_event({
+            "event_type": event_type, "code": code, "strategy_id": "review",
+            "strategy_version": 1, "occurred_at": today + "T07:00:00+00:00",
+            "market_regime": "bull", "reason": reason,
+        })
+    report = paper_reports.generate_daily_report(today)
+    assert report["untraded_reasons"] == [
+        {"event_type": "risk_reject", "reason": "单笔风险超过2%", "count": 2},
+        {"event_type": "no_fill", "reason": "成交量口径不可信", "count": 1},
+    ]
+    assert len(report["decision_reasons"]) == 3
+
+
 def test_daily_report_requires_positive_capital_base(monkeypatch):
     _memory_store(monkeypatch)
     with __import__("pytest").raises(ValueError, match="资金基数"):
