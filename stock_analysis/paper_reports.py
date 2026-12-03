@@ -83,7 +83,7 @@ def generate_daily_report(report_date: str | date | None = None,
     conn = store.connect()
     events = conn.execute(
         """SELECT event_type,code,strategy_id,strategy_version,occurred_at,
-                  price,quantity,pnl,reason,payload_json
+                  price,quantity,pnl,reason,payload_json,market_regime
            FROM fusion_paper_event WHERE substr(occurred_at,1,10)=?
            ORDER BY occurred_at""",
         (day_text,),
@@ -131,8 +131,10 @@ def generate_daily_report(report_date: str | date | None = None,
     )
     by_bond: dict[str, float] = {}
     by_strategy: dict[str, dict[str, Any]] = {}
+    by_strategy_regime: dict[str, dict[str, Any]] = {}
     for row in exits:
         code, strategy_id, version, pnl = str(row[1]), str(row[2]), int(row[3]), float(row[7])
+        regime = str(row[10] or "unknown")
         by_bond[code] = by_bond.get(code, 0.0) + pnl
         key = f"{strategy_id}@{version}"
         item = by_strategy.setdefault(key, {"strategy_id": strategy_id,
@@ -142,6 +144,16 @@ def generate_daily_report(report_date: str | date | None = None,
         item["realized_pnl"] += pnl
         item["wins"] += int(pnl > 0)
         item["losses"] += int(pnl < 0)
+        regime_key = f"{key}:{regime}"
+        regime_item = by_strategy_regime.setdefault(regime_key, {
+            "strategy_id": strategy_id, "strategy_version": version,
+            "market_regime": regime, "trades": 0, "realized_pnl": 0.0,
+            "wins": 0, "losses": 0,
+        })
+        regime_item["trades"] += 1
+        regime_item["realized_pnl"] += pnl
+        regime_item["wins"] += int(pnl > 0)
+        regime_item["losses"] += int(pnl < 0)
 
     positions = fusion_live.list_paper_positions()["positions"]
     open_positions = [item for item in positions if item.get("status") == "open"]
@@ -309,6 +321,12 @@ def generate_daily_report(report_date: str | date | None = None,
              "win_rate": round(item["wins"] / item["trades"], 4) if item["trades"] else None}
             for item in sorted(by_strategy.values(),
                                key=lambda item: item["realized_pnl"], reverse=True)
+        ],
+        "strategy_regime_performance": [
+            {**item, "realized_pnl": round(item["realized_pnl"], 4),
+             "win_rate": round(item["wins"] / item["trades"], 4) if item["trades"] else None}
+            for item in sorted(by_strategy_regime.values(),
+                               key=lambda item: (item["strategy_id"], item["strategy_version"], item["market_regime"]))
         ],
         "open_positions": len(open_positions),
         "stale_open_quotes": sum(1 for item in open_positions if item.get("quote_stale")),
