@@ -334,7 +334,8 @@ def run_intraday_regression(
         "trades": trades,
         "signal_records": signal_records,
         "fill_records": fill_records,
-        "equity": equity.to_dict("records"),        "data_range": [str(bars.datetime.iloc[0]), str(bars.datetime.iloc[-1])],
+        "equity": equity.to_dict("records"),
+        "data_range": [str(bars.datetime.iloc[0]), str(bars.datetime.iloc[-1])],
         "bars": len(bars),
         "execution_model": {
             "signal": "completed_bar_close",
