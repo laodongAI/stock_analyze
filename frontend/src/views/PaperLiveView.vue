@@ -74,6 +74,25 @@ const realizedPnl = computed(() => Number(todayStats.value?.realized_pnl ?? summ
 const floatingPnl = computed(() => openPositions.value.reduce(
   (total, position) => total + Number(position.unrealized_pnl || 0), 0));
 
+const startupChecks = computed<Array<{
+  label: string; passed: boolean; blocking: boolean; reason: string; evidence?: any
+}>>(() => {
+  const preflight = engine.value?.preflight;
+  if (!Array.isArray(preflight?.checks)) {
+    return [{ label: "后端统一启动检查", passed: false, blocking: true,
+      reason: "尚未取得后端准入结果，按失败关闭处理" }];
+  }
+  return preflight.checks.map((item: any) => ({
+    label: String(item.label || item.key || "未命名检查"),
+    passed: item.passed === true,
+    blocking: item.blocking_for_entry === true,
+    reason: String(item.reason || ""),
+    evidence: item.evidence || {},
+  }));
+});
+const canStartEngine = computed(() => engine.value?.preflight?.engine_can_run === true);
+const entryAllowed = computed(() => engine.value?.preflight?.entry_allowed === true);
+
 function positionStopLossPct(position: PaperPosition): number | null {
   const method = paperMethods.value.find(item =>
     String(item.strategy_id) === String(position.strategy_id)
