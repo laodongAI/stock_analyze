@@ -302,7 +302,7 @@ function fmt(value: unknown, digits = 2) {
 function eventLabel(type: string) {
   const labels: Record<string, string> = {
     signal: "策略信号", entry: "模拟买入", open: "开仓", fill: "成交",
-    exit: "模拟卖出", no_fill: "未成交", stop_loss: "止损信号",
+    exit: "模拟卖出", no_fill: "未成交", risk_reject: "风控拒绝", stop_loss: "止损信号",
   };
   return labels[type] || type || "-";
 }
@@ -442,7 +442,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         </el-table-column>
         <el-table-column label="单笔风险" width="85" align="right">2%</el-table-column>
         <el-table-column label="账户状态" width="105">
-          <template #default="{ row }"><el-tag size="small" :type="row.config_ready ? (row.enabled ? 'success' : 'info') : 'danger'">{{ row.config_ready ? (row.enabled ? "已启用" : "未启用") : "仓位配置缺失" }}</el-tag></template>
+          <template #default="{ row }"><el-tag size="small" :type="row.config_ready ? (row.enabled ? 'success' : 'info') : 'danger'">{{ row.config_ready ? (row.enabled ? "已启用" : "未启用") : "止损/仓位配置不完整" }}</el-tag></template>
         </el-table-column>
       </el-table>
       <el-empty v-else description="暂无已批准策略版本；请先完成策略验证与人工审批" :image-size="42" />
