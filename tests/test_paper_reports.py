@@ -44,6 +44,47 @@ def test_daily_report_groups_realized_pnl_by_bond_and_strategy_version(monkeypat
     ).fetchone()[0] == 1
 
 
+def test_daily_report_includes_realized_drawdown_and_execution_costs(monkeypatch):
+    connection = _memory_store(monkeypatch)
+    today = datetime.now(timezone.utc).date().isoformat()
+    for index, pnl in enumerate((100.0, -40.0, 50.0)):
+        fusion_live.record_paper_event({
+            "event_type": "exit", "code": f"12300{index}",
+            "strategy_id": "drawdown-demo", "strategy_version": 1,
+            "occurred_at": today + f"T07:0{index}:00+00:00",
+            "market_regime": "bull", "pnl": pnl, "reason": "test exit",
+        })
+    now = datetime.now(timezone.utc).isoformat()
+    for index, (fee, slippage) in enumerate(((1.0, 0.001), (2.0, 0.001))):
+        order_id = f"cost-order-{index}"
+        connection.execute(
+            """INSERT INTO fusion_paper_order
+               (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+                signal_at,expires_at,requested_quantity,filled_quantity,status,
+                side,created_at,updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,'filled','BUY',?,?)""",
+            (order_id, "drawdown-demo", 1, "123001", "bull", "baseline",
+             now, now, 10, 10, now, now),
+        )
+        connection.execute(
+            """INSERT INTO fusion_paper_fill
+               (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (f"cost-fill-{index}", order_id, today + f"T07:1{index}:00+00:00",
+             100.0, 10, fee, slippage, now),
+        )
+    connection.commit()
+
+    report = paper_reports.generate_daily_report(today, capital_base=1000)
+    assert report["average_win"] == 75.0
+    assert report["average_loss"] == -40.0
+    assert report["realized_intraday_max_drawdown"] == 40.0
+    assert report["realized_intraday_max_drawdown_pct"] == 4.0
+    assert report["fees_total"] == 3.0
+    assert report["estimated_slippage_cost"] == 2.0
+    assert report["fill_count"] == 2
+
+
 def test_daily_report_requires_positive_capital_base(monkeypatch):
     _memory_store(monkeypatch)
     with __import__("pytest").raises(ValueError, match="资金基数"):
