@@ -383,6 +383,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-table-column label="评分" width="80" align="right"><template #default="{ row }">{{ fmt(row.score) }}</template></el-table-column>
           <el-table-column label="正股涨幅" width="90" align="right"><template #default="{ row }">{{ fmt(row.stock_chg) }}%</template></el-table-column>
           <el-table-column label="溢价率" width="85" align="right"><template #default="{ row }">{{ fmt(row.premium) }}%</template></el-table-column>
+          <el-table-column prop="rating" label="评级" width="70" align="center" />
           <el-table-column label="最近15分钟" width="105" align="right"><template #default="{ row }">{{ fmt(Number(row.return_15m) * 100) }}%</template></el-table-column>
           <el-table-column label="15m KDJ-J" width="95" align="right"><template #default="{ row }">{{ fmt(row.kdj_j_15m) }}{{ row.kdj_rising_15m ? " ↑" : " ↓" }}</template></el-table-column>
           <el-table-column label="筛选依据" min-width="230"><template #default="{ row }">{{ row.reasons?.join("；") }}</template></el-table-column>
