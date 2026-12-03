@@ -35,6 +35,14 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
         # 总额度 10 张的 20%=2 张不足最小委托量，改为 100 张（试探 20 张）。
         "execution": {"paper_quantity": 100},
     })
+    from stock_analysis import paper_methods
+    paper_methods.save_methods([{
+        "strategy_id": "scanner-demo", "strategy_version": 3,
+        "method_name": "测试操盘手法", "enabled": True,
+        "initial_cash": 100_000, "max_position_quantity": 100,
+        "max_single_position_ratio": 0.2, "max_total_exposure": 0.5,
+        "max_daily_loss_ratio": 0.03,
+    }])
     # 2026-12-03 双重确认新逻辑：下单还要求统一行为规则判定 BUY
     # （evaluate_paper_strategy → paper_intraday_rules）。mock 放行试探阶段，
     # 本用例聚焦「审批信号 + 幂等下单」链路；行为规则本身由
