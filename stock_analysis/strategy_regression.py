@@ -162,53 +162,35 @@ def run_intraday_regression(
             "evidence": decision.get("evidence") or {},
         })
         if action == "BUY":
-            daily_loss_ratio = min(0.0, daily_realized_pnl) / float(initial_cash)
-            if daily_loss_ratio <= -float(max_daily_loss_ratio):
-                risk_rejections += 1
-                signal_records[-1]["risk_rejection"] = "当日已实现亏损触发日亏损保护"
-                continue
             target_ratio = target_position_ratio(decision, position_ratio)
             if target_ratio <= position_ratio:
                 continue
-            mark = float(bars.iloc[candidates[0]]["open"])
-            equity_now = cash + quantity * mark
             if max_position_quantity is None:
                 desired_quantity = int(
-                    equity_now * target_ratio / (mark * (1 + commission)) // lot_size
+                    (cash + quantity * mark_price) * target_ratio
+                    / (mark_price * (1 + commission)) // lot_size
                 ) * lot_size
             else:
                 desired_quantity = int(
                     max_position_quantity * target_ratio // lot_size
                 ) * lot_size
-            max_single_quantity = int(
-                equity_now * max_single_position_ratio / mark // lot_size
-            ) * lot_size
-            max_total_quantity = int(
-                (quantity + max(0.0, equity_now * max_total_exposure - quantity * mark) / mark)
-                // lot_size
-            ) * lot_size
-            max_risk_quantity = int(
-                equity_now * max_trade_risk_ratio / (mark * stop_loss) // lot_size
-            ) * lot_size
-            cash_capacity = int(
-                cash / (mark * (1 + slippage) * (1 + commission)) // lot_size
-            ) * lot_size
-            target_quantity = min(
-                desired_quantity, max_single_quantity, max_total_quantity,
-                max_risk_quantity, cash_capacity,
+            risk_result = calculate_risk_limited_target_quantity(
+                desired_quantity, quantity, mark_price,
+                cash + quantity * mark_price, quantity * mark_price,
+                stop_loss, daily_realized_pnl, initial_cash,
+                max_single_position_ratio=max_single_position_ratio,
+                max_total_exposure=max_total_exposure,
+                max_daily_loss_ratio=max_daily_loss_ratio,
+                max_trade_risk_ratio=max_trade_risk_ratio,
+                lot_size=lot_size,
             )
-            remaining_order = max(0, target_quantity - quantity)
-            if remaining_order < lot_size:
+            if not risk_result["allowed"]:
                 risk_rejections += 1
-                signal_records[-1]["risk_rejection"] = "单券仓位、总仓位、现金或单笔2%风险预算限制"
-                signal_records[-1]["risk_limits"] = {
-                    "desired_quantity": desired_quantity,
-                    "max_single_quantity": max_single_quantity,
-                    "max_total_quantity": max_total_quantity,
-                    "max_risk_quantity": max_risk_quantity,
-                    "cash_capacity": cash_capacity,
-                }
+                signal_records[-1]["risk_rejection"] = risk_result["reason"]
+                signal_records[-1]["risk_limits"] = risk_result
                 continue
+            target_quantity = int(risk_result["target_quantity"])
+            remaining_order = max(0, target_quantity - quantity)
         else:
             remaining_order = quantity
         if remaining_order < lot_size:
@@ -316,11 +298,6 @@ def run_intraday_regression(
             execution_snapshots[bar_index] = (cash, quantity)
         if not any_fill:
             no_fills += 1
-        if max_position_quantity:
-            position_ratio = min(1.0, quantity / max_position_quantity)
-        else:
-            mark_price = float(bars.iloc[candidates[0]]["close"])
-            position_ratio = quantity * mark_price / max(cash + quantity * mark_price, 1e-9)
 
     mark_cash, mark_quantity = float(initial_cash), 0
     for bar_index, row in enumerate(bars.itertuples(index=False)):
