@@ -109,33 +109,52 @@ def growth_index_market_gate(include_bars: bool = False, now: datetime | None = 
 
 
 def get_paper_preflight(market_gate: dict | None = None) -> dict:
-    """统一计算模拟引擎运行状态与新开仓准入；失败关闭，只允许退出监控继续运行。"""
+    """统一计算模拟引擎运行状态与新开仓准入；数据缺失只关闭开仓，不停止持仓退出监控。"""
     checks: list[dict] = []
-    errors: list[str] = []
+    engine_errors: list[str] = []
+    watchlist: dict = {"configured": False, "codes": []}
     try:
-        from . import paper_watchlist, paper_methods
+        from . import paper_watchlist
         watchlist = paper_watchlist.list_watchlist()
         codes = [str(code) for code in (watchlist.get("codes") or [])]
         watchlist_ok = bool(watchlist.get("configured")) and len(codes) > 0 and len(set(codes)) == len(codes)
         checks.append({
-            "key": "watchlist_configured", "label": "10只监控池",
+            "key": "watchlist_configured", "label": "监控池",
             "passed": watchlist_ok, "blocking_for_entry": True,
             "reason": "监控池已配置且代码唯一" if watchlist_ok else "监控池未配置、为空或存在重复代码",
             "evidence": {"count": len(codes), "codes": codes},
         })
+    except Exception as exc:
+        codes = []
+        checks.append({
+            "key": "watchlist_configured", "label": "监控池",
+            "passed": False, "blocking_for_entry": True,
+            "reason": f"监控池读取失败：{str(exc)[:200]}", "evidence": {},
+        })
+
+    try:
         spot = bonds.fetch_bond_spot()
         if spot is not None and not spot.empty and "code" in spot.columns:
             available = set(spot["code"].astype(str))
             missing = [code for code in codes if code not in available]
         else:
             missing = codes[:]
-        pool_ok = watchlist_ok and not missing
+        pool_ok = bool(codes) and not missing
         checks.append({
             "key": "watchlist_market_pool", "label": "监控池行情覆盖",
             "passed": pool_ok, "blocking_for_entry": True,
             "reason": "监控池全部存在于当前有效行情池" if pool_ok else "行情池缺失或监控池标的无有效行情",
             "evidence": {"missing_codes": missing},
         })
+    except Exception as exc:
+        checks.append({
+            "key": "watchlist_market_pool", "label": "监控池行情覆盖",
+            "passed": False, "blocking_for_entry": True,
+            "reason": f"行情池读取失败：{str(exc)[:200]}", "evidence": {},
+        })
+
+    try:
+        from . import paper_methods
         methods = paper_methods.list_methods().get("methods", [])
         enabled = [item for item in methods if item.get("enabled") and item.get("config_ready")]
         approval_rows = store.connect().execute(
@@ -158,42 +177,45 @@ def get_paper_preflight(market_gate: dict | None = None) -> dict:
                 for item in eligible
             ]},
         })
-        if market_gate is None:
-            market_gate = growth_index_market_gate()
-        market_ok = bool(market_gate.get("available") and market_gate.get("buy_environment"))
-        checks.append({
-            "key": "growth_index_entry_gate", "label": "创业板15分钟开仓环境",
-            "passed": market_ok, "blocking_for_entry": True,
-            "reason": market_gate.get("reason") or (
-                "创业板指数红区且量能确认" if market_ok else
-                "市场风险关闭或行情未确认，暂停新开仓"
-            ),
-            "evidence": market_gate,
-        })
-        engine_error = None
     except Exception as exc:
-        engine_error = str(exc)[:300]
-        errors.append(engine_error)
+        engine_errors.append(f"策略审批/配置数据库读取失败：{str(exc)[:200]}")
         checks.append({
-            "key": "preflight_data_integrity", "label": "启动检查数据完整性",
+            "key": "approved_enabled_strategy", "label": "已批准且启用的操盘手法",
             "passed": False, "blocking_for_entry": True,
-            "reason": f"启动检查异常，按失败关闭处理：{engine_error}", "evidence": {},
+            "reason": engine_errors[-1], "evidence": {},
         })
+
+    if market_gate is None:
+        try:
+            market_gate = growth_index_market_gate()
+        except Exception as exc:
+            market_gate = {"available": False, "buy_environment": False,
+                           "risk_off": False, "reason": f"市场行情检查失败：{str(exc)[:200]}"}
+    market_ok = bool(market_gate.get("available") and market_gate.get("buy_environment"))
+    checks.append({
+        "key": "growth_index_entry_gate", "label": "创业板15分钟开仓环境",
+        "passed": market_ok, "blocking_for_entry": True,
+        "reason": market_gate.get("reason") or (
+            "创业板指数红区且量能确认" if market_ok else
+            "市场风险关闭或行情未确认，暂停新开仓"
+        ),
+        "evidence": market_gate,
+    })
     entry_allowed = bool(checks) and all(
         item["passed"] for item in checks if item.get("blocking_for_entry")
     )
     return {
-        "engine_can_run": not bool(errors),
+        "engine_can_run": not bool(engine_errors),
         "entry_allowed": entry_allowed,
         "mode": "automatic_entry" if entry_allowed else "position_monitor_only",
         "checks": checks,
         "blocking_reasons": [item["reason"] for item in checks
                              if item.get("blocking_for_entry") and not item["passed"]],
+        "engine_errors": engine_errors,
         "market_gate": market_gate or {},
         "checked_at": store._exchange_local_datetime().isoformat(),
         "paper_only": True,
     }
-
 
 
 def scan_approved_signals_once(now: datetime | None = None) -> dict:
