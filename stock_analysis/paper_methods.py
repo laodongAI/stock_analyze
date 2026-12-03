@@ -141,6 +141,14 @@ def save_methods(items: list[dict[str, Any]]) -> dict[str, Any]:
                 stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
             if stop_loss_pct is None:
                 raise ValueError(f"{strategy_id}@{version}未配置止损比例，不能启用自动模拟")
+            try:
+                stop_loss_value = float(stop_loss_pct)
+                if 1 < stop_loss_value <= 50:
+                    stop_loss_value /= 100.0
+            except (TypeError, ValueError):
+                stop_loss_value = 0.0
+            if not 0 < stop_loss_value <= 0.5:
+                raise ValueError(f"{strategy_id}@{version}止损比例无效，必须大于0且不超过50%")
             max_quantity = int(item.get("max_position_quantity") or strategy_max)
             if strategy_max < 50 or max_quantity < 50 or max_quantity % 10 or max_quantity > strategy_max:
                 raise ValueError(f"{strategy_id}@{version}最大持仓数量必须为50张以上、10张整数倍且不超过策略配置")
