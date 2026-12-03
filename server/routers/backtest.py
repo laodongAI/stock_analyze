@@ -764,6 +764,86 @@ def strategy_catalog(category: str | None = Query(default=None)):
         return err(str(exc))
 
 
+@bp.get("/api/strategy/definitions/{strategy_id}/versions")
+def strategy_definition_versions(strategy_id: str, limit: int = Query(default=100, ge=1, le=500)):
+    """列出新领域模型中的策略不可变版本；不混入旧 fusion/StrategySpec 数据。"""
+    from stock_analysis import strategy_repository
+    try:
+        return {"strategy_id": strategy_id,
+                "versions": strategy_repository.list_versions(strategy_id, limit)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
+@bp.get("/api/strategy/definitions/{strategy_id}")
+def strategy_definition(strategy_id: str, version: int | None = Query(default=None, ge=1)):
+    """读取新领域模型策略的指定版本；不传version读取最新版本。"""
+    from stock_analysis import strategy_repository
+    try:
+        result = strategy_repository.get_version(strategy_id, version)
+    except ValueError as exc:
+        return err(str(exc))
+    return result if result else err("未找到策略定义版本")
+
+
+@bp.get("/api/strategy/definitions/{strategy_id}/versions/{version}/events")
+def strategy_definition_lifecycle_events(strategy_id: str, version: int):
+    """读取策略版本生命周期审计事件。"""
+    from stock_analysis import strategy_repository
+    try:
+        return {"strategy_id": strategy_id, "version": version,
+                "events": strategy_repository.list_lifecycle_events(strategy_id, version)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
+@bp.get("/api/strategy/definitions/{strategy_id}/versions/{version}/audit")
+def strategy_definition_lifecycle_audit(strategy_id: str, version: int):
+    """检查生命周期当前状态投影与不可变事件链的一致性。"""
+    from stock_analysis import strategy_repository
+    try:
+        return strategy_repository.audit_lifecycle_projection(strategy_id, version)
+    except KeyError as exc:
+        return err(str(exc))
+    except ValueError as exc:
+        return err(str(exc))
+
+
+@bp.get("/api/strategy/definitions/{strategy_id}/versions/{version}/evidence")
+def strategy_definition_evidence(strategy_id: str, version: int):
+    """读取该策略版本实际登记的审批证据及其内容摘要。"""
+    from stock_analysis import strategy_repository
+    try:
+        return {"strategy_id": strategy_id, "version": version,
+                "evidence": strategy_repository.list_validation_evidence(strategy_id, version)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
+@bp.post("/api/strategy/definitions/{strategy_id}/versions/{version}/paper-runs")
+def create_strategy_paper_run(strategy_id: str, version: int, body: dict = Body(...)):
+    """为固定版本组合创建独立模拟账户和待配置运行实例；不启动自动交易。"""
+    from stock_analysis import strategy_repository
+    try:
+        return strategy_repository.create_paper_run_instance(
+            strategy_id, version, body.get("initial_cash", 100000),
+            created_by=str(body.get("created_by") or "operator"),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+
+
+@bp.get("/api/strategy/definitions/{strategy_id}/paper-runs")
+def list_strategy_paper_runs(strategy_id: str):
+    """读取该组合的模拟运行实例与独立账户摘要。"""
+    from stock_analysis import strategy_repository
+    try:
+        return {"strategy_id": strategy_id,
+                "instances": strategy_repository.list_paper_run_instances(strategy_id)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
 @bp.get("/api/strategy/fusion/definitions")
 def strategy_fusion_definitions():
     """列出每个融合策略的最新版本。"""
@@ -2161,6 +2241,33 @@ def backtest_runs(limit: int = Query(default=50, ge=1, le=200)):
     except Exception as exc:
         log.exception("回测任务列表读取失败")
         return err(f"回测任务列表读取失败：{exc}", 500)
+
+
+@bp.get("/api/backtest/runs/{run_id}")
+def backtest_run_detail(run_id: int):
+    """读取单次历史实验的完整验证报告快照。"""
+    try:
+        conn = store.connect()
+        conn.executescript(_BT_RUN_SCHEMA)
+        row = conn.execute(
+            """SELECT id,ts,kind,strategy,codes,period,total_ret,max_dd,win_rate,
+                      trades,sharpe,detail_json
+               FROM backtest_run WHERE id=?""", (int(run_id),)
+        ).fetchone()
+        if not row:
+            return err("历史实验记录不存在")
+        keys = ("id", "ts", "kind", "strategy", "codes", "period",
+                "total_ret", "max_dd", "win_rate", "trades", "sharpe")
+        result = dict(zip(keys, row[:11]))
+        try:
+            result["report"] = json.loads(row[11] or "{}")
+        except (TypeError, ValueError):
+            result["report"] = {}
+            result["report_integrity"] = "invalid_json"
+        return result
+    except Exception as exc:
+        log.exception("历史实验报告读取失败 id=%s", run_id)
+        return err(f"历史实验报告读取失败：{exc}", 500)
 
 
 @bp.post("/api/strategy/fusion/regression/run")

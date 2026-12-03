@@ -54,3 +54,52 @@ def test_catalog_rejects_unknown_category():
 
     with pytest.raises(ValueError, match="category"):
         strategy_catalog.list_strategy_catalog("unknown")
+
+
+
+def test_catalog_includes_typed_domain_definitions_without_fake_capabilities(monkeypatch):
+    monkeypatch.setattr("stock_analysis.store.list_fusion_strategies", lambda limit=200: [])
+    monkeypatch.setattr(
+        "stock_analysis.strategy_repository.list_latest_definitions",
+        lambda limit=500: [{
+            "strategy_id": "selection.momentum",
+            "kind": "selection",
+            "name": "动量选债",
+            "description": "按量价动量筛选",
+            "version": 2,
+            "lifecycle": "approved",
+            "snapshot": {"definition": {"target_count": 10, "factors": {"momentum": 0.7}}},
+            "digest": "a" * 64,
+            "created_at": "2026-12-03T10:00:00",
+        }],
+    )
+
+    result = strategy_catalog.list_strategy_catalog()
+
+    assert result["categories"]["domain"] == 1
+    item = next(row for row in result["items"] if row["strategy_id"] == "selection.momentum")
+    assert item["category"] == "domain"
+    assert item["strategy_type"] == "selection"
+    assert item["version"] == 2
+    assert item["parameters"]["target_count"] == 10
+    assert item["lifecycle_status"] == "approved"
+    # Lifecycle evidence does not imply that a production executor is wired.
+    assert item["capabilities"] == {"backtest": False, "event_study": False, "paper": False}
+
+
+def test_catalog_can_filter_typed_domain_category(monkeypatch):
+    monkeypatch.setattr("stock_analysis.store.list_fusion_strategies", lambda limit=200: [])
+    monkeypatch.setattr(
+        "stock_analysis.strategy_repository.list_latest_definitions",
+        lambda limit=500: [{
+            "strategy_id": "trade.rebound", "kind": "trading", "name": "超跌反弹",
+            "description": "", "version": 1, "lifecycle": "research",
+            "snapshot": {"definition": {"timeframe": "15m"}},
+            "digest": "b" * 64, "created_at": "2026-12-03T10:00:00",
+        }],
+    )
+
+    result = strategy_catalog.list_strategy_catalog("domain")
+
+    assert result["total"] == 1
+    assert result["items"][0]["strategy_id"] == "trade.rebound"

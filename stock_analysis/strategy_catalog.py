@@ -72,11 +72,44 @@ def _fusion_strategy_rows() -> list[dict[str, Any]]:
     return rows
 
 
+def _domain_strategy_rows() -> list[dict[str, Any]]:
+    """Expose strategies created with the typed domain model without conflating legacy sources."""
+    from . import strategy_repository
+
+    rows = []
+    for item in strategy_repository.list_latest_definitions(limit=500):
+        snapshot = item.get("snapshot") or {}
+        definition = snapshot.get("definition") or {}
+        kind = item.get("kind", "trading")
+        rows.append({
+            "strategy_id": item["strategy_id"],
+            "version": int(item["version"]),
+            "strategy_type": kind,
+            "category": "domain",
+            "name": item["name"],
+            "description": item.get("description", ""),
+            "timeframe": definition.get("timeframe", "multi"),
+            "parameters": definition,
+            "config": {},
+            "execution": definition.get("execution", {}),
+            "lifecycle_status": item.get("lifecycle", "draft"),
+            "immutable": True,
+            "source": "strategy_definition_version",
+            "digest": item.get("digest"),
+            "capabilities": {
+                "backtest": False,
+                "event_study": False,
+                "paper": False,
+            },
+        })
+    return rows
+
+
 def list_strategy_catalog(category: str | None = None) -> dict[str, Any]:
     """聚合现有策略定义，明确来源和能力边界；此接口不触发初始化或审批。"""
-    if category not in (None, "research", "fusion"):
-        raise ValueError("category仅支持research或fusion")
-    rows = _research_strategy_rows() + _fusion_strategy_rows()
+    if category not in (None, "research", "fusion", "domain"):
+        raise ValueError("category仅支持research、fusion或domain")
+    rows = _research_strategy_rows() + _fusion_strategy_rows() + _domain_strategy_rows()
     if category:
         rows = [row for row in rows if row["category"] == category]
     rows.sort(key=lambda row: (row["category"], row["name"], row["strategy_id"]))
@@ -86,8 +119,9 @@ def list_strategy_catalog(category: str | None = None) -> dict[str, Any]:
         "categories": {
             "research": sum(row["category"] == "research" for row in rows),
             "fusion": sum(row["category"] == "fusion" for row in rows),
+            "domain": sum(row["category"] == "domain" for row in rows),
         },
         "contract_version": 1,
         "writable": False,
-        "note": "统一目录当前用于发现和追溯；不同来源的策略仍由原执行器运行，未迁移的能力不会伪装为已支持。",
+        "note": "统一目录聚合旧研究策略、旧融合策略和新领域模型定义；能力标签仅表示目录声明，不代表运行时已完成统一迁移。",
     }
