@@ -12,7 +12,8 @@ from datetime import datetime
 from typing import Any, Mapping
 
 from . import store
-from .strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
+from .strategy_domain import (StrategyCombination, StrategyKind, StrategyLifecycle,
+                              StrategyVersion)
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _ALLOWED_TRANSITIONS = {
@@ -90,6 +91,57 @@ def _decode(row) -> dict[str, Any]:
     }
 
 
+def _validate_combination_references(conn, definition: Mapping[str, Any]) -> None:
+    """组合必须固定引用存在且类型正确的选股/交易策略版本。"""
+    selection_id = _validate_id(definition.get("selection_strategy_id", ""))
+    trading_id = _validate_id(definition.get("trading_strategy_id", ""))
+    try:
+        selection_version = int(definition.get("selection_version"))
+        trading_version = int(definition.get("trading_version"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("组合必须指定选股和交易策略的精确版本") from exc
+    if selection_version < 1 or trading_version < 1:
+        raise ValueError("组合引用版本必须大于0")
+    refs = (
+        (selection_id, selection_version, StrategyKind.SELECTION.value, "选股"),
+        (trading_id, trading_version, StrategyKind.TRADING.value, "交易"),
+    )
+    for strategy_id, version, expected_kind, label in refs:
+        row = conn.execute(
+            "SELECT kind FROM strategy_definition_version WHERE strategy_id=? AND version=?",
+            (strategy_id, version),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"组合引用的{label}策略版本不存在：{strategy_id}@{version}")
+        if row[0] != expected_kind:
+            raise ValueError(f"组合引用的{label}策略类型错误：期望{expected_kind}，实际{row[0]}")
+
+
+def create_combination_version(combination: StrategyCombination, version: int,
+                               lifecycle: StrategyLifecycle = StrategyLifecycle.DRAFT,
+                               parent_version: int | None = None,
+                               actor: str = "system", reason: str = "组合版本创建") -> dict[str, Any]:
+    """将组合转成不可变快照，并在持久化事务中校验精确引用版本。"""
+    definition = {
+        "selection_strategy_id": combination.selection_strategy_id,
+        "selection_version": int(combination.selection_version),
+        "trading_strategy_id": combination.trading_strategy_id,
+        "trading_version": int(combination.trading_version),
+        "execution": dict(combination.execution),
+        "account": dict(combination.account),
+    }
+    strategy_version = StrategyVersion(
+        strategy_id=combination.strategy_id,
+        version=int(version),
+        kind=StrategyKind.COMBINATION,
+        lifecycle=lifecycle,
+        definition=definition,
+        parent_version=parent_version,
+    )
+    return create_version(strategy_version, combination.name, combination.description,
+                          actor=actor, reason=reason)
+
+
 def create_version(version: StrategyVersion, name: str, description: str = "",
                    actor: str = "system", reason: str = "created") -> dict[str, Any]:
     """Create definition or append a new immutable version (never overwrite)."""
@@ -119,6 +171,8 @@ def create_version(version: StrategyVersion, name: str, description: str = "",
             raise ValueError(f"版本号冲突：期望{int(latest) + 1}，收到{version.version}")
         if version.parent_version is not None and version.parent_version != int(latest):
             raise ValueError("parent_version必须指向当前最新版本")
+        if version.kind is StrategyKind.COMBINATION:
+            _validate_combination_references(conn, version.definition)
         if not existing:
             conn.execute(
                 "INSERT INTO strategy_definition(strategy_id,kind,name,description,created_at,updated_at) VALUES(?,?,?,?,?,?)",
