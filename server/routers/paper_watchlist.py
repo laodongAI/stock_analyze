@@ -23,7 +23,28 @@ def get_paper_watchlist():
 def auto_select_paper_watchlist():
     """返回可解释的10只候选建议，不自动覆盖用户当前监控池。"""
     try:
+        import pandas as pd
         spot = bonds.fetch_bond_spot()
+        if spot is not None and not spot.empty:
+            spot = spot.copy()
+            if "price" not in spot.columns and "trade" in spot.columns:
+                spot = spot.rename(columns={"trade": "price"})
+            if "chg_pct" not in spot.columns and "changepercent" in spot.columns:
+                spot = spot.rename(columns={"changepercent": "chg_pct"})
+            if "code" in spot.columns:
+                spot["code"] = spot["code"].astype(str)
+            required = {"premium", "stock_code", "stock_chg"}
+            if not required.issubset(spot.columns):
+                comparison = bonds.fetch_comparison()
+                if comparison is not None and not comparison.empty and "code" in comparison.columns:
+                    comparison = comparison.copy()
+                    comparison["code"] = comparison["code"].astype(str)
+                    extra = [field for field in ("code", "premium", "stock_code", "stock_chg")
+                             if field in comparison.columns]
+                    spot = spot.merge(
+                        comparison[extra].drop_duplicates("code", keep="last"),
+                        on="code", how="left", suffixes=("", "_comparison"),
+                    )
         return paper_watchlist.rank_watchlist_candidates(spot)
     except Exception as exc:
         log.exception("模拟监控池智能筛选失败")
