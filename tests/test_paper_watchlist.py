@@ -39,6 +39,11 @@ def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_
         conn = sqlite3.connect(str(db_path))
         conn.execute("""CREATE TABLE IF NOT EXISTS bond_profile(
             code TEXT PRIMARY KEY, status TEXT, expire_date TEXT, rating TEXT)""")
+        for index in range(12):
+            conn.execute(
+                "INSERT OR REPLACE INTO bond_profile(code,status,expire_date,rating) VALUES(?,?,?,?)",
+                (f"123{index:03d}", "active", "2027-12-31", "AA"),
+            )
         return conn
 
     monkeypatch.setattr(paper_watchlist.store, "connect", connect)
