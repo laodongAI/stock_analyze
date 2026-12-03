@@ -913,6 +913,108 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
         return err("融合组合回测失败，详情见服务端日志", 500)
 
 
+
+@bp.post("/api/strategy/fusion/research/compare")
+def strategy_fusion_research_compare(body: dict = Body(default={})):
+    """对内置研究策略执行同资金、同成交模型的多选股×多交易策略组合回归。"""
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    try:
+        from stock_analysis import bonds, paper_watchlist, paper_strategy_presets
+        spot = bonds.fetch_bond_spot()
+        ranked = paper_watchlist.rank_watchlist_candidates(spot, limit=100)
+        candidates = ranked.get("candidates") or []
+        if len(candidates) < 2:
+            return err("符合硬性风控和15分钟MACD红区要求的候选不足2只，无法进行多策略组合回归")
+        selector_weights = {
+            "bond_oversold_v1": {"rebound": 0.25, "kdj_15m": 0.25, "volume": 0.10, "premium": 0.15, "macd_acceleration_15m": 0.15, "stock_linkage_15m": 0.10},
+            "bond_trend_accel": {"macd_acceleration_15m": 0.30, "macd_5m": 0.25, "bond_momentum": 0.15, "volume": 0.15, "liquidity": 0.10, "stock_linkage_15m": 0.05},
+            "bond_open_strength": {"stock_strength": 0.25, "bond_momentum": 0.20, "volume": 0.20, "liquidity": 0.15, "macd_5m": 0.10, "macd_acceleration_15m": 0.10},
+            "bond_stock_link": {"stock_linkage_15m": 0.35, "stock_strength": 0.25, "macd_5m": 0.15, "bond_momentum": 0.10, "liquidity": 0.10, "premium": 0.05},
+            "bond_ma_pullback": {"kdj_15m": 0.25, "rebound": 0.20, "macd_acceleration_15m": 0.20, "premium": 0.15, "volume": 0.10, "liquidity": 0.10},
+        }
+        cash = float(body.get("cash", 100000))
+        max_positions = int(body.get("max_positions", 5))
+        max_position_pct = float(body.get("max_position_pct", 0.2))
+        max_total_exposure = float(body.get("max_total_exposure", 0.95))
+        if not 1000 <= cash <= 100_000_000 or not 1 <= max_positions <= 10:
+            return err("初始资金或最大持仓数不合法")
+        if not 0.01 <= max_position_pct <= 1 or not 0.01 <= max_total_exposure <= 1:
+            return err("单券仓位或总仓位上限不合法")
+        runs, failures = [], []
+        for preset in paper_strategy_presets.PRESETS:
+            strategy_id = preset["strategy_id"]
+            weights = selector_weights[strategy_id]
+            def selector_score(item):
+                parts = item.get("score_parts") or {}
+                return sum(float(parts.get(key) or 0) * weight for key, weight in weights.items())
+            selected = sorted(candidates, key=lambda item: (-selector_score(item), str(item.get("code"))))[:10]
+            codes = [str(item["code"]) for item in selected]
+            if len(codes) < 2:
+                failures.append({"strategy_id": strategy_id, "reason": "独立选股候选不足2只"})
+                continue
+            version = store.get_fusion_strategy(strategy_id)
+            if not version:
+                failures.append({"strategy_id": strategy_id, "reason": "内置策略版本尚未初始化"})
+                continue
+            portfolio = strategy_fusion_portfolio_run({
+                "strategy_id": strategy_id, "version": int(version["version"]),
+                "codes": codes, "cash": cash, "max_positions": max_positions,
+                "max_position_pct": max_position_pct,
+                "max_total_exposure": max_total_exposure,
+            })
+            if not isinstance(portfolio, dict) or not isinstance(portfolio.get("metrics"), dict):
+                failures.append({"strategy_id": strategy_id,
+                                 "reason": portfolio.get("error") if isinstance(portfolio, dict) else "组合回归未返回指标"})
+                continue
+            metrics = portfolio["metrics"]
+            runs.append({
+                "strategy_id": strategy_id, "strategy_version": int(version["version"]),
+                "strategy_name": preset["name"],
+                "selector_name": preset["name"] + "选股模型",
+                "selected_codes": codes,
+                "selected_candidates": [
+                    {"code": item["code"], "name": item.get("name"),
+                     "score": round(selector_score(item), 4),
+                     "score_parts": item.get("score_parts")}
+                    for item in selected
+                ],
+                "metrics": metrics,
+                "data_ranges": portfolio.get("data_ranges", {}),
+                "skipped": portfolio.get("skipped", []),
+                "trades": portfolio.get("trades", []),
+                "equity": portfolio.get("equity", {}),
+                "universe_model": "same_snapshot_strategy_specific_top10",
+            })
+        runs.sort(key=lambda item: (
+            -(float(item["metrics"].get("total_return") or 0)
+              - abs(float(item["metrics"].get("max_drawdown") or 0))),
+            -int(item["metrics"].get("closed_trades") or 0),
+        ))
+        for rank, item in enumerate(runs, 1):
+            item["rank"] = rank
+        return {
+            "runs": runs, "failures": failures,
+            "candidate_count": len(candidates),
+            "candidate_as_of": ranked.get("as_of"),
+            "candidate_rule_version": ranked.get("rule_version"),
+            "comparison": {
+                "initial_cash_per_strategy": cash, "max_positions": max_positions,
+                "max_position_pct": max_position_pct,
+                "max_total_exposure": max_total_exposure,
+                "cost_model": "BOND_COST",
+                "fill_rule": "signal_after_bar_close_next_executable_open",
+                "ranking_rule": "total_return_minus_absolute_max_drawdown",
+            },
+            "caveat": "各策略在同一份当前候选快照上按不同权重独立选10只；历史价格区间来自本地可用分钟线。该实验尚非严格历史时点选股回放，不能消除幸存者偏差；必须结合历史股票池快照和滚动样本外验证后才能判断策略优劣。",
+        }
+    except (TypeError, ValueError) as exc:
+        return err(f"多策略横向回归参数不合法：{exc}")
+    except Exception:
+        log.exception("多策略横向回归失败")
+        return err("多策略横向回归失败，详情见服务端日志", 500)
+
+
 def _load_fusion_experiment_data(codes: list[str]):
     """统一读取融合实验所需的转债与正股5分钟行情。"""
     dfs, stock_dfs, skipped = {}, {}, []
