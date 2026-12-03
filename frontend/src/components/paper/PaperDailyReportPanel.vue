@@ -30,6 +30,16 @@ defineProps<{ report: any }>();
       <div><span>成交笔数</span><b>{{ report?.fill_count ?? 0 }} 笔</b></div>
       <div><span>平均盈利 / 亏损</span><b>{{ report?.average_win == null ? "-" : fmt(report.average_win) }} / {{ report?.average_loss == null ? "-" : fmt(report.average_loss) }}</b></div>
     </div>
+    <div v-if="report?.decision_reasons?.length" class="decision-reasons">
+      <b>未交易与信号决策原因</b>
+      <el-table :data="report.decision_reasons.slice(0,8)" size="small">
+        <el-table-column label="类型" width="100">
+          <template #default="{ row }">{{ row.event_type === "risk_reject" ? "风控拒绝" : row.event_type === "no_fill" ? "未成交" : "信号" }}</template>
+        </el-table-column>
+        <el-table-column prop="reason" label="原因" min-width="220" />
+        <el-table-column prop="count" label="次数" width="70" align="right" />
+      </el-table>
+    </div>
     <div class="daily-report-columns">
       <div>
         <b>转债收益贡献</b>
@@ -62,6 +72,8 @@ defineProps<{ report: any }>();
 .daily-metric-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
 .daily-metric-grid span { color:var(--el-text-color-secondary); font-size:11px; }
 .daily-metric-grid b { color:var(--el-text-color-primary); font-size:17px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.decision-reasons { margin-top:12px; }
+.decision-reasons > b { display:block; margin-bottom:8px; font-size:13px; }
 .daily-report-columns { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
 .daily-report-columns > div { min-width:0; }
 .daily-report-columns > div > b { display:block; margin-bottom:8px; font-size:13px; }
