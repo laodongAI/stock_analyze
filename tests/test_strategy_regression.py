@@ -96,3 +96,38 @@ def test_regression_rejects_invalid_live_risk_configuration():
         strategy_regression.run_intraday_regression(
             _bars(), max_trade_risk_ratio=0.03,
         )
+
+
+
+def test_regression_daily_loss_limit_blocks_later_entries_same_day(monkeypatch):
+    bars = _bars()
+    bars.loc[bars.index >= 15, ["open", "high", "low", "close"]] = [98.0, 99.0, 97.5, 98.0]
+
+    def decisions(*args, **kwargs):
+        yield {
+            "action": "BUY", "stage": "probe_20pct", "reason": "first-entry",
+            "runtime": {"decision_at": "2026-12-03 09:40:00",
+                        "signal_bar_at": "2026-12-03 09:39:00"},
+        }
+        yield {
+            "action": "SELL", "stage": "exit_confirmed", "reason": "loss-exit",
+            "runtime": {"decision_at": "2026-12-03 09:45:00",
+                        "signal_bar_at": "2026-12-03 09:44:00"},
+        }
+        yield {
+            "action": "BUY", "stage": "probe_20pct", "reason": "second-entry",
+            "runtime": {"decision_at": "2026-12-03 09:50:00",
+                        "signal_bar_at": "2026-12-03 09:49:00"},
+        }
+
+    monkeypatch.setattr(strategy_regression, "iter_historical_decisions", decisions)
+    result = strategy_regression.run_intraday_regression(
+        bars, daily_bars=pd.DataFrame({"date": ["2026-12-02"], "close": [100.0]}),
+        listing_date="2020-01-01", bond_status="active",
+        max_position_quantity=100, initial_cash=100_000,
+        commission=0, min_commission=0, slippage=0,
+        max_daily_loss_ratio=0.0001,
+    )
+    assert result["metrics"]["closed_trades"] == 1
+    assert result["metrics"]["risk_rejections"] == 1
+    assert result["signal_records"][-1]["risk_rejection"] == "当日已实现亏损触发日亏损保护"
