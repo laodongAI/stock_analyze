@@ -85,6 +85,26 @@ def test_daily_report_includes_realized_drawdown_and_execution_costs(monkeypatch
     assert report["fill_count"] == 2
 
 
+def test_record_equity_snapshots_persists_only_complete_accounts(monkeypatch):
+    connection = _memory_store(monkeypatch)
+    monkeypatch.setattr(paper_methods, "list_accounts", lambda: {"accounts": [
+        {"account_id": "equity-a", "strategy_id": "strategy-a", "strategy_version": 1,
+         "initial_cash": 100000.0, "cash_balance": 70000.0, "market_value": 35000.0,
+         "equity": 105000.0, "realized_pnl": 2000.0, "unrealized_pnl": 3000.0},
+        {"account_id": "equity-b", "strategy_id": "strategy-b", "strategy_version": 2,
+         "initial_cash": 50000.0, "cash_balance": 50000.0, "market_value": None,
+         "equity": None, "realized_pnl": 0.0, "unrealized_pnl": None},
+    ]})
+
+    result = paper_reports.record_equity_snapshots()
+    assert result["saved_accounts"] == 1
+    assert result["skipped_accounts"] == ["equity-b"]
+    row = connection.execute(
+        "SELECT initial_cash,cash_balance,market_value,equity FROM fusion_paper_equity_snapshot"
+    ).fetchone()
+    assert tuple(row) == (100000.0, 70000.0, 35000.0, 105000.0)
+
+
 def test_daily_report_calculates_account_drawdown_from_equity_snapshots(monkeypatch):
     connection = _memory_store(monkeypatch)
     today = datetime.now(timezone.utc).date().isoformat()
