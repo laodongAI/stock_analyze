@@ -31,6 +31,7 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
                    "123461", "123462", "123463", "123464", "123465"]
     from stock_analysis import store as _store
     exchange_today = _store._exchange_local_datetime().date().isoformat()
+    monkeypatch.setattr(paper_watchlist, "ensure_daily_auto_watchlist", lambda: {})
     monkeypatch.setattr(paper_watchlist, "list_watchlist",
                         lambda: {"configured": True, "codes": watch_codes,
                                  "latest_snapshot": {"as_of": exchange_today,
@@ -129,6 +130,7 @@ def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monke
                    "123461", "123462", "123463", "123464", "123465"]
     from stock_analysis import store as _store
     exchange_today = _store._exchange_local_datetime().date().isoformat()
+    monkeypatch.setattr(paper_watchlist, "ensure_daily_auto_watchlist", lambda: {})
     monkeypatch.setattr(paper_watchlist, "list_watchlist",
                         lambda: {"configured": True, "codes": watch_codes,
                                  "latest_snapshot": {"as_of": exchange_today,
