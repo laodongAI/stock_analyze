@@ -119,3 +119,39 @@ def test_rank_watchlist_candidates_excludes_missing_stock_and_insufficient_bars(
     assert result["selected"] == []
     assert result["excluded_count"] == 1
     assert any("正股代码/涨跌幅缺失" in reason for reason in result["excluded"][0]["reasons"])
+
+
+def test_replace_watchlist_persists_selection_snapshot_and_history(monkeypatch, tmp_path):
+    import json
+
+    db_path = tmp_path / "paper-watchlist-snapshot.db"
+
+    def connect():
+        return sqlite3.connect(str(db_path))
+
+    monkeypatch.setattr(paper_watchlist.store, "connect", connect)
+    codes = [f"123{i:03d}" for i in range(10)]
+    items = [
+        {"code": code, "score": 80 - index, "price": 110 + index,
+         "macd_zone_15m": "red", "reasons": ["15分钟MACD红区", "正股同步走强"]}
+        for index, code in enumerate(codes)
+    ]
+    saved = paper_watchlist.replace_watchlist(
+        codes, items=items, rule_version="watchlist_test_v1",
+        as_of="2026-12-03T10:00:00+08:00",
+    )
+    assert saved["configured"] is True
+    assert saved["latest_snapshot"]["rule_version"] == "watchlist_test_v1"
+    assert saved["latest_snapshot"]["selected_count"] == 10
+
+    history = paper_watchlist.list_watchlist_history()
+    assert len(history["runs"]) == 1
+    run_id = history["runs"][0]["run_id"]
+    rows = connect().execute(
+        "SELECT code,score,snapshot_json FROM paper_monitor_watchlist_snapshot "
+        "WHERE run_id=? ORDER BY sort_order", (run_id,)
+    ).fetchall()
+    assert len(rows) == 10
+    assert rows[0][0] == codes[0]
+    assert rows[0][1] == 80
+    assert json.loads(rows[0][2])["macd_zone_15m"] == "red"
