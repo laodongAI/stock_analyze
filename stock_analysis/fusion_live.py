@@ -1052,13 +1052,13 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
     ensure_schema()
     conn = store.connect()
     pos = conn.execute(
-        """SELECT strategy_id,strategy_version,code,market_regime,variant_key,quantity
+        """SELECT strategy_id,strategy_version,code,market_regime,variant_key,quantity,exit_quantity
            FROM fusion_paper_position WHERE position_id=? AND status='open'""",
         (position_id,),
     ).fetchone()
     if not pos:
         raise ValueError("模拟持仓不存在或已经平仓")
-    strategy_id, version, code, regime, variant_key, open_quantity = pos
+    strategy_id, version, code, regime, variant_key, open_quantity, exited_quantity = pos
     try:
         signal_ts = datetime.fromisoformat(str(signal_at).replace("Z", "+00:00"))
         expiry_ts = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
@@ -1094,7 +1094,8 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
            FROM fusion_paper_order WHERE position_id=? AND side='SELL' AND status='pending'""",
         (position_id,),
     ).fetchone()[0]
-    available_to_reserve = int(open_quantity) - int(pending_sell or 0)
+    remaining_position = max(0, int(open_quantity) - int(exited_quantity or 0))
+    available_to_reserve = remaining_position - int(pending_sell or 0)
     qty = int(available_to_reserve if quantity is None else quantity)
     if qty < 10 or qty % 10 or qty > available_to_reserve:
         raise ValueError("卖出数量必须是10张整数倍且不能超过未被其他卖出委托占用的持仓")
