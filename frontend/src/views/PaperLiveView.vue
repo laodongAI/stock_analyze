@@ -181,6 +181,7 @@ async function savePaperMethods() {
         max_total_exposure: Number(item.max_total_exposure || 0.5),
         max_daily_loss_ratio: Number(item.max_daily_loss_ratio || 0.03),
         max_trade_risk_ratio: Number(item.max_trade_risk_ratio || 0.02),
+        max_trade_risk_ratio: Number(item.max_trade_risk_ratio || 0.02),
       })),
     });
     paperMethods.value = result?.methods || paperMethods.value;
