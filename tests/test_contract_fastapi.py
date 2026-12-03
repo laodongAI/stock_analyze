@@ -446,3 +446,51 @@ def test_paper_workspace_api_contract_shapes():
     selected = client.post("/api/strategy/fusion/paper/watchlist/auto-select", json={}, headers=h)
     assert selected.status_code == 200
     assert "selected" in selected.json() and "candidates" in selected.json()
+
+def test_paper_preflight_and_order_trace_contracts(monkeypatch):
+    from server.routers import backtest
+
+    gate = {"available": False, "buy_environment": False, "risk_off": True,
+            "reason": "市场风险关闭"}
+    preflight = {
+        "engine_can_run": True, "entry_allowed": False,
+        "mode": "position_monitor_only", "checks": [
+            {"key": "growth_index_entry_gate", "label": "创业板15分钟开仓环境",
+             "passed": False, "blocking_for_entry": True, "reason": "市场风险关闭",
+             "evidence": gate},
+        ], "blocking_reasons": ["市场风险关闭"], "checked_at": "2026-12-03T10:00:00+08:00",
+    }
+    monkeypatch.setattr(backtest.fusion_paper_engine.paper_engine, "status",
+                        lambda: {"running": False})
+    monkeypatch.setattr(backtest.fusion_paper_engine, "growth_index_market_gate",
+                        lambda: gate)
+    monkeypatch.setattr(backtest.fusion_paper_engine, "get_paper_preflight",
+                        lambda market_gate: preflight)
+    monkeypatch.setattr(backtest.fusion_live, "get_paper_order_trace",
+                        lambda order_id: {"order": {"order_id": order_id},
+                                          "lifecycle_events": [], "fills": [],
+                                          "no_fills": [], "audit_complete": True})
+    monkeypatch.setattr(backtest.fusion_live, "cancel_paper_order",
+                        lambda order_id, reason: {"order_id": order_id,
+                                                  "status": "cancelled", "reason": reason})
+    headers = _auth()
+
+    status = client.get("/api/strategy/fusion/paper/engine/status", headers=headers)
+    assert status.status_code == 200
+    assert status.json()["preflight"]["entry_allowed"] is False
+    assert status.json()["preflight"]["mode"] == "position_monitor_only"
+
+    trace = client.get("/api/strategy/fusion/paper/orders/order-contract/trace", headers=headers)
+    assert trace.status_code == 200
+    assert trace.json()["audit_complete"] is True
+    assert trace.json()["order"]["order_id"] == "order-contract"
+
+    cancelled = client.post(
+        "/api/strategy/fusion/paper/orders/order-contract/cancel",
+        json={"reason": "contract test"}, headers=headers,
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+
+
+
