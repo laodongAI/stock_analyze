@@ -437,6 +437,10 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-table-column label="策略仓位上限" width="110" align="right">
           <template #default="{ row }">{{ row.strategy_max_quantity || "未配置" }}</template>
         </el-table-column>
+        <el-table-column label="止损比例" width="95" align="right">
+          <template #default="{ row }">{{ row.stop_loss_pct == null ? "-" : (Number(row.stop_loss_pct) * 100).toFixed(1) + "%" }}</template>
+        </el-table-column>
+        <el-table-column label="单笔风险" width="85" align="right">2%</el-table-column>
         <el-table-column label="账户状态" width="105">
           <template #default="{ row }"><el-tag size="small" :type="row.config_ready ? (row.enabled ? 'success' : 'info') : 'danger'">{{ row.config_ready ? (row.enabled ? "已启用" : "未启用") : "仓位配置缺失" }}</el-tag></template>
         </el-table-column>
