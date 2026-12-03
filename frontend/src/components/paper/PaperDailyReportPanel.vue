@@ -60,6 +60,16 @@ defineProps<{ report: any }>();
         <el-empty v-else description="暂无策略版本交易贡献" :image-size="38" />
       </div>
     </div>
+    <div v-if="report?.strategy_regime_performance?.length" class="regime-performance">
+      <b>策略版本 × 市场状态表现</b>
+      <el-table :data="report.strategy_regime_performance" size="small">
+        <el-table-column label="策略版本" min-width="130"><template #default="{ row }">{{ row.strategy_id }}@{{ row.strategy_version }}</template></el-table-column>
+        <el-table-column prop="market_regime" label="市场状态" width="100" />
+        <el-table-column prop="trades" label="交易" width="65" align="right" />
+        <el-table-column label="胜率" width="75" align="right"><template #default="{ row }">{{ row.win_rate == null ? "-" : (Number(row.win_rate)*100).toFixed(1)+"%" }}</template></el-table-column>
+        <el-table-column label="已实现盈亏" width="105" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl)>=0?'up':'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
+      </el-table>
+    </div>
     <div class="hint">报告状态：{{ report?.report_state || "-" }} · 权益快照 {{ report?.equity_snapshot_count ?? 0 }} 条 · 权益覆盖率 {{ report?.equity_snapshot_coverage == null ? "-" : (Number(report.equity_snapshot_coverage) * 100).toFixed(1) + "%" }} · 权益数据质量 {{ report?.equity_data_quality || "未采集" }}。{{ report?.return_note || "收益率按配置的账户资金基数计算" }}</div>
   </el-card>
 </template>
@@ -73,6 +83,8 @@ defineProps<{ report: any }>();
 .daily-metric-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
 .daily-metric-grid span { color:var(--el-text-color-secondary); font-size:11px; }
 .daily-metric-grid b { color:var(--el-text-color-primary); font-size:17px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.regime-performance { margin-top:12px; }
+.regime-performance > b { display:block; margin-bottom:8px; font-size:13px; }
 .decision-reasons { margin-top:12px; }
 .decision-reasons > b { display:block; margin-bottom:8px; font-size:13px; }
 .daily-report-columns { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
