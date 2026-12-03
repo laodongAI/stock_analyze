@@ -7,6 +7,23 @@ import pytest
 from stock_analysis import fusion_live, fusion_paper_engine
 
 
+def _mock_daily_watchlist_gate(monkeypatch, first_code="123456"):
+    """2026-12-03 preflight 新契约适配：监控池必须恰好 10 只唯一代码，且存在
+    「当日自动选股快照」（selected_count=10、as_of=今天），否则扫描直接以
+    entry_preflight_blocked 关闭开仓。mock 两道检查放行并返回 10 只代码，
+    供调用方同步构造行情池。"""
+    from stock_analysis import paper_watchlist
+    codes = [first_code] + [f"1234{57 + i}" for i in range(9)]
+    today_iso = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    monkeypatch.setattr(paper_watchlist, "list_watchlist",
+                        lambda: {"configured": True, "codes": codes,
+                                 "latest_snapshot": {"selected_count": 10,
+                                                     "as_of": today_iso}})
+    monkeypatch.setattr(paper_watchlist, "ensure_daily_auto_watchlist",
+                        lambda: {"ok": True, "codes": codes})
+    return codes
+
+
 def _install_memory_db(monkeypatch):
     import sqlite3
     connection = sqlite3.connect(":memory:")
@@ -26,9 +43,7 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
     # 全部券在有效行情池内。用例 mock 两道闸门放行，保持原断言语义不变。
     monkeypatch.setattr(fusion_paper_engine, "growth_index_market_gate",
                         lambda **kwargs: {"available": True, "buy_environment": True, "risk_off": False})
-    from stock_analysis import paper_watchlist
-    monkeypatch.setattr(paper_watchlist, "list_watchlist",
-                        lambda: {"configured": True, "codes": ["123456"]})
+    _wl_codes = _mock_daily_watchlist_gate(monkeypatch)
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
         "strategy_id": sid, "version": ver,
         "config": {"dimensions": {"trend": ["ma20_above"]}},
@@ -67,11 +82,18 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
                                                    "close": range(100, 140)}))
     monkeypatch.setattr(fusion_paper_engine.strategy_fusion, "classify_market_regimes",
                         lambda df: pd.DataFrame({"regime": ["bull"]}))
+    # 行情池覆盖监控池全部 10 只（preflight 的 watchlist_market_pool 检查）；
+    # K线只给 123456 返回足量 bar，其余 9 只返回空 → 扫描循环自然跳过，
+    # 保持「orders_created==1」断言语义。
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
-                        lambda: pd.DataFrame({"code": ["123456"], "amount": [5_000_000], "price": [100.0]}))
+                        lambda: pd.DataFrame({"code": _wl_codes,
+                                              "amount": [5_000_000] * 10,
+                                              "price": [100.0] * 10}))
+    _bars80 = pd.DataFrame({"datetime": pd.date_range(
+        datetime.now() - timedelta(minutes=80), periods=80, freq="min")})
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline",
-                        lambda code, period: pd.DataFrame({"datetime": pd.date_range(
-                            datetime.now() - timedelta(minutes=80), periods=80, freq="min")}))
+                        lambda code, period: (_bars80 if code == "123456"
+                                              else pd.DataFrame()))
     def fake_signals(bars, config, stock_bars=None):
         signal_bars = pd.DataFrame({
             "datetime": [datetime.now() - timedelta(minutes=2)],
@@ -110,13 +132,18 @@ def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monke
     from stock_analysis import paper_methods
     paper_methods.save_methods([{
         "strategy_id": "scanner-demo", "strategy_version": 3,
-        "enabled": True, "initial_cash": 100000, "max_position_quantity": 100,
+        "method_name": "测试操盘手法", "enabled": True,
+        "initial_cash": 100_000, "max_position_quantity": 100,
+        "max_single_position_ratio": 0.2, "max_total_exposure": 0.5,
+        "max_daily_loss_ratio": 0.03,
     }])
-    from stock_analysis import paper_watchlist
-    monkeypatch.setattr(paper_watchlist, "list_watchlist",
-                        lambda: {"configured": True, "codes": ["123456"]})
+    # preflight 新契约：监控池10只+当日快照+行情池全覆盖，全部放行后
+    # 才能走到本用例要验证的「指数日线缺失 fail-closed」分支。
+    _wl_codes = _mock_daily_watchlist_gate(monkeypatch)
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
-                        lambda: pd.DataFrame({"code": ["123456"], "amount": [5_000_000], "price": [100.0]}))
+                        lambda: pd.DataFrame({"code": _wl_codes,
+                                              "amount": [5_000_000] * 10,
+                                              "price": [100.0] * 10}))
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
                         lambda code: pd.DataFrame())
     result = fusion_paper_engine.scan_approved_signals_once(datetime.now())
