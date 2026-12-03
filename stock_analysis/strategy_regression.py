@@ -155,12 +155,12 @@ def run_intraday_regression(
             if max_position_quantity else
             quantity * mark_price / max(cash + quantity * mark_price, 1e-9)
         )
-        signal_records.append({
+        signal_record = {
             "action": action, "signal_at": str(signal_at),
             "decision_at": str(decision_at), "stage": decision.get("stage"),
             "reason": str(decision.get("reason") or ""),
             "evidence": decision.get("evidence") or {},
-        })
+        }
         if action == "BUY":
             target_ratio = target_position_ratio(decision, position_ratio)
             if target_ratio <= position_ratio:
@@ -186,8 +186,9 @@ def run_intraday_regression(
             )
             if not risk_result["allowed"]:
                 risk_rejections += 1
-                signal_records[-1]["risk_rejection"] = risk_result["reason"]
-                signal_records[-1]["risk_limits"] = risk_result
+                signal_record["risk_rejection"] = risk_result["reason"]
+                signal_record["risk_limits"] = risk_result
+                signal_records.append(signal_record)
                 continue
             target_quantity = int(risk_result["target_quantity"])
             remaining_order = max(0, target_quantity - quantity)
@@ -195,6 +196,7 @@ def run_intraday_regression(
             remaining_order = quantity
         if remaining_order < lot_size:
             continue
+        signal_records.append(signal_record)
 
         any_fill = False
         expiry_at = signal_at + pd.Timedelta(minutes=order_valid_minutes)
