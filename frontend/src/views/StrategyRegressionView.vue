@@ -8,6 +8,29 @@ const strategies = ref<any[]>([]);
 const bonds = ref<any[]>([]);
 const loading = ref(false);
 const loadError = ref("");
+const compareLoading = ref(false);
+const compareResult = ref<any>(null);
+const compareCash = ref(100000);
+const maxPositions = ref(5);
+
+async function runStrategyComparison() {
+  if (compareLoading.value) return;
+  compareLoading.value = true;
+  compareResult.value = null;
+  try {
+    compareResult.value = await apiPost<any>("/api/strategy/fusion/research/compare", {
+      cash: compareCash.value, max_positions: maxPositions.value,
+      max_position_pct: 0.2, max_total_exposure: 0.95,
+    });
+    if (!compareResult.value?.runs?.length) {
+      ElMessage.warning("没有策略完成有效组合回归，请检查候选池和分钟线覆盖");
+    } else {
+      ElMessage.success("多策略横向回归完成：" + compareResult.value.runs.length + " 套策略");
+    }
+  } catch (error) {
+    ElMessage.error((error as Error).message || "多策略横向回归失败");
+  } finally { compareLoading.value = false; }
+}
 
 async function loadWorkspace() {
   loading.value = true;
@@ -61,6 +84,67 @@ onMounted(() => { void loadWorkspace(); });
       <div class="workflow-step"><b>04 检查结果</b><span>收益、回撤和逐笔原因</span></div>
     </section>
 
+    <el-card shadow="never" class="compare-card">
+      <template #header>
+        <div class="compare-head">
+          <div><b>多选股 × 多交易策略横向实验</b>
+            <p>系统自动从全市场生成候选，再由5套不同选股权重分别选出10只；每套交易策略独立使用相同初始资金、风险上限和成交成本。</p>
+          </div>
+          <el-button type="primary" :loading="compareLoading" @click="runStrategyComparison">运行5套策略对照实验</el-button>
+        </div>
+      </template>
+      <div class="compare-controls">
+        <span>每套策略初始资金</span>
+        <el-input-number v-model="compareCash" :min="10000" :max="10000000" :step="10000" />
+        <span>最大同时持仓</span>
+        <el-input-number v-model="maxPositions" :min="1" :max="10" />
+        <span class="hint">每套策略独立资金，不共享账户</span>
+      </div>
+      <el-alert type="info" :closable="false" show-icon
+        title="本实验使用同一份当前候选快照，按不同选股权重生成各自10只标的，再用相同历史分钟线和成交模型回放。当前不是历史时点动态选股，仍需补充历史股票池快照后才能消除幸存者偏差。" />
+      <template v-if="compareResult">
+        <div class="compare-meta">候选数 {{ compareResult.candidate_count }} · 完成 {{ compareResult.runs?.length || 0 }} 套 · 未完成 {{ compareResult.failures?.length || 0 }} 套</div>
+        <el-table :data="compareResult.runs || []" size="small" stripe>
+          <el-table-column prop="rank" label="排名" width="65" />
+          <el-table-column prop="strategy_name" label="选股/交易策略" min-width="160" />
+          <el-table-column label="选中转债" min-width="190">
+            <template #default="{ row }">{{ (row.selected_codes || []).join("、") }}</template>
+          </el-table-column>
+          <el-table-column label="区间收益" width="100">
+            <template #default="{ row }">
+              <b :class="Number(row.metrics?.total_return) >= 0 ? 'up' : 'down'">{{ (Number(row.metrics?.total_return || 0) * 100).toFixed(2) }}%</b>
+            </template>
+          </el-table-column>
+          <el-table-column label="最大回撤" width="100">
+            <template #default="{ row }">{{ (Number(row.metrics?.max_drawdown || 0) * 100).toFixed(2) }}%</template>
+          </el-table-column>
+          <el-table-column label="胜率" width="85">
+            <template #default="{ row }">{{ (Number(row.metrics?.win_rate || 0) * 100).toFixed(1) }}%</template>
+          </el-table-column>
+          <el-table-column label="平仓笔数" width="90">
+            <template #default="{ row }">{{ row.metrics?.closed_trades ?? 0 }}</template>
+          </el-table-column>
+          <el-table-column label="期末权益" width="110">
+            <template #default="{ row }">{{ Number(row.metrics?.final_equity || 0).toLocaleString("zh-CN", { maximumFractionDigits: 0 }) }}</template>
+          </el-table-column>
+        </el-table>
+        <el-collapse>
+          <el-collapse-item v-for="run in compareResult.runs || []" :key="run.strategy_id" :title="run.strategy_name + ' · ' + run.strategy_id + '@V' + run.strategy_version + ' · 选中 ' + (run.selected_codes || []).length + ' 只'">
+            <div class="hint">交易数 {{ run.metrics?.closed_trades ?? 0 }} · 成交模型 {{ run.metrics?.execution_model || '统一BOND_COST模型' }}</div>
+            <el-table :data="run.trades || []" size="small" max-height="220">
+              <el-table-column prop="code" label="转债" width="90" />
+              <el-table-column prop="entry_time" label="买入时间" min-width="150" />
+              <el-table-column prop="exit_time" label="卖出时间" min-width="150" />
+              <el-table-column prop="pnl" label="盈亏" width="100" />
+            </el-table>
+          </el-collapse-item>
+        </el-collapse>
+        <el-alert v-if="compareResult.caveat" type="warning" :closable="false" :title="compareResult.caveat" />
+        <el-alert v-for="failure in compareResult.failures || []" :key="failure.strategy_id" type="warning" :closable="false"
+          :title="failure.strategy_id + '：' + failure.reason" />
+      </template>
+    </el-card>
+
     <StrategyRegressionPanel :strategies="strategies" :bonds="bonds" />
 
     <el-card shadow="never" class="guide-card">
@@ -88,6 +172,12 @@ onMounted(() => { void loadWorkspace(); });
 .workflow-step span { font-size:12px; color:var(--el-text-color-secondary); }
 .workflow-step.active b { color:var(--el-color-primary); }
 .workflow-arrow { color:var(--el-text-color-placeholder); }
+.compare-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.compare-head p { margin:5px 0 0; color:var(--el-text-color-secondary); font-size:12px; }
+.compare-controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; font-size:13px; }
+.compare-meta { margin:12px 0; color:var(--el-text-color-secondary); font-size:12px; }
+.up { color:var(--el-color-success); } .down { color:var(--el-color-danger); }
+.compare-card { display:flex; flex-direction:column; gap:12px; }
 .guide-card { display:flex; flex-direction:column; gap:12px; }
 .guide-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
 .guide-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; background:var(--el-fill-color-lighter); border-radius:6px; min-width:0; }
