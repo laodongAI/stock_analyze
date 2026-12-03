@@ -217,6 +217,31 @@ def test_daily_report_uses_exchange_local_day_for_utc_events(monkeypatch):
     assert report["untraded_reasons"][0]["reason"] == "exchange day boundary"
 
 
+def test_final_daily_report_includes_selected_vs_rejected_review(monkeypatch):
+    connection = _memory_store(monkeypatch)
+    connection.execute("""
+        CREATE TABLE paper_monitor_watchlist_run (
+            run_id TEXT PRIMARY KEY, as_of TEXT, rule_version TEXT,
+            selected_count INTEGER, created_at TEXT
+        )
+    """)
+    connection.execute(
+        "INSERT INTO paper_monitor_watchlist_run VALUES (?,?,?,?,?)",
+        ("review-run", "2026-12-02T03:00:00+00:00", "score-v3", 10,
+         "2026-12-02T03:00:00+00:00"),
+    )
+    connection.commit()
+    monkeypatch.setattr(paper_watchlist, "review_watchlist_run", lambda run_id, candidate_limit=200: {
+        "run_id": run_id, "candidate_count": 30, "reviewed_count": 25,
+        "selected_average_240m_pct": 1.2, "rejected_average_240m_pct": -0.3,
+        "selected_positive_ratio": 0.7, "rejected_positive_ratio": 0.4,
+    })
+
+    report = paper_reports.generate_daily_report("2026-12-02")
+    assert report["watchlist_review"]["run_id"] == "review-run"
+    assert report["watchlist_review"]["reviewed_count"] == 25
+
+
 def test_daily_report_requires_positive_capital_base(monkeypatch):
     _memory_store(monkeypatch)
     with __import__("pytest").raises(ValueError, match="资金基数"):
