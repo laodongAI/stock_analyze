@@ -86,6 +86,10 @@ def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_
     green_bars["low"] = 300 - original["high"]
     monkeypatch.setattr(paper_watchlist.store, "load_minute_page",
                         lambda *args, **kwargs: green_bars.copy())
+    monkeypatch.setattr(
+        paper_watchlist, "macd",
+        lambda closes: pd.DataFrame({"hist": [-0.1] * len(closes)}, index=closes.index),
+    )
     weak = paper_watchlist.rank_watchlist_candidates(pd.DataFrame(rows[:1]))
     assert weak["selected"] == []
     assert any("15分钟MACD处于绿区" in reason for reason in weak["excluded"][0]["reasons"])
