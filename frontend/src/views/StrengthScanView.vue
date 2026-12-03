@@ -212,6 +212,9 @@ onMounted(async () => {
         <el-table-column prop="score" label="综合分" width="85">
           <template #default="{ row }">{{ score(row.score) }}</template>
         </el-table-column>
+        <el-table-column label="15m MACD" width="105" align="center">
+          <template #default="{ row }"><el-tag size="small" :type="row.result?.macd_zone === 'red' ? 'success' : 'danger'">{{ row.result?.macd_zone === 'red' ? '红区' : row.result?.macd_zone === 'green' ? '绿区' : '未确认' }}</el-tag></template>
+        </el-table-column>
         <el-table-column prop="data_coverage" label="数据覆盖" width="90">
           <template #default="{ row }">{{ row.data_coverage == null ? "-" : (row.data_coverage * 100).toFixed(0) + "%" }}</template>
         </el-table-column>
@@ -264,6 +267,7 @@ onMounted(async () => {
               {{ feedbackLabels[feedback.feedback_type] || feedback.feedback_type }}：{{ feedback.notes }}（{{ feedback.created_at }}）
             </div>
             <b>后续走势（不参与原评分）</b>
+            <div class="hint">15分钟MACD：{{ selectedItem.result?.macd_zone === "red" ? "红区（强势必要条件）" : selectedItem.result?.macd_zone === "green" ? "绿区（弱势排除）" : "未确认" }} · 柱体 {{ score(selectedItem.result?.macd_hist) }}</div>
             <div class="hint">当日最大有利：{{ pct(selectedItem.outcome?.same_day_max_favorable_pct) }}</div>
             <div class="hint">当日最大不利：{{ pct(selectedItem.outcome?.same_day_max_adverse_pct) }}</div>
             <div class="hint">次日收盘：{{ pct(selectedItem.outcome?.next_session?.return_pct) }}</div>
