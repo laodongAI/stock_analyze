@@ -2243,6 +2243,33 @@ def backtest_runs(limit: int = Query(default=50, ge=1, le=200)):
         return err(f"回测任务列表读取失败：{exc}", 500)
 
 
+@bp.get("/api/backtest/runs/{run_id}")
+def backtest_run_detail(run_id: int):
+    """读取单次历史实验的完整验证报告快照。"""
+    try:
+        conn = store.connect()
+        conn.executescript(_BT_RUN_SCHEMA)
+        row = conn.execute(
+            """SELECT id,ts,kind,strategy,codes,period,total_ret,max_dd,win_rate,
+                      trades,sharpe,detail_json
+               FROM backtest_run WHERE id=?""", (int(run_id),)
+        ).fetchone()
+        if not row:
+            return err("历史实验记录不存在")
+        keys = ("id", "ts", "kind", "strategy", "codes", "period",
+                "total_ret", "max_dd", "win_rate", "trades", "sharpe")
+        result = dict(zip(keys, row[:11]))
+        try:
+            result["report"] = json.loads(row[11] or "{}")
+        except (TypeError, ValueError):
+            result["report"] = {}
+            result["report_integrity"] = "invalid_json"
+        return result
+    except Exception as exc:
+        log.exception("历史实验报告读取失败 id=%s", run_id)
+        return err(f"历史实验报告读取失败：{exc}", 500)
+
+
 @bp.post("/api/strategy/fusion/regression/run")
 def run_shared_strategy_regression(body: dict = Body(...)):
     """用与实时模拟相同的策略运行时执行历史逐Bar回归。"""
