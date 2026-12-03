@@ -314,12 +314,12 @@ def record_paper_event(event: dict) -> dict:
         str(event.get("reason", "")), json.dumps(event, ensure_ascii=False, default=str),
     )
     conn = store.connect()
-    conn.execute("""INSERT INTO fusion_paper_event
+    cur = conn.execute("""INSERT OR IGNORE INTO fusion_paper_event
       (event_id,event_type,code,strategy_id,strategy_version,occurred_at,market_regime,
        signal_score,price,quantity,amount,pnl,reason,payload_json)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", values)
     conn.commit()
-    return {"event_id": event_id, "event_type": event_type, "persisted": True}
+    return {"event_id": event_id, "event_type": event_type, "persisted": bool(cur.rowcount)}
 
 
 def record_paper_no_fill(order_id: str, bar_at: str, reason: str) -> dict:
