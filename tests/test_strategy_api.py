@@ -64,3 +64,22 @@ def test_strategy_definition_routes_return_consistent_errors(monkeypatch):
 
     invalid_limit = client.get("/api/strategy/definitions/api.trade/versions?limit=0")
     assert invalid_limit.status_code == 422
+
+
+def test_strategy_lifecycle_audit_and_evidence_routes(monkeypatch):
+    client, _ = _client(monkeypatch)
+    _create_strategy()
+    evidence = repo.register_validation_evidence(
+        "api-bt-1", "api.trade", 1, "backtest", "backtest_run", "run-1",
+        {"run_id": "run-1", "metrics": {"trades": 12}},
+    )
+    assert evidence["status"] == "valid"
+
+    audit = client.get("/api/strategy/definitions/api.trade/versions/1/audit")
+    assert audit.status_code == 200
+    assert audit.json()["consistent"] is True
+
+    evidence_response = client.get("/api/strategy/definitions/api.trade/versions/1/evidence")
+    assert evidence_response.status_code == 200
+    assert evidence_response.json()["evidence"][0]["evidence_id"] == "api-bt-1"
+    assert evidence_response.json()["evidence"][0]["content_digest"]
