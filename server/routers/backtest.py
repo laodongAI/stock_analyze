@@ -1577,6 +1577,28 @@ def strategy_fusion_paper_orders(
         return err("模拟委托查询失败，详情见服务端日志", 500)
 
 
+@bp.get("/api/strategy/fusion/paper/orders/{order_id}/events")
+def strategy_fusion_paper_order_events(order_id: str):
+    try:
+        return fusion_live.list_paper_order_events(order_id)
+    except Exception:
+        log.exception("模拟委托生命周期事件查询失败")
+        return err("模拟委托生命周期事件查询失败", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/orders/{order_id}/cancel")
+def strategy_fusion_paper_order_cancel(order_id: str, body: dict = Body(default={})):
+    try:
+        return fusion_live.cancel_paper_order(
+            order_id, str(body.get("reason") or "用户取消模拟委托")
+        )
+    except ValueError as exc:
+        return err(str(exc), 400)
+    except Exception:
+        log.exception("模拟委托撤销失败")
+        return err("模拟委托撤销失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/strategy/fusion/paper/positions")
 def strategy_fusion_paper_positions(strategy_id: str | None = Query(default=None)):
     try:
