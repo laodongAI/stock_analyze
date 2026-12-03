@@ -743,6 +743,76 @@ def cancel_paper_order(order_id: str, reason: str = "用户取消模拟委托") 
         raise
 
 
+def get_paper_order_trace(order_id: str) -> dict:
+    """返回单笔模拟委托的统一追踪视图：订单、生命周期、成交、未成交、持仓和关联决策事件。"""
+    ensure_schema()
+    conn = store.connect()
+    order_row = conn.execute(
+        """SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+                  signal_at,expires_at,requested_quantity,filled_quantity,status,
+                  position_id,side,created_at,updated_at
+           FROM fusion_paper_order WHERE order_id=?""",
+        (str(order_id),),
+    ).fetchone()
+    if not order_row:
+        raise ValueError("模拟委托不存在")
+    order_fields = ("order_id","strategy_id","strategy_version","code","market_regime",
+                    "variant_key","signal_at","expires_at","requested_quantity",
+                    "filled_quantity","status","position_id","side","created_at","updated_at")
+    order = dict(zip(order_fields, order_row))
+    fills = conn.execute(
+        """SELECT fill_id,bar_at,price,quantity,fee,slippage,created_at
+           FROM fusion_paper_fill WHERE order_id=? ORDER BY rowid""",
+        (str(order_id),),
+    ).fetchall()
+    no_fills = conn.execute(
+        """SELECT no_fill_id,bar_at,reason,created_at
+           FROM fusion_paper_no_fill WHERE order_id=? ORDER BY rowid""",
+        (str(order_id),),
+    ).fetchall()
+    position = None
+    if order.get("position_id"):
+        row = conn.execute(
+            """SELECT position_id,code,entry_at,entry_price,quantity,status,
+                      exit_at,exit_price,exit_quantity,realized_pnl
+               FROM fusion_paper_position WHERE position_id=?""",
+            (order["position_id"],),
+        ).fetchone()
+        if row:
+            position = dict(zip(("position_id","code","entry_at","entry_price","quantity",
+                                 "status","exit_at","exit_price","exit_quantity","realized_pnl"), row))
+    related_rows = conn.execute(
+        """SELECT event_id,event_type,occurred_at,reason,payload_json
+           FROM fusion_paper_event
+           WHERE strategy_id=? AND strategy_version=? AND code=?
+             AND payload_json LIKE ?
+           ORDER BY occurred_at,event_id LIMIT 100""",
+        (order["strategy_id"], int(order["strategy_version"]), order["code"],
+         f"%{str(order_id)}%"),
+    ).fetchall()
+    related_events = []
+    for row in related_rows:
+        try:
+            payload = json.loads(row[4] or "{}")
+        except (TypeError, ValueError):
+            payload = {}
+        related_events.append({
+            "event_id": row[0], "event_type": row[1], "occurred_at": row[2],
+            "reason": row[3], "payload": payload,
+        })
+    return {
+        "order": order,
+        "lifecycle_events": list_paper_order_events(str(order_id))["events"],
+        "fills": [dict(zip(("fill_id","bar_at","price","quantity","fee","slippage","created_at"), row))
+                  for row in fills],
+        "no_fills": [dict(zip(("no_fill_id","bar_at","reason","created_at"), row))
+                     for row in no_fills],
+        "position": position,
+        "related_decision_events": related_events,
+        "audit_complete": bool(order and order_row),
+    }
+
+
 def list_paper_order_events(order_id: str, limit: int = 200) -> dict:
     """查询单笔模拟委托从创建、未成交、部分成交到结束的完整事件序列。"""
     ensure_schema()
