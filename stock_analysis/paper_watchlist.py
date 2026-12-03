@@ -213,6 +213,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             "premium": float(premium), "stock_code": stock_code,
             "stock_chg": float(stock_change), "return_15m": ret_5m,
             "volume_ratio_5m": volume_ratio,
+            "kdj_j_15m": round(kdj_j, 2), "kdj_rising_15m": bool(kdj_rising),
             "bar_at": str(bars.iloc[-1]["datetime"]),
             "profile_known": bool(profile),
         })
@@ -226,7 +227,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
         "excluded_count": len(excluded),
         "as_of": datetime.now(timezone.utc).isoformat(),
         "rule_version": "paper_watchlist_score_v1",
-        "reason": "按硬性风险过滤和成交活跃度、正股强度、溢价率、短线反弹及量能评分排序；建议结果需人工确认后保存",
+        "reason": "按硬性风险过滤和成交活跃度、正股强度、溢价率、短线反弹、量能及15分钟KDJ评分排序；建议结果需人工确认后保存",
     }
 
 
