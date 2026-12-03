@@ -272,7 +272,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         "decision": {"variant_key": variant_key, "risk_profile": risk_profile,
                                      "order_id": result["order_id"],
                                      "behavior": behavior_decision,
-                                     "entry_score": float(signals["score"].iloc[idx])},
+                                     "entry_score": float(behavior_decision.get("runtime", {}).get("fusion_score") or 0.0)},
                     })
             except Exception as exc:
                 stats["skipped"] += 1
