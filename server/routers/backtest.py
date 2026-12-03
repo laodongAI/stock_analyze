@@ -1656,6 +1656,151 @@ def intraday_combo_report():
         return err(str(exc))
 
 
+@bp.post("/api/strategy/fusion/paper/parity")
+def compare_historical_and_live_paper(body: dict = Body(...)):
+    """同一策略版本/转债/历史区间对比实时模拟与历史回归的信号、Bar成交、费用和已实现盈亏。"""
+    try:
+        result = run_shared_strategy_regression(body)
+        if not isinstance(result, dict) or "metrics" not in result:
+            return result
+        strategy = result.get("strategy") or {}
+        strategy_id = str(strategy.get("strategy_id") or body.get("strategy_id") or "")
+        version = int(strategy.get("strategy_version") or body.get("strategy_version") or 0)
+        code = str(body.get("code") or "")
+        start_at = pd.Timestamp(result["data_range"][0])
+        end_at = pd.Timestamp(result["data_range"][1])
+        if start_at.tzinfo is None:
+            start_at = start_at.tz_localize("Asia/Shanghai")
+        if end_at.tzinfo is None:
+            end_at = end_at.tz_localize("Asia/Shanghai")
+        start_utc, end_utc = start_at.tz_convert("UTC").isoformat(), end_at.tz_convert("UTC").isoformat()
+        conn = store.connect()
+        live_rows = conn.execute(
+            """SELECT o.side,f.bar_at,f.price,f.quantity,f.fee,f.slippage
+               FROM fusion_paper_fill f JOIN fusion_paper_order o ON o.order_id=f.order_id
+               WHERE o.strategy_id=? AND o.strategy_version=? AND o.code=?
+                 AND f.bar_at>=? AND f.bar_at<=?
+               ORDER BY f.bar_at""",
+            (strategy_id, version, code, start_utc, end_utc),
+        ).fetchall()
+        live_fills = []
+        for row in live_rows:
+            side, bar_at, price, quantity, fee, slip = row
+            reference = float(price)
+            slip = float(slip or 0)
+            effective = reference * (1 - slip if side == "SELL" else 1 + slip)
+            live_fills.append({
+                "side": side, "bar_at": bar_at, "reference_price": reference,
+                "effective_price": effective, "quantity": int(quantity),
+                "fee": float(fee or 0), "slippage": slip,
+            })
+        historical_fills = result.get("fill_records") or []
+
+        def utc_stamp(value):
+            stamp = pd.Timestamp(value)
+            if stamp.tzinfo is None:
+                stamp = stamp.tz_localize("Asia/Shanghai")
+            return stamp.tz_convert("UTC").isoformat()
+
+        live_by_key = {}
+        for item in live_fills:
+            key = (item["side"], utc_stamp(item["bar_at"]))
+            live_by_key.setdefault(key, []).append(item)
+        matched = []
+        unmatched_historical = []
+        for item in historical_fills:
+            key = (item["side"], utc_stamp(item["bar_at"]))
+            candidates = live_by_key.get(key) or []
+            if not candidates:
+                unmatched_historical.append(item)
+                continue
+            actual = candidates.pop(0)
+            matched.append({
+                "side": item["side"], "bar_at": key[1],
+                "historical_quantity": int(item["quantity"]),
+                "live_quantity": int(actual["quantity"]),
+                "quantity_equal": int(item["quantity"]) == int(actual["quantity"]),
+                "historical_price": float(item["effective_price"]),
+                "live_price": float(actual["effective_price"]),
+                "price_diff": round(float(actual["effective_price"]) - float(item["effective_price"]), 6),
+                "historical_fee": float(item["fee"]), "live_fee": float(actual["fee"]),
+                "fee_diff": round(float(actual["fee"]) - float(item["fee"]), 6),
+            })
+        unmatched_live = [item for values in live_by_key.values() for item in values]
+        live_exit = conn.execute(
+            """SELECT COALESCE(SUM(pnl),0),COUNT(*) FROM fusion_paper_event
+               WHERE strategy_id=? AND strategy_version=? AND code=? AND event_type='exit'
+                 AND occurred_at>=? AND occurred_at<=?""",
+            (strategy_id, version, code, start_utc, end_utc),
+        ).fetchone()
+        live_realized = float(live_exit[0] or 0)
+        historical_realized = sum(float(item.get("pnl") or 0) for item in result.get("trades") or [])
+        historical_fees = sum(float(item.get("fee") or 0) for item in historical_fills)
+        live_fees = sum(float(item.get("fee") or 0) for item in live_fills)
+        historical_quantity = sum(int(item.get("quantity") or 0) for item in historical_fills)
+        live_quantity = sum(int(item.get("quantity") or 0) for item in live_fills)
+        live_signal_rows = conn.execute(
+            """SELECT occurred_at,payload_json FROM fusion_paper_event
+               WHERE strategy_id=? AND strategy_version=? AND code=? AND event_type='signal'
+                 AND occurred_at>=? AND occurred_at<=? ORDER BY occurred_at""",
+            (strategy_id, version, code, start_utc, end_utc),
+        ).fetchall()
+        live_signal_times = {utc_stamp(row[0]) for row in live_signal_rows}
+        historical_buy_signals = {
+            utc_stamp(item["signal_at"]) for item in result.get("signal_records", [])
+            if item.get("action") == "BUY"
+        }
+        matched_signals = sorted(live_signal_times & historical_buy_signals)
+        has_live_samples = bool(live_fills or live_signal_rows)
+        fill_parity = (
+            len(matched) == len(historical_fills) == len(live_fills)
+            and not unmatched_historical and not unmatched_live
+            and all(item["quantity_equal"] and abs(item["price_diff"]) < 1e-6
+                    and abs(item["fee_diff"]) < 0.01 for item in matched)
+        )
+        status = "no_live_samples" if not has_live_samples else (
+            "matched" if fill_parity and live_signal_times == historical_buy_signals
+            and abs(live_realized - historical_realized) < 0.01 else "divergent"
+        )
+        return {
+            "status": status, "strategy_id": strategy_id,
+            "strategy_version": version, "code": code,
+            "data_range": result["data_range"],
+            "live": {
+                "signal_count": len(live_signal_rows), "fill_count": len(live_fills),
+                "filled_quantity": live_quantity, "fees": round(live_fees, 4),
+                "realized_pnl": round(live_realized, 4), "closed_exit_events": int(live_exit[1]),
+            },
+            "historical": {
+                "signal_count": len(historical_buy_signals), "fill_count": len(historical_fills),
+                "filled_quantity": historical_quantity, "fees": round(historical_fees, 4),
+                "realized_pnl": round(historical_realized, 4),
+                "final_equity": result["metrics"].get("final_equity"),
+            },
+            "comparison": {
+                "matched_signal_count": len(matched_signals),
+                "matched_fill_count": len(matched),
+                "unmatched_historical_fill_count": len(unmatched_historical),
+                "unmatched_live_fill_count": len(unmatched_live),
+                "fee_diff": round(live_fees - historical_fees, 4),
+                "realized_pnl_diff": round(live_realized - historical_realized, 4),
+                "fills": matched[:100],
+            },
+            "execution_model": result.get("execution_model"),
+            "notes": [
+                "匹配键为委托方向和成交Bar时间；价格、数量、费用逐笔比较。",
+                "只有相同策略ID/版本、债券和历史区间内的实时模拟成交才参与比较。",
+                "实时模拟若在不同时间运行、使用不同策略批准状态或不同行情版本，差异不等于运行时算法错误。",
+                "no_live_samples表示该区间没有可比实时样本，不代表策略通过一致性验收。",
+            ],
+        }
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("历史/实时模拟一致性比较失败")
+        return err(f"历史/实时模拟一致性比较失败：{exc}", 500)
+
+
 @bp.get("/api/strategy/loop/overview")
 def strategy_loop_overview():
     """策略闭环驾驶舱聚合（选债→交易→模拟验证→实盘门禁，一屏总览）。
