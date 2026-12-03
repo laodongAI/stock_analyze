@@ -468,6 +468,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-table-column label="初始资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.initial_cash) }}</template></el-table-column>
         <el-table-column label="可用资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.available_cash) }}</template></el-table-column>
         <el-table-column label="委托预留" width="105" align="right"><template #default="{ row }">{{ fmt(row.reserved_cash) }}</template></el-table-column>
+        <el-table-column label="预留敞口" width="105" align="right"><template #default="{ row }">{{ fmt(row.reserved_exposure) }}</template></el-table-column>
         <el-table-column label="持仓市值" width="105" align="right"><template #default="{ row }">{{ fmt(row.market_value) }}</template></el-table-column>
         <el-table-column label="总权益" width="105" align="right"><template #default="{ row }">{{ fmt(row.equity) }}</template></el-table-column>
         <el-table-column label="已实现盈亏" width="110" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
