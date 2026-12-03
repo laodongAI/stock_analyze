@@ -900,8 +900,8 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
     for row in rows:
         item = dict(zip(fields, row))
         total_quantity = max(0, int(item["quantity"] or 0))
-        exited_quantity = max(0, int(item["exit_quantity"] or 0))
-        remaining_quantity = max(0, total_quantity-exited_quantity)
+        # position.quantity 是当前剩余数量；exit_quantity 是历史累计退出量。
+        remaining_quantity = total_quantity
         item["remaining_quantity"] = remaining_quantity
         item.update({"last_price": None, "unrealized_pnl": None,
                      "unrealized_return_pct": None, "quote_at": None,
@@ -919,10 +919,7 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
                         age_minutes = max(0.0, (now_local - stamp.to_pydatetime()).total_seconds() / 60)
                         quantity = remaining_quantity
                         cost = float(item["entry_price"])
-                        entry_fee_remaining = (
-                            float(item["entry_fee"] or 0) * quantity / total_quantity
-                            if total_quantity > 0 else 0.0
-                        )
+                        entry_fee_remaining = float(item["entry_fee"] or 0)
                         unrealized_pnl = (price-cost)*quantity-entry_fee_remaining
                         cost_basis = cost*quantity+entry_fee_remaining
                         item.update({
@@ -1104,7 +1101,8 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
            FROM fusion_paper_order WHERE position_id=? AND side='SELL' AND status='pending'""",
         (position_id,),
     ).fetchone()[0]
-    remaining_position = max(0, int(open_quantity) - int(exited_quantity or 0))
+    # position.quantity 在部分退出时已被更新为剩余数量；exit_quantity 仅作累计审计，不可再次扣减。
+    remaining_position = max(0, int(open_quantity))
     available_to_reserve = remaining_position - int(pending_sell or 0)
     qty = int(available_to_reserve if quantity is None else quantity)
     if qty < 10 or qty % 10 or qty > available_to_reserve:
