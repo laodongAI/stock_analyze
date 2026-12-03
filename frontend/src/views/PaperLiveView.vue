@@ -64,10 +64,13 @@ const openPositions = computed(() => positions.value.filter(p =>
   p.status === "open" || (p.status == null && Number(p.quantity || 0) > 0)));
 const closedPositions = computed(() => positions.value.filter(p => p.status === "closed"));
 const activeOrders = computed(() => orders.value.filter(o => ["pending", "partial", "partially_filled"].includes(String(o.status).toLowerCase())));
-const realizedPnl = computed(() => Number(summary.value?.pnl_by_event?.exit || 0));
-const entryCount = computed(() => Number(summary.value?.counts?.entry || 0) +
-  Number(summary.value?.counts?.open || 0));
-const exitCount = computed(() => Number(summary.value?.counts?.exit || 0));
+const todayStats = computed(() => summary.value?.today || {});
+const realizedPnl = computed(() => Number(todayStats.value?.realized_pnl ?? summary.value?.pnl_by_event?.exit ?? 0));
+const entryCount = computed(() => Number(todayStats.value?.entries ?? (
+  Number(summary.value?.counts?.entry || 0) + Number(summary.value?.counts?.open || 0))));
+const exitCount = computed(() => Number(todayStats.value?.exits ?? summary.value?.counts?.exit ?? 0));
+const floatingPnl = computed(() => openPositions.value.reduce(
+  (total, position) => total + Number(position.unrealized_pnl || 0), 0));
 const startupChecks = computed(() => {
   const codes = new Set(bondOptions.value.map(item => String(item.code)));
   const gate = engine.value?.growth_index_gate;
@@ -472,17 +475,24 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 
     <div class="metric-grid">
       <el-card shadow="never" class="metric">
-        <span class="metric-label">模拟开仓次数</span><strong>{{ entryCount }}</strong>
+        <span class="metric-label">今日策略信号</span><strong>{{ todayStats.signals ?? summary?.counts?.signal ?? 0 }}</strong>
       </el-card>
       <el-card shadow="never" class="metric">
-        <span class="metric-label">已平仓次数</span><strong>{{ exitCount }}</strong>
+        <span class="metric-label">今日模拟成交</span><strong>{{ todayStats.fills ?? 0 }}</strong>
+      </el-card>
+      <el-card shadow="never" class="metric">
+        <span class="metric-label">今日风控拦截</span><strong>{{ todayStats.risk_rejects ?? summary?.counts?.risk_reject ?? 0 }}</strong>
       </el-card>
       <el-card shadow="never" class="metric">
         <span class="metric-label">当前模拟持仓</span><strong>{{ openPositions.length }}</strong>
       </el-card>
       <el-card shadow="never" class="metric">
-        <span class="metric-label">已实现盈亏（事件口径）</span>
+        <span class="metric-label">今日已实现盈亏</span>
         <strong :class="realizedPnl >= 0 ? 'up' : 'down'">{{ fmt(realizedPnl) }}</strong>
+      </el-card>
+      <el-card shadow="never" class="metric">
+        <span class="metric-label">当前持仓浮动盈亏</span>
+        <strong :class="floatingPnl >= 0 ? 'up' : 'down'">{{ fmt(floatingPnl) }}</strong>
       </el-card>
     </div>
 
