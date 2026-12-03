@@ -60,6 +60,17 @@ defineProps<{ report: any }>();
         <el-empty v-else description="暂无策略版本交易贡献" :image-size="38" />
       </div>
     </div>
+    <div v-if="report?.watchlist_review" class="watchlist-review-summary">
+      <b>当日智能选债复盘</b>
+      <div class="review-summary-grid">
+        <div><span>复盘样本</span><strong>{{ report.watchlist_review.reviewed_count }}/{{ report.watchlist_review.candidate_count }}</strong></div>
+        <div><span>入选平均4小时收益</span><strong>{{ report.watchlist_review.selected_average_240m_pct == null ? "-" : fmt(report.watchlist_review.selected_average_240m_pct) + "%" }}</strong></div>
+        <div><span>落选平均4小时收益</span><strong>{{ report.watchlist_review.rejected_average_240m_pct == null ? "-" : fmt(report.watchlist_review.rejected_average_240m_pct) + "%" }}</strong></div>
+        <div><span>入选正收益比例</span><strong>{{ report.watchlist_review.selected_positive_ratio == null ? "-" : fmt(report.watchlist_review.selected_positive_ratio * 100) + "%" }}</strong></div>
+        <div><span>落选正收益比例</span><strong>{{ report.watchlist_review.rejected_positive_ratio == null ? "-" : fmt(report.watchlist_review.rejected_positive_ratio * 100) + "%" }}</strong></div>
+      </div>
+      <div class="hint">按选债快照价格与快照后15分钟Bar计算；样本不足或数据缺失时不推测收益。</div>
+    </div>
     <div v-if="report?.strategy_regime_performance?.length" class="regime-performance">
       <b>策略版本 × 市场状态表现</b>
       <el-table :data="report.strategy_regime_performance" size="small">
@@ -75,6 +86,14 @@ defineProps<{ report: any }>();
 </template>
 
 <style scoped>
+.watchlist-review-summary { margin-top:12px; }
+.watchlist-review-summary > b { display:block; margin-bottom:8px; font-size:13px; }
+.review-summary-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }
+.review-summary-grid > div { display:flex; flex-direction:column; gap:4px; padding:8px; border-radius:6px; background:var(--el-fill-color-lighter); min-width:0; }
+.review-summary-grid span { color:var(--el-text-color-secondary); font-size:11px; }
+.review-summary-grid strong { font-size:14px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+@media (max-width:760px) { .review-summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
 .card-title, .head-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .hint { color:var(--el-text-color-secondary); font-size:12px; }
 .up { color:var(--el-color-danger); }
