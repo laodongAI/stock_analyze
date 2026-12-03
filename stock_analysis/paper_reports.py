@@ -42,6 +42,28 @@ def generate_daily_report(report_date: str | date | None = None,
     losses = sum(1 for row in exits if float(row[7]) < 0)
     gross_profit = sum(float(row[7]) for row in exits if float(row[7]) > 0)
     gross_loss = abs(sum(float(row[7]) for row in exits if float(row[7]) < 0))
+    winning_pnls = [float(row[7]) for row in exits if float(row[7]) > 0]
+    losing_pnls = [float(row[7]) for row in exits if float(row[7]) < 0]
+    cumulative_pnl = 0.0
+    peak_pnl = 0.0
+    max_realized_drawdown = 0.0
+    for row in exits:
+        cumulative_pnl += float(row[7])
+        peak_pnl = max(peak_pnl, cumulative_pnl)
+        max_realized_drawdown = max(max_realized_drawdown, peak_pnl - cumulative_pnl)
+
+    fill_costs = conn.execute(
+        """SELECT f.price,f.quantity,f.fee,f.slippage
+           FROM fusion_paper_fill f
+           JOIN fusion_paper_order o ON o.order_id=f.order_id
+           WHERE substr(f.bar_at,1,10)=?""",
+        (day_text,),
+    ).fetchall()
+    total_fees = sum(float(row[2] or 0) for row in fill_costs)
+    estimated_slippage_cost = sum(
+        abs(float(row[0]) * int(row[1]) * float(row[3] or 0))
+        for row in fill_costs
+    )
     by_bond: dict[str, float] = {}
     by_strategy: dict[str, dict[str, Any]] = {}
     for row in exits:
@@ -99,6 +121,15 @@ def generate_daily_report(report_date: str | date | None = None,
         "win_rate": round(wins / len(exits), 4) if exits else None,
         "avg_trade_pnl": round(realized / len(exits), 4) if exits else None,
         "profit_loss_ratio": round(gross_profit / gross_loss, 4) if gross_loss > 0 else None,
+        "average_win": round(sum(winning_pnls) / len(winning_pnls), 4) if winning_pnls else None,
+        "average_loss": round(sum(losing_pnls) / len(losing_pnls), 4) if losing_pnls else None,
+        "realized_intraday_max_drawdown": round(max_realized_drawdown, 4),
+        "realized_intraday_max_drawdown_pct": (
+            round(max_realized_drawdown / capital * 100, 4) if capital else None
+        ),
+        "fees_total": round(total_fees, 4),
+        "estimated_slippage_cost": round(estimated_slippage_cost, 4),
+        "fill_count": len(fill_costs),
         "realized_pnl": round(realized, 4),
         "unrealized_pnl": round(unrealized, 4) if unrealized is not None else None,
         "unrealized_complete": unrealized is not None,
