@@ -201,8 +201,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                     continue
                 open_position = conn.execute(
                     """SELECT position_id,quantity,strategy_version FROM fusion_paper_position
-                       WHERE strategy_id=? AND code=? AND status='open' LIMIT 1""",
-                    (strategy_id, code),
+                       WHERE strategy_id=? AND strategy_version=? AND code=? AND status='open' LIMIT 1""",
+                    (strategy_id, int(version), code),
                 ).fetchone()
                 if open_position and int(open_position[2]) != int(version):
                     # 不同策略版本不能共用同一持仓，避免版本归属和绩效统计混淆。
