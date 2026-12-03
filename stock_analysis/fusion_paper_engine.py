@@ -298,6 +298,11 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         "market_regime": current_regime,
                         "price": current_price, "reason": risk_result["reason"],
                         "decision": {"account_id": account_id, "risk": risk_result,
+                                     "risk_config": {"stop_loss_pct": stop_loss_pct,
+                                         "max_single_position_ratio": max_single_ratio,
+                                         "max_total_exposure": max_total_exposure,
+                                         "max_daily_loss_ratio": max_daily_loss_ratio,
+                                         "max_trade_risk_ratio": max_trade_risk_ratio},
                                      "behavior": behavior_decision},
                     })
                     continue
@@ -333,6 +338,11 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         "decision": {"variant_key": variant_key, "risk_profile": risk_profile,
                                      "account_id": account_id,
                                      "risk": risk_result,
+                                     "risk_config": {"stop_loss_pct": stop_loss_pct,
+                                         "max_single_position_ratio": max_single_ratio,
+                                         "max_total_exposure": max_total_exposure,
+                                         "max_daily_loss_ratio": max_daily_loss_ratio,
+                                         "max_trade_risk_ratio": max_trade_risk_ratio},
                                      "order_id": result["order_id"],
                                      "behavior": behavior_decision,
                                      "entry_score": float(behavior_decision.get("runtime", {}).get("fusion_score") or 0.0)},
