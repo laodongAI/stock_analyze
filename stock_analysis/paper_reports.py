@@ -188,7 +188,8 @@ def generate_daily_report(report_date: str | date | None = None,
             expected_accounts = 0
         if expected_accounts <= 0:
             expected_accounts = max((len(item["accounts"]) for item in grouped.values()), default=0)
-        latest_observed = max((len(item["accounts"]) for item in grouped.values()), default=0)
+        latest_stamp = max(grouped) if grouped else None
+        latest_observed = len(grouped[latest_stamp]["accounts"]) if latest_stamp else 0
         equity_coverage = round(min(1.0, latest_observed / expected_accounts), 4) if expected_accounts else 0.0
         # 仅使用同一采样时点覆盖全部策略模拟账户的完整组合快照，避免缺失行情账户被当作零市值。
         complete_points = [
