@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from . import fusion_live, store
+from .paper_execution import calculate_risk_limited_target_quantity
 
 
 def ensure_schema() -> None:
@@ -240,12 +241,6 @@ def evaluate_entry_capacity(
     if stop_loss_pct is None:
         return {"allowed": False, "target_quantity": int(current_quantity),
                 "reason": "策略未配置止损比例，无法计算单笔2%风险预算"}
-    stop = float(stop_loss_pct)
-    if 1 < stop <= 50:
-        stop /= 100.0
-    if not 0 < stop <= 0.5:
-        return {"allowed": False, "target_quantity": int(current_quantity),
-                "reason": "策略止损比例无效，无法计算单笔风险"}
     today = store._exchange_local_datetime().date().isoformat()
     daily_pnl = store.connect().execute(
         """SELECT COALESCE(SUM(pnl),0) FROM fusion_paper_event
@@ -253,44 +248,15 @@ def evaluate_entry_capacity(
              AND substr(occurred_at,1,10)=?""",
         (strategy_id, int(version), today),
     ).fetchone()[0]
-    daily_loss_ratio = min(0.0, float(daily_pnl or 0)) / float(account["initial_cash"])
-    if daily_loss_ratio <= -float(max_daily_loss_ratio):
-        return {"allowed": False, "target_quantity": int(current_quantity),
-                "reason": f"当日已实现亏损达到账户资金{abs(daily_loss_ratio)*100:.2f}%，触发日亏损保护"}
-    position = next((item for item in account.get("positions", [])
-                     if str(item.get("code")) == str(code)), None)
-    total_market_value = float(account["market_value"]) + float(account.get("reserved_exposure") or 0)
-    total_capacity = max(0.0, equity * float(max_total_exposure) - total_market_value)
-    max_total_target = int(
-        (int(current_quantity) + total_capacity / float(price)) // 10
-    ) * 10
-    available_cash = float(account.get("available_cash") or 0)
-    cash_capacity_quantity = int(available_cash / float(price) // 10) * 10
-    max_cash_target = int(current_quantity) + cash_capacity_quantity
-    max_single_target = int(
-        (equity * float(max_single_position_ratio) / float(price)) // 10
-    ) * 10
-    max_risk_target = int(
-        (equity * float(max_trade_risk_ratio) / (float(price) * stop)) // 10
-    ) * 10
-    allowed_target = min(int(requested_target_quantity), max_total_target,
-                         max_single_target, max_risk_target, max_cash_target)
-    if allowed_target <= int(current_quantity):
-        return {"allowed": False, "target_quantity": int(current_quantity),
-                "reason": "单券仓位、总仓位或单笔2%风险预算已达到上限",
-                "daily_loss_ratio": daily_loss_ratio,
-                "max_total_target": max_total_target,
-                "max_single_target": max_single_target,
-                "max_risk_target": max_risk_target,
-                "max_cash_target": max_cash_target}
-    return {
-        "allowed": True, "target_quantity": allowed_target,
-        "reason": "账户风险预算校验通过",
-        "daily_loss_ratio": daily_loss_ratio,
-        "max_total_target": max_total_target,
-        "max_single_target": max_single_target,
-        "max_risk_target": max_risk_target,
-    }
+    return calculate_risk_limited_target_quantity(
+        requested_target_quantity, current_quantity, float(price), equity,
+        float(account["market_value"]), float(stop_loss_pct),
+        float(daily_pnl or 0), float(account["initial_cash"]),
+        max_single_position_ratio=float(max_single_position_ratio),
+        max_total_exposure=float(max_total_exposure),
+        max_daily_loss_ratio=float(max_daily_loss_ratio),
+        max_trade_risk_ratio=float(max_trade_risk_ratio), lot_size=10,
+    )
 
 
 def list_accounts() -> dict[str, Any]:
