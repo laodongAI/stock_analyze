@@ -887,6 +887,11 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-descriptions-item label="策略版本">{{ orderTrace.order?.strategy_id }}@{{ orderTrace.order?.strategy_version }}</el-descriptions-item>
         <el-descriptions-item label="市场状态">{{ orderTrace.order?.market_regime }}</el-descriptions-item>
       </el-descriptions>
+      <el-alert :type="orderTrace.audit_complete ? 'success' : 'warning'" :closable="false"
+        :title="orderTrace.audit_complete ? '审计链路完整' : '审计链路存在缺项'" />
+      <div class="hint">创建事件 {{ orderTrace.audit_checks?.created_event_present ? "已记录" : "缺失" }} ·
+        成交数量核对 {{ orderTrace.audit_checks?.fill_quantity_matches ? "一致" : "不一致" }} ·
+        持仓关联 {{ orderTrace.audit_checks?.position_linked ? "正常" : "缺失" }}</div>
       <h4>订单生命周期</h4>
       <el-timeline>
         <el-timeline-item v-for="event in orderTrace.lifecycle_events || []" :key="event.event_id"
@@ -906,6 +911,12 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <el-table :data="orderTrace.no_fills || []" size="small">
         <el-table-column prop="bar_at" label="Bar" min-width="150" />
         <el-table-column prop="reason" label="原因" min-width="180" />
+      </el-table>
+      <h4>关联决策事件（{{ orderTrace.related_decision_events?.length || 0 }}）</h4>
+      <el-table :data="orderTrace.related_decision_events || []" size="small">
+        <el-table-column prop="event_type" label="类型" width="85" />
+        <el-table-column prop="occurred_at" label="时间" min-width="145" />
+        <el-table-column prop="reason" label="原因" min-width="160" />
       </el-table>
       <h4>关联持仓</h4>
       <pre class="preflight-evidence">{{ JSON.stringify(orderTrace.position || {}, null, 2) }}</pre>
