@@ -205,7 +205,7 @@ def ensure_daily_auto_watchlist(spot=None, force: bool = False) -> dict:
     saved = replace_watchlist(
         selected, snapshot_items,
         rule_version=str(result.get("rule_version") or "paper_watchlist_auto_v1"),
-        as_of=str(result.get("as_of") or datetime.now(timezone.utc).isoformat()),
+        as_of=store._exchange_local_datetime().isoformat(),
     )
     return {"updated": True, "automatic": True, "watchlist": saved,
             "selection": result, "reason": "已按当日行情自动更新10只监控标的"}
