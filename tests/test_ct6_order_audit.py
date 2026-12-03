@@ -22,6 +22,8 @@ def isolate_legacy_order_tests_from_lifecycle_data(monkeypatch):
         lambda code: {"block_buy": False, "block_sell": False, "blockers": [],
                       "status": "clear", "event_feed_complete": True},
     )
+    # 订单审计用例验证客户端/风控顺序；开盘观察期行为由专门的时间测试覆盖。
+    monkeypatch.setattr(store, "in_opening_window", lambda now=None: False)
 
 
 def _last_audit(mgr):
