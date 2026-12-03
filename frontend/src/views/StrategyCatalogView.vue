@@ -120,7 +120,7 @@ async function createPaperRun() {
     creatingRun.value = false;
   }
 }
-\nfunction capabilityText(item: StrategyCatalogItem): string {
+function capabilityText(item: StrategyCatalogItem): string {
   const caps = item.capabilities || {};
   const names = [];
   if (caps.backtest) names.push("回测");
