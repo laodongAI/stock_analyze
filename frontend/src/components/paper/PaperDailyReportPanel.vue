@@ -22,6 +22,9 @@ defineProps<{ report: any }>();
       <div><span>盈亏比</span><b>{{ report?.profit_loss_ratio == null ? "-" : fmt(report.profit_loss_ratio) }}</b></div>
       <div><span>已实现收益率</span><b>{{ report?.realized_return_pct == null ? "未配置资金基数" : fmt(report.realized_return_pct) + "%" }}</b></div>
       <div><span>已实现回撤（非权益回撤）</span><b>{{ report?.realized_intraday_max_drawdown == null ? "-" : fmt(report.realized_intraday_max_drawdown) }}</b></div>
+      <div><span>账户权益收益率（累计）</span><b>{{ report?.account_equity_return_pct == null ? "快照积累中" : fmt(report.account_equity_return_pct) + "%" }}</b></div>
+      <div><span>账户权益最大回撤</span><b>{{ report?.account_max_drawdown == null ? "快照积累中" : fmt(report.account_max_drawdown) }}</b></div>
+      <div><span>账户权益最大回撤率</span><b>{{ report?.account_max_drawdown_pct == null ? "-" : fmt(report.account_max_drawdown_pct) + "%" }}</b></div>
       <div><span>成交手续费</span><b>{{ fmt(report?.fees_total) }}</b></div>
       <div><span>估算滑点成本</span><b>{{ fmt(report?.estimated_slippage_cost) }}</b></div>
       <div><span>成交笔数</span><b>{{ report?.fill_count ?? 0 }} 笔</b></div>
@@ -46,7 +49,7 @@ defineProps<{ report: any }>();
         <el-empty v-else description="暂无策略版本交易贡献" :image-size="38" />
       </div>
     </div>
-    <div class="hint">报告状态：{{ report?.report_state || "-" }} · 未实现盈亏完整性：{{ report?.data_quality === "no_open_positions" ? "无未平仓持仓" : report?.unrealized_complete ? "完整" : "不完整" }} · 过期持仓行情 {{ report?.stale_open_quotes ?? 0 }} 个。{{ report?.return_note || "收益率按配置的账户资金基数计算" }}</div>
+    <div class="hint">报告状态：{{ report?.report_state || "-" }} · 权益快照 {{ report?.equity_snapshot_count ?? 0 }} 条 · 权益覆盖率 {{ report?.equity_snapshot_coverage == null ? "-" : (Number(report.equity_snapshot_coverage) * 100).toFixed(1) + "%" }} · 权益数据质量 {{ report?.equity_data_quality || "未采集" }}。{{ report?.return_note || "收益率按配置的账户资金基数计算" }}</div>
   </el-card>
 </template>
 
