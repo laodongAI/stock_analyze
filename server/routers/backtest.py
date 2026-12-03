@@ -820,6 +820,30 @@ def strategy_definition_evidence(strategy_id: str, version: int):
         return err(str(exc))
 
 
+@bp.post("/api/strategy/definitions/{strategy_id}/versions/{version}/paper-runs")
+def create_strategy_paper_run(strategy_id: str, version: int, body: dict = Body(...)):
+    """为固定版本组合创建独立模拟账户和待配置运行实例；不启动自动交易。"""
+    from stock_analysis import strategy_repository
+    try:
+        return strategy_repository.create_paper_run_instance(
+            strategy_id, version, body.get("initial_cash", 100000),
+            created_by=str(body.get("created_by") or "operator"),
+        )
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+
+
+@bp.get("/api/strategy/definitions/{strategy_id}/paper-runs")
+def list_strategy_paper_runs(strategy_id: str):
+    """读取该组合的模拟运行实例与独立账户摘要。"""
+    from stock_analysis import strategy_repository
+    try:
+        return {"strategy_id": strategy_id,
+                "instances": strategy_repository.list_paper_run_instances(strategy_id)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
 @bp.get("/api/strategy/fusion/definitions")
 def strategy_fusion_definitions():
     """列出每个融合策略的最新版本。"""
