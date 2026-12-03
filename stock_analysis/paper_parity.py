@@ -40,7 +40,7 @@ def _aggregate(rows: list[dict[str, Any]], *, live: bool) -> dict:
 
 def compare_fill_records(historical_fills: list[dict[str, Any]],
                          live_fills: list[dict[str, Any]], *,
-                         price_tolerance: float = 0.01,
+                         price_tolerance: float = 1e-6,
                          fee_tolerance: float = 0.01) -> dict[str, Any]:
     """按信号、方向、成交Bar比较数量/有效价格/费用；缺少任一侧样本不判定通过。"""
     if not historical_fills or not live_fills:
