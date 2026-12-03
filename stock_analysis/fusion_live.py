@@ -11,6 +11,7 @@ import hashlib
 import math
 import sqlite3
 import uuid
+import pandas as pd
 from datetime import datetime, timezone
 from typing import Any
 
