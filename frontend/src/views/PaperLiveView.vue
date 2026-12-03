@@ -15,6 +15,8 @@ type PaperPosition = {
   strategy_id?: string; strategy_version?: number; market_regime?: string;
   last_price?: number | null; unrealized_pnl?: number | null; unrealized_return_pct?: number | null;
   quote_stale?: boolean; quote_at?: string | null;
+  stop_loss_price?: number | null; take_profit_price?: number | null;
+  risk_level?: string; risk_message?: string;
 };
 type PaperOrder = { order_id: string; code: string; side: string; status: string; requested_quantity: number; filled_quantity: number; signal_at?: string; expires_at?: string; strategy_id?: string; };
 type PaperEvent = {
@@ -80,11 +82,18 @@ function positionStopLossPct(position: PaperPosition): number | null {
   return Number.isFinite(value) && value > 0 && value <= 0.5 ? value : null;
 }
 function positionStopLossPrice(position: PaperPosition): number | null {
+  if (position.stop_loss_price != null) return Number(position.stop_loss_price);
   const pct = positionStopLossPct(position);
   const entry = Number(position.entry_price);
   return pct == null || !Number.isFinite(entry) || entry <= 0 ? null : entry * (1 - pct);
 }
 function positionRiskLabel(position: PaperPosition): string {
+  const backendLabels: Record<string, string> = {
+    normal: "正常", near_stop: "接近止损线", stop_triggered: "达到止损线",
+    take_profit_triggered: "达到止盈线", quote_unavailable: "行情不可用",
+    risk_config_unavailable: "风险配置缺失",
+  };
+  if (position.risk_level) return backendLabels[position.risk_level] || position.risk_level;
   if (position.quote_stale || position.last_price == null) return "行情不可用";
   const stopPct = positionStopLossPct(position);
   const pnlPct = Number(position.unrealized_return_pct);
@@ -93,23 +102,6 @@ function positionRiskLabel(position: PaperPosition): string {
   if (pnlPct <= -stopPct * 75) return "接近止损线";
   return "正常";
 }
-const startupChecks = computed<Array<{ label: string; passed: boolean; blocking: boolean; reason: string; evidence?: any }>>(() => {
-  const preflight = engine.value?.preflight;
-  if (!Array.isArray(preflight?.checks)) {
-    return [{ label: "后端统一启动检查", passed: false, blocking: true,
-      reason: "尚未取得后端准入结果，按失败关闭处理" }];
-  }
-  return preflight.checks.map((item: any) => ({
-    label: String(item.label || item.key || "未命名检查"),
-    passed: item.passed === true,
-    blocking: item.blocking_for_entry === true,
-    reason: String(item.reason || ""),
-    evidence: item.evidence || {},
-  }));
-});
-const canStartEngine = computed(() => engine.value?.preflight?.engine_can_run === true);
-const entryAllowed = computed(() => engine.value?.preflight?.entry_allowed === true);
-
 
 function normalizePositions(payload: any): PaperPosition[] {
   // 后端 list_paper_positions 返回 { positions: [...] }，兼容历史数组响应。
