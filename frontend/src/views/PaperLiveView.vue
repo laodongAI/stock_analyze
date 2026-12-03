@@ -451,11 +451,13 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-table-column prop="account_name" label="账户/操盘手法" min-width="150" />
         <el-table-column label="初始资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.initial_cash) }}</template></el-table-column>
         <el-table-column label="可用资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.available_cash) }}</template></el-table-column>
+        <el-table-column label="委托预留" width="105" align="right"><template #default="{ row }">{{ fmt(row.reserved_cash) }}</template></el-table-column>
         <el-table-column label="持仓市值" width="105" align="right"><template #default="{ row }">{{ fmt(row.market_value) }}</template></el-table-column>
         <el-table-column label="总权益" width="105" align="right"><template #default="{ row }">{{ fmt(row.equity) }}</template></el-table-column>
         <el-table-column label="已实现盈亏" width="110" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
         <el-table-column label="浮动盈亏" width="105" align="right"><template #default="{ row }">{{ row.unrealized_pnl == null ? "-" : fmt(row.unrealized_pnl) }}</template></el-table-column>
-        <el-table-column label="行情风险" width="95"><template #default="{ row }"><el-tag size="small" :type="row.stale_quote_count ? 'warning' : 'success'">{{ row.stale_quote_count }}个过期</el-tag></template></el-table-column>
+        <el-table-column label="待成交买单" width="95" align="right"><template #default="{ row }">{{ row.pending_buy_orders || 0 }}</template></el-table-column>
+        <el-table-column label="行情风险" width="95"><template #default="{ row }"><el-tag size="small" :type="row.stale_quote_count ? 'warning' : 'success'">{{ row.stale_quote_count }}个过期/缺失</el-tag></template></el-table-column>
       </el-table>
       <el-empty v-else description="配置操盘手法后将建立独立虚拟账户" :image-size="38" />
     </el-card>
