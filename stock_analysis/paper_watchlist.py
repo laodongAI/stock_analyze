@@ -247,28 +247,72 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
                              "reasons": ["完整15分钟Bar不足35根，无法可靠确认MACD红绿区"]})
             continue
         macd_frame = macd(pd.to_numeric(bars_15m["close"], errors="coerce").dropna())
-        macd_hist_15m = float(macd_frame["hist"].iloc[-1])
+        hist_15m = pd.to_numeric(macd_frame["hist"], errors="coerce").dropna()
+        macd_hist_15m = float(hist_15m.iloc[-1])
+        hist_delta_15m = (float(hist_15m.iloc[-1] - hist_15m.iloc[-2])
+                          if len(hist_15m) >= 2 else 0.0)
+        hist_acceleration_15m = (
+            float(hist_15m.iloc[-1] - 2 * hist_15m.iloc[-2] + hist_15m.iloc[-3])
+            if len(hist_15m) >= 3 else 0.0
+        )
         macd_zone_15m = "red" if macd_hist_15m > 0 else "green" if macd_hist_15m < 0 else "zero"
         if macd_zone_15m != "red":
             zone_label = "绿区" if macd_zone_15m == "green" else "零轴附近"
             excluded.append({"code": code, "name": row.get("name"),
                              "reasons": [f"15分钟MACD处于{zone_label}，按弱势排除，不进入强势候选池"]})
             continue
+        macd_5m_frame = macd(closes)
+        hist_5m = pd.to_numeric(macd_5m_frame["hist"], errors="coerce").dropna()
+        macd_hist_5m = float(hist_5m.iloc[-1]) if len(hist_5m) else 0.0
+        macd_hist_5m_prev = float(hist_5m.iloc[-2]) if len(hist_5m) >= 2 else macd_hist_5m
+        macd_zone_5m = "red" if macd_hist_5m > 0 else "green" if macd_hist_5m < 0 else "zero"
+
         kdj_frame = kdj(bars_15m)
         kdj_j = float(kdj_frame["j"].iloc[-1])
         kdj_j_prev = float(kdj_frame["j"].iloc[-2])
         kdj_rising = kdj_j > kdj_j_prev
+        stock_return_15m = None
+        stock_linkage = "unknown"
+        stock_linkage_score = 2.5
+        try:
+            stock_bars = store.load_minute_page("stock", stock_code, "5", limit=180)
+            if stock_bars is not None and len(stock_bars) >= 4 and "close" in stock_bars:
+                stock_closes = pd.to_numeric(stock_bars.sort_values("datetime")["close"], errors="coerce").dropna()
+                if len(stock_closes) >= 4 and float(stock_closes.iloc[-4]) > 0:
+                    stock_return_15m = float(stock_closes.iloc[-1] / stock_closes.iloc[-4] - 1)
+                    if ret_5m > 0 and stock_return_15m > 0:
+                        stock_linkage, stock_linkage_score = "bond_stock_both_up", 5.0
+                    elif ret_5m < 0 and stock_return_15m < 0:
+                        stock_linkage, stock_linkage_score = "bond_stock_both_down", 1.0
+                    elif ret_5m > 0 and stock_return_15m <= 0:
+                        stock_linkage, stock_linkage_score = "bond_up_stock_weak", 0.0
+                    else:
+                        stock_linkage, stock_linkage_score = "bond_stock_divergence", 2.0
+        except Exception:
+            # 正股分钟数据缺失不伪造联动结论；以中性分并在候选证据中明确标注。
+            pass
         if ret_5m < -0.025:
             excluded.append({"code": code, "name": row.get("name"),
                              "reasons": ["最近15分钟跌幅超过2.5%，暂不纳入反弹候选"]})
             continue
         # 评分分解保留，便于解释排序；所有因子只用当时可见的快照和已完成Bar。
-        liquidity_score = min(20.0, max(0.0, 20 * math.log10(max(float(amount), 1) / 20_000_000 + 1) / 2.0))
-        stock_score = min(18.0, max(0.0, 18 * (float(stock_change) + 2.0) / 6.0))
-        bond_score = min(12.0, max(0.0, 12 * (float(change) + 3.0) / 8.0))
+        liquidity_score = min(15.0, max(0.0, 15 * math.log10(max(float(amount), 1) / 20_000_000 + 1) / 2.0))
+        stock_score = min(12.0, max(0.0, 12 * (float(stock_change) + 2.0) / 6.0))
+        bond_score = min(8.0, max(0.0, 8 * (float(change) + 3.0) / 8.0))
         premium_score = min(12.0, max(0.0, 12 * (1 - (float(premium) + 10.0) / 50.0)))
-        rebound_score = min(12.0, max(0.0, 12 * (ret_5m + 0.01) / 0.03))
-        volume_score = min(8.0, max(0.0, 8 * (volume_ratio or 0.0) / 2.0))
+        rebound_score = min(10.0, max(0.0, 10 * (ret_5m + 0.01) / 0.03))
+        volume_score = min(10.0, max(0.0, 10 * (volume_ratio or 0.0) / 2.0))
+        macd_acceleration_score = (
+            10.0 if hist_delta_15m > 0 and hist_acceleration_15m >= 0
+            else 7.0 if hist_delta_15m > 0
+            else 3.0 if macd_hist_15m > 0 else 0.0
+        )
+        macd_5m_score = (
+            6.0 if macd_hist_5m > 0 and macd_hist_5m >= macd_hist_5m_prev
+            else 4.0 if macd_hist_5m > 0
+            else 2.0 if macd_hist_5m > macd_hist_5m_prev
+            else 0.0
+        )
         if 20 <= kdj_j <= 45 and kdj_rising:
             kdj_score = 18.0
         elif kdj_j < 20 and kdj_rising:
@@ -279,6 +323,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             kdj_score = 2.0
         else:
             kdj_score = 10.0 if kdj_rising else 7.0
+        kdj_score = round(kdj_score * (12.0 / 18.0), 2)
         score_parts = {
             "liquidity": round(liquidity_score, 2),
             "stock_strength": round(stock_score, 2),
@@ -287,6 +332,9 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             "rebound": round(rebound_score, 2),
             "volume": round(volume_score, 2),
             "kdj_15m": round(kdj_score, 2),
+            "macd_acceleration_15m": round(macd_acceleration_score, 2),
+            "macd_5m": round(macd_5m_score, 2),
+            "stock_linkage_15m": round(stock_linkage_score, 2),
         }
         score = round(sum(score_parts.values()), 2)
         reasons = [
@@ -297,6 +345,10 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             f"最近15分钟转债涨幅{ret_5m*100:.2f}%",
             f"5分钟量比{volume_ratio:.2f}" if volume_ratio is not None else "成交量基准不可用",
             f"15分钟MACD红区（柱体{macd_hist_15m:.4f}）",
+            f"15分钟MACD柱体变化{hist_delta_15m:.4f}、加速度{hist_acceleration_15m:.4f}",
+            f"5分钟MACD{macd_zone_5m}区（柱体{macd_hist_5m:.4f}）",
+            (f"正股最近15分钟涨幅{stock_return_15m*100:.2f}%，股债联动{stock_linkage}"
+             if stock_return_15m is not None else "正股分钟线缺失，股债联动未确认"),
             f"15分钟KDJ J值{kdj_j:.1f}" + ("且向上拐头" if kdj_rising else "，尚未向上拐头"),
         ]
         if not profile:
@@ -310,6 +362,11 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             "volume_ratio_5m": volume_ratio,
             "kdj_j_15m": round(kdj_j, 2), "kdj_rising_15m": bool(kdj_rising),
             "macd_hist_15m": round(macd_hist_15m, 6), "macd_zone_15m": macd_zone_15m,
+            "macd_hist_delta_15m": round(hist_delta_15m, 6),
+            "macd_hist_acceleration_15m": round(hist_acceleration_15m, 6),
+            "macd_zone_5m": macd_zone_5m, "macd_hist_5m": round(macd_hist_5m, 6),
+            "stock_return_15m": round(stock_return_15m, 6) if stock_return_15m is not None else None,
+            "stock_linkage": stock_linkage,
             "bar_at": str(bars.iloc[-1]["datetime"]),
             "profile_known": bool(profile),
         })
@@ -322,8 +379,8 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
         "candidate_count": len(ranked),
         "excluded_count": len(excluded),
         "as_of": datetime.now(timezone.utc).isoformat(),
-        "rule_version": "paper_watchlist_score_v2_macd_red_gate",
-        "reason": "先硬性要求完整15分钟MACD红区，再按信用/流动性、正股强度、溢价率、短线反弹、量能及15分钟KDJ评分排序；绿区和零轴附近均按弱势排除，建议结果需人工确认后保存",
+        "rule_version": "paper_watchlist_score_v3_macd_acceleration_multiframe_stock_link",
+        "reason": "先硬性要求完整15分钟MACD红区，再按信用/流动性、正股强度、溢价率、短线反弹、量能、5/15分钟MACD加速度、正股分钟联动及15分钟KDJ评分排序；绿区和零轴附近均按弱势排除，建议结果需人工确认后保存",
     }
 
 
