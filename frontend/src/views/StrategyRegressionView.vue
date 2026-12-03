@@ -107,6 +107,7 @@ onMounted(() => { void loadWorkspace(); });
         <el-table :data="compareResult.runs || []" size="small" stripe>
           <el-table-column prop="rank" label="排名" width="65" />
           <el-table-column prop="strategy_name" label="选股/交易策略" min-width="160" />
+          <el-table-column label="样本可信度" width="170"><template #default="{ row }"><el-tag :type="row.rank_eligible ? 'success' : 'warning'">{{ row.sample_status }}</el-tag></template></el-table-column>
           <el-table-column label="选中转债" min-width="190">
             <template #default="{ row }">{{ (row.selected_codes || []).join("、") }}</template>
           </el-table-column>
