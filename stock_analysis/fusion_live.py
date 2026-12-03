@@ -92,6 +92,13 @@ CREATE TABLE IF NOT EXISTS fusion_paper_degradation_alert (
   evaluated_at TEXT NOT NULL,
   UNIQUE(strategy_id,strategy_version,market_regime,variant_key,code,window_end,metric)
 );
+CREATE TABLE IF NOT EXISTS fusion_paper_account (
+  account_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL,
+  strategy_version INTEGER NOT NULL, initial_cash REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  UNIQUE(strategy_id,strategy_version)
+);
 CREATE TABLE IF NOT EXISTS fusion_manual_account (
   account_id TEXT PRIMARY KEY, account_name TEXT NOT NULL UNIQUE,
   initial_cash REAL NOT NULL, available_cash REAL NOT NULL,
@@ -1020,6 +1027,48 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
     new_position_id = position_id or uuid.uuid4().hex
     try:
         conn.execute("BEGIN IMMEDIATE")
+        account_id = f"{strategy_id}@{int(version)}"
+        account = conn.execute(
+            "SELECT initial_cash,status FROM fusion_paper_account WHERE strategy_id=? AND strategy_version=?",
+            (strategy_id, int(version)),
+        ).fetchone()
+        if not account:
+            try:
+                configured = conn.execute(
+                    """SELECT initial_cash FROM fusion_paper_method_config
+                       WHERE strategy_id=? AND strategy_version=?""",
+                    (strategy_id, int(version)),
+                ).fetchone()
+            except sqlite3.OperationalError:
+                configured = None
+            initial_cash = float(configured[0]) if configured else 100_000.0
+            conn.execute(
+                """INSERT INTO fusion_paper_account
+                   (account_id,strategy_id,strategy_version,initial_cash,status,created_at,updated_at)
+                   VALUES (?,?,?,?,'active',?,?)""",
+                (account_id, strategy_id, int(version), initial_cash, now, now),
+            )
+            account_status = "active"
+        else:
+            initial_cash, account_status = float(account[0]), str(account[1])
+        if account_status != "active":
+            raise ValueError("独立模拟账户已停用，禁止新增买入成交")
+        cash_flows = conn.execute(
+            """SELECT o.side,f.price,f.quantity,f.fee,f.slippage
+               FROM fusion_paper_fill f JOIN fusion_paper_order o ON o.order_id=f.order_id
+               WHERE o.strategy_id=? AND o.strategy_version=?""",
+            (strategy_id, int(version)),
+        ).fetchall()
+        buy_cost = sum(float(r[1]) * int(r[2]) * (1 + float(r[4])) + float(r[3])
+                       for r in cash_flows if r[0] == "BUY")
+        sell_proceeds = sum(float(r[1]) * int(r[2]) * (1 - float(r[4])) - float(r[3])
+                            for r in cash_flows if r[0] == "SELL")
+        available_cash = initial_cash - buy_cost + sell_proceeds
+        required_cash = effective_price * quantity + fee
+        if required_cash > available_cash + 1e-8:
+            raise ValueError(
+                f"独立模拟账户可用资金不足：可用{available_cash:.2f}，本次需要{required_cash:.2f}"
+            )
         conn.execute(
             """INSERT INTO fusion_paper_fill
             (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
