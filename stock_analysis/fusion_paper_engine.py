@@ -674,7 +674,7 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
            FROM fusion_paper_position WHERE status='open' ORDER BY entry_at"""
     ).fetchall()
     stats = {"positions_checked":0,"exit_signals":0,"orders_created":0,
-             "orders_reused":0,"skipped":0}
+             "orders_reused":0,"risk_warnings":0,"skipped":0}
     for pos in positions:
         (position_id,strategy_id,version,code,regime,variant_key,
          entry_price,quantity,entry_at) = pos
@@ -734,18 +734,43 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
             except Exception as rule_exc:
                 log.warning("盘中行为卖出规则评估失败 position=%s: %s",
                             position_id, rule_exc)
+            warning_type = None
+            warning_reason = None
             if stop_loss is not None:
                 sl = float(stop_loss)
                 if not 0 < sl <= 0.5:
                     raise ValueError("stop_loss_pct必须在0到0.5之间")
                 if pnl_ratio <= -sl:
                     reason = "止损触发"
+                elif pnl_ratio <= -sl * 0.75:
+                    warning_type = "near_stop"
+                    warning_reason = f"持仓浮亏{pnl_ratio*100:.2f}%，已达到止损阈值的75%，请关注退出执行"
             if reason is None and take_profit is not None:
                 tp = float(take_profit)
                 if not 0 < tp <= 1:
                     raise ValueError("take_profit_pct必须在0到1之间")
                 if pnl_ratio >= tp:
                     reason = "止盈触发"
+                elif warning_type is None and pnl_ratio >= tp * 0.75:
+                    warning_type = "near_take_profit"
+                    warning_reason = f"持仓浮盈{pnl_ratio*100:.2f}%，已达到止盈阈值的75%"
+            if warning_type and warning_reason:
+                warning_id = uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"paper-risk-warning:{position_id}:{warning_type}:{bar_at.date().isoformat()}",
+                ).hex
+                warning = fusion_live.record_paper_event({
+                    "event_id": warning_id, "event_type": "risk_warning",
+                    "code": code, "strategy_id": strategy_id,
+                    "strategy_version": int(version), "occurred_at": bar_at.isoformat(),
+                    "market_regime": regime, "price": close_price,
+                    "quantity": int(quantity), "reason": warning_reason,
+                    "decision": {"position_id": position_id, "warning_type": warning_type,
+                                 "pnl_ratio": pnl_ratio, "stop_loss_pct": stop_loss,
+                                 "take_profit_pct": take_profit},
+                })
+                if warning.get("persisted"):
+                    stats["risk_warnings"] += 1
             local_time = bar_at.to_pydatetime().astimezone()
             if reason is None and local_time.hour == 14 and local_time.minute >= 57:
                 reason = "日内尾盘强制退出"
