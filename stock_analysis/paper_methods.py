@@ -21,7 +21,7 @@ def ensure_schema() -> None:
       method_name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
       initial_cash REAL NOT NULL DEFAULT 100000,
       max_position_quantity INTEGER NOT NULL DEFAULT 100,
-      max_single_position_ratio REAL NOT NULL DEFAULT 0.2,
+      max_single_position_ratio REAL NOT NULL DEFAULT 0.5,
       max_total_exposure REAL NOT NULL DEFAULT 0.5,
       max_daily_loss_ratio REAL NOT NULL DEFAULT 0.03,
       max_trade_risk_ratio REAL NOT NULL DEFAULT 0.02,
@@ -85,10 +85,10 @@ def list_methods() -> dict[str, Any]:
                    (strategy_id,strategy_version,method_name,enabled,initial_cash,
                     max_position_quantity,max_single_position_ratio,max_total_exposure,
                     max_daily_loss_ratio,updated_at)
-                   VALUES (?,?,?,0,?,?,0.2,0.5,0.03,?)""",
+                   VALUES (?,?,?,0,?,?,0.5,0.5,0.03,?)""",
                 (strategy_id, int(version), method_name, initial_cash, max_quantity, now),
             )
-            existing = (method_name, 0, initial_cash, max_quantity, 0.2, 0.5, 0.03, 0.02)
+            existing = (method_name, 0, initial_cash, max_quantity, 0.5, 0.5, 0.03, 0.02)
         account_id = _account_id(str(strategy_id), int(version))
         conn.execute(
             """INSERT OR IGNORE INTO fusion_paper_account
@@ -155,7 +155,7 @@ def save_methods(items: list[dict[str, Any]]) -> dict[str, Any]:
             initial_cash = float(item.get("initial_cash", 100_000))
             if not 1_000 <= initial_cash <= 100_000_000:
                 raise ValueError("每个独立模拟账户初始资金需在1000至1亿元之间")
-            single = float(item.get("max_single_position_ratio", 0.2))
+            single = float(item.get("max_single_position_ratio", 0.5))
             total = float(item.get("max_total_exposure", 0.5))
             daily_loss = float(item.get("max_daily_loss_ratio", 0.03))
             trade_risk = float(item.get("max_trade_risk_ratio", 0.02))
