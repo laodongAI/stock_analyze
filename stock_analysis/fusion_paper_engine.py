@@ -100,7 +100,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     approvals = conn.execute(
         """SELECT a.strategy_id,a.strategy_version,a.regime,a.variant_key,a.risk_profile,
                   m.max_position_quantity,m.initial_cash,m.max_single_position_ratio,
-                  m.max_total_exposure,m.max_daily_loss_ratio
+                  m.max_total_exposure,m.max_daily_loss_ratio,m.max_trade_risk_ratio
            FROM fusion_live_approval a
            JOIN fusion_paper_method_config m
              ON m.strategy_id=a.strategy_id AND m.strategy_version=a.strategy_version
@@ -165,9 +165,22 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     stats = {"scanned": 0, "signals": 0, "orders_created": 0,
              "orders_reused": 0, "skipped": 0, "market_regime": current_regime,
              "growth_index_gate": market_gate}
+    account_snapshots = {
+        item["account_id"]: item for item in paper_methods.list_accounts()["accounts"]
+    }
+    spot_price_by_code = {}
+    if "price" in spot.columns:
+        price_rows = spot.copy()
+        price_rows["code"] = price_rows["code"].astype(str)
+        price_rows["price"] = pd.to_numeric(price_rows["price"], errors="coerce")
+        spot_price_by_code = {
+            str(row["code"]): float(row["price"])
+            for row in price_rows.to_dict("records")
+            if pd.notna(row.get("price")) and float(row["price"]) > 0
+        }
     for (strategy_id, version, approved_regime, variant_key, risk_profile,
          method_max_quantity, method_initial_cash, max_single_ratio,
-         max_total_exposure, max_daily_loss_ratio) in approvals:
+         max_total_exposure, max_daily_loss_ratio, max_trade_risk_ratio) in approvals:
         if approved_regime != current_regime:
             continue
         definition = store.get_fusion_strategy(strategy_id, int(version))
@@ -243,10 +256,6 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 if current_quantity == 0:
                     target_ratio = min(target_ratio, 0.20)
                 target_quantity = int(quantity * target_ratio // 10) * 10
-                order_quantity = max(0, target_quantity - current_quantity)
-                if order_quantity < 10:
-                    continue
-                stats["signals"] += 1
                 signal_bar_at = behavior_decision.get("runtime", {}).get("signal_bar_at")
                 if not signal_bar_at:
                     stats["skipped"] += 1
@@ -255,6 +264,41 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 if signal_at.tzinfo is None:
                     signal_at = signal_at.astimezone()
                 signal_at = signal_at.astimezone(timezone.utc)
+                account_id = f"{strategy_id}@{int(version)}"
+                account_snapshot = account_snapshots.get(account_id)
+                stop_loss_pct = execution.get("stop_loss_pct")
+                if stop_loss_pct is None:
+                    stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
+                current_price = spot_price_by_code.get(str(code))
+                risk_result = paper_methods.evaluate_entry_capacity(
+                    strategy_id, int(version), str(code), float(current_price or 0),
+                    current_quantity, target_quantity, account_snapshot,
+                    stop_loss_pct=stop_loss_pct,
+                    max_single_position_ratio=float(max_single_ratio),
+                    max_total_exposure=float(max_total_exposure),
+                    max_daily_loss_ratio=float(max_daily_loss_ratio),
+                    max_trade_risk_ratio=float(max_trade_risk_ratio),
+                )
+                if not risk_result["allowed"]:
+                    stats["skipped"] += 1
+                    risk_event_id = hashlib.sha256(
+                        f"{strategy_id}:{version}:{code}:{signal_bar_at}:risk_reject".encode()
+                    ).hexdigest()
+                    fusion_live.record_paper_event({
+                        "event_id": risk_event_id, "event_type": "risk_reject",
+                        "code": str(code), "strategy_id": strategy_id,
+                        "strategy_version": int(version), "occurred_at": signal_at.isoformat(),
+                        "market_regime": current_regime,
+                        "price": current_price, "reason": risk_result["reason"],
+                        "decision": {"account_id": account_id, "risk": risk_result,
+                                     "behavior": behavior_decision},
+                    })
+                    continue
+                target_quantity = int(risk_result["target_quantity"])
+                order_quantity = max(0, target_quantity - current_quantity)
+                if order_quantity < 10:
+                    continue
+                stats["signals"] += 1
                 # 全链路时间统一存UTC，避免本地时区字符串比较造成委托错误过期。
                 approval = fusion_live.select_approved_variant(
                     strategy_id, int(version), current_regime)
@@ -280,7 +324,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         "quantity": order_quantity,
                         "reason": behavior_decision.get("reason") or "策略审批与盘中行为规则共同确认",
                         "decision": {"variant_key": variant_key, "risk_profile": risk_profile,
-                                     "account_id": f"{strategy_id}@{int(version)}",
+                                     "account_id": account_id,
+                                     "risk": risk_result,
                                      "order_id": result["order_id"],
                                      "behavior": behavior_decision,
                                      "entry_score": float(behavior_decision.get("runtime", {}).get("fusion_score") or 0.0)},
