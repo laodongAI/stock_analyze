@@ -15,7 +15,7 @@ def _memory_db(monkeypatch):
     fusion_live.ensure_schema()
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, version: {
         "strategy_id": sid, "version": version, "name": sid,
-        "execution": {"paper_quantity": 500},
+        "execution": {"paper_quantity": 500, "stop_loss_pct": 0.02},
     })
     return conn
 
