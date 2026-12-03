@@ -54,3 +54,20 @@ pytest -q tests/test_strategy_domain.py tests/test_strategy_repository.py tests/
 ```
 
 并以 GitHub Actions 全量后端测试、前端 typecheck/build 结果作为 CI 证据。不能以本地单测替代 Windows 服务与浏览器端到端验收。
+
+
+## 组合版本的精确引用约束
+
+组合策略版本不能只保存选股/交易策略的名称或“最新版本”指针。仓储层的
+`create_combination_version()` 要求组合分别固定 `selection_strategy_id +
+selection_version` 和 `trading_strategy_id + trading_version`，并在创建组合版本的
+同一 SQLite 写事务中检查：
+
+- 被引用的策略版本必须真实存在；
+- 选股引用的版本类型必须为 `selection`；
+- 交易引用的版本类型必须为 `trading`；
+- 版本号必须是正整数，不能用“最新版本”动态解析；
+- 任一引用无效时，组合定义、版本和生命周期事件均不落库。
+
+因此后续即使选股或交易策略追加新版本，既有组合仍绑定原版本，不会静默漂移。
+当前接口仍只开放读取；组合写入由领域仓储内部契约承载，尚未开放给前端或自动交易运行时。
