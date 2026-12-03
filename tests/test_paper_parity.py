@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from server.routers import backtest
@@ -18,19 +18,21 @@ def test_parity_endpoint_matches_same_bar_signal_fill_and_fee(monkeypatch):
     tz = ZoneInfo("Asia/Shanghai")
     signal_at = datetime(2026, 12, 3, 9, 39, tzinfo=tz)
     fill_at = datetime(2026, 12, 3, 9, 40, tzinfo=tz)
+    signal_utc = signal_at.astimezone(timezone.utc).isoformat()
+    fill_utc = fill_at.astimezone(timezone.utc).isoformat()
     order = fusion_live.enqueue_paper_order(
         "parity-demo", 1, "123456", "bull", "baseline",
-        signal_at.isoformat(), datetime(2026, 12, 3, 9, 42, tzinfo=tz).isoformat(), 10,
+        signal_utc, datetime(2026, 12, 3, 9, 42, tzinfo=tz).astimezone(timezone.utc).isoformat(), 10,
     )
     fusion_live.apply_paper_fill(
-        order["order_id"], fill_at.isoformat(), 100, 10, fee=0.5, slippage=0,
+        order["order_id"], fill_utc, 100, 10, fee=0.5, slippage=0,
         volume_metadata={"source": "eastmoney_push2his", "unit": "手",
                          "mode": "per_bar", "period": "1"},
         bar_volume=100, max_participation=0.05, bar_period="1",
     )
     fusion_live.record_paper_event({
         "event_type": "signal", "code": "123456", "strategy_id": "parity-demo",
-        "strategy_version": 1, "occurred_at": signal_at.isoformat(),
+        "strategy_version": 1, "occurred_at": signal_utc,
         "market_regime": "bull", "reason": "test buy",
         "decision": {"behavior": {"action": "BUY"}},
     })
