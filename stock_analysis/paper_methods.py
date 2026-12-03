@@ -259,9 +259,6 @@ def evaluate_entry_capacity(
                 "reason": f"当日已实现亏损达到账户资金{abs(daily_loss_ratio)*100:.2f}%，触发日亏损保护"}
     position = next((item for item in account.get("positions", [])
                      if str(item.get("code")) == str(code)), None)
-    current_position_value = (float(position["last_price"]) * int(position["quantity"])
-                              if position and position.get("last_price") is not None
-                              else float(current_quantity) * float(price))
     total_market_value = float(account["market_value"]) + float(account.get("reserved_exposure") or 0)
     total_capacity = max(0.0, equity * float(max_total_exposure) - total_market_value)
     max_total_target = int(
@@ -285,7 +282,6 @@ def evaluate_entry_capacity(
                 "max_total_target": max_total_target,
                 "max_single_target": max_single_target,
                 "max_risk_target": max_risk_target,
-        "max_cash_target": max_cash_target,
                 "max_cash_target": max_cash_target}
     return {
         "allowed": True, "target_quantity": allowed_target,
