@@ -79,6 +79,20 @@ def test_lifecycle_transition_requires_evidence_for_approval(memory_store):
         repo.transition_lifecycle("trade.swing", 1, StrategyLifecycle.APPROVED,
                                   "approver", "批准", {"paper_report_id": "paper-001"})
 
+    # Arbitrary non-empty IDs are not evidence: they must resolve to
+    # persisted, content-addressed report records for this exact strategy version.
+    with pytest.raises(ValueError, match="审批证据不存在"):
+        repo.transition_lifecycle(
+            "trade.swing", 1, StrategyLifecycle.APPROVED, "approver", "伪造证据",
+            {"backtest_report_id": "bt-001", "paper_report_id": "paper-001",
+             "risk_review_id": "risk-001"},
+        )
+    for evidence_id, kind in (("bt-001", "backtest"), ("paper-001", "paper"),
+                              ("risk-001", "risk_review")):
+        repo.register_validation_evidence(
+            evidence_id, "trade.swing", 1, kind, "test_report", evidence_id,
+            {"report_id": evidence_id, "passed": True, "metrics": {"sample": 20}},
+        )
     approved = repo.transition_lifecycle(
         "trade.swing", 1, StrategyLifecycle.APPROVED, "approver", "证据齐备",
         {"backtest_report_id": "bt-001", "paper_report_id": "paper-001",
@@ -202,3 +216,31 @@ def test_list_latest_definitions_returns_latest_version_and_current_lifecycle(me
     assert rows[0]["version"] == 2
     assert rows[0]["lifecycle"] == "research"
     assert rows[0]["snapshot"]["definition"]["risk"]["stop"] == 0.015
+
+
+def test_lifecycle_projection_audit_matches_event_chain(memory_store):
+    repo.create_version(_version(), "波段", actor="tester")
+    repo.transition_lifecycle("trade.swing", 1, StrategyLifecycle.RESEARCH,
+                              "reviewer", "开始研究")
+    audit = repo.audit_lifecycle_projection("trade.swing", 1)
+    assert audit["consistent"] is True
+    assert audit["projected_status"] == "research"
+    assert audit["event_count"] == 2
+
+
+def test_evidence_is_bound_to_exact_strategy_version_and_kind(memory_store):
+    repo.create_version(_version(), "波段", actor="tester")
+    evidence = repo.register_validation_evidence(
+        "bt-real", "trade.swing", 1, "backtest", "backtest_run", "run-001",
+        {"run_id": "run-001", "metrics": {"trades": 25}},
+    )
+    assert evidence["content_digest"]
+    with pytest.raises(ValueError, match="证据关联的策略版本不存在"):
+        repo.register_validation_evidence(
+            "bt-other", "trade.swing", 2, "backtest", "backtest_run", "run-002",
+            {"run_id": "run-002"},
+        )
+    with pytest.raises(ValueError, match="不支持的审批证据类型"):
+        repo.register_validation_evidence(
+            "bad-kind", "trade.swing", 1, "other", "report", "r1", {"x": 1},
+        )
