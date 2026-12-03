@@ -116,11 +116,11 @@ def get_paper_preflight(market_gate: dict | None = None) -> dict:
         from . import paper_watchlist, paper_methods
         watchlist = paper_watchlist.list_watchlist()
         codes = [str(code) for code in (watchlist.get("codes") or [])]
-        watchlist_ok = bool(watchlist.get("configured")) and len(codes) == 10 and len(set(codes)) == 10
+        watchlist_ok = bool(watchlist.get("configured")) and len(codes) > 0 and len(set(codes)) == len(codes)
         checks.append({
             "key": "watchlist_configured", "label": "10只监控池",
             "passed": watchlist_ok, "blocking_for_entry": True,
-            "reason": "监控池已配置且代码唯一" if watchlist_ok else "必须配置恰好10只不重复可转债",
+            "reason": "监控池已配置且代码唯一" if watchlist_ok else "监控池未配置、为空或存在重复代码",
             "evidence": {"count": len(codes), "codes": codes},
         })
         spot = bonds.fetch_bond_spot()
@@ -208,13 +208,14 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     market_gate = growth_index_market_gate(include_bars=True)
     market_5m = market_gate.pop("_bars_5m", None)
     market_15m = market_gate.pop("_bars_15m", None)
-    if not market_gate.get("buy_environment"):
+    preflight = get_paper_preflight(market_gate)
+    if not preflight.get("entry_allowed"):
         return {
             "scanned": 0, "signals": 0, "orders_created": 0,
             "orders_reused": 0, "skipped": 0,
-            "market_regime": "growth_index_risk_off" if market_gate.get("risk_off") else "growth_index_unconfirmed",
-            "market_gate": market_gate,
-            "reason": market_gate.get("reason") or "创业板指数环境不支持新开仓",
+            "market_regime": "growth_index_risk_off" if market_gate.get("risk_off") else "entry_preflight_blocked",
+            "market_gate": market_gate, "preflight": preflight,
+            "reason": "；".join(preflight.get("blocking_reasons") or ["后端开仓准入未通过"]),
         }
     fusion_live.ensure_schema()
     conn = store.connect()
@@ -299,7 +300,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
 
     stats = {"scanned": 0, "signals": 0, "orders_created": 0,
              "orders_reused": 0, "skipped": 0, "market_regime": current_regime,
-             "growth_index_gate": market_gate}
+             "growth_index_gate": market_gate, "preflight": preflight}
     account_snapshots = {
         item["account_id"]: item for item in paper_methods.list_accounts()["accounts"]
     }
