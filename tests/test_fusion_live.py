@@ -355,7 +355,7 @@ def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypat
     ).fetchone()[0] == 2
 
 
-def test_paper_exit_fill_rejects_revoked_approval(monkeypatch):
+def test_paper_exit_fill_remains_allowed_after_strategy_approval_revocation(monkeypatch):
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
     monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
@@ -378,11 +378,17 @@ def test_paper_exit_fill_rejects_revoked_approval(monkeypatch):
     fusion_live.approve_live_variant(
         "sell-revoke", 1, "bull", "baseline", "balanced", {}, False,
     )
-    with pytest.raises(ValueError, match="策略批准已撤销"):
-        fusion_live.apply_paper_exit_fill(
-            sell["order_id"], (now+timedelta(minutes=3)).isoformat(), 101, 10,
-            volume_metadata=volume, bar_volume=100,
-        )
+    result = fusion_live.apply_paper_exit_fill(
+        sell["order_id"], (now+timedelta(minutes=3)).isoformat(), 101, 10,
+        volume_metadata=volume, bar_volume=100,
+    )
+    assert result["status"] == "filled"
+    closed = connection.execute(
+        "SELECT status,exit_quantity FROM fusion_paper_position WHERE position_id=?",
+        (entry["position_id"],),
+    ).fetchone()
+    assert closed[0] == "closed"
+    assert closed[1] == 10
 
 
 def test_schema_rebackfills_legacy_closed_positions_with_zero_exit_quantity(monkeypatch):
