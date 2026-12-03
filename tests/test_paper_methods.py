@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -148,3 +149,36 @@ def test_entry_capacity_counts_pending_buy_reservations(monkeypatch):
     assert result["allowed"] is True
     assert result["max_total_target"] == 100
     assert result["target_quantity"] == 100
+
+
+
+def test_account_snapshot_reserves_pending_buy_cash_and_exposure(monkeypatch):
+    _memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "reserve-account", 1, "bull", "variant", "balanced",
+        {"oos": True}, True, force=True,
+    )
+    paper_methods.save_methods([{
+        "strategy_id": "reserve-account", "strategy_version": 1,
+        "enabled": True, "initial_cash": 100_000,
+        "max_position_quantity": 500,
+    }])
+    now = datetime.now().astimezone()
+    order = fusion_live.enqueue_paper_order(
+        "reserve-account", 1, "123456", "bull", "variant",
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=3)).isoformat(), 100,
+    )
+    assert order["order_id"]
+    monkeypatch.setattr(
+        fusion_live.store, "load_minute_page",
+        lambda *args, **kwargs: pd.DataFrame({
+            "datetime": [now.replace(tzinfo=None)], "close": [100.0],
+        }),
+    )
+    account = paper_methods.list_accounts()["accounts"][0]
+    assert account["reserved_exposure"] == 10_000
+    assert account["reserved_cash"] == pytest.approx(10_025)
+    assert account["available_cash"] == pytest.approx(89_975)
+    assert account["pending_buy_orders"] == 1
+    assert account["stale_quote_count"] == 0
