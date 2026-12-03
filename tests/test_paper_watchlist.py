@@ -79,10 +79,11 @@ def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_
 
     # 相同流动性与其他快照条件下，15m MACD 进入绿区必须被硬性排除。
     green_bars = bars("bond", "123000", "5").copy()
-    green_bars["open"] = 300 - green_bars["open"]
-    green_bars["close"] = 300 - green_bars["close"]
-    green_bars["high"] = 300 - green_bars["low"]
-    green_bars["low"] = 300 - green_bars["high"]
+    original = green_bars.copy()
+    green_bars["open"] = 300 - original["open"]
+    green_bars["close"] = 300 - original["close"]
+    green_bars["high"] = 300 - original["low"]
+    green_bars["low"] = 300 - original["high"]
     monkeypatch.setattr(paper_watchlist.store, "load_minute_page",
                         lambda *args, **kwargs: green_bars.copy())
     weak = paper_watchlist.rank_watchlist_candidates(pd.DataFrame(rows[:1]))
