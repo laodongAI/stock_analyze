@@ -95,14 +95,22 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     )
     conn.commit()
 
+    from . import paper_methods
+    paper_methods.ensure_schema()
     approvals = conn.execute(
-        """SELECT strategy_id,strategy_version,regime,variant_key,risk_profile
-           FROM fusion_live_approval WHERE approved=1
-           ORDER BY strategy_id,strategy_version,regime"""
+        """SELECT a.strategy_id,a.strategy_version,a.regime,a.variant_key,a.risk_profile,
+                  m.max_position_quantity,m.initial_cash,m.max_single_position_ratio,
+                  m.max_total_exposure,m.max_daily_loss_ratio
+           FROM fusion_live_approval a
+           JOIN fusion_paper_method_config m
+             ON m.strategy_id=a.strategy_id AND m.strategy_version=a.strategy_version
+           WHERE a.approved=1 AND m.enabled=1
+           ORDER BY a.strategy_id,a.strategy_version,a.regime"""
     ).fetchall()
     if not approvals:
         return {"scanned": 0, "signals": 0, "orders_created": 0,
-                "orders_reused": 0, "skipped": 0, "reason": "没有已批准策略"}
+                "orders_reused": 0, "skipped": 0,
+                "reason": "没有启用的已批准操盘手法；请先配置独立模拟账户并启用策略版本"}
 
     # 市场状态只能使用上一已完成交易日指数日线；当日未收盘数据不得参与判定。
     index_bars = bonds.fetch_index_daily("000001")
@@ -157,7 +165,9 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     stats = {"scanned": 0, "signals": 0, "orders_created": 0,
              "orders_reused": 0, "skipped": 0, "market_regime": current_regime,
              "growth_index_gate": market_gate}
-    for strategy_id, version, approved_regime, variant_key, risk_profile in approvals:
+    for (strategy_id, version, approved_regime, variant_key, risk_profile,
+         method_max_quantity, method_initial_cash, max_single_ratio,
+         max_total_exposure, max_daily_loss_ratio) in approvals:
         if approved_regime != current_regime:
             continue
         definition = store.get_fusion_strategy(strategy_id, int(version))
@@ -171,7 +181,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         strategy_id, version)
             stats["skipped"] += len(codes)
             continue
-        quantity = int(configured_quantity)
+        quantity = min(int(configured_quantity), int(method_max_quantity))
         if quantity < 50 or quantity % 10:
             log.warning("分批建仓要求paper_quantity至少50张且为10张整数倍 strategy=%s version=%s",
                         strategy_id, version)
@@ -270,6 +280,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                         "quantity": order_quantity,
                         "reason": behavior_decision.get("reason") or "策略审批与盘中行为规则共同确认",
                         "decision": {"variant_key": variant_key, "risk_profile": risk_profile,
+                                     "account_id": f"{strategy_id}@{int(version)}",
                                      "order_id": result["order_id"],
                                      "behavior": behavior_decision,
                                      "entry_score": float(behavior_decision.get("runtime", {}).get("fusion_score") or 0.0)},
