@@ -77,7 +77,7 @@ def list_methods() -> dict[str, Any]:
                    VALUES (?,?,?,0,?,?,0.2,0.5,0.03,?)""",
                 (strategy_id, int(version), method_name, initial_cash, max_quantity, now),
             )
-            existing = (method_name, 0, initial_cash, max_quantity, 0.2, 0.5, 0.03)
+            existing = (method_name, 0, initial_cash, max_quantity, 0.2, 0.5, 0.03, 0.02)
         account_id = _account_id(str(strategy_id), int(version))
         conn.execute(
             """INSERT OR IGNORE INTO fusion_paper_account
@@ -187,6 +187,79 @@ def save_methods(items: list[dict[str, Any]]) -> dict[str, Any]:
         conn.rollback()
         raise
     return list_methods()
+
+
+def evaluate_entry_capacity(
+    strategy_id: str, version: int, code: str, price: float,
+    current_quantity: int, requested_target_quantity: int,
+    account: dict[str, Any] | None, *,
+    stop_loss_pct: float | None,
+    max_single_position_ratio: float,
+    max_total_exposure: float,
+    max_daily_loss_ratio: float,
+    max_trade_risk_ratio: float,
+) -> dict[str, Any]:
+    """按账户权益、总暴露、单券暴露、日亏损和单笔2%风险预算限制目标仓位。"""
+    if not account or account.get("equity") is None or account.get("market_value") is None:
+        return {"allowed": False, "target_quantity": int(current_quantity),
+                "reason": "独立账户权益或持仓市值不完整，禁止新增风险"}
+    equity = float(account["equity"])
+    if equity <= 0 or float(price) <= 0:
+        return {"allowed": False, "target_quantity": int(current_quantity),
+                "reason": "账户权益或转债价格无效"}
+    if stop_loss_pct is None:
+        return {"allowed": False, "target_quantity": int(current_quantity),
+                "reason": "策略未配置止损比例，无法计算单笔2%风险预算"}
+    stop = float(stop_loss_pct)
+    if 1 < stop <= 50:
+        stop /= 100.0
+    if not 0 < stop <= 0.5:
+        return {"allowed": False, "target_quantity": int(current_quantity),
+                "reason": "策略止损比例无效，无法计算单笔风险"}
+    today = store._exchange_local_datetime().date().isoformat()
+    daily_pnl = store.connect().execute(
+        """SELECT COALESCE(SUM(pnl),0) FROM fusion_paper_event
+           WHERE strategy_id=? AND strategy_version=? AND event_type='exit'
+             AND substr(occurred_at,1,10)=?""",
+        (strategy_id, int(version), today),
+    ).fetchone()[0]
+    daily_loss_ratio = min(0.0, float(daily_pnl or 0)) / float(account["initial_cash"])
+    if daily_loss_ratio <= -float(max_daily_loss_ratio):
+        return {"allowed": False, "target_quantity": int(current_quantity),
+                "reason": f"当日已实现亏损达到账户资金{abs(daily_loss_ratio)*100:.2f}%，触发日亏损保护"}
+    position = next((item for item in account.get("positions", [])
+                     if str(item.get("code")) == str(code)), None)
+    current_position_value = (float(position["last_price"]) * int(position["quantity"])
+                              if position and position.get("last_price") is not None
+                              else float(current_quantity) * float(price))
+    total_market_value = float(account["market_value"])
+    total_capacity = max(0.0, equity * float(max_total_exposure) - total_market_value)
+    max_total_target = int(
+        (int(current_quantity) + total_capacity / float(price)) // 10
+    ) * 10
+    max_single_target = int(
+        (equity * float(max_single_position_ratio) / float(price)) // 10
+    ) * 10
+    max_risk_target = int(
+        (equity * float(max_trade_risk_ratio) / (float(price) * stop)) // 10
+    ) * 10
+    allowed_target = min(int(requested_target_quantity), max_total_target,
+                         max_single_target, max_risk_target)
+    if allowed_target <= int(current_quantity):
+        return {"allowed": False, "target_quantity": int(current_quantity),
+                "reason": "单券仓位、总仓位或单笔2%风险预算已达到上限",
+                "daily_loss_ratio": daily_loss_ratio,
+                "max_total_target": max_total_target,
+                "max_single_target": max_single_target,
+                "max_risk_target": max_risk_target}
+    return {
+        "allowed": True, "target_quantity": allowed_target,
+        "reason": "账户风险预算校验通过",
+        "daily_loss_ratio": daily_loss_ratio,
+        "max_total_target": max_total_target,
+        "max_single_target": max_single_target,
+        "max_risk_target": max_risk_target,
+    }
 
 
 def list_accounts() -> dict[str, Any]:
