@@ -764,6 +764,39 @@ def strategy_catalog(category: str | None = Query(default=None)):
         return err(str(exc))
 
 
+@bp.get("/api/strategy/definitions/{strategy_id}/versions")
+def strategy_definition_versions(strategy_id: str, limit: int = Query(default=100, ge=1, le=500)):
+    """列出新领域模型中的策略不可变版本；不混入旧 fusion/StrategySpec 数据。"""
+    from stock_analysis import strategy_repository
+    try:
+        return {"strategy_id": strategy_id,
+                "versions": strategy_repository.list_versions(strategy_id, limit)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
+@bp.get("/api/strategy/definitions/{strategy_id}")
+def strategy_definition(strategy_id: str, version: int | None = Query(default=None, ge=1)):
+    """读取新领域模型策略的指定版本；不传version读取最新版本。"""
+    from stock_analysis import strategy_repository
+    try:
+        result = strategy_repository.get_version(strategy_id, version)
+    except ValueError as exc:
+        return err(str(exc))
+    return result if result else err("未找到策略定义版本")
+
+
+@bp.get("/api/strategy/definitions/{strategy_id}/versions/{version}/events")
+def strategy_definition_lifecycle_events(strategy_id: str, version: int):
+    """读取策略版本生命周期审计事件。"""
+    from stock_analysis import strategy_repository
+    try:
+        return {"strategy_id": strategy_id, "version": version,
+                "events": strategy_repository.list_lifecycle_events(strategy_id, version)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
 @bp.get("/api/strategy/fusion/definitions")
 def strategy_fusion_definitions():
     """列出每个融合策略的最新版本。"""
