@@ -463,7 +463,7 @@ def test_paper_positions_return_backend_stop_loss_risk_status(monkeypatch):
         "risk-demo", 1, "bull", "baseline", "balanced", {"test": True}, True, force=True,
     )
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy",
-                        lambda *args: {"execution": {"stop_loss_pct": 2.0, "take_profit_pct": 0.05}})
+                        lambda *args: {"execution": {"stop_loss_pct": 2.0, "take_profit_pct": 5.0}})
     monkeypatch.setattr(fusion_live.store, "load_minute_page", lambda *args, **kwargs: pd.DataFrame([{
         "datetime": now, "close": 97.5,
     }]))
@@ -472,6 +472,7 @@ def test_paper_positions_return_backend_stop_loss_risk_status(monkeypatch):
     position = result["positions"][0]
     assert position["risk_level"] == "stop_triggered"
     assert position["stop_loss_price"] == 98.0
+    assert position["take_profit_price"] == 105.0
     assert position["risk_message"] == "浮亏已达到策略止损阈值"
 
 
