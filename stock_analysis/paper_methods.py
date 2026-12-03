@@ -59,6 +59,16 @@ def list_methods() -> dict[str, Any]:
         definition = store.get_fusion_strategy(str(strategy_id), int(version)) or {}
         execution = definition.get("execution") or {}
         configured_quantity = int(execution.get("paper_quantity") or 0)
+        stop_loss_pct = execution.get("stop_loss_pct")
+        if stop_loss_pct is None:
+            stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
+        try:
+            stop_loss_value = float(stop_loss_pct)
+            if 1 < stop_loss_value <= 50:
+                stop_loss_value /= 100.0
+            risk_ready = 0 < stop_loss_value <= 0.5
+        except (TypeError, ValueError):
+            stop_loss_value, risk_ready = None, False
         existing = conn.execute(
             """SELECT method_name,enabled,initial_cash,max_position_quantity,
                       max_single_position_ratio,max_total_exposure,max_daily_loss_ratio,max_trade_risk_ratio
@@ -95,7 +105,9 @@ def list_methods() -> dict[str, Any]:
             "max_daily_loss_ratio": float(existing[6]),
             "max_trade_risk_ratio": float(existing[7]),
             "strategy_max_quantity": configured_quantity,
-            "config_ready": configured_quantity >= 50,
+            "stop_loss_pct": stop_loss_value,
+            "risk_ready": risk_ready,
+            "config_ready": configured_quantity >= 50 and risk_ready,
         })
     conn.commit()
     return {"methods": methods, "enabled_count": sum(1 for item in methods if item["enabled"])}
@@ -121,7 +133,13 @@ def save_methods(items: list[dict[str, Any]]) -> dict[str, Any]:
             if (strategy_id, version) not in approved:
                 raise ValueError(f"策略{strategy_id}@{version}尚未批准，不能配置为操盘手法")
             definition = store.get_fusion_strategy(strategy_id, version) or {}
-            strategy_max = int((definition.get("execution") or {}).get("paper_quantity") or 0)
+            strategy_execution = definition.get("execution") or {}
+            strategy_max = int(strategy_execution.get("paper_quantity") or 0)
+            stop_loss_pct = strategy_execution.get("stop_loss_pct")
+            if stop_loss_pct is None:
+                stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
+            if stop_loss_pct is None:
+                raise ValueError(f"{strategy_id}@{version}未配置止损比例，不能启用自动模拟")
             max_quantity = int(item.get("max_position_quantity") or strategy_max)
             if strategy_max < 50 or max_quantity < 50 or max_quantity % 10 or max_quantity > strategy_max:
                 raise ValueError(f"{strategy_id}@{version}最大持仓数量必须为50张以上、10张整数倍且不超过策略配置")
