@@ -1395,6 +1395,7 @@ def strategy_fusion_paper_engine_status():
     status = fusion_paper_engine.paper_engine.status()
     if not status.get("growth_index_gate"):
         status["growth_index_gate"] = fusion_paper_engine.growth_index_market_gate()
+    status["preflight"] = fusion_paper_engine.get_paper_preflight(status["growth_index_gate"])
     return status
 
 
@@ -1896,8 +1897,16 @@ def strategy_loop_overview():
 def strategy_fusion_paper_engine_start():
     """启动融合策略模拟引擎（交易时段自动扫描已批准策略并生成模拟委托）。"""
     try:
+        preflight = fusion_paper_engine.get_paper_preflight()
+        if not preflight.get("engine_can_run"):
+            return err("模拟引擎启动检查失败：" + "；".join(preflight.get("blocking_reasons") or ["检查数据不可用"]), 503)
         started = fusion_paper_engine.paper_engine.start()
-        return {"ok": started, "running": fusion_paper_engine.paper_engine.status().get("running")}
+        return {
+            "ok": started, "running": fusion_paper_engine.paper_engine.status().get("running"),
+            "preflight": preflight,
+            "mode": preflight.get("mode"),
+            "entry_allowed": preflight.get("entry_allowed"),
+        }
     except Exception as exc:
         log.exception("模拟引擎启动失败")
         return err(f"模拟引擎启动失败：{exc}", 500)
