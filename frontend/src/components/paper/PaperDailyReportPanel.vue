@@ -1,10 +1,6 @@
 <script setup lang="ts">
+import { formatPaperNumber as fmt } from "@/utils/paperFormat";
 defineProps<{ report: any }>();
-function fmt(value: unknown, digits = 2) {
-  if (value == null || value === "") return "-";
-  const number = Number(value);
-  return Number.isFinite(number) ? number.toFixed(digits) : "-";
-}
 </script>
 
 <template>
