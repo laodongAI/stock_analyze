@@ -88,8 +88,8 @@ const statusNames: Record<string, string> = {
       <template v-if="item.category === 'domain'">
         <el-divider />
         <div class="history-head"><h4>版本历史</h4><el-tag size="small" effect="plain">{{ versions?.length || 0 }} 个版本</el-tag></div>
-        <el-alert v-if="historyError" type="warning" :closable="false" :title="history-error" />
-        <el-skeleton v-else-if="history-loading" :rows="2" animated />
+        <el-alert v-if="historyError" type="warning" :closable="false"  :title="historyError" />
+        <el-skeleton v-else-if="historyLoading" :rows="2" animated />
         <el-table v-else :data="versions || []" size="small" max-height="190" empty-text="暂无版本记录">
           <el-table-column prop="version" label="版本" width="65"><template #default="{ row }">v{{ row.version }}</template></el-table-column>
           <el-table-column label="生命周期" min-width="100"><template #default="{ row }">{{ eventStatus(row.lifecycle) }}</template></el-table-column>
@@ -115,7 +115,7 @@ const statusNames: Record<string, string> = {
           <el-table-column prop="status" label="状态" width="70" />
         </el-table>
         <h4>生命周期审计时间线</h4>
-        <el-empty v-if="!history-loading && !(events || []).length" description="该版本暂无生命周期事件" :image-size="56" />
+        <el-empty v-if="!historyLoading && !(events || []).length" description="该版本暂无生命周期事件" :image-size="56" />
         <el-timeline v-else>
           <el-timeline-item v-for="(event, index) in events || []" :key="event.created_at + ':' + index"
             :timestamp="event.created_at" placement="top">
