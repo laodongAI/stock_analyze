@@ -224,6 +224,36 @@ def test_paper_order_requires_approval_and_only_fills_after_signal(monkeypatch):
             bar_volume=100)
 
 
+def test_pending_buy_is_cancelled_when_approval_is_revoked_before_fill(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    now = datetime.now(timezone.utc) - timedelta(minutes=2)
+    expiry = now + timedelta(minutes=10)
+    fusion_live.approve_live_variant(
+        "revoke-buy", 1, "bull", "baseline", "balanced", {}, True, force=True,
+    )
+    order = fusion_live.enqueue_paper_order(
+        "revoke-buy", 1, "123456", "bull", "baseline",
+        now.isoformat(), expiry.isoformat(), 10,
+    )
+    fusion_live.approve_live_variant(
+        "revoke-buy", 1, "bull", "baseline", "balanced", {}, False,
+    )
+    with pytest.raises(ValueError, match="策略批准已撤销"):
+        fusion_live.apply_paper_fill(
+            order["order_id"], (now + timedelta(minutes=1)).isoformat(), 100, 10,
+            volume_metadata={"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"},
+            bar_volume=100,
+        )
+    status = connection.execute(
+        "SELECT status FROM fusion_paper_order WHERE order_id=?", (order["order_id"],)
+    ).fetchone()[0]
+    assert status == "cancelled"
+    events = fusion_live.list_paper_order_events(order["order_id"])["events"]
+    assert [event["event_type"] for event in events] == ["created", "approval_revoked"]
+
+
 def test_paper_order_rejects_overfill_duplicate_bar_and_invalid_lots(monkeypatch):
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
