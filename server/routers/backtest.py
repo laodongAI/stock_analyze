@@ -1856,6 +1856,11 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         initial_cash = float(body.get("initial_cash", 100_000))
         if not 1_000 <= initial_cash <= 100_000_000:
             return err("回归初始资金需在1000至1亿元之间")
+        daily_bars = fetch_bond_daily(code)
+        profile = store.connect().execute(
+            "SELECT listing_date,status FROM bond_profile WHERE code=?", (code,)
+        ).fetchone()
+        listing_date, bond_status = (profile[0], profile[1]) if profile else (None, None)
         if not definition.get("config"):
             return err("策略配置为空，无法执行统一回归")
         execution = definition.get("execution") or {}
@@ -1865,12 +1870,15 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         result = run_intraday_regression(
             bond_1m, stock_1m=stock_1m, market_5m=market_5m,
             market_15m=market_15m,
-            previous_day=previous_day, strategy_config=definition.get("config") or {},
+            previous_day=previous_day, daily_bars=daily_bars,
+            listing_date=listing_date, bond_status=bond_status,
+            strategy_config=definition.get("config") or {},
             max_position_quantity=max_position_quantity, initial_cash=initial_cash,
             commission=float(body.get("commission", BOND_COST.commission)),
             min_commission=float(body.get("min_commission", BOND_COST.min_commission)),
             slippage=float(body.get("slippage", BOND_COST.slippage)),
-            lot_size=10, step_minutes=int(body.get("step_minutes", 5)),
+            lot_size=10, max_participation=float(body.get("max_participation", 0.05)),
+            step_minutes=int(body.get("step_minutes", 5)),
         )
         result["strategy"] = {
             "strategy_id": strategy_id, "strategy_version": version,
