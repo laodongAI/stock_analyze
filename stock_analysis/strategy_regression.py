@@ -86,6 +86,8 @@ def run_intraday_regression(
     cycle_exit_value = 0.0
     cycle_exit_quantity = 0
     trades: list[dict[str, Any]] = []
+    fill_records: list[dict[str, Any]] = []
+    signal_records: list[dict[str, Any]] = []
     equity_rows: list[dict[str, Any]] = []
     fills = 0
     no_fills = 0
@@ -118,6 +120,12 @@ def run_intraday_regression(
         action = str(decision.get("action") or "")
         if action not in ("BUY", "SELL"):
             continue
+        signal_records.append({
+            "action": action, "signal_at": str(signal_at),
+            "decision_at": str(decision_at), "stage": decision.get("stage"),
+            "reason": str(decision.get("reason") or ""),
+            "evidence": decision.get("evidence") or {},
+        })
         if action == "BUY":
             target_ratio = target_position_ratio(decision, position_ratio)
             if target_ratio <= position_ratio:
@@ -226,6 +234,13 @@ def run_intraday_regression(
                     cycle_exit_fee = 0.0
                     cycle_exit_value = 0.0
                     cycle_exit_quantity = 0
+            fill_records.append({
+                "side": action, "signal_at": str(signal_at),
+                "bar_at": str(bar_at), "reference_price": float(fill["reference_price"]),
+                "effective_price": fill_price, "quantity": fill_quantity,
+                "fee": fee, "slippage": slippage,
+                "reason": str(decision.get("reason") or ""),
+            })
             remaining_order -= fill_quantity
             fills += 1
             any_fill = True
@@ -268,8 +283,9 @@ def run_intraday_regression(
             "open_quantity": quantity,
         },
         "trades": trades,
-        "equity": equity.to_dict("records"),
-        "data_range": [str(bars.datetime.iloc[0]), str(bars.datetime.iloc[-1])],
+        "signal_records": signal_records,
+        "fill_records": fill_records,
+        "equity": equity.to_dict("records"),        "data_range": [str(bars.datetime.iloc[0]), str(bars.datetime.iloc[-1])],
         "bars": len(bars),
         "execution_model": {
             "signal": "completed_bar_close",
