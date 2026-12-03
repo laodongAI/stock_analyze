@@ -164,6 +164,38 @@ def test_replace_watchlist_persists_selection_snapshot_and_history(monkeypatch, 
     assert rows[0][1] == 80
     assert json.loads(rows[0][2])["macd_zone_15m"] == "red"
 
+def test_rolling_watchlist_review_aggregates_rule_version_and_sample_confidence(monkeypatch, tmp_path):
+    db_path = tmp_path / "watchlist-rolling.db"
+    monkeypatch.setattr(paper_watchlist.store, "connect",
+                        lambda: sqlite3.connect(str(db_path)))
+    codes = [f"123{i:03d}" for i in range(10)]
+    first = paper_watchlist.replace_watchlist(
+        codes, items=[{"code": code, "score": 90-index, "price": 100}
+                      for index, code in enumerate(codes)],
+        rule_version="score-v3", as_of="2026-12-01T02:00:00+00:00",
+    )["latest_snapshot"]["run_id"]
+    second = paper_watchlist.replace_watchlist(
+        codes, items=[{"code": code, "score": 90-index, "price": 100}
+                      for index, code in enumerate(codes)],
+        rule_version="score-v3", as_of="2026-12-02T02:00:00+00:00",
+    )["latest_snapshot"]["run_id"]
+    def fake_review(run_id, candidate_limit=200):
+        values = ([{"selected": True, "return_240m_pct": 1.0} for _ in range(15)]
+                  + [{"selected": False, "return_240m_pct": 0.0} for _ in range(15)])
+        return {"candidates": values, "reviewed_count": 30, "candidate_count": 30}
+    monkeypatch.setattr(paper_watchlist, "review_watchlist_run", fake_review)
+
+    result = paper_watchlist.review_watchlist_history(limit=2, candidate_limit=30)
+    summary = result["rule_versions"][0]
+    assert len(result["runs"]) == 2
+    assert summary["rule_version"] == "score-v3"
+    assert summary["selected_sample_count"] == 30
+    assert summary["rejected_sample_count"] == 30
+    assert summary["selection_edge_240m_pct"] == 1.0
+    assert summary["minimum_samples_met"] is True
+    assert summary["interpretation"] == "观察样本中入选组优于落选组"
+
+
 def test_watchlist_review_compares_selected_and_rejected_candidates(monkeypatch, tmp_path):
     db_path = tmp_path / "watchlist-review.db"
     def connect():
