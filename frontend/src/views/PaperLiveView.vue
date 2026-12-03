@@ -32,6 +32,8 @@ const manualFills = ref<any[]>([]);
 const bondOptions = ref<any[]>([]);
 const watchlistCodes = ref<string[]>([]);
 const watchlistConfigured = ref(false);
+const selectionResult = ref<any>(null);
+const selectingWatchlist = ref(false);
 const workspaceTab = ref("auto");
 const manualForm = ref({ account_id: "", code: "", side: "BUY", limit_price: 0, stop_price: 0, quantity: 10, reason: "" });
 const selectedManualAccount = computed(() => manualAccounts.value.find(a => a.account_id === manualForm.value.account_id));
@@ -59,6 +61,23 @@ const realizedPnl = computed(() => Number(summary.value?.pnl_by_event?.exit || 0
 const entryCount = computed(() => Number(summary.value?.counts?.entry || 0) +
   Number(summary.value?.counts?.open || 0));
 const exitCount = computed(() => Number(summary.value?.counts?.exit || 0));
+const startupChecks = computed(() => {
+  const codes = new Set(bondOptions.value.map(item => String(item.code)));
+  const gate = engine.value?.growth_index_gate;
+  return [
+    { label: "10只监控池已保存", passed: watchlistConfigured.value && watchlistCodes.value.length === 10,
+      reason: "需要恰好10只有效可转债" },
+    { label: "监控池标的仍在行情池", passed: watchlistCodes.value.length === 10 && watchlistCodes.value.every(code => codes.has(String(code))),
+      reason: "存在已退市、失效或行情池未覆盖的代码" },
+    { label: "至少有一个已批准策略", passed: approvals.value.length > 0,
+      reason: "请先完成策略验证和人工审批" },
+    { label: "创业板指数开仓环境", passed: gate?.available === true && gate?.buy_environment === true,
+      reason: gate?.reason || "需要15分钟MACD红区且放量，指数数据必须新鲜" },
+    { label: "引擎无运行错误", passed: !engine.value?.last_error,
+      reason: engine.value?.last_error || "引擎状态正常" },
+  ];
+});
+const canStartEngine = computed(() => startupChecks.value.every(item => item.passed));
 
 function normalizePositions(payload: any): PaperPosition[] {
   // 后端 list_paper_positions 返回 { positions: [...] }，兼容历史数组响应。
@@ -124,6 +143,22 @@ async function createManualAccount() {
   } catch (e) {
     if (e !== "cancel" && e !== "close") ElMessage.error((e as Error).message || "创建账户失败");
   } finally { actionLoading.value = false; }
+}
+async function autoSelectWatchlist() {
+  if (selectingWatchlist.value || actionLoading.value) return;
+  selectingWatchlist.value = true;
+  try {
+    const result: any = await apiPost("/api/strategy/fusion/paper/watchlist/auto-select", {});
+    selectionResult.value = result;
+    if (Array.isArray(result?.selected) && result.selected.length === 10) {
+      watchlistCodes.value = result.selected.map(String);
+      ElMessage.success("智能筛选完成：已生成10只候选，检查后点击保存");
+    } else {
+      ElMessage.warning(result?.reason || "当前数据不足，未能筛选出10只合格标的");
+    }
+  } catch (e) {
+    ElMessage.error((e as Error).message || "智能筛选失败");
+  } finally { selectingWatchlist.value = false; }
 }
 async function saveWatchlist() {
   if (watchlistCodes.value.length !== 10) { ElMessage.warning("自动模拟监控池必须恰好选择10只可转债"); return; }
@@ -193,6 +228,10 @@ async function matchManualOrders() {
 }
 async function toggleEngine() {
   if (actionLoading.value) return;
+  if (!engine.value?.running && !canStartEngine.value) {
+    ElMessage.warning("启动前检查未通过，请先处理所有未通过项目");
+    return;
+  }
   actionLoading.value = true;
   const running = Boolean(engine.value?.running);
   try {
@@ -255,7 +294,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
             ? (engine?.last_result?.reason || `新增委托 ${engine.last_result.orders_created} 笔`) : "-" }}</span>
         </div>
         <el-button :type="engine?.running ? 'danger' : 'primary'" :loading="actionLoading"
-          :disabled="!engine?.running && !watchlistConfigured" @click="toggleEngine">{{ engine?.running ? "停止模拟引擎" : "启动模拟引擎" }}</el-button>
+          :disabled="!engine?.running && !canStartEngine" @click="toggleEngine">{{ engine?.running ? "停止模拟引擎" : "启动模拟引擎" }}</el-button>
       </div>
       <div v-if="engine?.last_error" class="engine-error">引擎错误：{{ engine.last_error }}</div>
     </el-card>
@@ -273,7 +312,40 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-button type="primary" :loading="actionLoading" :disabled="watchlistCodes.length !== 10"
           @click="saveWatchlist">保存10只监控池</el-button>
       </div>
+      <div class="watchlist-controls">
+        <el-button :loading="selectingWatchlist" @click="autoSelectWatchlist">智能筛选10只</el-button>
+        <span class="hint">按成交额、正股强度、溢价率、短线反弹和量能评分；推荐结果需确认后保存</span>
+      </div>
+      <div v-if="selectionResult" class="selection-preview">
+        <div class="selection-summary">
+          <b>推荐结果：{{ selectionResult.selected?.length || 0 }}/10</b>
+          <span class="hint">{{ selectionResult.reason }}</span>
+          <el-button size="small" text @click="selectionResult = null">收起</el-button>
+        </div>
+        <el-table v-if="selectionResult.candidates?.length" :data="selectionResult.candidates.slice(0,10)" size="small" stripe>
+          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column prop="name" label="名称" min-width="110" />
+          <el-table-column label="评分" width="80" align="right"><template #default="{ row }">{{ fmt(row.score) }}</template></el-table-column>
+          <el-table-column label="正股涨幅" width="90" align="right"><template #default="{ row }">{{ fmt(row.stock_chg) }}%</template></el-table-column>
+          <el-table-column label="溢价率" width="85" align="right"><template #default="{ row }">{{ fmt(row.premium) }}%</template></el-table-column>
+          <el-table-column label="最近15分钟" width="105" align="right"><template #default="{ row }">{{ fmt(Number(row.return_15m) * 100) }}%</template></el-table-column>
+          <el-table-column label="筛选依据" min-width="230"><template #default="{ row }">{{ row.reasons?.join("；") }}</template></el-table-column>
+        </el-table>
+        <el-button v-if="selectionResult.selected?.length === 10" type="primary" plain size="small"
+          @click="watchlistCodes = selectionResult.selected.map(String)">采用这10只推荐标的</el-button>
+        <div class="hint">候选 {{ selectionResult.candidate_count || 0 }} 只 · 排除 {{ selectionResult.excluded_count || 0 }} 只 · 规则 {{ selectionResult.rule_version || "-" }}</div>
+      </div>
       <div class="hint">保存后，自动策略扫描只扫描这10只转债；未配置或所选债券不在有效行情池时，自动开仓扫描将保持关闭。调整监控池前建议先停止模拟引擎。</div>
+    </el-card>
+
+    <el-card shadow="never" class="preflight-card">
+      <template #header><div class="card-title"><b>启动前检查</b><el-tag :type="canStartEngine ? 'success' : 'warning'">{{ startupChecks.filter(x => x.passed).length }}/{{ startupChecks.length }} 项通过</el-tag></div></template>
+      <div class="preflight-grid">
+        <div v-for="item in startupChecks" :key="item.label" class="preflight-item">
+          <el-tag size="small" :type="item.passed ? 'success' : 'danger'">{{ item.passed ? "通过" : "未通过" }}</el-tag>
+          <div><b>{{ item.label }}</b><span>{{ item.passed ? "检查通过" : item.reason }}</span></div>
+        </div>
+      </div>
     </el-card>
 
     <el-card shadow="never" class="index-regime-card">
@@ -546,6 +618,15 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .engine-row { justify-content:space-between; }
 .engine-error { color:var(--el-color-danger); margin-top:8px; font-size:12px; }
 .watchlist-controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0; }
+.selection-preview { margin:10px 0; padding:10px; border:1px solid var(--el-border-color-lighter); border-radius:8px; }
+.selection-summary { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+.selection-summary .hint { flex:1; min-width:180px; }
+.preflight-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.preflight-item { display:flex; align-items:flex-start; gap:10px; padding:9px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
+.preflight-item > div { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.preflight-item b { font-size:12px; color:var(--el-text-color-primary); }
+.preflight-item span { font-size:11px; color:var(--el-text-color-secondary); line-height:1.45; overflow-wrap:anywhere; }
+@media (max-width:620px) { .preflight-grid { grid-template-columns:1fr; } }
 .index-regime-card { border-left:3px solid var(--el-color-primary); }
 .index-regime-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 .index-regime-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-top:14px; }
