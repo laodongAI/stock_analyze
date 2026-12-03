@@ -66,9 +66,6 @@ const closedPositions = computed(() => positions.value.filter(p => p.status === 
 const activeOrders = computed(() => orders.value.filter(o => ["pending", "partial", "partially_filled"].includes(String(o.status).toLowerCase())));
 const todayStats = computed(() => summary.value?.today || {});
 const realizedPnl = computed(() => Number(todayStats.value?.realized_pnl ?? summary.value?.pnl_by_event?.exit ?? 0));
-const entryCount = computed(() => Number(todayStats.value?.entries ?? (
-  Number(summary.value?.counts?.entry || 0) + Number(summary.value?.counts?.open || 0))));
-const exitCount = computed(() => Number(todayStats.value?.exits ?? summary.value?.counts?.exit ?? 0));
 const floatingPnl = computed(() => openPositions.value.reduce(
   (total, position) => total + Number(position.unrealized_pnl || 0), 0));
 const startupChecks = computed(() => {
