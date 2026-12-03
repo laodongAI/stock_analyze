@@ -305,6 +305,23 @@ async function submitManualOrder() {
   } catch (e) { ElMessage.error((e as Error).message || "委托提交失败"); }
   finally { actionLoading.value = false; }
 }
+async function cancelPaperOrder(orderId: string) {
+  if (actionLoading.value) return;
+  try {
+    await ElMessageBox.confirm(
+      "取消后已成交部分会保留为持仓，未成交剩余数量不再撮合。是否继续？",
+      "撤销模拟委托", { confirmButtonText: "确认撤单", cancelButtonText: "保留委托", type: "warning" }
+    );
+    actionLoading.value = true;
+    await apiPost(`/api/strategy/fusion/paper/orders/${orderId}/cancel`, {
+      reason: "用户在模拟交易工作台撤单",
+    });
+    ElMessage.success("模拟委托已撤销，已成交部分保留");
+    await load();
+  } catch (e) {
+    if (e !== "cancel" && e !== "close") ElMessage.error((e as Error).message || "撤单失败");
+  } finally { actionLoading.value = false; }
+}
 async function cancelManualOrder(orderId: string) {
   try {
     await apiPost(`/api/strategy/fusion/manual/orders/${orderId}/cancel`, {});
@@ -735,6 +752,13 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-table-column label="已成交" width="85" align="right"><template #default="{ row }">{{ row.filled_quantity || 0 }}</template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.status === 'filled' ? 'success' : (row.status === 'expired' ? 'info' : 'warning')">{{ row.status }}</el-tag></template></el-table-column>
         <el-table-column label="失效时间" min-width="145"><template #default="{ row }">{{ String(row.expires_at || "-").replace("T", " ").slice(0, 19) }}</template></el-table-column>
+        <el-table-column label="操作" width="85">
+          <template #default="{ row }">
+            <el-button v-if="row.status === 'pending'" link type="danger" size="small"
+              :disabled="actionLoading" @click="cancelPaperOrder(row.order_id)">撤单</el-button>
+            <span v-else class="hint">-</span>
+          </template>
+        </el-table-column>
       </el-table>
       <el-empty v-else description="暂无模拟委托" :image-size="48" />
     </el-card>
