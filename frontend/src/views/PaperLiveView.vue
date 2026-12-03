@@ -284,6 +284,7 @@ async function toggleEngine() {
   finally { actionLoading.value = false; }
 }
 function fmt(value: unknown, digits = 2) {
+  if (value == null || value === "") return "-";
   const n = Number(value);
   return Number.isFinite(n) ? n.toFixed(digits) : "-";
 }
