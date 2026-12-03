@@ -1,6 +1,7 @@
 import sqlite3
 
 import pytest
+import pandas as pd
 
 from stock_analysis import paper_watchlist
 
@@ -28,3 +29,59 @@ def test_replace_watchlist_rejects_duplicates():
     codes = [f"123{i:03d}" for i in range(9)] + ["123000"]
     with pytest.raises(ValueError, match="重复"):
         paper_watchlist.replace_watchlist(codes)
+
+
+
+def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_path):
+    db_path = tmp_path / "candidate-ranking.db"
+
+    def connect():
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("""CREATE TABLE IF NOT EXISTS bond_profile(
+            code TEXT PRIMARY KEY, status TEXT, expire_date TEXT, rating TEXT)""")
+        return conn
+
+    monkeypatch.setattr(paper_watchlist.store, "connect", connect)
+    def bars(asset, code, period, limit=30):
+        return pd.DataFrame({
+            "datetime": pd.date_range("2026-12-02 10:00:00", periods=15, freq="5min"),
+            "close": [100 + i * (0.01 + int(code[-1]) * 0.001) for i in range(15)],
+            "volume": [100 + i * 5 for i in range(15)],
+        })
+    monkeypatch.setattr(paper_watchlist.store, "load_minute_page", bars)
+    rows = []
+    for index in range(12):
+        rows.append({
+            "code": f"123{index:03d}", "name": f"转债{index}",
+            "price": 110.0, "amount": 30_000_000 + index * 1_000_000,
+            "premium": 10.0 + index, "chg_pct": 1.0,
+            "stock_code": f"300{index:03d}", "stock_chg": 2.0,
+        })
+    result = paper_watchlist.rank_watchlist_candidates(pd.DataFrame(rows))
+    assert len(result["selected"]) == 10
+    assert result["selected"] == [item["code"] for item in result["candidates"][:10]]
+    assert result["candidates"][0]["score"] > 0
+    assert "score_parts" in result["candidates"][0]
+    assert result["candidates"][0]["reasons"]
+    assert result["rule_version"] == "paper_watchlist_score_v1"
+
+
+def test_rank_watchlist_candidates_excludes_missing_stock_and_insufficient_bars(monkeypatch, tmp_path):
+    db_path = tmp_path / "candidate-exclude.db"
+    def connect():
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("""CREATE TABLE IF NOT EXISTS bond_profile(
+            code TEXT PRIMARY KEY, status TEXT, expire_date TEXT, rating TEXT)""")
+        return conn
+    monkeypatch.setattr(paper_watchlist.store, "connect", connect)
+    monkeypatch.setattr(paper_watchlist.store, "load_minute_page",
+                        lambda *args, **kwargs: pd.DataFrame())
+    spot = pd.DataFrame([{
+        "code": "123001", "name": "样例转债", "price": 110,
+        "amount": 50_000_000, "premium": 10, "chg_pct": 1,
+        "stock_code": "", "stock_chg": None,
+    }])
+    result = paper_watchlist.rank_watchlist_candidates(spot)
+    assert result["selected"] == []
+    assert result["excluded_count"] == 1
+    assert any("正股代码/涨跌幅缺失" in reason for reason in result["excluded"][0]["reasons"])
