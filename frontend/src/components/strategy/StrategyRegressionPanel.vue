@@ -58,9 +58,9 @@ async function runRegression() {
     ElMessage.warning("请选择转债和策略版本");
     return;
   }
-  const selected = eligibleStrategies.value.find(item => item.strategy_id === strategyId.value);
+  const selected = eligibleStrategies.value.find(item => item.strategy_id + "@" + item.version === strategyKey.value);
   if (!selected) {
-    ElMessage.warning("所选策略没有配置有效的分批模拟仓位");
+    ElMessage.warning("所选策略没有配置有效的分批仓位和止损比例");
     return;
   }
   if (startDate.value && endDate.value && startDate.value > endDate.value) {
