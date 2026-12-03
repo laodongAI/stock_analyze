@@ -176,6 +176,29 @@ def replace_watchlist(
 
 
 
+def ensure_daily_auto_watchlist(spot=None, force: bool = False) -> dict:
+    """每个交易日自动筛选并固化10只监控债；数据不足时不沿用旧池冒充当日结果。"""
+    from . import bonds
+    today = store._exchange_local_datetime().date().isoformat()
+    current = list_watchlist()
+    latest = current.get("latest_snapshot") or {}
+    if (not force and latest and str(latest.get("as_of") or "")[:10] == today
+            and len(current.get("codes") or []) == 10):
+        return {"updated": False, "automatic": True, "watchlist": current,
+                "reason": "今日自动选债快照已存在"}
+    if spot is None:
+        spot = bonds.fetch_bond_spot()
+    result = rank_watchlist_candidates(spot, limit=100)
+    selected = [str(code) for code in (result.get("selected") or [])]
+    if len(selected) != 10:
+        return {"updated": False, "automatic": True, "watchlist": current,
+                "selection": result, "reason": result.get("reason") or
+                f"当日有效候选不足10只（实际{len(selected)}只），不启动自动开仓"}
+    saved = replace_watchlist(selected, result)
+    return {"updated": True, "automatic": True, "watchlist": saved,
+            "selection": result, "reason": "已按当日行情自动更新10只监控标的"}
+
+
 def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
     """基于当前快照和本地已完成5分钟Bar筛选候选；不触发逐券网络请求。"""
     import math
