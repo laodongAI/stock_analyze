@@ -89,3 +89,42 @@ def test_two_versions_of_same_method_keep_separate_positions_and_cash_accounts(m
     accounts = paper_methods.list_accounts()["accounts"]
     assert len([a for a in accounts if a["strategy_id"] == "same-method"]) == 2
     assert {a["strategy_version"] for a in accounts} == {1, 2}
+
+
+
+def test_entry_capacity_caps_position_by_single_name_and_two_percent_risk(monkeypatch):
+    _memory_db(monkeypatch)
+    account = {
+        "initial_cash": 100000, "equity": 100000,
+        "market_value": 0, "positions": [],
+    }
+    result = paper_methods.evaluate_entry_capacity(
+        "risk-demo", 1, "123001", 100, 0, 500, account,
+        stop_loss_pct=0.05, max_single_position_ratio=0.2,
+        max_total_exposure=0.5, max_daily_loss_ratio=0.03,
+        max_trade_risk_ratio=0.02,
+    )
+    assert result["allowed"] is True
+    assert result["target_quantity"] == 200
+    assert result["max_risk_target"] == 400
+    assert result["max_single_target"] == 200
+
+
+def test_entry_capacity_blocks_after_daily_loss_limit(monkeypatch):
+    _memory_db(monkeypatch)
+    today = fusion_live.store._exchange_local_datetime().date().isoformat()
+    fusion_live.record_paper_event({
+        "event_type": "exit", "code": "123001", "strategy_id": "risk-demo",
+        "strategy_version": 1, "occurred_at": today + "T10:00:00+08:00",
+        "market_regime": "bear", "pnl": -4000, "reason": "daily loss",
+    })
+    account = {"initial_cash": 100000, "equity": 100000,
+               "market_value": 0, "positions": []}
+    result = paper_methods.evaluate_entry_capacity(
+        "risk-demo", 1, "123001", 100, 0, 100, account,
+        stop_loss_pct=0.02, max_single_position_ratio=0.2,
+        max_total_exposure=0.5, max_daily_loss_ratio=0.03,
+        max_trade_risk_ratio=0.02,
+    )
+    assert result["allowed"] is False
+    assert "日亏损保护" in result["reason"]
