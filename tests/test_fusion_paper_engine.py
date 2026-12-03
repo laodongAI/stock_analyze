@@ -135,9 +135,15 @@ def _create_pending_order(monkeypatch, quantity=100):
     exchange_tz = ZoneInfo("Asia/Shanghai")
     now_local = datetime.now(exchange_tz)
     today = now_local.date()
-    signal_local = now_local - timedelta(minutes=2)
+    # 2026-12-03 修复：matcher 新增「Bar 必须在连续交易时段」校验后，本组用例
+    # 不能再依赖挂钟时间——原实现用 datetime.now()-2min 造信号，收盘后（15:00 起）
+    # 运行时 bar 落在 15:02 非交易时段，被拦截成 no_fill 导致 fills 断言失败。
+    # 信号时刻钉死在当日 14:50（bar=14:51、撮合 now=14:53，全部在连续竞价内）。
+    signal_local = now_local.replace(hour=14, minute=50, second=0, microsecond=0)
     signal_utc = signal_local.astimezone(__import__("datetime").timezone.utc)
-    expiry_utc = datetime.now(__import__("datetime").timezone.utc) + timedelta(minutes=3)
+    # 过期时刻钉在 bar 撮合时间之后（+6h），保证任何真实钟点运行都不会先过期。
+    expiry_utc = (signal_local + timedelta(hours=6)).astimezone(
+        __import__("datetime").timezone.utc)
     order = fusion_live.enqueue_paper_order(
         "matcher-demo", 1, "123456", "bull", "baseline",
         signal_utc.isoformat(), expiry_utc.isoformat(), quantity,
@@ -268,9 +274,11 @@ def test_matcher_executes_sell_order_on_next_completed_bar(monkeypatch):
     )
     position = fusion_live.list_paper_positions("matcher-demo")["positions"][0]
     exit_signal = signal_utc + timedelta(minutes=1, seconds=30)
+    # 有效期改为 +6h：enqueue_paper_exit_order 用真实挂钟校验「expiry > now」，
+    # 原 +10min（=钉死信号 14:50 后的 15:00）在收盘后运行时已过期会被拒单。
     exit_order = fusion_live.enqueue_paper_exit_order(
         position["position_id"], exit_signal.isoformat(),
-        (signal_utc+timedelta(minutes=10)).isoformat(), 10, "止盈触发",
+        (signal_utc+timedelta(hours=6)).isoformat(), 10, "止盈触发",
     )
     conn.execute(
         "CREATE TABLE bond_profile(code TEXT PRIMARY KEY, listing_date TEXT, status TEXT)")
@@ -776,6 +784,14 @@ def test_strategy_paper_order_trace_unifies_lifecycle_and_execution_records(monk
 
 def test_strategy_paper_order_expiry_is_audited(monkeypatch):
     conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
+    # helper 的有效期已钉在信号+6h（保证 matcher 用例任何钟点运行都不先过期），
+    # 本用例验证的是过期审计分支——直接把该委托的 expires_at 改为「真实现在+1min」，
+    # 再用 +5min 的检查时刻触发过期，与挂钟解耦。
+    conn.execute(
+        "UPDATE fusion_paper_order SET expires_at=? WHERE order_id=?",
+        ((datetime.now(__import__("datetime").timezone.utc)
+          + timedelta(minutes=1)).isoformat(), order["order_id"]))
+    conn.commit()
     expired_at = datetime.now(__import__("datetime").timezone.utc) + timedelta(minutes=5)
     result = fusion_live.expire_pending_paper_orders(expired_at)
     assert result["expired_count"] == 1
