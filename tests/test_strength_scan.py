@@ -39,6 +39,8 @@ def test_opening_score_uses_only_first_completed_bar_of_target_day():
     assert altered["opening_return_pct"] == baseline["opening_return_pct"]
     assert altered["opening_volume_ratio"] == baseline["opening_volume_ratio"]
     assert altered["signal_time"] == baseline["signal_time"]
+    assert altered["macd_zone"] == baseline["macd_zone"]
+    assert altered["macd_hist"] == baseline["macd_hist"]
 
 
 def test_opening_scan_requires_0945_bar():
