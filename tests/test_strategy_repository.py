@@ -183,3 +183,22 @@ def test_combination_reference_is_pinned_to_exact_version(memory_store):
     )
     with pytest.raises(ValueError, match="选股策略版本不存在"):
         repo.create_combination_version(combination, 1, actor="tester")
+
+
+
+def test_list_latest_definitions_returns_latest_version_and_current_lifecycle(memory_store):
+    first = _version(number=1)
+    repo.create_version(first, "波段v1", actor="tester")
+    second = _version(number=2, parent=1,
+                      definition={"entry": {"macd": "bull"}, "risk": {"stop": 0.015}})
+    repo.create_version(second, "波段v2", actor="tester")
+    repo.transition_lifecycle("trade.swing", 2, StrategyLifecycle.RESEARCH,
+                              "reviewer", "进入研究")
+
+    rows = repo.list_latest_definitions()
+
+    assert len(rows) == 1
+    assert rows[0]["strategy_id"] == "trade.swing"
+    assert rows[0]["version"] == 2
+    assert rows[0]["lifecycle"] == "research"
+    assert rows[0]["snapshot"]["definition"]["risk"]["stop"] == 0.015
