@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 
 from .paper_execution import (
-    calculate_bar_fill, validate_bond_price_band, validate_next_completed_bar,
+    calculate_bar_fill, calculate_risk_limited_target_quantity,
+    validate_bond_price_band, validate_next_completed_bar,
 )
 from .paper_strategy_runtime import iter_historical_decisions, target_position_ratio
 
@@ -143,6 +144,17 @@ def run_intraday_regression(
         if current_trading_day != trading_day:
             current_trading_day = trading_day
             daily_realized_pnl = 0.0
+        prior_signal_bars = bars[bars["datetime"] <= signal_at]
+        if prior_signal_bars.empty:
+            prior_signal_bars = bars[bars["datetime"] < decision_at]
+        if prior_signal_bars.empty:
+            continue
+        mark_price = float(prior_signal_bars.iloc[-1]["close"])
+        position_ratio = (
+            min(1.0, quantity / max_position_quantity)
+            if max_position_quantity else
+            quantity * mark_price / max(cash + quantity * mark_price, 1e-9)
+        )
         signal_records.append({
             "action": action, "signal_at": str(signal_at),
             "decision_at": str(decision_at), "stage": decision.get("stage"),
