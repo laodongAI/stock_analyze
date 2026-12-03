@@ -21,6 +21,58 @@ def ensure_schema() -> None:
     conn.commit()
 
 
+def record_equity_snapshots() -> dict[str, Any]:
+    """记录策略模拟账户权益快照；行情不完整的账户不写入虚假权益。"""
+    ensure_schema()
+    conn = store.connect()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS fusion_paper_equity_snapshot (
+            snapshot_id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL,
+            strategy_id TEXT NOT NULL,
+            strategy_version INTEGER NOT NULL,
+            captured_at TEXT NOT NULL,
+            initial_cash REAL NOT NULL,
+            cash_balance REAL NOT NULL,
+            market_value REAL NOT NULL,
+            equity REAL NOT NULL,
+            realized_pnl REAL NOT NULL,
+            unrealized_pnl REAL NOT NULL,
+            UNIQUE(account_id,captured_at)
+        )
+    """)
+    conn.commit()
+    from . import paper_methods
+    accounts = paper_methods.list_accounts().get("accounts", [])
+    captured_at = store._exchange_local_datetime().isoformat()
+    saved = 0
+    skipped = []
+    for account in accounts:
+        if account.get("equity") is None or account.get("market_value") is None:
+            skipped.append(account.get("account_id"))
+            continue
+        snapshot_id = __import__("uuid").uuid5(
+            __import__("uuid").NAMESPACE_URL,
+            f"{account.get('account_id')}:{captured_at}",
+        ).hex
+        conn.execute(
+            """INSERT OR IGNORE INTO fusion_paper_equity_snapshot
+               (snapshot_id,account_id,strategy_id,strategy_version,captured_at,
+                initial_cash,cash_balance,market_value,equity,realized_pnl,unrealized_pnl)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (snapshot_id, account["account_id"], account["strategy_id"],
+             int(account["strategy_version"]), captured_at,
+             float(account["initial_cash"]), float(account["cash_balance"]),
+             float(account["market_value"]), float(account["equity"]),
+             float(account.get("realized_pnl") or 0),
+             float(account.get("unrealized_pnl") or 0)),
+        )
+        saved += 1
+    conn.commit()
+    return {"captured_at": captured_at, "saved_accounts": saved,
+            "skipped_accounts": skipped, "account_count": len(accounts)}
+
+
 def generate_daily_report(report_date: str | date | None = None,
                           capital_base: float | None = None) -> dict[str, Any]:
     """生成/更新单日报告；capital_base未明确配置时收益率保持null。"""
