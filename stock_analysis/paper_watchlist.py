@@ -191,7 +191,7 @@ def ensure_daily_auto_watchlist(spot=None, force: bool = False) -> dict:
             and len(current.get("codes") or []) == 10):
         return {"updated": False, "automatic": True, "watchlist": current,
                 "reason": "今日自动选债快照已存在"}
-    if (not force and spot is None and not current.get("configured")
+    if (not force and spot is None
             and time.monotonic() - _AUTO_SELECTION_LAST_ATTEMPT < _AUTO_SELECTION_FAILURE_COOLDOWN_SECONDS):
         return {"updated": False, "automatic": True, "watchlist": current,
                 "reason": "上次自动选债未达到10只合格标的，5分钟后重试"}
