@@ -20,6 +20,7 @@ const emit = defineEmits<{
       <el-radio-button value="all">全部 {{ counts.all ?? total }}</el-radio-button>
       <el-radio-button value="research">研究策略 {{ counts.research ?? 0 }}</el-radio-button>
       <el-radio-button value="fusion">融合策略 {{ counts.fusion ?? 0 }}</el-radio-button>
+      <el-radio-button value="domain">领域策略 {{ counts.domain ?? 0 }}</el-radio-button>
     </el-radio-group>
     <el-input :model-value="keyword" clearable placeholder="搜索策略名称或 ID"
       class="keyword" @update:model-value="emit('update:keyword', String($event ?? ''))">
