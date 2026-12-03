@@ -256,6 +256,8 @@ def evaluate_entry_capacity(
         max_total_exposure=float(max_total_exposure),
         max_daily_loss_ratio=float(max_daily_loss_ratio),
         max_trade_risk_ratio=float(max_trade_risk_ratio), lot_size=10,
+        available_cash=account.get("available_cash"),
+        reserved_exposure=float(account.get("reserved_exposure") or 0),
     )
 
 
