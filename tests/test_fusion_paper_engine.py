@@ -702,11 +702,35 @@ def test_unified_preflight_fails_closed_for_entry_but_allows_monitor_mode(monkey
     assert conn.execute("SELECT 1").fetchone()[0] == 1
 
 
-def test_unified_preflight_fails_closed_when_backend_preflight_raises(monkeypatch):
+def test_unified_preflight_keeps_exit_monitoring_when_market_data_source_fails(monkeypatch):
     _install_memory_db(monkeypatch)
     from stock_analysis import paper_watchlist
     monkeypatch.setattr(paper_watchlist, "list_watchlist",
-                        lambda: (_ for _ in ()).throw(RuntimeError("watchlist database unavailable")))
+                        lambda: (_ for _ in ()).throw(RuntimeError("watchlist source unavailable")))
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
+                        lambda: (_ for _ in ()).throw(RuntimeError("spot source unavailable")))
+    result = fusion_paper_engine.get_paper_preflight({
+        "available": True, "buy_environment": True, "risk_off": False,
+    })
+
+    assert result["engine_can_run"] is True
+    assert result["entry_allowed"] is False
+    assert result["mode"] == "position_monitor_only"
+    assert any(item["key"] == "watchlist_configured" and not item["passed"]
+               for item in result["checks"])
+    assert any(item["key"] == "watchlist_market_pool" and not item["passed"]
+               for item in result["checks"])
+
+
+def test_unified_preflight_blocks_engine_when_approval_database_is_unavailable(monkeypatch):
+    _install_memory_db(monkeypatch)
+    from stock_analysis import paper_watchlist
+    monkeypatch.setattr(paper_watchlist, "list_watchlist",
+                        lambda: {"configured": True, "codes": ["123456"]})
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
+                        lambda: pd.DataFrame({"code": ["123456"]}))
+    monkeypatch.setattr(fusion_paper_engine.store, "connect",
+                        lambda: (_ for _ in ()).throw(RuntimeError("database unavailable")))
     result = fusion_paper_engine.get_paper_preflight({
         "available": True, "buy_environment": True, "risk_off": False,
     })
@@ -714,6 +738,5 @@ def test_unified_preflight_fails_closed_when_backend_preflight_raises(monkeypatc
     assert result["engine_can_run"] is False
     assert result["entry_allowed"] is False
     assert result["mode"] == "position_monitor_only"
-    assert any(item["key"] == "preflight_data_integrity" and not item["passed"]
-               for item in result["checks"])
+    assert result["engine_errors"]
 
