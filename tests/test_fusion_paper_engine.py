@@ -601,3 +601,24 @@ def test_manual_partial_sell_reduces_fifo_protective_stop_quantity(monkeypatch):
     assert tuple(stop) == ("filled", 50, 50)
     assert fusion_live.get_manual_paper_account(account["account_id"])["positions"] == []
     assert result["stop_filled_count"] == 1
+
+
+
+def test_paper_summary_returns_nested_strategy_decision_evidence(monkeypatch):
+    _install_memory_db(monkeypatch)
+    fusion_live.record_paper_event({
+        "event_type": "signal", "code": "123456",
+        "strategy_id": "evidence-demo", "strategy_version": 2,
+        "occurred_at": datetime.now().astimezone().isoformat(),
+        "market_regime": "bull", "reason": "15分钟KDJ低位拐头且放量",
+        "decision": {
+            "behavior": {"evidence": {
+                "kdj_j_15m": 22.5, "volume_ratio_15m": 1.6,
+                "stock_return_3x5m": 0.012, "macd_hist_5m": -0.03,
+            }},
+            "market_gate": {"buy_environment": True},
+        },
+    })
+    event = fusion_live.paper_summary("evidence-demo")["events"][0]
+    assert event["payload"]["decision"]["behavior"]["evidence"]["kdj_j_15m"] == 22.5
+    assert event["payload"]["decision"]["market_gate"]["buy_environment"] is True
