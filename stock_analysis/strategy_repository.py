@@ -73,6 +73,23 @@ def ensure_schema() -> None:
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_strategy_version_created ON strategy_definition_version(created_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_strategy_lifecycle_strategy ON strategy_lifecycle_event(strategy_id, version, event_id)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_validation_evidence (
+            evidence_id TEXT PRIMARY KEY,
+            strategy_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            evidence_kind TEXT NOT NULL,
+            source_type TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            content_digest TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'valid',
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(strategy_id, version)
+              REFERENCES strategy_definition_version(strategy_id, version)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_strategy_evidence_scope ON strategy_validation_evidence(strategy_id,version,evidence_kind,status)")
+
 
 
 def _validate_id(strategy_id: str) -> str:
@@ -284,12 +301,30 @@ def transition_lifecycle(strategy_id: str, version: int, target: StrategyLifecyc
         current = StrategyLifecycle(row[0])
         if target not in _ALLOWED_TRANSITIONS[current]:
             raise ValueError(f"不允许的生命周期迁移：{current.value} -> {target.value}")
-        # Approval is intentionally evidence-gated. Evidence is recorded, never inferred.
+        # Approval requires evidence IDs that resolve to persisted, scoped,
+        # content-addressed records. Merely supplying arbitrary strings is rejected.
         if target is StrategyLifecycle.APPROVED:
-            required = {"backtest_report_id", "paper_report_id", "risk_review_id"}
-            missing = sorted(required - set(evidence))
-            if missing:
-                raise ValueError("批准缺少验证证据：" + ",".join(missing))
+            required = {
+                "backtest_report_id": "backtest",
+                "paper_report_id": "paper",
+                "risk_review_id": "risk_review",
+            }
+            for field, evidence_kind in required.items():
+                evidence_id = str(evidence.get(field) or "").strip()
+                if not evidence_id:
+                    raise ValueError("批准缺少验证证据：" + field)
+                evidence_row = conn.execute(
+                    """SELECT evidence_kind,source_type,source_id,content_digest,status
+                       FROM strategy_validation_evidence
+                       WHERE evidence_id=? AND strategy_id=? AND version=?""",
+                    (evidence_id, strategy_id, int(version)),
+                ).fetchone()
+                if not evidence_row:
+                    raise ValueError(f"审批证据不存在或不属于当前策略版本：{field}")
+                if evidence_row[0] != evidence_kind or evidence_row[4] != "valid":
+                    raise ValueError(f"审批证据类型错误或已失效：{field}")
+                if not evidence_row[1] or not evidence_row[2] or len(str(evidence_row[3])) != 64:
+                    raise ValueError(f"审批证据缺少来源或内容摘要：{field}")
         now = datetime.now().isoformat(timespec="seconds")
         conn.execute(
             """INSERT INTO strategy_lifecycle_event
@@ -322,3 +357,100 @@ def list_lifecycle_events(strategy_id: str, version: int) -> list[dict[str, Any]
         "from_status": row[0], "to_status": row[1], "actor": row[2],
         "reason": row[3], "evidence": json.loads(row[4]), "created_at": row[5],
     } for row in rows]
+
+
+def register_validation_evidence(evidence_id: str, strategy_id: str, version: int,
+                                 evidence_kind: str, source_type: str, source_id: str,
+                                 content: Mapping[str, Any]) -> dict[str, Any]:
+    """Register a server-produced report snapshot for a specific immutable version.
+
+    Callers must pass the actual persisted report payload, not user-provided claims.
+    Evidence IDs are unique and cannot be rebound to another report/version.
+    """
+    import hashlib
+    ensure_schema()
+    evidence_id = _validate_id(evidence_id)
+    strategy_id = _validate_id(strategy_id)
+    allowed = {"backtest", "paper", "risk_review"}
+    if evidence_kind not in allowed:
+        raise ValueError("不支持的审批证据类型")
+    if not str(source_type).strip() or not str(source_id).strip():
+        raise ValueError("证据必须包含可追溯来源")
+    if not isinstance(content, Mapping) or not content:
+        raise ValueError("证据报告内容不能为空")
+    encoded = json.dumps(dict(content), ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False)
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    now = datetime.now().isoformat(timespec="seconds")
+    conn = _connection()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not conn.execute(
+            "SELECT 1 FROM strategy_definition_version WHERE strategy_id=? AND version=?",
+            (strategy_id, int(version)),
+        ).fetchone():
+            raise ValueError("证据关联的策略版本不存在")
+        conn.execute(
+            """INSERT INTO strategy_validation_evidence
+               (evidence_id,strategy_id,version,evidence_kind,source_type,source_id,
+                content_digest,status,created_at)
+               VALUES(?,?,?,?,?,?,?,'valid',?)""",
+            (evidence_id, strategy_id, int(version), evidence_kind,
+             str(source_type).strip(), str(source_id).strip(), digest, now),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"evidence_id": evidence_id, "strategy_id": strategy_id,
+            "version": int(version), "evidence_kind": evidence_kind,
+            "source_type": str(source_type).strip(), "source_id": str(source_id).strip(),
+            "content_digest": digest, "status": "valid", "created_at": now}
+
+
+def list_validation_evidence(strategy_id: str, version: int) -> list[dict[str, Any]]:
+    ensure_schema()
+    rows = _connection().execute(
+        """SELECT evidence_id,evidence_kind,source_type,source_id,content_digest,status,created_at
+           FROM strategy_validation_evidence WHERE strategy_id=? AND version=?
+           ORDER BY created_at,evidence_id""",
+        (_validate_id(strategy_id), int(version)),
+    ).fetchall()
+    return [{"evidence_id": r[0], "evidence_kind": r[1], "source_type": r[2],
+             "source_id": r[3], "content_digest": r[4], "status": r[5],
+             "created_at": r[6]} for r in rows]
+
+
+def audit_lifecycle_projection(strategy_id: str, version: int) -> dict[str, Any]:
+    """Verify materialized lifecycle status matches the append-only event chain."""
+    ensure_schema()
+    strategy_id = _validate_id(strategy_id)
+    conn = _connection()
+    row = conn.execute(
+        "SELECT lifecycle FROM strategy_definition_version WHERE strategy_id=? AND version=?",
+        (strategy_id, int(version)),
+    ).fetchone()
+    if not row:
+        raise KeyError("策略版本不存在")
+    events = conn.execute(
+        """SELECT from_status,to_status FROM strategy_lifecycle_event
+           WHERE strategy_id=? AND version=? ORDER BY event_id""",
+        (strategy_id, int(version)),
+    ).fetchall()
+    errors = []
+    if not events:
+        errors.append("生命周期事件缺失")
+        event_status = None
+    else:
+        event_status = events[0][1]
+        if events[0][0] is not None:
+            errors.append("首个生命周期事件的from_status必须为空")
+        for index, event in enumerate(events[1:], start=1):
+            if event[0] != events[index - 1][1]:
+                errors.append(f"第{index + 1}个事件的状态链不连续")
+            event_status = event[1]
+    if event_status != row[0]:
+        errors.append("当前状态投影与最后一条生命周期事件不一致")
+    return {"strategy_id": strategy_id, "version": int(version),
+            "projected_status": row[0], "event_status": event_status,
+            "event_count": len(events), "consistent": not errors, "errors": errors}
