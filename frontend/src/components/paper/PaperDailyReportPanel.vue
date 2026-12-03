@@ -50,6 +50,10 @@ function fmt(value: unknown, digits = 2) {
 </template>
 
 <style scoped>
+.card-title, .head-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.hint { color:var(--el-text-color-secondary); font-size:12px; }
+.up { color:var(--el-color-danger); }
+.down { color:var(--el-color-success); }
 .daily-metric-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; }
 .daily-metric-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
 .daily-metric-grid span { color:var(--el-text-color-secondary); font-size:11px; }
