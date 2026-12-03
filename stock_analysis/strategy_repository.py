@@ -223,6 +223,33 @@ def get_version(strategy_id: str, version: int | None = None) -> dict[str, Any] 
     return _decode(row) if row else None
 
 
+def list_latest_definitions(limit: int = 500) -> list[dict[str, Any]]:
+    """List the latest immutable version for every typed domain strategy."""
+    ensure_schema()
+    rows = _connection().execute(
+        """SELECT d.strategy_id,d.kind,d.name,d.description,
+                  v.version,v.lifecycle,v.snapshot_json,v.digest,v.created_at
+           FROM strategy_definition d
+           JOIN strategy_definition_version v
+             ON v.strategy_id=d.strategy_id
+            AND v.version=(SELECT MAX(v2.version)
+                           FROM strategy_definition_version v2
+                           WHERE v2.strategy_id=d.strategy_id)
+           ORDER BY d.updated_at DESC,d.strategy_id
+           LIMIT ?""",
+        (max(1, min(int(limit), 1000)),),
+    ).fetchall()
+    result = []
+    for row in rows:
+        snapshot = json.loads(row[6])
+        result.append({
+            "strategy_id": row[0], "kind": row[1], "name": row[2],
+            "description": row[3], "version": row[4], "lifecycle": row[5],
+            "snapshot": snapshot, "digest": row[7], "created_at": row[8],
+        })
+    return result
+
+
 def list_versions(strategy_id: str, limit: int = 100) -> list[dict[str, Any]]:
     ensure_schema()
     strategy_id = _validate_id(strategy_id)
