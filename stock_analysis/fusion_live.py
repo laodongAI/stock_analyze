@@ -862,6 +862,11 @@ def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
     expiry_ts = expiry_ts.astimezone(timezone.utc)
     if expiry_ts <= signal_ts:
         raise ValueError("委托失效时间必须晚于信号时间")
+    now_utc = datetime.now(timezone.utc)
+    if expiry_ts <= now_utc:
+        raise ValueError("委托有效期已过，禁止创建已失效委托")
+    if signal_ts > now_utc + pd.Timedelta(seconds=5):
+        raise ValueError("信号时间来自未来，禁止创建模拟委托")
     approval = select_approved_variant(strategy_id, version, regime)
     if not approval or approval["variant_key"] != variant_key:
         raise ValueError("该市场状态下的规律组合未获批准，禁止创建模拟委托")
