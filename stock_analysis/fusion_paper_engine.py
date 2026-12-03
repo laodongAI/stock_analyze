@@ -76,8 +76,13 @@ def growth_index_market_gate(include_bars: bool = False, now: datetime | None = 
             result["index_15m"]["age_minutes"] = round(age_minutes, 2)
             result["index_15m"]["freshness_checked_at"] = current.isoformat()
             # 仅在连续竞价时段检查延迟。午休、收盘后、周末和节假日不累计行情年龄；
-            # 引擎本身仍只在交易时段运行扫描，已持仓退出监控不依赖该开仓闸门。
-            if store.is_trading_time(current) and age_minutes > 30:
+            # 但交易日开盘后必须有当日已完成Bar，不能把上一交易日收盘状态当成盘中实时环境。
+            if store.is_trading_time(current) and bar_start.date() != current.date():
+                result["available"] = False
+                result["buy_environment"] = False
+                result["risk_off"] = False
+                result["reason"] = "创业板指数当日15分钟行情尚未形成或未更新，禁止新开仓"
+            elif store.is_trading_time(current) and age_minutes > 30:
                 result["available"] = False
                 result["buy_environment"] = False
                 result["risk_off"] = False
