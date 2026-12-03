@@ -225,6 +225,9 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
         now = now.replace(tzinfo=ZoneInfo('Asia/Shanghai'))
     now_utc = now.astimezone(timezone.utc)
     now_local_naive = now.astimezone(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
+    # 监控池由选股策略自动维护：每个交易日生成一份完整快照，不再要求用户手工选债。
+    from . import paper_watchlist
+    auto_watchlist = paper_watchlist.ensure_daily_auto_watchlist()
     # 创业板指数作为市场级总控：只有15m MACD红区且放量时才允许策略新开仓。
     # 卖出监控/已有持仓风控在独立循环中继续运行，不受此开仓闸门阻断。
     market_gate = growth_index_market_gate(include_bars=True)
@@ -240,7 +243,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 "growth_index_unconfirmed" if not market_gate.get("available") else
                 "entry_preflight_blocked"
             ),
-            "market_gate": market_gate, "preflight": preflight,
+            "market_gate": market_gate, "preflight": preflight, "auto_watchlist": auto_watchlist,
             "reason": "；".join(preflight.get("blocking_reasons") or ["后端开仓准入未通过"]),
         }
     fusion_live.ensure_schema()
