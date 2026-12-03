@@ -11,6 +11,7 @@ export const router = createRouter({
     { path: "/data-audit", name: "data_audit", component: () => import("@/views/DataAuditView.vue"), meta: { title: "数据审查" } },
     { path: "/em", name: "em", component: () => import("@/views/EmView.vue"), meta: { title: "持仓同步" } },
     { path: "/backtest", name: "backtest", component: () => import("@/views/BacktestView.vue"), meta: { title: "策略回测" } },
+    { path: "/strategy-center", name: "strategy_center", component: () => import("@/views/StrategyCatalogView.vue"), meta: { title: "策略中心" } },
     { path: "/behavior", name: "behavior", component: () => import("@/views/BehaviorView.vue"), meta: { title: "波动规律研究" } },
     { path: "/strategy-regression", name: "strategy_regression", component: () => import("@/views/StrategyRegressionView.vue"), meta: { title: "历史策略回归" } },
     { path: "/paper-live", name: "paper_live", component: () => import("@/views/PaperLiveView.vue"), meta: { title: "实时模拟" } },
