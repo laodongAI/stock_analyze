@@ -121,6 +121,20 @@ def get_daily_report(report_date: str | date | None = None) -> dict[str, Any]:
     return generate_daily_report(day)
 
 
+def generate_daily_report_if_missing(report_date: str | date) -> dict[str, Any]:
+    ensure_schema()
+    day = str(report_date)[:10]
+    row = store.connect().execute(
+        "SELECT report_json FROM fusion_paper_daily_report WHERE report_date=?", (day,)
+    ).fetchone()
+    if row:
+        try:
+            return json.loads(row[0])
+        except (TypeError, ValueError):
+            pass
+    return generate_daily_report(day)
+
+
 def list_daily_reports(limit: int = 30) -> dict[str, Any]:
     ensure_schema()
     limit = max(1, min(int(limit), 180))
