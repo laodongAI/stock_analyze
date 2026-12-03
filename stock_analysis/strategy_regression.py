@@ -182,7 +182,7 @@ def run_intraday_regression(
                 max_total_exposure=max_total_exposure,
                 max_daily_loss_ratio=max_daily_loss_ratio,
                 max_trade_risk_ratio=max_trade_risk_ratio,
-                lot_size=lot_size,
+                lot_size=lot_size, available_cash=cash, reserved_exposure=0.0,
             )
             if not risk_result["allowed"]:
                 risk_rejections += 1
