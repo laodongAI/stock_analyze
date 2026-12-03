@@ -51,7 +51,22 @@ function fmt(value: unknown, digits = 2) {
       <el-table-column label="止损比例" width="95" align="right">
         <template #default="{ row }">{{ row.stop_loss_pct == null ? "-" : (Number(row.stop_loss_pct) * 100).toFixed(1) + "%" }}</template>
       </el-table-column>
-      <el-table-column label="单笔风险" width="85" align="right">2%</el-table-column>
+      <el-table-column label="单券上限" width="145" align="right">
+        <template #default="{ row }"><el-input-number v-model="row.max_single_position_ratio" size="small"
+          :min="0.05" :max="1" :step="0.05" :precision="2" :disabled="engineRunning" /></template>
+      </el-table-column>
+      <el-table-column label="总仓位上限" width="135" align="right">
+        <template #default="{ row }"><el-input-number v-model="row.max_total_exposure" size="small"
+          :min="0.05" :max="1" :step="0.05" :precision="2" :disabled="engineRunning" /></template>
+      </el-table-column>
+      <el-table-column label="单日亏损限额" width="145" align="right">
+        <template #default="{ row }"><el-input-number v-model="row.max_daily_loss_ratio" size="small"
+          :min="0.005" :max="0.1" :step="0.005" :precision="3" :disabled="engineRunning" /></template>
+      </el-table-column>
+      <el-table-column label="单笔风险上限" width="145" align="right">
+        <template #default="{ row }"><el-input-number v-model="row.max_trade_risk_ratio" size="small"
+          :min="0.001" :max="0.02" :step="0.001" :precision="3" :disabled="engineRunning" /></template>
+      </el-table-column>
       <el-table-column label="账户状态" width="125">
         <template #default="{ row }"><el-tag size="small" :type="row.config_ready ? (row.enabled ? 'success' : 'info') : 'danger'">{{ row.config_ready ? (row.enabled ? "已启用" : "未启用") : "止损/仓位配置不完整" }}</el-tag></template>
       </el-table-column>
@@ -62,11 +77,14 @@ function fmt(value: unknown, digits = 2) {
       <el-table-column prop="account_name" label="账户/操盘手法" min-width="150" />
       <el-table-column label="初始资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.initial_cash) }}</template></el-table-column>
       <el-table-column label="可用资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.available_cash) }}</template></el-table-column>
+      <el-table-column label="委托预留" width="105" align="right"><template #default="{ row }">{{ fmt(row.reserved_cash) }}</template></el-table-column>
+      <el-table-column label="预留敞口" width="105" align="right"><template #default="{ row }">{{ fmt(row.reserved_exposure) }}</template></el-table-column>
       <el-table-column label="持仓市值" width="105" align="right"><template #default="{ row }">{{ fmt(row.market_value) }}</template></el-table-column>
       <el-table-column label="总权益" width="105" align="right"><template #default="{ row }">{{ fmt(row.equity) }}</template></el-table-column>
       <el-table-column label="已实现盈亏" width="110" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
       <el-table-column label="浮动盈亏" width="105" align="right"><template #default="{ row }">{{ fmt(row.unrealized_pnl) }}</template></el-table-column>
-      <el-table-column label="行情风险" width="95"><template #default="{ row }"><el-tag size="small" :type="row.stale_quote_count ? 'warning' : 'success'">{{ row.stale_quote_count }}个过期</el-tag></template></el-table-column>
+      <el-table-column label="待成交买单" width="95" align="right"><template #default="{ row }">{{ row.pending_buy_orders || 0 }}</template></el-table-column>
+      <el-table-column label="行情风险" width="105"><template #default="{ row }"><el-tag size="small" :type="row.stale_quote_count ? 'warning' : 'success'">{{ row.stale_quote_count }}个过期/缺失</el-tag></template></el-table-column>
     </el-table>
     <el-empty v-else description="配置操盘手法后将建立独立虚拟账户" :image-size="38" />
   </el-card>
