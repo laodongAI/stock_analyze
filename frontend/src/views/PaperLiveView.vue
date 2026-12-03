@@ -69,6 +69,28 @@ const todayStats = computed(() => summary.value?.today || {});
 const realizedPnl = computed(() => Number(todayStats.value?.realized_pnl ?? summary.value?.pnl_by_event?.exit ?? 0));
 const floatingPnl = computed(() => openPositions.value.reduce(
   (total, position) => total + Number(position.unrealized_pnl || 0), 0));
+
+function positionStopLossPct(position: PaperPosition): number | null {
+  const method = paperMethods.value.find(item =>
+    String(item.strategy_id) === String(position.strategy_id)
+    && Number(item.strategy_version) === Number(position.strategy_version));
+  const value = Number(method?.stop_loss_pct);
+  return Number.isFinite(value) && value > 0 && value <= 0.5 ? value : null;
+}
+function positionStopLossPrice(position: PaperPosition): number | null {
+  const pct = positionStopLossPct(position);
+  const entry = Number(position.entry_price);
+  return pct == null || !Number.isFinite(entry) || entry <= 0 ? null : entry * (1 - pct);
+}
+function positionRiskLabel(position: PaperPosition): string {
+  if (position.quote_stale || position.last_price == null) return "行情不可用";
+  const stopPct = positionStopLossPct(position);
+  const pnlPct = Number(position.unrealized_return_pct);
+  if (!Number.isFinite(pnlPct) || stopPct == null) return "风险参数缺失";
+  if (pnlPct <= -stopPct * 100) return "达到止损线";
+  if (pnlPct <= -stopPct * 75) return "接近止损线";
+  return "正常";
+}
 const startupChecks = computed(() => {
   const codes = new Set(bondOptions.value.map(item => String(item.code)));
   const gate = engine.value?.growth_index_gate;
@@ -678,6 +700,14 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
             <template #default="{ row }">
               <span v-if="row.unrealized_pnl != null" :class="Number(row.unrealized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.unrealized_pnl) }}</span>
               <span v-else>-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="止损线/风险" min-width="130">
+            <template #default="{ row }">
+              <div>{{ positionStopLossPrice(row) == null ? "-" : fmt(positionStopLossPrice(row), 3) }}</div>
+              <el-tag size="small" :type="positionRiskLabel(row) === '正常' ? 'success' : (positionRiskLabel(row) === '接近止损线' ? 'warning' : 'danger')">
+                {{ positionRiskLabel(row) }}
+              </el-tag>
             </template>
           </el-table-column>
           <el-table-column label="开仓时间" min-width="130">
