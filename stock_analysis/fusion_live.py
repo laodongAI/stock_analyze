@@ -367,6 +367,7 @@ def record_paper_no_fill(order_id: str, bar_at: str, reason: str) -> dict:
         raise ValueError("no_fill Bar时间必须是ISO-8601时间戳") from exc
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
+    stamp = stamp.astimezone(timezone.utc)
     conn = store.connect()
     order = conn.execute(
         """SELECT code,strategy_id,strategy_version,market_regime
@@ -1173,6 +1174,7 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
         raise ValueError("卖出成交Bar时间必须是ISO-8601时间戳") from exc
     if bar_ts.tzinfo is None:
         bar_ts = bar_ts.replace(tzinfo=timezone.utc)
+    bar_ts = bar_ts.astimezone(timezone.utc)
     conn = store.connect()
     order = conn.execute(
         """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
@@ -1324,6 +1326,7 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
         raise ValueError("成交bar时间必须是ISO-8601时间戳") from exc
     if bar_ts.tzinfo is None:
         bar_ts = bar_ts.replace(tzinfo=timezone.utc)
+    bar_ts = bar_ts.astimezone(timezone.utc)
     conn = store.connect()
     row = conn.execute(
         """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
