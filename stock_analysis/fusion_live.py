@@ -84,6 +84,16 @@ CREATE TABLE IF NOT EXISTS fusion_paper_no_fill (
   UNIQUE(order_id, bar_at, reason),
   FOREIGN KEY(order_id) REFERENCES fusion_paper_order(order_id)
 );
+CREATE TABLE IF NOT EXISTS fusion_paper_order_event (
+  event_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, event_type TEXT NOT NULL,
+  occurred_at TEXT NOT NULL, status TEXT NOT NULL,
+  requested_quantity INTEGER NOT NULL, filled_quantity INTEGER NOT NULL,
+  remaining_quantity INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL,
+  FOREIGN KEY(order_id) REFERENCES fusion_paper_order(order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_fusion_paper_order_event_time
+  ON fusion_paper_order_event(order_id, occurred_at);
 CREATE TABLE IF NOT EXISTS fusion_paper_degradation_alert (
   alert_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
   market_regime TEXT NOT NULL, variant_key TEXT NOT NULL, code TEXT NOT NULL,
@@ -158,6 +168,26 @@ CREATE TABLE IF NOT EXISTS fusion_manual_stop_fill (
 def ensure_schema() -> None:
     conn = store.connect()
     conn.executescript(SCHEMA)
+
+
+def _record_paper_order_event(conn, order_id: str, event_type: str,
+                              occurred_at: str, status: str,
+                              requested_quantity: int, filled_quantity: int,
+                              reason: str = "", payload: dict | None = None) -> str:
+    """在订单状态事务内追加不可覆盖的生命周期事件。"""
+    event_id = uuid.uuid4().hex
+    requested = int(requested_quantity)
+    filled = int(filled_quantity)
+    conn.execute(
+        """INSERT INTO fusion_paper_order_event
+           (event_id,order_id,event_type,occurred_at,status,requested_quantity,
+            filled_quantity,remaining_quantity,reason,payload_json)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (event_id, str(order_id), str(event_type), str(occurred_at), str(status),
+         requested, filled, max(0, requested-filled), str(reason or ""),
+         json.dumps(payload or {}, ensure_ascii=False, default=str)),
+    )
+    return event_id
     # 兼容既有委托表：新增持仓关联与幂等键；旧委托保留空键，不因历史重复而迁移失败。
     columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_order)")}
     if "position_id" not in columns:
@@ -368,6 +398,15 @@ def record_paper_no_fill(order_id: str, bar_at: str, reason: str) -> dict:
                VALUES (?,?,?,?,?,?,?,?,?)""",
             (no_fill_id,"no_fill",order[0],order[1],int(order[2]),stamp.isoformat(),
              order[3],reason,json.dumps(event,ensure_ascii=False,default=str)),
+        )
+        order_state = conn.execute(
+            "SELECT requested_quantity,filled_quantity,status FROM fusion_paper_order WHERE order_id=?",
+            (order_id,),
+        ).fetchone()
+        _record_paper_order_event(
+            conn, order_id, "no_fill", stamp.isoformat(), order_state[2],
+            int(order_state[0]), int(order_state[1]), reason,
+            {"no_fill_id": no_fill_id},
         )
         conn.commit()
         return {"persisted": True, "no_fill_id": no_fill_id, "reason": reason}
@@ -746,6 +785,14 @@ def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (order_id,strategy_id,int(version),code,regime,variant_key,
              signal_ts.isoformat(),expiry_ts.isoformat(),quantity,signal_key,position_id,now,now))
+        _record_paper_order_event(
+            conn, order_id, "created", now, "pending", quantity, 0,
+            "策略信号生成模拟委托",
+            {"strategy_id": strategy_id, "strategy_version": int(version),
+             "code": code, "market_regime": regime, "variant_key": variant_key,
+             "signal_at": signal_ts.isoformat(), "expires_at": expiry_ts.isoformat(),
+             "position_id": position_id},
+        )
         conn.commit()
         created = True
     except sqlite3.IntegrityError:
@@ -963,6 +1010,13 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
             """UPDATE fusion_paper_order SET filled_quantity=?,status=?,updated_at=?
                WHERE order_id=?""", (total_filled,order_status,now,order_id)
         )
+        _record_paper_order_event(
+            conn, order_id, "partial_fill" if order_status == "pending" else "filled",
+            bar_ts.isoformat(), order_status, int(requested), total_filled,
+            "模拟卖出部分成交" if order_status == "pending" else "模拟卖出全部成交",
+            {"fill_id": fill_id, "position_id": position_id, "price": effective_price,
+             "quantity": quantity, "fee": fee, "slippage": slippage},
+        )
         event = {
             "event_type":"exit","code":code,"strategy_id":strategy_id,
             "strategy_version":int(version),"occurred_at":bar_ts.isoformat(),
@@ -1152,6 +1206,13 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
             """UPDATE fusion_paper_order
                SET filled_quantity=?,status=?,position_id=?,updated_at=? WHERE order_id=?""",
             (filled,new_status,new_position_id,now,order_id))
+        _record_paper_order_event(
+            conn, order_id, "partial_fill" if new_status == "pending" else "filled",
+            bar_ts.isoformat(), new_status, int(requested), filled,
+            "模拟买入部分成交" if new_status == "pending" else "模拟买入全部成交",
+            {"fill_id": fill_id, "position_id": new_position_id, "price": effective_price,
+             "quantity": quantity, "fee": fee, "slippage": slippage},
+        )
         event = {
             "event_type": "entry", "code": code, "strategy_id": strategy_id,
             "strategy_version": int(version), "occurred_at": bar_ts.isoformat(),
