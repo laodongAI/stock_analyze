@@ -928,6 +928,7 @@ class FusionPaperEngine:
         self.last_result: dict | None = None
         self.last_error: str | None = None
         self.last_market_gate: dict | None = None
+        self.last_equity_snapshot_at: datetime | None = None
 
     def start(self) -> bool:
         with self._lock:
@@ -956,10 +957,17 @@ class FusionPaperEngine:
                     from . import manual_paper
                     manual_match_result = manual_paper.match_pending(period="15")
                     degradation_result = evaluate_paper_degradation_once()
+                    equity_snapshot_result = None
+                    if (self.last_equity_snapshot_at is None
+                            or (current_exchange - self.last_equity_snapshot_at).total_seconds() >= 60):
+                        from . import paper_reports
+                        equity_snapshot_result = paper_reports.record_equity_snapshots()
+                        self.last_equity_snapshot_at = current_exchange
                     self.last_result = {"scan": scan_result, "exits": exit_result,
                                         "match": match_result,
                                         "manual_match": manual_match_result,
-                                        "degradation": degradation_result}
+                                        "degradation": degradation_result,
+                                        "equity_snapshot": equity_snapshot_result}
                     self.last_scan_at = datetime.now().isoformat(timespec="seconds")
                     self.last_error = None
             except Exception as exc:
