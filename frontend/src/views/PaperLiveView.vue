@@ -483,8 +483,10 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-tag :type="entryAllowed ? 'success' : 'warning'">
             {{ entryAllowed ? "允许自动新开仓" : "仅持仓监控 · 暂停新开仓" }}
           </el-tag>
-          <span class="hint">最近结果：{{ engine?.last_result?.reason || engine?.last_result?.orders_created != null
-            ? (engine?.last_result?.reason || `新增委托 ${engine.last_result.orders_created} 笔`) : "-" }}</span>
+          <span class="hint">最近结果：{{ engine?.last_result?.scan?.reason
+            || (engine?.last_result?.scan?.orders_created != null
+              ? `扫描 ${engine.last_result.scan.scanned || 0} 只 · 新增委托 ${engine.last_result.scan.orders_created} 笔`
+              : "-") }}</span>
         </div>
         <el-button :type="engine?.running ? 'danger' : 'primary'" :loading="actionLoading"
           :disabled="!engine?.running && !canStartEngine" @click="toggleEngine">{{ engine?.running ? "停止模拟引擎" : "启动模拟引擎" }}</el-button>
@@ -492,6 +494,21 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <div v-if="engine?.last_error" class="engine-error">引擎错误：{{ engine.last_error }}</div>
       <div class="hint">准入模式：{{ engine?.preflight?.mode || "等待后端检查" }} ·
         检查时间：{{ engine?.preflight?.checked_at || "-" }}</div>
+    </el-card>
+
+    <el-card shadow="never" class="watchlist-card">
+      <div class="index-regime-head"><b>本轮自动模拟执行摘要</b>
+        <el-tag :type="paperMethods.some(item => item.enabled) ? 'success' : 'warning'">
+          {{ paperMethods.filter(item => item.enabled).length }} 套策略已启用
+        </el-tag>
+      </div>
+      <div class="hint">执行策略（策略ID@版本）：{{ paperMethods.filter(item => item.enabled)
+        .map(item => item.method_name + ' · ' + item.strategy_id + '@V' + item.strategy_version).join('；') || '暂无已启用的已批准策略；内置研究策略需完成回归和审批后才能进入正式模拟' }}</div>
+      <div class="hint">本轮监控转债：{{ watchlistCodes.join('、') || '等待自动选股结果' }}</div>
+      <div class="hint">最近扫描：{{ engine?.last_result?.scan?.scanned ?? 0 }} 只 · 信号 {{ engine?.last_result?.scan?.signals ?? 0 }} 个 ·
+        新建委托 {{ engine?.last_result?.scan?.orders_created ?? 0 }} 笔 · 跳过 {{ engine?.last_result?.scan?.skipped ?? 0 }} 项</div>
+      <div class="hint">最近成交：{{ engine?.last_result?.match?.filled ?? engine?.last_result?.match?.fills ?? 0 }} 笔；
+        当前持仓 {{ openPositions.length }} 只 · 待成交委托 {{ activeOrders.length }} 笔</div>
     </el-card>
 
     <el-card id="paper-watchlist-section" shadow="never" class="watchlist-card">
