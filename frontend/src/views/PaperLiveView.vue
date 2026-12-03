@@ -220,13 +220,20 @@ async function saveWatchlist() {
   actionLoading.value = true;
   try {
     const selectedSet = new Set(watchlistCodes.value);
-    const snapshotItems = (selectionResult.value?.candidates || [])
-      .filter((item: any) => selectedSet.has(String(item.code)));
+    const recommendedCodes = (selectionResult.value?.selected || []).map(String).sort();
+    const currentCodes = [...watchlistCodes.value].map(String).sort();
+    const usingCurrentRecommendation = recommendedCodes.length === 10
+      && recommendedCodes.every((code: string, index: number) => code === currentCodes[index]);
+    const snapshotItems = usingCurrentRecommendation
+      ? (selectionResult.value?.candidates || []).filter((item: any) => selectedSet.has(String(item.code)))
+      : [];
     const result: any = await apiPut("/api/strategy/fusion/paper/watchlist", {
       codes: watchlistCodes.value,
       items: snapshotItems,
-      rule_version: selectionResult.value?.rule_version || "manual_watchlist_v1",
-      as_of: selectionResult.value?.as_of || new Date().toISOString(),
+      rule_version: usingCurrentRecommendation
+        ? selectionResult.value.rule_version : "manual_watchlist_v1",
+      as_of: usingCurrentRecommendation
+        ? selectionResult.value.as_of : new Date().toISOString(),
     });
     watchlistCodes.value = result?.codes || watchlistCodes.value;
     watchlistConfigured.value = Boolean(result?.configured);
