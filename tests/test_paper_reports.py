@@ -205,6 +205,18 @@ def test_daily_report_groups_no_trade_and_risk_rejection_reasons(monkeypatch):
     assert len(report["decision_reasons"]) == 3
 
 
+def test_daily_report_uses_exchange_local_day_for_utc_events(monkeypatch):
+    _memory_store(monkeypatch)
+    fusion_live.record_paper_event({
+        "event_type": "risk_reject", "code": "123456", "strategy_id": "tz-demo",
+        "strategy_version": 1, "occurred_at": "2026-12-02T16:30:00+00:00",
+        "market_regime": "bull", "reason": "exchange day boundary",
+    })
+    report = paper_reports.generate_daily_report("2026-12-03")
+    assert report["event_counts"]["risk_reject"] == 1
+    assert report["untraded_reasons"][0]["reason"] == "exchange day boundary"
+
+
 def test_daily_report_requires_positive_capital_base(monkeypatch):
     _memory_store(monkeypatch)
     with __import__("pytest").raises(ValueError, match="资金基数"):
