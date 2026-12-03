@@ -168,26 +168,6 @@ CREATE TABLE IF NOT EXISTS fusion_manual_stop_fill (
 def ensure_schema() -> None:
     conn = store.connect()
     conn.executescript(SCHEMA)
-
-
-def _record_paper_order_event(conn, order_id: str, event_type: str,
-                              occurred_at: str, status: str,
-                              requested_quantity: int, filled_quantity: int,
-                              reason: str = "", payload: dict | None = None) -> str:
-    """在订单状态事务内追加不可覆盖的生命周期事件。"""
-    event_id = uuid.uuid4().hex
-    requested = int(requested_quantity)
-    filled = int(filled_quantity)
-    conn.execute(
-        """INSERT INTO fusion_paper_order_event
-           (event_id,order_id,event_type,occurred_at,status,requested_quantity,
-            filled_quantity,remaining_quantity,reason,payload_json)
-           VALUES (?,?,?,?,?,?,?,?,?,?)""",
-        (event_id, str(order_id), str(event_type), str(occurred_at), str(status),
-         requested, filled, max(0, requested-filled), str(reason or ""),
-         json.dumps(payload or {}, ensure_ascii=False, default=str)),
-    )
-    return event_id
     # 兼容既有委托表：新增持仓关联与幂等键；旧委托保留空键，不因历史重复而迁移失败。
     columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_order)")}
     if "position_id" not in columns:
@@ -224,6 +204,24 @@ def _record_paper_order_event(conn, order_id: str, event_type: str,
             ON fusion_paper_position(strategy_id,strategy_version,code) WHERE status='open'""")
     conn.commit()
 
+def _record_paper_order_event(conn, order_id: str, event_type: str,
+                              occurred_at: str, status: str,
+                              requested_quantity: int, filled_quantity: int,
+                              reason: str = "", payload: dict | None = None) -> str:
+    """在订单状态事务内追加不可覆盖的生命周期事件。"""
+    event_id = uuid.uuid4().hex
+    requested = int(requested_quantity)
+    filled = int(filled_quantity)
+    conn.execute(
+        """INSERT INTO fusion_paper_order_event
+           (event_id,order_id,event_type,occurred_at,status,requested_quantity,
+            filled_quantity,remaining_quantity,reason,payload_json)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (event_id, str(order_id), str(event_type), str(occurred_at), str(status),
+         requested, filled, max(0, requested-filled), str(reason or ""),
+         json.dumps(payload or {}, ensure_ascii=False, default=str)),
+    )
+    return event_id
 
 def _finite(value: Any, label: str, minimum: float = 0.0) -> float:
     try:
