@@ -74,5 +74,5 @@ def test_daily_report_uses_enabled_strategy_account_capital_for_realized_return(
     })
     report = paper_reports.generate_daily_report(today)
     assert report["capital_base"] == 200000
-    assert report["capital_base_source"] == "enabled_strategy_accounts"
+    assert report["capital_base_source"] == "active_strategy_accounts"
     assert report["realized_return_pct"] == 1.0
