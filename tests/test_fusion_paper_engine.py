@@ -133,10 +133,10 @@ def _create_pending_order(monkeypatch, quantity=100):
         {"oos": "passed"}, True, force=True,
     )
     exchange_tz = ZoneInfo("Asia/Shanghai")
-    today = datetime.now(exchange_tz).date()
-    signal_local = datetime.combine(today, datetime.min.time().replace(hour=10), tzinfo=exchange_tz)
+    now_local = datetime.now(exchange_tz)
+    signal_local = now_local - timedelta(minutes=2)
     signal_utc = signal_local.astimezone(__import__("datetime").timezone.utc)
-    expiry_utc = signal_utc + timedelta(minutes=3)
+    expiry_utc = datetime.now(__import__("datetime").timezone.utc) + timedelta(minutes=3)
     order = fusion_live.enqueue_paper_order(
         "matcher-demo", 1, "123456", "bull", "baseline",
         signal_utc.isoformat(), expiry_utc.isoformat(), quantity,
@@ -756,7 +756,7 @@ def test_strategy_paper_order_cancel_is_audited_and_keeps_filled_quantity(monkey
 
 def test_strategy_paper_order_expiry_is_audited(monkeypatch):
     conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
-    expired_at = signal_utc + timedelta(minutes=5)
+    expired_at = datetime.now(__import__("datetime").timezone.utc) + timedelta(minutes=5)
     result = fusion_live.expire_pending_paper_orders(expired_at)
     assert result["expired_count"] == 1
     row = conn.execute(
