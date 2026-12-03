@@ -128,3 +128,23 @@ def test_entry_capacity_blocks_after_daily_loss_limit(monkeypatch):
     )
     assert result["allowed"] is False
     assert "日亏损保护" in result["reason"]
+
+
+
+def test_entry_capacity_counts_pending_buy_reservations(monkeypatch):
+    _memory_db(monkeypatch)
+    result = paper_methods.evaluate_entry_capacity(
+        "reserve-demo", 1, "123456", 100.0, 0, 500,
+        {
+            "equity": 100_000.0, "market_value": 0.0,
+            "reserved_exposure": 40_000.0, "available_cash": 55_000.0,
+            "initial_cash": 100_000.0, "stale_quote_count": 0,
+            "positions": [],
+        },
+        stop_loss_pct=0.02, max_single_position_ratio=0.5,
+        max_total_exposure=0.5, max_daily_loss_ratio=0.03,
+        max_trade_risk_ratio=0.02,
+    )
+    assert result["allowed"] is True
+    assert result["max_total_target"] == 100
+    assert result["target_quantity"] == 100
