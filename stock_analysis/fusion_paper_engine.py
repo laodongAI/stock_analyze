@@ -264,7 +264,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                     continue
                 signal_at = pd.Timestamp(signal_bar_at).to_pydatetime()
                 if signal_at.tzinfo is None:
-                    signal_at = signal_at.astimezone()
+                    signal_at = signal_at.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
                 signal_at = signal_at.astimezone(timezone.utc)
                 account_id = f"{strategy_id}@{int(version)}"
                 account_snapshot = account_snapshots.get(account_id)
