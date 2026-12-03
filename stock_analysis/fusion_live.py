@@ -800,16 +800,27 @@ def get_paper_order_trace(order_id: str) -> dict:
             "event_id": row[0], "event_type": row[1], "occurred_at": row[2],
             "reason": row[3], "payload": payload,
         })
+    lifecycle_events = list_paper_order_events(str(order_id))["events"]
+    fill_items = [dict(zip(("fill_id","bar_at","price","quantity","fee","slippage","created_at"), row))
+                  for row in fills]
+    no_fill_items = [dict(zip(("no_fill_id","bar_at","reason","created_at"), row))
+                     for row in no_fills]
+    created_event_present = any(item["event_type"] == "created" for item in lifecycle_events)
+    fill_quantity_matches = sum(int(item["quantity"]) for item in fill_items) == int(order["filled_quantity"])
+    audit_checks = {
+        "created_event_present": created_event_present,
+        "fill_quantity_matches": fill_quantity_matches,
+        "position_linked": bool(position) if order.get("position_id") else order["side"] == "BUY" and int(order["filled_quantity"]) == 0,
+    }
     return {
         "order": order,
-        "lifecycle_events": list_paper_order_events(str(order_id))["events"],
-        "fills": [dict(zip(("fill_id","bar_at","price","quantity","fee","slippage","created_at"), row))
-                  for row in fills],
-        "no_fills": [dict(zip(("no_fill_id","bar_at","reason","created_at"), row))
-                     for row in no_fills],
+        "lifecycle_events": lifecycle_events,
+        "fills": fill_items,
+        "no_fills": no_fill_items,
         "position": position,
         "related_decision_events": related_events,
-        "audit_complete": bool(order and order_row),
+        "audit_checks": audit_checks,
+        "audit_complete": all(audit_checks.values()),
     }
 
 
