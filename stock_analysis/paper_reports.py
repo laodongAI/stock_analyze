@@ -93,7 +93,7 @@ def generate_daily_report(report_date: str | date | None = None,
     for row in events:
         event_type = str(row[0])
         reason = str(row[8] or "").strip()
-        if event_type in ("risk_reject", "no_fill", "signal") and reason:
+        if event_type in ("risk_reject", "no_fill", "signal", "risk_warning") and reason:
             key = (event_type, reason)
             reason_counts[key] = reason_counts.get(key, 0) + 1
     decision_reasons = [
