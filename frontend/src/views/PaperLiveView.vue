@@ -404,120 +404,10 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </div>
     </el-card>
 
-    <el-card shadow="never" class="method-config-card">
-      <template #header>
-        <div class="card-title">
-          <b>操盘手法与独立模拟账户</b>
-          <div class="head-actions">
-            <span class="hint">每个策略ID/版本对应独立虚拟账户</span>
-            <el-button size="small" type="primary" :loading="actionLoading"
-              :disabled="engine?.running || !paperMethods.length" @click="savePaperMethods">保存操盘手法</el-button>
-          </div>
-        </div>
-      </template>
-      <el-alert type="info" :closable="false" show-icon
-        title="操盘手法对应一个已批准的融合策略版本；版本内买卖原子规则由策略配置组合。风险输入采用比例小数：0.50=50%、0.02=2%。可独立设置单券/总仓位、单日亏损和单笔风险预算；单笔风险上限不得超过账户权益2%。运行中禁止修改账户初始资金与启用状态。" />
-      <el-table v-if="paperMethods.length" :data="paperMethods" size="small" stripe>
-        <el-table-column label="启用" width="75">
-          <template #default="{ row }"><el-switch v-model="row.enabled" :disabled="engine?.running || !row.config_ready" /></template>
-        </el-table-column>
-        <el-table-column label="操盘手法" min-width="180">
-          <template #default="{ row }">
-            <el-input v-model="row.method_name" size="small" :disabled="engine?.running" />
-            <div class="hint">{{ row.strategy_id }}@{{ row.strategy_version }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="账户初始资金" width="165" align="right">
-          <template #default="{ row }"><el-input-number v-model="row.initial_cash" size="small"
-            :min="1000" :max="100000000" :step="10000" :disabled="engine?.running" /></template>
-        </el-table-column>
-        <el-table-column label="最大持仓张数" width="160" align="right">
-          <template #default="{ row }"><el-input-number v-model="row.max_position_quantity" size="small"
-            :min="50" :max="row.strategy_max_quantity || 50" :step="10" :disabled="engine?.running || !row.config_ready" /></template>
-        </el-table-column>
-        <el-table-column label="策略仓位上限" width="110" align="right">
-          <template #default="{ row }">{{ row.strategy_max_quantity || "未配置" }}</template>
-        </el-table-column>
-        <el-table-column label="止损比例" width="95" align="right">
-          <template #default="{ row }">{{ row.stop_loss_pct == null ? "-" : (Number(row.stop_loss_pct) * 100).toFixed(1) + "%" }}</template>
-        </el-table-column>
-        <el-table-column label="单券仓位上限" width="145" align="right">
-          <template #default="{ row }"><el-input-number v-model="row.max_single_position_ratio" size="small"
-            :min="0.05" :max="1" :step="0.05" :precision="2" :disabled="engine?.running" /></template>
-        </el-table-column>
-        <el-table-column label="总仓位上限" width="135" align="right">
-          <template #default="{ row }"><el-input-number v-model="row.max_total_exposure" size="small"
-            :min="0.05" :max="1" :step="0.05" :precision="2" :disabled="engine?.running" /></template>
-        </el-table-column>
-        <el-table-column label="单日亏损保护" width="145" align="right">
-          <template #default="{ row }"><el-input-number v-model="row.max_daily_loss_ratio" size="small"
-            :min="0.005" :max="0.1" :step="0.005" :precision="3" :disabled="engine?.running" /></template>
-        </el-table-column>
-        <el-table-column label="单笔风险上限" width="145" align="right">
-          <template #default="{ row }"><el-input-number v-model="row.max_trade_risk_ratio" size="small"
-            :min="0.001" :max="0.02" :step="0.001" :precision="3" :disabled="engine?.running" /></template>
-        </el-table-column>
-        <el-table-column label="账户状态" width="105">
-          <template #default="{ row }"><el-tag size="small" :type="row.config_ready ? (row.enabled ? 'success' : 'info') : 'danger'">{{ row.config_ready ? (row.enabled ? "已启用" : "未启用") : "止损/仓位配置不完整" }}</el-tag></template>
-        </el-table-column>
-      </el-table>
-      <el-empty v-else description="暂无已批准策略版本；请先完成策略验证与人工审批" :image-size="42" />
-      <el-divider content-position="left">独立账户资金与持仓</el-divider>
-      <el-table v-if="paperAccounts.length" :data="paperAccounts" size="small" stripe>
-        <el-table-column prop="account_name" label="账户/操盘手法" min-width="150" />
-        <el-table-column label="初始资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.initial_cash) }}</template></el-table-column>
-        <el-table-column label="可用资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.available_cash) }}</template></el-table-column>
-        <el-table-column label="委托预留" width="105" align="right"><template #default="{ row }">{{ fmt(row.reserved_cash) }}</template></el-table-column>
-        <el-table-column label="预留敞口" width="105" align="right"><template #default="{ row }">{{ fmt(row.reserved_exposure) }}</template></el-table-column>
-        <el-table-column label="持仓市值" width="105" align="right"><template #default="{ row }">{{ fmt(row.market_value) }}</template></el-table-column>
-        <el-table-column label="总权益" width="105" align="right"><template #default="{ row }">{{ fmt(row.equity) }}</template></el-table-column>
-        <el-table-column label="已实现盈亏" width="110" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
-        <el-table-column label="浮动盈亏" width="105" align="right"><template #default="{ row }">{{ row.unrealized_pnl == null ? "-" : fmt(row.unrealized_pnl) }}</template></el-table-column>
-        <el-table-column label="待成交买单" width="95" align="right"><template #default="{ row }">{{ row.pending_buy_orders || 0 }}</template></el-table-column>
-        <el-table-column label="行情风险" width="95"><template #default="{ row }"><el-tag size="small" :type="row.stale_quote_count ? 'warning' : 'success'">{{ row.stale_quote_count }}个过期/缺失</el-tag></template></el-table-column>
-      </el-table>
-      <el-empty v-else description="配置操盘手法后将建立独立虚拟账户" :image-size="38" />
-    </el-card>
+    <PaperMethodAccountsPanel :methods="paperMethods" :accounts="paperAccounts"
+      :engine-running="Boolean(engine?.running)" :saving="actionLoading" @save="savePaperMethods" />
 
-    <el-card shadow="never" class="daily-report-card">
-      <template #header>
-        <div class="card-title">
-          <b>每日模拟收益报告</b>
-          <div class="head-actions">
-            <el-tag :type="dailyReport?.is_final ? 'success' : 'warning'">{{ dailyReport?.is_final ? "收盘报告" : "盘中暂估" }}</el-tag>
-            <span class="hint">{{ dailyReport?.report_date || "-" }}</span>
-          </div>
-        </div>
-      </template>
-      <div class="daily-metric-grid">
-        <div><span>已实现盈亏</span><b :class="Number(dailyReport?.realized_pnl || 0) >= 0 ? 'up' : 'down'">{{ fmt(dailyReport?.realized_pnl) }}</b></div>
-        <div><span>未实现盈亏</span><b>{{ dailyReport?.unrealized_pnl == null ? "行情不完整" : fmt(dailyReport.unrealized_pnl) }}</b></div>
-        <div><span>平仓交易</span><b>{{ dailyReport?.trade_count ?? 0 }} 笔</b></div>
-        <div><span>胜率</span><b>{{ dailyReport?.win_rate == null ? "-" : (Number(dailyReport.win_rate) * 100).toFixed(1) + "%" }}</b></div>
-        <div><span>盈亏比</span><b>{{ dailyReport?.profit_loss_ratio == null ? "-" : fmt(dailyReport.profit_loss_ratio) }}</b></div>
-        <div><span>已实现收益率</span><b>{{ dailyReport?.realized_return_pct == null ? "未配置资金基数" : fmt(dailyReport.realized_return_pct) + "%" }}</b></div>
-      </div>
-      <div class="daily-report-columns">
-        <div>
-          <b>转债收益贡献</b>
-          <el-table v-if="dailyReport?.bond_contributions?.length" :data="dailyReport.bond_contributions.slice(0,8)" size="small">
-            <el-table-column prop="code" label="转债" width="90" />
-            <el-table-column label="已实现盈亏" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
-          </el-table>
-          <el-empty v-else description="当日暂无已平仓交易" :image-size="38" />
-        </div>
-        <div>
-          <b>策略版本表现</b>
-          <el-table v-if="dailyReport?.strategy_versions?.length" :data="dailyReport.strategy_versions" size="small">
-            <el-table-column label="策略版本" min-width="130"><template #default="{ row }">{{ row.strategy_id }}@{{ row.strategy_version }}</template></el-table-column>
-            <el-table-column label="交易" width="60" align="right"><template #default="{ row }">{{ row.trades }}</template></el-table-column>
-            <el-table-column label="盈亏" width="95" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
-          </el-table>
-          <el-empty v-else description="暂无策略版本交易贡献" :image-size="38" />
-        </div>
-      </div>
-      <div class="hint">报告状态：{{ dailyReport?.report_state || "-" }} · 未实现盈亏完整性：{{ dailyReport?.data_quality === "no_open_positions" ? "无未平仓持仓" : dailyReport?.unrealized_complete ? "完整" : "不完整" }} · 过期持仓行情 {{ dailyReport?.stale_open_quotes ?? 0 }} 个。{{ dailyReport?.return_note || "收益率按配置的账户资金基数计算" }}</div>
-    </el-card>
+    <PaperDailyReportPanel :report="dailyReport" />
 
     <el-card shadow="never" class="index-regime-card">
       <div class="index-regime-head">
@@ -820,7 +710,6 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .preflight-item span { font-size:11px; color:var(--el-text-color-secondary); line-height:1.45; overflow-wrap:anywhere; }
 @media (max-width:620px) { .preflight-grid { grid-template-columns:1fr; } }
 .index-regime-card { border-left:3px solid var(--el-color-primary); }
-.method-config-card { min-width:0; }
 .daily-metric-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; }
 .daily-metric-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
 .daily-metric-grid span { color:var(--el-text-color-secondary); font-size:11px; }
