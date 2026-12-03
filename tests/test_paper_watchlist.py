@@ -73,7 +73,21 @@ def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_
     assert result["candidates"][0]["reasons"]
     assert "kdj_15m" in result["candidates"][0]["score_parts"]
     assert result["candidates"][0]["kdj_j_15m"] is not None
-    assert result["rule_version"] == "paper_watchlist_score_v1"
+    assert result["candidates"][0]["macd_zone_15m"] == "red"
+    assert result["candidates"][0]["macd_hist_15m"] > 0
+    assert result["rule_version"] == "paper_watchlist_score_v2_macd_red_gate"
+
+    # 相同流动性与其他快照条件下，15m MACD 进入绿区必须被硬性排除。
+    green_bars = bars("bond", "123000", "5").copy()
+    green_bars["open"] = 300 - green_bars["open"]
+    green_bars["close"] = 300 - green_bars["close"]
+    green_bars["high"] = 300 - green_bars["low"]
+    green_bars["low"] = 300 - green_bars["high"]
+    monkeypatch.setattr(paper_watchlist.store, "load_minute_page",
+                        lambda *args, **kwargs: green_bars.copy())
+    weak = paper_watchlist.rank_watchlist_candidates(pd.DataFrame(rows[:1]))
+    assert weak["selected"] == []
+    assert any("15分钟MACD处于绿区" in reason for reason in weak["excluded"][0]["reasons"])
 
 
 def test_rank_watchlist_candidates_excludes_missing_stock_and_insufficient_bars(monkeypatch, tmp_path):
