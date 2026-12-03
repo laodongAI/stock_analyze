@@ -93,7 +93,7 @@ def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monke
     # 该分支在新逻辑里位于创业板闸门之后（闸门本身的行为由
     # test_fusion_paper_growth_index_gate.py 覆盖）。
     monkeypatch.setattr(fusion_paper_engine, "growth_index_market_gate",
-                        lambda: {"available": True, "buy_environment": True, "risk_off": False})
+                        lambda **kwargs: {"available": True, "buy_environment": True, "risk_off": False})
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
                         lambda code: pd.DataFrame())
     result = fusion_paper_engine.scan_approved_signals_once(datetime.now())
