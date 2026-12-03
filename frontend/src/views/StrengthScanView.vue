@@ -145,7 +145,7 @@ onMounted(async () => {
     <div class="page-head">
       <div>
         <h3>可转债强势扫描 · 实验复盘</h3>
-        <div class="hint">每次扫描自动保存全市场输入、因子评分、排除原因、算法版本和后续走势；实验包可导出给 AI 分析。</div>
+        <div class="hint">强势硬门槛：转债15分钟MACD柱必须大于0、处于红区；绿区、零轴附近及数据不足均排除。扫描自动保存输入、评分、排除原因和后续走势，可导出实验包。</div>
       </div>
       <div class="actions">
         <el-input-number v-model="topN" :min="1" :max="30" size="small" />
