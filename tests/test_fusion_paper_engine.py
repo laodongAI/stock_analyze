@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -785,4 +785,38 @@ def test_strategy_paper_order_expiry_is_audited(monkeypatch):
     assert row[0] == "expired"
     events = fusion_live.list_paper_order_events(order["order_id"])["events"]
     assert [event["event_type"] for event in events] == ["created", "expired"]
+
+def test_near_stop_position_emits_one_deduplicated_risk_warning(monkeypatch):
+    connection = _install_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    bar_at = now - timedelta(minutes=2)
+    connection.execute(
+        """INSERT INTO fusion_paper_position
+           (position_id,strategy_id,strategy_version,code,market_regime,variant_key,
+            entry_at,entry_price,quantity,entry_fee,status)
+           VALUES ('warn-pos','warn-demo',1,'123456','bull','baseline',?,100,100,0,'open')""",
+        ((now-timedelta(minutes=10)).isoformat(),),
+    )
+    connection.commit()
+    bars = pd.DataFrame({"datetime": [bar_at], "close": [98.5]})
+    monkeypatch.setattr(fusion_paper_engine.store, "get_fusion_strategy",
+                        lambda *args: {"execution": {"stop_loss_pct": 0.02}})
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline",
+                        lambda *args, **kwargs: bars.copy())
+    monkeypatch.setattr(fusion_paper_engine.bonds, "bond_stock_mapping", lambda code: {})
+    from stock_analysis import paper_strategy_runtime
+    monkeypatch.setattr(paper_strategy_runtime, "evaluate_paper_strategy",
+                        lambda *args, **kwargs: {"action": "HOLD", "reason": "未触发退出"})
+
+    first = fusion_paper_engine.monitor_paper_exits_once(now)
+    second = fusion_paper_engine.monitor_paper_exits_once(now)
+    assert first["risk_warnings"] == 1
+    assert second["risk_warnings"] == 0
+    rows = connection.execute(
+        "SELECT event_type,reason FROM fusion_paper_event WHERE event_type='risk_warning'"
+    ).fetchall()
+    assert len(rows) == 1
+    assert "已达到止损阈值的75%" in rows[0][1]
+
+
 
