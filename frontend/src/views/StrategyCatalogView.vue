@@ -90,6 +90,7 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
       <div><span>当前分类结果</span><strong>{{ filteredItems.length }}</strong></div>
       <div><span>研究策略</span><strong>{{ categoryCounts.research ?? 0 }}</strong></div>
       <div><span>融合策略</span><strong>{{ categoryCounts.fusion ?? 0 }}</strong></div>
+      <div><span>领域策略</span><strong>{{ categoryCounts.domain ?? 0 }}</strong></div>
       <div><span>可写入</span><strong>{{ writable ? "是" : "否" }}</strong></div>
     </div>
 
@@ -113,7 +114,7 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
           @click="selectItem(item)">
           <div class="row-top">
             <strong>{{ item.name }}</strong>
-            <el-tag size="small" effect="plain">{{ item.category === "fusion" ? "融合" : "研究" }}</el-tag>
+            <el-tag size="small" effect="plain">{{ item.category === "fusion" ? "融合" : item.category === "domain" ? "领域" : "研究" }}</el-tag>
           </div>
           <div class="row-meta">
             <code>{{ item.strategy_id }}</code>
@@ -144,7 +145,7 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
 .page-head h2 { margin:0 0 5px; font-size:18px; color:var(--el-text-color-primary); }
 .page-head p { margin:0; color:var(--el-text-color-secondary); font-size:12px; line-height:1.6; }
 .head-state { display:flex; gap:8px; }
-.summary-strip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.summary-strip { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
 .summary-strip > div { border:1px solid var(--el-border-color); border-radius:8px; padding:10px 12px;
   display:flex; justify-content:space-between; align-items:center; background:var(--el-bg-color); }
 .summary-strip span { color:var(--el-text-color-secondary); font-size:12px; }
