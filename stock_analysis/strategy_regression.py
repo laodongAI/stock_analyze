@@ -32,6 +32,11 @@ def run_intraday_regression(
     lot_size: int = 10,
     max_participation: float = 0.05,
     order_valid_minutes: int = 3,
+    stop_loss_pct: float = 0.02,
+    max_single_position_ratio: float = 0.5,
+    max_total_exposure: float = 0.5,
+    max_daily_loss_ratio: float = 0.03,
+    max_trade_risk_ratio: float = 0.02,
     step_minutes: int = 5,
 ) -> dict[str, Any]:
     """逐Bar回放：信号确认后只在有效期内尝试后续已完成Bar，模拟部分成交和费用。"""
@@ -43,6 +48,17 @@ def run_intraday_regression(
         raise ValueError("滑点或最小交易单位无效")
     if not 0 < max_participation <= 0.2 or not 1 <= order_valid_minutes <= 15:
         raise ValueError("成交参与率或委托有效期无效")
+    stop_loss = float(stop_loss_pct)
+    if 1 < stop_loss <= 50:
+        stop_loss /= 100.0
+    if not 0 < stop_loss <= 0.5:
+        raise ValueError("策略止损比例必须在0至50%之间")
+    if not 0 < max_single_position_ratio <= 1 or not 0 < max_total_exposure <= 1:
+        raise ValueError("单券/总仓位上限必须在0至100%之间")
+    if max_single_position_ratio > max_total_exposure:
+        raise ValueError("单券仓位上限不能大于总仓位上限")
+    if not 0 < max_daily_loss_ratio <= 0.1 or not 0 < max_trade_risk_ratio <= 0.02:
+        raise ValueError("单日亏损保护或单笔风险预算无效")
     if max_position_quantity is not None:
         max_position_quantity = int(max_position_quantity)
         if max_position_quantity < 50 or max_position_quantity % lot_size:
@@ -93,6 +109,9 @@ def run_intraday_regression(
     no_fills = 0
     position_ratio = 0.0
     execution_snapshots: dict[int, tuple[float, int]] = {}
+    current_trading_day = None
+    daily_realized_pnl = 0.0
+    risk_rejections = 0
 
     def ratio_provider(_at):
         return position_ratio
@@ -127,20 +146,57 @@ def run_intraday_regression(
             "evidence": decision.get("evidence") or {},
         })
         if action == "BUY":
+            trading_day = pd.Timestamp(signal_at).date()
+            if current_trading_day != trading_day:
+                current_trading_day = trading_day
+                daily_realized_pnl = 0.0
+            daily_loss_ratio = min(0.0, daily_realized_pnl) / float(initial_cash)
+            if daily_loss_ratio <= -float(max_daily_loss_ratio):
+                risk_rejections += 1
+                signal_records[-1]["risk_rejection"] = "当日已实现亏损触发日亏损保护"
+                continue
             target_ratio = target_position_ratio(decision, position_ratio)
             if target_ratio <= position_ratio:
                 continue
+            mark = float(bars.iloc[candidates[0]]["open"])
+            equity_now = cash + quantity * mark
             if max_position_quantity is None:
-                mark = float(bars.iloc[candidates[0]]["open"])
-                equity = cash + quantity * mark
-                target_quantity = int(
-                    equity * target_ratio / (mark * (1 + commission)) // lot_size
+                desired_quantity = int(
+                    equity_now * target_ratio / (mark * (1 + commission)) // lot_size
                 ) * lot_size
             else:
-                target_quantity = int(
+                desired_quantity = int(
                     max_position_quantity * target_ratio // lot_size
                 ) * lot_size
+            max_single_quantity = int(
+                equity_now * max_single_position_ratio / mark // lot_size
+            ) * lot_size
+            max_total_quantity = int(
+                (quantity + max(0.0, equity_now * max_total_exposure - quantity * mark) / mark)
+                // lot_size
+            ) * lot_size
+            max_risk_quantity = int(
+                equity_now * max_trade_risk_ratio / (mark * stop_loss) // lot_size
+            ) * lot_size
+            cash_capacity = int(
+                cash / (mark * (1 + slippage) * (1 + commission)) // lot_size
+            ) * lot_size
+            target_quantity = min(
+                desired_quantity, max_single_quantity, max_total_quantity,
+                max_risk_quantity, cash_capacity,
+            )
             remaining_order = max(0, target_quantity - quantity)
+            if remaining_order < lot_size:
+                risk_rejections += 1
+                signal_records[-1]["risk_rejection"] = "单券仓位、总仓位、现金或单笔2%风险预算限制"
+                signal_records[-1]["risk_limits"] = {
+                    "desired_quantity": desired_quantity,
+                    "max_single_quantity": max_single_quantity,
+                    "max_total_quantity": max_total_quantity,
+                    "max_risk_quantity": max_risk_quantity,
+                    "cash_capacity": cash_capacity,
+                }
+                continue
         else:
             remaining_order = quantity
         if remaining_order < lot_size:
@@ -207,6 +263,7 @@ def run_intraday_regression(
                 quantity -= fill_quantity
                 entry_fee_total -= allocated_entry_fee
                 cycle_realized_pnl += pnl
+                daily_realized_pnl += pnl
                 cycle_exit_fee += fee
                 cycle_exit_value += fill_price * fill_quantity
                 cycle_exit_quantity += fill_quantity
@@ -280,6 +337,7 @@ def run_intraday_regression(
             "profit_factor": round(gross_profit / gross_loss, 6) if gross_loss else None,
             "max_drawdown": round(float(drawdown.min()), 6),
             "fills": fills, "no_fills": no_fills,
+            "risk_rejections": risk_rejections,
             "open_quantity": quantity,
         },
         "trades": trades,
@@ -298,5 +356,10 @@ def run_intraday_regression(
             "strategy_runtime": "paper_strategy_runtime",
             "requires_trusted_volume_metadata": True,
             "requires_active_listing_and_daily_close": True,
+            "stop_loss_pct": stop_loss,
+            "max_single_position_ratio": max_single_position_ratio,
+            "max_total_exposure": max_total_exposure,
+            "max_daily_loss_ratio": max_daily_loss_ratio,
+            "max_trade_risk_ratio": max_trade_risk_ratio,
         },
     }
