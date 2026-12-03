@@ -21,6 +21,11 @@ defineProps<{ report: any }>();
       <div><span>胜率</span><b>{{ report?.win_rate == null ? "-" : (Number(report.win_rate) * 100).toFixed(1) + "%" }}</b></div>
       <div><span>盈亏比</span><b>{{ report?.profit_loss_ratio == null ? "-" : fmt(report.profit_loss_ratio) }}</b></div>
       <div><span>已实现收益率</span><b>{{ report?.realized_return_pct == null ? "未配置资金基数" : fmt(report.realized_return_pct) + "%" }}</b></div>
+      <div><span>已实现回撤（非权益回撤）</span><b>{{ report?.realized_intraday_max_drawdown == null ? "-" : fmt(report.realized_intraday_max_drawdown) }}</b></div>
+      <div><span>成交手续费</span><b>{{ fmt(report?.fees_total) }}</b></div>
+      <div><span>估算滑点成本</span><b>{{ fmt(report?.estimated_slippage_cost) }}</b></div>
+      <div><span>成交笔数</span><b>{{ report?.fill_count ?? 0 }} 笔</b></div>
+      <div><span>平均盈利 / 亏损</span><b>{{ report?.average_win == null ? "-" : fmt(report.average_win) }} / {{ report?.average_loss == null ? "-" : fmt(report.average_loss) }}</b></div>
     </div>
     <div class="daily-report-columns">
       <div>
@@ -50,7 +55,7 @@ defineProps<{ report: any }>();
 .hint { color:var(--el-text-color-secondary); font-size:12px; }
 .up { color:var(--el-color-danger); }
 .down { color:var(--el-color-success); }
-.daily-metric-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; }
+.daily-metric-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
 .daily-metric-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
 .daily-metric-grid span { color:var(--el-text-color-secondary); font-size:11px; }
 .daily-metric-grid b { color:var(--el-text-color-primary); font-size:17px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
