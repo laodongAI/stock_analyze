@@ -26,7 +26,7 @@ def generate_daily_report(report_date: str | date | None = None,
     """生成/更新单日报告；capital_base未明确配置时收益率保持null。"""
     ensure_schema()
     day = (date.fromisoformat(str(report_date)[:10]) if report_date
-           else datetime.now().astimezone().date())
+           else store._exchange_local_datetime().date())
     day_text = day.isoformat()
     conn = store.connect()
     events = conn.execute(
@@ -168,7 +168,7 @@ def generate_daily_report(report_date: str | date | None = None,
 
 def get_daily_report(report_date: str | date | None = None) -> dict[str, Any]:
     ensure_schema()
-    day = str(report_date)[:10] if report_date else datetime.now().astimezone().date().isoformat()
+    day = str(report_date)[:10] if report_date else store._exchange_local_datetime().date().isoformat()
     row = store.connect().execute(
         "SELECT report_json FROM fusion_paper_daily_report WHERE report_date=?", (day,)
     ).fetchone()
