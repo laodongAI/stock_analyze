@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { fetchStrategyCatalog, fetchStrategyVersions, fetchStrategyLifecycleEvents, fetchStrategyEvidence, fetchStrategyLifecycleAudit, type StrategyCatalogItem, type StrategyCategory, type StrategyVersionRecord, type StrategyLifecycleEvent, type StrategyEvidenceRecord, type StrategyLifecycleAudit } from "@/api/strategyCatalog";
+import { fetchStrategyCatalog, fetchStrategyVersions, fetchStrategyLifecycleEvents, fetchStrategyEvidence, fetchStrategyLifecycleAudit, fetchStrategyPaperRuns, createStrategyPaperRun, type StrategyPaperRun, type StrategyCatalogItem, type StrategyCategory, type StrategyVersionRecord, type StrategyLifecycleEvent, type StrategyEvidenceRecord, type StrategyLifecycleAudit } from "@/api/strategyCatalog";
 import StrategyCatalogFilters from "@/components/strategy-catalog/StrategyCatalogFilters.vue";
 import StrategyCatalogDetail from "@/components/strategy-catalog/StrategyCatalogDetail.vue";
 
@@ -21,6 +21,9 @@ const historyLoading = ref(false);
 const historyError = ref("");
 const evidenceRecords = ref<StrategyEvidenceRecord[]>([]);
 const lifecycleAudit = ref<StrategyLifecycleAudit | null>(null);
+const paperRuns = ref<StrategyPaperRun[]>([]);
+const runInitialCash = ref(100000);
+const creatingRun = ref(false);
 let requestSequence = 0;
 let historySequence = 0;
 
@@ -71,6 +74,7 @@ watch(selected, async (item) => {
   lifecycleEvents.value = [];
   evidenceRecords.value = [];
   lifecycleAudit.value = null;
+  paperRuns.value = [];
   historyError.value = "";
   if (!item || item.category !== "domain") return;
   historyLoading.value = true;
@@ -89,6 +93,9 @@ watch(selected, async (item) => {
       lifecycleEvents.value = events;
       evidenceRecords.value = evidence;
       lifecycleAudit.value = audit;
+      if (item.strategy_type === "combination") {
+        paperRuns.value = await fetchStrategyPaperRuns(item.strategy_id);
+      }
     }
   } catch (error) {
     if (sequence !== historySequence) return;
@@ -99,7 +106,21 @@ watch(selected, async (item) => {
 }, { immediate: true });
 onMounted(() => { void load(); });
 
-function capabilityText(item: StrategyCatalogItem): string {
+
+async function createPaperRun() {
+  if (!selected.value || selected.value.strategy_type !== "combination") return;
+  creatingRun.value = true;
+  try {
+    const created = await createStrategyPaperRun(selected.value.strategy_id, selected.value.version, runInitialCash.value);
+    paperRuns.value = [created, ...paperRuns.value];
+    ElMessage.success("已创建独立模拟账户实例；当前仅完成配置，尚未启动自动交易");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error));
+  } finally {
+    creatingRun.value = false;
+  }
+}
+\nfunction capabilityText(item: StrategyCatalogItem): string {
   const caps = item.capabilities || {};
   const names = [];
   if (caps.backtest) names.push("回测");
@@ -140,6 +161,27 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
       :title="'策略目录加载失败：' + loadError">
       <template #default><el-button size="small" @click="load">重试</el-button></template>
     </el-alert>
+
+    <el-card v-if="selected?.category === 'domain' && selected.strategy_type === 'combination'" shadow="never">
+      <div class="run-toolbar">
+        <div>
+          <strong>组合模拟账户</strong>
+          <p>运行实例固定绑定当前组合版本，每个实例拥有独立账户。创建仅完成账户与实例配置，不会启动自动交易。</p>
+        </div>
+        <el-input-number v-model="runInitialCash" :min="1000" :max="100000000" :step="10000" :step-strictly="true" />
+        <el-button type="primary" :loading="creatingRun"
+          :disabled="!['paper_validating','approved'].includes(selected.lifecycle_status || '')"
+          @click="createPaperRun">创建独立模拟实例</el-button>
+      </div>
+      <el-table :data="paperRuns" size="small" empty-text="当前组合尚无模拟账户实例">
+        <el-table-column prop="run_id" label="运行实例 ID" min-width="160" />
+        <el-table-column prop="account_id" label="独立账户 ID" min-width="150" />
+        <el-table-column prop="combination_version" label="组合版本" width="85" />
+        <el-table-column prop="initial_cash" label="初始资金" width="110" />
+        <el-table-column prop="state" label="实例状态" width="95" />
+        <el-table-column label="执行连接" width="100"><template #default="{ row }">{{ row.execution_connected ? "已连接" : "未连接" }}</template></el-table-column>
+      </el-table>
+    </el-card>
 
     <div v-loading="loading" class="catalog-layout">
       <el-card shadow="never" class="list-card">
@@ -205,7 +247,7 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
 .strategy-row p { margin:7px 0; color:var(--el-text-color-regular); font-size:12px; line-height:1.5;
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .row-bottom { justify-content:space-between; color:var(--el-text-color-secondary); font-size:11px; }
-.load-error { margin-top:-4px; }
+.load-error { margin-top:-4px; }\n.run-toolbar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }\n.run-toolbar > div { flex:1; min-width:260px; }\n.run-toolbar p { margin:4px 0 0; font-size:12px; color:var(--el-text-color-secondary); }
 .footer-actions { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;
   color:var(--el-text-color-secondary); font-size:11px; }
 @media(max-width:1050px) { .catalog-layout { grid-template-columns:1fr; } }
