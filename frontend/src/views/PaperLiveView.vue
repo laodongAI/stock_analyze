@@ -225,6 +225,15 @@ async function loadBondOptions() {
     bondOptions.value = d?.rows || [];
   } catch { bondOptions.value = []; }
 }
+function openBondKline(code: string) {
+  const normalized = String(code || "").trim().padStart(6, "0");
+  if (!/^\\d{6}$/.test(normalized)) {
+    ElMessage.warning("可转债代码无效，无法打开K线图");
+    return;
+  }
+  const href = router.resolve({ name: "detail", query: { code: normalized, period: "15" } }).href;
+  window.open(href, "_blank", "noopener,noreferrer");
+}
 function onManualCodeChange(code: string) {
   const item = bondOptions.value.find(x => x.code === code);
   if (item?.price != null) manualForm.value.limit_price = Number(item.price);
@@ -374,7 +383,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-button size="small" text @click="selectionResult = null">收起</el-button>
         </div>
         <el-table v-if="selectionResult.candidates?.length" :data="selectionResult.candidates.slice(0,10)" size="small" stripe>
-          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column label="代码" width="100"><template #default="{ row }"><el-button link type="primary" @click="openBondKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="name" label="名称" min-width="110" />
           <el-table-column label="评分" width="80" align="right"><template #default="{ row }">{{ fmt(row.score) }}</template></el-table-column>
           <el-table-column label="正股涨幅" width="90" align="right"><template #default="{ row }">{{ fmt(row.stock_chg) }}%</template></el-table-column>
@@ -544,7 +553,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <div class="hint manual-note">提交时记录当前时间；自动模拟引擎在交易时段每15秒读取本地行情数据库撮合，亦可手动触发。成交Bar必须晚于委托信号时间。买单冻结资金，卖单冻结可卖持仓；部分成交会继续等待后续Bar。买入成交后自动建立保护止损；后续本地分钟Bar触及止损价时按成交量上限模拟卖出，跳空低开按开盘价并计入不利滑点。若本地行情或成交量口径不可信，止损会保持触发待执行并显示告警，不伪造成交。</div>
       <el-table v-if="manualOrders.length" :data="manualOrders.slice(0,30)" size="small" stripe>
         <el-table-column prop="created_at" label="创建时间" min-width="145" />
-        <el-table-column prop="code" label="代码" width="90" />
+        <el-table-column label="代码" width="100"><template #default="{ row }"><el-button link type="primary" @click="openBondKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
         <el-table-column label="方向" width="70"><template #default="{ row }">{{ row.side === "BUY" ? "买入" : "卖出" }}</template></el-table-column>
         <el-table-column label="限价" width="85" align="right"><template #default="{ row }">{{ fmt(row.limit_price,3) }}</template></el-table-column>
         <el-table-column label="止损价" width="85" align="right"><template #default="{ row }">{{ row.stop_price == null ? "-" : fmt(row.stop_price,3) }}</template></el-table-column>
@@ -600,7 +609,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <el-card shadow="never" class="pl-card">
         <template #header><div class="card-title"><b>当前模拟持仓</b><el-tag size="small">{{ openPositions.length }} 只</el-tag></div></template>
         <el-table v-if="openPositions.length" :data="openPositions" size="small" stripe>
-          <el-table-column prop="code" label="转债代码" min-width="95" />
+          <el-table-column label="转债代码" min-width="110"><template #default="{ row }"><el-button link type="primary" @click="openBondKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column label="数量" width="75" align="right">
             <template #default="{ row }">{{ row.quantity }}</template>
           </el-table-column>
