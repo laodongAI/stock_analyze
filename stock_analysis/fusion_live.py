@@ -806,6 +806,14 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
               "entry_at","entry_price","quantity","entry_fee","status","exit_at","exit_price",
               "exit_fee","realized_pnl","exit_quantity")
     positions = []
+    try:
+        from . import paper_methods
+        method_configs = {
+            (str(item["strategy_id"]), int(item["strategy_version"])): item
+            for item in paper_methods.list_methods().get("methods", [])
+        }
+    except Exception:
+        method_configs = {}
     now_local = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
     for row in rows:
         item = dict(zip(fields, row))
@@ -844,7 +852,12 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
                 config = definition.get("config") or definition.get("strategy_config") or {}
                 execution = definition.get("execution") or {}
                 risk = definition.get("risk") or {}
-                stop_loss = execution.get("stop_loss_pct", risk.get("stop_loss_pct"))
+                method_config = method_configs.get(
+                    (str(item["strategy_id"]), int(item["strategy_version"])), {}
+                )
+                stop_loss = method_config.get(
+                    "stop_loss_pct", execution.get("stop_loss_pct", risk.get("stop_loss_pct"))
+                )
                 take_profit = execution.get("take_profit_pct", risk.get("take_profit_pct"))
                 stop_loss = float(stop_loss) if stop_loss is not None else None
                 take_profit = float(take_profit) if take_profit is not None else None
