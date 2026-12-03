@@ -738,6 +738,8 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
             warning_reason = None
             if stop_loss is not None:
                 sl = float(stop_loss)
+                if 1 < sl <= 50:
+                    sl /= 100.0
                 if not 0 < sl <= 0.5:
                     raise ValueError("stop_loss_pct必须在0到0.5之间")
                 if pnl_ratio <= -sl:
@@ -747,6 +749,8 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
                     warning_reason = f"持仓浮亏{pnl_ratio*100:.2f}%，已达到止损阈值的75%，请关注退出执行"
             if reason is None and take_profit is not None:
                 tp = float(take_profit)
+                if 1 < tp <= 100:
+                    tp /= 100.0
                 if not 0 < tp <= 1:
                     raise ValueError("take_profit_pct必须在0到1之间")
                 if pnl_ratio >= tp:
