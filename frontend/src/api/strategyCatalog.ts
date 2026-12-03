@@ -1,6 +1,6 @@
 import { apiGet } from "@/api/http";
 
-export type StrategyCategory = "research" | "fusion" | "all";
+export type StrategyCategory = "research" | "fusion" | "domain" | "all";
 export interface StrategyCapabilities {
   backtest?: boolean;
   event_study?: boolean;
