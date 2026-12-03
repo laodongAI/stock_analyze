@@ -1014,10 +1014,10 @@ onMounted(async () => {
     </div>
   </div>
   <el-alert type="info" :closable="false" style="margin-bottom:8px"
-            title="统一执行假设：可转债佣金万0.5、滑点0.05%、无印花税、10张/手、T+0；信号收盘确认后下一根开盘成交。单根K线无法还原止盈/止损先后顺序，同时触及时按止损优先，结果仍可能与真实成交有差异。" />
+            title="兼容旧版单券、T+0和组合回测仍使用历史回测引擎，成交模型与实时模拟存在差异。要验证已批准融合策略，请使用“历史策略回归”，它与实时模拟共用策略决策器和Bar成交约束。" />
   <el-tabs v-model="mode" type="card">
     <!-- ===== T+0 日内回放 ===== -->
-    <el-tab-pane label="T+0 日内回放" name="daytrade">
+    <el-tab-pane label="旧版 T+0 回放" name="daytrade">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
                 title="固定内置策略（系统每日收盘自动复盘 6 个变体并选用最优）；信号收盘确认、下一根开盘成交、尾盘 14:45 强平不隔夜。" />
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
@@ -1076,7 +1076,7 @@ onMounted(async () => {
       <el-empty v-else description="选择转债后运行回放" />
     </el-tab-pane>
     <!-- ===== 日内组合（合成组合一键回测，2026-11-20）===== -->
-    <el-tab-pane label="日内组合" name="combo">
+    <el-tab-pane label="旧版日内组合" name="combo">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
                 title="合成组合 = 严选股 macd_only 引擎 50% + 强势横盘 strong 引擎 50%（2026-11-20 全市场回测定论：分散互补，回撤较单引擎减半）。口径：9:45 首根15分钟K选券 + 观察期禁买 + 14:45 尾盘强平，全市场 5 分钟重放，无未来函数。一键回测后台运行约 5~15 分钟。" />
       <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px">
@@ -1145,7 +1145,7 @@ onMounted(async () => {
     </el-tab-pane>
 
     <!-- ===== 单只回测 ===== -->
-    <el-tab-pane label="单只回测" name="single">
+    <el-tab-pane label="传统单券回测" name="single">
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px">
         <BondPicker v-model="code" style="width:320px" />
         <el-select v-model="period" style="width:120px">
@@ -1194,7 +1194,7 @@ onMounted(async () => {
     </el-tab-pane>
 
     <!-- ===== 组合回测 ===== -->
-    <el-tab-pane label="组合回测" name="portfolio">
+    <el-tab-pane label="传统组合回测" name="portfolio">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
                 title="共享现金账户：所有转债共用初始资金；先执行卖单释放现金，再按放量强度排序分配买单。单券仓位、最大持仓数和组合总仓位均受约束。" />
       <el-card shadow="never" style="margin-bottom:10px">
@@ -1824,7 +1824,7 @@ onMounted(async () => {
         
           <el-empty v-if="!fusionResult" description="完成规律配置后先运行单券验证；确认信号逻辑后再保存策略并开展组合与样本外研究" />
 </el-tab-pane>
-        <el-tab-pane label="超跌止跌反弹" name="oversold">
+        <el-tab-pane label="传统超跌反弹" name="oversold">
       <el-alert type="warning" :closable="false" style="margin-bottom:10px"
         title="15分钟收盘确认、下一可执行bar开盘入场；指数过滤只使用前一交易日数据。计划风险预算不保证实际最大亏损。" />
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
