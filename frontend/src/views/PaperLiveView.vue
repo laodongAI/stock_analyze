@@ -46,6 +46,8 @@ const watchlistReviewRunId = ref("");
 const orderTraceVisible = ref(false);
 const orderTrace = ref<any>(null);
 const orderTraceLoading = ref(false);
+const rollingWatchlistReview = ref<any>(null);
+const rollingWatchlistReviewLoading = ref(false);
 const selectionResult = ref<any>(null);
 const selectingWatchlist = ref(false);
 const workspaceTab = ref("auto");
@@ -350,6 +352,17 @@ async function submitManualOrder() {
   } catch (e) { ElMessage.error((e as Error).message || "委托提交失败"); }
   finally { actionLoading.value = false; }
 }
+async function loadRollingWatchlistReview() {
+  if (rollingWatchlistReviewLoading.value) return;
+  rollingWatchlistReviewLoading.value = true;
+  try {
+    rollingWatchlistReview.value = await apiGet<any>(
+      "/api/strategy/fusion/paper/watchlist/history/review?limit=20&candidate_limit=30"
+    );
+  } catch (e) {
+    ElMessage.error((e as Error).message || "滚动选债验证失败");
+  } finally { rollingWatchlistReviewLoading.value = false; }
+}
 async function viewPaperOrderTrace(orderId: string) {
   orderTraceLoading.value = true;
   try {
@@ -541,6 +554,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </el-table>
       <div v-if="watchlistReview" class="watchlist-review">
         <div class="index-regime-head"><b>选债结果复盘（快照后15分钟Bar）</b>
+          <el-button size="small" :loading="rollingWatchlistReviewLoading" @click="loadRollingWatchlistReview">近20次滚动验证</el-button>
           <el-tag :type="watchlistReview.reviewed_count ? 'success' : 'warning'">有效复盘 {{ watchlistReview.reviewed_count }}/{{ watchlistReview.candidate_count }}</el-tag>
         </div>
         <div class="review-metrics">
@@ -560,6 +574,19 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-table-column label="最大有利/不利波动" min-width="130"><template #default="{ row }">{{ row.max_favorable_240m_pct == null ? "-" : fmt(row.max_favorable_240m_pct) + "%" }} / {{ row.max_adverse_240m_pct == null ? "-" : fmt(row.max_adverse_240m_pct) + "%" }}</template></el-table-column>
           <el-table-column prop="reason" label="筛选原因" min-width="200" />
         </el-table>
+        <div v-if="rollingWatchlistReview" class="rolling-review">
+          <b>规则版本滚动观察（历史样本，不代表未来收益）</b>
+          <el-table :data="rollingWatchlistReview.rule_versions || []" size="small">
+            <el-table-column prop="rule_version" label="规则版本" min-width="180" />
+            <el-table-column prop="run_count" label="快照数" width="70" align="right" />
+            <el-table-column prop="selected_sample_count" label="入选样本" width="85" align="right" />
+            <el-table-column prop="rejected_sample_count" label="落选样本" width="85" align="right" />
+            <el-table-column label="入选/落选4小时均值" min-width="150"><template #default="{ row }">{{ row.selected_average_240m_pct == null ? "-" : fmt(row.selected_average_240m_pct)+"%" }} / {{ row.rejected_average_240m_pct == null ? "-" : fmt(row.rejected_average_240m_pct)+"%" }}</template></el-table-column>
+            <el-table-column label="超额及95%区间" min-width="145"><template #default="{ row }">{{ row.selection_edge_240m_pct == null ? "-" : fmt(row.selection_edge_240m_pct)+"%" }} <span class="hint">{{ row.selection_edge_95ci ? "["+fmt(row.selection_edge_95ci[0])+", "+fmt(row.selection_edge_95ci[1])+"]" : "" }}</span></template></el-table-column>
+            <el-table-column prop="interpretation" label="观察结论" min-width="180" />
+          </el-table>
+          <div class="hint">{{ rollingWatchlistReview.note }}</div>
+        </div>
       </div>
       <div class="hint">保存后，自动策略扫描只扫描这10只转债；未配置或所选债券不在有效行情池时，自动开仓扫描将保持关闭。调整监控池前建议先停止模拟引擎。</div>
     </el-card>
@@ -941,6 +968,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 <style scoped>
 .preflight-evidence { max-height:260px; overflow:auto; white-space:pre-wrap; word-break:break-word; font-size:11px; line-height:1.5; }
 
+.rolling-review { margin-top:12px; padding-top:10px; border-top:1px dashed var(--el-border-color-lighter); }
+.rolling-review > b { display:block; margin-bottom:8px; font-size:13px; }
 .watchlist-review { margin-top:12px; padding-top:12px; border-top:1px solid var(--el-border-color-lighter); }
 .review-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:10px 0; }
 .review-metrics > div { display:flex; flex-direction:column; gap:4px; padding:8px; background:var(--el-fill-color-lighter); border-radius:6px; }
