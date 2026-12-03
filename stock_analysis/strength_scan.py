@@ -113,7 +113,7 @@ def score_bond_features(
         zone_text = {"green": "绿区", "zero": "零轴附近", "unknown": "数据不足/无法确认"}.get(macd_zone, "未知")
         return {
             "eligible": False, "score": None, "macd_zone": macd_zone,
-            "macd_hist": round(macd_hist, 6) if macd_hist is not None else None,\n        "macd_zone": macd_zone,
+            "macd_hist": round(macd_hist, 6) if macd_hist is not None else None,
             "reason": f"15分钟MACD未进入红区（当前：{zone_text}），按弱势或未确认处理",
             "as_of": target.isoformat(),
             "signal_time": pd.Timestamp(opening["datetime"]).strftime("%Y-%m-%d %H:%M:%S"),
@@ -198,6 +198,7 @@ def score_bond_features(
         "opening_volume_ratio": round(volume_ratio, 3) if volume_ratio is not None else None,
         "prior_two_day_returns_pct": [round(v, 3) for v in daily_returns],
         "macd_hist": round(macd_hist, 6) if macd_hist is not None else None,
+        "macd_zone": macd_zone,
         "stock_opening_return_pct": round(stock_ret, 3) if stock_ret is not None else None,
         "market": market_label, "reasons": reasons,
         "as_of": target.isoformat(),
@@ -404,7 +405,8 @@ def record_scan_failure(top_n: int, as_of: str | None, error: str) -> str:
         "selected_count": 0, "readiness": {},
         "config": {"weights": WEIGHTS, "scoring_bounds": SCORING_BOUNDS,
                    "macd": MACD_CONFIG, "signal_thresholds": SIGNAL_THRESHOLDS,
-                   "source_window_15m": SOURCE_WINDOW_15M,\n                    "strength_gate": {"period": "15m", "macd_zone_required": "red", "zero_or_green": "reject"}},
+                   "source_window_15m": SOURCE_WINDOW_15M,
+                    "strength_gate": {"period": "15m", "macd_zone_required": "red", "zero_or_green": "reject"}},
         "summary": {"stage": "scan_execution"},
         "error": str(error)[:2000],
     }
