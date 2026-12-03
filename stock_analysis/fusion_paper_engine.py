@@ -135,6 +135,11 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 "market_regime": current_regime, "reason": "市场状态未知，禁止扫描开仓"}
 
     spot = bonds.fetch_bond_spot()
+    if spot is not None and not spot.empty and "price" not in spot.columns:
+        for price_column in ("trade", "current_price", "close"):
+            if price_column in spot.columns:
+                spot = spot.rename(columns={price_column: "price"})
+                break
     if spot is None or spot.empty or not {"code", "amount"}.issubset(spot.columns):
         return {"scanned": 0, "signals": 0, "orders_created": 0,
                 "orders_reused": 0, "skipped": len(approvals),
