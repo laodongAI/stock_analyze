@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPaperNumber as fmt } from "@/utils/paperFormat";
 defineProps<{
   methods: any[];
   accounts: any[];
@@ -6,11 +7,6 @@ defineProps<{
   saving: boolean;
 }>();
 const emit = defineEmits<{ save: [] }>();
-function fmt(value: unknown, digits = 2) {
-  if (value == null || value === "") return "-";
-  const number = Number(value);
-  return Number.isFinite(number) ? number.toFixed(digits) : "-";
-}
 </script>
 
 <template>
