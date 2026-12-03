@@ -12,6 +12,10 @@ def _bars(count=90):
         "low": [99.0] * count,
         "close": [100.0] * count,
         "volume": [100.0] * count,
+        "volume_source": ["eastmoney_push2his"] * count,
+        "volume_unit": ["手"] * count,
+        "volume_mode": ["per_bar"] * count,
+        "volume_period": ["1"] * count,
     })
 
 
@@ -19,18 +23,20 @@ def test_regression_executes_only_after_signal_cutoff(monkeypatch):
     def fake_decisions(*args, **kwargs):
         yield {
             "action": "BUY", "stage": "probe_20pct", "reason": "probe",
-            "runtime": {"decision_at": "2026-12-03 09:40:00"},
+            "runtime": {"decision_at": "2026-12-03 09:40:00", "signal_bar_at": "2026-12-03 09:39:00"},
         }
         yield {
             "action": "SELL", "stage": "exit_confirmed", "reason": "exit",
-            "runtime": {"decision_at": "2026-12-03 09:45:00"},
+            "runtime": {"decision_at": "2026-12-03 09:45:00", "signal_bar_at": "2026-12-03 09:44:00"},
         }
 
     monkeypatch.setattr(
         strategy_regression, "iter_historical_decisions", fake_decisions
     )
     result = strategy_regression.run_intraday_regression(
-        _bars(), initial_cash=100_000, commission=0, min_commission=0,
+        _bars(), daily_bars=pd.DataFrame({"date": ["2026-12-02"], "close": [100.0]}),
+        listing_date="2020-01-01", bond_status="active",
+        initial_cash=100_000, commission=0, min_commission=0,
         slippage=0, step_minutes=5,
     )
     assert result["metrics"]["closed_trades"] == 1
