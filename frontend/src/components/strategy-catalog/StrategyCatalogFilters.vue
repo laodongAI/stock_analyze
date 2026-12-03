@@ -16,16 +16,16 @@ const emit = defineEmits<{
 <template>
   <div class="filters">
     <el-radio-group :model-value="category" size="default"
-                    @update:model-value="emit('update:category', $event as StrategyCategory)">
+      @update:model-value="emit('update:category', $event as StrategyCategory)">
       <el-radio-button value="all">全部 {{ counts.all ?? total }}</el-radio-button>
       <el-radio-button value="research">研究策略 {{ counts.research ?? 0 }}</el-radio-button>
       <el-radio-button value="fusion">融合策略 {{ counts.fusion ?? 0 }}</el-radio-button>
     </el-radio-group>
     <el-input :model-value="keyword" clearable placeholder="搜索策略名称或 ID"
-              class="keyword" @update:model-value="emit('update:keyword', String($event ?? ''))">
-      <template #prefix><el-icon><Search /></el-icon></template>
+      class="keyword" @update:model-value="emit('update:keyword', String($event ?? ''))">
+      <template #prefix>⌕</template>
     </el-input>
-    <el-button :icon="'Refresh'" @click="emit('refresh')">刷新</el-button>
+    <el-button @click="emit('refresh')">刷新</el-button>
   </div>
 </template>
 
