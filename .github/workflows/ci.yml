@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -34,7 +38,9 @@ jobs:
           python -m pip install -r .ci-requirements.txt
           python -m pip install "akshare>=1.16.72,<2" httpx2
       - name: Run tests
-        run: python -m pytest -q
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python -m pytest -q -p no:cacheprovider
 
   frontend:
     name: Frontend typecheck and build (Ubuntu)
