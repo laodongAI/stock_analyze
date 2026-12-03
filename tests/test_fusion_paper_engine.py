@@ -740,3 +740,29 @@ def test_unified_preflight_blocks_engine_when_approval_database_is_unavailable(m
     assert result["mode"] == "position_monitor_only"
     assert result["engine_errors"]
 
+def test_strategy_paper_order_cancel_is_audited_and_keeps_filled_quantity(monkeypatch):
+    conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
+    result = fusion_live.cancel_paper_order(order["order_id"], "test cancel")
+    assert result["status"] == "cancelled"
+    assert result["filled_quantity"] == 0
+    row = conn.execute(
+        "SELECT status FROM fusion_paper_order WHERE order_id=?", (order["order_id"],)
+    ).fetchone()
+    assert row[0] == "cancelled"
+    events = fusion_live.list_paper_order_events(order["order_id"])["events"]
+    assert [event["event_type"] for event in events] == ["created", "cancelled"]
+    assert events[-1]["reason"] == "test cancel"
+
+
+def test_strategy_paper_order_expiry_is_audited(monkeypatch):
+    conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
+    expired_at = signal_utc + timedelta(minutes=5)
+    result = fusion_live.expire_pending_paper_orders(expired_at)
+    assert result["expired_count"] == 1
+    row = conn.execute(
+        "SELECT status FROM fusion_paper_order WHERE order_id=?", (order["order_id"],)
+    ).fetchone()
+    assert row[0] == "expired"
+    events = fusion_live.list_paper_order_events(order["order_id"])["events"]
+    assert [event["event_type"] for event in events] == ["created", "expired"]
+
