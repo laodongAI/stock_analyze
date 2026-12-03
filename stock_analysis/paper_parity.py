@@ -2,7 +2,6 @@
 """实时模拟成交与历史回归成交的逐笔一致性比较。"""
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import Any
 
 import pandas as pd
