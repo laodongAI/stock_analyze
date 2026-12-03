@@ -421,7 +421,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
     }
 
 
-def review_watchlist_run(run_id: str) -> dict:
+def review_watchlist_run(run_id: str, candidate_limit: int = 200) -> dict:
     """复盘一次选债快照：对入选与落选候选计算后续15/60/240分钟收益及区间高低点。"""
     import json
     import pandas as pd
@@ -441,6 +441,8 @@ def review_watchlist_run(run_id: str) -> dict:
            ORDER BY selected DESC,rank_order,score DESC,code""",
         (str(run_id),),
     ).fetchall()
+    candidate_limit = max(1, min(int(candidate_limit), 200))
+    rows = rows[:candidate_limit]
     as_of = pd.Timestamp(run[1])
     if as_of.tzinfo is None:
         as_of = as_of.tz_localize("UTC")
