@@ -97,9 +97,9 @@ def _domain_strategy_rows() -> list[dict[str, Any]]:
             "source": "strategy_definition_version",
             "digest": item.get("digest"),
             "capabilities": {
-                "backtest": kind in ("trading", "combination"),
+                "backtest": False,
                 "event_study": False,
-                "paper": item.get("lifecycle") == "approved" and kind in ("trading", "combination"),
+                "paper": False,
             },
         })
     return rows
