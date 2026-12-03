@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 import pandas as pd
 
-from stock_analysis import paper_watchlist
+from stock_analysis import paper_watchlist, indicators
 
 
 def test_replace_watchlist_requires_exactly_ten_unique_codes():
@@ -87,7 +87,7 @@ def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_
     monkeypatch.setattr(paper_watchlist.store, "load_minute_page",
                         lambda *args, **kwargs: green_bars.copy())
     monkeypatch.setattr(
-        paper_watchlist, "macd",
+        indicators, "macd",
         lambda closes: pd.DataFrame({"hist": [-0.1] * len(closes)}, index=closes.index),
     )
     weak = paper_watchlist.rank_watchlist_candidates(pd.DataFrame(rows[:1]))
