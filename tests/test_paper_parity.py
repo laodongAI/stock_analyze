@@ -37,17 +37,21 @@ def test_parity_endpoint_matches_same_bar_signal_fill_and_fee(monkeypatch):
         "market_regime": "bull", "reason": "test buy",
         "decision": {"behavior": {"action": "BUY"}},
     })
+    signal_text = signal_at.strftime("%Y-%m-%d %H:%M:%S")
+    fill_text = fill_at.strftime("%Y-%m-%d %H:%M:%S")
+    range_start = (signal_at - __import__("datetime").timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S")
+    range_end = (fill_at + __import__("datetime").timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
     monkeypatch.setattr(backtest, "run_shared_strategy_regression", lambda body: {
         "strategy": {"strategy_id": "parity-demo", "strategy_version": 1},
-        "data_range": ["2026-12-03 09:30:00", "2026-12-03 09:45:00"],
+        "data_range": [range_start, range_end],
         "metrics": {"final_equity": 100000},
         "trades": [],
         "signal_records": [{
-            "action": "BUY", "signal_at": "2026-12-03 09:39:00",
+            "action": "BUY", "signal_at": signal_text,
         }],
         "fill_records": [{
-            "side": "BUY", "signal_at": "2026-12-03 09:39:00",
-            "bar_at": "2026-12-03 09:40:00", "reference_price": 100,
+            "side": "BUY", "signal_at": signal_text,
+            "bar_at": fill_text, "reference_price": 100,
             "effective_price": 100, "quantity": 10, "fee": 0.5,
             "slippage": 0,
         }],
