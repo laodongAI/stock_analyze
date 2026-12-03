@@ -27,7 +27,8 @@ def _aggregate(rows: list[dict[str, Any]], *, live: bool) -> dict:
             "quantity": 0, "amount": 0.0, "fee": 0.0,
         })
         quantity = int(row.get("quantity") or 0)
-        raw_price = float(row.get("price") if live else row.get("effective_price"))
+        raw_value = row.get("price", row.get("reference_price")) if live else row.get("effective_price")
+        raw_price = float(raw_value)
         slippage = float(row.get("slippage") or 0) if live else 0.0
         effective = raw_price * (1 - slippage if key[1] == "SELL" else 1 + slippage) if live else raw_price
         item["quantity"] += quantity
