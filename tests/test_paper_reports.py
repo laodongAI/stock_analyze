@@ -1,7 +1,7 @@
 import sqlite3
 from datetime import datetime, timezone
 
-from stock_analysis import fusion_live, paper_reports
+from stock_analysis import fusion_live, paper_methods, paper_reports
 
 
 def _memory_store(monkeypatch):
@@ -48,3 +48,31 @@ def test_daily_report_requires_positive_capital_base(monkeypatch):
     _memory_store(monkeypatch)
     with __import__("pytest").raises(ValueError, match="资金基数"):
         paper_reports.generate_daily_report(capital_base=0)
+
+
+
+def test_daily_report_uses_enabled_strategy_account_capital_for_realized_return(monkeypatch):
+    _memory_store(monkeypatch)
+    monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, version: {
+        "strategy_id": sid, "version": version, "name": sid,
+        "execution": {"paper_quantity": 500},
+    })
+    fusion_live.approve_live_variant(
+        "report-method", 1, "bull", "baseline", "balanced",
+        {"oos": True}, True, force=True,
+    )
+    paper_methods.save_methods([{
+        "strategy_id": "report-method", "strategy_version": 1,
+        "enabled": True, "initial_cash": 200000,
+        "max_position_quantity": 300,
+    }])
+    today = datetime.now(timezone.utc).date().isoformat()
+    fusion_live.record_paper_event({
+        "event_type": "exit", "code": "123001", "strategy_id": "report-method",
+        "strategy_version": 1, "occurred_at": today + "T07:00:00+00:00",
+        "market_regime": "bull", "pnl": 2000, "reason": "close",
+    })
+    report = paper_reports.generate_daily_report(today)
+    assert report["capital_base"] == 200000
+    assert report["capital_base_source"] == "enabled_strategy_accounts"
+    assert report["realized_return_pct"] == 1.0
