@@ -39,6 +39,8 @@ const bondOptions = ref<any[]>([]);
 const watchlistCodes = ref<string[]>([]);
 const watchlistConfigured = ref(false);
 const watchlistSnapshot = ref<any>(null);
+const watchlistReview = ref<any>(null);
+const watchlistReviewRunId = ref("");
 const selectionResult = ref<any>(null);
 const selectingWatchlist = ref(false);
 const workspaceTab = ref("auto");
@@ -148,6 +150,13 @@ async function load() {
     watchlistCodes.value = results[7].value?.codes || [];
     watchlistConfigured.value = Boolean(results[7].value?.configured);
     watchlistSnapshot.value = results[7].value?.latest_snapshot || null;
+    const runId = String(watchlistSnapshot.value?.run_id || "");
+    if (runId && runId !== watchlistReviewRunId.value) {
+      try {
+        watchlistReview.value = await apiGet<any>(`/api/strategy/fusion/paper/watchlist/history/${runId}/review`);
+        watchlistReviewRunId.value = runId;
+      } catch { watchlistReview.value = null; watchlistReviewRunId.value = ""; }
+    }
   }
   else errors.push("10只监控池");
   if (results[8].status === "fulfilled") dailyReport.value = results[8].value;
@@ -491,6 +500,28 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-table-column label="溢价率" width="85" align="right"><template #default="{ row }">{{ row.detail?.premium == null ? "-" : fmt(row.detail.premium) + "%" }}</template></el-table-column>
         <el-table-column label="入选依据" min-width="220"><template #default="{ row }">{{ row.detail?.reasons?.join("；") || "手动选择，未附带评分明细" }}</template></el-table-column>
       </el-table>
+      <div v-if="watchlistReview" class="watchlist-review">
+        <div class="index-regime-head"><b>选债结果复盘（快照后15分钟Bar）</b>
+          <el-tag :type="watchlistReview.reviewed_count ? 'success' : 'warning'">有效复盘 {{ watchlistReview.reviewed_count }}/{{ watchlistReview.candidate_count }}</el-tag>
+        </div>
+        <div class="review-metrics">
+          <div><span>入选平均4小时收益</span><b>{{ watchlistReview.selected_average_240m_pct == null ? "-" : fmt(watchlistReview.selected_average_240m_pct) + "%" }}</b></div>
+          <div><span>落选平均4小时收益</span><b>{{ watchlistReview.rejected_average_240m_pct == null ? "-" : fmt(watchlistReview.rejected_average_240m_pct) + "%" }}</b></div>
+          <div><span>入选正收益比例</span><b>{{ watchlistReview.selected_positive_ratio == null ? "-" : fmt(watchlistReview.selected_positive_ratio * 100) + "%" }}</b></div>
+          <div><span>落选正收益比例</span><b>{{ watchlistReview.rejected_positive_ratio == null ? "-" : fmt(watchlistReview.rejected_positive_ratio * 100) + "%" }}</b></div>
+        </div>
+        <div class="hint">{{ watchlistReview.note }}</div>
+        <el-table :data="watchlistReview.candidates || []" size="small" max-height="280">
+          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column label="筛选结果" width="80"><template #default="{ row }">{{ row.selected ? "入选" : "落选" }}</template></el-table-column>
+          <el-table-column label="评分" width="75" align="right"><template #default="{ row }">{{ fmt(row.score) }}</template></el-table-column>
+          <el-table-column label="15分钟" width="90" align="right"><template #default="{ row }">{{ row.return_15m_pct == null ? "-" : fmt(row.return_15m_pct) + "%" }}</template></el-table-column>
+          <el-table-column label="1小时" width="90" align="right"><template #default="{ row }">{{ row.return_60m_pct == null ? "-" : fmt(row.return_60m_pct) + "%" }}</template></el-table-column>
+          <el-table-column label="4小时" width="90" align="right"><template #default="{ row }">{{ row.return_240m_pct == null ? "-" : fmt(row.return_240m_pct) + "%" }}</template></el-table-column>
+          <el-table-column label="最大有利/不利波动" min-width="130"><template #default="{ row }">{{ row.max_favorable_240m_pct == null ? "-" : fmt(row.max_favorable_240m_pct) + "%" }} / {{ row.max_adverse_240m_pct == null ? "-" : fmt(row.max_adverse_240m_pct) + "%" }}</template></el-table-column>
+          <el-table-column prop="reason" label="筛选原因" min-width="200" />
+        </el-table>
+      </div>
       <div class="hint">保存后，自动策略扫描只扫描这10只转债；未配置或所选债券不在有效行情池时，自动开仓扫描将保持关闭。调整监控池前建议先停止模拟引擎。</div>
     </el-card>
 
@@ -810,6 +841,12 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 </template>
 
 <style scoped>
+.watchlist-review { margin-top:12px; padding-top:12px; border-top:1px solid var(--el-border-color-lighter); }
+.review-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:10px 0; }
+.review-metrics > div { display:flex; flex-direction:column; gap:4px; padding:8px; background:var(--el-fill-color-lighter); border-radius:6px; }
+.review-metrics span { color:var(--el-text-color-secondary); font-size:11px; }
+.review-metrics b { font-size:15px; font-variant-numeric:tabular-nums; }
+
 .pl-page { padding: 4px 0 24px; display: flex; flex-direction: column; gap: 12px; }
 .paper-workspace-tabs { margin: 2px 0 -8px; }
 .paper-workspace-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
