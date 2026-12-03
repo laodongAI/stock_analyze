@@ -23,6 +23,7 @@ def ensure_schema() -> None:
       max_single_position_ratio REAL NOT NULL DEFAULT 0.2,
       max_total_exposure REAL NOT NULL DEFAULT 0.5,
       max_daily_loss_ratio REAL NOT NULL DEFAULT 0.03,
+      max_trade_risk_ratio REAL NOT NULL DEFAULT 0.02,
       updated_at TEXT NOT NULL,
       PRIMARY KEY(strategy_id,strategy_version)
     );
@@ -34,6 +35,9 @@ def ensure_schema() -> None:
       UNIQUE(strategy_id,strategy_version)
     );
     """)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_method_config)")}
+    if "max_trade_risk_ratio" not in columns:
+        conn.execute("ALTER TABLE fusion_paper_method_config ADD COLUMN max_trade_risk_ratio REAL NOT NULL DEFAULT 0.02")
     conn.commit()
 
 
@@ -57,7 +61,7 @@ def list_methods() -> dict[str, Any]:
         configured_quantity = int(execution.get("paper_quantity") or 0)
         existing = conn.execute(
             """SELECT method_name,enabled,initial_cash,max_position_quantity,
-                      max_single_position_ratio,max_total_exposure,max_daily_loss_ratio
+                      max_single_position_ratio,max_total_exposure,max_daily_loss_ratio,max_trade_risk_ratio
                FROM fusion_paper_method_config WHERE strategy_id=? AND strategy_version=?""",
             (strategy_id, int(version)),
         ).fetchone()
@@ -89,6 +93,7 @@ def list_methods() -> dict[str, Any]:
             "max_single_position_ratio": float(existing[4]),
             "max_total_exposure": float(existing[5]),
             "max_daily_loss_ratio": float(existing[6]),
+            "max_trade_risk_ratio": float(existing[7]),
             "strategy_max_quantity": configured_quantity,
             "config_ready": configured_quantity >= 50,
         })
@@ -126,10 +131,13 @@ def save_methods(items: list[dict[str, Any]]) -> dict[str, Any]:
             single = float(item.get("max_single_position_ratio", 0.2))
             total = float(item.get("max_total_exposure", 0.5))
             daily_loss = float(item.get("max_daily_loss_ratio", 0.03))
+            trade_risk = float(item.get("max_trade_risk_ratio", 0.02))
             if not 0 < single <= 1 or not 0 < total <= 1 or single > total:
                 raise ValueError("单券仓位上限必须大于0且不超过总仓位上限")
             if not 0 < daily_loss <= 0.1:
                 raise ValueError("单日亏损保护需在0至10%之间")
+            if not 0 < trade_risk <= 0.02:
+                raise ValueError("单笔风险上限需大于0且不得超过账户权益2%")
             existing_account = conn.execute(
                 """SELECT initial_cash FROM fusion_paper_account
                    WHERE strategy_id=? AND strategy_version=?""",
@@ -151,8 +159,8 @@ def save_methods(items: list[dict[str, Any]]) -> dict[str, Any]:
                 """INSERT INTO fusion_paper_method_config
                    (strategy_id,strategy_version,method_name,enabled,initial_cash,
                     max_position_quantity,max_single_position_ratio,max_total_exposure,
-                    max_daily_loss_ratio,updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)
+                    max_daily_loss_ratio,max_trade_risk_ratio,updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(strategy_id,strategy_version) DO UPDATE SET
                      method_name=excluded.method_name,enabled=excluded.enabled,
                      initial_cash=excluded.initial_cash,
@@ -160,9 +168,10 @@ def save_methods(items: list[dict[str, Any]]) -> dict[str, Any]:
                      max_single_position_ratio=excluded.max_single_position_ratio,
                      max_total_exposure=excluded.max_total_exposure,
                      max_daily_loss_ratio=excluded.max_daily_loss_ratio,
+                     max_trade_risk_ratio=excluded.max_trade_risk_ratio,
                      updated_at=excluded.updated_at""",
                 (strategy_id, version, method_name, enabled, initial_cash, max_quantity,
-                 single, total, daily_loss, now),
+                 single, total, daily_loss, trade_risk, now),
             )
             account_id = _account_id(strategy_id, version)
             conn.execute(
