@@ -1,7 +1,7 @@
 import sqlite3
 from datetime import datetime, timezone
 
-from stock_analysis import fusion_live, paper_methods, paper_reports
+from stock_analysis import fusion_live, paper_methods, paper_reports, paper_watchlist
 
 
 def _memory_store(monkeypatch):
