@@ -141,6 +141,13 @@ def _create_pending_order(monkeypatch, quantity=100):
 
 def test_matcher_records_unknown_volume_as_no_fill(monkeypatch):
     conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
+    conn.execute(
+        "CREATE TABLE bond_profile(code TEXT PRIMARY KEY, listing_date TEXT, status TEXT)")
+    conn.execute("INSERT INTO bond_profile VALUES('123456',?,'active')",
+                 ((today - timedelta(days=30)).isoformat(),))
+    conn.commit()
+    daily = pd.DataFrame({"date": [today - timedelta(days=1)], "close": [100.0]})
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_daily", lambda code: daily)
     bar_time = signal_local + timedelta(minutes=1)
     bars = pd.DataFrame({
         "datetime": [bar_time.replace(tzinfo=None)], "open": [100.0],
