@@ -760,6 +760,12 @@ def strategy_fusion_definitions():
     return {"strategies": store.list_fusion_strategies()}
 
 
+@bp.get("/api/strategy/fusion/definitions/versions")
+def strategy_fusion_definition_versions(limit: int = Query(default=500, ge=1, le=2000)):
+    """列出所有不可变策略版本，历史回归必须显式绑定strategy_id+version。"""
+    return {"strategies": store.list_fusion_strategy_versions(limit)}
+
+
 @bp.get("/api/strategy/fusion/definitions/{strategy_id}")
 def strategy_fusion_definition(strategy_id: str, version: int | None = Query(default=None)):
     """读取指定融合策略版本；不传version时读取最新版本。"""
