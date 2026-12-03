@@ -395,8 +395,49 @@ def paper_summary(strategy_id: str | None = None) -> dict:
         except (TypeError, ValueError):
             item["payload"] = {}
         parsed_events.append(item)
-    return {"counts": {r[0]: r[1] for r in rows}, "pnl_by_event": {r[0]: round(r[2], 4) for r in rows},
-            "events": parsed_events}
+    exchange_date = store._exchange_local_datetime().date().isoformat()
+    daily_rows = conn.execute(
+        """SELECT event_type,COUNT(*),COALESCE(SUM(pnl),0)
+           FROM fusion_paper_event WHERE substr(occurred_at,1,10)=?
+           AND (? IS NULL OR strategy_id=?) GROUP BY event_type""",
+        (exchange_date, strategy_id, strategy_id),
+    ).fetchall()
+    daily_counts = {str(row[0]): int(row[1]) for row in daily_rows}
+    daily_realized = round(sum(float(row[2] or 0) for row in daily_rows
+                               if row[0] == "exit"), 2)
+    daily_fills = conn.execute(
+        """SELECT COUNT(*) FROM fusion_paper_fill f
+           JOIN fusion_paper_order o ON o.order_id=f.order_id
+           WHERE substr(f.bar_at,1,10)=? AND (? IS NULL OR o.strategy_id=?)""",
+        (exchange_date, strategy_id, strategy_id),
+    ).fetchone()[0]
+    daily_pending = conn.execute(
+        """SELECT COUNT(*) FROM fusion_paper_order
+           WHERE status IN ('pending','partial')
+           AND (? IS NULL OR strategy_id=?)""",
+        (strategy_id, strategy_id),
+    ).fetchone()[0]
+    open_positions = conn.execute(
+        """SELECT COUNT(*) FROM fusion_paper_position WHERE status='open'
+           AND (? IS NULL OR strategy_id=?)""",
+        (strategy_id, strategy_id),
+    ).fetchone()[0]
+    return {
+        "counts": {r[0]: r[1] for r in rows},
+        "pnl_by_event": {r[0]: round(r[2], 4) for r in rows},
+        "events": parsed_events,
+        "today": {
+            "date": exchange_date, "counts": daily_counts,
+            "signals": daily_counts.get("signal", 0),
+            "entries": daily_counts.get("entry", 0) + daily_counts.get("open", 0),
+            "exits": daily_counts.get("exit", 0),
+            "risk_rejects": daily_counts.get("risk_reject", 0),
+            "no_fills": daily_counts.get("no_fill", 0),
+            "realized_pnl": daily_realized, "fills": int(daily_fills),
+            "pending_orders": int(daily_pending),
+            "open_positions": int(open_positions),
+        },
+    }
 
 
 def approval_gate_stats(strategy_id: str) -> dict:
