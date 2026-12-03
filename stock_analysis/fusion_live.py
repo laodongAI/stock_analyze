@@ -836,6 +836,40 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
             except Exception:
                 # 行情不可用不能伪造现价或把未实现盈亏当成0。
                 pass
+        if item["status"] == "open":
+            try:
+                definition = store.get_fusion_strategy(
+                    str(item["strategy_id"]), int(item["strategy_version"])
+                ) or {}
+                config = definition.get("config") or definition.get("strategy_config") or {}
+                execution = definition.get("execution") or {}
+                risk = definition.get("risk") or {}
+                stop_loss = execution.get("stop_loss_pct", risk.get("stop_loss_pct"))
+                take_profit = execution.get("take_profit_pct", risk.get("take_profit_pct"))
+                stop_loss = float(stop_loss) if stop_loss is not None else None
+                take_profit = float(take_profit) if take_profit is not None else None
+                entry = float(item["entry_price"])
+                pnl_pct = item.get("unrealized_return_pct")
+                item["stop_loss_price"] = round(entry * (1-stop_loss), 4) if stop_loss and 0 < stop_loss <= 0.5 else None
+                item["take_profit_price"] = round(entry * (1+take_profit), 4) if take_profit and 0 < take_profit <= 1 else None
+                if item.get("quote_stale") or item.get("last_price") is None:
+                    item["risk_level"] = "quote_unavailable"
+                    item["risk_message"] = "行情缺失或超过30分钟未更新，暂停依据现价判断风险"
+                elif stop_loss and pnl_pct is not None and float(pnl_pct) <= -stop_loss*100:
+                    item["risk_level"] = "stop_triggered"
+                    item["risk_message"] = "浮亏已达到策略止损阈值"
+                elif stop_loss and pnl_pct is not None and float(pnl_pct) <= -stop_loss*75:
+                    item["risk_level"] = "near_stop"
+                    item["risk_message"] = "浮亏已接近策略止损阈值"
+                elif take_profit and pnl_pct is not None and float(pnl_pct) >= take_profit*100:
+                    item["risk_level"] = "take_profit_triggered"
+                    item["risk_message"] = "浮盈已达到策略止盈阈值"
+                else:
+                    item["risk_level"] = "normal"
+                    item["risk_message"] = "持仓风险处于策略阈值范围内"
+            except Exception as exc:
+                item["risk_level"] = "risk_config_unavailable"
+                item["risk_message"] = f"风险配置读取失败：{str(exc)[:160]}"
         positions.append(item)
     return {"positions": positions}
 
