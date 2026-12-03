@@ -630,3 +630,27 @@ def test_paper_summary_returns_nested_strategy_decision_evidence(monkeypatch):
     event = fusion_live.paper_summary("evidence-demo")["events"][0]
     assert event["payload"]["decision"]["behavior"]["evidence"]["kdj_j_15m"] == 22.5
     assert event["payload"]["decision"]["market_gate"]["buy_environment"] is True
+
+
+
+def test_paper_strategy_account_rejects_buy_fill_above_available_cash(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    fusion_live.approve_live_variant(
+        "cash-guard", 1, "bull", "baseline", "balanced",
+        {"oos": "passed"}, True, force=True,
+    )
+    now = datetime.now().astimezone()
+    order = fusion_live.enqueue_paper_order(
+        "cash-guard", 1, "123456", "bull", "baseline",
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=3)).isoformat(), 2000,
+    )
+    with pytest.raises(ValueError, match="可用资金不足"):
+        fusion_live.apply_paper_fill(
+            order["order_id"], now.isoformat(), 100, 2000,
+            fee=0, slippage=0,
+            volume_metadata={"source": "eastmoney_push2his", "unit": "手",
+                             "mode": "per_bar", "period": "1"},
+            bar_volume=10000, max_participation=0.05, bar_period="1",
+        )
+    assert conn.execute("SELECT COUNT(*) FROM fusion_paper_fill").fetchone()[0] == 0
