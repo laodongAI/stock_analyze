@@ -44,6 +44,11 @@ def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_
                 "INSERT OR REPLACE INTO bond_profile(code,status,expire_date,rating) VALUES(?,?,?,?)",
                 (f"123{index:03d}", "active", "2027-12-31", "AA"),
             )
+        # 必须显式 commit：sqlite3 的 INSERT 隐式开启事务，未提交的数据只对
+        # 当前连接可见。本用例后半段（绿区闸门）会再次调用 connect() 新建连接，
+        # 前一个连接被 GC 时回滚，档案表变空 → 候选被「缺少债券档案」抢先排除，
+        # 根本走不到 MACD 绿区闸门断言（2026-12-03 修复远程 fixture 此疏漏）。
+        conn.commit()
         return conn
 
     monkeypatch.setattr(paper_watchlist.store, "connect", connect)
