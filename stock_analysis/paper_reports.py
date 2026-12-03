@@ -1,0 +1,137 @@
+# -*- coding: utf-8 -*-
+"""实盘模拟每日绩效报告；只汇总已记录成交，不把缺失资金口径伪装成收益率。"""
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timezone
+from typing import Any
+
+from . import fusion_live, store
+
+
+def ensure_schema() -> None:
+    conn = store.connect()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS fusion_paper_daily_report (
+            report_date TEXT PRIMARY KEY,
+            generated_at TEXT NOT NULL,
+            report_json TEXT NOT NULL
+        )
+    """)
+    conn.commit()
+
+
+def generate_daily_report(report_date: str | date | None = None,
+                          capital_base: float | None = None) -> dict[str, Any]:
+    """生成/更新单日报告；capital_base未明确配置时收益率保持null。"""
+    ensure_schema()
+    day = (date.fromisoformat(str(report_date)[:10]) if report_date
+           else datetime.now().astimezone().date())
+    day_text = day.isoformat()
+    conn = store.connect()
+    events = conn.execute(
+        """SELECT event_type,code,strategy_id,strategy_version,occurred_at,
+                  price,quantity,pnl,reason,payload_json
+           FROM fusion_paper_event WHERE substr(occurred_at,1,10)=?
+           ORDER BY occurred_at""",
+        (day_text,),
+    ).fetchall()
+    exits = [row for row in events if row[0] == "exit" and row[7] is not None]
+    realized = sum(float(row[7]) for row in exits)
+    wins = sum(1 for row in exits if float(row[7]) > 0)
+    losses = sum(1 for row in exits if float(row[7]) < 0)
+    gross_profit = sum(float(row[7]) for row in exits if float(row[7]) > 0)
+    gross_loss = abs(sum(float(row[7]) for row in exits if float(row[7]) < 0))
+    by_bond: dict[str, float] = {}
+    by_strategy: dict[str, dict[str, Any]] = {}
+    for row in exits:
+        code, strategy_id, version, pnl = str(row[1]), str(row[2]), int(row[3]), float(row[7])
+        by_bond[code] = by_bond.get(code, 0.0) + pnl
+        key = f"{strategy_id}@{version}"
+        item = by_strategy.setdefault(key, {"strategy_id": strategy_id,
+            "strategy_version": version, "trades": 0, "realized_pnl": 0.0,
+            "wins": 0, "losses": 0})
+        item["trades"] += 1
+        item["realized_pnl"] += pnl
+        item["wins"] += int(pnl > 0)
+        item["losses"] += int(pnl < 0)
+
+    positions = fusion_live.list_paper_positions()["positions"]
+    open_positions = [item for item in positions if item.get("status") == "open"]
+    unrealized_values = [float(item["unrealized_pnl"]) for item in open_positions
+                         if item.get("unrealized_pnl") is not None]
+    unrealized = sum(unrealized_values) if len(unrealized_values) == len(open_positions) else None
+    capital = float(capital_base) if capital_base is not None else None
+    if capital is not None and capital <= 0:
+        raise ValueError("报告资金基数必须大于0")
+    report = {
+        "report_date": day_text,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "event_counts": {},
+        "trade_count": len(exits),
+        "win_count": wins,
+        "loss_count": losses,
+        "win_rate": round(wins / len(exits), 4) if exits else None,
+        "avg_trade_pnl": round(realized / len(exits), 4) if exits else None,
+        "profit_loss_ratio": round(gross_profit / gross_loss, 4) if gross_loss > 0 else None,
+        "realized_pnl": round(realized, 4),
+        "unrealized_pnl": round(unrealized, 4) if unrealized is not None else None,
+        "unrealized_complete": unrealized is not None,
+        "capital_base": capital,
+        "return_pct": round(realized / capital * 100, 4) if capital else None,
+        "return_note": None if capital else "未配置自动模拟账户资金基数，暂不计算收益率",
+        "bond_contributions": [
+            {"code": code, "realized_pnl": round(pnl, 4)}
+            for code, pnl in sorted(by_bond.items(), key=lambda item: item[1], reverse=True)
+        ],
+        "strategy_versions": [
+            {**item, "realized_pnl": round(item["realized_pnl"], 4),
+             "win_rate": round(item["wins"] / item["trades"], 4) if item["trades"] else None}
+            for item in sorted(by_strategy.values(),
+                               key=lambda item: item["realized_pnl"], reverse=True)
+        ],
+        "open_positions": len(open_positions),
+        "stale_open_quotes": sum(1 for item in open_positions if item.get("quote_stale")),
+        "missing_open_quotes": sum(1 for item in open_positions if item.get("last_price") is None),
+        "data_quality": "complete" if unrealized is not None else (
+            "no_open_positions" if not open_positions else "partial_open_quote"),
+    }
+    for row in events:
+        report["event_counts"][str(row[0])] = report["event_counts"].get(str(row[0]), 0) + 1
+    conn.execute(
+        """INSERT OR REPLACE INTO fusion_paper_daily_report
+           (report_date,generated_at,report_json) VALUES (?,?,?)""",
+        (day_text, report["generated_at"], json.dumps(report, ensure_ascii=False, default=str)),
+    )
+    conn.commit()
+    return report
+
+
+def get_daily_report(report_date: str | date | None = None) -> dict[str, Any]:
+    ensure_schema()
+    day = str(report_date)[:10] if report_date else datetime.now().astimezone().date().isoformat()
+    row = store.connect().execute(
+        "SELECT report_json FROM fusion_paper_daily_report WHERE report_date=?", (day,)
+    ).fetchone()
+    if row:
+        try:
+            return json.loads(row[0])
+        except (TypeError, ValueError):
+            pass
+    return generate_daily_report(day)
+
+
+def list_daily_reports(limit: int = 30) -> dict[str, Any]:
+    ensure_schema()
+    limit = max(1, min(int(limit), 180))
+    rows = store.connect().execute(
+        "SELECT report_json FROM fusion_paper_daily_report ORDER BY report_date DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    reports = []
+    for row in rows:
+        try:
+            reports.append(json.loads(row[0]))
+        except (TypeError, ValueError):
+            continue
+    return {"reports": reports}
