@@ -49,6 +49,18 @@
 
 **文档治理要求：** `strategy-runtime-unification.md`、`strategy-validation-ui.md` 和 `paper-trading-workbench-acceptance.md` 作为专题文档保留，但其状态必须服从本统一基线和最新代码证据；发现冲突时必须同步修订，不允许多份文档分别维护互相矛盾的“当前状态”。
 
+
+
+### 2.1 本次主干代码审计发现的具体结构问题
+
+- `stock_analysis/strategy_lab.py` 使用 `StrategySpec` 注册表描述研究策略；`stock_analysis/paper_strategy_presets.py` 又使用另一套融合策略模板定义（含config/execution）；二者尚不是同一个有版本约束的策略领域模型。
+- `server/routers/backtest.py` 同时承载普通回测、策略库和融合策略等多个接口职责，存在路由/应用服务边界继续拆分的必要。
+- `frontend/src/views/BacktestView.vue` 仍包含 single、portfolio、daytrade、combo、lab、fusion、oversold 多种模式，形成复杂长页面；`StrategyLoopView.vue` 又提供另一套策略闭环入口，用户容易混淆“策略定义、历史研究、实时运行”的主流程。
+- `stock_analysis/paper_strategy_runtime.py` 与 `stock_analysis/strategy_regression.py` 已构成实时/历史共享策略决策的基础，但 `strategy_lab.py` 文档说明其交易策略走 `backtest.run_backtest`，说明仍存在多条策略执行路径，必须在#12中逐项核对并统一，而不是仅靠修改文档宣称共用。
+- `paper_methods.py` 已提供操盘手法和独立账户API，说明多账户已有基础；后续需验证它与选股模型、交易策略版本和组合实验之间是否有稳定的一对多关系。
+
+这些是本次静态主干审查发现的结构事实，不代表已完成运行时性能测量或Windows浏览器验收。
+
 ## 3. 产品信息架构
 
 产品重构为五个业务中心：
