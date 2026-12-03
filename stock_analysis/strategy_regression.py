@@ -80,6 +80,7 @@ def run_intraday_regression(
     entry_at = None
     entry_reason = ""
     cycle_entry_quantity = 0
+    cycle_entry_fee = 0.0
     cycle_realized_pnl = 0.0
     cycle_exit_fee = 0.0
     cycle_exit_value = 0.0
@@ -181,6 +182,7 @@ def run_intraday_regression(
                     average_cost * old_quantity + fill_price * fill_quantity
                 ) / quantity
                 entry_fee_total += fee
+                cycle_entry_fee += fee
                 cycle_entry_quantity += fill_quantity
                 if entry_at is None:
                     entry_at = str(bar_at)
@@ -211,7 +213,7 @@ def run_intraday_regression(
                                         max(average_cost * cycle_entry_quantity, 1e-9), 6),
                         "entry_reason": entry_reason,
                         "exit_reason": str(decision.get("reason") or ""),
-                        "entry_fee": round(entry_fee_total + allocated_entry_fee, 4),
+                        "entry_fee": round(cycle_entry_fee, 4),
                         "exit_fee": round(cycle_exit_fee, 4),
                     })
                     average_cost = 0.0
@@ -219,6 +221,7 @@ def run_intraday_regression(
                     entry_at = None
                     entry_reason = ""
                     cycle_entry_quantity = 0
+                    cycle_entry_fee = 0.0
                     cycle_realized_pnl = 0.0
                     cycle_exit_fee = 0.0
                     cycle_exit_value = 0.0
