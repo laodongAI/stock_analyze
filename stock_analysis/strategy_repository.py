@@ -1,0 +1,243 @@
+# -*- coding: utf-8 -*-
+"""SQLite persistence for typed strategy definitions and immutable versions.
+
+Legacy StrategySpec and fusion_strategy_version remain untouched. This repository
+stores only definitions created through the new domain contract.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from typing import Any, Mapping
+
+from . import store
+from .strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
+
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_ALLOWED_TRANSITIONS = {
+    StrategyLifecycle.DRAFT: {StrategyLifecycle.RESEARCH, StrategyLifecycle.DISABLED},
+    StrategyLifecycle.RESEARCH: {StrategyLifecycle.BACKTEST_VALIDATED, StrategyLifecycle.DISABLED},
+    StrategyLifecycle.BACKTEST_VALIDATED: {StrategyLifecycle.PAPER_VALIDATING, StrategyLifecycle.DISABLED},
+    StrategyLifecycle.PAPER_VALIDATING: {StrategyLifecycle.PENDING_APPROVAL, StrategyLifecycle.RESEARCH, StrategyLifecycle.DISABLED},
+    StrategyLifecycle.PENDING_APPROVAL: {StrategyLifecycle.APPROVED, StrategyLifecycle.RESEARCH, StrategyLifecycle.DISABLED},
+    StrategyLifecycle.APPROVED: {StrategyLifecycle.DISABLED},
+    StrategyLifecycle.DISABLED: {StrategyLifecycle.RESEARCH},
+}
+
+
+def _connection():
+    return store.connect()
+
+
+def ensure_schema() -> None:
+    conn = _connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_definition (
+            strategy_id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_definition_version (
+            strategy_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            lifecycle TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            digest TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(strategy_id, version),
+            FOREIGN KEY(strategy_id) REFERENCES strategy_definition(strategy_id)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_lifecycle_event (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            strategy_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            from_status TEXT,
+            to_status TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            evidence_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(strategy_id, version)
+              REFERENCES strategy_definition_version(strategy_id, version)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_strategy_version_created ON strategy_definition_version(created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_strategy_lifecycle_strategy ON strategy_lifecycle_event(strategy_id, version, event_id)")
+
+
+def _validate_id(strategy_id: str) -> str:
+    value = str(strategy_id or "").strip()
+    if not _ID_RE.fullmatch(value):
+        raise ValueError("strategy_id格式非法")
+    return value
+
+
+def _decode(row) -> dict[str, Any]:
+    payload = json.loads(row[4])
+    return {
+        "strategy_id": row[0], "version": row[1], "kind": row[2],
+        "lifecycle": row[3], "snapshot": payload, "digest": row[5],
+        "created_at": row[6],
+    }
+
+
+def create_version(version: StrategyVersion, name: str, description: str = "",
+                   actor: str = "system", reason: str = "created") -> dict[str, Any]:
+    """Create definition or append a new immutable version (never overwrite)."""
+    ensure_schema()
+    strategy_id = _validate_id(version.strategy_id)
+    if not str(name).strip():
+        raise ValueError("策略名称不能为空")
+    if not str(actor).strip():
+        raise ValueError("actor不能为空")
+    snapshot = version.snapshot()
+    encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":"), allow_nan=False)
+    now = datetime.now().isoformat(timespec="seconds")
+    conn = _connection()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        existing = conn.execute(
+            "SELECT kind FROM strategy_definition WHERE strategy_id=?", (strategy_id,)
+        ).fetchone()
+        if existing and existing[0] != version.kind.value:
+            raise ValueError("同一strategy_id不能改变策略类型")
+        latest = conn.execute(
+            "SELECT COALESCE(MAX(version),0) FROM strategy_definition_version WHERE strategy_id=?",
+            (strategy_id,),
+        ).fetchone()[0]
+        if version.version != int(latest) + 1:
+            raise ValueError(f"版本号冲突：期望{int(latest) + 1}，收到{version.version}")
+        if version.parent_version is not None and version.parent_version != int(latest):
+            raise ValueError("parent_version必须指向当前最新版本")
+        if not existing:
+            conn.execute(
+                "INSERT INTO strategy_definition(strategy_id,kind,name,description,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                (strategy_id, version.kind.value, str(name).strip(), str(description).strip(), now, now),
+            )
+        else:
+            conn.execute(
+                "UPDATE strategy_definition SET name=?,description=?,updated_at=? WHERE strategy_id=?",
+                (str(name).strip(), str(description).strip(), now, strategy_id),
+            )
+        conn.execute(
+            """INSERT INTO strategy_definition_version
+               (strategy_id,version,kind,lifecycle,snapshot_json,digest,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (strategy_id, version.version, version.kind.value, version.lifecycle.value,
+             encoded, version.digest, now),
+        )
+        conn.execute(
+            """INSERT INTO strategy_lifecycle_event
+               (strategy_id,version,from_status,to_status,actor,reason,evidence_json,created_at)
+               VALUES(?,?,NULL,?,?,?,?,?)""",
+            (strategy_id, version.version, version.lifecycle.value, str(actor).strip(),
+             str(reason), "{}", now),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return get_version(strategy_id, version.version)
+
+
+def get_version(strategy_id: str, version: int | None = None) -> dict[str, Any] | None:
+    ensure_schema()
+    strategy_id = _validate_id(strategy_id)
+    conn = _connection()
+    if version is None:
+        row = conn.execute(
+            """SELECT strategy_id,version,kind,lifecycle,snapshot_json,digest,created_at
+               FROM strategy_definition_version WHERE strategy_id=?
+               ORDER BY version DESC LIMIT 1""", (strategy_id,),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            """SELECT strategy_id,version,kind,lifecycle,snapshot_json,digest,created_at
+               FROM strategy_definition_version WHERE strategy_id=? AND version=?""",
+            (strategy_id, int(version)),
+        ).fetchone()
+    return _decode(row) if row else None
+
+
+def list_versions(strategy_id: str, limit: int = 100) -> list[dict[str, Any]]:
+    ensure_schema()
+    strategy_id = _validate_id(strategy_id)
+    rows = _connection().execute(
+        """SELECT strategy_id,version,kind,lifecycle,snapshot_json,digest,created_at
+           FROM strategy_definition_version WHERE strategy_id=?
+           ORDER BY version DESC LIMIT ?""",
+        (strategy_id, max(1, min(int(limit), 500))),
+    ).fetchall()
+    return [_decode(row) for row in rows]
+
+
+def transition_lifecycle(strategy_id: str, version: int, target: StrategyLifecycle,
+                         actor: str, reason: str, evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Append a lifecycle event; definition snapshot and digest remain immutable."""
+    ensure_schema()
+    strategy_id = _validate_id(strategy_id)
+    if not str(actor).strip() or not str(reason).strip():
+        raise ValueError("生命周期变更必须提供actor和reason")
+    evidence = dict(evidence or {})
+    evidence_json = json.dumps(evidence, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False)
+    conn = _connection()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            """SELECT lifecycle FROM strategy_definition_version
+               WHERE strategy_id=? AND version=?""", (strategy_id, int(version)),
+        ).fetchone()
+        if not row:
+            raise KeyError("策略版本不存在")
+        current = StrategyLifecycle(row[0])
+        if target not in _ALLOWED_TRANSITIONS[current]:
+            raise ValueError(f"不允许的生命周期迁移：{current.value} -> {target.value}")
+        # Approval is intentionally evidence-gated. Evidence is recorded, never inferred.
+        if target is StrategyLifecycle.APPROVED:
+            required = {"backtest_report_id", "paper_report_id", "risk_review_id"}
+            missing = sorted(required - set(evidence))
+            if missing:
+                raise ValueError("批准缺少验证证据：" + ",".join(missing))
+        now = datetime.now().isoformat(timespec="seconds")
+        conn.execute(
+            """INSERT INTO strategy_lifecycle_event
+               (strategy_id,version,from_status,to_status,actor,reason,evidence_json,created_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (strategy_id, int(version), current.value, target.value,
+             str(actor).strip(), str(reason).strip(), evidence_json, now),
+        )
+        # Current status is a projection; the immutable snapshot remains unchanged.
+        conn.execute(
+            "UPDATE strategy_definition_version SET lifecycle=? WHERE strategy_id=? AND version=?",
+            (target.value, strategy_id, int(version)),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    result = get_version(strategy_id, int(version))
+    return result
+
+
+def list_lifecycle_events(strategy_id: str, version: int) -> list[dict[str, Any]]:
+    ensure_schema()
+    rows = _connection().execute(
+        """SELECT from_status,to_status,actor,reason,evidence_json,created_at
+           FROM strategy_lifecycle_event WHERE strategy_id=? AND version=?
+           ORDER BY event_id""", (_validate_id(strategy_id), int(version)),
+    ).fetchall()
+    return [{
+        "from_status": row[0], "to_status": row[1], "actor": row[2],
+        "reason": row[3], "evidence": json.loads(row[4]), "created_at": row[5],
+    } for row in rows]
