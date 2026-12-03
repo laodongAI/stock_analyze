@@ -899,6 +899,10 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
     now_local = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
     for row in rows:
         item = dict(zip(fields, row))
+        total_quantity = max(0, int(item["quantity"] or 0))
+        exited_quantity = max(0, int(item["exit_quantity"] or 0))
+        remaining_quantity = max(0, total_quantity-exited_quantity)
+        item["remaining_quantity"] = remaining_quantity
         item.update({"last_price": None, "unrealized_pnl": None,
                      "unrealized_return_pct": None, "quote_at": None,
                      "quote_stale": True, "quote_source": "unavailable"})
@@ -913,15 +917,21 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
                     price = float(latest["close"])
                     if price > 0:
                         age_minutes = max(0.0, (now_local - stamp.to_pydatetime()).total_seconds() / 60)
-                        quantity = int(item["quantity"])
+                        quantity = remaining_quantity
                         cost = float(item["entry_price"])
+                        entry_fee_remaining = (
+                            float(item["entry_fee"] or 0) * quantity / total_quantity
+                            if total_quantity > 0 else 0.0
+                        )
+                        unrealized_pnl = (price-cost)*quantity-entry_fee_remaining
+                        cost_basis = cost*quantity+entry_fee_remaining
                         item.update({
                             "last_price": price, "quote_at": stamp.isoformat(),
                             "quote_stale": age_minutes > 30,
                             "quote_age_minutes": round(age_minutes, 1),
                             "quote_source": "local_1m_bar",
-                            "unrealized_pnl": round((price - cost) * quantity - float(item["entry_fee"] or 0), 4),
-                            "unrealized_return_pct": round((price / cost - 1) * 100, 4) if cost > 0 else None,
+                            "unrealized_pnl": round(unrealized_pnl, 4),
+                            "unrealized_return_pct": round(unrealized_pnl/cost_basis*100, 4) if cost_basis > 0 else None,
                         })
             except Exception:
                 # 行情不可用不能伪造现价或把未实现盈亏当成0。
