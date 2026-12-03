@@ -9,6 +9,7 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -25,7 +26,7 @@ def growth_index_market_gate(include_bars: bool = False) -> dict:
     try:
         index_15m = bonds.fetch_index_kline("399006", "15")
         index_5m = bonds.fetch_index_kline("399006", "5")
-        cutoff = datetime.now().astimezone().replace(tzinfo=None)
+        cutoff = datetime.now(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
         def completed(frame, minutes):
             if frame is None or frame.empty or "datetime" not in frame:
                 return frame
@@ -71,9 +72,9 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     """扫描已完成分钟Bar；按上一已完成交易日市场状态与审批版本生成幂等委托。"""
     now = now or datetime.now().astimezone()
     if now.tzinfo is None:
-        now = now.astimezone()
+        now = now.replace(tzinfo=ZoneInfo('Asia/Shanghai'))
     now_utc = now.astimezone(timezone.utc)
-    now_local_naive = now.replace(tzinfo=None)
+    now_local_naive = now.astimezone(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
     # 创业板指数作为市场级总控：只有15m MACD红区且放量时才允许策略新开仓。
     # 卖出监控/已有持仓风控在独立循环中继续运行，不受此开仓闸门阻断。
     market_gate = growth_index_market_gate(include_bars=True)
@@ -341,7 +342,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
 def _paper_timestamp_utc(value) -> datetime:
     stamp = pd.Timestamp(value)
     if stamp.tzinfo is None:
-        stamp = stamp.tz_localize(datetime.now().astimezone().tzinfo)
+        stamp = stamp.tz_localize(ZoneInfo('Asia/Shanghai'))
     return stamp.tz_convert("UTC").to_pydatetime()
 
 
@@ -354,7 +355,7 @@ def match_pending_paper_orders_once(now: datetime | None = None,
 
     now = now or datetime.now().astimezone()
     if now.tzinfo is None:
-        now = now.astimezone()
+        now = now.replace(tzinfo=ZoneInfo('Asia/Shanghai'))
     now_utc = now.astimezone(timezone.utc)
     fusion_live.ensure_schema()
     conn = store.connect()
