@@ -274,41 +274,6 @@ async function autoSelectWatchlist() {
     ElMessage.error((e as Error).message || "智能筛选失败");
   } finally { selectingWatchlist.value = false; }
 }
-async function saveWatchlist() {
-  if (watchlistCodes.value.length !== 10) { ElMessage.warning("自动模拟监控池必须恰好选择10只可转债"); return; }
-  if (actionLoading.value) return;
-  actionLoading.value = true;
-  try {
-    const selectedSet = new Set(watchlistCodes.value);
-    const recommendedCodes = (selectionResult.value?.selected || []).map(String).sort();
-    const currentCodes = [...watchlistCodes.value].map(String).sort();
-    const usingCurrentRecommendation = recommendedCodes.length === 10
-      && recommendedCodes.every((code: string, index: number) => code === currentCodes[index]);
-    const snapshotItems = usingCurrentRecommendation
-      ? [
-          ...(selectionResult.value?.candidates || []).map((item: any, index: number) => ({
-            ...item, rank_order: index + 1, selected: selectedSet.has(String(item.code)),
-          })),
-          ...(selectionResult.value?.excluded || []).map((item: any) => ({
-            ...item, selected: false, score: null,
-          })),
-        ]
-      : [];
-    const result: any = await apiPut("/api/strategy/fusion/paper/watchlist", {
-      codes: watchlistCodes.value,
-      items: snapshotItems,
-      rule_version: usingCurrentRecommendation
-        ? selectionResult.value.rule_version : "manual_watchlist_v1",
-      as_of: usingCurrentRecommendation
-        ? selectionResult.value.as_of : new Date().toISOString(),
-    });
-    watchlistCodes.value = result?.codes || watchlistCodes.value;
-    watchlistConfigured.value = Boolean(result?.configured);
-    ElMessage.success("10只可转债监控池已保存；自动扫描将只覆盖这些标的");
-    await load();
-  } catch (e) { ElMessage.error((e as Error).message || "监控池保存失败"); }
-  finally { actionLoading.value = false; }
-}
 async function loadBondOptions() {
   try {
     const d: any = await apiGet("/api/bonds?page=1&page_size=600");
