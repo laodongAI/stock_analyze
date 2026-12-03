@@ -83,3 +83,40 @@ def test_strategy_lifecycle_audit_and_evidence_routes(monkeypatch):
     assert evidence_response.status_code == 200
     assert evidence_response.json()["evidence"][0]["evidence_id"] == "api-bt-1"
     assert evidence_response.json()["evidence"][0]["content_digest"]
+
+
+def test_paper_run_api_creates_and_lists_isolated_account(monkeypatch):
+    from stock_analysis.strategy_domain import StrategyCombination
+
+    client, _ = _client(monkeypatch)
+    for strategy_id, kind in (("api.select", StrategyKind.SELECTION),
+                              ("api.trade", StrategyKind.TRADING)):
+        repo.create_version(
+            StrategyVersion(strategy_id=strategy_id, version=1, kind=kind,
+                            lifecycle=StrategyLifecycle.RESEARCH, definition={"id": strategy_id}),
+            strategy_id, actor="api-test",
+        )
+        repo.transition_lifecycle(strategy_id, 1, StrategyLifecycle.BACKTEST_VALIDATED,
+                                  "validator", "回测通过")
+    combination = StrategyCombination(
+        strategy_id="api.combo", name="API组合",
+        selection_strategy_id="api.select", selection_version=1,
+        trading_strategy_id="api.trade", trading_version=1,
+    )
+    repo.create_combination_version(combination, 1, actor="api-test")
+    repo.transition_lifecycle("api.combo", 1, StrategyLifecycle.RESEARCH, "researcher", "研究")
+    repo.transition_lifecycle("api.combo", 1, StrategyLifecycle.BACKTEST_VALIDATED, "validator", "回测")
+    repo.transition_lifecycle("api.combo", 1, StrategyLifecycle.PAPER_VALIDATING, "operator", "模拟")
+
+    created = client.post(
+        "/api/strategy/definitions/api.combo/versions/1/paper-runs",
+        json={"initial_cash": 150000, "created_by": "api-test"},
+    )
+    assert created.status_code == 200
+    assert created.json()["state"] == "configured"
+    assert created.json()["execution_connected"] is False
+
+    listed = client.get("/api/strategy/definitions/api.combo/paper-runs")
+    assert listed.status_code == 200
+    assert len(listed.json()["instances"]) == 1
+    assert listed.json()["instances"][0]["account_id"] == created.json()["account_id"]
