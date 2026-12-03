@@ -226,8 +226,10 @@ async function loadBondOptions() {
   } catch { bondOptions.value = []; }
 }
 function openBondKline(code: string) {
-  const normalized = String(code || "").trim().padStart(6, "0");
-  if (!/^\\d{6}$/.test(normalized)) {
+  const raw = String(code ?? "").trim().toUpperCase();
+  const match = raw.match(/^(?:SH|SZ|BJ)?(\d{1,6})(?:\.(?:SH|SZ|BJ))?$/);
+  const normalized = match?.[1]?.padStart(6, "0") || "";
+  if (!/^\d{6}$/.test(normalized)) {
     ElMessage.warning("可转债代码无效，无法打开K线图");
     return;
   }
