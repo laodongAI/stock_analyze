@@ -366,11 +366,20 @@ def paper_summary(strategy_id: str | None = None) -> dict:
         "SELECT event_type, COUNT(*), COALESCE(SUM(pnl),0) FROM fusion_paper_event"
         + where + " GROUP BY event_type", args).fetchall()
     events = conn.execute(
-        "SELECT event_type,code,occurred_at,market_regime,signal_score,price,quantity,amount,pnl,reason "
+        "SELECT event_type,code,occurred_at,market_regime,signal_score,price,quantity,amount,pnl,reason,payload_json "
         "FROM fusion_paper_event" + where + " ORDER BY occurred_at DESC LIMIT 500", args).fetchall()
+    fields = ("event_type","code","occurred_at","market_regime","signal_score",
+              "price","quantity","amount","pnl","reason")
+    parsed_events = []
+    for row in events:
+        item = dict(zip(fields, row[:10]))
+        try:
+            item["payload"] = json.loads(row[10] or "{}")
+        except (TypeError, ValueError):
+            item["payload"] = {}
+        parsed_events.append(item)
     return {"counts": {r[0]: r[1] for r in rows}, "pnl_by_event": {r[0]: round(r[2], 4) for r in rows},
-            "events": [dict(zip(("event_type","code","occurred_at","market_regime","signal_score",
-                                "price","quantity","amount","pnl","reason"), row)) for row in events]}
+            "events": parsed_events}
 
 
 def approval_gate_stats(strategy_id: str) -> dict:
