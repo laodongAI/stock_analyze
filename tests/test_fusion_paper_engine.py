@@ -27,8 +27,15 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
     monkeypatch.setattr(fusion_paper_engine, "growth_index_market_gate",
                         lambda **kwargs: {"available": True, "buy_environment": True, "risk_off": False})
     from stock_analysis import paper_watchlist
+    watch_codes = ["123456", "123457", "123458", "123459", "123460",
+                   "123461", "123462", "123463", "123464", "123465"]
+    from stock_analysis import store as _store
+    exchange_today = _store._exchange_local_datetime().date().isoformat()
     monkeypatch.setattr(paper_watchlist, "list_watchlist",
-                        lambda: {"configured": True, "codes": ["123456"]})
+                        lambda: {"configured": True, "codes": watch_codes,
+                                 "latest_snapshot": {"as_of": exchange_today,
+                                                     "selected_count": 10,
+                                                     "rule_version": "test"}})
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
         "strategy_id": sid, "version": ver,
         "config": {"dimensions": {"trend": ["ma20_above"]}},
@@ -68,10 +75,15 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
     monkeypatch.setattr(fusion_paper_engine.strategy_fusion, "classify_market_regimes",
                         lambda df: pd.DataFrame({"regime": ["bull"]}))
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
-                        lambda: pd.DataFrame({"code": ["123456"], "amount": [5_000_000], "price": [100.0]}))
+                        lambda: pd.DataFrame({"code": watch_codes,
+                                              "amount": [5_000_000] * 10,
+                                              "price": [100.0] * 10}))
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline",
-                        lambda code, period: pd.DataFrame({"datetime": pd.date_range(
-                            datetime.now() - timedelta(minutes=80), periods=80, freq="min")}))
+                        lambda code, period: (
+                            pd.DataFrame({"datetime": pd.date_range(
+                                datetime.now() - timedelta(minutes=80), periods=80, freq="min")})
+                            if code == "123456" else pd.DataFrame()
+                        ))
     def fake_signals(bars, config, stock_bars=None):
         signal_bars = pd.DataFrame({
             "datetime": [datetime.now() - timedelta(minutes=2)],
@@ -113,10 +125,19 @@ def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monke
         "enabled": True, "initial_cash": 100000, "max_position_quantity": 100,
     }])
     from stock_analysis import paper_watchlist
+    watch_codes = ["123456", "123457", "123458", "123459", "123460",
+                   "123461", "123462", "123463", "123464", "123465"]
+    from stock_analysis import store as _store
+    exchange_today = _store._exchange_local_datetime().date().isoformat()
     monkeypatch.setattr(paper_watchlist, "list_watchlist",
-                        lambda: {"configured": True, "codes": ["123456"]})
+                        lambda: {"configured": True, "codes": watch_codes,
+                                 "latest_snapshot": {"as_of": exchange_today,
+                                                     "selected_count": 10,
+                                                     "rule_version": "test"}})
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
-                        lambda: pd.DataFrame({"code": ["123456"], "amount": [5_000_000], "price": [100.0]}))
+                        lambda: pd.DataFrame({"code": watch_codes,
+                                              "amount": [5_000_000] * 10,
+                                              "price": [100.0] * 10}))
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
                         lambda code: pd.DataFrame())
     result = fusion_paper_engine.scan_approved_signals_once(datetime.now())
