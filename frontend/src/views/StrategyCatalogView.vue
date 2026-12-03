@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { fetchStrategyCatalog, type StrategyCatalogItem, type StrategyCategory } from "@/api/strategyCatalog";
+import { fetchStrategyCatalog, fetchStrategyVersions, fetchStrategyLifecycleEvents, type StrategyCatalogItem, type StrategyCategory, type StrategyVersionRecord, type StrategyLifecycleEvent } from "@/api/strategyCatalog";
 import StrategyCatalogFilters from "@/components/strategy-catalog/StrategyCatalogFilters.vue";
 import StrategyCatalogDetail from "@/components/strategy-catalog/StrategyCatalogDetail.vue";
 
@@ -15,7 +15,12 @@ const contractVersion = ref<number | null>(null);
 const writable = ref(false);
 const note = ref("");
 const categoryCounts = ref<Record<string, number>>({});
+const versionHistory = ref<StrategyVersionRecord[]>([]);
+const lifecycleEvents = ref<StrategyLifecycleEvent[]>([]);
+const historyLoading = ref(false);
+const historyError = ref("");
 let requestSequence = 0;
+let historySequence = 0;
 
 const filteredItems = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase();
@@ -58,6 +63,28 @@ watch([category, keyword], () => {
     selectedId.value = filteredItems.value[0]?.strategy_id || "";
   }
 });
+watch(selected, async (item) => {
+  const sequence = ++historySequence;
+  versionHistory.value = [];
+  lifecycleEvents.value = [];
+  historyError.value = "";
+  if (!item || item.category !== "domain") return;
+  historyLoading.value = true;
+  try {
+    const versions = await fetchStrategyVersions(item.strategy_id);
+    if (sequence !== historySequence) return;
+    versionHistory.value = versions;
+    const selectedVersion = versions.find(version => version.version === item.version) ?? versions[0];
+    if (selectedVersion) {
+      lifecycleEvents.value = await fetchStrategyLifecycleEvents(item.strategy_id, selectedVersion.version);
+    }
+  } catch (error) {
+    if (sequence !== historySequence) return;
+    historyError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (sequence === historySequence) historyLoading.value = false;
+  }
+}, { immediate: true });
 onMounted(() => { void load(); });
 
 function capabilityText(item: StrategyCatalogItem): string {
@@ -129,7 +156,7 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
         </button>
       </el-card>
 
-      <StrategyCatalogDetail :item="selected" />
+      <StrategyCatalogDetail :item="selected" :versions="versionHistory" :events="lifecycleEvents" :history-loading="historyLoading" :history-error="historyError" />
     </div>
 
     <div class="footer-actions">
