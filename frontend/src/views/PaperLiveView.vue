@@ -91,7 +91,7 @@ function positionRiskLabel(position: PaperPosition): string {
   if (pnlPct <= -stopPct * 75) return "接近止损线";
   return "正常";
 }
-const startupChecks = computed(() => {
+const startupChecks = computed<Array<{ label: string; passed: boolean; blocking: boolean; reason: string; evidence?: any }>>(() => {
   const preflight = engine.value?.preflight;
   if (!Array.isArray(preflight?.checks)) {
     return [{ label: "后端统一启动检查", passed: false, blocking: true,
