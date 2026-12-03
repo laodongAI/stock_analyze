@@ -11,7 +11,7 @@ from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, Stra
 
 
 def _client(monkeypatch):
-    connection = sqlite3.connect(":memory:")
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
     connection.row_factory = sqlite3.Row
     monkeypatch.setattr(repo.store, "connect", lambda: connection)
     app = FastAPI()
