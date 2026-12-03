@@ -416,7 +416,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         </div>
       </template>
       <el-alert type="info" :closable="false" show-icon
-        title="操盘手法对应一个已批准的融合策略版本；版本内买卖原子规则由策略配置组合。可独立设置单券/总仓位、单日亏损和单笔风险预算；单笔风险上限不得超过账户权益2%。运行中禁止修改账户初始资金与启用状态。" />
+        title="操盘手法对应一个已批准的融合策略版本；版本内买卖原子规则由策略配置组合。风险输入采用比例小数：0.50=50%、0.02=2%。可独立设置单券/总仓位、单日亏损和单笔风险预算；单笔风险上限不得超过账户权益2%。运行中禁止修改账户初始资金与启用状态。" />
       <el-table v-if="paperMethods.length" :data="paperMethods" size="small" stripe>
         <el-table-column label="启用" width="75">
           <template #default="{ row }"><el-switch v-model="row.enabled" :disabled="engine?.running || !row.config_ready" /></template>
