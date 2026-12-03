@@ -69,3 +69,33 @@ export async function fetchStrategyLifecycleEvents(strategyId: string, version: 
   );
   return Array.isArray(result?.events) ? result.events : [];
 }
+
+export interface StrategyEvidenceRecord {
+  evidence_id: string;
+  evidence_kind: "backtest" | "paper" | "risk_review" | string;
+  source_type: string;
+  source_id: string;
+  content_digest: string;
+  status: string;
+  created_at: string;
+}
+export interface StrategyLifecycleAudit {
+  strategy_id: string;
+  version: number;
+  projected_status: string;
+  event_status: string | null;
+  event_count: number;
+  consistent: boolean;
+  errors: string[];
+}
+export async function fetchStrategyEvidence(strategyId: string, version: number): Promise<StrategyEvidenceRecord[]> {
+  const result = await apiGet<{ strategy_id: string; version: number; evidence: StrategyEvidenceRecord[] }>(
+    `/api/strategy/definitions/${encodeURIComponent(strategyId)}/versions/${version}/evidence`,
+  );
+  return Array.isArray(result?.evidence) ? result.evidence : [];
+}
+export async function fetchStrategyLifecycleAudit(strategyId: string, version: number): Promise<StrategyLifecycleAudit> {
+  return apiGet<StrategyLifecycleAudit>(
+    `/api/strategy/definitions/${encodeURIComponent(strategyId)}/versions/${version}/audit`,
+  );
+}
