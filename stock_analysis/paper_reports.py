@@ -158,6 +158,62 @@ def generate_daily_report(report_date: str | date | None = None,
             capital = None
     if capital is not None and capital <= 0:
         raise ValueError("报告资金基数必须大于0")
+
+    equity_curve: list[dict[str, Any]] = []
+    account_equity_return_pct = None
+    account_max_drawdown = None
+    account_max_drawdown_pct = None
+    equity_snapshot_count = 0
+    equity_coverage = 0.0
+    try:
+        snapshot_rows = conn.execute(
+            """SELECT account_id,captured_at,initial_cash,equity
+               FROM fusion_paper_equity_snapshot
+               WHERE substr(captured_at,1,10)=?
+               ORDER BY captured_at,account_id""",
+            (day_text,),
+        ).fetchall()
+        equity_snapshot_count = len(snapshot_rows)
+        grouped: dict[str, dict[str, float]] = {}
+        latest_initial_by_account: dict[str, float] = {}
+        for account_id, captured_at, initial_cash, equity in snapshot_rows:
+            point = grouped.setdefault(str(captured_at), {"equity": 0.0, "accounts": 0.0})
+            point["equity"] += float(equity)
+            point["accounts"] += 1
+            latest_initial_by_account[str(account_id)] = float(initial_cash)
+        equity_curve = [
+            {"captured_at": stamp, "equity": round(values["equity"], 4),
+             "account_count": int(values["accounts"])}
+            for stamp, values in sorted(grouped.items())
+        ]
+        if equity_curve and latest_initial_by_account:
+            initial_equity = sum(latest_initial_by_account.values())
+            latest_equity = float(equity_curve[-1]["equity"])
+            if initial_equity > 0:
+                account_equity_return_pct = round((latest_equity / initial_equity - 1) * 100, 4)
+            peak_equity = 0.0
+            max_dd = 0.0
+            max_dd_pct = 0.0
+            for point in equity_curve:
+                current_equity = float(point["equity"])
+                peak_equity = max(peak_equity, current_equity)
+                drawdown = max(0.0, peak_equity - current_equity)
+                drawdown_pct = drawdown / peak_equity * 100 if peak_equity > 0 else 0.0
+                max_dd = max(max_dd, drawdown)
+                max_dd_pct = max(max_dd_pct, drawdown_pct)
+            account_max_drawdown = round(max_dd, 4)
+            account_max_drawdown_pct = round(max_dd_pct, 4)
+        try:
+            from . import paper_methods
+            account_count = len(paper_methods.list_accounts().get("accounts", []))
+            latest_count = int(equity_curve[-1]["account_count"]) if equity_curve else 0
+            equity_coverage = round(latest_count / account_count, 4) if account_count else 1.0
+        except Exception:
+            equity_coverage = 0.0
+    except Exception:
+        # 历史库尚未创建权益快照表或历史数据不存在时，明确返回不可用，不伪造权益曲线。
+        equity_curve = []
+
     exchange_now = store._exchange_local_datetime()
     report_is_final = day < exchange_now.date() or (
         day == exchange_now.date() and (exchange_now.hour, exchange_now.minute) >= (15, 5))
@@ -189,6 +245,16 @@ def generate_daily_report(report_date: str | date | None = None,
         "capital_base_source": capital_source,
         "return_pct": None,
         "realized_return_pct": round(realized / capital * 100, 4) if capital else None,
+        "account_equity_return_pct": account_equity_return_pct,
+        "account_max_drawdown": account_max_drawdown,
+        "account_max_drawdown_pct": account_max_drawdown_pct,
+        "equity_snapshot_count": equity_snapshot_count,
+        "equity_snapshot_coverage": equity_coverage,
+        "equity_curve": equity_curve,
+        "equity_data_quality": (
+            "complete" if equity_curve and equity_coverage >= 1.0 else
+            "partial" if equity_curve else "not_available"
+        ),
         "return_note": ("完整日收益率需账户期初/期末权益与资金流水；此处仅提供已实现盈亏占资金基数比例"
                         if capital else "未启用独立操盘手法账户，暂不计算已实现收益率"),
         "bond_contributions": [
