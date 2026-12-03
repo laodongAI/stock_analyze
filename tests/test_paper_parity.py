@@ -59,3 +59,47 @@ def test_parity_endpoint_matches_same_bar_signal_fill_and_fee(monkeypatch):
     assert result["comparison"]["matched_signal_count"] == 1
     assert result["comparison"]["matched_fill_count"] == 1
     assert result["comparison"]["fee_diff"] == 0
+
+
+
+def test_fill_comparator_requires_same_signal_side_and_execution_bar():
+    from stock_analysis.paper_parity import compare_fill_records
+
+    historical = [{
+        "signal_at": "2026-12-03 09:39:00", "side": "BUY",
+        "bar_at": "2026-12-03 09:40:00", "quantity": 100,
+        "effective_price": 100.1, "fee": 5.005,
+    }]
+    live = [{
+        "signal_at": "2026-12-03T01:39:00+00:00", "side": "BUY",
+        "bar_at": "2026-12-03T01:40:00+00:00", "quantity": 100,
+        "price": 100.0, "slippage": 0.001, "fee": 5.005,
+    }]
+    matched = compare_fill_records(historical, live)
+    assert matched["status"] == "matched"
+    assert matched["matched_count"] == 1
+
+    live[0]["signal_at"] = "2026-12-03T01:38:00+00:00"
+    unmatched = compare_fill_records(historical, live)
+    assert unmatched["status"] == "mismatch"
+    assert unmatched["mismatches"][0]["type"] == "historical_only"
+
+
+def test_fill_comparator_exposes_partial_fill_and_fee_mismatches():
+    from stock_analysis.paper_parity import compare_fill_records
+
+    historical = [{
+        "signal_at": "2026-12-03 09:39:00", "side": "BUY",
+        "bar_at": "2026-12-03 09:40:00", "quantity": 100,
+        "effective_price": 100.1, "fee": 5.005,
+    }]
+    live = [{
+        "signal_at": "2026-12-03T01:39:00+00:00", "side": "BUY",
+        "bar_at": "2026-12-03T01:40:00+00:00", "quantity": 90,
+        "price": 100.0, "slippage": 0.002, "fee": 6.0,
+    }]
+    result = compare_fill_records(historical, live)
+    assert result["status"] == "mismatch"
+    assert {"quantity", "effective_price", "fee"} <= set(
+        result["mismatches"][0]["differences"]
+    )
