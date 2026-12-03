@@ -137,6 +137,43 @@ def test_daily_report_calculates_account_drawdown_from_equity_snapshots(monkeypa
     assert report["equity_data_quality"] == "complete"
 
 
+def test_equity_curve_ignores_incomplete_portfolio_marks(monkeypatch):
+    connection = _memory_store(monkeypatch)
+    today = datetime.now(timezone.utc).date().isoformat()
+    connection.execute("""
+        CREATE TABLE fusion_paper_equity_snapshot (
+            snapshot_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
+            strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
+            captured_at TEXT NOT NULL, initial_cash REAL NOT NULL,
+            cash_balance REAL NOT NULL, market_value REAL NOT NULL,
+            equity REAL NOT NULL, realized_pnl REAL NOT NULL,
+            unrealized_pnl REAL NOT NULL
+        )
+    """)
+    monkeypatch.setattr(paper_methods, "list_accounts", lambda: {"accounts": [
+        {"account_id": "a"}, {"account_id": "b"},
+    ]})
+    rows = [
+        ("a1", "a", 100000.0, 100000.0, today + "T07:00:00+00:00"),
+        ("b1", "b", 50000.0, 50000.0, today + "T07:00:00+00:00"),
+        ("a2", "a", 100000.0, 110000.0, today + "T07:01:00+00:00"),
+    ]
+    for snapshot_id, account_id, initial_cash, equity, captured_at in rows:
+        connection.execute(
+            "INSERT INTO fusion_paper_equity_snapshot VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (snapshot_id, account_id, account_id, 1, captured_at, initial_cash,
+             equity, 0.0, equity, 0.0, 0.0),
+        )
+    connection.commit()
+
+    report = paper_reports.generate_daily_report(today)
+    assert len(report["equity_curve"]) == 1
+    assert report["equity_curve"][0]["equity"] == 150000.0
+    assert report["equity_snapshot_coverage"] == 0.5
+    assert report["equity_data_quality"] == "partial"
+    assert report["account_equity_return_pct"] == 0.0
+
+
 def test_daily_report_requires_positive_capital_base(monkeypatch):
     _memory_store(monkeypatch)
     with __import__("pytest").raises(ValueError, match="资金基数"):
