@@ -31,7 +31,7 @@ const statusNames: Record<string, string> = {
         <div><span>策略 ID</span><code>{{ item.strategy_id }}</code></div>
         <div><span>版本</span><b>v{{ item.version }}</b></div>
         <div><span>类型</span><b>{{ typeNames[item.strategy_type] || item.strategy_type }}</b></div>
-        <div><span>来源</span><b>{{ item.category === "fusion" ? "融合策略" : "研究策略" }}</b></div>
+        <div><span>来源</span><b>{{ item.category === "fusion" ? "融合策略" : item.category === "domain" ? "领域模型" : "研究策略" }}</b></div>
         <div><span>周期</span><b>{{ item.timeframe || "未指定" }}</b></div>
         <div><span>生命周期</span><b>{{ statusNames[item.lifecycle_status || ""] || item.lifecycle_status || "未标记" }}</b></div>
         <div><span>定义</span><b>{{ item.immutable ? "不可变版本" : "未声明" }}</b></div>
