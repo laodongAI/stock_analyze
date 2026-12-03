@@ -2092,7 +2092,20 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             "strategy_id": strategy_id, "strategy_version": version,
             "name": definition.get("name"),
             "rule_version": "intraday_v1",
+            "paper_account_id": f"{strategy_id}@{version}",
         }
+        risk_override_keys = {
+            "initial_cash", "max_position_quantity", "max_single_position_ratio",
+            "max_total_exposure", "max_daily_loss_ratio", "max_trade_risk_ratio",
+        }
+        result["execution_model"]["configuration_source"] = (
+            "saved_live_method_with_request_overrides"
+            if method_config and any(key in body for key in risk_override_keys)
+            else "saved_live_method"
+            if method_config else "strategy_defaults"
+        )
+        result["execution_model"]["account_initial_cash"] = initial_cash
+        result["execution_model"]["max_position_quantity"] = max_position_quantity
         metrics = result["metrics"]
         _record_backtest_run(
             "shared_intraday", code, "1m",
