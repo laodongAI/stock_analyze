@@ -235,7 +235,11 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
         return {
             "scanned": 0, "signals": 0, "orders_created": 0,
             "orders_reused": 0, "skipped": 0,
-            "market_regime": "growth_index_risk_off" if market_gate.get("risk_off") else "entry_preflight_blocked",
+            "market_regime": (
+                "growth_index_risk_off" if market_gate.get("risk_off") else
+                "growth_index_unconfirmed" if not market_gate.get("available") else
+                "entry_preflight_blocked"
+            ),
             "market_gate": market_gate, "preflight": preflight,
             "reason": "；".join(preflight.get("blocking_reasons") or ["后端开仓准入未通过"]),
         }
