@@ -749,6 +749,11 @@ class FusionPaperEngine:
     def _loop(self) -> None:
         while not self._stop_event.is_set():
             try:
+                current_exchange = store._exchange_local_datetime()
+                if (store.is_trading_day(current_exchange.date())
+                        and (current_exchange.hour, current_exchange.minute) >= (15, 5)):
+                    from . import paper_reports
+                    paper_reports.generate_daily_report_if_missing(current_exchange.date())
                 if store.is_trading_time():
                     scan_result = self._scan_fn()
                     self.last_market_gate = (scan_result.get("growth_index_gate") or scan_result.get("market_gate") or growth_index_market_gate())
