@@ -982,6 +982,11 @@ def strategy_fusion_research_compare(body: dict = Body(default={})):
                     for item in selected
                 ],
                 "metrics": metrics,
+                "sample_status": "可初步比较" if metrics["closed_trades"] >= 20 else "样本不足（少于20笔平仓）",
+                "rank_eligible": metrics["closed_trades"] >= 20,
+                "risk_adjusted_score": round(
+                    float(metrics.get("total_return") or 0)
+                    - abs(float(metrics.get("max_drawdown") or 0)), 4),
                 "data_ranges": portfolio.get("data_ranges", {}),
                 "skipped": portfolio.get("skipped", []),
                 "trades": portfolio.get("trades", []),
@@ -989,8 +994,8 @@ def strategy_fusion_research_compare(body: dict = Body(default={})):
                 "universe_model": "same_snapshot_strategy_specific_top10",
             })
         runs.sort(key=lambda item: (
-            -(float(item["metrics"].get("total_return") or 0)
-              - abs(float(item["metrics"].get("max_drawdown") or 0))),
+            not item["rank_eligible"],
+            -item["risk_adjusted_score"],
             -int(item["metrics"].get("closed_trades") or 0),
         ))
         for rank, item in enumerate(runs, 1):
