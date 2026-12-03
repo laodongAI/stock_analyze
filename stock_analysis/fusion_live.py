@@ -184,10 +184,14 @@ def ensure_schema() -> None:
                     WHERE status='closed' AND exit_quantity=0 AND quantity>0""")
     conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_order_signal_key
         ON fusion_paper_order(signal_key) WHERE signal_key IS NOT NULL""")
-    # 模拟账户以策略版本隔离；旧索引只按strategy_id/code唯一，会阻止两个版本并行持仓。
-    conn.execute("DROP INDEX IF EXISTS uq_fusion_paper_open_position")
-    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_fusion_paper_open_position
-        ON fusion_paper_position(strategy_id,strategy_version,code) WHERE status='open'""")
+    # 模拟账户以策略版本隔离；仅在旧索引仍缺少strategy_version时执行一次迁移。
+    position_index = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+    ).fetchone()
+    if not position_index or "strategy_version" not in str(position_index[0] or ""):
+        conn.execute("DROP INDEX IF EXISTS uq_fusion_paper_open_position")
+        conn.execute("""CREATE UNIQUE INDEX uq_fusion_paper_open_position
+            ON fusion_paper_position(strategy_id,strategy_version,code) WHERE status='open'""")
     conn.commit()
 
 
