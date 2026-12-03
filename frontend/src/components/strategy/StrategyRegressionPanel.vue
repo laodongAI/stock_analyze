@@ -11,6 +11,7 @@ const props = defineProps<{
 const code = ref("");
 const strategyId = ref("");
 const initialCash = ref(100000);
+const maxParticipation = ref(0.05);
 const startDate = ref("");
 const endDate = ref("");
 const result = ref<any>(null);
@@ -45,6 +46,7 @@ async function runRegression() {
       strategy_id: selected.strategy_id,
       strategy_version: selected.version,
       initial_cash: initialCash.value,
+      max_participation: maxParticipation.value,
       start: startDate.value || undefined,
       end: endDate.value || undefined,
     });
@@ -82,10 +84,11 @@ function fmt(value: unknown, digits = 2) {
       <el-date-picker v-model="startDate" type="date" value-format="YYYY-MM-DD" placeholder="开始日期（可选）" />
       <el-date-picker v-model="endDate" type="date" value-format="YYYY-MM-DD" placeholder="结束日期（可选）" />
       <el-input-number v-model="initialCash" :min="1000" :max="100000000" :step="10000" />
+      <el-input-number v-model="maxParticipation" :min="0.01" :max="0.2" :step="0.01" :precision="2" />
       <el-button type="primary" :loading="loading" @click="runRegression">运行历史回归</el-button>
     </div>
     <el-alert type="info" :closable="false" show-icon
-      title="历史模式只读取所选区间的历史行情；信号在已完成Bar确认，按下一根可执行1分钟Bar开盘价模拟成交。此页面不会触发实时模拟账户委托。" />
+      title="历史模式逐Bar回放；使用与实时模拟共用的已完成Bar、上市状态、涨跌幅边界、成交量口径、参与率、滑点和手续费约束。成交按信号后有效期内的下一根可执行1分钟Bar开盘价模拟。此页面不会触发实时模拟账户委托。" />
     <el-alert v-if="!eligibleStrategies.length" type="info" :closable="false"
       title="暂无配置有效分批模拟仓位上限（至少50张）的策略版本" />
     <div v-if="result?.metrics" class="regression-metrics">
@@ -106,7 +109,7 @@ function fmt(value: unknown, digits = 2) {
     </div>
     <div v-if="result" class="hint">
       回归区间：{{ result.data_range?.[0] }} 至 {{ result.data_range?.[1] }}；
-      Bar数：{{ result.bars }}；未成交/拒绝：{{ result.metrics?.no_fills || 0 }}
+      Bar数：{{ result.bars }}；未成交/拒绝：{{ result.metrics?.no_fills || 0 }}；最大成交参与率：{{ (Number(result.execution_model?.max_participation || 0) * 100).toFixed(0) }}%
     </div>
     <el-table v-if="result?.trades?.length" :data="result.trades.slice(-10)" size="small" max-height="260">
       <el-table-column prop="entry_time" label="买入时间" min-width="150" />
