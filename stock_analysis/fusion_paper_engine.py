@@ -241,12 +241,7 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
         }
     fusion_live.ensure_schema()
     conn = store.connect()
-    conn.execute(
-        """UPDATE fusion_paper_order SET status='expired',updated_at=?
-           WHERE status='pending' AND expires_at<?""",
-        (now_utc.isoformat(), now_utc.isoformat()),
-    )
-    conn.commit()
+    fusion_live.expire_pending_paper_orders(now_utc)
 
     from . import paper_methods
     paper_methods.ensure_schema()
@@ -525,12 +520,7 @@ def match_pending_paper_orders_once(now: datetime | None = None,
     now_utc = now.astimezone(timezone.utc)
     fusion_live.ensure_schema()
     conn = store.connect()
-    conn.execute(
-        """UPDATE fusion_paper_order SET status='expired',updated_at=?
-           WHERE status='pending' AND expires_at<?""",
-        (now_utc.isoformat(), now_utc.isoformat()),
-    )
-    conn.commit()
+    fusion_live.expire_pending_paper_orders(now_utc)
     orders = conn.execute(
         """SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,
                   signal_at,expires_at,requested_quantity,filled_quantity,side,position_id
