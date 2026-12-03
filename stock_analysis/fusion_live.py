@@ -629,7 +629,7 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
               "entry_at","entry_price","quantity","entry_fee","status","exit_at","exit_price",
               "exit_fee","realized_pnl","exit_quantity")
     positions = []
-    now_local = datetime.now().astimezone().replace(tzinfo=None)
+    now_local = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
     for row in rows:
         item = dict(zip(fields, row))
         item.update({"last_price": None, "unrealized_pnl": None,
@@ -642,7 +642,7 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
                     latest = quote.iloc[-1]
                     stamp = pd.Timestamp(latest["datetime"])
                     if stamp.tzinfo is not None:
-                        stamp = stamp.tz_convert(datetime.now().astimezone().tzinfo).tz_localize(None)
+                        stamp = stamp.tz_convert(ZoneInfo("Asia/Shanghai")).tz_localize(None)
                     price = float(latest["close"])
                     if price > 0:
                         age_minutes = max(0.0, (now_local - stamp.to_pydatetime()).total_seconds() / 60)
