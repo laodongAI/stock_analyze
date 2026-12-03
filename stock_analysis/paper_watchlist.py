@@ -97,7 +97,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
 
     excluded = []
     ranked = []
-    today = datetime.now().date()
+    today = store._exchange_local_datetime().date()
     for row in frame.to_dict("records"):
         code = str(row["code"])
         reasons = []
@@ -120,7 +120,9 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             reasons.append("当日涨跌幅异常或缺失")
         if pd.isna(stock_change) or not stock_code:
             reasons.append("正股代码/涨跌幅缺失，无法确认股债联动")
-        if profile and str(profile.get("status") or "active") != "active":
+        if profile is None:
+            reasons.append("缺少债券档案，无法确认在市状态")
+        elif str(profile.get("status") or "") != "active":
             reasons.append("债券档案状态非在市")
         expire = profile.get("expire_date") if profile else None
         if expire:
