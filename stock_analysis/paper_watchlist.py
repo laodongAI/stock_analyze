@@ -63,7 +63,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
     """基于当前快照和本地已完成5分钟Bar筛选候选；不触发逐券网络请求。"""
     import math
     import pandas as pd
-    from .indicators import kdj
+    from .indicators import kdj, macd
 
     if spot is None or spot.empty:
         return {"selected": [], "candidates": [], "excluded": [],
@@ -162,9 +162,17 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             close=("close", "last"), volume=("volume", "sum"), count=("close", "count"),
         )
         bars_15m = grouped[grouped["count"] == 3].drop(columns=["count"]).reset_index()
-        if len(bars_15m) < 20:
+        if len(bars_15m) < 35:
             excluded.append({"code": code, "name": row.get("name"),
-                             "reasons": ["完整15分钟Bar不足20根，KDJ证据不可靠"]})
+                             "reasons": ["完整15分钟Bar不足35根，无法可靠确认MACD红绿区"]})
+            continue
+        macd_frame = macd(pd.to_numeric(bars_15m["close"], errors="coerce").dropna())
+        macd_hist_15m = float(macd_frame["hist"].iloc[-1])
+        macd_zone_15m = "red" if macd_hist_15m > 0 else "green" if macd_hist_15m < 0 else "zero"
+        if macd_zone_15m != "red":
+            zone_label = "绿区" if macd_zone_15m == "green" else "零轴附近"
+            excluded.append({"code": code, "name": row.get("name"),
+                             "reasons": [f"15分钟MACD处于{zone_label}，按弱势排除，不进入强势候选池"]})
             continue
         kdj_frame = kdj(bars_15m)
         kdj_j = float(kdj_frame["j"].iloc[-1])
@@ -208,6 +216,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             f"债券评级{rating}",
             f"最近15分钟转债涨幅{ret_5m*100:.2f}%",
             f"5分钟量比{volume_ratio:.2f}" if volume_ratio is not None else "成交量基准不可用",
+            f"15分钟MACD红区（柱体{macd_hist_15m:.4f}）",
             f"15分钟KDJ J值{kdj_j:.1f}" + ("且向上拐头" if kdj_rising else "，尚未向上拐头"),
         ]
         if not profile:
@@ -220,6 +229,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             "stock_chg": float(stock_change), "return_15m": ret_5m,
             "volume_ratio_5m": volume_ratio,
             "kdj_j_15m": round(kdj_j, 2), "kdj_rising_15m": bool(kdj_rising),
+            "macd_hist_15m": round(macd_hist_15m, 6), "macd_zone_15m": macd_zone_15m,
             "bar_at": str(bars.iloc[-1]["datetime"]),
             "profile_known": bool(profile),
         })
@@ -232,8 +242,8 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
         "candidate_count": len(ranked),
         "excluded_count": len(excluded),
         "as_of": datetime.now(timezone.utc).isoformat(),
-        "rule_version": "paper_watchlist_score_v1",
-        "reason": "按硬性风险过滤和成交活跃度、正股强度、溢价率、短线反弹、量能及15分钟KDJ评分排序；建议结果需人工确认后保存",
+        "rule_version": "paper_watchlist_score_v2_macd_red_gate",
+        "reason": "先硬性要求完整15分钟MACD红区，再按信用/流动性、正股强度、溢价率、短线反弹、量能及15分钟KDJ评分排序；绿区和零轴附近均按弱势排除，建议结果需人工确认后保存",
     }
 
 
