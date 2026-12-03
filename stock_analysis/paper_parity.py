@@ -57,14 +57,22 @@ def compare_fill_records(historical_fills: list[dict[str, Any]],
     historical = _aggregate(historical_fills, live=False)
     live = _aggregate(live_fills, live=True)
     mismatches = []
+    matched_records = []
+    unmatched_historical = []
+    unmatched_live = []
     for key in sorted(set(historical) | set(live)):
         left, right = historical.get(key), live.get(key)
         if left is None or right is None:
-            mismatches.append({
+            record = {
                 "key": {"signal_at": key[0], "side": key[1], "bar_at": key[2]},
                 "type": "historical_only" if right is None else "live_only",
                 "historical": left, "live": right,
-            })
+            }
+            mismatches.append(record)
+            if right is None:
+                unmatched_historical.append(left)
+            if left is None:
+                unmatched_live.append(right)
             continue
         differences = {}
         if left["quantity"] != right["quantity"]:
@@ -83,6 +91,15 @@ def compare_fill_records(historical_fills: list[dict[str, Any]],
                 "live": round(float(right["fee"]), 6),
                 "delta": round(fee_delta, 6),
             }
+        matched_records.append({
+            "signal_at": key[0], "side": key[1], "bar_at": key[2],
+            "historical_quantity": left["quantity"], "live_quantity": right["quantity"],
+            "quantity_equal": left["quantity"] == right["quantity"],
+            "historical_price": left["effective_price"], "live_price": right["effective_price"],
+            "price_diff": round(right["effective_price"] - left["effective_price"], 6),
+            "historical_fee": left["fee"], "live_fee": right["fee"],
+            "fee_diff": round(right["fee"] - left["fee"], 6),
+        })
         if differences:
             mismatches.append({
                 "key": {"signal_at": key[0], "side": key[1], "bar_at": key[2]},
@@ -97,6 +114,11 @@ def compare_fill_records(historical_fills: list[dict[str, Any]],
         "historical_filled_quantity": sum(int(x.get("quantity") or 0) for x in historical_fills),
         "live_filled_quantity": sum(int(x.get("quantity") or 0) for x in live_fills),
         "matched_count": matched,
+        "matched": matched_records,
+        "unmatched_historical": unmatched_historical,
+        "unmatched_live": unmatched_live,
+        "unmatched_historical_fill_count": len(unmatched_historical),
+        "unmatched_live_fill_count": len(unmatched_live),
         "historical_fill_events": len(historical),
         "live_fill_events": len(live),
         "mismatch_count": len(mismatches),
