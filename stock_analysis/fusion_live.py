@@ -1365,6 +1365,21 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
             raise ValueError("成交bar必须晚于该委托上一笔成交bar")
     approval = select_approved_variant(strategy_id, int(version), regime)
     if not approval or approval["variant_key"] != variant_key:
+        # 已批准状态撤销后，取消尚未成交的买入剩余量并留审计记录，不能让委托长期占用资金。
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            """UPDATE fusion_paper_order SET status='cancelled',updated_at=?
+               WHERE order_id=? AND status='pending'""",
+            (datetime.now(timezone.utc).isoformat(), order_id),
+        )
+        if cur.rowcount:
+            _record_paper_order_event(
+                conn, order_id, "approval_revoked", datetime.now(timezone.utc).isoformat(),
+                "cancelled", int(requested), int(filled_before),
+                "策略审批已撤销，取消未成交买入数量",
+                {"remaining_quantity": max(0, int(requested)-int(filled_before))},
+            )
+        conn.commit()
         raise ValueError("策略批准已撤销或发生变化，禁止继续成交")
     effective_price = price * (1 + slippage)
     fill_id = uuid.uuid4().hex
