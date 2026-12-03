@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { fetchStrategyCatalog, fetchStrategyVersions, fetchStrategyLifecycleEvents, type StrategyCatalogItem, type StrategyCategory, type StrategyVersionRecord, type StrategyLifecycleEvent } from "@/api/strategyCatalog";
+import { fetchStrategyCatalog, fetchStrategyVersions, fetchStrategyLifecycleEvents, fetchStrategyEvidence, fetchStrategyLifecycleAudit, type StrategyCatalogItem, type StrategyCategory, type StrategyVersionRecord, type StrategyLifecycleEvent, type StrategyEvidenceRecord, type StrategyLifecycleAudit } from "@/api/strategyCatalog";
 import StrategyCatalogFilters from "@/components/strategy-catalog/StrategyCatalogFilters.vue";
 import StrategyCatalogDetail from "@/components/strategy-catalog/StrategyCatalogDetail.vue";
 
@@ -19,6 +19,8 @@ const versionHistory = ref<StrategyVersionRecord[]>([]);
 const lifecycleEvents = ref<StrategyLifecycleEvent[]>([]);
 const historyLoading = ref(false);
 const historyError = ref("");
+const evidenceRecords = ref<StrategyEvidenceRecord[]>([]);
+const lifecycleAudit = ref<StrategyLifecycleAudit | null>(null);
 let requestSequence = 0;
 let historySequence = 0;
 
@@ -67,6 +69,8 @@ watch(selected, async (item) => {
   const sequence = ++historySequence;
   versionHistory.value = [];
   lifecycleEvents.value = [];
+  evidenceRecords.value = [];
+  lifecycleAudit.value = null;
   historyError.value = "";
   if (!item || item.category !== "domain") return;
   historyLoading.value = true;
@@ -76,7 +80,15 @@ watch(selected, async (item) => {
     versionHistory.value = versions;
     const selectedVersion = versions.find(version => version.version === item.version) ?? versions[0];
     if (selectedVersion) {
-      lifecycleEvents.value = await fetchStrategyLifecycleEvents(item.strategy_id, selectedVersion.version);
+      const [events, evidence, audit] = await Promise.all([
+        fetchStrategyLifecycleEvents(item.strategy_id, selectedVersion.version),
+        fetchStrategyEvidence(item.strategy_id, selectedVersion.version),
+        fetchStrategyLifecycleAudit(item.strategy_id, selectedVersion.version),
+      ]);
+      if (sequence !== historySequence) return;
+      lifecycleEvents.value = events;
+      evidenceRecords.value = evidence;
+      lifecycleAudit.value = audit;
     }
   } catch (error) {
     if (sequence !== historySequence) return;
@@ -156,7 +168,7 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
         </button>
       </el-card>
 
-      <StrategyCatalogDetail :item="selected" :versions="versionHistory" :events="lifecycleEvents" :history-loading="historyLoading" :history-error="historyError" />
+      <StrategyCatalogDetail :item="selected" :versions="versionHistory" :events="lifecycleEvents" :history-loading="historyLoading" :history-error="historyError" :evidence="evidenceRecords" :audit="lifecycleAudit" />
     </div>
 
     <div class="footer-actions">
