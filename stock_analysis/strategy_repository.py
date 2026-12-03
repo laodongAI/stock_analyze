@@ -454,3 +454,132 @@ def audit_lifecycle_projection(strategy_id: str, version: int) -> dict[str, Any]
     return {"strategy_id": strategy_id, "version": int(version),
             "projected_status": row[0], "event_status": event_status,
             "event_count": len(events), "consistent": not errors, "errors": errors}
+
+
+
+def create_paper_run_instance(combination_id: str, combination_version: int,
+                              initial_cash: float, created_by: str = "operator") -> dict[str, Any]:
+    """Create an isolated paper account and configured run instance for a pinned combo.
+
+    This creates the account/instance relationship only; it does not start a trading
+    loop or claim that the execution adapter is connected.
+    """
+    import uuid
+    ensure_schema()
+    combination_id = _validate_id(combination_id)
+    cash = float(initial_cash)
+    if not (1000 <= cash <= 100_000_000):
+        raise ValueError("模拟账户初始资金必须在1000到1亿元之间")
+    if not str(created_by).strip():
+        raise ValueError("创建人不能为空")
+    conn = _connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_run_instance (
+            run_id TEXT PRIMARY KEY,
+            combination_id TEXT NOT NULL,
+            combination_version INTEGER NOT NULL,
+            account_id TEXT NOT NULL UNIQUE,
+            state TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(combination_id,combination_version)
+              REFERENCES strategy_definition_version(strategy_id,version)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_run_account (
+            account_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL UNIQUE,
+            initial_cash REAL NOT NULL,
+            available_cash REAL NOT NULL,
+            frozen_cash REAL NOT NULL DEFAULT 0,
+            realized_pnl REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(run_id) REFERENCES strategy_run_instance(run_id)
+        )
+    """)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            """SELECT lifecycle,snapshot_json FROM strategy_definition_version
+               WHERE strategy_id=? AND version=? AND kind=?""",
+            (combination_id, int(combination_version), StrategyKind.COMBINATION.value),
+        ).fetchone()
+        if not row:
+            raise ValueError("组合策略版本不存在")
+        if row[0] not in {StrategyLifecycle.PAPER_VALIDATING.value,
+                          StrategyLifecycle.APPROVED.value}:
+            raise ValueError("组合策略必须处于模拟验证或已批准状态才能创建运行实例")
+        snapshot = json.loads(row[1])
+        definition = snapshot.get("definition") or {}
+        refs = (
+            (definition.get("selection_strategy_id"), definition.get("selection_version"), "selection"),
+            (definition.get("trading_strategy_id"), definition.get("trading_version"), "trading"),
+        )
+        for strategy_id, version, kind in refs:
+            ref = conn.execute(
+                """SELECT lifecycle FROM strategy_definition_version
+                   WHERE strategy_id=? AND version=? AND kind=?""",
+                (strategy_id, int(version or 0), kind),
+            ).fetchone()
+            if not ref:
+                raise ValueError(f"组合引用的{kind}策略版本已不存在")
+            if ref[0] not in {StrategyLifecycle.BACKTEST_VALIDATED.value,
+                              StrategyLifecycle.PAPER_VALIDATING.value,
+                              StrategyLifecycle.APPROVED.value}:
+                raise ValueError(f"组合引用的{kind}策略版本尚未通过回测验证")
+        now = datetime.now().isoformat(timespec="seconds")
+        run_id, account_id = uuid.uuid4().hex, uuid.uuid4().hex
+        conn.execute(
+            """INSERT INTO strategy_run_instance
+               (run_id,combination_id,combination_version,account_id,state,created_by,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (run_id, combination_id, int(combination_version), account_id,
+             "configured", str(created_by).strip(), now, now),
+        )
+        conn.execute(
+            """INSERT INTO strategy_run_account
+               (account_id,run_id,initial_cash,available_cash,created_at)
+               VALUES(?,?,?,?,?)""",
+            (account_id, run_id, cash, cash, now),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"run_id": run_id, "combination_id": combination_id,
+            "combination_version": int(combination_version), "account_id": account_id,
+            "state": "configured", "initial_cash": cash,
+            "execution_connected": False, "created_by": str(created_by).strip(),
+            "created_at": now}
+
+
+def list_paper_run_instances(combination_id: str | None = None) -> list[dict[str, Any]]:
+    ensure_schema()
+    conn = _connection()
+    # Ensure tables exist for read-only deployments upgraded from older databases.
+    conn.execute("""CREATE TABLE IF NOT EXISTS strategy_run_instance (
+        run_id TEXT PRIMARY KEY, combination_id TEXT NOT NULL,
+        combination_version INTEGER NOT NULL, account_id TEXT NOT NULL UNIQUE,
+        state TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS strategy_run_account (
+        account_id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE,
+        initial_cash REAL NOT NULL, available_cash REAL NOT NULL,
+        frozen_cash REAL NOT NULL DEFAULT 0, realized_pnl REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL)""")
+    sql = """SELECT r.run_id,r.combination_id,r.combination_version,r.account_id,
+                    r.state,r.created_by,r.created_at,a.initial_cash,a.available_cash,
+                    a.realized_pnl,a.status
+             FROM strategy_run_instance r JOIN strategy_run_account a ON a.run_id=r.run_id"""
+    args: tuple = ()
+    if combination_id:
+        sql += " WHERE r.combination_id=?"
+        args = (_validate_id(combination_id),)
+    sql += " ORDER BY r.created_at DESC"
+    rows = conn.execute(sql, args).fetchall()
+    keys = ("run_id","combination_id","combination_version","account_id","state",
+            "created_by","created_at","initial_cash","available_cash","realized_pnl","account_status")
+    return [dict(zip(keys, row)) | {"execution_connected": False} for row in rows]
