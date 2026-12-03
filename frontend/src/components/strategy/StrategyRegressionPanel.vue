@@ -154,10 +154,16 @@ function fmt(value: unknown, digits = 2) {
         <div><span>已实现盈亏差异</span><b>{{ fmt(parityResult.comparison?.realized_pnl_diff, 4) }}</b></div>
       </div>
       <div class="hint">实时成交 {{ parityResult.live?.fill_count ?? 0 }} 笔 · 历史成交 {{ parityResult.historical?.fill_count ?? 0 }} 笔 ·
+        风控拒绝 {{ parityResult.live?.risk_reject_count ?? 0 }} 次 ·
         未匹配历史成交 {{ parityResult.comparison?.unmatched_historical_fill_count ?? 0 }} 笔 ·
-        未匹配实时成交 {{ parityResult.comparison?.unmatched_live_fill_count ?? 0 }} 笔</div>
+        未匹配实时成交 {{ parityResult.comparison?.unmatched_live_fill_count ?? 0 }} 笔 ·
+        逐笔差异 {{ parityResult.comparison?.fill_comparison?.mismatch_count ?? 0 }} 项</div>
+      <el-alert v-if="parityResult.comparison?.fill_comparison?.mismatch_count"
+        type="warning" :closable="false" show-icon
+        :title="'发现 ' + parityResult.comparison.fill_comparison.mismatch_count + ' 项成交差异；请检查成交数量、滑点后价格和费用，不能将本次回归视为一致性通过。'" />
       <el-table v-if="parityResult.comparison?.fills?.length" :data="parityResult.comparison.fills.slice(0,20)" size="small" max-height="220">
         <el-table-column prop="side" label="方向" width="70" />
+        <el-table-column prop="signal_at" label="信号时间(UTC)" min-width="175" />
         <el-table-column prop="bar_at" label="成交Bar(UTC)" min-width="175" />
         <el-table-column prop="historical_quantity" label="历史数量" width="90" />
         <el-table-column prop="live_quantity" label="实时数量" width="90" />
