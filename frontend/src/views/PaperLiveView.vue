@@ -92,24 +92,22 @@ function positionRiskLabel(position: PaperPosition): string {
   return "正常";
 }
 const startupChecks = computed(() => {
-  const codes = new Set(bondOptions.value.map(item => String(item.code)));
-  const gate = engine.value?.growth_index_gate;
-  return [
-    { label: "10只监控池已保存", passed: watchlistConfigured.value && watchlistCodes.value.length === 10,
-      blocking: false, reason: "缺少监控池时自动新开仓保持关闭，已有持仓退出仍可监控" },
-    { label: "监控池标的仍在行情池", passed: watchlistCodes.value.length === 10 && watchlistCodes.value.every(code => codes.has(String(code))),
-      blocking: false, reason: "存在失效或行情池未覆盖代码时自动开仓关闭" },
-    { label: "至少启用一个已批准操盘手法", passed: paperMethods.value.some(item => item.enabled && item.config_ready),
-      blocking: false, reason: "未启用操盘手法时不会开新仓，但引擎仍可监控和退出已有持仓" },
-    { label: "创业板指数行情与开仓环境", passed: gate?.available === true && gate?.buy_environment === true,
-      blocking: false, reason: gate?.buy_environment ? "指数15分钟MACD红区且量能确认，允许策略寻找买点" :
-        gate?.risk_off ? "指数MACD绿区：暂停新开仓，持仓退出监控继续" :
-        gate?.reason || "指数行情或开仓环境未确认：暂停新开仓，持仓退出监控继续" },
-    { label: "引擎无运行错误", passed: !engine.value?.last_error,
-      blocking: true, reason: engine.value?.last_error || "引擎状态正常" },
-  ];
+  const preflight = engine.value?.preflight;
+  if (!Array.isArray(preflight?.checks)) {
+    return [{ label: "后端统一启动检查", passed: false, blocking: true,
+      reason: "尚未取得后端准入结果，按失败关闭处理" }];
+  }
+  return preflight.checks.map((item: any) => ({
+    label: String(item.label || item.key || "未命名检查"),
+    passed: item.passed === true,
+    blocking: item.blocking_for_entry === true,
+    reason: String(item.reason || ""),
+    evidence: item.evidence || {},
+  }));
 });
-const canStartEngine = computed(() => startupChecks.value.filter(item => item.blocking).every(item => item.passed));
+const canStartEngine = computed(() => engine.value?.preflight?.engine_can_run === true);
+const entryAllowed = computed(() => engine.value?.preflight?.entry_allowed === true);
+
 
 function normalizePositions(payload: any): PaperPosition[] {
   // 后端 list_paper_positions 返回 { positions: [...] }，兼容历史数组响应。
@@ -333,11 +331,11 @@ async function toggleEngine() {
     ElMessage.warning("引擎存在阻断性错误，请先处理后再启动");
     return;
   }
-  const nonPassing = startupChecks.value.filter(item => !item.passed && !item.blocking);
+  const nonPassing = startupChecks.value.filter(item => !item.passed);
   if (!running && nonPassing.length) {
     try {
       await ElMessageBox.confirm(
-        "当前有" + nonPassing.length + "项自动开仓条件未满足。引擎仍会监控已有持仓并执行退出风控，但不会自动新开仓。是否继续启动？",
+        "当前有" + nonPassing.length + "项后端开仓准入条件未满足。引擎仍会监控已有持仓并执行退出风控，但不会自动新开仓。是否以持仓监控模式启动？",
         "启动前检查提醒", { confirmButtonText: "以持仓监控模式启动", cancelButtonText: "返回检查", type: "warning" }
       );
     } catch { return; }
@@ -395,6 +393,9 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
             模拟引擎{{ engine?.running ? "运行中" : "未启动" }}
           </el-tag>
           <span class="hint">最近扫描：{{ engine?.last_scan_at || "-" }}</span>
+          <el-tag :type="entryAllowed ? 'success' : 'warning'">
+            {{ entryAllowed ? "允许自动新开仓" : "仅持仓监控 · 暂停新开仓" }}
+          </el-tag>
           <span class="hint">最近结果：{{ engine?.last_result?.reason || engine?.last_result?.orders_created != null
             ? (engine?.last_result?.reason || `新增委托 ${engine.last_result.orders_created} 笔`) : "-" }}</span>
         </div>
@@ -402,6 +403,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           :disabled="!engine?.running && !canStartEngine" @click="toggleEngine">{{ engine?.running ? "停止模拟引擎" : "启动模拟引擎" }}</el-button>
       </div>
       <div v-if="engine?.last_error" class="engine-error">引擎错误：{{ engine.last_error }}</div>
+      <div class="hint">准入模式：{{ engine?.preflight?.mode || "等待后端检查" }} ·
+        检查时间：{{ engine?.preflight?.checked_at || "-" }}</div>
     </el-card>
 
     <el-card shadow="never" class="watchlist-card">
