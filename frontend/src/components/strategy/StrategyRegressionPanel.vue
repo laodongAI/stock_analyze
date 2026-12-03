@@ -9,7 +9,7 @@ const props = defineProps<{
 }>();
 
 const code = ref("");
-const strategyId = ref("");
+const strategyKey = ref("");
 const initialCash = ref(100000);
 const maxParticipation = ref(0.05);
 const startDate = ref("");
@@ -19,15 +19,17 @@ const loading = ref(false);
 const parityLoading = ref(false);
 const parityResult = ref<any>(null);
 
-const eligibleStrategies = computed(() => props.strategies.filter(item =>
-  Number(item?.execution?.paper_quantity || 0) >= 50));
+const eligibleStrategies = computed(() => props.strategies.filter(item => {
+  const stop = Number(item?.execution?.stop_loss_pct ?? item?.risk?.stop_loss_pct ?? 0);
+  return Number(item?.execution?.paper_quantity || 0) >= 50 && stop > 0;
+}));
 
 watch(eligibleStrategies, items => {
-  if (!strategyId.value && items.length) strategyId.value = items[0].strategy_id;
+  if (!strategyKey.value && items.length) strategyKey.value = items[0].strategy_id + "@" + items[0].version;
 }, { immediate: true });
 
 function buildRequestPayload() {
-  const selected = eligibleStrategies.value.find(item => item.strategy_id === strategyId.value);
+  const selected = eligibleStrategies.value.find(item => item.strategy_id + "@" + item.version === strategyKey.value);
   if (!selected) return null;
   return {
     code: code.value, strategy_id: selected.strategy_id,
@@ -52,7 +54,7 @@ async function runParity() {
 
 async function runRegression() {
   if (loading.value) return;
-  if (!code.value || !strategyId.value) {
+  if (!code.value || !strategyKey.value) {
     ElMessage.warning("请选择转债和策略版本");
     return;
   }
@@ -98,9 +100,9 @@ function fmt(value: unknown, digits = 2) {
         <el-option v-for="bond in bonds" :key="bond.code"
           :label="String(bond.code) + ' ' + bond.name" :value="String(bond.code)" />
       </el-select>
-      <el-select v-model="strategyId" filterable placeholder="选择策略版本" style="width:320px">
-        <el-option v-for="strategy in eligibleStrategies" :key="strategy.strategy_id"
-          :label="strategy.name + ' v' + strategy.version" :value="strategy.strategy_id" />
+      <el-select v-model="strategyKey" filterable placeholder="选择策略版本" style="width:320px">
+        <el-option v-for="strategy in eligibleStrategies" :key="strategy.strategy_id + '@' + strategy.version"
+          :label="strategy.name + ' v' + strategy.version" :value="strategy.strategy_id + '@' + strategy.version" />
       </el-select>
       <el-date-picker v-model="startDate" type="date" value-format="YYYY-MM-DD" placeholder="开始日期（可选）" />
       <el-date-picker v-model="endDate" type="date" value-format="YYYY-MM-DD" placeholder="结束日期（可选）" />
@@ -112,7 +114,7 @@ function fmt(value: unknown, digits = 2) {
     <el-alert type="info" :closable="false" show-icon
       title="历史模式逐Bar回放；使用与实时模拟共用的已完成Bar、上市状态、涨跌幅边界、成交量口径、参与率、滑点和手续费约束。成交按信号后有效期内的下一根可执行1分钟Bar开盘价模拟。此页面不会触发实时模拟账户委托。" />
     <el-alert v-if="!eligibleStrategies.length" type="info" :closable="false"
-      title="暂无配置有效分批模拟仓位上限（至少50张）的策略版本" />
+      title="暂无配置有效分批仓位上限（至少50张）和止损比例的策略版本" />
     <div v-if="result?.metrics" class="regression-metrics">
       <div>
         <span>区间收益率</span>
