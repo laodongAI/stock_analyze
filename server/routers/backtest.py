@@ -1008,7 +1008,7 @@ def strategy_fusion_research_compare(body: dict = Body(default={})):
                 "fill_rule": "signal_after_bar_close_next_executable_open",
                 "ranking_rule": "total_return_minus_absolute_max_drawdown",
             },
-            "caveat": "各策略在同一份当前候选快照上按不同权重独立选10只；历史价格区间来自本地可用分钟线。该实验尚非严格历史时点选股回放，不能消除幸存者偏差；必须结合历史股票池快照和滚动样本外验证后才能判断策略优劣。",
+            "caveat": "各策略在同一份当前候选快照上按不同权重独立选10只；历史价格区间来自本地可用分钟线。该实验尚非严格历史时点选股回放，不能消除幸存者偏差；组合撮合当前不模拟部分成交和成交量参与率，不能代替完整成交约束验收；必须结合历史股票池快照、完整成交模型和滚动样本外验证后才能判断策略优劣。",
         }
     except (TypeError, ValueError) as exc:
         return err(f"多策略横向回归参数不合法：{exc}")
