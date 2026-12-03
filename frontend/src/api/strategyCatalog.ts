@@ -1,4 +1,4 @@
-import { apiGet } from "@/api/http";
+import { apiGet, apiPost } from "@/api/http";
 
 export type StrategyCategory = "research" | "fusion" | "domain" | "all";
 export interface StrategyCapabilities {
@@ -98,4 +98,29 @@ export async function fetchStrategyLifecycleAudit(strategyId: string, version: n
   return apiGet<StrategyLifecycleAudit>(
     `/api/strategy/definitions/${encodeURIComponent(strategyId)}/versions/${version}/audit`,
   );
+}
+
+export interface StrategyPaperRun {
+  run_id: string;
+  combination_id: string;
+  combination_version: number;
+  account_id: string;
+  state: string;
+  initial_cash: number;
+  available_cash?: number;
+  realized_pnl?: number;
+  execution_connected: boolean;
+  created_at: string;
+}
+export async function createStrategyPaperRun(strategyId: string, version: number, initialCash: number): Promise<StrategyPaperRun> {
+  return apiPost<StrategyPaperRun>(
+    `/api/strategy/definitions/${encodeURIComponent(strategyId)}/versions/${version}/paper-runs`,
+    { initial_cash: initialCash },
+  );
+}
+export async function fetchStrategyPaperRuns(strategyId: string): Promise<StrategyPaperRun[]> {
+  const result = await apiGet<{ strategy_id: string; instances: StrategyPaperRun[] }>(
+    `/api/strategy/definitions/${encodeURIComponent(strategyId)}/paper-runs`,
+  );
+  return Array.isArray(result?.instances) ? result.instances : [];
 }
