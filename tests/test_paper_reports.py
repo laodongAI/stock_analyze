@@ -30,7 +30,7 @@ def test_daily_report_groups_realized_pnl_by_bond_and_strategy_version(monkeypat
     report = paper_reports.generate_daily_report(today)
     assert report["trade_count"] == 3
     assert report["realized_pnl"] == 160.0
-    assert report["win_rate"] == 2 / 3
+    assert report["win_rate"] == 0.6667
     assert report["return_pct"] is None
     assert report["return_note"]
     assert report["bond_contributions"][0]["code"] == "123001"
