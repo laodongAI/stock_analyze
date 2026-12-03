@@ -10,7 +10,7 @@ export interface StrategyCatalogItem {
   strategy_id: string;
   version: number;
   strategy_type: "selection" | "trading" | "combination" | "event" | string;
-  category: "research" | "fusion" | string;
+  category: "research" | "fusion" | "domain" | string;
   name: string;
   description?: string;
   timeframe?: string;
@@ -23,6 +23,23 @@ export interface StrategyCatalogItem {
   source?: string;
   capabilities?: StrategyCapabilities;
   created_at?: string;
+}
+export interface StrategyVersionRecord {
+  strategy_id: string;
+  version: number;
+  kind: string;
+  lifecycle: string;
+  snapshot: Record<string, unknown>;
+  digest: string;
+  created_at: string;
+}
+export interface StrategyLifecycleEvent {
+  from_status: string | null;
+  to_status: string;
+  actor: string;
+  reason: string;
+  evidence: Record<string, unknown>;
+  created_at: string;
 }
 export interface StrategyCatalogResponse {
   items: StrategyCatalogItem[];
@@ -39,4 +56,16 @@ export async function fetchStrategyCatalog(category: StrategyCategory = "all"): 
     throw new Error("策略目录响应格式不符合 contract_version=1");
   }
   return result;
+}
+export async function fetchStrategyVersions(strategyId: string): Promise<StrategyVersionRecord[]> {
+  const result = await apiGet<{ strategy_id: string; versions: StrategyVersionRecord[] }>(
+    `/api/strategy/definitions/${encodeURIComponent(strategyId)}/versions?limit=100`,
+  );
+  return Array.isArray(result?.versions) ? result.versions : [];
+}
+export async function fetchStrategyLifecycleEvents(strategyId: string, version: number): Promise<StrategyLifecycleEvent[]> {
+  const result = await apiGet<{ strategy_id: string; version: number; events: StrategyLifecycleEvent[] }>(
+    `/api/strategy/definitions/${encodeURIComponent(strategyId)}/versions/${version}/events`,
+  );
+  return Array.isArray(result?.events) ? result.events : [];
 }
