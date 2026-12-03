@@ -130,6 +130,7 @@ def test_daily_report_calculates_account_drawdown_from_equity_snapshots(monkeypa
 
     report = paper_reports.generate_daily_report(today)
     assert report["account_equity_return_pct"] == -5.0
+    assert report["account_daily_return_pct"] == -5.0
     assert report["account_max_drawdown"] == 10000.0
     assert report["account_max_drawdown_pct"] == 9.5238
     assert report["equity_snapshot_count"] == 3
