@@ -50,7 +50,7 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
     # 同日远程再升级：融合信号改由决策 runtime 统一承载——必须提供
     # fusion_available/signal_bar_at/fusion_score/signal_price 四个字段。
     from stock_analysis import paper_strategy_runtime
-    _sig_at = (datetime.now() - timedelta(minutes=2)).isoformat(timespec="seconds")
+    _sig_at = (datetime.now(ZoneInfo("Asia/Shanghai")) - timedelta(minutes=2)).isoformat(timespec="seconds")
     monkeypatch.setattr(paper_strategy_runtime, "evaluate_paper_strategy",
                         lambda *a, **k: {"action": "BUY", "stage": "probe_20pct",
                                          "reason": "测试行为规则放行", "evidence": {},
@@ -126,9 +126,9 @@ def _create_pending_order(monkeypatch, quantity=100):
         "matcher-demo", 1, "bull", "baseline", "balanced",
         {"oos": "passed"}, True, force=True,
     )
-    local_tz = datetime.now().astimezone().tzinfo
-    today = datetime.now().astimezone().date()
-    signal_local = datetime.combine(today, datetime.min.time().replace(hour=10), tzinfo=local_tz)
+    exchange_tz = ZoneInfo("Asia/Shanghai")
+    today = datetime.now(exchange_tz).date()
+    signal_local = datetime.combine(today, datetime.min.time().replace(hour=10), tzinfo=exchange_tz)
     signal_utc = signal_local.astimezone(__import__("datetime").timezone.utc)
     expiry_utc = signal_utc + timedelta(minutes=3)
     order = fusion_live.enqueue_paper_order(
@@ -206,7 +206,7 @@ def test_paper_engine_start_stop_and_restart_are_idempotent(monkeypatch):
 
 def test_exit_monitor_creates_sell_order_after_stop_loss_signal(monkeypatch):
     conn = _install_memory_db(monkeypatch)
-    now = datetime.now().astimezone()
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
     fusion_live.approve_live_variant(
         "exit-demo", 1, "bull", "baseline", "balanced", {"oos": "passed"}, True, force=True,
     )
