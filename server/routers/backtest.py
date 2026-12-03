@@ -1718,31 +1718,12 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
                 stamp = stamp.tz_localize("Asia/Shanghai")
             return stamp.tz_convert("UTC").isoformat()
 
-        live_by_key = {}
-        for item in live_fills:
-            key = (utc_stamp(item["signal_at"]), item["side"], utc_stamp(item["bar_at"]))
-            live_by_key.setdefault(key, []).append(item)
-        matched = []
-        unmatched_historical = []
-        for item in historical_fills:
-            key = (utc_stamp(item["signal_at"]), item["side"], utc_stamp(item["bar_at"]))
-            candidates = live_by_key.get(key) or []
-            if not candidates:
-                unmatched_historical.append(item)
-                continue
-            actual = candidates.pop(0)
-            matched.append({
-                "signal_at": key[0], "side": item["side"], "bar_at": key[2],
-                "historical_quantity": int(item["quantity"]),
-                "live_quantity": int(actual["quantity"]),
-                "quantity_equal": int(item["quantity"]) == int(actual["quantity"]),
-                "historical_price": float(item["effective_price"]),
-                "live_price": float(actual["effective_price"]),
-                "price_diff": round(float(actual["effective_price"]) - float(item["effective_price"]), 6),
-                "historical_fee": float(item["fee"]), "live_fee": float(actual["fee"]),
-                "fee_diff": round(float(actual["fee"]) - float(item["fee"]), 6),
-            })
-        unmatched_live = [item for values in live_by_key.values() for item in values]
+        # 逐笔匹配、未匹配样本和执行差异统一由共享比较器处理。
+        from stock_analysis.paper_parity import compare_fill_records
+        fill_comparison = compare_fill_records(historical_fills, live_fills)
+        matched = fill_comparison.get("matched") or []
+        unmatched_historical = fill_comparison.get("unmatched_historical") or []
+        unmatched_live = fill_comparison.get("unmatched_live") or []
         live_exit = conn.execute(
             """SELECT COALESCE(SUM(pnl),0),COUNT(*) FROM fusion_paper_event
                WHERE strategy_id=? AND strategy_version=? AND code=? AND event_type='exit'
@@ -1777,9 +1758,6 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
             for item in result.get("signal_records", [])
             if item.get("action") in ("BUY", "SELL") and item.get("signal_at")
         }
-        # 复用逐笔比较器，统一实时/历史的时区、滑点和部分成交聚合口径。
-        from stock_analysis.paper_parity import compare_fill_records
-        fill_comparison = compare_fill_records(historical_fills, live_fills)
         matched_signals = sorted(live_signal_keys & historical_signal_keys)
         has_live_samples = bool(live_fills or live_signal_rows)
         fill_parity = (
