@@ -21,11 +21,13 @@ const parityResult = ref<any>(null);
 
 const eligibleStrategies = computed(() => props.strategies.filter(item => {
   const stop = Number(item?.execution?.stop_loss_pct ?? item?.risk?.stop_loss_pct ?? 0);
-  return Number(item?.execution?.paper_quantity || 0) >= 50 && stop > 0;
+  return Number(item?.execution?.paper_quantity || 0) >= 50 && stop > 0 && stop <= 50;
 }));
 
 watch(eligibleStrategies, items => {
-  if (!strategyKey.value && items.length) strategyKey.value = items[0].strategy_id + "@" + items[0].version;
+  if (!items.some(item => item.strategy_id + "@" + item.version === strategyKey.value) && items.length) {
+    strategyKey.value = items[0].strategy_id + "@" + items[0].version;
+  }
 }, { immediate: true });
 
 function buildRequestPayload() {
@@ -82,6 +84,7 @@ async function runRegression() {
 }
 
 function fmt(value: unknown, digits = 2) {
+  if (value == null || value === "") return "-";
   const number = Number(value);
   return Number.isFinite(number) ? number.toFixed(digits) : "-";
 }
