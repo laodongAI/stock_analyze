@@ -243,7 +243,14 @@ async function saveWatchlist() {
     const usingCurrentRecommendation = recommendedCodes.length === 10
       && recommendedCodes.every((code: string, index: number) => code === currentCodes[index]);
     const snapshotItems = usingCurrentRecommendation
-      ? (selectionResult.value?.candidates || []).filter((item: any) => selectedSet.has(String(item.code)))
+      ? [
+          ...(selectionResult.value?.candidates || []).map((item: any, index: number) => ({
+            ...item, rank_order: index + 1, selected: selectedSet.has(String(item.code)),
+          })),
+          ...(selectionResult.value?.excluded || []).map((item: any) => ({
+            ...item, selected: false, score: null,
+          })),
+        ]
       : [];
     const result: any = await apiPut("/api/strategy/fusion/paper/watchlist", {
       codes: watchlistCodes.value,
