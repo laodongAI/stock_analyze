@@ -755,6 +755,25 @@ def test_strategy_paper_order_cancel_is_audited_and_keeps_filled_quantity(monkey
     assert events[-1]["reason"] == "test cancel"
 
 
+def test_strategy_paper_order_trace_unifies_lifecycle_and_execution_records(monkeypatch):
+    conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
+    fusion_live.record_paper_no_fill(
+        order["order_id"], (signal_utc + timedelta(minutes=1)).isoformat(),
+        "成交量口径不可信",
+    )
+    fusion_live.cancel_paper_order(order["order_id"], "trace test cancel")
+
+    trace = fusion_live.get_paper_order_trace(order["order_id"])
+    assert trace["audit_complete"] is True
+    assert trace["order"]["status"] == "cancelled"
+    assert [item["event_type"] for item in trace["lifecycle_events"]] == [
+        "created", "no_fill", "cancelled",
+    ]
+    assert trace["no_fills"][0]["reason"] == "成交量口径不可信"
+    assert trace["fills"] == []
+    assert trace["position"] is None
+
+
 def test_strategy_paper_order_expiry_is_audited(monkeypatch):
     conn, today, signal_local, signal_utc, order = _create_pending_order(monkeypatch)
     expired_at = datetime.now(__import__("datetime").timezone.utc) + timedelta(minutes=5)
