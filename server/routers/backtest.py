@@ -1660,7 +1660,23 @@ def intraday_combo_report():
 def compare_historical_and_live_paper(body: dict = Body(...)):
     """同一策略版本/转债/历史区间对比实时模拟与历史回归的信号、Bar成交、费用和已实现盈亏。"""
     try:
-        result = run_shared_strategy_regression(body)
+        request_body = dict(body)
+        strategy_id = str(request_body.get("strategy_id") or "")
+        strategy_version = int(request_body.get("strategy_version") or 0)
+        from stock_analysis import paper_methods
+        method = next((item for item in paper_methods.list_methods()["methods"]
+                       if item["strategy_id"] == strategy_id
+                       and int(item["strategy_version"]) == strategy_version), None)
+        if method:
+            request_body.update({
+                "initial_cash": method["initial_cash"],
+                "max_position_quantity": method["max_position_quantity"],
+                "max_single_position_ratio": method["max_single_position_ratio"],
+                "max_total_exposure": method["max_total_exposure"],
+                "max_daily_loss_ratio": method["max_daily_loss_ratio"],
+                "max_trade_risk_ratio": method["max_trade_risk_ratio"],
+            })
+        result = run_shared_strategy_regression(request_body)
         if not isinstance(result, dict) or "metrics" not in result:
             return result
         strategy = result.get("strategy") or {}
@@ -2025,7 +2041,10 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             return err("策略配置为空，无法执行统一回归")
         execution = definition.get("execution") or {}
         risk = definition.get("risk") or {}
-        max_position_quantity = int(execution.get("paper_quantity") or 0)
+        strategy_max_quantity = int(execution.get("paper_quantity") or 0)
+        max_position_quantity = min(
+            strategy_max_quantity, int(body.get("max_position_quantity") or strategy_max_quantity)
+        )
         if max_position_quantity < 50:
             return err("该策略未配置有效的分批模拟仓位上限paper_quantity（至少50张）")
         stop_loss_pct = execution.get("stop_loss_pct", risk.get("stop_loss_pct"))
@@ -2043,7 +2062,7 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             slippage=float(body.get("slippage", BOND_COST.slippage)),
             lot_size=10, max_participation=float(body.get("max_participation", 0.05)),
             stop_loss_pct=float(stop_loss_pct),
-            max_single_position_ratio=float(body.get("max_single_position_ratio", 0.5)),
+            max_single_position_ratio=float(body.get("max_single_position_ratio", 0.2)),
             max_total_exposure=float(body.get("max_total_exposure", 0.5)),
             max_daily_loss_ratio=float(body.get("max_daily_loss_ratio", 0.03)),
             max_trade_risk_ratio=float(body.get("max_trade_risk_ratio", 0.02)),
