@@ -9,7 +9,7 @@ from . import store
 
 def ensure_schema() -> None:
     conn = store.connect()
-    conn.execute("""
+    conn.executescript("""
         CREATE TABLE IF NOT EXISTS paper_monitor_watchlist (
             code TEXT PRIMARY KEY,
             sort_order INTEGER NOT NULL,
