@@ -817,8 +817,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <template #header><div class="card-title"><b>当前模拟持仓</b><el-tag size="small">{{ openPositions.length }} 只</el-tag></div></template>
         <el-table v-if="openPositions.length" :data="openPositions" size="small" stripe>
           <el-table-column label="转债代码" min-width="110"><template #default="{ row }"><el-button link type="primary" @click="openBondKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
-          <el-table-column label="数量" width="75" align="right">
-            <template #default="{ row }">{{ row.quantity }}</template>
+          <el-table-column label="剩余数量" width="85" align="right">
+            <template #default="{ row }">{{ row.remaining_quantity ?? row.quantity }}</template>
           </el-table-column>
           <el-table-column label="开仓价" width="85" align="right">
             <template #default="{ row }">{{ fmt(row.entry_price, 3) }}</template>
