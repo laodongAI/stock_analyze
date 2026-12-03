@@ -268,6 +268,23 @@ def generate_daily_report(report_date: str | date | None = None,
     exchange_now = store._exchange_local_datetime()
     report_is_final = day < exchange_now.date() or (
         day == exchange_now.date() and (exchange_now.hour, exchange_now.minute) >= (15, 5))
+    watchlist_review = None
+    if report_is_final:
+        try:
+            run_row = conn.execute(
+                """SELECT run_id FROM paper_monitor_watchlist_run
+                   WHERE date(as_of,'+8 hours')=?
+                   ORDER BY created_at DESC LIMIT 1""",
+                (day_text,),
+            ).fetchone()
+            if run_row:
+                from . import paper_watchlist
+                watchlist_review = paper_watchlist.review_watchlist_run(
+                    str(run_row[0]), candidate_limit=30
+                )
+        except Exception:
+            # 复盘数据尚未积累或快照表不存在时不影响收益报告生成。
+            watchlist_review = None
     report = {
         "report_date": day_text,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -275,6 +292,7 @@ def generate_daily_report(report_date: str | date | None = None,
         "report_state": "final" if report_is_final else "provisional",
         "event_counts": {},
         "decision_reasons": decision_reasons,
+        "watchlist_review": watchlist_review,
         "untraded_reasons": [item for item in decision_reasons
                              if item["event_type"] in ("risk_reject", "no_fill")],
         "trade_count": len(exits),
