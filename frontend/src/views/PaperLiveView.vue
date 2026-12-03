@@ -7,6 +7,7 @@ import { onMounted, onUnmounted, ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { apiGet, apiPost, apiPut } from "@/api/http";
+import { formatPaperNumber as fmt } from "@/utils/paperFormat";
 
 type PaperPosition = {
   position_id: string; code: string; quantity: number; entry_price: number;
@@ -294,11 +295,6 @@ async function toggleEngine() {
     await load();
   } catch (e) { ElMessage.error((e as Error).message || "操作失败"); }
   finally { actionLoading.value = false; }
-}
-function fmt(value: unknown, digits = 2) {
-  if (value == null || value === "") return "-";
-  const n = Number(value);
-  return Number.isFinite(n) ? n.toFixed(digits) : "-";
 }
 function eventLabel(type: string) {
   const labels: Record<string, string> = {
