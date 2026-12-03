@@ -139,6 +139,10 @@ def run_intraday_regression(
         action = str(decision.get("action") or "")
         if action not in ("BUY", "SELL"):
             continue
+        trading_day = pd.Timestamp(signal_at).date()
+        if current_trading_day != trading_day:
+            current_trading_day = trading_day
+            daily_realized_pnl = 0.0
         signal_records.append({
             "action": action, "signal_at": str(signal_at),
             "decision_at": str(decision_at), "stage": decision.get("stage"),
@@ -146,10 +150,6 @@ def run_intraday_regression(
             "evidence": decision.get("evidence") or {},
         })
         if action == "BUY":
-            trading_day = pd.Timestamp(signal_at).date()
-            if current_trading_day != trading_day:
-                current_trading_day = trading_day
-                daily_realized_pnl = 0.0
             daily_loss_ratio = min(0.0, daily_realized_pnl) / float(initial_cash)
             if daily_loss_ratio <= -float(max_daily_loss_ratio):
                 risk_rejections += 1
