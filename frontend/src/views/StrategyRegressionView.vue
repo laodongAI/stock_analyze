@@ -12,7 +12,7 @@ const loadError = ref("");
 async function loadWorkspace() {
   loading.value = true;
   const results = await Promise.allSettled([
-    apiGet<any>("/api/strategy/fusion/definitions"),
+    apiGet<any>("/api/strategy/fusion/definitions/versions?limit=1000"),
     apiGet<any>("/api/bonds?page=1&page_size=600"),
   ]);
   if (results[0].status === "fulfilled") {
@@ -27,7 +27,7 @@ async function loadWorkspace() {
     bonds.value = [];
   }
   const errors = [];
-  if (results[0].status === "rejected") errors.push("策略定义");
+  if (results[0].status === "rejected") errors.push("策略版本");
   if (results[1].status === "rejected") errors.push("可转债列表");
   loadError.value = errors.length ? "加载失败：" + errors.join("、") + "。请检查服务状态后重试。" : "";
   loading.value = false;
@@ -44,7 +44,7 @@ onMounted(() => { void loadWorkspace(); });
         <h2>历史策略回归</h2>
         <p>用历史行情检验策略是否有效，重点观察收益、回撤、交易质量和每笔决策依据。</p>
       </div>
-      <el-button :loading="loading" @click="loadWorkspace">刷新策略与标的</el-button>
+      <el-button :loading="loading" @click="loadWorkspace">刷新策略版本与标的</el-button>
     </header>
 
     <el-alert v-if="loadError" type="warning" :closable="false" show-icon :title="loadError" />
