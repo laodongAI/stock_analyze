@@ -1692,7 +1692,7 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
         start_utc, end_utc = start_at.tz_convert("UTC").isoformat(), end_at.tz_convert("UTC").isoformat()
         conn = store.connect()
         live_rows = conn.execute(
-            """SELECT o.side,f.bar_at,f.price,f.quantity,f.fee,f.slippage
+            """SELECT o.side,o.signal_at,f.bar_at,f.price,f.quantity,f.fee,f.slippage
                FROM fusion_paper_fill f JOIN fusion_paper_order o ON o.order_id=f.order_id
                WHERE o.strategy_id=? AND o.strategy_version=? AND o.code=?
                  AND f.bar_at>=? AND f.bar_at<=?
@@ -1701,12 +1701,12 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
         ).fetchall()
         live_fills = []
         for row in live_rows:
-            side, bar_at, price, quantity, fee, slip = row
+            side, signal_at, bar_at, price, quantity, fee, slip = row
             reference = float(price)
             slip = float(slip or 0)
             effective = reference * (1 - slip if side == "SELL" else 1 + slip)
             live_fills.append({
-                "side": side, "bar_at": bar_at, "reference_price": reference,
+                "side": side, "signal_at": signal_at, "bar_at": bar_at, "reference_price": reference,
                 "effective_price": effective, "quantity": int(quantity),
                 "fee": float(fee or 0), "slippage": slip,
             })
@@ -1720,19 +1720,19 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
 
         live_by_key = {}
         for item in live_fills:
-            key = (item["side"], utc_stamp(item["bar_at"]))
+            key = (utc_stamp(item["signal_at"]), item["side"], utc_stamp(item["bar_at"]))
             live_by_key.setdefault(key, []).append(item)
         matched = []
         unmatched_historical = []
         for item in historical_fills:
-            key = (item["side"], utc_stamp(item["bar_at"]))
+            key = (utc_stamp(item["signal_at"]), item["side"], utc_stamp(item["bar_at"]))
             candidates = live_by_key.get(key) or []
             if not candidates:
                 unmatched_historical.append(item)
                 continue
             actual = candidates.pop(0)
             matched.append({
-                "side": item["side"], "bar_at": key[1],
+                "signal_at": key[0], "side": item["side"], "bar_at": key[2],
                 "historical_quantity": int(item["quantity"]),
                 "live_quantity": int(actual["quantity"]),
                 "quantity_equal": int(item["quantity"]) == int(actual["quantity"]),
@@ -1777,6 +1777,9 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
             for item in result.get("signal_records", [])
             if item.get("action") in ("BUY", "SELL") and item.get("signal_at")
         }
+        # 复用逐笔比较器，统一实时/历史的时区、滑点和部分成交聚合口径。
+        from stock_analysis.paper_parity import compare_fill_records
+        fill_comparison = compare_fill_records(historical_fills, live_fills)
         matched_signals = sorted(live_signal_keys & historical_signal_keys)
         has_live_samples = bool(live_fills or live_signal_rows)
         fill_parity = (
@@ -1816,6 +1819,7 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
                 "fee_diff": round(live_fees - historical_fees, 4),
                 "realized_pnl_diff": round(live_realized - historical_realized, 4),
                 "fills": matched[:100],
+                "fill_comparison": fill_comparison,
             },
             "execution_model": result.get("execution_model"),
             "notes": [
