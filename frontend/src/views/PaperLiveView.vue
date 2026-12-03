@@ -32,6 +32,8 @@ const approvals = ref<any[]>([]);
 const manualAccounts = ref<any[]>([]);
 const manualOrders = ref<any[]>([]);
 const manualFills = ref<any[]>([]);
+const paperMethods = ref<any[]>([]);
+const paperAccounts = ref<any[]>([]);
 const bondOptions = ref<any[]>([]);
 const watchlistCodes = ref<string[]>([]);
 const watchlistConfigured = ref(false);
@@ -72,8 +74,8 @@ const startupChecks = computed(() => {
       reason: "需要恰好10只有效可转债" },
     { label: "监控池标的仍在行情池", passed: watchlistCodes.value.length === 10 && watchlistCodes.value.every(code => codes.has(String(code))),
       reason: "存在已退市、失效或行情池未覆盖的代码" },
-    { label: "至少有一个已批准策略", passed: approvals.value.length > 0,
-      reason: "请先完成策略验证和人工审批" },
+    { label: "至少启用一个已批准操盘手法", passed: paperMethods.value.some(item => item.enabled && item.config_ready),
+      reason: "请先选择已批准策略版本，配置独立账户资金并启用操盘手法" },
     { label: "创业板指数开仓环境", passed: gate?.available === true && gate?.buy_environment === true,
       reason: gate?.reason || "需要15分钟MACD红区且放量，指数数据必须新鲜" },
     { label: "引擎无运行错误", passed: !engine.value?.last_error,
@@ -99,6 +101,8 @@ async function load() {
     apiGet<any>("/api/strategy/fusion/manual/fills?limit=200"),
     apiGet<any>("/api/strategy/fusion/paper/watchlist"),
     apiGet<any>("/api/strategy/fusion/paper/reports/daily"),
+    apiGet<any>("/api/strategy/fusion/paper/methods"),
+    apiGet<any>("/api/strategy/fusion/paper/accounts"),
   ]);
   const errors: string[] = [];
   if (results[0].status === "fulfilled") engine.value = results[0].value;
@@ -119,6 +123,10 @@ async function load() {
   else errors.push("10只监控池");
   if (results[8].status === "fulfilled") dailyReport.value = results[8].value;
   else errors.push("每日收益报告");
+  if (results[9].status === "fulfilled") paperMethods.value = results[9].value?.methods || [];
+  else errors.push("操盘手法配置");
+  if (results[10].status === "fulfilled") paperAccounts.value = results[10].value?.accounts || [];
+  else errors.push("独立模拟账户");
   if (!manualForm.value.account_id && manualAccounts.value.length) manualForm.value.account_id = manualAccounts.value[0].account_id;
   loadErr.value = errors.length ? "部分数据加载失败：" + errors.join("、") + "。请检查后端服务和接口。" : "";
   loading.value = false;
@@ -148,6 +156,34 @@ async function createManualAccount() {
     await load();
   } catch (e) {
     if (e !== "cancel" && e !== "close") ElMessage.error((e as Error).message || "创建账户失败");
+  } finally { actionLoading.value = false; }
+}
+async function savePaperMethods() {
+  if (actionLoading.value || engine.value?.running) return;
+  if (!paperMethods.value.some(item => item.enabled && item.config_ready)) {
+    ElMessage.warning("至少启用一个策略配置完整的操盘手法");
+    return;
+  }
+  actionLoading.value = true;
+  try {
+    const result: any = await apiPut("/api/strategy/fusion/paper/methods", {
+      methods: paperMethods.value.map(item => ({
+        strategy_id: item.strategy_id,
+        strategy_version: item.strategy_version,
+        method_name: item.method_name,
+        enabled: Boolean(item.enabled),
+        initial_cash: Number(item.initial_cash),
+        max_position_quantity: Number(item.max_position_quantity),
+        max_single_position_ratio: Number(item.max_single_position_ratio || 0.2),
+        max_total_exposure: Number(item.max_total_exposure || 0.5),
+        max_daily_loss_ratio: Number(item.max_daily_loss_ratio || 0.03),
+      })),
+    });
+    paperMethods.value = result?.methods || paperMethods.value;
+    ElMessage.success("操盘手法和独立模拟账户配置已保存");
+    await load();
+  } catch (e) {
+    ElMessage.error((e as Error).message || "操盘手法保存失败");
   } finally { actionLoading.value = false; }
 }
 async function autoSelectWatchlist() {
@@ -353,6 +389,59 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <div><b>{{ item.label }}</b><span>{{ item.passed ? "检查通过" : item.reason }}</span></div>
         </div>
       </div>
+    </el-card>
+
+    <el-card shadow="never" class="method-config-card">
+      <template #header>
+        <div class="card-title">
+          <b>操盘手法与独立模拟账户</b>
+          <div class="head-actions">
+            <span class="hint">每个策略ID/版本对应独立虚拟账户</span>
+            <el-button size="small" type="primary" :loading="actionLoading"
+              :disabled="engine?.running || !paperMethods.length" @click="savePaperMethods">保存操盘手法</el-button>
+          </div>
+        </div>
+      </template>
+      <el-alert type="info" :closable="false" show-icon
+        title="操盘手法对应一个已批准的融合策略版本；版本内的买卖原子规则由策略配置组合。每个版本独立计算资金、持仓和收益，运行中禁止修改账户初始资金与启用状态。" />
+      <el-table v-if="paperMethods.length" :data="paperMethods" size="small" stripe>
+        <el-table-column label="启用" width="75">
+          <template #default="{ row }"><el-switch v-model="row.enabled" :disabled="engine?.running || !row.config_ready" /></template>
+        </el-table-column>
+        <el-table-column label="操盘手法" min-width="180">
+          <template #default="{ row }">
+            <el-input v-model="row.method_name" size="small" :disabled="engine?.running" />
+            <div class="hint">{{ row.strategy_id }}@{{ row.strategy_version }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="账户初始资金" width="165" align="right">
+          <template #default="{ row }"><el-input-number v-model="row.initial_cash" size="small"
+            :min="1000" :max="100000000" :step="10000" :disabled="engine?.running" /></template>
+        </el-table-column>
+        <el-table-column label="最大持仓张数" width="160" align="right">
+          <template #default="{ row }"><el-input-number v-model="row.max_position_quantity" size="small"
+            :min="50" :max="row.strategy_max_quantity || 50" :step="10" :disabled="engine?.running || !row.config_ready" /></template>
+        </el-table-column>
+        <el-table-column label="策略仓位上限" width="110" align="right">
+          <template #default="{ row }">{{ row.strategy_max_quantity || "未配置" }}</template>
+        </el-table-column>
+        <el-table-column label="账户状态" width="105">
+          <template #default="{ row }"><el-tag size="small" :type="row.config_ready ? (row.enabled ? 'success' : 'info') : 'danger'">{{ row.config_ready ? (row.enabled ? "已启用" : "未启用") : "仓位配置缺失" }}</el-tag></template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-else description="暂无已批准策略版本；请先完成策略验证与人工审批" :image-size="42" />
+      <el-divider content-position="left">独立账户资金与持仓</el-divider>
+      <el-table v-if="paperAccounts.length" :data="paperAccounts" size="small" stripe>
+        <el-table-column prop="account_name" label="账户/操盘手法" min-width="150" />
+        <el-table-column label="初始资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.initial_cash) }}</template></el-table-column>
+        <el-table-column label="可用资金" width="105" align="right"><template #default="{ row }">{{ fmt(row.available_cash) }}</template></el-table-column>
+        <el-table-column label="持仓市值" width="105" align="right"><template #default="{ row }">{{ fmt(row.market_value) }}</template></el-table-column>
+        <el-table-column label="总权益" width="105" align="right"><template #default="{ row }">{{ fmt(row.equity) }}</template></el-table-column>
+        <el-table-column label="已实现盈亏" width="110" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
+        <el-table-column label="浮动盈亏" width="105" align="right"><template #default="{ row }">{{ row.unrealized_pnl == null ? "-" : fmt(row.unrealized_pnl) }}</template></el-table-column>
+        <el-table-column label="行情风险" width="95"><template #default="{ row }"><el-tag size="small" :type="row.stale_quote_count ? 'warning' : 'success'">{{ row.stale_quote_count }}个过期</el-tag></template></el-table-column>
+      </el-table>
+      <el-empty v-else description="配置操盘手法后将建立独立虚拟账户" :image-size="38" />
     </el-card>
 
     <el-card shadow="never" class="daily-report-card">
@@ -696,6 +785,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .preflight-item span { font-size:11px; color:var(--el-text-color-secondary); line-height:1.45; overflow-wrap:anywhere; }
 @media (max-width:620px) { .preflight-grid { grid-template-columns:1fr; } }
 .index-regime-card { border-left:3px solid var(--el-color-primary); }
+.method-config-card { min-width:0; }
 .daily-metric-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; }
 .daily-metric-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
 .daily-metric-grid span { color:var(--el-text-color-secondary); font-size:11px; }
