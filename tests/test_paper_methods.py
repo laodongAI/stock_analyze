@@ -56,3 +56,36 @@ def test_method_config_rejects_quantity_above_strategy_limit(monkeypatch):
             "enabled": True, "initial_cash": 100000,
             "max_position_quantity": 600,
         }])
+
+
+
+def test_two_versions_of_same_method_keep_separate_positions_and_cash_accounts(monkeypatch):
+    conn = _memory_db(monkeypatch)
+    for version in (1, 2):
+        fusion_live.approve_live_variant(
+            "same-method", version, "bull", f"variant-{version}", "balanced",
+            {"oos": True}, True, force=True,
+        )
+        paper_methods.save_methods([{
+            "strategy_id": "same-method", "strategy_version": version,
+            "enabled": True, "initial_cash": 100000,
+            "max_position_quantity": 300,
+        }])
+        now = __import__("datetime").datetime.now().astimezone()
+        order = fusion_live.enqueue_paper_order(
+            "same-method", version, "123001", "bull", f"variant-{version}",
+            (now - __import__("datetime").timedelta(minutes=1)).isoformat(),
+            (now + __import__("datetime").timedelta(minutes=3)).isoformat(), 10,
+        )
+        fusion_live.apply_paper_fill(
+            order["order_id"], now.isoformat(), 100, 10,
+            fee=0, slippage=0,
+            volume_metadata={"source": "eastmoney_push2his", "unit": "手",
+                             "mode": "per_bar", "period": "1"},
+            bar_volume=100, max_participation=0.05, bar_period="1",
+        )
+    positions = fusion_live.list_paper_positions()["positions"]
+    assert len([p for p in positions if p["code"] == "123001" and p["status"] == "open"]) == 2
+    accounts = paper_methods.list_accounts()["accounts"]
+    assert len([a for a in accounts if a["strategy_id"] == "same-method"]) == 2
+    assert {a["strategy_version"] for a in accounts} == {1, 2}
