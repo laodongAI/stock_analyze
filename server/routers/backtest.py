@@ -1947,8 +1947,10 @@ def strategy_loop_overview():
 
 @bp.post("/api/strategy/fusion/paper/engine/start")
 def strategy_fusion_paper_engine_start():
-    """启动融合策略模拟引擎（交易时段自动扫描已批准策略并生成模拟委托）。"""
+    """启动融合策略模拟引擎（自动选债、扫描已批准策略并生成模拟委托）。"""
     try:
+        from stock_analysis import paper_watchlist
+        auto_watchlist = paper_watchlist.ensure_daily_auto_watchlist()
         preflight = fusion_paper_engine.get_paper_preflight()
         if not preflight.get("engine_can_run"):
             return err("模拟引擎启动检查失败：" + "；".join(preflight.get("blocking_reasons") or ["检查数据不可用"]), 503)
