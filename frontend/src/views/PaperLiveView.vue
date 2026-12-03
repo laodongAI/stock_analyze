@@ -106,6 +106,13 @@ function positionStopLossPrice(position: PaperPosition): number | null {
   const entry = Number(position.entry_price);
   return pct == null || !Number.isFinite(entry) || entry <= 0 ? null : entry * (1 - pct);
 }
+function positionRiskTagType(position: PaperPosition): "success" | "warning" | "danger" | "info" {
+  const level = position.risk_level;
+  if (level === "normal" || level === "take_profit_triggered") return "success";
+  if (level === "near_stop") return "warning";
+  if (level === "quote_unavailable" || level === "risk_config_unavailable") return "info";
+  return "danger";
+}
 function positionRiskLabel(position: PaperPosition): string {
   const backendLabels: Record<string, string> = {
     normal: "正常", near_stop: "接近止损线", stop_triggered: "达到止损线",
@@ -779,7 +786,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-table-column label="止损线/风险" min-width="130">
             <template #default="{ row }">
               <div>{{ positionStopLossPrice(row) == null ? "-" : fmt(positionStopLossPrice(row), 3) }}</div>
-              <el-tag size="small" :type="positionRiskLabel(row) === '正常' ? 'success' : (positionRiskLabel(row) === '接近止损线' ? 'warning' : 'danger')">
+              <el-tag size="small" :type="positionRiskTagType(row)">
                 {{ positionRiskLabel(row) }}
               </el-tag>
               <div v-if="row.risk_message" class="hint">{{ row.risk_message }}</div>
