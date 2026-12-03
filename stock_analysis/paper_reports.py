@@ -140,6 +140,12 @@ def get_daily_report(report_date: str | date | None = None) -> dict[str, Any]:
             saved = json.loads(row[0])
             if saved.get("is_final"):
                 return saved
+            generated_at = datetime.fromisoformat(str(saved.get("generated_at") or "").replace("Z", "+00:00"))
+            if generated_at.tzinfo is None:
+                generated_at = generated_at.replace(tzinfo=timezone.utc)
+            age_seconds = (datetime.now(timezone.utc) - generated_at.astimezone(timezone.utc)).total_seconds()
+            if 0 <= age_seconds < 60:
+                return saved
         except (TypeError, ValueError):
             pass
     return generate_daily_report(day)
