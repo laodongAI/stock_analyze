@@ -176,7 +176,7 @@ async function savePaperMethods() {
         enabled: Boolean(item.enabled),
         initial_cash: Number(item.initial_cash),
         max_position_quantity: Number(item.max_position_quantity),
-        max_single_position_ratio: Number(item.max_single_position_ratio || 0.2),
+        max_single_position_ratio: Number(item.max_single_position_ratio || 0.5),
         max_total_exposure: Number(item.max_total_exposure || 0.5),
         max_daily_loss_ratio: Number(item.max_daily_loss_ratio || 0.03),
       })),
