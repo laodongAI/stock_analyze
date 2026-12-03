@@ -40,15 +40,36 @@ def list_watchlist() -> dict:
         """SELECT run_id,as_of,rule_version,selected_count,created_at
            FROM paper_monitor_watchlist_run ORDER BY created_at DESC LIMIT 1"""
     ).fetchone()
+    latest_snapshot = None
+    if latest:
+        import json
+        snapshot_rows = store.connect().execute(
+            """SELECT code,sort_order,score,snapshot_json
+               FROM paper_monitor_watchlist_snapshot WHERE run_id=? ORDER BY sort_order""",
+            (latest[0],),
+        ).fetchall()
+        snapshot_items = []
+        for item in snapshot_rows:
+            try:
+                detail = json.loads(item[3] or "{}")
+            except (TypeError, ValueError):
+                detail = {"code": item[0]}
+            snapshot_items.append({
+                "code": str(item[0]), "sort_order": int(item[1]),
+                "score": item[2], "detail": detail,
+            })
+        latest_snapshot = {
+            "run_id": latest[0], "as_of": latest[1],
+            "rule_version": latest[2], "selected_count": int(latest[3]),
+            "created_at": latest[4], "items": snapshot_items,
+        }
     return {
         "codes": [str(row[0]) for row in rows],
         "items": [{"code": str(row[0]), "sort_order": int(row[1]), "updated_at": row[2]}
                   for row in rows],
         "required_count": 10,
         "configured": len(rows) == 10,
-        "latest_snapshot": ({"run_id": latest[0], "as_of": latest[1],
-                             "rule_version": latest[2], "selected_count": int(latest[3]),
-                             "created_at": latest[4]} if latest else None),
+        "latest_snapshot": latest_snapshot,
     }
 
 
