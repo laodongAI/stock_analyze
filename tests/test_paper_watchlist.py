@@ -77,10 +77,16 @@ def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_
     assert "score_parts" in result["candidates"][0]
     assert result["candidates"][0]["reasons"]
     assert "kdj_15m" in result["candidates"][0]["score_parts"]
+    assert "macd_acceleration_15m" in result["candidates"][0]["score_parts"]
+    assert "macd_5m" in result["candidates"][0]["score_parts"]
+    assert "stock_linkage_15m" in result["candidates"][0]["score_parts"]
     assert result["candidates"][0]["kdj_j_15m"] is not None
     assert result["candidates"][0]["macd_zone_15m"] == "red"
     assert result["candidates"][0]["macd_hist_15m"] > 0
-    assert result["rule_version"] == "paper_watchlist_score_v2_macd_red_gate"
+    assert result["candidates"][0]["macd_zone_5m"] == "red"
+    assert result["candidates"][0]["stock_return_15m"] is not None
+    assert result["candidates"][0]["stock_linkage"] == "bond_stock_both_up"
+    assert result["rule_version"] == "paper_watchlist_score_v3_macd_acceleration_multiframe_stock_link"
 
     # 相同流动性与其他快照条件下，15m MACD 进入绿区必须被硬性排除。
     green_bars = bars("bond", "123000", "5").copy()
