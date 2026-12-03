@@ -20,8 +20,14 @@ const parityLoading = ref(false);
 const parityResult = ref<any>(null);
 
 const eligibleStrategies = computed(() => props.strategies.filter(item => {
-  const stop = Number(item?.execution?.stop_loss_pct ?? item?.risk?.stop_loss_pct ?? 0);
-  return Number(item?.execution?.paper_quantity || 0) >= 50 && stop > 0 && stop <= 50;
+  // 历史回归不要求模拟账户的paper_quantity；只要求策略本身有合法止损参数。
+  // 旧版本使用execution.stop_loss（比例值），新版本兼容stop_loss_pct。
+  const raw = item?.execution?.stop_loss_pct
+    ?? item?.execution?.stop_loss
+    ?? item?.risk?.stop_loss_pct
+    ?? 0;
+  const stop = Number(raw);
+  return Number.isFinite(stop) && stop > 0 && stop <= 0.5;
 }));
 
 watch(eligibleStrategies, items => {
@@ -117,7 +123,7 @@ function fmt(value: unknown, digits = 2) {
     <el-alert type="info" :closable="false" show-icon
       title="历史模式逐Bar回放；使用与实时模拟共用的已完成Bar、上市状态、涨跌幅边界、成交量口径、参与率、滑点和手续费约束。成交按信号后有效期内的下一根可执行1分钟Bar开盘价模拟。此页面不会触发实时模拟账户委托。" />
     <el-alert v-if="!eligibleStrategies.length" type="info" :closable="false"
-      title="暂无配置有效分批仓位上限（至少50张）和止损比例的策略版本" />
+      title="暂无包含有效止损参数的策略版本。请先到“策略构建”保存策略定义。" />
     <div v-if="result?.metrics" class="regression-metrics">
       <div>
         <span>区间收益率</span>
