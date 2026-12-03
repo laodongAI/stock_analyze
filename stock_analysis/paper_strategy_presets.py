@@ -12,7 +12,7 @@ PRESETS = [
         "config": {
             "dimensions": {
                 "momentum": {"mode": "any", "conditions": ["macd_turn_up", "kdj_turn_up", "kdj_oversold"]},
-                "volume": {"mode": "any", "conditions": ["volume_dry", "volume_surge"]},
+                "volume": ["volume_dry"],
                 "price_action": ["ret3_down"],
                 "stock_linkage": {"mode": "any", "conditions": ["stock_bond_aligned_up", "bond_outperforming_stock_while_stock_rising"]},
             },
@@ -68,7 +68,7 @@ PRESETS = [
                 "stock_linkage": {"mode": "any", "conditions": ["stock_bond_aligned_up", "bond_outperforming_stock_while_stock_rising"]},
                 "trend": ["ma20_above"],
                 "momentum": ["macd_bull"],
-                "volume": {"mode": "any", "conditions": ["volume_surge", "volume_dry"]},
+                "volume": ["volume_surge"],
             },
             "required_dimensions": ["stock_linkage", "trend", "momentum"],
             "weights": {"stock_linkage": 0.4, "trend": 0.25, "momentum": 0.25, "volume": 0.1},
