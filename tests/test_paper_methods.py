@@ -1,5 +1,6 @@
 import sqlite3
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -163,7 +164,7 @@ def test_account_snapshot_reserves_pending_buy_cash_and_exposure(monkeypatch):
         "enabled": True, "initial_cash": 100_000,
         "max_position_quantity": 500,
     }])
-    now = datetime.now().astimezone()
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
     order = fusion_live.enqueue_paper_order(
         "reserve-account", 1, "123456", "bull", "variant",
         (now - timedelta(minutes=1)).isoformat(),
