@@ -1,0 +1,249 @@
+# -*- coding: utf-8 -*-
+"""已批准策略版本的操盘手法配置与独立模拟账户。"""
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any
+
+import pandas as pd
+
+from . import fusion_live, store
+
+
+def ensure_schema() -> None:
+    fusion_live.ensure_schema()
+    conn = store.connect()
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS fusion_paper_method_config (
+      strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
+      method_name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
+      initial_cash REAL NOT NULL DEFAULT 100000,
+      max_position_quantity INTEGER NOT NULL DEFAULT 100,
+      max_single_position_ratio REAL NOT NULL DEFAULT 0.2,
+      max_total_exposure REAL NOT NULL DEFAULT 0.5,
+      max_daily_loss_ratio REAL NOT NULL DEFAULT 0.03,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY(strategy_id,strategy_version)
+    );
+    CREATE TABLE IF NOT EXISTS fusion_paper_account (
+      account_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL,
+      strategy_version INTEGER NOT NULL, initial_cash REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      UNIQUE(strategy_id,strategy_version)
+    );
+    """)
+    conn.commit()
+
+
+def _account_id(strategy_id: str, version: int) -> str:
+    return f"{strategy_id}@{int(version)}"
+
+
+def list_methods() -> dict[str, Any]:
+    ensure_schema()
+    conn = store.connect()
+    approved = conn.execute(
+        """SELECT DISTINCT strategy_id,strategy_version
+           FROM fusion_live_approval WHERE approved=1
+           ORDER BY strategy_id,strategy_version"""
+    ).fetchall()
+    now = datetime.now(timezone.utc).isoformat()
+    methods = []
+    for strategy_id, version in approved:
+        definition = store.get_fusion_strategy(str(strategy_id), int(version)) or {}
+        execution = definition.get("execution") or {}
+        configured_quantity = int(execution.get("paper_quantity") or 0)
+        existing = conn.execute(
+            """SELECT method_name,enabled,initial_cash,max_position_quantity,
+                      max_single_position_ratio,max_total_exposure,max_daily_loss_ratio
+               FROM fusion_paper_method_config WHERE strategy_id=? AND strategy_version=?""",
+            (strategy_id, int(version)),
+        ).fetchone()
+        if not existing:
+            method_name = str(definition.get("name") or strategy_id)
+            initial_cash = 100_000.0
+            max_quantity = max(50, configured_quantity // 10 * 10) if configured_quantity else 100
+            conn.execute(
+                """INSERT INTO fusion_paper_method_config
+                   (strategy_id,strategy_version,method_name,enabled,initial_cash,
+                    max_position_quantity,max_single_position_ratio,max_total_exposure,
+                    max_daily_loss_ratio,updated_at)
+                   VALUES (?,?,?,0,?,?,0.2,0.5,0.03,?)""",
+                (strategy_id, int(version), method_name, initial_cash, max_quantity, now),
+            )
+            existing = (method_name, 0, initial_cash, max_quantity, 0.2, 0.5, 0.03)
+        account_id = _account_id(str(strategy_id), int(version))
+        conn.execute(
+            """INSERT OR IGNORE INTO fusion_paper_account
+               (account_id,strategy_id,strategy_version,initial_cash,status,created_at,updated_at)
+               VALUES (?,?,?,?,'active',?,?)""",
+            (account_id, strategy_id, int(version), float(existing[2]), now, now),
+        )
+        methods.append({
+            "account_id": account_id, "strategy_id": str(strategy_id),
+            "strategy_version": int(version), "method_name": str(existing[0]),
+            "enabled": bool(existing[1]), "initial_cash": float(existing[2]),
+            "max_position_quantity": int(existing[3]),
+            "max_single_position_ratio": float(existing[4]),
+            "max_total_exposure": float(existing[5]),
+            "max_daily_loss_ratio": float(existing[6]),
+            "strategy_max_quantity": configured_quantity,
+            "config_ready": configured_quantity >= 50,
+        })
+    conn.commit()
+    return {"methods": methods, "enabled_count": sum(1 for item in methods if item["enabled"])}
+
+
+def save_methods(items: list[dict[str, Any]]) -> dict[str, Any]:
+    if not isinstance(items, list):
+        raise ValueError("methods必须是数组")
+    ensure_schema()
+    conn = store.connect()
+    approved = {
+        (str(row[0]), int(row[1]))
+        for row in conn.execute(
+            "SELECT DISTINCT strategy_id,strategy_version FROM fusion_live_approval WHERE approved=1"
+        ).fetchall()
+    }
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for item in items:
+            strategy_id = str(item.get("strategy_id") or "").strip()
+            version = int(item.get("strategy_version") or 0)
+            if (strategy_id, version) not in approved:
+                raise ValueError(f"策略{strategy_id}@{version}尚未批准，不能配置为操盘手法")
+            definition = store.get_fusion_strategy(strategy_id, version) or {}
+            strategy_max = int((definition.get("execution") or {}).get("paper_quantity") or 0)
+            max_quantity = int(item.get("max_position_quantity") or strategy_max)
+            if strategy_max < 50 or max_quantity < 50 or max_quantity % 10 or max_quantity > strategy_max:
+                raise ValueError(f"{strategy_id}@{version}最大持仓数量必须为50张以上、10张整数倍且不超过策略配置")
+            initial_cash = float(item.get("initial_cash", 100_000))
+            if not 1_000 <= initial_cash <= 100_000_000:
+                raise ValueError("每个独立模拟账户初始资金需在1000至1亿元之间")
+            single = float(item.get("max_single_position_ratio", 0.2))
+            total = float(item.get("max_total_exposure", 0.5))
+            daily_loss = float(item.get("max_daily_loss_ratio", 0.03))
+            if not 0 < single <= 1 or not 0 < total <= 1 or single > total:
+                raise ValueError("单券仓位上限必须大于0且不超过总仓位上限")
+            if not 0 < daily_loss <= 0.1:
+                raise ValueError("单日亏损保护需在0至10%之间")
+            existing_account = conn.execute(
+                """SELECT initial_cash FROM fusion_paper_account
+                   WHERE strategy_id=? AND strategy_version=?""",
+                (strategy_id, version),
+            ).fetchone()
+            fill_count = conn.execute(
+                """SELECT COUNT(*) FROM fusion_paper_fill f
+                   JOIN fusion_paper_order o ON o.order_id=f.order_id
+                   WHERE o.strategy_id=? AND o.strategy_version=?""",
+                (strategy_id, version),
+            ).fetchone()[0]
+            if existing_account and int(fill_count) > 0 and abs(float(existing_account[0]) - initial_cash) > 0.01:
+                raise ValueError(f"{strategy_id}@{version}已有成交记录，不能修改历史账户初始资金")
+            method_name = str(item.get("method_name") or definition.get("name") or strategy_id).strip()
+            if not method_name:
+                raise ValueError("操盘手法名称不能为空")
+            enabled = 1 if bool(item.get("enabled")) else 0
+            conn.execute(
+                """INSERT INTO fusion_paper_method_config
+                   (strategy_id,strategy_version,method_name,enabled,initial_cash,
+                    max_position_quantity,max_single_position_ratio,max_total_exposure,
+                    max_daily_loss_ratio,updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(strategy_id,strategy_version) DO UPDATE SET
+                     method_name=excluded.method_name,enabled=excluded.enabled,
+                     initial_cash=excluded.initial_cash,
+                     max_position_quantity=excluded.max_position_quantity,
+                     max_single_position_ratio=excluded.max_single_position_ratio,
+                     max_total_exposure=excluded.max_total_exposure,
+                     max_daily_loss_ratio=excluded.max_daily_loss_ratio,
+                     updated_at=excluded.updated_at""",
+                (strategy_id, version, method_name, enabled, initial_cash, max_quantity,
+                 single, total, daily_loss, now),
+            )
+            account_id = _account_id(strategy_id, version)
+            conn.execute(
+                """INSERT INTO fusion_paper_account
+                   (account_id,strategy_id,strategy_version,initial_cash,status,created_at,updated_at)
+                   VALUES (?,?,?,?,'active',?,?)
+                   ON CONFLICT(strategy_id,strategy_version) DO UPDATE SET
+                     initial_cash=excluded.initial_cash,updated_at=excluded.updated_at""",
+                (account_id, strategy_id, version, initial_cash, now, now),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return list_methods()
+
+
+def list_accounts() -> dict[str, Any]:
+    methods = list_methods()["methods"]
+    conn = store.connect()
+    now_local = datetime.now().astimezone().replace(tzinfo=None)
+    accounts = []
+    for method in methods:
+        sid, version = method["strategy_id"], method["strategy_version"]
+        initial = float(method["initial_cash"])
+        rows = conn.execute(
+            """SELECT o.side,f.price,f.quantity,f.fee,f.slippage
+               FROM fusion_paper_fill f JOIN fusion_paper_order o ON o.order_id=f.order_id
+               WHERE o.strategy_id=? AND o.strategy_version=?""", (sid, version)
+        ).fetchall()
+        buy_cost = sum(float(r[1]) * int(r[2]) * (1 + float(r[4])) + float(r[3])
+                       for r in rows if r[0] == "BUY")
+        sell_proceeds = sum(float(r[1]) * int(r[2]) * (1 - float(r[4])) - float(r[3])
+                            for r in rows if r[0] == "SELL")
+        available_cash = initial - buy_cost + sell_proceeds
+        positions = conn.execute(
+            """SELECT code,entry_price,quantity,entry_fee,status
+               FROM fusion_paper_position WHERE strategy_id=? AND strategy_version=?
+                 AND status='open'""", (sid, version)
+        ).fetchall()
+        market_value = 0.0
+        unrealized = 0.0
+        stale_count = 0
+        quote_count = 0
+        position_items = []
+        for code, entry_price, qty, entry_fee, _status in positions:
+            quote = store.load_minute_page("bond", str(code), "1", limit=1)
+            last_price = None
+            stale = True
+            quote_at = None
+            if quote is not None and not quote.empty:
+                latest = quote.iloc[-1]
+                stamp = pd.Timestamp(latest["datetime"])
+                if stamp.tzinfo is not None:
+                    stamp = stamp.tz_convert(datetime.now().astimezone().tzinfo).tz_localize(None)
+                last_price = float(latest["close"])
+                quote_at = stamp.isoformat()
+                stale = (now_local - stamp.to_pydatetime()).total_seconds() > 1800
+            if last_price is not None and last_price > 0:
+                market_value += last_price * int(qty)
+                unrealized += (last_price - float(entry_price)) * int(qty) - float(entry_fee or 0)
+                quote_count += 1
+            if stale:
+                stale_count += 1
+            position_items.append({"code": str(code), "quantity": int(qty),
+                "entry_price": float(entry_price), "last_price": last_price,
+                "quote_at": quote_at, "quote_stale": stale})
+        realized = conn.execute(
+            """SELECT COALESCE(SUM(pnl),0) FROM fusion_paper_event
+               WHERE strategy_id=? AND strategy_version=? AND event_type='exit'""",
+            (sid, version),
+        ).fetchone()[0]
+        accounts.append({
+            "account_id": method["account_id"], "account_name": method["method_name"],
+            "strategy_id": sid, "strategy_version": version,
+            "initial_cash": initial, "available_cash": round(available_cash, 4),
+            "market_value": round(market_value, 4),
+            "equity": round(available_cash + market_value, 4),
+            "realized_pnl": round(float(realized or 0), 4),
+            "unrealized_pnl": round(unrealized, 4) if quote_count == len(positions) else None,
+            "position_count": len(positions), "stale_quote_count": stale_count,
+            "enabled": method["enabled"], "positions": position_items,
+        })
+    return {"accounts": accounts}
