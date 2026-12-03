@@ -616,7 +616,39 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
     fields = ("position_id","strategy_id","strategy_version","code","market_regime","variant_key",
               "entry_at","entry_price","quantity","entry_fee","status","exit_at","exit_price",
               "exit_fee","realized_pnl","exit_quantity")
-    return {"positions": [dict(zip(fields, row)) for row in rows]}
+    positions = []
+    now_local = datetime.now().astimezone().replace(tzinfo=None)
+    for row in rows:
+        item = dict(zip(fields, row))
+        item.update({"last_price": None, "unrealized_pnl": None,
+                     "unrealized_return_pct": None, "quote_at": None,
+                     "quote_stale": True, "quote_source": "unavailable"})
+        if item["status"] == "open":
+            try:
+                quote = store.load_minute_page("bond", str(item["code"]), "1", limit=1)
+                if quote is not None and not quote.empty:
+                    latest = quote.iloc[-1]
+                    stamp = pd.Timestamp(latest["datetime"])
+                    if stamp.tzinfo is not None:
+                        stamp = stamp.tz_convert(datetime.now().astimezone().tzinfo).tz_localize(None)
+                    price = float(latest["close"])
+                    if price > 0:
+                        age_minutes = max(0.0, (now_local - stamp.to_pydatetime()).total_seconds() / 60)
+                        quantity = int(item["quantity"])
+                        cost = float(item["entry_price"])
+                        item.update({
+                            "last_price": price, "quote_at": stamp.isoformat(),
+                            "quote_stale": age_minutes > 30,
+                            "quote_age_minutes": round(age_minutes, 1),
+                            "quote_source": "local_1m_bar",
+                            "unrealized_pnl": round((price - cost) * quantity - float(item["entry_fee"] or 0), 4),
+                            "unrealized_return_pct": round((price / cost - 1) * 100, 4) if cost > 0 else None,
+                        })
+            except Exception:
+                # 行情不可用不能伪造现价或把未实现盈亏当成0。
+                pass
+        positions.append(item)
+    return {"positions": positions}
 
 
 def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
