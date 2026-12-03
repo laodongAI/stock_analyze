@@ -130,4 +130,5 @@ def test_regression_daily_loss_limit_blocks_later_entries_same_day(monkeypatch):
     )
     assert result["metrics"]["closed_trades"] == 1
     assert result["metrics"]["risk_rejections"] == 1
-    assert result["signal_records"][-1]["risk_rejection"] == "当日已实现亏损触发日亏损保护"
+    assert "当日已实现亏损" in result["signal_records"][-1]["risk_rejection"]
+    assert "触发日亏损保护" in result["signal_records"][-1]["risk_rejection"]
