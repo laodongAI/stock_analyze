@@ -943,6 +943,10 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
                 take_profit = execution.get("take_profit_pct", risk.get("take_profit_pct"))
                 stop_loss = float(stop_loss) if stop_loss is not None else None
                 take_profit = float(take_profit) if take_profit is not None else None
+                if stop_loss is not None and 1 < stop_loss <= 50:
+                    stop_loss /= 100.0
+                if take_profit is not None and 1 < take_profit <= 100:
+                    take_profit /= 100.0
                 entry = float(item["entry_price"])
                 pnl_pct = item.get("unrealized_return_pct")
                 item["stop_loss_price"] = round(entry * (1-stop_loss), 4) if stop_loss and 0 < stop_loss <= 0.5 else None
