@@ -120,3 +120,19 @@ def test_paper_run_api_creates_and_lists_isolated_account(monkeypatch):
     assert listed.status_code == 200
     assert len(listed.json()["instances"]) == 1
     assert listed.json()["instances"][0]["account_id"] == created.json()["account_id"]
+
+
+def test_backtest_run_detail_returns_saved_report_snapshot(monkeypatch):
+    client, _ = _client(monkeypatch)
+    backtest._record_backtest_run(
+        "strategy", "123001,123002", "15",
+        {"total_return": 0.12, "max_drawdown": -0.04, "win_rate": 0.6, "trades": 18},
+        strategy="typed-combo-v1",
+        detail={"validation": {"oos_folds": 4}, "risk": {"max_loss": 0.02}},
+    )
+    history = client.get("/api/backtest/runs")
+    assert history.status_code == 200
+    run_id = history.json()["runs"][0]["id"]
+    report = client.get(f"/api/backtest/runs/{run_id}")
+    assert report.status_code == 200
+    assert report.json()["report"]["validation"]["oos_folds"] == 4
