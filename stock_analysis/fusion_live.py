@@ -1063,8 +1063,15 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
         signal_ts = signal_ts.replace(tzinfo=timezone.utc)
     if expiry_ts.tzinfo is None:
         expiry_ts = expiry_ts.replace(tzinfo=timezone.utc)
+    signal_ts = signal_ts.astimezone(timezone.utc)
+    expiry_ts = expiry_ts.astimezone(timezone.utc)
     if expiry_ts <= signal_ts:
         raise ValueError("卖出委托失效时间必须晚于信号时间")
+    now_utc = datetime.now(timezone.utc)
+    if expiry_ts <= now_utc:
+        raise ValueError("卖出委托有效期已过，禁止创建已失效委托")
+    if signal_ts > now_utc + pd.Timedelta(seconds=5):
+        raise ValueError("卖出信号时间来自未来，禁止创建模拟委托")
     approval = select_approved_variant(strategy_id, int(version), regime)
     if not approval or approval["variant_key"] != variant_key:
         raise ValueError("策略批准已撤销或发生变化，禁止创建卖出委托")
@@ -1106,6 +1113,13 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
                  "strategy_version":int(version),"occurred_at":signal_ts.isoformat(),
                  "market_regime":regime,"reason":reason,"position_id":position_id,
                  "order_id":order_id,"side":"SELL","quantity":qty,"variant_key":variant_key}
+        _record_paper_order_event(
+            conn, order_id, "created", now, "pending", qty, 0, reason,
+            {"strategy_id": strategy_id, "strategy_version": int(version),
+             "code": code, "side": "SELL", "position_id": position_id,
+             "market_regime": regime, "variant_key": variant_key,
+             "signal_at": signal_ts.isoformat(), "expires_at": expiry_ts.isoformat()},
+        )
         conn.execute(
             """INSERT INTO fusion_paper_event
                (event_id,event_type,code,strategy_id,strategy_version,occurred_at,
