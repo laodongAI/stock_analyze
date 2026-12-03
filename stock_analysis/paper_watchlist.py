@@ -58,5 +58,148 @@ def replace_watchlist(codes: list[str]) -> dict:
     return list_watchlist()
 
 
+
+def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
+    """基于当前快照和本地已完成5分钟Bar筛选候选；不触发逐券网络请求。"""
+    import math
+    import pandas as pd
+
+    if spot is None or spot.empty:
+        return {"selected": [], "candidates": [], "excluded": [],
+                "reason": "当前可转债行情快照为空", "as_of": None}
+    required = {"code", "name", "price", "amount", "premium", "chg_pct",
+                "stock_code", "stock_chg"}
+    missing = sorted(required - set(spot.columns))
+    if missing:
+        return {"selected": [], "candidates": [], "excluded": [],
+                "reason": "行情字段缺失：" + "、".join(missing), "as_of": None}
+
+    frame = spot.copy()
+    frame["code"] = frame["code"].astype(str).str.strip()
+    for field in ("price", "amount", "premium", "chg_pct", "stock_chg"):
+        frame[field] = pd.to_numeric(frame[field], errors="coerce")
+    frame = frame.sort_values("amount", ascending=False).head(100)
+    codes = frame["code"].tolist()
+    profiles = {}
+    try:
+        conn = store.connect()
+        placeholders = ",".join("?" for _ in codes)
+        if codes:
+            rows = conn.execute(
+                f"SELECT code,status,expire_date,rating FROM bond_profile WHERE code IN ({placeholders})",
+                codes,
+            ).fetchall()
+            profiles = {str(row[0]): {"status": row[1], "expire_date": row[2], "rating": row[3]}
+                        for row in rows}
+    except Exception:
+        profiles = {}
+
+    excluded = []
+    ranked = []
+    today = datetime.now().date()
+    for row in frame.to_dict("records"):
+        code = str(row["code"])
+        reasons = []
+        price = row.get("price")
+        amount = row.get("amount")
+        premium = row.get("premium")
+        change = row.get("chg_pct")
+        stock_change = row.get("stock_chg")
+        stock_code = str(row.get("stock_code") or "").strip()
+        profile = profiles.get(code)
+        if len(code) != 6 or not code.isdigit():
+            reasons.append("债券代码无效")
+        if pd.isna(price) or not 80 <= float(price) <= 180:
+            reasons.append("价格不在80至180元筛选区间")
+        if pd.isna(amount) or float(amount) < 20_000_000:
+            reasons.append("成交额不足2000万元")
+        if pd.isna(premium) or float(premium) > 40 or float(premium) < -10:
+            reasons.append("转股溢价率缺失或超出-10%至40%")
+        if pd.isna(change) or float(change) < -8 or float(change) > 8:
+            reasons.append("当日涨跌幅异常或缺失")
+        if pd.isna(stock_change) or not stock_code:
+            reasons.append("正股代码/涨跌幅缺失，无法确认股债联动")
+        if profile and str(profile.get("status") or "active") != "active":
+            reasons.append("债券档案状态非在市")
+        expire = profile.get("expire_date") if profile else None
+        if expire:
+            try:
+                days_left = (pd.Timestamp(expire).date() - today).days
+                if days_left <= 90:
+                    reasons.append("距离到期不足90天")
+            except (TypeError, ValueError):
+                pass
+        if reasons:
+            excluded.append({"code": code, "name": row.get("name"), "reasons": reasons})
+            continue
+
+        bars = store.load_minute_page("bond", code, "5", limit=30)
+        if bars is None or len(bars) < 12:
+            excluded.append({"code": code, "name": row.get("name"),
+                             "reasons": ["本地5分钟历史不足12根"]})
+            continue
+        bars = bars.sort_values("datetime")
+        closes = pd.to_numeric(bars["close"], errors="coerce").dropna()
+        volumes = pd.to_numeric(bars["volume"], errors="coerce").dropna()
+        if len(closes) < 4 or len(volumes) < 10 or float(closes.iloc[-4]) <= 0:
+            excluded.append({"code": code, "name": row.get("name"),
+                             "reasons": ["5分钟价格/成交量数据无效"]})
+            continue
+        ret_5m = float(closes.iloc[-1] / closes.iloc[-4] - 1)
+        base_volume = float(volumes.iloc[-10:-1].median())
+        volume_ratio = float(volumes.iloc[-1] / base_volume) if base_volume > 0 else None
+        if ret_5m < -0.025:
+            excluded.append({"code": code, "name": row.get("name"),
+                             "reasons": ["最近15分钟跌幅超过2.5%，暂不纳入反弹候选"]})
+            continue
+        # 评分分解保留，便于解释排序；所有因子只用当时可见的快照和已完成Bar。
+        liquidity_score = min(25.0, max(0.0, 25 * math.log10(max(float(amount), 1) / 20_000_000 + 1) / 2.0))
+        stock_score = min(20.0, max(0.0, 20 * (float(stock_change) + 2.0) / 6.0))
+        bond_score = min(15.0, max(0.0, 15 * (float(change) + 3.0) / 8.0))
+        premium_score = min(15.0, max(0.0, 15 * (1 - (float(premium) + 10.0) / 50.0)))
+        rebound_score = min(15.0, max(0.0, 15 * (ret_5m + 0.01) / 0.03))
+        volume_score = min(10.0, max(0.0, 10 * (volume_ratio or 0.0) / 2.0))
+        score_parts = {
+            "liquidity": round(liquidity_score, 2),
+            "stock_strength": round(stock_score, 2),
+            "bond_momentum": round(bond_score, 2),
+            "premium": round(premium_score, 2),
+            "rebound": round(rebound_score, 2),
+            "volume": round(volume_score, 2),
+        }
+        score = round(sum(score_parts.values()), 2)
+        reasons = [
+            f"成交额{float(amount)/1_000_000:.1f}百万元",
+            f"正股涨幅{float(stock_change):.2f}%",
+            f"溢价率{float(premium):.2f}%",
+            f"最近15分钟转债涨幅{ret_5m*100:.2f}%",
+            f"5分钟量比{volume_ratio:.2f}" if volume_ratio is not None else "成交量基准不可用",
+        ]
+        if not profile:
+            reasons.append("债券档案缺失，评级/赎回风险需人工复核")
+        ranked.append({
+            "code": code, "name": row.get("name"), "price": float(price),
+            "score": score, "score_parts": score_parts, "reasons": reasons,
+            "chg_pct": float(change), "amount": float(amount),
+            "premium": float(premium), "stock_code": stock_code,
+            "stock_chg": float(stock_change), "return_15m": ret_5m,
+            "volume_ratio_5m": volume_ratio,
+            "bar_at": str(bars.iloc[-1]["datetime"]),
+            "profile_known": bool(profile),
+        })
+    ranked.sort(key=lambda item: item["score"], reverse=True)
+    selected = ranked[:10]
+    return {
+        "selected": [item["code"] for item in selected],
+        "candidates": ranked[:max(10, min(int(limit), 100))],
+        "excluded": excluded[:100],
+        "candidate_count": len(ranked),
+        "excluded_count": len(excluded),
+        "as_of": datetime.now(timezone.utc).isoformat(),
+        "rule_version": "paper_watchlist_score_v1",
+        "reason": "按硬性风险过滤和成交活跃度、正股强度、溢价率、短线反弹及量能评分排序；建议结果需人工确认后保存",
+    }
+
+
 def list_codes() -> list[str]:
     return list_watchlist()["codes"]
