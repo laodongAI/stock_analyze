@@ -64,9 +64,14 @@ def generate_daily_report(report_date: str | date | None = None,
     capital = float(capital_base) if capital_base is not None else None
     if capital is not None and capital <= 0:
         raise ValueError("报告资金基数必须大于0")
+    exchange_now = store._exchange_local_datetime()
+    report_is_final = day < exchange_now.date() or (
+        day == exchange_now.date() and (exchange_now.hour, exchange_now.minute) >= (15, 5))
     report = {
         "report_date": day_text,
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "is_final": report_is_final,
+        "report_state": "final" if report_is_final else "provisional",
         "event_counts": {},
         "trade_count": len(exits),
         "win_count": wins,
@@ -115,7 +120,9 @@ def get_daily_report(report_date: str | date | None = None) -> dict[str, Any]:
     ).fetchone()
     if row:
         try:
-            return json.loads(row[0])
+            saved = json.loads(row[0])
+            if saved.get("is_final"):
+                return saved
         except (TypeError, ValueError):
             pass
     return generate_daily_report(day)
@@ -129,7 +136,9 @@ def generate_daily_report_if_missing(report_date: str | date) -> dict[str, Any]:
     ).fetchone()
     if row:
         try:
-            return json.loads(row[0])
+            saved = json.loads(row[0])
+            if saved.get("is_final"):
+                return saved
         except (TypeError, ValueError):
             pass
     return generate_daily_report(day)
