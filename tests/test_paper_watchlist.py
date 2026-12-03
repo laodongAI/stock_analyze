@@ -143,6 +143,8 @@ def test_replace_watchlist_persists_selection_snapshot_and_history(monkeypatch, 
     assert saved["configured"] is True
     assert saved["latest_snapshot"]["rule_version"] == "watchlist_test_v1"
     assert saved["latest_snapshot"]["selected_count"] == 10
+    assert len(saved["latest_snapshot"]["items"]) == 10
+    assert saved["latest_snapshot"]["items"][0]["detail"]["macd_zone_15m"] == "red"
 
     history = paper_watchlist.list_watchlist_history()
     assert len(history["runs"]) == 1
