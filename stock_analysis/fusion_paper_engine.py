@@ -292,6 +292,8 @@ def match_pending_paper_orders_once(now: datetime | None = None,
                                     max_participation: float = 0.05) -> dict:
     """用信号之后的首根已完成可执行分钟Bar撮合；状态或口径不明时只记no_fill。"""
     from .config import BOND_COST
+    from .paper_execution import (calculate_bar_fill, validate_bond_price_band,
+                                  validate_next_completed_bar)
 
     now = now or datetime.now().astimezone()
     if now.tzinfo is None:
@@ -349,12 +351,11 @@ def match_pending_paper_orders_once(now: datetime | None = None,
             if candidate is None:
                 continue
             bar_ts, bar = candidate
-            local_bar_time = bar_ts.astimezone()
-            minute_of_day = local_bar_time.hour * 60 + local_bar_time.minute
-            in_session = (570 <= minute_of_day < 690) or (780 <= minute_of_day < 900)
-            if not in_session:
+            bar_check = validate_next_completed_bar(
+                bar_ts, signal_ts, now_utc, period_minutes=1)
+            if not bar_check["eligible"]:
                 fusion_live.record_paper_no_fill(
-                    order_id, bar_ts.isoformat(), "Bar不在连续交易时段")
+                    order_id, bar_ts.isoformat(), bar_check["reason"])
                 stats["no_fills"] += 1
                 continue
             metadata = {
@@ -363,27 +364,6 @@ def match_pending_paper_orders_once(now: datetime | None = None,
                 "volume_mode": bar.get("volume_mode"),
                 "volume_period": bar.get("volume_period"),
             }
-            volume_check = store.validate_minute_volume_metadata(metadata, "1")
-            if not volume_check["trusted"]:
-                fusion_live.record_paper_no_fill(
-                    order_id, bar_ts.isoformat(),
-                    "成交量口径不可信：" + str(volume_check["reason"]))
-                stats["no_fills"] += 1
-                continue
-            try:
-                volume = float(bar.get("volume"))
-                open_price = float(bar.get("open"))
-                high_price = float(bar.get("high"))
-                low_price = float(bar.get("low"))
-            except (TypeError, ValueError):
-                volume, open_price, high_price, low_price = 0.0, 0.0, 0.0, 0.0
-            if not all(pd.notna(v) for v in (volume, open_price, high_price, low_price)):
-                volume = 0.0
-            if volume <= 0 or open_price <= 0 or high_price < low_price:
-                fusion_live.record_paper_no_fill(
-                    order_id, bar_ts.isoformat(), "Bar无有效成交量或OHLC数据")
-                stats["no_fills"] += 1
-                continue
 
             # 缺少上市日期/前收盘价时不能判断首日特殊规则和常规20%价格边界。
             profile = conn.execute(
@@ -392,13 +372,6 @@ def match_pending_paper_orders_once(now: datetime | None = None,
             if not profile or not profile[0] or profile[1] != "active":
                 fusion_live.record_paper_no_fill(
                     order_id, bar_ts.isoformat(), "转债上市日期或在市状态缺失")
-                stats["no_fills"] += 1
-                continue
-            bar_day = local_bar_time.date()
-            if str(profile[0])[:10] == bar_day.isoformat():
-                fusion_live.record_paper_no_fill(
-                    order_id, bar_ts.isoformat(),
-                    "上市首日价格笼子/临停需盘口与交易所状态数据，当前保守拒绝")
                 stats["no_fills"] += 1
                 continue
             daily = bonds.fetch_bond_daily(code)
@@ -416,36 +389,31 @@ def match_pending_paper_orders_once(now: datetime | None = None,
                 stats["no_fills"] += 1
                 continue
             previous_close = float(previous.iloc[-1]["close"])
-            if not pd.notna(previous_close) or previous_close <= 0:
+            price_check = validate_bond_price_band(
+                bar, bar_ts, previous_close, profile[0], profile[1])
+            if not price_check["eligible"]:
                 fusion_live.record_paper_no_fill(
-                    order_id, bar_ts.isoformat(), "上一交易日收盘价无效")
-                stats["no_fills"] += 1
-                continue
-            # 非上市首日可转债匹配成交涨跌幅为±20%；价格最小变动单位0.001元。
-            upper = round(previous_close * 1.2 + 1e-9, 3)
-            lower = round(previous_close * 0.8 + 1e-9, 3)
-            tick = 0.001
-            if (open_price >= upper - tick / 2 or open_price <= lower + tick / 2
-                    or high_price > upper + tick or low_price < lower - tick):
-                fusion_live.record_paper_no_fill(
-                    order_id, bar_ts.isoformat(), "触及或越过涨跌幅价格边界，保守不模拟排队成交")
+                    order_id, bar_ts.isoformat(), price_check["reason"])
                 stats["no_fills"] += 1
                 continue
 
             remaining = int(requested) - int(filled)
-            expected_fill_quantity = min(
-                remaining, int(volume * max_participation) * 10)
-            if expected_fill_quantity < 10:
+            fill_calc = calculate_bar_fill(
+                bar, remaining, side=side, max_participation=max_participation,
+                commission=float(BOND_COST.commission),
+                min_commission=float(BOND_COST.min_commission),
+                slippage=float(BOND_COST.slippage), lot_size=10,
+                expected_period="1",
+            )
+            if not fill_calc["eligible"]:
                 fusion_live.record_paper_no_fill(
-                    order_id, bar_ts.isoformat(), "参与率限制后不足1手")
+                    order_id, bar_ts.isoformat(), fill_calc["reason"])
                 stats["no_fills"] += 1
                 continue
-            estimated_effective_price = open_price * (
-                1 - float(BOND_COST.slippage) if side == "SELL"
-                else 1 + float(BOND_COST.slippage))
-            fee = max(float(BOND_COST.min_commission),
-                      estimated_effective_price * expected_fill_quantity
-                      * float(BOND_COST.commission))
+            volume = fill_calc["bar_volume"]
+            expected_fill_quantity = fill_calc["quantity"]
+            open_price = fill_calc["reference_price"]
+            fee = fill_calc["fee"]
             try:
                 if side == "SELL":
                     result = fusion_live.apply_paper_exit_fill(
