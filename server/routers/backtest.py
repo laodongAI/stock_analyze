@@ -1945,6 +1945,17 @@ def strategy_loop_overview():
 
 # ---------------- 模拟引擎控制 + 回测任务入库（闭环操作化） ----------------
 
+@bp.post("/api/strategy/fusion/paper/watchlist/auto-refresh")
+def strategy_fusion_paper_watchlist_auto_refresh():
+    """按当前全市场行情自动筛选并保存10只监控转债。"""
+    try:
+        from stock_analysis import paper_watchlist
+        return paper_watchlist.ensure_daily_auto_watchlist(force=True)
+    except Exception:
+        log.exception("自动更新模拟监控池失败")
+        return err("自动更新监控池失败：请检查行情快照和本地分钟线覆盖", 503)
+
+
 @bp.post("/api/strategy/fusion/paper/engine/start")
 def strategy_fusion_paper_engine_start():
     """启动融合策略模拟引擎（自动选债、扫描已批准策略并生成模拟委托）。"""
