@@ -530,7 +530,12 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <div class="preflight-grid">
         <div v-for="item in startupChecks" :key="item.label" class="preflight-item">
           <el-tag size="small" :type="item.passed ? 'success' : 'danger'">{{ item.passed ? "通过" : "未通过" }}</el-tag>
-          <div><b>{{ item.label }}</b><span>{{ item.passed ? "检查通过" : item.reason }}</span></div>
+          <div><b>{{ item.label }}</b><span>{{ item.passed ? "检查通过" : item.reason }}</span>
+            <el-popover v-if="item.evidence && Object.keys(item.evidence).length" trigger="click" placement="left" width="360">
+              <template #reference><el-button link type="primary" size="small">诊断证据</el-button></template>
+              <pre class="preflight-evidence">{{ JSON.stringify(item.evidence, null, 2) }}</pre>
+            </el-popover>
+          </div>
         </div>
       </div>
     </el-card>
@@ -841,6 +846,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 </template>
 
 <style scoped>
+.preflight-evidence { max-height:260px; overflow:auto; white-space:pre-wrap; word-break:break-word; font-size:11px; line-height:1.5; }
+
 .watchlist-review { margin-top:12px; padding-top:12px; border-top:1px solid var(--el-border-color-lighter); }
 .review-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:10px 0; }
 .review-metrics > div { display:flex; flex-direction:column; gap:4px; padding:8px; background:var(--el-fill-color-lighter); border-radius:6px; }
