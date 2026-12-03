@@ -760,6 +760,19 @@ def strategy_fusion_definitions():
     return {"strategies": store.list_fusion_strategies()}
 
 
+@bp.post("/api/strategy/fusion/research-presets/ensure")
+def strategy_fusion_research_presets_ensure():
+    """幂等初始化内置研究策略；不授予任何模拟交易审批。"""
+    try:
+        from stock_analysis import paper_strategy_presets
+        return paper_strategy_presets.ensure_research_presets()
+    except (TypeError, ValueError) as exc:
+        return err(f"内置研究策略配置校验失败：{exc}")
+    except Exception:
+        log.exception("初始化内置研究策略失败")
+        return err("初始化内置研究策略失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/strategy/fusion/definitions/versions")
 def strategy_fusion_definition_versions(limit: int = Query(default=500, ge=1, le=2000)):
     """列出所有不可变策略版本，历史回归必须显式绑定strategy_id+version。"""
