@@ -96,6 +96,14 @@ const startupChecks = computed<Array<{
 const canStartEngine = computed(() => engine.value?.preflight?.engine_can_run === true);
 const entryAllowed = computed(() => engine.value?.preflight?.entry_allowed === true);
 
+function locatePreflight(item: { label: string; reason: string; evidence?: any }) {
+  const key = String(item.label || "");
+  const targetId = key.includes("监控池") ? "paper-watchlist-section"
+    : key.includes("操盘手法") ? "paper-method-accounts"
+    : key.includes("创业板") ? "paper-index-regime" : "paper-preflight-card";
+  document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
 function positionStopLossPct(position: PaperPosition): number | null {
   const method = paperMethods.value.find(item =>
     String(item.strategy_id) === String(position.strategy_id)
@@ -471,7 +479,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         检查时间：{{ engine?.preflight?.checked_at || "-" }}</div>
     </el-card>
 
-    <el-card shadow="never" class="watchlist-card">
+    <el-card id="paper-watchlist-section" shadow="never" class="watchlist-card">
       <div class="index-regime-head">
         <b>自动模拟监控池（固定10只）</b>
         <el-tag :type="watchlistConfigured ? 'success' : 'warning'">{{ watchlistCodes.length }}/10 {{ watchlistConfigured ? "已配置" : "待配置" }}</el-tag>
@@ -566,17 +574,21 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
               <template #reference><el-button link type="primary" size="small">诊断证据</el-button></template>
               <pre class="preflight-evidence">{{ JSON.stringify(item.evidence, null, 2) }}</pre>
             </el-popover>
+            <el-button v-if="!item.passed" link type="warning" size="small"
+              @click="locatePreflight(item)">定位处理</el-button>
           </div>
         </div>
       </div>
     </el-card>
 
-    <PaperMethodAccountsPanel :methods="paperMethods" :accounts="paperAccounts"
-      :engine-running="Boolean(engine?.running)" :saving="actionLoading" @save="savePaperMethods" />
+    <div id="paper-method-accounts">
+      <PaperMethodAccountsPanel :methods="paperMethods" :accounts="paperAccounts"
+        :engine-running="Boolean(engine?.running)" :saving="actionLoading" @save="savePaperMethods" />
+    </div>
 
     <PaperDailyReportPanel :report="dailyReport" />
 
-    <el-card shadow="never" class="index-regime-card">
+    <el-card id="paper-index-regime" shadow="never" class="index-regime-card">
       <div class="index-regime-head">
         <b>创业板指数市场环境</b>
         <el-tag v-if="engine?.growth_index_gate?.risk_off" type="danger">15分钟MACD绿区 · 风险收缩</el-tag>
