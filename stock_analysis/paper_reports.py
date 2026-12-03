@@ -84,7 +84,7 @@ def generate_daily_report(report_date: str | date | None = None,
     events = conn.execute(
         """SELECT event_type,code,strategy_id,strategy_version,occurred_at,
                   price,quantity,pnl,reason,payload_json,market_regime
-           FROM fusion_paper_event WHERE substr(occurred_at,1,10)=?
+           FROM fusion_paper_event WHERE date(occurred_at,'+8 hours')=?
            ORDER BY occurred_at""",
         (day_text,),
     ).fetchall()
@@ -121,7 +121,7 @@ def generate_daily_report(report_date: str | date | None = None,
         """SELECT f.price,f.quantity,f.fee,f.slippage
            FROM fusion_paper_fill f
            JOIN fusion_paper_order o ON o.order_id=f.order_id
-           WHERE substr(f.bar_at,1,10)=?""",
+           WHERE date(f.bar_at,'+8 hours')=?""",
         (day_text,),
     ).fetchall()
     total_fees = sum(float(row[2] or 0) for row in fill_costs)
