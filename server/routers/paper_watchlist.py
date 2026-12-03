@@ -60,6 +60,17 @@ def get_paper_watchlist_history(limit: int = 30):
         return err("模拟监控池历史快照查询失败，详情见服务端日志", 500)
 
 
+@bp.get("/api/strategy/fusion/paper/watchlist/history/{run_id}/review")
+def review_paper_watchlist_run(run_id: str):
+    try:
+        return paper_watchlist.review_watchlist_run(run_id)
+    except ValueError as exc:
+        return err(str(exc), 404)
+    except Exception:
+        log.exception("模拟选债快照复盘失败")
+        return err("模拟选债快照复盘失败，详情见服务端日志", 500)
+
+
 @bp.put("/api/strategy/fusion/paper/watchlist")
 def put_paper_watchlist(body: dict = Body(...)):
     try:
