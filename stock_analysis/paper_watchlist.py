@@ -63,6 +63,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
     """基于当前快照和本地已完成5分钟Bar筛选候选；不触发逐券网络请求。"""
     import math
     import pandas as pd
+    from .indicators import kdj
 
     if spot is None or spot.empty:
         return {"selected": [], "candidates": [], "excluded": [],
@@ -78,7 +79,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
     frame["code"] = frame["code"].astype(str).str.strip()
     for field in ("price", "amount", "premium", "chg_pct", "stock_chg"):
         frame[field] = pd.to_numeric(frame[field], errors="coerce")
-    frame = frame.sort_values("amount", ascending=False).head(100)
+    frame = frame.sort_values("amount", ascending=False).head(60)
     codes = frame["code"].tolist()
     profiles = {}
     try:
@@ -133,12 +134,12 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             excluded.append({"code": code, "name": row.get("name"), "reasons": reasons})
             continue
 
-        bars = store.load_minute_page("bond", code, "5", limit=30)
-        if bars is None or len(bars) < 12:
+        bars = store.load_minute_page("bond", code, "5", limit=180)
+        if bars is None or len(bars) < 90:
             excluded.append({"code": code, "name": row.get("name"),
-                             "reasons": ["本地5分钟历史不足12根"]})
+                             "reasons": ["本地5分钟历史不足90根，无法稳定计算15分钟KDJ"]})
             continue
-        bars = bars.sort_values("datetime")
+        bars = bars.sort_values("datetime").copy()
         closes = pd.to_numeric(bars["close"], errors="coerce").dropna()
         volumes = pd.to_numeric(bars["volume"], errors="coerce").dropna()
         if len(closes) < 4 or len(volumes) < 10 or float(closes.iloc[-4]) <= 0:
@@ -148,17 +149,43 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
         ret_5m = float(closes.iloc[-1] / closes.iloc[-4] - 1)
         base_volume = float(volumes.iloc[-10:-1].median())
         volume_ratio = float(volumes.iloc[-1] / base_volume) if base_volume > 0 else None
+        bars["datetime"] = pd.to_datetime(bars["datetime"], errors="coerce")
+        bars = bars.dropna(subset=["datetime"])
+        bars["bucket"] = bars["datetime"].dt.floor("15min")
+        grouped = bars.groupby("bucket", sort=True).agg(
+            open=("open", "first"), high=("high", "max"), low=("low", "min"),
+            close=("close", "last"), volume=("volume", "sum"), count=("close", "count"),
+        )
+        bars_15m = grouped[grouped["count"] == 3].drop(columns=["count"]).reset_index()
+        if len(bars_15m) < 20:
+            excluded.append({"code": code, "name": row.get("name"),
+                             "reasons": ["完整15分钟Bar不足20根，KDJ证据不可靠"]})
+            continue
+        kdj_frame = kdj(bars_15m)
+        kdj_j = float(kdj_frame["j"].iloc[-1])
+        kdj_j_prev = float(kdj_frame["j"].iloc[-2])
+        kdj_rising = kdj_j > kdj_j_prev
         if ret_5m < -0.025:
             excluded.append({"code": code, "name": row.get("name"),
                              "reasons": ["最近15分钟跌幅超过2.5%，暂不纳入反弹候选"]})
             continue
         # 评分分解保留，便于解释排序；所有因子只用当时可见的快照和已完成Bar。
-        liquidity_score = min(25.0, max(0.0, 25 * math.log10(max(float(amount), 1) / 20_000_000 + 1) / 2.0))
-        stock_score = min(20.0, max(0.0, 20 * (float(stock_change) + 2.0) / 6.0))
-        bond_score = min(15.0, max(0.0, 15 * (float(change) + 3.0) / 8.0))
-        premium_score = min(15.0, max(0.0, 15 * (1 - (float(premium) + 10.0) / 50.0)))
-        rebound_score = min(15.0, max(0.0, 15 * (ret_5m + 0.01) / 0.03))
-        volume_score = min(10.0, max(0.0, 10 * (volume_ratio or 0.0) / 2.0))
+        liquidity_score = min(20.0, max(0.0, 20 * math.log10(max(float(amount), 1) / 20_000_000 + 1) / 2.0))
+        stock_score = min(18.0, max(0.0, 18 * (float(stock_change) + 2.0) / 6.0))
+        bond_score = min(12.0, max(0.0, 12 * (float(change) + 3.0) / 8.0))
+        premium_score = min(12.0, max(0.0, 12 * (1 - (float(premium) + 10.0) / 50.0)))
+        rebound_score = min(12.0, max(0.0, 12 * (ret_5m + 0.01) / 0.03))
+        volume_score = min(8.0, max(0.0, 8 * (volume_ratio or 0.0) / 2.0))
+        if 20 <= kdj_j <= 45 and kdj_rising:
+            kdj_score = 18.0
+        elif kdj_j < 20 and kdj_rising:
+            kdj_score = 15.0
+        elif kdj_j < 20:
+            kdj_score = 5.0
+        elif kdj_j >= 80:
+            kdj_score = 2.0
+        else:
+            kdj_score = 10.0 if kdj_rising else 7.0
         score_parts = {
             "liquidity": round(liquidity_score, 2),
             "stock_strength": round(stock_score, 2),
@@ -166,6 +193,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             "premium": round(premium_score, 2),
             "rebound": round(rebound_score, 2),
             "volume": round(volume_score, 2),
+            "kdj_15m": round(kdj_score, 2),
         }
         score = round(sum(score_parts.values()), 2)
         reasons = [
@@ -174,6 +202,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             f"溢价率{float(premium):.2f}%",
             f"最近15分钟转债涨幅{ret_5m*100:.2f}%",
             f"5分钟量比{volume_ratio:.2f}" if volume_ratio is not None else "成交量基准不可用",
+            f"15分钟KDJ J值{kdj_j:.1f}" + ("且向上拐头" if kdj_rising else "，尚未向上拐头"),
         ]
         if not profile:
             reasons.append("债券档案缺失，评级/赎回风险需人工复核")
