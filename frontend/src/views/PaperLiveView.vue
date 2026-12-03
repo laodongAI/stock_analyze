@@ -370,7 +370,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <div><span>平仓交易</span><b>{{ dailyReport?.trade_count ?? 0 }} 笔</b></div>
         <div><span>胜率</span><b>{{ dailyReport?.win_rate == null ? "-" : (Number(dailyReport.win_rate) * 100).toFixed(1) + "%" }}</b></div>
         <div><span>盈亏比</span><b>{{ dailyReport?.profit_loss_ratio == null ? "-" : fmt(dailyReport.profit_loss_ratio) }}</b></div>
-        <div><span>收益率</span><b>{{ dailyReport?.return_pct == null ? "未配置资金基数" : fmt(dailyReport.return_pct) + "%" }}</b></div>
+        <div><span>已实现收益率</span><b>{{ dailyReport?.realized_return_pct == null ? "未配置资金基数" : fmt(dailyReport.realized_return_pct) + "%" }}</b></div>
       </div>
       <div class="daily-report-columns">
         <div>
@@ -391,7 +391,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-empty v-else description="暂无策略版本交易贡献" :image-size="38" />
         </div>
       </div>
-      <div class="hint">报告状态：{{ dailyReport?.report_state || "-" }} · 未实现盈亏完整性：{{ dailyReport?.unrealized_complete ? "完整" : "不完整" }} · 过期持仓行情 {{ dailyReport?.stale_open_quotes ?? 0 }} 个。{{ dailyReport?.return_note || "收益率按配置的账户资金基数计算" }}</div>
+      <div class="hint">报告状态：{{ dailyReport?.report_state || "-" }} · 未实现盈亏完整性：{{ dailyReport?.data_quality === "no_open_positions" ? "无未平仓持仓" : dailyReport?.unrealized_complete ? "完整" : "不完整" }} · 过期持仓行情 {{ dailyReport?.stale_open_quotes ?? 0 }} 个。{{ dailyReport?.return_note || "收益率按配置的账户资金基数计算" }}</div>
     </el-card>
 
     <el-card shadow="never" class="index-regime-card">
