@@ -260,13 +260,15 @@ async function autoSelectWatchlist() {
   if (selectingWatchlist.value || actionLoading.value) return;
   selectingWatchlist.value = true;
   try {
-    const result: any = await apiPost("/api/strategy/fusion/paper/watchlist/auto-select", {});
-    selectionResult.value = result;
-    if (Array.isArray(result?.selected) && result.selected.length === 10) {
-      watchlistCodes.value = result.selected.map(String);
-      ElMessage.success("智能筛选完成：已生成10只候选，检查后点击保存");
+    const result: any = await apiPost("/api/strategy/fusion/paper/watchlist/auto-refresh", {});
+    selectionResult.value = result?.selection || null;
+    watchlistCodes.value = (result?.watchlist?.codes || []).map(String);
+    watchlistConfigured.value = Boolean(result?.watchlist?.configured);
+    if (result?.updated) {
+      ElMessage.success("已自动筛选并保存10只监控转债，无需手工确认");
+      await load();
     } else {
-      ElMessage.warning(result?.reason || "当前数据不足，未能筛选出10只合格标的");
+      ElMessage.warning(result?.reason || "当前数据不足10只合格转债，自动开仓保持关闭");
     }
   } catch (e) {
     ElMessage.error((e as Error).message || "智能筛选失败");
@@ -498,16 +500,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-tag :type="watchlistConfigured ? 'success' : 'warning'">{{ watchlistCodes.length }}/10 {{ watchlistConfigured ? "已配置" : "待配置" }}</el-tag>
       </div>
       <div class="watchlist-controls">
-        <el-select v-model="watchlistCodes" multiple filterable collapse-tags collapse-tags-tooltip
-          :max-collapse-tags="5" :disabled="engine?.running" placeholder="从可转债池选择10只监控标的" style="width:min(760px,100%)">
-          <el-option v-for="b in bondOptions" :key="b.code" :label="String(b.code) + ' ' + b.name" :value="String(b.code)" />
-        </el-select>
-        <el-button type="primary" :loading="actionLoading"  :disabled="engine?.running || watchlistCodes.length !== 10"
-          @click="saveWatchlist">保存10只监控池</el-button>
-      </div>
-      <div class="watchlist-controls">
-        <el-button :loading="selectingWatchlist" :disabled="engine?.running" @click="autoSelectWatchlist">智能筛选10只</el-button>
-        <span class="hint">先要求15分钟MACD红区，再按成交额、正股强度、溢价率、短线反弹、量能和15分钟KDJ评分；绿区/零轴附近排除，推荐结果需确认后保存</span>
+        <el-button :loading="selectingWatchlist" :disabled="engine?.running" @click="autoSelectWatchlist">立即自动更新10只</el-button>
+        <span class="hint">启动引擎时自动选债；每个交易日自动刷新。按15分钟MACD红区、流动性、信用、溢价率、5/15分钟动量、量能和正股联动排序，无需手工选择或保存。</span>
       </div>
       <div v-if="selectionResult" class="selection-preview">
         <div class="selection-summary">
@@ -528,8 +522,6 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-table-column label="15m KDJ-J" width="95" align="right"><template #default="{ row }">{{ fmt(row.kdj_j_15m) }}{{ row.kdj_rising_15m ? " ↑" : " ↓" }}</template></el-table-column>
           <el-table-column label="筛选依据" min-width="230"><template #default="{ row }">{{ row.reasons?.join("；") }}</template></el-table-column>
         </el-table>
-        <el-button v-if="selectionResult.selected?.length === 10" type="primary" plain size="small"
-          :disabled="engine?.running" @click="watchlistCodes = selectionResult.selected.map(String)">采用这10只推荐标的</el-button>
         <div class="hint">候选 {{ selectionResult.candidate_count || 0 }} 只 · 排除 {{ selectionResult.excluded_count || 0 }} 只 · 规则 {{ selectionResult.rule_version || "-" }}</div>
       </div>
       <div v-if="watchlistSnapshot" class="hint">
