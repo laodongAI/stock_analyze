@@ -26,6 +26,7 @@ const engine = ref<any>(null);
 const positions = ref<PaperPosition[]>([]);
 const orders = ref<PaperOrder[]>([]);
 const summary = ref<any>(null);
+const dailyReport = ref<any>(null);
 const strategies = ref<any[]>([]);
 const approvals = ref<any[]>([]);
 const manualAccounts = ref<any[]>([]);
@@ -97,6 +98,7 @@ async function load() {
     apiGet<any>("/api/strategy/fusion/manual/orders?limit=200"),
     apiGet<any>("/api/strategy/fusion/manual/fills?limit=200"),
     apiGet<any>("/api/strategy/fusion/paper/watchlist"),
+    apiGet<any>("/api/strategy/fusion/paper/reports/daily"),
   ]);
   const errors: string[] = [];
   if (results[0].status === "fulfilled") engine.value = results[0].value;
@@ -115,6 +117,8 @@ async function load() {
   else errors.push("手动模拟成交");
   if (results[7].status === "fulfilled") { watchlistCodes.value = results[7].value?.codes || []; watchlistConfigured.value = Boolean(results[7].value?.configured); }
   else errors.push("10只监控池");
+  if (results[8].status === "fulfilled") dailyReport.value = results[8].value;
+  else errors.push("每日收益报告");
   if (!manualForm.value.account_id && manualAccounts.value.length) manualForm.value.account_id = manualAccounts.value[0].account_id;
   loadErr.value = errors.length ? "部分数据加载失败：" + errors.join("、") + "。请检查后端服务和接口。" : "";
   loading.value = false;
@@ -348,6 +352,46 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <div><b>{{ item.label }}</b><span>{{ item.passed ? "检查通过" : item.reason }}</span></div>
         </div>
       </div>
+    </el-card>
+
+    <el-card shadow="never" class="daily-report-card">
+      <template #header>
+        <div class="card-title">
+          <b>每日模拟收益报告</b>
+          <div class="head-actions">
+            <el-tag :type="dailyReport?.is_final ? 'success' : 'warning'">{{ dailyReport?.is_final ? "收盘报告" : "盘中暂估" }}</el-tag>
+            <span class="hint">{{ dailyReport?.report_date || "-" }}</span>
+          </div>
+        </div>
+      </template>
+      <div class="daily-metric-grid">
+        <div><span>已实现盈亏</span><b :class="Number(dailyReport?.realized_pnl || 0) >= 0 ? 'up' : 'down'">{{ fmt(dailyReport?.realized_pnl) }}</b></div>
+        <div><span>未实现盈亏</span><b>{{ dailyReport?.unrealized_pnl == null ? "行情不完整" : fmt(dailyReport.unrealized_pnl) }}</b></div>
+        <div><span>平仓交易</span><b>{{ dailyReport?.trade_count ?? 0 }} 笔</b></div>
+        <div><span>胜率</span><b>{{ dailyReport?.win_rate == null ? "-" : (Number(dailyReport.win_rate) * 100).toFixed(1) + "%" }}</b></div>
+        <div><span>盈亏比</span><b>{{ dailyReport?.profit_loss_ratio == null ? "-" : fmt(dailyReport.profit_loss_ratio) }}</b></div>
+        <div><span>收益率</span><b>{{ dailyReport?.return_pct == null ? "未配置资金基数" : fmt(dailyReport.return_pct) + "%" }}</b></div>
+      </div>
+      <div class="daily-report-columns">
+        <div>
+          <b>转债收益贡献</b>
+          <el-table v-if="dailyReport?.bond_contributions?.length" :data="dailyReport.bond_contributions.slice(0,8)" size="small">
+            <el-table-column prop="code" label="转债" width="90" />
+            <el-table-column label="已实现盈亏" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
+          </el-table>
+          <el-empty v-else description="当日暂无已平仓交易" :image-size="38" />
+        </div>
+        <div>
+          <b>策略版本表现</b>
+          <el-table v-if="dailyReport?.strategy_versions?.length" :data="dailyReport.strategy_versions" size="small">
+            <el-table-column label="策略版本" min-width="130"><template #default="{ row }">{{ row.strategy_id }}@{{ row.strategy_version }}</template></el-table-column>
+            <el-table-column label="交易" width="60" align="right"><template #default="{ row }">{{ row.trades }}</template></el-table-column>
+            <el-table-column label="盈亏" width="95" align="right"><template #default="{ row }"><span :class="Number(row.realized_pnl) >= 0 ? 'up' : 'down'">{{ fmt(row.realized_pnl) }}</span></template></el-table-column>
+          </el-table>
+          <el-empty v-else description="暂无策略版本交易贡献" :image-size="38" />
+        </div>
+      </div>
+      <div class="hint">报告状态：{{ dailyReport?.report_state || "-" }} · 未实现盈亏完整性：{{ dailyReport?.unrealized_complete ? "完整" : "不完整" }} · 过期持仓行情 {{ dailyReport?.stale_open_quotes ?? 0 }} 个。{{ dailyReport?.return_note || "收益率按配置的账户资金基数计算" }}</div>
     </el-card>
 
     <el-card shadow="never" class="index-regime-card">
@@ -651,6 +695,15 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .preflight-item span { font-size:11px; color:var(--el-text-color-secondary); line-height:1.45; overflow-wrap:anywhere; }
 @media (max-width:620px) { .preflight-grid { grid-template-columns:1fr; } }
 .index-regime-card { border-left:3px solid var(--el-color-primary); }
+.daily-metric-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; }
+.daily-metric-grid > div { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
+.daily-metric-grid span { color:var(--el-text-color-secondary); font-size:11px; }
+.daily-metric-grid b { color:var(--el-text-color-primary); font-size:17px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.daily-report-columns { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
+.daily-report-columns > div { min-width:0; }
+.daily-report-columns > div > b { display:block; margin-bottom:8px; font-size:13px; }
+@media (max-width:1100px) { .daily-metric-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width:700px) { .daily-metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .daily-report-columns { grid-template-columns:1fr; } }
 .index-regime-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 .index-regime-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-top:14px; }
 .index-regime-grid > div { display:flex; flex-direction:column; gap:5px; min-width:0; }
