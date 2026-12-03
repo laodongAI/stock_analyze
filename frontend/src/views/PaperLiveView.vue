@@ -361,15 +361,15 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </div>
       <div class="watchlist-controls">
         <el-select v-model="watchlistCodes" multiple filterable collapse-tags collapse-tags-tooltip
-          :max-collapse-tags="5" placeholder="从可转债池选择10只监控标的" style="width:min(760px,100%)">
+          :max-collapse-tags="5" :disabled="engine?.running" placeholder="从可转债池选择10只监控标的" style="width:min(760px,100%)">
           <el-option v-for="b in bondOptions" :key="b.code" :label="String(b.code) + ' ' + b.name" :value="String(b.code)" />
         </el-select>
-        <el-button type="primary" :loading="actionLoading" :disabled="watchlistCodes.length !== 10"
+        <el-button type="primary" :loading="actionLoading"  :disabled="engine?.running || watchlistCodes.length !== 10"
           @click="saveWatchlist">保存10只监控池</el-button>
       </div>
       <div class="watchlist-controls">
-        <el-button :loading="selectingWatchlist" @click="autoSelectWatchlist">智能筛选10只</el-button>
-        <span class="hint">按成交额、正股强度、溢价率、短线反弹和量能评分；推荐结果需确认后保存</span>
+        <el-button :loading="selectingWatchlist" :disabled="engine?.running" @click="autoSelectWatchlist">智能筛选10只</el-button>
+        <span class="hint">按成交额、正股强度、溢价率、短线反弹、量能和15分钟KDJ评分；推荐结果需确认后保存</span>
       </div>
       <div v-if="selectionResult" class="selection-preview">
         <div class="selection-summary">
@@ -388,7 +388,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           <el-table-column label="筛选依据" min-width="230"><template #default="{ row }">{{ row.reasons?.join("；") }}</template></el-table-column>
         </el-table>
         <el-button v-if="selectionResult.selected?.length === 10" type="primary" plain size="small"
-          @click="watchlistCodes = selectionResult.selected.map(String)">采用这10只推荐标的</el-button>
+          :disabled="engine?.running" @click="watchlistCodes = selectionResult.selected.map(String)">采用这10只推荐标的</el-button>
         <div class="hint">候选 {{ selectionResult.candidate_count || 0 }} 只 · 排除 {{ selectionResult.excluded_count || 0 }} 只 · 规则 {{ selectionResult.rule_version || "-" }}</div>
       </div>
       <div class="hint">保存后，自动策略扫描只扫描这10只转债；未配置或所选债券不在有效行情池时，自动开仓扫描将保持关闭。调整监控池前建议先停止模拟引擎。</div>
