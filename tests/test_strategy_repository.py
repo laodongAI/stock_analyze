@@ -102,3 +102,84 @@ def test_invalid_lifecycle_jump_is_rejected(memory_store):
                                   "approver", "越级审批",
                                   {"backtest_report_id": "b", "paper_report_id": "p",
                                    "risk_review_id": "r"})
+
+
+
+def _typed_version(strategy_id, kind, number=1):
+    return StrategyVersion(
+        strategy_id=strategy_id, version=number, kind=kind,
+        lifecycle=StrategyLifecycle.RESEARCH,
+        definition={"name": strategy_id, "revision": number},
+        parent_version=number - 1 if number > 1 else None,
+    )
+
+
+def test_combination_pins_existing_selection_and_trading_versions(memory_store):
+    from stock_analysis.strategy_domain import StrategyCombination
+
+    repo.create_version(_typed_version("select.momentum", StrategyKind.SELECTION),
+                         "动量选债", actor="tester")
+    repo.create_version(_typed_version("trade.rebound", StrategyKind.TRADING),
+                         "超跌反弹", actor="tester")
+    combination = StrategyCombination(
+        strategy_id="combo.daily",
+        name="每日选债+波段交易",
+        selection_strategy_id="select.momentum",
+        selection_version=1,
+        trading_strategy_id="trade.rebound",
+        trading_version=1,
+        execution={"max_positions": 10},
+        account={"initial_cash": 100000},
+    )
+
+    saved = repo.create_combination_version(combination, 1, actor="tester")
+
+    assert saved["kind"] == "combination"
+    assert saved["snapshot"]["definition"] == {
+        "selection_strategy_id": "select.momentum",
+        "selection_version": 1,
+        "trading_strategy_id": "trade.rebound",
+        "trading_version": 1,
+        "execution": {"max_positions": 10},
+        "account": {"initial_cash": 100000},
+    }
+
+
+def test_combination_rejects_missing_or_wrong_kind_references(memory_store):
+    from stock_analysis.strategy_domain import StrategyCombination
+
+    repo.create_version(_typed_version("trade.only", StrategyKind.TRADING),
+                        "交易策略", actor="tester")
+    missing = StrategyCombination(
+        strategy_id="combo.missing", name="引用缺失",
+        selection_strategy_id="select.missing", selection_version=1,
+        trading_strategy_id="trade.only", trading_version=1,
+    )
+    with pytest.raises(ValueError, match="选股策略版本不存在"):
+        repo.create_combination_version(missing, 1, actor="tester")
+    assert repo.get_version("combo.missing") is None
+
+    wrong_kind = StrategyCombination(
+        strategy_id="combo.wrong", name="类型错误",
+        selection_strategy_id="trade.only", selection_version=1,
+        trading_strategy_id="trade.only", trading_version=1,
+    )
+    with pytest.raises(ValueError, match="选股策略类型错误"):
+        repo.create_combination_version(wrong_kind, 1, actor="tester")
+    assert repo.get_version("combo.wrong") is None
+
+
+def test_combination_reference_is_pinned_to_exact_version(memory_store):
+    from stock_analysis.strategy_domain import StrategyCombination
+
+    repo.create_version(_typed_version("select.versioned", StrategyKind.SELECTION),
+                        "选股v1", actor="tester")
+    repo.create_version(_typed_version("trade.versioned", StrategyKind.TRADING),
+                        "交易v1", actor="tester")
+    combination = StrategyCombination(
+        strategy_id="combo.pinned", name="固定版本组合",
+        selection_strategy_id="select.versioned", selection_version=2,
+        trading_strategy_id="trade.versioned", trading_version=1,
+    )
+    with pytest.raises(ValueError, match="选股策略版本不存在"):
+        repo.create_combination_version(combination, 1, actor="tester")
