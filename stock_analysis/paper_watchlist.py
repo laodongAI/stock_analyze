@@ -513,5 +513,98 @@ def review_watchlist_run(run_id: str, candidate_limit: int = 200) -> dict:
     }
 
 
+def review_watchlist_history(limit: int = 20, candidate_limit: int = 30) -> dict:
+    """按规则版本汇总最近多次选债快照的后续表现；只作观察性验证，不冒充随机实验。"""
+    import math
+
+    ensure_schema()
+    limit = max(1, min(int(limit), 60))
+    candidate_limit = max(10, min(int(candidate_limit), 60))
+    rows = store.connect().execute(
+        """SELECT run_id,as_of,rule_version,selected_count,created_at
+           FROM paper_monitor_watchlist_run ORDER BY created_at DESC LIMIT ?""",
+        (limit,),
+    ).fetchall()
+    groups: dict[str, dict[str, Any]] = {}
+    reviewed_runs = []
+    for run_id, as_of, rule_version, selected_count, created_at in rows:
+        try:
+            review = review_watchlist_run(str(run_id), candidate_limit=candidate_limit)
+        except Exception as exc:
+            reviewed_runs.append({
+                "run_id": run_id, "as_of": as_of, "rule_version": rule_version,
+                "review_state": "error", "error": str(exc)[:180],
+            })
+            continue
+        bucket = groups.setdefault(str(rule_version), {
+            "rule_version": str(rule_version), "run_count": 0,
+            "selected_returns": [], "rejected_returns": [],
+        })
+        bucket["run_count"] += 1
+        for item in review.get("candidates", []):
+            value = item.get("return_240m_pct")
+            if value is None:
+                continue
+            (bucket["selected_returns"] if item.get("selected")
+             else bucket["rejected_returns"]).append(float(value))
+        reviewed_runs.append({
+            "run_id": run_id, "as_of": as_of, "rule_version": rule_version,
+            "selected_average_240m_pct": review.get("selected_average_240m_pct"),
+            "rejected_average_240m_pct": review.get("rejected_average_240m_pct"),
+            "reviewed_count": review.get("reviewed_count", 0),
+            "candidate_count": review.get("candidate_count", 0),
+        })
+
+    summaries = []
+    for bucket in groups.values():
+        selected = bucket["selected_returns"]
+        rejected = bucket["rejected_returns"]
+        selected_mean = sum(selected)/len(selected) if selected else None
+        rejected_mean = sum(rejected)/len(rejected) if rejected else None
+        edge = selected_mean-rejected_mean if selected_mean is not None and rejected_mean is not None else None
+        def sample_variance(values):
+            if len(values) < 2:
+                return 0.0
+            mean = sum(values)/len(values)
+            return sum((value-mean)**2 for value in values)/(len(values)-1)
+        if len(selected) >= 2 and len(rejected) >= 2 and edge is not None:
+            standard_error = math.sqrt(
+                sample_variance(selected)/len(selected) +
+                sample_variance(rejected)/len(rejected)
+            )
+            confidence_interval = [round(edge-1.96*standard_error, 4),
+                                  round(edge+1.96*standard_error, 4)]
+        else:
+            confidence_interval = None
+        minimum_met = len(selected) >= 30 and len(rejected) >= 30
+        if not minimum_met or confidence_interval is None:
+            interpretation = "样本不足，暂不判断"
+        elif confidence_interval[0] > 0:
+            interpretation = "观察样本中入选组优于落选组"
+        elif confidence_interval[1] < 0:
+            interpretation = "观察样本中入选组弱于落选组"
+        else:
+            interpretation = "区间跨零，暂不能确认入选组有优势"
+        summaries.append({
+            "rule_version": bucket["rule_version"],
+            "run_count": bucket["run_count"],
+            "selected_sample_count": len(selected),
+            "rejected_sample_count": len(rejected),
+            "selected_average_240m_pct": round(selected_mean, 4) if selected_mean is not None else None,
+            "rejected_average_240m_pct": round(rejected_mean, 4) if rejected_mean is not None else None,
+            "selection_edge_240m_pct": round(edge, 4) if edge is not None else None,
+            "selection_edge_95ci": confidence_interval,
+            "selected_positive_ratio": round(sum(value > 0 for value in selected)/len(selected), 4) if selected else None,
+            "rejected_positive_ratio": round(sum(value > 0 for value in rejected)/len(rejected), 4) if rejected else None,
+            "minimum_samples_met": minimum_met,
+            "interpretation": interpretation,
+        })
+    return {
+        "requested_run_limit": limit, "runs": reviewed_runs,
+        "rule_versions": summaries,
+        "note": "这是历史快照后的观察性收益比较，不是随机对照或可直接外推的未来收益承诺；同一债券跨日样本可能相关，需结合样本量、市场状态和真实成交成本判断。",
+    }
+
+
 def list_codes() -> list[str]:
     return list_watchlist()["codes"]
