@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Body
 
 from ..responses import err
-from stock_analysis import paper_watchlist
+from stock_analysis import paper_watchlist, bonds
 from stock_analysis.log import get_logger
 
 bp = APIRouter()
@@ -17,6 +17,17 @@ def get_paper_watchlist():
     except Exception:
         log.exception("模拟监控池查询失败")
         return err("模拟监控池查询失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/fusion/paper/watchlist/auto-select")
+def auto_select_paper_watchlist():
+    """返回可解释的10只候选建议，不自动覆盖用户当前监控池。"""
+    try:
+        spot = bonds.fetch_bond_spot()
+        return paper_watchlist.rank_watchlist_candidates(spot)
+    except Exception as exc:
+        log.exception("模拟监控池智能筛选失败")
+        return err(f"模拟监控池智能筛选失败：{exc}", 500)
 
 
 @bp.put("/api/strategy/fusion/paper/watchlist")
