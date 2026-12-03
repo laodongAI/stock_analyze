@@ -289,7 +289,7 @@ def test_paper_exit_order_partial_sell_allocates_cost_and_realizes_pnl(monkeypat
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
     monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc) - timedelta(minutes=5)
     signal_at = now.isoformat()
     expiry = (now + timedelta(minutes=10)).isoformat()
     fusion_live.approve_live_variant(
@@ -359,7 +359,7 @@ def test_paper_exit_fill_remains_allowed_after_strategy_approval_revocation(monk
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
     monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc) - timedelta(minutes=5)
     expiry = (now + timedelta(minutes=10)).isoformat()
     fusion_live.approve_live_variant(
         "sell-revoke", 1, "bull", "baseline", "balanced", {}, True, force=True,
