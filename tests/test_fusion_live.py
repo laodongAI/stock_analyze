@@ -80,6 +80,9 @@ def test_paper_event_is_append_only_and_summary(monkeypatch):
     summary = fusion_live.paper_summary("demo")
     assert summary["counts"]["exit"] == 1
     assert summary["pnl_by_event"]["exit"] == 12.5
+    assert summary["today"]["exits"] == 1
+    assert summary["today"]["realized_pnl"] == 12.5
+    assert summary["today"]["date"] == fusion_live.store._exchange_local_datetime().date().isoformat()
     duplicate = fusion_live.record_paper_event({**event, "event_id": result["event_id"]})
     assert duplicate["persisted"] is False
     assert fusion_live.paper_summary("demo")["counts"]["exit"] == 1
