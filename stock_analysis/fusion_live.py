@@ -1072,9 +1072,7 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
         raise ValueError("卖出委托有效期已过，禁止创建已失效委托")
     if signal_ts > now_utc + pd.Timedelta(seconds=5):
         raise ValueError("卖出信号时间来自未来，禁止创建模拟委托")
-    approval = select_approved_variant(strategy_id, int(version), regime)
-    if not approval or approval["variant_key"] != variant_key:
-        raise ValueError("策略批准已撤销或发生变化，禁止创建卖出委托")
+    # 退出已有持仓不受新开仓批准门禁限制；撤销批准只能阻止新增买入，不能锁死退出通道。
     signal_key = hashlib.sha256("\\0".join((
         "SELL", position_id, signal_ts.isoformat(), reason
     )).encode("utf-8")).hexdigest()
