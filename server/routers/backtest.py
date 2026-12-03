@@ -2029,9 +2029,6 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             previous_day = fetch_bond_kline(code, "15")
         except Exception:
             previous_day = None
-        initial_cash = float(body.get("initial_cash", 100_000))
-        if not 1_000 <= initial_cash <= 100_000_000:
-            return err("回归初始资金需在1000至1亿元之间")
         daily_bars = fetch_bond_daily(code)
         profile = store.connect().execute(
             "SELECT listing_date,status FROM bond_profile WHERE code=?", (code,)
@@ -2042,14 +2039,37 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         execution = definition.get("execution") or {}
         risk = definition.get("risk") or {}
         strategy_max_quantity = int(execution.get("paper_quantity") or 0)
-        max_position_quantity = min(
-            strategy_max_quantity, int(body.get("max_position_quantity") or strategy_max_quantity)
-        )
-        if max_position_quantity < 50:
+        if strategy_max_quantity < 50:
             return err("该策略未配置有效的分批模拟仓位上限paper_quantity（至少50张）")
+        # 历史回归默认复用实时模拟操盘手法的资金、仓位和风险预算。
+        from stock_analysis import paper_methods
+        paper_methods.ensure_schema()
+        method_config = store.connect().execute(
+            """SELECT initial_cash,max_position_quantity,max_single_position_ratio,
+                      max_total_exposure,max_daily_loss_ratio,max_trade_risk_ratio
+               FROM fusion_paper_method_config
+               WHERE strategy_id=? AND strategy_version=?""",
+            (strategy_id, version),
+        ).fetchone()
+        configured_quantity = int(method_config[1]) if method_config else strategy_max_quantity
+        max_position_quantity = int(body.get("max_position_quantity", configured_quantity))
+        if max_position_quantity < 50 or max_position_quantity > strategy_max_quantity:
+            return err("回归最大持仓张数必须至少50张且不能超过策略版本paper_quantity")
+        initial_cash = float(body.get(
+            "initial_cash", method_config[0] if method_config else 100_000))
+        if not 1_000 <= initial_cash <= 100_000_000:
+            return err("回归初始资金需在1000至1亿元之间")
         stop_loss_pct = execution.get("stop_loss_pct", risk.get("stop_loss_pct"))
         if stop_loss_pct is None:
             return err("该策略未配置止损比例，无法按实盘相同的单笔风险预算进行历史回归")
+        max_single_position_ratio = float(body.get(
+            "max_single_position_ratio", method_config[2] if method_config else 0.5))
+        max_total_exposure = float(body.get(
+            "max_total_exposure", method_config[3] if method_config else 0.5))
+        max_daily_loss_ratio = float(body.get(
+            "max_daily_loss_ratio", method_config[4] if method_config else 0.03))
+        max_trade_risk_ratio = float(body.get(
+            "max_trade_risk_ratio", method_config[5] if method_config else 0.02))
         result = run_intraday_regression(
             bond_1m, stock_1m=stock_1m, market_5m=market_5m,
             market_15m=market_15m,
@@ -2062,10 +2082,10 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             slippage=float(body.get("slippage", BOND_COST.slippage)),
             lot_size=10, max_participation=float(body.get("max_participation", 0.05)),
             stop_loss_pct=float(stop_loss_pct),
-            max_single_position_ratio=float(body.get("max_single_position_ratio", 0.2)),
-            max_total_exposure=float(body.get("max_total_exposure", 0.5)),
-            max_daily_loss_ratio=float(body.get("max_daily_loss_ratio", 0.03)),
-            max_trade_risk_ratio=float(body.get("max_trade_risk_ratio", 0.02)),
+            max_single_position_ratio=max_single_position_ratio,
+            max_total_exposure=max_total_exposure,
+            max_daily_loss_ratio=max_daily_loss_ratio,
+            max_trade_risk_ratio=max_trade_risk_ratio,
             step_minutes=int(body.get("step_minutes", 5)),
         )
         result["strategy"] = {
