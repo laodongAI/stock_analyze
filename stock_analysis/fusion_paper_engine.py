@@ -19,14 +19,41 @@ from .log import get_logger
 log = get_logger("fusion_paper_engine")
 
 
-def growth_index_market_gate(include_bars: bool = False) -> dict:
-    """读取创业板指数已落库15m/5m行情，返回统一的市场开仓闸门。"""
+def _trading_elapsed_minutes(start: datetime, end: datetime) -> float:
+    """只累计A股连续竞价时段内的分钟数，午休/周末/节假日不计入行情延迟。"""
+    start = store._exchange_local_datetime(start)
+    end = store._exchange_local_datetime(end)
+    if end <= start:
+        return 0.0
+    from datetime import time as clock_time
+    total_seconds = 0.0
+    day = start.date()
+    while day <= end.date():
+        if store.is_trading_day(day):
+            for session_start, session_end in (
+                (clock_time(9, 30), clock_time(11, 30)),
+                (clock_time(13, 0), clock_time(15, 0)),
+            ):
+                left = datetime.combine(day, session_start, tzinfo=start.tzinfo)
+                right = datetime.combine(day, session_end, tzinfo=start.tzinfo)
+                overlap_start = max(start, left)
+                overlap_end = min(end, right)
+                if overlap_end > overlap_start:
+                    total_seconds += (overlap_end - overlap_start).total_seconds()
+        day += timedelta(days=1)
+    return total_seconds / 60.0
+
+
+def growth_index_market_gate(include_bars: bool = False, now: datetime | None = None) -> dict:
+    """读取创业板指数已落库15m/5m行情；新鲜度按交易时段计算，午休不误报。"""
     from .paper_market_regime import evaluate_growth_index_regime
 
     try:
+        current = store._exchange_local_datetime(now)
+        cutoff = current.replace(tzinfo=None)
         index_15m = bonds.fetch_index_kline("399006", "15")
         index_5m = bonds.fetch_index_kline("399006", "5")
-        cutoff = datetime.now(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
+
         def completed(frame, minutes):
             if frame is None or frame.empty or "datetime" not in frame:
                 return frame
@@ -34,24 +61,31 @@ def growth_index_market_gate(include_bars: bool = False) -> dict:
             data["datetime"] = pd.to_datetime(data["datetime"], errors="coerce")
             data = data.dropna(subset=["datetime"])
             return data[data["datetime"] + pd.Timedelta(minutes=minutes) <= cutoff]
+
         index_15m = completed(index_15m, 15)
         index_5m = completed(index_5m, 5)
         result = evaluate_growth_index_regime(index_15m, index_5m)
-        # 行情时间戳按数据源Bar时间处理；15分钟Bar超过30分钟未更新视为陈旧。
         latest_at = (result.get("index_15m") or {}).get("datetime")
         if result.get("available") and latest_at:
             stamp = pd.Timestamp(latest_at)
-            if stamp.tzinfo is None:
-                stamp = stamp.tz_localize(datetime.now().astimezone().tzinfo)
-            age_minutes = (datetime.now().astimezone() - stamp.to_pydatetime().astimezone()).total_seconds() / 60
+            bar_start = stamp.to_pydatetime()
+            if bar_start.tzinfo is None:
+                bar_start = bar_start.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+            bar_end = bar_start + timedelta(minutes=15)
+            age_minutes = _trading_elapsed_minutes(bar_end, current)
             result["index_15m"]["age_minutes"] = round(age_minutes, 2)
-            if age_minutes > 30:
+            result["index_15m"]["freshness_checked_at"] = current.isoformat()
+            # 仅在连续竞价时段检查延迟。午休、收盘后、周末和节假日不累计行情年龄；
+            # 引擎本身仍只在交易时段运行扫描，已持仓退出监控不依赖该开仓闸门。
+            if store.is_trading_time(current) and age_minutes > 30:
                 result["available"] = False
                 result["buy_environment"] = False
                 result["risk_off"] = False
-                result["reason"] = f"创业板指数15分钟行情已陈旧（{age_minutes:.1f}分钟），禁止新开仓"
+                result["reason"] = f"创业板指数15分钟行情已陈旧（交易时段累计{age_minutes:.1f}分钟），禁止新开仓"
         result["index_code"] = "399006"
         result["index_name"] = "创业板指"
+        result["market_time"] = current.isoformat()
+        result["market_open"] = store.is_trading_time(current)
         if include_bars:
             result["_bars_15m"] = index_15m
             result["_bars_5m"] = index_5m
