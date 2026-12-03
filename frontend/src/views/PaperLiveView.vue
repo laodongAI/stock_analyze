@@ -796,9 +796,10 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
               <span v-else>-</span>
             </template>
           </el-table-column>
-          <el-table-column label="止损线/风险" min-width="130">
+          <el-table-column label="止损/止盈/风险" min-width="145">
             <template #default="{ row }">
-              <div>{{ positionStopLossPrice(row) == null ? "-" : fmt(positionStopLossPrice(row), 3) }}</div>
+              <div>止损 {{ positionStopLossPrice(row) == null ? "-" : fmt(positionStopLossPrice(row), 3) }}</div>
+              <div class="hint">止盈 {{ row.take_profit_price == null ? "-" : fmt(row.take_profit_price, 3) }}</div>
               <el-tag size="small" :type="positionRiskTagType(row)">
                 {{ positionRiskLabel(row) }}
               </el-tag>
