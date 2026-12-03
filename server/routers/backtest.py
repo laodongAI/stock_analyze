@@ -1391,8 +1391,11 @@ def strategy_fusion_paper_event(body: dict = Body(...)):
 
 @bp.get("/api/strategy/fusion/paper/engine/status")
 def strategy_fusion_paper_engine_status():
-    """模拟扫描/撮合引擎状态；包含最近扫描、撮合统计与错误信息。"""
-    return fusion_paper_engine.paper_engine.status()
+    """模拟扫描/撮合引擎状态；引擎停止时也提供启动前创业板环境检查。"""
+    status = fusion_paper_engine.paper_engine.status()
+    if not status.get("growth_index_gate"):
+        status["growth_index_gate"] = fusion_paper_engine.growth_index_market_gate()
+    return status
 
 
 @bp.get("/api/strategy/fusion/paper/summary")
