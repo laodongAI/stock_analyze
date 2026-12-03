@@ -1,9 +1,33 @@
 <script setup lang="ts">
-import type { StrategyCatalogItem } from "@/api/strategyCatalog";
-defineProps<{ item: StrategyCatalogItem | null; }>();
+import type { StrategyCatalogItem, StrategyVersionRecord, StrategyLifecycleEvent } from "@/api/strategyCatalog";
+
+defineProps<{
+  item: StrategyCatalogItem | null;
+  versions?: StrategyVersionRecord[];
+  events?: StrategyLifecycleEvent[];
+  historyLoading?: boolean;
+  historyError?: string;
+}>();
+
 function pretty(value: unknown): string {
   if (value == null) return "暂无参数";
   try { return JSON.stringify(value, null, 2); } catch { return String(value); }
+}
+function flatten(value: unknown, prefix = ""): Array<{ path: string; value: string; type: string }> {
+  if (value === null || value === undefined) return [{ path: prefix || "值", value: "null", type: "空值" }];
+  if (Array.isArray(value)) {
+    if (!value.length) return [{ path: prefix || "值", value: "[]", type: "数组" }];
+    return value.flatMap((entry, index) => flatten(entry, `${prefix}[${index}]`));
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (!entries.length) return [{ path: prefix || "值", value: "{}", type: "对象" }];
+    return entries.flatMap(([key, entry]) => flatten(entry, prefix ? `${prefix} / ${key}` : key));
+  }
+  return [{ path: prefix || "值", value: String(value), type: typeof value === "boolean" ? "布尔" : typeof value === "number" ? "数值" : "文本" }];
+}
+function eventStatus(value: string): string {
+  return statusNames[value] || value || "未知";
 }
 const typeNames: Record<string, string> = {
   selection: "选股策略", trading: "交易策略", combination: "组合策略",
@@ -45,14 +69,46 @@ const statusNames: Record<string, string> = {
         <el-tag :type="item.capabilities?.paper ? 'success' : 'info'">模拟交易：{{ item.capabilities?.paper ? "支持" : "不支持" }}</el-tag>
       </div>
       <template v-if="item.evidence"><h4>证据说明</h4><p class="description">{{ item.evidence }}</p></template>
-      <h4>策略参数</h4>
-      <pre>{{ pretty(item.parameters) }}</pre>
-      <template v-if="item.config && Object.keys(item.config).length">
-        <h4>融合规则配置</h4><pre>{{ pretty(item.config) }}</pre>
+
+      <h4>策略参数（结构化）</h4>
+      <el-table v-if="flatten(item.parameters).length" :data="flatten(item.parameters)" size="small" max-height="260" row-key="path">
+        <el-table-column prop="path" label="参数路径" min-width="180" />
+        <el-table-column prop="value" label="参数值" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="type" label="类型" width="70" />
+      </el-table>
+      <el-collapse v-if="item.config && Object.keys(item.config).length" class="json-collapse">
+        <el-collapse-item title="查看融合规则原始配置" name="config"><pre>{{ pretty(item.config) }}</pre></el-collapse-item>
+      </el-collapse>
+      <el-collapse v-if="item.execution && Object.keys(item.execution).length" class="json-collapse">
+        <el-collapse-item title="查看执行配置" name="execution"><pre>{{ pretty(item.execution) }}</pre></el-collapse-item>
+      </el-collapse>
+
+      <template v-if="item.category === 'domain'">
+        <el-divider />
+        <div class="history-head"><h4>版本历史</h4><el-tag size="small" effect="plain">{{ versions?.length || 0 }} 个版本</el-tag></div>
+        <el-alert v-if="history-error" type="warning" :closable="false" :title="history-error" />
+        <el-skeleton v-else-if="history-loading" :rows="2" animated />
+        <el-table v-else :data="versions || []" size="small" max-height="190" empty-text="暂无版本记录">
+          <el-table-column prop="version" label="版本" width="65"><template #default="{ row }">v{{ row.version }}</template></el-table-column>
+          <el-table-column label="生命周期" min-width="100"><template #default="{ row }">{{ eventStatus(row.lifecycle) }}</template></el-table-column>
+          <el-table-column prop="created_at" label="创建时间" min-width="150" />
+          <el-table-column prop="digest" label="内容摘要" min-width="140"><template #default="{ row }"><code>{{ row.digest?.slice(0, 12) }}…</code></template></el-table-column>
+        </el-table>
+
+        <h4>生命周期审计时间线</h4>
+        <el-empty v-if="!history-loading && !(events || []).length" description="该版本暂无生命周期事件" :image-size="56" />
+        <el-timeline v-else>
+          <el-timeline-item v-for="(event, index) in events || []" :key="event.created_at + ':' + index"
+            :timestamp="event.created_at" placement="top">
+            <div class="event-title">{{ event.from_status ? eventStatus(event.from_status) + ' → ' : '' }}{{ eventStatus(event.to_status) }}</div>
+            <div class="event-meta">操作人：{{ event.actor }} · {{ event.reason }}</div>
+            <el-collapse v-if="event.evidence && Object.keys(event.evidence).length">
+              <el-collapse-item title="查看审批/验证证据引用" :name="index"><pre>{{ pretty(event.evidence) }}</pre></el-collapse-item>
+            </el-collapse>
+          </el-timeline-item>
+        </el-timeline>
       </template>
-      <template v-if="item.execution && Object.keys(item.execution).length">
-        <h4>执行配置</h4><pre>{{ pretty(item.execution) }}</pre>
-      </template>
+      <el-alert v-else type="info" :closable="false" title="旧研究/融合策略的版本与事件数据尚未迁移到统一领域仓库，因此此处不伪造统一版本历史。" />
     </template>
   </el-card>
 </template>
@@ -68,7 +124,10 @@ const statusNames: Record<string, string> = {
 .facts b,.facts code { overflow-wrap:anywhere; font-size:12px; }
 .capabilities { display:flex; flex-wrap:wrap; gap:8px; }
 h4 { font-size:13px; margin:16px 0 8px; color:var(--el-text-color-primary); }
-pre { max-height:280px; overflow:auto; padding:12px; border-radius:6px; background:var(--el-fill-color-light);
-  color:var(--el-text-color-regular); font-size:11px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+pre { max-height:220px; overflow:auto; padding:10px; border-radius:6px; background:var(--el-fill-color-light); color:var(--el-text-color-regular); font-size:11px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+.json-collapse { margin-top:8px; }
+.history-head { display:flex; align-items:center; justify-content:space-between; }
+.event-title { color:var(--el-text-color-primary); font-size:12px; font-weight:600; }
+.event-meta { color:var(--el-text-color-secondary); font-size:11px; margin-top:4px; }
 @media(max-width:600px) { .facts { grid-template-columns:1fr; } }
 </style>
