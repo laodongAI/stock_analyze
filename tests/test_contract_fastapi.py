@@ -410,3 +410,20 @@ def test_bond_history_api_excludes_indicator_warmup_from_page(monkeypatch, perio
     assert len(body["chart"]["times"]) == 100
     assert body["chart"]["times"][0] == 2
     assert len(calls) == 2
+
+
+
+def test_strategy_validation_paper_routes_registered():
+    """历史回归、实时模拟方法账户、日报和智能监控池API均由FastAPI主应用注册。"""
+    paths = {route.path for route in app.routes}
+    expected = {
+        "/api/strategy/fusion/paper/watchlist",
+        "/api/strategy/fusion/paper/watchlist/auto-select",
+        "/api/strategy/fusion/paper/methods",
+        "/api/strategy/fusion/paper/accounts",
+        "/api/strategy/fusion/paper/reports/daily",
+        "/api/strategy/fusion/paper/reports/daily/generate",
+        "/api/strategy/fusion/paper/reports/history",
+        "/api/strategy/fusion/paper/parity",
+    }
+    assert expected.issubset(paths)
