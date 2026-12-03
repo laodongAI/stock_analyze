@@ -486,5 +486,24 @@ def test_paper_positions_return_backend_stop_loss_risk_status(monkeypatch):
     assert position["take_profit_price"] == 105.0
     assert position["risk_message"] == "浮亏已达到策略止损阈值"
 
-
-
+def test_same_bond_can_be_open_in_distinct_strategy_versions(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    now = datetime.now(timezone.utc).isoformat()
+    for version in (1, 2):
+        fusion_live.approve_live_variant(
+            "demo", version, "bull", "baseline", "balanced",
+            {"oos": "passed"}, True, force=True,
+        )
+    first = fusion_live.open_paper_position(
+        "demo", 1, "123456", "bull", "baseline", now, 100.0, 20,
+    )
+    second = fusion_live.open_paper_position(
+        "demo", 2, "123456", "bull", "baseline", now, 100.0, 20,
+    )
+    assert first["position_id"] != second["position_id"]
+    with pytest.raises(ValueError, match="该策略版本下该转债已有"):
+        fusion_live.open_paper_position(
+            "demo", 1, "123456", "bull", "baseline", now, 100.0, 20,
+        )

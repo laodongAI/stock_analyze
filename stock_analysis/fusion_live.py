@@ -588,7 +588,7 @@ def select_approved_variant(strategy_id: str, version: int, regime: str) -> dict
 def open_paper_position(strategy_id: str, version: int, code: str, regime: str,
                         variant_key: str, occurred_at: str, price: float,
                         quantity: int, fee: float = 0.0) -> dict:
-    """按模拟成交价开仓；持仓以唯一position_id管理，不重复开同券同策略仓位。"""
+    """按模拟成交价开仓；同一策略版本同券只允许一个未平仓持仓。"""
     ensure_schema()
     price = _finite(price, "模拟成交价格", 0.01)
     fee = _finite(fee, "入场费用")
@@ -606,11 +606,12 @@ def open_paper_position(strategy_id: str, version: int, code: str, regime: str,
         raise ValueError("该市场状态下的规律组合未获批准，禁止模拟开仓")
     conn = store.connect()
     exists = conn.execute(
-        "SELECT position_id FROM fusion_paper_position WHERE strategy_id=? AND code=? AND status='open'",
-        (strategy_id, code),
+        """SELECT position_id FROM fusion_paper_position
+           WHERE strategy_id=? AND strategy_version=? AND code=? AND status='open'""",
+        (strategy_id, int(version), code),
     ).fetchone()
     if exists:
-        raise ValueError("该策略下该转债已有未平仓模拟持仓")
+        raise ValueError("该策略版本下该转债已有未平仓模拟持仓")
     position_id = uuid.uuid4().hex
     conn.execute("""INSERT INTO fusion_paper_position
       (position_id,strategy_id,strategy_version,code,market_regime,variant_key,
