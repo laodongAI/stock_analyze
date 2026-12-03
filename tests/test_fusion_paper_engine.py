@@ -671,3 +671,44 @@ def test_paper_strategy_account_rejects_buy_fill_above_available_cash(monkeypatc
             bar_volume=10000, max_participation=0.05, bar_period="1",
         )
     assert conn.execute("SELECT COUNT(*) FROM fusion_paper_fill").fetchone()[0] == 0
+
+def test_unified_preflight_fails_closed_for_entry_but_allows_monitor_mode(monkeypatch):
+    conn = _install_memory_db(monkeypatch)
+    from stock_analysis import paper_methods, paper_watchlist
+    paper_methods.ensure_schema()
+    monkeypatch.setattr(paper_watchlist, "list_watchlist",
+                        lambda: {"configured": False, "codes": []})
+    monkeypatch.setattr(paper_methods, "list_methods",
+                        lambda: {"methods": [], "enabled_count": 0})
+    monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_spot",
+                        lambda: pd.DataFrame({"code": ["123456"]}))
+    gate = {"available": True, "buy_environment": False, "risk_off": True,
+            "reason": "创业板指数15分钟MACD绿区"}
+    result = fusion_paper_engine.get_paper_preflight(gate)
+
+    assert result["engine_can_run"] is True
+    assert result["entry_allowed"] is False
+    assert result["mode"] == "position_monitor_only"
+    assert result["blocking_reasons"]
+    assert {item["key"] for item in result["checks"]} >= {
+        "watchlist_configured", "watchlist_market_pool",
+        "approved_enabled_strategy", "growth_index_entry_gate",
+    }
+    assert conn.execute("SELECT 1").fetchone()[0] == 1
+
+
+def test_unified_preflight_fails_closed_when_backend_preflight_raises(monkeypatch):
+    _install_memory_db(monkeypatch)
+    from stock_analysis import paper_watchlist
+    monkeypatch.setattr(paper_watchlist, "list_watchlist",
+                        lambda: (_ for _ in ()).throw(RuntimeError("watchlist database unavailable")))
+    result = fusion_paper_engine.get_paper_preflight({
+        "available": True, "buy_environment": True, "risk_off": False,
+    })
+
+    assert result["engine_can_run"] is False
+    assert result["entry_allowed"] is False
+    assert result["mode"] == "position_monitor_only"
+    assert any(item["key"] == "preflight_data_integrity" and not item["passed"]
+               for item in result["checks"])
+
