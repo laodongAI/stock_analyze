@@ -1010,6 +1010,28 @@ def list_fusion_strategies(limit: int = 100) -> list[dict]:
     return result
 
 
+def list_fusion_strategy_versions(limit: int = 500) -> list[dict]:
+    """列出策略的全部不可变版本，供历史回归明确选择历史版本。"""
+    import json as _json
+    rows = _conn().execute(
+        """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
+           FROM fusion_strategy_version ORDER BY created_at DESC,strategy_id,version DESC
+           LIMIT ?""",
+        (max(1, min(int(limit), 2000)),),
+    ).fetchall()
+    result = []
+    for row in rows:
+        try:
+            result.append({
+                "strategy_id": row[0], "version": row[1], "name": row[2],
+                "description": row[3], "config": _json.loads(row[4]),
+                "execution": _json.loads(row[5]), "updated_at": row[6],
+            })
+        except (TypeError, ValueError):
+            log.warning("融合策略版本JSON损坏 strategy_id=%s version=%s", row[0], row[1])
+    return result
+
+
 def get_fusion_strategy(strategy_id: str, version: int | None = None) -> dict | None:
     """读取指定版本；version为空时读取最新版本。"""
     import json as _json
