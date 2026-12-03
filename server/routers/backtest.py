@@ -2024,9 +2024,13 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         if not definition.get("config"):
             return err("策略配置为空，无法执行统一回归")
         execution = definition.get("execution") or {}
+        risk = definition.get("risk") or {}
         max_position_quantity = int(execution.get("paper_quantity") or 0)
         if max_position_quantity < 50:
             return err("该策略未配置有效的分批模拟仓位上限paper_quantity（至少50张）")
+        stop_loss_pct = execution.get("stop_loss_pct", risk.get("stop_loss_pct"))
+        if stop_loss_pct is None:
+            return err("该策略未配置止损比例，无法按实盘相同的单笔风险预算进行历史回归")
         result = run_intraday_regression(
             bond_1m, stock_1m=stock_1m, market_5m=market_5m,
             market_15m=market_15m,
@@ -2038,6 +2042,11 @@ def run_shared_strategy_regression(body: dict = Body(...)):
             min_commission=float(body.get("min_commission", BOND_COST.min_commission)),
             slippage=float(body.get("slippage", BOND_COST.slippage)),
             lot_size=10, max_participation=float(body.get("max_participation", 0.05)),
+            stop_loss_pct=float(stop_loss_pct),
+            max_single_position_ratio=float(body.get("max_single_position_ratio", 0.5)),
+            max_total_exposure=float(body.get("max_total_exposure", 0.5)),
+            max_daily_loss_ratio=float(body.get("max_daily_loss_ratio", 0.03)),
+            max_trade_risk_ratio=float(body.get("max_trade_risk_ratio", 0.02)),
             step_minutes=int(body.get("step_minutes", 5)),
         )
         result["strategy"] = {
