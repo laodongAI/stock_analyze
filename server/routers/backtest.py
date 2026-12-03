@@ -1745,12 +1745,22 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
                  AND occurred_at>=? AND occurred_at<=? ORDER BY occurred_at""",
             (strategy_id, version, code, start_utc, end_utc),
         ).fetchall()
-        live_signal_times = {utc_stamp(row[0]) for row in live_signal_rows}
-        historical_buy_signals = {
-            utc_stamp(item["signal_at"]) for item in result.get("signal_records", [])
-            if item.get("action") == "BUY"
+        live_signal_keys = set()
+        for occurred_at, payload_json in live_signal_rows:
+            try:
+                payload = json.loads(payload_json or "{}")
+            except (TypeError, ValueError):
+                payload = {}
+            decision = payload.get("decision") or {}
+            action = (decision.get("behavior") or {}).get("action") or decision.get("action")
+            if action in ("BUY", "SELL"):
+                live_signal_keys.add((action, utc_stamp(occurred_at)))
+        historical_signal_keys = {
+            (item.get("action"), utc_stamp(item["signal_at"]))
+            for item in result.get("signal_records", [])
+            if item.get("action") in ("BUY", "SELL") and item.get("signal_at")
         }
-        matched_signals = sorted(live_signal_times & historical_buy_signals)
+        matched_signals = sorted(live_signal_keys & historical_signal_keys)
         has_live_samples = bool(live_fills or live_signal_rows)
         fill_parity = (
             len(matched) == len(historical_fills) == len(live_fills)
@@ -1758,8 +1768,9 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
             and all(item["quantity_equal"] and abs(item["price_diff"]) < 1e-6
                     and abs(item["fee_diff"]) < 0.01 for item in matched)
         )
+        signal_parity = live_signal_keys == historical_signal_keys
         status = "no_live_samples" if not has_live_samples else (
-            "matched" if fill_parity and live_signal_times == historical_buy_signals
+            "matched" if fill_parity and signal_parity
             and abs(live_realized - historical_realized) < 0.01 else "divergent"
         )
         return {
@@ -1767,18 +1778,19 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
             "strategy_version": version, "code": code,
             "data_range": result["data_range"],
             "live": {
-                "signal_count": len(live_signal_rows), "fill_count": len(live_fills),
+                "signal_count": len(live_signal_keys), "fill_count": len(live_fills),
                 "filled_quantity": live_quantity, "fees": round(live_fees, 4),
                 "realized_pnl": round(live_realized, 4), "closed_exit_events": int(live_exit[1]),
             },
             "historical": {
-                "signal_count": len(historical_buy_signals), "fill_count": len(historical_fills),
+                "signal_count": len(historical_signal_keys), "fill_count": len(historical_fills),
                 "filled_quantity": historical_quantity, "fees": round(historical_fees, 4),
                 "realized_pnl": round(historical_realized, 4),
                 "final_equity": result["metrics"].get("final_equity"),
             },
             "comparison": {
                 "matched_signal_count": len(matched_signals),
+                "signal_parity": signal_parity,
                 "matched_fill_count": len(matched),
                 "unmatched_historical_fill_count": len(unmatched_historical),
                 "unmatched_live_fill_count": len(unmatched_live),
