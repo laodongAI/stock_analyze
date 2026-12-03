@@ -967,7 +967,9 @@ def strategy_fusion_research_compare(body: dict = Body(default={})):
                 failures.append({"strategy_id": strategy_id,
                                  "reason": portfolio.get("error") if isinstance(portfolio, dict) else "组合回归未返回指标"})
                 continue
-            metrics = portfolio["metrics"]
+            metrics = dict(portfolio["metrics"])
+            metrics["closed_trades"] = int(metrics.get("trades") or 0)
+            metrics["account_initial_cash"] = cash
             runs.append({
                 "strategy_id": strategy_id, "strategy_version": int(version["version"]),
                 "strategy_name": preset["name"],
