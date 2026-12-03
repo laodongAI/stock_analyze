@@ -427,3 +427,22 @@ def test_strategy_validation_paper_routes_registered():
         "/api/strategy/fusion/paper/parity",
     }
     assert expected.issubset(paths)
+
+
+
+def test_paper_workspace_api_contract_shapes():
+    """真实FastAPI路由联调：监控池、操盘手法、账户和日报接口均返回结构化响应。"""
+    h = _auth()
+    for path in (
+        "/api/strategy/fusion/paper/watchlist",
+        "/api/strategy/fusion/paper/methods",
+        "/api/strategy/fusion/paper/accounts",
+        "/api/strategy/fusion/paper/reports/daily",
+        "/api/strategy/fusion/paper/reports/history?limit=5",
+    ):
+        response = client.get(path, headers=h)
+        assert response.status_code == 200, (path, response.text)
+        assert isinstance(response.json(), dict)
+    selected = client.post("/api/strategy/fusion/paper/watchlist/auto-select", json={}, headers=h)
+    assert selected.status_code == 200
+    assert "selected" in selected.json() and "candidates" in selected.json()
