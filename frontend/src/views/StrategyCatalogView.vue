@@ -1,0 +1,168 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
+import { fetchStrategyCatalog, type StrategyCatalogItem, type StrategyCategory } from "@/api/strategyCatalog";
+import StrategyCatalogFilters from "@/components/strategy-catalog/StrategyCatalogFilters.vue";
+import StrategyCatalogDetail from "@/components/strategy-catalog/StrategyCatalogDetail.vue";
+
+const category = ref<StrategyCategory>("all");
+const keyword = ref("");
+const items = ref<StrategyCatalogItem[]>([]);
+const selectedId = ref("");
+const loading = ref(false);
+const loadError = ref("");
+const contractVersion = ref<number | null>(null);
+const writable = ref(false);
+const note = ref("");
+const categoryCounts = ref<Record<string, number>>({});
+let requestSequence = 0;
+
+const filteredItems = computed(() => {
+  const query = keyword.value.trim().toLocaleLowerCase();
+  if (!query) return items.value;
+  return items.value.filter(item =>
+    [item.name, item.strategy_id, item.description, item.strategy_type, item.source]
+      .some(value => String(value ?? "").toLocaleLowerCase().includes(query)));
+});
+const selected = computed(() => filteredItems.value.find(item =>
+  item.strategy_id === selectedId.value && item.version ===
+  (items.value.find(candidate => candidate.strategy_id === selectedId.value)?.version ?? -1)) ?? null);
+
+async function load() {
+  const sequence = ++requestSequence;
+  loading.value = true;
+  loadError.value = "";
+  try {
+    const result = await fetchStrategyCatalog(category.value);
+    if (sequence !== requestSequence) return;
+    items.value = result.items;
+    contractVersion.value = result.contract_version;
+    writable.value = result.writable;
+    note.value = result.note || "";
+    categoryCounts.value = result.categories || {};
+    if (!items.value.some(item => item.strategy_id === selectedId.value)) {
+      selectedId.value = items.value[0]?.strategy_id || "";
+    }
+  } catch (error) {
+    if (sequence !== requestSequence) return;
+    loadError.value = error instanceof Error ? error.message : String(error);
+    items.value = [];
+    selectedId.value = "";
+  } finally {
+    if (sequence === requestSequence) loading.value = false;
+  }
+}
+watch(category, () => { void load(); });
+onMounted(() => { void load(); });
+
+function capabilityText(item: StrategyCatalogItem): string {
+  const caps = item.capabilities || {};
+  const names = [];
+  if (caps.backtest) names.push("回测");
+  if (caps.event_study) names.push("事件研究");
+  if (caps.paper) names.push("模拟");
+  return names.length ? names.join(" / ") : "仅定义/研究";
+}
+function selectItem(item: StrategyCatalogItem) { selectedId.value = item.strategy_id; }
+function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，编辑和审批能力尚未开放"); }
+</script>
+
+<template>
+  <div class="strategy-center">
+    <div class="page-head">
+      <div>
+        <h2>策略中心</h2>
+        <p>统一浏览选股、交易与融合策略资产；策略定义、历史研究和实时运行分别管理。</p>
+      </div>
+      <div class="head-state">
+        <el-tag type="info" effect="plain">只读目录</el-tag>
+        <el-tag v-if="contractVersion !== null" effect="plain">契约 v{{ contractVersion }}</el-tag>
+      </div>
+    </div>
+
+    <el-alert v-if="note" :title="note" type="info" :closable="false" show-icon />
+    <div class="summary-strip">
+      <div><span>当前分类结果</span><strong>{{ filteredItems.length }}</strong></div>
+      <div><span>研究策略</span><strong>{{ categoryCounts.research ?? 0 }}</strong></div>
+      <div><span>融合策略</span><strong>{{ categoryCounts.fusion ?? 0 }}</strong></div>
+      <div><span>可写入</span><strong>{{ writable ? "是" : "否" }}</strong></div>
+    </div>
+
+    <StrategyCatalogFilters v-model:category="category" v-model:keyword="keyword"
+      :counts="categoryCounts" :total="items.length" @refresh="load" />
+
+    <el-alert v-if="loadError" class="load-error" type="error" :closable="false"
+      :title="'策略目录加载失败：' + loadError">
+      <template #default><el-button size="small" @click="load">重试</el-button></template>
+    </el-alert>
+
+    <div v-loading="loading" class="catalog-layout">
+      <el-card shadow="never" class="list-card">
+        <template #header>
+          <div class="list-head"><strong>策略列表</strong><span>{{ filteredItems.length }} 项</span></div>
+        </template>
+        <el-empty v-if="!loading && !loadError && filteredItems.length === 0"
+          description="没有符合条件的策略" :image-size="80" />
+        <button v-for="item in filteredItems" :key="item.strategy_id + ':' + item.version"
+          type="button" class="strategy-row" :class="{ active: selectedId === item.strategy_id }"
+          @click="selectItem(item)">
+          <div class="row-top">
+            <strong>{{ item.name }}</strong>
+            <el-tag size="small" effect="plain">{{ item.category === "fusion" ? "融合" : "研究" }}</el-tag>
+          </div>
+          <div class="row-meta">
+            <code>{{ item.strategy_id }}</code>
+            <span>v{{ item.version }}</span>
+            <span>{{ item.timeframe || "周期未指定" }}</span>
+          </div>
+          <p>{{ item.description || "暂无描述" }}</p>
+          <div class="row-bottom">
+            <span>{{ item.strategy_type }}</span>
+            <span>{{ capabilityText(item) }}</span>
+          </div>
+        </button>
+      </el-card>
+
+      <StrategyCatalogDetail :item="selected" />
+    </div>
+
+    <div class="footer-actions">
+      <span>目录数据来自后端实时接口；此页面不会创建、修改、审批或启动策略。</span>
+      <el-button text @click="notifyReadOnly">为什么只读？</el-button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.strategy-center { display:flex; flex-direction:column; gap:14px; padding-bottom:24px; min-width:0; }
+.page-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; }
+.page-head h2 { margin:0 0 5px; font-size:18px; color:var(--el-text-color-primary); }
+.page-head p { margin:0; color:var(--el-text-color-secondary); font-size:12px; line-height:1.6; }
+.head-state { display:flex; gap:8px; }
+.summary-strip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.summary-strip > div { border:1px solid var(--el-border-color); border-radius:8px; padding:10px 12px;
+  display:flex; justify-content:space-between; align-items:center; background:var(--el-bg-color); }
+.summary-strip span { color:var(--el-text-color-secondary); font-size:12px; }
+.summary-strip strong { color:var(--el-text-color-primary); font-size:17px; }
+.catalog-layout { display:grid; grid-template-columns:minmax(340px,0.95fr) minmax(420px,1.25fr); gap:14px; align-items:start; min-width:0; }
+.list-card { min-width:0; }
+.list-head { display:flex; justify-content:space-between; align-items:center; }
+.list-head span { color:var(--el-text-color-secondary); font-size:12px; }
+.strategy-row { display:block; width:100%; padding:11px 10px; text-align:left; border:0;
+  border-bottom:1px solid var(--el-border-color-lighter); background:transparent; cursor:pointer; color:inherit; }
+.strategy-row:hover,.strategy-row.active { background:var(--el-fill-color-light); }
+.strategy-row.active { box-shadow:inset 3px 0 var(--el-color-primary); }
+.row-top,.row-meta,.row-bottom { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.row-top { justify-content:space-between; }
+.row-top strong { color:var(--el-text-color-primary); font-size:13px; }
+.row-meta { margin-top:6px; color:var(--el-text-color-secondary); font-size:11px; }
+.row-meta code { overflow-wrap:anywhere; }
+.strategy-row p { margin:7px 0; color:var(--el-text-color-regular); font-size:12px; line-height:1.5;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.row-bottom { justify-content:space-between; color:var(--el-text-color-secondary); font-size:11px; }
+.load-error { margin-top:-4px; }
+.footer-actions { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;
+  color:var(--el-text-color-secondary); font-size:11px; }
+@media(max-width:1050px) { .catalog-layout { grid-template-columns:1fr; } }
+@media(max-width:600px) { .summary-strip { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+</style>
