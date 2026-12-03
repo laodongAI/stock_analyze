@@ -179,6 +179,7 @@ async function savePaperMethods() {
         max_single_position_ratio: Number(item.max_single_position_ratio || 0.5),
         max_total_exposure: Number(item.max_total_exposure || 0.5),
         max_daily_loss_ratio: Number(item.max_daily_loss_ratio || 0.03),
+        max_trade_risk_ratio: Number(item.max_trade_risk_ratio || 0.02),
       })),
     });
     paperMethods.value = result?.methods || paperMethods.value;
@@ -415,7 +416,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         </div>
       </template>
       <el-alert type="info" :closable="false" show-icon
-        title="操盘手法对应一个已批准的融合策略版本；版本内的买卖原子规则由策略配置组合。每个版本独立计算资金、持仓和收益，运行中禁止修改账户初始资金与启用状态。" />
+        title="操盘手法对应一个已批准的融合策略版本；版本内买卖原子规则由策略配置组合。可独立设置单券/总仓位、单日亏损和单笔风险预算；单笔风险上限不得超过账户权益2%。运行中禁止修改账户初始资金与启用状态。" />
       <el-table v-if="paperMethods.length" :data="paperMethods" size="small" stripe>
         <el-table-column label="启用" width="75">
           <template #default="{ row }"><el-switch v-model="row.enabled" :disabled="engine?.running || !row.config_ready" /></template>
@@ -440,7 +441,22 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-table-column label="止损比例" width="95" align="right">
           <template #default="{ row }">{{ row.stop_loss_pct == null ? "-" : (Number(row.stop_loss_pct) * 100).toFixed(1) + "%" }}</template>
         </el-table-column>
-        <el-table-column label="单笔风险" width="85" align="right">2%</el-table-column>
+        <el-table-column label="单券仓位上限" width="145" align="right">
+          <template #default="{ row }"><el-input-number v-model="row.max_single_position_ratio" size="small"
+            :min="0.05" :max="1" :step="0.05" :precision="2" :disabled="engine?.running" /></template>
+        </el-table-column>
+        <el-table-column label="总仓位上限" width="135" align="right">
+          <template #default="{ row }"><el-input-number v-model="row.max_total_exposure" size="small"
+            :min="0.05" :max="1" :step="0.05" :precision="2" :disabled="engine?.running" /></template>
+        </el-table-column>
+        <el-table-column label="单日亏损保护" width="145" align="right">
+          <template #default="{ row }"><el-input-number v-model="row.max_daily_loss_ratio" size="small"
+            :min="0.005" :max="0.1" :step="0.005" :precision="3" :disabled="engine?.running" /></template>
+        </el-table-column>
+        <el-table-column label="单笔风险上限" width="145" align="right">
+          <template #default="{ row }"><el-input-number v-model="row.max_trade_risk_ratio" size="small"
+            :min="0.001" :max="0.02" :step="0.001" :precision="3" :disabled="engine?.running" /></template>
+        </el-table-column>
         <el-table-column label="账户状态" width="105">
           <template #default="{ row }"><el-tag size="small" :type="row.config_ready ? (row.enabled ? 'success' : 'info') : 'danger'">{{ row.config_ready ? (row.enabled ? "已启用" : "未启用") : "止损/仓位配置不完整" }}</el-tag></template>
         </el-table-column>
