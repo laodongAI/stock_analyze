@@ -73,5 +73,9 @@ function fmt(value: unknown, digits = 2) {
 </template>
 
 <style scoped>
+.card-title, .head-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.hint { color:var(--el-text-color-secondary); font-size:12px; }
+.up { color:var(--el-color-danger); }
+.down { color:var(--el-color-success); }
 .method-config-card { min-width:0; }
 </style>
