@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { fetchStrategyCatalog, type StrategyCatalogItem, type StrategyCategory } from "@/api/strategyCatalog";
 import StrategyCatalogFilters from "@/components/strategy-catalog/StrategyCatalogFilters.vue";
@@ -19,10 +19,12 @@ let requestSequence = 0;
 
 const filteredItems = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase();
-  if (!query) return items.value;
-  return items.value.filter(item =>
-    [item.name, item.strategy_id, item.description, item.strategy_type, item.source]
-      .some(value => String(value ?? "").toLocaleLowerCase().includes(query)));
+  return items.value.filter(item => {
+    const categoryMatches = category.value === "all" || item.category === category.value;
+    const queryMatches = !query || [item.name, item.strategy_id, item.description, item.strategy_type, item.source]
+      .some(value => String(value ?? "").toLocaleLowerCase().includes(query));
+    return categoryMatches && queryMatches;
+  });
 });
 const selected = computed(() => filteredItems.value.find(item =>
   item.strategy_id === selectedId.value && item.version ===
@@ -33,7 +35,7 @@ async function load() {
   loading.value = true;
   loadError.value = "";
   try {
-    const result = await fetchStrategyCatalog(category.value);
+    const result = await fetchStrategyCatalog("all");
     if (sequence !== requestSequence) return;
     items.value = result.items;
     contractVersion.value = result.contract_version;
@@ -52,7 +54,6 @@ async function load() {
     if (sequence === requestSequence) loading.value = false;
   }
 }
-watch(category, () => { void load(); });
 onMounted(() => { void load(); });
 
 function capabilityText(item: StrategyCatalogItem): string {
