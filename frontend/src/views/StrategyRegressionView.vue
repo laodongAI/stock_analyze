@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { apiGet } from "@/api/http";
+import { apiGet, apiPost } from "@/api/http";
 import StrategyRegressionPanel from "@/components/strategy/StrategyRegressionPanel.vue";
 
 const strategies = ref<any[]>([]);
@@ -11,6 +11,8 @@ const loadError = ref("");
 
 async function loadWorkspace() {
   loading.value = true;
+  try { await apiPost<any>("/api/strategy/fusion/research-presets/ensure", {}); }
+  catch (error) { ElMessage.warning("内置策略模板初始化失败：" + ((error as Error).message || "未知错误")); }
   const results = await Promise.allSettled([
     apiGet<any>("/api/strategy/fusion/definitions/versions?limit=1000"),
     apiGet<any>("/api/bonds?page=1&page_size=600"),
@@ -42,7 +44,7 @@ onMounted(() => { void loadWorkspace(); });
     <header class="page-header">
       <div>
         <h2>历史策略回归</h2>
-        <p>用历史行情检验策略是否有效，重点观察收益、回撤、交易质量和每笔决策依据。</p>
+        <p>系统内置5套可转债研究策略，自动初始化并固定策略ID/版本；逐一回归比较收益、回撤、交易质量和决策依据。</p>
       </div>
       <el-button :loading="loading" @click="loadWorkspace">刷新策略版本与标的</el-button>
     </header>
@@ -70,7 +72,7 @@ onMounted(() => { void loadWorkspace(); });
         <div><b>样本外验证</b><span>本页是单次历史回归；正式评估还必须通过滚动样本外、成本压力和市场状态验证。</span></div>
       </div>
       <el-alert type="warning" :closable="false" show-icon
-        title="当前接口按单只转债回归。多债组合、滚动样本外和完整成交约束对照仍在后续统一改造中；单次回归结果不能作为策略上线依据。" />
+        title="内置策略模板只负责提供可复现的研究起点，不代表已经证明盈利。每套策略必须在相同标的、区间、资金、费用和成交规则下对照；通过样本外和人工审批后才可进入自动模拟。" />
     </el-card>
   </div>
 </template>
