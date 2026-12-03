@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -286,7 +287,7 @@ def evaluate_entry_capacity(
 def list_accounts() -> dict[str, Any]:
     methods = list_methods()["methods"]
     conn = store.connect()
-    now_local = datetime.now().astimezone().replace(tzinfo=None)
+    now_local = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
     accounts = []
     for method in methods:
         sid, version = method["strategy_id"], method["strategy_version"]
@@ -320,7 +321,7 @@ def list_accounts() -> dict[str, Any]:
                 latest = quote.iloc[-1]
                 stamp = pd.Timestamp(latest["datetime"])
                 if stamp.tzinfo is not None:
-                    stamp = stamp.tz_convert(datetime.now().astimezone().tzinfo).tz_localize(None)
+                    stamp = stamp.tz_convert(ZoneInfo("Asia/Shanghai")).tz_localize(None)
                 last_price = float(latest["close"])
                 quote_at = stamp.isoformat()
                 stale = (now_local - stamp.to_pydatetime()).total_seconds() > 1800
