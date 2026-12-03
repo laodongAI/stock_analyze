@@ -102,6 +102,15 @@ def test_scanner_fails_closed_when_previous_completed_index_day_is_missing(monke
     # test_fusion_paper_growth_index_gate.py 覆盖）。
     monkeypatch.setattr(fusion_paper_engine, "growth_index_market_gate",
                         lambda **kwargs: {"available": True, "buy_environment": True, "risk_off": False})
+    monkeypatch.setattr(fusion_live.store, "get_fusion_strategy", lambda sid, ver: {
+        "strategy_id": sid, "version": ver,
+        "execution": {"paper_quantity": 100, "stop_loss_pct": 0.02},
+    })
+    from stock_analysis import paper_methods
+    paper_methods.save_methods([{
+        "strategy_id": "scanner-demo", "strategy_version": 3,
+        "enabled": True, "initial_cash": 100000, "max_position_quantity": 100,
+    }])
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_index_daily",
                         lambda code: pd.DataFrame())
     result = fusion_paper_engine.scan_approved_signals_once(datetime.now())
