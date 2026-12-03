@@ -27,6 +27,16 @@ def ensure_schema() -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_paper_watchlist_snapshot_code
             ON paper_monitor_watchlist_snapshot(code,run_id)
+        ;
+        CREATE TABLE IF NOT EXISTS paper_monitor_watchlist_candidate (
+            run_id TEXT NOT NULL, code TEXT NOT NULL, selected INTEGER NOT NULL DEFAULT 0,
+            rank_order INTEGER, score REAL, reason TEXT NOT NULL DEFAULT '',
+            snapshot_json TEXT NOT NULL,
+            PRIMARY KEY(run_id,code),
+            FOREIGN KEY(run_id) REFERENCES paper_monitor_watchlist_run(run_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_paper_watchlist_candidate_code
+            ON paper_monitor_watchlist_candidate(code,run_id);
     """)
     conn.commit()
 
@@ -131,6 +141,33 @@ def replace_watchlist(
               json.dumps(by_code.get(code, {"code": code}), ensure_ascii=False, default=str))
              for index, code in enumerate(normalized)],
         )
+        candidate_rows = []
+        for item in (items or []):
+            if not isinstance(item, dict):
+                continue
+            candidate_code = str(item.get("code") or "").strip()
+            if not candidate_code or len(candidate_code) != 6 or not candidate_code.isdigit():
+                continue
+            selected = int(candidate_code in set(normalized))
+            reasons = item.get("reasons") or item.get("reason") or []
+            if isinstance(reasons, str):
+                reason_text = reasons
+            else:
+                reason_text = "；".join(str(reason) for reason in reasons)
+            candidate_rows.append((
+                run_id, candidate_code, selected,
+                int(item.get("rank_order") or item.get("rank") or 0) or None,
+                float(item["score"]) if item.get("score") is not None else None,
+                reason_text,
+                json.dumps(item, ensure_ascii=False, default=str),
+            ))
+        if candidate_rows:
+            conn.executemany(
+                """INSERT OR REPLACE INTO paper_monitor_watchlist_candidate
+                   (run_id,code,selected,rank_order,score,reason,snapshot_json)
+                   VALUES(?,?,?,?,?,?,?)""",
+                candidate_rows,
+            )
         conn.commit()
     except Exception:
         conn.rollback()
