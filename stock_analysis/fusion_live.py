@@ -859,6 +859,9 @@ def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
         signal_ts = signal_ts.replace(tzinfo=timezone.utc)
     if expiry_ts.tzinfo is None:
         expiry_ts = expiry_ts.replace(tzinfo=timezone.utc)
+    # 数据库存储统一UTC ISO字符串，确保SQLite字典序过期比较与真实时间一致。
+    signal_ts = signal_ts.astimezone(timezone.utc)
+    expiry_ts = expiry_ts.astimezone(timezone.utc)
     if expiry_ts <= signal_ts:
         raise ValueError("委托失效时间必须晚于信号时间")
     approval = select_approved_variant(strategy_id, version, regime)
