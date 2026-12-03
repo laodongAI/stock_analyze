@@ -79,10 +79,10 @@ const startupChecks = computed(() => {
       blocking: false, reason: "存在失效或行情池未覆盖代码时自动开仓关闭" },
     { label: "至少启用一个已批准操盘手法", passed: paperMethods.value.some(item => item.enabled && item.config_ready),
       blocking: false, reason: "未启用操盘手法时不会开新仓，但引擎仍可监控和退出已有持仓" },
-    { label: "创业板指数行情新鲜", passed: gate?.available === true,
-      blocking: false, reason: gate?.buy_environment ? "指数红区且放量，允许策略寻找买点" :
+    { label: "创业板指数行情与开仓环境", passed: gate?.available === true && gate?.buy_environment === true,
+      blocking: false, reason: gate?.buy_environment ? "指数15分钟MACD红区且量能确认，允许策略寻找买点" :
         gate?.risk_off ? "指数MACD绿区：暂停新开仓，持仓退出监控继续" :
-        gate?.reason || "指数数据不可用：暂停新开仓，持仓退出监控继续" },
+        gate?.reason || "指数行情或开仓环境未确认：暂停新开仓，持仓退出监控继续" },
     { label: "引擎无运行错误", passed: !engine.value?.last_error,
       blocking: true, reason: engine.value?.last_error || "引擎状态正常" },
   ];
