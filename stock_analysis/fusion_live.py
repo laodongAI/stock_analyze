@@ -675,6 +675,43 @@ def close_paper_position(position_id: str, occurred_at: str, price: float,
             "exit_price": round(average_exit_price, 6), "quantity": quantity}
 
 
+def expire_pending_paper_orders(now: datetime | None = None) -> dict:
+    """统一过期未完成委托并追加过期事件；已成交部分仍保留。"""
+    ensure_schema()
+    stamp = now or datetime.now(timezone.utc)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    stamp_text = stamp.astimezone(timezone.utc).isoformat()
+    conn = store.connect()
+    expired = conn.execute(
+        """SELECT order_id,requested_quantity,filled_quantity
+           FROM fusion_paper_order WHERE status='pending' AND expires_at<?""",
+        (stamp_text,),
+    ).fetchall()
+    changed = 0
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for row in expired:
+            order_id, requested, filled = str(row[0]), int(row[1]), int(row[2])
+            cur = conn.execute(
+                """UPDATE fusion_paper_order SET status='expired',updated_at=?
+                   WHERE order_id=? AND status='pending'""",
+                (stamp_text, order_id),
+            )
+            if cur.rowcount:
+                _record_paper_order_event(
+                    conn, order_id, "expired", stamp_text, "expired",
+                    requested, filled, "模拟委托超过有效期",
+                    {"expired_remaining_quantity": max(0, requested-filled)},
+                )
+                changed += 1
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"expired_count": changed}
+
+
 def cancel_paper_order(order_id: str, reason: str = "用户取消模拟委托") -> dict:
     """取消尚未结束的策略模拟委托；已成交部分保留为持仓，不回滚历史成交。"""
     ensure_schema()
