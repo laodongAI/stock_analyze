@@ -199,5 +199,9 @@ def test_watchlist_review_compares_selected_and_rejected_candidates(monkeypatch,
     assert rejected["selected"] is False
     assert rejected["reason"] == "low score"
     assert rejected["return_240m_pct"] is not None
+    bounded = paper_watchlist.review_watchlist_run(run_id, candidate_limit=10)
+    assert bounded["candidate_count"] == 11
+    assert bounded["review_sample_count"] == 10
+    assert bounded["candidate_review_limit"] == 10
 
 
