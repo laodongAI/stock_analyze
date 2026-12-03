@@ -414,7 +414,8 @@ async function toggleEngine() {
 function eventLabel(type: string) {
   const labels: Record<string, string> = {
     signal: "策略信号", entry: "模拟买入", open: "开仓", fill: "成交",
-    exit: "模拟卖出", no_fill: "未成交", risk_reject: "风控拒绝", stop_loss: "止损信号",
+    exit: "模拟卖出", no_fill: "未成交", risk_reject: "风控拒绝",
+    risk_warning: "持仓风险预警", stop_loss: "止损信号",
   };
   return labels[type] || type || "-";
 }
