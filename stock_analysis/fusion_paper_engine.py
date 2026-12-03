@@ -670,15 +670,19 @@ def monitor_paper_exits_once(now: datetime | None = None) -> dict:
     conn = store.connect()
     positions = conn.execute(
         """SELECT position_id,strategy_id,strategy_version,code,market_regime,
-                  variant_key,entry_price,quantity,entry_at
+                  variant_key,entry_price,quantity,exit_quantity,entry_at
            FROM fusion_paper_position WHERE status='open' ORDER BY entry_at"""
     ).fetchall()
     stats = {"positions_checked":0,"exit_signals":0,"orders_created":0,
              "orders_reused":0,"risk_warnings":0,"skipped":0}
     for pos in positions:
         (position_id,strategy_id,version,code,regime,variant_key,
-         entry_price,quantity,entry_at) = pos
+         entry_price,total_quantity,exit_quantity,entry_at) = pos
+        quantity = max(0, int(total_quantity)-int(exit_quantity or 0))
         stats["positions_checked"] += 1
+        if quantity < 10:
+            stats["skipped"] += 1
+            continue
         try:
             definition = store.get_fusion_strategy(strategy_id,int(version))
             if not definition:
