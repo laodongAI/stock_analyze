@@ -38,6 +38,7 @@ const paperAccounts = ref<any[]>([]);
 const bondOptions = ref<any[]>([]);
 const watchlistCodes = ref<string[]>([]);
 const watchlistConfigured = ref(false);
+const watchlistSnapshot = ref<any>(null);
 const selectionResult = ref<any>(null);
 const selectingWatchlist = ref(false);
 const workspaceTab = ref("auto");
@@ -122,7 +123,11 @@ async function load() {
   else errors.push("手动模拟委托");
   if (results[6].status === "fulfilled") manualFills.value = results[6].value?.fills || [];
   else errors.push("手动模拟成交");
-  if (results[7].status === "fulfilled") { watchlistCodes.value = results[7].value?.codes || []; watchlistConfigured.value = Boolean(results[7].value?.configured); }
+  if (results[7].status === "fulfilled") {
+    watchlistCodes.value = results[7].value?.codes || [];
+    watchlistConfigured.value = Boolean(results[7].value?.configured);
+    watchlistSnapshot.value = results[7].value?.latest_snapshot || null;
+  }
   else errors.push("10只监控池");
   if (results[8].status === "fulfilled") dailyReport.value = results[8].value;
   else errors.push("每日收益报告");
@@ -211,7 +216,15 @@ async function saveWatchlist() {
   if (actionLoading.value) return;
   actionLoading.value = true;
   try {
-    const result: any = await apiPut("/api/strategy/fusion/paper/watchlist", { codes: watchlistCodes.value });
+    const selectedSet = new Set(watchlistCodes.value);
+    const snapshotItems = (selectionResult.value?.candidates || [])
+      .filter((item: any) => selectedSet.has(String(item.code)));
+    const result: any = await apiPut("/api/strategy/fusion/paper/watchlist", {
+      codes: watchlistCodes.value,
+      items: snapshotItems,
+      rule_version: selectionResult.value?.rule_version || "manual_watchlist_v1",
+      as_of: selectionResult.value?.as_of || new Date().toISOString(),
+    });
     watchlistCodes.value = result?.codes || watchlistCodes.value;
     watchlistConfigured.value = Boolean(result?.configured);
     ElMessage.success("10只可转债监控池已保存；自动扫描将只覆盖这些标的");
@@ -400,6 +413,12 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-button v-if="selectionResult.selected?.length === 10" type="primary" plain size="small"
           :disabled="engine?.running" @click="watchlistCodes = selectionResult.selected.map(String)">采用这10只推荐标的</el-button>
         <div class="hint">候选 {{ selectionResult.candidate_count || 0 }} 只 · 排除 {{ selectionResult.excluded_count || 0 }} 只 · 规则 {{ selectionResult.rule_version || "-" }}</div>
+      </div>
+      <div v-if="watchlistSnapshot" class="hint">
+        最近保存快照：{{ watchlistSnapshot.as_of || watchlistSnapshot.created_at }} ·
+        规则 {{ watchlistSnapshot.rule_version || "手动配置" }} ·
+        {{ watchlistSnapshot.selected_count }}/10 只 ·
+        快照编号 {{ String(watchlistSnapshot.run_id || "").slice(0, 12) }}
       </div>
       <div class="hint">保存后，自动策略扫描只扫描这10只转债；未配置或所选债券不在有效行情池时，自动开仓扫描将保持关闭。调整监控池前建议先停止模拟引擎。</div>
     </el-card>
