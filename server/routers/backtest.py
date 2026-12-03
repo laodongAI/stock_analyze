@@ -797,6 +797,29 @@ def strategy_definition_lifecycle_events(strategy_id: str, version: int):
         return err(str(exc))
 
 
+@bp.get("/api/strategy/definitions/{strategy_id}/versions/{version}/audit")
+def strategy_definition_lifecycle_audit(strategy_id: str, version: int):
+    """检查生命周期当前状态投影与不可变事件链的一致性。"""
+    from stock_analysis import strategy_repository
+    try:
+        return strategy_repository.audit_lifecycle_projection(strategy_id, version)
+    except KeyError as exc:
+        return err(str(exc))
+    except ValueError as exc:
+        return err(str(exc))
+
+
+@bp.get("/api/strategy/definitions/{strategy_id}/versions/{version}/evidence")
+def strategy_definition_evidence(strategy_id: str, version: int):
+    """读取该策略版本实际登记的审批证据及其内容摘要。"""
+    from stock_analysis import strategy_repository
+    try:
+        return {"strategy_id": strategy_id, "version": version,
+                "evidence": strategy_repository.list_validation_evidence(strategy_id, version)}
+    except ValueError as exc:
+        return err(str(exc))
+
+
 @bp.get("/api/strategy/fusion/definitions")
 def strategy_fusion_definitions():
     """列出每个融合策略的最新版本。"""
