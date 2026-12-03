@@ -85,6 +85,38 @@ def test_daily_report_includes_realized_drawdown_and_execution_costs(monkeypatch
     assert report["fill_count"] == 2
 
 
+def test_daily_report_calculates_account_drawdown_from_equity_snapshots(monkeypatch):
+    connection = _memory_store(monkeypatch)
+    today = datetime.now(timezone.utc).date().isoformat()
+    connection.execute("""
+        CREATE TABLE fusion_paper_equity_snapshot (
+            snapshot_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
+            strategy_id TEXT NOT NULL, strategy_version INTEGER NOT NULL,
+            captured_at TEXT NOT NULL, initial_cash REAL NOT NULL,
+            cash_balance REAL NOT NULL, market_value REAL NOT NULL,
+            equity REAL NOT NULL, realized_pnl REAL NOT NULL,
+            unrealized_pnl REAL NOT NULL
+        )
+    """)
+    for index, equity in enumerate((100000.0, 105000.0, 95000.0)):
+        connection.execute(
+            """INSERT INTO fusion_paper_equity_snapshot
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (f"snapshot-{index}", "account-a", "equity-demo", 1,
+             today + f"T07:0{index}:00+00:00", 100000.0,
+             equity, 0.0, equity, 0.0, 0.0),
+        )
+    connection.commit()
+
+    report = paper_reports.generate_daily_report(today)
+    assert report["account_equity_return_pct"] == -5.0
+    assert report["account_max_drawdown"] == 10000.0
+    assert report["account_max_drawdown_pct"] == 9.5238
+    assert report["equity_snapshot_count"] == 3
+    assert len(report["equity_curve"]) == 3
+    assert report["equity_data_quality"] == "complete"
+
+
 def test_daily_report_requires_positive_capital_base(monkeypatch):
     _memory_store(monkeypatch)
     with __import__("pytest").raises(ValueError, match="资金基数"):
