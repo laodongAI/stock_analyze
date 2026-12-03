@@ -244,3 +244,49 @@ def test_evidence_is_bound_to_exact_strategy_version_and_kind(memory_store):
         repo.register_validation_evidence(
             "bad-kind", "trade.swing", 1, "other", "report", "r1", {"x": 1},
         )
+
+
+def test_paper_run_instance_pins_combination_and_owns_separate_account(memory_store):
+    from stock_analysis.strategy_domain import StrategyCombination
+
+    repo.create_version(_typed_version("select.run", StrategyKind.SELECTION), "选股", actor="tester")
+    repo.create_version(_typed_version("trade.run", StrategyKind.TRADING), "交易", actor="tester")
+    for strategy_id in ("select.run", "trade.run"):
+        repo.transition_lifecycle(strategy_id, 1, StrategyLifecycle.BACKTEST_VALIDATED,
+                                  "validator", "回测验证通过")
+    combo = StrategyCombination(
+        strategy_id="combo.run", name="运行组合",
+        selection_strategy_id="select.run", selection_version=1,
+        trading_strategy_id="trade.run", trading_version=1,
+        account={"initial_cash": 50000},
+    )
+    repo.create_combination_version(combo, 1, actor="tester")
+    repo.transition_lifecycle("combo.run", 1, StrategyLifecycle.RESEARCH, "researcher", "研究")
+    repo.transition_lifecycle("combo.run", 1, StrategyLifecycle.BACKTEST_VALIDATED, "validator", "组合回测")
+    repo.transition_lifecycle("combo.run", 1, StrategyLifecycle.PAPER_VALIDATING, "operator", "进入模拟验证")
+
+    first = repo.create_paper_run_instance("combo.run", 1, 100000, "tester")
+    second = repo.create_paper_run_instance("combo.run", 1, 200000, "tester")
+
+    assert first["state"] == "configured"
+    assert first["execution_connected"] is False
+    assert first["combination_version"] == 1
+    assert first["account_id"] != second["account_id"]
+    instances = repo.list_paper_run_instances("combo.run")
+    assert len(instances) == 2
+    assert {item["initial_cash"] for item in instances} == {100000, 200000}
+
+
+def test_paper_run_instance_rejects_unvalidated_combination(memory_store):
+    from stock_analysis.strategy_domain import StrategyCombination
+
+    repo.create_version(_typed_version("select.notready", StrategyKind.SELECTION), "选股", actor="tester")
+    repo.create_version(_typed_version("trade.notready", StrategyKind.TRADING), "交易", actor="tester")
+    combo = StrategyCombination(
+        strategy_id="combo.notready", name="未验证组合",
+        selection_strategy_id="select.notready", selection_version=1,
+        trading_strategy_id="trade.notready", trading_version=1,
+    )
+    repo.create_combination_version(combo, 1, actor="tester")
+    with pytest.raises(ValueError, match="模拟验证或已批准"):
+        repo.create_paper_run_instance("combo.notready", 1, 100000)
