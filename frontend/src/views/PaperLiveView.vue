@@ -19,7 +19,7 @@ type PaperOrder = { order_id: string; code: string; side: string; status: string
 type PaperEvent = {
   event_type: string; code?: string; occurred_at?: string; price?: number;
   quantity?: number; pnl?: number; reason?: string; market_regime?: string;
-  signal_score?: number;
+  signal_score?: number; payload?: any;
 };
 const router = useRouter();
 const engine = ref<any>(null);
