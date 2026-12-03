@@ -163,3 +163,41 @@ def test_replace_watchlist_persists_selection_snapshot_and_history(monkeypatch, 
     assert rows[0][0] == codes[0]
     assert rows[0][1] == 80
     assert json.loads(rows[0][2])["macd_zone_15m"] == "red"
+
+def test_watchlist_review_compares_selected_and_rejected_candidates(monkeypatch, tmp_path):
+    db_path = tmp_path / "watchlist-review.db"
+    def connect():
+        return sqlite3.connect(str(db_path))
+    monkeypatch.setattr(paper_watchlist.store, "connect", connect)
+    codes = [f"123{i:03d}" for i in range(10)]
+    items = [
+        {"code": code, "score": 90-index, "price": 110.0,
+         "selected": True, "rank_order": index+1, "reasons": ["selected"]}
+        for index, code in enumerate(codes)
+    ]
+    items.append({"code": "128001", "score": 20, "price": 110.0,
+                  "selected": False, "reasons": ["low score"]})
+    saved = paper_watchlist.replace_watchlist(
+        codes, items=items, rule_version="review_test_v1",
+        as_of="2026-12-03T10:00:00+08:00",
+    )
+    run_id = saved["latest_snapshot"]["run_id"]
+    bars = pd.DataFrame({
+        "datetime": pd.date_range("2026-12-03 10:15:00", periods=16, freq="15min"),
+        "close": [111.0 + index * 0.1 for index in range(16)],
+    })
+    monkeypatch.setattr(paper_watchlist.store, "load_minute_page",
+                        lambda *args, **kwargs: bars.copy())
+
+    review = paper_watchlist.review_watchlist_run(run_id)
+    assert review["candidate_count"] == 11
+    assert review["reviewed_count"] == 11
+    assert review["selected_average_240m_pct"] is not None
+    assert review["rejected_average_240m_pct"] is not None
+    assert review["selected_positive_ratio"] == 1.0
+    rejected = next(item for item in review["candidates"] if item["code"] == "128001")
+    assert rejected["selected"] is False
+    assert rejected["reason"] == "low score"
+    assert rejected["return_240m_pct"] is not None
+
+
