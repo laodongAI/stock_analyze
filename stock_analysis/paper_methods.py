@@ -262,11 +262,14 @@ def evaluate_entry_capacity(
     current_position_value = (float(position["last_price"]) * int(position["quantity"])
                               if position and position.get("last_price") is not None
                               else float(current_quantity) * float(price))
-    total_market_value = float(account["market_value"])
+    total_market_value = float(account["market_value"]) + float(account.get("reserved_exposure") or 0)
     total_capacity = max(0.0, equity * float(max_total_exposure) - total_market_value)
     max_total_target = int(
         (int(current_quantity) + total_capacity / float(price)) // 10
     ) * 10
+    available_cash = float(account.get("available_cash") or 0)
+    cash_capacity_quantity = int(available_cash / float(price) // 10) * 10
+    max_cash_target = int(current_quantity) + cash_capacity_quantity
     max_single_target = int(
         (equity * float(max_single_position_ratio) / float(price)) // 10
     ) * 10
@@ -274,14 +277,16 @@ def evaluate_entry_capacity(
         (equity * float(max_trade_risk_ratio) / (float(price) * stop)) // 10
     ) * 10
     allowed_target = min(int(requested_target_quantity), max_total_target,
-                         max_single_target, max_risk_target)
+                         max_single_target, max_risk_target, max_cash_target)
     if allowed_target <= int(current_quantity):
         return {"allowed": False, "target_quantity": int(current_quantity),
                 "reason": "单券仓位、总仓位或单笔2%风险预算已达到上限",
                 "daily_loss_ratio": daily_loss_ratio,
                 "max_total_target": max_total_target,
                 "max_single_target": max_single_target,
-                "max_risk_target": max_risk_target}
+                "max_risk_target": max_risk_target,
+        "max_cash_target": max_cash_target,
+                "max_cash_target": max_cash_target}
     return {
         "allowed": True, "target_quantity": allowed_target,
         "reason": "账户风险预算校验通过",
@@ -309,7 +314,38 @@ def list_accounts() -> dict[str, Any]:
                        for r in rows if r[0] == "BUY")
         sell_proceeds = sum(float(r[1]) * int(r[2]) * (1 - float(r[4])) - float(r[3])
                             for r in rows if r[0] == "SELL")
-        available_cash = initial - buy_cost + sell_proceeds
+        cash_balance = initial - buy_cost + sell_proceeds
+        pending_buys = conn.execute(
+            """SELECT code,requested_quantity,filled_quantity
+               FROM fusion_paper_order
+               WHERE strategy_id=? AND strategy_version=? AND side='BUY' AND status='pending'""",
+            (sid, version),
+        ).fetchall()
+        reserved_cash = 0.0
+        reserved_exposure = 0.0
+        pending_quote_unknown = 0
+        for pending_code, requested_qty, filled_qty in pending_buys:
+            remaining_qty = max(0, int(requested_qty) - int(filled_qty))
+            if remaining_qty < 10:
+                continue
+            quote = store.load_minute_page("bond", str(pending_code), "1", limit=1)
+            if quote is None or quote.empty:
+                pending_quote_unknown += 1
+                continue
+            latest = quote.iloc[-1]
+            stamp = pd.Timestamp(latest["datetime"])
+            if stamp.tzinfo is not None:
+                stamp = stamp.tz_convert(ZoneInfo("Asia/Shanghai")).tz_localize(None)
+            last_price = float(latest["close"])
+            quote_stale = (now_local - stamp.to_pydatetime()).total_seconds() > 1800
+            if quote_stale or last_price <= 0:
+                pending_quote_unknown += 1
+                continue
+            notional = last_price * remaining_qty
+            reserved_exposure += notional
+            # 未成交委托先预留本金和保守交易成本，防止同轮扫描跨券超配。
+            reserved_cash += notional * 1.002 + 5.0
+        available_cash = max(0.0, cash_balance - reserved_cash)
         positions = conn.execute(
             """SELECT code,entry_price,quantity,entry_fee,status
                FROM fusion_paper_position WHERE strategy_id=? AND strategy_version=?
@@ -350,12 +386,17 @@ def list_accounts() -> dict[str, Any]:
         accounts.append({
             "account_id": method["account_id"], "account_name": method["method_name"],
             "strategy_id": sid, "strategy_version": version,
-            "initial_cash": initial, "available_cash": round(available_cash, 4),
+            "initial_cash": initial, "cash_balance": round(cash_balance, 4),
+            "available_cash": round(available_cash, 4),
+            "reserved_cash": round(reserved_cash, 4),
+            "reserved_exposure": round(reserved_exposure, 4),
+            "pending_buy_orders": len(pending_buys),
+            "pending_quote_unknown": pending_quote_unknown,
             "market_value": round(market_value, 4) if quote_count == len(positions) else None,
-            "equity": round(available_cash + market_value, 4) if quote_count == len(positions) else None,
+            "equity": round(cash_balance + market_value, 4) if quote_count == len(positions) else None,
             "realized_pnl": round(float(realized or 0), 4),
             "unrealized_pnl": round(unrealized, 4) if quote_count == len(positions) else None,
-            "position_count": len(positions), "stale_quote_count": stale_count,
+            "position_count": len(positions), "stale_quote_count": stale_count + pending_quote_unknown,
             "enabled": method["enabled"], "positions": position_items,
         })
     return {"accounts": accounts}
