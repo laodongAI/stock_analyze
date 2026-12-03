@@ -100,8 +100,8 @@ function fmt(value: unknown, digits = 2) {
   <el-card shadow="never" class="regression-card">
     <template #header>
       <div class="card-title">
-        <b>历史策略回归</b>
-        <span class="hint">历史行情逐Bar回放 · 与实时模拟共用策略决策核心</span>
+        <b>单只转债策略诊断（辅助工具）</b>
+        <span class="hint">指定单只转债的策略版本诊断；多策略自动选股与组合排名请使用上方“多选股 × 多交易策略横向实验”</span>
       </div>
     </template>
     <div class="regression-controls">
@@ -117,8 +117,8 @@ function fmt(value: unknown, digits = 2) {
       <el-date-picker v-model="endDate" type="date" value-format="YYYY-MM-DD" placeholder="结束日期（可选）" />
       <el-input-number v-model="initialCash" :min="1000" :max="100000000" :step="10000" />
       <el-input-number v-model="maxParticipation" :min="0.01" :max="0.2" :step="0.01" :precision="2" />
-      <el-button type="primary" :loading="loading" @click="runRegression">运行历史回归</el-button>
-      <el-button :disabled="!result?.metrics" :loading="parityLoading" @click="runParity">与实时模拟对照</el-button>
+      <el-button type="primary" :loading="loading" @click="runRegression">运行单券诊断</el-button>
+      <el-button :disabled="!result?.metrics" :loading="parityLoading" @click="runParity">与实盘模拟样本对照</el-button>
     </div>
     <el-alert type="info" :closable="false" show-icon
       title="历史模式逐Bar回放；使用与实时模拟共用的已完成Bar、上市状态、涨跌幅边界、成交量口径、参与率、滑点和手续费约束。成交按信号后有效期内的下一根可执行1分钟Bar开盘价模拟。此页面不会触发实时模拟账户委托。" />
