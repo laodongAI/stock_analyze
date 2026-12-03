@@ -24,7 +24,7 @@ def test_scanner_generates_order_only_for_approved_strategy_and_is_single_pendin
     # 远程新前置闸门（2026-12-02）：扫描先过创业板15m市场闸门，再要求监控池
     # 全部券在有效行情池内。用例 mock 两道闸门放行，保持原断言语义不变。
     monkeypatch.setattr(fusion_paper_engine, "growth_index_market_gate",
-                        lambda: {"available": True, "buy_environment": True, "risk_off": False})
+                        lambda **kwargs: {"available": True, "buy_environment": True, "risk_off": False})
     from stock_analysis import paper_watchlist
     monkeypatch.setattr(paper_watchlist, "list_watchlist",
                         lambda: {"configured": True, "codes": ["123456"]})
