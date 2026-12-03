@@ -117,12 +117,29 @@ def get_paper_preflight(market_gate: dict | None = None) -> dict:
         from . import paper_watchlist
         watchlist = paper_watchlist.list_watchlist()
         codes = [str(code) for code in (watchlist.get("codes") or [])]
-        watchlist_ok = bool(watchlist.get("configured")) and len(codes) > 0 and len(set(codes)) == len(codes)
+        watchlist_ok = bool(watchlist.get("configured")) and len(codes) == 10 and len(set(codes)) == len(codes)
         checks.append({
             "key": "watchlist_configured", "label": "监控池",
             "passed": watchlist_ok, "blocking_for_entry": True,
-            "reason": "监控池已配置且代码唯一" if watchlist_ok else "监控池未配置、为空或存在重复代码",
+            "reason": "监控池包含10只且代码唯一" if watchlist_ok else "自动监控池未配置完整10只有效标的",
             "evidence": {"count": len(codes), "codes": codes},
+        })
+        latest_snapshot = watchlist.get("latest_snapshot") or {}
+        exchange_today = store._exchange_local_datetime().date().isoformat()
+        watchlist_fresh = (
+            len(codes) == 10
+            and int(latest_snapshot.get("selected_count") or 0) == 10
+            and str(latest_snapshot.get("as_of") or "")[:10] == exchange_today
+        )
+        checks.append({
+            "key": "watchlist_daily_auto_selection", "label": "当日自动选股快照",
+            "passed": watchlist_fresh, "blocking_for_entry": True,
+            "reason": "已生成当日10只自动选股快照" if watchlist_fresh
+                else "尚未生成当日10只自动选股快照，禁止沿用旧监控池开仓",
+            "evidence": {"exchange_date": exchange_today,
+                         "snapshot_as_of": latest_snapshot.get("as_of"),
+                         "selected_count": latest_snapshot.get("selected_count"),
+                         "rule_version": latest_snapshot.get("rule_version")},
         })
     except Exception as exc:
         codes = []
