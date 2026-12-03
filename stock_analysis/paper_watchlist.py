@@ -124,6 +124,9 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             reasons.append("缺少债券档案，无法确认在市状态")
         elif str(profile.get("status") or "") != "active":
             reasons.append("债券档案状态非在市")
+        rating = str(profile.get("rating") or "").strip().upper() if profile else ""
+        if rating not in {"AAA", "AA+", "AA", "AA-"}:
+            reasons.append("债券评级缺失或低于AA-，需排除信用风险")
         expire = profile.get("expire_date") if profile else None
         if expire:
             try:
@@ -202,6 +205,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             f"成交额{float(amount)/1_000_000:.1f}百万元",
             f"正股涨幅{float(stock_change):.2f}%",
             f"溢价率{float(premium):.2f}%",
+            f"债券评级{rating}",
             f"最近15分钟转债涨幅{ret_5m*100:.2f}%",
             f"5分钟量比{volume_ratio:.2f}" if volume_ratio is not None else "成交量基准不可用",
             f"15分钟KDJ J值{kdj_j:.1f}" + ("且向上拐头" if kdj_rising else "，尚未向上拐头"),
@@ -212,7 +216,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             "code": code, "name": row.get("name"), "price": float(price),
             "score": score, "score_parts": score_parts, "reasons": reasons,
             "chg_pct": float(change), "amount": float(amount),
-            "premium": float(premium), "stock_code": stock_code,
+            "premium": float(premium), "rating": rating, "stock_code": stock_code,
             "stock_chg": float(stock_change), "return_15m": ret_5m,
             "volume_ratio_5m": volume_ratio,
             "kdj_j_15m": round(kdj_j, 2), "kdj_rising_15m": bool(kdj_rising),
