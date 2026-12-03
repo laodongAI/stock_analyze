@@ -675,6 +675,63 @@ def close_paper_position(position_id: str, occurred_at: str, price: float,
             "exit_price": round(average_exit_price, 6), "quantity": quantity}
 
 
+def cancel_paper_order(order_id: str, reason: str = "用户取消模拟委托") -> dict:
+    """取消尚未结束的策略模拟委托；已成交部分保留为持仓，不回滚历史成交。"""
+    ensure_schema()
+    conn = store.connect()
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT requested_quantity,filled_quantity,status
+               FROM fusion_paper_order WHERE order_id=?""", (str(order_id),)
+        ).fetchone()
+        if not row:
+            raise ValueError("模拟委托不存在")
+        requested, filled, status = int(row[0]), int(row[1]), str(row[2])
+        if status != "pending":
+            raise ValueError(f"委托当前状态为{status}，不能取消")
+        conn.execute(
+            "UPDATE fusion_paper_order SET status='cancelled',updated_at=? WHERE order_id=? AND status='pending'",
+            (now, str(order_id)),
+        )
+        _record_paper_order_event(
+            conn, str(order_id), "cancelled", now, "cancelled", requested, filled,
+            str(reason or "用户取消模拟委托"),
+            {"cancelled_remaining_quantity": max(0, requested-filled)},
+        )
+        conn.commit()
+        return {"order_id": str(order_id), "status": "cancelled",
+                "filled_quantity": filled, "remaining_quantity": max(0, requested-filled)}
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def list_paper_order_events(order_id: str, limit: int = 200) -> dict:
+    """查询单笔模拟委托从创建、未成交、部分成交到结束的完整事件序列。"""
+    ensure_schema()
+    limit = max(1, min(int(limit), 500))
+    rows = store.connect().execute(
+        """SELECT event_id,order_id,event_type,occurred_at,status,requested_quantity,
+                  filled_quantity,remaining_quantity,reason,payload_json
+           FROM fusion_paper_order_event WHERE order_id=?
+           ORDER BY occurred_at,event_id LIMIT ?""",
+        (str(order_id), limit),
+    ).fetchall()
+    fields = ("event_id","order_id","event_type","occurred_at","status",
+              "requested_quantity","filled_quantity","remaining_quantity","reason","payload_json")
+    result = []
+    for row in rows:
+        item = dict(zip(fields, row))
+        try:
+            item["payload"] = json.loads(item.pop("payload_json") or "{}")
+        except (TypeError, ValueError):
+            item["payload"] = {}
+        result.append(item)
+    return {"events": result}
+
+
 def list_paper_orders(strategy_id: str | None = None, limit: int = 200) -> dict:
     """查询模拟委托生命周期，供模拟操盘台展示待成交、部分成交、完成和过期委托。"""
     ensure_schema()
