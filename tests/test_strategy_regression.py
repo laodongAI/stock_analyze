@@ -41,7 +41,8 @@ def test_regression_executes_only_after_signal_cutoff(monkeypatch):
     )
     assert result["metrics"]["closed_trades"] == 1
     assert result["trades"][0]["entry_time"] == "2026-12-03 09:40:00"
-    assert result["trades"][0]["exit_time"] == "2026-12-03 09:45:00"
+    assert result["trades"][0]["exit_time"] == "2026-12-03 09:47:00"
+    assert result["metrics"]["fills"] == 6
     assert result["execution_model"]["fill"] == "next_executable_1m_open"
 
 
