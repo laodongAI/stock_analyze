@@ -35,7 +35,7 @@ defineProps<{ report: any }>();
       <b>未交易与信号决策原因</b>
       <el-table :data="report.decision_reasons.slice(0,8)" size="small">
         <el-table-column label="类型" width="100">
-          <template #default="{ row }">{{ row.event_type === "risk_reject" ? "风控拒绝" : row.event_type === "no_fill" ? "未成交" : "信号" }}</template>
+          <template #default="{ row }">{{ row.event_type === "risk_reject" ? "风控拒绝" : row.event_type === "no_fill" ? "未成交" : row.event_type === "risk_warning" ? "持仓预警" : "信号" }}</template>
         </el-table-column>
         <el-table-column prop="reason" label="原因" min-width="220" />
         <el-table-column prop="count" label="次数" width="70" align="right" />
