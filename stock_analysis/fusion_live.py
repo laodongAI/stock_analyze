@@ -751,7 +751,7 @@ def list_paper_order_events(order_id: str, limit: int = 200) -> dict:
         """SELECT event_id,order_id,event_type,occurred_at,status,requested_quantity,
                   filled_quantity,remaining_quantity,reason,payload_json
            FROM fusion_paper_order_event WHERE order_id=?
-           ORDER BY occurred_at,event_id LIMIT ?""",
+           ORDER BY rowid LIMIT ?""",
         (str(order_id), limit),
     ).fetchall()
     fields = ("event_id","order_id","event_type","occurred_at","status",
