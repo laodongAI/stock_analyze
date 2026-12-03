@@ -15,7 +15,7 @@ CODE = "118062"
 
 
 @pytest.fixture(autouse=True)
-def isolate_legacy_order_tests_from_lifecycle_data(monkeypatch):
+def isolate_legacy_order_tests_from_lifecycle_data(monkeypatch, request):
     """旧交易审计测试只验证各自目标；生命周期门禁由专门测试覆盖。"""
     monkeypatch.setattr(
         trading, "load_bond_lifecycle",
@@ -23,7 +23,8 @@ def isolate_legacy_order_tests_from_lifecycle_data(monkeypatch):
                       "status": "clear", "event_feed_complete": True},
     )
     # 订单审计用例验证客户端/风控顺序；开盘观察期行为由专门的时间测试覆盖。
-    monkeypatch.setattr(store, "in_opening_window", lambda now=None: False)
+    if request.node.name != "test_opening_window_uses_shanghai_exchange_timezone":
+        monkeypatch.setattr(store, "in_opening_window", lambda now=None: False)
 
 
 def _last_audit(mgr):
