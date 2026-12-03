@@ -44,9 +44,12 @@ def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_
     monkeypatch.setattr(paper_watchlist.store, "connect", connect)
     def bars(asset, code, period, limit=30):
         return pd.DataFrame({
-            "datetime": pd.date_range("2026-12-02 10:00:00", periods=15, freq="5min"),
-            "close": [100 + i * (0.01 + int(code[-1]) * 0.001) for i in range(15)],
-            "volume": [100 + i * 5 for i in range(15)],
+            "datetime": pd.date_range("2026-12-02 10:00:00", periods=120, freq="5min"),
+            "open": [100 + i * 0.01 for i in range(120)],
+            "high": [101 + i * 0.01 for i in range(120)],
+            "low": [99 + i * 0.01 for i in range(120)],
+            "close": [100 + i * 0.01 for i in range(120)],
+            "volume": [100 + i * 5 for i in range(120)],
         })
     monkeypatch.setattr(paper_watchlist.store, "load_minute_page", bars)
     rows = []
@@ -63,6 +66,8 @@ def test_rank_watchlist_candidates_returns_explainable_top_ten(monkeypatch, tmp_
     assert result["candidates"][0]["score"] > 0
     assert "score_parts" in result["candidates"][0]
     assert result["candidates"][0]["reasons"]
+    assert "kdj_15m" in result["candidates"][0]["score_parts"]
+    assert result["candidates"][0]["kdj_j_15m"] is not None
     assert result["rule_version"] == "paper_watchlist_score_v1"
 
 
