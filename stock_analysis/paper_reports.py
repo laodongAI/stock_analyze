@@ -174,6 +174,7 @@ def generate_daily_report(report_date: str | date | None = None,
 
     equity_curve: list[dict[str, Any]] = []
     account_equity_return_pct = None
+    account_daily_return_pct = None
     account_max_drawdown = None
     account_max_drawdown_pct = None
     equity_snapshot_count = 0
@@ -219,6 +220,23 @@ def generate_daily_report(report_date: str | date | None = None,
             latest_equity = float(equity_curve[-1]["equity"])
             if initial_equity > 0:
                 account_equity_return_pct = round((latest_equity / initial_equity - 1) * 100, 4)
+                previous_rows = conn.execute(
+                    """SELECT s.account_id,s.equity
+                       FROM fusion_paper_equity_snapshot s
+                       WHERE substr(s.captured_at,1,10) < ?
+                         AND s.captured_at=(
+                           SELECT MAX(p.captured_at) FROM fusion_paper_equity_snapshot p
+                           WHERE p.account_id=s.account_id AND substr(p.captured_at,1,10) < ?
+                         )""",
+                    (day_text, day_text),
+                ).fetchall()
+                previous_by_account = {str(row[0]): float(row[1]) for row in previous_rows}
+                day_start_equity = sum(
+                    previous_by_account.get(account_id, initial_cash)
+                    for account_id, initial_cash in initial_by_account.items()
+                )
+                if day_start_equity > 0:
+                    account_daily_return_pct = round((latest_equity / day_start_equity - 1) * 100, 4)
             peak_equity = 0.0
             max_dd = 0.0
             max_dd_pct = 0.0
@@ -270,6 +288,7 @@ def generate_daily_report(report_date: str | date | None = None,
         "return_pct": None,
         "realized_return_pct": round(realized / capital * 100, 4) if capital else None,
         "account_equity_return_pct": account_equity_return_pct,
+        "account_daily_return_pct": account_daily_return_pct,
         "account_max_drawdown": account_max_drawdown,
         "account_max_drawdown_pct": account_max_drawdown_pct,
         "equity_snapshot_count": equity_snapshot_count,
