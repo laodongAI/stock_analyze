@@ -78,6 +78,9 @@ def score_bond_features(
     target = date.fromisoformat(as_of) if isinstance(as_of, str) else as_of
     target = target or max(bars["date"])
     bars = bars[bars["date"] <= target].sort_values("datetime").reset_index(drop=True)
+    # 纯评分入口自身也实施时点截断，防止调用方误传目标日后续Bar造成未来函数。
+    cutoff = pd.Timestamp(datetime.combine(target, datetime.strptime("09:45", "%H:%M").time()))
+    bars = bars[bars["datetime"] <= cutoff].reset_index(drop=True)
     today = bars[bars["date"] == target].reset_index(drop=True)
     opening = _opening_bar(today)
     if opening is None:
