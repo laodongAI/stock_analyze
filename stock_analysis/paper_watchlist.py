@@ -421,5 +421,92 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
     }
 
 
+def review_watchlist_run(run_id: str) -> dict:
+    """复盘一次选债快照：对入选与落选候选计算后续15/60/240分钟收益及区间高低点。"""
+    import json
+    import pandas as pd
+    from zoneinfo import ZoneInfo
+
+    ensure_schema()
+    conn = store.connect()
+    run = conn.execute(
+        "SELECT run_id,as_of,rule_version,selected_count,created_at FROM paper_monitor_watchlist_run WHERE run_id=?",
+        (str(run_id),),
+    ).fetchone()
+    if not run:
+        raise ValueError("选债快照不存在")
+    rows = conn.execute(
+        """SELECT code,selected,rank_order,score,reason,snapshot_json
+           FROM paper_monitor_watchlist_candidate WHERE run_id=?
+           ORDER BY selected DESC,rank_order,score DESC,code""",
+        (str(run_id),),
+    ).fetchall()
+    as_of = pd.Timestamp(run[1])
+    if as_of.tzinfo is None:
+        as_of = as_of.tz_localize("UTC")
+    as_of_local = as_of.tz_convert(ZoneInfo("Asia/Shanghai")).tz_localize(None)
+    reviewed = []
+    for code, selected, rank_order, score, reason, snapshot_json in rows:
+        try:
+            snapshot = json.loads(snapshot_json or "{}")
+        except (TypeError, ValueError):
+            snapshot = {}
+        baseline = snapshot.get("price")
+        try:
+            baseline = float(baseline)
+            if not pd.notna(baseline) or baseline <= 0:
+                baseline = None
+        except (TypeError, ValueError):
+            baseline = None
+        result = {
+            "code": str(code), "selected": bool(selected),
+            "rank_order": rank_order, "score": score, "reason": reason,
+            "baseline_price": baseline, "bars_after_selection": 0,
+            "return_15m_pct": None, "return_60m_pct": None,
+            "return_240m_pct": None, "max_favorable_240m_pct": None,
+            "max_adverse_240m_pct": None, "review_state": "insufficient_data",
+        }
+        if baseline is not None:
+            try:
+                bars = store.load_minute_page("bond", str(code), "15", limit=500)
+                if bars is not None and not bars.empty and {"datetime", "close"}.issubset(bars.columns):
+                    data = bars.copy()
+                    data["datetime"] = pd.to_datetime(data["datetime"], errors="coerce")
+                    data = data.dropna(subset=["datetime"]).sort_values("datetime")
+                    if data["datetime"].dt.tz is not None:
+                        data["datetime"] = data["datetime"].dt.tz_convert(ZoneInfo("Asia/Shanghai")).dt.tz_localize(None)
+                    future = data[data["datetime"] > as_of_local]
+                    closes = pd.to_numeric(future["close"], errors="coerce").dropna()
+                    result["bars_after_selection"] = int(len(closes))
+                    for horizon, field in ((1, "return_15m_pct"), (4, "return_60m_pct"),
+                                           (16, "return_240m_pct")):
+                        if len(closes) >= horizon:
+                            result[field] = round((float(closes.iloc[horizon-1]) / baseline - 1) * 100, 4)
+                    window = closes.iloc[:16]
+                    if len(window):
+                        result["max_favorable_240m_pct"] = round((float(window.max()) / baseline - 1) * 100, 4)
+                        result["max_adverse_240m_pct"] = round((float(window.min()) / baseline - 1) * 100, 4)
+                        result["review_state"] = "partial" if len(window) < 16 else "complete"
+            except Exception as exc:
+                result["review_error"] = str(exc)[:200]
+        reviewed.append(result)
+    valid = [item for item in reviewed if item["return_240m_pct"] is not None]
+    selected_valid = [item for item in valid if item["selected"]]
+    rejected_valid = [item for item in valid if not item["selected"]]
+    def average(items):
+        return round(sum(float(item["return_240m_pct"]) for item in items) / len(items), 4) if items else None
+    return {
+        "run_id": run[0], "as_of": run[1], "rule_version": run[2],
+        "selected_count": int(run[3]), "created_at": run[4],
+        "candidate_count": len(reviewed), "reviewed_count": len(valid),
+        "selected_average_240m_pct": average(selected_valid),
+        "rejected_average_240m_pct": average(rejected_valid),
+        "selected_positive_ratio": round(sum(float(item["return_240m_pct"]) > 0 for item in selected_valid) / len(selected_valid), 4) if selected_valid else None,
+        "rejected_positive_ratio": round(sum(float(item["return_240m_pct"]) > 0 for item in rejected_valid) / len(rejected_valid), 4) if rejected_valid else None,
+        "candidates": reviewed,
+        "note": "后续收益按选债快照价格与快照之后已落库15分钟Bar计算；缺少基准价格或后续Bar时不填充、不推测。",
+    }
+
+
 def list_codes() -> list[str]:
     return list_watchlist()["codes"]
