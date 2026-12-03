@@ -389,6 +389,10 @@ def test_paper_exit_fill_remains_allowed_after_strategy_approval_revocation(monk
     ).fetchone()
     assert closed[0] == "closed"
     assert closed[1] == 10
+    trace = fusion_live.get_paper_order_trace(sell["order_id"])
+    assert trace["audit_complete"] is True
+    assert [event["event_type"] for event in trace["lifecycle_events"]] == ["created", "filled"]
+    assert trace["position"]["status"] == "closed"
 
 
 def test_schema_rebackfills_legacy_closed_positions_with_zero_exit_quantity(monkeypatch):
