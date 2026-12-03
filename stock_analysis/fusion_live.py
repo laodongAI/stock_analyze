@@ -336,8 +336,8 @@ def record_paper_event(event: dict) -> dict:
     if missing:
         raise ValueError("缺少事件字段：" + ",".join(missing))
     event_type = str(event["event_type"])
-    if event_type not in ("signal", "entry", "exit", "risk_reject", "no_fill"):
-        raise ValueError("event_type仅支持signal/entry/exit/risk_reject/no_fill")
+    if event_type not in ("signal", "entry", "exit", "risk_reject", "no_fill", "risk_warning"):
+        raise ValueError("event_type仅支持signal/entry/exit/risk_reject/no_fill/risk_warning")
     event_id = str(event.get("event_id") or uuid.uuid4())
     values = (
         event_id, event_type, str(event["code"]), str(event["strategy_id"]),
