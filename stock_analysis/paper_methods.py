@@ -221,6 +221,9 @@ def evaluate_entry_capacity(
     if not account or account.get("equity") is None or account.get("market_value") is None:
         return {"allowed": False, "target_quantity": int(current_quantity),
                 "reason": "独立账户权益或持仓市值不完整，禁止新增风险"}
+    if int(account.get("stale_quote_count") or 0) > 0:
+        return {"allowed": False, "target_quantity": int(current_quantity),
+                "reason": "已有持仓行情过期，先恢复持仓行情再评估新增风险"}
     equity = float(account["equity"])
     if equity <= 0 or float(price) <= 0:
         return {"allowed": False, "target_quantity": int(current_quantity),
