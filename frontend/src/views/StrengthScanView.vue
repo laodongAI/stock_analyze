@@ -2,6 +2,7 @@
 /** 强势扫描与实验复盘：每次运行都可追溯原始输入、评分版本和后续表现。 */
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
+import { useRouter } from "vue-router";
 import { apiGet, apiPost } from "@/api/http";
 
 interface ScanItem {
@@ -18,6 +19,7 @@ interface ScanRun {
   summary?: Record<string, any>; items?: ScanItem[];
   feedback?: { code: string; feedback_type: string; notes: string; created_at: string }[];
 }
+const router = useRouter();
 const readiness = ref<Record<string, any> | null>(null);
 const runs = ref<ScanRun[]>([]);
 const selected = ref<ScanRun | null>(null);
@@ -39,6 +41,16 @@ const selectedReasons = computed(() => selectedItem.value?.result?.reasons || []
 const selectedFeedback = computed(() => selected.value?.feedback?.filter(
   feedback => feedback.code === selectedItem.value?.code,
 ) || []);
+
+function openBondKline(code: string) {
+  const normalized = String(code || "").trim().padStart(6, "0");
+  if (!/^\\d{6}$/.test(normalized)) {
+    ElMessage.warning("可转债代码无效，无法打开K线图");
+    return;
+  }
+  const href = router.resolve({ name: "detail", query: { code: normalized, period: "15" } }).href;
+  window.open(href, "_blank", "noopener,noreferrer");
+}
 function onRunRowClick(row: ScanRun) { void loadRun(row.run_id); }
 function onItemRowClick(row: ScanItem) { selectedItem.value = row; }
 const factorRows = computed(() => Object.entries(selectedItem.value?.result?.factors || {})
@@ -195,7 +207,7 @@ onMounted(async () => {
         <el-table-column prop="rank" label="排名" width="65">
           <template #default="{ row }">{{ row.rank || "-" }}</template>
         </el-table-column>
-        <el-table-column prop="code" label="转债代码" width="95" />
+        <el-table-column label="转债代码" width="110"><template #default="{ row }"><el-button link type="primary" @click.stop="openBondKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
         <el-table-column prop="name" label="名称" min-width="120" />
         <el-table-column prop="score" label="综合分" width="85">
           <template #default="{ row }">{{ score(row.score) }}</template>
@@ -221,7 +233,7 @@ onMounted(async () => {
 
       <el-card v-if="selectedItem" shadow="never" class="detail-card">
         <template #header>
-          <b>{{ selectedItem.name }}（{{ selectedItem.code }}）</b>
+          <b>{{ selectedItem.name }}（<el-button link type="primary" @click="openBondKline(selectedItem.code)">{{ selectedItem.code }}</el-button>）</b>
           <span class="hint">排名 {{ selectedItem.rank || "-" }} · 综合分 {{ score(selectedItem.score) }}</span>
         </template>
         <div class="detail-grid">
