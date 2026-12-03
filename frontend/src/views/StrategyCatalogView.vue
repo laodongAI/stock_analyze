@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { fetchStrategyCatalog, type StrategyCatalogItem, type StrategyCategory } from "@/api/strategyCatalog";
 import StrategyCatalogFilters from "@/components/strategy-catalog/StrategyCatalogFilters.vue";
@@ -26,9 +26,8 @@ const filteredItems = computed(() => {
     return categoryMatches && queryMatches;
   });
 });
-const selected = computed(() => filteredItems.value.find(item =>
-  item.strategy_id === selectedId.value && item.version ===
-  (items.value.find(candidate => candidate.strategy_id === selectedId.value)?.version ?? -1)) ?? null);
+const selected = computed(() => filteredItems.value.find(item => item.strategy_id === selectedId.value)
+  ?? filteredItems.value[0] ?? null);
 
 async function load() {
   const sequence = ++requestSequence;
@@ -54,6 +53,11 @@ async function load() {
     if (sequence === requestSequence) loading.value = false;
   }
 }
+watch([category, keyword], () => {
+  if (!filteredItems.value.some(item => item.strategy_id === selectedId.value)) {
+    selectedId.value = filteredItems.value[0]?.strategy_id || "";
+  }
+});
 onMounted(() => { void load(); });
 
 function capabilityText(item: StrategyCatalogItem): string {
