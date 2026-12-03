@@ -194,7 +194,19 @@ def ensure_daily_auto_watchlist(spot=None, force: bool = False) -> dict:
         return {"updated": False, "automatic": True, "watchlist": current,
                 "selection": result, "reason": result.get("reason") or
                 f"当日有效候选不足10只（实际{len(selected)}只），不启动自动开仓"}
-    saved = replace_watchlist(selected, result)
+    selected_set = set(selected)
+    snapshot_items = [
+        {**item, "rank_order": index + 1, "selected": str(item.get("code")) in selected_set}
+        for index, item in enumerate(result.get("candidates") or [])
+    ] + [
+        {**item, "selected": False, "score": None}
+        for item in (result.get("excluded") or [])
+    ]
+    saved = replace_watchlist(
+        selected, snapshot_items,
+        rule_version=str(result.get("rule_version") or "paper_watchlist_auto_v1"),
+        as_of=str(result.get("as_of") or datetime.now(timezone.utc).isoformat()),
+    )
     return {"updated": True, "automatic": True, "watchlist": saved,
             "selection": result, "reason": "已按当日行情自动更新10只监控标的"}
 
