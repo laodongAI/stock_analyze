@@ -189,7 +189,15 @@ def test_daily_report_groups_no_trade_and_risk_rejection_reasons(monkeypatch):
             "strategy_version": 1, "occurred_at": today + "T07:00:00+00:00",
             "market_regime": "bull", "reason": reason,
         })
+    for regime, pnl in (("bull", 80.0), ("bear", -30.0)):
+        fusion_live.record_paper_event({
+            "event_type": "exit", "code": "123010", "strategy_id": "review",
+            "strategy_version": 1, "occurred_at": today + "T07:01:00+00:00",
+            "market_regime": regime, "pnl": pnl, "reason": "test exit",
+        })
     report = paper_reports.generate_daily_report(today)
+    assert {item["market_regime"] for item in report["strategy_regime_performance"]} == {"bull", "bear"}
+    assert len(report["strategy_regime_performance"]) == 2
     assert report["untraded_reasons"] == [
         {"event_type": "risk_reject", "reason": "单笔风险超过2%", "count": 2},
         {"event_type": "no_fill", "reason": "成交量口径不可信", "count": 1},
