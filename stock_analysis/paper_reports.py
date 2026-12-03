@@ -310,8 +310,11 @@ def generate_daily_report(report_date: str | date | None = None,
             "complete" if equity_curve and equity_coverage >= 1.0 else
             "partial" if equity_curve else "not_available"
         ),
-        "return_note": ("完整日收益率需账户期初/期末权益与资金流水；此处仅提供已实现盈亏占资金基数比例"
-                        if capital else "未启用独立操盘手法账户，暂不计算已实现收益率"),
+        "return_note": (
+            "旧字段return_pct保留为空；账户日收益率、累计权益收益率和最大回撤以完整权益快照计算，覆盖不完整时不作完整组合结论"
+            if equity_curve else
+            "账户权益快照尚未形成完整采样；已实现收益率需单独配置资金基数"
+        ),
         "bond_contributions": [
             {"code": code, "realized_pnl": round(pnl, 4)}
             for code, pnl in sorted(by_bond.items(), key=lambda item: item[1], reverse=True)
