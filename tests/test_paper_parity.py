@@ -82,7 +82,10 @@ def test_fill_comparator_requires_same_signal_side_and_execution_bar():
     live[0]["signal_at"] = "2026-12-03T01:38:00+00:00"
     unmatched = compare_fill_records(historical, live)
     assert unmatched["status"] == "mismatch"
-    assert unmatched["mismatches"][0]["type"] == "historical_only"
+    # 信号时刻错开后两侧各剩一条「仅本侧存在」的记录；实现按 key 排序输出
+    # （01:38 live_only 在前、01:39 historical_only 在后），断言不应依赖数组顺序。
+    types = {m["type"] for m in unmatched["mismatches"]}
+    assert types == {"historical_only", "live_only"}
 
 
 def test_fill_comparator_exposes_partial_fill_and_fee_mismatches():
