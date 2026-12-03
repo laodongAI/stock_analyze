@@ -134,6 +134,7 @@ def _create_pending_order(monkeypatch, quantity=100):
     )
     exchange_tz = ZoneInfo("Asia/Shanghai")
     now_local = datetime.now(exchange_tz)
+    today = now_local.date()
     signal_local = now_local - timedelta(minutes=2)
     signal_utc = signal_local.astimezone(__import__("datetime").timezone.utc)
     expiry_utc = datetime.now(__import__("datetime").timezone.utc) + timedelta(minutes=3)
