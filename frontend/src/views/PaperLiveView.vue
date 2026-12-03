@@ -374,7 +374,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </div>
       <div class="watchlist-controls">
         <el-button :loading="selectingWatchlist" :disabled="engine?.running" @click="autoSelectWatchlist">智能筛选10只</el-button>
-        <span class="hint">按成交额、正股强度、溢价率、短线反弹、量能和15分钟KDJ评分；推荐结果需确认后保存</span>
+        <span class="hint">先要求15分钟MACD红区，再按成交额、正股强度、溢价率、短线反弹、量能和15分钟KDJ评分；绿区/零轴附近排除，推荐结果需确认后保存</span>
       </div>
       <div v-if="selectionResult" class="selection-preview">
         <div class="selection-summary">
@@ -576,7 +576,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <el-divider content-position="left">成交回报</el-divider>
       <el-table v-if="manualFills.length" :data="manualFills.slice(0,30)" size="small" stripe>
         <el-table-column label="成交时间" min-width="145"><template #default="{ row }">{{ String(row.bar_at || "-").replace("T"," ").slice(0,19) }}</template></el-table-column>
-        <el-table-column prop="code" label="代码" width="90" />
+        <el-table-column label="代码" width="100"><template #default="{ row }"><el-button link type="primary" @click="openBondKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
         <el-table-column label="方向" width="70"><template #default="{ row }">{{ row.stop_loss ? "止损卖出" : row.side === "BUY" ? "买入" : "卖出" }}</template></el-table-column>
         <el-table-column label="成交价" width="85" align="right"><template #default="{ row }">{{ fmt(row.price,3) }}</template></el-table-column>
         <el-table-column prop="quantity" label="数量" width="80" align="right" />
@@ -646,7 +646,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <template #header><div class="card-title"><b>模拟委托队列</b><el-tag size="small">{{ activeOrders.length }} 笔待处理</el-tag></div></template>
       <el-table v-if="orders.length" :data="orders.slice(0, 30)" size="small" stripe>
         <el-table-column label="信号时间" min-width="145"><template #default="{ row }">{{ String(row.signal_at || "-").replace("T", " ").slice(0, 19) }}</template></el-table-column>
-        <el-table-column prop="code" label="代码" width="90" />
+        <el-table-column label="代码" width="100"><template #default="{ row }"><el-button link type="primary" @click="openBondKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
         <el-table-column label="方向" width="75"><template #default="{ row }">{{ row.side === "SELL" ? "卖出" : "买入" }}</template></el-table-column>
         <el-table-column label="委托数量" width="85" align="right"><template #default="{ row }">{{ row.requested_quantity }}</template></el-table-column>
         <el-table-column label="已成交" width="85" align="right"><template #default="{ row }">{{ row.filled_quantity || 0 }}</template></el-table-column>
@@ -677,7 +677,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
               (row.event_type === 'no_fill' ? 'info' : 'primary')">{{ eventLabel(row.event_type) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="code" label="代码" width="90" />
+        <el-table-column label="代码" width="100"><template #default="{ row }"><el-button link type="primary" @click="openBondKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
         <el-table-column label="价格" width="90" align="right">
           <template #default="{ row }">{{ fmt(row.price, 3) }}</template>
         </el-table-column>
