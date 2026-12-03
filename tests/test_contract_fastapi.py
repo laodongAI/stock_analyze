@@ -492,5 +492,26 @@ def test_paper_preflight_and_order_trace_contracts(monkeypatch):
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "cancelled"
 
+def test_rolling_watchlist_review_api_contract(monkeypatch):
+    from server.routers import paper_watchlist as watchlist_router
+    monkeypatch.setattr(
+        watchlist_router.paper_watchlist, "review_watchlist_history",
+        lambda limit, candidate_limit: {
+            "requested_run_limit": limit,
+            "rule_versions": [{"rule_version": "score-v3", "run_count": 3,
+                               "selected_sample_count": 30, "rejected_sample_count": 30,
+                               "minimum_samples_met": True}],
+            "note": "observational review",
+        },
+    )
+    response = client.get(
+        "/api/strategy/fusion/paper/watchlist/history/review?limit=20&candidate_limit=30",
+        headers=_auth(),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["requested_run_limit"] == 20
+    assert body["rule_versions"][0]["rule_version"] == "score-v3"
+
 
 
