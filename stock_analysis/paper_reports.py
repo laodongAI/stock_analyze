@@ -62,6 +62,20 @@ def generate_daily_report(report_date: str | date | None = None,
                          if item.get("unrealized_pnl") is not None]
     unrealized = sum(unrealized_values) if len(unrealized_values) == len(open_positions) else None
     capital = float(capital_base) if capital_base is not None else None
+    capital_source = "manual" if capital_base is not None else None
+    if capital is None:
+        try:
+            from . import paper_methods
+            enabled_accounts = [
+                item for item in paper_methods.list_accounts()["accounts"]
+                if item.get("enabled")
+            ]
+            enabled_capital = sum(float(item["initial_cash"]) for item in enabled_accounts)
+            if enabled_capital > 0:
+                capital = enabled_capital
+                capital_source = "enabled_strategy_accounts"
+        except Exception:
+            capital = None
     if capital is not None and capital <= 0:
         raise ValueError("报告资金基数必须大于0")
     exchange_now = store._exchange_local_datetime()
@@ -83,10 +97,11 @@ def generate_daily_report(report_date: str | date | None = None,
         "unrealized_pnl": round(unrealized, 4) if unrealized is not None else None,
         "unrealized_complete": unrealized is not None,
         "capital_base": capital,
+        "capital_base_source": capital_source,
         "return_pct": None,
         "realized_return_pct": round(realized / capital * 100, 4) if capital else None,
         "return_note": ("完整日收益率需账户期初/期末权益与资金流水；此处仅提供已实现盈亏占资金基数比例"
-                        if capital else "未配置自动模拟账户资金基数，暂不计算已实现收益率"),
+                        if capital else "未启用独立操盘手法账户，暂不计算已实现收益率"),
         "bond_contributions": [
             {"code": code, "realized_pnl": round(pnl, 4)}
             for code, pnl in sorted(by_bond.items(), key=lambda item: item[1], reverse=True)
