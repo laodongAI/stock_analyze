@@ -22,6 +22,7 @@ defineProps<{ report: any }>();
       <div><span>盈亏比</span><b>{{ report?.profit_loss_ratio == null ? "-" : fmt(report.profit_loss_ratio) }}</b></div>
       <div><span>已实现收益率</span><b>{{ report?.realized_return_pct == null ? "未配置资金基数" : fmt(report.realized_return_pct) + "%" }}</b></div>
       <div><span>已实现回撤（非权益回撤）</span><b>{{ report?.realized_intraday_max_drawdown == null ? "-" : fmt(report.realized_intraday_max_drawdown) }}</b></div>
+      <div><span>账户权益日收益率</span><b>{{ report?.account_daily_return_pct == null ? "快照积累中" : fmt(report.account_daily_return_pct) + "%" }}</b></div>
       <div><span>账户权益收益率（累计）</span><b>{{ report?.account_equity_return_pct == null ? "快照积累中" : fmt(report.account_equity_return_pct) + "%" }}</b></div>
       <div><span>账户权益最大回撤</span><b>{{ report?.account_max_drawdown == null ? "快照积累中" : fmt(report.account_max_drawdown) }}</b></div>
       <div><span>账户权益最大回撤率</span><b>{{ report?.account_max_drawdown_pct == null ? "-" : fmt(report.account_max_drawdown_pct) + "%" }}</b></div>
