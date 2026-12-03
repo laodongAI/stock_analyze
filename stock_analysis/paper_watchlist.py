@@ -441,6 +441,7 @@ def review_watchlist_run(run_id: str, candidate_limit: int = 200) -> dict:
            ORDER BY selected DESC,rank_order,score DESC,code""",
         (str(run_id),),
     ).fetchall()
+    total_candidate_count = len(rows)
     candidate_limit = max(1, min(int(candidate_limit), 200))
     rows = rows[:candidate_limit]
     as_of = pd.Timestamp(run[1])
@@ -500,7 +501,9 @@ def review_watchlist_run(run_id: str, candidate_limit: int = 200) -> dict:
     return {
         "run_id": run[0], "as_of": run[1], "rule_version": run[2],
         "selected_count": int(run[3]), "created_at": run[4],
-        "candidate_count": len(reviewed), "reviewed_count": len(valid),
+        "candidate_count": total_candidate_count,
+        "review_sample_count": len(reviewed), "reviewed_count": len(valid),
+        "candidate_review_limit": candidate_limit,
         "selected_average_240m_pct": average(selected_valid),
         "rejected_average_240m_pct": average(rejected_valid),
         "selected_positive_ratio": round(sum(float(item["return_240m_pct"]) > 0 for item in selected_valid) / len(selected_valid), 4) if selected_valid else None,
