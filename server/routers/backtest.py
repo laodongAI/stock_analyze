@@ -1577,6 +1577,17 @@ def strategy_fusion_paper_orders(
         return err("模拟委托查询失败，详情见服务端日志", 500)
 
 
+@bp.get("/api/strategy/fusion/paper/orders/{order_id}/trace")
+def strategy_fusion_paper_order_trace(order_id: str):
+    try:
+        return fusion_live.get_paper_order_trace(order_id)
+    except ValueError as exc:
+        return err(str(exc), 404)
+    except Exception:
+        log.exception("模拟委托统一追踪查询失败")
+        return err("模拟委托统一追踪查询失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/strategy/fusion/paper/orders/{order_id}/events")
 def strategy_fusion_paper_order_events(order_id: str):
     try:
