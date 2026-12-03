@@ -1,6 +1,8 @@
 import sqlite3
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 
+import pandas as pd
 import pytest
 
 from stock_analysis import fusion_live
