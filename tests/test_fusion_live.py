@@ -419,8 +419,11 @@ def test_paper_positions_return_backend_stop_loss_risk_status(monkeypatch):
         (now.isoformat(),),
     )
     connection.commit()
+    fusion_live.approve_live_variant(
+        "risk-demo", 1, "bull", "baseline", "balanced", {"test": True}, True, force=True,
+    )
     monkeypatch.setattr(fusion_live.store, "get_fusion_strategy",
-                        lambda *args: {"execution": {"stop_loss_pct": 0.02, "take_profit_pct": 0.05}})
+                        lambda *args: {"execution": {"stop_loss_pct": 2.0, "take_profit_pct": 0.05}})
     monkeypatch.setattr(fusion_live.store, "load_minute_page", lambda *args, **kwargs: pd.DataFrame([{
         "datetime": now, "close": 97.5,
     }]))
