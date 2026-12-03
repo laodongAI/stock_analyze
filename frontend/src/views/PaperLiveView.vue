@@ -423,6 +423,20 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         {{ watchlistSnapshot.selected_count }}/10 只 ·
         快照编号 {{ String(watchlistSnapshot.run_id || "").slice(0, 12) }}
       </div>
+      <el-table v-if="watchlistSnapshot?.items?.length" :data="watchlistSnapshot.items" size="small" stripe>
+        <el-table-column prop="sort_order" label="原始排名" width="85" align="center" />
+        <el-table-column label="快照标的" width="120">
+          <template #default="{ row }"><el-button link type="primary" @click="openBondKline(row.code)">{{ row.code }}</el-button></template>
+        </el-table-column>
+        <el-table-column label="入选评分" width="90" align="right"><template #default="{ row }">{{ fmt(row.score) }}</template></el-table-column>
+        <el-table-column label="快照价格" width="95" align="right"><template #default="{ row }">{{ fmt(row.detail?.price, 3) }}</template></el-table-column>
+        <el-table-column label="15分钟MACD" width="110" align="center">
+          <template #default="{ row }">{{ row.detail?.macd_zone_15m === "red" ? "红区" : row.detail?.macd_zone_15m === "green" ? "绿区" : "未记录" }}</template>
+        </el-table-column>
+        <el-table-column label="正股涨幅" width="95" align="right"><template #default="{ row }">{{ row.detail?.stock_chg == null ? "-" : fmt(row.detail.stock_chg) + "%" }}</template></el-table-column>
+        <el-table-column label="溢价率" width="85" align="right"><template #default="{ row }">{{ row.detail?.premium == null ? "-" : fmt(row.detail.premium) + "%" }}</template></el-table-column>
+        <el-table-column label="入选依据" min-width="220"><template #default="{ row }">{{ row.detail?.reasons?.join("；") || "手动选择，未附带评分明细" }}</template></el-table-column>
+      </el-table>
       <div class="hint">保存后，自动策略扫描只扫描这10只转债；未配置或所选债券不在有效行情池时，自动开仓扫描将保持关闭。调整监控池前建议先停止模拟引擎。</div>
     </el-card>
 
