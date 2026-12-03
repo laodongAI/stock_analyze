@@ -43,6 +43,9 @@ const watchlistConfigured = ref(false);
 const watchlistSnapshot = ref<any>(null);
 const watchlistReview = ref<any>(null);
 const watchlistReviewRunId = ref("");
+const orderTraceVisible = ref(false);
+const orderTrace = ref<any>(null);
+const orderTraceLoading = ref(false);
 const selectionResult = ref<any>(null);
 const selectingWatchlist = ref(false);
 const workspaceTab = ref("auto");
@@ -338,6 +341,15 @@ async function submitManualOrder() {
     await load();
   } catch (e) { ElMessage.error((e as Error).message || "委托提交失败"); }
   finally { actionLoading.value = false; }
+}
+async function viewPaperOrderTrace(orderId: string) {
+  orderTraceLoading.value = true;
+  try {
+    orderTrace.value = await apiGet<any>(`/api/strategy/fusion/paper/orders/${orderId}/trace`);
+    orderTraceVisible.value = true;
+  } catch (e) {
+    ElMessage.error((e as Error).message || "加载委托追踪失败");
+  } finally { orderTraceLoading.value = false; }
 }
 async function cancelPaperOrder(orderId: string) {
   if (actionLoading.value) return;
@@ -814,11 +826,12 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-table-column label="已成交" width="85" align="right"><template #default="{ row }">{{ row.filled_quantity || 0 }}</template></el-table-column>
         <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag size="small" :type="row.status === 'filled' ? 'success' : (row.status === 'expired' ? 'info' : 'warning')">{{ row.status }}</el-tag></template></el-table-column>
         <el-table-column label="失效时间" min-width="145"><template #default="{ row }">{{ String(row.expires_at || "-").replace("T", " ").slice(0, 19) }}</template></el-table-column>
-        <el-table-column label="操作" width="85">
+        <el-table-column label="操作" width="135">
           <template #default="{ row }">
+            <el-button link type="primary" size="small" :loading="orderTraceLoading"
+              @click="viewPaperOrderTrace(row.order_id)">追踪</el-button>
             <el-button v-if="row.status === 'pending'" link type="danger" size="small"
               :disabled="actionLoading" @click="cancelPaperOrder(row.order_id)">撤单</el-button>
-            <span v-else class="hint">-</span>
           </template>
         </el-table-column>
       </el-table>
@@ -862,6 +875,42 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
     </el-card>
     </div>
   </div>
+  <el-drawer v-model="orderTraceVisible" title="模拟委托全链路追踪" size="560px">
+    <template v-if="orderTrace">
+      <el-descriptions :column="2" border size="small">
+        <el-descriptions-item label="委托编号">{{ orderTrace.order?.order_id }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ orderTrace.order?.status }}</el-descriptions-item>
+        <el-descriptions-item label="转债">{{ orderTrace.order?.code }}</el-descriptions-item>
+        <el-descriptions-item label="方向">{{ orderTrace.order?.side }}</el-descriptions-item>
+        <el-descriptions-item label="委托数量">{{ orderTrace.order?.requested_quantity }}</el-descriptions-item>
+        <el-descriptions-item label="已成交">{{ orderTrace.order?.filled_quantity }}</el-descriptions-item>
+        <el-descriptions-item label="策略版本">{{ orderTrace.order?.strategy_id }}@{{ orderTrace.order?.strategy_version }}</el-descriptions-item>
+        <el-descriptions-item label="市场状态">{{ orderTrace.order?.market_regime }}</el-descriptions-item>
+      </el-descriptions>
+      <h4>订单生命周期</h4>
+      <el-timeline>
+        <el-timeline-item v-for="event in orderTrace.lifecycle_events || []" :key="event.event_id"
+          :timestamp="String(event.occurred_at || '').replace('T',' ').slice(0,19)">
+          <b>{{ event.event_type }}</b> · {{ event.reason }}
+          <div class="hint">状态 {{ event.status }} · 成交 {{ event.filled_quantity }}/{{ event.requested_quantity }} · 剩余 {{ event.remaining_quantity }}</div>
+        </el-timeline-item>
+      </el-timeline>
+      <h4>成交记录（{{ orderTrace.fills?.length || 0 }}）</h4>
+      <el-table :data="orderTrace.fills || []" size="small">
+        <el-table-column prop="bar_at" label="成交Bar" min-width="150" />
+        <el-table-column prop="price" label="价格" width="85" />
+        <el-table-column prop="quantity" label="数量" width="75" />
+        <el-table-column prop="fee" label="费用" width="75" />
+      </el-table>
+      <h4>未成交原因（{{ orderTrace.no_fills?.length || 0 }}）</h4>
+      <el-table :data="orderTrace.no_fills || []" size="small">
+        <el-table-column prop="bar_at" label="Bar" min-width="150" />
+        <el-table-column prop="reason" label="原因" min-width="180" />
+      </el-table>
+      <h4>关联持仓</h4>
+      <pre class="preflight-evidence">{{ JSON.stringify(orderTrace.position || {}, null, 2) }}</pre>
+    </template>
+  </el-drawer>
 </template>
 
 <style scoped>
