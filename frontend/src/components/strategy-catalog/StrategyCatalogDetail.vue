@@ -86,7 +86,7 @@ const statusNames: Record<string, string> = {
       <template v-if="item.category === 'domain'">
         <el-divider />
         <div class="history-head"><h4>版本历史</h4><el-tag size="small" effect="plain">{{ versions?.length || 0 }} 个版本</el-tag></div>
-        <el-alert v-if="history-error" type="warning" :closable="false" :title="history-error" />
+        <el-alert v-if="historyError" type="warning" :closable="false" :title="history-error" />
         <el-skeleton v-else-if="history-loading" :rows="2" animated />
         <el-table v-else :data="versions || []" size="small" max-height="190" empty-text="暂无版本记录">
           <el-table-column prop="version" label="版本" width="65"><template #default="{ row }">v{{ row.version }}</template></el-table-column>
