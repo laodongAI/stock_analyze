@@ -26,6 +26,7 @@ const tabs = [
   { path: "/strength-scan", label: "强势扫描" },
   { path: "/strategy-loop", label: "策略闭环" },
   { path: "/paper-live", label: "实时模拟" },
+  { path: "/strategy-monitor", label: "策略实时监控" },
   { path: "/behavior", label: "波动规律" },
   { path: "/ops", label: "系统运维" },
 ];

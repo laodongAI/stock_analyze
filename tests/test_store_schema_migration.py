@@ -7,6 +7,25 @@ import pytest
 from stock_analysis import store
 
 
+@pytest.fixture(autouse=True)
+def _restore_main_thread_connection(request):
+    """本模块的用例会把 DB_PATH 打到临时库并重建主线程连接。
+
+    只还原 DB_PATH 不够：主线程会一直连着那个临时库，而其它线程（接口线程、后台任务线程）按还原后的
+    DB_PATH 连另一个库，后续用例里"主线程写、线程读"互相看不见。结束时关掉临时库连接并还原原连接。
+    """
+    original = getattr(store._local, "conn", None)
+
+    def restore():
+        current = getattr(store._local, "conn", None)
+        if current is not None and current is not original:
+            current.close()
+        store._local.conn = original
+
+    request.addfinalizer(restore)
+    yield
+
+
 def test_concurrent_first_connections_migrate_minute_bar_once(tmp_path, monkeypatch):
     db_path = tmp_path / "store.db"
     monkeypatch.setattr(store, "DB_PATH", str(db_path))

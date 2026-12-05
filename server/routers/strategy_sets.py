@@ -1,0 +1,310 @@
+# -*- coding: utf-8 -*-
+"""策略集实时监控 API：总览、决策看板、成交流水、引擎开关、回测、版本运行配置、复盘、迭代、复盘K线。
+
+全部为模拟账本读写；不触碰任何真实交易接口。
+"""
+from fastapi import APIRouter, Body, Query
+
+from ..responses import err
+from stock_analysis import (strategy_set_backtest, strategy_set_evolution, strategy_set_live,
+                            strategy_set_store, strategy_set_views)
+from stock_analysis.log import get_logger
+
+bp = APIRouter()
+log = get_logger("api.strategy_sets")
+
+_SOURCES = ("paper", "replay")
+
+
+def _strategy_ids(body: dict) -> list[str] | None:
+    """校验请求里的 strategy_ids：必须是已知的策略集（内置预设或版本库里已有）。"""
+    ids = body.get("strategy_ids") or None
+    if ids is None:
+        return None
+    if not isinstance(ids, list) or not all(isinstance(x, str) for x in ids):
+        raise ValueError("strategy_ids 必须是字符串数组")
+    from stock_analysis import strategy_set_presets
+    known = set(strategy_set_presets.PRESET_BY_ID) | {v["strategy_id"] for v in strategy_set_store.list_versions()}
+    unknown = sorted(set(ids) - known)
+    if unknown:
+        raise ValueError(f"未知策略集：{unknown}")
+    return ids
+
+
+@bp.get("/api/strategy/sets/overview")
+def strategy_sets_overview():
+    """监控总览：节点时钟 + 创业板门禁 + 各策略集版本/模拟/回测摘要 + 引擎状态。"""
+    try:
+        engine = strategy_set_live.live_engine
+        return strategy_set_views.overview(engine.status(), engine.market_gate())
+    except Exception:
+        log.exception("策略集总览读取失败")
+        return err("策略集总览读取失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/sets/board")
+def strategy_sets_board():
+    """决策看板：监控池内每只券在最新决策点的条件清单与判定。"""
+    try:
+        return strategy_set_views.board(strategy_set_live.live_engine.board_rows())
+    except Exception:
+        log.exception("策略集决策看板读取失败")
+        return err("策略集决策看板读取失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/sets/positions")
+def strategy_sets_positions():
+    try:
+        return strategy_set_views.positions(strategy_set_live.live_engine.status())
+    except Exception:
+        log.exception("策略集持仓读取失败")
+        return err("策略集持仓读取失败，详情见服务端日志", 500)
+
+
+def _source(value: str | None) -> str | None:
+    if value is None or value == "":
+        return None
+    if value not in _SOURCES:
+        raise ValueError(f"source 只能是 {'/'.join(_SOURCES)}")
+    return value
+
+
+@bp.get("/api/strategy/sets/trades")
+def strategy_sets_trades(source: str | None = Query(default=None),
+                         strategy_id: str | None = Query(default=None),
+                         version: int | None = Query(default=None, ge=1),
+                         day: str | None = Query(default=None),
+                         limit: int = Query(default=200, ge=1, le=2000)):
+    """完整回合（一买一卖）流水：含每次建仓/离场的原因与时间点。"""
+    try:
+        return strategy_set_views.trades(_source(source), strategy_id, version, day, limit)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("策略集回合读取失败")
+        return err("策略集回合读取失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/sets/fills")
+def strategy_sets_fills(source: str | None = Query(default=None),
+                        strategy_id: str | None = Query(default=None),
+                        version: int | None = Query(default=None, ge=1),
+                        day: str | None = Query(default=None),
+                        code: str | None = Query(default=None),
+                        limit: int = Query(default=300, ge=1, le=3000)):
+    """逐笔成交（分批建仓的每一批）流水。"""
+    try:
+        rows = strategy_set_store.list_fills(_source(source), strategy_id, version, day, code, limit)
+        return {"ok": True, "fills": rows}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("策略集成交读取失败")
+        return err("策略集成交读取失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/sets/events")
+def strategy_sets_events(source: str | None = Query(default=None),
+                         strategy_id: str | None = Query(default=None),
+                         version: int | None = Query(default=None, ge=1),
+                         day: str | None = Query(default=None),
+                         event_type: str | None = Query(default=None),
+                         limit: int = Query(default=300, ge=1, le=2000)):
+    """信号/拦截/未成交/选债事件——"为什么没买""为什么没成交"的原始记录。"""
+    try:
+        rows = strategy_set_store.list_events(_source(source), strategy_id, version, day, event_type, limit)
+        return {"ok": True, "events": rows}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("策略集事件读取失败")
+        return err("策略集事件读取失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/sets/engine/start")
+def strategy_sets_engine_start():
+    try:
+        started = strategy_set_live.live_engine.start()
+        return {"ok": True, "started": started, "engine": strategy_set_live.live_engine.status()}
+    except Exception as exc:
+        log.exception("策略集模拟引擎启动失败")
+        return err(f"策略集模拟引擎启动失败：{exc}", 500)
+
+
+@bp.post("/api/strategy/sets/engine/stop")
+def strategy_sets_engine_stop():
+    try:
+        stopped = strategy_set_live.live_engine.stop()
+        if not stopped:
+            return err("策略集模拟引擎停止超时，请稍后重试", 500)
+        return {"ok": True, "stopped": True, "engine": strategy_set_live.live_engine.status()}
+    except Exception as exc:
+        log.exception("策略集模拟引擎停止失败")
+        return err(f"策略集模拟引擎停止失败：{exc}", 500)
+
+
+@bp.post("/api/strategy/sets/backtest/run")
+def strategy_sets_backtest_run(body: dict = Body(default={})):
+    """启动回测（后台单飞）：可指定策略集、版本、窗口天数与标的数。"""
+    body = body or {}
+    try:
+        ids = _strategy_ids(body)
+        versions = {str(k): int(v) for k, v in (body.get("versions") or {}).items()}
+        return {"ok": True, **strategy_set_backtest.run(
+            strategy_ids=ids, versions=versions,
+            window_days=int(body.get("window_days") or 30),
+            max_codes=int(body.get("max_codes") or 60),
+            trigger=str(body.get("trigger") or "manual"))}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("策略集回测启动失败")
+        return err(f"策略集回测启动失败：{exc}", 500)
+
+
+@bp.get("/api/strategy/sets/backtest/status")
+def strategy_sets_backtest_status():
+    return {"ok": True, **strategy_set_backtest.status()}
+
+
+@bp.get("/api/strategy/sets/backtest/result")
+def strategy_sets_backtest_result(run_id: str | None = Query(default=None)):
+    try:
+        record = strategy_set_backtest.result(run_id)
+        if record is None:
+            return err("还没有完成的策略集回测", 404)
+        return {"ok": True, **record}
+    except Exception:
+        log.exception("策略集回测结果读取失败")
+        return err("策略集回测结果读取失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/sets/compare")
+def strategy_sets_compare():
+    """各策略集各版本：回测 vs 模拟实测 并排对比。"""
+    try:
+        return strategy_set_views.compare()
+    except Exception:
+        log.exception("策略集对比读取失败")
+        return err("策略集对比读取失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/sets/versions")
+def strategy_sets_versions(strategy_id: str | None = Query(default=None)):
+    try:
+        return strategy_set_views.versions(strategy_id)
+    except Exception:
+        log.exception("策略集版本读取失败")
+        return err("策略集版本读取失败，详情见服务端日志", 500)
+
+
+def _touch_run_config(strategy_id: str, version: int) -> None:
+    if not strategy_set_store.get_version(strategy_id, int(version)):
+        raise ValueError("策略集版本不存在")
+
+
+@bp.post("/api/strategy/sets/versions/{strategy_id}/{version}/activate")
+def strategy_sets_activate(strategy_id: str, version: int, body: dict = Body(default=None)):
+    """手动指定主力版本（人工可随时覆盖自动迭代的选择）。"""
+    try:
+        _touch_run_config(strategy_id, version)
+        config = strategy_set_store.set_run_config(strategy_id, int(version), is_active=True,
+                                                   updated_by="manual")
+        return {"ok": True, "config": config}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("策略集主力版本切换失败")
+        return err("策略集主力版本切换失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/sets/versions/{strategy_id}/{version}/paper")
+def strategy_sets_paper(strategy_id: str, version: int, body: dict = Body(default=None)):
+    """开启/关闭某版本的实时模拟（只影响模拟账本，不涉及真实交易）。"""
+    body = body or {}
+    try:
+        _touch_run_config(strategy_id, version)
+        config = strategy_set_store.set_run_config(
+            strategy_id, int(version), paper_enabled=bool(body.get("enabled", True)), updated_by="manual")
+        return {"ok": True, "config": config}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("策略集模拟开关失败")
+        return err("策略集模拟开关失败，详情见服务端日志", 500)
+
+
+@bp.get("/api/strategy/sets/review")
+def strategy_sets_review(strategy_id: str | None = Query(default=None),
+                         version: int | None = Query(default=None, ge=1),
+                         day: str | None = Query(default=None)):
+    """复盘归因报告：亏损原因分布、应买未买、应卖未卖（含K线标点）。"""
+    try:
+        return strategy_set_views.review(strategy_id, version, day)
+    except Exception:
+        log.exception("策略集复盘读取失败")
+        return err("策略集复盘读取失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/sets/review/run")
+def strategy_sets_review_run(body: dict = Body(default=None)):
+    """只重算复盘报告（不调参、不生成版本）；后台单飞任务。"""
+    try:
+        ids = _strategy_ids(body or {})
+        return {"ok": True, **strategy_set_evolution.run(ids, trigger="manual", iterate=False)}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("策略集复盘任务启动失败")
+        return err(f"策略集复盘任务启动失败：{exc}", 500)
+
+
+@bp.get("/api/strategy/sets/iterations")
+def strategy_sets_iterations(strategy_id: str | None = Query(default=None)):
+    """迭代时间线（复盘→候选→护栏→版本→实测晋升）与任务状态。"""
+    try:
+        return strategy_set_views.iterations(strategy_id)
+    except Exception:
+        log.exception("策略集迭代记录读取失败")
+        return err("策略集迭代记录读取失败，详情见服务端日志", 500)
+
+
+@bp.post("/api/strategy/sets/iterations/run")
+def strategy_sets_iterations_run(body: dict = Body(default=None)):
+    """立即迭代一轮：复盘 → 候选 → 护栏回放 → （通过则）生成新版本并进入模拟并行验证。"""
+    try:
+        ids = _strategy_ids(body or {})
+        return {"ok": True, **strategy_set_evolution.run(ids, trigger="manual", iterate=True)}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("策略集迭代任务启动失败")
+        return err(f"策略集迭代任务启动失败：{exc}", 500)
+
+
+@bp.get("/api/strategy/sets/iterations/{iteration_id}")
+def strategy_sets_iteration(iteration_id: str):
+    try:
+        record = strategy_set_views.iteration(iteration_id)
+    except Exception:
+        log.exception("策略集迭代记录读取失败")
+        return err("策略集迭代记录读取失败，详情见服务端日志", 500)
+    if not record:
+        return err("迭代记录不存在", 404)
+    return {"ok": True, **record}
+
+
+@bp.get("/api/strategy/sets/kline")
+def strategy_sets_kline(code: str = Query(),
+                        day: str = Query(),
+                        strategy_id: str | None = Query(default=None),
+                        version: int | None = Query(default=None, ge=1),
+                        source: str = Query(default="paper")):
+    """复盘K线：当日5分钟Bar + 指标 + 买卖点 + 应买未买/应卖未卖标点。"""
+    try:
+        return strategy_set_views.kline(code, day, strategy_id, version, _source(source))
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("策略集复盘K线读取失败")
+        return err("策略集复盘K线读取失败，详情见服务端日志", 500)

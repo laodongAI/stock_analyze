@@ -1010,6 +1010,7 @@ onMounted(async () => {
     <div><h2>策略研究与回测</h2><span>策略构建、历史数据实验、样本外验证与研究报告</span></div>
     <div class="research-page-actions">
       <el-button @click="router.push('/strategy-regression')">历史策略回归</el-button>
+      <el-button @click="router.push('/strategy-monitor')">策略集实时监控</el-button>
       <el-button type="primary" @click="router.push('/paper-live')">实时模拟</el-button>
     </div>
   </div>

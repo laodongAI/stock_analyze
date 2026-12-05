@@ -1,6 +1,7 @@
 <script setup lang="ts">
-/** 多面板 K 线（T+0 回放/单债详情共用）：K线+MA+买卖点标记/量/MACD/KDJ/RSI 五区联动。
-    旧 app.js drawDaytradeChart 的组件化重写；useECharts 负责 resize/dispose 生命周期。 */
+/** 多面板 K 线（T+0 回放/单债详情/策略集复盘共用）：K线+MA+买卖点标记/量/MACD/KDJ/RSI 五区联动。
+    旧 app.js drawDaytradeChart 的组件化重写；useECharts 负责 resize/dispose 生命周期。
+    marks 为可选的复盘标点（应买未买/应卖未卖），不传时行为与原来完全一致。 */
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { useECharts } from "@/composables/useECharts";
 
@@ -12,6 +13,7 @@ const props = defineProps<{
                 kdj_k: number[]; kdj_d: number[]; kdj_j: number[]; rsi: (number | null)[] };
   trades: { entry_time: string; exit_time: string; entry_price: number;
             exit_price: number; ret: number }[];
+  marks?: { time: string; price: number; kind: string; text: string }[];
 }>();
 
 const el = ref<HTMLDivElement>();
@@ -19,9 +21,16 @@ const { init, setOption, resize } = useECharts(el);
 
 onMounted(() => { init(); render(); });
 // 行情/回放结果按整体引用替换；避免 deep watch 遍历大型 K 线与指标数组。
-watch(() => [props.kline, props.indicators, props.trades], render);
+watch(() => [props.kline, props.indicators, props.trades, props.marks], render);
 onMounted(() => window.addEventListener("resize", resize));
 onUnmounted(() => window.removeEventListener("resize", resize));
+
+// 复盘标点样式：橙色=被拦截的买入机会，黄色=规则未覆盖的买入机会，紫色=应卖未卖的持有期最高点
+const MARK_STYLE: Record<string, { color: string; symbol: string; position: string }> = {
+  missed_buy_blocked: { color: "#e67e22", symbol: "diamond", position: "bottom" },
+  missed_buy_uncovered: { color: "#d4a017", symbol: "diamond", position: "bottom" },
+  missed_sell_peak: { color: "#8e44ad", symbol: "circle", position: "top" },
+};
 
 function render() {
   let times: string[];
@@ -59,6 +68,14 @@ function render() {
     if (si !== undefined) sells.push({ coord: [si, t.exit_price], round: n + 1, ret: t.ret });
   });
   const pct = (v: number) => (v > 0 ? "+" : "") + (v * 100).toFixed(2) + "%";
+  const markPoints = (props.marks ?? []).flatMap((m) => {
+    const i = locate(m.time);
+    if (i === undefined) return [];
+    const style = MARK_STYLE[m.kind] ?? MARK_STYLE.missed_buy_uncovered;
+    return [{ value: [i, m.price], name: m.text, symbol: style.symbol, symbolSize: 11, z: 6,
+              itemStyle: { color: style.color, borderColor: "#fff", borderWidth: 1 },
+              label: { show: true, position: style.position, fontSize: 9, color: style.color, formatter: m.text } }];
+  });
 
   setOption({
     axisPointer: { link: [{ xAxisIndex: "all" }] },
@@ -101,6 +118,11 @@ function render() {
       { name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma5, showSymbol: false, lineStyle: { width: 1, color: "#f39c12" } },
       { name: "MA10", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma10, showSymbol: false, lineStyle: { width: 1, color: "#8e44ad" } },
       { name: "MA20", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: ind.ma20, showSymbol: false, lineStyle: { width: 1, color: "#2f81f7" } },
+      ...(markPoints.length ? [{
+        name: "复盘标点", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data: markPoints,
+        tooltip: { trigger: "item", formatter: (p: { name: string; value: (number | string)[] }) =>
+          `${times[Number(p.value[0])]?.slice(5, 16)}<br/>${p.name}` },
+      }] : []),
       { name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
         data: vols.map((v, i) => ({ value: v,
           itemStyle: { color: (candles[i] as number[])[1] >= (candles[i] as number[])[0]

@@ -170,12 +170,38 @@ def _create_pending_order(monkeypatch, quantity=100):
     # 2026-12-03 修复：matcher 新增「Bar 必须在连续交易时段」校验后，本组用例
     # 不能再依赖挂钟时间——原实现用 datetime.now()-2min 造信号，收盘后（15:00 起）
     # 运行时 bar 落在 15:02 非交易时段，被拦截成 no_fill 导致 fills 断言失败。
-    # 信号时刻钉死在当日 14:50（bar=14:51、撮合 now=14:53，全部在连续竞价内）。
-    signal_local = now_local.replace(hour=14, minute=50, second=0, microsecond=0)
+    # 2026-12-05 二次修复：钉死「当日 14:50」在当天 14:50 之前运行（早盘/午间）
+    # 会被 enqueue_paper_order 的「信号时间来自未来」校验拒绝，整组用例全红。
+    # 改为动态选取「最近一个已完成的交易时段分钟」：盘中取当前整分钟前 1 分钟；
+    # 早盘前/午休/收盘后/周末回退到上一工作日 14:50——任何钟点运行信号都在过去
+    # 且 bar（信号+1min）落在连续竞价时段内。
+    def _minute_in_session(dt):
+        """判断给定本地时刻是否落在A股连续竞价时段（09:30-11:30、13:00-15:00）内。"""
+        from datetime import time as clock_time
+        clock = dt.time()
+        return ((clock_time(9, 30) <= clock < clock_time(11, 30))
+                or (clock_time(13, 0) <= clock < clock_time(15, 0)))
+    candidate = now_local.replace(second=0, microsecond=0) - timedelta(minutes=1)
+    from datetime import time as clock_time
+    if _minute_in_session(candidate):
+        # 盘中运行：直接用最近一个已完成分钟（信号+1min 的 bar 也在时段内）。
+        signal_local = candidate
+    elif (now_local.time() >= clock_time(14, 51)
+          and now_local.weekday() < 5):
+        # 工作日收盘后运行：当日 14:50 已成为过去时刻，直接钉在当日。
+        signal_local = now_local.replace(hour=14, minute=50, second=0, microsecond=0)
+    else:
+        # 早盘前/午休/周末运行：回退到最近一个工作日的 14:50。
+        signal_local = now_local.replace(hour=14, minute=50, second=0, microsecond=0)
+        for _ in range(14):
+            signal_local -= timedelta(days=1)
+            if signal_local.weekday() < 5:
+                break
     signal_utc = signal_local.astimezone(__import__("datetime").timezone.utc)
-    # 过期时刻钉在 bar 撮合时间之后（+6h），保证任何真实钟点运行都不会先过期。
-    expiry_utc = (signal_local + timedelta(hours=6)).astimezone(
-        __import__("datetime").timezone.utc)
+    # 过期时刻钉在 bar 撮合时间之后（+6h）。真实钟点已晚于该时刻时（当晚 20:50 之后运行）
+    # 顺延到 1 小时后——否则 enqueue_paper_order 以"委托有效期已过"拒单，整组用例在晚间必然失败。
+    expiry_local = max(signal_local + timedelta(hours=6), now_local + timedelta(hours=1))
+    expiry_utc = expiry_local.astimezone(__import__("datetime").timezone.utc)
     order = fusion_live.enqueue_paper_order(
         "matcher-demo", 1, "123456", "bull", "baseline",
         signal_utc.isoformat(), expiry_utc.isoformat(), quantity,
@@ -190,7 +216,9 @@ def test_matcher_records_unknown_volume_as_no_fill(monkeypatch):
     conn.execute("INSERT INTO bond_profile VALUES('123456',?,'active')",
                  ((today - timedelta(days=30)).isoformat(),))
     conn.commit()
-    daily = pd.DataFrame({"date": [today - timedelta(days=1)], "close": [100.0]})
+    # 2026-12-05 修复：helper 的信号时刻可能回退到上一交易日（周末/早盘前运行），
+    # 前收盘 mock 必须以「信号日期-1天」为基准，保证严格早于 bar 所在交易日。
+    daily = pd.DataFrame({"date": [signal_local.date() - timedelta(days=1)], "close": [100.0]})
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_daily", lambda code: daily)
     bar_time = signal_local + timedelta(minutes=1)
     bars = pd.DataFrame({
@@ -221,7 +249,8 @@ def test_matcher_uses_next_completed_bar_and_participation_cap(monkeypatch):
         "volume_source": ["eastmoney_push2his"], "volume_unit": ["手"],
         "volume_mode": ["per_bar"], "volume_period": ["1"],
     })
-    daily = pd.DataFrame({"date": [today - timedelta(days=1)], "close": [100.0]})
+    # 前收盘基准=信号日期-1天（同 unknown_volume 用例，兼容周末回退场景）。
+    daily = pd.DataFrame({"date": [signal_local.date() - timedelta(days=1)], "close": [100.0]})
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_kline", lambda code, period: bars)
     monkeypatch.setattr(fusion_paper_engine.bonds, "fetch_bond_daily", lambda code: daily)
     result = fusion_paper_engine.match_pending_paper_orders_once(
@@ -307,10 +336,13 @@ def test_matcher_executes_sell_order_on_next_completed_bar(monkeypatch):
     position = fusion_live.list_paper_positions("matcher-demo")["positions"][0]
     exit_signal = signal_utc + timedelta(minutes=1, seconds=30)
     # 有效期改为 +6h：enqueue_paper_exit_order 用真实挂钟校验「expiry > now」，
-    # 原 +10min（=钉死信号 14:50 后的 15:00）在收盘后运行时已过期会被拒单。
+    # 原 +10min（=钉死信号 14:50 后的 15:00）在收盘后运行时已过期会被拒单；
+    # 真实钟点晚于 +6h 时（晚间运行）顺延到 1 小时后。
+    exit_expiry = max(signal_utc + timedelta(hours=6),
+                      datetime.now(__import__("datetime").timezone.utc) + timedelta(hours=1))
     exit_order = fusion_live.enqueue_paper_exit_order(
         position["position_id"], exit_signal.isoformat(),
-        (signal_utc+timedelta(hours=6)).isoformat(), 10, "止盈触发",
+        exit_expiry.isoformat(), 10, "止盈触发",
     )
     conn.execute(
         "CREATE TABLE bond_profile(code TEXT PRIMARY KEY, listing_date TEXT, status TEXT)")
@@ -324,7 +356,8 @@ def test_matcher_executes_sell_order_on_next_completed_bar(monkeypatch):
         "volume_source":["eastmoney_push2his"],"volume_unit":["手"],
         "volume_mode":["per_bar"],"volume_period":["1"],
     })
-    daily = pd.DataFrame({"date":[today-timedelta(days=1)],"close":[100.0]})
+    # 前收盘基准=信号日期-1天（同其余 matcher 用例，兼容周末回退场景）。
+    daily = pd.DataFrame({"date":[signal_local.date()-timedelta(days=1)],"close":[100.0]})
     monkeypatch.setattr(fusion_paper_engine.bonds,"fetch_bond_kline",lambda code,period:bars)
     monkeypatch.setattr(fusion_paper_engine.bonds,"fetch_bond_daily",lambda code:daily)
     result = fusion_paper_engine.match_pending_paper_orders_once(

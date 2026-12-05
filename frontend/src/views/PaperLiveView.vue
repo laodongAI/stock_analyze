@@ -424,6 +424,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       <div class="head-actions">
         <el-button :loading="loading" @click="load">刷新</el-button>
         <el-button @click="router.push('/strategy-regression')">历史策略回归</el-button>
+        <el-button @click="router.push('/strategy-monitor')">策略集实时监控</el-button>
         <el-button @click="router.push('/strategy-loop')">策略闭环驾驶舱</el-button>
       </div>
     </div>

@@ -12,7 +12,8 @@ import time
 from .responses import err  # noqa: F401  (router 统一从这里取响应工具)
 # 仅装配后台线程所需的模块；cache/docstore/macro/strategy_lab 由各使用方自行导入
 from stock_analysis import (bond_announcements, data_scope, fusion_paper_engine, market_sync,
-                            ops, selfopt, singleton, store, t0, terms)
+                            ops, selfopt, singleton, store, strategy_set_evolution, strategy_set_live,
+                            strategy_set_presets, t0, terms)
 from stock_analysis.alerts import AlertEngine
 from stock_analysis.log import get_logger, setup_logging
 from stock_analysis.trading import manager as trade_manager
@@ -69,10 +70,17 @@ def start_background_services() -> None:
         # 传入平仓清理回调：已卖出转债的历史止损预警自动从预警流移除（2026-12-01）
         trade_manager.start_monitor(engine.push, engine.clear_alerts_for_closed_positions)
         fusion_paper_engine.paper_engine.start()
-        log.info("后台服务已启动：含融合策略模拟信号扫描引擎")
+        # 策略集实时模拟（2026-12-04）：独立 rs_* 模拟账本，与融合策略模拟账本、实盘审批完全隔离
+        strategy_set_presets.ensure_presets()
+        strategy_set_live.live_engine.start()
+        # 策略集自动迭代：交易日 15:20 复盘 → 候选 → 护栏 → 版本 → 实测晋升（只写 rs_*）
+        strategy_set_evolution.start_thread()
+        log.info("后台服务已启动：含融合策略模拟信号扫描引擎、策略集实时模拟引擎、策略集自动迭代线程")
     except Exception:
         log.exception("后台服务启动失败，回滚本轮可停止的后台服务")
         rollback = (
+            strategy_set_evolution.stop_thread(),
+            strategy_set_live.live_engine.stop(),
             fusion_paper_engine.paper_engine.stop(),
             market_sync.stop_sync(),
             data_scope.stop_data_scope_sync(),
@@ -102,6 +110,8 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         if not _services_started:
             # 允许重复停止；不会创建或影响新的后台服务实例。
             pass
+    evolution_stopped = strategy_set_evolution.stop_thread(timeout)
+    sets_stopped = strategy_set_live.live_engine.stop(timeout)
     paper_stopped = fusion_paper_engine.paper_engine.stop(timeout)
     market_stopped = market_sync.stop_sync(timeout)
     scope_status = data_scope.stop_data_scope_sync(timeout)
@@ -122,11 +132,13 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         checkpoint_stopped = not _checkpoint_thread.is_alive()
         if checkpoint_stopped:
             _checkpoint_thread = None
-    all_stopped = all((paper_stopped,market_stopped,scope_stopped,terms_stopped,announcements_stopped,selfopt_stopped,
+    all_stopped = all((evolution_stopped, sets_stopped, paper_stopped,market_stopped,scope_stopped,terms_stopped,announcements_stopped,selfopt_stopped,
                        t0_stopped,alert_stopped,trade_stopped,em_sync_stopped,checkpoint_stopped))
     with _services_lock:
         _services_started = not all_stopped
     result = {"paper_engine_stopped": paper_stopped,
+              "strategy_set_engine_stopped": sets_stopped,
+              "strategy_set_evolution_stopped": evolution_stopped,
               "market_sync_stopped": market_stopped,
               "em_position_auto_sync_stopped": em_sync_stopped,
               "data_scope_sync_stopped": scope_stopped,

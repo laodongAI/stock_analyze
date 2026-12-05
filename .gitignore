@@ -32,3 +32,6 @@ frontend/.tmp/
 
 # 构建临时目录（杀软锁 esbuild 规避用）
 .tmp-tmp/
+
+# AI 会话计划中间产物（非项目源码，不入库）
+.zcode/
