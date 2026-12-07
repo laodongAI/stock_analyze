@@ -192,16 +192,24 @@ async function changeLifecycle(target: string) {
     inputPlaceholder: "说明变更依据", inputValidator: value => !!value?.trim() || "原因不能为空",
   }).then(x => x.value).catch(() => "");
   if (!reason) return;
-  let evidence: Record<string, string> = {};
+  const validEvidence = (kind: string) =>
+    validationEvidence.value.find(item => item.evidence_kind === kind && item.status === "valid")?.evidence_id || "";
+  const evidence: Record<string, string> = {};
+  if (["backtest_validated", "paper_validating", "pending_approval", "approved"].includes(target)) {
+    evidence.backtest_report_id = validEvidence("backtest");
+    if (!evidence.backtest_report_id) return ElMessage.warning("当前组合版本缺少有效回测报告，不能推进生命周期");
+  }
+  if (["pending_approval", "approved"].includes(target)) {
+    evidence.paper_report_id = validEvidence("paper");
+    evidence.risk_review_id = validEvidence("risk_review");
+    if (!evidence.paper_report_id || !evidence.risk_review_id) {
+      return ElMessage.warning("申请审批前必须具备当前版本的模拟报告和风控审查证据");
+    }
+  }
   if (target === "approved") {
-    const result = await ElMessageBox.prompt("请输入已登记的回测报告、模拟报告和风控审查证据ID（JSON）", "审批证据", {
-      inputType: "textarea", inputValue: JSON.stringify({
-        backtest_report_id: "", paper_report_id: "",
-        risk_review_id: validationEvidence.value.find(x => x.evidence_kind === "risk_review" && x.status === "valid")?.evidence_id || "",
-      }),
-    }).then(x => x.value).catch(() => "");
-    if (!result) return;
-    try { evidence = JSON.parse(result); } catch { return ElMessage.error("证据必须是合法JSON"); }
+    const confirmed = await ElMessageBox.confirm("确认使用当前组合版本登记的回测、模拟和风控证据申请批准？", "审批确认", { type: "warning" })
+      .then(() => true).catch(() => false);
+    if (!confirmed) return;
   }
   lifecycleBusy.value = true;
   try {
