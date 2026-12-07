@@ -238,10 +238,12 @@ def test_combination_risk_review_does_not_register_failed_report_as_evidence(mon
             "definition": {"target_count": 10}, "reason": "risk fail test",
         })
         refs[kind] = {"strategy_id": strategy_id, "version": 1}
+    repo.transition_lifecycle("riskfail.risk", 1, StrategyLifecycle.DISABLED,
+                              "tester", "测试风控资产停用")
     client.post("/api/strategy/combinations", json={
-        "strategy_id": "riskfail.combo", "name": "超限组合", "refs": refs,
+        "strategy_id": "riskfail.combo", "name": "引用停用风控策略", "refs": refs,
         "account": {"initial_cash": 100000, "max_single_position_pct": 15,
-                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2.5,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
                     "max_drawdown_pct": 8},
         "reason": "risk fail test",
     })
