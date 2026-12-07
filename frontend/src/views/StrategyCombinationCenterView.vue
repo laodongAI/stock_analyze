@@ -44,9 +44,12 @@ const counts = computed(() => ({
 }));
 const strategyOptions = (kind: StrategyKind) => catalog.value
   .filter(x => x.strategy_type === kind)
-  .map(x => ({ label: `${x.name} · ${x.strategy_id} · v${x.version}`, value: x.strategy_id }));
+  .map(x => ({ label: `${x.name} · ${x.strategy_id} · v${x.version}`, value: `${x.strategy_id}@${x.version}` }));
 function findStrategy(kind: StrategyKind, id: string): StrategyRef | null {
-  const item = catalog.value.find(x => x.strategy_id === id && x.strategy_type === kind);
+  const separator = id.lastIndexOf("@");
+  const strategyId = separator >= 0 ? id.slice(0, separator) : id;
+  const version = separator >= 0 ? Number(id.slice(separator + 1)) : NaN;
+  const item = catalog.value.find(x => x.strategy_id === strategyId && x.version === version && x.strategy_type === kind);
   return item ? { strategy_id: item.strategy_id, version: item.version, name: item.name, kind } : null;
 }
 function lifecycleLabel(value: Lifecycle) {
@@ -82,10 +85,10 @@ function openCreate() {
 function editFromVersion(item: CombinationDraft) {
   Object.assign(form, {
     strategy_id: item.strategy_id, name: item.name, description: item.description, reason: "",
-    selection_id: item.refs.selection?.strategy_id || "", selection_version: item.refs.selection?.version || 1,
-    buy_id: item.refs.buy?.strategy_id || "", buy_version: item.refs.buy?.version || 1,
-    sell_id: item.refs.sell?.strategy_id || "", sell_version: item.refs.sell?.version || 1,
-    risk_id: item.refs.risk?.strategy_id || "", risk_version: item.refs.risk?.version || 1,
+    selection_id: item.refs.selection ? `${item.refs.selection!.strategy_id}@${item.refs.selection!.version}` : "", selection_version: item.refs.selection?.version || 1,
+    buy_id: item.refs.buy ? `${item.refs.buy!.strategy_id}@${item.refs.buy!.version}` : "", buy_version: item.refs.buy?.version || 1,
+    sell_id: item.refs.sell ? `${item.refs.sell!.strategy_id}@${item.refs.sell!.version}` : "", sell_version: item.refs.sell?.version || 1,
+    risk_id: item.refs.risk ? `${item.refs.risk!.strategy_id}@${item.refs.risk!.version}` : "", risk_version: item.refs.risk?.version || 1,
     ...item.account,
   });
   showEditor.value = true;
@@ -181,7 +184,7 @@ onMounted(() => { void loadCatalog(); });
 
       <el-card shadow="never" class="detail-card">
         <template #header><div class="card-head"><b>组合版本详情</b><el-select v-if="versions.length" :model-value="activeVersion" size="small" style="width:110px" @change="switchVersion(Number($event))">
-          <el-option v-for="v in versions" :key="v.version" :label="'v' + v.version" :value="v.version" />
+          <el-option v-for="v in versions.filter(row => row.strategy_id === selectedId)" :key="v.version" :label="'v' + v.version" :value="v.version" />
         </el-select></div></template>
         <el-empty v-if="!selectedVersion" description="创建组合后查看四类策略绑定、风险参数和生命周期" :image-size="80" />
         <template v-else>
