@@ -31,11 +31,34 @@ const selectedCandidates = ref<Candidate[]>([]);
 const editorVisible = ref(false);
 const saving = ref(false);
 const lifecycleBusy = ref(false);
+const ruleDefinitions = [
+  { key: "opening_15m_strength", label: "开盘15分钟强弱", description: "识别高开走弱、先跌后站回开盘价等早盘结构", timeframe: "15m" },
+  { key: "prior_2day_price_volume", label: "前两日K线与成交量", description: "对比前两日量价结构和短线位置", timeframe: "daily" },
+  { key: "macd_acceleration", label: "MACD加速", description: "观察15分钟MACD柱体变化和加速度", timeframe: "15m" },
+  { key: "kdj_bottom_turn", label: "KDJ底部拐头", description: "识别低位J值拐头并结合量能确认", timeframe: "15m" },
+  { key: "higher_high_higher_low", label: "高低点逐步抬高", description: "确认波段结构改善，过滤下降趋势反抽", timeframe: "15m" },
+  { key: "stock_bond_relative_strength", label: "正股转债联动", description: "排除正股走弱而转债滞涨或逆向的标的", timeframe: "5m+15m" },
+  { key: "second_bottom_confirmation", label: "二次探底确认", description: "结合量能、MACD/KDJ和支撑位识别二次探底", timeframe: "15m" },
+  { key: "market_regime", label: "市场环境过滤", description: "结合指数趋势和市场风险状态动态调整入选", timeframe: "15m+daily" },
+];
+const defaultRules = {
+  opening_15m_strength: true, prior_2day_price_volume: true, macd_acceleration: true,
+  kdj_bottom_turn: true, higher_high_higher_low: true,
+  stock_bond_relative_strength: true, second_bottom_confirmation: true, market_regime: true,
+};
+const ruleLibraryRows = computed(() => ruleDefinitions.map(rule => ({
+  ...rule,
+  enabled_count: selectionAssets.value.filter(asset => {
+    const factors = (asset.snapshot as any)?.definition?.factors || {};
+    return factors[rule.key] !== false;
+  }).length,
+  asset_count: selectionAssets.value.length,
+})));
 const form = reactive({
   strategy_id: "", name: "", description: "", reason: "创建选债策略",
   target_count: 10, timeframe: "15m",
   min_amount: 20000000, min_price: 90, max_price: 150, max_premium: 30,
-  min_history_days: 3, require_stock_linkage: true,
+  min_history_days: 3, require_stock_linkage: true, market_states: ["bull", "range"], rules: { ...defaultRules },
   weights: { amount: 0.3, relative_strength: 0.25, support: 0.2, momentum: 0.15, volume: 0.1 },
 });
 const selectionAssets = computed(() => assets.value.filter(x => x.kind === "selection"));
@@ -87,6 +110,7 @@ function openCreate(asset?: DomainStrategyAsset) {
     max_premium: Number(definition.filters?.max_premium ?? 30),
     min_history_days: Number(definition.filters?.min_history_days ?? 3),
     require_stock_linkage: definition.filters?.require_stock_linkage !== false,
+    market_states: definition.market_states || ["bull", "range"], rules: { ...defaultRules, ...(definition.factors || {}) },
     weights: { amount: 0.3, relative_strength: 0.25, support: 0.2, momentum: 0.15, volume: 0.1,
       ...(definition.ranking?.weights || {}) },
   });
@@ -140,12 +164,8 @@ async function saveSelectionAsset() {
         max_premium: form.max_premium, min_history_days: form.min_history_days,
         require_stock_linkage: form.require_stock_linkage,
       },
-      factors: {
-        opening_15m_strength: true, prior_2day_price_volume: true,
-        macd_acceleration: true, kdj_bottom_turn: true,
-        higher_high_higher_low: true, stock_bond_relative_strength: true,
-        second_bottom_confirmation: true, market_regime: true,
-      },
+      factors: { ...form.rules },
+      market_states: [...form.market_states],
       ranking: { weights: form.weights, score_mode: "weighted_evidence", explain_each_factor: true },
       exclusions: ["stock_rebound_bond_lag", "stale_quote", "insufficient_liquidity", "abnormal_premium"],
       source: "strategy_selection_center",
@@ -288,6 +308,16 @@ onMounted(() => { void loadAll(); });
           </el-card>
         </div>
       </el-tab-pane>
+      <el-tab-pane label="经验规则库" name="rules">
+        <el-alert type="info" :closable="false" title="规则库以策略版本快照保存。启停规则或调整参数必须生成新版本，历史规则和回测结果不会被覆盖。"/>
+        <el-table :data="ruleLibraryRows" size="small">
+          <el-table-column prop="label" label="经验规则" min-width="160"/>
+          <el-table-column prop="description" label="判断内容" min-width="260"/>
+          <el-table-column prop="timeframe" label="周期" width="110"/>
+          <el-table-column label="启用策略数" width="120"><template #default="{row}">{{ row.enabled_count }}/{{ row.asset_count }}</template></el-table-column>
+        </el-table>
+        <p class="muted">在“选债策略库”中选择策略并创建新版本，即可单独启停规则、调整过滤条件和因子权重。</p>
+      </el-tab-pane>
       <el-tab-pane label="组合监控池" name="pools">
         <el-alert type="info" :closable="false" title="新组合独立池按组合ID和组合版本保存，允许不同组合选中相同债券但不会覆盖彼此。旧策略集池作为兼容监控继续展示。"/> 
         <h4>组合独立动态监控池</h4>
@@ -382,6 +412,20 @@ onMounted(() => { void loadAll(); });
           <el-form-item label="最少历史天数"><el-input-number v-model="form.min_history_days" :min="1" :max="250"/></el-form-item>
         </div>
         <el-form-item label="正股联动要求"><el-switch v-model="form.require_stock_linkage" active-text="排除正股走弱或转债滞涨"/></el-form-item>
+        <el-divider content-position="left">经验规则启停与市场状态</el-divider>
+        <div class="rule-check-grid">
+          <el-checkbox v-for="rule in ruleDefinitions" :key="rule.key" v-model="form.rules[rule.key as keyof typeof defaultRules]">
+            <span><b>{{ rule.label }}</b><small>{{ rule.description }} · {{ rule.timeframe }}</small></span>
+          </el-checkbox>
+        </div>
+        <el-form-item label="适用市场状态">
+          <el-checkbox-group v-model="form.market_states">
+            <el-checkbox label="bull">上涨</el-checkbox>
+            <el-checkbox label="range">震荡</el-checkbox>
+            <el-checkbox label="bear">下跌</el-checkbox>
+            <el-checkbox label="high_risk">高风险</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
         <el-divider content-position="left">因子权重</el-divider>
         <div class="form-grid three">
           <el-form-item label="成交额权重"><el-input-number v-model="form.weights.amount" :min="0" :max="1" :step="0.05"/></el-form-item>
@@ -398,5 +442,5 @@ onMounted(() => { void loadAll(); });
 </template>
 
 <style scoped>
-.selection-page{display:flex;flex-direction:column;gap:14px;min-width:0}.page-head,.head-actions,.card-head,.asset-row-head,.asset-row-foot,.review-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}.page-head h2{margin:0 0 4px;font-size:20px}.page-head p,.muted{margin:0;color:var(--el-text-color-secondary);font-size:12px}.head-actions{flex-wrap:wrap}.metric-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}.metric{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.metric span{display:block;color:var(--el-text-color-secondary);font-size:12px}.metric b{display:block;font-size:22px;margin-top:5px}.asset-layout{display:grid;grid-template-columns:minmax(250px,.8fr) minmax(0,2fr);gap:12px;align-items:start}.asset-row{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:8px;cursor:pointer}.asset-row.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.asset-row-head{margin-bottom:6px}.asset-row-foot{font-size:11px;color:var(--el-text-color-secondary);margin-top:9px}.asset-detail h3{margin:0 0 4px}.detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.detail-grid>div{padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:6px;min-width:0}.detail-grid span{display:block;color:var(--el-text-color-secondary);font-size:11px}.detail-grid b{display:block;margin-top:5px;overflow-wrap:anywhere;font-size:12px}.digest{font-size:10px!important}h4{margin:18px 0 9px;font-size:13px}pre{white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;padding:10px;background:var(--el-fill-color-light);border-radius:6px;font-size:11px}.lifecycle-actions{display:flex;gap:8px;margin-top:12px}.review-actions{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:12px}.review-actions p{margin-top:4px}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:1000px){.asset-layout{grid-template-columns:1fr}.metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.page-head{align-items:flex-start;flex-direction:column}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid,.form-grid.three{grid-template-columns:1fr}.review-actions{align-items:flex-start;flex-direction:column}}
+.selection-page{display:flex;flex-direction:column;gap:14px;min-width:0}.page-head,.head-actions,.card-head,.asset-row-head,.asset-row-foot,.review-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}.page-head h2{margin:0 0 4px;font-size:20px}.page-head p,.muted{margin:0;color:var(--el-text-color-secondary);font-size:12px}.head-actions{flex-wrap:wrap}.metric-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}.metric{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.metric span{display:block;color:var(--el-text-color-secondary);font-size:12px}.metric b{display:block;font-size:22px;margin-top:5px}.asset-layout{display:grid;grid-template-columns:minmax(250px,.8fr) minmax(0,2fr);gap:12px;align-items:start}.asset-row{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:8px;cursor:pointer}.asset-row.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.asset-row-head{margin-bottom:6px}.asset-row-foot{font-size:11px;color:var(--el-text-color-secondary);margin-top:9px}.asset-detail h3{margin:0 0 4px}.detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.detail-grid>div{padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:6px;min-width:0}.detail-grid span{display:block;color:var(--el-text-color-secondary);font-size:11px}.detail-grid b{display:block;margin-top:5px;overflow-wrap:anywhere;font-size:12px}.digest{font-size:10px!important}h4{margin:18px 0 9px;font-size:13px}pre{white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;padding:10px;background:var(--el-fill-color-light);border-radius:6px;font-size:11px}.lifecycle-actions{display:flex;gap:8px;margin-top:12px}.review-actions{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:12px}.review-actions p{margin-top:4px}.rule-check-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.rule-check-grid .el-checkbox{display:flex;align-items:flex-start;margin:0;padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:7px}.rule-check-grid b,.rule-check-grid small{display:block}.rule-check-grid small{margin-top:4px;color:var(--el-text-color-secondary);font-size:11px;white-space:normal}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:1000px){.asset-layout{grid-template-columns:1fr}.metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.page-head{align-items:flex-start;flex-direction:column}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid,.form-grid.three,.rule-check-grid{grid-template-columns:1fr}.review-actions{align-items:flex-start;flex-direction:column}}
 </style>
