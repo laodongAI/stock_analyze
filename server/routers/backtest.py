@@ -931,6 +931,29 @@ def create_strategy_domain_asset(body: dict = Body(...)):
         return err("创建策略资产失败", 500)
 
 
+@bp.post("/api/strategy/assets/{strategy_id}/versions/{version}/lifecycle")
+def transition_strategy_asset_lifecycle(strategy_id: str, version: int, body: dict = Body(...)):
+    from stock_analysis import strategy_repository
+    from stock_analysis.strategy_domain import StrategyLifecycle
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    try:
+        current = strategy_repository.get_version(strategy_id, version)
+        if not current or current.get("kind") not in {"selection", "buy", "sell", "risk"}:
+            return err("四类策略资产版本不存在")
+        target = StrategyLifecycle(str(body.get("target") or ""))
+        result = strategy_repository.transition_lifecycle(
+            strategy_id, version, target, actor=str(body.get("actor") or "operator"),
+            reason=str(body.get("reason") or ""), evidence=body.get("evidence") or {},
+        )
+        return {"ok": True, **result}
+    except (KeyError, TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("策略资产生命周期变更失败")
+        return err("策略资产生命周期变更失败", 500)
+
+
 @bp.post("/api/strategy/combinations")
 def create_strategy_combination(body: dict = Body(...)):
     from stock_analysis import strategy_repository
