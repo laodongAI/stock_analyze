@@ -529,10 +529,18 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
             raise ValueError("组合策略必须处于模拟验证或已批准状态才能创建运行实例")
         snapshot = json.loads(row[1])
         definition = snapshot.get("definition") or {}
-        refs = (
-            (definition.get("selection_strategy_id"), definition.get("selection_version"), "selection"),
-            (definition.get("trading_strategy_id"), definition.get("trading_version"), "trading"),
-        )
+        if definition.get("refs"):
+            refs = [
+                (item.get("strategy_id"), item.get("version"), kind)
+                for kind, item in definition["refs"].items()
+            ]
+            if {item[2] for item in refs} != {"selection", "buy", "sell", "risk"}:
+                raise ValueError("四类策略引用不完整，禁止创建模拟运行实例")
+        else:
+            refs = (
+                (definition.get("selection_strategy_id"), definition.get("selection_version"), "selection"),
+                (definition.get("trading_strategy_id"), definition.get("trading_version"), "trading"),
+            )
         for strategy_id, version, kind in refs:
             ref = conn.execute(
                 """SELECT lifecycle FROM strategy_definition_version
