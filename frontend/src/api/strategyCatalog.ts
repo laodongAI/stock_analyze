@@ -175,3 +175,11 @@ export async function transitionCombinationLifecycle(combinationId: string, vers
 export async function importLegacyStrategyAssets(): Promise<{ created: number; total: number; approval_granted: boolean; paper_enabled: boolean }> {
   return apiPost("/api/strategy/assets/import-legacy", {});
 }
+
+export interface StrategyRiskReview {
+  report: { report_id: string; strategy_id: string; version: number; passed: boolean; checks: Array<Record<string, unknown>> };
+  evidence: StrategyEvidenceRecord | null;
+}
+export async function runCombinationRiskReview(combinationId: string, version: number): Promise<StrategyRiskReview> {
+  return apiPost(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/versions/${version}/risk-review`, { actor: "operator" });
+}
