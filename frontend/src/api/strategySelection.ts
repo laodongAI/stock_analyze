@@ -11,10 +11,10 @@ export interface CombinationPoolSnapshot {
   state: string; reason: string; created_at?: string;
   items: CombinationPoolItem[]; rule_version: string;
 }
-export async function fetchCombinationSelectionPool(combinationId: string): Promise<{
+export async function fetchCombinationSelectionPool(combinationId: string, version?: number): Promise<{
   current: CombinationPoolSnapshot | null; history: Array<Record<string, unknown>>;
 }> {
-  return apiGet(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/selection-pool`);
+  return apiGet(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/selection-pool${version ? `?version=${version}` : ""}`);
 }
 export async function runCombinationSelectionPool(combinationId: string, version: number): Promise<CombinationPoolSnapshot> {
   return apiPost(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/selection-pool/run`, { version, actor: "operator" });
