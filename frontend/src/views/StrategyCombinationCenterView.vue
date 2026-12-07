@@ -312,7 +312,7 @@ onMounted(() => { void loadAll(); });
             <el-table-column prop="source_type" label="来源" min-width="150"/>
           </el-table>
           <el-alert v-if="riskReviewReport && !riskReviewReport.passed" type="error" :closable="false" title="风控预审未通过">
-            <ul><li v-for="check in riskReviewReport.checks.filter((x: any)=>!x.passed)" :key="check.check">{{ check.check }}：{{ check.detail || check.value }}</li></ul>
+            <ul><li v-for="check in riskReviewReport.checks.filter(x=>!x.passed)" :key="check.check">{{ check.check }}：{{ check.detail || check.value }}</li></ul>
           </el-alert>
           <h4>生命周期事件时间线</h4>
           <el-timeline v-if="lifecycleEvents.length">
