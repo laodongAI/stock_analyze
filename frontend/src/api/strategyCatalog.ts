@@ -171,3 +171,7 @@ export async function transitionCombinationLifecycle(combinationId: string, vers
 }): Promise<StrategyCombinationVersion> {
   return apiPost(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/versions/${version}/lifecycle`, payload);
 }
+
+export async function importLegacyStrategyAssets(): Promise<{ created: number; total: number; approval_granted: boolean; paper_enabled: boolean }> {
+  return apiPost("/api/strategy/assets/import-legacy", {});
+}
