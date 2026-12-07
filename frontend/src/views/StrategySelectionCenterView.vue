@@ -9,7 +9,7 @@ import {
 } from "@/api/strategyCatalog";
 import { fetchSetsOverview, type Overview } from "@/api/strategySets";
 
-type Candidate = { code: string; name?: string; score?: number; reason?: string; detail?: Record<string, unknown> };
+type Candidate = { code: string; name?: string; score?: number; reason?: string; reasons?: string[]; detail?: Record<string, unknown> };
 const loading = ref(false);
 const busy = ref(false);
 const loadError = ref("");
@@ -161,7 +161,9 @@ async function runAutoSelect() {
   busy.value = true;
   try {
     selectionResult.value = await apiPost<any>("/api/strategy/fusion/paper/watchlist/auto-select", {});
-    selectedCandidates.value = (selectionResult.value.selected || []).slice(0, 10);
+    const selectedCodes = new Set<string>(selectionResult.value.selected || []);
+    selectedCandidates.value = (selectionResult.value.candidates || [])
+      .filter((item: Candidate) => selectedCodes.has(String(item.code))).slice(0, 10);
     ElMessage.success(`旧版共享监控池候选生成完成：${selectedCandidates.value.length}只`);
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
   finally { busy.value = false; }
@@ -285,7 +287,7 @@ onMounted(() => { void loadAll(); });
           <el-table-column prop="code" label="代码" width="100"/>
           <el-table-column prop="name" label="名称" width="120"/>
           <el-table-column prop="score" label="评分" width="90"/>
-          <el-table-column label="原因" min-width="220"><template #default="{row}">{{ row.reason || JSON.stringify(row.detail || {}) }}</template></el-table-column>
+          <el-table-column label="原因" min-width="220"><template #default="{row}">{{ row.reason || row.reasons?.join("；") || JSON.stringify(row.detail || {}) }}</template></el-table-column>
         </el-table>
         <h4>历史选债快照</h4>
         <el-table :data="watchlistHistory" size="small">
