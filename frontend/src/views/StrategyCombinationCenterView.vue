@@ -181,6 +181,7 @@ async function saveCombination() {
     }
     editorVisible.value = false; selectedId.value = form.strategy_id; activeVersion.value = saved.version;
     await loadAll();
+    await refreshLifecycleDetail();
     ElMessage.success(`组合版本 v${saved.version} 已写入数据库`);
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
   finally { saving.value = false; }
@@ -207,7 +208,7 @@ async function changeLifecycle(target: string) {
     await transitionCombinationLifecycle(selectedId.value, selectedVersion.value.version, {
       target, actor: "operator", reason, evidence,
     });
-    await loadAll(); await loadVersions(selectedId.value);
+    await loadAll(); await loadVersions(selectedId.value); await refreshLifecycleDetail();
     ElMessage.success("生命周期已由服务端更新");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
   finally { lifecycleBusy.value = false; }
