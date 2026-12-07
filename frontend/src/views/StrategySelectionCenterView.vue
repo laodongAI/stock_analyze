@@ -59,6 +59,7 @@ const assetLifecycleTargets = computed(() => selectedAsset.value?.lifecycle === 
   ? ["research", "disabled"] : selectedAsset.value?.lifecycle === "disabled" ? ["research"] : ["disabled"]);
 const historyCount = computed(() => watchlistHistory.value.length);
 
+function assetTargetCount(asset: DomainStrategyAsset): number { return Number((asset.snapshot as any)?.definition?.target_count || 10); }
 function openCreate(asset?: DomainStrategyAsset) {
   const definition = (asset?.snapshot as any)?.definition || {};
   Object.assign(form, {
@@ -219,7 +220,7 @@ onMounted(() => { void loadAll(); });
               :class="{active: asset.strategy_id===selectedAssetId}" @click="loadAssetVersions(asset.strategy_id)">
               <div class="asset-row-head"><b>{{ asset.name }}</b><el-tag size="small">v{{ asset.version }}</el-tag></div>
               <div class="muted">{{ asset.strategy_id }}</div>
-              <div class="asset-row-foot"><span>{{ asset.lifecycle }}</span><span>{{ (asset.snapshot as any)?.definition?.target_count || 10 }}只监控</span></div>
+              <div class="asset-row-foot"><span>{{ asset.lifecycle }}</span><span>{{ assetTargetCount(asset) }}只监控</span></div>
             </div>
           </el-card>
           <el-card shadow="never" class="asset-detail">
