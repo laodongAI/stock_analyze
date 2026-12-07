@@ -188,3 +188,9 @@ export interface StrategyRiskReview {
 export async function runCombinationRiskReview(combinationId: string, version: number): Promise<StrategyRiskReview> {
   return apiPost(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/versions/${version}/risk-review`, { actor: "operator" });
 }
+
+export async function transitionStrategyAssetLifecycle(strategyId: string, version: number, payload: {
+  target: string; actor?: string; reason: string; evidence?: Record<string, string>;
+}): Promise<StrategyVersionRecord> {
+  return apiPost(`/api/strategy/assets/${encodeURIComponent(strategyId)}/versions/${version}/lifecycle`, payload);
+}
