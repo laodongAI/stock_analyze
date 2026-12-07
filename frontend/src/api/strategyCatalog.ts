@@ -124,3 +124,50 @@ export async function fetchStrategyPaperRuns(strategyId: string): Promise<Strate
   );
   return Array.isArray(result?.instances) ? result.instances : [];
 }
+
+
+export type StrategyPartKind = "selection" | "buy" | "sell" | "risk";
+export interface DomainStrategyAsset {
+  strategy_id: string; kind: StrategyPartKind; name: string; description: string;
+  version: number; lifecycle: string; snapshot: Record<string, unknown>;
+  digest: string; created_at: string;
+}
+export interface StrategyCombinationPayload {
+  strategy_id: string; name: string; description?: string;
+  refs: Record<StrategyPartKind, { strategy_id: string; version: number }>;
+  account: { initial_cash: number; max_single_position_pct: number; max_total_exposure_pct: number; max_trade_loss_pct: number; max_drawdown_pct: number };
+  execution?: Record<string, unknown>; actor?: string; reason: string;
+}
+export interface StrategyCombinationVersion {
+  strategy_id: string; version: number; kind: string; lifecycle: string;
+  snapshot: Record<string, unknown>; digest: string; created_at: string;
+}
+export async function fetchDomainStrategyAssets(): Promise<DomainStrategyAsset[]> {
+  const result = await apiGet<{ items: DomainStrategyAsset[] }>("/api/strategy/assets");
+  return Array.isArray(result?.items) ? result.items : [];
+}
+export async function createDomainStrategyAsset(payload: {
+  strategy_id: string; kind: StrategyPartKind; name: string; description?: string;
+  definition: Record<string, unknown>; parameters?: Record<string, unknown>; actor?: string; reason: string;
+}): Promise<DomainStrategyAsset> {
+  return apiPost<DomainStrategyAsset>("/api/strategy/assets", payload);
+}
+export async function fetchCombinationOverview(): Promise<{
+  combinations: DomainStrategyAsset[]; assets: DomainStrategyAsset[]; paper_runs: StrategyPaperRun[];
+}> {
+  return apiGet("/api/strategy/combination-center/overview");
+}
+export async function createCombination(payload: StrategyCombinationPayload): Promise<StrategyCombinationVersion> {
+  return apiPost("/api/strategy/combinations", payload);
+}
+export async function createCombinationVersion(combinationId: string, payload: Omit<StrategyCombinationPayload, "strategy_id"> & { parent_version: number }): Promise<StrategyCombinationVersion> {
+  return apiPost(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/versions`, payload);
+}
+export async function fetchCombinationVersions(combinationId: string): Promise<StrategyCombinationVersion[]> {
+  return fetchStrategyVersions(combinationId);
+}
+export async function transitionCombinationLifecycle(combinationId: string, version: number, payload: {
+  target: string; actor?: string; reason: string; evidence?: Record<string, string>;
+}): Promise<StrategyCombinationVersion> {
+  return apiPost(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/versions/${version}/lifecycle`, payload);
+}
