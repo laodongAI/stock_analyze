@@ -1,0 +1,23 @@
+import { apiGet, apiPost } from "@/api/http";
+
+export interface CombinationPoolItem {
+  code: string; name?: string; rank: number; score: number;
+  reasons: string[]; score_parts: Record<string, number>; snapshot: Record<string, unknown>;
+}
+export interface CombinationPoolSnapshot {
+  run_id: string; combination_id: string; combination_version: number;
+  selection_strategy_id: string; selection_version: number;
+  as_of: string; selected_count: number; candidate_count: number;
+  items: CombinationPoolItem[]; rule_version: string;
+}
+export async function fetchCombinationSelectionPool(combinationId: string): Promise<{
+  current: CombinationPoolSnapshot | null; history: Array<Record<string, unknown>>;
+}> {
+  return apiGet(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/selection-pool`);
+}
+export async function runCombinationSelectionPool(combinationId: string, version: number): Promise<CombinationPoolSnapshot> {
+  return apiPost(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/selection-pool/run`, { version, actor: "operator" });
+}
+export async function reviewCombinationSelectionRun(combinationId: string, runId: string): Promise<Record<string, unknown>> {
+  return apiGet(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/selection-pool/runs/${encodeURIComponent(runId)}/review`);
+}
