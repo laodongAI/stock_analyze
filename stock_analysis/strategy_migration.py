@@ -52,7 +52,12 @@ def migrate_strategy_set_presets() -> dict[str, Any]:
             f"{base}.selection", StrategyKind.SELECTION,
             f"{preset.name} · 选债", preset.description,
             {**common, "target_count": 10, "legacy_pool_size": int(selection.get("pool_size", 8)),
-             "selection": selection, "selection_rules": {
+             "selection": selection, "factors": {
+                 "opening_15m_strength": True, "prior_2day_price_volume": True,
+                 "macd_acceleration": True, "kdj_bottom_turn": True,
+                 "higher_high_higher_low": True, "stock_bond_relative_strength": True,
+                 "second_bottom_confirmation": False, "market_regime": False,
+             }, "market_states": ["bull", "range"], "selection_rules": {
                  "min_amount": selection.get("min_amount"),
                  "min_hist_days": selection.get("min_hist_days"),
                  "weights": selection.get("weights", {}),
