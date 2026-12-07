@@ -67,6 +67,7 @@ const combinationPoolRows = computed(() => combinations.value.map(combo => {
 }));
 const selectedPoolItems = computed<CombinationPoolItem[]>(() =>
   combinationPools.value[selectedPoolComboId.value]?.current?.items || []);
+function selectPoolRow(row: { strategy_id: string }) { selectedPoolComboId.value = row.strategy_id; }
 const latestSelectionReview = computed(() => rollingReview.value?.rule_versions || []);
 const assetLifecycleTargets = computed(() => selectedAsset.value?.lifecycle === "draft"
   ? ["research", "disabled"] : selectedAsset.value?.lifecycle === "disabled" ? ["research"] : ["disabled"]);
@@ -185,7 +186,8 @@ async function runSelectionForCombination(combinationId: string, version: number
     const current = await fetchCombinationSelectionPool(combinationId);
     combinationPools.value = { ...combinationPools.value, [combinationId]: current };
     selectedPoolComboId.value = combinationId;
-    ElMessage.success(`组合${combinationId}独立选债完成：${result.selected_count}/10只`);
+    if (result.state === "ready") ElMessage.success(`组合${combinationId}独立选债完成：${result.selected_count}/10只`);
+    else ElMessage.warning(result.reason || "候选不足10只，本次池未达到运行要求");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
   finally { poolBusy.value = { ...poolBusy.value, [combinationId]: false }; }
 }
@@ -289,7 +291,7 @@ onMounted(() => { void loadAll(); });
       <el-tab-pane label="组合监控池" name="pools">
         <el-alert type="info" :closable="false" title="新组合独立池按组合ID和组合版本保存，允许不同组合选中相同债券但不会覆盖彼此。旧策略集池作为兼容监控继续展示。"/> 
         <h4>组合独立动态监控池</h4>
-        <el-table :data="combinationPoolRows" size="small" @row-click="row => selectedPoolComboId = row.strategy_id">
+        <el-table :data="combinationPoolRows" size="small" @row-click="selectPoolRow">
           <el-table-column prop="name" label="组合" min-width="150"/>
           <el-table-column prop="version" label="版本" width="75"/>
           <el-table-column prop="selection_strategy_id" label="选债策略" min-width="170"/>
