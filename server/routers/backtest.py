@@ -1027,6 +1027,20 @@ def transition_strategy_combination_lifecycle(combination_id: str, version: int,
         return err("策略组合生命周期变更失败", 500)
 
 
+@bp.post("/api/strategy/combinations/{combination_id}/versions/{version}/risk-review")
+def run_strategy_combination_risk_review(combination_id: str, version: int, body: dict = Body(default={})):
+    """生成服务端风控预审报告；只有通过的报告才会登记为审批证据。"""
+    try:
+        from stock_analysis.strategy_validation import run_risk_review
+        return {"ok": True, **run_risk_review(
+            combination_id, version, actor=str((body or {}).get("actor") or "operator"))}
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("策略组合风控预审失败")
+        return err("策略组合风控预审失败", 500)
+
+
 @bp.get("/api/strategy/combinations/{combination_id}/versions/{version}/audit")
 def audit_strategy_combination_lifecycle(combination_id: str, version: int):
     from stock_analysis import strategy_repository
