@@ -87,15 +87,16 @@ def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any],
         parts["stock_strength"] = 0
         parts["bond_momentum"] = 0
     if enabled.get("prior_2day_price_volume") is False:
-        parts["liquidity"] = 0
-        parts["volume"] = 0
+        parts["prior_2day_price_volume"] = 0
     if enabled.get("macd_acceleration") is False:
         parts["macd_acceleration_15m"] = 0
         parts["macd_5m"] = 0
     if enabled.get("kdj_bottom_turn") is False or enabled.get("second_bottom_confirmation") is False:
         parts["kdj_15m"] = 0
     if enabled.get("higher_high_higher_low") is False:
-        parts["rebound"] = 0
+        parts["higher_high_higher_low"] = 0
+    if enabled.get("second_bottom_confirmation") is False:
+        parts["second_bottom_15m"] = 0
     if enabled.get("stock_bond_relative_strength") is False:
         parts["stock_strength"] = 0
         parts["stock_linkage_15m"] = 0
@@ -105,7 +106,7 @@ def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any],
             float(parts.get("stock_strength", 0) or 0) / 12.0
             + float(parts.get("stock_linkage_15m", 0) or 0) / 5.0
         ) / 2.0,
-        "support": float(parts.get("kdj_15m", 0) or 0) / 12.0,
+        "support": (float(parts.get("kdj_15m", 0) or 0) / 12.0 + float(parts.get("second_bottom_15m", 0) or 0) / 10.0) / 2.0,
         "momentum": (
             float(parts.get("bond_momentum", 0) or 0) / 8.0
             + float(parts.get("rebound", 0) or 0) / 10.0
@@ -113,6 +114,8 @@ def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any],
             + float(parts.get("macd_5m", 0) or 0) / 6.0
         ) / 4.0,
         "volume": float(parts.get("volume", 0) or 0) / 10.0,
+        "prior_2day": float(parts.get("prior_2day_price_volume", 0) or 0) / 10.0,
+        "structure": float(parts.get("higher_high_higher_low", 0) or 0) / 10.0,
     }
     normalized = {}
     for key, value in factor_values.items():
@@ -122,8 +125,8 @@ def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any],
             normalized[key] = 0.0
     total_weight = sum(normalized.values())
     if total_weight <= 0:
-        normalized = {"amount": .3, "relative_strength": .25, "support": .2,
-                      "momentum": .15, "volume": .1}
+        normalized = {"amount": .2, "relative_strength": .2, "support": .15,
+                      "momentum": .15, "volume": .1, "prior_2day": .1, "structure": .1}
         total_weight = 1.0
     return round(sum(factor_values[key] * normalized[key] for key in factor_values) / total_weight * 100, 4)
 
@@ -148,6 +151,8 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     filters = selection.get("filters") or {}
     weights = (selection.get("ranking") or {}).get("weights") or {}
     enabled_rules = selection.get("factors") or {}
+    if enabled_rules.get("market_regime", False):
+        raise ValueError("市场状态过滤已进入规则库，但市场状态实时数据适配尚未完成；请先关闭该规则，避免伪造市场状态")
     spot = _fetch_spot()
     ranked = paper_watchlist.rank_watchlist_candidates(spot, limit=100)
     candidates = list(ranked.get("candidates") or [])
@@ -169,12 +174,28 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         if filters.get("require_stock_linkage") and item.get("stock_linkage") == "bond_up_stock_weak":
             reasons.append("正股走弱而转债走强，存在补跌风险")
         min_history_days = int(filters.get("min_history_days", 0) or 0)
-        history_missing = False
-        if min_history_days > 0:
-            daily = store.load_daily("bond", code)
-            history_missing = daily is None or len(daily) < min_history_days
-            if history_missing:
-                reasons.append(f"日线历史不足{min_history_days}个交易日")
+        needs_daily = min_history_days > 0 or enabled_rules.get("prior_2day_price_volume", True)
+        daily = store.load_daily("bond", code) if needs_daily else None
+        history_missing = bool(min_history_days > 0 and (daily is None or len(daily) < min_history_days))
+        if history_missing:
+            reasons.append(f"日线历史不足{min_history_days}个交易日")
+        daily_closes = pd.to_numeric(daily["close"], errors="coerce").dropna() if daily is not None and "close" in daily else pd.Series(dtype=float)
+        daily_volumes = pd.to_numeric(daily["volume"], errors="coerce").dropna() if daily is not None and "volume" in daily else pd.Series(dtype=float)
+        prior_2day_score = 0.0
+        if len(daily_closes) >= 3:
+            prior_return = float(daily_closes.iloc[-1] / daily_closes.iloc[-3] - 1)
+            prior_volume_ratio = (
+                float(daily_volumes.iloc[-1] / daily_volumes.iloc[-3:-1].mean())
+                if len(daily_volumes) >= 3 and float(daily_volumes.iloc[-3:-1].mean()) > 0 else 0.0
+            )
+            price_component = 5.0 if prior_return > 0 else 3.0 if prior_return >= -0.01 else 0.0
+            volume_component = 5.0 if prior_volume_ratio >= 1.2 else 3.0 if prior_volume_ratio >= 1 else 1.0
+            prior_2day_score = price_component + volume_component
+        elif enabled_rules.get("prior_2day_price_volume", True):
+            history_missing = True
+            reasons.append("前两日量价数据不足，无法确认短线结构")
+        structure_score = 10.0 if item.get("higher_high_higher_low_15m") else 0.0
+        second_bottom_score = 10.0 if item.get("second_bottom_confirmed_15m") else 0.0
         if item.get("profile_known") is False:
             reasons.append("债券档案缺失，暂不纳入自动监控")
         hard_excluded = any(x in reasons for x in (
@@ -185,8 +206,14 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         if hard_excluded:
             excluded.append({"code": code, "name": item.get("name"), "reasons": reasons})
             continue
-        score = _weighted_score(item, weights, enabled_rules)
-        accepted.append({**item, "score": score, "reasons": reasons})
+        score_item = dict(item)
+        score_parts = dict(item.get("score_parts") or {})
+        score_parts["prior_2day_price_volume"] = prior_2day_score
+        score_parts["higher_high_higher_low"] = structure_score
+        score_parts["second_bottom_15m"] = second_bottom_score
+        score_item["score_parts"] = score_parts
+        score = _weighted_score(score_item, weights, enabled_rules)
+        accepted.append({**score_item, "score": score, "reasons": reasons})
     accepted.sort(key=lambda x: (float(x["score"]), float(x.get("amount") or 0)), reverse=True)
     selected = accepted[:10]
     persisted_items = accepted + [{**item, "score": float(item.get("score") or 0), "excluded": True}
