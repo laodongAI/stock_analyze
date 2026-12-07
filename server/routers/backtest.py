@@ -859,6 +859,19 @@ def strategy_combination_center_overview():
         return err("读取策略组合中心失败", 500)
 
 
+@bp.post("/api/strategy/assets/import-legacy")
+def import_legacy_strategy_assets():
+    """把六套旧策略集拆分为四类可独立版本化资产；只导入，不启用模拟或审批。"""
+    try:
+        from stock_analysis.strategy_migration import migrate_strategy_set_presets
+        return {"ok": True, **migrate_strategy_set_presets()}
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("迁移旧策略集资产失败")
+        return err("迁移旧策略资产失败", 500)
+
+
 @bp.get("/api/strategy/assets")
 def strategy_domain_assets(kind: str | None = Query(default=None)):
     from stock_analysis import strategy_repository
