@@ -111,17 +111,18 @@ def _decode(row) -> dict[str, Any]:
 def _validate_combination_references(conn, definition: Mapping[str, Any]) -> None:
     """组合必须固定引用存在且类型正确的选股/交易策略版本。"""
     selection_id = _validate_id(definition.get("selection_strategy_id", ""))
-    trading_id = _validate_id(definition.get("trading_strategy_id", ""))
-    try:
-        selection_version = int(definition.get("selection_version"))
-        trading_version = int(definition.get("trading_version"))
-    except (TypeError, ValueError) as exc:
-        raise ValueError("组合必须指定选股和交易策略的精确版本") from exc
-    if selection_version < 1 or trading_version < 1:
-        raise ValueError("组合引用版本必须大于0")
     four_part = any(key in definition for key in (
         "buy_strategy_id", "sell_strategy_id", "risk_strategy_id"
     ))
+    try:
+        selection_version = int(definition.get("selection_version"))
+        if not four_part:
+            trading_id = _validate_id(definition.get("trading_strategy_id", ""))
+            trading_version = int(definition.get("trading_version"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("组合必须指定选债及对应交易策略的精确版本") from exc
+    if selection_version < 1 or (not four_part and trading_version < 1):
+        raise ValueError("组合引用版本必须大于0")
     if four_part:
         refs = [
             (selection_id, selection_version, StrategyKind.SELECTION.value, "选债"),
