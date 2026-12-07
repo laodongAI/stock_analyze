@@ -4,10 +4,9 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { apiGet, apiPost, apiPut } from "@/api/http";
 import {
   fetchDomainStrategyAssets, createDomainStrategyAsset, fetchStrategyVersions,
-  transitionStrategyAssetLifecycle,
-  type DomainStrategyAsset, type StrategyVersionRecord,
+  transitionStrategyAssetLifecycle, fetchCombinationOverview,
+  type DomainStrategyAsset, type StrategyVersionRecord, type CombinationOverviewItem,
 } from "@/api/strategyCatalog";
-import { fetchCombinationOverview, type CombinationOverviewItem } from "@/api/strategyCatalog";
 import { fetchSetsOverview, type Overview } from "@/api/strategySets";
 
 type Candidate = { code: string; name?: string; score?: number; reason?: string; detail?: Record<string, unknown> };
@@ -37,6 +36,8 @@ const form = reactive({
 });
 const selectionAssets = computed(() => assets.value.filter(x => x.kind === "selection"));
 const selectedAsset = computed(() => selectionAssets.value.find(x => x.strategy_id === selectedAssetId.value) || null);
+const selectedAssetDefinition = computed<Record<string, any>>(() =>
+  (selectedAsset.value?.snapshot as any)?.definition || {});
 const monitorRows = computed(() => combinations.value.map(combo => {
   const def = (combo.snapshot as any)?.definition || {};
   const ref = def.refs?.selection;
@@ -136,15 +137,17 @@ async function saveSelectionAsset() {
 }
 async function transitionAsset(target: string) {
   if (!selectedAsset.value) return;
+  const strategyId = selectedAsset.value.strategy_id;
+  const version = selectedAsset.value.version;
   const reason = window.prompt("请输入状态变更原因");
   if (!reason?.trim()) return;
   lifecycleBusy.value = true;
   try {
-    await transitionStrategyAssetLifecycle(selectedAsset.value.strategy_id, selectedAsset.value.version, {
+    await transitionStrategyAssetLifecycle(strategyId, version, {
       target, actor: "operator", reason,
     });
     await loadAll();
-    await loadAssetVersions(selectedAsset.value.strategy_id);
+    await loadAssetVersions(strategyId);
     ElMessage.success("选债策略生命周期已更新");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
   finally { lifecycleBusy.value = false; }
@@ -219,15 +222,15 @@ onMounted(() => { void loadAll(); });
               <h3>{{ selectedAsset.name }}</h3>
               <p class="muted">{{ selectedAsset.strategy_id }} · v{{ selectedAsset.version }} · {{ selectedAsset.lifecycle }}</p>
               <div class="detail-grid">
-                <div><span>监控数量</span><b>{{ (selectedAsset.snapshot as any)?.definition?.target_count || 10 }}</b></div>
-                <div><span>周期</span><b>{{ (selectedAsset.snapshot as any)?.definition?.timeframe || "15m" }}</b></div>
-                <div><span>来源</span><b>{{ (selectedAsset.snapshot as any)?.definition?.legacy_strategy_id || "新建策略" }}</b></div>
+                <div><span>监控数量</span><b>{{ selectedAssetDefinition.target_count || 10 }}</b></div>
+                <div><span>周期</span><b>{{ selectedAssetDefinition.timeframe || "15m" }}</b></div>
+                <div><span>来源</span><b>{{ selectedAssetDefinition.legacy_strategy_id || "新建策略" }}</b></div>
                 <div><span>版本摘要</span><b class="digest">{{ selectedAsset.digest }}</b></div>
               </div>
               <h4>筛选规则</h4>
-              <pre>{{ JSON.stringify((selectedAsset.snapshot as any)?.definition?.filters || {}, null, 2) }}</pre>
+              <pre>{{ JSON.stringify(selectedAssetDefinition.filters || {}, null, 2) }}</pre>
               <h4>因子与权重</h4>
-              <pre>{{ JSON.stringify({factors:(selectedAsset.snapshot as any)?.definition?.factors,ranking:(selectedAsset.snapshot as any)?.definition?.ranking}, null, 2) }}</pre>
+              <pre>{{ JSON.stringify({factors:selectedAssetDefinition.factors,ranking:selectedAssetDefinition.ranking}, null, 2) }}</pre>
               <h4>版本历史</h4>
               <el-table :data="assetVersions" size="small">
                 <el-table-column prop="version" label="版本" width="70"/>
