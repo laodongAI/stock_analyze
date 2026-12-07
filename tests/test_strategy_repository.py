@@ -373,8 +373,15 @@ def test_four_part_paper_run_requires_all_four_validated_assets(memory_store):
         {"initial_cash": 100000}, actor="tester",
     )
     repo.transition_lifecycle("combo.paper-four", 1, StrategyLifecycle.RESEARCH, "tester", "research")
-    repo.transition_lifecycle("combo.paper-four", 1, StrategyLifecycle.BACKTEST_VALIDATED, "tester", "backtest")
-    repo.transition_lifecycle("combo.paper-four", 1, StrategyLifecycle.PAPER_VALIDATING, "tester", "paper")
+    repo.register_validation_evidence(
+        "combo-four-bt", "combo.paper-four", 1, "backtest", "test_backtest",
+        "combo-four-run", {"run_id": "combo-four-run", "passed": True},
+    )
+    backtest_evidence = {"backtest_report_id": "combo-four-bt"}
+    repo.transition_lifecycle("combo.paper-four", 1, StrategyLifecycle.BACKTEST_VALIDATED,
+                              "tester", "backtest", backtest_evidence)
+    repo.transition_lifecycle("combo.paper-four", 1, StrategyLifecycle.PAPER_VALIDATING,
+                              "tester", "paper", backtest_evidence)
     run = repo.create_paper_run_instance("combo.paper-four", 1, 100000, "tester")
     assert run["combination_version"] == 1
     assert run["execution_connected"] is False
