@@ -46,6 +46,14 @@ def run_risk_review(combination_id: str, version: int, actor: str = "operator") 
             "check": f"reference_{part}", "passed": passed,
             "detail": f"{strategy_id}@{strategy_version}" if item else "引用不存在、类型错误或已停用",
         })
+    for part, rule_field in (("buy", "entry_rules"), ("sell", "exit_rules"), ("risk", "risk_rules")):
+        part_definition = (resolved.get(part, {}).get("snapshot", {}).get("definition") or {})
+        rules = part_definition.get(rule_field) or {}
+        checks.append({
+            "check": f"{part}_{rule_field}_present",
+            "passed": isinstance(rules, dict) and bool(rules),
+            "detail": f"{rule_field}必须包含可执行规则",
+        })
     selection_definition = (resolved.get("selection", {}).get("snapshot", {}).get("definition") or {})
     target_count = selection_definition.get("target_count")
     checks.append({
