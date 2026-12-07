@@ -79,8 +79,26 @@ def _fetch_spot():
     return spot
 
 
-def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any]) -> float:
-    parts = item.get("score_parts") or {}
+def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any],
+                    enabled_rules: Mapping[str, Any] | None = None) -> float:
+    parts = dict(item.get("score_parts") or {})
+    enabled = dict(enabled_rules or {})
+    if enabled.get("opening_15m_strength") is False:
+        parts["stock_strength"] = 0
+        parts["bond_momentum"] = 0
+    if enabled.get("prior_2day_price_volume") is False:
+        parts["liquidity"] = 0
+        parts["volume"] = 0
+    if enabled.get("macd_acceleration") is False:
+        parts["macd_acceleration_15m"] = 0
+        parts["macd_5m"] = 0
+    if enabled.get("kdj_bottom_turn") is False or enabled.get("second_bottom_confirmation") is False:
+        parts["kdj_15m"] = 0
+    if enabled.get("higher_high_higher_low") is False:
+        parts["rebound"] = 0
+    if enabled.get("stock_bond_relative_strength") is False:
+        parts["stock_strength"] = 0
+        parts["stock_linkage_15m"] = 0
     factor_values = {
         "amount": float(parts.get("liquidity", 0) or 0) / 15.0,
         "relative_strength": (
@@ -129,6 +147,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     selection = asset["snapshot"].get("definition") or {}
     filters = selection.get("filters") or {}
     weights = (selection.get("ranking") or {}).get("weights") or {}
+    enabled_rules = selection.get("factors") or {}
     spot = _fetch_spot()
     ranked = paper_watchlist.rank_watchlist_candidates(spot, limit=100)
     candidates = list(ranked.get("candidates") or [])
@@ -166,7 +185,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         if hard_excluded:
             excluded.append({"code": code, "name": item.get("name"), "reasons": reasons})
             continue
-        score = _weighted_score(item, weights)
+        score = _weighted_score(item, weights, enabled_rules)
         accepted.append({**item, "score": score, "reasons": reasons})
     accepted.sort(key=lambda x: (float(x["score"]), float(x.get("amount") or 0)), reverse=True)
     selected = accepted[:10]
