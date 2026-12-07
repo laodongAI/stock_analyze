@@ -44,7 +44,7 @@ const ruleDefinitions = [
 const defaultRules = {
   opening_15m_strength: true, prior_2day_price_volume: true, macd_acceleration: true,
   kdj_bottom_turn: true, higher_high_higher_low: true,
-  stock_bond_relative_strength: true, second_bottom_confirmation: true, market_regime: true,
+  stock_bond_relative_strength: true, second_bottom_confirmation: false, market_regime: false,
 };
 const ruleLibraryRows = computed(() => ruleDefinitions.map(rule => ({
   ...rule,
@@ -59,7 +59,7 @@ const form = reactive({
   target_count: 10, timeframe: "15m",
   min_amount: 20000000, min_price: 90, max_price: 150, max_premium: 30,
   min_history_days: 3, require_stock_linkage: true, market_states: ["bull", "range"], enabled_rules: Object.keys(defaultRules),
-  weights: { amount: 0.3, relative_strength: 0.25, support: 0.2, momentum: 0.15, volume: 0.1 },
+  weights: { amount: 0.2, relative_strength: 0.2, support: 0.15, momentum: 0.15, volume: 0.1, prior_2day: 0.1, structure: 0.1 },
 });
 const selectionAssets = computed(() => assets.value.filter(x => x.kind === "selection"));
 const selectedAsset = computed(() => selectionAssets.value.find(x => x.strategy_id === selectedAssetId.value) || null);
@@ -433,6 +433,8 @@ onMounted(() => { void loadAll(); });
           <el-form-item label="支撑结构权重"><el-input-number v-model="form.weights.support" :min="0" :max="1" :step="0.05"/></el-form-item>
           <el-form-item label="动量权重"><el-input-number v-model="form.weights.momentum" :min="0" :max="1" :step="0.05"/></el-form-item>
           <el-form-item label="量能权重"><el-input-number v-model="form.weights.volume" :min="0" :max="1" :step="0.05"/></el-form-item>
+          <el-form-item label="前两日量价权重"><el-input-number v-model="form.weights.prior_2day" :min="0" :max="1" :step="0.05"/></el-form-item>
+          <el-form-item label="波段结构权重"><el-input-number v-model="form.weights.structure" :min="0" :max="1" :step="0.05"/></el-form-item>
         </div>
         <el-form-item label="修改原因"><el-input v-model="form.reason" maxlength="240"/></el-form-item>
       </el-form>
