@@ -406,3 +406,53 @@ def test_legacy_strategy_set_migration_creates_four_typed_assets_idempotently(me
     assert all(row["lifecycle"] == "research" for row in rows)
     selection = next(row for row in rows if row["kind"] == "selection")
     assert selection["snapshot"]["definition"]["target_count"] == 10
+
+
+def test_four_part_lifecycle_requires_scoped_backtest_paper_and_risk_evidence(memory_store):
+    kinds = {
+        "selection": StrategyKind.SELECTION, "buy": StrategyKind.BUY,
+        "sell": StrategyKind.SELL, "risk": StrategyKind.RISK,
+    }
+    refs = {}
+    for key, kind in kinds.items():
+        strategy_id = "gate." + key
+        repo.create_version(_four_part_asset(strategy_id, kind), key, actor="tester")
+        refs[key] = {"strategy_id": strategy_id, "version": 1}
+    repo.create_four_part_combination_version(
+        "combo.gates", "证据门禁组合", "", 1, refs,
+        {"initial_cash": 100000, "max_single_position_pct": 15,
+         "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+         "max_drawdown_pct": 8}, actor="tester",
+    )
+    repo.transition_lifecycle("combo.gates", 1, StrategyLifecycle.RESEARCH, "tester", "研究")
+    with pytest.raises(ValueError, match="缺少验证证据：backtest_report_id"):
+        repo.transition_lifecycle("combo.gates", 1, StrategyLifecycle.BACKTEST_VALIDATED,
+                                  "tester", "无回测报告")
+
+    repo.register_validation_evidence(
+        "gate-bt", "combo.gates", 1, "backtest", "test_backtest", "bt-1",
+        {"run_id": "bt-1", "passed": True},
+    )
+    bt = {"backtest_report_id": "gate-bt"}
+    repo.transition_lifecycle("combo.gates", 1, StrategyLifecycle.BACKTEST_VALIDATED,
+                              "tester", "回测通过", bt)
+    repo.transition_lifecycle("combo.gates", 1, StrategyLifecycle.PAPER_VALIDATING,
+                              "tester", "进入模拟验证", bt)
+    with pytest.raises(ValueError, match="缺少验证证据：paper_report_id"):
+        repo.transition_lifecycle("combo.gates", 1, StrategyLifecycle.PENDING_APPROVAL,
+                                  "tester", "缺少模拟报告", bt)
+
+    repo.register_validation_evidence(
+        "gate-paper", "combo.gates", 1, "paper", "test_paper", "paper-1",
+        {"run_id": "paper-1", "passed": True},
+    )
+    risk = repo.register_validation_evidence(
+        "gate-risk", "combo.gates", 1, "risk_review", "test_risk", "risk-1",
+        {"report_id": "risk-1", "passed": True},
+    )
+    approval_evidence = {**bt, "paper_report_id": "gate-paper", "risk_review_id": risk["evidence_id"]}
+    repo.transition_lifecycle("combo.gates", 1, StrategyLifecycle.PENDING_APPROVAL,
+                              "tester", "申请审批", approval_evidence)
+    approved = repo.transition_lifecycle("combo.gates", 1, StrategyLifecycle.APPROVED,
+                                         "tester", "批准", approval_evidence)
+    assert approved["lifecycle"] == "approved"
