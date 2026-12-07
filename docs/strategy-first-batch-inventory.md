@@ -7,7 +7,7 @@
 
 ## 1. 结论摘要
 
-当前主干至少存在四条策略资产/执行路径，不能直接把任意一条当作完整的统一策略系统：
+当前主干至少存在六条策略资产/执行路径，不能直接把任意一条当作完整的统一策略系统：
 
 1. 研究策略目录：`strategy_lab.StrategySpec`，经 `strategy_catalog.py` 聚合展示。
 2. 旧融合策略：`fusion_strategy_version`、`strategy_fusion.py`，供旧回测/模拟路径使用。
@@ -15,7 +15,7 @@
 4. 新策略集：`strategy_set_*` + `StrategySetMonitorView.vue`，具有独立的 rs_* 版本、账户、订单、成交、持仓、回测、复盘和迭代账本。
 5. 新领域模型：`strategy_domain.py` + `strategy_repository.py`，当前有 selection/trading/combination 三类领域对象和只读目录/审计接口。
 
-新领域模型尚未成为统一运行时；新策略目录明确声明 legacy 来源及能力边界，策略集运行时仍独立存在。
+新领域模型尚未成为统一运行时；新策略目录明确声明 legacy 来源及能力边界。当前至少有两套互不相同的模拟账本/引擎：fusion_* 路径和 rs_* 策略集路径；此外还有 paper_strategy_runtime/strategy_regression 的共享决策回放路径，不能把“回测与模拟共享策略函数”误认为“账户、委托、成交账本已统一”。
 
 ## 2. 新旧模块处理决策
 
