@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   fetchDomainStrategyAssets, fetchCombinationOverview, createCombination,
   createCombinationVersion, fetchCombinationVersions, transitionCombinationLifecycle,
-  importLegacyStrategyAssets, type DomainStrategyAsset, type StrategyPartKind, type StrategyCombinationVersion,
+  importLegacyStrategyAssets, runCombinationRiskReview, fetchStrategyLifecycleEvents,
+  fetchStrategyLifecycleAudit, fetchStrategyEvidence,
+  type DomainStrategyAsset, type StrategyPartKind, type StrategyCombinationVersion,
+  type StrategyLifecycleEvent, type StrategyLifecycleAudit, type StrategyEvidenceRecord,
 } from "@/api/strategyCatalog";
 
 type StrategyRef = { strategy_id: string; version: number };
@@ -28,6 +31,11 @@ const selectedId = ref("");
 const activeVersion = ref(0);
 const editorVisible = ref(false);
 const lifecycleBusy = ref(false);
+const riskReviewBusy = ref(false);
+const riskReviewReport = ref<any>(null);
+const lifecycleEvents = ref<StrategyLifecycleEvent[]>([]);
+const lifecycleAudit = ref<StrategyLifecycleAudit | null>(null);
+const validationEvidence = ref<StrategyEvidenceRecord[]>([]);
 const form = reactive({
   strategy_id: "", name: "", description: "", reason: "创建策略组合",
   selection: "", buy: "", sell: "", risk: "",
