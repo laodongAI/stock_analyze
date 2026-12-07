@@ -366,7 +366,12 @@ def test_four_part_paper_run_requires_all_four_validated_assets(memory_store):
     refs = {}
     for key, kind in kinds.items():
         strategy_id = "paper." + key
-        repo.create_version(_four_part_asset(strategy_id, kind), key, actor="tester")
+        repo.create_version(
+            StrategyVersion(strategy_id=strategy_id, version=1, kind=kind,
+                            lifecycle=StrategyLifecycle.RESEARCH,
+                            definition={"legacy_source": "test", "kind": key}),
+            key, actor="tester",
+        )
         refs[key] = {"strategy_id": strategy_id, "version": 1}
     combo = repo.create_four_part_combination_version(
         "combo.paper-four", "四策略模拟组合", "", 1, refs,
