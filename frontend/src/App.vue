@@ -23,6 +23,7 @@ const tabs = [
   { path: "/strategy-research", label: "策略研究中心" },
   { path: "/strategy-center", label: "策略目录" },
   { path: "/strategy-combinations", label: "策略组合中心" },
+  { path: "/strategy-selection", label: "智能选债中心" },
   { path: "/strategy-regression", label: "历史策略回归" },
   { path: "/strength-scan", label: "强势扫描" },
   { path: "/strategy-loop", label: "策略闭环" },
