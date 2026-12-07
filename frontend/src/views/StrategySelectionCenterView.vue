@@ -8,6 +8,7 @@ import {
   type DomainStrategyAsset, type StrategyVersionRecord, type CombinationOverviewItem,
 } from "@/api/strategyCatalog";
 import { fetchSetsOverview, type Overview } from "@/api/strategySets";
+import { fetchCombinationSelectionPool, runCombinationSelectionPool, type CombinationPoolItem } from "@/api/strategySelection";
 
 type Candidate = { code: string; name?: string; score?: number; reason?: string; reasons?: string[]; detail?: Record<string, unknown> };
 const loading = ref(false);
@@ -16,6 +17,9 @@ const loadError = ref("");
 const activeTab = ref("assets");
 const assets = ref<DomainStrategyAsset[]>([]);
 const combinations = ref<CombinationOverviewItem[]>([]);
+const combinationPools = ref<Record<string, any>>({});
+const poolBusy = ref<Record<string, boolean>>({});
+const selectedPoolComboId = ref("");
 const legacyOverview = ref<Overview | null>(null);
 const selectedAssetId = ref("");
 const assetVersions = ref<StrategyVersionRecord[]>([]);
@@ -54,6 +58,13 @@ const monitorRows = computed(() => combinations.value.map(combo => {
   };
 }));
 const legacySetRows = computed(() => legacyOverview.value?.sets || []);
+const combinationPoolRows = computed(() => combinations.value.map(combo => {
+  const pool = combinationPools.value[combo.strategy_id]?.current;
+  return { ...combo, pool, selected_count: pool?.selected_count || 0,
+    pool_codes: (pool?.items || []).map((item: CombinationPoolItem) => item.code) };
+}));
+const selectedPoolItems = computed<CombinationPoolItem[]>(() =>
+  combinationPools.value[selectedPoolComboId.value]?.current?.items || []);
 const latestSelectionReview = computed(() => rollingReview.value?.rule_versions || []);
 const assetLifecycleTargets = computed(() => selectedAsset.value?.lifecycle === "draft"
   ? ["research", "disabled"] : selectedAsset.value?.lifecycle === "disabled" ? ["research"] : ["disabled"]);
@@ -93,7 +104,14 @@ async function loadAll() {
     apiGet<any>("/api/strategy/fusion/paper/watchlist/history/review?limit=20&candidate_limit=30"),
   ]);
   if (results[0].status === "fulfilled") assets.value = results[0].value;
-  if (results[1].status === "fulfilled") combinations.value = results[1].value.combinations;
+  if (results[1].status === "fulfilled") {
+    combinations.value = results[1].value.combinations;
+    if (!selectedPoolComboId.value && combinations.value.length) selectedPoolComboId.value = combinations.value[0].strategy_id;
+    const pools = await Promise.allSettled(combinations.value.map(x => fetchCombinationSelectionPool(x.strategy_id)));
+    combinations.value.forEach((combo, index) => {
+      if (pools[index].status === "fulfilled") combinationPools.value[combo.strategy_id] = pools[index].value;
+    });
+  }
   if (results[2].status === "fulfilled") legacyOverview.value = results[2].value;
   if (results[3].status === "fulfilled") watchlist.value = results[3].value;
   if (results[4].status === "fulfilled") watchlistHistory.value = results[4].value.runs || [];
@@ -157,6 +175,17 @@ async function transitionAsset(target: string) {
     ElMessage.success("选债策略生命周期已更新");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
   finally { lifecycleBusy.value = false; }
+}
+async function runSelectionForCombination(combinationId: string, version: number) {
+  poolBusy.value = { ...poolBusy.value, [combinationId]: true };
+  try {
+    const result = await runCombinationSelectionPool(combinationId, version);
+    const current = await fetchCombinationSelectionPool(combinationId);
+    combinationPools.value = { ...combinationPools.value, [combinationId]: current };
+    selectedPoolComboId.value = combinationId;
+    ElMessage.success(`组合${combinationId}独立选债完成：${result.selected_count}/10只`);
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+  finally { poolBusy.value = { ...poolBusy.value, [combinationId]: false }; }
 }
 async function runAutoSelect() {
   busy.value = true;
