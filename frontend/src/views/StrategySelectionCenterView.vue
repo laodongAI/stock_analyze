@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { apiGet, apiPost, apiPut } from "@/api/http";
 import {
   fetchDomainStrategyAssets, createDomainStrategyAsset, fetchStrategyVersions,
@@ -8,7 +8,7 @@ import {
   type DomainStrategyAsset, type StrategyVersionRecord,
 } from "@/api/strategyCatalog";
 import { fetchCombinationOverview, type CombinationOverviewItem } from "@/api/strategyCatalog";
-import { fetchSetsOverview, fetchSetsVersions, type Overview, type VersionRecord } from "@/api/strategySets";
+import { fetchSetsOverview, type Overview } from "@/api/strategySets";
 
 type Candidate = { code: string; name?: string; score?: number; reason?: string; detail?: Record<string, unknown> };
 const loading = ref(false);
@@ -18,7 +18,6 @@ const activeTab = ref("assets");
 const assets = ref<DomainStrategyAsset[]>([]);
 const combinations = ref<CombinationOverviewItem[]>([]);
 const legacyOverview = ref<Overview | null>(null);
-const legacyVersions = ref<VersionRecord[]>([]);
 const selectedAssetId = ref("");
 const assetVersions = ref<StrategyVersionRecord[]>([]);
 const watchlist = ref<any>(null);
@@ -85,7 +84,6 @@ async function loadAll() {
     fetchDomainStrategyAssets(),
     fetchCombinationOverview(),
     fetchSetsOverview(),
-    fetchSetsVersions(),
     apiGet<any>("/api/strategy/fusion/paper/watchlist"),
     apiGet<any>("/api/strategy/fusion/paper/watchlist/history?limit=30"),
     apiGet<any>("/api/strategy/fusion/paper/watchlist/history/review?limit=20&candidate_limit=30"),
@@ -93,10 +91,9 @@ async function loadAll() {
   if (results[0].status === "fulfilled") assets.value = results[0].value;
   if (results[1].status === "fulfilled") combinations.value = results[1].value.combinations;
   if (results[2].status === "fulfilled") legacyOverview.value = results[2].value;
-  if (results[3].status === "fulfilled") legacyVersions.value = results[3].value.versions;
-  if (results[4].status === "fulfilled") watchlist.value = results[4].value;
-  if (results[5].status === "fulfilled") watchlistHistory.value = results[5].value.runs || [];
-  if (results[6].status === "fulfilled") rollingReview.value = results[6].value;
+  if (results[3].status === "fulfilled") watchlist.value = results[3].value;
+  if (results[4].status === "fulfilled") watchlistHistory.value = results[4].value.runs || [];
+  if (results[5].status === "fulfilled") rollingReview.value = results[5].value;
   const failures = results.filter(x => x.status === "rejected") as PromiseRejectedResult[];
   if (failures.length) loadError.value = failures.map(x => String(x.reason?.message || x.reason)).join("；");
   if (!selectedAssetId.value && selectionAssets.value.length) await loadAssetVersions(selectionAssets.value[0].strategy_id);
