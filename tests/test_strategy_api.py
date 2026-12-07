@@ -265,3 +265,20 @@ def test_combination_risk_review_does_not_register_failed_report_as_evidence(mon
     assert review.json()["evidence"] is None
     evidence = client.get("/api/strategy/definitions/riskfail.combo/versions/1/evidence")
     assert evidence.json()["evidence"] == []
+
+
+def test_legacy_strategy_migration_api_is_idempotent(monkeypatch):
+    from stock_analysis import strategy_set_presets
+
+    monkeypatch.setattr(strategy_set_presets, "PRESETS", strategy_set_presets.PRESETS[:2])
+    client, _ = _client(monkeypatch)
+    first = client.post("/api/strategy/assets/import-legacy")
+    second = client.post("/api/strategy/assets/import-legacy")
+    assert first.status_code == 200
+    assert first.json()["total"] == 8
+    assert first.json()["created"] == 8
+    assert first.json()["approval_granted"] is False
+    assert second.json()["created"] == 0
+    assets = client.get("/api/strategy/assets")
+    assert assets.status_code == 200
+    assert assets.json()["total"] == 8
