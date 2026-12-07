@@ -258,7 +258,7 @@ async function createPaperRun() {
     ElMessage.success("独立模拟账户已创建（尚未启动交易引擎）");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
 }
-watch(() => [selectedId.value, activeVersion.value] as const, () => { void refreshLifecycleDetail(); });
+watch(() => [selectedId.value, activeVersion.value] as const, () => { riskReviewReport.value = null; void refreshLifecycleDetail(); });
 onMounted(() => { void loadAll(); });
 </script>
 
