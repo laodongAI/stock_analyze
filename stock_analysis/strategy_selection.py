@@ -174,7 +174,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         if filters.get("require_stock_linkage") and item.get("stock_linkage") == "bond_up_stock_weak":
             reasons.append("正股走弱而转债走强，存在补跌风险")
         min_history_days = int(filters.get("min_history_days", 0) or 0)
-        needs_daily = min_history_days > 0 or enabled_rules.get("prior_2day_price_volume", True)
+        needs_daily = min_history_days > 0 or enabled_rules.get("prior_2day_price_volume", False)
         daily = store.load_daily("bond", code) if needs_daily else None
         history_missing = bool(min_history_days > 0 and (daily is None or len(daily) < min_history_days))
         if history_missing:
@@ -191,7 +191,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
             price_component = 5.0 if prior_return > 0 else 3.0 if prior_return >= -0.01 else 0.0
             volume_component = 5.0 if prior_volume_ratio >= 1.2 else 3.0 if prior_volume_ratio >= 1 else 1.0
             prior_2day_score = price_component + volume_component
-        elif enabled_rules.get("prior_2day_price_volume", True):
+        elif enabled_rules.get("prior_2day_price_volume", False):
             history_missing = True
             reasons.append("前两日量价数据不足，无法确认短线结构")
         structure_score = 10.0 if item.get("higher_high_higher_low_15m") else 0.0
