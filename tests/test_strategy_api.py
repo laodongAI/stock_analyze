@@ -204,9 +204,15 @@ def test_combination_risk_review_persists_only_passing_evidence(monkeypatch):
     refs = {}
     for kind in ("selection", "buy", "sell", "risk"):
         strategy_id = f"risk.{kind}"
+        definitions = {
+            "selection": {"target_count": 10},
+            "buy": {"entry_rules": {"entry_style": "test"}},
+            "sell": {"exit_rules": {"stop_loss_pct": 0.02}},
+            "risk": {"risk_rules": {"max_trade_risk_ratio": 0.02}},
+        }
         client.post("/api/strategy/assets", json={
             "strategy_id": strategy_id, "kind": kind, "name": kind,
-            "definition": {"target_count": 10}, "reason": "risk test",
+            "definition": definitions[kind], "reason": "risk test",
         })
         refs[kind] = {"strategy_id": strategy_id, "version": 1}
     created = client.post("/api/strategy/combinations", json={
@@ -233,9 +239,15 @@ def test_combination_risk_review_does_not_register_failed_report_as_evidence(mon
     refs = {}
     for kind in ("selection", "buy", "sell", "risk"):
         strategy_id = f"riskfail.{kind}"
+        definitions = {
+            "selection": {"target_count": 10},
+            "buy": {"entry_rules": {"entry_style": "test"}},
+            "sell": {"exit_rules": {"stop_loss_pct": 0.02}},
+            "risk": {"risk_rules": {"max_trade_risk_ratio": 0.02}},
+        }
         client.post("/api/strategy/assets", json={
             "strategy_id": strategy_id, "kind": kind, "name": kind,
-            "definition": {"target_count": 10}, "reason": "risk fail test",
+            "definition": definitions[kind], "reason": "risk fail test",
         })
         refs[kind] = {"strategy_id": strategy_id, "version": 1}
     repo.transition_lifecycle("riskfail.risk", 1, StrategyLifecycle.DISABLED,
