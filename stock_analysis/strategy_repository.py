@@ -543,7 +543,8 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
             raise ValueError("组合策略必须处于模拟验证或已批准状态才能创建运行实例")
         snapshot = json.loads(row[1])
         definition = snapshot.get("definition") or {}
-        if definition.get("refs"):
+        four_part = bool(definition.get("refs"))
+        if four_part:
             refs = [
                 (item.get("strategy_id"), item.get("version"), kind)
                 for kind, item in definition["refs"].items()
@@ -563,9 +564,13 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
             ).fetchone()
             if not ref:
                 raise ValueError(f"组合引用的{kind}策略版本已不存在")
-            if ref[0] not in {StrategyLifecycle.BACKTEST_VALIDATED.value,
-                              StrategyLifecycle.PAPER_VALIDATING.value,
-                              StrategyLifecycle.APPROVED.value}:
+            if four_part:
+                # The combination-level backtest evidence validates this exact pinned set.
+                if ref[0] == StrategyLifecycle.DISABLED.value:
+                    raise ValueError(f"组合引用的{kind}策略版本已停用")
+            elif ref[0] not in {StrategyLifecycle.BACKTEST_VALIDATED.value,
+                                StrategyLifecycle.PAPER_VALIDATING.value,
+                                StrategyLifecycle.APPROVED.value}:
                 raise ValueError(f"组合引用的{kind}策略版本尚未通过回测验证")
         now = datetime.now().isoformat(timespec="seconds")
         run_id, account_id = uuid.uuid4().hex, uuid.uuid4().hex
