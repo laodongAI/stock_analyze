@@ -379,3 +379,23 @@ def test_four_part_paper_run_requires_all_four_validated_assets(memory_store):
     assert run["combination_version"] == 1
     assert run["execution_connected"] is False
     assert run["state"] == "configured"
+
+
+def test_legacy_strategy_set_migration_creates_four_typed_assets_idempotently(memory_store, monkeypatch):
+    from stock_analysis import strategy_migration, strategy_set_presets
+
+    monkeypatch.setattr(strategy_set_presets, "PRESETS", strategy_set_presets.PRESETS[:2])
+    first = strategy_migration.migrate_strategy_set_presets()
+    second = strategy_migration.migrate_strategy_set_presets()
+    assert first["total"] == 8
+    assert first["created"] == 8
+    assert second["created"] == 0
+    assert second["total"] == 8
+    assert first["approval_granted"] is False
+    assert first["paper_enabled"] is False
+    rows = repo.list_latest_definitions()
+    assert len(rows) == 8
+    assert {row["kind"] for row in rows} == {"selection", "buy", "sell", "risk"}
+    assert all(row["lifecycle"] == "research" for row in rows)
+    selection = next(row for row in rows if row["kind"] == "selection")
+    assert selection["snapshot"]["definition"]["target_count"] == 10
