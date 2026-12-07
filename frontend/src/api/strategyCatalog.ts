@@ -152,8 +152,13 @@ export async function createDomainStrategyAsset(payload: {
 }): Promise<DomainStrategyAsset> {
   return apiPost<DomainStrategyAsset>("/api/strategy/assets", payload);
 }
+export interface CombinationOverviewItem {
+  strategy_id: string; kind: "combination"; name: string; description: string;
+  version: number; lifecycle: string; snapshot: Record<string, unknown>;
+  digest: string; created_at: string;
+}
 export async function fetchCombinationOverview(): Promise<{
-  combinations: DomainStrategyAsset[]; assets: DomainStrategyAsset[]; paper_runs: StrategyPaperRun[];
+  combinations: CombinationOverviewItem[]; assets: DomainStrategyAsset[]; paper_runs: StrategyPaperRun[];
 }> {
   return apiGet("/api/strategy/combination-center/overview");
 }
