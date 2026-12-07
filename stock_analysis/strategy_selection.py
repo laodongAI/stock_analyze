@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Mapping
@@ -24,6 +23,7 @@ def ensure_schema() -> None:
             as_of TEXT NOT NULL,
             rule_version TEXT NOT NULL,
             candidate_count INTEGER NOT NULL DEFAULT 0,
+            excluded_count INTEGER NOT NULL DEFAULT 0,
             selected_count INTEGER NOT NULL DEFAULT 0,
             state TEXT NOT NULL,
             reason TEXT NOT NULL DEFAULT '',
@@ -112,8 +112,6 @@ def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any]) -> floa
 
 def run_combination_selection(combination_id: str, version: int) -> dict[str, Any]:
     """Rank and persist a distinct ten-bond pool for one immutable combination version."""
-    import pandas as pd
-
     combo = strategy_repository.get_version(combination_id, version)
     if not combo or combo.get("kind") != StrategyKind.COMBINATION.value:
         raise ValueError("策略组合版本不存在")
@@ -164,11 +162,14 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         accepted.append({**item, "score": score, "reasons": reasons})
     accepted.sort(key=lambda x: (float(x["score"]), float(x.get("amount") or 0)), reverse=True)
     selected = accepted[:10]
+    persisted_items = accepted + [{**item, "score": float(item.get("score") or 0), "excluded": True}
+                                for item in excluded]
     as_of = str(ranked.get("as_of") or datetime.now(timezone.utc).isoformat())
     rule_version = str(asset["digest"])
     run_id = uuid.uuid4().hex
     state = "ready" if len(selected) == 10 else "insufficient_candidates"
     reason = "" if len(selected) == 10 else f"符合条件的候选仅{len(selected)}只，未达到10只；不应自动启动该组合"
+    excluded_count = max(0, len(persisted_items) - len(accepted))
     ensure_schema()
     conn = store.connect()
     conn.execute("BEGIN IMMEDIATE")
@@ -176,14 +177,14 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         conn.execute(
             """INSERT INTO strategy_combo_selection_run
                (run_id,combination_id,combination_version,selection_strategy_id,selection_version,
-                as_of,rule_version,candidate_count,selected_count,state,reason,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                as_of,rule_version,candidate_count,excluded_count,selected_count,state,reason,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (run_id, combination_id, int(version), selection_id, selection_version, as_of,
-             rule_version, len(accepted), len(selected), state, reason,
+             rule_version, len(candidates), excluded_count, len(selected), state, reason,
              datetime.now(timezone.utc).isoformat()),
         )
-        for rank, item in enumerate(accepted, start=1):
-            is_selected = rank <= 10
+        for rank, item in enumerate(persisted_items, start=1):
+            is_selected = rank <= 10 and not bool(item.get("excluded"))
             conn.execute(
                 """INSERT INTO strategy_combo_selection_item
                    (run_id,code,name,rank_order,selected,score,score_parts_json,reasons_json,snapshot_json)
@@ -201,8 +202,8 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     return {
         "run_id": run_id, "combination_id": combination_id, "combination_version": int(version),
         "selection_strategy_id": selection_id, "selection_version": selection_version,
-        "as_of": as_of, "rule_version": rule_version, "candidate_count": len(accepted),
-        "selected_count": len(selected), "state": state, "reason": reason,
+        "as_of": as_of, "rule_version": rule_version, "candidate_count": len(candidates),
+        "excluded_count": excluded_count, "selected_count": len(selected), "state": state, "reason": reason,
         "items": [{
             "code": str(item.get("code") or ""), "name": str(item.get("name") or ""),
             "rank": rank, "score": float(item["score"]),
@@ -217,15 +218,15 @@ def get_combination_selection_pool(combination_id: str) -> dict[str, Any]:
     conn = store.connect()
     runs = conn.execute(
         """SELECT run_id,combination_id,combination_version,selection_strategy_id,selection_version,
-                  as_of,rule_version,candidate_count,selected_count,state,reason,created_at
+                  as_of,rule_version,candidate_count,excluded_count,selected_count,state,reason,created_at
            FROM strategy_combo_selection_run WHERE combination_id=?
            ORDER BY created_at DESC LIMIT 30""", (combination_id,),
     ).fetchall()
     history = [{
         "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
         "selection_strategy_id": row[3], "selection_version": int(row[4]), "as_of": row[5],
-        "rule_version": row[6], "candidate_count": int(row[7]), "selected_count": int(row[8]),
-        "state": row[9], "reason": row[10], "created_at": row[11],
+        "rule_version": row[6], "candidate_count": int(row[7]), "excluded_count": int(row[8]), "selected_count": int(row[9]),
+        "state": row[10], "reason": row[11], "created_at": row[12],
     } for row in runs]
     current = None
     if runs:
@@ -239,8 +240,8 @@ def get_combination_selection_pool(combination_id: str) -> dict[str, Any]:
             "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
             "selection_strategy_id": row[3], "selection_version": int(row[4]),
             "as_of": row[5], "rule_version": row[6], "candidate_count": int(row[7]),
-            "selected_count": int(row[8]), "state": row[9], "reason": row[10],
-            "created_at": row[11],
+            "excluded_count": int(row[8]), "selected_count": int(row[9]),
+            "state": row[10], "reason": row[11], "created_at": row[12],
             "items": [{
                 "code": item[0], "name": item[1], "rank": int(item[2]), "score": float(item[3]),
                 "score_parts": json.loads(item[4] or "{}"), "reasons": json.loads(item[5] or "[]"),
