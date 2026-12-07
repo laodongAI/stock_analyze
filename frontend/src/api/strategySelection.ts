@@ -7,7 +7,8 @@ export interface CombinationPoolItem {
 export interface CombinationPoolSnapshot {
   run_id: string; combination_id: string; combination_version: number;
   selection_strategy_id: string; selection_version: number;
-  as_of: string; selected_count: number; candidate_count: number;
+  as_of: string; selected_count: number; candidate_count: number; excluded_count?: number;
+  state: string; reason: string; created_at?: string;
   items: CombinationPoolItem[]; rule_version: string;
 }
 export async function fetchCombinationSelectionPool(combinationId: string): Promise<{
