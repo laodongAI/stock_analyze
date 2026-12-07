@@ -288,10 +288,36 @@ onMounted(() => { void loadAll(); });
           </div>
           <div class="version-meta"><span>父版本：{{ selectedVersion.snapshot.parent_version ?? "无" }}</span><span>SHA-256：<code>{{ selectedVersion.digest }}</code></span></div>
           <h4>生命周期管理</h4>
+          <div class="version-meta">
+            <el-tag :type="lifecycleAudit?.consistent ? 'success' : 'danger'" effect="plain">审计链{{ lifecycleAudit?.consistent ? '一致' : '待检查' }}</el-tag>
+            <span>事件数：{{ lifecycleAudit?.event_count ?? 0 }}</span>
+            <span>有效证据：{{ validationEvidence.filter(x=>x.status==='valid').length }}</span>
+          </div>
           <div class="lifecycle-actions">
             <el-button v-for="target in allowedTargets" :key="target" size="small" :loading="lifecycleBusy" @click="changeLifecycle(target)">{{ targetLabels[target] }}</el-button>
           </div>
           <el-alert v-if="selectedVersion.lifecycle==='pending_approval'" type="warning" :closable="false" title="批准必须提交当前版本真实登记的回测、模拟和风控审查证据ID；服务端会再次校验证据归属与状态。" />
+          <h4>验证证据</h4>
+          <div class="lifecycle-actions">
+            <el-button size="small" :loading="riskReviewBusy" @click="runRiskReview">执行服务端风控预审</el-button>
+            <span class="muted">回测与模拟证据必须由对应真实运行报告产生，不能手工伪造</span>
+          </div>
+          <el-table v-if="validationEvidence.length" :data="validationEvidence" size="small">
+            <el-table-column prop="evidence_kind" label="类型" width="110"/>
+            <el-table-column prop="evidence_id" label="证据ID" min-width="220"/>
+            <el-table-column prop="status" label="状态" width="90"/>
+            <el-table-column prop="source_type" label="来源" min-width="150"/>
+          </el-table>
+          <el-alert v-if="riskReviewReport && !riskReviewReport.passed" type="error" :closable="false" title="风控预审未通过">
+            <ul><li v-for="check in riskReviewReport.checks.filter((x: any)=>!x.passed)" :key="check.check">{{ check.check }}：{{ check.detail || check.value }}</li></ul>
+          </el-alert>
+          <h4>生命周期事件时间线</h4>
+          <el-timeline v-if="lifecycleEvents.length">
+            <el-timeline-item v-for="(event,index) in lifecycleEvents" :key="index" :timestamp="event.created_at" placement="top">
+              <b>{{ lifecycleLabel(event.to_status) }}</b><p>{{ event.actor }} · {{ event.reason }}</p>
+            </el-timeline-item>
+          </el-timeline>
+          <el-empty v-else description="暂无生命周期事件" :image-size="55"/>
           <h4>模拟账户</h4>
           <div class="lifecycle-actions">
             <el-button size="small" type="primary" :disabled="!['paper_validating','approved'].includes(selectedVersion.lifecycle)" @click="createPaperRun">创建独立模拟账户</el-button>
