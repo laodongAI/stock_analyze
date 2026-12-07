@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from stock_analysis import strategy_repository as repo
+from stock_analysis import strategy_selection
+from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
+
+
+@pytest.fixture
+def memory_store(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(repo.store, "connect", lambda: conn)
+    yield conn
+    conn.close()
+
+
+def _build_assets():
+    definitions = {
+        "selection": {"target_count": 10, "filters": {
+            "min_amount": 20, "min_price": 90, "max_price": 150,
+            "max_premium": 30, "min_history_days": 0, "require_stock_linkage": True,
+        }, "ranking": {"weights": {"amount": .3, "relative_strength": .25,
+                                    "support": .2, "momentum": .15, "volume": .1}}},
+        "buy": {"entry_rules": {"macd": "positive"}},
+        "sell": {"exit_rules": {"stop_loss_pct": .02}},
+        "risk": {"risk_rules": {"max_trade_risk_ratio": .02}},
+    }
+    refs = {}
+    kinds = {"selection": StrategyKind.SELECTION, "buy": StrategyKind.BUY,
+             "sell": StrategyKind.SELL, "risk": StrategyKind.RISK}
+    for key, kind in kinds.items():
+        strategy_id = "pool." + key
+        repo.create_version(StrategyVersion(
+            strategy_id=strategy_id, version=1, kind=kind,
+            lifecycle=StrategyLifecycle.RESEARCH, definition=definitions[key],
+        ), key, actor="test")
+        refs[key] = {"strategy_id": strategy_id, "version": 1}
+    for combo_id in ("pool.combo.a", "pool.combo.b"):
+        repo.create_four_part_combination_version(
+            combo_id, combo_id, "", 1, refs,
+            {"initial_cash": 100000, "max_single_position_pct": 15,
+             "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+             "max_drawdown_pct": 8}, actor="test",
+        )
+    return refs
+
+
+def _candidate(code: str, amount: float):
+    return {
+        "code": code, "name": "债券" + code, "price": 110, "amount": amount,
+        "premium": 12, "stock_linkage": "bond_stock_both_up", "profile_known": True,
+        "score": 50, "score_parts": {
+            "liquidity": 10, "stock_strength": 8, "stock_linkage_15m": 4,
+            "kdj_15m": 10, "bond_momentum": 6, "rebound": 8,
+            "macd_acceleration_15m": 8, "macd_5m": 5, "volume": 8,
+        },
+        "reasons": ["15分钟MACD红区", "正股联动向上"],
+    }
+
+
+def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store, monkeypatch):
+    _build_assets()
+    candidates = [_candidate(f"{i:06d}", 10 if i == 1 else 30) for i in range(1, 13)]
+    monkeypatch.setattr(strategy_selection, "_fetch_spot", lambda: object())
+    monkeypatch.setattr(strategy_selection.paper_watchlist, "rank_watchlist_candidates",
+                        lambda spot, limit=100: {
+                            "candidates": candidates, "excluded": [], "as_of": "2026-12-07T09:45:00+08:00",
+                            "rule_version": "unit-test",
+                        })
+
+    first = strategy_selection.run_combination_selection("pool.combo.a", 1)
+    second = strategy_selection.run_combination_selection("pool.combo.b", 1)
+    assert first["selected_count"] == 10
+    assert first["excluded_count"] == 1
+    assert first["state"] == "ready"
+    assert first["run_id"] != second["run_id"]
+
+    pool_a = strategy_selection.get_combination_selection_pool("pool.combo.a")
+    pool_b = strategy_selection.get_combination_selection_pool("pool.combo.b")
+    assert pool_a["current"]["combination_id"] == "pool.combo.a"
+    assert pool_b["current"]["combination_id"] == "pool.combo.b"
+    assert len(pool_a["current"]["items"]) == 10
+    assert pool_a["history"][0]["excluded_count"] == 1
+
+    review = strategy_selection.review_combination_selection_run("pool.combo.a", first["run_id"])
+    assert len(review["candidates"]) == 12
+    excluded = next(row for row in review["candidates"] if row["code"] == "000001")
+    assert excluded["selected"] is False
+    assert "成交额低于策略下限" in excluded["snapshot"]["reasons"]
+
+
+def test_combination_pool_rejects_missing_or_wrong_selection_reference(memory_store):
+    refs = {
+        "selection": {"strategy_id": "missing.selection", "version": 1},
+        "buy": {"strategy_id": "missing.buy", "version": 1},
+        "sell": {"strategy_id": "missing.sell", "version": 1},
+        "risk": {"strategy_id": "missing.risk", "version": 1},
+    }
+    repo.create_version(StrategyVersion(
+        strategy_id="missing.buy", version=1, kind=StrategyKind.BUY,
+        lifecycle=StrategyLifecycle.RESEARCH, definition={"entry_rules": {"macd": True}},
+    ), "buy")
+    with pytest.raises(ValueError, match="选债策略版本不存在"):
+        strategy_repository = repo
+        strategy_repository.create_four_part_combination_version(
+            "pool.invalid", "invalid", "", 1, refs,
+            {"initial_cash": 100000}, actor="test",
+        )
