@@ -72,6 +72,43 @@ class TradingStrategy(StrategyDefinition):
 
 
 @dataclass(frozen=True)
+class BuyStrategy(StrategyDefinition):
+    """独立买入策略：只定义入场确认与建仓规则。"""
+    timeframe: str = "15m"
+    entry: Mapping[str, Any] = field(default_factory=dict)
+    position: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SellStrategy(StrategyDefinition):
+    """独立卖出策略：只定义退出、止盈止损与利润保护规则。"""
+    timeframe: str = "15m"
+    exit: Mapping[str, Any] = field(default_factory=dict)
+    profit_protection: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RiskStrategy(StrategyDefinition):
+    """独立风控策略：定义单笔、账户、流动性和异常状态约束。"""
+    max_trade_loss_pct: float = 2.0
+    max_single_position_pct: float = 15.0
+    max_total_exposure_pct: float = 60.0
+    max_drawdown_pct: float = 8.0
+    rules: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not 0 < float(self.max_trade_loss_pct) <= 2.0:
+            raise ValueError("max_trade_loss_pct必须大于0且不超过2%")
+        if not 0 < float(self.max_single_position_pct) <= 100:
+            raise ValueError("max_single_position_pct必须在0到100之间")
+        if not 0 < float(self.max_total_exposure_pct) <= 100:
+            raise ValueError("max_total_exposure_pct必须在0到100之间")
+        if not 0 < float(self.max_drawdown_pct) <= 30:
+            raise ValueError("max_drawdown_pct必须在0到30之间")
+
+
+@dataclass(frozen=True)
 class StrategyCombination(StrategyDefinition):
     """组合只引用精确策略版本，不内嵌可变策略定义。"""
     selection_strategy_id: str = ""
