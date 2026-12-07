@@ -15,7 +15,10 @@ from typing import Any, Mapping
 
 class StrategyKind(str, Enum):
     SELECTION = "selection"
-    TRADING = "trading"
+    TRADING = "trading"  # legacy compatibility
+    BUY = "buy"
+    SELL = "sell"
+    RISK = "risk"
     COMBINATION = "combination"
 
 
@@ -75,6 +78,12 @@ class StrategyCombination(StrategyDefinition):
     selection_version: int = 0
     trading_strategy_id: str = ""
     trading_version: int = 0
+    buy_strategy_id: str = ""
+    buy_version: int = 0
+    sell_strategy_id: str = ""
+    sell_version: int = 0
+    risk_strategy_id: str = ""
+    risk_version: int = 0
     execution: Mapping[str, Any] = field(default_factory=dict)
     account: Mapping[str, Any] = field(default_factory=dict)
 
@@ -82,8 +91,18 @@ class StrategyCombination(StrategyDefinition):
         super().__post_init__()
         if not self.selection_strategy_id.strip() or self.selection_version < 1:
             raise ValueError("组合必须引用有效的选股策略版本")
-        if not self.trading_strategy_id.strip() or self.trading_version < 1:
-            raise ValueError("组合必须引用有效的交易策略版本")
+        four_part = bool(self.buy_strategy_id or self.sell_strategy_id or self.risk_strategy_id)
+        if four_part:
+            refs = (
+                (self.buy_strategy_id, self.buy_version, "买入"),
+                (self.sell_strategy_id, self.sell_version, "卖出"),
+                (self.risk_strategy_id, self.risk_version, "风控"),
+            )
+            for strategy_id, version, label in refs:
+                if not strategy_id.strip() or int(version) < 1:
+                    raise ValueError(f"组合必须引用有效的{label}策略版本")
+        elif not self.trading_strategy_id.strip() or self.trading_version < 1:
+            raise ValueError("旧版组合必须引用有效的交易策略版本")
 
 
 @dataclass(frozen=True)
