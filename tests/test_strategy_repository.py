@@ -290,3 +290,92 @@ def test_paper_run_instance_rejects_unvalidated_combination(memory_store):
     repo.create_combination_version(combo, 1, actor="tester")
     with pytest.raises(ValueError, match="模拟验证或已批准"):
         repo.create_paper_run_instance("combo.notready", 1, 100000)
+
+
+def _four_part_asset(strategy_id, kind):
+    return StrategyVersion(
+        strategy_id=strategy_id, version=1, kind=kind,
+        lifecycle=StrategyLifecycle.BACKTEST_VALIDATED,
+        definition={"legacy_source": "test_fixture", "rules": {"enabled": True}},
+    )
+
+
+def test_four_part_combination_pins_all_typed_versions_and_rejects_wrong_kind(memory_store):
+    refs = {
+        "selection": ("asset.selection", StrategyKind.SELECTION),
+        "buy": ("asset.buy", StrategyKind.BUY),
+        "sell": ("asset.sell", StrategyKind.SELL),
+        "risk": ("asset.risk", StrategyKind.RISK),
+    }
+    for _, (strategy_id, kind) in refs.items():
+        repo.create_version(_four_part_asset(strategy_id, kind), strategy_id, actor="tester")
+    saved = repo.create_four_part_combination_version(
+        "combo.four", "四策略组合", "完整四类引用", 1,
+        {key: {"strategy_id": value[0], "version": 1} for key, value in refs.items()},
+        {"initial_cash": 100000, "max_single_position_pct": 15,
+         "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+         "max_drawdown_pct": 8},
+        actor="tester", reason="four-part test",
+    )
+    definition = saved["snapshot"]["definition"]
+    assert set(definition["refs"]) == {"selection", "buy", "sell", "risk"}
+    assert definition["buy_strategy_id"] == "asset.buy"
+    assert definition["sell_strategy_id"] == "asset.sell"
+    assert definition["risk_strategy_id"] == "asset.risk"
+    assert len(saved["digest"]) == 64
+
+    bad_refs = dict(definition["refs"])
+    bad_refs["risk"] = {"strategy_id": "asset.buy", "version": 1}
+    with pytest.raises(ValueError, match="风控策略类型错误"):
+        repo.create_four_part_combination_version(
+            "combo.wrong-four", "错误引用", "", 1, bad_refs,
+            {"initial_cash": 100000}, actor="tester",
+        )
+    assert repo.get_version("combo.wrong-four") is None
+
+
+def test_four_part_combination_version_append_is_immutable(memory_store):
+    kinds = {
+        "selection": StrategyKind.SELECTION, "buy": StrategyKind.BUY,
+        "sell": StrategyKind.SELL, "risk": StrategyKind.RISK,
+    }
+    refs = {}
+    for key, kind in kinds.items():
+        strategy_id = "versioned." + key
+        repo.create_version(_four_part_asset(strategy_id, kind), key, actor="tester")
+        refs[key] = {"strategy_id": strategy_id, "version": 1}
+    account = {"initial_cash": 100000, "max_single_position_pct": 15,
+               "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+               "max_drawdown_pct": 8}
+    first = repo.create_four_part_combination_version(
+        "combo.versioned", "版本组合", "", 1, refs, account, actor="tester")
+    second = repo.create_four_part_combination_version(
+        "combo.versioned", "版本组合", "", 2, refs, account,
+        parent_version=1, actor="tester", reason="no-op copy",
+    )
+    assert first["digest"] == repo.get_version("combo.versioned", 1)["digest"]
+    assert second["version"] == 2
+    assert second["snapshot"]["parent_version"] == 1
+
+
+def test_four_part_paper_run_requires_all_four_validated_assets(memory_store):
+    kinds = {
+        "selection": StrategyKind.SELECTION, "buy": StrategyKind.BUY,
+        "sell": StrategyKind.SELL, "risk": StrategyKind.RISK,
+    }
+    refs = {}
+    for key, kind in kinds.items():
+        strategy_id = "paper." + key
+        repo.create_version(_four_part_asset(strategy_id, kind), key, actor="tester")
+        refs[key] = {"strategy_id": strategy_id, "version": 1}
+    combo = repo.create_four_part_combination_version(
+        "combo.paper-four", "四策略模拟组合", "", 1, refs,
+        {"initial_cash": 100000}, actor="tester",
+    )
+    repo.transition_lifecycle("combo.paper-four", 1, StrategyLifecycle.RESEARCH, "tester", "research")
+    repo.transition_lifecycle("combo.paper-four", 1, StrategyLifecycle.BACKTEST_VALIDATED, "tester", "backtest")
+    repo.transition_lifecycle("combo.paper-four", 1, StrategyLifecycle.PAPER_VALIDATING, "tester", "paper")
+    run = repo.create_paper_run_instance("combo.paper-four", 1, 100000, "tester")
+    assert run["combination_version"] == 1
+    assert run["execution_connected"] is False
+    assert run["state"] == "configured"
