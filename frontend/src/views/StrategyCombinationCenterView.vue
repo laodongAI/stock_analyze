@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import {
   fetchDomainStrategyAssets, fetchCombinationOverview, createCombination,
   createCombinationVersion, fetchCombinationVersions, transitionCombinationLifecycle,
-  type DomainStrategyAsset, type StrategyPartKind, type StrategyCombinationVersion,
+  importLegacyStrategyAssets, type DomainStrategyAsset, type StrategyPartKind, type StrategyCombinationVersion,
 } from "@/api/strategyCatalog";
 
 type StrategyRef = { strategy_id: string; version: number };
@@ -74,6 +74,13 @@ async function loadAll() {
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : String(error);
   } finally { loading.value = false; }
+}
+async function migrateLegacyAssets() {
+  try {
+    const result = await importLegacyStrategyAssets();
+    await loadAll();
+    ElMessage.success(`旧策略资产迁移完成：新增 ${result.created}/${result.total} 项；未授予审批或模拟权限`);
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
 }
 async function loadVersions(id: string) {
   versions.value = await fetchCombinationVersions(id);
@@ -193,7 +200,7 @@ onMounted(() => { void loadAll(); });
       <div><h2>策略组合中心</h2><p>以不可变版本固定绑定选债、买入、卖出和风控策略</p></div>
       <div class="head-actions">
         <el-tag type="success" effect="plain">真实 API · 数据库持久化</el-tag>
-        <el-button @click="loadAll" :loading="loading">刷新</el-button>
+        <el-button @click="migrateLegacyAssets" :loading="loading">迁移六套旧策略</el-button><el-button @click="loadAll" :loading="loading">刷新</el-button>
         <el-button type="primary" @click="openCreate">新建组合</el-button>
       </div>
     </header>
