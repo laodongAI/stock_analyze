@@ -60,7 +60,9 @@ const monitorRows = computed(() => combinations.value.map(combo => {
 const legacySetRows = computed(() => legacyOverview.value?.sets || []);
 const combinationPoolRows = computed(() => combinations.value.map(combo => {
   const pool = combinationPools.value[combo.strategy_id]?.current;
-  return { ...combo, pool, selected_count: pool?.selected_count || 0,
+  const selectionRef = (combo.snapshot as any)?.definition?.refs?.selection || {};
+  return { ...combo, pool, selection_strategy_id: selectionRef.strategy_id || "未绑定",
+    selection_version: selectionRef.version || null, selected_count: pool?.selected_count || 0,
     pool_codes: (pool?.items || []).map((item: CombinationPoolItem) => item.code) };
 }));
 const selectedPoolItems = computed<CombinationPoolItem[]>(() =>
@@ -285,7 +287,27 @@ onMounted(() => { void loadAll(); });
         </div>
       </el-tab-pane>
       <el-tab-pane label="组合监控池" name="pools">
-        <el-alert type="warning" :closable="false" title="当前显示的是旧策略集引擎的兼容监控池。组合已固定绑定各自的选债策略版本，但独立于组合ID的10只动态池、替换历史和每日快照接口仍需后端迁移，不能把共享旧池误认为组合独立池。"/>
+        <el-alert type="info" :closable="false" title="新组合独立池按组合ID和组合版本保存，允许不同组合选中相同债券但不会覆盖彼此。旧策略集池作为兼容监控继续展示。"/> 
+        <h4>组合独立动态监控池</h4>
+        <el-table :data="combinationPoolRows" size="small" @row-click="row => selectedPoolComboId = row.strategy_id">
+          <el-table-column prop="name" label="组合" min-width="150"/>
+          <el-table-column prop="version" label="版本" width="75"/>
+          <el-table-column prop="selection_strategy_id" label="选债策略" min-width="170"/>
+          <el-table-column prop="selection_version" label="策略版本" width="85"/>
+          <el-table-column label="独立监控数量" width="120"><template #default="{row}">{{ row.selected_count }}/10</template></el-table-column>
+          <el-table-column label="更新时间" min-width="160"><template #default="{row}">{{ row.pool?.as_of || "尚未运行" }}</template></el-table-column>
+          <el-table-column label="操作" width="130"><template #default="{row}">
+            <el-button size="small" type="primary" :loading="poolBusy[row.strategy_id]" :disabled="!row.selection_strategy_id || row.selection_strategy_id==='未绑定'" @click.stop="runSelectionForCombination(row.strategy_id,row.version)">运行选债</el-button>
+          </template></el-table-column>
+        </el-table>
+        <h4>独立池明细 · {{ selectedPoolComboId || "未选择组合" }}</h4>
+        <el-table :data="selectedPoolItems" size="small">
+          <el-table-column prop="rank" label="排名" width="65"/>
+          <el-table-column prop="code" label="代码" width="95"/>
+          <el-table-column prop="name" label="名称" width="120"/>
+          <el-table-column prop="score" label="评分" width="85"/>
+          <el-table-column label="入选理由" min-width="250"><template #default="{row}">{{ row.reasons?.join("；") }}</template></el-table-column>
+        </el-table>
         <el-table :data="monitorRows" size="small">
           <el-table-column prop="combination_name" label="组合" min-width="150"/>
           <el-table-column prop="combination_version" label="组合版本" width="90"/>
