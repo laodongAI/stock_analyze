@@ -309,7 +309,7 @@ def transition_lifecycle(strategy_id: str, version: int, target: StrategyLifecyc
     conn.execute("BEGIN IMMEDIATE")
     try:
         row = conn.execute(
-            """SELECT lifecycle FROM strategy_definition_version
+            """SELECT lifecycle,kind,snapshot_json FROM strategy_definition_version
                WHERE strategy_id=? AND version=?""", (strategy_id, int(version)),
         ).fetchone()
         if not row:
@@ -317,30 +317,43 @@ def transition_lifecycle(strategy_id: str, version: int, target: StrategyLifecyc
         current = StrategyLifecycle(row[0])
         if target not in _ALLOWED_TRANSITIONS[current]:
             raise ValueError(f"不允许的生命周期迁移：{current.value} -> {target.value}")
-        # Approval requires evidence IDs that resolve to persisted, scoped,
-        # content-addressed records. Merely supplying arbitrary strings is rejected.
-        if target is StrategyLifecycle.APPROVED:
+        snapshot = json.loads(row[2])
+        definition = snapshot.get("definition") or {}
+        is_four_part = row[1] == StrategyKind.COMBINATION.value and bool(definition.get("refs"))
+        required = {}
+        if is_four_part and target in {
+            StrategyLifecycle.BACKTEST_VALIDATED, StrategyLifecycle.PAPER_VALIDATING,
+            StrategyLifecycle.PENDING_APPROVAL, StrategyLifecycle.APPROVED,
+        }:
+            required["backtest_report_id"] = "backtest"
+        if is_four_part and target in {
+            StrategyLifecycle.PENDING_APPROVAL, StrategyLifecycle.APPROVED,
+        }:
+            required["paper_report_id"] = "paper"
+            required["risk_review_id"] = "risk_review"
+        if target is StrategyLifecycle.APPROVED and not is_four_part:
             required = {
                 "backtest_report_id": "backtest",
                 "paper_report_id": "paper",
                 "risk_review_id": "risk_review",
             }
-            for field, evidence_kind in required.items():
-                evidence_id = str(evidence.get(field) or "").strip()
-                if not evidence_id:
-                    raise ValueError("批准缺少验证证据：" + field)
-                evidence_row = conn.execute(
-                    """SELECT evidence_kind,source_type,source_id,content_digest,status
-                       FROM strategy_validation_evidence
-                       WHERE evidence_id=? AND strategy_id=? AND version=?""",
-                    (evidence_id, strategy_id, int(version)),
-                ).fetchone()
-                if not evidence_row:
-                    raise ValueError(f"审批证据不存在或不属于当前策略版本：{field}")
-                if evidence_row[0] != evidence_kind or evidence_row[4] != "valid":
-                    raise ValueError(f"审批证据类型错误或已失效：{field}")
-                if not evidence_row[1] or not evidence_row[2] or len(str(evidence_row[3])) != 64:
-                    raise ValueError(f"审批证据缺少来源或内容摘要：{field}")
+        # IDs must resolve to persisted evidence scoped to this exact version.
+        for field, evidence_kind in required.items():
+            evidence_id = str(evidence.get(field) or "").strip()
+            if not evidence_id:
+                raise ValueError("生命周期变更缺少验证证据：" + field)
+            evidence_row = conn.execute(
+                """SELECT evidence_kind,source_type,source_id,content_digest,status
+                   FROM strategy_validation_evidence
+                   WHERE evidence_id=? AND strategy_id=? AND version=?""",
+                (evidence_id, strategy_id, int(version)),
+            ).fetchone()
+            if not evidence_row:
+                raise ValueError(f"验证证据不存在或不属于当前策略版本：{field}")
+            if evidence_row[0] != evidence_kind or evidence_row[4] != "valid":
+                raise ValueError(f"验证证据类型错误或已失效：{field}")
+            if not evidence_row[1] or not evidence_row[2] or len(str(evidence_row[3])) != 64:
+                raise ValueError(f"验证证据缺少来源或内容摘要：{field}")
         now = datetime.now().isoformat(timespec="seconds")
         conn.execute(
             """INSERT INTO strategy_lifecycle_event
