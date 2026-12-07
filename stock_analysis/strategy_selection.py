@@ -149,13 +149,21 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
             reasons.append("溢价率超过策略上限")
         if filters.get("require_stock_linkage") and item.get("stock_linkage") == "bond_up_stock_weak":
             reasons.append("正股走弱而转债走强，存在补跌风险")
+        min_history_days = int(filters.get("min_history_days", 0) or 0)
+        history_missing = False
+        if min_history_days > 0:
+            daily = store.load_daily("bond", code)
+            history_missing = daily is None or len(daily) < min_history_days
+            if history_missing:
+                reasons.append(f"日线历史不足{min_history_days}个交易日")
         if item.get("profile_known") is False:
             reasons.append("债券档案缺失，暂不纳入自动监控")
-        if reasons and any(x in reasons for x in (
+        hard_excluded = any(x in reasons for x in (
             "成交额低于策略下限", "转债价格低于策略下限", "转债价格高于策略上限",
             "溢价率超过策略上限", "正股走弱而转债走强，存在补跌风险",
             "债券档案缺失，暂不纳入自动监控",
-        )):
+        )) or history_missing
+        if hard_excluded:
             excluded.append({"code": code, "name": item.get("name"), "reasons": reasons})
             continue
         score = _weighted_score(item, weights)
