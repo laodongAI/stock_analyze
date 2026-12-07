@@ -1041,6 +1041,44 @@ def run_strategy_combination_risk_review(combination_id: str, version: int, body
         return err("策略组合风控预审失败", 500)
 
 
+@bp.get("/api/strategy/combinations/{combination_id}/selection-pool")
+def get_combination_selection_pool(combination_id: str):
+    try:
+        from stock_analysis.strategy_selection import get_combination_selection_pool as get_pool
+        return {"ok": True, **get_pool(combination_id)}
+    except Exception:
+        log.exception("读取组合独立选债池失败")
+        return err("读取组合独立选债池失败", 500)
+
+
+@bp.post("/api/strategy/combinations/{combination_id}/selection-pool/run")
+def run_combination_selection_pool(combination_id: str, body: dict = Body(...)):
+    try:
+        from stock_analysis.strategy_selection import run_combination_selection
+        version = int((body or {}).get("version") or 0)
+        if version < 1:
+            return err("必须指定组合版本")
+        result = run_combination_selection(combination_id, version)
+        return {"ok": True, **result}
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("运行组合独立选债失败")
+        return err("运行组合独立选债失败", 500)
+
+
+@bp.get("/api/strategy/combinations/{combination_id}/selection-pool/runs/{run_id}/review")
+def review_combination_selection_pool(combination_id: str, run_id: str):
+    try:
+        from stock_analysis.strategy_selection import review_combination_selection_run
+        return {"ok": True, **review_combination_selection_run(combination_id, run_id)}
+    except ValueError as exc:
+        return err(str(exc), 404)
+    except Exception:
+        log.exception("组合选债快照复盘失败")
+        return err("组合选债快照复盘失败", 500)
+
+
 @bp.get("/api/strategy/combinations/{combination_id}/versions/{version}/audit")
 def audit_strategy_combination_lifecycle(combination_id: str, version: int):
     from stock_analysis import strategy_repository
