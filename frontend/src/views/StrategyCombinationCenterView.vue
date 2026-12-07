@@ -27,7 +27,6 @@ const versions = ref<CombinationDraft[]>([]);
 const activeVersion = ref(0);
 const showEditor = ref(false);
 const saving = ref(false);
-const localOnly = true;
 const form = reactive({
   strategy_id: "cb_intraday_core", name: "", description: "", reason: "首次创建组合",
   selection_id: "", selection_version: 1, buy_id: "", buy_version: 1,
@@ -35,7 +34,7 @@ const form = reactive({
   initial_cash: 1000000, max_single_position_pct: 15, max_total_exposure_pct: 60,
   max_trade_loss_pct: 2, max_drawdown_pct: 8,
 });
-const selectedVersion = computed(() => versions.value.find(v => v.version === activeVersion.value) || null);
+const selectedVersion = computed(() => versions.value.find(v => v.strategy_id === selectedId.value && v.version === activeVersion.value) || null);
 const counts = computed(() => ({
   total: catalog.value.length,
   selection: catalog.value.filter(x => x.strategy_type === "selection").length,
@@ -104,7 +103,7 @@ async function saveDraft() {
   }
   saving.value = true;
   try {
-    const previous = versions.value[0];
+    const previous = versions.value.filter(v => v.strategy_id === form.strategy_id).sort((a, b) => b.version - a.version)[0];
     const snapshot = {
       strategy_id: form.strategy_id, name: form.name.trim(), description: form.description.trim(),
       refs, account: {
@@ -118,7 +117,7 @@ async function saveDraft() {
       parent_version: previous?.version ?? null, lifecycle: "draft", reason: form.reason.trim(),
       created_at: new Date().toISOString(), digest: makeDigest(snapshot),
     };
-    versions.value.unshift(next); activeVersion.value = next.version; selectedId.value = next.strategy_id;
+    versions.value.unshift(next); selectedId.value = next.strategy_id; activeVersion.value = next.version;
     showEditor.value = false;
     ElMessage.success(`前端交互草稿 v${next.version} 已生成；尚未写入数据库`);
   } finally { saving.value = false; }
