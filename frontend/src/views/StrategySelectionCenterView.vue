@@ -55,6 +55,8 @@ const monitorRows = computed(() => combinations.value.map(combo => {
 }));
 const legacySetRows = computed(() => legacyOverview.value?.sets || []);
 const latestSelectionReview = computed(() => rollingReview.value?.groups || []);
+const assetLifecycleTargets = computed(() => selectedAsset.value?.lifecycle === "draft"
+  ? ["research", "disabled"] : selectedAsset.value?.lifecycle === "disabled" ? ["research"] : ["disabled"]);
 const historyCount = computed(() => watchlistHistory.value.length);
 
 function openCreate(asset?: DomainStrategyAsset) {
@@ -103,6 +105,9 @@ async function loadAll() {
 async function saveSelectionAsset() {
   if (!form.name.trim()) return ElMessage.warning("请填写选债策略名称");
   if (form.target_count !== 10) return ElMessage.warning("每套组合监控池固定为10只");
+  if (form.min_price >= form.max_price) return ElMessage.warning("最低价格必须小于最高价格");
+  const weightTotal = Object.values(form.weights).reduce((sum, value) => sum + Number(value), 0);
+  if (Math.abs(weightTotal - 1) > 0.0001) return ElMessage.warning("因子权重合计必须等于100%");
   saving.value = true;
   try {
     const definition = {
@@ -239,8 +244,9 @@ onMounted(() => { void loadAll(); });
                 <el-table-column prop="created_at" label="创建时间" min-width="150"/>
               </el-table>
               <div class="lifecycle-actions">
-                <el-button size="small" :loading="lifecycleBusy" @click="transitionAsset('research')">提交研究</el-button>
-                <el-button size="small" :loading="lifecycleBusy" @click="transitionAsset('disabled')">停用版本</el-button>
+                <el-button v-for="target in assetLifecycleTargets" :key="target" size="small" :loading="lifecycleBusy" @click="transitionAsset(target)">
+                  {{ target === "research" ? "提交研究 / 恢复" : "停用版本" }}
+                </el-button>
               </div>
             </template>
           </el-card>
