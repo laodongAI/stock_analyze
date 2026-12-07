@@ -48,6 +48,19 @@ const selectedVersion = computed(() => versions.value.find(x => x.version === ac
 const selectedDefinition = computed<Record<string, any>>(() => (selectedVersion.value?.snapshot?.definition || {}) as Record<string, any>);
 const selectedRefs = computed<Record<string, StrategyRef>>(() => selectedDefinition.value.refs || {});
 const selectedAccount = computed<Record<string, number>>(() => selectedDefinition.value.account || {});
+const versionDiff = computed(() => {
+  const current = selectedVersion.value;
+  if (!current) return [];
+  const parentNumber = Number((current.snapshot as any).parent_version || 0);
+  if (!parentNumber) return [];
+  const parent = versions.value.find(item => item.version === parentNumber);
+  if (!parent) return [];
+  const before = ((parent.snapshot as any).definition || {}) as Record<string, unknown>;
+  const after = ((current.snapshot as any).definition || {}) as Record<string, unknown>;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys].filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+    .map(key => ({ field: key, before: JSON.stringify(before[key] ?? null), after: JSON.stringify(after[key] ?? null) }));
+});
 const counts = computed(() => Object.fromEntries(kinds.map(k => [k, assets.value.filter(a => a.kind === k).length])) as Record<StrategyPartKind, number>);
 const strategyOptions = (kind: StrategyPartKind) => assets.value.filter(a => a.kind === kind)
   .map(a => ({ label: `${a.name} · ${a.strategy_id} · v${a.version} · ${a.lifecycle}`, value: `${a.strategy_id}@${a.version}` }));
@@ -300,6 +313,13 @@ onMounted(() => { void loadAll(); });
             <div><span>组合回撤上限</span><b>{{ selectedAccount.max_drawdown_pct }}%</b></div>
           </div>
           <div class="version-meta"><span>父版本：{{ selectedVersion.snapshot.parent_version ?? "无" }}</span><span>SHA-256：<code>{{ selectedVersion.digest }}</code></span></div>
+          <h4>版本差异</h4>
+          <el-table v-if="versionDiff.length" :data="versionDiff" size="small" max-height="220">
+            <el-table-column prop="field" label="字段" width="150"/>
+            <el-table-column prop="before" label="父版本值" min-width="180"/>
+            <el-table-column prop="after" label="当前版本值" min-width="180"/>
+          </el-table>
+          <el-empty v-else description="当前为初始版本或与父版本配置相同" :image-size="45"/>
           <h4>生命周期管理</h4>
           <div class="version-meta">
             <el-tag :type="lifecycleAudit?.consistent ? 'success' : 'danger'" effect="plain">审计链{{ lifecycleAudit?.consistent ? '一致' : '待检查' }}</el-tag>
