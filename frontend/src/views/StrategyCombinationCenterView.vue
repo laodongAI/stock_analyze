@@ -97,7 +97,7 @@ function openCreate() {
 }
 function openNewVersion() {
   if (!selectedVersion.value || !selectedCombo.value) return;
-  const d = selectedVersion.value.snapshot.definition || {};
+  const d: Record<string, any> = (selectedVersion.value.snapshot.definition || {}) as Record<string, any>;
   Object.assign(form, {
     strategy_id: selectedId.value, name: selectedCombo.value.name, description: selectedCombo.value.description || "",
     reason: "基于当前版本调整组合参数",
