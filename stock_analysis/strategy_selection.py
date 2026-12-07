@@ -1,0 +1,277 @@
+# -*- coding: utf-8 -*-
+"""Per-combination convertible-bond selection pools with isolated snapshots."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Mapping
+
+from . import bonds, paper_watchlist, store, strategy_repository
+from .strategy_domain import StrategyKind
+
+
+def ensure_schema() -> None:
+    conn = store.connect()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_combo_selection_run (
+            run_id TEXT PRIMARY KEY,
+            combination_id TEXT NOT NULL,
+            combination_version INTEGER NOT NULL,
+            selection_strategy_id TEXT NOT NULL,
+            selection_version INTEGER NOT NULL,
+            as_of TEXT NOT NULL,
+            rule_version TEXT NOT NULL,
+            candidate_count INTEGER NOT NULL DEFAULT 0,
+            selected_count INTEGER NOT NULL DEFAULT 0,
+            state TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_combo_selection_run_latest
+        ON strategy_combo_selection_run(combination_id, combination_version, created_at DESC)
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_combo_selection_item (
+            run_id TEXT NOT NULL,
+            code TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            rank_order INTEGER NOT NULL,
+            selected INTEGER NOT NULL DEFAULT 0,
+            score REAL NOT NULL DEFAULT 0,
+            score_parts_json TEXT NOT NULL DEFAULT '{}',
+            reasons_json TEXT NOT NULL DEFAULT '[]',
+            snapshot_json TEXT NOT NULL DEFAULT '{}',
+            PRIMARY KEY(run_id, code)
+        )
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_combo_selection_item_run_rank
+        ON strategy_combo_selection_item(run_id, selected DESC, rank_order)
+    """)
+    conn.commit()
+
+
+def _fetch_spot():
+    spot = bonds.fetch_bond_spot()
+    if spot is None or getattr(spot, "empty", True):
+        return spot
+    spot = spot.copy()
+    if "price" not in spot.columns and "trade" in spot.columns:
+        spot = spot.rename(columns={"trade": "price"})
+    if "chg_pct" not in spot.columns and "changepercent" in spot.columns:
+        spot = spot.rename(columns={"changepercent": "chg_pct"})
+    if "code" in spot.columns:
+        spot["code"] = spot["code"].astype(str)
+    required = {"premium", "stock_code", "stock_chg"}
+    if not required.issubset(spot.columns):
+        comparison = bonds.fetch_comparison()
+        if comparison is not None and not comparison.empty and "code" in comparison.columns:
+            comparison = comparison.copy()
+            comparison["code"] = comparison["code"].astype(str)
+            extra = [field for field in ("code", "premium", "stock_code", "stock_chg")
+                     if field in comparison.columns]
+            spot = spot.merge(comparison[extra].drop_duplicates("code", keep="last"),
+                              on="code", how="left", suffixes=("", "_comparison"))
+    return spot
+
+
+def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any]) -> float:
+    parts = item.get("score_parts") or {}
+    factor_values = {
+        "amount": float(parts.get("liquidity", 0) or 0) / 15.0,
+        "relative_strength": (
+            float(parts.get("stock_strength", 0) or 0) / 12.0
+            + float(parts.get("stock_linkage_15m", 0) or 0) / 5.0
+        ) / 2.0,
+        "support": float(parts.get("kdj_15m", 0) or 0) / 12.0,
+        "momentum": (
+            float(parts.get("bond_momentum", 0) or 0) / 8.0
+            + float(parts.get("rebound", 0) or 0) / 10.0
+            + float(parts.get("macd_acceleration_15m", 0) or 0) / 10.0
+            + float(parts.get("macd_5m", 0) or 0) / 6.0
+        ) / 4.0,
+        "volume": float(parts.get("volume", 0) or 0) / 10.0,
+    }
+    normalized = {}
+    for key, value in factor_values.items():
+        try:
+            normalized[key] = max(0.0, min(1.0, float(weights.get(key, 0) or 0)))
+        except (TypeError, ValueError):
+            normalized[key] = 0.0
+    total_weight = sum(normalized.values())
+    if total_weight <= 0:
+        normalized = {"amount": .3, "relative_strength": .25, "support": .2,
+                      "momentum": .15, "volume": .1}
+        total_weight = 1.0
+    return round(sum(factor_values[key] * normalized[key] for key in factor_values) / total_weight * 100, 4)
+
+
+def run_combination_selection(combination_id: str, version: int) -> dict[str, Any]:
+    """Rank and persist a distinct ten-bond pool for one immutable combination version."""
+    import pandas as pd
+
+    combo = strategy_repository.get_version(combination_id, version)
+    if not combo or combo.get("kind") != StrategyKind.COMBINATION.value:
+        raise ValueError("策略组合版本不存在")
+    if combo.get("lifecycle") == "disabled":
+        raise ValueError("已停用组合不能运行选债")
+    definition = combo["snapshot"].get("definition") or {}
+    selection_ref = (definition.get("refs") or {}).get("selection") or {}
+    selection_id = str(selection_ref.get("strategy_id") or "")
+    selection_version = int(selection_ref.get("version") or 0)
+    asset = strategy_repository.get_version(selection_id, selection_version)
+    if not asset or asset.get("kind") != StrategyKind.SELECTION.value:
+        raise ValueError("组合绑定的选债策略版本不存在或类型错误")
+    if asset.get("lifecycle") == "disabled":
+        raise ValueError("组合绑定的选债策略版本已停用")
+    selection = asset["snapshot"].get("definition") or {}
+    filters = selection.get("filters") or {}
+    weights = (selection.get("ranking") or {}).get("weights") or {}
+    spot = _fetch_spot()
+    ranked = paper_watchlist.rank_watchlist_candidates(spot, limit=100)
+    candidates = list(ranked.get("candidates") or [])
+    accepted, excluded = [], list(ranked.get("excluded") or [])
+    for item in candidates:
+        reasons = list(item.get("reasons") or [])
+        code = str(item.get("code") or "")
+        amount = float(item.get("amount") or 0)
+        price = float(item.get("price") or 0)
+        premium = float(item.get("premium") or 0)
+        if amount < float(filters.get("min_amount", 0) or 0):
+            reasons.append("成交额低于策略下限")
+        if price < float(filters.get("min_price", 0) or 0):
+            reasons.append("转债价格低于策略下限")
+        if filters.get("max_price") is not None and price > float(filters.get("max_price")):
+            reasons.append("转债价格高于策略上限")
+        if filters.get("max_premium") is not None and premium > float(filters.get("max_premium")):
+            reasons.append("溢价率超过策略上限")
+        if filters.get("require_stock_linkage") and item.get("stock_linkage") == "bond_up_stock_weak":
+            reasons.append("正股走弱而转债走强，存在补跌风险")
+        if item.get("profile_known") is False:
+            reasons.append("债券档案缺失，暂不纳入自动监控")
+        if reasons and any(x in reasons for x in (
+            "成交额低于策略下限", "转债价格低于策略下限", "转债价格高于策略上限",
+            "溢价率超过策略上限", "正股走弱而转债走强，存在补跌风险",
+            "债券档案缺失，暂不纳入自动监控",
+        )):
+            excluded.append({"code": code, "name": item.get("name"), "reasons": reasons})
+            continue
+        score = _weighted_score(item, weights)
+        accepted.append({**item, "score": score, "reasons": reasons})
+    accepted.sort(key=lambda x: (float(x["score"]), float(x.get("amount") or 0)), reverse=True)
+    selected = accepted[:10]
+    as_of = str(ranked.get("as_of") or datetime.now(timezone.utc).isoformat())
+    rule_version = str(asset["digest"])
+    run_id = uuid.uuid4().hex
+    state = "ready" if len(selected) == 10 else "insufficient_candidates"
+    reason = "" if len(selected) == 10 else f"符合条件的候选仅{len(selected)}只，未达到10只；不应自动启动该组合"
+    ensure_schema()
+    conn = store.connect()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            """INSERT INTO strategy_combo_selection_run
+               (run_id,combination_id,combination_version,selection_strategy_id,selection_version,
+                as_of,rule_version,candidate_count,selected_count,state,reason,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (run_id, combination_id, int(version), selection_id, selection_version, as_of,
+             rule_version, len(accepted), len(selected), state, reason,
+             datetime.now(timezone.utc).isoformat()),
+        )
+        for rank, item in enumerate(accepted, start=1):
+            is_selected = rank <= 10
+            conn.execute(
+                """INSERT INTO strategy_combo_selection_item
+                   (run_id,code,name,rank_order,selected,score,score_parts_json,reasons_json,snapshot_json)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (run_id, str(item.get("code") or ""), str(item.get("name") or ""), rank,
+                 1 if is_selected else 0, float(item["score"]),
+                 json.dumps(item.get("score_parts") or {}, ensure_ascii=False, sort_keys=True),
+                 json.dumps(item.get("reasons") or [], ensure_ascii=False),
+                 json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {
+        "run_id": run_id, "combination_id": combination_id, "combination_version": int(version),
+        "selection_strategy_id": selection_id, "selection_version": selection_version,
+        "as_of": as_of, "rule_version": rule_version, "candidate_count": len(accepted),
+        "selected_count": len(selected), "state": state, "reason": reason,
+        "items": [{
+            "code": str(item.get("code") or ""), "name": str(item.get("name") or ""),
+            "rank": rank, "score": float(item["score"]),
+            "reasons": list(item.get("reasons") or []),
+            "score_parts": item.get("score_parts") or {}, "snapshot": item,
+        } for rank, item in enumerate(accepted[:10], start=1)],
+    }
+
+
+def get_combination_selection_pool(combination_id: str) -> dict[str, Any]:
+    ensure_schema()
+    conn = store.connect()
+    runs = conn.execute(
+        """SELECT run_id,combination_id,combination_version,selection_strategy_id,selection_version,
+                  as_of,rule_version,candidate_count,selected_count,state,reason,created_at
+           FROM strategy_combo_selection_run WHERE combination_id=?
+           ORDER BY created_at DESC LIMIT 30""", (combination_id,),
+    ).fetchall()
+    history = [{
+        "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
+        "selection_strategy_id": row[3], "selection_version": int(row[4]), "as_of": row[5],
+        "rule_version": row[6], "candidate_count": int(row[7]), "selected_count": int(row[8]),
+        "state": row[9], "reason": row[10], "created_at": row[11],
+    } for row in runs]
+    current = None
+    if runs:
+        row = runs[0]
+        items = conn.execute(
+            """SELECT code,name,rank_order,score,score_parts_json,reasons_json,snapshot_json
+               FROM strategy_combo_selection_item WHERE run_id=? AND selected=1
+               ORDER BY rank_order""", (row[0],),
+        ).fetchall()
+        current = {
+            "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
+            "selection_strategy_id": row[3], "selection_version": int(row[4]),
+            "as_of": row[5], "rule_version": row[6], "candidate_count": int(row[7]),
+            "selected_count": int(row[8]), "state": row[9], "reason": row[10],
+            "created_at": row[11],
+            "items": [{
+                "code": item[0], "name": item[1], "rank": int(item[2]), "score": float(item[3]),
+                "score_parts": json.loads(item[4] or "{}"), "reasons": json.loads(item[5] or "[]"),
+                "snapshot": json.loads(item[6] or "{}"),
+            } for item in items],
+        }
+    return {"current": current, "history": history}
+
+
+def review_combination_selection_run(combination_id: str, run_id: str) -> dict[str, Any]:
+    ensure_schema()
+    conn = store.connect()
+    run = conn.execute(
+        """SELECT combination_version,as_of,selected_count,state
+           FROM strategy_combo_selection_run WHERE run_id=? AND combination_id=?""",
+        (run_id, combination_id),
+    ).fetchone()
+    if not run:
+        raise ValueError("该组合的选债快照不存在")
+    rows = conn.execute(
+        """SELECT code,selected,rank_order,score,snapshot_json
+           FROM strategy_combo_selection_item WHERE run_id=? ORDER BY rank_order""",
+        (run_id,),
+    ).fetchall()
+    return {
+        "run_id": run_id, "combination_id": combination_id,
+        "combination_version": int(run[0]), "as_of": run[1],
+        "selected_count": int(run[2]), "state": run[3],
+        "candidates": [{
+            "code": row[0], "selected": bool(row[1]), "rank": int(row[2]),
+            "score": float(row[3]), "snapshot": json.loads(row[4] or "{}"),
+        } for row in rows],
+        "note": "该接口当前提供选债时点快照和排序证据；1/3/5日后续收益复盘将在下一项任务接入历史K线计算。",
+    }
