@@ -197,3 +197,32 @@ def test_four_part_combination_api_rejects_wrong_strategy_type(monkeypatch):
     assert response.status_code == 400
     assert response.json()["ok"] is False
     assert repo.get_version("wrong.combo") is None
+
+
+def test_combination_risk_review_persists_only_passing_evidence(monkeypatch):
+    client, _ = _client(monkeypatch)
+    refs = {}
+    for kind in ("selection", "buy", "sell", "risk"):
+        strategy_id = f"risk.{kind}"
+        client.post("/api/strategy/assets", json={
+            "strategy_id": strategy_id, "kind": kind, "name": kind,
+            "definition": {"target_count": 10}, "reason": "risk test",
+        })
+        refs[kind] = {"strategy_id": strategy_id, "version": 1}
+    created = client.post("/api/strategy/combinations", json={
+        "strategy_id": "risk.combo", "name": "风险检查组合", "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+                    "max_drawdown_pct": 8},
+        "reason": "risk test",
+    })
+    assert created.status_code == 200
+
+    review = client.post("/api/strategy/combinations/risk.combo/versions/1/risk-review", json={})
+    assert review.status_code == 200
+    assert review.json()["report"]["passed"] is True
+    assert review.json()["evidence"]["evidence_kind"] == "risk_review"
+
+    evidence = client.get("/api/strategy/definitions/risk.combo/versions/1/evidence")
+    assert evidence.status_code == 200
+    assert evidence.json()["evidence"][0]["evidence_id"] == review.json()["report"]["report_id"]
