@@ -134,7 +134,7 @@ async function loadAll() {
   if (results[1].status === "fulfilled") {
     combinations.value = results[1].value.combinations;
     if (!selectedPoolComboId.value && combinations.value.length) selectedPoolComboId.value = combinations.value[0].strategy_id;
-    const pools = await Promise.allSettled(combinations.value.map(x => fetchCombinationSelectionPool(x.strategy_id)));
+    const pools = await Promise.allSettled(combinations.value.map(x => fetchCombinationSelectionPool(x.strategy_id, x.version)));
     combinations.value.forEach((combo, index) => {
       if (pools[index].status === "fulfilled") combinationPools.value[combo.strategy_id] = pools[index].value;
     });
@@ -203,7 +203,7 @@ async function runSelectionForCombination(combinationId: string, version: number
   poolBusy.value = { ...poolBusy.value, [combinationId]: true };
   try {
     const result = await runCombinationSelectionPool(combinationId, version);
-    const current = await fetchCombinationSelectionPool(combinationId);
+    const current = await fetchCombinationSelectionPool(combinationId, version);
     combinationPools.value = { ...combinationPools.value, [combinationId]: current };
     selectedPoolComboId.value = combinationId;
     if (result.state === "ready") ElMessage.success(`组合${combinationId}独立选债完成：${result.selected_count}/10只`);
