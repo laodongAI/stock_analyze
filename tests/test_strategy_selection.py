@@ -38,13 +38,14 @@ def _build_assets():
             lifecycle=StrategyLifecycle.RESEARCH, definition=definitions[key],
         ), key, actor="test")
         refs[key] = {"strategy_id": strategy_id, "version": 1}
+    account = {"initial_cash": 100000, "max_single_position_pct": 15,
+               "max_total_exposure_pct": 60, "max_trade_loss_pct": 2, "max_drawdown_pct": 8}
     for combo_id in ("pool.combo.a", "pool.combo.b"):
-        repo.create_four_part_combination_version(
-            combo_id, combo_id, "", 1, refs,
-            {"initial_cash": 100000, "max_single_position_pct": 15,
-             "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
-             "max_drawdown_pct": 8}, actor="test",
-        )
+        repo.create_four_part_combination_version(combo_id, combo_id, "", 1, refs, account, actor="test")
+    repo.create_four_part_combination_version(
+        "pool.combo.a", "pool.combo.a", "", 2, refs, account,
+        parent_version=1, actor="test", reason="selection version isolation",
+    )
     return refs
 
 
@@ -84,6 +85,7 @@ def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store,
     assert pool_b["current"]["combination_id"] == "pool.combo.b"
     assert len(pool_a["current"]["items"]) == 10
     assert pool_a["history"][0]["excluded_count"] == 1
+    assert strategy_selection.get_combination_selection_pool("pool.combo.a", 2)["current"] is None
 
     review = strategy_selection.review_combination_selection_run("pool.combo.a", first["run_id"])
     assert len(review["candidates"]) == 12
