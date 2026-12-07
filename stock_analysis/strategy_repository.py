@@ -119,10 +119,25 @@ def _validate_combination_references(conn, definition: Mapping[str, Any]) -> Non
         raise ValueError("组合必须指定选股和交易策略的精确版本") from exc
     if selection_version < 1 or trading_version < 1:
         raise ValueError("组合引用版本必须大于0")
-    refs = (
-        (selection_id, selection_version, StrategyKind.SELECTION.value, "选股"),
-        (trading_id, trading_version, StrategyKind.TRADING.value, "交易"),
-    )
+    four_part = any(key in definition for key in (
+        "buy_strategy_id", "sell_strategy_id", "risk_strategy_id"
+    ))
+    if four_part:
+        refs = [
+            (selection_id, selection_version, StrategyKind.SELECTION.value, "选债"),
+        ]
+        for key, version_key, expected_kind, label in (
+            ("buy_strategy_id", "buy_version", StrategyKind.BUY.value, "买入"),
+            ("sell_strategy_id", "sell_version", StrategyKind.SELL.value, "卖出"),
+            ("risk_strategy_id", "risk_version", StrategyKind.RISK.value, "风控"),
+        ):
+            refs.append((_validate_id(definition.get(key, "")),
+                         int(definition.get(version_key) or 0), expected_kind, label))
+    else:
+        refs = [
+            (selection_id, selection_version, StrategyKind.SELECTION.value, "选股"),
+            (trading_id, trading_version, StrategyKind.TRADING.value, "交易"),
+        ]
     for strategy_id, version, expected_kind, label in refs:
         row = conn.execute(
             "SELECT kind FROM strategy_definition_version WHERE strategy_id=? AND version=?",
@@ -583,3 +598,62 @@ def list_paper_run_instances(combination_id: str | None = None) -> list[dict[str
     keys = ("run_id","combination_id","combination_version","account_id","state",
             "created_by","created_at","initial_cash","available_cash","realized_pnl","account_status")
     return [dict(zip(keys, row)) | {"execution_connected": False} for row in rows]
+
+
+
+def create_four_part_combination_version(
+    combination_id: str, name: str, description: str, version: int,
+    refs: Mapping[str, Mapping[str, Any]], account: Mapping[str, Any],
+    execution: Mapping[str, Any] | None = None,
+    parent_version: int | None = None, actor: str = "operator",
+    reason: str = "创建四策略组合版本",
+) -> dict[str, Any]:
+    """Persist a combination that pins exact selection/buy/sell/risk versions."""
+    required = ("selection", "buy", "sell", "risk")
+    normalized: dict[str, dict[str, Any]] = {}
+    for kind in required:
+        item = refs.get(kind) if isinstance(refs, Mapping) else None
+        if not isinstance(item, Mapping):
+            raise ValueError(f"组合缺少{kind}策略引用")
+        strategy_id = _validate_id(item.get("strategy_id", ""))
+        try:
+            strategy_version = int(item.get("version"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{kind}策略必须指定明确版本") from exc
+        if strategy_version < 1:
+            raise ValueError(f"{kind}策略版本必须大于0")
+        normalized[kind] = {"strategy_id": strategy_id, "version": strategy_version}
+    cash = float(account.get("initial_cash", 100000))
+    single = float(account.get("max_single_position_pct", 15))
+    exposure = float(account.get("max_total_exposure_pct", 60))
+    trade_loss = float(account.get("max_trade_loss_pct", 2))
+    drawdown = float(account.get("max_drawdown_pct", 8))
+    if not 1000 <= cash <= 100_000_000:
+        raise ValueError("初始资金必须在1000到1亿元之间")
+    if not 0 < single <= 100 or not 0 < exposure <= 100:
+        raise ValueError("仓位比例必须在0到100之间")
+    if not 0 < trade_loss <= 2:
+        raise ValueError("单笔风险上限必须大于0且不超过2%")
+    if not 0 < drawdown <= 30:
+        raise ValueError("组合回撤上限必须在0到30%之间")
+    definition = {
+        "selection_strategy_id": normalized["selection"]["strategy_id"],
+        "selection_version": normalized["selection"]["version"],
+        "buy_strategy_id": normalized["buy"]["strategy_id"],
+        "buy_version": normalized["buy"]["version"],
+        "sell_strategy_id": normalized["sell"]["strategy_id"],
+        "sell_version": normalized["sell"]["version"],
+        "risk_strategy_id": normalized["risk"]["strategy_id"],
+        "risk_version": normalized["risk"]["version"],
+        "refs": normalized,
+        "account": {"initial_cash": cash, "max_single_position_pct": single,
+                    "max_total_exposure_pct": exposure, "max_trade_loss_pct": trade_loss,
+                    "max_drawdown_pct": drawdown},
+        "execution": dict(execution or {}),
+    }
+    strategy_version = StrategyVersion(
+        strategy_id=_validate_id(combination_id), version=int(version),
+        kind=StrategyKind.COMBINATION, lifecycle=StrategyLifecycle.DRAFT,
+        definition=definition, parameters={}, parent_version=parent_version,
+    )
+    return create_version(strategy_version, name, description, actor=actor, reason=reason)
