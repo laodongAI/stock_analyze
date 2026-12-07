@@ -5,6 +5,9 @@ import pytest
 
 from stock_analysis.strategy_domain import (
     SelectionStrategy,
+    BuyStrategy,
+    SellStrategy,
+    RiskStrategy,
     StrategyCombination,
     StrategyKind,
     StrategyLifecycle,
@@ -103,3 +106,21 @@ def test_snapshot_rejects_non_json_values():
     )
     with pytest.raises(TypeError, match="不支持的值类型"):
         _ = version.digest
+
+
+def test_buy_sell_and_risk_have_independent_domain_contracts():
+    buy = BuyStrategy(strategy_id="buy.open_strength", name="开盘强势买入",
+                      timeframe="15m", entry={"open_15m_strength": True})
+    sell = SellStrategy(strategy_id="sell.profit_guard", name="动态利润保护",
+                        timeframe="5m+15m", exit={"macd_weak": True},
+                        profit_protection={"trail_drawdown_pct": 1.0})
+    risk = RiskStrategy(strategy_id="risk.conservative", name="保守风控",
+                        max_trade_loss_pct=1.8, max_single_position_pct=12,
+                        rules={"daily_loss_limit_pct": 3})
+    assert buy.entry["open_15m_strength"] is True
+    assert sell.exit["macd_weak"] is True
+    assert sell.profit_protection["trail_drawdown_pct"] == 1.0
+    assert risk.max_trade_loss_pct == 1.8
+    assert risk.rules["daily_loss_limit_pct"] == 3
+    with pytest.raises(ValueError, match="不超过2%"):
+        RiskStrategy(strategy_id="risk.invalid", name="超限风控", max_trade_loss_pct=2.5)
