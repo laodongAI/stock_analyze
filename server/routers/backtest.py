@@ -1042,10 +1042,10 @@ def run_strategy_combination_risk_review(combination_id: str, version: int, body
 
 
 @bp.get("/api/strategy/combinations/{combination_id}/selection-pool")
-def get_combination_selection_pool(combination_id: str):
+def get_combination_selection_pool(combination_id: str, version: int | None = Query(default=None)):
     try:
         from stock_analysis.strategy_selection import get_combination_selection_pool as get_pool
-        return {"ok": True, **get_pool(combination_id)}
+        return {"ok": True, **get_pool(combination_id, version)}
     except Exception:
         log.exception("读取组合独立选债池失败")
         return err("读取组合独立选债池失败", 500)
