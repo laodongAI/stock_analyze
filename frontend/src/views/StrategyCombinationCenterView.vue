@@ -36,7 +36,7 @@ const form = reactive({
 });
 const selectedCombo = computed(() => combinations.value.find(x => x.strategy_id === selectedId.value) || null);
 const selectedVersion = computed(() => versions.value.find(x => x.version === activeVersion.value) || null);
-const selectedDefinition = computed<Record<string, any>>(() => selectedVersion.value?.snapshot?.definition || {});
+const selectedDefinition = computed<Record<string, any>>(() => (selectedVersion.value?.snapshot?.definition || {}) as Record<string, any>);
 const selectedRefs = computed<Record<string, StrategyRef>>(() => selectedDefinition.value.refs || {});
 const selectedAccount = computed<Record<string, number>>(() => selectedDefinition.value.account || {});
 const counts = computed(() => Object.fromEntries(kinds.map(k => [k, assets.value.filter(a => a.kind === k).length])) as Record<StrategyPartKind, number>);
@@ -54,9 +54,6 @@ function lifecycleLabel(value: string) {
 }
 function refsFromForm() {
   return { selection: splitRef(form.selection), buy: splitRef(form.buy), sell: splitRef(form.sell), risk: splitRef(form.risk) };
-}
-function comboFromVersion(row: StrategyCombinationVersion, name?: string): ComboRow {
-  return { ...row, name: name || row.strategy_id, description: "", snapshot: row.snapshot, created_at: row.created_at };
 }
 async function loadAll() {
   loading.value = true; loadError.value = "";
