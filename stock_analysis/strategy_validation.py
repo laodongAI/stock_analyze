@@ -9,6 +9,14 @@ from . import strategy_repository
 from .strategy_domain import StrategyKind
 
 
+def _in_range(value: Any, low: float, high: float) -> bool:
+    try:
+        number = float(value)
+        return low <= number <= high
+    except (TypeError, ValueError):
+        return False
+
+
 EXPECTED = {
     "selection": StrategyKind.SELECTION.value,
     "buy": StrategyKind.BUY.value,
@@ -52,7 +60,7 @@ def run_risk_review(combination_id: str, version: int, actor: str = "operator") 
         max_trade_risk = risk_rules.get("max_trade_risk_ratio")
         checks.append({
             "check": "risk_asset_max_trade_risk",
-            "passed": max_trade_risk is not None and 0 < float(max_trade_risk) <= 0.02,
+            "passed": _in_range(max_trade_risk, 0.000001, 0.02),
             "value": max_trade_risk,
             "max": 0.02,
         })
@@ -62,7 +70,7 @@ def run_risk_review(combination_id: str, version: int, actor: str = "operator") 
     if stop_loss_pct is not None:
         checks.append({
             "check": "sell_stop_loss_limit",
-            "passed": 0 < float(stop_loss_pct) <= 0.02,
+            "passed": _in_range(stop_loss_pct, 0.000001, 0.02),
             "value": stop_loss_pct,
             "max": 0.02,
         })
