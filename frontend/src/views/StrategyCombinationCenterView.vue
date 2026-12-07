@@ -87,6 +87,42 @@ async function migrateLegacyAssets() {
     ElMessage.success(`旧策略资产迁移完成：新增 ${result.created}/${result.total} 项；未授予审批或模拟权限`);
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
 }
+async function refreshLifecycleDetail() {
+  if (!selectedId.value || !activeVersion.value) {
+    lifecycleEvents.value = []; lifecycleAudit.value = null; validationEvidence.value = [];
+    return;
+  }
+  const id = selectedId.value, version = activeVersion.value;
+  try {
+    const [events, audit, evidence] = await Promise.all([
+      fetchStrategyLifecycleEvents(id, version),
+      fetchStrategyLifecycleAudit(id, version),
+      fetchStrategyEvidence(id, version),
+    ]);
+    if (id === selectedId.value && version === activeVersion.value) {
+      lifecycleEvents.value = events;
+      lifecycleAudit.value = audit;
+      validationEvidence.value = evidence;
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error));
+  }
+}
+async function runRiskReview() {
+  if (!selectedVersion.value) return;
+  riskReviewBusy.value = true;
+  try {
+    const result = await runCombinationRiskReview(selectedId.value, selectedVersion.value.version);
+    riskReviewReport.value = result.report;
+    await refreshLifecycleDetail();
+    if (result.report.passed) ElMessage.success("风控预审通过，已登记当前组合版本的风控证据");
+    else ElMessage.warning("风控预审未通过，请检查未通过项目");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error));
+  } finally {
+    riskReviewBusy.value = false;
+  }
+}
 async function loadVersions(id: string) {
   versions.value = await fetchCombinationVersions(id);
   const latest = combinations.value.find(x => x.strategy_id === id)?.version || versions.value[0]?.version || 0;
@@ -196,6 +232,7 @@ async function createPaperRun() {
     ElMessage.success("独立模拟账户已创建（尚未启动交易引擎）");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
 }
+watch(() => [selectedId.value, activeVersion.value] as const, () => { void refreshLifecycleDetail(); });
 onMounted(() => { void loadAll(); });
 </script>
 
