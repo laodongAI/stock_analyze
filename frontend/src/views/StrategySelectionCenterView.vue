@@ -1,0 +1,340 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from "vue";
+import { ElMessage } from "element-plus";
+import { apiGet, apiPost, apiPut } from "@/api/http";
+import {
+  fetchDomainStrategyAssets, createDomainStrategyAsset, fetchStrategyVersions,
+  transitionStrategyAssetLifecycle,
+  type DomainStrategyAsset, type StrategyVersionRecord,
+} from "@/api/strategyCatalog";
+import { fetchCombinationOverview, type CombinationOverviewItem } from "@/api/strategyCatalog";
+import { fetchSetsOverview, fetchSetsVersions, type Overview, type VersionRecord } from "@/api/strategySets";
+
+type Candidate = { code: string; name?: string; score?: number; reason?: string; detail?: Record<string, unknown> };
+const loading = ref(false);
+const busy = ref(false);
+const loadError = ref("");
+const activeTab = ref("assets");
+const assets = ref<DomainStrategyAsset[]>([]);
+const combinations = ref<CombinationOverviewItem[]>([]);
+const legacyOverview = ref<Overview | null>(null);
+const legacyVersions = ref<VersionRecord[]>([]);
+const selectedAssetId = ref("");
+const assetVersions = ref<StrategyVersionRecord[]>([]);
+const watchlist = ref<any>(null);
+const watchlistHistory = ref<any[]>([]);
+const rollingReview = ref<any>(null);
+const selectionResult = ref<any>(null);
+const selectedCandidates = ref<Candidate[]>([]);
+const editorVisible = ref(false);
+const saving = ref(false);
+const lifecycleBusy = ref(false);
+const form = reactive({
+  strategy_id: "", name: "", description: "", reason: "创建选债策略",
+  target_count: 10, timeframe: "15m",
+  min_amount: 20000000, min_price: 90, max_price: 150, max_premium: 30,
+  min_history_days: 3, require_stock_linkage: true,
+  weights: { amount: 0.3, relative_strength: 0.25, support: 0.2, momentum: 0.15, volume: 0.1 },
+});
+const selectionAssets = computed(() => assets.value.filter(x => x.kind === "selection"));
+const selectedAsset = computed(() => selectionAssets.value.find(x => x.strategy_id === selectedAssetId.value) || null);
+const monitorRows = computed(() => combinations.value.map(combo => {
+  const def = (combo.snapshot as any)?.definition || {};
+  const ref = def.refs?.selection;
+  const asset = selectionAssets.value.find(x => x.strategy_id === ref?.strategy_id && x.version === ref?.version);
+  const legacyId = (asset?.snapshot as any)?.definition?.legacy_strategy_id;
+  const session = legacyOverview.value?.engine?.sessions?.find(x => x.strategy_id === legacyId);
+  const pool = session?.pool || [];
+  return {
+    combination_id: combo.strategy_id, combination_name: combo.name, combination_version: combo.version,
+    selection_id: ref?.strategy_id || "未绑定", selection_version: ref?.version || null,
+    legacy_id: legacyId || null, pool, pool_count: pool.length,
+    pool_selected_at: session?.pool_selected_at || null,
+    state: session ? (pool.length === 10 ? "legacy_pool_ready" : "legacy_pool_size_mismatch") : "not_connected",
+  };
+}));
+const legacySetRows = computed(() => legacyOverview.value?.sets || []);
+const latestSelectionReview = computed(() => rollingReview.value?.groups || []);
+const historyCount = computed(() => watchlistHistory.value.length);
+
+function openCreate(asset?: DomainStrategyAsset) {
+  const definition = (asset?.snapshot as any)?.definition || {};
+  Object.assign(form, {
+    strategy_id: asset?.strategy_id || `selection_${Date.now().toString(36)}`,
+    name: asset?.name || "", description: asset?.description || "",
+    reason: asset ? "基于现有选债策略调整规则" : "创建选债策略",
+    target_count: 10, timeframe: definition.timeframe || "15m",
+    min_amount: Number(definition.filters?.min_amount ?? 20000000),
+    min_price: Number(definition.filters?.min_price ?? 90),
+    max_price: Number(definition.filters?.max_price ?? 150),
+    max_premium: Number(definition.filters?.max_premium ?? 30),
+    min_history_days: Number(definition.filters?.min_history_days ?? 3),
+    require_stock_linkage: definition.filters?.require_stock_linkage !== false,
+    weights: { amount: 0.3, relative_strength: 0.25, support: 0.2, momentum: 0.15, volume: 0.1,
+      ...(definition.ranking?.weights || {}) },
+  });
+  editorVisible.value = true;
+}
+async function loadAssetVersions(id: string) {
+  selectedAssetId.value = id;
+  assetVersions.value = await fetchStrategyVersions(id);
+}
+async function loadAll() {
+  loading.value = true; loadError.value = "";
+  const results = await Promise.allSettled([
+    fetchDomainStrategyAssets(),
+    fetchCombinationOverview(),
+    fetchSetsOverview(),
+    fetchSetsVersions(),
+    apiGet<any>("/api/strategy/fusion/paper/watchlist"),
+    apiGet<any>("/api/strategy/fusion/paper/watchlist/history?limit=30"),
+    apiGet<any>("/api/strategy/fusion/paper/watchlist/history/review?limit=20&candidate_limit=30"),
+  ]);
+  if (results[0].status === "fulfilled") assets.value = results[0].value;
+  if (results[1].status === "fulfilled") combinations.value = results[1].value.combinations;
+  if (results[2].status === "fulfilled") legacyOverview.value = results[2].value;
+  if (results[3].status === "fulfilled") legacyVersions.value = results[3].value.versions;
+  if (results[4].status === "fulfilled") watchlist.value = results[4].value;
+  if (results[5].status === "fulfilled") watchlistHistory.value = results[5].value.runs || [];
+  if (results[6].status === "fulfilled") rollingReview.value = results[6].value;
+  const failures = results.filter(x => x.status === "rejected") as PromiseRejectedResult[];
+  if (failures.length) loadError.value = failures.map(x => String(x.reason?.message || x.reason)).join("；");
+  if (!selectedAssetId.value && selectionAssets.value.length) await loadAssetVersions(selectionAssets.value[0].strategy_id);
+  loading.value = false;
+}
+async function saveSelectionAsset() {
+  if (!form.name.trim()) return ElMessage.warning("请填写选债策略名称");
+  if (form.target_count !== 10) return ElMessage.warning("每套组合监控池固定为10只");
+  saving.value = true;
+  try {
+    const definition = {
+      timeframe: form.timeframe, target_count: 10,
+      universe: { market: "convertible_bonds", scope: "active_bond_pool" },
+      filters: {
+        min_amount: form.min_amount, min_price: form.min_price, max_price: form.max_price,
+        max_premium: form.max_premium, min_history_days: form.min_history_days,
+        require_stock_linkage: form.require_stock_linkage,
+      },
+      factors: {
+        opening_15m_strength: true, prior_2day_price_volume: true,
+        macd_acceleration: true, kdj_bottom_turn: true,
+        higher_high_higher_low: true, stock_bond_relative_strength: true,
+        second_bottom_confirmation: true, market_regime: true,
+      },
+      ranking: { weights: form.weights, score_mode: "weighted_evidence", explain_each_factor: true },
+      exclusions: ["stock_rebound_bond_lag", "stale_quote", "insufficient_liquidity", "abnormal_premium"],
+      source: "strategy_selection_center",
+    };
+    const saved = await createDomainStrategyAsset({
+      strategy_id: form.strategy_id, kind: "selection", name: form.name.trim(),
+      description: form.description.trim(), definition, parameters: definition.filters,
+      actor: "operator", reason: form.reason.trim(),
+    });
+    editorVisible.value = false;
+    await loadAll();
+    await loadAssetVersions(saved.strategy_id);
+    ElMessage.success(`选债策略版本 v${saved.version} 已保存`);
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+  finally { saving.value = false; }
+}
+async function transitionAsset(target: string) {
+  if (!selectedAsset.value) return;
+  const reason = window.prompt("请输入状态变更原因");
+  if (!reason?.trim()) return;
+  lifecycleBusy.value = true;
+  try {
+    await transitionStrategyAssetLifecycle(selectedAsset.value.strategy_id, selectedAsset.value.version, {
+      target, actor: "operator", reason,
+    });
+    await loadAll();
+    await loadAssetVersions(selectedAsset.value.strategy_id);
+    ElMessage.success("选债策略生命周期已更新");
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+  finally { lifecycleBusy.value = false; }
+}
+async function runAutoSelect() {
+  busy.value = true;
+  try {
+    selectionResult.value = await apiPost<any>("/api/strategy/fusion/paper/watchlist/auto-select", {});
+    selectedCandidates.value = (selectionResult.value.selected || []).slice(0, 10);
+    ElMessage.success(`旧版共享监控池候选生成完成：${selectedCandidates.value.length}只`);
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+  finally { busy.value = false; }
+}
+async function saveLegacyWatchlist() {
+  const codes = selectedCandidates.value.map(x => String(x.code));
+  if (codes.length !== 10) return ElMessage.warning("保存旧版共享监控池必须恰好选择10只");
+  busy.value = true;
+  try {
+    await apiPut("/api/strategy/fusion/paper/watchlist", {
+      codes, items: selectedCandidates.value, rule_version: "legacy_auto_v1",
+      as_of: selectionResult.value?.as_of || null,
+    });
+    await loadAll();
+    ElMessage.success("旧版共享监控池已保存；该池仍不是每个组合独立的监控池");
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+  finally { busy.value = false; }
+}
+async function reviewWatchlistRun(runId: string) {
+  try {
+    const result = await apiGet<any>(`/api/strategy/fusion/paper/watchlist/history/${encodeURIComponent(runId)}/review`);
+    ElMessageBox.alert(JSON.stringify(result, null, 2), `选债快照复盘 · ${runId}`, { confirmButtonText: "关闭" });
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+}
+onMounted(() => { void loadAll(); });
+</script>
+
+<template>
+  <div class="selection-page">
+    <header class="page-head">
+      <div><h2>智能选债中心</h2><p>统一管理选债策略、经验规则、组合监控池和历史选债表现</p></div>
+      <div class="head-actions">
+        <el-tag type="warning" effect="plain">组合独立监控池后端适配进行中</el-tag>
+        <el-button @click="loadAll" :loading="loading">刷新</el-button>
+        <el-button type="primary" @click="openCreate()">新建选债策略</el-button>
+      </div>
+    </header>
+    <el-alert v-if="loadError" type="warning" :closable="false" :title="loadError" show-icon />
+    <section class="metric-grid">
+      <div class="metric"><span>选债策略资产</span><b>{{ selectionAssets.length }}</b></div>
+      <div class="metric"><span>已创建组合</span><b>{{ combinations.length }}</b></div>
+      <div class="metric"><span>旧策略集</span><b>{{ legacySetRows.length }}</b></div>
+      <div class="metric"><span>旧版共享监控池</span><b>{{ watchlist?.codes?.length || 0 }}/10</b></div>
+      <div class="metric"><span>历史选债快照</span><b>{{ historyCount }}</b></div>
+    </section>
+    <el-tabs v-model="activeTab">
+      <el-tab-pane label="选债策略库" name="assets">
+        <div class="asset-layout">
+          <el-card shadow="never" class="asset-list">
+            <template #header><div class="card-head"><b>四类体系中的选债策略</b><el-tag>{{ selectionAssets.length }}</el-tag></div></template>
+            <el-empty v-if="!selectionAssets.length" description="暂无选债策略资产，请先迁移六套旧策略或新建策略"/>
+            <div v-for="asset in selectionAssets" :key="asset.strategy_id" class="asset-row"
+              :class="{active: asset.strategy_id===selectedAssetId}" @click="loadAssetVersions(asset.strategy_id)">
+              <div class="asset-row-head"><b>{{ asset.name }}</b><el-tag size="small">v{{ asset.version }}</el-tag></div>
+              <div class="muted">{{ asset.strategy_id }}</div>
+              <div class="asset-row-foot"><span>{{ asset.lifecycle }}</span><span>{{ (asset.snapshot as any)?.definition?.target_count || 10 }}只监控</span></div>
+            </div>
+          </el-card>
+          <el-card shadow="never" class="asset-detail">
+            <template #header><div class="card-head"><b>选债策略详情</b><el-button size="small" type="primary" :disabled="!selectedAsset" @click="openCreate(selectedAsset || undefined)">基于当前版本创建新版本</el-button></div></template>
+            <el-empty v-if="!selectedAsset" description="选择一项选债策略资产"/>
+            <template v-else>
+              <h3>{{ selectedAsset.name }}</h3>
+              <p class="muted">{{ selectedAsset.strategy_id }} · v{{ selectedAsset.version }} · {{ selectedAsset.lifecycle }}</p>
+              <div class="detail-grid">
+                <div><span>监控数量</span><b>{{ (selectedAsset.snapshot as any)?.definition?.target_count || 10 }}</b></div>
+                <div><span>周期</span><b>{{ (selectedAsset.snapshot as any)?.definition?.timeframe || "15m" }}</b></div>
+                <div><span>来源</span><b>{{ (selectedAsset.snapshot as any)?.definition?.legacy_strategy_id || "新建策略" }}</b></div>
+                <div><span>版本摘要</span><b class="digest">{{ selectedAsset.digest }}</b></div>
+              </div>
+              <h4>筛选规则</h4>
+              <pre>{{ JSON.stringify((selectedAsset.snapshot as any)?.definition?.filters || {}, null, 2) }}</pre>
+              <h4>因子与权重</h4>
+              <pre>{{ JSON.stringify({factors:(selectedAsset.snapshot as any)?.definition?.factors,ranking:(selectedAsset.snapshot as any)?.definition?.ranking}, null, 2) }}</pre>
+              <h4>版本历史</h4>
+              <el-table :data="assetVersions" size="small">
+                <el-table-column prop="version" label="版本" width="70"/>
+                <el-table-column prop="lifecycle" label="状态" width="110"/>
+                <el-table-column prop="digest" label="摘要" min-width="200"/>
+                <el-table-column prop="created_at" label="创建时间" min-width="150"/>
+              </el-table>
+              <div class="lifecycle-actions">
+                <el-button size="small" :loading="lifecycleBusy" @click="transitionAsset('research')">提交研究</el-button>
+                <el-button size="small" :loading="lifecycleBusy" @click="transitionAsset('disabled')">停用版本</el-button>
+              </div>
+            </template>
+          </el-card>
+        </div>
+      </el-tab-pane>
+      <el-tab-pane label="组合监控池" name="pools">
+        <el-alert type="warning" :closable="false" title="当前显示的是旧策略集引擎的兼容监控池。组合已固定绑定各自的选债策略版本，但独立于组合ID的10只动态池、替换历史和每日快照接口仍需后端迁移，不能把共享旧池误认为组合独立池。"/>
+        <el-table :data="monitorRows" size="small">
+          <el-table-column prop="combination_name" label="组合" min-width="150"/>
+          <el-table-column prop="combination_version" label="组合版本" width="90"/>
+          <el-table-column prop="selection_id" label="选债策略" min-width="190"/>
+          <el-table-column prop="selection_version" label="策略版本" width="90"/>
+          <el-table-column label="旧引擎池数量" width="120"><template #default="{row}">{{ row.pool_count }}/10</template></el-table-column>
+          <el-table-column prop="pool_selected_at" label="旧池更新时间" min-width="170"/>
+          <el-table-column label="状态" width="150"><template #default="{row}">
+            <el-tag :type="row.state==='legacy_pool_ready'?'success':'warning'">{{ row.state==='legacy_pool_ready'?'旧池数量达标':row.state==='not_connected'?'尚未连接':'旧池数量不匹配' }}</el-tag>
+          </template></el-table-column>
+        </el-table>
+        <h4>六套旧策略集监控会话</h4>
+        <el-table :data="legacySetRows" size="small">
+          <el-table-column prop="name" label="策略集" min-width="170"/>
+          <el-table-column prop="strategy_id" label="ID" min-width="170"/>
+          <el-table-column prop="live.positions" label="持仓数" width="90"/>
+          <el-table-column prop="live.pending" label="待成交委托" width="110"/>
+          <el-table-column label="监控池"><template #default="{row}">{{ row.live?.pool?.length || 0 }}只</template></el-table-column>
+          <el-table-column label="回测收益"><template #default="{row}">{{ row.backtest?.metrics?.total_return ?? "暂无" }}</template></el-table-column>
+        </el-table>
+      </el-tab-pane>
+      <el-tab-pane label="选债表现复盘" name="review">
+        <div class="review-actions">
+          <div><b>旧版共享监控池自动选债</b><p class="muted">复用现有候选排序服务；此功能不会覆盖新组合的独立监控池。</p></div>
+          <el-button type="primary" :loading="busy" @click="runAutoSelect">生成候选</el-button>
+          <el-button :disabled="selectedCandidates.length!==10" :loading="busy" @click="saveLegacyWatchlist">保存旧共享池</el-button>
+        </div>
+        <el-table v-if="selectedCandidates.length" :data="selectedCandidates" size="small">
+          <el-table-column prop="code" label="代码" width="100"/>
+          <el-table-column prop="name" label="名称" width="120"/>
+          <el-table-column prop="score" label="评分" width="90"/>
+          <el-table-column label="原因" min-width="220"><template #default="{row}">{{ row.reason || JSON.stringify(row.detail || {}) }}</template></el-table-column>
+        </el-table>
+        <h4>历史选债快照</h4>
+        <el-table :data="watchlistHistory" size="small">
+          <el-table-column prop="as_of" label="快照日期" width="120"/>
+          <el-table-column prop="rule_version" label="规则版本" min-width="140"/>
+          <el-table-column prop="selected_count" label="入选数量" width="100"/>
+          <el-table-column prop="created_at" label="生成时间" min-width="170"/>
+          <el-table-column label="操作" width="100"><template #default="{row}">
+            <el-button link type="primary" @click="reviewWatchlistRun(row.run_id)">复盘</el-button>
+          </template></el-table-column>
+        </el-table>
+        <h4>滚动复盘摘要</h4>
+        <el-table v-if="latestSelectionReview.length" :data="latestSelectionReview" size="small">
+          <el-table-column prop="rule_version" label="规则版本"/>
+          <el-table-column prop="run_count" label="快照次数"/>
+          <el-table-column prop="selected_mean_return" label="入选平均收益"/>
+          <el-table-column prop="selected_win_rate" label="入选胜率"/>
+        </el-table>
+        <el-empty v-else description="暂无可复盘的历史快照"/>
+      </el-tab-pane>
+    </el-tabs>
+
+    <el-dialog v-model="editorVisible" title="创建 / 追加选债策略版本" width="min(860px,94vw)" top="4vh" destroy-on-close>
+      <el-form label-position="top">
+        <div class="form-grid">
+          <el-form-item label="策略ID"><el-input v-model="form.strategy_id" :disabled="selectionAssets.some(x=>x.strategy_id===form.strategy_id)"/></el-form-item>
+          <el-form-item label="策略名称"><el-input v-model="form.name" maxlength="80"/></el-form-item>
+        </div>
+        <el-form-item label="说明"><el-input v-model="form.description" type="textarea" :rows="2"/></el-form-item>
+        <el-divider content-position="left">监控池与基础过滤</el-divider>
+        <div class="form-grid three">
+          <el-form-item label="监控数量"><el-input-number v-model="form.target_count" :min="10" :max="10"/></el-form-item>
+          <el-form-item label="决策周期"><el-select v-model="form.timeframe"><el-option label="15分钟" value="15m"/><el-option label="5分钟 + 15分钟" value="5m+15m"/></el-select></el-form-item>
+          <el-form-item label="最低成交额（元）"><el-input-number v-model="form.min_amount" :min="0" :step="1000000"/></el-form-item>
+          <el-form-item label="最低价格"><el-input-number v-model="form.min_price" :min="50" :max="200"/></el-form-item>
+          <el-form-item label="最高价格"><el-input-number v-model="form.max_price" :min="50" :max="300"/></el-form-item>
+          <el-form-item label="最高溢价率(%)"><el-input-number v-model="form.max_premium" :min="-100" :max="200"/></el-form-item>
+          <el-form-item label="最少历史天数"><el-input-number v-model="form.min_history_days" :min="1" :max="250"/></el-form-item>
+        </div>
+        <el-form-item label="正股联动要求"><el-switch v-model="form.require_stock_linkage" active-text="排除正股走弱或转债滞涨"/></el-form-item>
+        <el-divider content-position="left">因子权重</el-divider>
+        <div class="form-grid three">
+          <el-form-item label="成交额权重"><el-input-number v-model="form.weights.amount" :min="0" :max="1" :step="0.05"/></el-form-item>
+          <el-form-item label="相对强度权重"><el-input-number v-model="form.weights.relative_strength" :min="0" :max="1" :step="0.05"/></el-form-item>
+          <el-form-item label="支撑结构权重"><el-input-number v-model="form.weights.support" :min="0" :max="1" :step="0.05"/></el-form-item>
+          <el-form-item label="动量权重"><el-input-number v-model="form.weights.momentum" :min="0" :max="1" :step="0.05"/></el-form-item>
+          <el-form-item label="量能权重"><el-input-number v-model="form.weights.volume" :min="0" :max="1" :step="0.05"/></el-form-item>
+        </div>
+        <el-form-item label="修改原因"><el-input v-model="form.reason" maxlength="240"/></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="editorVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveSelectionAsset">保存不可变版本</el-button></template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.selection-page{display:flex;flex-direction:column;gap:14px;min-width:0}.page-head,.head-actions,.card-head,.asset-row-head,.asset-row-foot,.review-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}.page-head h2{margin:0 0 4px;font-size:20px}.page-head p,.muted{margin:0;color:var(--el-text-color-secondary);font-size:12px}.head-actions{flex-wrap:wrap}.metric-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}.metric{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.metric span{display:block;color:var(--el-text-color-secondary);font-size:12px}.metric b{display:block;font-size:22px;margin-top:5px}.asset-layout{display:grid;grid-template-columns:minmax(250px,.8fr) minmax(0,2fr);gap:12px;align-items:start}.asset-row{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:8px;cursor:pointer}.asset-row.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.asset-row-head{margin-bottom:6px}.asset-row-foot{font-size:11px;color:var(--el-text-color-secondary);margin-top:9px}.asset-detail h3{margin:0 0 4px}.detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.detail-grid>div{padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:6px;min-width:0}.detail-grid span{display:block;color:var(--el-text-color-secondary);font-size:11px}.detail-grid b{display:block;margin-top:5px;overflow-wrap:anywhere;font-size:12px}.digest{font-size:10px!important}h4{margin:18px 0 9px;font-size:13px}pre{white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;padding:10px;background:var(--el-fill-color-light);border-radius:6px;font-size:11px}.lifecycle-actions{display:flex;gap:8px;margin-top:12px}.review-actions{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:12px}.review-actions p{margin-top:4px}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:1000px){.asset-layout{grid-template-columns:1fr}.metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.page-head{align-items:flex-start;flex-direction:column}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid,.form-grid.three{grid-template-columns:1fr}.review-actions{align-items:flex-start;flex-direction:column}}
+</style>
