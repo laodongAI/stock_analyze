@@ -844,6 +844,162 @@ def list_strategy_paper_runs(strategy_id: str):
         return err(str(exc))
 
 
+@bp.get("/api/strategy/combination-center/overview")
+def strategy_combination_center_overview():
+    from stock_analysis import strategy_repository
+    try:
+        items = strategy_repository.list_latest_definitions(limit=1000)
+        combinations = [item for item in items if item.get("kind") == "combination"]
+        assets = [item for item in items if item.get("kind") in {"selection", "buy", "sell", "risk"}]
+        runs = strategy_repository.list_paper_run_instances()
+        return {"combinations": combinations, "assets": assets, "paper_runs": runs,
+                "contract_version": 2, "writable": True}
+    except Exception:
+        log.exception("读取策略组合中心总览失败")
+        return err("读取策略组合中心失败", 500)
+
+
+@bp.get("/api/strategy/assets")
+def strategy_domain_assets(kind: str | None = Query(default=None)):
+    from stock_analysis import strategy_repository
+    allowed = {"selection", "buy", "sell", "risk"}
+    if kind and kind not in allowed:
+        return err("策略类型仅支持selection/buy/sell/risk")
+    try:
+        items = strategy_repository.list_latest_definitions(limit=1000)
+        result = [item for item in items if item.get("kind") in allowed and (not kind or item.get("kind") == kind)]
+        return {"items": result, "total": len(result), "contract_version": 2}
+    except Exception:
+        log.exception("读取四类策略资产失败")
+        return err("读取策略资产失败", 500)
+
+
+@bp.post("/api/strategy/assets")
+def create_strategy_domain_asset(body: dict = Body(...)):
+    from stock_analysis import strategy_repository
+    from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    try:
+        kind = StrategyKind(str(body.get("kind") or ""))
+        if kind not in {StrategyKind.SELECTION, StrategyKind.BUY, StrategyKind.SELL, StrategyKind.RISK}:
+            return err("新策略资产类型仅支持selection/buy/sell/risk")
+        strategy_id = str(body.get("strategy_id") or "").strip()
+        name = str(body.get("name") or "").strip()
+        definition = body.get("definition") or {}
+        parameters = body.get("parameters") or {}
+        if not isinstance(definition, dict) or not isinstance(parameters, dict):
+            return err("definition和parameters必须是对象")
+        if not name or len(name) > 80:
+            return err("策略名称不能为空且不能超过80个字符")
+        latest = strategy_repository.get_version(strategy_id)
+        if latest:
+            if latest.get("kind") != kind.value:
+                return err("同一策略ID不能改变策略类型")
+            version = int(latest["version"]) + 1
+            parent_version = int(latest["version"])
+        else:
+            version, parent_version = 1, None
+        snapshot = StrategyVersion(
+            strategy_id=strategy_id, version=version, kind=kind,
+            lifecycle=StrategyLifecycle.DRAFT, definition=definition,
+            parameters=parameters, parent_version=parent_version,
+        )
+        saved = strategy_repository.create_version(
+            snapshot, name, str(body.get("description") or ""),
+            actor=str(body.get("actor") or "operator"),
+            reason=str(body.get("reason") or "创建策略资产"),
+        )
+        return {"ok": True, **saved}
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("创建策略资产失败")
+        return err("创建策略资产失败", 500)
+
+
+@bp.post("/api/strategy/combinations")
+def create_strategy_combination(body: dict = Body(...)):
+    from stock_analysis import strategy_repository
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    try:
+        saved = strategy_repository.create_four_part_combination_version(
+            combination_id=str(body.get("strategy_id") or ""),
+            name=str(body.get("name") or ""),
+            description=str(body.get("description") or ""),
+            version=1, refs=body.get("refs") or {},
+            account=body.get("account") or {}, execution=body.get("execution") or {},
+            actor=str(body.get("actor") or "operator"),
+            reason=str(body.get("reason") or "创建策略组合"),
+        )
+        return {"ok": True, **saved}
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("创建策略组合失败")
+        return err("创建策略组合失败", 500)
+
+
+@bp.post("/api/strategy/combinations/{combination_id}/versions")
+def create_strategy_combination_version(combination_id: str, body: dict = Body(...)):
+    from stock_analysis import strategy_repository
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    try:
+        latest = strategy_repository.get_version(combination_id)
+        if not latest or latest.get("kind") != "combination":
+            return err("组合不存在")
+        parent_version = int(body.get("parent_version") or 0)
+        if parent_version != int(latest["version"]):
+            return err("创建新版本必须基于当前最新版本；如需回滚，请复制历史配置生成新版本")
+        saved = strategy_repository.create_four_part_combination_version(
+            combination_id=combination_id, name=str(body.get("name") or latest.get("snapshot", {}).get("definition", {}).get("name") or "策略组合"),
+            description=str(body.get("description") or ""),
+            version=int(latest["version"]) + 1, refs=body.get("refs") or {},
+            account=body.get("account") or {}, execution=body.get("execution") or {},
+            parent_version=parent_version, actor=str(body.get("actor") or "operator"),
+            reason=str(body.get("reason") or "更新组合配置"),
+        )
+        return {"ok": True, **saved}
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("创建策略组合新版本失败")
+        return err("创建策略组合新版本失败", 500)
+
+
+@bp.post("/api/strategy/combinations/{combination_id}/versions/{version}/lifecycle")
+def transition_strategy_combination_lifecycle(combination_id: str, version: int, body: dict = Body(...)):
+    from stock_analysis import strategy_repository
+    from stock_analysis.strategy_domain import StrategyLifecycle
+    if not isinstance(body, dict):
+        return err("请求体必须是对象")
+    try:
+        target = StrategyLifecycle(str(body.get("target") or ""))
+        result = strategy_repository.transition_lifecycle(
+            combination_id, version, target,
+            actor=str(body.get("actor") or "operator"),
+            reason=str(body.get("reason") or ""),
+            evidence=body.get("evidence") or {},
+        )
+        return {"ok": True, **result}
+    except (KeyError, TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("策略组合生命周期变更失败")
+        return err("策略组合生命周期变更失败", 500)
+
+
+@bp.get("/api/strategy/combinations/{combination_id}/versions/{version}/audit")
+def audit_strategy_combination_lifecycle(combination_id: str, version: int):
+    from stock_analysis import strategy_repository
+    try:
+        return strategy_repository.audit_lifecycle_projection(combination_id, version)
+    except (KeyError, ValueError) as exc:
+        return err(str(exc))
+
+
 @bp.get("/api/strategy/fusion/definitions")
 def strategy_fusion_definitions():
     """列出每个融合策略的最新版本。"""
