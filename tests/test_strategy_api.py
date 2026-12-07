@@ -282,3 +282,66 @@ def test_legacy_strategy_migration_api_is_idempotent(monkeypatch):
     assets = client.get("/api/strategy/assets")
     assert assets.status_code == 200
     assert assets.json()["total"] == 8
+
+
+def test_combination_selection_pool_routes_persist_independent_ten_bond_snapshot(monkeypatch):
+    from stock_analysis import strategy_selection
+
+    client, _ = _client(monkeypatch)
+    definitions = {
+        "selection": {"target_count": 10, "filters": {"min_amount": 20, "min_price": 90,
+            "max_price": 150, "max_premium": 30, "min_history_days": 0,
+            "require_stock_linkage": True}, "ranking": {"weights": {"amount": .3,
+            "relative_strength": .25, "support": .2, "momentum": .15, "volume": .1}}},
+        "buy": {"entry_rules": {"macd": True}},
+        "sell": {"exit_rules": {"stop_loss_pct": .02}},
+        "risk": {"risk_rules": {"max_trade_risk_ratio": .02}},
+    }
+    refs = {}
+    for kind, definition in definitions.items():
+        strategy_id = "routepool." + kind
+        response = client.post("/api/strategy/assets", json={
+            "strategy_id": strategy_id, "kind": kind, "name": kind,
+            "definition": definition, "reason": "pool route test",
+        })
+        assert response.status_code == 200
+        refs[kind] = {"strategy_id": strategy_id, "version": 1}
+    created = client.post("/api/strategy/combinations", json={
+        "strategy_id": "routepool.combo", "name": "组合池测试", "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+            "max_total_exposure_pct": 60, "max_trade_loss_pct": 2, "max_drawdown_pct": 8},
+        "reason": "pool route test",
+    })
+    assert created.status_code == 200
+
+    candidates = []
+    for index in range(12):
+        candidates.append({
+            "code": f"{index + 1:06d}", "name": f"债券{index}", "price": 110,
+            "amount": 10 if index == 0 else 30, "premium": 10,
+            "stock_linkage": "bond_stock_both_up", "profile_known": True,
+            "score_parts": {"liquidity": 10, "stock_strength": 8, "stock_linkage_15m": 4,
+                "kdj_15m": 10, "bond_momentum": 6, "rebound": 8,
+                "macd_acceleration_15m": 8, "macd_5m": 5, "volume": 8},
+            "reasons": ["15分钟MACD红区"],
+        })
+    monkeypatch.setattr(strategy_selection, "_fetch_spot", lambda: object())
+    monkeypatch.setattr(strategy_selection.paper_watchlist, "rank_watchlist_candidates",
+        lambda spot, limit=100: {"candidates": candidates, "excluded": [],
+            "as_of": "2026-12-07T10:00:00+08:00", "rule_version": "test"})
+
+    run = client.post("/api/strategy/combinations/routepool.combo/selection-pool/run",
+                      json={"version": 1})
+    assert run.status_code == 200
+    assert run.json()["selected_count"] == 10
+    assert run.json()["excluded_count"] == 1
+
+    pool = client.get("/api/strategy/combinations/routepool.combo/selection-pool")
+    assert pool.status_code == 200
+    assert pool.json()["current"]["selected_count"] == 10
+    assert len(pool.json()["current"]["items"]) == 10
+    review = client.get(
+        f"/api/strategy/combinations/routepool.combo/selection-pool/runs/{run.json()['run_id']}/review"
+    )
+    assert review.status_code == 200
+    assert len(review.json()["candidates"]) == 12
