@@ -36,6 +36,7 @@ const riskReviewReport = ref<any>(null);
 const lifecycleEvents = ref<StrategyLifecycleEvent[]>([]);
 const lifecycleAudit = ref<StrategyLifecycleAudit | null>(null);
 const validationEvidence = ref<StrategyEvidenceRecord[]>([]);
+const failedRiskChecks = computed(() => (riskReviewReport.value?.checks || []).filter((check: { passed: boolean }) => !check.passed));
 const form = reactive({
   strategy_id: "", name: "", description: "", reason: "创建策略组合",
   selection: "", buy: "", sell: "", risk: "",
@@ -312,7 +313,7 @@ onMounted(() => { void loadAll(); });
             <el-table-column prop="source_type" label="来源" min-width="150"/>
           </el-table>
           <el-alert v-if="riskReviewReport && !riskReviewReport.passed" type="error" :closable="false" title="风控预审未通过">
-            <ul><li v-for="check in riskReviewReport.checks.filter(x=>!x.passed)" :key="check.check">{{ check.check }}：{{ check.detail || check.value }}</li></ul>
+            <ul><li v-for="check in failedRiskChecks" :key="check.check">{{ check.check }}：{{ check.detail || check.value }}</li></ul>
           </el-alert>
           <h4>生命周期事件时间线</h4>
           <el-timeline v-if="lifecycleEvents.length">
