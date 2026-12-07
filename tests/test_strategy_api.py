@@ -226,3 +226,28 @@ def test_combination_risk_review_persists_only_passing_evidence(monkeypatch):
     evidence = client.get("/api/strategy/definitions/risk.combo/versions/1/evidence")
     assert evidence.status_code == 200
     assert evidence.json()["evidence"][0]["evidence_id"] == review.json()["report"]["report_id"]
+
+
+def test_combination_risk_review_does_not_register_failed_report_as_evidence(monkeypatch):
+    client, _ = _client(monkeypatch)
+    refs = {}
+    for kind in ("selection", "buy", "sell", "risk"):
+        strategy_id = f"riskfail.{kind}"
+        client.post("/api/strategy/assets", json={
+            "strategy_id": strategy_id, "kind": kind, "name": kind,
+            "definition": {"target_count": 10}, "reason": "risk fail test",
+        })
+        refs[kind] = {"strategy_id": strategy_id, "version": 1}
+    client.post("/api/strategy/combinations", json={
+        "strategy_id": "riskfail.combo", "name": "超限组合", "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2.5,
+                    "max_drawdown_pct": 8},
+        "reason": "risk fail test",
+    })
+    review = client.post("/api/strategy/combinations/riskfail.combo/versions/1/risk-review", json={})
+    assert review.status_code == 200
+    assert review.json()["report"]["passed"] is False
+    assert review.json()["evidence"] is None
+    evidence = client.get("/api/strategy/definitions/riskfail.combo/versions/1/evidence")
+    assert evidence.json()["evidence"] == []
