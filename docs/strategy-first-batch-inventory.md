@@ -15,7 +15,7 @@
 4. 新策略集：`strategy_set_*` + `StrategySetMonitorView.vue`，具有独立的 rs_* 版本、账户、订单、成交、持仓、回测、复盘和迭代账本。
 5. 新领域模型：`strategy_domain.py` + `strategy_repository.py`，当前有 selection/trading/combination 三类领域对象和只读目录/审计接口。
 
-新领域模型尚未成为统一运行时；新策略目录明确声明 legacy 来源及能力边界。当前至少有两套互不相同的模拟账本/引擎：fusion_* 路径和 rs_* 策略集路径；此外还有 paper_strategy_runtime/strategy_regression 的共享决策回放路径，不能把“回测与模拟共享策略函数”误认为“账户、委托、成交账本已统一”。
+新领域模型尚未成为统一运行时；新策略目录明确声明 legacy 来源及能力边界。第一批开发已将领域类型扩展为 selection/buy/sell/risk，并保留 trading 作为 legacy 兼容类型。当前至少有两套互不相同的模拟账本/引擎：fusion_* 路径和 rs_* 策略集路径；此外还有 paper_strategy_runtime/strategy_regression 的共享决策回放路径，不能把“回测与模拟共享策略函数”误认为“账户、委托、成交账本已统一”。
 
 ## 2. 新旧模块处理决策
 
@@ -45,9 +45,9 @@
 
 ## 3. 当前缺口（阻断统一组合创建/运行）
 
-### 3.1 领域类型不完整
+### 3.1 领域类型扩展状态
 
-`StrategyKind` 目前只有 `SELECTION`、`TRADING`、`COMBINATION`。用户要求的四类绑定需要至少：
+第一批已将 `StrategyKind` 扩展为 `SELECTION`、`BUY`、`SELL`、`RISK`、`TRADING`（legacy兼容）和 `COMBINATION`。
 
 - selection：选债/动态监控池；
 - buy：买入决策；
@@ -56,9 +56,9 @@
 
 不能把 buy/sell/risk 继续塞进单一 trading JSON 后又声称四类策略可独立管理、独立版本化。
 
-### 3.2 组合引用不完整
+### 3.2 组合引用扩展状态
 
-`StrategyCombination` 目前只有 selection_strategy_id/version 和 trading_strategy_id/version。组合快照必须扩展为精确固定四类引用（selection、buy、sell、risk），并保留 execution/account 运行配置。创建时在同一数据库事务中校验引用存在、类型正确、版本有效；禁止引用 latest 动态指针。
+第一批已新增四类组合创建契约，组合快照固定引用 selection/buy/sell/risk 的精确策略ID和版本，并保留 execution/account 运行配置。创建时在同一数据库事务中校验引用存在、类型正确、版本有效；禁止引用 latest 动态指针。旧两类组合结构继续兼容读取。
 
 ### 3.3 写入 API 不完整
 
