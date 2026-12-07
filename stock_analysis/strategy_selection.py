@@ -240,14 +240,15 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     }
 
 
-def get_combination_selection_pool(combination_id: str) -> dict[str, Any]:
+def get_combination_selection_pool(combination_id: str, version: int | None = None) -> dict[str, Any]:
     ensure_schema()
     conn = store.connect()
     runs = conn.execute(
         """SELECT run_id,combination_id,combination_version,selection_strategy_id,selection_version,
                   as_of,rule_version,candidate_count,excluded_count,selected_count,state,reason,created_at
            FROM strategy_combo_selection_run WHERE combination_id=?
-           ORDER BY created_at DESC LIMIT 30""", (combination_id,),
+             AND (? IS NULL OR combination_version=?)
+           ORDER BY created_at DESC LIMIT 30""", (combination_id, version, version),
     ).fetchall()
     history = [{
         "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
