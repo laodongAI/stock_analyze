@@ -193,7 +193,10 @@ async function changeLifecycle(target: string) {
   let evidence: Record<string, string> = {};
   if (target === "approved") {
     const result = await ElMessageBox.prompt("请输入已登记的回测报告、模拟报告和风控审查证据ID（JSON）", "审批证据", {
-      inputType: "textarea", inputValue: '{"backtest_report_id":"","paper_report_id":"","risk_review_id":""}',
+      inputType: "textarea", inputValue: JSON.stringify({
+        backtest_report_id: "", paper_report_id: "",
+        risk_review_id: validationEvidence.value.find(x => x.evidence_kind === "risk_review" && x.status === "valid")?.evidence_id || "",
+      }),
     }).then(x => x.value).catch(() => "");
     if (!result) return;
     try { evidence = JSON.parse(result); } catch { return ElMessage.error("证据必须是合法JSON"); }
