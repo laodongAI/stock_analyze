@@ -353,6 +353,21 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
         kdj_j = float(kdj_frame["j"].iloc[-1])
         kdj_j_prev = float(kdj_frame["j"].iloc[-2])
         kdj_rising = kdj_j > kdj_j_prev
+        recent_bars = bars_15m.tail(4)
+        higher_high_higher_low = bool(
+            len(recent_bars) >= 2
+            and float(recent_bars["high"].iloc[-1]) > float(recent_bars["high"].iloc[-2])
+            and float(recent_bars["low"].iloc[-1]) > float(recent_bars["low"].iloc[-2])
+        )
+        j_values = pd.to_numeric(kdj_frame["j"], errors="coerce").dropna()
+        second_bottom_confirmed = False
+        if len(j_values) >= 10:
+            previous_trough = float(j_values.iloc[-10:-5].min())
+            recent_trough = float(j_values.iloc[-5:].min())
+            second_bottom_confirmed = (
+                recent_trough <= previous_trough + 5
+                and kdj_j > recent_trough and kdj_rising and kdj_j < 55
+            )
         stock_return_15m = None
         stock_linkage = "unknown"
         stock_linkage_score = 2.5
@@ -446,6 +461,8 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             "macd_hist_15m": round(macd_hist_15m, 6), "macd_zone_15m": macd_zone_15m,
             "macd_hist_delta_15m": round(hist_delta_15m, 6),
             "macd_hist_acceleration_15m": round(hist_acceleration_15m, 6),
+            "higher_high_higher_low_15m": higher_high_higher_low,
+            "second_bottom_confirmed_15m": second_bottom_confirmed,
             "macd_zone_5m": macd_zone_5m, "macd_hist_5m": round(macd_hist_5m, 6),
             "stock_return_15m": round(stock_return_15m, 6) if stock_return_15m is not None else None,
             "stock_linkage": stock_linkage,
