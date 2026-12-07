@@ -54,7 +54,7 @@ const monitorRows = computed(() => combinations.value.map(combo => {
   };
 }));
 const legacySetRows = computed(() => legacyOverview.value?.sets || []);
-const latestSelectionReview = computed(() => rollingReview.value?.groups || []);
+const latestSelectionReview = computed(() => rollingReview.value?.rule_versions || []);
 const assetLifecycleTargets = computed(() => selectedAsset.value?.lifecycle === "draft"
   ? ["research", "disabled"] : selectedAsset.value?.lifecycle === "disabled" ? ["research"] : ["disabled"]);
 const historyCount = computed(() => watchlistHistory.value.length);
@@ -301,8 +301,8 @@ onMounted(() => { void loadAll(); });
         <el-table v-if="latestSelectionReview.length" :data="latestSelectionReview" size="small">
           <el-table-column prop="rule_version" label="规则版本"/>
           <el-table-column prop="run_count" label="快照次数"/>
-          <el-table-column prop="selected_mean_return" label="入选平均收益"/>
-          <el-table-column prop="selected_win_rate" label="入选胜率"/>
+          <el-table-column prop="selected_average_240m_pct" label="入选平均收益(240m)"/>
+          <el-table-column prop="selected_positive_ratio" label="入选正收益比例"/><el-table-column prop="selection_edge_240m_pct" label="相对落选收益差"/><el-table-column prop="interpretation" label="结论" min-width="160"/>
         </el-table>
         <el-empty v-else description="暂无可复盘的历史快照"/>
       </el-tab-pane>
