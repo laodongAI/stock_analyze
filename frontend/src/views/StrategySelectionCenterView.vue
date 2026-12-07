@@ -111,7 +111,7 @@ function openCreate(asset?: DomainStrategyAsset) {
     min_history_days: Number(definition.filters?.min_history_days ?? 3),
     require_stock_linkage: definition.filters?.require_stock_linkage !== false,
     market_states: definition.market_states || ["bull", "range"], enabled_rules: ruleDefinitions.filter(rule => definition.factors?.[rule.key] !== false).map(rule => rule.key),
-    weights: { amount: 0.3, relative_strength: 0.25, support: 0.2, momentum: 0.15, volume: 0.1,
+    weights: { amount: 0.2, relative_strength: 0.2, support: 0.15, momentum: 0.15, volume: 0.1, prior_2day: 0.1, structure: 0.1,
       ...(definition.ranking?.weights || {}) },
   });
   editorVisible.value = true;
