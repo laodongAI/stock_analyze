@@ -250,7 +250,7 @@ onMounted(() => { void loadAll(); });
     <header class="page-head">
       <div><h2>智能选债中心</h2><p>统一管理选债策略、经验规则、组合监控池和历史选债表现</p></div>
       <div class="head-actions">
-        <el-tag type="warning" effect="plain">组合独立监控池后端适配进行中</el-tag>
+        <el-tag type="success" effect="plain">组合独立监控池已接入</el-tag>
         <el-button @click="loadAll" :loading="loading">刷新</el-button>
         <el-button type="primary" @click="openCreate()">新建选债策略</el-button>
       </div>
