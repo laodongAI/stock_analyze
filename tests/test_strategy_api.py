@@ -136,3 +136,64 @@ def test_backtest_run_detail_returns_saved_report_snapshot(monkeypatch):
     report = client.get(f"/api/backtest/runs/{run_id}")
     assert report.status_code == 200
     assert report.json()["report"]["validation"]["oos_folds"] == 4
+
+
+def test_four_part_strategy_asset_and_combination_write_routes(monkeypatch):
+    client, _ = _client(monkeypatch)
+    kinds = ("selection", "buy", "sell", "risk")
+    refs = {}
+    for kind in kinds:
+        response = client.post("/api/strategy/assets", json={
+            "strategy_id": f"api.{kind}", "kind": kind, "name": f"{kind}策略",
+            "definition": {"rules": {"kind": kind}}, "reason": "API写入测试",
+        })
+        assert response.status_code == 200
+        assert response.json()["kind"] == kind
+        refs[kind] = {"strategy_id": f"api.{kind}", "version": 1}
+
+    created = client.post("/api/strategy/combinations", json={
+        "strategy_id": "api.combo-four", "name": "四策略组合",
+        "refs": refs,
+        "account": {"initial_cash": 200000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+                    "max_drawdown_pct": 8},
+        "actor": "api-test", "reason": "创建组合",
+    })
+    assert created.status_code == 200
+    assert created.json()["kind"] == "combination"
+    assert created.json()["snapshot"]["definition"]["refs"]["risk"]["strategy_id"] == "api.risk"
+
+    overview = client.get("/api/strategy/combination-center/overview")
+    assert overview.status_code == 200
+    assert any(x["strategy_id"] == "api.combo-four" for x in overview.json()["combinations"])
+
+    next_version = client.post("/api/strategy/combinations/api.combo-four/versions", json={
+        "parent_version": 1, "name": "四策略组合", "refs": refs,
+        "account": {"initial_cash": 250000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 1.8,
+                    "max_drawdown_pct": 8},
+        "actor": "api-test", "reason": "调整风险参数",
+    })
+    assert next_version.status_code == 200
+    assert next_version.json()["version"] == 2
+    assert next_version.json()["snapshot"]["parent_version"] == 1
+
+
+def test_four_part_combination_api_rejects_wrong_strategy_type(monkeypatch):
+    client, _ = _client(monkeypatch)
+    for kind in ("selection", "buy", "sell", "risk"):
+        client.post("/api/strategy/assets", json={
+            "strategy_id": f"wrong.{kind}", "kind": kind, "name": kind,
+            "definition": {"enabled": True}, "reason": "test",
+        })
+    refs = {kind: {"strategy_id": f"wrong.{kind}", "version": 1}
+            for kind in ("selection", "buy", "sell", "risk")}
+    refs["risk"] = {"strategy_id": "wrong.buy", "version": 1}
+    response = client.post("/api/strategy/combinations", json={
+        "strategy_id": "wrong.combo", "name": "错误组合", "refs": refs,
+        "account": {"initial_cash": 100000, "max_trade_loss_pct": 2},
+        "reason": "wrong type",
+    })
+    assert response.status_code == 400
+    assert response.json()["ok"] is False
+    assert repo.get_version("wrong.combo") is None
