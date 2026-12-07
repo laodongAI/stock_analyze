@@ -24,6 +24,7 @@ def run_risk_review(combination_id: str, version: int, actor: str = "operator") 
     definition = combo["snapshot"].get("definition") or {}
     refs = definition.get("refs") or {}
     checks: list[dict[str, Any]] = []
+    resolved: dict[str, dict[str, Any]] = {}
     for part, expected_kind in EXPECTED.items():
         ref = refs.get(part) or {}
         strategy_id, strategy_version = ref.get("strategy_id"), ref.get("version")
@@ -31,9 +32,39 @@ def run_risk_review(combination_id: str, version: int, actor: str = "operator") 
         if strategy_id and strategy_version:
             item = strategy_repository.get_version(str(strategy_id), int(strategy_version))
         passed = bool(item and item.get("kind") == expected_kind and item.get("lifecycle") != "disabled")
+        if item and passed:
+            resolved[part] = item
         checks.append({
             "check": f"reference_{part}", "passed": passed,
             "detail": f"{strategy_id}@{strategy_version}" if item else "引用不存在、类型错误或已停用",
+        })
+    selection_definition = (resolved.get("selection", {}).get("snapshot", {}).get("definition") or {})
+    target_count = selection_definition.get("target_count")
+    checks.append({
+        "check": "selection_monitor_count_10",
+        "passed": target_count == 10,
+        "value": target_count,
+        "expected": 10,
+    })
+    risk_definition = (resolved.get("risk", {}).get("snapshot", {}).get("definition") or {})
+    risk_rules = risk_definition.get("risk_rules") or {}
+    if risk_rules:
+        max_trade_risk = risk_rules.get("max_trade_risk_ratio")
+        checks.append({
+            "check": "risk_asset_max_trade_risk",
+            "passed": max_trade_risk is not None and 0 < float(max_trade_risk) <= 0.02,
+            "value": max_trade_risk,
+            "max": 0.02,
+        })
+    sell_definition = (resolved.get("sell", {}).get("snapshot", {}).get("definition") or {})
+    exit_rules = sell_definition.get("exit_rules") or {}
+    stop_loss_pct = exit_rules.get("stop_loss_pct")
+    if stop_loss_pct is not None:
+        checks.append({
+            "check": "sell_stop_loss_limit",
+            "passed": 0 < float(stop_loss_pct) <= 0.02,
+            "value": stop_loss_pct,
+            "max": 0.02,
         })
     account = definition.get("account") or {}
     limits = {
