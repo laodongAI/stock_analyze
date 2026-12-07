@@ -58,7 +58,7 @@ const form = reactive({
   strategy_id: "", name: "", description: "", reason: "创建选债策略",
   target_count: 10, timeframe: "15m",
   min_amount: 20000000, min_price: 90, max_price: 150, max_premium: 30,
-  min_history_days: 3, require_stock_linkage: true, market_states: ["bull", "range"], rules: { ...defaultRules },
+  min_history_days: 3, require_stock_linkage: true, market_states: ["bull", "range"], enabled_rules: Object.keys(defaultRules),
   weights: { amount: 0.3, relative_strength: 0.25, support: 0.2, momentum: 0.15, volume: 0.1 },
 });
 const selectionAssets = computed(() => assets.value.filter(x => x.kind === "selection"));
@@ -110,7 +110,7 @@ function openCreate(asset?: DomainStrategyAsset) {
     max_premium: Number(definition.filters?.max_premium ?? 30),
     min_history_days: Number(definition.filters?.min_history_days ?? 3),
     require_stock_linkage: definition.filters?.require_stock_linkage !== false,
-    market_states: definition.market_states || ["bull", "range"], rules: { ...defaultRules, ...(definition.factors || {}) },
+    market_states: definition.market_states || ["bull", "range"], enabled_rules: ruleDefinitions.filter(rule => definition.factors?.[rule.key] !== false).map(rule => rule.key),
     weights: { amount: 0.3, relative_strength: 0.25, support: 0.2, momentum: 0.15, volume: 0.1,
       ...(definition.ranking?.weights || {}) },
   });
@@ -164,7 +164,7 @@ async function saveSelectionAsset() {
         max_premium: form.max_premium, min_history_days: form.min_history_days,
         require_stock_linkage: form.require_stock_linkage,
       },
-      factors: { ...form.rules },
+      factors: Object.fromEntries(ruleDefinitions.map(rule => [rule.key, form.enabled_rules.includes(rule.key)])),
       market_states: [...form.market_states],
       ranking: { weights: form.weights, score_mode: "weighted_evidence", explain_each_factor: true },
       exclusions: ["stock_rebound_bond_lag", "stale_quote", "insufficient_liquidity", "abnormal_premium"],
@@ -413,11 +413,11 @@ onMounted(() => { void loadAll(); });
         </div>
         <el-form-item label="正股联动要求"><el-switch v-model="form.require_stock_linkage" active-text="排除正股走弱或转债滞涨"/></el-form-item>
         <el-divider content-position="left">经验规则启停与市场状态</el-divider>
-        <div class="rule-check-grid">
-          <el-checkbox v-for="rule in ruleDefinitions" :key="rule.key" v-model="form.rules[rule.key as keyof typeof defaultRules]">
+        <el-checkbox-group v-model="form.enabled_rules" class="rule-check-grid">
+          <el-checkbox v-for="rule in ruleDefinitions" :key="rule.key" :label="rule.key">
             <span><b>{{ rule.label }}</b><small>{{ rule.description }} · {{ rule.timeframe }}</small></span>
           </el-checkbox>
-        </div>
+        </el-checkbox-group>
         <el-form-item label="适用市场状态">
           <el-checkbox-group v-model="form.market_states">
             <el-checkbox label="bull">上涨</el-checkbox>
