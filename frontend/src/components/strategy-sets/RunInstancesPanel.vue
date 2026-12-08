@@ -97,6 +97,11 @@ async function processOrders(run: RunRow) {
   } catch (e:any) { ElMessage.error(e?.message || "模拟撮合失败"); }
   finally { executionBusy.value = ""; }
 }
+function riskEvents(runId: string) {
+  return (ledgerRows.value[runId]?.events || []).filter((event: any) =>
+    ["ORDER_RISK_REJECTED", "ORDER_EXECUTION_BLOCKED", "ORDER_EXPIRED", "ORDER_CANCELLED"]
+      .includes(event.event_type));
+}
 async function cancelOrder(run: RunRow, orderId: string) {
   try {
     await apiPost("/api/strategy/runs/" + run.run_id + "/orders/" + orderId + "/cancel", {reason:"operator_cancel"});
@@ -201,7 +206,7 @@ onMounted(refresh);
           <el-table-column prop="fee" label="费用" width="80" />
         </el-table>
         <b>风控阻断与执行审计</b>
-        <el-table :data="(ledgerRows[run.run_id].events || []).filter((event:any) => ['ORDER_RISK_REJECTED','ORDER_EXECUTION_BLOCKED','ORDER_EXPIRED','ORDER_CANCELLED'].includes(event.event_type))" size="small" max-height="180" empty-text="暂无风控阻断事件">
+        <el-table :data="riskEvents(run.run_id)" size="small" max-height="180" empty-text="暂无风控阻断事件">
           <el-table-column prop="occurred_at" label="时间" min-width="150" />
           <el-table-column prop="event_type" label="事件" min-width="150" />
           <el-table-column prop="code" label="转债" width="90" />
