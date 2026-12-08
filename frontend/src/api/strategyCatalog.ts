@@ -179,6 +179,26 @@ export interface AtomicSelectionBindingPayload {
     expected_parent_version: number;
   };
 }
+export interface AtomicPartBindingPayload {
+  part: "buy" | "sell" | "risk";
+  name: string; description?: string; parent_version: number;
+  refs: Record<StrategyPartKind, { strategy_id: string; version: number }>;
+  account: StrategyCombinationPayload["account"];
+  execution?: Record<string, unknown>; actor?: string; reason: string;
+  strategy: {
+    strategy_id: string; name: string; description?: string;
+    definition: Record<string, unknown>; parameters?: Record<string, unknown>;
+    expected_parent_version: number;
+  };
+}
+export async function createCombinationVersionWithPart(
+  combinationId: string, payload: AtomicPartBindingPayload,
+): Promise<{ ok: boolean; strategy: StrategyVersionRecord; combination: StrategyCombinationVersion; transactional: true }> {
+  return apiPost(
+    `/api/strategy/combinations/${encodeURIComponent(combinationId)}/versions/with-part`,
+    payload,
+  );
+}
 export async function createCombinationVersionWithSelection(
   combinationId: string, payload: AtomicSelectionBindingPayload,
 ): Promise<{ ok: boolean; selection: StrategyVersionRecord; combination: StrategyCombinationVersion; transactional: true }> {
