@@ -38,6 +38,10 @@ def memory_store(monkeypatch):
 def test_prepare_freezes_exact_ten_selected_codes(memory_store):
     result = lifecycle.prepare_run("run-a")
     assert result["state"] == "prepared"
+    assert result["ledger_ready"] is True
+    from stock_analysis import strategy_run_ledger
+    account = strategy_run_ledger.get_account("run-a")
+    assert account["initial_cash"] == 100000
     assert [x["code"] for x in result["universe"]] == [f"110{i:03d}" for i in range(10)]
     # Mutating the source selection snapshot later cannot silently alter the run manifest.
     memory_store.execute("UPDATE strategy_combo_selection_item SET code='999999' WHERE run_id='sel-a' AND rank_order=0")
