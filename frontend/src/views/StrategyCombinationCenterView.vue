@@ -5,7 +5,7 @@ import {
   fetchDomainStrategyAssets, fetchCombinationOverview, createCombination,
   createCombinationVersion, createCombinationVersionWithSelection, fetchCombinationVersions, transitionCombinationLifecycle,
   importLegacyStrategyAssets, runCombinationRiskReview, fetchStrategyLifecycleEvents,
-  fetchStrategyLifecycleAudit, fetchStrategyEvidence,
+  fetchStrategyLifecycleAudit, fetchStrategyEvidence, createCombinationStrategyRun, fetchCombinationStrategyRuns,
   type DomainStrategyAsset, type StrategyPartKind, type StrategyCombinationVersion,
   type StrategyLifecycleEvent, type StrategyLifecycleAudit, type StrategyEvidenceRecord,
 } from "@/api/strategyCatalog";
@@ -119,13 +119,13 @@ function refsFromForm() {
 async function loadAll() {
   loading.value = true; loadError.value = "";
   try {
-    const [overview, strategyAssets] = await Promise.all([fetchCombinationOverview(), fetchDomainStrategyAssets()]);
+    const [overview, strategyAssets, runs] = await Promise.all([fetchCombinationOverview(), fetchDomainStrategyAssets(), fetchCombinationStrategyRuns()]);
     assets.value = strategyAssets;
     combinations.value = overview.combinations.map((x: any) => ({
       strategy_id: x.strategy_id, name: x.name, description: x.description, version: x.version,
       lifecycle: x.lifecycle, digest: x.digest, snapshot: x.snapshot, created_at: x.created_at,
     }));
-    paperRuns.value = overview.paper_runs || [];
+    paperRuns.value = runs;
     if (selectedId.value && !combinations.value.some(x => x.strategy_id === selectedId.value)) selectedId.value = "";
     if (!selectedId.value && combinations.value.length) selectedId.value = combinations.value[0].strategy_id;
     if (selectedId.value) { await loadVersions(selectedId.value); await loadSelectionPool(); }
@@ -403,12 +403,15 @@ const targetLabels: Record<string, string> = {
 };
 async function createPaperRun() {
   if (!selectedVersion.value) return;
+  const hasRiskEvidence = validationEvidence.value.some(x => x.evidence_kind === "risk_review" && x.status === "valid");
+  if (!hasRiskEvidence) { ElMessage.warning("请先对当前组合版本执行并通过风控预审"); return; }
+  if (selectionPool.value.current?.selected_count !== 10 || selectionPool.value.current?.state !== "ready") {
+    ElMessage.warning("当前组合版本必须先生成状态为ready且恰好10只的选债快照"); return;
+  }
   try {
-    const cash = selectedAccount.value.initial_cash || 100000;
-    const { createStrategyPaperRun } = await import("@/api/strategyCatalog");
-    await createStrategyPaperRun(selectedId.value, selectedVersion.value.version, cash);
+    const result = await createCombinationStrategyRun({ combination_id: selectedId.value, combination_version: selectedVersion.value.version, initial_cash: Number(selectedAccount.value.initial_cash || 0), actor: "operator" });
     await loadAll();
-    ElMessage.success("独立模拟账户已创建（尚未启动交易引擎）");
+    ElMessage.success("模拟运行实例已创建并准备完成：" + result.run_id + "；交易执行器仍未启动");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
 }
 watch(() => [selectedId.value, activeVersion.value] as const, () => { riskReviewReport.value = null; void refreshLifecycleDetail(); void loadSelectionPool(); });
@@ -601,11 +604,11 @@ onMounted(() => { void loadAll(); });
           <el-empty v-else description="暂无生命周期事件" :image-size="55"/>
           <h4>模拟账户</h4>
           <div class="lifecycle-actions">
-            <el-button size="small" type="primary" :disabled="!['paper_validating','approved'].includes(selectedVersion.lifecycle)" @click="createPaperRun">创建独立模拟账户</el-button>
-            <span class="muted">创建账户不等于启动模拟交易引擎</span>
+            <el-button size="small" type="primary" :disabled="!['paper_validating','approved'].includes(selectedVersion.lifecycle)" @click="createPaperRun">风控通过后创建并准备运行实例</el-button>
+            <span class="muted">必须通过当前版本风控预审并固定10只标的；创建后初始化独立账本和不可变运行清单，不会启动交易执行器。</span>
           </div>
           <el-alert type="warning" :closable="false" show-icon
-            title="当前运行实例仅完成账户创建和选债快照固定；组合独立账本、执行循环及风险门禁尚未接通，禁止启动交易。"/>
+            title="运行实例使用独立账本和固定10只标的清单；后台自动执行循环尚未接通，启动请求会经过失败关闭门禁。"/>
           <el-table :data="paperRuns.filter(r=>r.combination_id===selectedId)" size="small" v-if="paperRuns.some(r=>r.combination_id===selectedId)">
             <el-table-column prop="run_id" label="运行实例" min-width="180"/>
             <el-table-column prop="combination_version" label="组合版本" width="90"/>
