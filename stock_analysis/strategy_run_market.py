@@ -38,7 +38,6 @@ def get_run_market(run_id: str, *, now: datetime | None = None,
     current = (now or datetime.now(EXCHANGE_TZ)).astimezone(EXCHANGE_TZ)
     codes = [str(item["code"]) for item in universe]
     placeholders = ",".join("?" for _ in codes)
-    store.ensure_schema if hasattr(store, "ensure_schema") else None
     conn = store.connect()
     tick_rows = conn.execute(
         f"""SELECT t.code,t.ts,t.price,t.volume,t.amount
