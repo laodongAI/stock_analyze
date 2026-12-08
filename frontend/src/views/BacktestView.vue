@@ -82,17 +82,20 @@ const router = useRouter();
 // 支持从其它视图跳转带 code（图表页直达等场景）
 const code = ref(String(route.query.code || ""));
 interface MacdCrossoverResult {
-  code: string; name: string; period: string; bars: number; data_start: string; data_end: string;
-  parameters: Record<string, number>;
-  execution: { signal: string; fill: string; slippage: number; commission: number;
-    min_commission: number; lot_size: number; stamp_tax_sell: number };
-  results: { variant: string; variant_name: string; total_return: number; final_equity: number;
-    realized_pnl: number; unrealized_pnl: number; max_drawdown: number; trades: number;
-    win_rate: number; avg_trade_return: number; profit_factor: number | null;
-    skipped_entries: number; open_position: { quantity: number; entry_time: string | null };
-    trades_detail: { entry_time: string; exit_time: string; entry_price: number;
-      exit_price: number; quantity: number; pnl: number; return: number;
-      entry_signal_time: string; exit_signal_time: string }[] }[];
+  code: string; name: string; period: string; higher_period: string; bars: number;
+  warmup_bars: number; data_start: string; data_end: string;
+  execution: { signal: string; fill: string; higher_timeframe_available_after_close: boolean;
+    slippage: number; commission: number; min_commission: number; lot_size: number; max_loss_guard: number };
+  volume_quality: { "5m_trusted_ratio": number; "30m_trusted_ratio": number };
+  results: { variant: string; variant_name: string; description: string; total_return: number;
+    final_equity: number; realized_pnl: number; unrealized_pnl: number; max_drawdown: number;
+    exit_fills: number; win_rate: number; profit_factor: number | null; skipped_entries: number;
+    open_position: { quantity: number; entry_time: string | null };
+    potential_upside_after_exit: Record<string, number>;
+    exit_details: { signal_time: string; fill_time: string; fill_price: number; quantity: number;
+      pnl: number; return: number; reason: string; potential_upside_3bar: number | null;
+      potential_upside_6bar: number | null; potential_upside_12bar: number | null }[] }[];
+  interpretation: { potential_upside_after_exit: string; higher_timeframe_alignment: string };
 }
 const macdPeriod = ref("5");
 const macdCash = ref(100000);
@@ -110,7 +113,7 @@ async function runMacdCrossover() {
   macdResult.value = null;
   try {
     macdResult.value = await apiPost("/api/backtest/macd-crossover", {
-      code: code.value, period: macdPeriod.value, initial_cash: macdCash.value,
+      code: code.value, period: "5", initial_cash: macdCash.value,
       position_pct: macdPositionPct.value,
       start: macdStart.value || undefined, end: macdEnd.value || undefined,
       fast: 12, slow: 26, signal: 9,
@@ -1063,66 +1066,74 @@ onMounted(async () => {
             title="兼容旧版单券、T+0和组合回测仍使用历史回测引擎，成交模型与实时模拟存在差异。要验证已批准融合策略，请使用“历史策略回归”，它与实时模拟共用策略决策器和Bar成交约束。" />
   <el-tabs v-model="mode" type="card">
 
-    <el-tab-pane label="MACD金叉死叉" name="macd">
+    <el-tab-pane label="MACD卖飞归因实验" name="macd">
       <el-alert type="info" :closable="false" style="margin-bottom:10px"
-        title="DIF上穿DEA收盘确认金叉，下一根K线开盘买入；DIF下穿DEA收盘确认死叉，下一根K线开盘卖出。使用本地分钟线，不调用外部行情。" />
+        title="固定5分钟执行周期 + 30分钟已收盘趋势过滤。比较纯MACD全出、死叉分批、30分钟趋势确认、多周期分批保护四种退出方法。" />
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
         <BondPicker v-model="code" style="width:300px" />
-        <el-select v-model="macdPeriod" style="width:120px">
-          <el-option label="1分钟" value="1"/><el-option label="5分钟" value="5"/>
-          <el-option label="15分钟" value="15"/><el-option label="30分钟" value="30"/>
-          <el-option label="60分钟" value="60"/>
-        </el-select>
+        <span class="macd-field-label">执行周期：5分钟</span>
+        <span class="macd-field-label">趋势周期：30分钟</span>
         <span class="macd-field-label">初始资金</span>
         <el-input-number v-model="macdCash" :min="1000" :max="100000000" :step="10000" />
         <span class="macd-field-label">单次仓位%</span>
         <el-input-number v-model="macdPositionPct" :min="1" :max="100" :step="5" />
         <el-date-picker v-model="macdStart" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" clearable/>
         <el-date-picker v-model="macdEnd" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" clearable/>
-        <el-button type="primary" :loading="macdLoading" @click="runMacdCrossover">运行MACD回测</el-button>
+        <el-button type="primary" :loading="macdLoading" @click="runMacdCrossover">运行卖飞归因实验</el-button>
       </div>
       <el-alert v-if="macdResult" type="success" :closable="false" style="margin-bottom:10px"
-        :title="`数据：${macdResult.name || macdResult.code} · ${macdResult.period}分钟 · ${macdResult.bars}根 · ${macdResult.data_start} 至 ${macdResult.data_end}`"/>
+        :title="`数据：${macdResult.name || macdResult.code} · 5分钟执行 / 30分钟趋势 · ${macdResult.bars}根执行Bar · 预热${macdResult.warmup_bars}根 · ${macdResult.data_start} 至 ${macdResult.data_end}`"/>
       <el-table v-if="macdResult" :data="macdResult.results" border stripe>
-        <el-table-column prop="variant_name" label="策略" min-width="130"/>
-        <el-table-column label="净收益率" width="115">
+        <el-table-column prop="variant_name" label="策略" min-width="165"/>
+        <el-table-column label="净收益率" width="105">
           <template #default="{row}"><b>{{ macdPct(row.total_return) }}</b></template>
         </el-table-column>
-        <el-table-column prop="final_equity" label="期末权益" width="120"/>
-        <el-table-column label="最大回撤" width="110">
+        <el-table-column prop="final_equity" label="期末权益" width="110"/>
+        <el-table-column label="最大回撤" width="100">
           <template #default="{row}">{{ macdPct(row.max_drawdown) }}</template>
         </el-table-column>
-        <el-table-column prop="trades" label="已完成交易" width="100"/>
-        <el-table-column label="胜率" width="90">
+        <el-table-column prop="exit_fills" label="卖出成交次数" width="105"/>
+        <el-table-column label="胜率" width="85">
           <template #default="{row}">{{ macdPct(row.win_rate) }}</template>
         </el-table-column>
-        <el-table-column label="平均单笔收益" width="120">
-          <template #default="{row}">{{ macdPct(row.avg_trade_return) }}</template>
+        <el-table-column prop="realized_pnl" label="已实现盈亏" width="105"/>
+        <el-table-column prop="unrealized_pnl" label="未实现盈亏" width="105"/>
+        <el-table-column label="卖出后3根潜在上涨额" width="145">
+          <template #default="{row}">{{ row.potential_upside_after_exit['3'] ?? '-' }}</template>
         </el-table-column>
-        <el-table-column prop="realized_pnl" label="已实现盈亏" width="110"/>
-        <el-table-column prop="unrealized_pnl" label="未实现盈亏" width="110"/>
-        <el-table-column prop="skipped_entries" label="过滤金叉" width="90"/>
+        <el-table-column label="卖出后6根潜在上涨额" width="145">
+          <template #default="{row}">{{ row.potential_upside_after_exit['6'] ?? '-' }}</template>
+        </el-table-column>
+        <el-table-column label="卖出后12根潜在上涨额" width="155">
+          <template #default="{row}">{{ row.potential_upside_after_exit['12'] ?? '-' }}</template>
+        </el-table-column>
       </el-table>
       <template v-if="macdResult">
         <el-collapse style="margin-top:10px">
-          <el-collapse-item v-for="item in macdResult.results" :key="item.variant" :title="`${item.variant_name} · ${item.trades_detail.length}笔交易明细`">
-            <el-table :data="item.trades_detail" size="small" max-height="360">
-              <el-table-column prop="entry_signal_time" label="金叉确认" min-width="155"/>
-              <el-table-column prop="entry_time" label="买入成交" min-width="155"/>
-              <el-table-column prop="entry_price" label="买入价" width="90"/>
-              <el-table-column prop="exit_signal_time" label="死叉确认" min-width="155"/>
-              <el-table-column prop="exit_time" label="卖出成交" min-width="155"/>
-              <el-table-column prop="exit_price" label="卖出价" width="90"/>
-              <el-table-column prop="quantity" label="张数" width="80"/>
-              <el-table-column label="单笔收益" width="100">
-                <template #default="{row}">{{ macdPct(row.return) }}</template>
+          <el-collapse-item v-for="item in macdResult.results" :key="item.variant" :title="`${item.variant_name} · ${item.description} · ${item.exit_details.length}笔卖出`">
+            <el-table :data="item.exit_details" size="small" max-height="360">
+              <el-table-column prop="signal_time" label="卖出信号" min-width="155"/>
+              <el-table-column prop="fill_time" label="实际成交" min-width="155"/>
+              <el-table-column prop="reason" label="卖出原因" min-width="190"/>
+              <el-table-column prop="fill_price" label="成交价" width="90"/>
+              <el-table-column prop="quantity" label="卖出张数" width="90"/>
+              <el-table-column prop="pnl" label="本次已实现盈亏" width="125"/>
+              <el-table-column label="后3根潜在上涨额" width="125">
+                <template #default="{row}">{{ row.potential_upside_3bar ?? '-' }}</template>
               </el-table-column>
-              <el-table-column prop="pnl" label="盈亏" width="90"/>
+              <el-table-column label="后6根潜在上涨额" width="125">
+                <template #default="{row}">{{ row.potential_upside_6bar ?? '-' }}</template>
+              </el-table-column>
+              <el-table-column label="后12根潜在上涨额" width="135">
+                <template #default="{row}">{{ row.potential_upside_12bar ?? '-' }}</template>
+              </el-table-column>
             </el-table>
           </el-collapse-item>
         </el-collapse>
         <el-alert type="warning" :closable="false" style="margin-top:10px"
-          title="当前报告使用下一根K线开盘成交、佣金和滑点模型；不含可转债临停成交约束、盘口深度和部分成交模型。区间末尾未平仓持仓按收盘价估值，不计入已实现交易次数。"/>
+          title="卖出后潜在上涨额是事后归因指标：统计卖出后3/6/12根5分钟Bar最高价相对卖出成交价的差额乘以卖出张数，不是可实现利润，也不计入策略收益。30分钟Bar按结束后才可用，避免未收盘数据泄漏。2%保护按收盘确认、下一根开盘成交，极端跳空仍可能超过2%。"/>
+        <el-alert type="info" :closable="false" style="margin-top:8px"
+          :title="`成交量来源可信比例：5分钟 ${macdPct(macdResult.volume_quality['5m_trusted_ratio'])}；30分钟 ${macdPct(macdResult.volume_quality['30m_trusted_ratio'])}。本次四组策略不依赖成交量过滤，可信比例仅供数据质量审查。`"/>
       </template>
     </el-tab-pane>
 
