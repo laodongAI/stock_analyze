@@ -295,10 +295,11 @@ def test_market_data_audit_checks_all_frozen_codes_and_trusted_volume(monkeypatc
         ts TEXT,code TEXT,price REAL,amount REAL,volume REAL)""")
     conn.execute("CREATE TABLE bond_profile(code TEXT,listing_date TEXT)")
     codes = [f"1100{i:02d}" for i in range(10)]
-    for code in codes:
+    for index, code in enumerate(codes):
+        period_key = "5" if index % 2 else "5m"
         conn.execute(
-            "INSERT INTO minute_bar VALUES('bond',?,'5m','2026-12-08 10:10:00',100,101,99,100,100,'eastmoney_push2his','手','per_bar','5')",
-            (code,))
+            "INSERT INTO minute_bar VALUES('bond',?,?, '2026-12-08 10:10:00',100,101,99,100,100,'eastmoney_push2his','手','per_bar','5')",
+            (code, period_key))
         conn.execute(
             "INSERT INTO daily_bar VALUES('bond',?,'2026-12-07',100)", (code,))
         conn.execute(
