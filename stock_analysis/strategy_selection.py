@@ -263,14 +263,22 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         accepted.append({**score_item, "score": score, "reasons": reasons})
     accepted.sort(key=lambda x: (float(x["score"]), float(x.get("amount") or 0)), reverse=True)
     selected = accepted[:10]
-    persisted_items = accepted + [{**item, "score": float(item.get("score") or 0), "excluded": True}
-                                for item in excluded]
+    # Accepted candidates outside the top ten are also exclusions and must carry an explicit reason.
+    ranked_out = []
+    for rank, item in enumerate(accepted[10:], start=11):
+        ranked_out.append({**item, "excluded": True,
+                           "reasons": list(item.get("reasons") or [])
+                           + [f"综合评分排名第{rank}，未进入前10名"]})
+    persisted_items = accepted[:10] + ranked_out + [
+        {**item, "score": float(item.get("score") or 0), "excluded": True}
+        for item in excluded
+    ]
     as_of = str(ranked.get("as_of") or datetime.now(timezone.utc).isoformat())
     rule_version = str(asset["digest"])
     run_id = uuid.uuid4().hex
     state = "ready" if len(selected) == 10 else "insufficient_candidates"
     reason = "" if len(selected) == 10 else f"符合条件的候选仅{len(selected)}只，未达到10只；不应自动启动该组合"
-    excluded_count = max(0, len(persisted_items) - len(accepted))
+    excluded_count = max(0, len(persisted_items) - len(selected))
     ensure_schema()
     conn = store.connect()
     conn.execute("BEGIN IMMEDIATE")
