@@ -128,8 +128,8 @@ def prepare_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
                  for i, code in enumerate(codes)],
             )
         conn.commit()
-    if run["state"] == "configured":
-        run = _transition(run_id, "prepared", actor, "固定10只选债快照并生成运行标的清单",
+    if run["state"] in {"configured", "blocked"}:
+        run = _transition(run_id, "prepared", actor, "重新校验并固定10只选债标的清单",
                           {"selection_run_id": run["selection_run_id"], "codes": codes})
     elif run["state"] != "prepared":
         raise ValueError(f"当前状态{run['state']}不能准备运行")
