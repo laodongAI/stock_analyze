@@ -25,7 +25,7 @@ import BacktestUniversePicker from "@/components/BacktestUniversePicker.vue";
 import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
 import FusionEquityChart from "@/components/FusionEquityChart.vue";
 
-type Mode = "single" | "portfolio" | "daytrade" | "combo" | "lab" | "fusion" | "oversold";
+type Mode = "single" | "portfolio" | "daytrade" | "combo" | "lab" | "fusion" | "oversold" | "macd";
 const mode = ref<Mode>("fusion");
 const fusionWorkspaceTab = ref("build");
 
@@ -81,6 +81,51 @@ const route = useRoute();
 const router = useRouter();
 // 支持从其它视图跳转带 code（图表页直达等场景）
 const code = ref(String(route.query.code || ""));
+interface MacdCrossoverResult {
+  code: string; name: string; period: string; bars: number; data_start: string; data_end: string;
+  parameters: Record<string, number>;
+  execution: { signal: string; fill: string; slippage: number; commission: number;
+    min_commission: number; lot_size: number; stamp_tax_sell: number };
+  results: { variant: string; variant_name: string; total_return: number; final_equity: number;
+    realized_pnl: number; unrealized_pnl: number; max_drawdown: number; trades: number;
+    win_rate: number; avg_trade_return: number; profit_factor: number | null;
+    skipped_entries: number; open_position: { quantity: number; entry_time: string | null };
+    trades_detail: { entry_time: string; exit_time: string; entry_price: number;
+      exit_price: number; quantity: number; pnl: number; return: number;
+      entry_signal_time: string; exit_signal_time: string }[] }[];
+}
+const macdPeriod = ref("5");
+const macdCash = ref(100000);
+const macdPositionPct = ref(100);
+const macdStart = ref("");
+const macdEnd = ref("");
+const macdLoading = ref(false);
+const macdResult = ref<MacdCrossoverResult | null>(null);
+async function runMacdCrossover() {
+  if (!/^\\d{6}$/.test(code.value)) {
+    ElMessage.warning("请先选择一只可转债");
+    return;
+  }
+  macdLoading.value = true;
+  macdResult.value = null;
+  try {
+    macdResult.value = await apiPost("/api/backtest/macd-crossover", {
+      code: code.value, period: macdPeriod.value, initial_cash: macdCash.value,
+      position_pct: macdPositionPct.value,
+      start: macdStart.value || undefined, end: macdEnd.value || undefined,
+      fast: 12, slow: 26, signal: 9,
+    });
+    ElMessage.success("MACD交叉回测完成");
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  } finally {
+    macdLoading.value = false;
+  }
+}
+function macdPct(value: number | null | undefined) {
+  return value == null ? "-" : `${value >= 0 ? "+" : ""}${(value * 100).toFixed(2)}%`;
+}
+
 onMounted(() => {
   if (!code.value && market.currentBond) code.value = market.currentBond;
   const incoming = String(route.query.codes || "").split(/[,，\s]+/)
@@ -1017,6 +1062,68 @@ onMounted(async () => {
   <el-alert type="info" :closable="false" style="margin-bottom:8px"
             title="兼容旧版单券、T+0和组合回测仍使用历史回测引擎，成交模型与实时模拟存在差异。要验证已批准融合策略，请使用“历史策略回归”，它与实时模拟共用策略决策器和Bar成交约束。" />
   <el-tabs v-model="mode" type="card">
+
+    <el-tab-pane label="MACD金叉死叉" name="macd">
+      <el-alert type="info" :closable="false" style="margin-bottom:10px"
+        title="DIF上穿DEA收盘确认金叉，下一根K线开盘买入；DIF下穿DEA收盘确认死叉，下一根K线开盘卖出。使用本地分钟线，不调用外部行情。" />
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+        <BondPicker v-model="code" style="width:300px" />
+        <el-select v-model="macdPeriod" style="width:120px">
+          <el-option label="1分钟" value="1"/><el-option label="5分钟" value="5"/>
+          <el-option label="15分钟" value="15"/><el-option label="30分钟" value="30"/>
+          <el-option label="60分钟" value="60"/>
+        </el-select>
+        <el-input-number v-model="macdCash" :min="1000" :max="100000000" :step="10000" />
+        <el-input-number v-model="macdPositionPct" :min="1" :max="100" :step="5" />
+        <el-date-picker v-model="macdStart" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" clearable/>
+        <el-date-picker v-model="macdEnd" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" clearable/>
+        <el-button type="primary" :loading="macdLoading" @click="runMacdCrossover">运行MACD回测</el-button>
+      </div>
+      <el-alert v-if="macdResult" type="success" :closable="false" style="margin-bottom:10px"
+        :title="`数据：${macdResult.name || macdResult.code} · ${macdResult.period}分钟 · ${macdResult.bars}根 · ${macdResult.data_start} 至 ${macdResult.data_end}`"/>
+      <el-table v-if="macdResult" :data="macdResult.results" border stripe>
+        <el-table-column prop="variant_name" label="策略" min-width="130"/>
+        <el-table-column label="净收益率" width="115">
+          <template #default="{row}"><b>{{ macdPct(row.total_return) }}</b></template>
+        </el-table-column>
+        <el-table-column prop="final_equity" label="期末权益" width="120"/>
+        <el-table-column label="最大回撤" width="110">
+          <template #default="{row}">{{ macdPct(row.max_drawdown) }}</template>
+        </el-table-column>
+        <el-table-column prop="trades" label="已完成交易" width="100"/>
+        <el-table-column label="胜率" width="90">
+          <template #default="{row}">{{ macdPct(row.win_rate) }}</template>
+        </el-table-column>
+        <el-table-column label="平均单笔收益" width="120">
+          <template #default="{row}">{{ macdPct(row.avg_trade_return) }}</template>
+        </el-table-column>
+        <el-table-column prop="realized_pnl" label="已实现盈亏" width="110"/>
+        <el-table-column prop="unrealized_pnl" label="未实现盈亏" width="110"/>
+        <el-table-column prop="skipped_entries" label="过滤金叉" width="90"/>
+      </el-table>
+      <template v-if="macdResult">
+        <el-collapse style="margin-top:10px">
+          <el-collapse-item v-for="item in macdResult.results" :key="item.variant" :title="`${item.variant_name} · ${item.trades_detail.length}笔交易明细`">
+            <el-table :data="item.trades_detail" size="small" max-height="360">
+              <el-table-column prop="entry_signal_time" label="金叉确认" min-width="155"/>
+              <el-table-column prop="entry_time" label="买入成交" min-width="155"/>
+              <el-table-column prop="entry_price" label="买入价" width="90"/>
+              <el-table-column prop="exit_signal_time" label="死叉确认" min-width="155"/>
+              <el-table-column prop="exit_time" label="卖出成交" min-width="155"/>
+              <el-table-column prop="exit_price" label="卖出价" width="90"/>
+              <el-table-column prop="quantity" label="张数" width="80"/>
+              <el-table-column label="单笔收益" width="100">
+                <template #default="{row}">{{ macdPct(row.return) }}</template>
+              </el-table-column>
+              <el-table-column prop="pnl" label="盈亏" width="90"/>
+            </el-table>
+          </el-collapse-item>
+        </el-collapse>
+        <el-alert type="warning" :closable="false" style="margin-top:10px"
+          title="当前报告使用下一根K线开盘成交、佣金和滑点模型；不含可转债临停成交约束、盘口深度和部分成交模型。区间末尾未平仓持仓按收盘价估值，不计入已实现交易次数。"/>
+      </template>
+    </el-tab-pane>
+
     <!-- ===== T+0 日内回放 ===== -->
     <el-tab-pane label="旧版 T+0 回放" name="daytrade">
       <el-alert type="info" :closable="false" style="margin-bottom:8px"
