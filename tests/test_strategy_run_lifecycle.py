@@ -22,6 +22,8 @@ def memory_store(monkeypatch):
       run_id TEXT NOT NULL, code TEXT NOT NULL, rank_order INTEGER NOT NULL,
       selected INTEGER NOT NULL
     );
+    CREATE TABLE strategy_run_account (run_id TEXT PRIMARY KEY, initial_cash REAL NOT NULL);
+    INSERT INTO strategy_run_account VALUES ('run-a',100000);
     INSERT INTO strategy_run_instance VALUES
       ('run-a','combo.a',1,'configured','sel-a','now','now');
     """)
