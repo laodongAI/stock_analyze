@@ -1,0 +1,407 @@
+# -*- coding: utf-8 -*-
+"""Manual, run-scoped PAPER_ONLY order queue and next-5m-bar executor.
+
+No background loop and no broker integration. Unknown market metadata or risk inputs
+fail closed. A fill can only reference a bar strictly later than its source signal.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from datetime import datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from . import (store, strategy_run_lifecycle, strategy_run_ledger,
+               strategy_combo_adapter, strategy_repository)
+
+TZ = ZoneInfo("Asia/Shanghai")
+ACTIVE_ORDER_STATES = ("pending", "partially_filled")
+
+
+def _dt(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed.replace(tzinfo=TZ) if parsed.tzinfo is None else parsed.astimezone(TZ)
+    except (TypeError, ValueError):
+        return None
+
+
+def _now(value: datetime | None = None) -> datetime:
+    current = value or datetime.now(TZ)
+    return current.replace(tzinfo=TZ) if current.tzinfo is None else current.astimezone(TZ)
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value or {}, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False, default=str)
+
+
+def ensure_schema() -> None:
+    strategy_run_ledger.ensure_schema()
+    with store.connect() as conn:
+        cols = {row[1] for row in conn.execute(
+            "PRAGMA table_info(strategy_run_ledger_order)").fetchall()}
+        if "signal_id" not in cols:
+            conn.execute("ALTER TABLE strategy_run_ledger_order ADD COLUMN signal_id TEXT")
+        conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_run_order_signal
+                        ON strategy_run_ledger_order(run_id,signal_id)
+                        WHERE signal_id IS NOT NULL""")
+        conn.execute("""CREATE INDEX IF NOT EXISTS idx_run_order_queue
+                        ON strategy_run_ledger_order(run_id,status,side,signal_at)""")
+
+
+def _compiled(run_id: str):
+    run = strategy_run_lifecycle.get_run(run_id)
+    if run["state"] != "prepared":
+        raise ValueError("只有prepared状态运行实例允许创建/处理模拟委托")
+    if len(run["universe"]) != 10:
+        raise ValueError("运行实例固定标的池必须恰好10只")
+    return run, strategy_combo_adapter.compile_four_part_combination(
+        run["combination_id"], run["combination_version"], run["selection_run_id"])
+
+
+def _risk_policy(run: dict[str, Any], compiled) -> dict[str, float]:
+    combo = strategy_repository.get_version(run["combination_id"], run["combination_version"])
+    definition = ((combo or {}).get("snapshot") or {}).get("definition") or {}
+    account = definition.get("account") or {}
+    guards = compiled.runtime_guards
+    rules = compiled.strategy_set.rules
+    stop = getattr(rules, "stop_loss_pct", None)
+    policy = {
+        "stop_loss_pct": float(stop) if stop is not None else 0.0,
+        "max_trade_loss_pct": float(guards.get("max_trade_loss_pct", 0)),
+        "max_single_position_pct": float(guards.get("max_single_position_pct", 0)),
+        "max_total_exposure_pct": float(guards.get("max_total_exposure_pct", 0)),
+        "max_drawdown_pct": float(guards.get("max_drawdown_pct", 0)),
+        "max_quote_age_seconds": float(account.get("max_quote_age_seconds", 90)),
+        "max_volume_participation_pct": float(account.get("max_volume_participation_pct", 5)),
+        "max_gap_pct": float(account.get("max_gap_pct", 3)),
+        "min_tick_amount": float(account.get("min_tick_amount", 1000000)),
+        "fee_rate": float(account.get("fee_rate", 0.0005)),
+        "slippage_bps": float(account.get("slippage_bps", 5)),
+        "lot_size": float(account.get("lot_size", 10)),
+    }
+    required_positive = ("stop_loss_pct", "max_trade_loss_pct",
+                         "max_single_position_pct", "max_total_exposure_pct",
+                         "max_drawdown_pct", "max_quote_age_seconds",
+                         "max_volume_participation_pct", "max_gap_pct",
+                         "min_tick_amount", "lot_size")
+    if any(not math.isfinite(policy[k]) or policy[k] <= 0 for k in required_positive):
+        raise ValueError("组合风控策略缺少有效风险参数，已失败关闭")
+    if policy["max_trade_loss_pct"] > 2:
+        raise ValueError("组合单笔风险上限不能超过2%")
+    return policy
+
+
+def _latest_quote(conn, code: str, now: datetime, max_age: float):
+    row = conn.execute(
+        """SELECT ts,price,amount,volume FROM market_tick
+           WHERE code=? ORDER BY ts DESC LIMIT 1""", (code,)
+    ).fetchone()
+    if not row:
+        return None, "实时行情缺失"
+    stamp = _dt(row[0])
+    if stamp is None:
+        return None, "实时行情时间戳无效"
+    age = (now - stamp).total_seconds()
+    if age < 0 or age > max_age:
+        return None, "实时行情过期或时间位于未来"
+    try:
+        price, amount = float(row[1]), float(row[2])
+    except (TypeError, ValueError):
+        return None, "实时行情价格/成交额缺失"
+    if not math.isfinite(price) or price <= 0 or not math.isfinite(amount) or amount <= 0:
+        return None, "实时行情价格/成交额异常"
+    return {"timestamp": str(row[0]), "price": price, "amount": amount,
+            "volume": row[3], "age_seconds": age}, None
+
+
+def _event_blockers(conn, code: str, now: datetime) -> list[str]:
+    reasons = []
+    profile = conn.execute(
+        "SELECT status,expire_date,delist_date FROM bond_profile WHERE code=?", (code,)
+    ).fetchone()
+    if profile:
+        status, expiry, delist = profile
+        if str(status or "").lower() in {"delisted", "suspended", "停牌", "退市"}:
+            reasons.append("转债档案状态为退市/停牌")
+        for value, label in ((expiry, "到期"), (delist, "退市")):
+            if value:
+                try:
+                    days = (datetime.fromisoformat(str(value)[:10]).date() - now.date()).days
+                    if days <= 20:
+                        reasons.append(f"距离{label}不超过20天")
+                except ValueError:
+                    reasons.append(f"{label}日期字段异常")
+    rows = conn.execute(
+        """SELECT event_type,event_status,effective_date,last_trade_date
+           FROM bond_profile_event_history WHERE code=?
+           ORDER BY observed_at DESC LIMIT 30""", (code,)
+    ).fetchall()
+    for event_type, status, effective, last_trade in rows:
+        label = f"{event_type or ''} {status or ''}".lower()
+        if any(word in label for word in ("强赎", "赎回", "回售", "redeem", "putback")):
+            reasons.append("存在强赎/赎回/回售相关公告，需人工核验")
+            break
+        for value in (effective, last_trade):
+            if value:
+                try:
+                    if (datetime.fromisoformat(str(value)[:10]).date() - now.date()).days <= 3:
+                        reasons.append("临近公告生效日/最后交易日")
+                        break
+                except ValueError:
+                    reasons.append("风险事件日期字段异常")
+    return sorted(set(reasons))
+
+
+def _record_reject(run_id: str, code: str, signal_id: str, reasons: list[str],
+                   occurred_at: str) -> None:
+    strategy_run_ledger.record_event(
+        run_id, "ORDER_RISK_REJECTED",
+        {"signal_id": signal_id, "reasons": reasons, "paper_only": True},
+        code=code, occurred_at=occurred_at,
+        event_id=hashlib.sha256(f"{run_id}|{signal_id}|risk_reject".encode()).hexdigest())
+
+
+def _queue_sell(run_id: str, signal: dict[str, Any]) -> dict[str, Any]:
+    pos = strategy_run_ledger.get_position(run_id, signal["code"])
+    if not pos or pos["quantity"] <= 0:
+        return {"queued": False, "reason": "无该运行实例可卖持仓"}
+    order_id = hashlib.sha256(f"{run_id}|{signal['signal_id']}|order".encode()).hexdigest()
+    return strategy_run_ledger.queue_sell_order(run_id, {
+        "order_id": order_id, "signal_id": signal["signal_id"],
+        "code": signal["code"], "side": "SELL", "quantity": pos["quantity"],
+        "signal_at": signal["bar_timestamp"],
+        "eligible_after_bar": signal["bar_timestamp"],
+        "strategy_version": signal["strategy_version"], "paper_only": True})
+
+
+def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict[str, Any]:
+    """Move confirmed signals to run-scoped order queues after backend risk checks."""
+    run, compiled = _compiled(run_id)
+    policy = _risk_policy(run, compiled)
+    ensure_schema()
+    current = _now(now)
+    conn = store.connect()
+    rows = conn.execute(
+        """SELECT signal_id,code,bar_timestamp,strategy_version,side,indicators_json
+           FROM strategy_run_signal WHERE run_id=? AND status='confirmed'
+           ORDER BY bar_timestamp,code""", (run_id,)
+    ).fetchall()
+    queued, rejected, skipped = [], [], []
+    try:
+        for row in rows:
+            signal_id, code, signal_at, version, side, indicators_json = row
+            exists = conn.execute(
+                "SELECT order_id FROM strategy_run_ledger_order WHERE run_id=? AND signal_id=?",
+                (run_id, signal_id)).fetchone()
+            if exists:
+                skipped.append({"signal_id": signal_id, "order_id": exists[0]})
+                continue
+            if str(side).upper() == "SELL":
+                result = _queue_sell(run_id, {"signal_id": signal_id, "code": code,
+                    "bar_timestamp": signal_at, "strategy_version": version})
+                (queued if result.get("queued") else skipped).append(
+                    {"signal_id": signal_id, **result})
+                continue
+            reasons = []
+            quote, quote_error = _latest_quote(conn, code, current, policy["max_quote_age_seconds"])
+            if quote_error:
+                reasons.append(quote_error)
+            reasons.extend(_event_blockers(conn, code, current))
+            if not quote:
+                reasons.append("无法计算拟买数量及风险预算")
+            else:
+                account = strategy_run_ledger.get_account(run_id)
+                positions = strategy_run_ledger.list_positions(run_id)
+                exposure = sum(float(p["amount"]) for p in positions if p["status"] == "open")
+                market_value = sum(
+                    float(p["quantity"]) * float((_latest_quote(conn, p["code"], current,
+                        policy["max_quote_age_seconds"])[0] or {}).get("price", p["avg_price"]))
+                    for p in positions if p["status"] == "open")
+                equity = float(account["available_cash"]) + float(account["frozen_cash"]) + market_value
+                if equity <= 0:
+                    reasons.append("账户权益无效")
+                else:
+                    max_notional = equity * policy["max_single_position_pct"] / 100
+                    risk_notional = equity * policy["max_trade_loss_pct"] / policy["stop_loss_pct"]
+                    notional = min(max_notional, risk_notional, float(account["available_cash"]))
+                    lot = int(policy["lot_size"])
+                    quantity = int(notional / quote["price"] / lot) * lot
+                    notional = quantity * quote["price"]
+                    if quantity <= 0:
+                        reasons.append("可用资金/风险预算不足一个交易单位")
+                    risk = strategy_run_ledger.evaluate_order_risk(
+                        equity=equity, available_cash=float(account["available_cash"]),
+                        current_exposure=exposure, proposed_notional=notional,
+                        stop_loss_pct=policy["stop_loss_pct"],
+                        max_single_position_pct=policy["max_single_position_pct"],
+                        max_total_exposure_pct=policy["max_total_exposure_pct"],
+                        max_trade_loss_pct=policy["max_trade_loss_pct"],
+                        current_drawdown_pct=max(0.0, (float(account["peak_equity"])-equity)
+                                                 / float(account["peak_equity"]) * 100),
+                        max_drawdown_pct=policy["max_drawdown_pct"],
+                        quote_age_seconds=quote["age_seconds"],
+                        max_quote_age_seconds=policy["max_quote_age_seconds"])
+                    reasons.extend(risk["reasons"])
+                    if quote["amount"] < policy["min_tick_amount"]:
+                        reasons.append("实时成交额低于策略流动性下限")
+                    if not reasons:
+                        order_id = hashlib.sha256(f"{run_id}|{signal_id}|order".encode()).hexdigest()
+                        payload = {"signal_id": signal_id, "eligible_after_bar": signal_at,
+                            "strategy_version": version, "target_notional": notional,
+                            "stop_loss_pct": policy["stop_loss_pct"], "risk": risk,
+                            "policy": policy, "paper_only": True}
+                        with conn:
+                            conn.execute("BEGIN IMMEDIATE")
+                            conn.execute(
+                                """INSERT OR IGNORE INTO strategy_run_ledger_order
+                                   (run_id,order_id,code,side,status,quantity,filled,signal_at,
+                                    updated_at,payload_json,signal_id)
+                                   VALUES(?,?,?,'BUY','pending',?,0,?,?,?,?)""",
+                                (run_id, order_id, code, quantity, signal_at,
+                                 current.isoformat(), _json(payload), signal_id))
+                            conn.execute(
+                                """INSERT OR IGNORE INTO strategy_run_ledger_event
+                                   (event_id,run_id,occurred_at,event_type,code,payload_json)
+                                   VALUES(?,?,?,'BUY_ORDER_QUEUED',?,?)""",
+                                (order_id, run_id, signal_at, code, _json(payload)))
+                        queued.append({"signal_id": signal_id, "order_id": order_id,
+                                       "code": code, "side": "BUY", "quantity": quantity})
+            if reasons:
+                _record_reject(run_id, code, signal_id, sorted(set(reasons)), signal_at)
+                rejected.append({"signal_id": signal_id, "code": code,
+                                 "reasons": sorted(set(reasons))})
+        return {"run_id": run_id, "queued": queued, "rejected": rejected,
+                "skipped": skipped, "execution_connected": False, "paper_only": True}
+    finally:
+        # store.connect() is thread-local; leave it managed by the store.
+
+
+def _next_bar(conn, code: str, signal_at: str):
+    # Strictly later than the signal bar; signal bar itself is never executable.
+    return conn.execute(
+        """SELECT dt,open,high,low,close,volume,volume_source,volume_unit,
+                  volume_mode,volume_period
+           FROM minute_bar WHERE asset='bond' AND code=? AND period='5m' AND dt>?
+           ORDER BY dt ASC LIMIT 1""", (code, signal_at)
+    ).fetchone()
+
+
+def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[str, Any]:
+    """Attempt the first eligible subsequent 5m bar for each pending order."""
+    run, compiled = _compiled(run_id)
+    policy = _risk_policy(run, compiled)
+    ensure_schema()
+    current = _now(now)
+    conn = store.connect()
+    orders = strategy_run_ledger.list_orders(run_id, limit=1000)
+    outcomes = []
+    for order in orders:
+        if order["status"] not in ACTIVE_ORDER_STATES:
+            continue
+        payload = order["payload"]
+        signal_at = payload.get("eligible_after_bar") or order["signal_at"]
+        bar = _next_bar(conn, order["code"], signal_at)
+        if not bar:
+            outcomes.append({"order_id": order["order_id"], "status": "pending",
+                             "reason": "尚无信号确认之后的下一根5分钟Bar"})
+            continue
+        dt, opn, high, low, close, volume, source, unit, mode, period = bar
+        bar_dt = _dt(dt)
+        if not bar_dt or bar_dt > current:
+            outcomes.append({"order_id": order["order_id"], "status": "pending",
+                             "reason": "下一根Bar尚未完成或时间戳异常"})
+            continue
+        try:
+            opn, high, low, close, volume = map(float, (opn, high, low, close, volume))
+        except (TypeError, ValueError):
+            opn = high = low = close = volume = float("nan")
+        reasons = []
+        if not all(math.isfinite(v) and v > 0 for v in (opn, high, low, close)):
+            reasons.append("下一Bar OHLC异常")
+        elif high < max(opn, close, low) or low > min(opn, close, high):
+            reasons.append("下一Bar OHLC关系异常")
+        if not math.isfinite(volume) or volume <= 0:
+            reasons.append("下一Bar成交量缺失或异常")
+        # Volume must be explicitly identified as a per-bar hand/lot quantity.
+        if str(unit or "").strip() not in {"手", "张"} or str(period or "").lower() not in {"5m", "5分钟"}:
+            reasons.append("成交量单位/统计周期元数据未知，禁止撮合")
+        if str(mode or "").lower() not in {"bar", "per_bar", "interval"}:
+            reasons.append("成交量模式不是已确认的单Bar成交量")
+        if str(order["side"]) == "BUY":
+            previous = conn.execute(
+                """SELECT close FROM minute_bar WHERE asset='bond' AND code=?
+                   AND period='5m' AND dt<? ORDER BY dt DESC LIMIT 1""",
+                (order["code"], dt)).fetchone()
+            if previous and float(previous[0]) > 0:
+                gap = abs(opn / float(previous[0]) - 1) * 100
+                if gap > policy["max_gap_pct"]:
+                    reasons.append("下一Bar开盘跳空超过策略阈值")
+        if reasons:
+            strategy_run_ledger.record_event(run_id, "ORDER_EXECUTION_BLOCKED",
+                {"order_id": order["order_id"], "bar_end": str(dt), "reasons": reasons,
+                 "paper_only": True}, code=order["code"],
+                occurred_at=str(dt), event_id=hashlib.sha256(
+                    f"{run_id}|{order['order_id']}|{dt}|blocked".encode()).hexdigest())
+            outcomes.append({"order_id": order["order_id"], "status": "pending",
+                             "bar_end": str(dt), "reason": reasons})
+            continue
+        # Liquidity participation is measured only after unit/mode validation.
+        max_fill = int(volume * policy["max_volume_participation_pct"] / 100)
+        lot = int(policy["lot_size"])
+        max_fill = max_fill // lot * lot
+        remaining = order["quantity"] - order["filled"]
+        fill_qty = min(remaining, max_fill)
+        fill_qty = fill_qty // lot * lot
+        if fill_qty <= 0:
+            outcomes.append({"order_id": order["order_id"], "status": "pending",
+                             "bar_end": str(dt), "reason": "成交量参与率不足一个交易单位"})
+            continue
+        slip = policy["slippage_bps"] / 10000
+        price = opn * (1 + slip if order["side"] == "BUY" else 1 - slip)
+        price = min(high, max(low, price))
+        fee = price * fill_qty * policy["fee_rate"]
+        fill_id = hashlib.sha256(
+            f"{run_id}|{order['order_id']}|{dt}|{fill_qty}|{price:.8f}".encode()).hexdigest()
+        result = strategy_run_ledger.record_fill(run_id, {
+            "fill_id": fill_id, "order_id": order["order_id"], "code": order["code"],
+            "side": order["side"], "quantity": fill_qty, "price": price, "fee": fee,
+            "bar_end": str(dt), "slippage_bps": policy["slippage_bps"],
+            "volume_participation_pct": fill_qty / volume * 100, "paper_only": True})
+        outcomes.append({"order_id": order["order_id"], "bar_end": str(dt),
+                         "fill_quantity": fill_qty, **result})
+    return {"run_id": run_id, "outcomes": outcomes,
+            "execution_connected": False, "paper_only": True,
+            "note": "人工触发的单轮模拟撮合；没有后台循环或券商连接。"}
+
+
+def cancel_order(run_id: str, order_id: str, reason: str = "operator_cancel") -> dict[str, Any]:
+    ensure_schema()
+    with store.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT status,code,payload_json FROM strategy_run_ledger_order
+               WHERE run_id=? AND order_id=?""", (run_id, order_id)).fetchone()
+        if not row:
+            raise KeyError("委托不存在")
+        if row[0] not in ACTIVE_ORDER_STATES:
+            raise ValueError("只有未完成委托允许撤单")
+        payload = json.loads(row[2] or "{}")
+        payload["cancel_reason"] = str(reason)
+        conn.execute(
+            """UPDATE strategy_run_ledger_order SET status='cancelled',updated_at=?,
+               payload_json=? WHERE run_id=? AND order_id=?""",
+            (_now().isoformat(), _json(payload), run_id, order_id))
+        conn.execute(
+            """INSERT INTO strategy_run_ledger_event
+               (event_id,run_id,occurred_at,event_type,code,payload_json)
+               VALUES(?,?,?,'ORDER_CANCELLED',?,?)""",
+            (hashlib.sha256(f"{run_id}|{order_id}|cancel".encode()).hexdigest(),
+             run_id, _now().isoformat(), row[1], _json(payload)))
+        conn.commit()
+    return {"run_id": run_id, "order_id": order_id, "status": "cancelled", "paper_only": True}
