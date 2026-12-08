@@ -202,6 +202,8 @@ onMounted(refresh);
           <el-table-column prop="code" label="转债" width="90" />
           <el-table-column prop="bar_at" label="最新5m Bar" min-width="150" />
           <el-table-column prop="quote_age_seconds" label="Tick延迟(s)" width="100" />
+          <el-table-column prop="trading_status" label="交易状态" width="100" />
+          <el-table-column prop="market_phase" label="交易阶段" width="110" />
           <el-table-column label="成交量元数据" min-width="160">
             <template #default="{row}">{{ row.bar_volume_metadata?.trusted ? row.bar_volume_metadata.source + ' / ' + row.bar_volume_metadata.unit + ' / ' + row.bar_volume_metadata.mode + ' / ' + row.bar_volume_metadata.period : row.bar_volume_metadata?.reason }}</template>
           </el-table-column>
