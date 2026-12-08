@@ -183,6 +183,7 @@ def test_schema_migrates_existing_pool_run_table(memory_store):
         "PRAGMA table_info(strategy_combo_selection_run)"
     )}
     assert "excluded_count" in columns
+    assert "market_state" in columns
 
 
 def test_forward_performance_uses_only_future_completed_daily_bars(monkeypatch):
