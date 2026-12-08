@@ -66,7 +66,7 @@ async function loadRunReplay() {
         `/api/strategy/runs/${encodeURIComponent(runId)}/replay-kline?code=${encodeURIComponent(replayCode)}&day=${encodeURIComponent(day)}`);
     } else if (isStrategySetReplay.value) {
       result = await apiGet<RunReplayData>(
-        `/api/strategy/sets/kline?code=${encodeURIComponent(replayCode)}&day=${encodeURIComponent(day)}&strategy_id=${encodeURIComponent(strategyId)}&version=${version}&source=paper`);
+        `/api/strategy/sets/kline?code=${encodeURIComponent(replayCode)}&day=${encodeURIComponent(day)}&strategy_id=${encodeURIComponent(strategyId)}&version=${version}&source=${encodeURIComponent(String(route.query.ledger_source || "paper"))}`);
     } else {
       const params = new URLSearchParams({
         code: replayCode, start_day: String(route.query.start_day || ""),
