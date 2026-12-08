@@ -111,3 +111,50 @@ def test_combination_pool_rejects_missing_or_wrong_selection_reference(memory_st
             "pool.invalid", "invalid", "", 1, refs,
             {"initial_cash": 100000}, actor="test",
         )
+
+
+
+def test_weighted_score_respects_individual_rule_toggles():
+    item = {"score_parts": {
+        "liquidity": 12, "stock_strength": 10, "stock_linkage_15m": 4,
+        "kdj_15m": 10, "second_bottom_15m": 10, "bond_momentum": 8,
+        "rebound": 10, "macd_acceleration_15m": 10, "macd_5m": 6,
+        "volume": 10, "prior_2day_price_volume": 10,
+        "higher_high_higher_low": 10,
+    }}
+    weights = {"amount": .2, "relative_strength": .2, "support": .15,
+               "momentum": .15, "volume": .1, "prior_2day": .1, "structure": .1}
+    full = strategy_selection._weighted_score(item, weights, {})
+    no_second_bottom = strategy_selection._weighted_score(
+        item, weights, {"second_bottom_confirmation": False}
+    )
+    no_kdj = strategy_selection._weighted_score(
+        item, weights, {"kdj_bottom_turn": False}
+    )
+    no_structure = strategy_selection._weighted_score(
+        item, weights, {"higher_high_higher_low": False}
+    )
+    assert full > no_second_bottom
+    assert full > no_kdj
+    assert full > no_structure
+    # Disabling second-bottom confirmation must not disable the KDJ bottom-turn score.
+    assert no_second_bottom > no_kdj
+
+
+def test_schema_migrates_existing_pool_run_table(memory_store):
+    memory_store.execute("""
+        CREATE TABLE strategy_combo_selection_run (
+            run_id TEXT PRIMARY KEY, combination_id TEXT NOT NULL,
+            combination_version INTEGER NOT NULL, selection_strategy_id TEXT NOT NULL,
+            selection_version INTEGER NOT NULL, as_of TEXT NOT NULL,
+            rule_version TEXT NOT NULL, candidate_count INTEGER NOT NULL DEFAULT 0,
+            selected_count INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+        )
+    """)
+    memory_store.commit()
+    strategy_selection.ensure_schema()
+    columns = {row[1] for row in memory_store.execute(
+        "PRAGMA table_info(strategy_combo_selection_run)"
+    )}
+    assert "excluded_count" in columns
