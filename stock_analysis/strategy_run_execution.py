@@ -172,12 +172,37 @@ def _queue_sell(run_id: str, signal: dict[str, Any]) -> dict[str, Any]:
     if not pos or pos["quantity"] <= 0:
         return {"queued": False, "reason": "无该运行实例可卖持仓"}
     order_id = hashlib.sha256(f"{run_id}|{signal['signal_id']}|order".encode()).hexdigest()
-    return strategy_run_ledger.queue_sell_order(run_id, {
-        "order_id": order_id, "signal_id": signal["signal_id"],
-        "code": signal["code"], "side": "SELL", "quantity": pos["quantity"],
-        "signal_at": signal["bar_timestamp"],
-        "eligible_after_bar": signal["bar_timestamp"],
-        "strategy_version": signal["strategy_version"], "paper_only": True})
+    payload = {"signal_id": signal["signal_id"], "eligible_after_bar": signal["bar_timestamp"],
+               "strategy_version": signal["strategy_version"], "paper_only": True}
+    with store.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        exists = conn.execute(
+            "SELECT order_id FROM strategy_run_ledger_order WHERE run_id=? AND signal_id=?",
+            (run_id, signal["signal_id"])).fetchone()
+        if exists:
+            conn.commit()
+            return {"queued": False, "reason": "该信号已生成委托", "order_id": exists[0]}
+        pending = conn.execute(
+            """SELECT order_id FROM strategy_run_ledger_order
+               WHERE run_id=? AND code=? AND side='SELL'
+                 AND status IN ('pending','partially_filled') LIMIT 1""",
+            (run_id, signal["code"])).fetchone()
+        if pending:
+            conn.commit()
+            return {"queued": False, "reason": "已有未完成SELL委托", "order_id": pending[0]}
+        conn.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,
+                payload_json,signal_id) VALUES(?,?,?,'SELL','pending',?,0,?,?,?,?)""",
+            (run_id, order_id, signal["code"], pos["quantity"], signal["bar_timestamp"],
+             _now().isoformat(), _json(payload), signal["signal_id"]))
+        conn.execute(
+            """INSERT INTO strategy_run_ledger_event
+               (event_id,run_id,occurred_at,event_type,code,payload_json)
+               VALUES(?,?,?,'SELL_ORDER_QUEUED',?,?)""",
+            (order_id, run_id, signal["bar_timestamp"], signal["code"], _json(payload)))
+        conn.commit()
+    return {"queued": True, "order_id": order_id, "run_id": run_id, "paper_only": True}
 
 
 def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict[str, Any]:
@@ -283,13 +308,32 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
 
 
 def _next_bar(conn, code: str, signal_at: str):
-    # Strictly later than the signal bar; signal bar itself is never executable.
-    return conn.execute(
+    # Do not compare raw timestamp strings: stored naive datetimes and ISO offsets
+    # have different lexical order. Normalize in Python and enforce strict >.
+    signal_dt = _dt(signal_at)
+    if signal_dt is None:
+        return None
+    rows = conn.execute(
         """SELECT dt,open,high,low,close,volume,volume_source,volume_unit,
                   volume_mode,volume_period
-           FROM minute_bar WHERE asset='bond' AND code=? AND period='5m' AND dt>?
-           ORDER BY dt ASC LIMIT 1""", (code, signal_at)
-    ).fetchone()
+           FROM minute_bar WHERE asset='bond' AND code=? AND period='5m'
+             AND dt>=? ORDER BY dt ASC LIMIT 2000""",
+        (code, signal_dt.date().isoformat(),)
+    ).fetchall()
+    for row in rows:
+        candidate_dt = _dt(row[0])
+        if candidate_dt is not None and candidate_dt > signal_dt:
+            return row
+    return None
+
+
+def _mark_bar_attempt(run_id: str, order_id: str, payload: dict[str, Any], bar_end: str) -> None:
+    payload["last_processed_bar"] = bar_end
+    with store.connect() as conn:
+        conn.execute(
+            """UPDATE strategy_run_ledger_order SET payload_json=?,updated_at=?
+               WHERE run_id=? AND order_id=?""",
+            (_json(payload), _now().isoformat(), run_id, order_id))
 
 
 def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[str, Any]:
@@ -305,7 +349,7 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         if order["status"] not in ACTIVE_ORDER_STATES:
             continue
         payload = order["payload"]
-        signal_at = payload.get("eligible_after_bar") or order["signal_at"]
+        signal_at = payload.get("last_processed_bar") or payload.get("eligible_after_bar") or order["signal_at"]
         bar = _next_bar(conn, order["code"], signal_at)
         if not bar:
             outcomes.append({"order_id": order["order_id"], "status": "pending",
@@ -343,6 +387,7 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
                 if gap > policy["max_gap_pct"]:
                     reasons.append("下一Bar开盘跳空超过策略阈值")
         if reasons:
+            _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
             strategy_run_ledger.record_event(run_id, "ORDER_EXECUTION_BLOCKED",
                 {"order_id": order["order_id"], "bar_end": str(dt), "reasons": reasons,
                  "paper_only": True}, code=order["code"],
@@ -359,6 +404,7 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         fill_qty = min(remaining, max_fill)
         fill_qty = fill_qty // lot * lot
         if fill_qty <= 0:
+            _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
             outcomes.append({"order_id": order["order_id"], "status": "pending",
                              "bar_end": str(dt), "reason": "成交量参与率不足一个交易单位"})
             continue
@@ -368,6 +414,7 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         fee = price * fill_qty * policy["fee_rate"]
         fill_id = hashlib.sha256(
             f"{run_id}|{order['order_id']}|{dt}|{fill_qty}|{price:.8f}".encode()).hexdigest()
+        _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
         result = strategy_run_ledger.record_fill(run_id, {
             "fill_id": fill_id, "order_id": order["order_id"], "code": order["code"],
             "side": order["side"], "quantity": fill_qty, "price": price, "fee": fee,
