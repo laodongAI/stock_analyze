@@ -659,3 +659,97 @@ def test_paper_run_compensation_removes_partial_instance_and_ledger_rows(monkeyp
     else:
         raise AssertionError("compensation must remove the isolated ledger account")
 
+
+
+def test_strategy_run_create_route_compensates_after_prepare_partial_write(monkeypatch):
+    """Route-level failure after universe/event writes must remove every run artifact."""
+    from stock_analysis import strategy_run_ledger, strategy_run_lifecycle
+
+    client, connection = _client(monkeypatch)
+    strategy_run_lifecycle.ensure_schema()
+    strategy_run_ledger.ensure_schema()
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_run_instance (
+            run_id TEXT PRIMARY KEY, combination_id TEXT NOT NULL,
+            combination_version INTEGER NOT NULL, account_id TEXT NOT NULL UNIQUE,
+            state TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL, selection_run_id TEXT NOT NULL DEFAULT ''
+        )""")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_run_account (
+            account_id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE,
+            initial_cash REAL NOT NULL, available_cash REAL NOT NULL,
+            frozen_cash REAL NOT NULL DEFAULT 0, realized_pnl REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL
+        )""")
+
+    run_id = "route-cleanup-run"
+    monkeypatch.setattr(repo, "get_version", lambda *_: {
+        "kind": "combination",
+        "snapshot": {"definition": {"account": {"initial_cash": 100000}}},
+    })
+    monkeypatch.setattr(repo, "list_validation_evidence", lambda *_: [{
+        "evidence_kind": "risk_review", "status": "valid",
+    }])
+
+    def create_partial_instance(*args, **kwargs):
+        connection.execute(
+            """INSERT INTO strategy_run_instance
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            (run_id, "route.cleanup.combo", 1, "route-cleanup-account",
+             "configured", "api-test", "2026-12-08T10:00:00",
+             "2026-12-08T10:00:00", "route-selection-run"),
+        )
+        connection.execute(
+            """INSERT INTO strategy_run_account
+               (account_id,run_id,initial_cash,available_cash,created_at)
+               VALUES(?,?,?,?,?)""",
+            ("route-cleanup-account", run_id, 100000, 100000,
+             "2026-12-08T10:00:00"),
+        )
+        connection.commit()
+        strategy_run_ledger.initialize_account(run_id, 100000, 8)
+        return {"run_id": run_id, "combination_id": "route.cleanup.combo",
+                "combination_version": 1, "state": "configured"}
+
+    monkeypatch.setattr(repo, "create_paper_run_instance", create_partial_instance)
+
+    def fail_after_partial_prepare(run_id_arg, actor="operator"):
+        connection.execute(
+            """INSERT INTO strategy_run_universe
+               VALUES(?,?,?,?,?)""",
+            (run_id_arg, "route-selection-run", "123001", 1,
+             "2026-12-08T10:00:00"),
+        )
+        connection.execute(
+            """INSERT INTO strategy_run_lifecycle_event
+               (run_id,to_state,actor,reason,payload_json,created_at)
+               VALUES(?,?,?,?,?,?)""",
+            (run_id_arg, "prepared", actor, "partial test write", "{}",
+             "2026-12-08T10:00:00"),
+        )
+        connection.commit()
+        raise RuntimeError("injected failure after universe write")
+
+    monkeypatch.setattr(strategy_run_lifecycle, "prepare_run", fail_after_partial_prepare)
+
+    response = client.post("/api/strategy/runs", json={
+        "combination_id": "route.cleanup.combo", "combination_version": 1,
+    })
+
+    assert response.status_code == 500
+    assert connection.execute(
+        "SELECT COUNT(*) FROM strategy_run_instance WHERE run_id=?", (run_id,)
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT COUNT(*) FROM strategy_run_account WHERE run_id=?", (run_id,)
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT COUNT(*) FROM strategy_run_universe WHERE run_id=?", (run_id,)
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT COUNT(*) FROM strategy_run_lifecycle_event WHERE run_id=?", (run_id,)
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT COUNT(*) FROM strategy_run_ledger_account WHERE run_id=?", (run_id,)
+    ).fetchone()[0] == 0
