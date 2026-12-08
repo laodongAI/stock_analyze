@@ -20,7 +20,7 @@ from stock_analysis.strategy_regression import run_intraday_regression
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
                                   fetch_bond_kline, fetch_bond_minute,
                                   fetch_index_daily, fetch_index_kline,
-                                  fetch_index_minute)
+                                  fetch_index_minute, resample_minute_from5)
 from stock_analysis.config import BOND_COST, BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
 from stock_analysis.data import fetch_stock_kline
 from stock_analysis.log import get_logger
