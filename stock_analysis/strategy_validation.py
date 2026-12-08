@@ -104,9 +104,13 @@ def run_risk_review(combination_id: str, version: int, actor: str = "operator") 
         })
         configured_risk = (risk_definition.get("risk_rules") or {}).get("max_trade_risk_ratio")
         if configured_risk is not None:
+            try:
+                risk_limit = float(configured_risk)
+            except (TypeError, ValueError):
+                risk_limit = 0.0
             checks.append({
                 "check": "sell_stop_loss_within_risk_asset",
-                "passed": _in_range(stop_loss_pct, 0.000001, float(configured_risk)),
+                "passed": _in_range(stop_loss_pct, 0.000001, risk_limit),
                 "value": stop_loss_pct, "max": configured_risk,
             })
     account = definition.get("account") or {}
