@@ -291,14 +291,18 @@ class Session:
             pos = Position(
                 code=str(row["code"]), trade_id=str(row["trade_id"]), quantity=int(row["quantity"]),
                 amount=float(row["amount"]), entry_fee=float(row["entry_fee"]),
+                total_entered=int(row.get("total_entered") or row["quantity"]),
+                total_entry_cost=float(row.get("total_entry_cost") or row["amount"]),
+                total_entry_fee=float(row.get("total_entry_fee") or row.get("entry_fee") or 0),
+                realized=float(row.get("realized") or 0), exit_fee=float(row.get("exit_fee") or 0),
+                exit_amount=float(row.get("exit_amount") or 0), exit_quantity=int(row.get("exit_quantity") or 0),
                 first_fill_at=row.get("first_fill_at"), signal_at=row.get("signal_at"),
                 stage_index=int(row.get("stage_index") or 0), peak_close=float(row.get("peak_close") or 0.0),
                 bars_held=int(row.get("bars_held") or 0), entry_reasons=list(row.get("entry_reasons") or []),
                 opened_day=row.get("opened_day") or "",
                 macd_first_exit_done=bool(row.get("macd_first_exit_done", False)),
                 macd_peak_after_first_exit=float(row.get("macd_peak_after_first_exit") or 0.0))
-            # 落库只保留当前持仓的成本；累计口径按当前持仓近似
-            pos.total_entered, pos.total_entry_cost, pos.total_entry_fee = pos.quantity, pos.amount, pos.entry_fee
+            pos.last_price = float(row.get("last_price") or 0)
             if pos.quantity > 0:
                 self.positions[pos.code] = pos
         lot = self.account.lot_size
