@@ -62,12 +62,12 @@ def audit_run_execution_state(run_id: str) -> dict[str, Any]:
     blockers: list[str] = []
     with store.connect() as conn:
         account = conn.execute(
-            """SELECT available_cash,frozen_cash FROM strategy_run_ledger_account
+            """SELECT initial_cash,available_cash,frozen_cash FROM strategy_run_ledger_account
                WHERE run_id=?""", (run_id,)
         ).fetchone()
         if not account:
             return {"run_id": run_id, "ready": False, "blockers": ["独立模拟账户不存在"]}
-        available, frozen = float(account[0]), float(account[1])
+        initial_cash, available, frozen = float(account[0]), float(account[1]), float(account[2])
         if not math.isfinite(available) or not math.isfinite(frozen) or available < -1e-6 or frozen < -1e-6:
             blockers.append("账户可用资金或冻结资金出现负数/非有限值")
         active = conn.execute(
@@ -104,6 +104,29 @@ def audit_run_execution_state(run_id: str) -> dict[str, Any]:
                 blockers.append(f"委托{order_id}已成交数量与成交明细不一致")
             if int(filled) < 0 or int(filled) > int(quantity):
                 blockers.append(f"委托{order_id}成交数量超出委托范围")
+        cash_flow = conn.execute(
+            """SELECT COALESCE(SUM(CASE WHEN side='BUY'
+                       THEN -(price*quantity+fee)
+                       ELSE price*quantity-fee END),0)
+               FROM strategy_run_ledger_fill WHERE run_id=?""", (run_id,)
+        ).fetchone()[0]
+        expected_cash = initial_cash + float(cash_flow)
+        if abs((available + frozen) - expected_cash) > max(0.02, abs(expected_cash) * 1e-6):
+            blockers.append(
+                f"现金余额与初始资金/成交现金流不一致（账面{available+frozen:.2f}，应为{expected_cash:.2f}）")
+        net_rows = conn.execute(
+            """SELECT code,SUM(CASE WHEN side='BUY' THEN quantity ELSE -quantity END)
+               FROM strategy_run_ledger_fill WHERE run_id=? GROUP BY code""", (run_id,)
+        ).fetchall()
+        for position_code, net_quantity in net_rows:
+            position = conn.execute(
+                "SELECT quantity FROM strategy_run_ledger_position WHERE run_id=? AND code=?",
+                (run_id, position_code)
+            ).fetchone()
+            actual_quantity = int(position[0]) if position else 0
+            if actual_quantity != int(net_quantity or 0):
+                blockers.append(
+                    f"{position_code}持仓数量与累计买卖成交明细不一致（账面{actual_quantity}，应为{int(net_quantity or 0)}）")
     return {"run_id": run_id, "ready": not blockers, "blockers": blockers,
             "available_cash": available, "frozen_cash": frozen,
             "expected_frozen_cash": round(expected_frozen, 2),
