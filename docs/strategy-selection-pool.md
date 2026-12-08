@@ -200,3 +200,16 @@
 策略闭环驾驶舱增加“四策略组合运行实例”面板，展示 run_id、组合版本、选债快照、固定10只标的、独立账本状态和执行连接状态，并提供准备、申请启动、停止操作。申请启动若被阻断，会展示安全提示，不会伪装成已启动。
 
 **当前限制：** 本阶段完成的是运行实例生命周期审计、固定标的清单冻结和 fail-closed 启动门禁，不是自动模拟交易执行器。独立行情订阅、交易时钟、可执行Bar撮合、买入风险门禁的撮合前强制调用、完整暂停/恢复和异常恢复仍未完成；`execution_connected` 必须保持 `false`。 
+
+
+## 组合运行实例：独立账户初始化与行情新鲜度诊断
+
+运行实例执行准备阶段现在会从该实例不可变的 `strategy_run_account.initial_cash` 初始化 `strategy_run_ledger_account`，不读取旧账本的可变可用资金。重复准备使用 INSERT OR IGNORE，不会重置已存在的资金、成交或盈亏。终态 stopped 在任何标的清单或账本写入前被拒绝。
+
+新增只读行情适配器 `stock_analysis.strategy_run_market`：只查询该 run_id 冻结的10只代码；实时行情从 `market_tick` 取每只债券最新tick，分钟线从本地 `minute_bar(asset='bond', period='5m')` 读取有限窗口。默认tick新鲜度阈值90秒、5分钟Bar阈值420秒；缺失、过期或未来时间戳均标记不可用于新信号。行情接口只提供诊断，不启动策略、不产生委托。
+
+新增接口：
+- `GET /api/strategy/runs/{run_id}/market`：固定池行情新鲜度与有界5分钟历史。
+- `GET /api/strategy/runs/{run_id}/ledger`：独立账户、持仓、委托和事件概览。
+
+策略闭环驾驶舱增加“检查固定池行情”只读动作。当前仍保持 `execution_connected=false`；尚未实现实时订阅循环、信号调度、Bar撮合和风险门禁强制执行，因此不能把行情新鲜度通过等同于运行实例可交易。
