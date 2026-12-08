@@ -356,6 +356,9 @@ def test_combination_selection_pool_routes_persist_independent_ten_bond_snapshot
     assert any("未进入前10名" in reason
                for item in pool.json()["current"]["excluded_items"]
                for reason in item["reasons"])
+    assert any("成交额低于策略下限" in reason
+               for item in pool.json()["current"]["excluded_items"]
+               for reason in item["reasons"])
     assert pool.json()["current"]["market_state"] == "not_checked"
     assert len(pool.json()["changes"]) == 10
     review = client.get(
