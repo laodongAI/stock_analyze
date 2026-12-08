@@ -220,6 +220,39 @@ def strategy_run_market_30m(run_id: str):
         return err("组合运行实例30分钟K线读取失败", 500)
 
 
+@bp.post("/api/strategy/runs/{run_id}/signals/scan")
+def strategy_run_signals_scan(run_id: str, body: dict = Body(default={})):
+    """对运行实例固定10只标的执行一次收盘后信号扫描；只生成幂等信号，不下单。"""
+    try:
+        from stock_analysis import strategy_run_signals
+        return {"ok": True, **strategy_run_signals.scan_run(
+            run_id, bars_limit=int((body or {}).get("bars_limit") or 600))}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例信号扫描失败")
+        return err("组合运行实例信号扫描失败", 500)
+
+
+@bp.get("/api/strategy/runs/{run_id}/signals")
+def strategy_run_signals_list(run_id: str, limit: int = Query(default=200, ge=1, le=1000),
+                              status: str | None = Query(default=None)):
+    """读取该运行实例的信号记录。"""
+    try:
+        from stock_analysis import strategy_run_lifecycle, strategy_run_signals
+        strategy_run_lifecycle.get_run(run_id)
+        return {"ok": True, "run_id": run_id,
+                "items": strategy_run_signals.list_signals(run_id, limit=limit, status=status),
+                "paper_only": True}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except Exception:
+        log.exception("组合运行实例信号列表读取失败")
+        return err("组合运行实例信号列表读取失败", 500)
+
+
 @bp.get("/api/strategy/runs/{run_id}/ledger")
 def strategy_run_ledger_detail(run_id: str):
     """读取run_id独立模拟账户、持仓、委托和成交概览。"""
