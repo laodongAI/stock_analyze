@@ -244,3 +244,29 @@ def test_atomic_buy_fill_risk_recheck_rejects_drawdown_and_rolls_back(monkeypatc
     ).fetchone()
     assert account == (80000.0, 10000.0)
     conn.close()
+
+
+
+def test_restart_audit_matches_frozen_cash_to_active_buy_orders(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    conn.execute("""CREATE TABLE strategy_run_ledger_account(
+        run_id TEXT PRIMARY KEY,available_cash REAL,frozen_cash REAL)""")
+    conn.execute("""CREATE TABLE strategy_run_ledger_order(
+        run_id TEXT,order_id TEXT,quantity INTEGER,filled INTEGER,side TEXT,
+        payload_json TEXT,status TEXT)""")
+    conn.execute("""CREATE TABLE strategy_run_ledger_fill(
+        run_id TEXT,order_id TEXT,quantity INTEGER)""")
+    conn.execute("INSERT INTO strategy_run_ledger_account VALUES('r',9000,1000)")
+    conn.execute("""INSERT INTO strategy_run_ledger_order
+        VALUES('r','o',100,0,'BUY','{"reserved_cash":1000}','pending')""")
+    conn.commit()
+    monkeypatch.setattr(execution, "ensure_schema", lambda: None)
+    monkeypatch.setattr(execution.store, "connect", lambda: conn)
+    audit = execution.audit_run_execution_state("r")
+    assert audit["ready"] is True
+    conn.execute("UPDATE strategy_run_ledger_account SET frozen_cash=900")
+    conn.commit()
+    audit = execution.audit_run_execution_state("r")
+    assert audit["ready"] is False
+    assert any("冻结资金" in reason for reason in audit["blockers"])
+    conn.close()
