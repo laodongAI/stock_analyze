@@ -197,6 +197,10 @@ def audit_market_data(run_id: str, *, now: datetime | None = None) -> dict[str, 
                     reasons.append(volume_meta.get("reason") or "成交量元数据不可信")
             if quote_error:
                 reasons.append(quote_error)
+            elif not quote or str(quote.get("trading_status") or "").strip().lower() not in (
+                "normal", "trading", "active", "continuous", "正常", "正常交易", "复牌"
+            ):
+                reasons.append("缺少交易所实时正常交易状态，不能排除停牌/临停")
             if not previous_close or previous_close[0] is None:
                 reasons.append("缺少最近日线收盘价参考")
             items.append({
@@ -204,6 +208,8 @@ def audit_market_data(run_id: str, *, now: datetime | None = None) -> dict[str, 
                 "bar_volume_metadata": volume_meta,
                 "quote_at": quote.get("timestamp") if quote else None,
                 "quote_age_seconds": quote.get("age_seconds") if quote else None,
+                "trading_status": quote.get("trading_status") if quote else None,
+                "market_phase": quote.get("market_phase") if quote else None,
                 "previous_daily_close": float(previous_close[0]) if previous_close and previous_close[0] is not None else None,
                 "previous_daily_date": previous_close[1] if previous_close else None,
                 "reasons": sorted(set(reasons)), "market_data_ready": not reasons,
@@ -269,8 +275,8 @@ def _risk_policy(run: dict[str, Any], compiled) -> dict[str, float]:
 
 def _latest_quote(conn, code: str, now: datetime, max_age: float):
     row = conn.execute(
-        """SELECT ts,price,amount,volume FROM market_tick
-           WHERE code=? ORDER BY ts DESC LIMIT 1""", (code,)
+        """SELECT ts,price,amount,volume,trading_status,market_phase,best_bid,best_ask
+           FROM market_tick WHERE code=? ORDER BY ts DESC LIMIT 1""", (code,)
     ).fetchone()
     if not row:
         return None, "实时行情缺失"
@@ -292,7 +298,9 @@ def _latest_quote(conn, code: str, now: datetime, max_age: float):
             or not math.isfinite(tick_volume) or tick_volume <= 0):
         return None, "实时行情价格/成交额/成交量异常，可能无有效交易或停牌"
     return {"timestamp": str(row[0]), "price": price, "amount": amount,
-            "volume": tick_volume, "age_seconds": age}, None
+            "volume": tick_volume, "trading_status": row[4],
+            "market_phase": row[5], "best_bid": row[6], "best_ask": row[7],
+            "age_seconds": age}, None
 
 
 def _event_blockers(conn, code: str, now: datetime) -> list[str]:
