@@ -495,6 +495,10 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
     """
     import uuid
     ensure_schema()
+    # Four-part combinations must pin a real, complete selection-pool snapshot.
+    # Import lazily to keep the domain repository independent during module loading.
+    from . import strategy_selection
+    strategy_selection.ensure_schema()
     combination_id = _validate_id(combination_id)
     cash = float(initial_cash)
     if not (1000 <= cash <= 100_000_000):
@@ -512,10 +516,14 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
             created_by TEXT NOT NULL,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
+            selection_run_id TEXT NOT NULL DEFAULT '',
             FOREIGN KEY(combination_id,combination_version)
               REFERENCES strategy_definition_version(strategy_id,version)
         )
     """)
+    run_columns = {item[1] for item in conn.execute("PRAGMA table_info(strategy_run_instance)")}
+    if "selection_run_id" not in run_columns:
+        conn.execute("ALTER TABLE strategy_run_instance ADD COLUMN selection_run_id TEXT NOT NULL DEFAULT ''")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS strategy_run_account (
             account_id TEXT PRIMARY KEY,
@@ -544,6 +552,7 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
         snapshot = json.loads(row[1])
         definition = snapshot.get("definition") or {}
         four_part = bool(definition.get("refs"))
+        selection_run_id = ""
         if four_part:
             refs = [
                 (item.get("strategy_id"), item.get("version"), kind)
@@ -551,6 +560,30 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
             ]
             if {item[2] for item in refs} != {"selection", "buy", "sell", "risk"}:
                 raise ValueError("四类策略引用不完整，禁止创建模拟运行实例")
+            selection_ref = definition["refs"]["selection"]
+            selection_row = conn.execute(
+                """SELECT run_id,selection_strategy_id,selection_version,selected_count,state
+                   FROM strategy_combo_selection_run
+                   WHERE combination_id=? AND combination_version=?
+                   ORDER BY created_at DESC LIMIT 1""",
+                (combination_id, int(combination_version)),
+            ).fetchone()
+            if not selection_row:
+                raise ValueError("组合尚无选债池快照，禁止创建模拟运行实例")
+            if (selection_row[1] != selection_ref.get("strategy_id")
+                    or int(selection_row[2]) != int(selection_ref.get("version") or 0)):
+                raise ValueError("最新选债池快照与组合绑定的选债策略版本不一致")
+            if selection_row[3] != 10 or selection_row[4] != "ready":
+                raise ValueError("最新选债池未达到10只有效标的，禁止创建模拟运行实例")
+            selected_rows = conn.execute(
+                """SELECT COUNT(*),COUNT(DISTINCT code),SUM(CASE WHEN TRIM(code)='' THEN 1 ELSE 0 END)
+                   FROM strategy_combo_selection_item WHERE run_id=? AND selected=1""",
+                (selection_row[0],),
+            ).fetchone()
+            if (not selected_rows or int(selected_rows[0] or 0) != 10
+                    or int(selected_rows[1] or 0) != 10 or int(selected_rows[2] or 0) != 0):
+                raise ValueError("选债池快照中的入选标的数量或代码完整性异常，禁止创建模拟运行实例")
+            selection_run_id = str(selection_row[0])
         else:
             refs = (
                 (definition.get("selection_strategy_id"), definition.get("selection_version"), "selection"),
@@ -576,10 +609,10 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
         run_id, account_id = uuid.uuid4().hex, uuid.uuid4().hex
         conn.execute(
             """INSERT INTO strategy_run_instance
-               (run_id,combination_id,combination_version,account_id,state,created_by,created_at,updated_at)
-               VALUES(?,?,?,?,?,?,?,?)""",
+               (run_id,combination_id,combination_version,account_id,state,created_by,created_at,updated_at,selection_run_id)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
             (run_id, combination_id, int(combination_version), account_id,
-             "configured", str(created_by).strip(), now, now),
+             "configured", str(created_by).strip(), now, now, selection_run_id),
         )
         conn.execute(
             """INSERT INTO strategy_run_account
@@ -593,6 +626,7 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
         raise
     return {"run_id": run_id, "combination_id": combination_id,
             "combination_version": int(combination_version), "account_id": account_id,
+            "selection_run_id": selection_run_id,
             "state": "configured", "initial_cash": cash,
             "execution_connected": False, "created_by": str(created_by).strip(),
             "created_at": now}
@@ -606,15 +640,18 @@ def list_paper_run_instances(combination_id: str | None = None) -> list[dict[str
         run_id TEXT PRIMARY KEY, combination_id TEXT NOT NULL,
         combination_version INTEGER NOT NULL, account_id TEXT NOT NULL UNIQUE,
         state TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL)""")
+        updated_at TEXT NOT NULL, selection_run_id TEXT NOT NULL DEFAULT '')""")
     conn.execute("""CREATE TABLE IF NOT EXISTS strategy_run_account (
         account_id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE,
         initial_cash REAL NOT NULL, available_cash REAL NOT NULL,
         frozen_cash REAL NOT NULL DEFAULT 0, realized_pnl REAL NOT NULL DEFAULT 0,
         status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL)""")
+    run_columns = {item[1] for item in conn.execute("PRAGMA table_info(strategy_run_instance)")}
+    if "selection_run_id" not in run_columns:
+        conn.execute("ALTER TABLE strategy_run_instance ADD COLUMN selection_run_id TEXT NOT NULL DEFAULT ''")
     sql = """SELECT r.run_id,r.combination_id,r.combination_version,r.account_id,
                     r.state,r.created_by,r.created_at,a.initial_cash,a.available_cash,
-                    a.realized_pnl,a.status
+                    a.realized_pnl,a.status,r.selection_run_id
              FROM strategy_run_instance r JOIN strategy_run_account a ON a.run_id=r.run_id"""
     args: tuple = ()
     if combination_id:
@@ -623,7 +660,8 @@ def list_paper_run_instances(combination_id: str | None = None) -> list[dict[str
     sql += " ORDER BY r.created_at DESC"
     rows = conn.execute(sql, args).fetchall()
     keys = ("run_id","combination_id","combination_version","account_id","state",
-            "created_by","created_at","initial_cash","available_cash","realized_pnl","account_status")
+            "created_by","created_at","initial_cash","available_cash","realized_pnl","account_status",
+            "selection_run_id")
     return [dict(zip(keys, row)) | {"execution_connected": False} for row in rows]
 
 
