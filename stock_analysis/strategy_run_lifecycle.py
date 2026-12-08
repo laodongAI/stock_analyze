@@ -152,6 +152,13 @@ def prepare_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
         ).fetchone()
         if existing and (existing[0] != run["selection_run_id"] or int(existing[1]) != 10):
             raise ValueError("运行实例已有不一致的固定标的清单，禁止覆盖")
+        if existing:
+            existing_codes = [str(row[0]).strip() for row in conn.execute(
+                "SELECT code FROM strategy_run_universe WHERE run_id=? ORDER BY ordinal",
+                (run_id,),
+            ).fetchall()]
+            if existing_codes != codes:
+                raise ValueError("运行实例已有固定标的清单与当前选债快照不一致，禁止继续")
         if not existing:
             now = _now()
             conn.executemany(
