@@ -39,11 +39,13 @@ def run_variant(
     slow: int = 26,
     signal: int = 9,
     position_pct: float = 100,
+    start_at: str | None = None,
 ) -> dict[str, Any]:
     required = {"datetime", "open", "high", "low", "close", "volume"}
     if not required.issubset(frame.columns):
         raise ValueError("分钟线缺少必要字段")
     df = frame.copy().reset_index(drop=True)
+    df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
     for col in ("open", "high", "low", "close", "volume"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df = df.dropna(subset=["datetime", "open", "close", "volume"]).reset_index(drop=True)
@@ -66,6 +68,7 @@ def run_variant(
     pending: str | None = None
     pending_signal_at: str | None = None
     skipped_entries = 0
+    trade_start = pd.Timestamp(start_at) if start_at else None
 
     def buy_fill(i: int) -> None:
         nonlocal cash, qty, entry_cost, entry
@@ -109,11 +112,14 @@ def run_variant(
         pending = None
         pending_signal_at = None
 
+        current_time = pd.Timestamp(df.at[i, "datetime"])
+        active_window = trade_start is None or current_time >= trade_start
         mark_equity = cash + qty * float(df.at[i, "close"])
-        equity.append({"time": str(df.at[i, "datetime"]), "equity": round(mark_equity, 2)})
+        if active_window:
+            equity.append({"time": str(df.at[i, "datetime"]), "equity": round(mark_equity, 2)})
 
         # 最后一根没有下一根开盘价，禁止在同一根收盘价假成交。
-        if i >= len(df) - 1:
+        if i >= len(df) - 1 or not active_window:
             continue
         if qty == 0:
             if bool(ind.at[i, "golden"]):
@@ -172,16 +178,25 @@ def run_macd_crossover(
     slow: int = 26,
     signal: int = 9,
     position_pct: float = 100,
+    start_at: str | None = None,
 ) -> dict[str, Any]:
     if fast < 2 or slow <= fast or signal < 2:
         raise ValueError("MACD参数必须满足 fast>=2、slow>fast、signal>=2")
     results = [run_variant(frame, variant=v, initial_cash=initial_cash, fast=fast,
-                           slow=slow, signal=signal, position_pct=position_pct)
+                           slow=slow, signal=signal, position_pct=position_pct,
+                           start_at=start_at)
                for v in VARIANTS]
+    evaluation = frame.copy()
+    evaluation["datetime"] = pd.to_datetime(evaluation["datetime"], errors="coerce")
+    if start_at:
+        evaluation = evaluation[evaluation["datetime"] >= pd.Timestamp(start_at)]
+    if evaluation.empty:
+        raise ValueError("指定开始日期之后没有可回测K线")
     return {
         "ok": True, "code": str(code), "name": str(name), "period": str(period),
-        "bars": int(len(frame)), "data_start": str(frame.iloc[0]["datetime"]),
-        "data_end": str(frame.iloc[-1]["datetime"]),
+        "bars": int(len(evaluation)), "warmup_bars": int(len(frame) - len(evaluation)),
+        "data_start": str(evaluation.iloc[0]["datetime"]),
+        "data_end": str(evaluation.iloc[-1]["datetime"]),
         "parameters": {"fast": fast, "slow": slow, "signal": signal,
                        "position_pct": position_pct},
         "execution": {"signal": "bar_close", "fill": "next_bar_open",
