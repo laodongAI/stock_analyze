@@ -25,6 +25,10 @@ type PaperEvent = {
   signal_score?: number; payload?: any;
 };
 const router = useRouter();
+function openReplayKline(code: string) {
+  if (!/^\d{6}$/.test(String(code || ""))) return;
+  void router.push({ path: "/detail", query: { code: String(code), source: "paper-live-replay" } });
+}
 const engine = ref<any>(null);
 const positions = ref<PaperPosition[]>([]);
 const orders = ref<PaperOrder[]>([]);
@@ -540,7 +544,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         </div>
         <div class="hint">{{ watchlistReview.note }}</div>
         <el-table :data="watchlistReview.candidates || []" size="small" max-height="280">
-          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column label="代码" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column label="筛选结果" width="80"><template #default="{ row }">{{ row.selected ? "入选" : "落选" }}</template></el-table-column>
           <el-table-column label="评分" width="75" align="right"><template #default="{ row }">{{ fmt(row.score) }}</template></el-table-column>
           <el-table-column label="15分钟" width="90" align="right"><template #default="{ row }">{{ row.return_15m_pct == null ? "-" : fmt(row.return_15m_pct) + "%" }}</template></el-table-column>
