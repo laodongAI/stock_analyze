@@ -40,6 +40,19 @@ def _cross(close: pd.Series) -> pd.DataFrame:
     return m
 
 
+def _complete_higher_bars(primary: pd.DataFrame, higher: pd.DataFrame, base_bars: int = 6) -> pd.DataFrame:
+    """只保留由完整5分钟基础Bar组成的30分钟Bar，避免缺行情造成伪完整趋势。"""
+    if primary is None or primary.empty or higher is None or higher.empty:
+        return higher.iloc[0:0].copy() if higher is not None else pd.DataFrame()
+    dt = pd.to_datetime(primary["datetime"], errors="coerce").dropna()
+    bucket = (dt - pd.Timedelta(seconds=1)).dt.floor("30min") + pd.Timedelta(minutes=30)
+    counts = bucket.value_counts()
+    complete = set(counts[counts >= int(base_bars)].index)
+    out = higher.copy()
+    out["datetime"] = pd.to_datetime(out["datetime"], errors="coerce")
+    return out[out.datetime.isin(complete)].sort_values("datetime").reset_index(drop=True)
+
+
 def _trend_context(primary: pd.DataFrame, higher: pd.DataFrame) -> pd.DataFrame:
     """30m bar仅在其结束后可见，按可用时间向5m bar close做asof映射。"""
     h = higher.copy()
