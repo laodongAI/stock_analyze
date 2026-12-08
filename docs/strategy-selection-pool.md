@@ -180,3 +180,23 @@
 - 新增 `strategy_combo_exit_runtime.evaluate_and_queue_macd_exit`，从指定run_id读取持仓，调用同一MACD/KDJ退出状态机，并向该run_id独立账本提交模拟SELL委托。委托携带策略参数快照和指标证据，明确 `paper_only=true`。
 
 当前该模块已能生成 run_id 隔离的模拟卖出委托并记账已成交回报，但尚未接入行情订阅、交易时钟、可执行Bar撮合器和组合运行生命周期控制；不能把“委托已排队”解释为已成交或可自动运行。
+
+
+## 组合运行实例生命周期与固定标的清单
+
+新增 `stock_analysis.strategy_run_lifecycle`，以 `run_id` 管理组合运行实例状态事件和固定标的清单：
+
+- `configured -> prepared`：校验运行实例固定的 `selection_run_id`，从该快照读取恰好10只不同、非空的入选代码，并持久化到 `strategy_run_universe`。之后即使选债源快照被其他流程更新，运行实例清单也不会变化。
+- `prepared -> blocked`：申请启动时重新编译组合并执行门禁。当前编译器仍返回 `execution_ready=false`，服务会记录阻塞原因并保持 `execution_connected=false`，不会创建委托或启动旧版全局引擎。
+- `configured/prepared/blocked -> stopped`：停止操作写入不可变生命周期事件；停止状态为终态。
+- 每次状态变化记录操作者、原因、前后状态、时间及结构化证据。
+
+新增 API：
+- `GET /api/strategy/runs`、`GET /api/strategy/runs/{run_id}`
+- `POST /api/strategy/runs/{run_id}/prepare`
+- `POST /api/strategy/runs/{run_id}/start`
+- `POST /api/strategy/runs/{run_id}/stop`
+
+策略闭环驾驶舱增加“四策略组合运行实例”面板，展示 run_id、组合版本、选债快照、固定10只标的、独立账本状态和执行连接状态，并提供准备、申请启动、停止操作。申请启动若被阻断，会展示安全提示，不会伪装成已启动。
+
+**当前限制：** 本阶段完成的是运行实例生命周期审计、固定标的清单冻结和 fail-closed 启动门禁，不是自动模拟交易执行器。独立行情订阅、交易时钟、可执行Bar撮合、买入风险门禁的撮合前强制调用、完整暂停/恢复和异常恢复仍未完成；`execution_connected` 必须保持 `false`。 
