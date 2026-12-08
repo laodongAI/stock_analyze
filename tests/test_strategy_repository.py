@@ -385,6 +385,40 @@ def test_four_part_combination_version_append_is_immutable(memory_store):
     assert second["snapshot"]["parent_version"] == 1
 
 
+
+def test_four_part_adapter_rejects_unmapped_custom_rule_definitions(memory_store):
+    from stock_analysis import strategy_combo_adapter
+    from stock_analysis.strategy_domain import StrategyKind
+
+    kinds = {
+        "selection": StrategyKind.SELECTION, "buy": StrategyKind.BUY,
+        "sell": StrategyKind.SELL, "risk": StrategyKind.RISK,
+    }
+    refs = {}
+    for key, kind in kinds.items():
+        strategy_id = "adapter." + key
+        repo.create_version(
+            StrategyVersion(strategy_id=strategy_id, version=1, kind=kind,
+                            lifecycle=StrategyLifecycle.BACKTEST_VALIDATED,
+                            definition={"custom_rule_payload": {"enabled": True}}),
+            key, actor="tester",
+        )
+        refs[key] = {"strategy_id": strategy_id, "version": 1}
+    repo.create_four_part_combination_version(
+        "combo.adapter", "适配器测试", "", 1, refs,
+        {"initial_cash": 100000, "max_single_position_pct": 15,
+         "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+         "max_drawdown_pct": 8}, actor="tester",
+    )
+    # Isolate the compiler contract: the lifecycle was advanced by the repository's
+    # separately tested evidence workflow; this test focuses on lossless mapping.
+    memory_store.execute(
+        "UPDATE strategy_definition_version SET lifecycle=? WHERE strategy_id=? AND version=1",
+        (StrategyLifecycle.PAPER_VALIDATING.value, "combo.adapter"),
+    )
+    with pytest.raises(ValueError, match="仅支持同一旧策略集迁移生成"):
+        strategy_combo_adapter.compile_four_part_combination("combo.adapter", 1)
+
 def test_four_part_paper_run_requires_all_four_validated_assets(memory_store):
     kinds = {
         "selection": StrategyKind.SELECTION, "buy": StrategyKind.BUY,
