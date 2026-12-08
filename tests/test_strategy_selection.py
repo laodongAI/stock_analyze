@@ -13,6 +13,12 @@ from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, Stra
 @pytest.fixture
 def memory_store(monkeypatch):
     conn = sqlite3.connect(":memory:")
+    conn.execute("""
+        CREATE TABLE daily_bar (
+            asset TEXT NOT NULL, code TEXT NOT NULL, date TEXT NOT NULL,
+            close REAL, high REAL, low REAL, volume REAL
+        )
+    """)
     monkeypatch.setattr(repo.store, "connect", lambda: conn)
     yield conn
     conn.close()
