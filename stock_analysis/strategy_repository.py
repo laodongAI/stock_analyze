@@ -396,14 +396,24 @@ def create_selection_and_combination_version_atomic(
             (combination_id, combo_version.version, combo_version.lifecycle.value,
              actor.strip(), reason, "{}", now),
         )
+        selection_result = {
+            "strategy_id": selection_id, "version": selection_version.version,
+            "kind": StrategyKind.SELECTION.value, "lifecycle": selection_version.lifecycle.value,
+            "snapshot": selection_version.snapshot(), "digest": selection_version.digest,
+            "created_at": now,
+        }
+        combination_result = {
+            "strategy_id": combination_id, "version": combo_version.version,
+            "kind": StrategyKind.COMBINATION.value, "lifecycle": combo_version.lifecycle.value,
+            "snapshot": combo_version.snapshot(), "digest": combo_version.digest,
+            "created_at": now,
+        }
         conn.commit()
     except Exception:
         conn.rollback()
         raise
-    return {
-        "selection": get_version(selection_id, selection_version.version),
-        "combination": get_version(combination_id, combo_version.version),
-    }
+    return {"selection": selection_result, "combination": combination_result}
+
 
 def get_version(strategy_id: str, version: int | None = None) -> dict[str, Any] | None:
     ensure_schema()
