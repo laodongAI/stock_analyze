@@ -184,6 +184,10 @@ onMounted(refresh);
         <div>可用资金：{{ Number(ledgerRows[run.run_id].account?.available_cash || 0).toFixed(2) }}
           ｜冻结资金：{{ Number(ledgerRows[run.run_id].account?.frozen_cash || 0).toFixed(2) }}
           ｜已实现盈亏：{{ Number(ledgerRows[run.run_id].account?.realized_pnl || 0).toFixed(2) }}</div>
+        <el-alert :type="ledgerRows[run.run_id].recovery_audit?.ready ? 'success' : 'error'" :closable="false"
+          :title="ledgerRows[run.run_id].recovery_audit?.ready
+            ? '账本重启一致性检查通过：冻结资金与未完成买单预留匹配'
+            : '账本一致性异常，已禁止撮合：' + (ledgerRows[run.run_id].recovery_audit?.blockers || ['尚未取得检查结果']).join('；')" />
         <el-table :data="ledgerRows[run.run_id].orders || []" size="small" max-height="240" empty-text="暂无模拟委托">
           <el-table-column prop="code" label="转债" width="90" />
           <el-table-column prop="side" label="方向" width="65" />
