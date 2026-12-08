@@ -359,3 +359,83 @@ def test_combination_selection_pool_routes_persist_independent_ten_bond_snapshot
     assert review.status_code == 200
     assert len(review.json()["candidates"]) == 12
     assert review.json()["market_state"] == "not_checked"
+
+def _create_four_part_combo_for_atomic_test(client, prefix: str):
+    refs = {}
+    for kind in ("selection", "buy", "sell", "risk"):
+        response = client.post("/api/strategy/assets", json={
+            "strategy_id": f"{prefix}.{kind}", "kind": kind, "name": f"{kind}策略",
+            "definition": {"target_count": 10} if kind == "selection" else {"enabled": True},
+            "reason": "atomic fixture",
+        })
+        assert response.status_code == 200
+        refs[kind] = {"strategy_id": f"{prefix}.{kind}", "version": 1}
+    created = client.post("/api/strategy/combinations", json={
+        "strategy_id": f"{prefix}.combo", "name": "原子事务测试组合",
+        "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+                    "max_drawdown_pct": 8},
+        "reason": "atomic fixture",
+    })
+    assert created.status_code == 200
+    return refs
+
+
+def test_atomic_selection_binding_creates_both_versions_and_pins_exact_version(monkeypatch):
+    client, _ = _client(monkeypatch)
+    refs = _create_four_part_combo_for_atomic_test(client, "atomic.success")
+    refs = {**refs, "selection": {"strategy_id": "atomic.success.selection", "version": 2}}
+    response = client.post("/api/strategy/combinations/atomic.success.combo/versions/with-selection", json={
+        "parent_version": 1, "name": "原子事务测试组合", "description": "",
+        "refs": refs,
+        "account": {"initial_cash": 120000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+                    "max_drawdown_pct": 8},
+        "actor": "api-test", "reason": "更新选债规则",
+        "selection": {
+            "strategy_id": "atomic.success.selection", "name": "选债策略",
+            "definition": {"target_count": 10, "filters": {"min_amount": 20000000}},
+            "parameters": {"min_amount": 20000000}, "expected_parent_version": 1,
+        },
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["transactional"] is True
+    assert payload["selection"]["version"] == 2
+    assert payload["combination"]["version"] == 2
+    definition = payload["combination"]["snapshot"]["definition"]
+    assert definition["refs"]["selection"] == {
+        "strategy_id": "atomic.success.selection", "version": 2,
+    }
+    assert repo.get_version("atomic.success.selection")["version"] == 2
+    assert repo.get_version("atomic.success.combo")["version"] == 2
+
+
+def test_atomic_selection_binding_rolls_back_selection_when_combination_insert_fails(monkeypatch):
+    client, _ = _client(monkeypatch)
+    refs = _create_four_part_combo_for_atomic_test(client, "atomic.rollback")
+    refs = {
+        **refs,
+        "selection": {"strategy_id": "atomic.rollback.selection", "version": 2},
+        "buy": {"strategy_id": "atomic.rollback.missing-buy", "version": 1},
+    }
+    response = client.post("/api/strategy/combinations/atomic.rollback.combo/versions/with-selection", json={
+        "parent_version": 1, "name": "原子事务测试组合", "description": "",
+        "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+                    "max_drawdown_pct": 8},
+        "actor": "api-test", "reason": "故意触发组合引用校验失败",
+        "selection": {
+            "strategy_id": "atomic.rollback.selection", "name": "选债策略",
+            "definition": {"target_count": 10}, "parameters": {},
+            "expected_parent_version": 1,
+        },
+    })
+    assert response.status_code == 400
+    assert "不存在" in response.json()["error"]
+    assert repo.get_version("atomic.rollback.selection")["version"] == 1
+    assert repo.get_version("atomic.rollback.combo")["version"] == 1
+    assert repo.list_versions("atomic.rollback.selection") == [repo.get_version("atomic.rollback.selection")]
+
