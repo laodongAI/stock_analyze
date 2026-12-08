@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from . import store, strategy_repository, strategy_run_ledger, strategy_combo_adapter
+from . import store, strategy_run_ledger, strategy_combo_adapter
 
 _ALLOWED = {
     "configured": {"prepared", "stopped", "blocked"},
@@ -128,6 +128,15 @@ def prepare_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
                  for i, code in enumerate(codes)],
             )
         conn.commit()
+    # Initialize the isolated run ledger from the run's immutable initial-cash allocation.
+    # Never borrow the mutable legacy paper account balance.
+    with store.connect() as conn:
+        account = conn.execute(
+            "SELECT initial_cash FROM strategy_run_account WHERE run_id=?", (run_id,)
+        ).fetchone()
+    if not account:
+        raise ValueError("运行实例缺少初始资金配置，不能初始化独立账本")
+    strategy_run_ledger.initialize_account(run_id, float(account[0]), max_drawdown_pct=8)
     if run["state"] in {"configured", "blocked"}:
         run = _transition(run_id, "prepared", actor, "重新校验并固定10只选债标的清单",
                           {"selection_run_id": run["selection_run_id"], "codes": codes})
@@ -193,12 +202,17 @@ def get_run(run_id: str) -> dict[str, Any]:
                FROM strategy_run_lifecycle_event WHERE run_id=? ORDER BY event_id""",
             (str(run_id),),
         ).fetchall()
+    try:
+        strategy_run_ledger.get_account(run_id)
+        ledger_ready = True
+    except ValueError:
+        ledger_ready = False
     return run | {
         "universe": get_universe(run_id),
         "events": [{"from_state": r[0], "to_state": r[1], "actor": r[2],
                     "reason": r[3], "payload": json.loads(r[4] or "{}"),
                     "created_at": r[5]} for r in events],
-        "ledger_ready": True,
+        "ledger_ready": ledger_ready,
         "execution_connected": False,
         "paper_only": True,
     }
