@@ -550,19 +550,43 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
             "note": "人工触发的单轮模拟撮合；没有后台循环或券商连接。"}
 
 
+def _release_reserved_cash(conn, run_id: str, quantity: int, filled: int,
+                         payload: dict[str, Any]) -> float:
+    """Release the unfilled BUY reservation while holding the caller's write transaction."""
+    reserved_total = float(payload.get("reserved_cash") or 0)
+    if quantity <= 0 or reserved_total <= 0:
+        payload["reserved_cash_remaining"] = 0.0
+        return 0.0
+    remaining = max(0.0, reserved_total * max(0, quantity - filled) / quantity)
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id=?",
+        (run_id,)).fetchone()
+    if not account:
+        raise ValueError("运行实例的独立模拟账户不存在")
+    release = min(remaining, float(account[1]))
+    conn.execute(
+        """UPDATE strategy_run_ledger_account SET available_cash=available_cash+?,
+           frozen_cash=frozen_cash-?,updated_at=? WHERE run_id=?""",
+        (release, release, _now().isoformat(), run_id))
+    payload["reserved_cash_remaining"] = 0.0
+    return release
+
+
 def cancel_order(run_id: str, order_id: str, reason: str = "operator_cancel") -> dict[str, Any]:
     ensure_schema()
     with store.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            """SELECT status,code,payload_json FROM strategy_run_ledger_order
+            """SELECT status,code,payload_json,quantity,filled FROM strategy_run_ledger_order
                WHERE run_id=? AND order_id=?""", (run_id, order_id)).fetchone()
         if not row:
             raise KeyError("委托不存在")
         if row[0] not in ACTIVE_ORDER_STATES:
             raise ValueError("只有未完成委托允许撤单")
         payload = json.loads(row[2] or "{}")
+        released = _release_reserved_cash(conn, run_id, int(row[3]), int(row[4]), payload) if row[1] and payload.get("reserved_cash") else 0.0
         payload["cancel_reason"] = str(reason)
+        payload["released_cash"] = released
         conn.execute(
             """UPDATE strategy_run_ledger_order SET status='cancelled',updated_at=?,
                payload_json=? WHERE run_id=? AND order_id=?""",
