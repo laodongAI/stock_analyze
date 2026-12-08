@@ -572,6 +572,9 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
         new_filled = int(order_row[4]) + quantity
         order_status = "filled" if new_filled >= int(order_row[3]) else "partially_filled"
         order_payload["last_fill_id"] = fill_id
+        # Commit the consumed Bar cursor atomically with the fill so a restart
+        # cannot reuse the same Bar's volume for another partial fill.
+        order_payload["last_processed_bar"] = now
         conn.execute(
             """UPDATE strategy_run_ledger_order SET filled=?,status=?,updated_at=?,payload_json=?
                WHERE run_id=? AND order_id=?""",
