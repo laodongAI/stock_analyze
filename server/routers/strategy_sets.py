@@ -314,6 +314,66 @@ def strategy_run_orders_cancel(run_id: str, order_id: str, body: dict = Body(def
         return err("组合运行实例撤单失败", 500)
 
 
+@bp.get("/api/backtest/replay-kline")
+def backtest_replay_kline(code: str = Query(), start_day: str = Query(),
+                          end_day: str | None = Query(default=None),
+                          entry_time: str | None = Query(default=None),
+                          exit_time: str | None = Query(default=None),
+                          entry_price: float | None = Query(default=None),
+                          exit_price: float | None = Query(default=None)):
+    """回测交易复盘：读取本地5分钟历史Bar，并叠加该笔回测的买卖时间与成交价。"""
+    try:
+        import re
+        import pandas as pd
+        from stock_analysis import store
+        from stock_analysis.indicators import macd, kdj, rsi
+        bond_code = str(code or "").strip()
+        if not re.fullmatch(r"\d{6}", bond_code):
+            return err("可转债代码必须为6位数字")
+        start = pd.Timestamp(start_day).normalize()
+        end = pd.Timestamp(end_day or start_day).normalize()
+        if end < start or (end - start).days > 30:
+            return err("回测复盘日期范围无效，最多支持31个自然日")
+        bars = store.load_minute("bond", bond_code, "5")
+        if bars is None or bars.empty:
+            bars = store.load_minute("bond", bond_code, "5m")
+        if bars is None or bars.empty:
+            return err(f"本地没有 {bond_code} 的5分钟历史数据", 404)
+        frame = bars.copy()
+        frame["datetime"] = pd.to_datetime(frame["datetime"])
+        frame = frame[(frame["datetime"] >= start) &
+                      (frame["datetime"] < end + pd.Timedelta(days=1))].sort_values("datetime")
+        if frame.empty:
+            return err(f"{start.date()} 至 {end.date()} 没有 {bond_code} 的5分钟历史数据", 404)
+        close = frame["close"].astype(float)
+        m, k, r = macd(close), kdj(frame), rsi(close, 14)
+        def values(series):
+            return [None if pd.isna(v) else round(float(v), 4) for v in series]
+        trade_marks = [{
+            "entry_time": pd.Timestamp(entry_time).strftime("%Y-%m-%d %H:%M:%S") if entry_time else "",
+            "exit_time": pd.Timestamp(exit_time).strftime("%Y-%m-%d %H:%M:%S") if exit_time else "",
+            "entry_price": float(entry_price or 0), "exit_price": float(exit_price or 0), "ret": 0,
+        }]
+        return {"ok": True, "source": "backtest", "code": bond_code,
+                "day": f"{start.date()} 至 {end.date()}",
+                "times": [pd.Timestamp(v).strftime("%Y-%m-%d %H:%M:%S") for v in frame["datetime"]],
+                "ohlc": [[round(float(o),4),round(float(cl),4),round(float(lo),4),round(float(hi),4)]
+                         for o,cl,lo,hi in zip(frame["open"],frame["close"],frame["low"],frame["high"],strict=True)],
+                "volume": [round(float(v),2) for v in frame["volume"]],
+                "indicators": {"ma5": values(close.rolling(5,min_periods=5).mean()),
+                               "ma10": values(close.rolling(10,min_periods=10).mean()),
+                               "ma20": values(close.rolling(20,min_periods=20).mean()),
+                               "dif": values(m["dif"]), "dea": values(m["dea"]), "hist": values(m["hist"]),
+                               "kdj_k": values(k["k"]), "kdj_d": values(k["d"]), "kdj_j": values(k["j"]),
+                               "rsi": values(r)},
+                "trades": trade_marks}
+    except (ValueError, TypeError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("回测交易复盘K线读取失败")
+        return err("回测交易复盘K线读取失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/strategy/runs/{run_id}/replay-kline")
 def strategy_run_replay_kline(run_id: str, code: str = Query(), day: str = Query()):
     """读取指定运行实例、指定债券和交易日的历史5分钟K线及该run成交标记。"""
