@@ -46,6 +46,14 @@ CREATE INDEX IF NOT EXISTS idx_run_signal_pending
 def ensure_schema() -> None:
     with store.connect() as conn:
         conn.executescript(SIGNAL_SCHEMA)
+        # Upgrade rows written by an earlier signal-key revision before creating the
+        # stricter five-part idempotency index. Keep the earliest audited decision.
+        conn.execute("""DELETE FROM strategy_run_signal WHERE rowid NOT IN (
+            SELECT MIN(rowid) FROM strategy_run_signal
+            GROUP BY run_id,code,timeframe,bar_timestamp,strategy_version
+        )""")
+        conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_run_signal_identity
+            ON strategy_run_signal(run_id,code,timeframe,bar_timestamp,strategy_version)""")
 
 
 def _exchange_dt(value: Any) -> datetime | None:
