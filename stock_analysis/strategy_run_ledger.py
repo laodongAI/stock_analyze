@@ -436,12 +436,12 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
             (run_id, code),
         ).fetchone()
         account = conn.execute(
-            "SELECT available_cash,realized_pnl FROM strategy_run_ledger_account WHERE run_id=?",
+            "SELECT available_cash,frozen_cash,realized_pnl FROM strategy_run_ledger_account WHERE run_id=?",
             (run_id,),
         ).fetchone()
         if not account:
             raise ValueError("运行实例的独立模拟账户不存在")
-        cash, realized_delta = float(account[0]), 0.0
+        cash, frozen_cash, realized_delta = float(account[0]), float(account[1]), 0.0
         if side == "BUY":
             if pos and pos[5] == "open":
                 old_qty, old_amount, old_fee = int(pos[1]), float(pos[3]), float(pos[4])
@@ -453,9 +453,23 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
             else:
                 new_qty, new_amount, new_fee = quantity, price * quantity, fee
                 trade_id, opened_at, position_payload = str(fill.get("trade_id") or uuid.uuid4().hex), now, {}
-            if price * quantity + fee > cash:
-                raise ValueError("可用资金不足，拒绝记账买入成交")
-            cash -= price * quantity + fee
+            actual_cost = price * quantity + fee
+            reserved_total = float(order_payload.get("reserved_cash") or 0)
+            if reserved_total > 0:
+                allocated_reserve = reserved_total * quantity / int(order_row[3])
+                if allocated_reserve > frozen_cash + 1e-6:
+                    raise ValueError("冻结资金不足，拒绝记账买入成交")
+                if actual_cost > cash + allocated_reserve + 1e-6:
+                    raise ValueError("可用资金与冻结资金合计不足，拒绝记账买入成交")
+                cash += allocated_reserve - actual_cost
+                frozen_cash = max(0.0, frozen_cash - allocated_reserve)
+                order_payload["reserved_cash_remaining"] = max(
+                    0.0, reserved_total * (int(order_row[3]) - (int(order_row[4]) + quantity))
+                    / int(order_row[3]))
+            else:
+                if actual_cost > cash:
+                    raise ValueError("可用资金不足，拒绝记账买入成交")
+                cash -= actual_cost
             avg_price = new_amount / new_qty
             status = "open"
         else:
@@ -498,9 +512,9 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
             (new_filled, order_status, _now(), _json(order_payload), run_id, order_id),
         )
         conn.execute(
-            """UPDATE strategy_run_ledger_account SET available_cash=?,realized_pnl=realized_pnl+?,
-               updated_at=? WHERE run_id=?""",
-            (cash, realized_delta, _now(), run_id),
+            """UPDATE strategy_run_ledger_account SET available_cash=?,frozen_cash=?,
+               realized_pnl=realized_pnl+?,updated_at=? WHERE run_id=?""",
+            (cash, frozen_cash, realized_delta, _now(), run_id),
         )
         conn.execute(
             """INSERT OR IGNORE INTO strategy_run_ledger_event
