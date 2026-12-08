@@ -152,7 +152,7 @@ def run_variant(
         "win_rate": wins / len(trades) if trades else 0.0,
         "avg_trade_return": float(np.mean([t["return"] for t in trades])) if trades else 0.0,
         "profit_factor": (sum(t["pnl"] for t in trades if t["pnl"] > 0) / abs(sum(losses))
-                          if losses else (None if not trades else float("inf"))),
+                          if losses else None),
         "skipped_entries": skipped_entries, "open_position": {
             "quantity": qty, "entry_time": entry["time"] if entry else None,
             "entry_price": entry["price"] if entry else None,
