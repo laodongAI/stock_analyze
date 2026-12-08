@@ -47,11 +47,12 @@ def _trend_context(primary: pd.DataFrame, higher: pd.DataFrame) -> pd.DataFrame:
     hk = kdj(h, 9)
     h["trend_dif"], h["trend_dea"], h["trend_hist"] = hm.dif, hm.dea, hm.hist
     h["trend_k"], h["trend_d"] = hk.k, hk.d
-    # 数据库时间戳按Bar起始时间处理；30分钟Bar结束后才可用于决策。
-    h["available_at"] = h.datetime + pd.Timedelta(minutes=30)
+    # 项目15/30/60分钟Bar由5分钟Bar重采样，时间戳标记Bar结束时刻；
+    # 5分钟信号在当前Bar结束时确认，因此只允许时间戳不晚于该时刻的30分钟Bar参与决策。
+    h["available_at"] = h.datetime
     h = h[["available_at", "trend_dif", "trend_dea", "trend_hist", "trend_k", "trend_d"]]
     p = primary[["datetime"]].copy()
-    p["decision_at"] = p.datetime + pd.Timedelta(minutes=5)
+    p["decision_at"] = p.datetime
     merged = pd.merge_asof(p.sort_values("decision_at"), h.sort_values("available_at"),
                            left_on="decision_at", right_on="available_at", direction="backward")
     return merged.reset_index(drop=True)
