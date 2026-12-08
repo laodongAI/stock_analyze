@@ -60,3 +60,14 @@ def test_stop_is_audited_and_terminal(memory_store):
 def test_unknown_run_is_rejected(memory_store):
     with pytest.raises(KeyError, match="不存在"):
         lifecycle.get_run("missing")
+
+
+def test_blocked_run_can_be_reprepared_after_gate_change(memory_store):
+    lifecycle.prepare_run("run-a")
+    # Exercise the audited blocked -> prepared transition without invoking the executor.
+    lifecycle._transition("run-a", "blocked", "tester", "模拟启动门禁阻断",
+                          {"blockers": ["executor unavailable"]})
+    prepared = lifecycle.prepare_run("run-a", actor="tester")
+    assert prepared["state"] == "prepared"
+    assert len(prepared["universe"]) == 10
+    assert [event["to_state"] for event in prepared["events"]] == ["prepared", "blocked", "prepared"]
