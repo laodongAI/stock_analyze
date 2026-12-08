@@ -192,12 +192,8 @@ def strategy_run_create(body: dict = Body(...)):
         combo = strategy_repository.get_version(combination_id, version)
         if not combo or combo.get("kind") != "combination":
             return err("组合策略版本不存在")
-        evidence = strategy_repository.list_validation_evidence(combination_id, version)
-        valid_risk = [item for item in evidence
-                      if item.get("evidence_kind") == "risk_review"
-                      and item.get("status") == "valid"]
-        if not valid_risk:
-            return err("当前组合版本尚无有效风控预审证据，禁止创建运行实例")
+        if not strategy_repository.has_valid_server_risk_review(combination_id, version):
+            return err("当前组合版本缺少可核验的服务端风控预审报告，禁止创建运行实例")
         result = strategy_repository.create_paper_run_instance(
             combination_id, version,
             float(payload.get("initial_cash") or
