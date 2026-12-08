@@ -31,8 +31,7 @@ const strategyAdvancedResearchTabs = [
   { path: "/behavior", label: "波动规律研究" },
 ];
 const strategyConfigTabs = [
-  { path: "/strategy-selection", label: "智能选债" },
-  { path: "/strategy-combinations", label: "策略组合" },
+  { path: "/strategy-combinations", label: "策略组合与选债" },
   { path: "/strategy-center", label: "策略目录" },
 ];
 const strategyExecutionTabs = [
