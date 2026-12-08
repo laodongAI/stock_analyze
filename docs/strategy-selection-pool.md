@@ -224,3 +224,20 @@
 - 新增 `GET /api/strategy/runs/{run_id}/market/30m`；运行实例驾驶舱增加“检查30分钟完整Bar”入口，展示每只标的完整Bar数量和最新结束时间。
 
 **边界：** 该能力目前是只读聚合和可视化检查，尚未接入MACD/KDJ的run级信号调度、幂等信号持久化、下一可执行Bar撮合或买入风控门禁。它不会创建信号、订单或成交，`execution_connected=false` 和启动阻断保持不变。
+
+
+## 运行实例：策略信号扫描与幂等记录
+
+新增 `stock_analysis.strategy_run_signals`：
+- 仅扫描运行实例冻结的10只可转债，读取每只债券的有界5分钟历史，并按当前组合版本编译四类策略引用及旧规则快照。
+- 5分钟决策帧复用 `strategy_set_rules.build_decision_frame/rule_signals`，因此入场节点、KDJ、量能、创业板指数门禁、正股联动和卖出规则与现有规则引擎保持一致。
+- 30分钟趋势上下文只使用 `strategy_run_bars.aggregate_30m` 输出的完整Bar，计算MACD(12,26,9)和KDJ(9,3,3)。新买入候选要求30分钟指标已就绪且DIF不低于DEA；缺少完整历史或高周期趋势不通过时拒绝生成BUY信号。MACD/KDJ卖出策略也要求5分钟和30分钟指标均就绪。
+- 同一运行实例、代码、周期、Bar结束时间和策略版本只允许一条决策记录；策略版本变化会生成独立记录。SELL优先于BUY，避免同一根Bar同时记录相反方向。
+- 信号和审计事件保存在 `strategy_run_signal` 与 `strategy_run_ledger_event`，指标证据包括5分钟/30分钟MACD、KDJ、策略版本及规则引擎标识。
+
+新增接口：
+- `POST /api/strategy/runs/{run_id}/signals/scan`：人工触发一次扫描，只允许prepared运行实例。
+- `GET /api/strategy/runs/{run_id}/signals`：读取该run_id的信号历史。
+- 驾驶舱新增“扫描并记录策略信号”和“查看信号”，展示确认时间、代码、方向、类型和触发原因。
+
+**执行边界：** 当前是可人工触发的收盘后信号扫描器，不是后台常驻调度循环。信号状态为confirmed，不会自动排队委托或记账成交。下一可执行Bar撮合、买入风险门禁的原子强制调用、订单过期/部分成交处理和运行实例执行循环仍未开放；`execution_connected=false`，运行实例启动仍保持fail-closed。
