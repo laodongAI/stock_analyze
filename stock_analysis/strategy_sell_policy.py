@@ -149,7 +149,9 @@ def evaluate_macd_exit(policy: MacdSellPolicy, snapshot: dict[str, Any],
     current = dict(state or {})
     if not snapshot.get("ready"):
         return {"action": "hold", "state": current, "reason": snapshot.get("reason", "指标未就绪")}
-    first_cross = snapshot["prev_dif5"] >= snapshot["prev_dea5"] and snapshot["dif5"] < snapshot["dea5"]
+    # Keep the exit signal armed while DIF remains below DEA. If an order expires
+    # without filling, the next decision slot can safely submit it again.
+    first_cross = snapshot["dif5"] < snapshot["dea5"]
     trend_dead_cross = bool(
         snapshot.get("trend_ready")
         and snapshot["prev_dif30"] >= snapshot["prev_dea30"]
