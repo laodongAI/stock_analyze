@@ -163,6 +163,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     ranked = paper_watchlist.rank_watchlist_candidates(spot, limit=100)
     candidates = list(ranked.get("candidates") or [])
     accepted, excluded = [], list(ranked.get("excluded") or [])
+    source_candidate_count = len(candidates) + len(excluded)
     for item in candidates:
         reasons = list(item.get("reasons") or [])
         code = str(item.get("code") or "")
@@ -240,7 +241,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
                 as_of,rule_version,candidate_count,excluded_count,selected_count,state,reason,created_at)
                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (run_id, combination_id, int(version), selection_id, selection_version, as_of,
-             rule_version, len(candidates), excluded_count, len(selected), state, reason,
+             rule_version, source_candidate_count, excluded_count, len(selected), state, reason,
              datetime.now(timezone.utc).isoformat()),
         )
         for rank, item in enumerate(persisted_items, start=1):
@@ -262,7 +263,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     return {
         "run_id": run_id, "combination_id": combination_id, "combination_version": int(version),
         "selection_strategy_id": selection_id, "selection_version": selection_version,
-        "as_of": as_of, "rule_version": rule_version, "candidate_count": len(candidates),
+        "as_of": as_of, "rule_version": rule_version, "candidate_count": source_candidate_count,
         "excluded_count": excluded_count, "selected_count": len(selected), "state": state, "reason": reason,
         "items": [{
             "code": str(item.get("code") or ""), "name": str(item.get("name") or ""),
