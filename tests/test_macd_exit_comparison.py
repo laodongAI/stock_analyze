@@ -11,7 +11,7 @@ def bars(period: str, n: int, minutes: int, phase: float = 0.0) -> pd.DataFrame:
     close = 185 + i * 0.006 + 2.2 * np.sin((i + phase) / 7.0) + 0.7 * np.sin((i + phase) / 2.5)
     open_ = np.r_[close[0], close[:-1]] + 0.04 * np.sin(i / 3.0)
     return pd.DataFrame({
-        "datetime": pd.date_range("2026-12-01 09:30", periods=n, freq=f"{minutes}min"),
+        "datetime": pd.date_range("2026-12-01 09:35" if minutes == 5 else "2026-12-01 10:00", periods=n, freq=f"{minutes}min"),
         "open": open_, "high": np.maximum(open_, close) + 0.2,
         "low": np.minimum(open_, close) - 0.2, "close": close,
         "volume": 1000 + (i % 13) * 100,
@@ -22,9 +22,9 @@ def test_higher_timeframe_bar_is_not_visible_before_its_close():
     primary = _prepare(bars("5", 100, 5), "5m")
     higher = _prepare(bars("30", 20, 30), "30m")
     context = _trend_context(primary, higher)
-    # A 09:30-10:00 30m bar must not be visible to a 5m decision before 10:00.
+    # 30m bar ending at 10:00 is unavailable to 09:35 decision, available at 10:00.
     assert pd.isna(context.loc[0, "trend_dif"])
-    assert pd.notna(context.loc[6, "trend_dif"])
+    assert pd.notna(context.loc[5, "trend_dif"])
 
 
 def test_exit_comparison_returns_four_variants_and_sell_fly_attribution():
