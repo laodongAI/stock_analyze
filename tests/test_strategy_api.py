@@ -210,7 +210,7 @@ def test_four_part_combination_api_rejects_wrong_strategy_type(monkeypatch):
 
 def test_combination_risk_review_persists_only_passing_evidence(monkeypatch):
     from stock_analysis.strategy_set_presets import AccountParams
-    client, _ = _client(monkeypatch)
+    client, connection = _client(monkeypatch)
     refs = {}
     for kind in ("selection", "buy", "sell", "risk"):
         strategy_id = f"risk.{kind}"
@@ -242,6 +242,15 @@ def test_combination_risk_review_persists_only_passing_evidence(monkeypatch):
     evidence = client.get("/api/strategy/definitions/risk.combo/versions/1/evidence")
     assert evidence.status_code == 200
     assert evidence.json()["evidence"][0]["evidence_id"] == review.json()["report"]["report_id"]
+    assert repo.has_valid_server_risk_review("risk.combo", 1) is True
+
+    # A modified report body must no longer satisfy the run-creation gate.
+    connection.execute(
+        "UPDATE strategy_validation_evidence SET report_json='{}' WHERE evidence_id=?",
+        (review.json()["report"]["report_id"],),
+    )
+    connection.commit()
+    assert repo.has_valid_server_risk_review("risk.combo", 1) is False
 
 
 def test_combination_risk_review_does_not_register_failed_report_as_evidence(monkeypatch):
@@ -688,9 +697,7 @@ def test_strategy_run_create_route_compensates_after_prepare_partial_write(monke
         "kind": "combination",
         "snapshot": {"definition": {"account": {"initial_cash": 100000}}},
     })
-    monkeypatch.setattr(repo, "list_validation_evidence", lambda *_: [{
-        "evidence_kind": "risk_review", "status": "valid",
-    }])
+    monkeypatch.setattr(repo, "has_valid_server_risk_review", lambda *_: True)
 
     def create_partial_instance(*args, **kwargs):
         connection.execute(
