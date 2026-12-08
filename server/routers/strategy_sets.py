@@ -190,6 +190,42 @@ def strategy_runs_list(combination_id: str | None = Query(default=None)):
         return err("组合运行实例列表读取失败", 500)
 
 
+@bp.get("/api/strategy/runs/{run_id}/market")
+def strategy_run_market(run_id: str):
+    """读取固定10只标的的实时tick新鲜度和有界5分钟K线；只读、不下单。"""
+    try:
+        from stock_analysis import strategy_run_market as market_service
+        return {"ok": True, **market_service.get_run_market(run_id)}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例行情读取失败")
+        return err("组合运行实例行情读取失败", 500)
+
+
+@bp.get("/api/strategy/runs/{run_id}/ledger")
+def strategy_run_ledger_detail(run_id: str):
+    """读取run_id独立模拟账户、持仓、委托和成交概览。"""
+    try:
+        from stock_analysis import strategy_run_ledger, strategy_run_lifecycle
+        strategy_run_lifecycle.get_run(run_id)  # verify run exists
+        account = strategy_run_ledger.get_account(run_id)
+        return {"ok": True, "account": account,
+                "positions": strategy_run_ledger.list_positions(run_id),
+                "orders": strategy_run_ledger.list_orders(run_id, limit=100),
+                "events": strategy_run_ledger.list_events(run_id, limit=100),
+                "execution_connected": False, "paper_only": True}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例独立账本读取失败")
+        return err("组合运行实例独立账本读取失败", 500)
+
+
 @bp.get("/api/strategy/runs/{run_id}")
 def strategy_run_detail(run_id: str):
     """组合运行实例详情：固定标的清单、生命周期事件和执行连接状态。"""
