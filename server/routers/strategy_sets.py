@@ -349,7 +349,7 @@ def strategy_run_replay_kline(run_id: str, code: str = Query(), day: str = Query
             return [None if pd.isna(v) else round(float(v), 4) for v in series]
         trade_marks = []
         for fill in sorted(fills, key=lambda item: (item.get("bar_end") or "", item.get("fill_id") or "")):
-            at = str(fill["bar_end"])
+            at = pd.Timestamp(fill["bar_end"]).strftime("%Y-%m-%d %H:%M:%S")
             if str(fill["side"]).upper() == "BUY":
                 trade_marks.append({"entry_time": at, "exit_time": "", "entry_price": fill["price"],
                                     "exit_price": 0, "ret": 0})
