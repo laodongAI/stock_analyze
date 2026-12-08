@@ -208,14 +208,22 @@ def test_session_restores_first_exit_state_after_partial_fill():
                       sell_policy=MacdSellPolicy(profit_protection="trailing_after_first_exit"))
     pos = Position(
         code="123001", trade_id="trade-1", quantity=50, amount=6000,
-        entry_fee=1, macd_first_exit_done=True, macd_peak_after_first_exit=125.5,
+        entry_fee=1, total_entered=100, total_entry_cost=11900, total_entry_fee=2,
+        realized=75, exit_fee=1.5, exit_amount=6200, exit_quantity=50,
+        macd_first_exit_done=True, macd_peak_after_first_exit=125.5,
     )
     record = session._position_record(pos)
     assert record["macd_first_exit_done"] is True
     assert record["macd_peak_after_first_exit"] == 125.5
+    assert record["total_entered"] == 100
+    assert record["realized"] == 75
+    assert record["exit_quantity"] == 50
 
     restored = Session(PRESETS[0], 1, source="paper",
                        sell_policy=MacdSellPolicy(profit_protection="trailing_after_first_exit"))
     restored.restore(positions=[record])
     assert restored.positions["123001"].macd_first_exit_done is True
     assert restored.positions["123001"].macd_peak_after_first_exit == 125.5
+    assert restored.positions["123001"].total_entered == 100
+    assert restored.positions["123001"].realized == 75
+    assert restored.positions["123001"].exit_quantity == 50
