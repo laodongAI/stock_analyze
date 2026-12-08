@@ -12,6 +12,7 @@ import PctText from "@/components/PctText.vue";
 import BondPicker from "@/components/BondPicker.vue";
 import EastMoneyPanels from "@/components/EastMoneyPanels.vue";
 import KLineChartPanel from "@/components/KLineChartPanel.vue";
+import KLineMultiPanel from "@/components/KLineMultiPanel.vue";
 import type { SRLine } from "@/components/EastMoneyPanels.vue";
 import { useFavBonds } from "@/composables/useFavBonds";
 import { alertColor } from "@/utils/alertKind";
@@ -22,6 +23,46 @@ import { findSwingsFromOhlc, paramsForPeriod,
 const route = useRoute();
 const router = useRouter();   // 快捷下单浮层跳转交易页用
 const market = useMarketStore();
+type RunReplayData = {
+  ok: boolean; run_id: string; code: string; day: string; fill_count: number;
+  times: string[]; ohlc: number[][]; volume: number[];
+  indicators: { ma5: (number|null)[]; ma10: (number|null)[]; ma20: (number|null)[];
+    dif: number[]; dea: number[]; hist: number[]; kdj_k: number[]; kdj_d: number[];
+    kdj_j: number[]; rsi: (number|null)[] };
+  trades: { entry_time: string; exit_time: string; entry_price: number;
+    exit_price: number; ret: number }[];
+};
+const runReplay = ref<RunReplayData | null>(null);
+const runReplayLoading = ref(false);
+const runReplayError = ref("");
+const isRunReplay = computed(() => String(route.query.source || "") === "run-ledger-replay");
+let runReplayRequest = 0;
+async function loadRunReplay() {
+  if (!isRunReplay.value) { runReplay.value = null; runReplayError.value = ""; return; }
+  const runId = String(route.query.run_id || "");
+  const replayCode = String(route.query.code || "");
+  const day = String(route.query.day || "");
+  if (!runId || !/^\d{6}$/.test(replayCode) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    runReplay.value = null;
+    runReplayError.value = "复盘参数不完整：需要运行实例、债券代码和成交日期";
+    return;
+  }
+  const request = ++runReplayRequest;
+  runReplayLoading.value = true;
+  runReplayError.value = "";
+  try {
+    const result = await apiGet<RunReplayData>(
+      `/api/strategy/runs/${encodeURIComponent(runId)}/replay-kline?code=${encodeURIComponent(replayCode)}&day=${encodeURIComponent(day)}`);
+    if (request === runReplayRequest) runReplay.value = result;
+  } catch (error: any) {
+    if (request === runReplayRequest) {
+      runReplay.value = null;
+      runReplayError.value = error?.message || String(error);
+    }
+  } finally {
+    if (request === runReplayRequest) runReplayLoading.value = false;
+  }
+}
 const code = ref(String(route.query.code || market.currentBond || "118062"));
 const period = ref(String(route.query.period || market.currentPeriod || "15"));
 const chartEngine = ref<"echarts" | "kline">((() => {
@@ -1363,6 +1404,7 @@ onUnmounted(() => {
 });
 
 onMounted(() => {
+  void loadRunReplay();
   const qc = String(route.query.code || "");
   if (qc) code.value = qc;
   market.loadBonds();
@@ -1374,6 +1416,7 @@ onMounted(() => {
 watch(() => route.query.code, (c) => {
   if (c) { code.value = String(c); loadQuad(); }
 });
+watch(() => [route.query.source, route.query.run_id, route.query.code, route.query.day], () => { void loadRunReplay(); });
 </script>
 
 <template>
@@ -1492,6 +1535,21 @@ watch(() => route.query.code, (c) => {
         </el-popover>
       </div>
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
+      <el-card v-if="isRunReplay" shadow="never" style="margin-bottom:10px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div><b>策略运行实例历史复盘</b>
+            <span style="margin-left:12px;color:var(--el-text-color-secondary)">run_id：{{ route.query.run_id }} · {{ runReplay?.code || route.query.code }} · {{ runReplay?.day || route.query.day }}</span>
+          </div>
+          <el-tag type="info">独立模拟账本</el-tag>
+        </div>
+        <el-skeleton v-if="runReplayLoading" :rows="5" animated />
+        <el-alert v-else-if="runReplayError" type="warning" :closable="false" :title="runReplayError" />
+        <template v-else-if="runReplay">
+          <div style="margin:8px 0;color:var(--el-text-color-secondary)">本图只读取该运行实例的成交记录和对应日期本地5分钟Bar；成交标记 {{ runReplay.fill_count }} 笔</div>
+          <KLineMultiPanel :kline="{ times: runReplay.times, ohlc: runReplay.ohlc, volume: runReplay.volume }"
+            :indicators="runReplay.indicators" :trades="runReplay.trades" />
+        </template>
+      </el-card>
       <!-- 转债信息栏（用户建议 2026-11-17：从左侧栏顶部移到右侧上部，盯盘视线不用左右跳） -->
       <div v-if="quad" class="bond-info-bar">
         <span class="bi-name">{{ quad.info.bond_name || "-" }}</span>
