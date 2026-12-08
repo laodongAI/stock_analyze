@@ -14,6 +14,7 @@ from . import strategy_repository
 from .strategy_domain import StrategyKind, StrategyLifecycle
 from .strategy_set_presets import AccountParams, SelectionParams, StrategySet
 from .strategy_set_rules import RuleParams
+from .strategy_sell_policy import MacdSellPolicy, compile_sell_policy
 
 
 _REQUIRED_KINDS = ("selection", "buy", "sell", "risk")
@@ -30,6 +31,7 @@ class CompiledCombination:
     combination_id: str
     combination_version: int
     strategy_set: StrategySet
+    sell_policy: MacdSellPolicy | None
     selection_run_id: str
     runtime_guards: dict[str, float]
     execution_ready: bool
@@ -81,6 +83,10 @@ def compile_four_part_combination(combination_id: str, combination_version: int,
         raise ValueError("买入与卖出策略必须保留一致且完整的旧规则快照")
     rules = RuleParams.from_dict(rules_by_kind["buy"])
     rules.validate()
+
+    sell_policy = None
+    if isinstance(payloads["sell"].get("macd_exit_policy"), dict):
+        sell_policy = compile_sell_policy(payloads["sell"])
 
     selection = payloads["selection"]
     selection_cfg = selection.get("selection") or {}
@@ -153,6 +159,7 @@ def compile_four_part_combination(combination_id: str, combination_version: int,
         combination_id=combination_id,
         combination_version=int(combination_version),
         strategy_set=strategy_set,
+        sell_policy=sell_policy,
         selection_run_id=str(selection_run_id or ""),
         runtime_guards=runtime_guards,
         execution_ready=False,
