@@ -200,6 +200,15 @@ onMounted(refresh);
           <el-table-column prop="quantity" label="数量" width="80" />
           <el-table-column prop="fee" label="费用" width="80" />
         </el-table>
+        <b>风控阻断与执行审计</b>
+        <el-table :data="(ledgerRows[run.run_id].events || []).filter((event:any) => ['ORDER_RISK_REJECTED','ORDER_EXECUTION_BLOCKED','ORDER_EXPIRED','ORDER_CANCELLED'].includes(event.event_type))" size="small" max-height="180" empty-text="暂无风控阻断事件">
+          <el-table-column prop="occurred_at" label="时间" min-width="150" />
+          <el-table-column prop="event_type" label="事件" min-width="150" />
+          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column label="原因" min-width="220">
+            <template #default="{row}">{{ (row.payload?.reasons || [row.payload?.reason || row.payload?.cancel_reason || '执行状态记录']).join('；') }}</template>
+          </el-table-column>
+        </el-table>
         <div class="muted">成交、费用、滑点及持仓按run_id隔离；未知成交量口径会阻断撮合。</div>
       </div>
       <div v-if="bar30m[run.run_id]" class="bar30m-summary">
