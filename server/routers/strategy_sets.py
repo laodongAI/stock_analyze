@@ -176,6 +176,44 @@ def strategy_sell_policy_create(body: dict = Body(...)):
         return err("MACD卖出策略版本创建失败", 500)
 
 
+@bp.post("/api/strategy/runs")
+def strategy_run_create(body: dict = Body(...)):
+    """通过精确版本风控证据和10只选债快照门禁，创建并准备独立模拟运行实例。"""
+    try:
+        from stock_analysis import strategy_repository, strategy_run_lifecycle
+        payload = body or {}
+        combination_id = str(payload.get("combination_id") or "").strip()
+        version = int(payload.get("combination_version") or 0)
+        actor = str(payload.get("actor") or "operator").strip()
+        if not combination_id or version < 1:
+            return err("必须指定组合ID和组合版本")
+        if not actor:
+            return err("创建人不能为空")
+        combo = strategy_repository.get_version(combination_id, version)
+        if not combo or combo.get("kind") != "combination":
+            return err("组合策略版本不存在")
+        evidence = strategy_repository.list_validation_evidence(combination_id, version)
+        valid_risk = [item for item in evidence
+                      if item.get("evidence_kind") == "risk_review"
+                      and item.get("status") == "valid"]
+        if not valid_risk:
+            return err("当前组合版本尚无有效风控预审证据，禁止创建运行实例")
+        result = strategy_repository.create_paper_run_instance(
+            combination_id, version,
+            float(payload.get("initial_cash") or
+                  (combo.get("snapshot", {}).get("definition", {}).get("account") or {}).get("initial_cash") or 0),
+            created_by=actor,
+        )
+        prepared = strategy_run_lifecycle.prepare_run(result["run_id"], actor=actor)
+        return {"ok": True, **result, "lifecycle": prepared,
+                "prepared": prepared.get("state") == "prepared", "paper_only": True}
+    except (KeyError, TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("创建组合独立模拟运行实例失败")
+        return err("创建组合独立模拟运行实例失败", 500)
+
+
 @bp.get("/api/strategy/runs")
 def strategy_runs_list(combination_id: str | None = Query(default=None)):
     try:
