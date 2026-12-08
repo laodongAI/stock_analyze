@@ -314,7 +314,8 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                     except (TypeError, ValueError, json.JSONDecodeError):
                         reasons.append("存在无法核算金额的未完成买入委托")
                 exposure += pending_notional
-                effective_cash = max(0.0, float(account["available_cash"]) - pending_notional)
+                # Pending BUY amounts have already been transferred to frozen_cash.
+                effective_cash = max(0.0, float(account["available_cash"]))
                 equity = float(account["available_cash"]) + float(account["frozen_cash"]) + market_value
                 if equity <= 0:
                     reasons.append("账户权益无效")
@@ -345,25 +346,40 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                         reasons.append("实时成交额低于策略流动性下限")
                     if not reasons:
                         order_id = hashlib.sha256(f"{run_id}|{signal_id}|order".encode()).hexdigest()
-                        payload = {"signal_id": signal_id, "eligible_after_bar": signal_at,
-                            "strategy_version": version, "target_notional": notional,
-                            "stop_loss_pct": policy["stop_loss_pct"], "risk": risk,
-                            "policy": policy, "paper_only": True}
-                        conn.execute(
-                            """INSERT OR IGNORE INTO strategy_run_ledger_order
-                               (run_id,order_id,code,side,status,quantity,filled,signal_at,
-                                updated_at,payload_json,signal_id)
-                               VALUES(?,?,?,'BUY','pending',?,0,?,?,?,?)""",
-                            (run_id, order_id, code, quantity, signal_at,
-                             current.isoformat(), _json(payload), signal_id))
-                        conn.execute(
-                            """INSERT OR IGNORE INTO strategy_run_ledger_event
-                               (event_id,run_id,occurred_at,event_type,code,payload_json)
-                               VALUES(?,?,?,'BUY_ORDER_QUEUED',?,?)""",
-                            (order_id, run_id, signal_at, code, _json(payload)))
-                        conn.commit()
-                        queued.append({"signal_id": signal_id, "order_id": order_id,
-                                       "code": code, "side": "BUY", "quantity": quantity})
+                        reserved_cash = notional * (1 + policy["fee_rate"])
+                        if reserved_cash > effective_cash + 1e-6:
+                            reasons.append("含费用的买入资金预留超过可用资金")
+                        else:
+                            payload = {"signal_id": signal_id, "eligible_after_bar": signal_at,
+                                "strategy_version": version, "target_notional": notional,
+                                "reserved_cash": reserved_cash,
+                                "stop_loss_pct": policy["stop_loss_pct"], "risk": risk,
+                                "policy": policy, "paper_only": True}
+                            inserted = conn.execute(
+                                """INSERT OR IGNORE INTO strategy_run_ledger_order
+                                   (run_id,order_id,code,side,status,quantity,filled,signal_at,
+                                    updated_at,payload_json,signal_id)
+                                   VALUES(?,?,?,'BUY','pending',?,0,?,?,?,?)""",
+                                (run_id, order_id, code, quantity, signal_at,
+                                 current.isoformat(), _json(payload), signal_id)).rowcount
+                            if inserted:
+                                conn.execute(
+                                    """UPDATE strategy_run_ledger_account
+                                       SET available_cash=available_cash-?,
+                                           frozen_cash=frozen_cash+?,updated_at=?
+                                       WHERE run_id=?""",
+                                    (reserved_cash, reserved_cash, current.isoformat(), run_id))
+                                conn.execute(
+                                    """INSERT OR IGNORE INTO strategy_run_ledger_event
+                                       (event_id,run_id,occurred_at,event_type,code,payload_json)
+                                       VALUES(?,?,?,'BUY_ORDER_QUEUED',?,?)""",
+                                    (order_id, run_id, signal_at, code, _json(payload)))
+                                conn.commit()
+                                queued.append({"signal_id": signal_id, "order_id": order_id,
+                                               "code": code, "side": "BUY", "quantity": quantity})
+                            else:
+                                conn.commit()
+                                skipped.append({"signal_id": signal_id, "reason": "委托幂等键已存在"})
             if reasons:
                 _record_reject(run_id, code, signal_id, sorted(set(reasons)), signal_at)
                 conn.commit()
