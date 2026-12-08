@@ -148,8 +148,8 @@ onMounted(refresh);
       </div>
       <div class="actions">
         <el-button size="small" type="primary" plain
-          :disabled="run.state !== 'configured' || !!busy" :loading="busy === run.run_id+'prepare'"
-          @click="act(run,'prepare')">准备并固定10只标的</el-button>
+          :disabled="!['configured','blocked'].includes(run.state) || !!busy" :loading="busy === run.run_id+'prepare'"
+          @click="act(run,'prepare')">{{ run.state === 'blocked' ? '重新准备' : '准备并固定10只标的' }}</el-button>
         <el-button size="small" type="success" plain
           :disabled="run.state !== 'prepared' || !!busy" :loading="busy === run.run_id+'start'"
           @click="act(run,'start')">申请启动</el-button>
