@@ -681,10 +681,15 @@ class Session:
         mod = int(data.frame.at[i, "mod"])
         if avg <= 0:
             return "", {}
-        if close <= avg * (1 - p.stop_loss_pct):
-            reason = (f"止损：收盘{close:.3f} ≤ 止损价{avg * (1 - p.stop_loss_pct):.3f}"
+        effective_stop_loss = min(
+            float(p.stop_loss_pct),
+            float(self.sell_policy.stop_loss_pct) / 100.0 if self.sell_policy is not None else float(p.stop_loss_pct),
+        )
+        if close <= avg * (1 - effective_stop_loss):
+            reason = (f"止损：收盘{close:.3f} ≤ 止损价{avg * (1 - effective_stop_loss):.3f}"
                       f"（成本{avg:.3f}，浮亏{close / avg - 1:+.2%}）；清仓")
-            return reason, {"exit_kind": "stop_loss", "avg_price": avg}
+            return reason, {"exit_kind": "stop_loss", "avg_price": avg,
+                            "effective_stop_loss_pct": effective_stop_loss * 100}
         if p.take_profit_pct > 0 and close >= avg * (1 + p.take_profit_pct):
             reason = f"止盈：浮盈{close / avg - 1:+.2%}达到{p.take_profit_pct:.1%}；清仓"
             return reason, {"exit_kind": "take_profit", "avg_price": avg}
@@ -771,6 +776,7 @@ def replay(data_by_code: dict[str, CodeData], sets: list[StrategySet], *,
 
     versions: strategy_id -> 版本号（用于把结果归属到具体版本）；缺省为1。
     cost_scale: 成本倍数（佣金/滑点/最低佣金同比放大），用于过拟合护栏的压力回放。
+    sell_policies: strategy_id -> immutable MACD exit policy; omitted strategies keep legacy exits.
     """
     if not data_by_code:
         raise ValueError("没有可回放的转债数据")
@@ -782,8 +788,10 @@ def replay(data_by_code: dict[str, CodeData], sets: list[StrategySet], *,
         all_days = [d for d in all_days if d in wanted]
     if not all_days:
         raise ValueError("回放窗口内没有交易日")
-    sessions = {s.strategy_id: Session(s, versions.get(s.strategy_id, 1), source=source, sink=sink,
-                                       cost_scale=cost_scale)
+    sell_policies = sell_policies or {}
+    sessions = {s.strategy_id: Session(
+                    s, versions.get(s.strategy_id, 1), source=source, sink=sink,
+                    cost_scale=cost_scale, sell_policy=sell_policies.get(s.strategy_id))
                 for s in sets}
     for session in sessions.values():
         session.cash = float(session.account.initial_cash)
