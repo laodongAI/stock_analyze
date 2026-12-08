@@ -427,6 +427,13 @@ def test_four_part_paper_run_requires_all_four_validated_assets(memory_store):
     listed = repo.list_paper_run_instances("combo.paper-four")
     assert listed[0]["selection_run_id"] == selection_run_id
 
+    memory_store.execute(
+        "UPDATE strategy_combo_selection_run SET selected_count=9 WHERE run_id=?",
+        (selection_run_id,),
+    )
+    with pytest.raises(ValueError, match="未达到10只有效标的"):
+        repo.create_paper_run_instance("combo.paper-four", 1, 100000, "tester")
+
 
 def test_legacy_strategy_set_migration_creates_four_typed_assets_idempotently(memory_store, monkeypatch):
     from stock_analysis import strategy_migration, strategy_set_presets
