@@ -209,6 +209,7 @@ def test_four_part_combination_api_rejects_wrong_strategy_type(monkeypatch):
 
 
 def test_combination_risk_review_persists_only_passing_evidence(monkeypatch):
+    from stock_analysis.strategy_set_presets import AccountParams
     client, _ = _client(monkeypatch)
     refs = {}
     for kind in ("selection", "buy", "sell", "risk"):
@@ -217,7 +218,7 @@ def test_combination_risk_review_persists_only_passing_evidence(monkeypatch):
             "selection": {"target_count": 10},
             "buy": {"entry_rules": {"entry_style": "test"}},
             "sell": {"exit_rules": {"stop_loss_pct": 0.02}},
-            "risk": {"risk_rules": {"max_trade_risk_ratio": 0.02}},
+            "risk": {"account": AccountParams().__dict__, "risk_rules": {"max_trade_risk_ratio": 0.02}},
         }
         client.post("/api/strategy/assets", json={
             "strategy_id": strategy_id, "kind": kind, "name": kind,
