@@ -21,19 +21,24 @@ const primaryTabs = [
   { path: "/trade", label: "交易下单" },
   { path: "/em", label: "持仓同步" },
 ];
-const strategyTabs = [
+const strategyResearchTabs = [
   { path: "/backtest", label: "回测与复盘" },
-  { path: "/strategy-selection", label: "智能选债" },
-  { path: "/strategy-combinations", label: "策略组合" },
-  { path: "/strategy-center", label: "策略目录" },
   { path: "/strategy-research", label: "策略研究与实验" },
   { path: "/strategy-regression", label: "历史策略回归" },
   { path: "/strength-scan", label: "强势扫描" },
+  { path: "/behavior", label: "波动规律研究" },
+];
+const strategyConfigTabs = [
+  { path: "/strategy-selection", label: "智能选债" },
+  { path: "/strategy-combinations", label: "策略组合" },
+  { path: "/strategy-center", label: "策略目录" },
+];
+const strategyExecutionTabs = [
   { path: "/strategy-loop", label: "策略运行闭环" },
   { path: "/paper-live", label: "模拟交易" },
   { path: "/strategy-monitor", label: "策略运行监控" },
-  { path: "/behavior", label: "波动规律研究" },
 ];
+const strategyTabs = [...strategyResearchTabs, ...strategyConfigTabs, ...strategyExecutionTabs];
 const systemTabs = [{ path: "/ops", label: "系统运维" }];
 const tabs = [...primaryTabs, ...strategyTabs, ...systemTabs];
 const activePath = computed(() => route.path);
@@ -88,9 +93,20 @@ onUnmounted(() => {
     <div class="brand">可转债预警系统</div>
     <el-menu :default-active="activePath" class="app-menu" @select="switchTab">
       <el-menu-item v-for="t in primaryTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
-      <el-sub-menu index="strategy-workbench" :class="{ 'is-active-group': strategyTabs.some(t => t.path === activePath) }">
+      <el-sub-menu index="strategy-workbench">
         <template #title>策略工作台</template>
-        <el-menu-item v-for="t in strategyTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+        <el-sub-menu index="strategy-research-group">
+          <template #title>研究与验证</template>
+          <el-menu-item v-for="t in strategyResearchTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+        </el-sub-menu>
+        <el-sub-menu index="strategy-config-group">
+          <template #title>策略配置</template>
+          <el-menu-item v-for="t in strategyConfigTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+        </el-sub-menu>
+        <el-sub-menu index="strategy-execution-group">
+          <template #title>运行与监控</template>
+          <el-menu-item v-for="t in strategyExecutionTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+        </el-sub-menu>
       </el-sub-menu>
       <el-sub-menu index="query">
         <template #title>账户与数据</template>
