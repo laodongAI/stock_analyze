@@ -24,8 +24,10 @@ const primaryTabs = [
 const strategyResearchTabs = [
   { path: "/backtest", label: "回测与复盘" },
   { path: "/strategy-research", label: "策略研究与实验" },
+  { path: "/strength-scan", label: "盘中强势扫描" },
+];
+const strategyAdvancedResearchTabs = [
   { path: "/strategy-regression", label: "历史策略回归" },
-  { path: "/strength-scan", label: "强势扫描" },
   { path: "/behavior", label: "波动规律研究" },
 ];
 const strategyConfigTabs = [
@@ -36,16 +38,17 @@ const strategyConfigTabs = [
 const strategyExecutionTabs = [
   { path: "/strategy-loop", label: "策略运行闭环" },
   { path: "/paper-live", label: "模拟交易" },
-  { path: "/strategy-monitor", label: "策略运行监控" },
+  { path: "/strategy-monitor", label: "策略集模拟监控（兼容）" },
 ];
-const strategyTabs = [...strategyResearchTabs, ...strategyConfigTabs, ...strategyExecutionTabs];
+const strategyTabs = [...strategyResearchTabs, ...strategyAdvancedResearchTabs, ...strategyConfigTabs, ...strategyExecutionTabs];
 const systemTabs = [{ path: "/ops", label: "系统运维" }];
 const tabs = [...primaryTabs, ...strategyTabs, ...systemTabs];
 const activePath = computed(() => route.path);
 const openMenus = computed(() => {
   const path = activePath.value;
   const opened: string[] = [];
-  if (strategyResearchTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-research-group");
+  if ([...strategyResearchTabs, ...strategyAdvancedResearchTabs].some(item => item.path === path)) opened.push("strategy-workbench", "strategy-research-group");
+  if (strategyAdvancedResearchTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-research-group", "strategy-advanced-research");
   if (strategyConfigTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-config-group");
   if (strategyExecutionTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-execution-group");
   if (path === "/positions" || path === "/data-audit") opened.push("query");
@@ -108,6 +111,10 @@ onUnmounted(() => {
         <el-sub-menu index="strategy-research-group">
           <template #title>研究与验证</template>
           <el-menu-item v-for="t in strategyResearchTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+          <el-sub-menu index="strategy-advanced-research">
+            <template #title>更多研究工具</template>
+            <el-menu-item v-for="t in strategyAdvancedResearchTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+          </el-sub-menu>
         </el-sub-menu>
         <el-sub-menu index="strategy-config-group">
           <template #title>策略配置</template>
