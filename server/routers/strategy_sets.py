@@ -176,6 +176,64 @@ def strategy_sell_policy_create(body: dict = Body(...)):
         return err("MACD卖出策略版本创建失败", 500)
 
 
+@bp.get("/api/strategy/runs/{run_id}")
+def strategy_run_detail(run_id: str):
+    """组合运行实例详情：固定标的清单、生命周期事件和执行连接状态。"""
+    try:
+        from stock_analysis import strategy_run_lifecycle
+        return {"ok": True, **strategy_run_lifecycle.get_run(run_id)}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except Exception:
+        log.exception("组合运行实例详情读取失败")
+        return err("组合运行实例详情读取失败", 500)
+
+
+@bp.post("/api/strategy/runs/{run_id}/prepare")
+def strategy_run_prepare(run_id: str, body: dict = Body(default={})):
+    try:
+        from stock_analysis import strategy_run_lifecycle
+        return {"ok": True, **strategy_run_lifecycle.prepare_run(
+            run_id, actor=str((body or {}).get("actor") or "operator"))}
+    except (KeyError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例准备失败")
+        return err("组合运行实例准备失败", 500)
+
+
+@bp.post("/api/strategy/runs/{run_id}/start")
+def strategy_run_start(run_id: str, body: dict = Body(default={})):
+    """启动请求必须经过组合执行就绪门禁；未接通执行器时明确返回blocked。"""
+    try:
+        from stock_analysis import strategy_run_lifecycle
+        result = strategy_run_lifecycle.start_run(
+            run_id, actor=str((body or {}).get("actor") or "operator"))
+        if not result.get("started"):
+            return {"ok": False, **result}
+        return {"ok": True, **result}
+    except (KeyError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例启动失败")
+        return err("组合运行实例启动失败", 500)
+
+
+@bp.post("/api/strategy/runs/{run_id}/stop")
+def strategy_run_stop(run_id: str, body: dict = Body(default={})):
+    try:
+        from stock_analysis import strategy_run_lifecycle
+        payload = body or {}
+        return {"ok": True, **strategy_run_lifecycle.stop_run(
+            run_id, actor=str(payload.get("actor") or "operator"),
+            reason=str(payload.get("reason") or "操作员停止"))}
+    except (KeyError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例停止失败")
+        return err("组合运行实例停止失败", 500)
+
+
 @bp.post("/api/strategy/sets/engine/start")
 def strategy_sets_engine_start():
     try:
