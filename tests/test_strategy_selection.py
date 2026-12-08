@@ -82,7 +82,7 @@ def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store,
     first = strategy_selection.run_combination_selection("pool.combo.a", 1)
     second = strategy_selection.run_combination_selection("pool.combo.b", 1)
     assert first["selected_count"] == 10
-    assert first["excluded_count"] == 1
+    assert first["excluded_count"] == 2
     assert first["state"] == "ready"
     assert first["run_id"] != second["run_id"]
 
@@ -90,7 +90,15 @@ def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store,
     pool_b = strategy_selection.get_combination_selection_pool("pool.combo.b")
     assert pool_a_before["current"]["combination_id"] == "pool.combo.a"
     assert pool_b["current"]["combination_id"] == "pool.combo.b"
-    assert len(pool_a_before["current"]["items"]) == 10
+    assert len(pool_a_before["current"]["items"]) == 12
+    assert len(pool_a_before["current"]["selected_items"]) == 10
+    assert len(pool_a_before["current"]["excluded_items"]) == 2
+    ranked_out = next(item for item in pool_a_before["current"]["excluded_items"]
+                      if item["code"] == "000012")
+    assert "未进入前10名" in "；".join(ranked_out["reasons"])
+    hard_excluded = next(item for item in pool_a_before["current"]["excluded_items"]
+                         if item["code"] == "000001")
+    assert "成交额低于策略下限" in "；".join(hard_excluded["reasons"])
     assert strategy_selection.get_combination_selection_pool("pool.combo.a", 2)["current"] is None
 
     monkeypatch.setattr(strategy_selection.paper_watchlist, "rank_watchlist_candidates",
