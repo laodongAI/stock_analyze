@@ -35,6 +35,12 @@ async function act(run: RunRow, action: "prepare"|"start"|"stop") {
   } catch (e:any) { ElMessage.error(e?.message || "操作失败"); }
   finally { busy.value = ""; }
 }
+async function inspectMarket(run: RunRow) {
+  try {
+    const result = await apiGet("/api/strategy/runs/" + run.run_id + "/market");
+    ElMessage.info("行情新鲜度：" + result.fresh_count + "/" + result.universe_count + "；只读诊断，不会触发交易");
+  } catch (e:any) { ElMessage.error(e?.message || "行情检查失败"); }
+}
 async function confirmStop(run: RunRow) {
   try {
     await ElMessageBox.confirm("停止后该运行实例不可恢复，请确认。", "停止模拟运行实例", {type:"warning"});
@@ -81,6 +87,7 @@ onMounted(refresh);
           @click="act(run,'start')">申请启动</el-button>
         <el-button size="small" type="danger" plain
           :disabled="run.state === 'stopped' || !!busy" @click="confirmStop(run)">停止</el-button>
+        <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="inspectMarket(run)">检查固定池行情</el-button>
       </div>
       <el-alert v-if="run.state === 'blocked'" type="warning" :closable="false"
         title="启动未执行：执行服务未就绪。此状态不会生成模拟委托，也不会连接真实券商。" />
