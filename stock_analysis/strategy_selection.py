@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import uuid
+
+import pandas as pd
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -52,6 +54,10 @@ def ensure_schema() -> None:
         CREATE INDEX IF NOT EXISTS idx_combo_selection_item_run_rank
         ON strategy_combo_selection_item(run_id, selected DESC, rank_order)
     """)
+    # Upgrade databases created before excluded_count was introduced.
+    run_columns = {row[1] for row in conn.execute("PRAGMA table_info(strategy_combo_selection_run)")}
+    if "excluded_count" not in run_columns:
+        conn.execute("ALTER TABLE strategy_combo_selection_run ADD COLUMN excluded_count INTEGER NOT NULL DEFAULT 0")
     conn.commit()
 
 
