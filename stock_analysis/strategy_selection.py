@@ -55,6 +55,25 @@ def ensure_schema() -> None:
         CREATE INDEX IF NOT EXISTS idx_combo_selection_item_run_rank
         ON strategy_combo_selection_item(run_id, selected DESC, rank_order)
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_combo_selection_change (
+            change_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            combination_id TEXT NOT NULL,
+            combination_version INTEGER NOT NULL,
+            from_run_id TEXT,
+            to_run_id TEXT NOT NULL,
+            code TEXT NOT NULL,
+            change_type TEXT NOT NULL,
+            previous_rank INTEGER,
+            new_rank INTEGER,
+            reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_combo_selection_change_scope
+        ON strategy_combo_selection_change(combination_id, combination_version, created_at DESC)
+    """)
     # Upgrade databases created before excluded_count was introduced.
     run_columns = {row[1] for row in conn.execute("PRAGMA table_info(strategy_combo_selection_run)")}
     if "excluded_count" not in run_columns:
@@ -256,6 +275,22 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     conn = store.connect()
     conn.execute("BEGIN IMMEDIATE")
     try:
+        previous_run = conn.execute(
+            """SELECT run_id FROM strategy_combo_selection_run
+               WHERE combination_id=? AND combination_version=?
+               ORDER BY created_at DESC LIMIT 1""",
+            (combination_id, int(version)),
+        ).fetchone()
+        previous_rows = conn.execute(
+            """SELECT code,rank_order FROM strategy_combo_selection_item
+               WHERE run_id=? AND selected=1 ORDER BY rank_order""",
+            (previous_run[0],),
+        ).fetchall() if previous_run else []
+        previous_ranks = {str(row[0]): int(row[1]) for row in previous_rows}
+        current_ranks = {str(item.get("code") or ""): rank
+                         for rank, item in enumerate(accepted[:10], start=1)}
+        current_reasons = {str(item.get("code") or ""): "；".join(item.get("reasons") or [])
+                           for item in persisted_items}
         conn.execute(
             """INSERT INTO strategy_combo_selection_run
                (run_id,combination_id,combination_version,selection_strategy_id,selection_version,
@@ -277,6 +312,29 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
                  json.dumps(item.get("reasons") or [], ensure_ascii=False),
                  json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)),
             )
+        now_created = datetime.now(timezone.utc).isoformat()
+        for code in sorted(set(previous_ranks) | set(current_ranks)):
+            old_rank = previous_ranks.get(code)
+            new_rank = current_ranks.get(code)
+            if old_rank is None:
+                change_type = "entered"
+                reason_text = "新进入组合前10名；" + current_reasons.get(code, "")
+            elif new_rank is None:
+                change_type = "removed"
+                reason_text = current_reasons.get(code) or "本次未进入候选范围或未达到前10名"
+            elif old_rank != new_rank:
+                change_type = "rank_changed"
+                reason_text = f"排名由第{old_rank}名调整为第{new_rank}名"
+            else:
+                continue
+            conn.execute(
+                """INSERT INTO strategy_combo_selection_change
+                   (combination_id,combination_version,from_run_id,to_run_id,code,change_type,
+                    previous_rank,new_rank,reason,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (combination_id, int(version), previous_run[0] if previous_run else None,
+                 run_id, code, change_type, old_rank, new_rank, reason_text, now_created),
+            )
         conn.commit()
     except Exception:
         conn.rollback()
@@ -286,6 +344,10 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         "selection_strategy_id": selection_id, "selection_version": selection_version,
         "as_of": as_of, "rule_version": rule_version, "market_state": market_state,
         "candidate_count": source_candidate_count, "excluded_count": excluded_count, "selected_count": len(selected), "state": state, "reason": reason,
+        "change_count": len(set(previous_ranks) | set(current_ranks)) - sum(
+            1 for code in set(previous_ranks) & set(current_ranks)
+            if previous_ranks[code] == current_ranks[code]
+        ),
         "items": [{
             "code": str(item.get("code") or ""), "name": str(item.get("name") or ""),
             "rank": rank, "score": float(item["score"]),
