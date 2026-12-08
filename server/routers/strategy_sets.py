@@ -206,10 +206,19 @@ def strategy_run_create(body: dict = Body(...)):
         )
         try:
             prepared = strategy_run_lifecycle.prepare_run(result["run_id"], actor=actor)
-        except Exception:
+        except Exception as prepare_error:
             # Instance/account creation and run preparation span multiple repositories.
             # Compensate all run-scoped rows if the exact-ten manifest or ledger setup fails.
-            strategy_repository.rollback_paper_run_instance(result["run_id"])
+            try:
+                strategy_repository.rollback_paper_run_instance(result["run_id"])
+            except Exception:
+                # Keep the preparation failure as the causal exception while recording the
+                # compensation failure explicitly; the latter may leave artifacts requiring
+                # operator reconciliation and must never be silently hidden.
+                log.exception("模拟运行实例补偿清理失败 run_id=%s", result["run_id"])
+                raise RuntimeError(
+                    f"运行准备失败且补偿清理失败，请检查运行实例 {result['run_id']}"
+                ) from prepare_error
             raise
         return {"ok": True, **result, "lifecycle": prepared,
                 "prepared": prepared.get("state") == "prepared", "paper_only": True}
