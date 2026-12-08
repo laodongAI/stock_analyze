@@ -133,9 +133,10 @@ def audit_market_data(run_id: str, *, now: datetime | None = None) -> dict[str, 
             ).fetchone()
             quote, quote_error = _latest_quote(
                 conn, code, current, 90)
+            bar_day = str(latest[0])[:10] if latest else current.date().isoformat()
             previous_close = conn.execute(
-                """SELECT close,date FROM daily_bar WHERE asset='bond' AND code=?
-                   ORDER BY date DESC LIMIT 1""", (code,)
+                """SELECT close,date FROM daily_bar WHERE asset='bond' AND code=? AND date<?
+                   ORDER BY date DESC LIMIT 1""", (code, bar_day)
             ).fetchone()
             reasons = []
             if not latest:
