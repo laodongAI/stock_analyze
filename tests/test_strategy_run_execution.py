@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -170,6 +171,10 @@ def test_partial_buy_fill_consumes_frozen_cash_and_cancel_releases_remainder(mon
         },
     })
     assert result["order_status"] == "partially_filled"
+    order_payload = json.loads(conn.execute(
+        "SELECT payload_json FROM strategy_run_ledger_order WHERE run_id='run-x' AND order_id='order-x'"
+    ).fetchone()[0])
+    assert order_payload["last_processed_bar"] == "2026-12-08 10:10:00"
     account = conn.execute(
         "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id='run-x'"
     ).fetchone()
