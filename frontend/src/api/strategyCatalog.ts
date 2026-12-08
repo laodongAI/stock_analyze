@@ -212,6 +212,7 @@ export interface MacdSellPolicy {
   use_kdj_confirmation: boolean;
   stop_loss_pct: number;
   profit_protection: "none" | "break_even_after_first_exit" | "trailing_after_first_exit";
+  trailing_drawdown_pct: number;
 }
 export interface MacdSellPolicyVersion {
   strategy_id: string; version: number; kind: "sell"; lifecycle: string;
