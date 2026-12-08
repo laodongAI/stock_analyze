@@ -158,8 +158,8 @@ def audit_market_data(run_id: str, *, now: datetime | None = None) -> dict[str, 
             latest = conn.execute(
                 """SELECT dt,open,high,low,close,volume,volume_source,volume_unit,
                           volume_mode,volume_period
-                   FROM minute_bar WHERE asset='bond' AND code=? AND period='5m'
-                   ORDER BY dt DESC LIMIT 1""", (code,)
+                   FROM minute_bar WHERE asset='bond' AND code=? AND period IN ('5m','5')
+                   ORDER BY dt DESC,CASE WHEN period='5m' THEN 0 ELSE 1 END LIMIT 1""", (code,)
             ).fetchone()
             quote, quote_error = _latest_quote(
                 conn, code, current, 90)
@@ -612,8 +612,8 @@ def _next_bar(conn, code: str, signal_at: str):
     rows = conn.execute(
         """SELECT dt,open,high,low,close,volume,volume_source,volume_unit,
                   volume_mode,volume_period
-           FROM minute_bar WHERE asset='bond' AND code=? AND period='5m'
-             AND dt>=? ORDER BY dt ASC LIMIT 2000""",
+           FROM minute_bar WHERE asset='bond' AND code=? AND period IN ('5m','5')
+             AND dt>=? ORDER BY dt ASC,CASE WHEN period='5m' THEN 0 ELSE 1 END LIMIT 2000""",
         (code, signal_dt.date().isoformat(),)
     ).fetchall()
     for row in rows:
@@ -724,7 +724,7 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         if str(order["side"]) == "BUY":
             previous = conn.execute(
                 """SELECT close FROM minute_bar WHERE asset='bond' AND code=?
-                   AND period='5m' AND dt<? ORDER BY dt DESC LIMIT 1""",
+                   AND period IN ('5m','5') AND dt<? ORDER BY dt DESC,CASE WHEN period='5m' THEN 0 ELSE 1 END LIMIT 1""",
                 (order["code"], dt)).fetchone()
             if previous and float(previous[0]) > 0:
                 gap = abs(opn / float(previous[0]) - 1) * 100
