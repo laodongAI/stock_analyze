@@ -156,7 +156,7 @@ def test_partial_buy_fill_consumes_frozen_cash_and_cancel_releases_remainder(mon
         """INSERT INTO strategy_run_ledger_order
            (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
            VALUES('run-x','order-x','110001','BUY','pending',100,0,'2026-12-08 10:05:00','',
-                  '{"reserved_cash":10000}')""")
+                  '{"reserved_cash":10000,"target_notional":10000}')""")
     conn.commit()
     result = strategy_run_ledger.record_fill("run-x", {
         "fill_id": "fill-x", "order_id": "order-x", "code": "110001",
