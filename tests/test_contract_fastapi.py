@@ -80,6 +80,18 @@ def test_health_no_auth_needed():
     assert "ok" in body and "db" in body and "singleton_owner" in body
 
 
+def test_backtest_replay_kline_rejects_invalid_code():
+    """回测复盘接口先校验代码，不允许非法代码触发行情读取。"""
+    response = client.get(
+        "/api/backtest/replay-kline?code=BAD&start_day=2026-12-01",
+        headers=_auth(),
+    )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["ok"] is False
+    assert "6位数字" in body["error"]
+
+
 def test_strategy_run_replay_kline_rejects_invalid_code():
     """运行实例复盘K线必须校验债券代码，错误参数不应访问账本或行情库。"""
     headers = _auth()
