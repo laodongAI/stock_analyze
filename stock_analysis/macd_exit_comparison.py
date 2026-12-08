@@ -166,7 +166,10 @@ def _run_one(
             )
             stop_hit = float(df.at[i, "close"]) <= entry_price * 0.98
             trail_hit = float(df.at[i, "close"]) <= highest_close * 0.98
-            if key == "pure" and bool(m.death.iloc[i]):
+            if stop_hit:
+                pending = {"action": "sell_all", "signal_time": str(t),
+                           "reason": "统一2%风险保护退出（收盘确认，下一根开盘执行）"}
+            elif key == "pure" and bool(m.death.iloc[i]):
                 pending = {"action": "sell_all", "signal_time": str(t), "reason": "5分钟MACD死叉全部退出"}
             elif key == "partial":
                 if bool(m.death.iloc[i]):
@@ -177,9 +180,9 @@ def _run_one(
                 if (bool(m.death.iloc[i]) and higher_death) or (higher_death and macd_weak and hist_weak):
                     pending = {"action": "sell_all", "signal_time": str(t), "reason": "30分钟趋势转弱确认退出"}
             elif key == "combined":
-                if stop_hit or trail_hit:
+                if trail_hit:
                     pending = {"action": "sell_all", "signal_time": str(t),
-                               "reason": "2%初始止损/移动保护退出"}
+                               "reason": "2%移动止盈保护退出"}
                 elif bool(m.death.iloc[i]):
                     pending = {"action": "sell_half", "signal_time": str(t), "reason": "5分钟死叉先减半"}
                 elif higher_death and macd_weak and hist_weak:
@@ -221,8 +224,8 @@ def run_exit_comparison(
     df = _prepare(primary_frame, "5分钟")
     higher = _prepare(higher_frame, "30分钟")
     context = _trend_context(df, higher)
-    if context.trend_dif.notna().sum() == 0:
-        raise ValueError("30分钟历史数据不足，无法生成已完成Bar的趋势确认")
+    if len(higher) < 40 or context.trend_dif.notna().sum() < 5:
+        raise ValueError("30分钟历史数据不足：至少需要40根Bar完成MACD预热和趋势确认")
     results = [_run_one(df, context, v["key"], initial_cash=initial_cash,
                         position_pct=position_pct, start_at=start_at) for v in VARIANTS]
     evaluated = df if not start_at else df[df.datetime >= pd.Timestamp(start_at)]
@@ -237,7 +240,9 @@ def run_exit_comparison(
                       "higher_timeframe_available_after_close": True,
                       "slippage": BOND_COST.slippage, "commission": BOND_COST.commission,
                       "min_commission": BOND_COST.min_commission, "lot_size": BOND_COST.lot_size,
-                      "max_loss_guard": 0.02},
+                      "max_loss_guard": 0.02,
+                      "risk_guard_applies_to_all_variants": True,
+                      "risk_guard_fill": "next_bar_open_not_guaranteed_at_2pct"},
         "results": results,
         "interpretation": {
             "potential_upside_after_exit": "卖出后未来3/6/12根5分钟Bar最高价与卖出价的差额乘以卖出张数，仅作事后卖飞归因，不计入策略收益",
