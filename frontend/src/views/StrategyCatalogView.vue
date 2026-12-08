@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { fetchStrategyCatalog, fetchStrategyVersions, fetchStrategyLifecycleEvents, fetchStrategyEvidence, fetchStrategyLifecycleAudit, fetchStrategyPaperRuns, createStrategyPaperRun, type StrategyPaperRun, type StrategyCatalogItem, type StrategyCategory, type StrategyVersionRecord, type StrategyLifecycleEvent, type StrategyEvidenceRecord, type StrategyLifecycleAudit } from "@/api/strategyCatalog";
+import { fetchStrategyCatalog, fetchStrategyVersions, fetchStrategyLifecycleEvents, fetchStrategyEvidence, fetchStrategyLifecycleAudit, fetchStrategyPaperRuns, createStrategyPaperRun, fetchMacdSellPolicyVersions, createMacdSellPolicyVersion, type MacdSellPolicy, type MacdSellPolicyVersion, type StrategyPaperRun, type StrategyCatalogItem, type StrategyCategory, type StrategyVersionRecord, type StrategyLifecycleEvent, type StrategyEvidenceRecord, type StrategyLifecycleAudit } from "@/api/strategyCatalog";
 import StrategyCatalogFilters from "@/components/strategy-catalog/StrategyCatalogFilters.vue";
 import StrategyCatalogDetail from "@/components/strategy-catalog/StrategyCatalogDetail.vue";
 
@@ -24,6 +24,17 @@ const lifecycleAudit = ref<StrategyLifecycleAudit | null>(null);
 const paperRuns = ref<StrategyPaperRun[]>([]);
 const runInitialCash = ref(100000);
 const creatingRun = ref(false);
+const sellPolicyVersions = ref<MacdSellPolicyVersion[]>([]);
+const sellPolicyLoading = ref(false);
+const sellPolicySaving = ref(false);
+const sellPolicyId = ref("sell.macd.staged");
+const sellPolicyName = ref("MACD多周期分批退出");
+const sellFirstExit = ref<"half" | "all">("half");
+const sellFirstExitRatio = ref(0.5);
+const sellStopLossPct = ref(2);
+const sellKdjConfirm = ref(false);
+const sellProfitProtection = ref<MacdSellPolicy["profit_protection"]>("break_even_after_first_exit");
+const sellTrendConfirm = ref<MacdSellPolicy["remaining_exit_confirmation"]>("higher_tf_dead_cross");
 let requestSequence = 0;
 let historySequence = 0;
 
@@ -104,8 +115,37 @@ watch(selected, async (item) => {
     if (sequence === historySequence) historyLoading.value = false;
   }
 }, { immediate: true });
-onMounted(() => { void load(); });
+onMounted(() => { void load(); void loadSellPolicyVersions(); });
 
+
+async function loadSellPolicyVersions() {
+  sellPolicyLoading.value = true;
+  try { sellPolicyVersions.value = await fetchMacdSellPolicyVersions(); }
+  catch (error) { ElMessage.error(error instanceof Error ? error.message : "卖出策略版本读取失败"); }
+  finally { sellPolicyLoading.value = false; }
+}
+async function createSellPolicyVersion() {
+  sellPolicySaving.value = true;
+  try {
+    const policy: MacdSellPolicy = {
+      policy_type: "macd_staged_trend", execution_timeframe: "5m", trend_timeframe: "30m",
+      macd_fast: 12, macd_slow: 26, macd_signal: 9,
+      first_exit_on_dead_cross: sellFirstExit.value,
+      first_exit_ratio: sellFirstExit.value === "all" ? 1 : sellFirstExitRatio.value,
+      remaining_exit_confirmation: sellTrendConfirm.value, kdj_overbought_j: 80,
+      use_kdj_confirmation: sellKdjConfirm.value, stop_loss_pct: sellStopLossPct.value,
+      profit_protection: sellProfitProtection.value,
+    };
+    await createMacdSellPolicyVersion({
+      strategy_id: sellPolicyId.value.trim(), name: sellPolicyName.value.trim(),
+      description: "5分钟MACD死叉分批退出，30分钟趋势确认剩余仓位",
+      macd_exit_policy: policy, actor: "operator", reason: "创建可版本化的MACD卖出规则",
+    });
+    ElMessage.success("卖出策略草稿版本已保存；尚未启用模拟执行");
+    await loadSellPolicyVersions();
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : "卖出策略版本保存失败"); }
+  finally { sellPolicySaving.value = false; }
+}
 
 async function createPaperRun() {
   if (!selected.value || selected.value.strategy_type !== "combination") return;
@@ -183,6 +223,49 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
       </el-table>
     </el-card>
 
+    <el-card shadow="never" class="sell-policy-card">
+      <template #header><div class="list-head"><strong>MACD多周期卖出策略版本</strong><el-tag type="warning" effect="plain">仅保存草稿，不启动交易</el-tag></div></template>
+      <el-alert type="info" :closable="false" show-icon
+        title="固定5分钟执行、30分钟趋势确认。保存后进入不可变策略版本库，仍需回测、模拟验证和审批。" />
+      <div class="sell-policy-form">
+        <el-input v-model="sellPolicyId" placeholder="策略ID，例如 sell.macd.staged" />
+        <el-input v-model="sellPolicyName" placeholder="策略名称" />
+        <el-form-item label="首次5分钟MACD死叉">
+          <el-select v-model="sellFirstExit"><el-option label="先卖出一半" value="half" /><el-option label="全部退出" value="all" /></el-select>
+        </el-form-item>
+        <el-form-item label="首次退出比例">
+          <el-input-number v-model="sellFirstExitRatio" :min="0.1" :max="0.9" :step="0.1" :disabled="sellFirstExit === 'all'" />
+        </el-form-item>
+        <el-form-item label="剩余仓位确认">
+          <el-select v-model="sellTrendConfirm">
+            <el-option label="30分钟MACD死叉" value="higher_tf_dead_cross" />
+            <el-option label="30分钟MACD柱走弱" value="higher_tf_hist_weakening" />
+            <el-option label="任一条件满足" value="either" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="止损上限（%）"><el-input-number v-model="sellStopLossPct" :min="0.1" :max="2" :step="0.1" /></el-form-item>
+        <el-form-item label="首次退出后利润保护">
+          <el-select v-model="sellProfitProtection">
+            <el-option label="回本保护" value="break_even_after_first_exit" />
+            <el-option label="移动止盈" value="trailing_after_first_exit" />
+            <el-option label="不启用" value="none" />
+          </el-select>
+        </el-form-item>
+        <el-checkbox v-model="sellKdjConfirm">首次退出同时要求KDJ J值处于超买区</el-checkbox>
+        <el-button type="primary" :loading="sellPolicySaving" @click="createSellPolicyVersion">保存为新策略版本</el-button>
+      </div>
+      <el-table v-loading="sellPolicyLoading" :data="sellPolicyVersions" size="small" empty-text="尚无MACD卖出策略版本">
+        <el-table-column prop="strategy_id" label="策略ID" min-width="160" />
+        <el-table-column prop="version" label="版本" width="70" />
+        <el-table-column prop="lifecycle" label="生命周期" width="110" />
+        <el-table-column label="首次退出" min-width="110">
+          <template #default="{ row }">{{ row.snapshot.definition?.macd_exit_policy?.first_exit_on_dead_cross === "all" ? "全部退出" : "分批退出" }}</template>
+        </el-table-column>
+        <el-table-column label="止损上限" width="100"><template #default="{ row }">{{ row.snapshot.definition?.macd_exit_policy?.stop_loss_pct ?? "-" }}%</template></el-table-column>
+        <el-table-column prop="digest" label="版本摘要" min-width="150" />
+      </el-table>
+    </el-card>
+
     <div v-loading="loading" class="catalog-layout">
       <el-card shadow="never" class="list-card">
         <template #header>
@@ -231,6 +314,9 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
   display:flex; justify-content:space-between; align-items:center; background:var(--el-bg-color); }
 .summary-strip span { color:var(--el-text-color-secondary); font-size:12px; }
 .summary-strip strong { color:var(--el-text-color-primary); font-size:17px; }
+.sell-policy-form { display:grid; grid-template-columns:repeat(3,minmax(180px,1fr)); gap:8px 12px; align-items:center; margin:14px 0; }
+.sell-policy-form :deep(.el-form-item) { margin-bottom:0; }
+.sell-policy-card { min-width:0; }
 .catalog-layout { display:grid; grid-template-columns:minmax(340px,0.95fr) minmax(420px,1.25fr); gap:14px; align-items:start; min-width:0; }
 .list-card { min-width:0; }
 .list-head { display:flex; justify-content:space-between; align-items:center; }
