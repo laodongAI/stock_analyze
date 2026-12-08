@@ -2735,6 +2735,26 @@ def create_combination_version_with_part(combination_id: str, body: dict = Body(
             return err("策略ID和名称不能为空，名称不能超过80个字符")
         if not isinstance(definition, dict) or not isinstance(parameters, dict):
             return err("策略definition和parameters必须是对象")
+        if part in ("buy", "sell"):
+            from stock_analysis.strategy_set_rules import RuleParams
+            rule_snapshot = definition.get("legacy_rules_snapshot")
+            required_field = "entry_rules" if part == "buy" else "exit_rules"
+            if not isinstance(rule_snapshot, dict) or not isinstance(definition.get(required_field), dict) or not definition[required_field]:
+                return err(f"{part}策略必须包含{required_field}和完整legacy_rules_snapshot")
+            RuleParams.from_dict(rule_snapshot).validate()
+        else:
+            from stock_analysis.strategy_set_presets import AccountParams
+            risk_account = definition.get("account") or {}
+            risk_rules = definition.get("risk_rules") or {}
+            if not isinstance(risk_account, dict) or not isinstance(risk_rules, dict):
+                return err("风控策略account和risk_rules必须是对象")
+            AccountParams(**risk_account)
+            try:
+                max_trade_risk = float(risk_rules["max_trade_risk_ratio"])
+                if not 0 < max_trade_risk <= 0.02:
+                    return err("风控策略单笔风险必须大于0且不超过2%")
+            except (KeyError, TypeError, ValueError):
+                return err("风控策略缺少有效max_trade_risk_ratio")
         expected_parent = int(asset.get("expected_parent_version") or 0)
         version = StrategyVersion(
             strategy_id=strategy_id, version=expected_parent + 1, kind=kinds[part],
