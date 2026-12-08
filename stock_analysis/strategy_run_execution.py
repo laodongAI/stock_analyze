@@ -116,6 +116,72 @@ def _require_recovery_ready(run_id: str) -> None:
         raise ValueError("独立账本重启一致性检查失败，已停止撮合：" + "；".join(audit["blockers"]))
 
 
+def audit_market_data(run_id: str, *, now: datetime | None = None) -> dict[str, Any]:
+    """Inspect actual local SQLite rows for the frozen ten-bond universe."""
+    run, _compiled_run = _compiled(run_id)
+    ensure_schema()
+    current = _now(now)
+    items = []
+    with store.connect() as conn:
+        for item in run["universe"]:
+            code = str(item["code"])
+            latest = conn.execute(
+                """SELECT dt,open,high,low,close,volume,volume_source,volume_unit,
+                          volume_mode,volume_period
+                   FROM minute_bar WHERE asset='bond' AND code=? AND period='5m'
+                   ORDER BY dt DESC LIMIT 1""", (code,)
+            ).fetchone()
+            quote, quote_error = _latest_quote(
+                conn, code, current, 90)
+            previous_close = conn.execute(
+                """SELECT close,date FROM daily_bar WHERE asset='bond' AND code=?
+                   ORDER BY date DESC LIMIT 1""", (code,)
+            ).fetchone()
+            reasons = []
+            if not latest:
+                reasons.append("缺少5分钟Bar")
+                volume_meta = {"trusted": False, "reason": "缺少5分钟Bar"}
+                bar_at = None
+            else:
+                bar_at = str(latest[0])
+                period_meta = str(latest[9] or "").strip()
+                volume_meta = store.validate_minute_volume_metadata({
+                    "volume_source": latest[6], "volume_unit": latest[7],
+                    "volume_mode": latest[8], "volume_period": latest[9],
+                }, expected_period=period_meta)
+                stamp = _dt(latest[0])
+                if stamp is None or stamp > current:
+                    reasons.append("5分钟Bar时间戳无效或位于未来")
+                elif (current - stamp).total_seconds() > 420:
+                    reasons.append("最新5分钟Bar超过420秒")
+                try:
+                    values = [float(v) for v in latest[1:6]]
+                    if not all(math.isfinite(v) and v > 0 for v in values):
+                        reasons.append("最新5分钟Bar价格/成交量异常")
+                except (TypeError, ValueError):
+                    reasons.append("最新5分钟Bar数值字段无效")
+                if not volume_meta.get("trusted"):
+                    reasons.append(volume_meta.get("reason") or "成交量元数据不可信")
+            if quote_error:
+                reasons.append(quote_error)
+            if not previous_close or previous_close[0] is None:
+                reasons.append("缺少最近日线收盘价参考")
+            items.append({
+                "code": code, "bar_at": bar_at,
+                "bar_volume_metadata": volume_meta,
+                "quote_at": quote.get("timestamp") if quote else None,
+                "quote_age_seconds": quote.get("age_seconds") if quote else None,
+                "previous_daily_close": float(previous_close[0]) if previous_close and previous_close[0] is not None else None,
+                "previous_daily_date": previous_close[1] if previous_close else None,
+                "reasons": sorted(set(reasons)), "market_data_ready": not reasons,
+            })
+    ready_count = sum(1 for item in items if item["market_data_ready"])
+    return {"run_id": run_id, "universe_count": len(items), "ready_count": ready_count,
+            "blocked_count": len(items) - ready_count, "market_data_ready": ready_count == 10,
+            "items": items, "paper_only": True,
+            "note": "读取当前本地store.db实际行情；不下单、不撮合、不修改数据。"}
+
+
 def _compiled(run_id: str):
     run = strategy_run_lifecycle.get_run(run_id)
     if run["state"] != "prepared":
