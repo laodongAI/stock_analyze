@@ -162,6 +162,12 @@ def test_partial_buy_fill_consumes_frozen_cash_and_cancel_releases_remainder(mon
         "fill_id": "fill-x", "order_id": "order-x", "code": "110001",
         "side": "BUY", "quantity": 50, "price": 100, "fee": 25,
         "bar_end": "2026-12-08 10:10:00",
+        "_risk_context": {
+            "policy": {"max_single_position_pct": 20, "max_total_exposure_pct": 60,
+                       "max_trade_loss_pct": 2, "max_drawdown_pct": 8,
+                       "max_quote_age_seconds": 90},
+            "stop_loss_pct": 1.2, "position_prices": {}, "quote_age_seconds": 1,
+        },
     })
     assert result["order_status"] == "partially_filled"
     account = conn.execute(
