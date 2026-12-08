@@ -126,6 +126,12 @@ def compile_four_part_combination(combination_id: str, combination_version: int,
         key: (int(value) if key in ("order_valid_minutes", "lot_size") else float(value))
         for key, value in account_data.items()
     })
+    if sell_policy is not None:
+        risk_loss_pct = float(account.max_trade_risk_ratio) * 100.0
+        if sell_policy.stop_loss_pct > risk_loss_pct + 1e-9:
+            raise ValueError(
+                f"卖出策略止损上限{sell_policy.stop_loss_pct:.2f}%超过风控策略单笔风险上限{risk_loss_pct:.2f}%"
+            )
 
     risk_rules = dict(risk.get("risk_rules") or {})
     for key in ("stop_loss_pct", "take_profit_pct"):
