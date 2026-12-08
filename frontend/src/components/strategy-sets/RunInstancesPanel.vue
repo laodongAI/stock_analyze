@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
 
@@ -8,6 +9,11 @@ interface RunRow {
   selection_run_id: string; initial_cash?: number; available_cash?: number;
   execution_connected: boolean; ledger_ready: boolean;
   lifecycle?: { universe?: Array<{code:string; ordinal:number}>; events?: Array<any>; blockers?: string[] };
+}
+const router = useRouter();
+function openReplayKline(code: string) {
+  if (!/^\d{6}$/.test(String(code || ""))) return;
+  void router.push({ path: "/detail", query: { code: String(code), source: "paper-run-replay" } });
 }
 const rows = ref<RunRow[]>([]);
 const busy = ref("");
@@ -185,7 +191,7 @@ onMounted(refresh);
         <b>最近策略信号（最多50条）</b>
         <el-table :data="signalRows[run.run_id]" size="small" max-height="260" empty-text="暂无信号">
           <el-table-column prop="bar_timestamp" label="确认时间" min-width="165" />
-          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column label="转债" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="side" label="方向" width="65" />
           <el-table-column prop="signal_type" label="信号类型" min-width="120" />
           <el-table-column prop="reason" label="触发原因" min-width="220" show-overflow-tooltip />
@@ -199,7 +205,7 @@ onMounted(refresh);
           :title="'通过 ' + executionAudits[run.run_id].ready_count + '/' + executionAudits[run.run_id].universe_count +
             ' 只；阻断 ' + executionAudits[run.run_id].blocked_count + ' 只。此检查只读真实本地数据库。'" />
         <el-table :data="executionAudits[run.run_id].items || []" size="small" max-height="240">
-          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column label="转债" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="bar_at" label="最新5m Bar" min-width="150" />
           <el-table-column prop="quote_age_seconds" label="Tick延迟(s)" width="100" />
           <el-table-column prop="trading_status" label="交易状态" width="100" />
@@ -222,7 +228,7 @@ onMounted(refresh);
             ? '账本重启一致性检查通过：冻结资金与未完成买单预留匹配'
             : '账本一致性异常，已禁止撮合：' + (ledgerRows[run.run_id].recovery_audit?.blockers || ['尚未取得检查结果']).join('；')" />
         <el-table :data="ledgerRows[run.run_id].orders || []" size="small" max-height="240" empty-text="暂无模拟委托">
-          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column label="转债" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="side" label="方向" width="65" />
           <el-table-column prop="status" label="状态" width="110" />
           <el-table-column prop="quantity" label="委托数量" width="90" />
@@ -236,7 +242,7 @@ onMounted(refresh);
         <b>最近成交记录</b>
         <el-table :data="ledgerRows[run.run_id].fills || []" size="small" max-height="180" empty-text="暂无成交">
           <el-table-column prop="bar_end" label="成交Bar" min-width="155" />
-          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column label="转债" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="side" label="方向" width="65" />
           <el-table-column prop="price" label="成交价" width="90" />
           <el-table-column prop="quantity" label="数量" width="80" />
@@ -246,7 +252,7 @@ onMounted(refresh);
         <el-table :data="riskEvents(run.run_id)" size="small" max-height="180" empty-text="暂无风控阻断事件">
           <el-table-column prop="occurred_at" label="时间" min-width="150" />
           <el-table-column prop="event_type" label="事件" min-width="150" />
-          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column label="转债" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column label="原因" min-width="220">
             <template #default="{row}">{{ (row.payload?.reasons || [row.payload?.reason || row.payload?.cancel_reason || '执行状态记录']).join('；') }}</template>
           </el-table-column>
