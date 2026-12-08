@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   fetchDomainStrategyAssets, fetchCombinationOverview, createCombination,
-  createCombinationVersion, fetchCombinationVersions, transitionCombinationLifecycle, createDomainStrategyAsset,
+  createCombinationVersion, createCombinationVersionWithSelection, fetchCombinationVersions, transitionCombinationLifecycle,
   importLegacyStrategyAssets, runCombinationRiskReview, fetchStrategyLifecycleEvents,
   fetchStrategyLifecycleAudit, fetchStrategyEvidence,
   type DomainStrategyAsset, type StrategyPartKind, type StrategyCombinationVersion,
@@ -211,16 +211,9 @@ async function saveSelectionStrategyAndBind() {
     if ((latestSelection?.version || 0) !== pinnedVersion) {
       throw new Error(`选债策略版本已变化：组合绑定v${pinnedVersion || "无"}，当前最新v${latestSelection?.version || "不存在"}。请刷新组合后重新编辑，避免覆盖其他人的版本更新。`);
     }
-    const asset = await createDomainStrategyAsset({
-      strategy_id:selectionForm.strategy_id,kind:"selection",name:selectionForm.name.trim(),
-      description:selectionForm.description.trim(),definition,parameters:definition.filters,
-      actor:"operator",reason:selectionForm.reason.trim(),
-    });
-    const refs = {...selectedRefs.value,selection:{strategy_id:asset.strategy_id,version:asset.version}};
-    const account = {...selectedAccount.value};
-    const next = await createCombinationVersion(selectedId.value,{
+    const next = await createCombinationVersionWithSelection(selectedId.value,{
       name:selectedCombo.value.name,description:selectedCombo.value.description || "",
-      refs:refs as any,
+      refs:{...selectedRefs.value,selection:{strategy_id:selectionForm.strategy_id,version:pinnedVersion+1}} as any,
       account:{
         initial_cash:Number(account.initial_cash || 1000000),
         max_single_position_pct:Number(account.max_single_position_pct || 15),
@@ -230,17 +223,22 @@ async function saveSelectionStrategyAndBind() {
       },
       actor:"operator",reason:"更新组合绑定的选债策略版本："+selectionForm.reason.trim(),
       parent_version:selectedVersion.value.version,
+      selection:{
+        strategy_id:selectionForm.strategy_id, name:selectionForm.name.trim(),
+        description:selectionForm.description.trim(), definition, parameters:definition.filters,
+        expected_parent_version:pinnedVersion,
+      },
     });
     selectionEditorVisible.value=false;
     activeVersion.value=next.version;
     await loadAll();
     await loadVersions(selectedId.value);
     await loadSelectionPool();
-    ElMessage.success(`选债策略 v${asset.version} 已保存，并生成组合 v${next.version} 固定绑定`);
+    ElMessage.success(`选债策略 v${next.selection.version} 与组合 v${next.combination.version} 已在同一事务中保存并固定绑定`);
   } catch(error){
     const message = error instanceof Error ? error.message : String(error);
-    ElMessage.error(message.includes("选债策略版本已变化") ? message :
-      "保存未完成。若选债策略版本已创建但组合版本保存失败，该版本会保留为未被组合引用的历史资产；请刷新后检查版本绑定，不要重复盲目提交。原因："+message);
+    ElMessage.error(message.includes("选债策略版本已变化") || message.includes("版本冲突") || message.includes("父版本")
+      ? message : "选债策略与组合版本原子保存失败，后端事务已整体回滚。原因："+message);
   }
   finally{selectionSaving.value=false;}
 }
