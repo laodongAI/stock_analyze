@@ -14,6 +14,8 @@ const busy = ref("");
 const error = ref("");
 const bar30m = ref<Record<string, any>>({});
 const bar30mBusy = ref("");
+const signalRows = ref<Record<string, any[]>>({});
+const signalBusy = ref("");
 const stateLabel: Record<string,string> = {
   configured: "待准备", prepared: "已固定选债池", blocked: "启动被门禁阻止", stopped: "已停止",
 };
@@ -51,6 +53,22 @@ async function inspect30m(run: RunRow) {
     ElMessage.info("30分钟完整Bar：" + result.complete_bar_count + "根；不完整候选：" + result.incomplete_bar_count + "根。仅展示完整Bar，不触发交易");
   } catch (e:any) { ElMessage.error(e?.message || "30分钟K线检查失败"); }
   finally { bar30mBusy.value = ""; }
+}
+async function scanSignals(run: RunRow) {
+  signalBusy.value = run.run_id;
+  try {
+    const result = await apiPost("/api/strategy/runs/" + run.run_id + "/signals/scan", {});
+    const history = await apiGet("/api/strategy/runs/" + run.run_id + "/signals?limit=50");
+    signalRows.value[run.run_id] = history.items || [];
+    ElMessage.info("本次扫描新增信号：" + result.created_count + "；扫描标的：" + result.scanned_count + "。信号只记录，不会下单");
+  } catch (e:any) { ElMessage.error(e?.message || "信号扫描失败"); }
+  finally { signalBusy.value = ""; }
+}
+async function loadSignals(run: RunRow) {
+  try {
+    const result = await apiGet("/api/strategy/runs/" + run.run_id + "/signals?limit=50");
+    signalRows.value[run.run_id] = result.items || [];
+  } catch (e:any) { ElMessage.error(e?.message || "信号历史读取失败"); }
 }
 async function confirmStop(run: RunRow) {
   try {
@@ -101,9 +119,24 @@ onMounted(refresh);
         <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="inspectMarket(run)">检查固定池行情</el-button>
         <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length || !!bar30mBusy"
           :loading="bar30mBusy === run.run_id" @click="inspect30m(run)">检查30分钟完整Bar</el-button>
+        <el-button size="small" type="primary" plain :disabled="run.state !== 'prepared' || !!signalBusy"
+          :loading="signalBusy === run.run_id" @click="scanSignals(run)">扫描并记录策略信号</el-button>
+        <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="loadSignals(run)">查看信号</el-button>
       </div>
       <el-alert v-if="run.state === 'blocked'" type="warning" :closable="false"
         title="启动未执行：执行服务未就绪。此状态不会生成模拟委托，也不会连接真实券商。" />
+      <div v-if="signalRows[run.run_id]" class="bar30m-summary">
+        <b>最近策略信号（最多50条）</b>
+        <el-table :data="signalRows[run.run_id]" size="small" max-height="260" empty-text="暂无信号">
+          <el-table-column prop="bar_timestamp" label="确认时间" min-width="165" />
+          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column prop="side" label="方向" width="65" />
+          <el-table-column prop="signal_type" label="信号类型" min-width="120" />
+          <el-table-column prop="reason" label="触发原因" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="status" label="状态" width="85" />
+        </el-table>
+        <div class="muted">信号按策略版本和Bar时间幂等保存；确认信号不等于委托或成交。</div>
+      </div>
       <div v-if="bar30m[run.run_id]" class="bar30m-summary">
         <div>30分钟完整Bar：{{ bar30m[run.run_id].complete_bar_count }} 根</div>
         <div>不完整候选：{{ bar30m[run.run_id].incomplete_bar_count }} 根（已排除）</div>
