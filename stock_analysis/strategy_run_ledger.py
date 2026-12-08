@@ -394,6 +394,7 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
         ).fetchone()
         if not order_row:
             raise ValueError("待成交委托不存在")
+        order_payload = json.loads(order_row[5] or "{}")
         if order_row[0] != code or order_row[1] != side or order_row[2] not in ("pending", "partially_filled"):
             raise ValueError("成交与委托代码、方向或状态不匹配")
         if quantity > int(order_row[3]) - int(order_row[4]):
@@ -448,6 +449,12 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
             new_fee = max(0.0, old_fee - fee_share)
             trade_id, opened_at = pos[0], pos[6]
             position_payload = json.loads(pos[7] or "{}")
+            if (order_payload.get("macd_exit_stage") == "first_partial"
+                    and int(order_row[4]) + quantity >= int(order_row[3]) and new_qty > 0):
+                exit_state = dict(position_payload.get("macd_exit_state") or {})
+                exit_state["first_exit_done"] = True
+                exit_state["peak_after_first_exit"] = price
+                position_payload["macd_exit_state"] = exit_state
             cash += price * quantity - fee
             status = "open" if new_qty > 0 else "closed"
         conn.execute(
@@ -463,7 +470,6 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
         )
         new_filled = int(order_row[4]) + quantity
         order_status = "filled" if new_filled >= int(order_row[3]) else "partially_filled"
-        order_payload = json.loads(order_row[5] or "{}")
         order_payload["last_fill_id"] = fill_id
         conn.execute(
             """UPDATE strategy_run_ledger_order SET filled=?,status=?,updated_at=?,payload_json=?
