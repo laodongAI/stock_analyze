@@ -261,8 +261,23 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
             if not quote:
                 reasons.append("无法计算拟买数量及风险预算")
             else:
-                account = strategy_run_ledger.get_account(run_id)
-                positions = strategy_run_ledger.list_positions(run_id)
+                account_row = conn.execute(
+                    """SELECT available_cash,frozen_cash,peak_equity
+                       FROM strategy_run_ledger_account WHERE run_id=?""", (run_id,)
+                ).fetchone()
+                if not account_row:
+                    raise ValueError("运行实例的独立模拟账户不存在")
+                account = {"available_cash": float(account_row[0]),
+                           "frozen_cash": float(account_row[1]),
+                           "peak_equity": float(account_row[2])}
+                positions = [
+                    {"code": p[0], "quantity": int(p[1]), "avg_price": float(p[2]),
+                     "amount": float(p[3]), "status": p[4]}
+                    for p in conn.execute(
+                        """SELECT code,quantity,avg_price,amount,status
+                           FROM strategy_run_ledger_position WHERE run_id=?""", (run_id,)
+                    ).fetchall()
+                ]
                 exposure = 0.0
                 current_single_exposure = 0.0
                 market_value = 0.0
