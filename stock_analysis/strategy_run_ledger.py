@@ -28,13 +28,13 @@ CREATE TABLE IF NOT EXISTS strategy_run_ledger_account (
   updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS strategy_run_ledger_event (
-  event_id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL,
   run_id TEXT NOT NULL,
   occurred_at TEXT NOT NULL,
   event_type TEXT NOT NULL,
   code TEXT,
   payload_json TEXT NOT NULL DEFAULT '{}',
-  UNIQUE(run_id,event_id)
+  PRIMARY KEY(run_id,event_id)
 );
 CREATE INDEX IF NOT EXISTS idx_run_ledger_event_time
   ON strategy_run_ledger_event(run_id,occurred_at);
