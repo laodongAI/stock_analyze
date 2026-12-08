@@ -79,9 +79,21 @@ def compile_four_part_combination(combination_id: str, combination_version: int,
         kind: payloads[kind].get("legacy_rules_snapshot")
         for kind in ("buy", "sell")
     }
-    if not rules_by_kind["buy"] or rules_by_kind["buy"] != rules_by_kind["sell"]:
-        raise ValueError("买入与卖出策略必须保留一致且完整的旧规则快照")
-    rules = RuleParams.from_dict(rules_by_kind["buy"])
+    if not rules_by_kind["buy"] or not rules_by_kind["sell"]:
+        raise ValueError("买入与卖出策略必须保留完整的旧规则快照")
+    # Buy and sell assets are independently versioned. Compile entry fields from
+    # the buy asset and exit fields from the sell asset; never silently ignore either.
+    merged_rules = dict(rules_by_kind["buy"])
+    sell_fields = (
+        "j_top", "k_top", "green_mode", "require_break_prev_low",
+        "exit_on_index_green", "stop_loss_pct", "take_profit_pct",
+        "max_hold_bars", "reentry_cooldown_bars", "max_rounds_per_day",
+        "force_exit", "habit_morning_high", "habit_late_exit",
+    )
+    for field in sell_fields:
+        if field in rules_by_kind["sell"]:
+            merged_rules[field] = rules_by_kind["sell"][field]
+    rules = RuleParams.from_dict(merged_rules)
     rules.validate()
 
     sell_policy = None
