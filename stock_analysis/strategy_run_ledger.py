@@ -492,3 +492,25 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
             "fill_id": fill_id, "cash": cash, "realized_pnl_delta": realized_delta,
             "position_quantity": new_qty, "position_status": status,
             "order_status": order_status, "paper_only": True}
+
+
+
+def update_position_payload(run_id: str, code: str, updates: dict[str, Any]) -> dict[str, Any]:
+    """Merge strategy state into one run-scoped position without changing its accounting."""
+    ensure_schema()
+    with store.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT payload_json FROM strategy_run_ledger_position WHERE run_id=? AND code=? AND status='open'",
+            (str(run_id), str(code)),
+        ).fetchone()
+        if not row:
+            raise ValueError("运行实例没有可更新的持仓")
+        payload = json.loads(row[0] or "{}")
+        payload.update(dict(updates or {}))
+        conn.execute(
+            "UPDATE strategy_run_ledger_position SET payload_json=?,updated_at=? WHERE run_id=? AND code=?",
+            (_json(payload), _now(), str(run_id), str(code)),
+        )
+        conn.commit()
+    return payload
