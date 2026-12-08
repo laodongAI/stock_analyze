@@ -482,3 +482,53 @@ def test_four_part_run_creation_requires_current_version_risk_review_evidence(mo
     assert "风控预审证据" in response.json()["error"]
     assert repo.list_paper_run_instances("run-gate.combo") == []
 
+def test_atomic_buy_sell_risk_binding_creates_strategy_and_combination_versions(monkeypatch):
+    client, _ = _client(monkeypatch)
+    refs = _create_four_part_combo_for_atomic_test(client, "atomic.part.success")
+    refs = {**refs, "buy": {"strategy_id": "atomic.part.success.buy", "version": 2}}
+    response = client.post("/api/strategy/combinations/atomic.part.success.combo/versions/with-part", json={
+        "part": "buy", "parent_version": 1, "name": "原子事务测试组合", "description": "",
+        "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2, "max_drawdown_pct": 8},
+        "actor": "api-test", "reason": "调整买入入场条件",
+        "strategy": {
+            "strategy_id": "atomic.part.success.buy", "name": "买入策略",
+            "definition": {"entry_rules": {"j_bottom": 20}, "legacy_rules_snapshot": {"j_bottom": 20}},
+            "parameters": {}, "expected_parent_version": 1,
+        },
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["transactional"] is True
+    assert payload["strategy"]["version"] == 2
+    assert payload["combination"]["version"] == 2
+    assert payload["combination"]["snapshot"]["definition"]["refs"]["buy"]["version"] == 2
+    assert repo.get_version("atomic.part.success.buy")["version"] == 2
+
+
+def test_atomic_buy_sell_risk_binding_rolls_back_asset_when_combo_reference_invalid(monkeypatch):
+    client, _ = _client(monkeypatch)
+    refs = _create_four_part_combo_for_atomic_test(client, "atomic.part.rollback")
+    refs = {
+        **refs,
+        "sell": {"strategy_id": "atomic.part.rollback.sell", "version": 2},
+        "risk": {"strategy_id": "atomic.part.rollback.missing-risk", "version": 1},
+    }
+    response = client.post("/api/strategy/combinations/atomic.part.rollback.combo/versions/with-part", json={
+        "part": "sell", "parent_version": 1, "name": "原子事务测试组合", "description": "",
+        "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2, "max_drawdown_pct": 8},
+        "actor": "api-test", "reason": "故意触发引用校验失败",
+        "strategy": {
+            "strategy_id": "atomic.part.rollback.sell", "name": "卖出策略",
+            "definition": {"exit_rules": {"stop_loss_pct": 0.015}},
+            "parameters": {}, "expected_parent_version": 1,
+        },
+    })
+    assert response.status_code == 400
+    assert "不存在" in response.json()["error"]
+    assert repo.get_version("atomic.part.rollback.sell")["version"] == 1
+    assert repo.get_version("atomic.part.rollback.combo")["version"] == 1
+
