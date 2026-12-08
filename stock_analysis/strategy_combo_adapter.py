@@ -139,8 +139,9 @@ def compile_four_part_combination(combination_id: str, combination_version: int,
             rules = rules.with_overrides(**{key: float(risk_rules[key])})
     rules.validate()
 
-    # These controls are part of the combination contract but are not yet enforced by
-    # Session's decision/fill/account lifecycle. Preserve them as explicit blockers.
+    # The manual run-scoped executor now uses the isolated ledger and risk preflight.
+    # Keep background execution disabled until continuous market subscription, full
+    # halt/limit checks, and restart-safe pause/resume are implemented.
     runtime_guards = {
         "max_trade_loss_pct": float(combo_account.get("max_trade_loss_pct", 2)),
         "max_drawdown_pct": float(combo_account.get("max_drawdown_pct", 8)),
@@ -148,9 +149,9 @@ def compile_four_part_combination(combination_id: str, combination_version: int,
         "max_total_exposure_pct": float(combo_account.get("max_total_exposure_pct", 60)),
     }
     blockers = (
-        "组合级独立资金/持仓/委托/成交账本尚未接入旧Session",
-        "组合级最大回撤门禁尚未接入撮合与账户权益更新",
-        "运行实例启动/停止/恢复控制尚未接入组合执行服务",
+        "当前仅支持人工触发的run_id独立委托与单轮下一Bar撮合，后台执行循环未接通",
+        "临停/涨跌停价格边界、成交前完整账户风险重评估和实时行情订阅尚未完成",
+        "暂停/恢复、进程重启后的订单与冻结资金一致性恢复尚未完成",
     )
     strategy_set = StrategySet(
         strategy_id=f"combo:{combination_id}",
