@@ -332,12 +332,19 @@ def _bar_market_blockers(conn, code: str, bar_at: str, opn: float,
 
 
 def _record_reject(run_id: str, code: str, signal_id: str, reasons: list[str],
-                   occurred_at: str) -> None:
+                   occurred_at: str, conn=None) -> None:
+    event_id = hashlib.sha256(f"{run_id}|{signal_id}|risk_reject".encode()).hexdigest()
+    payload = {"signal_id": signal_id, "reasons": reasons, "paper_only": True}
+    if conn is not None:
+        conn.execute(
+            """INSERT OR IGNORE INTO strategy_run_ledger_event
+               (event_id,run_id,occurred_at,event_type,code,payload_json)
+               VALUES(?,?,?,'ORDER_RISK_REJECTED',?,?)""",
+            (event_id, run_id, occurred_at, code, _json(payload)))
+        return
     strategy_run_ledger.record_event(
-        run_id, "ORDER_RISK_REJECTED",
-        {"signal_id": signal_id, "reasons": reasons, "paper_only": True},
-        code=code, occurred_at=occurred_at,
-        event_id=hashlib.sha256(f"{run_id}|{signal_id}|risk_reject".encode()).hexdigest())
+        run_id, "ORDER_RISK_REJECTED", payload, code=code,
+        occurred_at=occurred_at, event_id=event_id)
 
 
 def _queue_sell(run_id: str, signal: dict[str, Any]) -> dict[str, Any]:
@@ -547,7 +554,7 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                                 conn.commit()
                                 skipped.append({"signal_id": signal_id, "reason": "委托幂等键已存在"})
             if reasons:
-                _record_reject(run_id, code, signal_id, sorted(set(reasons)), signal_at)
+                _record_reject(run_id, code, signal_id, sorted(set(reasons)), signal_at, conn=conn)
                 conn.commit()
                 rejected.append({"signal_id": signal_id, "code": code,
                                  "reasons": sorted(set(reasons))})
