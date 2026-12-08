@@ -239,7 +239,7 @@ async function saveSelectionStrategyAndBind() {
   } catch(error){
     const message = error instanceof Error ? error.message : String(error);
     ElMessage.error(message.includes("选债策略版本已变化") || message.includes("版本冲突") || message.includes("父版本")
-      ? message : "选债策略与组合版本原子保存失败，后端事务已整体回滚。原因："+message);
+      ? message : "原子保存未成功。若发生网络中断或响应超时，请先刷新核对策略与组合版本，再决定是否重试，避免重复提交。服务端事务内部失败会整体回滚。原因："+message);
   }
   finally{selectionSaving.value=false;}
 }
