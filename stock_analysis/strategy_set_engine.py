@@ -427,6 +427,8 @@ class Session:
                 pos.macd_peak_after_first_exit = max(pos.macd_peak_after_first_exit, pos.peak_close, price)
             self.cash += price * quantity - fee
             self.daily_realized += (price - avg) * quantity - fee_share - fee
+            if pos.quantity > 0:
+                self._persist("position", self._position_record(pos))
         order.filled += quantity
         order.fee += fee
         order.amount += price * quantity
@@ -530,6 +532,8 @@ class Session:
             pos.last_price = close
             pos.bars_held += 1
             pos.peak_close = max(pos.peak_close or 0.0, close)
+            if pos.macd_first_exit_done:
+                pos.macd_peak_after_first_exit = max(pos.macd_peak_after_first_exit, close)
             pending = self.pending.get(code)
             if pending is not None and pending.side == "SELL":
                 continue
@@ -693,7 +697,7 @@ class Session:
                 self.sell_policy, snapshot,
                 {"first_exit_done": pos.macd_first_exit_done,
                  "peak_after_first_exit": pos.macd_peak_after_first_exit},
-                avg_entry_price=pos.avg_entry_price, close=close, peak_close=pos.peak_close,
+                avg_entry_price=pos.avg_entry_price, close=close, peak_close=pos.macd_peak_after_first_exit,
             )
             if decision["action"] == "exit_partial":
                 return decision["reason"], {
