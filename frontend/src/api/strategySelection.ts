@@ -1,7 +1,7 @@
 import { apiGet, apiPost } from "@/api/http";
 
 export interface CombinationPoolItem {
-  code: string; name?: string; rank: number; score: number;
+  code: string; name?: string; rank: number; score: number; selected?: boolean; status?: "selected" | "excluded";
   reasons: string[]; score_parts: Record<string, number>; snapshot: Record<string, unknown>;
 }
 export interface CombinationPoolSnapshot {
@@ -9,7 +9,7 @@ export interface CombinationPoolSnapshot {
   selection_strategy_id: string; selection_version: number;
   as_of: string; selected_count: number; candidate_count: number; excluded_count?: number; market_state?: string;
   state: string; reason: string; created_at?: string;
-  items: CombinationPoolItem[]; rule_version: string;
+  items: CombinationPoolItem[]; selected_items?: CombinationPoolItem[]; excluded_items?: CombinationPoolItem[]; rule_version: string;
 }
 export async function fetchCombinationSelectionPool(combinationId: string, version?: number): Promise<{
   current: CombinationPoolSnapshot | null; history: Array<Record<string, unknown>>; changes: Array<Record<string, unknown>>;
