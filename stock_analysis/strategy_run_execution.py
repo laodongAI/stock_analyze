@@ -261,6 +261,9 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                 account = strategy_run_ledger.get_account(run_id)
                 positions = strategy_run_ledger.list_positions(run_id)
                 exposure = sum(float(p["amount"]) for p in positions if p["status"] == "open")
+                current_single_exposure = sum(
+                    float(p["amount"]) for p in positions
+                    if p["status"] == "open" and p["code"] == code)
                 pending_rows = conn.execute(
                     """SELECT payload_json FROM strategy_run_ledger_order
                        WHERE run_id=? AND side='BUY'
@@ -301,7 +304,8 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                                                  / float(account["peak_equity"]) * 100),
                         max_drawdown_pct=policy["max_drawdown_pct"],
                         quote_age_seconds=quote["age_seconds"],
-                        max_quote_age_seconds=policy["max_quote_age_seconds"])
+                        max_quote_age_seconds=policy["max_quote_age_seconds"],
+                        current_single_exposure=current_single_exposure)
                     reasons.extend(risk["reasons"])
                     if quote["amount"] < policy["min_tick_amount"]:
                         reasons.append("实时成交额低于策略流动性下限")
