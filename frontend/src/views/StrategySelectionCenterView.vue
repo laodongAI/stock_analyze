@@ -368,7 +368,7 @@ onMounted(() => { void loadAll(); });
             <el-table-column label="3日收益" width="100"><template #default="{row}">{{ row.forward_performance?.horizons?.['3d']?.close_return_pct ?? "待观察" }}</template></el-table-column>
             <el-table-column label="5日收益" width="100"><template #default="{row}">{{ row.forward_performance?.horizons?.['5d']?.close_return_pct ?? "待观察" }}</template></el-table-column>
             <el-table-column label="5日最大涨幅" width="115"><template #default="{row}">{{ row.forward_performance?.horizons?.['5d']?.max_return_pct ?? "待观察" }}</template></el-table-column>
-            <el-table-column label="5日最大回撤" width="115"><template #default="{row}">{{ row.forward_performance?.horizons?.['5d']?.min_return_pct ?? "待观察" }}</template></el-table-column>
+            <el-table-column label="5日区间最低收益" width="115"><template #default="{row}">{{ row.forward_performance?.horizons?.['5d']?.min_return_pct ?? "待观察" }}</template></el-table-column>
           </el-table>
           <p class="muted">{{ poolReview.performance_basis }}</p>
         </template>
