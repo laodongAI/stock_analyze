@@ -97,7 +97,6 @@ interface MacdCrossoverResult {
       potential_upside_6bar: number | null; potential_upside_12bar: number | null }[] }[];
   interpretation: { potential_upside_after_exit: string; higher_timeframe_alignment: string };
 }
-const macdPeriod = ref("5");
 const macdCash = ref(100000);
 const macdPositionPct = ref(100);
 const macdStart = ref("2026-12-04");
@@ -116,9 +115,8 @@ async function runMacdCrossover() {
       code: code.value, period: "5", initial_cash: macdCash.value,
       position_pct: macdPositionPct.value,
       start: macdStart.value || undefined, end: macdEnd.value || undefined,
-      fast: 12, slow: 26, signal: 9,
     });
-    ElMessage.success("MACD交叉回测完成");
+    ElMessage.success("多周期MACD卖飞归因实验完成");
   } catch (e) {
     ElMessage.error((e as Error).message);
   } finally {
