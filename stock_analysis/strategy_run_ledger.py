@@ -463,16 +463,23 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
                 if p_code == code:
                     same_bond_value += value
             pending = conn.execute(
-                """SELECT payload_json FROM strategy_run_ledger_order
-                   WHERE run_id=? AND side='BUY' AND status IN ('pending','partially_filled')
-                     AND order_id<>?""", (run_id, order_id)
+                """SELECT order_id,quantity,filled,payload_json FROM strategy_run_ledger_order
+                   WHERE run_id=? AND side='BUY' AND status IN ('pending','partially_filled')""",
+                (run_id,)
             ).fetchall()
             pending_value = 0.0
-            for item in pending:
+            for pending_id, pending_qty, pending_filled, raw_pending in pending:
                 try:
-                    pending_value += float(json.loads(item[0] or "{}").get("target_notional") or 0)
-                except (TypeError, ValueError, json.JSONDecodeError):
-                    raise ValueError("存在无法核算的其他未完成买入委托，成交风险复评失败关闭")
+                    pending_payload = json.loads(raw_pending or "{}")
+                    target = float(pending_payload.get("target_notional") or 0)
+                    remaining_qty = max(0, int(pending_qty) - int(pending_filled))
+                    if pending_id == order_id:
+                        remaining_qty = max(0, remaining_qty - quantity)
+                    if remaining_qty and (target <= 0 or int(pending_qty) <= 0):
+                        raise ValueError("invalid pending order")
+                    pending_value += target * remaining_qty / int(pending_qty) if pending_qty else 0
+                except (TypeError, ValueError, json.JSONDecodeError, ZeroDivisionError):
+                    raise ValueError("存在无法核算的未完成买入委托，成交风险复评失败关闭")
             peak = float(conn.execute(
                 "SELECT peak_equity FROM strategy_run_ledger_account WHERE run_id=?", (run_id,)
             ).fetchone()[0])
