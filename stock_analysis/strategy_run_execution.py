@@ -545,11 +545,40 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         fee = price * fill_qty * policy["fee_rate"]
         fill_id = hashlib.sha256(
             f"{run_id}|{order['order_id']}|{dt}|{fill_qty}|{price:.8f}".encode()).hexdigest()
-        result = strategy_run_ledger.record_fill(run_id, {
+        fill_record = {
             "fill_id": fill_id, "order_id": order["order_id"], "code": order["code"],
             "side": order["side"], "quantity": fill_qty, "price": price, "fee": fee,
             "bar_end": str(dt), "slippage_bps": policy["slippage_bps"],
-            "volume_participation_pct": fill_qty / volume_quantity * 100, "paper_only": True})
+            "volume_participation_pct": fill_qty / volume_quantity * 100, "paper_only": True}
+        if order["side"] == "BUY":
+            position_prices = {}
+            for position in strategy_run_ledger.list_positions(run_id):
+                position_quote, position_error = _latest_quote(
+                    conn, position["code"], current, policy["max_quote_age_seconds"])
+                if position_error:
+                    position_prices[position["code"]] = None
+                else:
+                    position_prices[position["code"]] = position_quote["price"]
+            fill_record["_risk_context"] = {
+                "policy": policy, "stop_loss_pct": policy["stop_loss_pct"],
+                "position_prices": position_prices,
+                "quote_age_seconds": quote["age_seconds"],
+            }
+        try:
+            result = strategy_run_ledger.record_fill(run_id, fill_record)
+        except ValueError as exc:
+            reason = str(exc)
+            _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
+            strategy_run_ledger.record_event(
+                run_id, "ORDER_EXECUTION_BLOCKED",
+                {"order_id": order["order_id"], "bar_end": str(dt),
+                 "reasons": [reason], "stage": "atomic_fill_risk_recheck",
+                 "paper_only": True}, code=order["code"], occurred_at=str(dt),
+                event_id=hashlib.sha256(
+                    f"{run_id}|{order['order_id']}|{dt}|fill_recheck".encode()).hexdigest())
+            outcomes.append({"order_id": order["order_id"], "status": "pending",
+                             "bar_end": str(dt), "reason": [reason]})
+            continue
         payload["last_fill_id"] = fill_id
         payload["last_fill_at"] = str(dt)
         _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
