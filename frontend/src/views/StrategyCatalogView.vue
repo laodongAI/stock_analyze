@@ -27,7 +27,7 @@ const creatingRun = ref(false);
 const sellPolicyVersions = ref<MacdSellPolicyVersion[]>([]);
 const sellPolicyLoading = ref(false);
 const sellPolicySaving = ref(false);
-const sellPolicyId = ref("sell.macd.staged");
+const sellPolicyId = ref("");
 const sellPolicyName = ref("MACD多周期分批退出");
 const sellFirstExit = ref<"half" | "all">("half");
 const sellFirstExitRatio = ref(0.5);
@@ -120,7 +120,12 @@ onMounted(() => { void load(); void loadSellPolicyVersions(); });
 
 async function loadSellPolicyVersions() {
   sellPolicyLoading.value = true;
-  try { sellPolicyVersions.value = await fetchMacdSellPolicyVersions(); }
+  try {
+    sellPolicyVersions.value = await fetchMacdSellPolicyVersions();
+    if (!sellPolicyVersions.value.some(item => item.strategy_id === sellPolicyId.value)) {
+      sellPolicyId.value = sellPolicyVersions.value[0]?.strategy_id || "";
+    }
+  }
   catch (error) { ElMessage.error(error instanceof Error ? error.message : "卖出策略版本读取失败"); }
   finally { sellPolicyLoading.value = false; }
 }
@@ -226,9 +231,11 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
     <el-card shadow="never" class="sell-policy-card">
       <template #header><div class="list-head"><strong>MACD多周期卖出策略版本</strong><el-tag type="warning" effect="plain">仅保存草稿，不启动交易</el-tag></div></template>
       <el-alert type="info" :closable="false" show-icon
-        title="固定5分钟执行、30分钟趋势确认。保存后进入不可变策略版本库，仍需回测、模拟验证和审批。" />
+        title="必须基于已有卖出策略资产创建子版本，保留原始策略规则和来源快照。新版本初始为draft，仍需回测、模拟验证和审批。" />
       <div class="sell-policy-form">
-        <el-input v-model="sellPolicyId" placeholder="策略ID，例如 sell.macd.staged" />
+        <el-select v-model="sellPolicyId" placeholder="选择已有的卖出策略资产" filterable>
+          <el-option v-for="item in sellPolicyVersions" :key="item.strategy_id" :label="item.strategy_id + ' · v' + item.version" :value="item.strategy_id" />
+        </el-select>
         <el-input v-model="sellPolicyName" placeholder="策略名称" />
         <el-form-item label="首次5分钟MACD死叉">
           <el-select v-model="sellFirstExit"><el-option label="先卖出一半" value="half" /><el-option label="全部退出" value="all" /></el-select>
@@ -252,7 +259,7 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
           </el-select>
         </el-form-item>
         <el-checkbox v-model="sellKdjConfirm">首次退出同时要求KDJ J值处于超买区</el-checkbox>
-        <el-button type="primary" :loading="sellPolicySaving" @click="createSellPolicyVersion">保存为新策略版本</el-button>
+        <el-button type="primary" :loading="sellPolicySaving" @click="createSellPolicyVersion" :disabled="!sellPolicyId">保存为新策略版本</el-button>
       </div>
       <el-table v-loading="sellPolicyLoading" :data="sellPolicyVersions" size="small" empty-text="尚无MACD卖出策略版本">
         <el-table-column prop="strategy_id" label="策略ID" min-width="160" />
