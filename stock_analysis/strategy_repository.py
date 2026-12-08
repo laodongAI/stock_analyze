@@ -668,7 +668,20 @@ def list_paper_run_instances(combination_id: str | None = None) -> list[dict[str
     keys = ("run_id","combination_id","combination_version","account_id","state",
             "created_by","created_at","initial_cash","available_cash","realized_pnl","account_status",
             "selection_run_id")
-    return [dict(zip(keys, row)) | {"execution_connected": False} for row in rows]
+    from . import strategy_run_ledger
+    strategy_run_ledger.ensure_schema()
+    ledger_run_ids = {
+        item[0] for item in conn.execute(
+            "SELECT run_id FROM strategy_run_ledger_account"
+        ).fetchall()
+    }
+    return [
+        dict(zip(keys, row)) | {
+            "ledger_ready": row[0] in ledger_run_ids,
+            "execution_connected": False,
+        }
+        for row in rows
+    ]
 
 
 
