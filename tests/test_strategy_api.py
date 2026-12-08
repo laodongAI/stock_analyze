@@ -605,3 +605,57 @@ def test_risk_review_rejects_sell_stop_loss_above_risk_asset_budget(monkeypatch)
                for item in review.json()["report"]["checks"])
     assert review.json()["evidence"] is None
 
+def test_paper_run_compensation_removes_partial_instance_and_ledger_rows(monkeypatch):
+    from stock_analysis import strategy_run_ledger, strategy_run_lifecycle
+
+    client, connection = _client(monkeypatch)
+    _create_four_part_combo_for_atomic_test(client, "run.cleanup")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_run_instance (
+            run_id TEXT PRIMARY KEY, combination_id TEXT NOT NULL,
+            combination_version INTEGER NOT NULL, account_id TEXT NOT NULL UNIQUE,
+            state TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL, selection_run_id TEXT NOT NULL DEFAULT ''
+        )""")
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_run_account (
+            account_id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE,
+            initial_cash REAL NOT NULL, available_cash REAL NOT NULL,
+            frozen_cash REAL NOT NULL DEFAULT 0, realized_pnl REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL
+        )""")
+    connection.execute(
+        "INSERT INTO strategy_run_instance VALUES(?,?,?,?,?,?,?,?,?)",
+        ("cleanup-run", "run.cleanup.combo", 1, "cleanup-account", "prepared",
+         "api-test", "2026-12-08T10:00:00", "2026-12-08T10:00:00", "selection-run"),
+    )
+    connection.execute(
+        "INSERT INTO strategy_run_account(account_id,run_id,initial_cash,available_cash,created_at) "
+        "VALUES(?,?,?,?,?)",
+        ("cleanup-account", "cleanup-run", 100000, 100000, "2026-12-08T10:00:00"),
+    )
+    connection.commit()
+    strategy_run_lifecycle.ensure_schema()
+    strategy_run_ledger.initialize_account("cleanup-run", 100000, 8)
+    with connection:
+        connection.execute(
+            "INSERT INTO strategy_run_universe VALUES(?,?,?,?,?)",
+            ("cleanup-run", "selection-run", "123001", 1, "2026-12-08T10:00:00"),
+        )
+        connection.execute(
+            "INSERT INTO strategy_run_lifecycle_event(run_id,to_state,actor,reason,payload_json,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            ("cleanup-run", "prepared", "api-test", "test", "{}", "2026-12-08T10:00:00"),
+        )
+
+    repo.rollback_paper_run_instance("cleanup-run")
+
+    assert repo.list_paper_run_instances("run.cleanup.combo") == []
+    assert strategy_run_lifecycle.get_universe("cleanup-run") == []
+    try:
+        strategy_run_ledger.get_account("cleanup-run")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("compensation must remove the isolated ledger account")
+
