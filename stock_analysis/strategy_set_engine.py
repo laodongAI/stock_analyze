@@ -775,7 +775,8 @@ def replay(data_by_code: dict[str, CodeData], sets: list[StrategySet], *,
            versions: dict[str, int] | None = None, days: list[Any] | None = None,
            source: str = "replay", sink: Callable[[str, dict[str, Any]], None] | None = None,
            progress: Callable[[int, int, str], None] | None = None,
-           selection_mod: int = 585, cost_scale: float = 1.0) -> dict[str, Any]:
+           selection_mod: int = 585, cost_scale: float = 1.0,
+           sell_policies: dict[str, MacdSellPolicy] | None = None) -> dict[str, Any]:
     """对所有策略集按时间顺序回放：每日09:45选债定池，之后每个5分钟决策点统一处理。
 
     versions: strategy_id -> 版本号（用于把结果归属到具体版本）；缺省为1。
