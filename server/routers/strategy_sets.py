@@ -253,6 +253,52 @@ def strategy_run_signals_list(run_id: str, limit: int = Query(default=200, ge=1,
         return err("组合运行实例信号列表读取失败", 500)
 
 
+@bp.post("/api/strategy/runs/{run_id}/orders/queue")
+def strategy_run_orders_queue(run_id: str):
+    """将已确认信号经过后端风险门禁后放入run_id独立买卖委托队列。"""
+    try:
+        from stock_analysis import strategy_run_execution
+        return {"ok": True, **strategy_run_execution.queue_confirmed_signals(run_id)}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例委托入队失败")
+        return err("组合运行实例委托入队失败", 500)
+
+
+@bp.post("/api/strategy/runs/{run_id}/orders/process")
+def strategy_run_orders_process(run_id: str):
+    """人工触发一次下一可执行5分钟Bar撮合；不启动后台循环。"""
+    try:
+        from stock_analysis import strategy_run_execution
+        return {"ok": True, **strategy_run_execution.process_pending_orders(run_id)}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例下一Bar撮合失败")
+        return err("组合运行实例下一Bar撮合失败", 500)
+
+
+@bp.post("/api/strategy/runs/{run_id}/orders/{order_id}/cancel")
+def strategy_run_orders_cancel(run_id: str, order_id: str, body: dict = Body(default={})):
+    """撤销指定运行实例内尚未完成的模拟委托。"""
+    try:
+        from stock_analysis import strategy_run_execution
+        return {"ok": True, **strategy_run_execution.cancel_order(
+            run_id, order_id, str((body or {}).get("reason") or "operator_cancel"))}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例撤单失败")
+        return err("组合运行实例撤单失败", 500)
+
+
 @bp.get("/api/strategy/runs/{run_id}/ledger")
 def strategy_run_ledger_detail(run_id: str):
     """读取run_id独立模拟账户、持仓、委托和成交概览。"""
