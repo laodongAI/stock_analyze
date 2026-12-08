@@ -51,7 +51,7 @@ const ruleLibraryRows = computed(() => ruleDefinitions.map(rule => ({
   ...rule,
   enabled_count: selectionAssets.value.filter(asset => {
     const factors = (asset.snapshot as any)?.definition?.factors || {};
-    return factors[rule.key] !== false;
+    return factors[rule.key] === true;
   }).length,
   asset_count: selectionAssets.value.length,
 })));
