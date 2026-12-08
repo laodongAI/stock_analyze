@@ -253,6 +253,21 @@ def strategy_run_signals_list(run_id: str, limit: int = Query(default=200, ge=1,
         return err("组合运行实例信号列表读取失败", 500)
 
 
+@bp.get("/api/strategy/runs/{run_id}/execution-audit")
+def strategy_run_execution_audit(run_id: str):
+    """读取固定十只转债在本地store.db中的真实行情与成交量元数据质量。"""
+    try:
+        from stock_analysis import strategy_run_execution
+        return {"ok": True, **strategy_run_execution.audit_market_data(run_id)}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例行情成交门禁审计失败")
+        return err("组合运行实例行情成交门禁审计失败", 500)
+
+
 @bp.post("/api/strategy/runs/{run_id}/orders/queue")
 def strategy_run_orders_queue(run_id: str):
     """将已确认信号经过后端风险门禁后放入run_id独立买卖委托队列。"""
