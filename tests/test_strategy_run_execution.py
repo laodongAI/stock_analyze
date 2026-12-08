@@ -224,7 +224,7 @@ def test_atomic_buy_fill_risk_recheck_rejects_drawdown_and_rolls_back(monkeypatc
         """INSERT INTO strategy_run_ledger_order
            (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
            VALUES('run-risk','order-risk','110001','BUY','pending',100,0,'2026-12-08 10:05:00','',
-                  '{"reserved_cash":10000}')""")
+                  '{"reserved_cash":10000,"target_notional":10000}')""")
     conn.commit()
     try:
         strategy_run_ledger.record_fill("run-risk", {
