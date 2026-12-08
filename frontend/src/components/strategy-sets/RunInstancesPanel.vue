@@ -17,6 +17,8 @@ const bar30mBusy = ref("");
 const signalRows = ref<Record<string, any[]>>({});
 const signalBusy = ref("");
 const ledgerRows = ref<Record<string, any>>({});
+const executionAudits = ref<Record<string, any>>({});
+const executionAuditBusy = ref("");
 const executionBusy = ref("");
 const stateLabel: Record<string,string> = {
   configured: "待准备", prepared: "已固定选债池", blocked: "启动被门禁阻止", stopped: "已停止",
@@ -71,6 +73,16 @@ async function loadSignals(run: RunRow) {
     const result = await apiGet("/api/strategy/runs/" + run.run_id + "/signals?limit=50");
     signalRows.value[run.run_id] = result.items || [];
   } catch (e:any) { ElMessage.error(e?.message || "信号历史读取失败"); }
+}
+async function auditExecutionData(run: RunRow) {
+  executionAuditBusy.value = run.run_id;
+  try {
+    const result = await apiGet("/api/strategy/runs/" + run.run_id + "/execution-audit");
+    executionAudits.value[run.run_id] = result;
+    ElMessage.info("真实本地行情检查：" + result.ready_count + "/" + result.universe_count +
+      " 只通过；" + result.blocked_count + " 只阻断。只读检查，不会下单。");
+  } catch (e:any) { ElMessage.error(e?.message || "行情成交门禁审计失败"); }
+  finally { executionAuditBusy.value = ""; }
 }
 async function loadLedger(run: RunRow) {
   try {
@@ -163,6 +175,8 @@ onMounted(refresh);
         <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="loadSignals(run)">查看信号</el-button>
         <el-button size="small" type="warning" plain :disabled="run.state !== 'prepared' || !!executionBusy" :loading="executionBusy === run.run_id+'queue'" @click="queueOrders(run)">风险检查并生成委托</el-button>
         <el-button size="small" type="success" plain :disabled="run.state !== 'prepared' || !!executionBusy" :loading="executionBusy === run.run_id+'process'" @click="processOrders(run)">处理下一可执行Bar</el-button>
+        <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length || !!executionAuditBusy"
+          :loading="executionAuditBusy === run.run_id" @click="auditExecutionData(run)">审计真实行情与成交量</el-button>
         <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="loadLedger(run)">查看独立账本</el-button>
       </div>
       <el-alert v-if="run.state === 'blocked'" type="warning" :closable="false"
@@ -178,6 +192,23 @@ onMounted(refresh);
           <el-table-column prop="status" label="状态" width="85" />
         </el-table>
         <div class="muted">信号按策略版本和Bar时间幂等保存；确认信号不等于委托或成交。</div>
+      </div>
+      <div v-if="executionAudits[run.run_id]" class="bar30m-summary">
+        <b>本地 store.db 行情与成交量门禁检查</b>
+        <el-alert :type="executionAudits[run.run_id].market_data_ready ? 'success' : 'warning'" :closable="false"
+          :title="'通过 ' + executionAudits[run.run_id].ready_count + '/' + executionAudits[run.run_id].universe_count +
+            ' 只；阻断 ' + executionAudits[run.run_id].blocked_count + ' 只。此检查只读真实本地数据库。'" />
+        <el-table :data="executionAudits[run.run_id].items || []" size="small" max-height="240">
+          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column prop="bar_at" label="最新5m Bar" min-width="150" />
+          <el-table-column prop="quote_age_seconds" label="Tick延迟(s)" width="100" />
+          <el-table-column label="成交量元数据" min-width="160">
+            <template #default="{row}">{{ row.bar_volume_metadata?.trusted ? row.bar_volume_metadata.source + ' / ' + row.bar_volume_metadata.unit + ' / ' + row.bar_volume_metadata.mode + ' / ' + row.bar_volume_metadata.period : row.bar_volume_metadata?.reason }}</template>
+          </el-table-column>
+          <el-table-column label="阻断原因" min-width="220">
+            <template #default="{row}">{{ row.reasons.join('；') || '通过' }}</template>
+          </el-table-column>
+        </el-table>
       </div>
       <div v-if="ledgerRows[run.run_id]" class="bar30m-summary">
         <b>run_id 独立模拟账本</b>
