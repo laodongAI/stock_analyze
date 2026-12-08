@@ -4,7 +4,9 @@ import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from stock_analysis import strategy_run_execution as execution
+from types import SimpleNamespace
+
+from stock_analysis import store, strategy_run_execution as execution, strategy_run_ledger
 
 
 def test_next_bar_is_strictly_after_signal_and_normalizes_timestamps():
@@ -68,3 +70,55 @@ def test_order_metadata_schema_adds_signal_id(monkeypatch):
         "PRAGMA table_info(strategy_run_ledger_order)").fetchall()}
     assert "signal_id" in columns
     conn.close()
+
+
+
+def test_volume_metadata_requires_trusted_source_unit_mode_and_5m_period():
+    trusted = {
+        "volume_source": "eastmoney_push2his",
+        "volume_unit": "手",
+        "volume_mode": "per_bar",
+        "volume_period": "5",
+    }
+    assert store.validate_minute_volume_metadata(trusted, expected_period="5")["trusted"] is True
+    assert store.validate_minute_volume_metadata(
+        {**trusted, "volume_unit": "股"}, expected_period="5")["trusted"] is False
+    assert store.validate_minute_volume_metadata(
+        {**trusted, "volume_mode": "cumulative"}, expected_period="5")["trusted"] is False
+    assert store.validate_minute_volume_metadata(
+        {**trusted, "volume_period": "15"}, expected_period="5")["trusted"] is False
+
+
+def test_risk_policy_converts_rule_stop_ratio_to_percentage_points(monkeypatch):
+    monkeypatch.setattr(
+        execution.strategy_repository, "get_version",
+        lambda *_: {"snapshot": {"definition": {"account": {}}}},
+    )
+    compiled = SimpleNamespace(
+        runtime_guards={
+            "max_trade_loss_pct": 2,
+            "max_single_position_pct": 15,
+            "max_total_exposure_pct": 60,
+            "max_drawdown_pct": 8,
+        },
+        strategy_set=SimpleNamespace(
+            rules=SimpleNamespace(stop_loss_pct=0.012),
+            account=SimpleNamespace(max_participation=0.10, lot_size=10),
+        ),
+    )
+    policy = execution._risk_policy(
+        {"combination_id": "combo", "combination_version": 1}, compiled)
+    assert policy["stop_loss_pct"] == 1.2
+    assert policy["max_volume_participation_pct"] == 10
+    assert policy["lot_size"] == 10
+
+
+def test_two_percent_trade_risk_gate_rejects_over_budget():
+    result = strategy_run_ledger.evaluate_order_risk(
+        equity=100_000, available_cash=100_000, current_exposure=0,
+        proposed_notional=20_000, stop_loss_pct=15,
+        max_single_position_pct=30, max_total_exposure_pct=60,
+        max_trade_loss_pct=2,
+    )
+    assert result["allowed"] is False
+    assert "该笔交易的止损风险预算超过上限" in result["reasons"]
