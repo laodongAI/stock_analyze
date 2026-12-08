@@ -70,9 +70,14 @@ def _sell_at(
     for n in future_windows:
         tail = df.iloc[i + 1:i + 1 + n]
         high = float(tail.high.max()) if not tail.empty else None
+        low = float(tail.low.min()) if not tail.empty else None
         future[f"future_{n}bar_high"] = high
+        future[f"future_{n}bar_low"] = low
         future[f"potential_upside_{n}bar"] = (
             round(max(0.0, high - px) * qty, 2) if high is not None else None
+        )
+        future[f"potential_drawdown_{n}bar"] = (
+            round(max(0.0, px - low) * qty, 2) if low is not None else None
         )
     return {
         "signal_time": signal_time, "fill_time": str(df.at[i, "datetime"]),
@@ -201,6 +206,8 @@ def _run_one(
     profit_sum = sum(x["pnl"] for x in exits if x["pnl"] > 0)
     upside = {str(n): round(sum(x[f"potential_upside_{n}bar"] or 0 for x in exits), 2)
               for n in (3, 6, 12)}
+    adverse = {str(n): round(sum(x[f"potential_drawdown_{n}bar"] or 0 for x in exits), 2)
+               for n in (3, 6, 12)}
     return {
         "variant": key, "variant_name": next(x["name"] for x in VARIANTS if x["key"] == key),
         "description": next(x["description"] for x in VARIANTS if x["key"] == key),
@@ -211,7 +218,8 @@ def _run_one(
         "win_rate": wins / len(exits) if exits else 0.0,
         "profit_factor": profit_sum / loss_sum if loss_sum else None,
         "skipped_entries": skipped, "open_position": {"quantity": qty, "entry_time": entry_fill_time},
-        "potential_upside_after_exit": upside, "exit_details": exits,
+        "potential_upside_after_exit": upside, "potential_drawdown_after_exit": adverse,
+        "exit_details": exits,
         "equity_curve": equity,
     }
 
@@ -247,6 +255,7 @@ def run_exit_comparison(
         "results": results,
         "interpretation": {
             "potential_upside_after_exit": "卖出后未来3/6/12根5分钟Bar最高价与卖出价的差额乘以卖出张数，仅作事后卖飞归因，不计入策略收益",
-            "higher_timeframe_alignment": "30分钟Bar按时间戳+30分钟后才参与5分钟决策，避免未收盘Bar未来数据",
+            "higher_timeframe_alignment": "30分钟Bar的结束时间不晚于5分钟决策时间才可参与决策，未完成Bar不可见",
+            "potential_drawdown_after_exit": "卖出后未来3/6/12根5分钟Bar最低价相对卖出价的最大不利波动乘以卖出张数，仅作事后归因，不计入策略收益",
         },
     }
