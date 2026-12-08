@@ -250,6 +250,7 @@ def _conn() -> sqlite3.Connection:
           price REAL, chg_pct REAL, open REAL, high REAL, low REAL,
           volume REAL, amount REAL, premium REAL, convert_value REAL,
           convert_price REAL, stock_code TEXT, stock_price REAL, stock_chg REAL,
+          trading_status TEXT, market_phase TEXT, best_bid REAL, best_ask REAL,
           PRIMARY KEY(ts, code));
         CREATE INDEX IF NOT EXISTS idx_tick_ts ON market_tick(ts);
         CREATE INDEX IF NOT EXISTS idx_tick_code_ts ON market_tick(code, ts);
@@ -275,6 +276,14 @@ def _conn() -> sqlite3.Connection:
         with _schema_migration_lock:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                tick_columns = {row[1] for row in conn.execute("PRAGMA table_info(market_tick)")}
+                for column, column_type in (
+                    ("trading_status", "TEXT"), ("market_phase", "TEXT"),
+                    ("best_bid", "REAL"), ("best_ask", "REAL"),
+                ):
+                    if column not in tick_columns:
+                        conn.execute(f"ALTER TABLE market_tick ADD COLUMN {column} {column_type}")
+                        tick_columns.add(column)
                 for column in ("volume_source", "volume_unit", "volume_mode", "volume_period"):
                     columns = {
                         row[1] for row in conn.execute("PRAGMA table_info(minute_bar)")
@@ -871,13 +880,14 @@ def append_market_tick(comp: pd.DataFrame) -> int:
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cols = ["code", "name", "price", "chg_pct", "open", "high", "low", "volume",
             "amount", "premium", "convert_value", "convert_price",
-            "stock_code", "stock_price", "stock_chg"]
+            "stock_code", "stock_price", "stock_chg", "trading_status", "market_phase",
+            "best_bid", "best_ask"]
     rows = []
     for _, r in comp.iterrows():
         vals = []
         for col in cols:
             v = r.get(col)
-            if col in ("code", "name", "stock_code"):
+            if col in ("code", "name", "stock_code", "trading_status", "market_phase"):
                 vals.append(None if pd.isna(v) else str(v))
             else:
                 vals.append(None if pd.isna(v) else float(v))
@@ -889,8 +899,9 @@ def append_market_tick(comp: pd.DataFrame) -> int:
     with _conn() as c:
         c.executemany(
             "INSERT OR REPLACE INTO market_tick(ts,code,name,price,chg_pct,open,high,low,"
-            "volume,amount,premium,convert_value,convert_price,stock_code,stock_price,stock_chg) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            "volume,amount,premium,convert_value,convert_price,stock_code,stock_price,stock_chg,"
+            "trading_status,market_phase,best_bid,best_ask) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     return len(rows)
 
 
