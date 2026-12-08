@@ -312,6 +312,49 @@ def get_combination_selection_pool(combination_id: str, version: int | None = No
     return {"current": current, "history": history}
 
 
+def _forward_performance(code: str, base_price: float, as_of: str) -> dict[str, Any]:
+    """Evaluate only completed daily bars strictly after the selection timestamp's date."""
+    if base_price <= 0:
+        return {"state": "invalid_base_price", "horizons": {}}
+    daily = store.load_daily("bond", code)
+    if daily is None or daily.empty or "date" not in daily.columns:
+        return {"state": "no_daily_data", "horizons": {}}
+    frame = daily.copy()
+    frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
+    frame = frame.dropna(subset=["date"]).sort_values("date")
+    selection_date = pd.Timestamp(as_of).date()
+    frame = frame[frame["date"].dt.date > selection_date].reset_index(drop=True)
+    horizons: dict[str, Any] = {}
+    for days in (1, 3, 5):
+        key = f"{days}d"
+        window = frame.head(days)
+        if len(window) < days:
+            horizons[key] = {
+                "state": "pending", "available_days": int(len(window)), "required_days": days,
+                "close_return_pct": None, "max_return_pct": None, "min_return_pct": None,
+            }
+            continue
+        closes = pd.to_numeric(window.get("close"), errors="coerce").dropna()
+        highs = pd.to_numeric(window.get("high"), errors="coerce").dropna()
+        lows = pd.to_numeric(window.get("low"), errors="coerce").dropna()
+        if len(closes) < days or len(highs) < days or len(lows) < days:
+            horizons[key] = {
+                "state": "incomplete_data", "available_days": int(len(window)), "required_days": days,
+                "close_return_pct": None, "max_return_pct": None, "min_return_pct": None,
+            }
+            continue
+        horizons[key] = {
+            "state": "ready", "available_days": days, "required_days": days,
+            "start_date": str(window["date"].iloc[0].date()),
+            "end_date": str(window["date"].iloc[-1].date()),
+            "close_return_pct": round((float(closes.iloc[-1]) / base_price - 1) * 100, 4),
+            "max_return_pct": round((float(highs.max()) / base_price - 1) * 100, 4),
+            "min_return_pct": round((float(lows.min()) / base_price - 1) * 100, 4),
+        }
+    return {"state": "ready" if any(x.get("state") == "ready" for x in horizons.values()) else "pending",
+            "horizons": horizons}
+
+
 def review_combination_selection_run(combination_id: str, run_id: str) -> dict[str, Any]:
     ensure_schema()
     conn = store.connect()
@@ -327,13 +370,32 @@ def review_combination_selection_run(combination_id: str, run_id: str) -> dict[s
            FROM strategy_combo_selection_item WHERE run_id=? ORDER BY rank_order""",
         (run_id,),
     ).fetchall()
+    candidates = []
+    for row in rows:
+        snapshot = json.loads(row[4] or "{}")
+        price = float(snapshot.get("price") or snapshot.get("close") or 0)
+        candidates.append({
+            "code": row[0], "selected": bool(row[1]), "rank": int(row[2]),
+            "score": float(row[3]), "snapshot": snapshot,
+            "forward_performance": _forward_performance(row[0], price, run[1]),
+        })
+    selected_rows = [item for item in candidates if item["selected"]]
+    performance_summary: dict[str, Any] = {}
+    for horizon in ("1d", "3d", "5d"):
+        values = [
+            item["forward_performance"]["horizons"][horizon]["close_return_pct"]
+            for item in selected_rows
+            if item["forward_performance"]["horizons"].get(horizon, {}).get("state") == "ready"
+        ]
+        performance_summary[horizon] = {
+            "sample_count": len(values),
+            "average_close_return_pct": round(sum(values) / len(values), 4) if values else None,
+            "positive_ratio_pct": round(sum(value > 0 for value in values) / len(values) * 100, 2) if values else None,
+        }
     return {
         "run_id": run_id, "combination_id": combination_id,
         "combination_version": int(run[0]), "as_of": run[1],
         "selected_count": int(run[2]), "state": run[3],
-        "candidates": [{
-            "code": row[0], "selected": bool(row[1]), "rank": int(row[2]),
-            "score": float(row[3]), "snapshot": json.loads(row[4] or "{}"),
-        } for row in rows],
-        "note": "该接口当前提供选债时点快照和排序证据；1/3/5日后续收益复盘将在下一项任务接入历史K线计算。",
+        "candidates": candidates, "selected_performance_summary": performance_summary,
+        "performance_basis": "按选债时点之后的下一个交易日起，使用已落库日线收盘/最高/最低价计算；未满对应交易日数显示待观察",
     }
