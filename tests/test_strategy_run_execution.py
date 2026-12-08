@@ -294,7 +294,8 @@ def test_market_data_audit_checks_all_frozen_codes_and_trusted_volume(monkeypatc
         volume REAL,volume_source TEXT,volume_unit TEXT,volume_mode TEXT,volume_period TEXT)""")
     conn.execute("CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT,close REAL)")
     conn.execute("""CREATE TABLE market_tick(
-        ts TEXT,code TEXT,price REAL,amount REAL,volume REAL)""")
+        ts TEXT,code TEXT,price REAL,amount REAL,volume REAL,
+        trading_status TEXT,market_phase TEXT,best_bid REAL,best_ask REAL)""")
     conn.execute("CREATE TABLE bond_profile(code TEXT,listing_date TEXT)")
     codes = [f"1100{i:02d}" for i in range(10)]
     for index, code in enumerate(codes):
@@ -305,7 +306,7 @@ def test_market_data_audit_checks_all_frozen_codes_and_trusted_volume(monkeypatc
         conn.execute(
             "INSERT INTO daily_bar VALUES('bond',?,'2026-12-07',100)", (code,))
         conn.execute(
-            "INSERT INTO market_tick VALUES('2026-12-08 10:14:30',?,100,1000000,10000)",
+            "INSERT INTO market_tick VALUES('2026-12-08 10:14:30',?,100,1000000,10000,'normal','continuous',99.999,100.001)",
             (code,))
         conn.execute("INSERT INTO bond_profile VALUES(?,'2020-01-01')", (code,))
     conn.commit()
