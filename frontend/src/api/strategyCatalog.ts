@@ -167,6 +167,27 @@ export async function fetchCombinationOverview(): Promise<{
 export async function createCombination(payload: StrategyCombinationPayload): Promise<StrategyCombinationVersion> {
   return apiPost("/api/strategy/combinations", payload);
 }
+
+export interface AtomicSelectionBindingPayload {
+  name: string; description?: string; parent_version: number;
+  refs: Record<StrategyPartKind, { strategy_id: string; version: number }>;
+  account: StrategyCombinationPayload["account"];
+  execution?: Record<string, unknown>; actor?: string; reason: string;
+  selection: {
+    strategy_id: string; name: string; description?: string;
+    definition: Record<string, unknown>; parameters?: Record<string, unknown>;
+    expected_parent_version: number;
+  };
+}
+export async function createCombinationVersionWithSelection(
+  combinationId: string, payload: AtomicSelectionBindingPayload,
+): Promise<{ ok: boolean; selection: DomainStrategyAsset; combination: StrategyCombinationVersion; transactional: true }> {
+  return apiPost(
+    `/api/strategy/combinations/${encodeURIComponent(combinationId)}/versions/with-selection`,
+    payload,
+  );
+}
+
 export async function createCombinationVersion(combinationId: string, payload: Omit<StrategyCombinationPayload, "strategy_id"> & { parent_version: number }): Promise<StrategyCombinationVersion> {
   return apiPost(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/versions`, payload);
 }
