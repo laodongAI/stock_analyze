@@ -204,7 +204,13 @@ def strategy_run_create(body: dict = Body(...)):
                   (combo.get("snapshot", {}).get("definition", {}).get("account") or {}).get("initial_cash") or 0),
             created_by=actor,
         )
-        prepared = strategy_run_lifecycle.prepare_run(result["run_id"], actor=actor)
+        try:
+            prepared = strategy_run_lifecycle.prepare_run(result["run_id"], actor=actor)
+        except Exception:
+            # Instance/account creation and run preparation span multiple repositories.
+            # Compensate all run-scoped rows if the exact-ten manifest or ledger setup fails.
+            strategy_repository.rollback_paper_run_instance(result["run_id"])
+            raise
         return {"ok": True, **result, "lifecycle": prepared,
                 "prepared": prepared.get("state") == "prepared", "paper_only": True}
     except (KeyError, TypeError, ValueError) as exc:
