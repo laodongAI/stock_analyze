@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from stock_analysis import strategy_run_ledger as ledger
+
+
+@pytest.fixture
+def memory_store(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(ledger.store, "connect", lambda: conn)
+    yield conn
+    conn.close()
+
+
+def test_run_accounts_are_isolated_and_initialization_is_idempotent(memory_store):
+    first = ledger.initialize_account("run-a", 100_000, 8)
+    again = ledger.initialize_account("run-a", 100_000, 8)
+    second = ledger.initialize_account("run-b", 250_000, 6)
+
+    assert first["available_cash"] == 100_000
+    assert again["initial_cash"] == 100_000
+    assert second["available_cash"] == 250_000
+    assert ledger.get_account("run-a")["max_drawdown_pct"] == 8
+    assert ledger.get_account("run-b")["max_drawdown_pct"] == 6
+
+
+def test_events_are_scoped_to_run_and_deduplicated(memory_store):
+    event_id = ledger.record_event("run-a", "BUY_SIGNAL", {"reason": "test"},
+                                   code="110001", event_id="evt-1")
+    ledger.record_event("run-a", "BUY_SIGNAL", {"reason": "duplicate"},
+                        code="110001", event_id="evt-1")
+    ledger.record_event("run-b", "BUY_SIGNAL", {"reason": "other"},
+                        code="110001", event_id="evt-2")
+
+    assert event_id == "evt-1"
+    assert len(ledger.list_events("run-a")) == 1
+    assert ledger.list_events("run-a")[0]["payload"]["reason"] == "test"
+    assert len(ledger.list_events("run-b")) == 1
+
+
+def test_buy_risk_preflight_fails_closed_on_limits_and_stale_quotes():
+    result = ledger.evaluate_order_risk(
+        equity=100_000, available_cash=50_000, current_exposure=40_000,
+        proposed_notional=20_000, stop_loss_pct=2,
+        max_single_position_pct=25, max_total_exposure_pct=60,
+        max_trade_loss_pct=2, current_drawdown_pct=1, max_drawdown_pct=8,
+        quote_age_seconds=120, max_quote_age_seconds=90,
+    )
+
+    assert result["allowed"] is False
+    assert "行情数据过期，禁止新开仓" in result["reasons"]
+    assert "组合总仓位超过上限" in result["reasons"]
+
+
+def test_buy_risk_preflight_accepts_within_limits():
+    result = ledger.evaluate_order_risk(
+        equity=100_000, available_cash=50_000, current_exposure=20_000,
+        proposed_notional=10_000, stop_loss_pct=2,
+        max_single_position_pct=15, max_total_exposure_pct=60,
+        max_trade_loss_pct=2, current_drawdown_pct=1, max_drawdown_pct=8,
+        quote_age_seconds=10, max_quote_age_seconds=90,
+    )
+
+    assert result["allowed"] is True
+    assert result["estimated_trade_loss_pct"] == pytest.approx(0.2)
+    assert result["paper_only"] is True
+
+
+def test_equity_snapshots_track_peak_and_drawdown_per_run(memory_store):
+    ledger.initialize_account("run-a", 100_000, 8)
+    ledger.initialize_account("run-b", 50_000, 5)
+
+    first = ledger.record_equity("run-a", 100_000, 10_000, "2026-12-08T10:00:00")
+    second = ledger.record_equity("run-a", 95_000, 5_000, "2026-12-08T10:05:00")
+    other = ledger.record_equity("run-b", 50_000, 0, "2026-12-08T10:05:00")
+
+    assert first["equity"] == 110_000
+    assert second["peak_equity"] == 110_000
+    assert second["drawdown_pct"] == pytest.approx(9.090909, rel=1e-5)
+    assert second["drawdown_breached"] is True
+    assert other["peak_equity"] == 50_000
