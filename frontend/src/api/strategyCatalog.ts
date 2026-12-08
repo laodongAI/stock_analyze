@@ -110,6 +110,8 @@ export interface StrategyPaperRun {
   available_cash?: number;
   realized_pnl?: number;
   execution_connected: boolean;
+  ledger_ready?: boolean;
+  selection_run_id?: string;
   created_at: string;
 }
 export async function createStrategyPaperRun(strategyId: string, version: number, initialCash: number): Promise<StrategyPaperRun> {
