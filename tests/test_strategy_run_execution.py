@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import pytest
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -364,4 +365,63 @@ def test_exchange_trading_rules_require_live_status_and_enforce_daily_price_rang
         conn, "run", "110001", "BUY", bar_at, 100, 10,
         {"trading_status": "halted", "market_phase": "continuous", "price": 100})
     assert any("停牌/临时停牌" in reason for reason in halted)
+    conn.close()
+
+
+
+def test_cancel_transaction_rolls_back_cash_and_order_when_audit_event_fails(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    execution.ensure_schema()
+    strategy_run_ledger.initialize_account("run-cancel-rollback", 100000, 8)
+    conn.execute(
+        "UPDATE strategy_run_ledger_account SET available_cash=90000,frozen_cash=10000 WHERE run_id=?",
+        ("run-cancel-rollback",))
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES('run-cancel-rollback','order-cancel','110001','BUY','pending',100,0,
+                  '2026-12-08 10:00:00','','{"reserved_cash":10000,"target_notional":10000}')""")
+    conn.execute(
+        """CREATE TRIGGER fail_cancel_event BEFORE INSERT ON strategy_run_ledger_event
+           WHEN NEW.event_type='ORDER_CANCELLED'
+           BEGIN SELECT RAISE(ABORT,'forced event failure'); END""")
+    conn.commit()
+    with pytest.raises(sqlite3.IntegrityError):
+        execution.cancel_order("run-cancel-rollback", "order-cancel")
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id='run-cancel-rollback'"
+    ).fetchone()
+    status = conn.execute(
+        "SELECT status FROM strategy_run_ledger_order WHERE run_id='run-cancel-rollback' AND order_id='order-cancel'"
+    ).fetchone()[0]
+    assert account == (90000.0, 10000.0)
+    assert status == "pending"
+    conn.close()
+
+
+def test_expired_buy_order_releases_remaining_cash_reservation(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    execution.ensure_schema()
+    strategy_run_ledger.initialize_account("run-expire", 100000, 8)
+    conn.execute(
+        "UPDATE strategy_run_ledger_account SET available_cash=90000,frozen_cash=10000 WHERE run_id='run-expire'")
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES('run-expire','order-expire','110001','BUY','pending',100,0,
+                  '2026-12-08 10:00:00','','{"reserved_cash":10000,"target_notional":10000}')""")
+    conn.commit()
+    compiled = SimpleNamespace(
+        strategy_set=SimpleNamespace(account=SimpleNamespace(order_valid_minutes=10)))
+    monkeypatch.setattr(execution, "_compiled", lambda _run: ({"state": "prepared"}, compiled))
+    monkeypatch.setattr(execution, "_risk_policy", lambda *_: {})
+    result = execution.process_pending_orders(
+        "run-expire", now=datetime(2026, 12, 8, 10, 20, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assert result["outcomes"][0]["status"] == "expired"
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id='run-expire'"
+    ).fetchone()
+    assert account == (100000.0, 0.0)
     conn.close()
