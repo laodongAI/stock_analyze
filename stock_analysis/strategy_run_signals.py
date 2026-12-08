@@ -16,7 +16,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import store, strategy_run_lifecycle, strategy_combo_adapter, strategy_repository
+from . import (store, strategy_run_lifecycle, strategy_combo_adapter, strategy_repository,
+               strategy_run_ledger)
 from . import strategy_run_bars, strategy_set_rules, strategy_sell_policy
 
 EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
@@ -225,7 +226,10 @@ def scan_run(run_id: str, *, now: datetime | None = None,
 
             for name in ("buy1", "buy2", "buy3"):
                 if bool(signals[name][idx]):
-                    if not indicators_5m.get("ready"):
+                    # Higher-timeframe confirmation is mandatory for new entries.
+                    # Incomplete/insufficient 30m history fails closed.
+                    if (not indicators_5m.get("ready") or not indicators_30m.get("ready")
+                            or indicators_30m["dif"] < indicators_30m["dea"]):
                         continue
                     inserted = _persist_signal(
                         conn, run_id=run_id, code=code, timeframe="5m",
@@ -252,7 +256,7 @@ def scan_run(run_id: str, *, now: datetime | None = None,
                                     "bar_timestamp": bar_timestamp})
 
             if compiled.sell_policy is not None:
-                position = __import__("stock_analysis.strategy_run_ledger", fromlist=["get_position"]).get_position(run_id, code)
+                position = strategy_run_ledger.get_position(run_id, code)
                 if position and position["quantity"] > 0 and indicators_5m.get("ready") and indicators_30m.get("ready"):
                     snapshot = {
                         "ready": True,
@@ -282,6 +286,7 @@ def scan_run(run_id: str, *, now: datetime | None = None,
                                             "signal_type": decision.get("stage"),
                                             "bar_timestamp": bar_timestamp})
             diagnostics.append({"code": code, "ready": True, "bar_timestamp": bar_timestamp,
+                                "buy_30m_gate": bool(indicators_30m.get("ready") and indicators_30m.get("dif", -math.inf) >= indicators_30m.get("dea", math.inf)),
                                 "signals": {name: bool(values[idx]) for name, values in signals.items()
                                             if name in ("buy1", "buy2", "buy3", "sell_rule")},
                                 "indicators_5m_ready": indicators_5m.get("ready"),
