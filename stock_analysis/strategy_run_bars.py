@@ -29,7 +29,16 @@ def _parse_dt(value: Any) -> datetime | None:
 
 
 def _key(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=EXCHANGE_TZ)
     return value.astimezone(EXCHANGE_TZ).replace(microsecond=0).isoformat()
+
+
+def _exchange_now(value: datetime | None) -> datetime:
+    current = value or datetime.now(EXCHANGE_TZ)
+    if current.tzinfo is None:
+        return current.replace(tzinfo=EXCHANGE_TZ)
+    return current.astimezone(EXCHANGE_TZ)
 
 
 def _finite(row: Any) -> bool:
@@ -41,7 +50,7 @@ def _finite(row: Any) -> bool:
 
 def aggregate_30m(bars_5m: list[dict[str, Any]], *, now: datetime | None = None) -> dict[str, Any]:
     """Aggregate only complete, aligned 30m bars; report missing 5m constituents."""
-    current = (now or datetime.now(EXCHANGE_TZ)).astimezone(EXCHANGE_TZ)
+    current = _exchange_now(now)
     by_day: dict[str, dict[str, dict[str, Any]]] = {}
     for row in bars_5m:
         dt = _parse_dt(row.get("dt"))
@@ -108,7 +117,8 @@ def get_run_30m(run_id: str, *, now: datetime | None = None,
     codes = [str(item["code"]) for item in universe]
     items = []
     conn = store.connect()
-    for code in codes:
+    try:
+      for code in codes:
         rows = conn.execute(
             """SELECT dt,open,high,low,close,volume FROM minute_bar
                WHERE asset='bond' AND code=? AND period='5m'
@@ -126,6 +136,8 @@ def get_run_30m(run_id: str, *, now: datetime | None = None,
             "latest_bar_at": bars[-1]["bar_end"] if bars else None,
             "incomplete": aggregated["incomplete"][-20:],
         })
+    finally:
+        conn.close()
     return {
         "run_id": str(run_id), "as_of": current.isoformat(),
         "universe_count": len(items),
