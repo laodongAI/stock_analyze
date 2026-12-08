@@ -106,7 +106,7 @@ def prepare_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
     with store.connect() as conn:
         rows = conn.execute(
             """SELECT code FROM strategy_combo_selection_item
-               WHERE run_id=? AND selected=1 ORDER BY rank,code""",
+               WHERE run_id=? AND selected=1 ORDER BY rank_order,code""",
             (run["selection_run_id"],),
         ).fetchall()
         codes = [str(r[0]).strip() for r in rows]
