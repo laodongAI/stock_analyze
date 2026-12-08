@@ -808,7 +808,7 @@ def test_prepare_run_rejects_selection_snapshot_from_another_combination(monkeyp
 
 
 def test_four_part_combination_risk_snapshot_and_run_creation_end_to_end(monkeypatch):
-    from stock_analysis import strategy_selection
+    from stock_analysis import strategy_selection, strategy_run_lifecycle
     from stock_analysis.strategy_domain import StrategyLifecycle
     from stock_analysis.strategy_set_presets import AccountParams
 
