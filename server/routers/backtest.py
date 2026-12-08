@@ -2683,12 +2683,14 @@ def backtest_macd_crossover(body: dict = Body(...)):
                                        limit=5000, inclusive=end_at is not None)
         if frame is None or frame.empty:
             return err(f"本地没有该转债{period}分钟线，请先完成行情数据同步")
-        if start_at is not None:
-            frame = frame[pd.to_datetime(frame["datetime"]) >= start_at]
         if end_at is not None:
             frame = frame[pd.to_datetime(frame["datetime"]) <= end_at]
-        if len(frame) < 40:
-            return err(f"回测区间有效分钟线不足40根：{len(frame)}")
+        if start_at is not None:
+            evaluation_bars = int((pd.to_datetime(frame["datetime"]) >= start_at).sum())
+        else:
+            evaluation_bars = len(frame)
+        if evaluation_bars < 40:
+            return err(f"回测区间有效分钟线不足40根：{evaluation_bars}")
         profile = store.connect().execute(
             "SELECT name FROM bond_profile WHERE code=?", (code,)
         ).fetchone()
@@ -2700,6 +2702,7 @@ def backtest_macd_crossover(body: dict = Body(...)):
             fast=int(body.get("fast", 12)), slow=int(body.get("slow", 26)),
             signal=int(body.get("signal", 9)),
             position_pct=float(body.get("position_pct", 100)),
+            start_at=str(start_at) if start_at is not None else None,
         )
         result["data_source"] = "local_minute_bar"
         result["volume_trusted_ratio"] = (
