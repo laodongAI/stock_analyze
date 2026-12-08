@@ -87,7 +87,7 @@ def test_strategy_run_replay_kline_rejects_invalid_code():
         "/api/strategy/runs/nonexistent/replay-kline?code=ABC&day=2026-12-01",
         headers=headers,
     )
-    assert response.status_code == 200
+    assert response.status_code == 400
     body = response.json()
     assert body["ok"] is False
     assert "6位数字" in body["error"]
