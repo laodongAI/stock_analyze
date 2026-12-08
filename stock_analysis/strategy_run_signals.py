@@ -291,7 +291,8 @@ def scan_run(run_id: str, *, now: datetime | None = None,
         conn.rollback()
         raise
     finally:
-        conn.close()
+        # store.connect() is a thread-local managed connection; do not close it here.
+        pass
     return {"run_id": run_id, "scanned_count": len(diagnostics),
             "created_count": len(created), "created": created,
             "diagnostics": diagnostics, "strategy_version": strategy_version,
