@@ -955,18 +955,57 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
     except Exception:
         conn.rollback()
         raise
-    # Provision a physically separate run-scoped ledger account. This is deliberately
-    # not an executor start: execution_connected remains false until the run service
-    # can route every Session write through run_id instead of the legacy rs_* ledger.
+    # Provision the run-scoped ledger only after the instance/account transaction.
+    # If provisioning fails, compensate the committed rows before returning an error.
     from . import strategy_run_ledger
-    max_drawdown_pct = float((definition.get("account") or {}).get("max_drawdown_pct", 8))
-    strategy_run_ledger.initialize_account(run_id, cash, max_drawdown_pct)
+    try:
+        max_drawdown_pct = float((definition.get("account") or {}).get("max_drawdown_pct", 8))
+        strategy_run_ledger.initialize_account(run_id, cash, max_drawdown_pct)
+    except Exception:
+        rollback_paper_run_instance(run_id)
+        raise
     return {"run_id": run_id, "combination_id": combination_id,
             "combination_version": int(combination_version), "account_id": account_id,
             "selection_run_id": selection_run_id,
             "state": "configured", "initial_cash": cash,
             "ledger_ready": True, "execution_connected": False,
             "created_by": str(created_by).strip(), "created_at": now}
+
+
+def rollback_paper_run_instance(run_id: str) -> None:
+    """Remove a not-yet-started run and all run-scoped artifacts after setup failure.
+
+    This is a compensating transaction for failures across the repository, lifecycle,
+    and ledger setup steps. It must never be used for a run that has started trading.
+    """
+    run_id = str(run_id or "").strip()
+    if not run_id:
+        return
+    from . import strategy_run_ledger, strategy_run_lifecycle
+    strategy_run_ledger.ensure_schema()
+    strategy_run_lifecycle.ensure_schema()
+    conn = _connection()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            "SELECT state FROM strategy_run_instance WHERE run_id=?", (run_id,)
+        ).fetchone()
+        if row and str(row[0]) not in {"configured", "prepared", "blocked"}:
+            raise ValueError("仅允许清理尚未启动的模拟运行实例")
+        # Delete dependent run-scoped rows first; historical selection snapshots are immutable
+        # and intentionally retained for audit/reproducibility.
+        for table in (
+            "strategy_run_ledger_fill", "strategy_run_ledger_order",
+            "strategy_run_ledger_position", "strategy_run_ledger_equity",
+            "strategy_run_ledger_event", "strategy_run_ledger_account",
+            "strategy_run_universe", "strategy_run_lifecycle_event",
+            "strategy_run_account", "strategy_run_instance",
+        ):
+            conn.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def list_paper_run_instances(combination_id: str | None = None) -> list[dict[str, Any]]:
