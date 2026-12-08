@@ -11,9 +11,16 @@ interface RunRow {
   lifecycle?: { universe?: Array<{code:string; ordinal:number}>; events?: Array<any>; blockers?: string[] };
 }
 const router = useRouter();
-function openReplayKline(code: string) {
+function openReplayKline(code: string, barEnd?: string, runId?: string) {
   if (!/^\d{6}$/.test(String(code || ""))) return;
-  void router.push({ path: "/detail", query: { code: String(code), source: "paper-run-replay" } });
+  const day = String(barEnd || "").slice(0, 10);
+  const query: Record<string, string> = { code: String(code) };
+  if (runId && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    query.source = "run-ledger-replay";
+    query.run_id = runId;
+    query.day = day;
+  }
+  void router.push({ path: "/detail", query });
 }
 const rows = ref<RunRow[]>([]);
 const busy = ref("");
@@ -242,7 +249,7 @@ onMounted(refresh);
         <b>最近成交记录</b>
         <el-table :data="ledgerRows[run.run_id].fills || []" size="small" max-height="180" empty-text="暂无成交">
           <el-table-column prop="bar_end" label="成交Bar" min-width="155" />
-          <el-table-column label="转债" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
+          <el-table-column label="转债" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code, row.bar_end, run.run_id)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="side" label="方向" width="65" />
           <el-table-column prop="price" label="成交价" width="90" />
           <el-table-column prop="quantity" label="数量" width="80" />
