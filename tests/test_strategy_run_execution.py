@@ -213,7 +213,7 @@ def test_atomic_buy_fill_risk_recheck_rejects_drawdown_and_rolls_back(monkeypatc
         """INSERT INTO strategy_run_ledger_account
            (run_id,initial_cash,available_cash,frozen_cash,realized_pnl,peak_equity,
             max_drawdown_pct,updated_at)
-           VALUES('run-risk',100000,90000,10000,0,100000,8,'')""")
+           VALUES('run-risk',100000,80000,10000,0,100000,8,'')""")
     conn.execute(
         """INSERT INTO strategy_run_ledger_order
            (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
@@ -242,5 +242,5 @@ def test_atomic_buy_fill_risk_recheck_rejects_drawdown_and_rolls_back(monkeypatc
     account = conn.execute(
         "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id='run-risk'"
     ).fetchone()
-    assert account == (90000.0, 10000.0)
+    assert account == (80000.0, 10000.0)
     conn.close()
