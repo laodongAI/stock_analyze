@@ -477,6 +477,10 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
                 "SELECT peak_equity FROM strategy_run_ledger_account WHERE run_id=?", (run_id,)
             ).fetchone()[0])
             equity = cash + frozen_cash + market_value
+            peak = max(peak, equity)
+            conn.execute(
+                "UPDATE strategy_run_ledger_account SET peak_equity=? WHERE run_id=?",
+                (peak, run_id))
             allocated_reserve = (float(order_payload.get("reserved_cash") or 0)
                                  * quantity / int(order_row[3]))
             risk = evaluate_order_risk(
