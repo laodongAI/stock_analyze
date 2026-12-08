@@ -72,6 +72,8 @@ const selectedSelectionAsset = computed(() => {
 });
 const selectedSelectionDefinition = computed<Record<string, any>>(() => (selectedSelectionAsset.value?.snapshot as any)?.definition || {});
 const selectionPoolItems = computed<CombinationPoolItem[]>(() => selectionPool.value.current?.items || []);
+const selectionSelectedItems = computed(() => selectionPoolItems.value.filter(item => item.selected));
+const selectionExcludedItems = computed(() => selectionPoolItems.value.filter(item => !item.selected));
 const selectedSelectionReviewRows = computed(() => selectionReview.value?.candidates?.filter((item: any) => item.selected) || []);
 const failedRiskChecks = computed(() => (riskReviewReport.value?.checks || []).filter((check: { passed: boolean }) => !check.passed));
 const form = reactive({
@@ -477,13 +479,36 @@ onMounted(() => { void loadAll(); });
               </div>
               <el-alert v-if="selectionPool.current && selectionPool.current.selected_count!==10" type="warning" :closable="false"
                 :title="`当前只选出 ${selectionPool.current.selected_count}/10 只，不能创建有效运行池；请检查候选数量、过滤条件和市场状态限制。`" />
-              <el-table :data="selectionPoolItems" size="small" max-height="320">
-                <el-table-column prop="rank" label="排名" width="65"/><el-table-column prop="code" label="债券代码" width="100"/>
-                <el-table-column prop="name" label="名称" min-width="120"/><el-table-column prop="score" label="综合评分" width="95"/>
-                <el-table-column label="因子评分" min-width="240"><template #default="{row}">{{ selectionScoreParts(row.score_parts) }}</template></el-table-column>
-                <el-table-column label="入选理由" min-width="220"><template #default="{row}">{{ row.reasons?.join("；") || "—" }}</template></el-table-column>
-              </el-table>
-              <el-empty v-if="!selectionPoolItems.length" description="当前组合版本尚无选债快照。运行选债后将在这里显示实际名单。"/>
+              <el-tabs v-if="selectionPoolItems.length" class="selection-result-tabs">
+                <el-tab-pane :label="`入选名单（${selectionSelectedItems.length}）`" name="selected">
+                  <el-table :data="selectionSelectedItems" size="small" max-height="300">
+                    <el-table-column prop="rank" label="排名" width="65"/><el-table-column prop="code" label="债券代码" width="100"/>
+                    <el-table-column prop="name" label="名称" min-width="120"/><el-table-column prop="score" label="综合评分" width="95"/>
+                    <el-table-column label="因子评分" min-width="240"><template #default="{row}">{{ selectionScoreParts(row.score_parts) }}</template></el-table-column>
+                    <el-table-column label="入选依据/提示" min-width="240"><template #default="{row}">{{ row.reasons?.join("；") || "通过当前硬过滤，按综合评分排序入选" }}</template></el-table-column>
+                  </el-table>
+                </el-tab-pane>
+                <el-tab-pane :label="`排除名单（${selectionExcludedItems.length}）`" name="excluded">
+                  <el-table :data="selectionExcludedItems" size="small" max-height="340">
+                    <el-table-column prop="rank" label="候选序号" width="85"/><el-table-column prop="code" label="债券代码" width="100"/>
+                    <el-table-column prop="name" label="名称" min-width="120"/><el-table-column prop="score" label="参考评分" width="95"/>
+                    <el-table-column label="排除原因" min-width="300">
+                      <template #default="{row}">
+                        <el-tag v-for="reason in (row.reasons?.length ? row.reasons : ['未进入综合评分前10名'])" :key="reason" type="warning" size="small" class="reason-tag">{{ reason }}</el-tag>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </el-tab-pane>
+                <el-tab-pane :label="`全部候选（${selectionPoolItems.length}）`" name="all">
+                  <el-table :data="selectionPoolItems" size="small" max-height="340">
+                    <el-table-column label="结果" width="85"><template #default="{row}"><el-tag :type="row.selected?'success':'warning'">{{ row.selected?'入选':'排除' }}</el-tag></template></el-table-column>
+                    <el-table-column prop="code" label="债券代码" width="100"/><el-table-column prop="name" label="名称" min-width="120"/>
+                    <el-table-column prop="score" label="评分" width="90"/>
+                    <el-table-column label="判定原因" min-width="300"><template #default="{row}">{{ row.reasons?.join("；") || (row.selected?'通过过滤并进入前10名':'未进入前10名') }}</template></el-table-column>
+                  </el-table>
+                </el-tab-pane>
+              </el-tabs>
+              <el-empty v-if="!selectionPoolItems.length" description="当前组合版本尚无选债快照。运行选债后将在这里显示入选与排除明细。"/>
               <h5>历史选债快照</h5>
               <el-table :data="selectionPool.history" size="small" max-height="220">
                 <el-table-column prop="created_at" label="运行时间" min-width="155"/><el-table-column prop="as_of" label="行情时点" min-width="155"/>
@@ -678,6 +703,7 @@ onMounted(() => { void loadAll(); });
 .selection-weight-total.invalid{color:var(--el-color-danger)}
 .selection-editor-form .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .selection-editor-form .form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.reason-tag{margin:2px 4px 2px 0}.selection-result-tabs{margin-top:12px}
 .selection-panel{margin:18px 0 24px;padding:16px;border:1px solid var(--el-border-color);border-radius:8px;background:var(--el-bg-color)}
 .selection-panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.selection-panel-head h4{margin:0 0 5px}
 .selection-panel-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
