@@ -125,10 +125,15 @@ def _latest_quote(conn, code: str, now: datetime, max_age: float):
         price, amount = float(row[1]), float(row[2])
     except (TypeError, ValueError):
         return None, "实时行情价格/成交额缺失"
-    if not math.isfinite(price) or price <= 0 or not math.isfinite(amount) or amount <= 0:
-        return None, "实时行情价格/成交额异常"
+    try:
+        tick_volume = float(row[3])
+    except (TypeError, ValueError):
+        tick_volume = float("nan")
+    if (not math.isfinite(price) or price <= 0 or not math.isfinite(amount) or amount <= 0
+            or not math.isfinite(tick_volume) or tick_volume <= 0):
+        return None, "实时行情价格/成交额/成交量异常，可能无有效交易或停牌"
     return {"timestamp": str(row[0]), "price": price, "amount": amount,
-            "volume": row[3], "age_seconds": age}, None
+            "volume": tick_volume, "age_seconds": age}, None
 
 
 def _event_blockers(conn, code: str, now: datetime) -> list[str]:
@@ -541,6 +546,9 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
             reasons.append(volume_meta.get("reason") or "成交量元数据不可信")
         reasons.extend(_bar_market_blockers(
             conn, order["code"], str(dt), opn, high, low, close, policy))
+        if quote and (quote["price"] > high * (1 + policy["max_gap_pct"] / 100)
+                      or quote["price"] < low * (1 - policy["max_gap_pct"] / 100)):
+            reasons.append("最新Tick价格明显偏离可执行Bar区间，疑似行情跳变")
         if str(order["side"]) == "BUY":
             previous = conn.execute(
                 """SELECT close FROM minute_bar WHERE asset='bond' AND code=?
