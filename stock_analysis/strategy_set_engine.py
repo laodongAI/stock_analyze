@@ -25,6 +25,7 @@ from .backtest import compute_metrics
 from .config import BOND_COST
 from .paper_execution import calculate_bar_fill, calculate_risk_limited_target_quantity, validate_bond_price_band
 from .strategy_set_presets import StrategySet
+from .strategy_sell_policy import MacdSellPolicy, evaluate_macd_exit, macd_exit_snapshot
 from .strategy_set_store import clean_json
 
 PAPER_ONLY = True
@@ -140,6 +141,8 @@ class Position:
     entry_reasons: list[dict[str, Any]] = field(default_factory=list)
     opened_day: str = ""
     last_price: float = 0.0
+    macd_first_exit_done: bool = False
+    macd_peak_after_first_exit: float = 0.0
 
     @property
     def avg_price(self) -> float:
@@ -210,11 +213,14 @@ class Session:
 
     def __init__(self, strategy_set: StrategySet, version: int, *, source: str,
                  sink: Callable[[str, dict[str, Any]], None] | None = None,
-                 cost_scale: float = 1.0):
+                 cost_scale: float = 1.0, sell_policy: MacdSellPolicy | None = None):
         self.strategy_set = strategy_set
         self.rules: rules.RuleParams = strategy_set.rules
         self.rules.validate()
         self.account = strategy_set.account
+        self.sell_policy = sell_policy
+        if self.sell_policy is not None:
+            self.sell_policy.validate()
         # 成本倍数：1=正常；>1 用于过拟合护栏的"成本翻倍"压力回放（只影响本会话，线程安全）
         self.cost_scale = float(cost_scale)
         self.strategy_id = strategy_set.strategy_id
@@ -288,7 +294,9 @@ class Session:
                 first_fill_at=row.get("first_fill_at"), signal_at=row.get("signal_at"),
                 stage_index=int(row.get("stage_index") or 0), peak_close=float(row.get("peak_close") or 0.0),
                 bars_held=int(row.get("bars_held") or 0), entry_reasons=list(row.get("entry_reasons") or []),
-                opened_day=row.get("opened_day") or "")
+                opened_day=row.get("opened_day") or "",
+                macd_first_exit_done=bool(row.get("macd_first_exit_done", False)),
+                macd_peak_after_first_exit=float(row.get("macd_peak_after_first_exit") or 0.0))
             # 落库只保留当前持仓的成本；累计口径按当前持仓近似
             pos.total_entered, pos.total_entry_cost, pos.total_entry_fee = pos.quantity, pos.amount, pos.entry_fee
             if pos.quantity > 0:
@@ -414,6 +422,9 @@ class Session:
             pos.exit_fee += fee
             pos.exit_amount += price * quantity
             pos.exit_quantity += quantity
+            if order.detail.get("macd_exit_stage") == "first_partial":
+                pos.macd_first_exit_done = True
+                pos.macd_peak_after_first_exit = max(pos.macd_peak_after_first_exit, pos.peak_close, price)
             self.cash += price * quantity - fee
             self.daily_realized += (price - avg) * quantity - fee_share - fee
         order.filled += quantity
@@ -479,7 +490,9 @@ class Session:
                 "entry_fee": pos.entry_fee, "first_fill_at": pos.first_fill_at, "signal_at": pos.signal_at,
                 "stage_index": pos.stage_index, "peak_close": pos.peak_close, "bars_held": pos.bars_held,
                 "rounds": pos.rounds, "entry_reasons": pos.entry_reasons, "status": "open",
-                "opened_day": pos.opened_day}
+                "opened_day": pos.opened_day,
+                "macd_first_exit_done": pos.macd_first_exit_done,
+                "macd_peak_after_first_exit": pos.macd_peak_after_first_exit}
 
     # ---------------- 决策 ----------------
     def equity_now(self) -> float:
@@ -531,6 +544,9 @@ class Session:
             quantity = pos.quantity
             if detail.get("exit_fraction") == "half":
                 quantity = max(acc.lot_size, pos.quantity // 2 // acc.lot_size * acc.lot_size)
+            elif isinstance(detail.get("exit_fraction"), (int, float)):
+                fraction = min(1.0, max(0.0, float(detail["exit_fraction"])))
+                quantity = min(pos.quantity, max(acc.lot_size, int(pos.quantity * fraction // acc.lot_size) * acc.lot_size))
             order = Order(order_id=_uid("order", self.source, self.strategy_id, self.version, code, "SELL", t),
                           code=code, side="SELL", stage="sell",
                           quantity=quantity, signal_at=t, expires_at=t + pd.Timedelta(minutes=acc.order_valid_minutes),
@@ -671,6 +687,27 @@ class Session:
         if mod >= _hhmm_minutes(p.force_exit):
             reason = f"尾盘强平（{p.force_exit // 100:02d}:{p.force_exit % 100:02d}后不持债过夜）；清仓"
             return reason, {"exit_kind": "force_exit", "avg_price": avg}
+        if self.sell_policy is not None:
+            snapshot = macd_exit_snapshot(data.frame, i, trend_minutes=30)
+            decision = evaluate_macd_exit(
+                self.sell_policy, snapshot,
+                {"first_exit_done": pos.macd_first_exit_done,
+                 "peak_after_first_exit": pos.macd_peak_after_first_exit},
+                avg_entry_price=pos.avg_entry_price, close=close, peak_close=pos.peak_close,
+            )
+            if decision["action"] == "exit_partial":
+                return decision["reason"], {
+                    "exit_kind": "macd_first_partial", "exit_fraction": decision["fraction"],
+                    "macd_exit_stage": "first_partial", "indicators": decision.get("indicators", {}),
+                    "avg_price": pos.avg_entry_price,
+                }
+            if decision["action"] == "exit_all":
+                return decision["reason"], {
+                    "exit_kind": "macd_" + str(decision.get("stage") or "exit"),
+                    "macd_exit_stage": decision.get("stage"),
+                    "indicators": decision.get("indicators", {}),
+                    "avg_price": pos.avg_entry_price,
+                }
         if sig["sell_rule"][i]:
             met, _missed = rules.requirement_notes(p, "sell", sig, i, data.frame)
             reason = "；".join(met) + f"；三条件同时成立，清仓（成本{avg:.3f}，浮盈{close / avg - 1:+.2%}）"
