@@ -84,6 +84,8 @@ def _risk_policy(run: dict[str, Any], compiled) -> dict[str, float]:
         "max_quote_age_seconds": float(account.get("max_quote_age_seconds", 90)),
         "max_volume_participation_pct": float(getattr(compiled.strategy_set.account, "max_participation", 0.05)) * 100.0,
         "max_gap_pct": float(account.get("max_gap_pct", 3)),
+        "daily_price_limit_pct": float(account.get("daily_price_limit_pct", 20)),
+        "max_bar_range_pct": float(account.get("max_bar_range_pct", 20)),
         "min_tick_amount": float(account.get("min_tick_amount", 1000000)),
         "fee_rate": float(account.get("fee_rate", 0.0005)),
         "slippage_bps": float(account.get("slippage_bps", 5)),
@@ -93,7 +95,8 @@ def _risk_policy(run: dict[str, Any], compiled) -> dict[str, float]:
                          "max_single_position_pct", "max_total_exposure_pct",
                          "max_drawdown_pct", "max_quote_age_seconds",
                          "max_volume_participation_pct", "max_gap_pct",
-                         "min_tick_amount", "lot_size")
+                         "min_tick_amount", "lot_size", "daily_price_limit_pct",
+                         "max_bar_range_pct")
     if any(not math.isfinite(policy[k]) or policy[k] <= 0 for k in required_positive):
         raise ValueError("组合风控策略缺少有效风险参数，已失败关闭")
     if policy["max_trade_loss_pct"] > 2:
@@ -164,6 +167,36 @@ def _event_blockers(conn, code: str, now: datetime) -> list[str]:
                 except ValueError:
                     reasons.append("风险事件日期字段异常")
     return sorted(set(reasons))
+
+
+def _bar_market_blockers(conn, code: str, bar_at: str, opn: float,
+                         high: float, low: float, close: float,
+                         policy: dict[str, float]) -> list[str]:
+    """Conservative halt/limit/abnormal-price checks using stored market evidence."""
+    reasons: list[str] = []
+    tolerance = max(0.0001, opn * 0.0001)
+    if max(opn, high, low, close) - min(opn, high, low, close) <= tolerance:
+        reasons.append("5分钟Bar为单一价格，可能处于停牌或涨跌停封板状态")
+    day = str(bar_at)[:10]
+    prior = conn.execute(
+        """SELECT close FROM daily_bar WHERE asset='bond' AND code=? AND date<?
+           ORDER BY date DESC LIMIT 1""", (code, day)
+    ).fetchone()
+    profile = conn.execute(
+        "SELECT listing_date FROM bond_profile WHERE code=?", (code,)
+    ).fetchone()
+    listing_day = bool(profile and profile[0] and str(profile[0])[:10] == day)
+    if not prior or prior[0] is None or not math.isfinite(float(prior[0])) or float(prior[0]) <= 0:
+        reasons.append("缺少前一交易日收盘价，无法确认涨跌停价格边界")
+    elif not listing_day:
+        prev_close = float(prior[0])
+        limit_pct = float(policy.get("daily_price_limit_pct", 20.0))
+        upper, lower = prev_close * (1 + limit_pct / 100), prev_close * (1 - limit_pct / 100)
+        if high >= upper * 0.999 or low <= lower * 1.001:
+            reasons.append("5分钟Bar触及或接近当日涨跌停边界，阻断模拟成交")
+        if (high - low) / prev_close * 100 > float(policy.get("max_bar_range_pct", 20.0)):
+            reasons.append("5分钟Bar振幅异常，超过风险阈值")
+    return reasons
 
 
 def _record_reject(run_id: str, code: str, signal_id: str, reasons: list[str],
@@ -506,6 +539,8 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
             }, expected_period=str(period).strip())
         if not volume_meta.get("trusted"):
             reasons.append(volume_meta.get("reason") or "成交量元数据不可信")
+        reasons.extend(_bar_market_blockers(
+            conn, order["code"], str(dt), opn, high, low, close, policy))
         if str(order["side"]) == "BUY":
             previous = conn.execute(
                 """SELECT close FROM minute_bar WHERE asset='bond' AND code=?
