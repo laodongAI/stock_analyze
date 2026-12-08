@@ -80,6 +80,48 @@ def test_health_no_auth_needed():
     assert "ok" in body and "db" in body and "singleton_owner" in body
 
 
+def test_replay_kline_endpoints_return_historical_bars(monkeypatch):
+    """两类复盘接口均返回标准多面板K线结构；运行实例成交严格按run_id过滤。"""
+    from server.routers import strategy_sets as replay_router
+    from stock_analysis import store, strategy_run_ledger
+
+    frame = pd.DataFrame({
+        "datetime": pd.date_range("2026-12-01 09:35:00", periods=5, freq="5min"),
+        "open": [100, 101, 102, 101, 103],
+        "close": [101, 102, 101, 103, 104],
+        "high": [102, 103, 103, 104, 105],
+        "low": [99, 100, 100, 100, 102],
+        "volume": [1000, 1200, 900, 1500, 1600],
+    })
+    monkeypatch.setattr(store, "load_minute", lambda *args, **kwargs: frame.copy())
+    monkeypatch.setattr(strategy_run_ledger, "list_fills", lambda run_id, limit=2000: [{
+        "run_id": run_id, "fill_id": "fill-1", "code": "123456", "side": "BUY",
+        "bar_end": "2026-12-01 09:35:00", "price": 101.0, "quantity": 10,
+    }])
+    headers = _auth()
+    run_response = client.get(
+        "/api/strategy/runs/run-replay-contract/replay-kline?code=123456&day=2026-12-01",
+        headers=headers,
+    )
+    assert run_response.status_code == 200
+    run_body = run_response.json()
+    assert run_body["run_id"] == "run-replay-contract"
+    assert run_body["fill_count"] == 1
+    assert len(run_body["times"]) == 5
+    assert len(run_body["indicators"]["dif"]) == 5
+    assert run_body["trades"][0]["entry_price"] == 101.0
+
+    backtest_response = client.get(
+        "/api/backtest/replay-kline?code=123456&start_day=2026-12-01&entry_time=2026-12-01T09:35:00&entry_price=101",
+        headers=headers,
+    )
+    assert backtest_response.status_code == 200
+    backtest_body = backtest_response.json()
+    assert backtest_body["source"] == "backtest"
+    assert len(backtest_body["times"]) == 5
+    assert backtest_body["trades"][0]["entry_price"] == 101.0
+
+
 def test_backtest_replay_kline_rejects_invalid_code():
     """回测复盘接口先校验代码，不允许非法代码触发行情读取。"""
     response = client.get(
