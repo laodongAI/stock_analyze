@@ -175,7 +175,7 @@ onMounted(refresh);
         <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="loadSignals(run)">查看信号</el-button>
         <el-button size="small" type="warning" plain :disabled="run.state !== 'prepared' || !!executionBusy" :loading="executionBusy === run.run_id+'queue'" @click="queueOrders(run)">风险检查并生成委托</el-button>
         <el-button size="small" type="success" plain :disabled="run.state !== 'prepared' || !!executionBusy" :loading="executionBusy === run.run_id+'process'" @click="processOrders(run)">处理下一可执行Bar</el-button>
-        <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length || !!executionAuditBusy"
+        <el-button size="small" plain :disabled="run.state !== 'prepared' || !run.lifecycle?.universe?.length || !!executionAuditBusy"
           :loading="executionAuditBusy === run.run_id" @click="auditExecutionData(run)">审计真实行情与成交量</el-button>
         <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="loadLedger(run)">查看独立账本</el-button>
       </div>
