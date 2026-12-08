@@ -231,7 +231,7 @@ async function saveSelectionStrategyAndBind() {
       },
     });
     selectionEditorVisible.value=false;
-    activeVersion.value=next.version;
+    activeVersion.value=next.combination.version;
     await loadAll();
     await loadVersions(selectedId.value);
     await loadSelectionPool();
