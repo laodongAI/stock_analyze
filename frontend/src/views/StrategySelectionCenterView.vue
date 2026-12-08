@@ -347,7 +347,7 @@ onMounted(() => { void loadAll(); });
         <h4>独立池明细 · {{ selectedPoolComboId || "未选择组合" }}</h4>
         <div class="review-actions">
           <span class="muted">当前快照：{{ selectedPoolCurrent?.run_id || "尚无快照" }} · {{ selectedPoolCurrent?.state || "未运行" }}</span>
-          <el-button size="small" type="primary" :disabled="!selectedPoolCurrent?.run_id" @click="reviewCombinationPool">复盘1/3/5日表现</el-button>
+          <el-button size="small" type="primary" :disabled="!selectedPoolCurrent?.run_id" @click="reviewCombinationPool()">复盘1/3/5日表现</el-button>
         </div>
         <el-table :data="selectedPoolItems" size="small">
           <el-table-column prop="rank" label="排名" width="65"/>
