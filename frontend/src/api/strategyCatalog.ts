@@ -182,7 +182,7 @@ export interface AtomicSelectionBindingPayload {
 export async function createCombinationVersionWithSelection(
   combinationId: string, payload: AtomicSelectionBindingPayload,
 ): Promise<{ ok: boolean; selection: StrategyVersionRecord; combination: StrategyCombinationVersion; transactional: true }> {
-  return apiPost(
+  return apiPost<{ ok: boolean; selection: StrategyVersionRecord; combination: StrategyCombinationVersion; transactional: true }>(
     `/api/strategy/combinations/${encodeURIComponent(combinationId)}/versions/with-selection`,
     payload,
   );
