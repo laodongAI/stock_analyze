@@ -532,3 +532,39 @@ def test_atomic_buy_sell_risk_binding_rolls_back_asset_when_combo_reference_inva
     assert repo.get_version("atomic.part.rollback.sell")["version"] == 1
     assert repo.get_version("atomic.part.rollback.combo")["version"] == 1
 
+def test_four_part_compiler_uses_buy_entry_and_sell_exit_snapshots_independently(monkeypatch):
+    from stock_analysis import strategy_combo_adapter
+    from stock_analysis.strategy_set_rules import RuleParams
+    from stock_analysis.strategy_set_presets import AccountParams
+
+    base_rules = RuleParams().to_dict()
+    buy_rules = {**base_rules, "j_bottom": 18.0, "entry_style": "panic_rebound"}
+    sell_rules = {**base_rules, "j_top": 91.0, "stop_loss_pct": 0.012}
+    records = {
+        "combo": {"kind": "combination", "lifecycle": "paper_validating",
+                  "snapshot": {"name": "独立买卖策略", "definition": {
+                      "refs": {kind: {"strategy_id": kind, "version": 1}
+                               for kind in ("selection", "buy", "sell", "risk")},
+                      "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                                  "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+                                  "max_drawdown_pct": 8},
+                  }}},
+        "selection": {"kind": "selection", "lifecycle": "research", "snapshot": {
+            "kind": "selection", "definition": {"legacy_strategy_id": "legacy", "legacy_version": 1,
+                "target_count": 10, "selection": {"min_amount": 1000000, "min_hist_days": 1, "weights": {}}}}},
+        "buy": {"kind": "buy", "lifecycle": "research", "snapshot": {"kind": "buy", "definition": {
+            "legacy_strategy_id": "legacy", "legacy_version": 1, "legacy_rules_snapshot": buy_rules}}},
+        "sell": {"kind": "sell", "lifecycle": "research", "snapshot": {"kind": "sell", "definition": {
+            "legacy_strategy_id": "legacy", "legacy_version": 1, "legacy_rules_snapshot": sell_rules}}},
+        "risk": {"kind": "risk", "lifecycle": "research", "snapshot": {"kind": "risk", "definition": {
+            "legacy_strategy_id": "legacy", "legacy_version": 1, "account": AccountParams().__dict__,
+            "risk_rules": {"max_trade_risk_ratio": 0.02}}}},
+    }
+    monkeypatch.setattr(strategy_combo_adapter.strategy_repository, "get_version",
+                        lambda strategy_id, version=None: records.get(strategy_id))
+    compiled = strategy_combo_adapter.compile_four_part_combination("combo", 1)
+    assert compiled.strategy_set.rules.j_bottom == 18.0
+    assert compiled.strategy_set.rules.entry_style == "panic_rebound"
+    assert compiled.strategy_set.rules.j_top == 91.0
+    assert compiled.strategy_set.rules.stop_loss_pct == 0.012
+
