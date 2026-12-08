@@ -13,6 +13,14 @@ from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, Stra
 def _client(monkeypatch):
     connection = sqlite3.connect(":memory:", check_same_thread=False)
     connection.row_factory = sqlite3.Row
+    # 2026-12-08 适配：选债快照复盘新增 _forward_performance_batch 前向行情查询，
+    # 直接读 daily_bar 表；内存库缺表会让 review 路由 500。按生产 schema 建空表，
+    # 无数据时候选返回 no-data 状态，不影响用例断言语义。
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS daily_bar(
+             asset TEXT, code TEXT, date TEXT, open REAL, high REAL, low REAL,
+             close REAL, volume REAL, PRIMARY KEY(asset, code, date))""")
+    connection.commit()
     monkeypatch.setattr(repo.store, "connect", lambda: connection)
     app = FastAPI()
     app.include_router(backtest.bp)

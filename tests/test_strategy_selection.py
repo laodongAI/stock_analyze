@@ -163,7 +163,14 @@ def test_weighted_score_respects_individual_rule_toggles():
     assert full > no_structure
     assert full > no_opening
     # Disabling second-bottom confirmation must not disable the KDJ bottom-turn score.
-    assert no_second_bottom > no_kdj
+    # 2026-12-08 适配：新评分对 kdj/second_bottom 按各自上限独立归一，second_bottom
+    # 的边际贡献（10/10）大于 kdj（10/12），原「no_second_bottom > no_kdj」的大小
+    # 比较不再成立。恢复本用例本意——开关独立性：仅关 second_bottom 的得分必须仍
+    # 高于同时关闭两者的得分，证明 KDJ 抄底分未被连带清零。
+    both_off = strategy_selection._weighted_score(
+        item, weights, {"second_bottom_confirmation": False, "kdj_bottom_turn": False}
+    )
+    assert no_second_bottom > both_off
 
 
 def test_schema_migrates_existing_pool_run_table(memory_store):

@@ -75,13 +75,16 @@ def test_lifecycle_transition_requires_evidence_for_approval(memory_store):
     repo.transition_lifecycle("trade.swing", 1, StrategyLifecycle.PENDING_APPROVAL,
                               "reviewer", "模拟验证完成",
                               {"paper_report_id": "paper-001"})
-    with pytest.raises(ValueError, match="批准缺少验证证据"):
+    # 2026-12-08 适配：实现统一了缺证据报错文案为「生命周期变更缺少验证证据：<字段>」
+    # （APPROVED 需 backtest/paper/risk_review 三件齐备，此处只传 paper → 报缺 backtest）。
+    with pytest.raises(ValueError, match="生命周期变更缺少验证证据"):
         repo.transition_lifecycle("trade.swing", 1, StrategyLifecycle.APPROVED,
                                   "approver", "批准", {"paper_report_id": "paper-001"})
 
     # Arbitrary non-empty IDs are not evidence: they must resolve to
     # persisted, content-addressed report records for this exact strategy version.
-    with pytest.raises(ValueError, match="审批证据不存在"):
+    # 2026-12-08 适配：实现报错文案统一为「验证证据不存在或不属于当前策略版本」。
+    with pytest.raises(ValueError, match="验证证据不存在或不属于当前策略版本"):
         repo.transition_lifecycle(
             "trade.swing", 1, StrategyLifecycle.APPROVED, "approver", "伪造证据",
             {"backtest_report_id": "bt-001", "paper_report_id": "paper-001",
