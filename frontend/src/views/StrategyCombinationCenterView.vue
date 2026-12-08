@@ -49,7 +49,7 @@ const selectionSaving = ref(false);
 const partEditorVisible = ref(false);
 const partSaving = ref(false);
 const partKind = ref<"buy" | "sell" | "risk">("buy");
-const partForm = reactive({ strategy_id: "", name: "", description: "", reason: "在组合中心更新策略规则", entry_style: "kdj_node", entry_phases: ["PRE","AT","POST"] as string[], j_bottom: 25, vol_ratio_min: 1.25, require_above_ma20: true, require_stock_strong: true, j_top: 80, stop_loss_pct: 1.5, take_profit_pct: 0, max_hold_bars: 24, green_mode: "state", exit_on_index_green: "all", require_break_prev_low: true, max_trade_risk_pct: 2, max_single_position_pct: 15, max_total_exposure_pct: 60, max_participation_pct: 5, order_valid_minutes: 3, lot_size: 10 });
+const partForm = reactive({ strategy_id: "", name: "", description: "", reason: "在组合中心更新策略规则", entry_style: "kdj_node", entry_phases: ["PRE","AT","POST"] as string[], j_bottom: 25, vol_ratio_min: 1.25, require_above_ma20: true, require_stock_strong: true, j_top: 80, stop_loss_pct: 1.5, take_profit_pct: 0, max_hold_bars: 24, green_mode: "state", exit_on_index_green: "all", require_break_prev_low: true, max_trade_risk_pct: 2, max_single_position_pct: 15, max_total_exposure_pct: 60, max_drawdown_pct: 8, max_participation_pct: 5, order_valid_minutes: 3, lot_size: 10 });
 const partAssetSnapshot = ref<Record<string, any>>({});
 const selectionForm = reactive({
   strategy_id: "", name: "", description: "", reason: "在组合中心创建选债策略版本",
@@ -206,6 +206,7 @@ async function savePartStrategyAndBind() {
   if (!partForm.name.trim() || !partForm.reason.trim()) return ElMessage.warning("策略名称和修改原因不能为空");
   if (partKind.value === "risk" && (partForm.max_trade_risk_pct <= 0 || partForm.max_trade_risk_pct > 2)) return ElMessage.warning("单笔风险必须大于0且不超过2%");
   if (partKind.value === "sell" && (partForm.stop_loss_pct <= 0 || partForm.stop_loss_pct > 2)) return ElMessage.warning("卖出止损阈值必须大于0且不超过2%");
+  if (partKind.value === "buy" && !partForm.entry_phases.length) return ElMessage.warning("至少选择一个买入确认相位");
   partSaving.value = true;
   try {
     const latestAssets = await fetchDomainStrategyAssets();
@@ -231,7 +232,7 @@ async function savePartStrategyAndBind() {
     const result = await createCombinationVersionWithPart(selectedId.value, {
       part: partKind.value, name: selectedCombo.value.name, description: selectedCombo.value.description || "",
       parent_version: selectedVersion.value.version, refs: refs as any,
-      account: { initial_cash:Number(selectedAccount.value.initial_cash || 1000000), max_single_position_pct:Number(selectedAccount.value.max_single_position_pct || 15), max_total_exposure_pct:Number(selectedAccount.value.max_total_exposure_pct || 60), max_trade_loss_pct:Number(selectedAccount.value.max_trade_loss_pct || 2), max_drawdown_pct:Number(selectedAccount.value.max_drawdown_pct || 8) },
+      account: { initial_cash:Number(selectedAccount.value.initial_cash || 1000000), max_single_position_pct:partKind.value==="risk"?partForm.max_single_position_pct:Number(selectedAccount.value.max_single_position_pct || 15), max_total_exposure_pct:partKind.value==="risk"?partForm.max_total_exposure_pct:Number(selectedAccount.value.max_total_exposure_pct || 60), max_trade_loss_pct:partKind.value==="risk"?partForm.max_trade_risk_pct:Number(selectedAccount.value.max_trade_loss_pct || 2), max_drawdown_pct:partKind.value==="risk"?partForm.max_drawdown_pct:Number(selectedAccount.value.max_drawdown_pct || 8) },
       actor: "operator", reason: partForm.reason.trim(),
       strategy: { strategy_id: partForm.strategy_id, name: partForm.name.trim(), description: partForm.description.trim(), definition, parameters: {}, expected_parent_version: expectedParent },
     });
@@ -786,6 +787,7 @@ onMounted(() => { void loadAll(); });
             <el-form-item label="单笔风险上限(%)"><el-input-number v-model="partForm.max_trade_risk_pct" :min="0.1" :max="2" :step="0.1"/></el-form-item>
             <el-form-item label="单债仓位上限(%)"><el-input-number v-model="partForm.max_single_position_pct" :min="1" :max="100"/></el-form-item>
             <el-form-item label="总仓位上限(%)"><el-input-number v-model="partForm.max_total_exposure_pct" :min="1" :max="100"/></el-form-item>
+            <el-form-item label="组合最大回撤(%)"><el-input-number v-model="partForm.max_drawdown_pct" :min="1" :max="30" :step="0.5"/></el-form-item>
             <el-form-item label="最大成交参与率(%)"><el-input-number v-model="partForm.max_participation_pct" :min="0.1" :max="30" :step="0.5"/></el-form-item>
             <el-form-item label="委托有效分钟"><el-input-number v-model="partForm.order_valid_minutes" :min="1" :max="30"/></el-form-item>
             <el-form-item label="最小交易单位"><el-input-number v-model="partForm.lot_size" :min="10" :max="1000" :step="10"/></el-form-item>
