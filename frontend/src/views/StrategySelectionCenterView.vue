@@ -39,7 +39,7 @@ const ruleDefinitions = [
   { key: "higher_high_higher_low", label: "高低点逐步抬高", description: "确认波段结构改善，过滤下降趋势反抽", timeframe: "15m" },
   { key: "stock_bond_relative_strength", label: "正股转债联动", description: "排除正股走弱而转债滞涨或逆向的标的", timeframe: "5m+15m" },
   { key: "second_bottom_confirmation", label: "二次探底确认", description: "结合量能、MACD/KDJ和支撑位识别二次探底", timeframe: "15m" },
-  { key: "market_regime", label: "市场环境过滤", description: "结合指数趋势和市场风险状态动态调整入选", timeframe: "15m+daily" },
+  { key: "market_regime", label: "市场环境过滤", description: "市场指数/风险状态数据适配尚未完成，暂不可启用", timeframe: "待接入" },
 ];
 const defaultRules = {
   opening_15m_strength: true, prior_2day_price_volume: true, macd_acceleration: true,
@@ -414,12 +414,13 @@ onMounted(() => { void loadAll(); });
         <el-form-item label="正股联动要求"><el-switch v-model="form.require_stock_linkage" active-text="排除正股走弱或转债滞涨"/></el-form-item>
         <el-divider content-position="left">经验规则启停与市场状态</el-divider>
         <el-checkbox-group v-model="form.enabled_rules" class="rule-check-grid">
-          <el-checkbox v-for="rule in ruleDefinitions" :key="rule.key" :label="rule.key">
+          <el-checkbox v-for="rule in ruleDefinitions" :key="rule.key" :label="rule.key" :disabled="rule.key === 'market_regime'">
             <span><b>{{ rule.label }}</b><small>{{ rule.description }} · {{ rule.timeframe }}</small></span>
           </el-checkbox>
         </el-checkbox-group>
+        <el-alert type="warning" :closable="false" title="市场状态过滤尚未接入指数实时行情与风险状态判定，暂不开放配置；不会把未计算的市场状态伪装成有效筛选条件。"/>
         <el-form-item label="适用市场状态">
-          <el-checkbox-group v-model="form.market_states">
+          <el-checkbox-group v-model="form.market_states" disabled>
             <el-checkbox label="bull">上涨</el-checkbox>
             <el-checkbox label="range">震荡</el-checkbox>
             <el-checkbox label="bear">下跌</el-checkbox>
