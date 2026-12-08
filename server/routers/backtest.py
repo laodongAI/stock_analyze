@@ -2660,58 +2660,57 @@ def run_shared_strategy_regression(body: dict = Body(...)):
 
 @bp.post("/api/backtest/macd-crossover")
 def backtest_macd_crossover(body: dict = Body(...)):
-    """本地分钟线 MACD 金叉/死叉回测；不触发外部行情抓取。"""
+    """5分钟MACD入场 + 30分钟趋势/分批退出对照实验。只读本地分钟线。"""
     try:
         code = str(body.get("code") or "").strip()
         e = code_error(code)
         if e:
             return err(e)
         period = str(body.get("period") or "5")
-        if period not in {"1", "5", "15", "30", "60"}:
-            return err("MACD交叉回测仅支持1/5/15/30/60分钟周期")
+        if period != "5":
+            return err("多周期卖飞归因实验固定使用5分钟执行Bar + 30分钟趋势Bar")
         start, end = body.get("start"), body.get("end")
         start_at = pd.Timestamp(start) if start else None
         end_at = pd.Timestamp(end) if end else None
         if end_at is not None and len(str(end).strip()) == 10:
             end_at += pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
         if start_at is not None and end_at is not None and start_at > end_at:
-            return err("回测开始时间不能晚于结束时间")
-        # Keyset分页读取截止 end 的最近窗口，限制最大5000根，避免全表读取。
-        # 指定历史结束日时，before 让查询从该历史时点向前取数，而不是误取当前最新窗口。
+            return err("回测开始日期不能晚于结束日期")
         before = str(end_at) if end_at is not None else None
-        frame = store.load_minute_page("bond", code, period, before=before,
-                                       limit=5000, inclusive=end_at is not None)
-        if frame is None or frame.empty:
-            return err(f"本地没有该转债{period}分钟线，请先完成行情数据同步")
+        primary = store.load_minute_page(
+            "bond", code, "5", before=before, limit=5000, inclusive=end_at is not None
+        )
+        higher = store.load_minute_page(
+            "bond", code, "30", before=before, limit=5000, inclusive=end_at is not None
+        )
+        if primary is None or primary.empty:
+            return err("本地没有该转债5分钟线，请先同步5分钟行情")
+        if higher is None or higher.empty:
+            return err("本地没有该转债30分钟线，请先同步30分钟行情")
         if end_at is not None:
-            frame = frame[pd.to_datetime(frame["datetime"]) <= end_at]
-        if start_at is not None:
-            evaluation_bars = int((pd.to_datetime(frame["datetime"]) >= start_at).sum())
-        else:
-            evaluation_bars = len(frame)
+            primary = primary[pd.to_datetime(primary["datetime"]) <= end_at]
+            higher = higher[pd.to_datetime(higher["datetime"]) <= end_at]
+        evaluation_bars = int((pd.to_datetime(primary["datetime"]) >= start_at).sum()) if start_at is not None else len(primary)
         if evaluation_bars < 40:
-            return err(f"回测区间有效分钟线不足40根：{evaluation_bars}")
+            return err(f"回测区间5分钟有效K线不足40根：{evaluation_bars}")
         profile = store.connect().execute(
             "SELECT name FROM bond_profile WHERE code=?", (code,)
         ).fetchone()
-        from stock_analysis.macd_crossover_backtest import run_macd_crossover
-        result = run_macd_crossover(
-            frame, code=code, name=profile[0] if profile else "",
-            period=period,
+        from stock_analysis.macd_exit_comparison import run_exit_comparison
+        result = run_exit_comparison(
+            primary, higher, code=code, name=profile[0] if profile else "",
             initial_cash=float(body.get("initial_cash", 100000)),
-            fast=int(body.get("fast", 12)), slow=int(body.get("slow", 26)),
-            signal=int(body.get("signal", 9)),
             position_pct=float(body.get("position_pct", 100)),
             start_at=str(start_at) if start_at is not None else None,
         )
         result["data_source"] = "local_minute_bar"
-        result["volume_trusted_ratio"] = (
-            float(frame["volume_source"].notna().mean())
-            if "volume_source" in frame.columns else 0.0
-        )
+        result["volume_quality"] = {
+            "5m_trusted_ratio": float(primary["volume_source"].notna().mean()) if "volume_source" in primary.columns else 0.0,
+            "30m_trusted_ratio": float(higher["volume_source"].notna().mean()) if "volume_source" in higher.columns else 0.0,
+        }
         return result
     except (TypeError, ValueError) as exc:
         return err(str(exc))
     except Exception as exc:
-        log.exception("MACD金叉死叉回测失败")
-        return err(f"MACD金叉死叉回测失败：{exc}")
+        log.exception("多周期MACD卖飞归因回测失败")
+        return err(f"多周期MACD卖飞归因回测失败：{exc}")
