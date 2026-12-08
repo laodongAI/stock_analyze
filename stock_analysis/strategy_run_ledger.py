@@ -257,3 +257,232 @@ def record_equity(run_id: str, cash: float, market_value: float,
             "market_value": market_value, "equity": equity, "peak_equity": peak,
             "drawdown_pct": drawdown, "drawdown_breached": drawdown >= max_dd,
             "paper_only": True}
+
+
+
+def get_position(run_id: str, code: str) -> dict[str, Any] | None:
+    ensure_schema()
+    with store.connect() as conn:
+        row = conn.execute(
+            """SELECT trade_id,quantity,avg_price,amount,entry_fee,status,opened_at,
+                      updated_at,payload_json
+               FROM strategy_run_ledger_position WHERE run_id=? AND code=?""",
+            (str(run_id), str(code)),
+        ).fetchone()
+    if row is None:
+        return None
+    return {"run_id": str(run_id), "code": str(code), "trade_id": row[0],
+            "quantity": int(row[1]), "avg_price": float(row[2]), "amount": float(row[3]),
+            "entry_fee": float(row[4]), "status": row[5], "opened_at": row[6],
+            "updated_at": row[7], "payload": json.loads(row[8] or "{}")}
+
+
+def list_positions(run_id: str, status: str = "open") -> list[dict[str, Any]]:
+    ensure_schema()
+    query = """SELECT code,trade_id,quantity,avg_price,amount,entry_fee,status,
+                      opened_at,updated_at,payload_json
+               FROM strategy_run_ledger_position WHERE run_id=?"""
+    args: list[Any] = [str(run_id)]
+    if status:
+        query += " AND status=?"
+        args.append(str(status))
+    query += " ORDER BY code"
+    with store.connect() as conn:
+        rows = conn.execute(query, args).fetchall()
+    return [{"run_id": str(run_id), "code": r[0], "trade_id": r[1],
+             "quantity": int(r[2]), "avg_price": float(r[3]), "amount": float(r[4]),
+             "entry_fee": float(r[5]), "status": r[6], "opened_at": r[7],
+             "updated_at": r[8], "payload": json.loads(r[9] or "{}")} for r in rows]
+
+
+def list_orders(run_id: str, status: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
+    ensure_schema()
+    query = """SELECT order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json
+               FROM strategy_run_ledger_order WHERE run_id=?"""
+    args: list[Any] = [str(run_id)]
+    if status:
+        query += " AND status=?"
+        args.append(str(status))
+    query += " ORDER BY updated_at DESC,rowid DESC LIMIT ?"
+    args.append(max(1, min(int(limit), 2000)))
+    with store.connect() as conn:
+        rows = conn.execute(query, args).fetchall()
+    return [{"run_id": str(run_id), "order_id": r[0], "code": r[1], "side": r[2],
+             "status": r[3], "quantity": int(r[4]), "filled": int(r[5]),
+             "signal_at": r[6], "updated_at": r[7], "payload": json.loads(r[8] or "{}")}
+            for r in rows]
+
+
+def queue_sell_order(run_id: str, order: dict[str, Any]) -> dict[str, Any]:
+    """Idempotently queue a SELL against this run's open position only."""
+    run_id = str(run_id or "").strip()
+    order_id = str(order.get("order_id") or "").strip()
+    code = str(order.get("code") or "").strip()
+    quantity = int(order.get("quantity") or 0)
+    if not run_id or not order_id or not code or quantity <= 0:
+        raise ValueError("run_id、order_id、code和正数quantity不能为空")
+    if str(order.get("side") or "SELL").upper() != "SELL":
+        raise ValueError("该入口只允许创建SELL委托")
+    ensure_schema()
+    now = str(order.get("signal_at") or _now())
+    with store.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        account = conn.execute(
+            "SELECT 1 FROM strategy_run_ledger_account WHERE run_id=?", (run_id,)
+        ).fetchone()
+        if not account:
+            raise ValueError("运行实例的独立模拟账户不存在")
+        position = conn.execute(
+            "SELECT quantity,status FROM strategy_run_ledger_position WHERE run_id=? AND code=?",
+            (run_id, code),
+        ).fetchone()
+        if not position or position[1] != "open" or int(position[0]) <= 0:
+            raise ValueError("该运行实例没有可卖出的持仓")
+        pending = conn.execute(
+            """SELECT order_id,quantity,filled FROM strategy_run_ledger_order
+               WHERE run_id=? AND code=? AND side='SELL'
+                 AND status IN ('pending','partially_filled') LIMIT 1""",
+            (run_id, code),
+        ).fetchone()
+        if pending:
+            conn.commit()
+            return {"queued": False, "reason": "已有未完成SELL委托", "order_id": pending[0]}
+        if quantity > int(position[0]):
+            raise ValueError("卖出委托数量超过该运行实例持仓")
+        payload = dict(order)
+        payload["paper_only"] = True
+        conn.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES(?,?,?,'SELL','pending',?,0,?,?,?)""",
+            (run_id, order_id, code, quantity, now, _now(), _json(payload)),
+        )
+        event_id = str(order.get("event_id") or uuid.uuid4().hex)
+        conn.execute(
+            """INSERT OR IGNORE INTO strategy_run_ledger_event
+               (event_id,run_id,occurred_at,event_type,code,payload_json)
+               VALUES(?,?,?,'SELL_ORDER_QUEUED',?,?)""",
+            (event_id, run_id, now, code, _json(payload)),
+        )
+        conn.commit()
+    return {"queued": True, "order_id": order_id, "run_id": run_id, "paper_only": True}
+
+
+def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
+    """Atomically apply an idempotent fill to the run-scoped cash/position/order ledger."""
+    run_id = str(run_id or "").strip()
+    fill_id = str(fill.get("fill_id") or "").strip()
+    order_id = str(fill.get("order_id") or "").strip()
+    code = str(fill.get("code") or "").strip()
+    side = str(fill.get("side") or "").upper()
+    quantity = int(fill.get("quantity") or 0)
+    price, fee = float(fill.get("price") or 0), float(fill.get("fee") or 0)
+    if not all((run_id, fill_id, order_id, code)) or side not in ("BUY", "SELL"):
+        raise ValueError("成交记录缺少run_id/fill_id/order_id/code或side非法")
+    if quantity <= 0 or not math.isfinite(price) or price <= 0 or not math.isfinite(fee) or fee < 0:
+        raise ValueError("成交数量、价格或费用不合法")
+    ensure_schema()
+    now = str(fill.get("bar_end") or _now())
+    payload = dict(fill)
+    payload["paper_only"] = True
+    with store.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        order_row = conn.execute(
+            """SELECT code,side,status,quantity,filled,payload_json
+               FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?""",
+            (run_id, order_id),
+        ).fetchone()
+        if not order_row:
+            raise ValueError("待成交委托不存在")
+        if order_row[0] != code or order_row[1] != side or order_row[2] not in ("pending", "partially_filled"):
+            raise ValueError("成交与委托代码、方向或状态不匹配")
+        if quantity > int(order_row[3]) - int(order_row[4]):
+            raise ValueError("成交数量超过委托剩余数量")
+        inserted = conn.execute(
+            """INSERT OR IGNORE INTO strategy_run_ledger_fill
+               (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (run_id, fill_id, order_id, code, side, now, price, quantity, fee, now, _json(payload)),
+        ).rowcount
+        if not inserted:
+            conn.commit()
+            return {"applied": False, "duplicate": True, "run_id": run_id, "fill_id": fill_id}
+
+        pos = conn.execute(
+            """SELECT trade_id,quantity,avg_price,amount,entry_fee,status,opened_at,payload_json
+               FROM strategy_run_ledger_position WHERE run_id=? AND code=?""",
+            (run_id, code),
+        ).fetchone()
+        account = conn.execute(
+            "SELECT available_cash,realized_pnl FROM strategy_run_ledger_account WHERE run_id=?",
+            (run_id,),
+        ).fetchone()
+        if not account:
+            raise ValueError("运行实例的独立模拟账户不存在")
+        cash, realized_delta = float(account[0]), 0.0
+        if side == "BUY":
+            if pos and pos[5] == "open":
+                old_qty, old_amount, old_fee = int(pos[1]), float(pos[3]), float(pos[4])
+                new_qty = old_qty + quantity
+                new_amount = old_amount + price * quantity
+                new_fee = old_fee + fee
+                trade_id, opened_at = pos[0], pos[6]
+                position_payload = json.loads(pos[7] or "{}")
+            else:
+                new_qty, new_amount, new_fee = quantity, price * quantity, fee
+                trade_id, opened_at, position_payload = str(fill.get("trade_id") or uuid.uuid4().hex), now, {}
+            if price * quantity + fee > cash:
+                raise ValueError("可用资金不足，拒绝记账买入成交")
+            cash -= price * quantity + fee
+            avg_price = new_amount / new_qty
+            status = "open"
+        else:
+            if not pos or pos[5] != "open" or int(pos[1]) < quantity:
+                raise ValueError("卖出成交超过该运行实例可用持仓")
+            old_qty, old_amount, old_fee = int(pos[1]), float(pos[3]), float(pos[4])
+            avg_price = float(pos[2])
+            fee_share = old_fee * quantity / old_qty
+            realized_delta = (price - avg_price) * quantity - fee_share - fee
+            new_qty = old_qty - quantity
+            new_amount = max(0.0, old_amount - avg_price * quantity)
+            new_fee = max(0.0, old_fee - fee_share)
+            trade_id, opened_at = pos[0], pos[6]
+            position_payload = json.loads(pos[7] or "{}")
+            cash += price * quantity - fee
+            status = "open" if new_qty > 0 else "closed"
+        conn.execute(
+            """INSERT INTO strategy_run_ledger_position
+               (run_id,code,trade_id,quantity,avg_price,amount,entry_fee,status,opened_at,updated_at,payload_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(run_id,code) DO UPDATE SET trade_id=excluded.trade_id,
+                 quantity=excluded.quantity,avg_price=excluded.avg_price,amount=excluded.amount,
+                 entry_fee=excluded.entry_fee,status=excluded.status,updated_at=excluded.updated_at,
+                 payload_json=excluded.payload_json""",
+            (run_id, code, trade_id, new_qty, avg_price, new_amount, new_fee, status,
+             opened_at, _now(), _json(position_payload)),
+        )
+        new_filled = int(order_row[4]) + quantity
+        order_status = "filled" if new_filled >= int(order_row[3]) else "partially_filled"
+        order_payload = json.loads(order_row[5] or "{}")
+        order_payload["last_fill_id"] = fill_id
+        conn.execute(
+            """UPDATE strategy_run_ledger_order SET filled=?,status=?,updated_at=?,payload_json=?
+               WHERE run_id=? AND order_id=?""",
+            (new_filled, order_status, _now(), _json(order_payload), run_id, order_id),
+        )
+        conn.execute(
+            """UPDATE strategy_run_ledger_account SET available_cash=?,realized_pnl=realized_pnl+?,
+               updated_at=? WHERE run_id=?""",
+            (cash, realized_delta, _now(), run_id),
+        )
+        conn.execute(
+            """INSERT OR IGNORE INTO strategy_run_ledger_event
+               (event_id,run_id,occurred_at,event_type,code,payload_json)
+               VALUES(?,?,?, ?,?,?)""",
+            (uuid.uuid4().hex, run_id, now, "FILL_APPLIED", code, _json(payload)),
+        )
+        conn.commit()
+    return {"applied": True, "duplicate": False, "run_id": run_id,
+            "fill_id": fill_id, "cash": cash, "realized_pnl_delta": realized_delta,
+            "position_quantity": new_qty, "position_status": status,
+            "order_status": order_status, "paper_only": True}
