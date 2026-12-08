@@ -794,9 +794,7 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
             outcomes.append({"order_id": order["order_id"], "status": "pending",
                              "bar_end": str(dt), "reason": [reason]})
             continue
-        payload["last_fill_id"] = fill_id
-        payload["last_fill_at"] = str(dt)
-        _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
+        # record_fill atomically stores the consumed Bar cursor with the fill.
         outcomes.append({"order_id": order["order_id"], "bar_end": str(dt),
                          "fill_quantity": fill_qty, **result})
     return {"run_id": run_id, "outcomes": outcomes,
