@@ -99,6 +99,16 @@ function marketStateLabel(value?: string) {
   return ({ bull: "上涨", range: "震荡", bear: "下跌", high_risk: "高风险",
     not_checked: "未启用", unknown: "未知" } as Record<string, string>)[value || ""] || "未检查";
 }
+function formatScoreParts(parts?: Record<string, number>) {
+  const labels: Record<string, string> = {
+    liquidity: "流动性", opening_15m_strength: "开盘15分", stock_strength: "正股强度",
+    stock_linkage_15m: "股债联动", bond_momentum: "债券动量", kdj_15m: "KDJ",
+    second_bottom_15m: "二次探底", macd_acceleration_15m: "15分MACD",
+    macd_5m: "5分MACD", volume: "量能", prior_2day_price_volume: "前两日量价",
+    higher_high_higher_low: "波段结构",
+  };
+  return Object.entries(parts || {}).map(([key, value]) => `${labels[key] || key} ${Number(value).toFixed(1)}`).join("；");
+}
 async function reviewCombinationPool(runId = selectedPoolCurrent.value?.run_id) {
   if (!selectedPoolComboId.value || !runId) return;
   try {
@@ -358,6 +368,7 @@ onMounted(() => { void loadAll(); });
           <el-table-column prop="code" label="代码" width="95"/>
           <el-table-column prop="name" label="名称" width="120"/>
           <el-table-column prop="score" label="评分" width="85"/>
+          <el-table-column label="因子评分" min-width="280"><template #default="{row}">{{ formatScoreParts(row.score_parts) }}</template></el-table-column>
           <el-table-column label="入选理由" min-width="250"><template #default="{row}">{{ row.reasons?.join("；") }}</template></el-table-column>
         </el-table>
         <h4>独立选债历史快照</h4>

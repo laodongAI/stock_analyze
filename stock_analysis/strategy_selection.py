@@ -488,7 +488,7 @@ def review_combination_selection_run(combination_id: str, run_id: str) -> dict[s
     ensure_schema()
     conn = store.connect()
     run = conn.execute(
-        """SELECT combination_version,as_of,selected_count,state
+        """SELECT combination_version,as_of,selected_count,state,market_state
            FROM strategy_combo_selection_run WHERE run_id=? AND combination_id=?""",
         (run_id, combination_id),
     ).fetchone()
@@ -525,7 +525,7 @@ def review_combination_selection_run(combination_id: str, run_id: str) -> dict[s
     return {
         "run_id": run_id, "combination_id": combination_id,
         "combination_version": int(run[0]), "as_of": run[1],
-        "selected_count": int(run[2]), "state": run[3],
+        "selected_count": int(run[2]), "state": run[3], "market_state": run[4],
         "candidates": candidates, "selected_performance_summary": performance_summary,
         "performance_basis": "按选债时点之后的下一个交易日起，使用已落库日线收盘/最高/最低价计算；未满对应交易日数显示待观察",
     }

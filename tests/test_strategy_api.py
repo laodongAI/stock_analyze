@@ -295,7 +295,14 @@ def test_legacy_strategy_migration_api_is_idempotent(monkeypatch):
 def test_combination_selection_pool_routes_persist_independent_ten_bond_snapshot(monkeypatch):
     from stock_analysis import strategy_selection
 
-    client, _ = _client(monkeypatch)
+    client, connection = _client(monkeypatch)
+    connection.execute("""
+        CREATE TABLE daily_bar (
+            asset TEXT NOT NULL, code TEXT NOT NULL, date TEXT NOT NULL,
+            close REAL, high REAL, low REAL, volume REAL
+        )
+    """)
+    connection.commit()
     definitions = {
         "selection": {"target_count": 10, "filters": {"min_amount": 20, "min_price": 90,
             "max_price": 150, "max_premium": 30, "min_history_days": 0,
@@ -343,13 +350,17 @@ def test_combination_selection_pool_routes_persist_independent_ten_bond_snapshot
     assert run.status_code == 200
     assert run.json()["selected_count"] == 10
     assert run.json()["excluded_count"] == 1
+    assert run.json()["market_state"] == "not_checked"
 
     pool = client.get("/api/strategy/combinations/routepool.combo/selection-pool")
     assert pool.status_code == 200
     assert pool.json()["current"]["selected_count"] == 10
     assert len(pool.json()["current"]["items"]) == 10
+    assert pool.json()["current"]["market_state"] == "not_checked"
+    assert len(pool.json()["changes"]) == 10
     review = client.get(
         f"/api/strategy/combinations/routepool.combo/selection-pool/runs/{run.json()['run_id']}/review"
     )
     assert review.status_code == 200
     assert len(review.json()["candidates"]) == 12
+    assert review.json()["market_state"] == "not_checked"
