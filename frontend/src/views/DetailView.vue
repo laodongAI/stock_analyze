@@ -1487,7 +1487,7 @@ watch(() => [route.query.source, route.query.run_id, route.query.code, route.que
     </el-card>
     <div v-else class="side-rail" title="展开列表" @click="sideCollapsed = false">⟩</div>
 
-    <div class="right-pane">
+    <div class="right-pane" :class="{ 'run-replay-mode': isRunReplay }">
       <!-- 工具栏（布局优化 2026-11-16）：一行只留高频操作（周期/刷新/自动刷新），
            低频设置（峰谷/支撑阻力周期/四图显隐）收进「⚙ 设置」popover，
            窄屏不再换行挤压 -->
@@ -1535,7 +1535,7 @@ watch(() => [route.query.source, route.query.run_id, route.query.code, route.que
         </el-popover>
       </div>
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
-      <el-card v-if="isRunReplay" shadow="never" style="margin-bottom:10px">
+      <el-card v-if="isRunReplay" class="run-replay-card" shadow="never" style="margin-bottom:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
           <div><b>策略运行实例历史复盘</b>
             <span style="margin-left:12px;color:var(--el-text-color-secondary)">run_id：{{ route.query.run_id }} · {{ runReplay?.code || route.query.code }} · {{ runReplay?.day || route.query.day }}</span>
@@ -1777,4 +1777,6 @@ watch(() => [route.query.source, route.query.run_id, route.query.code, route.que
 .risk-coverage { color:var(--el-text-color-secondary); font-size:12px; margin-left:auto; }
 .risk-factors { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .risk-missing,.risk-disclaimer { color:var(--el-text-color-secondary); font-size:11px; margin-top:6px; }
+.right-pane.run-replay-mode > :not(.run-replay-card) { display: none !important; }
+.run-replay-card { width: 100%; }
 </style>
