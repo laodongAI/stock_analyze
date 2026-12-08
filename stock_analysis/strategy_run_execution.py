@@ -795,8 +795,14 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         max_fill = int(volume_quantity * policy["max_volume_participation_pct"] / 100)
         max_fill = max_fill // lot * lot
         remaining = order["quantity"] - order["filled"]
-        fill_qty = min(remaining, max_fill)
-        fill_qty = fill_qty // lot * lot
+        fill_capacity = min(remaining, max_fill)
+        venue = bond_trading_rules.resolve_exchange(order["code"])
+        if (order["side"] == "SELL" and venue == "SZSE"
+                and fill_capacity >= remaining):
+            # SZSE permits an odd-lot sell only when liquidating the entire residual position.
+            fill_qty = remaining
+        else:
+            fill_qty = fill_capacity // lot * lot
         if fill_qty <= 0:
             _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
             outcomes.append({"order_id": order["order_id"], "status": "pending",
