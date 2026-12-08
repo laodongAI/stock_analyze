@@ -59,7 +59,7 @@ const form = reactive({
   strategy_id: "", name: "", description: "", reason: "创建选债策略",
   target_count: 10, timeframe: "15m",
   min_amount: 20000000, min_price: 90, max_price: 150, max_premium: 30,
-  min_history_days: 3, require_stock_linkage: true, market_states: ["bull", "range"], enabled_rules: Object.keys(defaultRules),
+  min_history_days: 3, require_stock_linkage: true, market_states: [], enabled_rules: Object.keys(defaultRules),
   weights: { amount: 0.2, relative_strength: 0.2, support: 0.15, momentum: 0.15, volume: 0.1, prior_2day: 0.1, structure: 0.1 },
 });
 const selectionAssets = computed(() => assets.value.filter(x => x.kind === "selection"));
@@ -119,7 +119,7 @@ function openCreate(asset?: DomainStrategyAsset) {
     max_premium: Number(definition.filters?.max_premium ?? 30),
     min_history_days: Number(definition.filters?.min_history_days ?? 3),
     require_stock_linkage: definition.filters?.require_stock_linkage !== false,
-    market_states: definition.market_states || ["bull", "range"], enabled_rules: ruleDefinitions.filter(rule => definition.factors?.[rule.key] !== false).map(rule => rule.key),
+    market_states: [], enabled_rules: ruleDefinitions.filter(rule => definition.factors?.[rule.key] !== false).map(rule => rule.key),
     weights: { amount: 0.2, relative_strength: 0.2, support: 0.15, momentum: 0.15, volume: 0.1, prior_2day: 0.1, structure: 0.1,
       ...(definition.ranking?.weights || {}) },
   });
