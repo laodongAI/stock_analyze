@@ -241,6 +241,8 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                 (queued if result.get("queued") else skipped).append(
                     {"signal_id": signal_id, **result})
                 continue
+            # Serialize the complete BUY preflight and insert under one SQLite write lock.
+            conn.execute("BEGIN IMMEDIATE")
             active_buy = conn.execute(
                 """SELECT order_id FROM strategy_run_ledger_order
                    WHERE run_id=? AND code=? AND side='BUY'
@@ -249,6 +251,7 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
             if active_buy:
                 skipped.append({"signal_id": signal_id, "reason": "该转债已有未完成BUY委托",
                                 "order_id": active_buy[0]})
+                conn.commit()
                 continue
             reasons = []
             quote, quote_error = _latest_quote(conn, code, current, policy["max_quote_age_seconds"])
@@ -323,28 +326,31 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                             "strategy_version": version, "target_notional": notional,
                             "stop_loss_pct": policy["stop_loss_pct"], "risk": risk,
                             "policy": policy, "paper_only": True}
-                        with conn:
-                            conn.execute("BEGIN IMMEDIATE")
-                            conn.execute(
-                                """INSERT OR IGNORE INTO strategy_run_ledger_order
-                                   (run_id,order_id,code,side,status,quantity,filled,signal_at,
-                                    updated_at,payload_json,signal_id)
-                                   VALUES(?,?,?,'BUY','pending',?,0,?,?,?,?)""",
-                                (run_id, order_id, code, quantity, signal_at,
-                                 current.isoformat(), _json(payload), signal_id))
-                            conn.execute(
-                                """INSERT OR IGNORE INTO strategy_run_ledger_event
-                                   (event_id,run_id,occurred_at,event_type,code,payload_json)
-                                   VALUES(?,?,?,'BUY_ORDER_QUEUED',?,?)""",
-                                (order_id, run_id, signal_at, code, _json(payload)))
+                        conn.execute(
+                            """INSERT OR IGNORE INTO strategy_run_ledger_order
+                               (run_id,order_id,code,side,status,quantity,filled,signal_at,
+                                updated_at,payload_json,signal_id)
+                               VALUES(?,?,?,'BUY','pending',?,0,?,?,?,?)""",
+                            (run_id, order_id, code, quantity, signal_at,
+                             current.isoformat(), _json(payload), signal_id))
+                        conn.execute(
+                            """INSERT OR IGNORE INTO strategy_run_ledger_event
+                               (event_id,run_id,occurred_at,event_type,code,payload_json)
+                               VALUES(?,?,?,'BUY_ORDER_QUEUED',?,?)""",
+                            (order_id, run_id, signal_at, code, _json(payload)))
+                        conn.commit()
                         queued.append({"signal_id": signal_id, "order_id": order_id,
                                        "code": code, "side": "BUY", "quantity": quantity})
             if reasons:
                 _record_reject(run_id, code, signal_id, sorted(set(reasons)), signal_at)
+                conn.commit()
                 rejected.append({"signal_id": signal_id, "code": code,
                                  "reasons": sorted(set(reasons))})
         return {"run_id": run_id, "queued": queued, "rejected": rejected,
                 "skipped": skipped, "execution_connected": False, "paper_only": True}
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         # store.connect() is thread-local; leave it managed by the store.
 
