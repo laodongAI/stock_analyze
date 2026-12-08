@@ -196,3 +196,35 @@ export async function transitionStrategyAssetLifecycle(strategyId: string, versi
 }): Promise<StrategyVersionRecord> {
   return apiPost(`/api/strategy/assets/${encodeURIComponent(strategyId)}/versions/${version}/lifecycle`, payload);
 }
+
+
+export interface MacdSellPolicy {
+  policy_type: "macd_staged_trend";
+  execution_timeframe: "5m";
+  trend_timeframe: "30m";
+  macd_fast: number;
+  macd_slow: number;
+  macd_signal: number;
+  first_exit_on_dead_cross: "half" | "all";
+  first_exit_ratio: number;
+  remaining_exit_confirmation: "higher_tf_dead_cross" | "higher_tf_hist_weakening" | "either";
+  kdj_overbought_j: number;
+  use_kdj_confirmation: boolean;
+  stop_loss_pct: number;
+  profit_protection: "none" | "break_even_after_first_exit" | "trailing_after_first_exit";
+}
+export interface MacdSellPolicyVersion {
+  strategy_id: string; version: number; kind: "sell"; lifecycle: string;
+  snapshot: { definition?: { policy_schema?: string; macd_exit_policy?: MacdSellPolicy } };
+  digest: string; created_at: string;
+}
+export async function createMacdSellPolicyVersion(payload: {
+  strategy_id: string; name: string; description?: string; macd_exit_policy: MacdSellPolicy;
+  actor?: string; reason?: string;
+}): Promise<{ ok: boolean; item: MacdSellPolicyVersion; execution_enabled: false }> {
+  return apiPost("/api/strategy/sets/sell-policies", payload);
+}
+export async function fetchMacdSellPolicyVersions(): Promise<MacdSellPolicyVersion[]> {
+  const result = await apiGet<{ ok: boolean; items: MacdSellPolicyVersion[] }>("/api/strategy/sets/sell-policies");
+  return Array.isArray(result?.items) ? result.items : [];
+}
