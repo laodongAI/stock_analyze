@@ -303,10 +303,11 @@ def strategy_run_orders_cancel(run_id: str, order_id: str, body: dict = Body(def
 def strategy_run_ledger_detail(run_id: str):
     """读取run_id独立模拟账户、持仓、委托和成交概览。"""
     try:
-        from stock_analysis import strategy_run_ledger, strategy_run_lifecycle
+        from stock_analysis import strategy_run_ledger, strategy_run_lifecycle, strategy_run_execution
         strategy_run_lifecycle.get_run(run_id)  # verify run exists
         account = strategy_run_ledger.get_account(run_id)
-        return {"ok": True, "account": account,
+        recovery_audit = strategy_run_execution.audit_run_execution_state(run_id)
+        return {"ok": True, "account": account, "recovery_audit": recovery_audit,
                 "positions": strategy_run_ledger.list_positions(run_id),
                 "orders": strategy_run_ledger.list_orders(run_id, limit=100),
                 "fills": strategy_run_ledger.list_fills(run_id, limit=200),
