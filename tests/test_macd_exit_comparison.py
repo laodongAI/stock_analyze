@@ -48,8 +48,8 @@ def test_exit_comparison_returns_four_variants_and_sell_fly_attribution():
 
 
 def test_exit_comparison_rejects_missing_higher_timeframe_history():
+    import pytest
     primary = bars("5", 300, 5)
     higher = bars("30", 10, 30)
-    higher["datetime"] = pd.date_range("2026-12-01 09:30", periods=10, freq="30min")
-    result = run_exit_comparison(primary, higher, code="123456")
-    assert result["ok"] is True
+    with pytest.raises(ValueError, match="至少需要40根Bar"):
+        run_exit_comparison(primary, higher, code="123456")
