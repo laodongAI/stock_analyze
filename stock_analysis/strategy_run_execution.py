@@ -42,6 +42,8 @@ def _json(value: Any) -> str:
 
 def ensure_schema() -> None:
     strategy_run_ledger.ensure_schema()
+    from . import strategy_run_signals
+    strategy_run_signals.ensure_schema()
     with store.connect() as conn:
         cols = {row[1] for row in conn.execute(
             "PRAGMA table_info(strategy_run_ledger_order)").fetchall()}
@@ -96,6 +98,10 @@ def _risk_policy(run: dict[str, Any], compiled) -> dict[str, float]:
         raise ValueError("组合风控策略缺少有效风险参数，已失败关闭")
     if policy["max_trade_loss_pct"] > 2:
         raise ValueError("组合单笔风险上限不能超过2%")
+    if not math.isfinite(policy["fee_rate"]) or policy["fee_rate"] < 0:
+        raise ValueError("模拟交易费用率配置无效")
+    if not math.isfinite(policy["slippage_bps"]) or policy["slippage_bps"] < 0:
+        raise ValueError("模拟交易滑点配置无效")
     return policy
 
 
