@@ -287,7 +287,14 @@ def test_legacy_strategy_migration_api_is_idempotent(monkeypatch):
 def test_combination_selection_pool_routes_persist_independent_ten_bond_snapshot(monkeypatch):
     from stock_analysis import strategy_selection
 
-    client, _ = _client(monkeypatch)
+    client, connection = _client(monkeypatch)
+    connection.execute("""
+        CREATE TABLE daily_bar (
+            asset TEXT NOT NULL, code TEXT NOT NULL, date TEXT NOT NULL,
+            close REAL, high REAL, low REAL, volume REAL
+        )
+    """)
+    connection.commit()
     definitions = {
         "selection": {"target_count": 10, "filters": {"min_amount": 20, "min_price": 90,
             "max_price": 150, "max_premium": 30, "min_history_days": 0,
