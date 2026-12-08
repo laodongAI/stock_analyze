@@ -338,3 +338,30 @@ def test_next_bar_accepts_numeric_five_minute_period_key():
     assert row is not None and row[0] == "2026-12-08 10:10:00"
     assert row[8] == "per_bar" and row[9] == "5"
     conn.close()
+
+
+
+def test_exchange_trading_rules_require_live_status_and_enforce_daily_price_range():
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE bond_profile(code TEXT,listing_date TEXT)")
+    conn.execute("CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT,close REAL)")
+    conn.execute("INSERT INTO bond_profile VALUES('110001','2020-01-01')")
+    conn.execute("INSERT INTO daily_bar VALUES('bond','110001','2026-12-07',100)")
+    bar_at = datetime(2026, 12, 8, 10, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
+    unknown = execution._trading_rule_blockers(
+        conn, "run", "110001", "BUY", bar_at, 100, 10,
+        {"trading_status": None, "market_phase": "continuous", "price": 100})
+    assert any("交易所实时停复牌状态" in reason for reason in unknown)
+    normal = execution._trading_rule_blockers(
+        conn, "run", "110001", "BUY", bar_at, 100, 10,
+        {"trading_status": "normal", "market_phase": "continuous", "price": 100})
+    assert normal == []
+    limit = execution._trading_rule_blockers(
+        conn, "run", "110001", "BUY", bar_at, 120.5, 10,
+        {"trading_status": "normal", "market_phase": "continuous", "price": 100})
+    assert any("当日涨跌幅范围" in reason for reason in limit)
+    halted = execution._trading_rule_blockers(
+        conn, "run", "110001", "BUY", bar_at, 100, 10,
+        {"trading_status": "halted", "market_phase": "continuous", "price": 100})
+    assert any("停牌/临时停牌" in reason for reason in halted)
+    conn.close()
