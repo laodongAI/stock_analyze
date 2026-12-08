@@ -366,6 +366,13 @@ onMounted(() => { void loadAll(); });
             </el-table-column>
             <el-table-column prop="account_id" label="独立账户ID" min-width="160"/>
             <el-table-column prop="state" label="实例状态" width="100"/>
+            <el-table-column label="独立账本" width="110">
+              <template #default="{row}">
+                <el-tag :type="row.ledger_ready ? 'success' : 'danger'" effect="plain">
+                  {{ row.ledger_ready ? "已初始化" : "未初始化" }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="initial_cash" label="初始资金" width="120"/>
             <el-table-column label="执行状态" width="120">
               <template #default="{row}">
