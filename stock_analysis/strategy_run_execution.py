@@ -156,9 +156,11 @@ def audit_market_data(run_id: str, *, now: datetime | None = None) -> dict[str, 
                 elif (current - stamp).total_seconds() > 420:
                     reasons.append("最新5分钟Bar超过420秒")
                 try:
-                    values = [float(v) for v in latest[1:6]]
-                    if not all(math.isfinite(v) and v > 0 for v in values):
+                    opn, high, low, close, volume = [float(v) for v in latest[1:6]]
+                    if not all(math.isfinite(v) and v > 0 for v in (opn, high, low, close, volume)):
                         reasons.append("最新5分钟Bar价格/成交量异常")
+                    elif high < max(opn, close, low) or low > min(opn, close, high):
+                        reasons.append("最新5分钟Bar的OHLC关系异常")
                 except (TypeError, ValueError):
                     reasons.append("最新5分钟Bar数值字段无效")
                 if not volume_meta.get("trusted"):
