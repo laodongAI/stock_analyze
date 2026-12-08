@@ -38,7 +38,8 @@ const runReplayLoading = ref(false);
 const runReplayError = ref("");
 const isRunReplay = computed(() => String(route.query.source || "") === "run-ledger-replay");
 const isStrategySetReplay = computed(() => String(route.query.source || "") === "strategy-set-replay");
-const isAnyReplay = computed(() => isRunReplay.value || isStrategySetReplay.value);
+const isBacktestReplay = computed(() => String(route.query.source || "") === "backtest-replay");
+const isAnyReplay = computed(() => isRunReplay.value || isStrategySetReplay.value || isBacktestReplay.value);
 let runReplayRequest = 0;
 async function loadRunReplay() {
   if (!isAnyReplay.value) { runReplay.value = null; runReplayError.value = ""; return; }
@@ -47,10 +48,12 @@ async function loadRunReplay() {
   const day = String(route.query.day || "");
   const strategyId = String(route.query.strategy_id || "");
   const version = Number(route.query.version || 0);
-  if ((!isRunReplay.value && (!strategyId || !Number.isInteger(version) || version < 1)) ||
-      (isRunReplay.value && !runId) || !/^\d{6}$/.test(replayCode) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+  if ((!isRunReplay.value && !isBacktestReplay.value && (!strategyId || !Number.isInteger(version) || version < 1)) ||
+      (isRunReplay.value && !runId) || !/^\d{6}$/.test(replayCode) ||
+      (!isBacktestReplay.value && !/^\d{4}-\d{2}-\d{2}$/.test(day)) ||
+      (isBacktestReplay.value && !/^\d{4}-\d{2}-\d{2}$/.test(String(route.query.start_day || "")))) {
     runReplay.value = null;
-    runReplayError.value = "复盘参数不完整：需要对应账本/策略版本、债券代码和成交日期";
+    runReplayError.value = "复盘参数不完整：需要来源记录、债券代码和有效交易日期";
     return;
   }
   const request = ++runReplayRequest;
@@ -61,9 +64,19 @@ async function loadRunReplay() {
     if (isRunReplay.value) {
       result = await apiGet<RunReplayData>(
         `/api/strategy/runs/${encodeURIComponent(runId)}/replay-kline?code=${encodeURIComponent(replayCode)}&day=${encodeURIComponent(day)}`);
-    } else {
+    } else if (isStrategySetReplay.value) {
       result = await apiGet<RunReplayData>(
         `/api/strategy/sets/kline?code=${encodeURIComponent(replayCode)}&day=${encodeURIComponent(day)}&strategy_id=${encodeURIComponent(strategyId)}&version=${version}&source=paper`);
+    } else {
+      const params = new URLSearchParams({
+        code: replayCode, start_day: String(route.query.start_day || ""),
+        end_day: String(route.query.end_day || route.query.start_day || ""),
+        entry_time: String(route.query.entry_time || ""),
+        exit_time: String(route.query.exit_time || ""),
+        entry_price: String(route.query.entry_price || 0),
+        exit_price: String(route.query.exit_price || 0),
+      });
+      result = await apiGet<RunReplayData>(`/api/backtest/replay-kline?${params.toString()}`);
     }
     if (request === runReplayRequest) runReplay.value = result;
   } catch (error: any) {
@@ -1549,18 +1562,18 @@ watch(() => [route.query.source, route.query.run_id, route.query.code, route.que
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
       <el-card v-if="isAnyReplay" class="run-replay-card" shadow="never" style="margin-bottom:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-          <div><b>{{ isRunReplay ? "策略运行实例历史复盘" : "策略集模拟历史复盘" }}</b>
-            <span style="margin-left:12px;color:var(--el-text-color-secondary)">{{ isRunReplay ? 'run_id：' + route.query.run_id : '策略：' + route.query.strategy_id + ' v' + route.query.version }} · {{ runReplay?.code || route.query.code }} · {{ runReplay?.day || route.query.day }}</span>
+          <div><b>{{ isRunReplay ? "策略运行实例历史复盘" : isStrategySetReplay ? "策略集模拟历史复盘" : "回测交易历史复盘" }}</b>
+            <span style="margin-left:12px;color:var(--el-text-color-secondary)">{{ isRunReplay ? 'run_id：' + route.query.run_id : isStrategySetReplay ? '策略：' + route.query.strategy_id + ' v' + route.query.version : '回测交易' }} · {{ runReplay?.code || route.query.code }} · {{ runReplay?.day || route.query.day || route.query.start_day }}</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px">
-            <el-tag type="info">{{ isRunReplay ? "独立运行账本" : "策略版本账本" }}</el-tag>
+            <el-tag type="info">{{ isRunReplay ? "独立运行账本" : isStrategySetReplay ? "策略版本账本" : "回测历史数据" }}</el-tag>
             <el-button size="small" @click="router.replace({ path: '/detail', query: { code: String(route.query.code || '') } })">退出复盘</el-button>
           </div>
         </div>
         <el-skeleton v-if="runReplayLoading" :rows="5" animated />
         <el-alert v-else-if="runReplayError" type="warning" :closable="false" :title="runReplayError" />
         <template v-else-if="runReplay">
-          <div style="margin:8px 0;color:var(--el-text-color-secondary)">本图只读取该运行实例的成交记录和对应日期本地5分钟Bar；成交标记 {{ runReplay.fill_count ?? runReplay.trades.length }} 笔</div>
+          <div style="margin:8px 0;color:var(--el-text-color-secondary)">本图按来源记录读取本地5分钟历史Bar及买卖标记；标记 {{ runReplay.fill_count ?? runReplay.trades.length }} 笔</div>
           <KLineMultiPanel :kline="{ times: runReplay.times, ohlc: runReplay.ohlc, volume: runReplay.volume }"
             :indicators="runReplay.indicators" :trades="runReplay.trades" :marks="runReplay.marks || []" />
         </template>
