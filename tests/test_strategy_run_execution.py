@@ -310,3 +310,21 @@ def test_market_data_audit_checks_all_frozen_codes_and_trusted_volume(monkeypatc
     assert audit["ready_count"] == 10
     assert all(item["bar_volume_metadata"]["trusted"] for item in audit["items"])
     conn.close()
+
+
+
+def test_next_bar_accepts_numeric_five_minute_period_key():
+    conn = sqlite3.connect(":memory:")
+    conn.execute("""CREATE TABLE minute_bar(
+        asset TEXT,code TEXT,period TEXT,dt TEXT,open REAL,high REAL,low REAL,
+        close REAL,volume REAL,volume_source TEXT,volume_unit TEXT,
+        volume_mode TEXT,volume_period TEXT)""")
+    conn.execute(
+        "INSERT INTO minute_bar VALUES('bond','110001','5',?,?,?,?,?,?,?,?,?,?)",
+        ("2026-12-08 10:10:00", 100, 101, 99, 100, 1000,
+         "eastmoney_push2his", "手", "per_bar", "5"),
+    )
+    row = execution._next_bar(conn, "110001", "2026-12-08T10:05:00+08:00")
+    assert row is not None and row[0] == "2026-12-08 10:10:00"
+    assert row[8] == "per_bar" and row[9] == "5"
+    conn.close()
