@@ -100,6 +100,8 @@ def _transition(run_id: str, target: str, actor: str, reason: str,
 def prepare_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
     """Freeze the exact ten selected codes into a run-scoped immutable manifest."""
     run = _run(run_id)
+    if run["state"] not in {"configured", "prepared", "blocked"}:
+        raise ValueError(f"当前状态{run['state']}不能准备运行")
     if not run["selection_run_id"]:
         raise ValueError("该运行实例没有固定选债快照，禁止准备")
     ensure_schema()
