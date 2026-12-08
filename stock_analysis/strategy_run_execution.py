@@ -374,11 +374,13 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
             reasons.append("下一Bar OHLC关系异常")
         if not math.isfinite(volume) or volume <= 0:
             reasons.append("下一Bar成交量缺失或异常")
-        # Volume must be explicitly identified as a per-bar hand/lot quantity.
-        if str(unit or "").strip() not in {"手", "张"} or str(period or "").lower() not in {"5m", "5分钟"}:
-            reasons.append("成交量单位/统计周期元数据未知，禁止撮合")
-        if str(mode or "").lower() not in {"bar", "per_bar", "interval"}:
-            reasons.append("成交量模式不是已确认的单Bar成交量")
+        # Reuse the repository's canonical source/unit/mode/period trust gate.
+        volume_meta = store.validate_minute_volume_metadata({
+            "volume_source": source, "volume_unit": unit,
+            "volume_mode": mode, "volume_period": period,
+        }, expected_period="5m")
+        if not volume_meta.get("trusted"):
+            reasons.append(volume_meta.get("reason") or "成交量元数据不可信")
         if str(order["side"]) == "BUY":
             previous = conn.execute(
                 """SELECT close FROM minute_bar WHERE asset='bond' AND code=?
@@ -400,8 +402,8 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
             continue
         # Liquidity participation is measured only after unit/mode validation.
         lot = int(policy["lot_size"])
-        # 手 is a ten-bond lot; 张 is already a bond count.
-        volume_quantity = volume * lot if str(unit).strip() == "手" else volume
+        # Trusted metadata currently defines volume as hands per 5m bar.
+        volume_quantity = volume * lot
         max_fill = int(volume_quantity * policy["max_volume_participation_pct"] / 100)
         max_fill = max_fill // lot * lot
         remaining = order["quantity"] - order["filled"]
@@ -423,7 +425,7 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
             "fill_id": fill_id, "order_id": order["order_id"], "code": order["code"],
             "side": order["side"], "quantity": fill_qty, "price": price, "fee": fee,
             "bar_end": str(dt), "slippage_bps": policy["slippage_bps"],
-            "volume_participation_pct": fill_qty / volume * 100, "paper_only": True})
+            "volume_participation_pct": fill_qty / volume_quantity * 100, "paper_only": True})
         outcomes.append({"order_id": order["order_id"], "bar_end": str(dt),
                          "fill_quantity": fill_qty, **result})
     return {"run_id": run_id, "outcomes": outcomes,
