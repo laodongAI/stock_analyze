@@ -48,8 +48,8 @@ const selectionEditorVisible = ref(false);
 const selectionSaving = ref(false);
 const partEditorVisible = ref(false);
 const partSaving = ref(false);
-const partKind = ref<\"buy\" | \"sell\" | \"risk\">(\"buy\");
-const partForm = reactive({ strategy_id: \"\", name: \"\", description: \"\", reason: \"在组合中心更新策略规则\", entry_style: \"kdj_node\", entry_phases: [\"PRE\",\"AT\",\"POST\"] as string[], j_bottom: 25, vol_ratio_min: 1.25, require_above_ma20: true, require_stock_strong: true, j_top: 80, stop_loss_pct: 1.5, take_profit_pct: 0, max_hold_bars: 24, green_mode: \"state\", exit_on_index_green: \"all\", require_break_prev_low: true, max_trade_risk_pct: 2, max_single_position_pct: 15, max_total_exposure_pct: 60, max_participation_pct: 5, order_valid_minutes: 3, lot_size: 10 });
+const partKind = ref<"buy" | "sell" | "risk">("buy");
+const partForm = reactive({ strategy_id: "", name: "", description: "", reason: "在组合中心更新策略规则", entry_style: "kdj_node", entry_phases: ["PRE","AT","POST"] as string[], j_bottom: 25, vol_ratio_min: 1.25, require_above_ma20: true, require_stock_strong: true, j_top: 80, stop_loss_pct: 1.5, take_profit_pct: 0, max_hold_bars: 24, green_mode: "state", exit_on_index_green: "all", require_break_prev_low: true, max_trade_risk_pct: 2, max_single_position_pct: 15, max_total_exposure_pct: 60, max_participation_pct: 5, order_valid_minutes: 3, lot_size: 10 });
 const partAssetSnapshot = ref<Record<string, any>>({});
 const selectionForm = reactive({
   strategy_id: "", name: "", description: "", reason: "在组合中心创建选债策略版本",
