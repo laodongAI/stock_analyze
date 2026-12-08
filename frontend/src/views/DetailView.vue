@@ -1540,7 +1540,10 @@ watch(() => [route.query.source, route.query.run_id, route.query.code, route.que
           <div><b>策略运行实例历史复盘</b>
             <span style="margin-left:12px;color:var(--el-text-color-secondary)">run_id：{{ route.query.run_id }} · {{ runReplay?.code || route.query.code }} · {{ runReplay?.day || route.query.day }}</span>
           </div>
-          <el-tag type="info">独立模拟账本</el-tag>
+          <div style="display:flex;align-items:center;gap:8px">
+            <el-tag type="info">独立模拟账本</el-tag>
+            <el-button size="small" @click="router.replace({ path: '/detail', query: { code: String(route.query.code || '') } })">退出复盘</el-button>
+          </div>
         </div>
         <el-skeleton v-if="runReplayLoading" :rows="5" animated />
         <el-alert v-else-if="runReplayError" type="warning" :closable="false" :title="runReplayError" />
