@@ -312,11 +312,10 @@ def get_combination_selection_pool(combination_id: str, version: int | None = No
     return {"current": current, "history": history}
 
 
-def _forward_performance(code: str, base_price: float, as_of: str) -> dict[str, Any]:
+def _forward_performance_from_frame(daily, base_price: float, as_of: str) -> dict[str, Any]:
     """Evaluate only completed daily bars strictly after the selection timestamp's date."""
     if base_price <= 0:
         return {"state": "invalid_base_price", "horizons": {}}
-    daily = store.load_daily("bond", code)
     if daily is None or daily.empty or "date" not in daily.columns:
         return {"state": "no_daily_data", "horizons": {}}
     frame = daily.copy()
@@ -334,9 +333,9 @@ def _forward_performance(code: str, base_price: float, as_of: str) -> dict[str, 
                 "close_return_pct": None, "max_return_pct": None, "min_return_pct": None,
             }
             continue
-        closes = pd.to_numeric(window.get("close"), errors="coerce").dropna()
-        highs = pd.to_numeric(window.get("high"), errors="coerce").dropna()
-        lows = pd.to_numeric(window.get("low"), errors="coerce").dropna()
+        closes = pd.to_numeric(window["close"], errors="coerce").dropna()
+        highs = pd.to_numeric(window["high"], errors="coerce").dropna()
+        lows = pd.to_numeric(window["low"], errors="coerce").dropna()
         if len(closes) < days or len(highs) < days or len(lows) < days:
             horizons[key] = {
                 "state": "incomplete_data", "available_days": int(len(window)), "required_days": days,
@@ -354,6 +353,39 @@ def _forward_performance(code: str, base_price: float, as_of: str) -> dict[str, 
     return {"state": "ready" if any(x.get("state") == "ready" for x in horizons.values()) else "pending",
             "horizons": horizons}
 
+
+def _forward_performance(code: str, base_price: float, as_of: str) -> dict[str, Any]:
+    """Single-code wrapper retained for focused tests and diagnostics."""
+    return _forward_performance_from_frame(store.load_daily("bond", code), base_price, as_of)
+
+
+def _forward_performance_batch(candidates: list[dict[str, Any]], as_of: str) -> dict[str, dict[str, Any]]:
+    """Load all forward daily bars in one indexed query instead of one query per candidate."""
+    codes = sorted({str(item.get("code") or "") for item in candidates if item.get("code")})
+    if not codes:
+        return {}
+    selection_date = pd.Timestamp(as_of).date().isoformat()
+    placeholders = ",".join("?" for _ in codes)
+    conn = store.connect()
+    rows = conn.execute(
+        f"""SELECT code,date,close,high,low FROM daily_bar
+            WHERE asset=? AND code IN ({placeholders}) AND date>?
+            ORDER BY code,date""",
+        ("bond", *codes, selection_date),
+    ).fetchall()
+    grouped: dict[str, list[dict[str, Any]]] = {code: [] for code in codes}
+    for row in rows:
+        grouped.setdefault(str(row[0]), []).append({
+            "date": row[1], "close": row[2], "high": row[3], "low": row[4],
+        })
+    output = {}
+    for item in candidates:
+        code = str(item.get("code") or "")
+        base_price = float(item.get("snapshot", {}).get("price") or 0)
+        output[code] = _forward_performance_from_frame(
+            pd.DataFrame(grouped.get(code) or []), base_price, as_of
+        )
+    return output
 
 def review_combination_selection_run(combination_id: str, run_id: str) -> dict[str, Any]:
     ensure_schema()
@@ -373,12 +405,13 @@ def review_combination_selection_run(combination_id: str, run_id: str) -> dict[s
     candidates = []
     for row in rows:
         snapshot = json.loads(row[4] or "{}")
-        price = float(snapshot.get("price") or snapshot.get("close") or 0)
         candidates.append({
             "code": row[0], "selected": bool(row[1]), "rank": int(row[2]),
             "score": float(row[3]), "snapshot": snapshot,
-            "forward_performance": _forward_performance(row[0], price, run[1]),
         })
+    forward_map = _forward_performance_batch(candidates, run[1])
+    for item in candidates:
+        item["forward_performance"] = forward_map.get(item["code"], {"state": "no_daily_data", "horizons": {}})
     selected_rows = [item for item in candidates if item["selected"]]
     performance_summary: dict[str, Any] = {}
     for horizon in ("1d", "3d", "5d"):
