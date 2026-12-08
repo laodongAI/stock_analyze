@@ -483,6 +483,8 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
             "side": order["side"], "quantity": fill_qty, "price": price, "fee": fee,
             "bar_end": str(dt), "slippage_bps": policy["slippage_bps"],
             "volume_participation_pct": fill_qty / volume_quantity * 100, "paper_only": True})
+        payload["last_fill_id"] = fill_id
+        payload["last_fill_at"] = str(dt)
         _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
         outcomes.append({"order_id": order["order_id"], "bar_end": str(dt),
                          "fill_quantity": fill_qty, **result})
