@@ -790,8 +790,11 @@ def has_valid_server_risk_review(strategy_id: str, version: int) -> bool:
             continue
         try:
             report = json.loads(report_json)
+            if not isinstance(report, dict):
+                continue
             encoded = json.dumps(report, ensure_ascii=False, sort_keys=True,
                                  separators=(",", ":"), allow_nan=False)
+            report_version = int(report.get("version") or 0)
         except (TypeError, ValueError, json.JSONDecodeError):
             continue
         actual_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -799,7 +802,7 @@ def has_valid_server_risk_review(strategy_id: str, version: int) -> bool:
             continue
         if (report.get("report_id") != evidence_id
                 or report.get("strategy_id") != strategy_id
-                or int(report.get("version") or 0) != int(version)
+                or report_version != int(version)
                 or report.get("passed") is not True
                 or report.get("source") != "server_combination_risk_review"):
             continue
