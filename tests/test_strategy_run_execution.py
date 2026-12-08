@@ -268,6 +268,8 @@ def test_restart_audit_matches_frozen_cash_to_active_buy_orders(monkeypatch):
         payload_json TEXT,status TEXT)""")
     conn.execute("""CREATE TABLE strategy_run_ledger_fill(
         run_id TEXT,order_id TEXT,quantity INTEGER,side TEXT,price REAL,fee REAL,code TEXT)""")
+    conn.execute("""CREATE TABLE strategy_run_ledger_position(
+        run_id TEXT,code TEXT,quantity INTEGER)""")
     conn.execute("INSERT INTO strategy_run_ledger_account VALUES('r',10000,9000,1000)")
     conn.execute("""INSERT INTO strategy_run_ledger_order
         VALUES('r','o',100,0,'BUY','{"reserved_cash":1000}','pending')""")
