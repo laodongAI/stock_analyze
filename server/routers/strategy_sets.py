@@ -176,6 +176,20 @@ def strategy_sell_policy_create(body: dict = Body(...)):
         return err("MACD卖出策略版本创建失败", 500)
 
 
+@bp.get("/api/strategy/runs")
+def strategy_runs_list(combination_id: str | None = Query(default=None)):
+    try:
+        from stock_analysis import strategy_repository
+        from stock_analysis import strategy_run_lifecycle
+        rows = strategy_repository.list_paper_run_instances(combination_id)
+        for row in rows:
+            row["lifecycle"] = strategy_run_lifecycle.get_run(row["run_id"])
+        return {"ok": True, "items": rows, "paper_only": True}
+    except Exception:
+        log.exception("组合运行实例列表读取失败")
+        return err("组合运行实例列表读取失败", 500)
+
+
 @bp.get("/api/strategy/runs/{run_id}")
 def strategy_run_detail(run_id: str):
     """组合运行实例详情：固定标的清单、生命周期事件和执行连接状态。"""
