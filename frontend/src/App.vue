@@ -42,6 +42,16 @@ const strategyTabs = [...strategyResearchTabs, ...strategyConfigTabs, ...strateg
 const systemTabs = [{ path: "/ops", label: "系统运维" }];
 const tabs = [...primaryTabs, ...strategyTabs, ...systemTabs];
 const activePath = computed(() => route.path);
+const openMenus = computed(() => {
+  const path = activePath.value;
+  const opened: string[] = [];
+  if (strategyResearchTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-research-group");
+  if (strategyConfigTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-config-group");
+  if (strategyExecutionTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-execution-group");
+  if (path === "/positions" || path === "/data-audit") opened.push("query");
+  if (systemTabs.some(item => item.path === path)) opened.push("system");
+  return opened;
+});
 
 function switchTab(path: string) {
   if (path !== route.path) router.push(path);
@@ -91,7 +101,7 @@ onUnmounted(() => {
   <!-- 东财客户端同款动线（用户 2026-11-19）：左侧导航栏，查询分组下进资金持仓专页 -->
   <aside class="app-sidebar">
     <div class="brand">可转债预警系统</div>
-    <el-menu :default-active="activePath" class="app-menu" @select="switchTab">
+    <el-menu :default-active="activePath" :default-openeds="openMenus" class="app-menu" @select="switchTab">
       <el-menu-item v-for="t in primaryTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
       <el-sub-menu index="strategy-workbench">
         <template #title>策略工作台</template>
