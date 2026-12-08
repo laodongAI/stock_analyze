@@ -515,3 +515,20 @@ def test_rolling_watchlist_review_api_contract(monkeypatch):
 
 
 
+
+
+
+def test_strategy_run_execution_audit_endpoint_shape(monkeypatch):
+    from stock_analysis import strategy_run_execution
+
+    monkeypatch.setattr(strategy_run_execution, "audit_market_data", lambda run_id: {
+        "run_id": run_id, "universe_count": 10, "ready_count": 10,
+        "blocked_count": 0, "market_data_ready": True, "items": [], "paper_only": True,
+    })
+    response = client.get(
+        "/api/strategy/runs/run-contract/execution-audit", headers=_auth())
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["market_data_ready"] is True
+    assert body["universe_count"] == 10
