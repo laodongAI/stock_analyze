@@ -99,7 +99,10 @@ function render() {
       { gridIndex: 4, min: 0, max: 100, axisLabel: { fontSize: 8 }, splitNumber: 2 },
     ],
     dataZoom: [
-      { type: "inside", xAxisIndex: [0, 1, 2, 3, 4], start: 0, end: 100 },
+      // 鼠标滚轮缩放；按住鼠标在主图/副图横向拖动平移，底部滑块可拖拽选择区间。
+      { type: "inside", xAxisIndex: [0, 1, 2, 3, 4], start: 0, end: 100,
+        zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false,
+        preventDefaultMouseMove: true },
       { type: "slider", xAxisIndex: [0, 1, 2, 3, 4], bottom: 2, height: 16 },
     ],
     series: [
