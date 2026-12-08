@@ -152,6 +152,7 @@ def compile_four_part_combination(combination_id: str, combination_version: int,
         "当前仅支持人工触发的run_id独立委托与单轮下一Bar撮合，后台执行循环未接通",
         "临停/涨跌停价格边界、成交前完整账户风险重评估和实时行情订阅尚未完成",
         "暂停/恢复、进程重启后的订单与冻结资金一致性恢复尚未完成",
+        "行情源尚未提供交易所实时停复牌状态/交易阶段，当前成交规则会失败关闭",
     )
     strategy_set = StrategySet(
         strategy_id=f"combo:{combination_id}",
