@@ -84,10 +84,14 @@ def ensure_schema() -> None:
             content_digest TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'valid',
             created_at TEXT NOT NULL,
+            report_json TEXT NOT NULL DEFAULT '{}',
             FOREIGN KEY(strategy_id, version)
               REFERENCES strategy_definition_version(strategy_id, version)
         )
     """)
+    evidence_columns = {item[1] for item in conn.execute("PRAGMA table_info(strategy_validation_evidence)")}
+    if "report_json" not in evidence_columns:
+        conn.execute("ALTER TABLE strategy_validation_evidence ADD COLUMN report_json TEXT NOT NULL DEFAULT '{}'")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_strategy_evidence_scope ON strategy_validation_evidence(strategy_id,version,evidence_kind,status)")
 
 
@@ -753,10 +757,10 @@ def register_validation_evidence(evidence_id: str, strategy_id: str, version: in
         conn.execute(
             """INSERT INTO strategy_validation_evidence
                (evidence_id,strategy_id,version,evidence_kind,source_type,source_id,
-                content_digest,status,created_at)
-               VALUES(?,?,?,?,?,?,?,'valid',?)""",
+                content_digest,status,created_at,report_json)
+               VALUES(?,?,?,?,?,?,?,'valid',?,?)""",
             (evidence_id, strategy_id, int(version), evidence_kind,
-             str(source_type).strip(), str(source_id).strip(), digest, now),
+             str(source_type).strip(), str(source_id).strip(), digest, now, encoded),
         )
         conn.commit()
     except Exception:
@@ -766,6 +770,46 @@ def register_validation_evidence(evidence_id: str, strategy_id: str, version: in
             "version": int(version), "evidence_kind": evidence_kind,
             "source_type": str(source_type).strip(), "source_id": str(source_id).strip(),
             "content_digest": digest, "status": "valid", "created_at": now}
+
+
+def has_valid_server_risk_review(strategy_id: str, version: int) -> bool:
+    """Verify a persisted server risk-review report and its digest for this exact version."""
+    import hashlib
+    ensure_schema()
+    strategy_id = _validate_id(strategy_id)
+    rows = _connection().execute(
+        """SELECT evidence_id,source_type,source_id,content_digest,status,report_json
+           FROM strategy_validation_evidence
+           WHERE strategy_id=? AND version=? AND evidence_kind='risk_review'
+           ORDER BY created_at DESC,evidence_id DESC""",
+        (strategy_id, int(version)),
+    ).fetchall()
+    for row in rows:
+        evidence_id, source_type, source_id, digest, status, report_json = row
+        if status != "valid" or source_type != "strategy_risk_review" or source_id != evidence_id:
+            continue
+        try:
+            report = json.loads(report_json)
+            encoded = json.dumps(report, ensure_ascii=False, sort_keys=True,
+                                 separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        actual_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        if actual_digest != digest:
+            continue
+        if (report.get("report_id") != evidence_id
+                or report.get("strategy_id") != strategy_id
+                or int(report.get("version") or 0) != int(version)
+                or report.get("passed") is not True
+                or report.get("source") != "server_combination_risk_review"):
+            continue
+        checks = report.get("checks")
+        if not isinstance(checks, list) or not checks or any(
+            not isinstance(check, dict) or check.get("passed") is not True for check in checks
+        ):
+            continue
+        return True
+    return False
 
 
 def list_validation_evidence(strategy_id: str, version: int) -> list[dict[str, Any]]:
