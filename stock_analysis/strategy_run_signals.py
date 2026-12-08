@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS strategy_run_signal (
   reason TEXT NOT NULL,
   indicators_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
-  UNIQUE(run_id,code,timeframe,bar_timestamp,strategy_version,side,signal_type)
+  UNIQUE(run_id,code,timeframe,bar_timestamp,strategy_version)
 );
 CREATE INDEX IF NOT EXISTS idx_run_signal_pending
   ON strategy_run_signal(run_id,status,bar_timestamp);
@@ -137,7 +137,7 @@ def _persist_signal(conn, *, run_id: str, code: str, timeframe: str,
                     bar_timestamp: str, strategy_version: str, side: str,
                     signal_type: str, reason: str, indicators: dict[str, Any]) -> bool:
     signal_id = hashlib.sha256(
-        "|".join((run_id, code, timeframe, bar_timestamp, strategy_version, side, signal_type)).encode()
+        "|".join((run_id, code, timeframe, bar_timestamp, strategy_version)).encode()
     ).hexdigest()
     inserted = conn.execute(
         """INSERT OR IGNORE INTO strategy_run_signal
@@ -224,36 +224,15 @@ def scan_run(run_id: str, *, now: datetime | None = None,
                         "index_available": bool(not index.empty),
                         "stock_code": stock_code, "rule_engine": "rule_set_v1"}
 
-            for name in ("buy1", "buy2", "buy3"):
-                if bool(signals[name][idx]):
-                    # Higher-timeframe confirmation is mandatory for new entries.
-                    # Incomplete/insufficient 30m history fails closed.
-                    if (not indicators_5m.get("ready") or not indicators_30m.get("ready")
-                            or indicators_30m["dif"] < indicators_30m["dea"]):
-                        continue
-                    inserted = _persist_signal(
-                        conn, run_id=run_id, code=code, timeframe="5m",
-                        bar_timestamp=bar_timestamp, strategy_version=strategy_version,
-                        side="BUY", signal_type=name,
-                        reason={"buy1": "入场形态/节点条件确认",
-                                "buy2": "反弹/动量条件确认",
-                                "buy3": "正股联动与均线条件确认"}[name],
-                        indicators=evidence)
-                    if inserted:
-                        created.append({"code": code, "side": "BUY", "signal_type": name,
-                                        "bar_timestamp": bar_timestamp})
-
+            # Resolve one decision per (run,code,timeframe,bar,strategy-version).
+            # Exit has priority over entry so one bar can never create opposing actions.
+            sell_candidate = None
             if bool(signals["sell_rule"][idx]) and indicators_5m.get("ready"):
-                inserted = _persist_signal(
-                    conn, run_id=run_id, code=code, timeframe="5m",
-                    bar_timestamp=bar_timestamp, strategy_version=strategy_version,
-                    side="SELL", signal_type="legacy_sell_rule",
-                    reason="策略版本规则：15分钟KDJ顶部拐头、5分钟MACD绿柱及前低确认",
-                    indicators=evidence)
-                if inserted:
-                    created.append({"code": code, "side": "SELL",
-                                    "signal_type": "legacy_sell_rule",
-                                    "bar_timestamp": bar_timestamp})
+                sell_candidate = {
+                    "side": "SELL", "signal_type": "legacy_sell_rule",
+                    "reason": "策略版本规则：15分钟KDJ顶部拐头、5分钟MACD绿柱及前低确认",
+                    "indicators": evidence,
+                }
 
             if compiled.sell_policy is not None:
                 position = strategy_run_ledger.get_position(run_id, code)
@@ -275,16 +254,37 @@ def scan_run(run_id: str, *, now: datetime | None = None,
                         close=float(bond.iloc[-1]["close"]),
                         peak_close=float(position["payload"].get("peak_close") or bond.iloc[-1]["close"]))
                     if decision.get("action") in ("exit_all", "exit_partial"):
-                        inserted = _persist_signal(
-                            conn, run_id=run_id, code=code, timeframe="5m",
-                            bar_timestamp=bar_timestamp, strategy_version=strategy_version,
-                            side="SELL", signal_type=str(decision.get("stage") or "macd_exit"),
-                            reason=str(decision.get("reason") or "MACD/KDJ退出策略确认"),
-                            indicators=evidence | {"sell_decision": decision})
-                        if inserted:
-                            created.append({"code": code, "side": "SELL",
-                                            "signal_type": decision.get("stage"),
-                                            "bar_timestamp": bar_timestamp})
+                        sell_candidate = {
+                            "side": "SELL",
+                            "signal_type": str(decision.get("stage") or "macd_exit"),
+                            "reason": str(decision.get("reason") or "MACD/KDJ退出策略确认"),
+                            "indicators": evidence | {"sell_decision": decision},
+                        }
+
+            candidate = sell_candidate
+            if candidate is None and indicators_5m.get("ready") and indicators_30m.get("ready") \
+                    and indicators_30m["dif"] >= indicators_30m["dea"]:
+                for name in ("buy1", "buy2", "buy3"):
+                    if bool(signals[name][idx]):
+                        candidate = {
+                            "side": "BUY", "signal_type": name,
+                            "reason": {"buy1": "入场形态/节点条件确认",
+                                       "buy2": "反弹/动量条件确认",
+                                       "buy3": "正股联动与均线条件确认"}[name],
+                            "indicators": evidence | {"buy_30m_gate": "bullish"},
+                        }
+                        break
+
+            if candidate is not None:
+                inserted = _persist_signal(
+                    conn, run_id=run_id, code=code, timeframe="5m",
+                    bar_timestamp=bar_timestamp, strategy_version=strategy_version,
+                    side=candidate["side"], signal_type=candidate["signal_type"],
+                    reason=candidate["reason"], indicators=candidate["indicators"])
+                if inserted:
+                    created.append({"code": code, "side": candidate["side"],
+                                    "signal_type": candidate["signal_type"],
+                                    "bar_timestamp": bar_timestamp})
             diagnostics.append({"code": code, "ready": True, "bar_timestamp": bar_timestamp,
                                 "buy_30m_gate": bool(indicators_30m.get("ready") and indicators_30m.get("dif", -math.inf) >= indicators_30m.get("dea", math.inf)),
                                 "signals": {name: bool(values[idx]) for name, values in signals.items()
