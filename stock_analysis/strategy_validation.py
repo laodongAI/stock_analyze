@@ -72,6 +72,26 @@ def run_risk_review(combination_id: str, version: int, actor: str = "operator") 
             "value": max_trade_risk,
             "max": 0.02,
         })
+        risk_account = risk_definition.get("account") or {}
+        account = definition.get("account") or {}
+        try:
+            risk_single_pct = float(risk_account["max_single_position_ratio"]) * 100.0
+            risk_total_pct = float(risk_account["max_total_exposure"]) * 100.0
+            risk_trade_pct = float(max_trade_risk) * 100.0
+            checks.extend([
+                {"check": "risk_asset_single_position_within_combo",
+                 "passed": 0 < risk_single_pct <= float(account["max_single_position_pct"]),
+                 "value": risk_single_pct, "max": account.get("max_single_position_pct")},
+                {"check": "risk_asset_total_exposure_within_combo",
+                 "passed": 0 < risk_total_pct <= float(account["max_total_exposure_pct"]),
+                 "value": risk_total_pct, "max": account.get("max_total_exposure_pct")},
+                {"check": "risk_asset_trade_loss_within_combo",
+                 "passed": 0 < risk_trade_pct <= float(account["max_trade_loss_pct"]),
+                 "value": risk_trade_pct, "max": account.get("max_trade_loss_pct")},
+            ])
+        except (KeyError, TypeError, ValueError):
+            checks.append({"check": "risk_asset_account_limits_present", "passed": False,
+                           "detail": "风控资产缺少有效的单债、总仓位或单笔风险参数"})
     sell_definition = (resolved.get("sell", {}).get("snapshot", {}).get("definition") or {})
     exit_rules = sell_definition.get("exit_rules") or {}
     stop_loss_pct = exit_rules.get("stop_loss_pct")
