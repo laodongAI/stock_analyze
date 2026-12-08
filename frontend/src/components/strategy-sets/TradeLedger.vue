@@ -2,6 +2,7 @@
 /** 成交流水：模拟实测(paper) / 历史回放(replay) 两套账本；成交明细、完整回合、信号·拦截·未成交。
     每一行都带原因与时间点：成交给信号时间与成交 bar，回合给分批建仓各阶段的价量。 */
 import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { usePolling } from "@/composables/usePolling";
 import {
   fetchSetsEvents, fetchSetsFills, fetchSetsTrades,
@@ -12,6 +13,14 @@ const props = withDefaults(defineProps<{
   sets: StrategySetSummary[]; active?: boolean; source?: Source; strategyId?: string; day?: string;
 }>(), { active: true, source: "paper", strategyId: "", day: "" });
 
+const router = useRouter();
+function openReplay(row: { code: string; day?: string; strategy_id: string; version: number }) {
+  if (!/^\d{6}$/.test(String(row.code || "")) || !/^\d{4}-\d{2}-\d{2}$/.test(String(row.day || ""))) return;
+  void router.push({ path: "/detail", query: {
+    code: row.code, source: "strategy-set-replay", day: row.day,
+    strategy_id: row.strategy_id, version: String(row.version),
+  } });
+}
 const source = ref<Source>(props.source);
 const strategyFilter = ref(props.strategyId);
 const dayFilter = ref(props.day);
@@ -110,7 +119,7 @@ const fillKey = (f: FillRow) => f.fill_id;
           <template #default="{ row }"><span class="hint">{{ clock(row.signal_at) }}</span></template>
         </el-table-column>
         <el-table-column label="转债" min-width="120">
-          <template #default="{ row }"><b>{{ row.code }}</b></template>
+          <template #default="{ row }"><el-button link type="primary" @click="openReplay(row)">{{ row.code }}</el-button></template>
         </el-table-column>
         <el-table-column label="策略集@版本" min-width="170">
           <template #default="{ row }">{{ setLabel(row.strategy_id, row.version) }}</template>
@@ -153,7 +162,7 @@ const fillKey = (f: FillRow) => f.fill_id;
           <template #default="{ row }"><span class="hint">{{ row.day }}</span></template>
         </el-table-column>
         <el-table-column label="转债" min-width="100">
-          <template #default="{ row }"><b>{{ row.code }}</b></template>
+          <template #default="{ row }"><el-button link type="primary" @click="openReplay(row)">{{ row.code }}</el-button></template>
         </el-table-column>
         <el-table-column label="策略集@版本" min-width="160">
           <template #default="{ row }">{{ setLabel(row.strategy_id, row.version) }}</template>
