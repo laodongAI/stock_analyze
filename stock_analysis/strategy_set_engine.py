@@ -428,7 +428,7 @@ class Session:
             pos.exit_quantity += quantity
             if order.detail.get("macd_exit_stage") == "first_partial":
                 pos.macd_first_exit_done = True
-                pos.macd_peak_after_first_exit = max(pos.macd_peak_after_first_exit, pos.peak_close, price)
+                pos.macd_peak_after_first_exit = max(pos.macd_peak_after_first_exit, price)
             self.cash += price * quantity - fee
             self.daily_realized += (price - avg) * quantity - fee_share - fee
             if pos.quantity > 0:
