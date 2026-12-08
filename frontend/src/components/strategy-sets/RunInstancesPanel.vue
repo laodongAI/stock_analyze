@@ -124,7 +124,7 @@ onMounted(refresh);
       <div class="head"><b>四策略组合运行实例</b><el-button size="small" @click="refresh">刷新</el-button></div>
     </template>
     <el-alert type="info" :closable="false" show-icon
-      title="仅 PAPER_ONLY。当前可固定10只标的并执行启动门禁；独立行情订阅、撮合与运行循环尚未接通，因此启动请求可能被安全阻断。" />
+      title="仅 PAPER_ONLY。已支持手动信号入队、风险检查和下一根5分钟Bar单轮撮合；自动行情订阅与后台运行循环尚未接通，因此申请启动仍会被安全阻断。" />
     <el-alert v-if="error" type="error" :closable="false" :title="error" />
     <el-empty v-if="!rows.length && !error" description="暂无组合模拟运行实例" />
     <div v-for="run in rows" :key="run.run_id" class="run-row">
@@ -166,7 +166,7 @@ onMounted(refresh);
         <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="loadLedger(run)">查看独立账本</el-button>
       </div>
       <el-alert v-if="run.state === 'blocked'" type="warning" :closable="false"
-        title="启动未执行：执行服务未就绪。此状态不会生成模拟委托，也不会连接真实券商。" />
+        title="后台启动未执行：常驻执行循环尚未就绪。只有prepared状态允许手动操作；不会连接真实券商。" />
       <div v-if="signalRows[run.run_id]" class="bar30m-summary">
         <b>最近策略信号（最多50条）</b>
         <el-table :data="signalRows[run.run_id]" size="small" max-height="260" empty-text="暂无信号">
