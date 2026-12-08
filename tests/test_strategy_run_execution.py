@@ -122,3 +122,21 @@ def test_two_percent_trade_risk_gate_rejects_over_budget():
     )
     assert result["allowed"] is False
     assert "该笔交易的止损风险预算超过上限" in result["reasons"]
+
+
+
+def test_cancel_or_expiry_releases_only_unfilled_buy_reservation(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    conn.execute("""CREATE TABLE strategy_run_ledger_account(
+        run_id TEXT PRIMARY KEY,available_cash REAL,frozen_cash REAL,updated_at TEXT)""")
+    conn.execute("INSERT INTO strategy_run_ledger_account VALUES('r',94000,600,'')")
+    monkeypatch.setattr(execution, "_now", lambda: datetime(2026, 12, 8, 10, 30,
+                                                            tzinfo=ZoneInfo("Asia/Shanghai")))
+    released = execution._release_reserved_cash(
+        conn, "r", quantity=100, filled=40, payload={"reserved_cash": 1000})
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id='r'"
+    ).fetchone()
+    assert released == 600
+    assert account == (94600.0, 0.0)
+    conn.close()
