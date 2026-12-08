@@ -2684,6 +2684,7 @@ def backtest_macd_crossover(body: dict = Body(...)):
             return err("本地没有该转债5分钟线，请先同步5分钟行情")
         if end_at is not None:
             primary = primary[pd.to_datetime(primary["datetime"]) <= end_at]
+        from stock_analysis.macd_exit_comparison import _complete_higher_bars, run_exit_comparison
         # 30分钟Bar由同一批本地5分钟Bar按交易时段边界重采样，保证周期数据一致。
         # 重采样器会保留盘中未完成Bar；回测必须剔除不足6根5分钟Bar的30分钟组。
         higher = resample_minute_from5(primary, 30)
@@ -2694,7 +2695,6 @@ def backtest_macd_crossover(body: dict = Body(...)):
         profile = store.connect().execute(
             "SELECT name FROM bond_profile WHERE code=?", (code,)
         ).fetchone()
-        from stock_analysis.macd_exit_comparison import _complete_higher_bars, run_exit_comparison
         result = run_exit_comparison(
             primary, higher, code=code, name=profile[0] if profile else "",
             initial_cash=float(body.get("initial_cash", 100000)),
