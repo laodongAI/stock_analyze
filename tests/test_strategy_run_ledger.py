@@ -95,6 +95,7 @@ def test_run_scoped_sell_order_and_fill_are_atomic_idempotent_and_isolated(memor
            VALUES('run-a','110001','trade-a',100,100,10000,10,'open',
                   '2026-12-08T09:35:00','2026-12-08T09:35:00','{}')"""
     )
+    memory_store.commit()
     order = {
         "order_id": "sell-a-1", "code": "110001", "side": "SELL",
         "quantity": 40, "signal_at": "2026-12-08T10:00:00",
