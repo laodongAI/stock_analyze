@@ -91,12 +91,13 @@ const combinationPoolRows = computed(() => combinations.value.map(combo => {
 }));
 const selectedPoolCurrent = computed(() => combinationPools.value[selectedPoolComboId.value]?.current || null);
 const selectedPoolItems = computed<CombinationPoolItem[]>(() => selectedPoolCurrent.value?.items || []);
+const selectedPoolHistory = computed(() => combinationPools.value[selectedPoolComboId.value]?.history || []);
 const poolReviewSelectedRows = computed(() => poolReview.value?.candidates?.filter((item: any) => item.selected) || []);
 function selectPoolRow(row: { strategy_id: string }) { selectedPoolComboId.value = row.strategy_id; poolReview.value = null; }
-async function reviewCombinationPool() {
-  if (!selectedPoolComboId.value || !selectedPoolCurrent.value?.run_id) return;
+async function reviewCombinationPool(runId = selectedPoolCurrent.value?.run_id) {
+  if (!selectedPoolComboId.value || !runId) return;
   try {
-    poolReview.value = await reviewCombinationSelectionRun(selectedPoolComboId.value, selectedPoolCurrent.value.run_id);
+    poolReview.value = await reviewCombinationSelectionRun(selectedPoolComboId.value, runId);
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
 }
 const latestSelectionReview = computed(() => rollingReview.value?.rule_versions || []);
@@ -351,6 +352,19 @@ onMounted(() => { void loadAll(); });
           <el-table-column prop="name" label="名称" width="120"/>
           <el-table-column prop="score" label="评分" width="85"/>
           <el-table-column label="入选理由" min-width="250"><template #default="{row}">{{ row.reasons?.join("；") }}</template></el-table-column>
+        </el-table>
+        <h4>独立选债历史快照</h4>
+        <el-table :data="selectedPoolHistory" size="small">
+          <el-table-column prop="as_of" label="行情时点" min-width="155"/>
+          <el-table-column prop="combination_version" label="组合版本" width="85"/>
+          <el-table-column prop="selection_version" label="选债版本" width="85"/>
+          <el-table-column prop="candidate_count" label="候选数" width="75"/>
+          <el-table-column prop="excluded_count" label="排除数" width="75"/>
+          <el-table-column label="入选数" width="75"><template #default="{row}">{{ row.selected_count }}/10</template></el-table-column>
+          <el-table-column prop="state" label="状态" width="135"/>
+          <el-table-column label="操作" width="90"><template #default="{row}">
+            <el-button link type="primary" @click="reviewCombinationPool(row.run_id)">复盘</el-button>
+          </template></el-table-column>
         </el-table>
         <template v-if="poolReview">
           <h4>入选债券后续表现</h4>
