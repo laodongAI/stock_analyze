@@ -2680,16 +2680,12 @@ def backtest_macd_crossover(body: dict = Body(...)):
         primary = store.load_minute_page(
             "bond", code, "5", before=before, limit=5000, inclusive=end_at is not None
         )
-        higher = store.load_minute_page(
-            "bond", code, "30", before=before, limit=5000, inclusive=end_at is not None
-        )
         if primary is None or primary.empty:
             return err("本地没有该转债5分钟线，请先同步5分钟行情")
-        if higher is None or higher.empty:
-            return err("本地没有该转债30分钟线，请先同步30分钟行情")
         if end_at is not None:
             primary = primary[pd.to_datetime(primary["datetime"]) <= end_at]
-            higher = higher[pd.to_datetime(higher["datetime"]) <= end_at]
+        # 30分钟Bar由同一批本地5分钟Bar按交易时段边界重采样，保证周期数据一致。
+        higher = resample_minute_from5(primary, 30)
         evaluation_bars = int((pd.to_datetime(primary["datetime"]) >= start_at).sum()) if start_at is not None else len(primary)
         if evaluation_bars < 40:
             return err(f"回测区间5分钟有效K线不足40根：{evaluation_bars}")
@@ -2706,7 +2702,7 @@ def backtest_macd_crossover(body: dict = Body(...)):
         result["data_source"] = "local_minute_bar"
         result["volume_quality"] = {
             "5m_trusted_ratio": float(primary["volume_source"].notna().mean()) if "volume_source" in primary.columns else 0.0,
-            "30m_trusted_ratio": float(higher["volume_source"].notna().mean()) if "volume_source" in higher.columns else 0.0,
+            "30m_trusted_ratio": float(primary["volume_source"].notna().mean()) if "volume_source" in primary.columns else 0.0,
         }
         return result
     except (TypeError, ValueError) as exc:
