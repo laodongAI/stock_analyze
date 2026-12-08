@@ -571,3 +571,37 @@ def test_four_part_compiler_uses_buy_entry_and_sell_exit_snapshots_independently
     assert compiled.strategy_set.rules.j_top == 91.0
     assert compiled.strategy_set.rules.stop_loss_pct == 0.012
 
+def test_risk_review_rejects_sell_stop_loss_above_risk_asset_budget(monkeypatch):
+    from stock_analysis.strategy_set_presets import AccountParams
+    client, _ = _client(monkeypatch)
+    refs = {}
+    definitions = {
+        "selection": {"target_count": 10},
+        "buy": {"entry_rules": {"entry_style": "test"}},
+        "sell": {"exit_rules": {"stop_loss_pct": 0.015}},
+        "risk": {"account": {**AccountParams().__dict__, "max_trade_risk_ratio": 0.01},
+                 "risk_rules": {"max_trade_risk_ratio": 0.01}},
+    }
+    for kind, definition in definitions.items():
+        strategy_id = f"riskbudget.{kind}"
+        response = client.post("/api/strategy/assets", json={
+            "strategy_id": strategy_id, "kind": kind, "name": kind,
+            "definition": definition, "reason": "risk budget test",
+        })
+        assert response.status_code == 200
+        refs[kind] = {"strategy_id": strategy_id, "version": 1}
+    created = client.post("/api/strategy/combinations", json={
+        "strategy_id": "riskbudget.combo", "name": "止损风险预算测试", "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+                    "max_drawdown_pct": 8},
+        "reason": "risk budget test",
+    })
+    assert created.status_code == 200
+    review = client.post("/api/strategy/combinations/riskbudget.combo/versions/1/risk-review", json={})
+    assert review.status_code == 200
+    assert review.json()["report"]["passed"] is False
+    assert any(item["check"] == "sell_stop_loss_within_risk_asset" and not item["passed"]
+               for item in review.json()["report"]["checks"])
+    assert review.json()["evidence"] is None
+
