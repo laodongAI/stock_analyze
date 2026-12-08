@@ -443,6 +443,8 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("运行实例的独立模拟账户不存在")
         cash, frozen_cash, realized_delta = float(account[0]), float(account[1]), 0.0
         risk_context = fill.get("_risk_context") if side == "BUY" else None
+        if side == "BUY" and not risk_context:
+            raise ValueError("买入成交缺少成交前风险复评上下文，拒绝直接记账")
         if risk_context:
             policy = dict(risk_context.get("policy") or {})
             position_prices = dict(risk_context.get("position_prices") or {})
