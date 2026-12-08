@@ -270,3 +270,12 @@
 - `GET /api/strategy/runs/{run_id}/ledger` 返回 `recovery_audit`，驾驶舱展示重启一致性状态。当前实现的是“重启后校验并失败关闭”，不是自动修复；账本异常需要人工审计后处理。
 - `GET /api/strategy/runs/{run_id}/execution-audit` 只读扫描冻结的10只转债在当前本地 `store.db` 中的最新5分钟Bar、成交量来源/单位/模式/周期、最新Tick延迟和前一交易日收盘价；前端“审计真实行情与成交量”显示逐债阻断原因。只有10只全部通过才报告 `market_data_ready=true`，这不等于撮合或后台执行已开放。
 - 自动后台循环、行情订阅、真实停牌状态接入、涨跌停精确成交队列规则和Windows本机真实数据库联调仍未验收，因此 `execution_ready=false` 保持不变。
+
+
+#### 本机真实数据验收步骤
+
+1. 更新 `main` 后按项目既有方式启动 FastAPI 和 Vue 前端，确认 `/health` 的 `db=true`。
+2. 在策略运行实例面板选择一个包含固定10只标的的 `prepared` 实例。
+3. 点击“审计真实行情与成交量”，逐只查看最新5分钟Bar时间、Tick延迟、成交量来源/单位/模式/周期、前一日收盘价和阻断原因。接口为 `GET /api/strategy/runs/{run_id}/execution-audit`。
+4. 只有 `market_data_ready=true`（10/10全部通过）才表示当前本地行情满足该诊断门槛；它不代表真实停牌状态已获交易所确认，也不代表撮合已通过所有运行时门禁。
+5. 在项目根目录运行 `python -m pytest -q`；在 `frontend/` 目录运行 `pnpm install --frozen-lockfile` 和 `pnpm run build`。如CI Runner未分配（Job的 `runner_id=0`、无steps），以本机执行结果为准并保留完整日志。
