@@ -24,6 +24,7 @@ def ensure_schema() -> None:
             selection_version INTEGER NOT NULL,
             as_of TEXT NOT NULL,
             rule_version TEXT NOT NULL,
+            market_state TEXT NOT NULL DEFAULT 'unknown',
             candidate_count INTEGER NOT NULL DEFAULT 0,
             excluded_count INTEGER NOT NULL DEFAULT 0,
             selected_count INTEGER NOT NULL DEFAULT 0,
@@ -58,6 +59,8 @@ def ensure_schema() -> None:
     run_columns = {row[1] for row in conn.execute("PRAGMA table_info(strategy_combo_selection_run)")}
     if "excluded_count" not in run_columns:
         conn.execute("ALTER TABLE strategy_combo_selection_run ADD COLUMN excluded_count INTEGER NOT NULL DEFAULT 0")
+    if "market_state" not in run_columns:
+        conn.execute("ALTER TABLE strategy_combo_selection_run ADD COLUMN market_state TEXT NOT NULL DEFAULT 'unknown'")
     conn.commit()
 
 
@@ -157,8 +160,24 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     filters = selection.get("filters") or {}
     weights = (selection.get("ranking") or {}).get("weights") or {}
     enabled_rules = selection.get("factors") or {}
+    market_state = "not_checked"
+    market_block_reason = ""
     if enabled_rules.get("market_regime", False):
-        raise ValueError("市场状态过滤已进入规则库，但市场状态实时数据适配尚未完成；请先关闭该规则，避免伪造市场状态")
+        from .fusion_paper_engine import growth_index_market_gate
+        market_gate = growth_index_market_gate()
+        if not market_gate.get("available"):
+            raise ValueError("市场状态数据不可用，不能执行启用了市场过滤的选债策略：" + str(market_gate.get("reason") or "未知原因"))
+        if market_gate.get("risk_off") and market_gate.get("five_minute_warning"):
+            market_state = "high_risk"
+        elif market_gate.get("risk_off"):
+            market_state = "bear"
+        elif market_gate.get("buy_environment"):
+            market_state = "bull"
+        else:
+            market_state = "range"
+        allowed_states = selection.get("market_states") or ["bull", "range"]
+        if market_state not in allowed_states:
+            market_block_reason = f"当前市场状态为{market_state}，不在策略允许范围"
     spot = _fetch_spot()
     ranked = paper_watchlist.rank_watchlist_candidates(spot, limit=100)
     candidates = list(ranked.get("candidates") or [])
@@ -166,6 +185,8 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     source_candidate_count = len(candidates) + len(excluded)
     for item in candidates:
         reasons = list(item.get("reasons") or [])
+        if market_block_reason:
+            reasons.append(market_block_reason)
         code = str(item.get("code") or "")
         amount = float(item.get("amount") or 0)
         price = float(item.get("price") or 0)
@@ -209,7 +230,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
             "成交额低于策略下限", "转债价格低于策略下限", "转债价格高于策略上限",
             "溢价率超过策略上限", "正股走弱而转债走强，存在补跌风险",
             "债券档案缺失，暂不纳入自动监控",
-        )) or history_missing
+        )) or history_missing or bool(market_block_reason)
         if hard_excluded:
             excluded.append({"code": code, "name": item.get("name"), "reasons": reasons})
             continue
@@ -238,10 +259,10 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         conn.execute(
             """INSERT INTO strategy_combo_selection_run
                (run_id,combination_id,combination_version,selection_strategy_id,selection_version,
-                as_of,rule_version,candidate_count,excluded_count,selected_count,state,reason,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                as_of,rule_version,market_state,candidate_count,excluded_count,selected_count,state,reason,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (run_id, combination_id, int(version), selection_id, selection_version, as_of,
-             rule_version, source_candidate_count, excluded_count, len(selected), state, reason,
+             rule_version, market_state, source_candidate_count, excluded_count, len(selected), state, reason,
              datetime.now(timezone.utc).isoformat()),
         )
         for rank, item in enumerate(persisted_items, start=1):
@@ -263,8 +284,8 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     return {
         "run_id": run_id, "combination_id": combination_id, "combination_version": int(version),
         "selection_strategy_id": selection_id, "selection_version": selection_version,
-        "as_of": as_of, "rule_version": rule_version, "candidate_count": source_candidate_count,
-        "excluded_count": excluded_count, "selected_count": len(selected), "state": state, "reason": reason,
+        "as_of": as_of, "rule_version": rule_version, "market_state": market_state,
+        "candidate_count": source_candidate_count, "excluded_count": excluded_count, "selected_count": len(selected), "state": state, "reason": reason,
         "items": [{
             "code": str(item.get("code") or ""), "name": str(item.get("name") or ""),
             "rank": rank, "score": float(item["score"]),
@@ -279,7 +300,7 @@ def get_combination_selection_pool(combination_id: str, version: int | None = No
     conn = store.connect()
     runs = conn.execute(
         """SELECT run_id,combination_id,combination_version,selection_strategy_id,selection_version,
-                  as_of,rule_version,candidate_count,excluded_count,selected_count,state,reason,created_at
+                  as_of,rule_version,market_state,candidate_count,excluded_count,selected_count,state,reason,created_at
            FROM strategy_combo_selection_run WHERE combination_id=?
              AND (? IS NULL OR combination_version=?)
            ORDER BY created_at DESC LIMIT 30""", (combination_id, version, version),
@@ -301,9 +322,9 @@ def get_combination_selection_pool(combination_id: str, version: int | None = No
         current = {
             "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
             "selection_strategy_id": row[3], "selection_version": int(row[4]),
-            "as_of": row[5], "rule_version": row[6], "candidate_count": int(row[7]),
-            "excluded_count": int(row[8]), "selected_count": int(row[9]),
-            "state": row[10], "reason": row[11], "created_at": row[12],
+            "as_of": row[5], "rule_version": row[6], "market_state": row[7],
+            "candidate_count": int(row[8]), "excluded_count": int(row[9]),
+            "selected_count": int(row[10]), "state": row[11], "reason": row[12], "created_at": row[13],
             "items": [{
                 "code": item[0], "name": item[1], "rank": int(item[2]), "score": float(item[3]),
                 "score_parts": json.loads(item[4] or "{}"), "reasons": json.loads(item[5] or "[]"),
