@@ -940,7 +940,7 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
                 raise ValueError("四类策略引用不完整，禁止创建模拟运行实例")
             selection_ref = definition["refs"]["selection"]
             selection_row = conn.execute(
-                """SELECT run_id,selection_strategy_id,selection_version,selected_count,state
+                """SELECT run_id,selection_strategy_id,selection_version,selected_count,state,rule_version
                    FROM strategy_combo_selection_run
                    WHERE combination_id=? AND combination_version=?
                    ORDER BY created_at DESC LIMIT 1""",
@@ -953,6 +953,15 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
                 raise ValueError("最新选债池快照与组合绑定的选债策略版本不一致")
             if selection_row[3] != 10 or selection_row[4] != "ready":
                 raise ValueError("最新选债池未达到10只有效标的，禁止创建模拟运行实例")
+            selection_asset = conn.execute(
+                """SELECT digest,lifecycle FROM strategy_definition_version
+                   WHERE strategy_id=? AND version=? AND kind=?""",
+                (selection_ref.get("strategy_id"), int(selection_ref.get("version") or 0),
+                 StrategyKind.SELECTION.value),
+            ).fetchone()
+            if (not selection_asset or selection_asset[1] == StrategyLifecycle.DISABLED.value
+                    or str(selection_row[5]) != str(selection_asset[0])):
+                raise ValueError("选债快照规则摘要与组合绑定的选债策略版本不一致，禁止创建模拟运行实例")
             selected_rows = conn.execute(
                 """SELECT COUNT(*),COUNT(DISTINCT code),SUM(CASE WHEN TRIM(code)='' THEN 1 ELSE 0 END)
                    FROM strategy_combo_selection_item WHERE run_id=? AND selected=1""",
