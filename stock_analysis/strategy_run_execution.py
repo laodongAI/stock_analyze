@@ -429,10 +429,14 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         if not math.isfinite(volume) or volume <= 0:
             reasons.append("下一Bar成交量缺失或异常")
         # Reuse the repository's canonical source/unit/mode/period trust gate.
-        volume_meta = store.validate_minute_volume_metadata({
-            "volume_source": source, "volume_unit": unit,
-            "volume_mode": mode, "volume_period": period,
-        }, expected_period="5m")
+        if str(period or "").strip() not in {"5", "5m"}:
+            volume_meta = {"trusted": False, "reason": "成交量周期元数据不是5分钟"}
+        else:
+            # fetch_bond_minute records source period as "5"; the local table key is "5m".
+            volume_meta = store.validate_minute_volume_metadata({
+                "volume_source": source, "volume_unit": unit,
+                "volume_mode": mode, "volume_period": period,
+            }, expected_period=str(period).strip())
         if not volume_meta.get("trusted"):
             reasons.append(volume_meta.get("reason") or "成交量元数据不可信")
         if str(order["side"]) == "BUY":
