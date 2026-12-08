@@ -223,3 +223,44 @@ def test_forward_performance_batch_reads_all_bonds_from_daily_store(memory_store
     assert result["111111"]["horizons"]["1d"]["close_return_pct"] == 1.0
     assert result["222222"]["horizons"]["1d"]["close_return_pct"] == -2.0
     assert result["111111"]["horizons"]["3d"]["state"] == "pending"
+
+
+def test_market_regime_filter_fails_closed_and_persists_detected_state(memory_store, monkeypatch):
+    refs = _build_assets()
+    repo.create_version(StrategyVersion(
+        strategy_id="pool.selection.regime", version=1, kind=StrategyKind.SELECTION,
+        lifecycle=StrategyLifecycle.RESEARCH,
+        definition={
+            "target_count": 10,
+            "filters": {"min_amount": 20, "min_price": 90, "max_price": 150,
+                        "max_premium": 30, "min_history_days": 0, "require_stock_linkage": True},
+            "factors": {"market_regime": True},
+            "market_states": ["bear"],
+            "ranking": {"weights": {"amount": .2, "relative_strength": .2, "support": .15,
+                                     "momentum": .15, "volume": .1, "prior_2day": .1, "structure": .1}},
+        },
+    ), "市场过滤测试", actor="test")
+    regime_refs = {**refs, "selection": {"strategy_id": "pool.selection.regime", "version": 1}}
+    repo.create_four_part_combination_version(
+        "pool.combo.regime", "市场过滤组合", "", 1, regime_refs,
+        {"initial_cash": 100000, "max_single_position_pct": 15,
+         "max_total_exposure_pct": 60, "max_trade_loss_pct": 2, "max_drawdown_pct": 8},
+        actor="test",
+    )
+    monkeypatch.setattr(strategy_selection, "_fetch_spot", lambda: object())
+    monkeypatch.setattr(strategy_selection.paper_watchlist, "rank_watchlist_candidates",
+        lambda spot, limit=100: {
+            "candidates": [_candidate(f"{i:06d}", 30) for i in range(1, 11)],
+            "excluded": [], "as_of": "2026-12-07T09:45:00+08:00", "rule_version": "unit-test",
+        })
+    monkeypatch.setattr("stock_analysis.fusion_paper_engine.growth_index_market_gate", lambda: {
+        "available": True, "buy_environment": True, "risk_off": False,
+        "five_minute_warning": False, "reason": "创业板指红区放量",
+    })
+    result = strategy_selection.run_combination_selection("pool.combo.regime", 1)
+    assert result["market_state"] == "bull"
+    assert result["selected_count"] == 0
+    assert result["state"] == "insufficient_candidates"
+    pool = strategy_selection.get_combination_selection_pool("pool.combo.regime", 1)
+    assert pool["current"]["market_state"] == "bull"
+    assert pool["current"]["excluded_count"] == 10
