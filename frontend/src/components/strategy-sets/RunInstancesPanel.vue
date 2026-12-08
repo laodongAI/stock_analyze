@@ -12,6 +12,8 @@ interface RunRow {
 const rows = ref<RunRow[]>([]);
 const busy = ref("");
 const error = ref("");
+const bar30m = ref<Record<string, any>>({});
+const bar30mBusy = ref("");
 const stateLabel: Record<string,string> = {
   configured: "待准备", prepared: "已固定选债池", blocked: "启动被门禁阻止", stopped: "已停止",
 };
@@ -40,6 +42,15 @@ async function inspectMarket(run: RunRow) {
     const result = await apiGet("/api/strategy/runs/" + run.run_id + "/market");
     ElMessage.info("行情新鲜度：" + result.fresh_count + "/" + result.universe_count + "；只读诊断，不会触发交易");
   } catch (e:any) { ElMessage.error(e?.message || "行情检查失败"); }
+}
+async function inspect30m(run: RunRow) {
+  bar30mBusy.value = run.run_id;
+  try {
+    const result = await apiGet("/api/strategy/runs/" + run.run_id + "/market/30m");
+    bar30m.value[run.run_id] = result;
+    ElMessage.info("30分钟完整Bar：" + result.complete_bar_count + "根；不完整候选：" + result.incomplete_bar_count + "根。仅展示完整Bar，不触发交易");
+  } catch (e:any) { ElMessage.error(e?.message || "30分钟K线检查失败"); }
+  finally { bar30mBusy.value = ""; }
 }
 async function confirmStop(run: RunRow) {
   try {
@@ -88,9 +99,19 @@ onMounted(refresh);
         <el-button size="small" type="danger" plain
           :disabled="run.state === 'stopped' || !!busy" @click="confirmStop(run)">停止</el-button>
         <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="inspectMarket(run)">检查固定池行情</el-button>
+        <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length || !!bar30mBusy"
+          :loading="bar30mBusy === run.run_id" @click="inspect30m(run)">检查30分钟完整Bar</el-button>
       </div>
       <el-alert v-if="run.state === 'blocked'" type="warning" :closable="false"
         title="启动未执行：执行服务未就绪。此状态不会生成模拟委托，也不会连接真实券商。" />
+      <div v-if="bar30m[run.run_id]" class="bar30m-summary">
+        <div>30分钟完整Bar：{{ bar30m[run.run_id].complete_bar_count }} 根</div>
+        <div>不完整候选：{{ bar30m[run.run_id].incomplete_bar_count }} 根（已排除）</div>
+        <div v-for="item in bar30m[run.run_id].items || []" :key="item.code" class="bar30m-item">
+          <span>{{ item.code }}</span><span>{{ item.complete_count }} 根</span><span>{{ item.latest_bar_at || "暂无完整Bar" }}</span>
+        </div>
+        <div class="muted">时间戳按Bar结束时间；仅按交易时段网格聚合，午休不拼接。只读检查，不生成信号或委托。</div>
+      </div>
       <el-divider />
     </div>
   </el-card>
@@ -101,5 +122,7 @@ onMounted(refresh);
 .head,.run-top,.actions { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .run-row { padding: 8px 0; }
 .muted { color:var(--el-text-color-secondary); font-size:12px; margin-top:4px; overflow-wrap:anywhere; }
+.bar30m-summary { margin:10px 0; padding:10px; border:1px solid var(--el-border-color); border-radius:6px; font-size:12px; }
+.bar30m-item { display:grid; grid-template-columns:100px 70px minmax(0,1fr); gap:8px; padding:4px 0; }
 .run-meta,.codes { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; font-size:12px; color:var(--el-text-color-secondary); }
 </style>
