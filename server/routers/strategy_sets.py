@@ -147,18 +147,21 @@ def strategy_sell_policy_create(body: dict = Body(...)):
             return err("strategy_id和name不能为空")
         policy = strategy_sell_policy.MacdSellPolicy.from_dict(body.get("macd_exit_policy"))
         latest = strategy_repository.get_version(strategy_id)
-        next_version = int(latest["version"]) + 1 if latest else 1
+        if not latest or latest.get("kind") != StrategyKind.SELL.value:
+            return err("请先选择策略库中已有的卖出策略资产；新规则必须继承原规则快照，不能丢失策略来源")
+        latest_snapshot = dict(latest.get("snapshot") or {})
+        definition = dict(latest_snapshot.get("definition") or {})
+        definition["policy_schema"] = "macd_sell_policy_v1"
+        definition["macd_exit_policy"] = policy.to_dict()
+        next_version = int(latest["version"]) + 1
         version = StrategyVersion(
             strategy_id=strategy_id,
             version=next_version,
             kind=StrategyKind.SELL,
             lifecycle=StrategyLifecycle.DRAFT,
-            definition={
-                "policy_schema": "macd_sell_policy_v1",
-                "macd_exit_policy": policy.to_dict(),
-            },
-            parameters={},
-            parent_version=int(latest["version"]) if latest else None,
+            definition=definition,
+            parameters=dict(latest_snapshot.get("parameters") or {}),
+            parent_version=int(latest["version"]),
         )
         created = strategy_repository.create_version(
             version, name, str(body.get("description") or ""),
