@@ -260,10 +260,22 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
             else:
                 account = strategy_run_ledger.get_account(run_id)
                 positions = strategy_run_ledger.list_positions(run_id)
-                exposure = sum(float(p["amount"]) for p in positions if p["status"] == "open")
-                current_single_exposure = sum(
-                    float(p["amount"]) for p in positions
-                    if p["status"] == "open" and p["code"] == code)
+                exposure = 0.0
+                current_single_exposure = 0.0
+                market_value = 0.0
+                for position in positions:
+                    if position["status"] != "open":
+                        continue
+                    position_quote, position_quote_error = _latest_quote(
+                        conn, position["code"], current, policy["max_quote_age_seconds"])
+                    if position_quote_error:
+                        reasons.append(f"{position['code']}持仓估值行情不可用：{position_quote_error}")
+                        continue
+                    marked_value = float(position["quantity"]) * float(position_quote["price"])
+                    market_value += marked_value
+                    exposure += marked_value
+                    if position["code"] == code:
+                        current_single_exposure += marked_value
                 pending_rows = conn.execute(
                     """SELECT payload_json FROM strategy_run_ledger_order
                        WHERE run_id=? AND side='BUY'
@@ -277,10 +289,6 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                         reasons.append("存在无法核算金额的未完成买入委托")
                 exposure += pending_notional
                 effective_cash = max(0.0, float(account["available_cash"]) - pending_notional)
-                market_value = sum(
-                    float(p["quantity"]) * float((_latest_quote(conn, p["code"], current,
-                        policy["max_quote_age_seconds"])[0] or {}).get("price", p["avg_price"]))
-                    for p in positions if p["status"] == "open")
                 equity = float(account["available_cash"]) + float(account["frozen_cash"]) + market_value
                 if equity <= 0:
                     reasons.append("账户权益无效")
