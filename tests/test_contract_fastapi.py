@@ -80,6 +80,19 @@ def test_health_no_auth_needed():
     assert "ok" in body and "db" in body and "singleton_owner" in body
 
 
+def test_strategy_run_replay_kline_rejects_invalid_code():
+    """运行实例复盘K线必须校验债券代码，错误参数不应访问账本或行情库。"""
+    headers = _auth()
+    response = client.get(
+        "/api/strategy/runs/nonexistent/replay-kline?code=ABC&day=2026-12-01",
+        headers=headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is False
+    assert "6位数字" in body["error"]
+
+
 def test_quotes_endpoint_shape():
     """鉴权后 /api/overview 应返回 dict 且带 trading/indices 字段。"""
     h = _auth()
