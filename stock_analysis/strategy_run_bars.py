@@ -6,7 +6,7 @@ published only when its six expected 5m bars exist on the same trading session.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -86,7 +86,7 @@ def aggregate_30m(bars_5m: list[dict[str, Any]], *, now: datetime | None = None)
                                    "reason": "5分钟Bar高低价关系异常"})
                 continue
             complete.append({
-                "bar_start": _key(constituents[0] - __import__("datetime").timedelta(minutes=5)),
+                "bar_start": _key(constituents[0] - timedelta(minutes=5)),
                 "bar_end": _key(end_at),
                 "open": opens[0], "high": max(highs), "low": min(lows),
                 "close": closes[-1],
