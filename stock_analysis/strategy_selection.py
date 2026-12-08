@@ -112,8 +112,7 @@ def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any],
     parts = dict(item.get("score_parts") or {})
     enabled = dict(enabled_rules or {})
     if enabled.get("opening_15m_strength") is False:
-        parts["stock_strength"] = 0
-        parts["bond_momentum"] = 0
+        parts["opening_15m_strength"] = 0
     if enabled.get("prior_2day_price_volume") is False:
         parts["prior_2day_price_volume"] = 0
     if enabled.get("macd_acceleration") is False:
@@ -133,7 +132,8 @@ def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any],
         "relative_strength": (
             float(parts.get("stock_strength", 0) or 0) / 12.0
             + float(parts.get("stock_linkage_15m", 0) or 0) / 5.0
-        ) / 2.0,
+            + float(parts.get("opening_15m_strength", 0) or 0) / 10.0
+        ) / 3.0,
         "support": (float(parts.get("kdj_15m", 0) or 0) / 12.0 + float(parts.get("second_bottom_15m", 0) or 0) / 10.0) / 2.0,
         "momentum": (
             float(parts.get("bond_momentum", 0) or 0) / 8.0
