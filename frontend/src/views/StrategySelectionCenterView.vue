@@ -336,6 +336,7 @@ onMounted(() => { void loadAll(); });
           <el-table-column prop="version" label="版本" width="75"/>
           <el-table-column prop="selection_strategy_id" label="选债策略" min-width="170"/>
           <el-table-column prop="selection_version" label="策略版本" width="85"/>
+          <el-table-column label="市场状态" width="95"><template #default="{row}">{{ row.pool?.market_state || "未检查" }}</template></el-table-column>
           <el-table-column label="独立监控数量" width="120"><template #default="{row}">{{ row.selected_count }}/10</template></el-table-column>
           <el-table-column label="更新时间" min-width="160"><template #default="{row}">{{ row.pool?.as_of || "尚未运行" }}</template></el-table-column>
           <el-table-column label="操作" width="130"><template #default="{row}">
@@ -359,6 +360,7 @@ onMounted(() => { void loadAll(); });
           <el-table-column prop="as_of" label="行情时点" min-width="155"/>
           <el-table-column prop="combination_version" label="组合版本" width="85"/>
           <el-table-column prop="selection_version" label="选债版本" width="85"/>
+          <el-table-column prop="market_state" label="市场状态" width="95"/>
           <el-table-column prop="candidate_count" label="候选数" width="75"/>
           <el-table-column prop="excluded_count" label="排除数" width="75"/>
           <el-table-column label="入选数" width="75"><template #default="{row}">{{ row.selected_count }}/10</template></el-table-column>
