@@ -78,6 +78,10 @@ const comboDailyRows = computed(() =>
     equity: comboReport.value?.combined.equity[i] ?? 1,
   })));
 const route = useRoute();
+function openReplayKline(bondCode: string) {
+  if (!/^\\d{6}$/.test(String(bondCode || ""))) return;
+  void router.push({ path: "/detail", query: { code: String(bondCode), source: "backtest-replay" } });
+}
 const router = useRouter();
 // 支持从其它视图跳转带 code（图表页直达等场景）
 const code = ref(String(route.query.code || ""));
@@ -1266,7 +1270,7 @@ onMounted(async () => {
         <el-card shadow="never">
           <el-table :data="comboReport.trades" size="small" max-height="300">
             <el-table-column prop="date" label="日期" width="110" />
-            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column label="代码" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
             <el-table-column label="收益" width="100">
               <template #default="{ row }">{{ comboPct(row.ret) }}</template>
             </el-table-column>
@@ -1358,7 +1362,7 @@ onMounted(async () => {
           <el-alert type="info" :closable="false" style="margin-top:8px"
             :title="'检查基准日期：' + dailyCoverage.as_of + '。覆盖率只表示本地是否有日线及末端日期是否新鲜，不代表指定回测区间内每个交易日均无缺口。'" />
           <el-table v-if="coverageIssues.length" :data="coverageIssues.slice(0, 30)" size="small" max-height="220" style="margin-top:8px">
-            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column label="代码" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
             <el-table-column prop="name" label="转债名称" min-width="140" />
             <el-table-column label="数据状态" width="110">
               <template #default="{ row }">{{ !row.has_data ? "无日线数据" : "末端日期陈旧" }}</template>
@@ -1396,7 +1400,7 @@ onMounted(async () => {
           <el-alert v-if="rangeCoverage.unknown_codes.length" type="warning" :closable="false" style="margin-top:8px"
             :title="'不在所选档案范围内的代码：' + rangeCoverage.unknown_codes.join('、')" />
           <el-table v-if="rangeCoverageIssues.length" :data="rangeCoverageIssues.slice(0, 30)" size="small" max-height="220" style="margin-top:8px">
-            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column label="代码" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
             <el-table-column prop="name" label="转债名称" min-width="130" />
             <el-table-column prop="expected_bars" label="应有Bar" width="90" />
             <el-table-column prop="actual_bars" label="实际Bar" width="90" />
@@ -1460,7 +1464,7 @@ onMounted(async () => {
             :title="ulistDiagnostics.clist_cross_check?.note || ulistDiagnostics.clist_cross_check?.error || '当前未获得可比对样本'" />
           <el-table v-if="ulistDiagnostics.clist_cross_check?.items?.length"
             :data="ulistDiagnostics.clist_cross_check.items" size="small" max-height="220">
-            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column label="代码" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
             <el-table-column prop="name" label="名称" min-width="120" />
             <el-table-column label="ulist时间" prop="ulist_timestamp" min-width="120" />
             <el-table-column label="clist时间" prop="clist_timestamp" min-width="120" />
@@ -1533,7 +1537,7 @@ onMounted(async () => {
         </el-alert>
         <el-table v-if="portfolioResult.account?.open_holdings?.length"
                   :data="portfolioResult.account.open_holdings" size="small" style="margin-bottom:8px">
-          <el-table-column prop="code" label="未平仓转债" width="110" />
+          <el-table-column label="未平仓转债" width="110"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="shares" label="张数" width="80" />
           <el-table-column prop="entry_price" label="成本价" width="90" />
           <el-table-column prop="mark_price" label="估值价" width="90" />
@@ -1557,7 +1561,7 @@ onMounted(async () => {
         </el-alert>
         <h4>单券贡献</h4>
         <el-table :data="portfolioResult.per_bond" size="small" max-height="220">
-          <el-table-column prop="code" label="转债代码" width="100" />
+          <el-table-column label="转债代码" width="100"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column label="组合收益贡献" width="120">
             <template #default="{ row }">{{ pct(row.total_return) }}</template>
           </el-table-column>
@@ -1577,7 +1581,7 @@ onMounted(async () => {
         </el-table>
         <h4>组合交易明细</h4>
         <el-table :data="portfolioResult.trades" size="small" max-height="260">
-          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column label="代码" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="entry_time" label="买入时间" min-width="145" />
           <el-table-column prop="exit_time" label="卖出时间" min-width="145" />
           <el-table-column prop="entry_price" label="买入价" width="90" />
@@ -1904,14 +1908,14 @@ onMounted(async () => {
         <FusionEquityChart :times="fusionPortfolioResult.equity.times" :values="fusionPortfolioResult.equity.values" title="共享资金组合净值曲线" />
         <h4>正股联动数据质量</h4>
         <el-table :data="Object.entries(fusionPortfolioResult.stock_linkage).map(([code, value]) => ({ code, ...value }))" size="small">
-          <el-table-column prop="code" label="转债" width="110" />
+          <el-table-column label="转债" width="110"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column label="正股源数据" width="140"><template #default="{ row }">{{ !row.available ? "不可用" : row.match_ratio === 0 ? "已获取但未匹配" : row.match_ratio < 1 ? "部分匹配" : "完整匹配" }}</template></el-table-column>
           <el-table-column label="时间戳匹配率"><template #default="{ row }">{{ pct(row.data_coverage ?? row.match_ratio) }}</template></el-table-column>
           <el-table-column prop="missing_bars" label="缺失 Bar" width="100" />
         </el-table>
         <h4>各转债贡献</h4>
         <el-table :data="fusionPortfolioResult.per_bond" size="small">
-          <el-table-column prop="code" label="转债代码" width="110" />
+          <el-table-column label="转债代码" width="110"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column label="已实现收益" width="120"><template #default="{ row }">{{ pct(row.total_return) }}</template></el-table-column>
           <el-table-column prop="trades" label="交易次数" width="100" />
           <el-table-column label="胜率" width="100"><template #default="{ row }">{{ pct(row.win_rate) }}</template></el-table-column>
@@ -1919,7 +1923,7 @@ onMounted(async () => {
         </el-table>
         <h4>组合交易明细</h4>
         <el-table :data="fusionPortfolioResult.trades" size="small" max-height="280">
-          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column label="转债" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="entry_time" label="买入时间" min-width="150" />
           <el-table-column prop="exit_time" label="卖出时间" min-width="150" />
           <el-table-column prop="pnl" label="盈亏(元)" width="110" />
@@ -1994,13 +1998,13 @@ onMounted(async () => {
         <el-alert type="warning" :closable="false" style="margin-bottom:8px"
           :title="'风险预算仓位：' + pct(oversoldPortfolioResult.risk.risk_sized_position_pct) + '；实际亏损超过2%的交易：' + oversoldPortfolioResult.risk.actual_losses_over_2pct + '笔；最差单笔：' + pct(oversoldPortfolioResult.risk.worst_trade_return) + '。' + oversoldPortfolioResult.risk.note" />
         <el-table :data="oversoldPortfolioResult.per_bond" size="small" style="margin-bottom:8px">
-          <el-table-column prop="code" label="转债代码" width="100" />
+          <el-table-column label="转债代码" width="100"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column label="已实现盈亏" width="120"><template #default="{ row }">{{ row.realized_pnl.toFixed(2) }}</template></el-table-column>
           <el-table-column label="交易数" prop="trades" width="80" />
           <el-table-column label="胜率" width="90"><template #default="{ row }">{{ pct(row.win_rate) }}</template></el-table-column>
         </el-table>
         <el-table :data="oversoldPortfolioResult.trades" size="small" max-height="300">
-          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column label="代码" width="90"><template #default="{ row }"><el-button link type="primary" @click="openReplayKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
           <el-table-column prop="entry_time" label="买入时间" min-width="145" />
           <el-table-column prop="exit_time" label="卖出时间" min-width="145" />
           <el-table-column prop="ret" label="收益率" width="90"><template #default="{ row }">{{ pct(row.ret) }}</template></el-table-column>
