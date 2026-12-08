@@ -201,6 +201,16 @@ async function saveSelectionStrategyAndBind() {
       exclusions:["stock_rebound_bond_lag","stale_quote","insufficient_liquidity","abnormal_premium"],
       source:"strategy_combination_center",
     };
+    // Optimistic concurrency guard: do not branch from a stale pinned version.
+    const latestAssets = await fetchDomainStrategyAssets();
+    const latestSelection = latestAssets.find(item =>
+      item.kind === "selection" && item.strategy_id === selectionForm.strategy_id
+    );
+    const pinnedVersion = selectedRefs.value.selection?.strategy_id === selectionForm.strategy_id
+      ? Number(selectedRefs.value.selection.version) : 0;
+    if ((latestSelection?.version || 0) !== pinnedVersion) {
+      throw new Error(`选债策略版本已变化：组合绑定v${pinnedVersion || "无"}，当前最新v${latestSelection?.version || "不存在"}。请刷新组合后重新编辑，避免覆盖其他人的版本更新。`);
+    }
     const asset = await createDomainStrategyAsset({
       strategy_id:selectionForm.strategy_id,kind:"selection",name:selectionForm.name.trim(),
       description:selectionForm.description.trim(),definition,parameters:definition.filters,
@@ -227,7 +237,11 @@ async function saveSelectionStrategyAndBind() {
     await loadVersions(selectedId.value);
     await loadSelectionPool();
     ElMessage.success(`选债策略 v${asset.version} 已保存，并生成组合 v${next.version} 固定绑定`);
-  } catch(error){ElMessage.error(error instanceof Error?error.message:String(error));}
+  } catch(error){
+    const message = error instanceof Error ? error.message : String(error);
+    ElMessage.error(message.includes("选债策略版本已变化") ? message :
+      "保存未完成。若选债策略版本已创建但组合版本保存失败，该版本会保留为未被组合引用的历史资产；请刷新后检查版本绑定，不要重复盲目提交。原因："+message);
+  }
   finally{selectionSaving.value=false;}
 }
 async function loadSelectionPool() {
