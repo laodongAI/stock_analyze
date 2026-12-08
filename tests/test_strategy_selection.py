@@ -80,13 +80,27 @@ def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store,
     assert first["state"] == "ready"
     assert first["run_id"] != second["run_id"]
 
-    pool_a = strategy_selection.get_combination_selection_pool("pool.combo.a")
+    pool_a_before = strategy_selection.get_combination_selection_pool("pool.combo.a")
     pool_b = strategy_selection.get_combination_selection_pool("pool.combo.b")
-    assert pool_a["current"]["combination_id"] == "pool.combo.a"
+    assert pool_a_before["current"]["combination_id"] == "pool.combo.a"
     assert pool_b["current"]["combination_id"] == "pool.combo.b"
-    assert len(pool_a["current"]["items"]) == 10
-    assert pool_a["history"][0]["excluded_count"] == 1
+    assert len(pool_a_before["current"]["items"]) == 10
     assert strategy_selection.get_combination_selection_pool("pool.combo.a", 2)["current"] is None
+
+    monkeypatch.setattr(strategy_selection.paper_watchlist, "rank_watchlist_candidates",
+                        lambda spot, limit=100: {
+                            "candidates": list(reversed(candidates)), "excluded": [],
+                            "as_of": "2026-12-08T09:45:00+08:00", "rule_version": "unit-test-v2",
+                        })
+    third = strategy_selection.run_combination_selection("pool.combo.a", 1)
+    pool_a = strategy_selection.get_combination_selection_pool("pool.combo.a", 1)
+    assert pool_a["current"]["run_id"] == third["run_id"]
+    assert pool_a["history"][0]["excluded_count"] == 1
+    assert {change["change_type"] for change in pool_a["changes"]} >= {"entered", "removed", "rank_changed"}
+    assert any(change["code"] == "000012" and change["change_type"] == "entered"
+               for change in pool_a["changes"])
+    assert any(change["code"] == "000002" and change["change_type"] == "removed"
+               for change in pool_a["changes"])
 
     review = strategy_selection.review_combination_selection_run("pool.combo.a", first["run_id"])
     assert len(review["candidates"]) == 12
