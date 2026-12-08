@@ -12,7 +12,7 @@ export interface CombinationPoolSnapshot {
   items: CombinationPoolItem[]; rule_version: string;
 }
 export async function fetchCombinationSelectionPool(combinationId: string, version?: number): Promise<{
-  current: CombinationPoolSnapshot | null; history: Array<Record<string, unknown>>;
+  current: CombinationPoolSnapshot | null; history: Array<Record<string, unknown>>; changes: Array<Record<string, unknown>>;
 }> {
   return apiGet(`/api/strategy/combinations/${encodeURIComponent(combinationId)}/selection-pool${version ? `?version=${version}` : ""}`);
 }
