@@ -5,7 +5,7 @@ import sqlite3
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from server.routers import backtest
+from server.routers import backtest, strategy_sets
 from stock_analysis import strategy_repository as repo
 from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
 
@@ -24,6 +24,7 @@ def _client(monkeypatch):
     monkeypatch.setattr(repo.store, "connect", lambda: connection)
     app = FastAPI()
     app.include_router(backtest.bp)
+    app.include_router(strategy_sets.bp)
     return TestClient(app), connection
 
 
@@ -446,4 +447,38 @@ def test_atomic_selection_binding_rolls_back_selection_when_combination_insert_f
     assert repo.get_version("atomic.rollback.selection")["version"] == 1
     assert repo.get_version("atomic.rollback.combo")["version"] == 1
     assert repo.list_versions("atomic.rollback.selection") == [repo.get_version("atomic.rollback.selection")]
+
+def test_four_part_run_creation_requires_current_version_risk_review_evidence(monkeypatch):
+    client, _ = _client(monkeypatch)
+    refs = {}
+    for kind in ("selection", "buy", "sell", "risk"):
+        strategy_id = f"run-gate.{kind}"
+        definition = {
+            "selection": {"target_count": 10},
+            "buy": {"entry_rules": {"macd": True}},
+            "sell": {"exit_rules": {"stop_loss_pct": 0.02}},
+            "risk": {"risk_rules": {"max_trade_risk_ratio": 0.02}},
+        }[kind]
+        response = client.post("/api/strategy/assets", json={
+            "strategy_id": strategy_id, "kind": kind, "name": kind,
+            "definition": definition, "reason": "run gate test",
+        })
+        assert response.status_code == 200
+        refs[kind] = {"strategy_id": strategy_id, "version": 1}
+    created = client.post("/api/strategy/combinations", json={
+        "strategy_id": "run-gate.combo", "name": "运行门禁组合",
+        "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+                    "max_drawdown_pct": 8},
+        "reason": "run gate test",
+    })
+    assert created.status_code == 200
+    response = client.post("/api/strategy/runs", json={
+        "combination_id": "run-gate.combo", "combination_version": 1,
+        "initial_cash": 100000, "actor": "api-test",
+    })
+    assert response.status_code == 400
+    assert "风控预审证据" in response.json()["error"]
+    assert repo.list_paper_run_instances("run-gate.combo") == []
 
