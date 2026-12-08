@@ -31,6 +31,7 @@ def test_default_macd_sell_policy_is_valid_and_serializable():
     {"stop_loss_pct": 2.01},
     {"trend_timeframe": "15m"},
     {"profit_protection": "guaranteed_profit"},
+    {"trailing_drawdown_pct": 5.1},
 ])
 def test_invalid_macd_sell_policy_is_rejected(payload):
     with pytest.raises(ValueError):
@@ -196,3 +197,25 @@ def test_macd_snapshot_uses_only_prefix_and_waits_for_enough_history():
     assert "历史数据不足" in result["reason"]
     # An out-of-range future row is never accessed by a valid earlier index.
     assert macd_exit_snapshot(frame, 5)["ready"] is False
+
+
+
+def test_session_restores_first_exit_state_after_partial_fill():
+    from stock_analysis.strategy_set_engine import Position, Session
+    from stock_analysis.strategy_set_presets import PRESETS
+
+    session = Session(PRESETS[0], 1, source="paper",
+                      sell_policy=MacdSellPolicy(profit_protection="trailing_after_first_exit"))
+    pos = Position(
+        code="123001", trade_id="trade-1", quantity=50, amount=6000,
+        entry_fee=1, macd_first_exit_done=True, macd_peak_after_first_exit=125.5,
+    )
+    record = session._position_record(pos)
+    assert record["macd_first_exit_done"] is True
+    assert record["macd_peak_after_first_exit"] == 125.5
+
+    restored = Session(PRESETS[0], 1, source="paper",
+                       sell_policy=MacdSellPolicy(profit_protection="trailing_after_first_exit"))
+    restored.restore(positions=[record])
+    assert restored.positions["123001"].macd_first_exit_done is True
+    assert restored.positions["123001"].macd_peak_after_first_exit == 125.5
