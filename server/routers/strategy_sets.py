@@ -323,7 +323,7 @@ def strategy_run_replay_kline(run_id: str, code: str = Query(), day: str = Query
         from stock_analysis.indicators import macd, kdj, rsi
         import re
         bond_code = str(code or "").strip()
-        if not re.fullmatch(r"\\d{6}", bond_code):
+        if not re.fullmatch(r"\d{6}", bond_code):
             return err("可转债代码必须为6位数字")
         target = pd.Timestamp(day).normalize()
         fills = [item for item in strategy_run_ledger.list_fills(run_id, limit=2000)
