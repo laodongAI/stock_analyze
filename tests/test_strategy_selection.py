@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 
 import pytest
+import pandas as pd
 
 from stock_analysis import strategy_repository as repo
 from stock_analysis import strategy_selection
@@ -158,3 +159,38 @@ def test_schema_migrates_existing_pool_run_table(memory_store):
         "PRAGMA table_info(strategy_combo_selection_run)"
     )}
     assert "excluded_count" in columns
+
+
+def test_forward_performance_uses_only_future_completed_daily_bars(monkeypatch):
+    frame = pd.DataFrame([
+        {"date": "2026-12-07", "close": 110, "high": 112, "low": 108, "volume": 1000},
+        {"date": "2026-12-08", "close": 111, "high": 114, "low": 109, "volume": 1200},
+        {"date": "2026-12-09", "close": 108, "high": 112, "low": 106, "volume": 900},
+        {"date": "2026-12-10", "close": 115, "high": 118, "low": 107, "volume": 1600},
+        {"date": "2026-12-11", "close": 116, "high": 119, "low": 113, "volume": 1500},
+        {"date": "2026-12-14", "close": 120, "high": 122, "low": 115, "volume": 1800},
+    ])
+    monkeypatch.setattr(strategy_selection.store, "load_daily", lambda asset, code: frame)
+    result = strategy_selection._forward_performance(
+        "123456", 100, "2026-12-07T09:45:00+08:00"
+    )
+    assert result["horizons"]["1d"]["state"] == "ready"
+    assert result["horizons"]["1d"]["close_return_pct"] == 11.0
+    assert result["horizons"]["3d"]["close_return_pct"] == 15.0
+    assert result["horizons"]["5d"]["close_return_pct"] == 20.0
+    assert result["horizons"]["5d"]["max_return_pct"] == 22.0
+    assert result["horizons"]["5d"]["min_return_pct"] == 6.0
+
+
+def test_forward_performance_marks_unfinished_horizons_pending(monkeypatch):
+    frame = pd.DataFrame([
+        {"date": "2026-12-08", "close": 101, "high": 103, "low": 99},
+        {"date": "2026-12-09", "close": 102, "high": 104, "low": 100},
+    ])
+    monkeypatch.setattr(strategy_selection.store, "load_daily", lambda asset, code: frame)
+    result = strategy_selection._forward_performance(
+        "123456", 100, "2026-12-07T09:45:00+08:00"
+    )
+    assert result["horizons"]["1d"]["state"] == "ready"
+    assert result["horizons"]["3d"]["state"] == "pending"
+    assert result["horizons"]["5d"]["state"] == "pending"
