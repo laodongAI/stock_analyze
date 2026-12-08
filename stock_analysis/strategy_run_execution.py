@@ -114,19 +114,26 @@ def audit_run_execution_state(run_id: str) -> dict[str, Any]:
         if abs((available + frozen) - expected_cash) > max(0.02, abs(expected_cash) * 1e-6):
             blockers.append(
                 f"现金余额与初始资金/成交现金流不一致（账面{available+frozen:.2f}，应为{expected_cash:.2f}）")
-        net_rows = conn.execute(
-            """SELECT code,SUM(CASE WHEN side='BUY' THEN quantity ELSE -quantity END)
-               FROM strategy_run_ledger_fill WHERE run_id=? GROUP BY code""", (run_id,)
+        position_rows = conn.execute(
+            """SELECT p.code,p.quantity,
+                      COALESCE(SUM(CASE WHEN f.side='BUY' THEN f.quantity
+                                        WHEN f.side='SELL' THEN -f.quantity ELSE 0 END),0)
+               FROM strategy_run_ledger_position p
+               LEFT JOIN strategy_run_ledger_fill f
+                 ON f.run_id=p.run_id AND f.code=p.code
+               WHERE p.run_id=? GROUP BY p.code,p.quantity""", (run_id,)
         ).fetchall()
-        for position_code, net_quantity in net_rows:
-            position = conn.execute(
-                "SELECT quantity FROM strategy_run_ledger_position WHERE run_id=? AND code=?",
-                (run_id, position_code)
-            ).fetchone()
-            actual_quantity = int(position[0]) if position else 0
-            if actual_quantity != int(net_quantity or 0):
+        for position_code, actual_quantity, net_quantity in position_rows:
+            if int(actual_quantity) != int(net_quantity or 0):
                 blockers.append(
-                    f"{position_code}持仓数量与累计买卖成交明细不一致（账面{actual_quantity}，应为{int(net_quantity or 0)}）")
+                    f"{position_code}持仓数量与累计买卖成交明细不一致（账面{int(actual_quantity)}，应为{int(net_quantity or 0)}）")
+        net_codes = conn.execute(
+            """SELECT DISTINCT code FROM strategy_run_ledger_fill WHERE run_id=?
+               AND code NOT IN (SELECT code FROM strategy_run_ledger_position WHERE run_id=?)""",
+            (run_id, run_id)
+        ).fetchall()
+        for (position_code,) in net_codes:
+            blockers.append(f"{position_code}存在成交明细但缺少持仓账本记录")
     return {"run_id": run_id, "ready": not blockers, "blockers": blockers,
             "available_cash": available, "frozen_cash": frozen,
             "expected_frozen_cash": round(expected_frozen, 2),
