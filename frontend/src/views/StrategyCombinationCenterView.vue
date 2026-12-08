@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   fetchDomainStrategyAssets, fetchCombinationOverview, createCombination,
-  createCombinationVersion, fetchCombinationVersions, transitionCombinationLifecycle,
+  createCombinationVersion, fetchCombinationVersions, transitionCombinationLifecycle, createDomainStrategyAsset,
   importLegacyStrategyAssets, runCombinationRiskReview, fetchStrategyLifecycleEvents,
   fetchStrategyLifecycleAudit, fetchStrategyEvidence,
   type DomainStrategyAsset, type StrategyPartKind, type StrategyCombinationVersion,
@@ -44,6 +44,28 @@ const selectionPool = ref<{ current: CombinationPoolSnapshot | null; history: Ar
 const selectionPoolBusy = ref(false);
 const selectionReview = ref<any>(null);
 const selectionReviewBusy = ref(false);
+const selectionEditorVisible = ref(false);
+const selectionSaving = ref(false);
+const selectionForm = reactive({
+  strategy_id: "", name: "", description: "", reason: "在组合中心创建选债策略版本",
+  timeframe: "15m", min_amount: 20000000, min_price: 90, max_price: 150,
+  max_premium: 30, min_history_days: 3, require_stock_linkage: true,
+  market_states: ["bull", "range"] as string[],
+  enabled_rules: ["opening_15m_strength","prior_2day_price_volume","macd_acceleration","kdj_bottom_turn","higher_high_higher_low","stock_bond_relative_strength","second_bottom_confirmation"] as string[],
+  weights: { amount: 0.2, relative_strength: 0.2, support: 0.15, momentum: 0.15, volume: 0.1, prior_2day: 0.1, structure: 0.1 },
+});
+const selectionRuleDefinitions = [
+  {key:"opening_15m_strength",label:"开盘15分钟强弱",desc:"识别高开走弱、先跌后站回开盘价等早盘结构"},
+  {key:"prior_2day_price_volume",label:"前两日K线与成交量",desc:"对比前两日量价结构和短线位置"},
+  {key:"macd_acceleration",label:"MACD加速",desc:"观察15分钟MACD柱体变化和加速度"},
+  {key:"kdj_bottom_turn",label:"KDJ底部拐头",desc:"识别低位J值拐头并结合量能确认"},
+  {key:"higher_high_higher_low",label:"高低点逐步抬高",desc:"确认波段结构改善，过滤下降趋势反抽"},
+  {key:"stock_bond_relative_strength",label:"正股转债联动",desc:"排除正股走弱而转债滞涨或逆向的标的"},
+  {key:"second_bottom_confirmation",label:"二次探底确认",desc:"结合量能、MACD/KDJ和支撑位识别二次探底"},
+  {key:"market_regime",label:"市场环境过滤",desc:"基于创业板指MACD与量能状态叠加风险提示"},
+];
+const selectionWeightTotal = computed(() => Object.values(selectionForm.weights).reduce((sum,value)=>sum+Number(value||0),0));
+
 const selectedSelectionAsset = computed(() => {
   const ref = selectedRefs.value.selection;
   return ref ? assets.value.find(a => a.kind === "selection" && a.strategy_id === ref.strategy_id && a.version === ref.version) || null : null;
@@ -136,6 +158,75 @@ async function refreshLifecycleDetail() {
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error));
   }
+}
+
+function openSelectionEditor() {
+  const current = selectedSelectionDefinition.value;
+  const filters = current.filters || {};
+  const factors = current.factors || {};
+  Object.assign(selectionForm, {
+    strategy_id: selectedRefs.value.selection?.strategy_id || `selection_${Date.now().toString(36)}`,
+    name: selectedSelectionAsset.value?.name || "",
+    description: selectedSelectionAsset.value?.description || "",
+    reason: selectedRefs.value.selection ? "基于当前组合绑定的选债策略创建新版本" : "在组合中心创建选债策略",
+    timeframe: current.timeframe || "15m",
+    min_amount: Number(filters.min_amount ?? 20000000), min_price: Number(filters.min_price ?? 90),
+    max_price: Number(filters.max_price ?? 150), max_premium: Number(filters.max_premium ?? 30),
+    min_history_days: Number(filters.min_history_days ?? 3), require_stock_linkage: filters.require_stock_linkage !== false,
+    market_states: [...(current.market_states || ["bull","range"])],
+    enabled_rules: selectionRuleDefinitions.filter(rule => factors[rule.key] !== false).map(rule=>rule.key),
+    weights: {amount:0.2,relative_strength:0.2,support:0.15,momentum:0.15,volume:0.1,prior_2day:0.1,structure:0.1,...(current.ranking?.weights || {})},
+  });
+  selectionEditorVisible.value = true;
+}
+async function saveSelectionStrategyAndBind() {
+  if (!selectionForm.name.trim()) return ElMessage.warning("请填写选债策略名称");
+  if (selectionForm.min_price >= selectionForm.max_price) return ElMessage.warning("最低价格必须小于最高价格");
+  if (!selectionForm.market_states.length) return ElMessage.warning("至少选择一种允许的市场状态");
+  if (Math.abs(selectionWeightTotal.value-1)>0.0001) return ElMessage.warning("因子权重合计必须等于100%");
+  if (!selectedVersion.value || !selectedCombo.value) return ElMessage.warning("请先选择一个已保存的组合版本");
+  selectionSaving.value = true;
+  try {
+    const definition = {
+      timeframe: selectionForm.timeframe, target_count: 10,
+      universe:{market:"convertible_bonds",scope:"active_bond_pool"},
+      filters:{min_amount:selectionForm.min_amount,min_price:selectionForm.min_price,max_price:selectionForm.max_price,
+        max_premium:selectionForm.max_premium,min_history_days:selectionForm.min_history_days,
+        require_stock_linkage:selectionForm.require_stock_linkage},
+      factors:Object.fromEntries(selectionRuleDefinitions.map(rule=>[rule.key,selectionForm.enabled_rules.includes(rule.key)])),
+      market_states:[...selectionForm.market_states],
+      ranking:{weights:{...selectionForm.weights},score_mode:"weighted_evidence",explain_each_factor:true},
+      exclusions:["stock_rebound_bond_lag","stale_quote","insufficient_liquidity","abnormal_premium"],
+      source:"strategy_combination_center",
+    };
+    const asset = await createDomainStrategyAsset({
+      strategy_id:selectionForm.strategy_id,kind:"selection",name:selectionForm.name.trim(),
+      description:selectionForm.description.trim(),definition,parameters:definition.filters,
+      actor:"operator",reason:selectionForm.reason.trim(),
+    });
+    const refs = {...selectedRefs.value,selection:{strategy_id:asset.strategy_id,version:asset.version}};
+    const account = {...selectedAccount.value};
+    const next = await createCombinationVersion(selectedId.value,{
+      name:selectedCombo.value.name,description:selectedCombo.value.description || "",
+      refs:refs as any,
+      account:{
+        initial_cash:Number(account.initial_cash || 1000000),
+        max_single_position_pct:Number(account.max_single_position_pct || 15),
+        max_total_exposure_pct:Number(account.max_total_exposure_pct || 60),
+        max_trade_loss_pct:Number(account.max_trade_loss_pct || 2),
+        max_drawdown_pct:Number(account.max_drawdown_pct || 8),
+      },
+      actor:"operator",reason:"更新组合绑定的选债策略版本："+selectionForm.reason.trim(),
+      parent_version:selectedVersion.value.version,
+    });
+    selectionEditorVisible.value=false;
+    activeVersion.value=next.version;
+    await loadAll();
+    await loadVersions(selectedId.value);
+    await loadSelectionPool();
+    ElMessage.success(`选债策略 v${asset.version} 已保存，并生成组合 v${next.version} 固定绑定`);
+  } catch(error){ElMessage.error(error instanceof Error?error.message:String(error));}
+  finally{selectionSaving.value=false;}
 }
 async function loadSelectionPool() {
   if (!selectedId.value || !activeVersion.value) { selectionPool.value = { current: null, history: [], changes: [] }; return; }
@@ -355,6 +446,7 @@ onMounted(() => { void loadAll(); });
             <div class="selection-panel-head">
               <div><h4>组合选债池</h4><p class="muted">当前组合版本绑定的选债策略、规则和独立快照；结果只属于 {{ selectedId }} · v{{ selectedVersion.version }}</p></div>
               <div class="selection-panel-actions">
+                <el-button size="small" @click="openSelectionEditor">{{ selectedRefs.selection ? "编辑选债规则并生成新版本" : "创建并绑定选债策略" }}</el-button>
                 <el-tag v-if="selectionPool.current" :type="selectionPool.current.selected_count===10 ? 'success' : 'warning'">入选 {{ selectionPool.current.selected_count }}/10</el-tag>
                 <el-button size="small" @click="loadSelectionPool">刷新快照</el-button>
                 <el-button size="small" type="primary" :loading="selectionPoolBusy" :disabled="!selectedRefs.selection" @click="runSelectionPool">按当前版本运行选债</el-button>
@@ -529,11 +621,63 @@ onMounted(() => { void loadAll(); });
         <el-form-item label="修改原因"><el-input v-model="form.reason" maxlength="240"/></el-form-item>
       </el-form>
       <template #footer><el-button @click="editorVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveCombination">保存并生成不可变版本</el-button></template>
+
+    <el-dialog v-model="selectionEditorVisible" title="选债策略规则与版本" width="min(920px,94vw)" top="3vh" destroy-on-close>
+      <el-alert type="info" :closable="false" title="保存会创建不可变选债策略版本，并自动创建一个新的组合版本绑定它；旧组合版本和旧选债快照不会被覆盖。" />
+      <el-form label-position="top" class="selection-editor-form">
+        <div class="form-grid">
+          <el-form-item label="策略ID"><el-input v-model="selectionForm.strategy_id" :disabled="!!selectedRefs.selection"/></el-form-item>
+          <el-form-item label="策略名称"><el-input v-model="selectionForm.name" maxlength="80"/></el-form-item>
+        </div>
+        <el-form-item label="策略说明"><el-input v-model="selectionForm.description" type="textarea" :rows="2"/></el-form-item>
+        <div class="form-grid three">
+          <el-form-item label="计算周期"><el-select v-model="selectionForm.timeframe"><el-option label="5分钟" value="5m"/><el-option label="15分钟" value="15m"/><el-option label="30分钟" value="30m"/></el-select></el-form-item>
+          <el-form-item label="最低成交额"><el-input-number v-model="selectionForm.min_amount" :min="0" :step="5000000"/></el-form-item>
+          <el-form-item label="最低价格"><el-input-number v-model="selectionForm.min_price" :min="1" :precision="2"/></el-form-item>
+          <el-form-item label="最高价格"><el-input-number v-model="selectionForm.max_price" :min="1" :precision="2"/></el-form-item>
+          <el-form-item label="最高溢价率(%)"><el-input-number v-model="selectionForm.max_premium" :min="0" :max="200" :precision="1"/></el-form-item>
+          <el-form-item label="最少历史天数"><el-input-number v-model="selectionForm.min_history_days" :min="1" :max="60"/></el-form-item>
+        </div>
+        <el-form-item label="市场状态准入"><el-checkbox-group v-model="selectionForm.market_states">
+          <el-checkbox label="bull">上涨</el-checkbox><el-checkbox label="range">震荡</el-checkbox>
+          <el-checkbox label="bear">下跌</el-checkbox><el-checkbox label="high_risk">高风险</el-checkbox>
+        </el-checkbox-group></el-form-item>
+        <el-form-item label="正股联动过滤"><el-switch v-model="selectionForm.require_stock_linkage"/><span class="muted">排除正股走弱、转债滞涨或股债明显背离的标的</span></el-form-item>
+        <el-divider content-position="left">选债因子</el-divider>
+        <div class="selection-factor-grid">
+          <div v-for="rule in selectionRuleDefinitions" :key="rule.key" class="selection-factor">
+            <el-checkbox :label="rule.key" v-model="selectionForm.enabled_rules">{{ rule.label }}</el-checkbox>
+            <p>{{ rule.desc }}</p>
+          </div>
+        </div>
+        <el-divider content-position="left">综合评分权重（合计100%）</el-divider>
+        <div class="form-grid three">
+          <el-form-item label="流动性"><el-input-number v-model="selectionForm.weights.amount" :min="0" :max="1" :step="0.05" :precision="2"/></el-form-item>
+          <el-form-item label="相对强度"><el-input-number v-model="selectionForm.weights.relative_strength" :min="0" :max="1" :step="0.05" :precision="2"/></el-form-item>
+          <el-form-item label="支撑质量"><el-input-number v-model="selectionForm.weights.support" :min="0" :max="1" :step="0.05" :precision="2"/></el-form-item>
+          <el-form-item label="动量"><el-input-number v-model="selectionForm.weights.momentum" :min="0" :max="1" :step="0.05" :precision="2"/></el-form-item>
+          <el-form-item label="量能"><el-input-number v-model="selectionForm.weights.volume" :min="0" :max="1" :step="0.05" :precision="2"/></el-form-item>
+          <el-form-item label="前两日量价"><el-input-number v-model="selectionForm.weights.prior_2day" :min="0" :max="1" :step="0.05" :precision="2"/></el-form-item>
+          <el-form-item label="结构"><el-input-number v-model="selectionForm.weights.structure" :min="0" :max="1" :step="0.05" :precision="2"/></el-form-item>
+        </div>
+        <div class="selection-weight-total" :class="{invalid:Math.abs(selectionWeightTotal-1)>0.0001}">当前权重合计：{{ (selectionWeightTotal*100).toFixed(1) }}%</div>
+        <el-form-item label="版本修改原因"><el-input v-model="selectionForm.reason" maxlength="240"/></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="selectionEditorVisible=false">取消</el-button>
+        <el-button type="primary" :loading="selectionSaving" :disabled="Math.abs(selectionWeightTotal-1)>0.0001" @click="saveSelectionStrategyAndBind">保存策略并更新组合版本</el-button></template>
+    </el-dialog>
     </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.selection-factor-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.selection-factor{padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:6px}
+.selection-factor p{margin:6px 0 0 24px;color:var(--el-text-color-secondary);font-size:12px}
+.selection-weight-total{padding:8px 12px;margin-bottom:12px;border-radius:6px;background:var(--el-fill-color-light);font-weight:600}
+.selection-weight-total.invalid{color:var(--el-color-danger)}
+.selection-editor-form .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.selection-editor-form .form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .selection-panel{margin:18px 0 24px;padding:16px;border:1px solid var(--el-border-color);border-radius:8px;background:var(--el-bg-color)}
 .selection-panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.selection-panel-head h4{margin:0 0 5px}
 .selection-panel-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
