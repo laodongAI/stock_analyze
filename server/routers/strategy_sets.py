@@ -205,6 +205,21 @@ def strategy_run_market(run_id: str):
         return err("组合运行实例行情读取失败", 500)
 
 
+@bp.get("/api/strategy/runs/{run_id}/market/30m")
+def strategy_run_market_30m(run_id: str):
+    """读取固定10只标的的严格完整30分钟Bar；不完整Bar不进入信号判断。"""
+    try:
+        from stock_analysis import strategy_run_bars
+        return {"ok": True, **strategy_run_bars.get_run_30m(run_id)}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("组合运行实例30分钟K线读取失败")
+        return err("组合运行实例30分钟K线读取失败", 500)
+
+
 @bp.get("/api/strategy/runs/{run_id}/ledger")
 def strategy_run_ledger_detail(run_id: str):
     """读取run_id独立模拟账户、持仓、委托和成交概览。"""
