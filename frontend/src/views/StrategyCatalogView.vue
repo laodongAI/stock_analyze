@@ -34,6 +34,7 @@ const sellFirstExitRatio = ref(0.5);
 const sellStopLossPct = ref(2);
 const sellKdjConfirm = ref(false);
 const sellProfitProtection = ref<MacdSellPolicy["profit_protection"]>("break_even_after_first_exit");
+const sellTrailingDrawdownPct = ref(1);
 const sellTrendConfirm = ref<MacdSellPolicy["remaining_exit_confirmation"]>("higher_tf_dead_cross");
 let requestSequence = 0;
 let historySequence = 0;
@@ -140,6 +141,7 @@ async function createSellPolicyVersion() {
       remaining_exit_confirmation: sellTrendConfirm.value, kdj_overbought_j: 80,
       use_kdj_confirmation: sellKdjConfirm.value, stop_loss_pct: sellStopLossPct.value,
       profit_protection: sellProfitProtection.value,
+      trailing_drawdown_pct: sellTrailingDrawdownPct.value,
     };
     await createMacdSellPolicyVersion({
       strategy_id: sellPolicyId.value.trim(), name: sellPolicyName.value.trim(),
@@ -257,6 +259,9 @@ function notifyReadOnly() { ElMessage.info("当前策略目录为只读视图，
             <el-option label="移动止盈" value="trailing_after_first_exit" />
             <el-option label="不启用" value="none" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="移动止盈回撤（%）">
+          <el-input-number v-model="sellTrailingDrawdownPct" :min="0.1" :max="5" :step="0.1" :disabled="sellProfitProtection !== 'trailing_after_first_exit'" />
         </el-form-item>
         <el-checkbox v-model="sellKdjConfirm">首次退出同时要求KDJ J值处于超买区</el-checkbox>
         <el-button type="primary" :loading="sellPolicySaving" @click="createSellPolicyVersion" :disabled="!sellPolicyId">保存为新策略版本</el-button>
