@@ -378,9 +378,9 @@ def get_combination_selection_pool(combination_id: str, version: int | None = No
     if runs:
         row = runs[0]
         items = conn.execute(
-            """SELECT code,name,rank_order,score,score_parts_json,reasons_json,snapshot_json
-               FROM strategy_combo_selection_item WHERE run_id=? AND selected=1
-               ORDER BY rank_order""", (row[0],),
+            """SELECT code,name,rank_order,selected,score,score_parts_json,reasons_json,snapshot_json
+               FROM strategy_combo_selection_item WHERE run_id=?
+               ORDER BY selected DESC,rank_order""", (row[0],),
         ).fetchall()
         current = {
             "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
@@ -389,10 +389,21 @@ def get_combination_selection_pool(combination_id: str, version: int | None = No
             "candidate_count": int(row[8]), "excluded_count": int(row[9]),
             "selected_count": int(row[10]), "state": row[11], "reason": row[12], "created_at": row[13],
             "items": [{
-                "code": item[0], "name": item[1], "rank": int(item[2]), "score": float(item[3]),
-                "score_parts": json.loads(item[4] or "{}"), "reasons": json.loads(item[5] or "[]"),
-                "snapshot": json.loads(item[6] or "{}"),
+                "code": item[0], "name": item[1], "rank": int(item[2]),
+                "selected": bool(item[3]), "status": "selected" if bool(item[3]) else "excluded",
+                "score": float(item[4]), "score_parts": json.loads(item[5] or "{}"),
+                "reasons": json.loads(item[6] or "[]"), "snapshot": json.loads(item[7] or "{}"),
             } for item in items],
+            "selected_items": [{
+                "code": item[0], "name": item[1], "rank": int(item[2]), "score": float(item[4]),
+                "score_parts": json.loads(item[5] or "{}"), "reasons": json.loads(item[6] or "[]"),
+                "snapshot": json.loads(item[7] or "{}"),
+            } for item in items if bool(item[3])],
+            "excluded_items": [{
+                "code": item[0], "name": item[1], "rank": int(item[2]), "score": float(item[4]),
+                "score_parts": json.loads(item[5] or "{}"), "reasons": json.loads(item[6] or "[]"),
+                "snapshot": json.loads(item[7] or "{}"),
+            } for item in items if not bool(item[3])],
         }
     change_rows = conn.execute(
         """SELECT change_id,from_run_id,to_run_id,code,change_type,previous_rank,new_rank,reason,created_at
