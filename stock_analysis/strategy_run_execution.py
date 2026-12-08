@@ -284,7 +284,7 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                 pending_notional = 0.0
                 for pending_row in pending_rows:
                     try:
-                        pending_notional += float(json.loads(pending_row[0] or "{}").get("target_notional") or 0)
+                        pending_notional += float(json.loads(pending_row[0] or "{}").get("target_notional") or 0) * (1 + policy["fee_rate"])
                     except (TypeError, ValueError, json.JSONDecodeError):
                         reasons.append("存在无法核算金额的未完成买入委托")
                 exposure += pending_notional
@@ -297,7 +297,7 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                     risk_notional = equity * policy["max_trade_loss_pct"] / policy["stop_loss_pct"]
                     notional = min(max_notional, risk_notional, effective_cash)
                     lot = int(policy["lot_size"])
-                    quantity = int(notional / quote["price"] / lot) * lot
+                    quantity = int(notional / (quote["price"] * (1 + policy["fee_rate"])) / lot) * lot
                     notional = quantity * quote["price"]
                     if quantity <= 0:
                         reasons.append("可用资金/风险预算不足一个交易单位")
