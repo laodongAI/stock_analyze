@@ -138,7 +138,7 @@ def test_combination_pool_rejects_missing_or_wrong_selection_reference(memory_st
 def test_weighted_score_respects_individual_rule_toggles():
     item = {"score_parts": {
         "liquidity": 12, "opening_15m_strength": 10, "stock_strength": 10, "stock_linkage_15m": 4,
-        "kdj_15m": 10, "second_bottom_15m": 10, "bond_momentum": 8,
+        "kdj_15m": 10, "second_bottom_15m": 4, "bond_momentum": 8,
         "rebound": 10, "macd_acceleration_15m": 10, "macd_5m": 6,
         "volume": 10, "prior_2day_price_volume": 10,
         "higher_high_higher_low": 10,
