@@ -621,6 +621,7 @@ onMounted(() => { void loadAll(); });
         <el-form-item label="修改原因"><el-input v-model="form.reason" maxlength="240"/></el-form-item>
       </el-form>
       <template #footer><el-button @click="editorVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveCombination">保存并生成不可变版本</el-button></template>
+    </el-dialog>
 
     <el-dialog v-model="selectionEditorVisible" title="选债策略规则与版本" width="min(920px,94vw)" top="3vh" destroy-on-close>
       <el-alert type="info" :closable="false" title="保存会创建不可变选债策略版本，并自动创建一个新的组合版本绑定它；旧组合版本和旧选债快照不会被覆盖。" />
@@ -665,7 +666,6 @@ onMounted(() => { void loadAll(); });
       </el-form>
       <template #footer><el-button @click="selectionEditorVisible=false">取消</el-button>
         <el-button type="primary" :loading="selectionSaving" :disabled="Math.abs(selectionWeightTotal-1)>0.0001" @click="saveSelectionStrategyAndBind">保存策略并更新组合版本</el-button></template>
-    </el-dialog>
     </el-dialog>
   </div>
 </template>
