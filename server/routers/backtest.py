@@ -2676,8 +2676,11 @@ def backtest_macd_crossover(body: dict = Body(...)):
             end_at += pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
         if start_at is not None and end_at is not None and start_at > end_at:
             return err("回测开始时间不能晚于结束时间")
-        # Keyset分页读取最近窗口，限制最大5000根，避免回测接口全表读取。
-        frame = store.load_minute_page("bond", code, period, limit=5000)
+        # Keyset分页读取截止 end 的最近窗口，限制最大5000根，避免全表读取。
+        # 指定历史结束日时，before 让查询从该历史时点向前取数，而不是误取当前最新窗口。
+        before = str(end_at) if end_at is not None else None
+        frame = store.load_minute_page("bond", code, period, before=before,
+                                       limit=5000, inclusive=end_at is not None)
         if frame is None or frame.empty:
             return err(f"本地没有该转债{period}分钟线，请先完成行情数据同步")
         if start_at is not None:
