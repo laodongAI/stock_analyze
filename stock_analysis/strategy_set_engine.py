@@ -426,7 +426,10 @@ class Session:
             pos.exit_fee += fee
             pos.exit_amount += price * quantity
             pos.exit_quantity += quantity
-            if order.detail.get("macd_exit_stage") == "first_partial":
+            if (order.detail.get("macd_exit_stage") == "first_partial"
+                    and order.filled + quantity >= order.quantity):
+                # Only advance after the complete target tranche has filled. If it
+                # expires partially filled, the bearish signal remains armed.
                 pos.macd_first_exit_done = True
                 pos.macd_peak_after_first_exit = max(pos.macd_peak_after_first_exit, price)
             self.cash += price * quantity - fee
