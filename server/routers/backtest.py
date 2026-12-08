@@ -2713,6 +2713,56 @@ def backtest_macd_crossover(body: dict = Body(...)):
         log.exception("多周期MACD卖飞归因回测失败")
         return err(f"多周期MACD卖飞归因回测失败：{exc}")
 
+
+@bp.post("/api/strategy/combinations/{combination_id}/versions/with-part")
+def create_combination_version_with_part(combination_id: str, body: dict = Body(...)):
+    """原子创建买入/卖出/风控策略版本，并创建绑定该版本的新组合版本。"""
+    from stock_analysis import strategy_repository
+    from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
+    try:
+        part = str(body.get("part") or "").strip()
+        kinds = {"buy": StrategyKind.BUY, "sell": StrategyKind.SELL, "risk": StrategyKind.RISK}
+        if part not in kinds:
+            return err("part仅支持buy/sell/risk")
+        asset = body.get("strategy") or {}
+        if not isinstance(asset, dict):
+            return err("strategy必须是对象")
+        strategy_id = str(asset.get("strategy_id") or "").strip()
+        name = str(asset.get("name") or "").strip()
+        definition = asset.get("definition") or {}
+        parameters = asset.get("parameters") or {}
+        if not strategy_id or not name or len(name) > 80:
+            return err("策略ID和名称不能为空，名称不能超过80个字符")
+        if not isinstance(definition, dict) or not isinstance(parameters, dict):
+            return err("策略definition和parameters必须是对象")
+        expected_parent = int(asset.get("expected_parent_version") or 0)
+        version = StrategyVersion(
+            strategy_id=strategy_id, version=expected_parent + 1, kind=kinds[part],
+            lifecycle=StrategyLifecycle.DRAFT, definition=definition,
+            parameters=parameters, parent_version=expected_parent or None,
+        )
+        saved = strategy_repository.create_strategy_part_and_combination_version_atomic(
+            strategy_version=version, part=part, strategy_name=name,
+            strategy_description=str(asset.get("description") or ""),
+            combination_id=combination_id,
+            combination_name=str(body.get("name") or "").strip(),
+            combination_description=str(body.get("description") or ""),
+            refs=body.get("refs") or {}, account=body.get("account") or {},
+            execution=body.get("execution") or {},
+            expected_strategy_parent=expected_parent,
+            expected_combination_parent=int(body.get("parent_version") or 0),
+            actor=str(body.get("actor") or "operator"),
+            reason=str(body.get("reason") or "更新组合策略"),
+        )
+        return {"ok": True, "strategy": saved["strategy"], "combination": saved["combination"],
+                "transactional": True}
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("原子保存策略资产与组合版本失败")
+        return err("原子保存策略资产与组合版本失败，事务已回滚", 500)
+
+
 @bp.post("/api/strategy/combinations/{combination_id}/versions/with-selection")
 def create_combination_version_with_selection(combination_id: str, body: dict = Body(...)):
     """原子创建选债策略版本并将其绑定到新的组合版本；任一步失败均整体回滚。"""
