@@ -394,7 +394,19 @@ def get_combination_selection_pool(combination_id: str, version: int | None = No
                 "snapshot": json.loads(item[6] or "{}"),
             } for item in items],
         }
-    return {"current": current, "history": history}
+    change_rows = conn.execute(
+        """SELECT change_id,from_run_id,to_run_id,code,change_type,previous_rank,new_rank,reason,created_at
+           FROM strategy_combo_selection_change
+           WHERE combination_id=? AND (? IS NULL OR combination_version=?)
+           ORDER BY created_at DESC,change_id DESC LIMIT 200""",
+        (combination_id, version, version),
+    ).fetchall()
+    changes = [{
+        "change_id": int(row[0]), "from_run_id": row[1], "to_run_id": row[2],
+        "code": row[3], "change_type": row[4], "previous_rank": row[5],
+        "new_rank": row[6], "reason": row[7], "created_at": row[8],
+    } for row in change_rows]
+    return {"current": current, "history": history, "changes": changes}
 
 
 def _forward_performance_from_frame(daily, base_price: float, as_of: str) -> dict[str, Any]:
