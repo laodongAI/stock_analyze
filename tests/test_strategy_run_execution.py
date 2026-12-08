@@ -140,3 +140,39 @@ def test_cancel_or_expiry_releases_only_unfilled_buy_reservation(monkeypatch):
     assert released == 600
     assert account == (94600.0, 0.0)
     conn.close()
+
+
+
+def test_partial_buy_fill_consumes_frozen_cash_and_cancel_releases_remainder(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    strategy_run_ledger.ensure_schema()
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_account
+           (run_id,initial_cash,available_cash,frozen_cash,realized_pnl,peak_equity,
+            max_drawdown_pct,updated_at)
+           VALUES('run-x',100000,90000,10000,0,100000,8,'')""")
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES('run-x','order-x','110001','BUY','pending',100,0,'2026-12-08 10:05:00','',
+                  '{"reserved_cash":10000}')""")
+    conn.commit()
+    result = strategy_run_ledger.record_fill("run-x", {
+        "fill_id": "fill-x", "order_id": "order-x", "code": "110001",
+        "side": "BUY", "quantity": 50, "price": 100, "fee": 25,
+        "bar_end": "2026-12-08 10:10:00",
+    })
+    assert result["order_status"] == "partially_filled"
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id='run-x'"
+    ).fetchone()
+    assert account == (89975.0, 5000.0)
+
+    cancelled = execution.cancel_order("run-x", "order-x", "test_cancel")
+    assert cancelled["status"] == "cancelled"
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id='run-x'"
+    ).fetchone()
+    assert account == (94975.0, 0.0)
+    conn.close()
