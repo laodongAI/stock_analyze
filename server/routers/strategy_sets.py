@@ -121,6 +121,58 @@ def strategy_sets_events(source: str | None = Query(default=None),
         return err("策略集事件读取失败，详情见服务端日志", 500)
 
 
+@bp.get("/api/strategy/sets/sell-policies")
+def strategy_sell_policies():
+    """列出已保存的版本化卖出策略；不代表已接入模拟执行。"""
+    try:
+        from stock_analysis import strategy_repository
+        rows = [row for row in strategy_repository.list_latest_definitions()
+                if row.get("kind") == "sell"]
+        return {"ok": True, "items": rows}
+    except Exception:
+        log.exception("卖出策略版本列表读取失败")
+        return err("卖出策略版本列表读取失败", 500)
+
+
+@bp.post("/api/strategy/sets/sell-policies")
+def strategy_sell_policy_create(body: dict = Body(...)):
+    """创建不可变MACD卖出策略版本，初始状态为draft。"""
+    try:
+        from stock_analysis import strategy_repository, strategy_sell_policy
+        from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
+
+        strategy_id = str(body.get("strategy_id") or "").strip()
+        name = str(body.get("name") or "").strip()
+        if not strategy_id or not name:
+            return err("strategy_id和name不能为空")
+        policy = strategy_sell_policy.MacdSellPolicy.from_dict(body.get("macd_exit_policy"))
+        latest = strategy_repository.get_version(strategy_id)
+        next_version = int(latest["version"]) + 1 if latest else 1
+        version = StrategyVersion(
+            strategy_id=strategy_id,
+            version=next_version,
+            kind=StrategyKind.SELL,
+            lifecycle=StrategyLifecycle.DRAFT,
+            definition={
+                "policy_schema": "macd_sell_policy_v1",
+                "macd_exit_policy": policy.to_dict(),
+            },
+            parameters={},
+            parent_version=int(latest["version"]) if latest else None,
+        )
+        created = strategy_repository.create_version(
+            version, name, str(body.get("description") or ""),
+            actor=str(body.get("actor") or "operator"),
+            reason=str(body.get("reason") or "创建MACD卖出策略版本"),
+        )
+        return {"ok": True, "item": created, "execution_enabled": False}
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("MACD卖出策略版本创建失败")
+        return err("MACD卖出策略版本创建失败", 500)
+
+
 @bp.post("/api/strategy/sets/engine/start")
 def strategy_sets_engine_start():
     try:
