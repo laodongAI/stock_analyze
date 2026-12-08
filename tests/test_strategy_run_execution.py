@@ -176,3 +176,71 @@ def test_partial_buy_fill_consumes_frozen_cash_and_cancel_releases_remainder(mon
     ).fetchone()
     assert account == (94975.0, 0.0)
     conn.close()
+
+
+
+def test_bar_market_blockers_rejects_one_price_and_limit_locked_bars():
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT,close REAL)")
+    conn.execute("CREATE TABLE bond_profile(code TEXT,listing_date TEXT)")
+    conn.execute("INSERT INTO daily_bar VALUES('bond','110001','2026-12-07',100)")
+    conn.execute("INSERT INTO bond_profile VALUES('110001','2020-01-01')")
+    policy = {"daily_price_limit_pct": 20, "max_bar_range_pct": 20}
+    locked = execution._bar_market_blockers(
+        conn, "110001", "2026-12-08 10:05:00",
+        120, 120, 120, 120, policy)
+    assert any("单一价格" in reason for reason in locked)
+    assert any("涨跌停" in reason for reason in locked)
+    conn.close()
+
+
+def test_bar_market_blockers_fails_closed_without_previous_close():
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT,close REAL)")
+    conn.execute("CREATE TABLE bond_profile(code TEXT,listing_date TEXT)")
+    reasons = execution._bar_market_blockers(
+        conn, "110001", "2026-12-08 10:05:00",
+        100, 101, 99, 100, {"daily_price_limit_pct": 20, "max_bar_range_pct": 20})
+    assert any("前一交易日收盘价" in reason for reason in reasons)
+    conn.close()
+
+
+def test_atomic_buy_fill_risk_recheck_rejects_drawdown_and_rolls_back(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    strategy_run_ledger.ensure_schema()
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_account
+           (run_id,initial_cash,available_cash,frozen_cash,realized_pnl,peak_equity,
+            max_drawdown_pct,updated_at)
+           VALUES('run-risk',100000,90000,10000,0,100000,8,'')""")
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES('run-risk','order-risk','110001','BUY','pending',100,0,'2026-12-08 10:05:00','',
+                  '{"reserved_cash":10000}')""")
+    conn.commit()
+    try:
+        strategy_run_ledger.record_fill("run-risk", {
+            "fill_id": "fill-risk", "order_id": "order-risk", "code": "110001",
+            "side": "BUY", "quantity": 10, "price": 100, "fee": 5,
+            "bar_end": "2026-12-08 10:10:00",
+            "_risk_context": {
+                "policy": {"max_single_position_pct": 20, "max_total_exposure_pct": 60,
+                           "max_trade_loss_pct": 2, "max_drawdown_pct": 8,
+                           "max_quote_age_seconds": 90},
+                "stop_loss_pct": 1.2, "position_prices": {},
+                "quote_age_seconds": 1,
+            },
+        })
+        assert False, "max drawdown breach should reject the fill"
+    except ValueError as exc:
+        assert "成交前风险复评拒绝买入" in str(exc)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM strategy_run_ledger_fill WHERE run_id='run-risk'"
+    ).fetchone()[0] == 0
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id='run-risk'"
+    ).fetchone()
+    assert account == (90000.0, 10000.0)
+    conn.close()
