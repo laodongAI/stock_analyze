@@ -237,6 +237,174 @@ def create_version(version: StrategyVersion, name: str, description: str = "",
     return get_version(strategy_id, version.version)
 
 
+
+def create_selection_and_combination_version_atomic(
+    selection_version: StrategyVersion, selection_name: str, selection_description: str,
+    combination_id: str, combination_name: str, combination_description: str,
+    refs: Mapping[str, Mapping[str, Any]], account: Mapping[str, Any],
+    execution: Mapping[str, Any] | None, expected_selection_parent: int,
+    expected_combination_parent: int, actor: str = "operator",
+    reason: str = "更新组合选债策略",
+) -> dict[str, Any]:
+    """Create a selection version and its binding combination version in one SQLite transaction."""
+    ensure_schema()
+    if selection_version.kind is not StrategyKind.SELECTION:
+        raise ValueError("原子保存只允许创建selection策略版本")
+    selection_id = _validate_id(selection_version.strategy_id)
+    combination_id = _validate_id(combination_id)
+    if not str(selection_name).strip() or not str(combination_name).strip():
+        raise ValueError("策略名称不能为空")
+    if not str(actor).strip() or not str(reason).strip():
+        raise ValueError("actor和reason不能为空")
+    if not isinstance(refs, Mapping):
+        raise ValueError("组合策略引用格式错误")
+    normalized: dict[str, dict[str, Any]] = {}
+    for kind in ("selection", "buy", "sell", "risk"):
+        item = refs.get(kind)
+        if not isinstance(item, Mapping):
+            raise ValueError(f"组合缺少{kind}策略引用")
+        normalized_id = _validate_id(item.get("strategy_id", ""))
+        try:
+            normalized_version = int(item.get("version"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{kind}策略必须指定明确版本") from exc
+        if normalized_version < 1:
+            raise ValueError(f"{kind}策略版本必须大于0")
+        normalized[kind] = {"strategy_id": normalized_id, "version": normalized_version}
+    if normalized["selection"]["strategy_id"] != selection_id:
+        raise ValueError("组合选债引用必须与本次创建的选债策略ID一致")
+    cash = float(account.get("initial_cash", 100000))
+    single = float(account.get("max_single_position_pct", 15))
+    exposure = float(account.get("max_total_exposure_pct", 60))
+    trade_loss = float(account.get("max_trade_loss_pct", 2))
+    drawdown = float(account.get("max_drawdown_pct", 8))
+    if not 1000 <= cash <= 100_000_000:
+        raise ValueError("初始资金必须在1000到1亿元之间")
+    if not 0 < single <= 100 or not 0 < exposure <= 100:
+        raise ValueError("仓位比例必须在0到100之间")
+    if not 0 < trade_loss <= 2:
+        raise ValueError("单笔风险上限必须大于0且不超过2%")
+    if not 0 < drawdown <= 30:
+        raise ValueError("组合回撤上限必须在0到30%之间")
+    definition = {
+        "selection_strategy_id": normalized["selection"]["strategy_id"],
+        "selection_version": normalized["selection"]["version"],
+        "buy_strategy_id": normalized["buy"]["strategy_id"],
+        "buy_version": normalized["buy"]["version"],
+        "sell_strategy_id": normalized["sell"]["strategy_id"],
+        "sell_version": normalized["sell"]["version"],
+        "risk_strategy_id": normalized["risk"]["strategy_id"],
+        "risk_version": normalized["risk"]["version"],
+        "refs": normalized,
+        "account": {"initial_cash": cash, "max_single_position_pct": single,
+                    "max_total_exposure_pct": exposure, "max_trade_loss_pct": trade_loss,
+                    "max_drawdown_pct": drawdown},
+        "execution": dict(execution or {}),
+    }
+    combo_latest = int(expected_combination_parent)
+    if combo_latest < 1:
+        raise ValueError("组合父版本必须大于0")
+    combo_version = StrategyVersion(
+        strategy_id=combination_id, version=combo_latest + 1,
+        kind=StrategyKind.COMBINATION, lifecycle=StrategyLifecycle.DRAFT,
+        definition=definition, parameters={}, parent_version=combo_latest,
+    )
+    now = datetime.now().isoformat(timespec="seconds")
+    conn = _connection()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        combo_row = conn.execute(
+            "SELECT kind FROM strategy_definition WHERE strategy_id=?", (combination_id,)
+        ).fetchone()
+        if not combo_row or combo_row[0] != StrategyKind.COMBINATION.value:
+            raise ValueError("组合不存在或类型错误")
+        combo_current = int(conn.execute(
+            "SELECT COALESCE(MAX(version),0) FROM strategy_definition_version WHERE strategy_id=?",
+            (combination_id,),
+        ).fetchone()[0])
+        if combo_current != combo_latest:
+            raise ValueError(f"组合版本已变化：期望父版本{combo_latest}，当前最新版本{combo_current}")
+        selection_row = conn.execute(
+            "SELECT kind FROM strategy_definition WHERE strategy_id=?", (selection_id,)
+        ).fetchone()
+        if selection_row and selection_row[0] != StrategyKind.SELECTION.value:
+            raise ValueError("同一strategy_id不能改变策略类型")
+        selection_current = int(conn.execute(
+            "SELECT COALESCE(MAX(version),0) FROM strategy_definition_version WHERE strategy_id=?",
+            (selection_id,),
+        ).fetchone()[0])
+        if selection_current != int(expected_selection_parent):
+            raise ValueError(
+                f"选债策略版本已变化：期望父版本{expected_selection_parent}，当前最新版本{selection_current}"
+            )
+        if selection_version.version != selection_current + 1:
+            raise ValueError(f"选债策略版本号冲突：期望{selection_current + 1}，收到{selection_version.version}")
+        if selection_version.parent_version != (selection_current or None):
+            raise ValueError("选债策略parent_version与当前最新版本不一致")
+        if normalized["selection"]["version"] != selection_version.version:
+            raise ValueError("组合绑定的选债版本与本次创建版本不一致")
+        if not selection_row:
+            conn.execute(
+                "INSERT INTO strategy_definition(strategy_id,kind,name,description,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                (selection_id, StrategyKind.SELECTION.value, selection_name.strip(),
+                 selection_description.strip(), now, now),
+            )
+        else:
+            conn.execute(
+                "UPDATE strategy_definition SET name=?,description=?,updated_at=? WHERE strategy_id=?",
+                (selection_name.strip(), selection_description.strip(), now, selection_id),
+            )
+        selection_encoded = json.dumps(selection_version.snapshot(), ensure_ascii=False,
+                                        sort_keys=True, separators=(",", ":"), allow_nan=False)
+        conn.execute(
+            """INSERT INTO strategy_definition_version
+               (strategy_id,version,kind,lifecycle,snapshot_json,digest,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (selection_id, selection_version.version, StrategyKind.SELECTION.value,
+             selection_version.lifecycle.value, selection_encoded, selection_version.digest, now),
+        )
+        conn.execute(
+            """INSERT INTO strategy_lifecycle_event
+               (strategy_id,version,from_status,to_status,actor,reason,evidence_json,created_at)
+               VALUES(?,?,NULL,?,?,?,?,?)""",
+            (selection_id, selection_version.version, selection_version.lifecycle.value,
+             actor.strip(), reason, "{}", now),
+        )
+        _validate_combination_references(conn, definition)
+        existing_combo = conn.execute(
+            "SELECT kind FROM strategy_definition WHERE strategy_id=?", (combination_id,)
+        ).fetchone()
+        if combo_version.version != combo_current + 1:
+            raise ValueError("组合版本号冲突")
+        combo_encoded = json.dumps(combo_version.snapshot(), ensure_ascii=False,
+                                   sort_keys=True, separators=(",", ":"), allow_nan=False)
+        conn.execute(
+            "UPDATE strategy_definition SET name=?,description=?,updated_at=? WHERE strategy_id=?",
+            (combination_name.strip(), combination_description.strip(), now, combination_id),
+        )
+        conn.execute(
+            """INSERT INTO strategy_definition_version
+               (strategy_id,version,kind,lifecycle,snapshot_json,digest,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (combination_id, combo_version.version, StrategyKind.COMBINATION.value,
+             combo_version.lifecycle.value, combo_encoded, combo_version.digest, now),
+        )
+        conn.execute(
+            """INSERT INTO strategy_lifecycle_event
+               (strategy_id,version,from_status,to_status,actor,reason,evidence_json,created_at)
+               VALUES(?,?,NULL,?,?,?,?,?)""",
+            (combination_id, combo_version.version, combo_version.lifecycle.value,
+             actor.strip(), reason, "{}", now),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {
+        "selection": get_version(selection_id, selection_version.version),
+        "combination": get_version(combination_id, combo_version.version),
+    }
+
 def get_version(strategy_id: str, version: int | None = None) -> dict[str, Any] | None:
     ensure_schema()
     strategy_id = _validate_id(strategy_id)
