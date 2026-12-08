@@ -227,3 +227,11 @@ def test_session_restores_first_exit_state_after_partial_fill():
     assert restored.positions["123001"].total_entered == 100
     assert restored.positions["123001"].realized == 75
     assert restored.positions["123001"].exit_quantity == 50
+
+
+
+def test_replay_accepts_versioned_sell_policy_mapping():
+    from stock_analysis.strategy_set_engine import replay
+
+    with pytest.raises(ValueError, match="没有可回放的转债数据"):
+        replay({}, [], sell_policies={"fixture": MacdSellPolicy()})
