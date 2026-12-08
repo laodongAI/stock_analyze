@@ -79,7 +79,7 @@ const comboDailyRows = computed(() =>
   })));
 const route = useRoute();
 function openReplayKline(bondCode: string) {
-  if (!/^\\d{6}$/.test(String(bondCode || ""))) return;
+  if (!/^\d{6}$/.test(String(bondCode || ""))) return;
   void router.push({ path: "/detail", query: { code: String(bondCode), source: "backtest-replay" } });
 }
 const router = useRouter();
