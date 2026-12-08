@@ -697,6 +697,8 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
                                            policy["max_quote_age_seconds"])
         if quote_error:
             reasons.append(quote_error)
+        elif quote and quote["amount"] < policy["min_tick_amount"]:
+            reasons.append("撮合时最新成交额低于策略流动性下限")
         if order["side"] == "BUY":
             reasons.extend(_event_blockers(conn, order["code"], current))
         if not all(math.isfinite(v) and v > 0 for v in (opn, high, low, close)):
