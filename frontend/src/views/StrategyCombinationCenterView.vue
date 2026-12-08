@@ -7,7 +7,7 @@ import {
   importLegacyStrategyAssets, runCombinationRiskReview, fetchStrategyLifecycleEvents,
   fetchStrategyLifecycleAudit, fetchStrategyEvidence, createCombinationStrategyRun, fetchCombinationStrategyRuns, fetchStrategyVersions, createCombinationVersionWithPart,
   type DomainStrategyAsset, type StrategyPartKind, type StrategyCombinationVersion,
-  type StrategyLifecycleEvent, type StrategyLifecycleAudit, type StrategyEvidenceRecord,
+  type StrategyLifecycleEvent, type StrategyLifecycleAudit, type StrategyEvidenceRecord, type StrategyVersionRecord,
 } from "@/api/strategyCatalog";
 import {
   fetchCombinationSelectionPool, runCombinationSelectionPool, reviewCombinationSelectionRun,
@@ -51,6 +51,7 @@ const partSaving = ref(false);
 const partKind = ref<"buy" | "sell" | "risk">("buy");
 const partForm = reactive({ strategy_id: "", name: "", description: "", reason: "在组合中心更新策略规则", entry_style: "kdj_node", entry_phases: ["PRE","AT","POST"] as string[], j_bottom: 25, vol_ratio_min: 1.25, require_above_ma20: true, require_stock_strong: true, j_top: 80, stop_loss_pct: 1.5, take_profit_pct: 0, max_hold_bars: 24, green_mode: "state", exit_on_index_green: "all", require_break_prev_low: true, max_trade_risk_pct: 2, max_single_position_pct: 15, max_total_exposure_pct: 60, max_drawdown_pct: 8, max_participation_pct: 5, order_valid_minutes: 3, lot_size: 10 });
 const partAssetSnapshot = ref<Record<string, any>>({});
+const partVersionHistory = ref<StrategyVersionRecord[]>([]);
 const selectionForm = reactive({
   strategy_id: "", name: "", description: "", reason: "在组合中心创建选债策略版本",
   timeframe: "15m", min_amount: 20000000, min_price: 90, max_price: 150,
@@ -172,6 +173,7 @@ async function openPartEditor(kind: "buy" | "sell" | "risk") {
   if (!pinned) return ElMessage.warning("当前组合版本未绑定该类策略，请先完成四类策略资产迁移并绑定");
   try {
     const history = await fetchStrategyVersions(pinned.strategy_id);
+    partVersionHistory.value = history;
     const record = history.find(item => item.version === pinned.version);
     if (!record) throw new Error(`找不到组合绑定的${kind}策略版本 ${pinned.strategy_id}@${pinned.version}`);
     const definition = (record.snapshot?.definition || {}) as Record<string, any>;
@@ -759,6 +761,13 @@ onMounted(() => { void loadAll(); });
           <el-form-item label="策略名称"><el-input v-model="partForm.name" maxlength="80" /></el-form-item>
         </div>
         <el-form-item label="策略说明"><el-input v-model="partForm.description" type="textarea" :rows="2" /></el-form-item>
+        <el-divider content-position="left">该策略资产版本历史（只读）</el-divider>
+        <el-table :data="partVersionHistory" size="small" max-height="160">
+          <el-table-column prop="version" label="版本" width="70"/>
+          <el-table-column prop="lifecycle" label="生命周期" width="120"/>
+          <el-table-column prop="created_at" label="创建时间" min-width="155"/>
+          <el-table-column prop="digest" label="版本摘要" min-width="220"/>
+        </el-table>
         <template v-if="partKind==='buy'">
           <el-divider content-position="left">入场与确认条件</el-divider>
           <div class="form-grid three">
