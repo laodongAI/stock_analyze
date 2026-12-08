@@ -14,7 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from . import (store, strategy_run_lifecycle, strategy_run_ledger,
-               strategy_combo_adapter, strategy_repository)
+               strategy_combo_adapter, strategy_repository, bond_trading_rules)
 
 TZ = ZoneInfo("Asia/Shanghai")
 ACTIVE_ORDER_STATES = ("pending", "partially_filled")
@@ -369,6 +369,44 @@ def _bar_market_blockers(conn, code: str, bar_at: str, opn: float,
         if (high - low) / prev_close * 100 > float(policy.get("max_bar_range_pct", 20.0)):
             reasons.append("5分钟Bar振幅异常，超过风险阈值")
     return reasons
+
+
+def _trading_rule_blockers(conn, run_id: str, code: str, side: str,
+                           bar_dt: datetime, price: float, quantity: int,
+                           quote: dict[str, Any] | None) -> list[str]:
+    profile = conn.execute(
+        "SELECT listing_date FROM bond_profile WHERE code=?", (code,)
+    ).fetchone()
+    listing_date = None
+    if profile and profile[0]:
+        try:
+            listing_date = datetime.fromisoformat(str(profile[0])[:10]).date()
+        except ValueError:
+            pass
+    previous = conn.execute(
+        """SELECT close FROM daily_bar WHERE asset='bond' AND code=? AND date<?
+           ORDER BY date DESC LIMIT 1""", (code, bar_dt.date().isoformat())
+    ).fetchone()
+    available_quantity = None
+    if side == "SELL":
+        position = conn.execute(
+            """SELECT quantity FROM strategy_run_ledger_position
+               WHERE run_id=? AND code=? AND status='open'""", (run_id, code)
+        ).fetchone()
+        available_quantity = int(position[0]) if position else 0
+    context = bond_trading_rules.RuleContext(
+        code=code, side=side.lower(), trade_date=bar_dt.date(),
+        listing_date=listing_date, price=price, quantity=quantity,
+        available_quantity=available_quantity, previous_close=previous[0] if previous else None,
+        market_phase=(quote or {}).get("market_phase"),
+        latest_price=(quote or {}).get("price"),
+        best_bid=(quote or {}).get("best_bid"), best_ask=(quote or {}).get("best_ask"),
+        trading_status=(quote or {}).get("trading_status") or "unknown",
+    )
+    result = bond_trading_rules.evaluate_order_rules(context)
+    if result["allowed"]:
+        return []
+    return sorted(set(result.get("blockers", []) + result.get("missing_fields", [])))
 
 
 def _record_reject(run_id: str, code: str, signal_id: str, reasons: list[str],
@@ -767,6 +805,21 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         slip = policy["slippage_bps"] / 10000
         price = opn * (1 + slip if order["side"] == "BUY" else 1 - slip)
         price = min(high, max(low, price))
+        price = float(bond_trading_rules.round_to_tick(price))
+        rule_reasons = _trading_rule_blockers(
+            conn, run_id, order["code"], order["side"], bar_dt, price, fill_qty, quote)
+        if rule_reasons:
+            _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
+            strategy_run_ledger.record_event(
+                run_id, "ORDER_EXECUTION_BLOCKED",
+                {"order_id": order["order_id"], "bar_end": str(dt),
+                 "reasons": rule_reasons, "stage": "exchange_trading_rules",
+                 "paper_only": True}, code=order["code"], occurred_at=str(dt),
+                event_id=hashlib.sha256(
+                    f"{run_id}|{order['order_id']}|{dt}|exchange_rules".encode()).hexdigest())
+            outcomes.append({"order_id": order["order_id"], "status": "pending",
+                             "bar_end": str(dt), "reason": rule_reasons})
+            continue
         fee = price * fill_qty * policy["fee_rate"]
         fill_id = hashlib.sha256(
             f"{run_id}|{order['order_id']}|{dt}|{fill_qty}|{price:.8f}".encode()).hexdigest()
