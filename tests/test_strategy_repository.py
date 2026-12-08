@@ -16,6 +16,30 @@ def memory_store(monkeypatch):
     conn.close()
 
 
+def _seed_ready_selection_pool(conn, combination_id, selection_strategy_id, selection_version=1):
+    from stock_analysis import strategy_selection
+
+    strategy_selection.ensure_schema()
+    run_id = "selection-run-" + combination_id
+    conn.execute(
+        """INSERT INTO strategy_combo_selection_run
+           (run_id,combination_id,combination_version,selection_strategy_id,selection_version,
+            as_of,rule_version,market_state,candidate_count,excluded_count,selected_count,state,reason,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (run_id, combination_id, 1, selection_strategy_id, selection_version,
+         "2026-12-08T09:45:00+08:00", "test-rules", "range", 10, 0, 10, "ready", "",
+         "2026-12-08T09:45:00+08:00"),
+    )
+    conn.executemany(
+        """INSERT INTO strategy_combo_selection_item
+           (run_id,code,name,rank_order,selected,score,score_parts_json,reasons_json,snapshot_json)
+           VALUES(?,?,?,?,?,?,?,?,?)""",
+        [(run_id, f"110{i:03d}", f"测试转债{i}", i, 1, 90-i, "{}", "[]", "{}")
+         for i in range(1, 11)],
+    )
+    return run_id
+
+
 def _version(number=1, lifecycle=StrategyLifecycle.DRAFT, parent=None, definition=None):
     return StrategyVersion(
         strategy_id="trade.swing",
@@ -390,10 +414,18 @@ def test_four_part_paper_run_requires_all_four_validated_assets(memory_store):
                               "tester", "backtest", backtest_evidence)
     repo.transition_lifecycle("combo.paper-four", 1, StrategyLifecycle.PAPER_VALIDATING,
                               "tester", "paper", backtest_evidence)
+    with pytest.raises(ValueError, match="尚无选债池快照"):
+        repo.create_paper_run_instance("combo.paper-four", 1, 100000, "tester")
+
+    selection_run_id = _seed_ready_selection_pool(
+        memory_store, "combo.paper-four", refs["selection"]["strategy_id"])
     run = repo.create_paper_run_instance("combo.paper-four", 1, 100000, "tester")
     assert run["combination_version"] == 1
+    assert run["selection_run_id"] == selection_run_id
     assert run["execution_connected"] is False
     assert run["state"] == "configured"
+    listed = repo.list_paper_run_instances("combo.paper-four")
+    assert listed[0]["selection_run_id"] == selection_run_id
 
 
 def test_legacy_strategy_set_migration_creates_four_typed_assets_idempotently(memory_store, monkeypatch):
