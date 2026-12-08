@@ -45,7 +45,7 @@ const ruleDefinitions = [
 const defaultRules = {
   opening_15m_strength: true, prior_2day_price_volume: true, macd_acceleration: true,
   kdj_bottom_turn: true, higher_high_higher_low: true,
-  stock_bond_relative_strength: true, second_bottom_confirmation: false, market_regime: false,
+  stock_bond_relative_strength: true, second_bottom_confirmation: true, market_regime: false,
 };
 const ruleLibraryRows = computed(() => ruleDefinitions.map(rule => ({
   ...rule,
@@ -173,7 +173,6 @@ async function saveSelectionAsset() {
         require_stock_linkage: form.require_stock_linkage,
       },
       factors: Object.fromEntries(ruleDefinitions.map(rule => [rule.key, form.enabled_rules.includes(rule.key)])),
-      market_states: [...form.market_states],
       ranking: { weights: form.weights, score_mode: "weighted_evidence", explain_each_factor: true },
       exclusions: ["stock_rebound_bond_lag", "stale_quote", "insufficient_liquidity", "abnormal_premium"],
       source: "strategy_selection_center",
