@@ -352,17 +352,26 @@ onMounted(() => { void loadAll(); });
           <el-table-column prop="selection_strategy_id" label="选债策略" min-width="170"/>
           <el-table-column prop="selection_version" label="策略版本" width="85"/>
           <el-table-column label="市场状态" width="95"><template #default="{row}">{{ marketStateLabel(row.pool?.market_state) }}</template></el-table-column>
-          <el-table-column label="独立监控数量" width="120"><template #default="{row}">{{ row.selected_count }}/10</template></el-table-column>
+          <el-table-column label="入选名单" width="145"><template #default="{row}">
+            <el-button link type="primary" @click.stop="selectPoolRow(row)">查看 {{ row.selected_count }} 只 / 10</el-button>
+          </template></el-table-column>
           <el-table-column label="更新时间" min-width="160"><template #default="{row}">{{ row.pool?.as_of || "尚未运行" }}</template></el-table-column>
           <el-table-column label="操作" width="130"><template #default="{row}">
             <el-button size="small" type="primary" :loading="poolBusy[row.strategy_id]" :disabled="!row.selection_strategy_id || row.selection_strategy_id==='未绑定'" @click.stop="runSelectionForCombination(row.strategy_id,row.version)">运行选债</el-button>
           </template></el-table-column>
         </el-table>
-        <h4>独立池明细 · {{ selectedPoolComboId || "未选择组合" }}</h4>
+        <h4>本次选债结果 · {{ selectedPoolComboId || "请先选择组合" }}</h4>
+        <el-alert v-if="selectedPoolCurrent && selectedPoolCurrent.selected_count !== 10"
+          type="warning" :closable="false" show-icon
+          :title="`本次实际入选 ${selectedPoolCurrent.selected_count}/10 只，未达到有效运行池要求。下方名单可查看已入选债券，但不能据此启动策略运行。`" />
         <div class="review-actions">
-          <span class="muted">当前快照：{{ selectedPoolCurrent?.run_id || "尚无快照" }} · {{ selectedPoolCurrent?.state || "未运行" }}</span>
+          <span class="muted">实际入选 {{ selectedPoolCurrent?.selected_count ?? 0 }}/10 只 · 候选 {{ selectedPoolCurrent?.candidate_count ?? 0 }} 只 · 排除 {{ selectedPoolCurrent?.excluded_count ?? 0 }} 只
+            · 快照 {{ selectedPoolCurrent?.run_id || "尚无" }} · {{ selectedPoolCurrent?.state || "未运行" }}</span>
           <el-button size="small" type="primary" :disabled="!selectedPoolCurrent?.run_id" @click="reviewCombinationPool()">复盘1/3/5日表现</el-button>
         </div>
+        <el-empty v-if="!selectedPoolComboId" description="点击上方组合行或“查看名单”查看该组合实际选中的可转债"/>
+        <el-empty v-else-if="!selectedPoolItems.length" description="本次快照没有入选债券；可查看下方历史快照及排除原因"/>
+
         <el-table :data="selectedPoolItems" size="small">
           <el-table-column prop="rank" label="排名" width="65"/>
           <el-table-column prop="code" label="代码" width="95"/>
