@@ -193,11 +193,13 @@ def evaluate_order_risk(*, equity: float, available_cash: float, current_exposur
                         max_single_position_pct: float, max_total_exposure_pct: float,
                         max_trade_loss_pct: float = 2, current_drawdown_pct: float = 0,
                         max_drawdown_pct: float = 8, quote_age_seconds: float = 0,
-                        max_quote_age_seconds: float = 90) -> dict[str, Any]:
+                        max_quote_age_seconds: float = 90,
+                        current_single_exposure: float = 0) -> dict[str, Any]:
     """Fail-closed BUY preflight; all percentages are percentage points (e.g. 2 == 2%)."""
     values = (equity, available_cash, current_exposure, proposed_notional, stop_loss_pct,
               max_single_position_pct, max_total_exposure_pct, max_trade_loss_pct,
-              current_drawdown_pct, max_drawdown_pct, quote_age_seconds, max_quote_age_seconds)
+              current_drawdown_pct, max_drawdown_pct, quote_age_seconds, max_quote_age_seconds,
+              current_single_exposure)
     if any(not math.isfinite(float(v)) for v in values):
         raise ValueError("风险门禁参数包含非有限数值")
     reasons: list[str] = []
@@ -211,7 +213,7 @@ def evaluate_order_risk(*, equity: float, available_cash: float, current_exposur
         reasons.append("组合已触及最大回撤上限，禁止新开仓")
     if proposed_notional > available_cash:
         reasons.append("可用资金不足")
-    if equity > 0 and proposed_notional / equity * 100 > max_single_position_pct:
+    if equity > 0 and (float(current_single_exposure) + proposed_notional) / equity * 100 > max_single_position_pct:
         reasons.append("单债仓位超过组合上限")
     if equity > 0 and (current_exposure + proposed_notional) / equity * 100 > max_total_exposure_pct:
         reasons.append("组合总仓位超过上限")
