@@ -208,7 +208,12 @@ export interface StrategyRiskReview {
   report: { report_id: string; strategy_id: string; version: number; passed: boolean; checks: Array<Record<string, unknown>> };
   evidence: StrategyEvidenceRecord | null;
 }
-export interface StrategyRunInstance {
+export interface StrategyRunInstance {export async function fetchCombinationStrategyRuns(combinationId?: string): Promise<StrategyRunInstance[]> {
+  const query = combinationId ? `?combination_id=${encodeURIComponent(combinationId)}` : "";
+  const result = await apiGet<{ ok: boolean; items: StrategyRunInstance[] }>(`/api/strategy/runs${query}`);
+  return Array.isArray(result?.items) ? result.items : [];
+}
+
   run_id: string; combination_id: string; combination_version: number;
   account_id: string; selection_run_id: string; state: string;
   initial_cash: number; ledger_ready: boolean; execution_connected: boolean;
