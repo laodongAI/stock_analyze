@@ -313,6 +313,25 @@ def list_orders(run_id: str, status: str | None = None, limit: int = 500) -> lis
             for r in rows]
 
 
+def list_fills(run_id: str, limit: int = 500) -> list[dict[str, Any]]:
+    """List fills strictly within one run_id."""
+    ensure_schema()
+    with store.connect() as conn:
+        rows = conn.execute(
+            """SELECT fill_id,order_id,code,side,bar_end,price,quantity,fee,
+                      occurred_at,payload_json
+               FROM strategy_run_ledger_fill WHERE run_id=?
+               ORDER BY occurred_at DESC,rowid DESC LIMIT ?""",
+            (str(run_id), max(1, min(int(limit), 2000))),
+        ).fetchall()
+    return [{
+        "run_id": str(run_id), "fill_id": r[0], "order_id": r[1],
+        "code": r[2], "side": r[3], "bar_end": r[4],
+        "price": float(r[5]), "quantity": int(r[6]), "fee": float(r[7]),
+        "occurred_at": r[8], "payload": json.loads(r[9] or "{}"),
+    } for r in rows]
+
+
 def queue_sell_order(run_id: str, order: dict[str, Any]) -> dict[str, Any]:
     """Idempotently queue a SELL against this run's open position only."""
     run_id = str(run_id or "").strip()
