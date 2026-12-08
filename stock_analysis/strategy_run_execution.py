@@ -71,14 +71,16 @@ def _risk_policy(run: dict[str, Any], compiled) -> dict[str, float]:
     guards = compiled.runtime_guards
     rules = compiled.strategy_set.rules
     stop = getattr(rules, "stop_loss_pct", None)
+    # RuleParams stores stop_loss_pct as a ratio (0.012 means 1.2%).
+    stop_pct = float(stop) * 100.0 if stop is not None and 0 < float(stop) <= 1 else float(stop or 0)
     policy = {
-        "stop_loss_pct": float(stop) if stop is not None else 0.0,
+        "stop_loss_pct": stop_pct,
         "max_trade_loss_pct": float(guards.get("max_trade_loss_pct", 0)),
         "max_single_position_pct": float(guards.get("max_single_position_pct", 0)),
         "max_total_exposure_pct": float(guards.get("max_total_exposure_pct", 0)),
         "max_drawdown_pct": float(guards.get("max_drawdown_pct", 0)),
         "max_quote_age_seconds": float(account.get("max_quote_age_seconds", 90)),
-        "max_volume_participation_pct": float(account.get("max_volume_participation_pct", 5)),
+        "max_volume_participation_pct": float(getattr(compiled.strategy_set.account, "max_participation", 0.05)) * 100.0,
         "max_gap_pct": float(account.get("max_gap_pct", 3)),
         "min_tick_amount": float(account.get("min_tick_amount", 1000000)),
         "fee_rate": float(account.get("fee_rate", 0.0005)),
@@ -397,8 +399,10 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
                              "bar_end": str(dt), "reason": reasons})
             continue
         # Liquidity participation is measured only after unit/mode validation.
-        max_fill = int(volume * policy["max_volume_participation_pct"] / 100)
         lot = int(policy["lot_size"])
+        # 手 is a ten-bond lot; 张 is already a bond count.
+        volume_quantity = volume * lot if str(unit).strip() == "手" else volume
+        max_fill = int(volume_quantity * policy["max_volume_participation_pct"] / 100)
         max_fill = max_fill // lot * lot
         remaining = order["quantity"] - order["filled"]
         fill_qty = min(remaining, max_fill)
