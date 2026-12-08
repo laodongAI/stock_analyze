@@ -92,10 +92,13 @@ interface MacdCrossoverResult {
     exit_fills: number; win_rate: number; profit_factor: number | null; skipped_entries: number;
     open_position: { quantity: number; entry_time: string | null };
     potential_upside_after_exit: Record<string, number>;
+    potential_drawdown_after_exit: Record<string, number>;
     exit_details: { signal_time: string; fill_time: string; fill_price: number; quantity: number;
       pnl: number; return: number; reason: string; potential_upside_3bar: number | null;
-      potential_upside_6bar: number | null; potential_upside_12bar: number | null }[] }[];
-  interpretation: { potential_upside_after_exit: string; higher_timeframe_alignment: string };
+      potential_upside_6bar: number | null; potential_upside_12bar: number | null;
+      potential_drawdown_3bar: number | null; potential_drawdown_6bar: number | null;
+      potential_drawdown_12bar: number | null }[] }[];
+  interpretation: { potential_upside_after_exit: string; potential_drawdown_after_exit: string; higher_timeframe_alignment: string };
 }
 const macdCash = ref(100000);
 const macdPositionPct = ref(100);
@@ -1105,6 +1108,9 @@ onMounted(async () => {
         <el-table-column label="卖出后12根潜在上涨额" width="155">
           <template #default="{row}">{{ row.potential_upside_after_exit['12'] ?? '-' }}</template>
         </el-table-column>
+        <el-table-column label="卖出后6根潜在下跌额" width="155">
+          <template #default="{row}">{{ row.potential_drawdown_after_exit['6'] ?? '-' }}</template>
+        </el-table-column>
       </el-table>
       <template v-if="macdResult">
         <el-collapse style="margin-top:10px">
@@ -1125,11 +1131,20 @@ onMounted(async () => {
               <el-table-column label="后12根潜在上涨额" width="135">
                 <template #default="{row}">{{ row.potential_upside_12bar ?? '-' }}</template>
               </el-table-column>
+              <el-table-column label="后3根潜在下跌额" width="130">
+                <template #default="{row}">{{ row.potential_drawdown_3bar ?? '-' }}</template>
+              </el-table-column>
+              <el-table-column label="后6根潜在下跌额" width="130">
+                <template #default="{row}">{{ row.potential_drawdown_6bar ?? '-' }}</template>
+              </el-table-column>
+              <el-table-column label="后12根潜在下跌额" width="140">
+                <template #default="{row}">{{ row.potential_drawdown_12bar ?? '-' }}</template>
+              </el-table-column>
             </el-table>
           </el-collapse-item>
         </el-collapse>
         <el-alert type="warning" :closable="false" style="margin-top:10px"
-          title="卖出后潜在上涨额是事后归因指标：统计卖出后3/6/12根5分钟Bar最高价相对卖出成交价的差额乘以卖出张数，不是可实现利润，也不计入策略收益。30分钟Bar按结束后才可用，避免未收盘数据泄漏。2%保护按收盘确认、下一根开盘成交，极端跳空仍可能超过2%。"/>
+          title="卖出后上涨额/下跌额均为事后归因：分别统计未来3/6/12根5分钟Bar最高价/最低价相对卖出成交价的最大有利/不利波动乘以卖出张数，不是可实现利润，也不计入策略收益。30分钟Bar仅在结束后可用，避免未收盘数据泄漏。2%保护按收盘确认、下一根开盘成交，极端跳空仍可能超过2%。"/>
         <el-alert type="info" :closable="false" style="margin-top:8px"
           :title="`成交量来源可信比例：5分钟 ${macdPct(macdResult.volume_quality['5m_trusted_ratio'])}；30分钟 ${macdPct(macdResult.volume_quality['30m_trusted_ratio'])}。本次四组策略不依赖成交量过滤，可信比例仅供数据质量审查。`"/>
       </template>
