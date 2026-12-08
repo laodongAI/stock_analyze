@@ -5,6 +5,8 @@ import sqlite3
 import pytest
 
 from stock_analysis import strategy_run_ledger as ledger
+from stock_analysis.strategy_combo_exit_runtime import evaluate_and_queue_macd_exit
+from stock_analysis.strategy_sell_policy import MacdSellPolicy
 
 
 @pytest.fixture
@@ -130,3 +132,51 @@ def test_run_scoped_sell_order_and_fill_are_atomic_idempotent_and_isolated(memor
     assert ledger.get_account("run-a")["realized_pnl"] == pytest.approx(391)
     assert ledger.get_account("run-b")["available_cash"] == pytest.approx(100_000)
     assert ledger.list_orders("run-a")[0]["status"] == "filled"
+
+
+
+def test_run_scoped_macd_exit_queues_and_advances_state_only_after_full_fill(memory_store):
+    ledger.initialize_account("run-macd", 100_000, 8)
+    memory_store.execute(
+        """INSERT INTO strategy_run_ledger_position
+           (run_id,code,trade_id,quantity,avg_price,amount,entry_fee,status,opened_at,updated_at,payload_json)
+           VALUES('run-macd','110002','trade-macd',100,120,12000,10,'open',
+                  '2026-12-08T09:35:00','2026-12-08T09:35:00','{}')"""
+    )
+    memory_store.commit()
+    snapshot = {
+        "ready": True, "dif5": -0.02, "dea5": -0.01,
+        "prev_dif5": 0.01, "prev_dea5": 0.0, "hist5": -0.02, "j": 90,
+        "trend_ready": True, "dif30": 0.1, "dea30": 0.05,
+        "prev_dif30": 0.12, "prev_dea30": 0.04,
+        "hist30": 0.02, "prev_hist30": 0.03,
+    }
+    policy = MacdSellPolicy(profit_protection="none")
+    result = evaluate_and_queue_macd_exit(
+        "run-macd", "110002", policy, snapshot,
+        price=130, occurred_at="2026-12-08T10:00:00",
+    )
+    assert result["action"] == "sell_order_queued"
+    assert result["quantity"] == 50
+    order = ledger.list_orders("run-macd")[0]
+    assert order["payload"]["macd_exit_stage"] == "first_partial"
+
+    # A partial fill does not mark the first tranche complete.
+    partial = ledger.record_fill("run-macd", {
+        "fill_id": "macd-fill-1", "order_id": result["order_id"], "code": "110002",
+        "side": "SELL", "quantity": 20, "price": 130, "fee": 2,
+        "bar_end": "2026-12-08T10:05:00",
+    })
+    assert partial["position_quantity"] == 80
+    assert ledger.get_position("run-macd", "110002")["payload"].get("macd_exit_state") is None
+
+    # Complete the remaining 30 of the first tranche.
+    complete = ledger.record_fill("run-macd", {
+        "fill_id": "macd-fill-2", "order_id": result["order_id"], "code": "110002",
+        "side": "SELL", "quantity": 30, "price": 130, "fee": 2,
+        "bar_end": "2026-12-08T10:10:00",
+    })
+    assert complete["position_quantity"] == 50
+    exit_state = ledger.get_position("run-macd", "110002")["payload"]["macd_exit_state"]
+    assert exit_state["first_exit_done"] is True
+    assert exit_state["peak_after_first_exit"] == 130
