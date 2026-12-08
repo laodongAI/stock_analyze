@@ -73,14 +73,6 @@ async function triggerBackfill() {
     setTimeout(loadAudit, 2000);
   } catch (e) { ElMessage.error((e as Error).message); }
 }
-async function togglePaperEngine() {
-  const running = paperEngine.value?.running;
-  try {
-    await apiPost(`/api/strategy/fusion/paper/engine/${running ? "stop" : "start"}`, {});
-    ElMessage.success(running ? "模拟引擎已停止" : "模拟引擎已启动（交易时段自动扫描已批准策略）");
-    setTimeout(loadPaperEngine, 1500);
-  } catch (e) { ElMessage.error((e as Error).message); }
-}
 async function openLog(name: string, title: string) {
   logTitle.value = title;
   logLines.value = ["加载中…"];
@@ -187,9 +179,8 @@ const goto = (path: string) => router.push(path);
         <div class="kv"><span>模拟引擎：</span>
           <el-tag :type="paperEngine?.running ? 'success' : 'info'" size="small">
             {{ paperEngine?.running ? "运行中" : "未启动" }}</el-tag>
-          <el-button size="small" :type="paperEngine?.running ? 'danger' : 'primary'" plain
-                     style="margin-left:10px" @click="togglePaperEngine">
-            {{ paperEngine?.running ? "停止引擎" : "启动模拟引擎" }}</el-button>
+          <el-button size="small" link type="primary" style="margin-left:10px"
+                     @click="goto('/strategy-monitor')">前往策略集模拟监控管理 →</el-button>
         </div>
         <div class="kv"><span>paper 业绩：</span>
           <b>入场 {{ data?.paper?.counts?.entry ?? 0 }} · 平仓 {{ data?.paper?.counts?.exit ?? 0 }} ·
