@@ -308,8 +308,9 @@ def get_combination_selection_pool(combination_id: str, version: int | None = No
     history = [{
         "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
         "selection_strategy_id": row[3], "selection_version": int(row[4]), "as_of": row[5],
-        "rule_version": row[6], "candidate_count": int(row[7]), "excluded_count": int(row[8]), "selected_count": int(row[9]),
-        "state": row[10], "reason": row[11], "created_at": row[12],
+        "rule_version": row[6], "market_state": row[7],
+        "candidate_count": int(row[8]), "excluded_count": int(row[9]), "selected_count": int(row[10]),
+        "state": row[11], "reason": row[12], "created_at": row[13],
     } for row in runs]
     current = None
     if runs:
