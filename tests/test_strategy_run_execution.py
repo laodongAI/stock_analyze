@@ -270,3 +270,37 @@ def test_restart_audit_matches_frozen_cash_to_active_buy_orders(monkeypatch):
     assert audit["ready"] is False
     assert any("冻结资金" in reason for reason in audit["blockers"])
     conn.close()
+
+
+
+def test_market_data_audit_checks_all_frozen_codes_and_trusted_volume(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    conn.execute("""CREATE TABLE minute_bar(
+        asset TEXT,code TEXT,period TEXT,dt TEXT,open REAL,high REAL,low REAL,close REAL,
+        volume REAL,volume_source TEXT,volume_unit TEXT,volume_mode TEXT,volume_period TEXT)""")
+    conn.execute("CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT,close REAL)")
+    conn.execute("""CREATE TABLE market_tick(
+        ts TEXT,code TEXT,price REAL,amount REAL,volume REAL)""")
+    conn.execute("CREATE TABLE bond_profile(code TEXT,listing_date TEXT)")
+    codes = [f"1100{i:02d}" for i in range(10)]
+    for code in codes:
+        conn.execute(
+            "INSERT INTO minute_bar VALUES('bond',?,'5m','2026-12-08 10:10:00',100,101,99,100,100,'eastmoney_push2his','手','per_bar','5')",
+            (code,))
+        conn.execute(
+            "INSERT INTO daily_bar VALUES('bond',?,'2026-12-07',100)", (code,))
+        conn.execute(
+            "INSERT INTO market_tick VALUES('2026-12-08 10:14:30',?,100,1000000,10000)",
+            (code,))
+        conn.execute("INSERT INTO bond_profile VALUES(?,'2020-01-01')", (code,))
+    conn.commit()
+    monkeypatch.setattr(execution, "ensure_schema", lambda: None)
+    monkeypatch.setattr(execution, "_compiled", lambda _run: (
+        {"universe": [{"code": code} for code in codes]}, None))
+    monkeypatch.setattr(execution.store, "connect", lambda: conn)
+    audit = execution.audit_market_data(
+        "run-market", now=datetime(2026, 12, 8, 10, 15, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assert audit["market_data_ready"] is True
+    assert audit["ready_count"] == 10
+    assert all(item["bar_volume_metadata"]["trusted"] for item in audit["items"])
+    conn.close()
