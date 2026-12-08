@@ -342,13 +342,17 @@ def test_combination_selection_pool_routes_persist_independent_ten_bond_snapshot
     assert run.status_code == 200
     assert run.json()["selected_count"] == 10
     assert run.json()["excluded_count"] == 1
+    assert run.json()["market_state"] == "not_checked"
 
     pool = client.get("/api/strategy/combinations/routepool.combo/selection-pool")
     assert pool.status_code == 200
     assert pool.json()["current"]["selected_count"] == 10
     assert len(pool.json()["current"]["items"]) == 10
+    assert pool.json()["current"]["market_state"] == "not_checked"
+    assert len(pool.json()["changes"]) == 10
     review = client.get(
         f"/api/strategy/combinations/routepool.combo/selection-pool/runs/{run.json()['run_id']}/review"
     )
     assert review.status_code == 200
     assert len(review.json()["candidates"]) == 12
+    assert review.json()["market_state"] == "not_checked"
