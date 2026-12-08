@@ -102,7 +102,7 @@ const macdEnd = ref("");
 const macdLoading = ref(false);
 const macdResult = ref<MacdCrossoverResult | null>(null);
 async function runMacdCrossover() {
-  if (!/^\\d{6}$/.test(code.value)) {
+  if (!/^\d{6}$/.test(code.value)) {
     ElMessage.warning("请先选择一只可转债");
     return;
   }
