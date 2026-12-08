@@ -57,8 +57,10 @@ function render() {
   };
   const timeIdx: Record<string, number> = {};
   times.forEach((t, i) => { timeIdx[t] = i; });
-  const locate = (t: string): number | undefined =>
-    timeIdx[t] ?? timeIdx[t.slice(0, 16)] ?? timeIdx[t.slice(0, 10)];
+  const locate = (t: string | null | undefined): number | undefined => {
+    if (!t) return undefined;
+    return timeIdx[t] ?? timeIdx[t.slice(0, 16)] ?? timeIdx[t.slice(0, 10)];
+  };
   const buys: { coord: [number, number]; round: number }[] = [];
   const sells: { coord: [number, number]; round: number; ret: number }[] = [];
   props.trades.forEach((t, n) => {
