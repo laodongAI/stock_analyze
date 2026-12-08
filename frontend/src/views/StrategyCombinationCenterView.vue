@@ -211,6 +211,7 @@ async function saveSelectionStrategyAndBind() {
     if ((latestSelection?.version || 0) !== pinnedVersion) {
       throw new Error(`选债策略版本已变化：组合绑定v${pinnedVersion || "无"}，当前最新v${latestSelection?.version || "不存在"}。请刷新组合后重新编辑，避免覆盖其他人的版本更新。`);
     }
+    const account = {...selectedAccount.value};
     const next = await createCombinationVersionWithSelection(selectedId.value,{
       name:selectedCombo.value.name,description:selectedCombo.value.description || "",
       refs:{...selectedRefs.value,selection:{strategy_id:selectionForm.strategy_id,version:pinnedVersion+1}} as any,
