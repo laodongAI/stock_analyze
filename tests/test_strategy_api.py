@@ -344,13 +344,18 @@ def test_combination_selection_pool_routes_persist_independent_ten_bond_snapshot
                       json={"version": 1})
     assert run.status_code == 200
     assert run.json()["selected_count"] == 10
-    assert run.json()["excluded_count"] == 1
+    assert run.json()["excluded_count"] == 2
     assert run.json()["market_state"] == "not_checked"
 
     pool = client.get("/api/strategy/combinations/routepool.combo/selection-pool")
     assert pool.status_code == 200
     assert pool.json()["current"]["selected_count"] == 10
-    assert len(pool.json()["current"]["items"]) == 10
+    assert len(pool.json()["current"]["items"]) == 12
+    assert len(pool.json()["current"]["selected_items"]) == 10
+    assert len(pool.json()["current"]["excluded_items"]) == 2
+    assert any("未进入前10名" in reason
+               for item in pool.json()["current"]["excluded_items"]
+               for reason in item["reasons"])
     assert pool.json()["current"]["market_state"] == "not_checked"
     assert len(pool.json()["changes"]) == 10
     review = client.get(
