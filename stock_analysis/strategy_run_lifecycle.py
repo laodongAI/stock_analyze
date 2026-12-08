@@ -144,9 +144,16 @@ def start_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
     manifest = get_universe(run_id)
     if len(manifest) != 10:
         raise ValueError("运行实例固定标的清单不完整，禁止启动")
-    compiled = strategy_combo_adapter.compile_four_part_combination(
-        run["combination_id"], run["combination_version"], run["selection_run_id"]
-    )
+    try:
+        compiled = strategy_combo_adapter.compile_four_part_combination(
+            run["combination_id"], run["combination_version"], run["selection_run_id"]
+        )
+    except ValueError as exc:
+        blockers = [str(exc), "组合策略编译未通过，未创建委托"]
+        _transition(run_id, "blocked", actor, "启动门禁失败：组合策略编译错误",
+                    {"blockers": blockers, "paper_only": True})
+        return {"started": False, "execution_connected": False, "state": "blocked",
+                "run_id": run_id, "blockers": blockers, "paper_only": True}
     blockers = list(compiled.blockers)
     blockers.append("run_id独立行情订阅、可执行Bar撮合和执行循环尚未完成")
     blockers.append("风险预检尚未在真实模拟买入撮合入口强制执行")
