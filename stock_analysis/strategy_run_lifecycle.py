@@ -166,8 +166,8 @@ def start_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
         return {"started": False, "execution_connected": False, "state": "blocked",
                 "run_id": run_id, "blockers": blockers, "paper_only": True}
     blockers = list(compiled.blockers)
-    blockers.append("run_id独立行情订阅、可执行Bar撮合和执行循环尚未完成")
-    blockers.append("风险预检尚未在真实模拟买入撮合入口强制执行")
+    blockers.append("自动行情订阅、后台调度循环、暂停/恢复与重启恢复尚未完成")
+    blockers.append("临停/涨跌停价格边界及撮合时的完整账户风险重评估尚未完成")
     if not compiled.execution_ready:
         _transition(run_id, "blocked", actor, "启动门禁失败：组合执行器未就绪",
                     {"blockers": blockers, "paper_only": True})
