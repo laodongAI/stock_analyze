@@ -105,7 +105,31 @@ def prepare_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
     if not run["selection_run_id"]:
         raise ValueError("该运行实例没有固定选债快照，禁止准备")
     ensure_schema()
+    from . import strategy_repository
+    combo = strategy_repository.get_version(run["combination_id"], run["combination_version"])
+    if not combo or combo.get("kind") != "combination":
+        raise ValueError("运行实例绑定的组合版本不存在，禁止准备")
+    definition = combo.get("snapshot", {}).get("definition") or {}
+    selection_ref = (definition.get("refs") or {}).get("selection") or {}
+    if not selection_ref.get("strategy_id") or not selection_ref.get("version"):
+        raise ValueError("组合版本缺少精确选债策略引用，禁止准备")
     with store.connect() as conn:
+        snapshot = conn.execute(
+            """SELECT combination_id,combination_version,selection_strategy_id,
+                      selection_version,selected_count,state
+               FROM strategy_combo_selection_run WHERE run_id=?""",
+            (run["selection_run_id"],),
+        ).fetchone()
+        if not snapshot:
+            raise ValueError("运行实例绑定的选债快照不存在，禁止准备")
+        if (str(snapshot[0]) != run["combination_id"]
+                or int(snapshot[1]) != run["combination_version"]):
+            raise ValueError("选债快照所属组合或组合版本不匹配，禁止准备")
+        if (str(snapshot[2]) != str(selection_ref["strategy_id"])
+                or int(snapshot[3]) != int(selection_ref["version"])):
+            raise ValueError("选债快照策略版本与组合固定引用不一致，禁止准备")
+        if int(snapshot[4]) != 10 or str(snapshot[5]) != "ready":
+            raise ValueError("选债快照未达到恰好10只且ready状态，禁止准备")
         rows = conn.execute(
             """SELECT code FROM strategy_combo_selection_item
                WHERE run_id=? AND selected=1 ORDER BY rank_order,code""",
