@@ -91,6 +91,7 @@ const combinationPoolRows = computed(() => combinations.value.map(combo => {
 }));
 const selectedPoolCurrent = computed(() => combinationPools.value[selectedPoolComboId.value]?.current || null);
 const selectedPoolItems = computed<CombinationPoolItem[]>(() => selectedPoolCurrent.value?.items || []);
+const poolReviewSelectedRows = computed(() => poolReview.value?.candidates?.filter((item: any) => item.selected) || []);
 function selectPoolRow(row: { strategy_id: string }) { selectedPoolComboId.value = row.strategy_id; poolReview.value = null; }
 async function reviewCombinationPool() {
   if (!selectedPoolComboId.value || !selectedPoolCurrent.value?.run_id) return;
@@ -360,7 +361,7 @@ onMounted(() => { void loadAll(); });
               （样本{{ poolReview.selected_performance_summary?.[horizon]?.sample_count || 0 }}）
             </el-tag>
           </div>
-          <el-table :data="poolReview.candidates?.filter((item: any) => item.selected) || []" size="small">
+          <el-table :data="poolReviewSelectedRows" size="small">
             <el-table-column prop="code" label="代码" width="95"/>
             <el-table-column prop="rank" label="排名" width="70"/>
             <el-table-column label="1日收益" width="100"><template #default="{row}">{{ row.forward_performance?.horizons?.['1d']?.close_return_pct ?? "待观察" }}</template></el-table-column>
