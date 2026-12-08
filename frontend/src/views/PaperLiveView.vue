@@ -29,6 +29,17 @@ function openReplayKline(code: string) {
   if (!/^\d{6}$/.test(String(code || ""))) return;
   void router.push({ path: "/detail", query: { code: String(code), source: "paper-live-replay" } });
 }
+function openPaperReplay(row: PaperPosition) {
+  const day = String(row.entry_at || "").slice(0, 10);
+  if (!row.strategy_id || !row.strategy_version || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    ElMessage.warning("该持仓缺少策略版本或开仓日期，无法定位历史复盘");
+    return;
+  }
+  void router.push({ path: "/detail", query: {
+    code: row.code, source: "strategy-set-replay", day,
+    strategy_id: row.strategy_id, version: String(row.strategy_version),
+  } });
+}
 const engine = ref<any>(null);
 const positions = ref<PaperPosition[]>([]);
 const orders = ref<PaperOrder[]>([]);
@@ -829,6 +840,11 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           </el-table-column>
           <el-table-column label="策略" min-width="100">
             <template #default="{ row }">{{ row.strategy_id || "-" }}</template>
+          </el-table-column>
+          <el-table-column label="复盘" width="80" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openPaperReplay(row)">复盘K线</el-button>
+            </template>
           </el-table-column>
         </el-table>
         <el-empty v-else description="暂无模拟持仓；策略信号成交后将在此展示" :image-size="56" />
