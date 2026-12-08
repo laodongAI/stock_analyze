@@ -2656,3 +2656,56 @@ def run_shared_strategy_regression(body: dict = Body(...)):
     except Exception as exc:
         log.exception("统一策略历史回归失败")
         return err(f"统一策略历史回归失败：{exc}")
+
+
+@bp.post("/api/backtest/macd-crossover")
+def backtest_macd_crossover(body: dict = Body(...)):
+    """本地分钟线 MACD 金叉/死叉回测；不触发外部行情抓取。"""
+    try:
+        code = str(body.get("code") or "").strip()
+        e = code_error(code)
+        if e:
+            return err(e)
+        period = str(body.get("period") or "5")
+        if period not in {"1", "5", "15", "30", "60"}:
+            return err("MACD交叉回测仅支持1/5/15/30/60分钟周期")
+        start, end = body.get("start"), body.get("end")
+        start_at = pd.Timestamp(start) if start else None
+        end_at = pd.Timestamp(end) if end else None
+        if end_at is not None and len(str(end).strip()) == 10:
+            end_at += pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
+        if start_at is not None and end_at is not None and start_at > end_at:
+            return err("回测开始时间不能晚于结束时间")
+        # Keyset分页读取最近窗口，限制最大5000根，避免回测接口全表读取。
+        frame = store.load_minute_page("bond", code, period, limit=5000)
+        if frame is None or frame.empty:
+            return err(f"本地没有该转债{period}分钟线，请先完成行情数据同步")
+        if start_at is not None:
+            frame = frame[pd.to_datetime(frame["datetime"]) >= start_at]
+        if end_at is not None:
+            frame = frame[pd.to_datetime(frame["datetime"]) <= end_at]
+        if len(frame) < 40:
+            return err(f"回测区间有效分钟线不足40根：{len(frame)}")
+        profile = store.connect().execute(
+            "SELECT name FROM bond_profile WHERE code=?", (code,)
+        ).fetchone()
+        from stock_analysis.macd_crossover_backtest import run_macd_crossover
+        result = run_macd_crossover(
+            frame, code=code, name=profile[0] if profile else "",
+            period=period,
+            initial_cash=float(body.get("initial_cash", 100000)),
+            fast=int(body.get("fast", 12)), slow=int(body.get("slow", 26)),
+            signal=int(body.get("signal", 9)),
+            position_pct=float(body.get("position_pct", 100)),
+        )
+        result["data_source"] = "local_minute_bar"
+        result["volume_trusted_ratio"] = (
+            float(frame["volume_source"].notna().mean())
+            if "volume_source" in frame.columns else 0.0
+        )
+        return result
+    except (TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception as exc:
+        log.exception("MACD金叉死叉回测失败")
+        return err(f"MACD金叉死叉回测失败：{exc}")
