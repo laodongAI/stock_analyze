@@ -1,0 +1,197 @@
+# -*- coding: utf-8 -*-
+"""Fail-closed lifecycle and pinned-universe manifest for four-part paper runs.
+
+This service intentionally does not start a trading loop. It prepares and audits the
+immutable run universe, and rejects start until a run-scoped executor is genuinely wired.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any
+
+from . import store, strategy_repository, strategy_run_ledger, strategy_combo_adapter
+
+_ALLOWED = {
+    "configured": {"prepared", "stopped", "blocked"},
+    "prepared": {"blocked", "stopped"},
+    "blocked": {"prepared", "stopped"},
+    "stopped": set(),
+}
+_TERMINAL = {"stopped"}
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def ensure_schema() -> None:
+    with store.connect() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS strategy_run_lifecycle_event (
+          event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_id TEXT NOT NULL,
+          from_state TEXT,
+          to_state TEXT NOT NULL,
+          actor TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          payload_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_run_lifecycle_event
+          ON strategy_run_lifecycle_event(run_id,event_id);
+        CREATE TABLE IF NOT EXISTS strategy_run_universe (
+          run_id TEXT NOT NULL,
+          selection_run_id TEXT NOT NULL,
+          code TEXT NOT NULL,
+          ordinal INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY(run_id,code),
+          UNIQUE(run_id,ordinal)
+        );
+        """)
+
+
+def _run(run_id: str):
+    with store.connect() as conn:
+        row = conn.execute(
+            """SELECT run_id,combination_id,combination_version,state,selection_run_id,
+                      created_at,updated_at
+               FROM strategy_run_instance WHERE run_id=?""", (str(run_id),)
+        ).fetchone()
+    if not row:
+        raise KeyError("模拟运行实例不存在")
+    return {"run_id": row[0], "combination_id": row[1],
+            "combination_version": int(row[2]), "state": row[3],
+            "selection_run_id": row[4], "created_at": row[5], "updated_at": row[6]}
+
+
+def _transition(run_id: str, target: str, actor: str, reason: str,
+                payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    if not actor.strip() or not reason.strip():
+        raise ValueError("状态变更必须提供操作人和原因")
+    ensure_schema()
+    now = _now()
+    with store.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT state FROM strategy_run_instance WHERE run_id=?",
+                           (run_id,)).fetchone()
+        if not row:
+            raise KeyError("模拟运行实例不存在")
+        current = str(row[0])
+        if target not in _ALLOWED.get(current, set()):
+            raise ValueError(f"不允许的运行状态迁移：{current} -> {target}")
+        conn.execute(
+            """UPDATE strategy_run_instance SET state=?,updated_at=? WHERE run_id=?""",
+            (target, now, run_id),
+        )
+        conn.execute(
+            """INSERT INTO strategy_run_lifecycle_event
+               (run_id,from_state,to_state,actor,reason,payload_json,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (run_id, current, target, actor, reason,
+             json.dumps(payload or {}, ensure_ascii=False, sort_keys=True,
+                        separators=(",", ":"), allow_nan=False), now),
+        )
+        conn.commit()
+    return get_run(run_id)
+
+
+def prepare_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
+    """Freeze the exact ten selected codes into a run-scoped immutable manifest."""
+    run = _run(run_id)
+    if not run["selection_run_id"]:
+        raise ValueError("该运行实例没有固定选债快照，禁止准备")
+    ensure_schema()
+    with store.connect() as conn:
+        rows = conn.execute(
+            """SELECT code FROM strategy_combo_selection_item
+               WHERE run_id=? AND selected=1 ORDER BY rank,code""",
+            (run["selection_run_id"],),
+        ).fetchall()
+        codes = [str(r[0]).strip() for r in rows]
+        if len(codes) != 10 or len(set(codes)) != 10 or any(not c for c in codes):
+            raise ValueError("固定选债快照必须包含恰好10只不同且非空的可转债")
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT selection_run_id,COUNT(*) FROM strategy_run_universe WHERE run_id=? GROUP BY selection_run_id",
+            (run_id,),
+        ).fetchone()
+        if existing and (existing[0] != run["selection_run_id"] or int(existing[1]) != 10):
+            raise ValueError("运行实例已有不一致的固定标的清单，禁止覆盖")
+        if not existing:
+            now = _now()
+            conn.executemany(
+                """INSERT INTO strategy_run_universe(run_id,selection_run_id,code,ordinal,created_at)
+                   VALUES(?,?,?,?,?)""",
+                [(run_id, run["selection_run_id"], code, i + 1, now)
+                 for i, code in enumerate(codes)],
+            )
+        conn.commit()
+    if run["state"] == "configured":
+        run = _transition(run_id, "prepared", actor, "固定10只选债快照并生成运行标的清单",
+                          {"selection_run_id": run["selection_run_id"], "codes": codes})
+    elif run["state"] != "prepared":
+        raise ValueError(f"当前状态{run['state']}不能准备运行")
+    return get_run(run_id)
+
+
+def start_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
+    """Fail closed: do not claim started while no run-scoped executor exists."""
+    run = _run(run_id)
+    if run["state"] != "prepared":
+        raise ValueError("运行实例必须先完成固定选债池准备")
+    manifest = get_universe(run_id)
+    if len(manifest) != 10:
+        raise ValueError("运行实例固定标的清单不完整，禁止启动")
+    compiled = strategy_combo_adapter.compile_four_part_combination(
+        run["combination_id"], run["combination_version"], run["selection_run_id"]
+    )
+    blockers = list(compiled.blockers)
+    blockers.append("run_id独立行情订阅、可执行Bar撮合和执行循环尚未完成")
+    blockers.append("风险预检尚未在真实模拟买入撮合入口强制执行")
+    if not compiled.execution_ready:
+        _transition(run_id, "blocked", actor, "启动门禁失败：组合执行器未就绪",
+                    {"blockers": blockers, "paper_only": True})
+        return {"started": False, "execution_connected": False, "state": "blocked",
+                "run_id": run_id, "blockers": blockers, "paper_only": True}
+    # Defensive: current compiler must never reach this branch until the runtime is implemented.
+    raise RuntimeError("执行器启动适配尚未实现；拒绝启动")
+
+
+def stop_run(run_id: str, actor: str = "operator", reason: str = "操作员停止") -> dict[str, Any]:
+    run = _run(run_id)
+    if run["state"] == "stopped":
+        return get_run(run_id)
+    return _transition(run_id, "stopped", actor, reason, {"paper_only": True})
+
+
+def get_universe(run_id: str) -> list[dict[str, Any]]:
+    ensure_schema()
+    with store.connect() as conn:
+        rows = conn.execute(
+            """SELECT code,selection_run_id,ordinal,created_at FROM strategy_run_universe
+               WHERE run_id=? ORDER BY ordinal""", (str(run_id),)
+        ).fetchall()
+    return [{"code": r[0], "selection_run_id": r[1],
+             "ordinal": int(r[2]), "created_at": r[3]} for r in rows]
+
+
+def get_run(run_id: str) -> dict[str, Any]:
+    run = _run(run_id)
+    ensure_schema()
+    with store.connect() as conn:
+        events = conn.execute(
+            """SELECT from_state,to_state,actor,reason,payload_json,created_at
+               FROM strategy_run_lifecycle_event WHERE run_id=? ORDER BY event_id""",
+            (str(run_id),),
+        ).fetchall()
+    return run | {
+        "universe": get_universe(run_id),
+        "events": [{"from_state": r[0], "to_state": r[1], "actor": r[2],
+                    "reason": r[3], "payload": json.loads(r[4] or "{}"),
+                    "created_at": r[5]} for r in events],
+        "ledger_ready": True,
+        "execution_connected": False,
+        "paper_only": True,
+    }
