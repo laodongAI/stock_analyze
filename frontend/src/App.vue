@@ -14,24 +14,28 @@ const prefs = usePrefsStore();
 const client = useClientStore();
 const status = useStatusStore();
 
-const tabs = [
+// 导航按用户任务分组；路由和页面能力暂不删除，先收敛入口避免误删仍在使用的业务。
+const primaryTabs = [
   { path: "/", label: "预警中心" },
   { path: "/detail", label: "图表详情" },
   { path: "/trade", label: "交易下单" },
   { path: "/em", label: "持仓同步" },
-  { path: "/backtest", label: "回测工作台" },
-  { path: "/strategy-research", label: "策略研究中心" },
+];
+const strategyTabs = [
+  { path: "/backtest", label: "回测与复盘" },
+  { path: "/strategy-selection", label: "智能选债" },
+  { path: "/strategy-combinations", label: "策略组合" },
   { path: "/strategy-center", label: "策略目录" },
-  { path: "/strategy-combinations", label: "策略组合中心" },
-  { path: "/strategy-selection", label: "智能选债中心" },
+  { path: "/strategy-research", label: "策略研究与实验" },
   { path: "/strategy-regression", label: "历史策略回归" },
   { path: "/strength-scan", label: "强势扫描" },
-  { path: "/strategy-loop", label: "策略闭环" },
-  { path: "/paper-live", label: "实时模拟" },
-  { path: "/strategy-monitor", label: "策略实时监控" },
-  { path: "/behavior", label: "波动规律" },
-  { path: "/ops", label: "系统运维" },
+  { path: "/strategy-loop", label: "策略运行闭环" },
+  { path: "/paper-live", label: "模拟交易" },
+  { path: "/strategy-monitor", label: "策略运行监控" },
+  { path: "/behavior", label: "波动规律研究" },
 ];
+const systemTabs = [{ path: "/ops", label: "系统运维" }];
+const tabs = [...primaryTabs, ...strategyTabs, ...systemTabs];
 const activePath = computed(() => route.path);
 
 function switchTab(path: string) {
@@ -83,11 +87,19 @@ onUnmounted(() => {
   <aside class="app-sidebar">
     <div class="brand">可转债预警系统</div>
     <el-menu :default-active="activePath" class="app-menu" @select="switchTab">
-      <el-menu-item v-for="t in tabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+      <el-menu-item v-for="t in primaryTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+      <el-sub-menu index="strategy-workbench" :class="{ 'is-active-group': strategyTabs.some(t => t.path === activePath) }">
+        <template #title>策略工作台</template>
+        <el-menu-item v-for="t in strategyTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+      </el-sub-menu>
       <el-sub-menu index="query">
-        <template #title>查询</template>
+        <template #title>账户与数据</template>
         <el-menu-item index="/positions">资金持仓</el-menu-item>
         <el-menu-item index="/data-audit">数据审查</el-menu-item>
+      </el-sub-menu>
+      <el-sub-menu index="system">
+        <template #title>系统管理</template>
+        <el-menu-item v-for="t in systemTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
       </el-sub-menu>
     </el-menu>
     <div class="sidebar-foot">
