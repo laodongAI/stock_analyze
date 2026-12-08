@@ -309,6 +309,7 @@ def strategy_run_ledger_detail(run_id: str):
         return {"ok": True, "account": account,
                 "positions": strategy_run_ledger.list_positions(run_id),
                 "orders": strategy_run_ledger.list_orders(run_id, limit=100),
+                "fills": strategy_run_ledger.list_fills(run_id, limit=200),
                 "events": strategy_run_ledger.list_events(run_id, limit=100),
                 "execution_connected": False, "paper_only": True}
     except KeyError as exc:
