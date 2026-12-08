@@ -2687,18 +2687,14 @@ def backtest_macd_crossover(body: dict = Body(...)):
         # 30分钟Bar由同一批本地5分钟Bar按交易时段边界重采样，保证周期数据一致。
         # 重采样器会保留盘中未完成Bar；回测必须剔除不足6根5分钟Bar的30分钟组。
         higher = resample_minute_from5(primary, 30)
-        dt5 = pd.to_datetime(primary["datetime"])
-        bucket30 = (dt5 - pd.Timedelta(seconds=1)).dt.floor("30min") + pd.Timedelta(minutes=30)
-        complete_buckets = bucket30.value_counts()
-        complete_buckets = set(complete_buckets[complete_buckets >= 6].index)
-        higher = higher[pd.to_datetime(higher["datetime"]).isin(complete_buckets)].reset_index(drop=True)
+        higher = _complete_higher_bars(primary, higher, base_bars=6)
         evaluation_bars = int((pd.to_datetime(primary["datetime"]) >= start_at).sum()) if start_at is not None else len(primary)
         if evaluation_bars < 40:
             return err(f"回测区间5分钟有效K线不足40根：{evaluation_bars}")
         profile = store.connect().execute(
             "SELECT name FROM bond_profile WHERE code=?", (code,)
         ).fetchone()
-        from stock_analysis.macd_exit_comparison import run_exit_comparison
+        from stock_analysis.macd_exit_comparison import _complete_higher_bars, run_exit_comparison
         result = run_exit_comparison(
             primary, higher, code=code, name=profile[0] if profile else "",
             initial_cash=float(body.get("initial_cash", 100000)),
