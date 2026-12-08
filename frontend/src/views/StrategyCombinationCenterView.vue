@@ -5,7 +5,7 @@ import {
   fetchDomainStrategyAssets, fetchCombinationOverview, createCombination,
   createCombinationVersion, createCombinationVersionWithSelection, fetchCombinationVersions, transitionCombinationLifecycle,
   importLegacyStrategyAssets, runCombinationRiskReview, fetchStrategyLifecycleEvents,
-  fetchStrategyLifecycleAudit, fetchStrategyEvidence, createCombinationStrategyRun, fetchCombinationStrategyRuns,
+  fetchStrategyLifecycleAudit, fetchStrategyEvidence, createCombinationStrategyRun, fetchCombinationStrategyRuns, fetchStrategyVersions, createCombinationVersionWithPart,
   type DomainStrategyAsset, type StrategyPartKind, type StrategyCombinationVersion,
   type StrategyLifecycleEvent, type StrategyLifecycleAudit, type StrategyEvidenceRecord,
 } from "@/api/strategyCatalog";
@@ -46,6 +46,11 @@ const selectionReview = ref<any>(null);
 const selectionReviewBusy = ref(false);
 const selectionEditorVisible = ref(false);
 const selectionSaving = ref(false);
+const partEditorVisible = ref(false);
+const partSaving = ref(false);
+const partKind = ref<\"buy\" | \"sell\" | \"risk\">(\"buy\");
+const partForm = reactive({ strategy_id: \"\", name: \"\", description: \"\", reason: \"在组合中心更新策略规则\", entry_style: \"kdj_node\", entry_phases: [\"PRE\",\"AT\",\"POST\"] as string[], j_bottom: 25, vol_ratio_min: 1.25, require_above_ma20: true, require_stock_strong: true, j_top: 80, stop_loss_pct: 1.5, take_profit_pct: 0, max_hold_bars: 24, green_mode: \"state\", exit_on_index_green: \"all\", require_break_prev_low: true, max_trade_risk_pct: 2, max_single_position_pct: 15, max_total_exposure_pct: 60, max_participation_pct: 5, order_valid_minutes: 3, lot_size: 10 });
+const partAssetSnapshot = ref<Record<string, any>>({});
 const selectionForm = reactive({
   strategy_id: "", name: "", description: "", reason: "在组合中心创建选债策略版本",
   timeframe: "15m", min_amount: 20000000, min_price: 90, max_price: 150,
@@ -160,6 +165,82 @@ async function refreshLifecycleDetail() {
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error));
   }
+}
+
+async function openPartEditor(kind: "buy" | "sell" | "risk") {
+  const pinned = selectedRefs.value[kind];
+  if (!pinned) return ElMessage.warning("当前组合版本未绑定该类策略，请先完成四类策略资产迁移并绑定");
+  try {
+    const history = await fetchStrategyVersions(pinned.strategy_id);
+    const record = history.find(item => item.version === pinned.version);
+    if (!record) throw new Error(`找不到组合绑定的${kind}策略版本 ${pinned.strategy_id}@${pinned.version}`);
+    const definition = (record.snapshot?.definition || {}) as Record<string, any>;
+    const rules = definition.legacy_rules_snapshot || {};
+    const account = definition.account || {};
+    const riskRules = definition.risk_rules || {};
+    partKind.value = kind;
+    partAssetSnapshot.value = definition;
+    Object.assign(partForm, {
+      strategy_id: pinned.strategy_id, name: assets.value.find(x=>x.strategy_id===pinned.strategy_id)?.name || pinned.strategy_id,
+      description: assets.value.find(x=>x.strategy_id===pinned.strategy_id)?.description || "",
+      reason: `基于组合绑定的${kind}策略v${pinned.version}创建新版本`,
+      entry_style: rules.entry_style || "kdj_node", entry_phases: [...(rules.entry_phases || ["PRE","AT","POST"])],
+      j_bottom: Number(rules.j_bottom ?? 25), vol_ratio_min: Number(rules.vol_ratio_min ?? 1.25),
+      require_above_ma20: rules.require_above_ma20 !== false, require_stock_strong: rules.require_stock_strong !== false,
+      j_top: Number(rules.j_top ?? 80), stop_loss_pct: Number(rules.stop_loss_pct ?? 0.015)*100,
+      take_profit_pct: Number(rules.take_profit_pct ?? 0)*100, max_hold_bars: Number(rules.max_hold_bars ?? 24),
+      green_mode: rules.green_mode || "state", exit_on_index_green: rules.exit_on_index_green || "all",
+      require_break_prev_low: rules.require_break_prev_low !== false,
+      max_trade_risk_pct: Number((riskRules.max_trade_risk_ratio ?? account.max_trade_risk_ratio ?? 0.02)*100),
+      max_single_position_pct: Number((account.max_single_position_ratio ?? 0.15)*100),
+      max_total_exposure_pct: Number((account.max_total_exposure ?? 0.6)*100),
+      max_participation_pct: Number((account.max_participation ?? 0.05)*100),
+      order_valid_minutes: Number(account.order_valid_minutes ?? 3), lot_size: Number(account.lot_size ?? 10),
+    });
+    partEditorVisible.value = true;
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+}
+async function savePartStrategyAndBind() {
+  if (!selectedVersion.value || !selectedCombo.value) return ElMessage.warning("请先选择组合版本");
+  if (selectedVersion.value.version !== selectedCombo.value.version) return ElMessage.warning("只能从当前组合最新版本创建策略更新，避免基于旧版本覆盖");
+  if (!partForm.name.trim() || !partForm.reason.trim()) return ElMessage.warning("策略名称和修改原因不能为空");
+  if (partKind.value === "risk" && (partForm.max_trade_risk_pct <= 0 || partForm.max_trade_risk_pct > 2)) return ElMessage.warning("单笔风险必须大于0且不超过2%");
+  if (partKind.value === "sell" && (partForm.stop_loss_pct <= 0 || partForm.stop_loss_pct > 2)) return ElMessage.warning("卖出止损阈值必须大于0且不超过2%");
+  partSaving.value = true;
+  try {
+    const latestAssets = await fetchDomainStrategyAssets();
+    const latest = latestAssets.find(item => item.strategy_id === partForm.strategy_id && item.kind === partKind.value);
+    const expectedParent = selectedRefs.value[partKind.value]?.version || 0;
+    if ((latest?.version || 0) !== expectedParent) throw new Error("策略资产最新版本已变化，请刷新组合后再编辑");
+    const definition = { ...partAssetSnapshot.value };
+    const rules = { ...(definition.legacy_rules_snapshot || {}) };
+    if (partKind.value === "buy") {
+      Object.assign(rules, { entry_style: partForm.entry_style, entry_phases: [...partForm.entry_phases], j_bottom: partForm.j_bottom, vol_ratio_min: partForm.vol_ratio_min, require_above_ma20: partForm.require_above_ma20, require_stock_strong: partForm.require_stock_strong });
+      definition.entry_rules = Object.fromEntries(["entry_style","entry_phases","j_bottom","vol_ratio_min","require_above_ma20","require_stock_strong"].map(key=>[key,(rules as any)[key]]));
+    } else if (partKind.value === "sell") {
+      Object.assign(rules, { j_top: partForm.j_top, stop_loss_pct: partForm.stop_loss_pct/100, take_profit_pct: partForm.take_profit_pct/100, max_hold_bars: partForm.max_hold_bars, green_mode: partForm.green_mode, exit_on_index_green: partForm.exit_on_index_green, require_break_prev_low: partForm.require_break_prev_low });
+      definition.exit_rules = Object.fromEntries(["j_top","stop_loss_pct","take_profit_pct","max_hold_bars","green_mode","exit_on_index_green","require_break_prev_low"].map(key=>[key,(rules as any)[key]]));
+    } else {
+      const account = { ...(definition.account || {}) };
+      Object.assign(account, { max_trade_risk_ratio: partForm.max_trade_risk_pct/100, max_single_position_ratio: partForm.max_single_position_pct/100, max_total_exposure: partForm.max_total_exposure_pct/100, max_participation: partForm.max_participation_pct/100, order_valid_minutes: partForm.order_valid_minutes, lot_size: partForm.lot_size });
+      definition.account = account;
+      definition.risk_rules = { ...(definition.risk_rules || {}), max_trade_risk_ratio: partForm.max_trade_risk_pct/100 };
+    }
+    if (partKind.value !== "risk") definition.legacy_rules_snapshot = rules;
+    const refs = { ...selectedRefs.value, [partKind.value]: { strategy_id: partForm.strategy_id, version: expectedParent+1 } };
+    const result = await createCombinationVersionWithPart(selectedId.value, {
+      part: partKind.value, name: selectedCombo.value.name, description: selectedCombo.value.description || "",
+      parent_version: selectedVersion.value.version, refs: refs as any,
+      account: { initial_cash:Number(selectedAccount.value.initial_cash || 1000000), max_single_position_pct:Number(selectedAccount.value.max_single_position_pct || 15), max_total_exposure_pct:Number(selectedAccount.value.max_total_exposure_pct || 60), max_trade_loss_pct:Number(selectedAccount.value.max_trade_loss_pct || 2), max_drawdown_pct:Number(selectedAccount.value.max_drawdown_pct || 8) },
+      actor: "operator", reason: partForm.reason.trim(),
+      strategy: { strategy_id: partForm.strategy_id, name: partForm.name.trim(), description: partForm.description.trim(), definition, parameters: {}, expected_parent_version: expectedParent },
+    });
+    partEditorVisible.value = false;
+    activeVersion.value = result.combination.version;
+    await loadAll(); await loadVersions(selectedId.value); await refreshLifecycleDetail();
+    ElMessage.success(`已原子保存${kindMeta[partKind.value].label}v${result.strategy.version}并绑定组合v${result.combination.version}`);
+  } catch(error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+  finally { partSaving.value = false; }
 }
 
 function openSelectionEditor() {
@@ -452,6 +533,11 @@ onMounted(() => { void loadAll(); });
         <template v-else>
           <div class="detail-title"><div><h3>{{ selectedCombo?.name || selectedId }}</h3><span class="muted">{{ selectedId }} · v{{ selectedVersion.version }} · {{ lifecycleLabel(selectedVersion.lifecycle) }}</span></div>
             <el-button size="small" @click="openNewVersion">基于此版本创建新版本</el-button></div>
+          <div class="lifecycle-actions" style="margin:10px 0">
+            <el-button size="small" @click="openPartEditor('buy')">编辑买入规则</el-button>
+            <el-button size="small" @click="openPartEditor('sell')">编辑卖出规则</el-button>
+            <el-button size="small" @click="openPartEditor('risk')">编辑风控规则</el-button>
+          </div>
           <div class="binding-grid">
             <div v-for="kind in kinds" :key="kind" class="binding-card">
               <div class="binding-label">{{ kindMeta[kind].label }}</div>
@@ -662,6 +748,52 @@ onMounted(() => { void loadAll(); });
         <el-form-item label="修改原因"><el-input v-model="form.reason" maxlength="240"/></el-form-item>
       </el-form>
       <template #footer><el-button @click="editorVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveCombination">保存并生成不可变版本</el-button></template>
+    </el-dialog>
+
+    <el-dialog v-model="partEditorVisible" :title="`编辑${kindMeta[partKind].label}并更新组合版本`" width="min(900px,94vw)" top="4vh" destroy-on-close>
+      <el-alert type="info" :closable="false" title="保存将同时创建不可变策略版本和新的组合版本，二者在同一数据库事务中提交；旧版本不覆盖。参数只修改对应策略部分。" />
+      <el-form label-position="top" class="selection-editor-form">
+        <div class="form-grid">
+          <el-form-item label="策略ID"><el-input v-model="partForm.strategy_id" disabled /></el-form-item>
+          <el-form-item label="策略名称"><el-input v-model="partForm.name" maxlength="80" /></el-form-item>
+        </div>
+        <el-form-item label="策略说明"><el-input v-model="partForm.description" type="textarea" :rows="2" /></el-form-item>
+        <template v-if="partKind==='buy'">
+          <el-divider content-position="left">入场与确认条件</el-divider>
+          <div class="form-grid three">
+            <el-form-item label="入场模式"><el-select v-model="partForm.entry_style"><el-option label="KDJ节点" value="kdj_node"/><el-option label="急跌反弹" value="panic_rebound"/><el-option label="均线突破" value="ma_breakout"/><el-option label="相对强度" value="relative_strength"/><el-option label="日内习惯" value="intraday_habit"/><el-option label="成长同步" value="growth_sync"/></el-select></el-form-item>
+            <el-form-item label="KDJ J值底部阈值"><el-input-number v-model="partForm.j_bottom" :min="5" :max="60" /></el-form-item>
+            <el-form-item label="量比确认下限"><el-input-number v-model="partForm.vol_ratio_min" :min="1" :max="5" :step="0.05" :precision="2"/></el-form-item>
+          </div>
+          <el-form-item label="允许入场相位"><el-checkbox-group v-model="partForm.entry_phases"><el-checkbox label="PRE">节点前</el-checkbox><el-checkbox label="AT">节点当根</el-checkbox><el-checkbox label="POST">节点后</el-checkbox></el-checkbox-group></el-form-item>
+          <el-form-item label="趋势确认"><el-checkbox v-model="partForm.require_above_ma20">要求站上MA20</el-checkbox><el-checkbox v-model="partForm.require_stock_strong">要求正股走强</el-checkbox></el-form-item>
+        </template>
+        <template v-else-if="partKind==='sell'">
+          <el-divider content-position="left">退出、止损与利润保护</el-divider>
+          <div class="form-grid three">
+            <el-form-item label="KDJ J值顶部阈值"><el-input-number v-model="partForm.j_top" :min="50" :max="120"/></el-form-item>
+            <el-form-item label="止损阈值(%)"><el-input-number v-model="partForm.stop_loss_pct" :min="0.1" :max="2" :step="0.1"/></el-form-item>
+            <el-form-item label="止盈阈值(%，0=关闭)"><el-input-number v-model="partForm.take_profit_pct" :min="0" :max="50" :step="0.5"/></el-form-item>
+            <el-form-item label="最长持有(5分钟Bar)"><el-input-number v-model="partForm.max_hold_bars" :min="1" :max="96"/></el-form-item>
+            <el-form-item label="MACD绿柱判定"><el-select v-model="partForm.green_mode"><el-option label="绿柱状态" value="state"/><el-option label="红转绿" value="cross"/></el-select></el-form-item>
+            <el-form-item label="创业板转绿处理"><el-select v-model="partForm.exit_on_index_green"><el-option label="全部退出" value="all"/><el-option label="减半" value="half"/><el-option label="忽略" value="off"/></el-select></el-form-item>
+          </div>
+          <el-checkbox v-model="partForm.require_break_prev_low">跌破前一根5分钟低点才确认退出</el-checkbox>
+        </template>
+        <template v-else>
+          <el-divider content-position="left">账户、仓位与成交风险</el-divider>
+          <div class="form-grid three">
+            <el-form-item label="单笔风险上限(%)"><el-input-number v-model="partForm.max_trade_risk_pct" :min="0.1" :max="2" :step="0.1"/></el-form-item>
+            <el-form-item label="单债仓位上限(%)"><el-input-number v-model="partForm.max_single_position_pct" :min="1" :max="100"/></el-form-item>
+            <el-form-item label="总仓位上限(%)"><el-input-number v-model="partForm.max_total_exposure_pct" :min="1" :max="100"/></el-form-item>
+            <el-form-item label="最大成交参与率(%)"><el-input-number v-model="partForm.max_participation_pct" :min="0.1" :max="30" :step="0.5"/></el-form-item>
+            <el-form-item label="委托有效分钟"><el-input-number v-model="partForm.order_valid_minutes" :min="1" :max="30"/></el-form-item>
+            <el-form-item label="最小交易单位"><el-input-number v-model="partForm.lot_size" :min="10" :max="1000" :step="10"/></el-form-item>
+          </div>
+        </template>
+        <el-form-item label="版本修改原因"><el-input v-model="partForm.reason" maxlength="240"/></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="partEditorVisible=false">取消</el-button><el-button type="primary" :loading="partSaving" @click="savePartStrategyAndBind">原子保存策略并更新组合版本</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="selectionEditorVisible" title="选债策略规则与版本" width="min(920px,94vw)" top="3vh" destroy-on-close>
