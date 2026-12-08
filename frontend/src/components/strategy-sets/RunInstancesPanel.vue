@@ -191,6 +191,15 @@ onMounted(refresh);
             </template>
           </el-table-column>
         </el-table>
+        <b>最近成交记录</b>
+        <el-table :data="ledgerRows[run.run_id].fills || []" size="small" max-height="180" empty-text="暂无成交">
+          <el-table-column prop="bar_end" label="成交Bar" min-width="155" />
+          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column prop="side" label="方向" width="65" />
+          <el-table-column prop="price" label="成交价" width="90" />
+          <el-table-column prop="quantity" label="数量" width="80" />
+          <el-table-column prop="fee" label="费用" width="80" />
+        </el-table>
         <div class="muted">成交、费用、滑点及持仓按run_id隔离；未知成交量口径会阻断撮合。</div>
       </div>
       <div v-if="bar30m[run.run_id]" class="bar30m-summary">
