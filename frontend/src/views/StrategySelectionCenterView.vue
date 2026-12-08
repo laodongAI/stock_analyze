@@ -40,7 +40,7 @@ const ruleDefinitions = [
   { key: "higher_high_higher_low", label: "高低点逐步抬高", description: "确认波段结构改善，过滤下降趋势反抽", timeframe: "15m" },
   { key: "stock_bond_relative_strength", label: "正股转债联动", description: "排除正股走弱而转债滞涨或逆向的标的", timeframe: "5m+15m" },
   { key: "second_bottom_confirmation", label: "二次探底确认", description: "结合量能、MACD/KDJ和支撑位识别二次探底", timeframe: "15m" },
-  { key: "market_regime", label: "市场环境过滤", description: "市场指数/风险状态数据适配尚未完成，暂不可启用", timeframe: "待接入" },
+  { key: "market_regime", label: "市场环境过滤", description: "基于创业板指15分钟MACD与量能状态，叠加5分钟风险提示", timeframe: "5m+15m" },
 ];
 const defaultRules = {
   opening_15m_strength: true, prior_2day_price_volume: true, macd_acceleration: true,
@@ -59,7 +59,7 @@ const form = reactive({
   strategy_id: "", name: "", description: "", reason: "创建选债策略",
   target_count: 10, timeframe: "15m",
   min_amount: 20000000, min_price: 90, max_price: 150, max_premium: 30,
-  min_history_days: 3, require_stock_linkage: true, market_states: [], enabled_rules: Object.keys(defaultRules),
+  min_history_days: 3, require_stock_linkage: true, market_states: ["bull", "range"], enabled_rules: Object.keys(defaultRules),
   weights: { amount: 0.2, relative_strength: 0.2, support: 0.15, momentum: 0.15, volume: 0.1, prior_2day: 0.1, structure: 0.1 },
 });
 const selectionAssets = computed(() => assets.value.filter(x => x.kind === "selection"));
@@ -119,7 +119,7 @@ function openCreate(asset?: DomainStrategyAsset) {
     max_premium: Number(definition.filters?.max_premium ?? 30),
     min_history_days: Number(definition.filters?.min_history_days ?? 3),
     require_stock_linkage: definition.filters?.require_stock_linkage !== false,
-    market_states: [], enabled_rules: ruleDefinitions.filter(rule => definition.factors?.[rule.key] !== false).map(rule => rule.key),
+    market_states: definition.market_states || ["bull", "range"], enabled_rules: ruleDefinitions.filter(rule => definition.factors?.[rule.key] !== false).map(rule => rule.key),
     weights: { amount: 0.2, relative_strength: 0.2, support: 0.15, momentum: 0.15, volume: 0.1, prior_2day: 0.1, structure: 0.1,
       ...(definition.ranking?.weights || {}) },
   });
@@ -174,6 +174,7 @@ async function saveSelectionAsset() {
         require_stock_linkage: form.require_stock_linkage,
       },
       factors: Object.fromEntries(ruleDefinitions.map(rule => [rule.key, form.enabled_rules.includes(rule.key)])),
+      market_states: [...form.market_states],
       ranking: { weights: form.weights, score_mode: "weighted_evidence", explain_each_factor: true },
       exclusions: ["stock_rebound_bond_lag", "stale_quote", "insufficient_liquidity", "abnormal_premium"],
       source: "strategy_selection_center",
@@ -459,13 +460,13 @@ onMounted(() => { void loadAll(); });
         <el-form-item label="正股联动要求"><el-switch v-model="form.require_stock_linkage" active-text="排除正股走弱或转债滞涨"/></el-form-item>
         <el-divider content-position="left">经验规则启停与市场状态</el-divider>
         <el-checkbox-group v-model="form.enabled_rules" class="rule-check-grid">
-          <el-checkbox v-for="rule in ruleDefinitions" :key="rule.key" :label="rule.key" :disabled="rule.key === 'market_regime'">
+          <el-checkbox v-for="rule in ruleDefinitions" :key="rule.key" :label="rule.key">
             <span><b>{{ rule.label }}</b><small>{{ rule.description }} · {{ rule.timeframe }}</small></span>
           </el-checkbox>
         </el-checkbox-group>
         <el-alert type="warning" :closable="false" title="市场状态过滤尚未接入指数实时行情与风险状态判定，暂不开放配置；不会把未计算的市场状态伪装成有效筛选条件。"/>
         <el-form-item label="适用市场状态">
-          <el-checkbox-group v-model="form.market_states" disabled>
+          <el-checkbox-group v-model="form.market_states">
             <el-checkbox label="bull">上涨</el-checkbox>
             <el-checkbox label="range">震荡</el-checkbox>
             <el-checkbox label="bear">下跌</el-checkbox>
