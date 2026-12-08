@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from stock_analysis.macd_exit_comparison import run_exit_comparison, _trend_context, _prepare
+from stock_analysis.macd_exit_comparison import run_exit_comparison, _trend_context, _prepare, _complete_higher_bars
 
 
 def bars(period: str, n: int, minutes: int, phase: float = 0.0) -> pd.DataFrame:
@@ -56,3 +56,18 @@ def test_exit_comparison_rejects_missing_higher_timeframe_history():
     higher = bars("30", 10, 30)
     with pytest.raises(ValueError, match="至少需要40根Bar"):
         run_exit_comparison(primary, higher, code="123456")
+
+
+
+def test_incomplete_30m_bucket_is_excluded():
+    primary = pd.DataFrame({
+        "datetime": list(pd.date_range("2026-12-01 09:35", periods=6, freq="5min"))
+        + list(pd.date_range("2026-12-01 10:05", periods=5, freq="5min"))
+    })
+    higher = pd.DataFrame({
+        "datetime": pd.to_datetime(["2026-12-01 10:00", "2026-12-01 10:30"]),
+        "open": [100, 101], "high": [101, 102], "low": [99, 100],
+        "close": [100.5, 101.5], "volume": [6000, 5000],
+    })
+    complete = _complete_higher_bars(primary, higher)
+    assert complete["datetime"].tolist() == [pd.Timestamp("2026-12-01 10:00")]
