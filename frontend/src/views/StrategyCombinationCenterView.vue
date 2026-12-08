@@ -177,6 +177,8 @@ async function openPartEditor(kind: "buy" | "sell" | "risk") {
     const record = history.find(item => item.version === pinned.version);
     if (!record) throw new Error(`找不到组合绑定的${kind}策略版本 ${pinned.strategy_id}@${pinned.version}`);
     const definition = (record.snapshot?.definition || {}) as Record<string, any>;
+    if ((kind === "buy" || kind === "sell") && !definition.legacy_rules_snapshot) throw new Error("当前策略资产不是可执行的旧策略规则迁移版本，暂不能在此编辑器中修改；请先迁移对应策略集资产。");
+    if (kind === "risk" && (!definition.account || !definition.risk_rules)) throw new Error("当前风控资产缺少账户与风险规则快照，暂不能作为可执行风控策略编辑。");
     const rules = definition.legacy_rules_snapshot || {};
     const account = definition.account || {};
     const riskRules = definition.risk_rules || {};
