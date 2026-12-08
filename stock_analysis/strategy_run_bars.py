@@ -113,29 +113,29 @@ def get_run_30m(run_id: str, *, now: datetime | None = None,
     universe = strategy_run_lifecycle.get_universe(run_id)
     if len(universe) != 10:
         raise ValueError("运行实例尚未固定恰好10只标的，禁止读取30分钟K线")
-    current = (now or datetime.now(EXCHANGE_TZ)).astimezone(EXCHANGE_TZ)
+    current = _exchange_now(now)
     codes = [str(item["code"]) for item in universe]
     items = []
     conn = store.connect()
     try:
-      for code in codes:
-        rows = conn.execute(
-            """SELECT dt,open,high,low,close,volume FROM minute_bar
-               WHERE asset='bond' AND code=? AND period='5m'
-               ORDER BY dt DESC LIMIT ?""",
-            (code, max(6, min(int(source_limit), 1000))),
-        ).fetchall()
-        source = [{"dt": str(r[0]), "open": r[1], "high": r[2], "low": r[3],
-                   "close": r[4], "volume": r[5]} for r in reversed(rows)]
-        aggregated = aggregate_30m(source, now=current)
-        bars = aggregated["bars_30m"][-max(1, min(int(result_limit), 200)):]
-        items.append({
-            "code": code, "bars_30m": bars,
-            "complete_count": len(bars),
-            "incomplete_count": aggregated["incomplete_count"],
-            "latest_bar_at": bars[-1]["bar_end"] if bars else None,
-            "incomplete": aggregated["incomplete"][-20:],
-        })
+        for code in codes:
+            rows = conn.execute(
+                """SELECT dt,open,high,low,close,volume FROM minute_bar
+                   WHERE asset='bond' AND code=? AND period='5m'
+                   ORDER BY dt DESC LIMIT ?""",
+                (code, max(6, min(int(source_limit), 1000))),
+            ).fetchall()
+            source = [{"dt": str(r[0]), "open": r[1], "high": r[2], "low": r[3],
+                       "close": r[4], "volume": r[5]} for r in reversed(rows)]
+            aggregated = aggregate_30m(source, now=current)
+            bars = aggregated["bars_30m"][-max(1, min(int(result_limit), 200)):]
+            items.append({
+                "code": code, "bars_30m": bars,
+                "complete_count": len(bars),
+                "incomplete_count": aggregated["incomplete_count"],
+                "latest_bar_at": bars[-1]["bar_end"] if bars else None,
+                "incomplete": aggregated["incomplete"][-20:],
+            })
     finally:
         conn.close()
     return {
