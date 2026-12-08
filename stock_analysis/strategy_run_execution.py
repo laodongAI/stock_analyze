@@ -235,6 +235,15 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                 (queued if result.get("queued") else skipped).append(
                     {"signal_id": signal_id, **result})
                 continue
+            active_buy = conn.execute(
+                """SELECT order_id FROM strategy_run_ledger_order
+                   WHERE run_id=? AND code=? AND side='BUY'
+                     AND status IN ('pending','partially_filled') LIMIT 1""",
+                (run_id, code)).fetchone()
+            if active_buy:
+                skipped.append({"signal_id": signal_id, "reason": "该转债已有未完成BUY委托",
+                                "order_id": active_buy[0]})
+                continue
             reasons = []
             quote, quote_error = _latest_quote(conn, code, current, policy["max_quote_age_seconds"])
             if quote_error:
@@ -246,6 +255,19 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                 account = strategy_run_ledger.get_account(run_id)
                 positions = strategy_run_ledger.list_positions(run_id)
                 exposure = sum(float(p["amount"]) for p in positions if p["status"] == "open")
+                pending_rows = conn.execute(
+                    """SELECT payload_json FROM strategy_run_ledger_order
+                       WHERE run_id=? AND side='BUY'
+                         AND status IN ('pending','partially_filled')""", (run_id,)
+                ).fetchall()
+                pending_notional = 0.0
+                for pending_row in pending_rows:
+                    try:
+                        pending_notional += float(json.loads(pending_row[0] or "{}").get("target_notional") or 0)
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        reasons.append("存在无法核算金额的未完成买入委托")
+                exposure += pending_notional
+                effective_cash = max(0.0, float(account["available_cash"]) - pending_notional)
                 market_value = sum(
                     float(p["quantity"]) * float((_latest_quote(conn, p["code"], current,
                         policy["max_quote_age_seconds"])[0] or {}).get("price", p["avg_price"]))
@@ -256,14 +278,14 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                 else:
                     max_notional = equity * policy["max_single_position_pct"] / 100
                     risk_notional = equity * policy["max_trade_loss_pct"] / policy["stop_loss_pct"]
-                    notional = min(max_notional, risk_notional, float(account["available_cash"]))
+                    notional = min(max_notional, risk_notional, effective_cash)
                     lot = int(policy["lot_size"])
                     quantity = int(notional / quote["price"] / lot) * lot
                     notional = quantity * quote["price"]
                     if quantity <= 0:
                         reasons.append("可用资金/风险预算不足一个交易单位")
                     risk = strategy_run_ledger.evaluate_order_risk(
-                        equity=equity, available_cash=float(account["available_cash"]),
+                        equity=equity, available_cash=effective_cash,
                         current_exposure=exposure, proposed_notional=notional,
                         stop_loss_pct=policy["stop_loss_pct"],
                         max_single_position_pct=policy["max_single_position_pct"],
@@ -420,12 +442,12 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         fee = price * fill_qty * policy["fee_rate"]
         fill_id = hashlib.sha256(
             f"{run_id}|{order['order_id']}|{dt}|{fill_qty}|{price:.8f}".encode()).hexdigest()
-        _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
         result = strategy_run_ledger.record_fill(run_id, {
             "fill_id": fill_id, "order_id": order["order_id"], "code": order["code"],
             "side": order["side"], "quantity": fill_qty, "price": price, "fee": fee,
             "bar_end": str(dt), "slippage_bps": policy["slippage_bps"],
             "volume_participation_pct": fill_qty / volume_quantity * 100, "paper_only": True})
+        _mark_bar_attempt(run_id, order["order_id"], payload, str(dt))
         outcomes.append({"order_id": order["order_id"], "bar_end": str(dt),
                          "fill_quantity": fill_qty, **result})
     return {"run_id": run_id, "outcomes": outcomes,
