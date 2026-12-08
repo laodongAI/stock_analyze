@@ -338,6 +338,25 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             if len(hist_15m) >= 3 else 0.0
         )
         macd_zone_15m = "red" if macd_hist_15m > 0 else "green" if macd_hist_15m < 0 else "zero"
+        latest_day = pd.Timestamp(bars_15m["bucket"].iloc[-1]).date()
+        today_15m = bars_15m[pd.to_datetime(bars_15m["bucket"]).dt.date == latest_day]
+        opening_rows = today_15m[
+            (pd.to_datetime(today_15m["bucket"]).dt.hour == 9)
+            & (pd.to_datetime(today_15m["bucket"]).dt.minute == 30)
+        ]
+        opening_15m_return = None
+        opening_15m_score = 0.0
+        if not opening_rows.empty:
+            opening_bar = opening_rows.iloc[0]
+            opening_price = float(opening_bar["open"])
+            if opening_price > 0:
+                opening_15m_return = float(opening_bar["close"] / opening_price - 1)
+                opening_15m_score = (
+                    10.0 if opening_15m_return >= 0.015 else
+                    8.0 if opening_15m_return >= 0.005 else
+                    6.0 if opening_15m_return >= 0 else
+                    3.0 if opening_15m_return >= -0.01 else 0.0
+                )
         if macd_zone_15m != "red":
             zone_label = "绿区" if macd_zone_15m == "green" else "零轴附近"
             excluded.append({"code": code, "name": row.get("name"),
@@ -423,6 +442,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
         kdj_score = round(kdj_score * (12.0 / 18.0), 2)
         score_parts = {
             "liquidity": round(liquidity_score, 2),
+            "opening_15m_strength": round(opening_15m_score, 2),
             "stock_strength": round(stock_score, 2),
             "bond_momentum": round(bond_score, 2),
             "premium": round(premium_score, 2),
@@ -446,6 +466,7 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             f"5分钟MACD{macd_zone_5m}区（柱体{macd_hist_5m:.4f}）",
             (f"正股最近15分钟涨幅{stock_return_15m*100:.2f}%，股债联动{stock_linkage}"
              if stock_return_15m is not None else "正股分钟线缺失，股债联动未确认"),
+            f"开盘首个15分钟涨幅{opening_15m_return*100:.2f}%" if opening_15m_return is not None else "开盘首个15分钟Bar缺失，开盘强弱未确认",
             f"15分钟KDJ J值{kdj_j:.1f}" + ("且向上拐头" if kdj_rising else "，尚未向上拐头"),
         ]
         if not profile:
@@ -461,6 +482,8 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
             "macd_hist_15m": round(macd_hist_15m, 6), "macd_zone_15m": macd_zone_15m,
             "macd_hist_delta_15m": round(hist_delta_15m, 6),
             "macd_hist_acceleration_15m": round(hist_acceleration_15m, 6),
+            "opening_15m_return": round(opening_15m_return, 6) if opening_15m_return is not None else None,
+            "opening_15m_score": round(opening_15m_score, 2),
             "higher_high_higher_low_15m": higher_high_higher_low,
             "second_bottom_confirmed_15m": second_bottom_confirmed,
             "macd_zone_5m": macd_zone_5m, "macd_hist_5m": round(macd_hist_5m, 6),
