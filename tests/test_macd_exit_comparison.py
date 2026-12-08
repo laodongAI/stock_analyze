@@ -40,11 +40,14 @@ def test_exit_comparison_returns_four_variants_and_sell_fly_attribution():
     for variant in result["results"]:
         assert np.isfinite(variant["total_return"])
         assert np.isfinite(variant["max_drawdown"])
+        assert set(variant["potential_drawdown_after_exit"]) == {"3", "6", "12"}
         for exit_item in variant["exit_details"]:
             assert exit_item["quantity"] > 0
             assert exit_item["fill_time"] > exit_item["signal_time"]
             assert exit_item["reason"]
             assert "potential_upside_6bar" in exit_item
+            assert "potential_drawdown_6bar" in exit_item
+            assert exit_item["potential_drawdown_6bar"] is None or exit_item["potential_drawdown_6bar"] >= 0
 
 
 def test_exit_comparison_rejects_missing_higher_timeframe_history():
