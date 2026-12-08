@@ -116,7 +116,7 @@ def prepare_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
     with store.connect() as conn:
         snapshot = conn.execute(
             """SELECT combination_id,combination_version,selection_strategy_id,
-                      selection_version,selected_count,state
+                      selection_version,selected_count,state,rule_version
                FROM strategy_combo_selection_run WHERE run_id=?""",
             (run["selection_run_id"],),
         ).fetchone()
@@ -130,6 +130,13 @@ def prepare_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
             raise ValueError("选债快照策略版本与组合固定引用不一致，禁止准备")
         if int(snapshot[4]) != 10 or str(snapshot[5]) != "ready":
             raise ValueError("选债快照未达到恰好10只且ready状态，禁止准备")
+        selection_asset = strategy_repository.get_version(
+            str(selection_ref["strategy_id"]), int(selection_ref["version"])
+        )
+        if (not selection_asset or selection_asset.get("kind") != "selection"
+                or selection_asset.get("lifecycle") == "disabled"
+                or str(snapshot[6]) != str(selection_asset.get("digest"))):
+            raise ValueError("选债快照规则摘要与组合绑定的选债策略版本不一致，禁止准备")
         rows = conn.execute(
             """SELECT code FROM strategy_combo_selection_item
                WHERE run_id=? AND selected=1 ORDER BY rank_order,code""",
