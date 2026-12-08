@@ -314,6 +314,69 @@ def strategy_run_orders_cancel(run_id: str, order_id: str, body: dict = Body(def
         return err("组合运行实例撤单失败", 500)
 
 
+@bp.get("/api/strategy/runs/{run_id}/replay-kline")
+def strategy_run_replay_kline(run_id: str, code: str = Query(), day: str = Query()):
+    """读取指定运行实例、指定债券和交易日的历史5分钟K线及该run成交标记。"""
+    try:
+        import pandas as pd
+        from stock_analysis import store, strategy_run_ledger
+        from stock_analysis.indicators import macd, kdj, rsi
+        import re
+        bond_code = str(code or "").strip()
+        if not re.fullmatch(r"\\d{6}", bond_code):
+            return err("可转债代码必须为6位数字")
+        target = pd.Timestamp(day).normalize()
+        fills = [item for item in strategy_run_ledger.list_fills(run_id, limit=2000)
+                 if item.get("code") == bond_code and
+                 pd.Timestamp(item.get("bar_end")).normalize() == target]
+        if not fills:
+            return err(f"{bond_code} 在 {target.date()} 没有该运行实例的成交记录", 404)
+        bars = store.load_minute("bond", bond_code, "5")
+        if bars is None or bars.empty:
+            bars = store.load_minute("bond", bond_code, "5m")
+        if bars is None or bars.empty:
+            return err(f"本地没有 {bond_code} 的5分钟历史数据", 404)
+        frame = bars.copy()
+        frame["datetime"] = pd.to_datetime(frame["datetime"])
+        frame = frame[frame["datetime"].dt.normalize() == target].sort_values("datetime")
+        if frame.empty:
+            return err(f"{target.date()} 没有 {bond_code} 的5分钟历史数据", 404)
+        close = frame["close"].astype(float)
+        m = macd(close)
+        k = kdj(frame)
+        r = rsi(close, 14)
+        def values(series):
+            return [None if pd.isna(v) else round(float(v), 4) for v in series]
+        trade_marks = []
+        for fill in sorted(fills, key=lambda item: (item.get("bar_end") or "", item.get("fill_id") or "")):
+            at = str(fill["bar_end"])
+            if str(fill["side"]).upper() == "BUY":
+                trade_marks.append({"entry_time": at, "exit_time": "", "entry_price": fill["price"],
+                                    "exit_price": 0, "ret": 0})
+            else:
+                trade_marks.append({"entry_time": "", "exit_time": at, "entry_price": 0,
+                                    "exit_price": fill["price"], "ret": 0})
+        return {"ok": True, "paper_only": True, "run_id": run_id, "code": bond_code,
+                "day": str(target.date()), "times": [pd.Timestamp(v).strftime("%Y-%m-%d %H:%M:%S") for v in frame["datetime"]],
+                "ohlc": [[round(float(o),4),round(float(cl),4),round(float(lo),4),round(float(hi),4)]
+                         for o,cl,lo,hi in zip(frame["open"],frame["close"],frame["low"],frame["high"],strict=True)],
+                "volume": [round(float(v),2) for v in frame["volume"]],
+                "indicators": {"ma5": values(close.rolling(5,min_periods=5).mean()),
+                               "ma10": values(close.rolling(10,min_periods=10).mean()),
+                               "ma20": values(close.rolling(20,min_periods=20).mean()),
+                               "dif": values(m["dif"]), "dea": values(m["dea"]), "hist": values(m["hist"]),
+                               "kdj_k": values(k["k"]), "kdj_d": values(k["d"]), "kdj_j": values(k["j"]),
+                               "rsi": values(r)},
+                "trades": trade_marks, "fill_count": len(fills)}
+    except KeyError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("运行实例复盘K线读取失败")
+        return err("运行实例复盘K线读取失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/strategy/runs/{run_id}/ledger")
 def strategy_run_ledger_detail(run_id: str):
     """读取run_id独立模拟账户、持仓、委托和成交概览。"""
