@@ -805,3 +805,81 @@ def test_prepare_run_rejects_selection_snapshot_from_another_combination(monkeyp
         "SELECT COUNT(*) FROM strategy_run_universe WHERE run_id=?",
         ("snapshot-binding-run",),
     ).fetchone()[0] == 0
+
+
+def test_four_part_combination_risk_snapshot_and_run_creation_end_to_end(monkeypatch):
+    from stock_analysis import strategy_selection
+    from stock_analysis.strategy_domain import StrategyLifecycle
+    from stock_analysis.strategy_set_presets import AccountParams
+
+    client, connection = _client(monkeypatch)
+    refs = {}
+    definitions = {
+        "selection": {"target_count": 10, "filters": {}, "ranking": {"weights": {}}},
+        "buy": {"entry_rules": {"entry_style": "test"}, "legacy_rules_snapshot": {}},
+        "sell": {"exit_rules": {"stop_loss_pct": 0.02}, "legacy_rules_snapshot": {}},
+        "risk": {"account": AccountParams().__dict__,
+                 "risk_rules": {"max_trade_risk_ratio": 0.02}},
+    }
+    for kind in ("selection", "buy", "sell", "risk"):
+        strategy_id = f"e2e.{kind}"
+        created_asset = client.post("/api/strategy/assets", json={
+            "strategy_id": strategy_id, "kind": kind, "name": kind,
+            "definition": definitions[kind], "reason": "e2e",
+        })
+        assert created_asset.status_code == 200
+        refs[kind] = {"strategy_id": strategy_id, "version": 1}
+
+    created_combo = client.post("/api/strategy/combinations", json={
+        "strategy_id": "e2e.combo", "name": "E2E组合", "refs": refs,
+        "account": {"initial_cash": 100000, "max_single_position_pct": 15,
+                    "max_total_exposure_pct": 60, "max_trade_loss_pct": 2,
+                    "max_drawdown_pct": 8},
+        "reason": "e2e",
+    })
+    assert created_combo.status_code == 200
+    for state, actor, reason in (
+        (StrategyLifecycle.RESEARCH, "researcher", "研究"),
+        (StrategyLifecycle.BACKTEST_VALIDATED, "validator", "回测验证"),
+        (StrategyLifecycle.PAPER_VALIDATING, "operator", "进入模拟验证"),
+    ):
+        repo.transition_lifecycle("e2e.combo", 1, state, actor, reason)
+
+    strategy_selection.ensure_schema()
+    selection_digest = repo.get_version("e2e.selection", 1)["digest"]
+    selection_run_id = "e2e-selection-run"
+    connection.execute(
+        """INSERT INTO strategy_combo_selection_run
+           (run_id,combination_id,combination_version,selection_strategy_id,selection_version,
+            as_of,rule_version,market_state,candidate_count,excluded_count,selected_count,
+            state,reason,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (selection_run_id, "e2e.combo", 1, "e2e.selection", 1, "2026-12-08",
+         selection_digest, "range", 10, 0, 10, "ready", "", "2026-12-08T10:00:00"),
+    )
+    for index in range(10):
+        code = f"123{index:03d}"
+        connection.execute(
+            """INSERT INTO strategy_combo_selection_item
+               (run_id,code,name,rank_order,selected,score,score_parts_json,reasons_json,snapshot_json)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            (selection_run_id, code, f"转债{index}", index + 1, 1,
+             90 - index, "{}", '["测试入选"]', "{}"),
+        )
+    connection.commit()
+
+    review = client.post("/api/strategy/combinations/e2e.combo/versions/1/risk-review", json={})
+    assert review.status_code == 200
+    assert review.json()["report"]["passed"] is True
+    assert repo.has_valid_server_risk_review("e2e.combo", 1) is True
+
+    created_run = client.post("/api/strategy/runs", json={
+        "combination_id": "e2e.combo", "combination_version": 1,
+        "initial_cash": 100000, "actor": "api-test",
+    })
+    assert created_run.status_code == 200
+    payload = created_run.json()
+    assert payload["prepared"] is True
+    assert payload["paper_only"] is True
+    assert payload["selection_run_id"] == selection_run_id
+    assert len(strategy_run_lifecycle.get_universe(payload["run_id"])) == 10
