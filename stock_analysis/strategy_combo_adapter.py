@@ -1,0 +1,160 @@
+# -*- coding: utf-8 -*-
+"""Strict compiler for immutable four-part strategy combinations.
+
+This module only compiles supported legacy-derived definitions into a typed plan.
+It does not start a Session or enable the legacy global paper ledger: that ledger
+is keyed by strategy_id/version and is not safe for independently isolated combos.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from . import strategy_repository
+from .strategy_domain import StrategyKind, StrategyLifecycle
+from .strategy_set_presets import AccountParams, SelectionParams, StrategySet
+from .strategy_set_rules import RuleParams
+
+
+_REQUIRED_KINDS = ("selection", "buy", "sell", "risk")
+_ALLOWED_LIFECYCLES = {
+    StrategyLifecycle.BACKTEST_VALIDATED.value,
+    StrategyLifecycle.PAPER_VALIDATING.value,
+    StrategyLifecycle.PENDING_APPROVAL.value,
+    StrategyLifecycle.APPROVED.value,
+}
+
+
+@dataclass(frozen=True)
+class CompiledCombination:
+    combination_id: str
+    combination_version: int
+    strategy_set: StrategySet
+    selection_run_id: str
+    runtime_guards: dict[str, float]
+    execution_ready: bool
+    blockers: tuple[str, ...]
+
+
+def _version(ref: dict[str, Any], expected_kind: str) -> dict[str, Any]:
+    record = strategy_repository.get_version(str(ref.get("strategy_id") or ""),
+                                             int(ref.get("version") or 0))
+    if not record:
+        raise ValueError(f"{expected_kind}策略版本不存在")
+    if record["kind"] != expected_kind:
+        raise ValueError(f"{expected_kind}策略引用类型不匹配")
+    if record["lifecycle"] == StrategyLifecycle.DISABLED.value:
+        raise ValueError(f"{expected_kind}策略版本已停用")
+    snapshot = record["snapshot"] or {}
+    if (snapshot.get("kind") or expected_kind) != expected_kind:
+        raise ValueError(f"{expected_kind}策略快照类型不匹配")
+    return record
+
+
+def compile_four_part_combination(combination_id: str, combination_version: int,
+                                  selection_run_id: str = "") -> CompiledCombination:
+    """Compile only matching, legacy-derived four-part assets; reject lossy mappings."""
+    combo = strategy_repository.get_version(combination_id, combination_version)
+    if not combo or combo["kind"] != StrategyKind.COMBINATION.value:
+        raise ValueError("组合版本不存在或类型错误")
+    if combo["lifecycle"] not in _ALLOWED_LIFECYCLES:
+        raise ValueError("组合生命周期尚未进入模拟验证/审批阶段")
+    definition = (combo["snapshot"] or {}).get("definition") or {}
+    refs = definition.get("refs") or {}
+    if set(refs) != set(_REQUIRED_KINDS):
+        raise ValueError("组合必须精确包含选债、买入、卖出、风控四类策略")
+    records = {kind: _version(refs[kind], kind) for kind in _REQUIRED_KINDS}
+    payloads = {kind: (records[kind]["snapshot"] or {}).get("definition") or {}
+                for kind in _REQUIRED_KINDS}
+
+    # Current engine supports the legacy RuleParams contract. New arbitrary JSON rules
+    # must not be silently ignored or partially interpreted.
+    legacy_ids = {payloads[k].get("legacy_strategy_id") for k in _REQUIRED_KINDS}
+    legacy_versions = {payloads[k].get("legacy_version") for k in _REQUIRED_KINDS}
+    if len(legacy_ids) != 1 or None in legacy_ids or legacy_versions != {1}:
+        raise ValueError("当前执行适配器仅支持同一旧策略集迁移生成的四类策略版本")
+    rules_by_kind = {
+        kind: payloads[kind].get("legacy_rules_snapshot")
+        for kind in ("buy", "sell")
+    }
+    if not rules_by_kind["buy"] or rules_by_kind["buy"] != rules_by_kind["sell"]:
+        raise ValueError("买入与卖出策略必须保留一致且完整的旧规则快照")
+    rules = RuleParams.from_dict(rules_by_kind["buy"])
+    rules.validate()
+
+    selection = payloads["selection"]
+    selection_cfg = selection.get("selection") or {}
+    selection_rules = selection.get("selection_rules") or {}
+    if int(selection.get("target_count") or 0) != 10:
+        raise ValueError("选债策略目标数量必须为10")
+    weights = selection_rules.get("weights") or selection_cfg.get("weights") or {}
+    if not isinstance(weights, dict):
+        raise ValueError("选债因子权重格式不合法")
+    selection_params = SelectionParams(
+        pool_size=10,
+        min_amount=float(selection_rules.get("min_amount") or selection_cfg.get("min_amount") or 0),
+        min_hist_days=float(selection_rules.get("min_hist_days") or selection_cfg.get("min_hist_days") or 0),
+        weights={str(k): float(v) for k, v in weights.items()},
+    )
+
+    risk = payloads["risk"]
+    account_data = dict(risk.get("account") or {})
+    combo_account = dict(definition.get("account") or {})
+    if not account_data:
+        raise ValueError("风控策略缺少账户参数快照")
+    account_data["initial_cash"] = float(combo_account.get(
+        "initial_cash", account_data.get("initial_cash", 1_000_000)))
+    # Translate percentage-valued combination constraints to the legacy engine's ratios.
+    for source, target in (
+        ("max_single_position_pct", "max_single_position_ratio"),
+        ("max_total_exposure_pct", "max_total_exposure"),
+        ("max_trade_loss_pct", "max_trade_risk_ratio"),
+    ):
+        if source in combo_account:
+            account_data[target] = float(combo_account[source]) / 100.0
+    allowed_account = set(AccountParams.__dataclass_fields__)
+    unknown_account = sorted(set(account_data) - allowed_account)
+    if unknown_account:
+        raise ValueError(f"当前模拟引擎不支持的账户风控参数：{unknown_account}")
+    account = AccountParams(**{
+        key: (int(value) if key in ("order_valid_minutes", "lot_size") else float(value))
+        for key, value in account_data.items()
+    })
+
+    risk_rules = dict(risk.get("risk_rules") or {})
+    for key in ("stop_loss_pct", "take_profit_pct"):
+        if key in risk_rules:
+            rules = rules.with_overrides(**{key: float(risk_rules[key])})
+    rules.validate()
+
+    # These controls are part of the combination contract but are not yet enforced by
+    # Session's decision/fill/account lifecycle. Preserve them as explicit blockers.
+    runtime_guards = {
+        "max_trade_loss_pct": float(combo_account.get("max_trade_loss_pct", 2)),
+        "max_drawdown_pct": float(combo_account.get("max_drawdown_pct", 8)),
+        "max_single_position_pct": float(combo_account.get("max_single_position_pct", 15)),
+        "max_total_exposure_pct": float(combo_account.get("max_total_exposure_pct", 60)),
+    }
+    blockers = (
+        "组合级独立资金/持仓/委托/成交账本尚未接入旧Session",
+        "组合级最大回撤门禁尚未接入撮合与账户权益更新",
+        "运行实例启动/停止/恢复控制尚未接入组合执行服务",
+    )
+    strategy_set = StrategySet(
+        strategy_id=f"combo:{combination_id}",
+        name=str(combo["snapshot"].get("name") or combination_id),
+        description=str(combo["snapshot"].get("description") or ""),
+        regularities="four_part_combination",
+        rules=rules,
+        selection=selection_params,
+        account=account,
+    )
+    return CompiledCombination(
+        combination_id=combination_id,
+        combination_version=int(combination_version),
+        strategy_set=strategy_set,
+        selection_run_id=str(selection_run_id or ""),
+        runtime_guards=runtime_guards,
+        execution_ready=False,
+        blockers=blockers,
+    )
