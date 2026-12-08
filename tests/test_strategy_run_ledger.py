@@ -33,12 +33,13 @@ def test_events_are_scoped_to_run_and_deduplicated(memory_store):
     ledger.record_event("run-a", "BUY_SIGNAL", {"reason": "duplicate"},
                         code="110001", event_id="evt-1")
     ledger.record_event("run-b", "BUY_SIGNAL", {"reason": "other"},
-                        code="110001", event_id="evt-2")
+                        code="110001", event_id="evt-1")
 
     assert event_id == "evt-1"
     assert len(ledger.list_events("run-a")) == 1
     assert ledger.list_events("run-a")[0]["payload"]["reason"] == "test"
     assert len(ledger.list_events("run-b")) == 1
+    assert ledger.list_events("run-b")[0]["payload"]["reason"] == "other"
 
 
 def test_buy_risk_preflight_fails_closed_on_limits_and_stale_quotes():
