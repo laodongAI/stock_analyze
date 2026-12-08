@@ -16,6 +16,8 @@ const bar30m = ref<Record<string, any>>({});
 const bar30mBusy = ref("");
 const signalRows = ref<Record<string, any[]>>({});
 const signalBusy = ref("");
+const ledgerRows = ref<Record<string, any>>({});
+const executionBusy = ref("");
 const stateLabel: Record<string,string> = {
   configured: "待准备", prepared: "已固定选债池", blocked: "启动被门禁阻止", stopped: "已停止",
 };
@@ -70,6 +72,38 @@ async function loadSignals(run: RunRow) {
     signalRows.value[run.run_id] = result.items || [];
   } catch (e:any) { ElMessage.error(e?.message || "信号历史读取失败"); }
 }
+async function loadLedger(run: RunRow) {
+  try {
+    ledgerRows.value[run.run_id] = await apiGet("/api/strategy/runs/" + run.run_id + "/ledger");
+  } catch (e:any) { ElMessage.error(e?.message || "独立账本读取失败"); }
+}
+async function queueOrders(run: RunRow) {
+  executionBusy.value = run.run_id + "queue";
+  try {
+    const result = await apiPost("/api/strategy/runs/" + run.run_id + "/orders/queue", {});
+    await loadLedger(run);
+    ElMessage.info("委托入队：" + (result.queued || []).length + "；风控拒绝：" + (result.rejected || []).length +
+      "；跳过：" + (result.skipped || []).length + "。未通过风险门禁的买入不会入队。");
+  } catch (e:any) { ElMessage.error(e?.message || "委托入队失败"); }
+  finally { executionBusy.value = ""; }
+}
+async function processOrders(run: RunRow) {
+  executionBusy.value = run.run_id + "process";
+  try {
+    const result = await apiPost("/api/strategy/runs/" + run.run_id + "/orders/process", {});
+    await loadLedger(run);
+    const fills = (result.outcomes || []).reduce((n:number, item:any) => n + (item.fill_quantity || 0), 0);
+    ElMessage.info("本轮撮合成交数量：" + fills + "；只处理下一根可执行Bar，不运行后台循环。");
+  } catch (e:any) { ElMessage.error(e?.message || "模拟撮合失败"); }
+  finally { executionBusy.value = ""; }
+}
+async function cancelOrder(run: RunRow, orderId: string) {
+  try {
+    await apiPost("/api/strategy/runs/" + run.run_id + "/orders/" + orderId + "/cancel", {reason:"operator_cancel"});
+    await loadLedger(run);
+    ElMessage.success("模拟委托已撤销");
+  } catch (e:any) { ElMessage.error(e?.message || "撤单失败"); }
+}
 async function confirmStop(run: RunRow) {
   try {
     await ElMessageBox.confirm("停止后该运行实例不可恢复，请确认。", "停止模拟运行实例", {type:"warning"});
@@ -122,6 +156,9 @@ onMounted(refresh);
         <el-button size="small" type="primary" plain :disabled="run.state !== 'prepared' || !!signalBusy"
           :loading="signalBusy === run.run_id" @click="scanSignals(run)">扫描并记录策略信号</el-button>
         <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="loadSignals(run)">查看信号</el-button>
+        <el-button size="small" type="warning" plain :disabled="run.state !== 'prepared' || !!executionBusy" :loading="executionBusy === run.run_id+'queue'" @click="queueOrders(run)">风险检查并生成委托</el-button>
+        <el-button size="small" type="success" plain :disabled="run.state !== 'prepared' || !!executionBusy" :loading="executionBusy === run.run_id+'process'" @click="processOrders(run)">处理下一可执行Bar</el-button>
+        <el-button size="small" plain :disabled="!run.lifecycle?.universe?.length" @click="loadLedger(run)">查看独立账本</el-button>
       </div>
       <el-alert v-if="run.state === 'blocked'" type="warning" :closable="false"
         title="启动未执行：执行服务未就绪。此状态不会生成模拟委托，也不会连接真实券商。" />
@@ -136,6 +173,25 @@ onMounted(refresh);
           <el-table-column prop="status" label="状态" width="85" />
         </el-table>
         <div class="muted">信号按策略版本和Bar时间幂等保存；确认信号不等于委托或成交。</div>
+      </div>
+      <div v-if="ledgerRows[run.run_id]" class="bar30m-summary">
+        <b>run_id 独立模拟账本</b>
+        <div>可用资金：{{ Number(ledgerRows[run.run_id].account?.available_cash || 0).toFixed(2) }}
+          ｜冻结资金：{{ Number(ledgerRows[run.run_id].account?.frozen_cash || 0).toFixed(2) }}
+          ｜已实现盈亏：{{ Number(ledgerRows[run.run_id].account?.realized_pnl || 0).toFixed(2) }}</div>
+        <el-table :data="ledgerRows[run.run_id].orders || []" size="small" max-height="240" empty-text="暂无模拟委托">
+          <el-table-column prop="code" label="转债" width="90" />
+          <el-table-column prop="side" label="方向" width="65" />
+          <el-table-column prop="status" label="状态" width="110" />
+          <el-table-column prop="quantity" label="委托数量" width="90" />
+          <el-table-column prop="filled" label="已成交" width="80" />
+          <el-table-column label="操作" width="75">
+            <template #default="{row}">
+              <el-button v-if="['pending','partially_filled'].includes(row.status)" link type="danger" @click="cancelOrder(run,row.order_id)">撤单</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="muted">成交、费用、滑点及持仓按run_id隔离；未知成交量口径会阻断撮合。</div>
       </div>
       <div v-if="bar30m[run.run_id]" class="bar30m-summary">
         <div>30分钟完整Bar：{{ bar30m[run.run_id].complete_bar_count }} 根</div>
