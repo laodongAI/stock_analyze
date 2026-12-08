@@ -194,3 +194,32 @@ def test_forward_performance_marks_unfinished_horizons_pending(monkeypatch):
     assert result["horizons"]["1d"]["state"] == "ready"
     assert result["horizons"]["3d"]["state"] == "pending"
     assert result["horizons"]["5d"]["state"] == "pending"
+
+
+def test_forward_performance_batch_reads_all_bonds_from_daily_store(memory_store):
+    memory_store.execute("""
+        CREATE TABLE daily_bar (
+            asset TEXT NOT NULL, code TEXT NOT NULL, date TEXT NOT NULL,
+            close REAL, high REAL, low REAL
+        )
+    """)
+    memory_store.executemany(
+        "INSERT INTO daily_bar(asset,code,date,close,high,low) VALUES(?,?,?,?,?,?)",
+        [
+            ("bond", "111111", "2026-12-08", 101, 103, 99),
+            ("bond", "111111", "2026-12-09", 102, 104, 100),
+            ("bond", "222222", "2026-12-08", 98, 100, 95),
+            ("bond", "222222", "2026-12-09", 97, 99, 94),
+        ],
+    )
+    memory_store.commit()
+    candidates = [
+        {"code": "111111", "snapshot": {"price": 100}},
+        {"code": "222222", "snapshot": {"price": 100}},
+    ]
+    result = strategy_selection._forward_performance_batch(
+        candidates, "2026-12-07T09:45:00+08:00"
+    )
+    assert result["111111"]["horizons"]["1d"]["close_return_pct"] == 1.0
+    assert result["222222"]["horizons"]["1d"]["close_return_pct"] == -2.0
+    assert result["111111"]["horizons"]["3d"]["state"] == "pending"
