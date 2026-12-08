@@ -168,6 +168,7 @@ def start_run(run_id: str, actor: str = "operator") -> dict[str, Any]:
     blockers = list(compiled.blockers)
     blockers.append("自动行情订阅、后台调度循环、暂停/恢复与重启恢复尚未完成")
     blockers.append("临停/涨跌停价格边界及撮合时的完整账户风险重评估尚未完成")
+    blockers.append("行情源尚未提供交易所实时停复牌状态/交易阶段，当前成交规则会失败关闭")
     if not compiled.execution_ready:
         _transition(run_id, "blocked", actor, "启动门禁失败：组合执行器未就绪",
                     {"blockers": blockers, "paper_only": True})
