@@ -442,6 +442,59 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
         if not account:
             raise ValueError("运行实例的独立模拟账户不存在")
         cash, frozen_cash, realized_delta = float(account[0]), float(account[1]), 0.0
+        risk_context = fill.get("_risk_context") if side == "BUY" else None
+        if risk_context:
+            policy = dict(risk_context.get("policy") or {})
+            position_prices = dict(risk_context.get("position_prices") or {})
+            positions = conn.execute(
+                """SELECT code,quantity,status FROM strategy_run_ledger_position
+                   WHERE run_id=? AND status='open'""", (run_id,)
+            ).fetchall()
+            market_value = 0.0
+            same_bond_value = 0.0
+            for p_code, p_qty, _status in positions:
+                mark = position_prices.get(p_code)
+                if mark is None or not math.isfinite(float(mark)) or float(mark) <= 0:
+                    raise ValueError(f"{p_code}持仓缺少有效成交前估值，风险复评失败关闭")
+                value = int(p_qty) * float(mark)
+                market_value += value
+                if p_code == code:
+                    same_bond_value += value
+            pending = conn.execute(
+                """SELECT payload_json FROM strategy_run_ledger_order
+                   WHERE run_id=? AND side='BUY' AND status IN ('pending','partially_filled')
+                     AND order_id<>?""", (run_id, order_id)
+            ).fetchall()
+            pending_value = 0.0
+            for item in pending:
+                try:
+                    pending_value += float(json.loads(item[0] or "{}").get("target_notional") or 0)
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    raise ValueError("存在无法核算的其他未完成买入委托，成交风险复评失败关闭")
+            peak = float(conn.execute(
+                "SELECT peak_equity FROM strategy_run_ledger_account WHERE run_id=?", (run_id,)
+            ).fetchone()[0])
+            equity = cash + frozen_cash + market_value
+            allocated_reserve = (float(order_payload.get("reserved_cash") or 0)
+                                 * quantity / int(order_row[3]))
+            risk = evaluate_order_risk(
+                equity=equity, available_cash=cash + min(frozen_cash, allocated_reserve),
+                current_exposure=market_value + pending_value,
+                proposed_notional=price * quantity,
+                stop_loss_pct=float(risk_context["stop_loss_pct"]),
+                max_single_position_pct=float(policy["max_single_position_pct"]),
+                max_total_exposure_pct=float(policy["max_total_exposure_pct"]),
+                max_trade_loss_pct=float(policy["max_trade_loss_pct"]),
+                current_drawdown_pct=max(0.0, (peak - equity) / peak * 100) if peak > 0 else 100.0,
+                max_drawdown_pct=float(policy["max_drawdown_pct"]),
+                quote_age_seconds=float(risk_context["quote_age_seconds"]),
+                max_quote_age_seconds=float(policy["max_quote_age_seconds"]),
+                current_single_exposure=same_bond_value,
+            )
+            if not risk["allowed"]:
+                raise ValueError("成交前风险复评拒绝买入：" + "；".join(risk["reasons"]))
+            if price * quantity + fee > cash + allocated_reserve + 1e-6:
+                raise ValueError("成交前可用资金与该委托冻结资金不足")
         if side == "BUY":
             if pos and pos[5] == "open":
                 old_qty, old_amount, old_fee = int(pos[1]), float(pos[3]), float(pos[4])
