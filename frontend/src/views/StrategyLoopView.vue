@@ -5,6 +5,7 @@ import { onMounted, onUnmounted, ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { apiGet, apiPost } from "@/api/http";
+import RunInstancesPanel from "@/components/strategy-sets/RunInstancesPanel.vue";
 
 const router = useRouter();
 
@@ -102,6 +103,7 @@ const goto = (path: string) => router.push(path);
 
 <template>
   <div class="loop-page">
+    <RunInstancesPanel />
     <div class="loop-head">
       <h2>策略闭环驾驶舱</h2>
       <span class="hint">每一步都可操作；数据 {{ data?.as_of || "…" }}（30s 自动刷新）</span>
