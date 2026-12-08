@@ -83,3 +83,49 @@ def test_equity_snapshots_track_peak_and_drawdown_per_run(memory_store):
     assert second["drawdown_pct"] == pytest.approx(9.090909, rel=1e-5)
     assert second["drawdown_breached"] is True
     assert other["peak_equity"] == 50_000
+
+
+
+def test_run_scoped_sell_order_and_fill_are_atomic_idempotent_and_isolated(memory_store):
+    ledger.initialize_account("run-a", 100_000, 8)
+    ledger.initialize_account("run-b", 100_000, 8)
+    memory_store.execute(
+        """INSERT INTO strategy_run_ledger_position
+           (run_id,code,trade_id,quantity,avg_price,amount,entry_fee,status,opened_at,updated_at,payload_json)
+           VALUES('run-a','110001','trade-a',100,100,10000,10,'open',
+                  '2026-12-08T09:35:00','2026-12-08T09:35:00','{}')"""
+    )
+    order = {
+        "order_id": "sell-a-1", "code": "110001", "side": "SELL",
+        "quantity": 40, "signal_at": "2026-12-08T10:00:00",
+        "reason": "MACD 5m dead cross first tranche",
+    }
+    queued = ledger.queue_sell_order("run-a", order)
+    assert queued["queued"] is True
+    duplicate_queue = ledger.queue_sell_order("run-a", {**order, "order_id": "sell-a-2"})
+    assert duplicate_queue["queued"] is False
+    assert duplicate_queue["reason"] == "已有未完成SELL委托"
+
+    with pytest.raises(ValueError, match="没有可卖出的持仓"):
+        ledger.queue_sell_order("run-b", {**order, "order_id": "sell-b-1"})
+
+    fill = {
+        "fill_id": "fill-a-1", "order_id": "sell-a-1", "code": "110001",
+        "side": "SELL", "quantity": 40, "price": 110, "fee": 5,
+        "bar_end": "2026-12-08T10:05:00",
+    }
+    applied = ledger.record_fill("run-a", fill)
+    assert applied["applied"] is True
+    assert applied["position_quantity"] == 60
+    assert applied["cash"] == pytest.approx(104_395)
+    assert applied["realized_pnl_delta"] == pytest.approx(391)
+    duplicate_fill = ledger.record_fill("run-a", fill)
+    assert duplicate_fill["duplicate"] is True
+
+    position = ledger.get_position("run-a", "110001")
+    assert position["quantity"] == 60
+    assert position["amount"] == pytest.approx(6000)
+    assert position["entry_fee"] == pytest.approx(6)
+    assert ledger.get_account("run-a")["realized_pnl"] == pytest.approx(391)
+    assert ledger.get_account("run-b")["available_cash"] == pytest.approx(100_000)
+    assert ledger.list_orders("run-a")[0]["status"] == "filled"
