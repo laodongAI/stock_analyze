@@ -380,6 +380,26 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
             continue
         payload = order["payload"]
         signal_at = payload.get("last_processed_bar") or payload.get("eligible_after_bar") or order["signal_at"]
+        signal_dt = _dt(order["signal_at"])
+        valid_minutes = int(getattr(compiled.strategy_set.account, "order_valid_minutes", 10))
+        if signal_dt is None or (current - signal_dt).total_seconds() > valid_minutes * 60:
+            with store.connect() as write_conn:
+                write_conn.execute(
+                    """UPDATE strategy_run_ledger_order SET status='expired',updated_at=?
+                       WHERE run_id=? AND order_id=? AND status IN ('pending','partially_filled')""",
+                    (current.isoformat(), run_id, order["order_id"]))
+                write_conn.execute(
+                    """INSERT OR IGNORE INTO strategy_run_ledger_event
+                       (event_id,run_id,occurred_at,event_type,code,payload_json)
+                       VALUES(?,?,?,'ORDER_EXPIRED',?,?)""",
+                    (hashlib.sha256(f"{run_id}|{order['order_id']}|expired".encode()).hexdigest(),
+                     run_id, current.isoformat(), order["code"],
+                     _json({"order_id": order["order_id"], "valid_minutes": valid_minutes,
+                            "reason": "超过策略委托有效期", "paper_only": True})))
+                write_conn.commit()
+            outcomes.append({"order_id": order["order_id"], "status": "expired",
+                             "reason": "超过策略委托有效期"})
+            continue
         bar = _next_bar(conn, order["code"], signal_at)
         if not bar:
             outcomes.append({"order_id": order["order_id"], "status": "pending",
@@ -396,25 +416,12 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         except (TypeError, ValueError):
             opn = high = low = close = volume = float("nan")
         reasons = []
-        signal_dt = _dt(order["signal_at"])
-        valid_minutes = int(getattr(compiled.strategy_set.account, "order_valid_minutes", 10))
-        if signal_dt is None or (bar_dt - signal_dt).total_seconds() > valid_minutes * 60:
-            with store.connect() as write_conn:
-                write_conn.execute(
-                    """UPDATE strategy_run_ledger_order SET status='expired',updated_at=?
-                       WHERE run_id=? AND order_id=? AND status IN ('pending','partially_filled')""",
-                    (_now().isoformat(), run_id, order["order_id"]))
-                write_conn.execute(
-                    """INSERT OR IGNORE INTO strategy_run_ledger_event
-                       (event_id,run_id,occurred_at,event_type,code,payload_json)
-                       VALUES(?,?,?,'ORDER_EXPIRED',?,?)""",
-                    (hashlib.sha256(f"{run_id}|{order['order_id']}|expired".encode()).hexdigest(),
-                     run_id, str(dt), order["code"], _json({"order_id": order["order_id"],
-                     "valid_minutes": valid_minutes, "paper_only": True})))
-                write_conn.commit()
-            outcomes.append({"order_id": order["order_id"], "status": "expired",
-                             "reason": "超过策略委托有效期"})
-            continue
+        quote, quote_error = _latest_quote(conn, order["code"], current,
+                                           policy["max_quote_age_seconds"])
+        if quote_error:
+            reasons.append(quote_error)
+        if order["side"] == "BUY":
+            reasons.extend(_event_blockers(conn, order["code"], current))
         if not all(math.isfinite(v) and v > 0 for v in (opn, high, low, close)):
             reasons.append("下一Bar OHLC异常")
         elif high < max(opn, close, low) or low > min(opn, close, high):
