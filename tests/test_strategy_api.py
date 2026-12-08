@@ -489,7 +489,7 @@ def test_four_part_run_creation_requires_current_version_risk_review_evidence(mo
         "initial_cash": 100000, "actor": "api-test",
     })
     assert response.status_code == 400
-    assert "风控预审证据" in response.json()["error"]
+    assert "服务端风控预审报告" in response.json()["error"]
     assert repo.list_paper_run_instances("run-gate.combo") == []
 
 def test_atomic_buy_sell_risk_binding_creates_strategy_and_combination_versions(monkeypatch):
@@ -759,4 +759,49 @@ def test_strategy_run_create_route_compensates_after_prepare_partial_write(monke
     ).fetchone()[0] == 0
     assert connection.execute(
         "SELECT COUNT(*) FROM strategy_run_ledger_account WHERE run_id=?", (run_id,)
+    ).fetchone()[0] == 0
+
+
+def test_prepare_run_rejects_selection_snapshot_from_another_combination(monkeypatch):
+    from stock_analysis import strategy_run_lifecycle, strategy_selection
+
+    client, connection = _client(monkeypatch)
+    _create_four_part_combo_for_atomic_test(client, "snapshot.binding")
+    strategy_selection.ensure_schema()
+    strategy_run_lifecycle.ensure_schema()
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_run_instance (
+            run_id TEXT PRIMARY KEY, combination_id TEXT NOT NULL,
+            combination_version INTEGER NOT NULL, account_id TEXT NOT NULL UNIQUE,
+            state TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL, selection_run_id TEXT NOT NULL DEFAULT ''
+        )""")
+    connection.execute(
+        """INSERT INTO strategy_run_instance
+           VALUES(?,?,?,?,?,?,?,?,?)""",
+        ("snapshot-binding-run", "snapshot.binding.combo", 1, "snapshot-binding-account",
+         "configured", "api-test", "2026-12-08T10:00:00",
+         "2026-12-08T10:00:00", "foreign-selection-run"),
+    )
+    connection.execute(
+        """INSERT INTO strategy_combo_selection_run
+           (run_id,combination_id,combination_version,selection_strategy_id,selection_version,
+            as_of,rule_version,market_state,candidate_count,excluded_count,selected_count,
+            state,reason,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        ("foreign-selection-run", "some.other.combo", 1, "snapshot.binding.selection", 1,
+         "2026-12-08", "digest", "range", 10, 0, 10, "ready", "", "2026-12-08T10:00:00"),
+    )
+    connection.commit()
+
+    try:
+        strategy_run_lifecycle.prepare_run("snapshot-binding-run")
+    except ValueError as exc:
+        assert "所属组合或组合版本不匹配" in str(exc)
+    else:
+        raise AssertionError("a selection snapshot from another combination must be rejected")
+
+    assert connection.execute(
+        "SELECT COUNT(*) FROM strategy_run_universe WHERE run_id=?",
+        ("snapshot-binding-run",),
     ).fetchone()[0] == 0
