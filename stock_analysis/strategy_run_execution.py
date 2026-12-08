@@ -441,18 +441,28 @@ def process_pending_orders(run_id: str, *, now: datetime | None = None) -> dict[
         valid_minutes = int(getattr(compiled.strategy_set.account, "order_valid_minutes", 10))
         if signal_dt is None or (current - signal_dt).total_seconds() > valid_minutes * 60:
             with store.connect() as write_conn:
-                write_conn.execute(
-                    """UPDATE strategy_run_ledger_order SET status='expired',updated_at=?
-                       WHERE run_id=? AND order_id=? AND status IN ('pending','partially_filled')""",
-                    (current.isoformat(), run_id, order["order_id"]))
-                write_conn.execute(
-                    """INSERT OR IGNORE INTO strategy_run_ledger_event
-                       (event_id,run_id,occurred_at,event_type,code,payload_json)
-                       VALUES(?,?,?,'ORDER_EXPIRED',?,?)""",
-                    (hashlib.sha256(f"{run_id}|{order['order_id']}|expired".encode()).hexdigest(),
-                     run_id, current.isoformat(), order["code"],
-                     _json({"order_id": order["order_id"], "valid_minutes": valid_minutes,
-                            "reason": "超过策略委托有效期", "paper_only": True})))
+                write_conn.execute("BEGIN IMMEDIATE")
+                current_order = write_conn.execute(
+                    """SELECT status,quantity,filled,payload_json FROM strategy_run_ledger_order
+                       WHERE run_id=? AND order_id=?""", (run_id, order["order_id"])).fetchone()
+                if current_order and current_order[0] in ACTIVE_ORDER_STATES:
+                    order_payload = json.loads(current_order[3] or "{}")
+                    released = _release_reserved_cash(write_conn, run_id,
+                        int(current_order[1]), int(current_order[2]), order_payload)
+                    order_payload["expire_reason"] = "超过策略委托有效期"
+                    order_payload["released_cash"] = released
+                    write_conn.execute(
+                        """UPDATE strategy_run_ledger_order SET status='expired',updated_at=?,
+                           payload_json=? WHERE run_id=? AND order_id=?""",
+                        (current.isoformat(), _json(order_payload), run_id, order["order_id"]))
+                    write_conn.execute(
+                        """INSERT OR IGNORE INTO strategy_run_ledger_event
+                           (event_id,run_id,occurred_at,event_type,code,payload_json)
+                           VALUES(?,?,?,'ORDER_EXPIRED',?,?)""",
+                        (hashlib.sha256(f"{run_id}|{order['order_id']}|expired".encode()).hexdigest(),
+                         run_id, current.isoformat(), order["code"],
+                         _json({"order_id": order["order_id"], "valid_minutes": valid_minutes,
+                                "released_cash": released, "paper_only": True})))
                 write_conn.commit()
             outcomes.append({"order_id": order["order_id"], "status": "expired",
                              "reason": "超过策略委托有效期"})
