@@ -573,7 +573,9 @@ def _release_reserved_cash(conn, run_id: str, quantity: int, filled: int,
         (run_id,)).fetchone()
     if not account:
         raise ValueError("运行实例的独立模拟账户不存在")
-    release = min(remaining, float(account[1]))
+    if remaining > float(account[1]) + 1e-6:
+        raise ValueError("冻结资金账本与未完成委托预留金额不一致，拒绝释放")
+    release = remaining
     conn.execute(
         """UPDATE strategy_run_ledger_account SET available_cash=available_cash+?,
            frozen_cash=frozen_cash-?,updated_at=? WHERE run_id=?""",
