@@ -18,7 +18,7 @@ function openReplay(row: { code: string; day?: string; strategy_id: string; vers
   if (!/^\d{6}$/.test(String(row.code || "")) || !/^\d{4}-\d{2}-\d{2}$/.test(String(row.day || ""))) return;
   void router.push({ path: "/detail", query: {
     code: row.code, source: "strategy-set-replay", day: row.day,
-    strategy_id: row.strategy_id, version: String(row.version),
+    strategy_id: row.strategy_id, version: String(row.version), ledger_source: source.value,
   } });
 }
 const source = ref<Source>(props.source);
