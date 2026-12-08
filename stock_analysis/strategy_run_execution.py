@@ -176,14 +176,22 @@ def _record_reject(run_id: str, code: str, signal_id: str, reasons: list[str],
 
 
 def _queue_sell(run_id: str, signal: dict[str, Any]) -> dict[str, Any]:
-    pos = strategy_run_ledger.get_position(run_id, signal["code"])
-    if not pos or pos["quantity"] <= 0:
-        return {"queued": False, "reason": "无该运行实例可卖持仓"}
     order_id = hashlib.sha256(f"{run_id}|{signal['signal_id']}|order".encode()).hexdigest()
     payload = {"signal_id": signal["signal_id"], "eligible_after_bar": signal["bar_timestamp"],
                "strategy_version": signal["strategy_version"], "paper_only": True}
     with store.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        account = conn.execute(
+            "SELECT 1 FROM strategy_run_ledger_account WHERE run_id=?", (run_id,)).fetchone()
+        if not account:
+            conn.rollback()
+            raise ValueError("运行实例的独立模拟账户不存在")
+        pos = conn.execute(
+            """SELECT quantity,status FROM strategy_run_ledger_position
+               WHERE run_id=? AND code=?""", (run_id, signal["code"])).fetchone()
+        if not pos or pos[1] != "open" or int(pos[0]) <= 0:
+            conn.commit()
+            return {"queued": False, "reason": "无该运行实例可卖持仓"}
         exists = conn.execute(
             "SELECT order_id FROM strategy_run_ledger_order WHERE run_id=? AND signal_id=?",
             (run_id, signal["signal_id"])).fetchone()
@@ -202,7 +210,7 @@ def _queue_sell(run_id: str, signal: dict[str, Any]) -> dict[str, Any]:
             """INSERT INTO strategy_run_ledger_order
                (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,
                 payload_json,signal_id) VALUES(?,?,?,'SELL','pending',?,0,?,?,?,?)""",
-            (run_id, order_id, signal["code"], pos["quantity"], signal["bar_timestamp"],
+            (run_id, order_id, signal["code"], int(pos[0]), signal["bar_timestamp"],
              _now().isoformat(), _json(payload), signal["signal_id"]))
         conn.execute(
             """INSERT INTO strategy_run_ledger_event
