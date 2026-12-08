@@ -298,3 +298,26 @@ def scan_run(run_id: str, *, now: datetime | None = None,
             "diagnostics": diagnostics, "strategy_version": strategy_version,
             "execution_connected": False, "paper_only": True,
             "note": "信号在5分钟Bar收盘后确认并幂等保存；本接口不生成委托，不代表成交。"}
+
+
+def list_signals(run_id: str, *, limit: int = 200,
+                 status: str | None = None) -> list[dict[str, Any]]:
+    """List signal history scoped to one run instance."""
+    ensure_schema()
+    query = """SELECT signal_id,code,timeframe,bar_timestamp,strategy_version,
+                      side,signal_type,status,reason,indicators_json,created_at
+               FROM strategy_run_signal WHERE run_id=?"""
+    args: list[Any] = [str(run_id)]
+    if status:
+        query += " AND status=?"
+        args.append(str(status))
+    query += " ORDER BY bar_timestamp DESC,code LIMIT ?"
+    args.append(max(1, min(int(limit), 1000)))
+    rows = store.connect().execute(query, args).fetchall()
+    return [{
+        "signal_id": row[0], "run_id": str(run_id), "code": row[1],
+        "timeframe": row[2], "bar_timestamp": row[3],
+        "strategy_version": row[4], "side": row[5], "signal_type": row[6],
+        "status": row[7], "reason": row[8],
+        "indicators": json.loads(row[9] or "{}"), "created_at": row[10],
+    } for row in rows]
