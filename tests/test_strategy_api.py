@@ -483,6 +483,7 @@ def test_four_part_run_creation_requires_current_version_risk_review_evidence(mo
     assert repo.list_paper_run_instances("run-gate.combo") == []
 
 def test_atomic_buy_sell_risk_binding_creates_strategy_and_combination_versions(monkeypatch):
+    from stock_analysis.strategy_set_rules import RuleParams
     client, _ = _client(monkeypatch)
     refs = _create_four_part_combo_for_atomic_test(client, "atomic.part.success")
     refs = {**refs, "buy": {"strategy_id": "atomic.part.success.buy", "version": 2}}
@@ -494,7 +495,7 @@ def test_atomic_buy_sell_risk_binding_creates_strategy_and_combination_versions(
         "actor": "api-test", "reason": "调整买入入场条件",
         "strategy": {
             "strategy_id": "atomic.part.success.buy", "name": "买入策略",
-            "definition": {"entry_rules": {"j_bottom": 20}, "legacy_rules_snapshot": {"j_bottom": 20}},
+            "definition": {"entry_rules": {"j_bottom": 20}, "legacy_rules_snapshot": {**RuleParams().to_dict(), "j_bottom": 20}},
             "parameters": {}, "expected_parent_version": 1,
         },
     })
@@ -508,6 +509,7 @@ def test_atomic_buy_sell_risk_binding_creates_strategy_and_combination_versions(
 
 
 def test_atomic_buy_sell_risk_binding_rolls_back_asset_when_combo_reference_invalid(monkeypatch):
+    from stock_analysis.strategy_set_rules import RuleParams
     client, _ = _client(monkeypatch)
     refs = _create_four_part_combo_for_atomic_test(client, "atomic.part.rollback")
     refs = {
@@ -523,7 +525,7 @@ def test_atomic_buy_sell_risk_binding_rolls_back_asset_when_combo_reference_inva
         "actor": "api-test", "reason": "故意触发引用校验失败",
         "strategy": {
             "strategy_id": "atomic.part.rollback.sell", "name": "卖出策略",
-            "definition": {"exit_rules": {"stop_loss_pct": 0.015}},
+            "definition": {"exit_rules": {"stop_loss_pct": 0.015}, "legacy_rules_snapshot": RuleParams().to_dict()},
             "parameters": {}, "expected_parent_version": 1,
         },
     })
