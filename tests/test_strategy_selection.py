@@ -217,12 +217,6 @@ def test_forward_performance_marks_unfinished_horizons_pending(monkeypatch):
 
 
 def test_forward_performance_batch_reads_all_bonds_from_daily_store(memory_store):
-    memory_store.execute("""
-        CREATE TABLE daily_bar (
-            asset TEXT NOT NULL, code TEXT NOT NULL, date TEXT NOT NULL,
-            close REAL, high REAL, low REAL
-        )
-    """)
     memory_store.executemany(
         "INSERT INTO daily_bar(asset,code,date,close,high,low) VALUES(?,?,?,?,?,?)",
         [
