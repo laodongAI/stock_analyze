@@ -54,6 +54,8 @@ def aggregate_30m(bars_5m: list[dict[str, Any]], *, now: datetime | None = None)
     incomplete: list[dict[str, Any]] = []
     for day in sorted(by_day):
         day_ts = datetime.fromisoformat(day)
+        if not store.is_trading_day(day_ts.date()):
+            continue
         expected_5m = [x.to_pydatetime().replace(tzinfo=EXCHANGE_TZ)
                        for x in data.bar_grid(day_ts, 5)]
         expected_30m = [x.to_pydatetime().replace(tzinfo=EXCHANGE_TZ)
@@ -84,7 +86,7 @@ def aggregate_30m(bars_5m: list[dict[str, Any]], *, now: datetime | None = None)
                                    "reason": "5分钟Bar高低价关系异常"})
                 continue
             complete.append({
-                "bar_start": _key(constituents[0]),
+                "bar_start": _key(constituents[0] - __import__("datetime").timedelta(minutes=5)),
                 "bar_end": _key(end_at),
                 "open": opens[0], "high": max(highs), "low": min(lows),
                 "close": closes[-1],
