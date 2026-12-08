@@ -624,12 +624,18 @@ def create_paper_run_instance(combination_id: str, combination_version: int,
     except Exception:
         conn.rollback()
         raise
+    # Provision a physically separate run-scoped ledger account. This is deliberately
+    # not an executor start: execution_connected remains false until the run service
+    # can route every Session write through run_id instead of the legacy rs_* ledger.
+    from . import strategy_run_ledger
+    max_drawdown_pct = float((definition.get("account") or {}).get("max_drawdown_pct", 8))
+    strategy_run_ledger.initialize_account(run_id, cash, max_drawdown_pct)
     return {"run_id": run_id, "combination_id": combination_id,
             "combination_version": int(combination_version), "account_id": account_id,
             "selection_run_id": selection_run_id,
             "state": "configured", "initial_cash": cash,
-            "execution_connected": False, "created_by": str(created_by).strip(),
-            "created_at": now}
+            "ledger_ready": True, "execution_connected": False,
+            "created_by": str(created_by).strip(), "created_at": now}
 
 
 def list_paper_run_instances(combination_id: str | None = None) -> list[dict[str, Any]]:
