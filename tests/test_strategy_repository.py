@@ -296,7 +296,11 @@ def test_paper_run_instance_pins_combination_and_owns_separate_account(memory_st
     second = repo.create_paper_run_instance("combo.run", 1, 200000, "tester")
 
     assert first["state"] == "configured"
+    assert first["ledger_ready"] is True
     assert first["execution_connected"] is False
+    from stock_analysis import strategy_run_ledger
+    assert strategy_run_ledger.get_account(first["run_id"])["initial_cash"] == 100000
+    assert strategy_run_ledger.get_account(second["run_id"])["initial_cash"] == 200000
     assert first["combination_version"] == 1
     assert first["account_id"] != second["account_id"]
     instances = repo.list_paper_run_instances("combo.run")
