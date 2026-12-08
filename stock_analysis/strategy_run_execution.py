@@ -87,7 +87,7 @@ def _risk_policy(run: dict[str, Any], compiled) -> dict[str, float]:
         "min_tick_amount": float(account.get("min_tick_amount", 1000000)),
         "fee_rate": float(account.get("fee_rate", 0.0005)),
         "slippage_bps": float(account.get("slippage_bps", 5)),
-        "lot_size": float(account.get("lot_size", 10)),
+        "lot_size": float(getattr(compiled.strategy_set.account, "lot_size", 10)),
     }
     required_positive = ("stop_loss_pct", "max_trade_loss_pct",
                          "max_single_position_pct", "max_total_exposure_pct",
