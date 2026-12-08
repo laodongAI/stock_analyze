@@ -8,7 +8,7 @@ import {
   type DomainStrategyAsset, type StrategyVersionRecord, type CombinationOverviewItem,
 } from "@/api/strategyCatalog";
 import { fetchSetsOverview, type Overview } from "@/api/strategySets";
-import { fetchCombinationSelectionPool, runCombinationSelectionPool, type CombinationPoolItem } from "@/api/strategySelection";
+import { fetchCombinationSelectionPool, runCombinationSelectionPool, reviewCombinationSelectionRun, type CombinationPoolItem } from "@/api/strategySelection";
 
 type Candidate = { code: string; name?: string; score?: number; reason?: string; reasons?: string[]; detail?: Record<string, unknown> };
 const loading = ref(false);
@@ -20,6 +20,7 @@ const combinations = ref<CombinationOverviewItem[]>([]);
 const combinationPools = ref<Record<string, any>>({});
 const poolBusy = ref<Record<string, boolean>>({});
 const selectedPoolComboId = ref("");
+const poolReview = ref<any>(null);
 const legacyOverview = ref<Overview | null>(null);
 const selectedAssetId = ref("");
 const assetVersions = ref<StrategyVersionRecord[]>([]);
@@ -88,9 +89,15 @@ const combinationPoolRows = computed(() => combinations.value.map(combo => {
     selection_version: selectionRef.version || null, selected_count: pool?.selected_count || 0,
     pool_codes: (pool?.items || []).map((item: CombinationPoolItem) => item.code) };
 }));
-const selectedPoolItems = computed<CombinationPoolItem[]>(() =>
-  combinationPools.value[selectedPoolComboId.value]?.current?.items || []);
-function selectPoolRow(row: { strategy_id: string }) { selectedPoolComboId.value = row.strategy_id; }
+const selectedPoolCurrent = computed(() => combinationPools.value[selectedPoolComboId.value]?.current || null);
+const selectedPoolItems = computed<CombinationPoolItem[]>(() => selectedPoolCurrent.value?.items || []);
+function selectPoolRow(row: { strategy_id: string }) { selectedPoolComboId.value = row.strategy_id; poolReview.value = null; }
+async function reviewCombinationPool() {
+  if (!selectedPoolComboId.value || !selectedPoolCurrent.value?.run_id) return;
+  try {
+    poolReview.value = await reviewCombinationSelectionRun(selectedPoolComboId.value, selectedPoolCurrent.value.run_id);
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+}
 const latestSelectionReview = computed(() => rollingReview.value?.rule_versions || []);
 const assetLifecycleTargets = computed(() => selectedAsset.value?.lifecycle === "draft"
   ? ["research", "disabled"] : selectedAsset.value?.lifecycle === "disabled" ? ["research"] : ["disabled"]);
@@ -206,6 +213,7 @@ async function runSelectionForCombination(combinationId: string, version: number
     const current = await fetchCombinationSelectionPool(combinationId, version);
     combinationPools.value = { ...combinationPools.value, [combinationId]: current };
     selectedPoolComboId.value = combinationId;
+    poolReview.value = null;
     if (result.state === "ready") ElMessage.success(`组合${combinationId}独立选债完成：${result.selected_count}/10只`);
     else ElMessage.warning(result.reason || "候选不足10只，本次池未达到运行要求");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
@@ -333,6 +341,10 @@ onMounted(() => { void loadAll(); });
           </template></el-table-column>
         </el-table>
         <h4>独立池明细 · {{ selectedPoolComboId || "未选择组合" }}</h4>
+        <div class="review-actions">
+          <span class="muted">当前快照：{{ selectedPoolCurrent?.run_id || "尚无快照" }} · {{ selectedPoolCurrent?.state || "未运行" }}</span>
+          <el-button size="small" type="primary" :disabled="!selectedPoolCurrent?.run_id" @click="reviewCombinationPool">复盘1/3/5日表现</el-button>
+        </div>
         <el-table :data="selectedPoolItems" size="small">
           <el-table-column prop="rank" label="排名" width="65"/>
           <el-table-column prop="code" label="代码" width="95"/>
@@ -340,6 +352,25 @@ onMounted(() => { void loadAll(); });
           <el-table-column prop="score" label="评分" width="85"/>
           <el-table-column label="入选理由" min-width="250"><template #default="{row}">{{ row.reasons?.join("；") }}</template></el-table-column>
         </el-table>
+        <template v-if="poolReview">
+          <h4>入选债券后续表现</h4>
+          <div class="review-summary">
+            <el-tag v-for="horizon in ['1d','3d','5d']" :key="horizon" type="info">
+              {{ horizon }}：{{ poolReview.selected_performance_summary?.[horizon]?.average_close_return_pct ?? "待观察" }}%
+              （样本{{ poolReview.selected_performance_summary?.[horizon]?.sample_count || 0 }}）
+            </el-tag>
+          </div>
+          <el-table :data="poolReview.candidates?.filter((item: any) => item.selected) || []" size="small">
+            <el-table-column prop="code" label="代码" width="95"/>
+            <el-table-column prop="rank" label="排名" width="70"/>
+            <el-table-column label="1日收益" width="100"><template #default="{row}">{{ row.forward_performance?.horizons?.['1d']?.close_return_pct ?? "待观察" }}</template></el-table-column>
+            <el-table-column label="3日收益" width="100"><template #default="{row}">{{ row.forward_performance?.horizons?.['3d']?.close_return_pct ?? "待观察" }}</template></el-table-column>
+            <el-table-column label="5日收益" width="100"><template #default="{row}">{{ row.forward_performance?.horizons?.['5d']?.close_return_pct ?? "待观察" }}</template></el-table-column>
+            <el-table-column label="5日最大涨幅" width="115"><template #default="{row}">{{ row.forward_performance?.horizons?.['5d']?.max_return_pct ?? "待观察" }}</template></el-table-column>
+            <el-table-column label="5日最大回撤" width="115"><template #default="{row}">{{ row.forward_performance?.horizons?.['5d']?.min_return_pct ?? "待观察" }}</template></el-table-column>
+          </el-table>
+          <p class="muted">{{ poolReview.performance_basis }}</p>
+        </template>
         <el-table :data="monitorRows" size="small">
           <el-table-column prop="combination_name" label="组合" min-width="150"/>
           <el-table-column prop="combination_version" label="组合版本" width="90"/>
@@ -445,5 +476,5 @@ onMounted(() => { void loadAll(); });
 </template>
 
 <style scoped>
-.selection-page{display:flex;flex-direction:column;gap:14px;min-width:0}.page-head,.head-actions,.card-head,.asset-row-head,.asset-row-foot,.review-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}.page-head h2{margin:0 0 4px;font-size:20px}.page-head p,.muted{margin:0;color:var(--el-text-color-secondary);font-size:12px}.head-actions{flex-wrap:wrap}.metric-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}.metric{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.metric span{display:block;color:var(--el-text-color-secondary);font-size:12px}.metric b{display:block;font-size:22px;margin-top:5px}.asset-layout{display:grid;grid-template-columns:minmax(250px,.8fr) minmax(0,2fr);gap:12px;align-items:start}.asset-row{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:8px;cursor:pointer}.asset-row.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.asset-row-head{margin-bottom:6px}.asset-row-foot{font-size:11px;color:var(--el-text-color-secondary);margin-top:9px}.asset-detail h3{margin:0 0 4px}.detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.detail-grid>div{padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:6px;min-width:0}.detail-grid span{display:block;color:var(--el-text-color-secondary);font-size:11px}.detail-grid b{display:block;margin-top:5px;overflow-wrap:anywhere;font-size:12px}.digest{font-size:10px!important}h4{margin:18px 0 9px;font-size:13px}pre{white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;padding:10px;background:var(--el-fill-color-light);border-radius:6px;font-size:11px}.lifecycle-actions{display:flex;gap:8px;margin-top:12px}.review-actions{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:12px}.review-actions p{margin-top:4px}.rule-check-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.rule-check-grid .el-checkbox{display:flex;align-items:flex-start;margin:0;padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:7px}.rule-check-grid b,.rule-check-grid small{display:block}.rule-check-grid small{margin-top:4px;color:var(--el-text-color-secondary);font-size:11px;white-space:normal}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:1000px){.asset-layout{grid-template-columns:1fr}.metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.page-head{align-items:flex-start;flex-direction:column}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid,.form-grid.three,.rule-check-grid{grid-template-columns:1fr}.review-actions{align-items:flex-start;flex-direction:column}}
+.selection-page{display:flex;flex-direction:column;gap:14px;min-width:0}.page-head,.head-actions,.card-head,.asset-row-head,.asset-row-foot,.review-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}.page-head h2{margin:0 0 4px;font-size:20px}.page-head p,.muted{margin:0;color:var(--el-text-color-secondary);font-size:12px}.head-actions{flex-wrap:wrap}.metric-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}.metric{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.metric span{display:block;color:var(--el-text-color-secondary);font-size:12px}.metric b{display:block;font-size:22px;margin-top:5px}.asset-layout{display:grid;grid-template-columns:minmax(250px,.8fr) minmax(0,2fr);gap:12px;align-items:start}.asset-row{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:8px;cursor:pointer}.asset-row.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.asset-row-head{margin-bottom:6px}.asset-row-foot{font-size:11px;color:var(--el-text-color-secondary);margin-top:9px}.asset-detail h3{margin:0 0 4px}.detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.detail-grid>div{padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:6px;min-width:0}.detail-grid span{display:block;color:var(--el-text-color-secondary);font-size:11px}.detail-grid b{display:block;margin-top:5px;overflow-wrap:anywhere;font-size:12px}.digest{font-size:10px!important}h4{margin:18px 0 9px;font-size:13px}pre{white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;padding:10px;background:var(--el-fill-color-light);border-radius:6px;font-size:11px}.lifecycle-actions{display:flex;gap:8px;margin-top:12px}.review-actions{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;margin-bottom:12px}.review-actions p{margin-top:4px}.review-summary{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.rule-check-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.rule-check-grid .el-checkbox{display:flex;align-items:flex-start;margin:0;padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:7px}.rule-check-grid b,.rule-check-grid small{display:block}.rule-check-grid small{margin-top:4px;color:var(--el-text-color-secondary);font-size:11px;white-space:normal}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:1000px){.asset-layout{grid-template-columns:1fr}.metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.page-head{align-items:flex-start;flex-direction:column}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid,.form-grid.three,.rule-check-grid{grid-template-columns:1fr}.review-actions{align-items:flex-start;flex-direction:column}}
 </style>
