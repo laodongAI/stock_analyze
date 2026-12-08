@@ -356,12 +356,24 @@ onMounted(() => { void loadAll(); });
             <el-button size="small" type="primary" :disabled="!['paper_validating','approved'].includes(selectedVersion.lifecycle)" @click="createPaperRun">创建独立模拟账户</el-button>
             <span class="muted">创建账户不等于启动模拟交易引擎</span>
           </div>
+          <el-alert type="warning" :closable="false" show-icon
+            title="当前运行实例仅完成账户创建和选债快照固定；组合独立账本、执行循环及风险门禁尚未接通，禁止启动交易。"/>
           <el-table :data="paperRuns.filter(r=>r.combination_id===selectedId)" size="small" v-if="paperRuns.some(r=>r.combination_id===selectedId)">
             <el-table-column prop="run_id" label="运行实例" min-width="180"/>
             <el-table-column prop="combination_version" label="组合版本" width="90"/>
-            <el-table-column prop="account_id" label="账户ID" min-width="160"/>
-            <el-table-column prop="state" label="状态" width="100"/>
+            <el-table-column prop="selection_run_id" label="固定选债快照" min-width="180">
+              <template #default="{row}"><span>{{ row.selection_run_id || "旧版组合/未固定" }}</span></template>
+            </el-table-column>
+            <el-table-column prop="account_id" label="独立账户ID" min-width="160"/>
+            <el-table-column prop="state" label="实例状态" width="100"/>
             <el-table-column prop="initial_cash" label="初始资金" width="120"/>
+            <el-table-column label="执行状态" width="120">
+              <template #default="{row}">
+                <el-tag :type="row.execution_connected ? 'success' : 'warning'" effect="plain">
+                  {{ row.execution_connected ? "执行已连接" : "未连接·禁止启动" }}
+                </el-tag>
+              </template>
+            </el-table-column>
           </el-table>
         </template>
       </el-card>
