@@ -97,8 +97,8 @@ interface MacdCrossoverResult {
 const macdPeriod = ref("5");
 const macdCash = ref(100000);
 const macdPositionPct = ref(100);
-const macdStart = ref("");
-const macdEnd = ref("");
+const macdStart = ref("2026-12-04");
+const macdEnd = ref("2026-12-08");
 const macdLoading = ref(false);
 const macdResult = ref<MacdCrossoverResult | null>(null);
 async function runMacdCrossover() {
@@ -1073,7 +1073,9 @@ onMounted(async () => {
           <el-option label="15分钟" value="15"/><el-option label="30分钟" value="30"/>
           <el-option label="60分钟" value="60"/>
         </el-select>
+        <span class="macd-field-label">初始资金</span>
         <el-input-number v-model="macdCash" :min="1000" :max="100000000" :step="10000" />
+        <span class="macd-field-label">单次仓位%</span>
         <el-input-number v-model="macdPositionPct" :min="1" :max="100" :step="5" />
         <el-date-picker v-model="macdStart" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" clearable/>
         <el-date-picker v-model="macdEnd" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" clearable/>
@@ -2178,6 +2180,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.macd-field-label { color: var(--el-text-color-secondary); font-size: 12px; white-space: nowrap; }
 .fusion-flow-bar { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin:4px 0 12px; }
 .fusion-flow-bar > div { display:flex; flex-direction:column; gap:4px; padding:9px 10px; border:1px solid var(--el-border-color-lighter); border-radius:7px; background:var(--el-fill-color-lighter); min-width:0; }
 .fusion-flow-bar b { color:var(--el-text-color-primary); font-size:12px; }
