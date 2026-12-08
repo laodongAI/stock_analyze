@@ -604,7 +604,7 @@ onMounted(() => { void loadAll(); });
           <el-empty v-else description="暂无生命周期事件" :image-size="55"/>
           <h4>模拟账户</h4>
           <div class="lifecycle-actions">
-            <el-button size="small" type="primary" :disabled="!['paper_validating','approved'].includes(selectedVersion.lifecycle)" @click="createPaperRun">风控通过后创建并准备运行实例</el-button>
+            <el-button size="small" type="primary" :disabled="!(['paper_validating','approved'].includes(selectedVersion.lifecycle) && validationEvidence.some(x=>x.evidence_kind==='risk_review' && x.status==='valid') && selectionPool.current?.selected_count===10 && selectionPool.current?.state==='ready')" @click="createPaperRun">风控通过后创建并准备运行实例</el-button>
             <span class="muted">必须通过当前版本风控预审并固定10只标的；创建后初始化独立账本和不可变运行清单，不会启动交易执行器。</span>
           </div>
           <el-alert type="warning" :closable="false" show-icon
