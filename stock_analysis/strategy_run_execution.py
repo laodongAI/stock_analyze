@@ -492,6 +492,10 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                 # Pending BUY amounts have already been transferred to frozen_cash.
                 effective_cash = max(0.0, float(account["available_cash"]))
                 equity = float(account["available_cash"]) + float(account["frozen_cash"]) + market_value
+                peak_equity = max(float(account["peak_equity"]), equity)
+                conn.execute(
+                    "UPDATE strategy_run_ledger_account SET peak_equity=? WHERE run_id=?",
+                    (peak_equity, run_id))
                 if equity <= 0:
                     reasons.append("账户权益无效")
                 else:
@@ -510,8 +514,8 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
                         max_single_position_pct=policy["max_single_position_pct"],
                         max_total_exposure_pct=policy["max_total_exposure_pct"],
                         max_trade_loss_pct=policy["max_trade_loss_pct"],
-                        current_drawdown_pct=max(0.0, (float(account["peak_equity"])-equity)
-                                                 / float(account["peak_equity"]) * 100),
+                        current_drawdown_pct=max(0.0, (peak_equity-equity)
+                                                 / peak_equity * 100) if peak_equity > 0 else 100.0,
                         max_drawdown_pct=policy["max_drawdown_pct"],
                         quote_age_seconds=quote["age_seconds"],
                         max_quote_age_seconds=policy["max_quote_age_seconds"],
