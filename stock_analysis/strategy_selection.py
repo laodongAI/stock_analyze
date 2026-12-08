@@ -97,7 +97,7 @@ def _weighted_score(item: Mapping[str, Any], weights: Mapping[str, Any],
     if enabled.get("macd_acceleration") is False:
         parts["macd_acceleration_15m"] = 0
         parts["macd_5m"] = 0
-    if enabled.get("kdj_bottom_turn") is False or enabled.get("second_bottom_confirmation") is False:
+    if enabled.get("kdj_bottom_turn") is False:
         parts["kdj_15m"] = 0
     if enabled.get("higher_high_higher_low") is False:
         parts["higher_high_higher_low"] = 0
