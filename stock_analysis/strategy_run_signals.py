@@ -36,8 +36,6 @@ CREATE TABLE IF NOT EXISTS strategy_run_signal (
   indicators_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS uq_run_signal_identity
-  ON strategy_run_signal(run_id,code,timeframe,bar_timestamp,strategy_version);
 CREATE INDEX IF NOT EXISTS idx_run_signal_pending
   ON strategy_run_signal(run_id,status,bar_timestamp);
 """
