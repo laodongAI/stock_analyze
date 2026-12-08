@@ -92,6 +92,7 @@ const combinationPoolRows = computed(() => combinations.value.map(combo => {
 const selectedPoolCurrent = computed(() => combinationPools.value[selectedPoolComboId.value]?.current || null);
 const selectedPoolItems = computed<CombinationPoolItem[]>(() => selectedPoolCurrent.value?.items || []);
 const selectedPoolHistory = computed(() => combinationPools.value[selectedPoolComboId.value]?.history || []);
+const selectedPoolChanges = computed(() => combinationPools.value[selectedPoolComboId.value]?.changes || []);
 const poolReviewSelectedRows = computed(() => poolReview.value?.candidates?.filter((item: any) => item.selected) || []);
 function selectPoolRow(row: { strategy_id: string }) { selectedPoolComboId.value = row.strategy_id; poolReview.value = null; }
 async function reviewCombinationPool(runId = selectedPoolCurrent.value?.run_id) {
@@ -368,6 +369,17 @@ onMounted(() => { void loadAll(); });
           <el-table-column label="操作" width="90"><template #default="{row}">
             <el-button link type="primary" @click="reviewCombinationPool(row.run_id)">复盘</el-button>
           </template></el-table-column>
+        </el-table>
+        <h4>监控池替换与排名变化</h4>
+        <el-table :data="selectedPoolChanges" size="small">
+          <el-table-column prop="created_at" label="变更时间" min-width="155"/>
+          <el-table-column prop="code" label="债券代码" width="105"/>
+          <el-table-column label="变更类型" width="110"><template #default="{row}">
+            {{ row.change_type === "entered" ? "新进入" : row.change_type === "removed" ? "移出监控" : "排名变化" }}
+          </template></el-table-column>
+          <el-table-column label="原排名" width="80"><template #default="{row}">{{ row.previous_rank ?? "—" }}</template></el-table-column>
+          <el-table-column label="新排名" width="80"><template #default="{row}">{{ row.new_rank ?? "—" }}</template></el-table-column>
+          <el-table-column prop="reason" label="变更原因" min-width="240"/>
         </el-table>
         <template v-if="poolReview">
           <h4>入选债券后续表现</h4>
