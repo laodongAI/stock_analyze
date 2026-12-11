@@ -645,8 +645,9 @@ def queue_confirmed_signals(run_id: str, *, now: datetime | None = None) -> dict
     except Exception:
         conn.rollback()
         raise
-    finally:
-        # store.connect() is thread-local; leave it managed by the store.
+    # 注意：store.connect() 是线程本地的，连接生命周期由 store 统一管理，
+    # 此处不做显式关闭（2026-12-12 修复：原悬空 finally: 块只有注释导致
+    # IndentationError，整个模块无法导入）。
 
 
 def _next_bar(conn, code: str, signal_at: str):

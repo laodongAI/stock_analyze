@@ -494,6 +494,9 @@ class Session:
         self._persist("position", {**self._position_record(pos), "status": "closed"})
 
     def _position_record(self, pos: Position) -> dict[str, Any]:
+        # 2026-12-12 修复：restore() 恢复账本时会读取 total_entered/realized/
+        # exit_quantity 等分批成交累计字段，但本函数此前从未写入——部分卖出后
+        # 落库再恢复，累计状态全部丢失（重启即错乱）。补齐写入侧，与读取侧对齐。
         return {"position_id": pos.trade_id, "strategy_id": self.strategy_id, "version": self.version,
                 "code": pos.code, "trade_id": pos.trade_id, "quantity": pos.quantity, "amount": pos.amount,
                 "entry_fee": pos.entry_fee, "first_fill_at": pos.first_fill_at, "signal_at": pos.signal_at,
@@ -501,7 +504,11 @@ class Session:
                 "rounds": pos.rounds, "entry_reasons": pos.entry_reasons, "status": "open",
                 "opened_day": pos.opened_day,
                 "macd_first_exit_done": pos.macd_first_exit_done,
-                "macd_peak_after_first_exit": pos.macd_peak_after_first_exit}
+                "macd_peak_after_first_exit": pos.macd_peak_after_first_exit,
+                "total_entered": pos.total_entered, "total_entry_cost": pos.total_entry_cost,
+                "total_entry_fee": pos.total_entry_fee, "realized": pos.realized,
+                "exit_fee": pos.exit_fee, "exit_amount": pos.exit_amount,
+                "exit_quantity": pos.exit_quantity}
 
     # ---------------- 决策 ----------------
     def equity_now(self) -> float:

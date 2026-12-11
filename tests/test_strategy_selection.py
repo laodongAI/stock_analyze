@@ -109,7 +109,12 @@ def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store,
     third = strategy_selection.run_combination_selection("pool.combo.a", 1)
     pool_a = strategy_selection.get_combination_selection_pool("pool.combo.a", 1)
     assert pool_a["current"]["run_id"] == third["run_id"]
-    assert pool_a["history"][0]["excluded_count"] == 1
+    # 2026-12-12 适配（根因）：commit 6a5c5183 起新契约把「未进入前10名」的落选候选
+    # 也计入 excluded_count（run_combination_selection: excluded_count =
+    # len(persisted_items) - len(selected)）。首轮断言已同步改为 2，但此处遗留了
+    # 旧值 1。第三次运行候选反转后：000001 因成交额低于下限被硬性排除、
+    # 000002 排名第11未进入前10名，共 2 条排除，故应为 2。
+    assert pool_a["history"][0]["excluded_count"] == 2
     assert {change["change_type"] for change in pool_a["changes"]} >= {"entered", "removed", "rank_changed"}
     assert any(change["code"] == "000012" and change["change_type"] == "entered"
                for change in pool_a["changes"])

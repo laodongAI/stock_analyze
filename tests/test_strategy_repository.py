@@ -21,13 +21,20 @@ def _seed_ready_selection_pool(conn, combination_id, selection_strategy_id, sele
 
     strategy_selection.ensure_schema()
     run_id = "selection-run-" + combination_id
+    # 2026-12-12 适配（根因）：create_paper_run_instance 新增摘要一致性校验
+    # （strategy_repository.py:962-964）：选债快照 strategy_combo_selection_run.rule_version
+    # 必须等于组合绑定选债策略版本在 strategy_definition_version 中的 digest
+    # （生产写入方 strategy_selection.py:277 即 rule_version = asset["digest"]）。
+    # 旧 fixture 写死 "test-rules" 会触发「选债快照规则摘要与组合绑定的选债策略版本不一致」。
+    # 此处改为读取该选债策略版本的真实 digest，与生产契约保持一致。
+    selection_digest = repo.get_version(selection_strategy_id, selection_version)["digest"]
     conn.execute(
         """INSERT INTO strategy_combo_selection_run
            (run_id,combination_id,combination_version,selection_strategy_id,selection_version,
             as_of,rule_version,market_state,candidate_count,excluded_count,selected_count,state,reason,created_at)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (run_id, combination_id, 1, selection_strategy_id, selection_version,
-         "2026-12-08T09:45:00+08:00", "test-rules", "range", 10, 0, 10, "ready", "",
+         "2026-12-08T09:45:00+08:00", selection_digest, "range", 10, 0, 10, "ready", "",
          "2026-12-08T09:45:00+08:00"),
     )
     conn.executemany(

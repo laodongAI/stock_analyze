@@ -413,6 +413,27 @@ def record_paper_no_fill(order_id: str, bar_at: str, reason: str) -> dict:
     return {"persisted": False, "reason": reason, "idempotent_reuse": True}
 
 
+def _exchange_local_day(value: Any) -> str:
+    """把任意 ISO-8601 时间戳统一换算为交易所(Asia/Shanghai)本地日期字符串。
+
+    根因说明：fusion_paper_event.occurred_at 与 fusion_paper_fill.bar_at 多以
+    带 "+00:00" 偏移的 UTC ISO 字符串入库，旧实现用 substr(...,1,10) 直接截取
+    字符串前缀（即 UTC 日期）与交易所本地日期比较。在北京时间 00:00~08:00
+    （UTC 16:00~24:00）时段两者日期不同，当天事件会被误判为非当天，导致
+    paper_summary 的 today 统计为 0。本函数先把时间戳解析为带时区的 datetime
+    （naive 按 UTC 解释，与本模块其它时间解析口径一致），再经
+    store._exchange_local_datetime 换算到 Asia/Shanghai 取日期。
+    无法解析的脏数据返回空串，调用方按"不属于今天"处理。
+    """
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return ""
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return store._exchange_local_datetime(stamp).date().isoformat()
+
+
 def paper_summary(strategy_id: str | None = None) -> dict:
     ensure_schema()
     conn = store.connect()
@@ -434,21 +455,38 @@ def paper_summary(strategy_id: str | None = None) -> dict:
             item["payload"] = {}
         parsed_events.append(item)
     exchange_date = store._exchange_local_datetime().date().isoformat()
+    # 根因修复：不再用 substr(occurred_at,1,10) 做 SQL 日期等值比较——
+    # occurred_at 常为 UTC ISO 字符串，其前缀是 UTC 日期，与交易所本地日期
+    # 在北京时间 00:00~08:00 时段不一致，会把"今天"的事件漏统计。
+    # 改为取出候选行后在 Python 侧用 _exchange_local_day 换算成
+    # Asia/Shanghai 本地日期再聚合，保证 today 口径与 exchange_date 一致。
     daily_rows = conn.execute(
-        """SELECT event_type,COUNT(*),COALESCE(SUM(pnl),0)
-           FROM fusion_paper_event WHERE substr(occurred_at,1,10)=?
-           AND (? IS NULL OR strategy_id=?) GROUP BY event_type""",
-        (exchange_date, strategy_id, strategy_id),
+        """SELECT event_type, occurred_at, COALESCE(pnl,0)
+           FROM fusion_paper_event WHERE (? IS NULL OR strategy_id=?)""",
+        (strategy_id, strategy_id),
     ).fetchall()
-    daily_counts = {str(row[0]): int(row[1]) for row in daily_rows}
-    daily_realized = round(sum(float(row[2] or 0) for row in daily_rows
-                               if row[0] == "exit"), 2)
-    daily_fills = conn.execute(
-        """SELECT COUNT(*) FROM fusion_paper_fill f
+    daily_counts: dict[str, int] = {}
+    daily_realized_sum = 0.0
+    for row in daily_rows:
+        if _exchange_local_day(row[1]) != exchange_date:
+            continue
+        event_type = str(row[0])
+        daily_counts[event_type] = daily_counts.get(event_type, 0) + 1
+        if event_type == "exit":
+            daily_realized_sum += float(row[2] or 0)
+    daily_realized = round(daily_realized_sum, 2)
+    # bar_at 同样以 UTC ISO 字符串入库（apply_paper_fill 已 astimezone(utc)），
+    # 与事件表存在相同的时区错位问题，一并按交易所本地日期在 Python 侧聚合。
+    fill_rows = conn.execute(
+        """SELECT f.bar_at FROM fusion_paper_fill f
            JOIN fusion_paper_order o ON o.order_id=f.order_id
-           WHERE substr(f.bar_at,1,10)=? AND (? IS NULL OR o.strategy_id=?)""",
-        (exchange_date, strategy_id, strategy_id),
-    ).fetchone()[0]
+           WHERE (? IS NULL OR o.strategy_id=?)""",
+        (strategy_id, strategy_id),
+    ).fetchall()
+    daily_fills = sum(1 for row in fill_rows
+                      if _exchange_local_day(row[0]) == exchange_date)
+    log.debug("paper_summary 今日聚合完成: date=%s counts=%s realized_pnl=%s fills=%s",
+              exchange_date, daily_counts, daily_realized, daily_fills)
     daily_pending = conn.execute(
         """SELECT COUNT(*) FROM fusion_paper_order
            WHERE status IN ('pending','partial')

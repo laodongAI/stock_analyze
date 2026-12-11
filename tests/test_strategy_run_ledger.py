@@ -45,8 +45,14 @@ def test_events_are_scoped_to_run_and_deduplicated(memory_store):
 
 
 def test_buy_risk_preflight_fails_closed_on_limits_and_stale_quotes():
+    # 根因修复（测试数据边界问题）：原 fixture current_exposure=40_000 +
+    # proposed_notional=20_000 = 权益的恰好 60%，而实现按“超过上限”用严格大于
+    # （达到上限不算超过），因此“组合总仓位超过上限”永远不会触发，断言失败。
+    # 行情过期与仓位超限是并列收集 reasons、不存在短路阻断，故只需把现有仓位
+    # 提高到真正超限（45_000+20_000=65% > 60%），保留 quote_age_seconds=120
+    # 以同时验证行情新鲜度闸门。
     result = ledger.evaluate_order_risk(
-        equity=100_000, available_cash=50_000, current_exposure=40_000,
+        equity=100_000, available_cash=50_000, current_exposure=45_000,
         proposed_notional=20_000, stop_loss_pct=2,
         max_single_position_pct=25, max_total_exposure_pct=60,
         max_trade_loss_pct=2, current_drawdown_pct=1, max_drawdown_pct=8,

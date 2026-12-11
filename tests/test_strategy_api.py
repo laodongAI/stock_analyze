@@ -838,12 +838,26 @@ def test_four_part_combination_risk_snapshot_and_run_creation_end_to_end(monkeyp
         "reason": "e2e",
     })
     assert created_combo.status_code == 200
-    for state, actor, reason in (
-        (StrategyLifecycle.RESEARCH, "researcher", "研究"),
-        (StrategyLifecycle.BACKTEST_VALIDATED, "validator", "回测验证"),
-        (StrategyLifecycle.PAPER_VALIDATING, "operator", "进入模拟验证"),
+    # 2026-12-12 适配（根因）：新契约要求四件套组合（definition 含 refs）向
+    # BACKTEST_VALIDATED / PAPER_VALIDATING 迁移时必须携带「已注册」的回测证据，
+    # 即先用 repo.register_validation_evidence 把报告写入 strategy_validation_evidence
+    # 表（kind=backtest、status=valid、绑定 e2e.combo v1），再在 transition_lifecycle
+    # 的 evidence 中传 backtest_report_id；旧写法直接裸迁移会报
+    # 「生命周期变更缺少验证证据：backtest_report_id」。参照
+    # test_strategy_repository.py::test_four_part_lifecycle_requires_scoped_backtest_paper_and_risk_evidence 的正确用法。
+    # 注册的回测证据内容：模拟一份服务端回测报告快照（服务端按内容计算摘要留档）。
+    backtest_evidence = repo.register_validation_evidence(
+        "e2e-combo-bt", "e2e.combo", 1, "backtest", "test_backtest", "e2e-bt-run",
+        {"run_id": "e2e-bt-run", "passed": True, "metrics": {"trades": 30}},
+    )
+    # 迁移证据字典：仅 backtest_report_id 指向已注册的证据 ID（RESEARCH 迁移无需证据）。
+    combo_backtest_evidence = {"backtest_report_id": backtest_evidence["evidence_id"]}
+    for state, actor, reason, evidence in (
+        (StrategyLifecycle.RESEARCH, "researcher", "研究", None),
+        (StrategyLifecycle.BACKTEST_VALIDATED, "validator", "回测验证", combo_backtest_evidence),
+        (StrategyLifecycle.PAPER_VALIDATING, "operator", "进入模拟验证", combo_backtest_evidence),
     ):
-        repo.transition_lifecycle("e2e.combo", 1, state, actor, reason)
+        repo.transition_lifecycle("e2e.combo", 1, state, actor, reason, evidence)
 
     strategy_selection.ensure_schema()
     selection_digest = repo.get_version("e2e.selection", 1)["digest"]

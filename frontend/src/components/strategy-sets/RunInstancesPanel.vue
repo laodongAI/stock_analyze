@@ -38,7 +38,9 @@ const stateLabel: Record<string,string> = {
 };
 async function refresh() {
   try {
-    const r = await apiGet("/api/strategy/runs");
+    // 2026-12-12 修复：apiGet/apiPost 泛型缺省会推断为 unknown，
+    // 直接访问响应字段触发 TS18046 编译失败，统一显式标注 any。
+    const r = await apiGet<any>("/api/strategy/runs");
     rows.value = r.items || [];
     error.value = "";
   } catch (e:any) { error.value = e?.message || String(e); }
@@ -46,7 +48,7 @@ async function refresh() {
 async function act(run: RunRow, action: "prepare"|"start"|"stop") {
   busy.value = run.run_id + action;
   try {
-    const r = await apiPost(`/api/strategy/runs/${run.run_id}/${action}`, {});
+    const r = await apiPost<any>(`/api/strategy/runs/${run.run_id}/${action}`, {});
     if (action === "start" && r.started === false) {
       ElMessage.warning((r.blockers || ["执行器尚未就绪"]).join("；"));
     } else {
@@ -58,14 +60,14 @@ async function act(run: RunRow, action: "prepare"|"start"|"stop") {
 }
 async function inspectMarket(run: RunRow) {
   try {
-    const result = await apiGet("/api/strategy/runs/" + run.run_id + "/market");
+    const result = await apiGet<any>("/api/strategy/runs/" + run.run_id + "/market");
     ElMessage.info("行情新鲜度：" + result.fresh_count + "/" + result.universe_count + "；只读诊断，不会触发交易");
   } catch (e:any) { ElMessage.error(e?.message || "行情检查失败"); }
 }
 async function inspect30m(run: RunRow) {
   bar30mBusy.value = run.run_id;
   try {
-    const result = await apiGet("/api/strategy/runs/" + run.run_id + "/market/30m");
+    const result = await apiGet<any>("/api/strategy/runs/" + run.run_id + "/market/30m");
     bar30m.value[run.run_id] = result;
     ElMessage.info("30分钟完整Bar：" + result.complete_bar_count + "根；不完整候选：" + result.incomplete_bar_count + "根。仅展示完整Bar，不触发交易");
   } catch (e:any) { ElMessage.error(e?.message || "30分钟K线检查失败"); }
@@ -74,8 +76,8 @@ async function inspect30m(run: RunRow) {
 async function scanSignals(run: RunRow) {
   signalBusy.value = run.run_id;
   try {
-    const result = await apiPost("/api/strategy/runs/" + run.run_id + "/signals/scan", {});
-    const history = await apiGet("/api/strategy/runs/" + run.run_id + "/signals?limit=50");
+    const result = await apiPost<any>("/api/strategy/runs/" + run.run_id + "/signals/scan", {});
+    const history = await apiGet<any>("/api/strategy/runs/" + run.run_id + "/signals?limit=50");
     signalRows.value[run.run_id] = history.items || [];
     ElMessage.info("本次扫描新增信号：" + result.created_count + "；扫描标的：" + result.scanned_count + "。信号只记录，不会下单");
   } catch (e:any) { ElMessage.error(e?.message || "信号扫描失败"); }
@@ -83,14 +85,14 @@ async function scanSignals(run: RunRow) {
 }
 async function loadSignals(run: RunRow) {
   try {
-    const result = await apiGet("/api/strategy/runs/" + run.run_id + "/signals?limit=50");
+    const result = await apiGet<any>("/api/strategy/runs/" + run.run_id + "/signals?limit=50");
     signalRows.value[run.run_id] = result.items || [];
   } catch (e:any) { ElMessage.error(e?.message || "信号历史读取失败"); }
 }
 async function auditExecutionData(run: RunRow) {
   executionAuditBusy.value = run.run_id;
   try {
-    const result = await apiGet("/api/strategy/runs/" + run.run_id + "/execution-audit");
+    const result = await apiGet<any>("/api/strategy/runs/" + run.run_id + "/execution-audit");
     executionAudits.value[run.run_id] = result;
     ElMessage.info("真实本地行情检查：" + result.ready_count + "/" + result.universe_count +
       " 只通过；" + result.blocked_count + " 只阻断。只读检查，不会下单。");
@@ -99,13 +101,13 @@ async function auditExecutionData(run: RunRow) {
 }
 async function loadLedger(run: RunRow) {
   try {
-    ledgerRows.value[run.run_id] = await apiGet("/api/strategy/runs/" + run.run_id + "/ledger");
+    ledgerRows.value[run.run_id] = await apiGet<any>("/api/strategy/runs/" + run.run_id + "/ledger");
   } catch (e:any) { ElMessage.error(e?.message || "独立账本读取失败"); }
 }
 async function queueOrders(run: RunRow) {
   executionBusy.value = run.run_id + "queue";
   try {
-    const result = await apiPost("/api/strategy/runs/" + run.run_id + "/orders/queue", {});
+    const result = await apiPost<any>("/api/strategy/runs/" + run.run_id + "/orders/queue", {});
     await loadLedger(run);
     ElMessage.info("委托入队：" + (result.queued || []).length + "；风控拒绝：" + (result.rejected || []).length +
       "；跳过：" + (result.skipped || []).length + "。未通过风险门禁的买入不会入队。");
@@ -115,7 +117,7 @@ async function queueOrders(run: RunRow) {
 async function processOrders(run: RunRow) {
   executionBusy.value = run.run_id + "process";
   try {
-    const result = await apiPost("/api/strategy/runs/" + run.run_id + "/orders/process", {});
+    const result = await apiPost<any>("/api/strategy/runs/" + run.run_id + "/orders/process", {});
     await loadLedger(run);
     const fills = (result.outcomes || []).reduce((n:number, item:any) => n + (item.fill_quantity || 0), 0);
     ElMessage.info("本轮撮合成交数量：" + fills + "；只处理下一根可执行Bar，不运行后台循环。");
@@ -129,7 +131,7 @@ function riskEvents(runId: string) {
 }
 async function cancelOrder(run: RunRow, orderId: string) {
   try {
-    await apiPost("/api/strategy/runs/" + run.run_id + "/orders/" + orderId + "/cancel", {reason:"operator_cancel"});
+    await apiPost<any>("/api/strategy/runs/" + run.run_id + "/orders/" + orderId + "/cancel", {reason:"operator_cancel"});
     await loadLedger(run);
     ElMessage.success("模拟委托已撤销");
   } catch (e:any) { ElMessage.error(e?.message || "撤单失败"); }

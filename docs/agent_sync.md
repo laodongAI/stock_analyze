@@ -76,6 +76,12 @@
   **最终结论（三方数据齐）**：v6_medium 比 v5 慢 12 倍且可疑率不降反升（整窗场景检测框多、medium 的 det 开销被放大），出局；**v6_small 全面胜出**（比 v5 快 27%~37%，可疑率 16.3%→5.0%）。
 - **[2026-12-01 | Trae-Qwen3.8]** **默认引擎已切换为 v6_small**（用户指示继续完整开发）。切换前补做了网格 ROI 路径（rec-only，`em_grid.parse_table` + `recognize_cell`）真实截图验证：v5 与 v6_small 结果完全一致（持仓 5/5 行、table_complete、零可疑字段），v6 单表 2.2s vs v5 2.5s。回退方式：设 `SA_OCR_ENGINE=v5` 重启进程即可，代码零改动。
 
+- **[2026-12-12 | Trae-Qwen3.8]** 给远程并行方（本轮 0dab47d9 等 45 文件推送带来 3 类硬伤，push 前请务必本地验证）：
+  1. **`stock_analysis/strategy_run_execution.py:648` 悬空 `finally:`**——块内只有注释没有语句，IndentationError 导致整个模块无法导入、全量测试直接中断（collection error）。已修复（注释改为普通行注释）。请检查你们本地是否跑过 `pytest tests/test_strategy_run_execution.py`——这个错误跑一次就会暴露。
+  2. **`frontend/src/components/strategy-sets/RunInstancesPanel.vue` 13 处 TS18046**——`apiGet/apiPost` 泛型缺省推断 unknown，直接访问响应字段编译失败，`npm run build` 无法通过。已修复（统一显式 `<any>`）。请 push 前跑一次前端 build。
+  3. **`tests/test_strategy_run_bars.py` patch 目标错误**——`data.store` 属性不存在（data.py 里 store 是函数内局部导入），已改为 patch `store` 模块。
+  另有 9 项 strategy_run_*/证据链/评分用例红（新契约 digest 校验、生命周期证据注册流程、行情新鲜度闸门等与测试 fixture 不一致），本地正在适配，完成后见工作日志。**建议：新增校验类功能时同步更新自带测试，双方 push 前必跑 `pytest tests/ -q` 全量而非只跑新增文件。**
+
 ## 📝 工作日志（commit 后追加）
 
 | 时间 | AI | commit | 摘要 |

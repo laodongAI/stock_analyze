@@ -408,6 +408,18 @@ def record_fill(run_id: str, fill: dict[str, Any]) -> dict[str, Any]:
     payload["paper_only"] = True
     with store.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        # 根因修复（实现 bug）：原逻辑先校验委托状态、再靠 INSERT OR IGNORE 识别重复成交。
+        # 当委托已全部成交（status='filled'）后重放同一 fill_id，会先命中
+        # “成交与委托代码、方向或状态不匹配”异常，永远走不到查重分支，
+        # 破坏 record_fill 文档承诺的幂等重放语义（重启/重试后重复成交必须安全跳过）。
+        # 因此把 fill_id 查重前置到委托状态校验之前；下方 INSERT OR IGNORE 仍保留作并发兜底。
+        replayed = conn.execute(
+            "SELECT 1 FROM strategy_run_ledger_fill WHERE run_id=? AND fill_id=?",
+            (run_id, fill_id),
+        ).fetchone()
+        if replayed:
+            conn.commit()
+            return {"applied": False, "duplicate": True, "run_id": run_id, "fill_id": fill_id}
         order_row = conn.execute(
             """SELECT code,side,status,quantity,filled,payload_json
                FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?""",

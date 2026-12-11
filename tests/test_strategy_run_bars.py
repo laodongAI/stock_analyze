@@ -4,7 +4,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from stock_analysis import data, strategy_run_bars
+from stock_analysis import data, store, strategy_run_bars
+# 2026-12-12 修复：data.py 里 store 只在函数内局部导入，模块属性 data.store
+# 不存在；strategy_run_bars 实现走 store.is_trading_day 模块属性查找，
+# 直接 patch store 模块即可生效。
 
 
 def _row(ts, value=100):
@@ -13,7 +16,8 @@ def _row(ts, value=100):
 
 
 def test_aggregate_30m_uses_session_grid_and_excludes_incomplete(monkeypatch):
-    monkeypatch.setattr(data.store, "is_trading_day", lambda day: True)
+    # 补全上述修复：patch 目标改为共享的 store 模块（data.store 属性不存在）
+    monkeypatch.setattr(store, "is_trading_day", lambda day: True)
     day = datetime(2026, 12, 8)
     timestamps = [x.to_pydatetime().replace(tzinfo=ZoneInfo("Asia/Shanghai"))
                   for x in data.bar_grid(day, 5)]
@@ -30,7 +34,8 @@ def test_aggregate_30m_uses_session_grid_and_excludes_incomplete(monkeypatch):
 
 
 def test_aggregate_30m_does_not_join_lunch_break(monkeypatch):
-    monkeypatch.setattr(data.store, "is_trading_day", lambda day: True)
+    # 补全上述修复：patch 目标改为共享的 store 模块（data.store 属性不存在）
+    monkeypatch.setattr(store, "is_trading_day", lambda day: True)
     day = datetime(2026, 12, 8)
     timestamps = [x.to_pydatetime().replace(tzinfo=ZoneInfo("Asia/Shanghai"))
                   for x in data.bar_grid(day, 5)]

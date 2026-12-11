@@ -58,7 +58,11 @@ def _trend_context(primary: pd.DataFrame, higher: pd.DataFrame) -> pd.DataFrame:
     h = higher.copy()
     hm = _cross(h.close)
     hk = kdj(h, 9)
-    h["trend_dif"], h["trend_dea"], h["trend_hist"] = hm.dif, hm.dea, hm.hist
+    # 根因修复：hm 是 indicators.macd 返回的 DataFrame，其 "hist" 列名与 pandas
+    # 内置的 DataFrame.hist 绘图方法同名，属性访问 hm.hist 会被方法遮蔽、
+    # 返回绑定方法而非列数据，导致 trend_hist 列被静默写入函数对象。
+    # 改用方括号取列，彻底避开遮蔽（dif/dea 无同名方法，保持原写法）。
+    h["trend_dif"], h["trend_dea"], h["trend_hist"] = hm.dif, hm.dea, hm["hist"]
     h["trend_k"], h["trend_d"] = hk.k, hk.d
     # 项目15/30/60分钟Bar由5分钟Bar重采样，时间戳标记Bar结束时刻；
     # 5分钟信号在当前Bar结束时确认，因此只允许时间戳不晚于该时刻的30分钟Bar参与决策。
@@ -176,7 +180,11 @@ def _run_one(
                 else:
                     skipped += 1
         else:
-            hist_weak = m.hist.iloc[i] < m.hist.iloc[i-1]
+            # 根因修复：m 是含 "hist" 列的 DataFrame，m.hist 被 pandas 内置的
+            # DataFrame.hist 绘图方法遮蔽，触发
+            # AttributeError: 'function' object has no attribute 'iloc'。
+            # 必须用方括号取列 m["hist"]。
+            hist_weak = m["hist"].iloc[i] < m["hist"].iloc[i - 1]
             macd_weak = m.dif.iloc[i] < m.dea.iloc[i]
             higher_death = (
                 pd.notna(context.trend_dif.iloc[i]) and
