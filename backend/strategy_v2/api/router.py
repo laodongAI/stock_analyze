@@ -392,6 +392,13 @@ def start_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, An
     missing = [key for key in required if payload.get(key) is None]
     if missing:
         raise HTTPException(422, detail={"code": "BACKTEST_REQUEST_INCOMPLETE", "missing": missing})
+    forbidden = sorted(set(payload) & {"contexts", "features", "future_bars", "future_bars_by_timestamp"})
+    if forbidden:
+        raise HTTPException(422, detail={
+            "code": "CLIENT_MARKET_DATA_FORBIDDEN",
+            "message": "历史行情、特征和未来成交 Bar 必须由服务端只读数据适配器生成",
+            "fields": forbidden,
+        })
 
     def parse_datetime(value: Any, field: str) -> datetime:
         if isinstance(value, datetime):
