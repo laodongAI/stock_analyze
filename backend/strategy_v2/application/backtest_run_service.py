@@ -92,8 +92,9 @@ class BacktestRunService:
             if (not isinstance(value, (int, float)) or isinstance(value, bool)
                     or not math.isfinite(float(value))):
                 raise ValueError(f"{field} 必须是有限数值")
-        if not 0 < participation_rate <= 1 or slippage_bps < 0 or fee_rate < 0:
-            raise ValueError("成交参与率必须在 (0,1]，滑点和手续费率不得为负")
+        if (not 0 < participation_rate <= 1 or slippage_bps < 0
+                or slippage_bps >= 10000 or fee_rate < 0 or fee_rate >= 1):
+            raise ValueError("成交参与率必须在 (0,1]，滑点必须在 [0,10000)，手续费率必须在 [0,1)")
         if snapshot_id is not None and (not isinstance(snapshot_id, str) or not snapshot_id.strip()):
             raise ValueError("snapshot_id 不能为空字符串")
         if snapshot_id is None:
