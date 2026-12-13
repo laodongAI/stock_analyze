@@ -170,6 +170,34 @@ class V1BacktestDataPreflight:
                                       "message": f"{table} 没有该标的在回测开始时点之前的历史记录"})
 
 
+            if timeframe in periods:
+                minute_info = tables.get("minute_bar", {})
+                if minute_info.get("exists") and not minute_info.get("missing_columns"):
+                    volume_rows = db.execute(
+                        """SELECT volume_source,volume_unit,volume_mode,volume_period FROM minute_bar
+                           WHERE asset='bond' AND code=? AND period=?
+                           AND datetime(dt, printf('+%s minutes', ?))<=datetime(?)
+                           ORDER BY dt DESC LIMIT 5000""",
+                        (str(code), periods[timeframe], periods[timeframe],
+                         end_local.strftime("%Y-%m-%d %H:%M:%S")),
+                    ).fetchall()
+                    volume_values = {(
+                        str(row["volume_source"] or ""), str(row["volume_unit"] or ""),
+                        str(row["volume_mode"] or ""), str(row["volume_period"] or ""),
+                    ) for row in volume_rows}
+                    trusted_sources = {"eastmoney_push2his", "akshare_eastmoney_cov_min", "sina_kline"}
+                    volume_trusted = (
+                        len(volume_values) == 1 and
+                        next(iter(volume_values))[0] in trusted_sources and
+                        next(iter(volume_values))[1:] == ("手", "per_bar", periods[timeframe])
+                    )
+                    tables["bond_volume_provenance"] = {
+                        "exists": bool(volume_rows), "missing_columns": [],
+                        "rows_in_window": len(volume_rows),
+                    }
+                    if not volume_trusted:
+                        blockers.append({"code": "UNTRUSTED_BOND_VOLUME_PROVENANCE",
+                                          "message": "债券成交量来源/单位/周期不一致或历史预热数据缺少可信元数据，不能验证成交容量"})
             # Resolve the underlying stock only from tick observations inside the
             # requested window. A missing or changing mapping blocks linkage-dependent runs.
             tick_info = tables.get("market_tick", {})
