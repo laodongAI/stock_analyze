@@ -124,7 +124,7 @@ class V1BacktestContextBuilder:
         if len(by_timestamp) != len(execution_bars):
             raise ValueError("执行 Bar 存在重复时间戳")
         contexts: list[DecisionContext] = []
-        future: dict[datetime, tuple[ExecutionBar, ...]] = []
+        future: dict[datetime, tuple[ExecutionBar, ...]] = {}
         stock_codes: set[str] = set()
         feature_revisions: set[str] = set()
 
