@@ -186,9 +186,12 @@ export async function createStrategySuite(input: {
   return response.suite;
 }
 
-export async function reviewStrategySuite(suiteId: string, version: number): Promise<SuiteRiskReport> {
+export async function reviewStrategySuite(
+  suiteId: string, version: number, backtestReportId?: string,
+): Promise<SuiteRiskReport> {
   const response = await apiPost<{ ok: boolean; report: SuiteRiskReport }>(
-    `/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/versions/${version}/risk-review`, {},
+    `/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/versions/${version}/risk-review`,
+    backtestReportId ? { backtest_report_id: backtestReportId } : {},
   );
   if (!response.ok) throw new Error("策略套装风险预审失败");
   return response.report;
@@ -370,7 +373,9 @@ export interface BacktestRunStartResponse {
 }
 
 export async function startStrategyBacktest(input: {
-  snapshot_id: string;
+  snapshot_id?: string;
+  suite_id?: string;
+  suite_version?: number;
   code: string;
   timeframe: string;
   start: string;
