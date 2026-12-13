@@ -58,3 +58,5 @@
 - Windows 本地工作区备份、SQLite 一致性备份、完整 pytest、pnpm build、浏览器验收和真实行情验证尚未完成。
 
 V2 当前仅为第一阶段基础切片，不代表完整策略构建、套装、回测、模拟或复盘闭环已经交付。
+
+- [V1 行情、特征与成交约束审计](06-v1-market-data-execution-audit.md)
