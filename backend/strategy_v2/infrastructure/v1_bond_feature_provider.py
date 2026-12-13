@@ -160,6 +160,7 @@ class V1BondFeatureProvider:
 
         revision_payload = {
             "profile": profile_revision,
+            "indicator_source_revision": indicator_metadata.get("source_revision"),
             "events": [row["id"] for row in event_rows],
             "tick": str(tick["ts"]) if tick else None,
             "timeframe": timeframe, "bar_timestamp": bar_local.isoformat(),
