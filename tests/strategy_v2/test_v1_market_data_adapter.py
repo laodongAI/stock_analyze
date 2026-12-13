@@ -51,6 +51,7 @@ def test_adapter_reads_only_completed_bars_as_of_and_keeps_db_read_only(tmp_path
     assert all(bar.volume_trusted for bar in execution)
     assert all(bar.volume_unit == "手" and bar.volume_multiplier == 10 for bar in execution)
     assert all(not bar.status_trusted and not bar.limits_trusted for bar in execution)
+    assert execution[-1].bar_open_timestamp < execution[-1].timestamp
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT COUNT(*) FROM minute_bar").fetchone()[0] == 3
 
