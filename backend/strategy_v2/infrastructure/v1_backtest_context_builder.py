@@ -51,40 +51,87 @@ class V1BacktestContextBuilder:
             raise ValueError(f"{field} must be timezone-aware")
         return value.astimezone(EXCHANGE_TZ)
 
-    def _stock_code_as_of(self, bond_code: str, as_of: datetime) -> str:
+    def _stock_code_as_of(self, bond_code: str, as_of: datetime) -> tuple[str, str]:
+        """Resolve the latest historically observed bond->stock mapping.
+
+        Tick snapshots are preferred. If that table/observation is absent, the
+        append-only bond profile history is a valid as-of source; the mutable
+        current universe/profile tables are deliberately never consulted.
+        """
         path = Path(self.database_path)
         if not path.is_file():
             raise FileNotFoundError(self.database_path)
         with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only=ON")
+            tick_rows = []
             try:
-                rows = db.execute(
+                tick_rows = db.execute(
                     """SELECT ts, stock_code FROM market_tick
                        WHERE code=? AND substr(ts,1,10)<=?
                        ORDER BY ts DESC LIMIT 10000""",
                     (str(bond_code), as_of.date().isoformat()),
                 ).fetchall()
-            except sqlite3.OperationalError as exc:
-                raise ValueError("历史 market_tick/stock_code 映射不可用") from exc
-        observed: list[tuple[datetime, str]] = []
-        for row in rows:
+            except sqlite3.OperationalError:
+                # Older V1 databases may not yet contain market_tick. Do not
+                # create/migrate it from this read-only strategy path.
+                tick_rows = []
+
+            observed: list[tuple[datetime, str]] = []
+            for row in tick_rows:
+                try:
+                    stamp = datetime.fromisoformat(str(row["ts"]))
+                except ValueError:
+                    continue
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=EXCHANGE_TZ)
+                stamp = stamp.astimezone(EXCHANGE_TZ)
+                if stamp <= as_of:
+                    observed.append((stamp, str(row["stock_code"] or "").strip()))
+            if observed:
+                latest_stamp = max(item[0] for item in observed)
+                latest_codes = {code for stamp, code in observed if stamp == latest_stamp and code}
+                if len(latest_codes) == 1:
+                    return next(iter(latest_codes)), "market_tick"
+                if len(latest_codes) > 1:
+                    raise ValueError(
+                        f"{bond_code} 在 {latest_stamp.isoformat()} 的行情正股映射冲突"
+                    )
+
+            # Profile history records the stock_code observed by the profile
+            # sync job and is also point-in-time. Never fall back to bond_profile
+            # or universe, which contain mutable latest values only.
             try:
-                stamp = datetime.fromisoformat(str(row["ts"]))
-            except ValueError:
+                profile_rows = db.execute(
+                    """SELECT observed_at, profile_json FROM bond_profile_history
+                       WHERE code=? AND substr(observed_at,1,10)<=?
+                       ORDER BY observed_at DESC,id DESC LIMIT 1000""",
+                    (str(bond_code), as_of.date().isoformat()),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                profile_rows = []
+        profile_observed: list[tuple[datetime, str]] = []
+        for row in profile_rows:
+            try:
+                stamp = datetime.fromisoformat(str(row["observed_at"]))
+                profile = json.loads(row["profile_json"])
+            except (ValueError, TypeError, json.JSONDecodeError):
                 continue
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=EXCHANGE_TZ)
             stamp = stamp.astimezone(EXCHANGE_TZ)
-            if stamp <= as_of:
-                observed.append((stamp, str(row["stock_code"] or "").strip()))
-        if not observed:
-            raise ValueError(f"{bond_code} 在 {as_of.isoformat()} 之前没有正股映射观测")
-        latest_stamp = max(item[0] for item in observed)
-        latest_codes = {code for stamp, code in observed if stamp == latest_stamp and code}
-        if len(latest_codes) != 1:
-            raise ValueError(f"{bond_code} 在 {latest_stamp.isoformat()} 的正股映射缺失或冲突")
-        return next(iter(latest_codes))
+            if stamp <= as_of and isinstance(profile, Mapping):
+                profile_observed.append((stamp, str(profile.get("stock_code") or "").strip()))
+        if profile_observed:
+            latest_stamp = max(item[0] for item in profile_observed)
+            latest_codes = {code for stamp, code in profile_observed if stamp == latest_stamp and code}
+            if len(latest_codes) == 1:
+                return next(iter(latest_codes)), "bond_profile_history"
+            if len(latest_codes) > 1:
+                raise ValueError(
+                    f"{bond_code} 在 {latest_stamp.isoformat()} 的历史档案正股映射冲突"
+                )
+        raise ValueError(f"{bond_code} 在 {as_of.isoformat()} 之前没有可用的历史正股映射")
 
     def build(
         self,
@@ -126,11 +173,13 @@ class V1BacktestContextBuilder:
         contexts: list[DecisionContext] = []
         future: dict[datetime, tuple[ExecutionBar, ...]] = {}
         stock_codes: set[str] = set()
+        mapping_sources: set[str] = set()
         feature_revisions: set[str] = set()
 
         for bar in window_bars:
-            stock_code = self._stock_code_as_of(bond_code, bar.timestamp)
+            stock_code, mapping_source = self._stock_code_as_of(bond_code, bar.timestamp)
             stock_codes.add(stock_code)
+            mapping_sources.add(mapping_source)
             features = self.features.build(
                 bond_code=bond_code, stock_code=stock_code, timeframe=timeframe,
                 as_of=bar.timestamp, history_limit=self.history_limit,
@@ -171,6 +220,7 @@ class V1BacktestContextBuilder:
             "database": "configured V1 market database",
             "bond_code": str(bond_code),
             "stock_code": next(iter(stock_codes)),
+            "stock_mapping_source": next(iter(mapping_sources)),
             "timeframe": timeframe,
             "start": start_local.isoformat(),
             "end": end_local.isoformat(),
