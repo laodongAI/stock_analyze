@@ -302,7 +302,10 @@ class BacktestRunner:
                 blockers.append("SAMPLE_SIZE_TOO_SMALL")
             if not fills:
                 blockers.append("NO_EXECUTED_TRADES")
-            if any(fill["timestamp"] > ordered[-1].bar_timestamp.isoformat() for fill in fills):
+            if any(
+                datetime.fromisoformat(str(fill["timestamp"]).replace("Z", "+00:00"))
+                > ordered[-1].bar_timestamp for fill in fills
+            ):
                 blockers.append("FILL_OUTSIDE_BACKTEST_WINDOW")
             max_dd_limit = risk_policy.get("max_portfolio_drawdown_pct")
             if not isinstance(max_dd_limit, (int, float)) or max_drawdown > float(max_dd_limit):
