@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Sequence
 
 from backend.strategy_v2.application.decision_runtime import (
@@ -33,7 +34,7 @@ class UnifiedExecutionEngine:
     @staticmethod
     def _execution_request(order: dict) -> ExecutionRequest:
         return ExecutionRequest(
-            signal_timestamp=__import__("datetime").datetime.fromisoformat(order["signal_timestamp"]),
+            signal_timestamp=datetime.fromisoformat(order["signal_timestamp"]),
             side=OrderSide(order["side"]),
             quantity=int(order["remaining_quantity"]),
             participation_rate=float(order["participation_rate"]),
@@ -63,7 +64,7 @@ class UnifiedExecutionEngine:
             progressed = self.accounts.get_order(order["order_id"])
         return {"order": progressed, "execution": execution, "fills": tuple(recorded)}
 
-    def advance_pending_orders(self, *, account_id: str, completed_bar: ExecutionBar,
+    def advance_pending_orders(self, *, account_id: str, symbol: str, completed_bar: ExecutionBar,
                                run_id: str | None = None) -> list[dict]:
         """Advance persisted open orders by exactly one newly completed market Bar.
 
@@ -71,7 +72,7 @@ class UnifiedExecutionEngine:
         after reconnect/restart. Orders are never dependent on in-memory queues.
         """
         outcomes = []
-        for order in self.accounts.list_open_orders(account_id, run_id=run_id):
+        for order in self.accounts.list_open_orders(account_id, run_id=run_id, symbol=symbol):
             last = order.get("last_processed_bar_timestamp")
             if last is not None and completed_bar.timestamp <= __import__("datetime").datetime.fromisoformat(last):
                 continue
