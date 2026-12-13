@@ -111,6 +111,7 @@ def test_builder_creates_asof_context_and_provenance(tmp_path):
     assert built.provenance["stock_code"] == "000001"
     assert built.provenance["read_only"] is True
     assert built.provenance["point_in_time"] is True
+    assert built.contexts[0].execution_mode == "backtest"
 
 
 def test_builder_rejects_missing_historical_stock_mapping(tmp_path):
