@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { fetchStrategyNodes } from "@/modules/strategy-v2/api";
-import type { StrategyNodeSummary } from "@/modules/strategy-v2/types";
+import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy-v2/types";
+import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
 
@@ -12,6 +13,7 @@ const activeKind = ref<StrategyKind>("buy");
 const nodes = ref<StrategyNodeSummary[]>([]);
 const nodesLoading = ref(false);
 const nodesError = ref("");
+const builtExpression = ref<StrategyExpression | null>(null);
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
   { key: "nodes", label: "节点库", description: "管理可复用、可版本化的策略逻辑节点。" },
@@ -128,7 +130,8 @@ onMounted(loadNodes);
           :closable="false"
           show-icon
         />
-        <el-empty description="可视化节点画布将在节点目录 API 和策略版本接口完成后启用。" />
+        <ExpressionBuilder :nodes="nodes" @update:expression="builtExpression = $event" />
+        <el-alert v-if="builtExpression" title="当前表达式已在前端生成 AST；策略版本持久化和后端静态校验尚未开放。" type="info" :closable="false" />
       </template>
 
       <template v-else>
