@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.indicators import Bar, IndicatorRequest
 from backend.strategy_v2.application.execution_model import ExecutionBar
+from backend.strategy_v2.infrastructure.v1_execution_constraints import V1ExecutionConstraintProvider
 
 
 EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
@@ -160,11 +161,22 @@ class V1SQLiteMarketDataAdapter:
         loaded = self.load(asset=asset, code=code, timeframe=timeframe,
                            as_of=as_of, start=start, limit=limit)
         trusted_volume = bool(loaded.volume_metadata)
-        # V1 minute_bar does not contain authoritative suspension or daily price-limit
-        # evidence. Keep these flags false until a verified status/limit adapter is wired.
-        return tuple(ExecutionBar(
-            bar.timestamp, bar.open, bar.high, bar.low, bar.close, bar.volume,
-            bar.is_closed, False, None, None, trusted_volume, False, False,
-            volume_unit=loaded.volume_metadata.get("unit", "unknown"),
-            volume_multiplier=10 if loaded.volume_metadata.get("unit") == "手" else 1,
-        ) for bar in loaded.bars)
+        constraints = V1ExecutionConstraintProvider(self.database_path)
+        if timeframe in {"1d", "daily"}:
+            return tuple(ExecutionBar(
+                bar.timestamp, bar.open, bar.high, bar.low, bar.close, bar.volume,
+                bar.is_closed, False, None, None, trusted_volume, False, False,
+                volume_unit=loaded.volume_metadata.get("unit", "unknown"),
+                volume_multiplier=10 if loaded.volume_metadata.get("unit") == "手" else 1,
+            ) for bar in loaded.bars)
+        result = []
+        for bar in loaded.bars:
+            rule = constraints.for_timestamp(code=code, timestamp=bar.timestamp)
+            result.append(ExecutionBar(
+                bar.timestamp, bar.open, bar.high, bar.low, bar.close, bar.volume,
+                bar.is_closed, rule.is_suspended, rule.limit_up, rule.limit_down,
+                trusted_volume, rule.status_trusted, rule.limits_trusted,
+                volume_unit=loaded.volume_metadata.get("unit", "unknown"),
+                volume_multiplier=10 if loaded.volume_metadata.get("unit") == "手" else 1,
+            ))
+        return tuple(result)
