@@ -96,6 +96,23 @@ class SQLiteStrategyRepository:
             db.execute("UPDATE strategy_assets SET updated_at=? WHERE asset_id=?",(now,asset_id))
         return self.get_version(asset_id,version)
 
+    def list_assets(self, *, strategy_type: str | None = None, limit: int = 100, offset: int = 0) -> list[dict[str,Any]]:
+        if not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("limit 必须为 1..500，offset 不能小于 0")
+        with closing(self._connect()) as connection, connection as db:
+            if strategy_type is None:
+                rows=db.execute("""SELECT a.*,MAX(v.version) AS latest_version
+                    FROM strategy_assets a LEFT JOIN strategy_versions v ON v.asset_id=a.asset_id
+                    GROUP BY a.asset_id ORDER BY a.updated_at DESC LIMIT ? OFFSET ?""",
+                    (limit,offset)).fetchall()
+            else:
+                rows=db.execute("""SELECT a.*,MAX(v.version) AS latest_version
+                    FROM strategy_assets a LEFT JOIN strategy_versions v ON v.asset_id=a.asset_id
+                    WHERE a.strategy_type=? GROUP BY a.asset_id
+                    ORDER BY a.updated_at DESC LIMIT ? OFFSET ?""",
+                    (strategy_type,limit,offset)).fetchall()
+        return [dict(row) for row in rows]
+
     def get_asset(self, asset_id: str) -> dict[str,Any]:
         with closing(self._connect()) as connection, connection as db:
             row=db.execute("SELECT * FROM strategy_assets WHERE asset_id=?",(asset_id,)).fetchone()
