@@ -237,6 +237,13 @@ class SQLiteSuiteRepository:
             payload = json.loads(report["report_json"])
             if payload.get("suite_hash") != suite_row["content_hash"] or report["report_hash"] != content_hash(payload):
                 raise SuiteApprovalError("风险报告与套装版本哈希不一致")
+            checks = payload.get("checks", [])
+            holdout_check = next(
+                (item for item in checks if item.get("code") == "BACKTEST_OOS_AFTER_FREEZE"),
+                None,
+            ) if isinstance(checks, list) else None
+            if not isinstance(holdout_check, Mapping) or holdout_check.get("passed") is not True:
+                raise SuiteApprovalError("缺少版本冻结后真实样本外证据，禁止生产审批")
             db.execute("""INSERT INTO suite_approvals
                 (approval_id,suite_id,suite_version,report_id,report_hash,actor,status,created_at)
                 VALUES(?,?,?,?,?,?, 'approved',?)""",
