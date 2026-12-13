@@ -37,7 +37,7 @@ const rows = ref<ConditionRow[]>([
     value: "20", upperValue: "20", negate: false },
 ]);
 
-const availableNodes = computed(() => props.nodes.filter(
+const comparableFeatures = computed(() => props.features.filter((feature) =>\n  ["boolean", "number", "integer", "string"].includes(feature.valueType),\n));\nconst availableNodes = computed(() => props.nodes.filter(
   (node) => node.outputType === "boolean" && node.status === "published",
 ));
 const expression = computed<StrategyExpression>(() => {
@@ -73,7 +73,7 @@ function parseValue(raw: string, featureKey: string): string | number | boolean 
   const feature = props.features.find((item) => item.key === featureKey);
   if (feature?.valueType === "number" || feature?.valueType === "integer") {
     const parsed = Number(raw);
-    return Number.isFinite(parsed) ? parsed : Number.NaN;
+    return Number.isFinite(parsed) ? parsed : raw;
   }
   if (feature?.valueType === "boolean") return raw.toLowerCase() === "true";
   return raw;
@@ -106,7 +106,7 @@ function addCondition(): void {
     id: nextId++, kind: first ? "node" : "compare",
     nodeId: first?.nodeId ?? "", version: first?.version ?? 1,
     params: first ? defaultParams(first) : {},
-    featureKey: props.features[0]?.key ?? "macd_hist", operator: "GT",
+    featureKey: comparableFeatures.value[0]?.key ?? "macd_hist", operator: "GT",
     value: "0", upperValue: "20", negate: false,
   });
 }
@@ -168,7 +168,7 @@ function onFeatureChange(row: ConditionRow, key: string): void {
           </el-select>
           <el-select v-else v-model="row.featureKey" filterable class="node-select"
             placeholder="选择行情特征" @change="onFeatureChange(row, $event)">
-            <el-option v-for="feature in features" :key="feature.key"
+            <el-option v-for="feature in comparableFeatures" :key="feature.key"
               :label="feature.key + ' · ' + feature.valueType" :value="feature.key" />
           </el-select>
         </div>
