@@ -119,7 +119,7 @@ class BacktestRunner:
             last_prices: dict[str, float] = {}
             last_price_timestamps: dict[str, datetime] = {}
             latest_context_timestamps: dict[str, datetime] = {}
-            equity_curve: list[float] = []
+            equity_curve: list[dict] = []
             decisions: list[Mapping] = []
             peak = float(starting_cash)
             max_drawdown = 0.0
