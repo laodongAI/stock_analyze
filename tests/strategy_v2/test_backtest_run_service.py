@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from backend.strategy_v2.application.backtest_run_service import BacktestRunService
+from backend.strategy_v2.application.risk_review import RiskReviewService
+from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
+from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
+from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
+from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestRunRepository
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+from backend.strategy_v2.infrastructure.v1_backtest_context_builder import BuiltBacktestInputs
+from backend.strategy_v2.application.decision_runtime import DecisionContext
+from backend.strategy_v2.application.execution_model import ExecutionBar
+
+
+def _expr(key, op, value):
+    return {"type": "operator", "op": op, "args": [
+        {"type": "feature", "key": key}, {"type": "literal", "value": value},
+    ]}
+
+
+def _approved_snapshot(path):
+    strategies = SQLiteStrategyRepository(path)
+    suites = SQLiteSuiteRepository(path)
+    checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
+    expressions = {
+        "selection": _expr("bond_rating", "EQ", "AA"),
+        "buy": _expr("macd_hist", "GT", 0),
+        "sell": _expr("macd_hist", "LT", 0),
+        "risk": {"type": "operator", "op": "AND", "args": [
+            _expr("is_suspended", "EQ", False),
+            _expr("is_redeem_risk", "EQ", False),
+            _expr("bond_amount", "GT", 1000000),
+            _expr("remaining_years", "GT", 0.5),
+        ]},
+    }
+    bindings = {}
+    for kind, expression in expressions.items():
+        validation = checker.validate(expression).as_dict()
+        metadata = {"validation": validation}
+        if kind == "selection":
+            metadata["selection_config"] = {"target_count": 10}
+        if kind == "risk":
+            metadata["risk_policy"] = {
+                "max_trade_loss_pct": 2, "stop_loss_pct": 1.5,
+                "max_single_bond_position_pct": 20, "max_total_position_pct": 70,
+                "max_portfolio_drawdown_pct": 8,
+            }
+        version = strategies.create_asset(
+            name=kind, strategy_type=kind, expression=expression,
+            validation=validation, metadata=metadata,
+        )
+        bindings[kind] = {
+            "asset_id": version["asset_id"], "version": 1,
+            "content_hash": version["content_hash"],
+        }
+    suite = suites.create_suite("service suite", bindings)
+    loader = lambda report_id: {
+        "status": "passed", "suite_hash": suite["content_hash"],
+        "out_of_sample": True, "sample_count": 120, "report_hash": "d" * 64,
+        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
+        "execution_model": {"fill_rule": "next_executable_bar_only"},
+    }
+    risk_report = RiskReviewService(suites, loader).review(
+        suite["suite_id"], 1, backtest_report_id="seed-report")
+    approval = suites.approve(suite["suite_id"], 1, risk_report["report_id"], "service-test")
+    snapshot = suites.create_snapshot(suite["suite_id"], 1, approval["approval_id"])
+    return snapshot
+
+
+class FakePreflight:
+    def __init__(self, ready):
+        self.ready = ready
+        self.calls = 0
+
+    def inspect(self, **kwargs):
+        self.calls += 1
+        return {"ready": self.ready, "blockers": [] if self.ready else [
+            {"code": "MARKET_TICK_MISSING", "message": "historical execution state missing"}
+        ]}
+
+
+class FakeBuilder:
+    def __init__(self, built=None):
+        self.built = built
+        self.calls = 0
+
+    def build(self, **kwargs):
+        self.calls += 1
+        return self.built
+
+
+def _built(snapshot, run_id):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    contexts = []
+    future = {}
+    for i in range(100):
+        stamp = start + timedelta(minutes=5 * i)
+        features = {
+            "bond_rating": "AA", "macd_hist": 1.0 if i < 50 else -1.0,
+            "is_suspended": False, "is_redeem_risk": False,
+            "bond_amount": 2_000_000, "remaining_years": 2.0, "bond_price": 100.0,
+            "__meta__": {
+                "closed_bar": True, "fresh": True, "validity": "valid",
+                "warmup_complete": True, "source": "test", "source_revision": "rev-1",
+                "price_basis": "raw", "timeframe": "5m",
+                "bar_timestamp": stamp.isoformat(), "as_of": stamp.isoformat(),
+                "feature_validity": {
+                    "bond_rating": True, "macd_hist": True, "is_suspended": True,
+                    "is_redeem_risk": True, "bond_amount": True, "remaining_years": True,
+                },
+            },
+        }
+        contexts.append(DecisionContext(
+            run_id=run_id, snapshot_id=snapshot["snapshot_id"], symbol="123001",
+            timeframe="5m", as_of=stamp, bar_timestamp=stamp, closed_bar=True,
+            features=features, risk_state={},
+        ))
+        if i < 99:
+            next_stamp = stamp + timedelta(minutes=5)
+            future[stamp] = (ExecutionBar(
+                next_stamp, 100, 101, 99, 100, 1000,
+                volume_trusted=True, status_trusted=True, limits_trusted=True,
+                limit_up=120, limit_down=80,
+                bar_open_timestamp=stamp,
+            ),)
+    return BuiltBacktestInputs(
+        tuple(contexts), future,
+        {"source": "test-v1", "read_only": True, "point_in_time": True},
+    )
+
+
+def test_service_runs_server_built_contexts_and_persists_full_evidence(tmp_path):
+    path = str(tmp_path / "strategy-v2.db")
+    snapshot = _approved_snapshot(path)
+    preflight = FakePreflight(True)
+    builder = FakeBuilder(_built(snapshot, "service-run-1"))
+    service = BacktestRunService(
+        path, str(tmp_path / "store.db"), preflight=preflight, context_builder=builder,
+    )
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    result = service.run(
+        run_id="service-run-1", snapshot_id=snapshot["snapshot_id"], code="123001",
+        timeframe="5m", start=start, end=start + timedelta(minutes=5 * 99),
+        account_name="service-account", starting_cash=100000,
+        window_type="out_of_sample", out_of_sample_start=start,
+        participation_rate=1, slippage_bps=0, fee_rate=0,
+    )
+    assert preflight.calls == 1 and builder.calls == 1
+    assert result["run"]["status"] == "completed"
+    assert result["run"]["snapshot_id"] == snapshot["snapshot_id"]
+    assert result["report"]["suite_hash"] == snapshot["suite_hash"]
+    assert result["provenance"]["point_in_time"] is True
+    assert result["report"]["metrics"]["ledger_balanced"] is True
+
+
+def test_service_persists_preflight_block_and_never_builds_context(tmp_path):
+    path = str(tmp_path / "strategy-v2.db")
+    snapshot = _approved_snapshot(path)
+    preflight = FakePreflight(False)
+    builder = FakeBuilder()
+    service = BacktestRunService(
+        path, str(tmp_path / "store.db"), preflight=preflight, context_builder=builder,
+    )
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    result = service.run(
+        run_id="blocked-run-1", snapshot_id=snapshot["snapshot_id"], code="123001",
+        timeframe="5m", start=start, end=start + timedelta(minutes=5),
+        account_name="blocked-account", starting_cash=100000,
+    )
+    assert result["status"] == "blocked"
+    assert result["run"]["status"] == "blocked"
+    assert builder.calls == 0
+    assert BacktestRunRepository(path).list_events("blocked-run-1")[-1]["event_type"] == "RUN_BLOCKED"
