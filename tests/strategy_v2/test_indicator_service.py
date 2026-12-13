@@ -114,3 +114,13 @@ def test_feature_payload_carries_point_in_time_provenance() -> None:
     assert features["__meta__"]["fresh"] is True
     assert features["__meta__"]["source_revision"] == "fixture-v1"
     assert features["__meta__"]["feature_units"]["macd_hist"] == "price"
+
+
+def test_stock_bond_relative_strength_uses_only_aligned_closed_bars() -> None:
+    bond = _sample(4)
+    stock = tuple(Bar(b.timestamp, b.open, b.high, b.low, b.close * (1.0 + i * 0.01),
+                      b.volume, b.is_closed) for i, b in enumerate(bond))
+    snapshot = IndicatorService(relative_period=1).calculate(_request(bond), stock_bars=stock)
+    expected = (bond[-1].close / bond[-2].close - 1.0) - (stock[-1].close / stock[-2].close - 1.0)
+    assert snapshot.values["stock_bond_relative_strength"].value == pytest.approx(expected)
+    assert len(snapshot.history["stock_bond_relative_strength"]) == len(bond)
