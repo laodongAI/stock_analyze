@@ -288,7 +288,7 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 | F4-01 | IN_PROGRESS | 快照绑定的统一决策运行时；回测/模拟共用 | 待多标的真实数据验证 |
 | F4-02 | IN_PROGRESS | 下一可执行 Bar 成交、Bar 开盘时间不得早于信号、完成 Bar 收盘价代理成交、成交量单位换算、滑点/费用、状态/涨跌停门禁 | 已补重叠 Bar 排除测试；CI/Windows 未运行，历史状态/事件表覆盖和特殊情形仍需真实 DB 验证，缺失时 fail-closed |
 | F4-03 | IN_PROGRESS | 独立模拟账户、冻结资金/持仓、幂等订单成交、账本对账和过期 | 待并发/重启/账本重放测试 |
-| F4-04 | IN_PROGRESS | 风险状态门禁、审批和运行快照绑定；新增 V1 历史数据只读预检 API | 预检单测和前端 typecheck/build 待 CI/Windows 实际执行；真实 DB 预检、逐 Bar 完整性和运行生命周期 API/UI 尚未交付 |
+| F4-04 | IN_PROGRESS | 风险状态门禁、审批和运行快照绑定；新增 V1 历史数据只读预检 API、point-in-time 回测上下文构建器初版 | 构建器测试已添加未运行；未接入 API/Runner；真实 DB 预检、逐 Bar 完整性和运行生命周期 API/UI 尚未交付 |
 | F5-01 | TODO | 尚未交付；当前 reviews 标签仍为占位 | 依赖 F4 |
 | F5-02 | TODO | 尚未交付；尚无 V2 交易事件叠加到 ECharts 的页面 | 依赖 F4 |
 | F5-03 | TODO | 尚未交付 | 依赖 F5-01/F5-02 |
@@ -296,3 +296,13 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 | F6-01 | IN_PROGRESS | CI 已增加前后端日志 artifact 保留 | 等待实际 CI/Windows 运行 |
 | F6-02 | TODO | 尚未交付 | 依赖 F4/F5 |
 | F6-03 | TODO | 尚未交付 | 依赖 F6-01/F6-02 |
+
+
+## 最近一轮增量（point-in-time 回测上下文构建器）
+
+- 新增 `backend/strategy_v2/infrastructure/v1_backtest_context_builder.py`，只读 V1 SQLite，逐个已完成债券 Bar 构造 `DecisionContext` 和未来执行 Bar 映射。
+- 正股代码按每根 Bar 的 as-of 时点从 `market_tick` 解析；缺失/冲突映射阻断；当前实现要求整个窗口正股代码唯一，映射变化时必须拆分窗口。
+- 特征快照必须与债券 Bar 的 `as_of`、`bar_timestamp` 完全一致，且 `fresh/valid`；风险状态必须由外部 point-in-time resolver 注入，禁止填默认值。
+- 返回行情修订、特征修订数量、正股代码、窗口和只读策略等 provenance。
+- 新增 `tests/strategy_v2/test_v1_backtest_context_builder.py`，覆盖缺风险解析器、上下文时间和 provenance、正股映射缺失；未运行。
+- 最新 PR HEAD 及 CI 状态需以本次提交后的 GitHub 结果为准；本轮重试仍然出现 job failure，但 steps/logs/artifacts 不可读取，根因未知。
