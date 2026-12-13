@@ -72,6 +72,7 @@ def test_preflight_is_not_ready_when_requested_symbol_has_no_bar_coverage(tmp_pa
         code="123001", timeframe="5m", start=start, end=end)
     assert result["ready"] is False
     assert any(item["code"] == "NO_WINDOW_DATA:minute_bar" for item in result["blockers"])
+    assert any(item["code"] == "STOCK_MAPPING_UNRESOLVED" for item in result["blockers"])
 
 def test_daily_preflight_does_not_require_intraday_table(tmp_path):
     path = tmp_path / "store.db"
