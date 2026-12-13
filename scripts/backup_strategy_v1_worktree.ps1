@@ -15,7 +15,9 @@ if (-not $BackupRoot) {
     $BackupRoot = Join-Path $parent ("stock-analysis-v1-worktree-backup-" + $stamp)
 }
 $BackupRoot = [System.IO.Path]::GetFullPath($BackupRoot)
-if ($BackupRoot.StartsWith($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+$repoPrefix = $RepoRoot.TrimEnd('\','/') + [System.IO.Path]::DirectorySeparatorChar
+if ($BackupRoot.Equals($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+    $BackupRoot.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "BackupRoot must be outside the repository: $BackupRoot"
 }
 if (Test-Path $BackupRoot) {
