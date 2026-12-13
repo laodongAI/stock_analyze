@@ -1,0 +1,99 @@
+"""Evidence-based suite risk pre-review; never trusts a client-supplied valid flag."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import math
+from typing import Any, Callable, Mapping
+
+from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+
+
+BacktestReportLoader = Callable[[str], Mapping[str, Any] | None]
+
+
+class RiskReviewService:
+    REQUIRED_RISK_FEATURES = frozenset({
+        "is_suspended", "is_redeem_risk", "bond_amount", "remaining_years",
+    })
+
+    def __init__(self, repository: SQLiteSuiteRepository,
+                 backtest_report_loader: BacktestReportLoader | None = None) -> None:
+        self.repository = repository
+        self.backtest_report_loader = backtest_report_loader
+
+    def review(self, suite_id: str, version: int, *, backtest_report_id: str | None = None) -> dict[str, Any]:
+        suite = self.repository.get_version(suite_id, version)
+        deps = suite["dependencies"]
+        checks: list[dict[str, Any]] = []
+        blockers: list[str] = []
+        warnings: list[str] = []
+
+        def check(code: str, passed: bool, detail: str, *, blocking: bool = True) -> None:
+            checks.append({"code": code, "passed": bool(passed), "detail": detail,
+                           "severity": "blocker" if blocking and not passed else "warning" if not passed else "info"})
+            if not passed:
+                (blockers if blocking else warnings).append(code)
+
+        for kind in ("selection", "buy", "sell", "risk"):
+            item = deps.get(kind, {})
+            validation = item.get("metadata", {}).get("validation", {})
+            check(f"{kind.upper()}_STATIC_VALIDATION",
+                  isinstance(validation, Mapping) and validation.get("valid") is True,
+                  f"{kind} 策略必须具有服务端静态校验报告")
+            check(f"{kind.upper()}_CONTENT_HASH",
+                  bool(item.get("content_hash")) and item.get("version", 0) >= 1,
+                  f"{kind} 策略绑定必须固定版本和内容哈希")
+
+        risk = deps.get("risk", {})
+        risk_features = set(risk.get("dependencies", {}).get("feature_dependencies", []))
+        missing_controls = sorted(self.REQUIRED_RISK_FEATURES - risk_features)
+        check("RISK_CONTROL_FEATURES", not missing_controls,
+              "风险策略必须覆盖停牌、强赎、成交额和剩余期限；缺少：" + ", ".join(missing_controls))
+
+        policy = risk.get("metadata", {}).get("risk_policy", {})
+        if not isinstance(policy, Mapping):
+            policy = {}
+        limits = {
+            "max_trade_loss_pct": (0.0, 2.0),
+            "max_single_bond_position_pct": (0.0, 30.0),
+            "max_total_position_pct": (0.0, 80.0),
+            "max_portfolio_drawdown_pct": (0.0, 10.0),
+        }
+        for field, (lower, upper) in limits.items():
+            value = policy.get(field)
+            valid = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)) and lower < float(value) <= upper
+            check(f"RISK_LIMIT_{field.upper()}", valid,
+                  f"{field} 必须大于 {lower:g}% 且不超过 {upper:g}%（当前值：{value!r}）")
+
+        backtest_report = None
+        if backtest_report_id and self.backtest_report_loader:
+            backtest_report = self.backtest_report_loader(backtest_report_id)
+        check("BACKTEST_EVIDENCE", isinstance(backtest_report, Mapping),
+              "需要可由服务端读取、可校验哈希的样本外回测报告")
+        if isinstance(backtest_report, Mapping):
+            check("BACKTEST_SUITE_BINDING", backtest_report.get("suite_hash") == suite["content_hash"],
+                  "回测报告必须引用完全相同的套装版本哈希")
+            check("BACKTEST_STATUS", backtest_report.get("status") == "passed",
+                  "回测报告必须通过服务端回归门禁")
+            check("BACKTEST_OUT_OF_SAMPLE", backtest_report.get("out_of_sample") is True,
+                  "必须包含样本外验证")
+            sample_count = backtest_report.get("sample_count", 0)
+            check("BACKTEST_SAMPLE_SIZE", isinstance(sample_count, int) and sample_count >= 100,
+                  "样本外有效样本数不得少于 100")
+            report_hash = backtest_report.get("report_hash")
+            check("BACKTEST_REPORT_HASH", isinstance(report_hash, str) and len(report_hash) == 64,
+                  "回测报告必须包含 SHA-256 报告哈希")
+
+        status = "passed" if not blockers else "blocked"
+        report = {
+            "status": status,
+            "suite_hash": suite["content_hash"],
+            "checks": checks,
+            "blockers": blockers,
+            "warnings": warnings,
+            "risk_policy": dict(policy),
+            "backtest_report_id": backtest_report_id,
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+            "review_engine": "strategy-v2-risk-review-1",
+        }
+        return self.repository.save_risk_report(suite_id, version, report)
