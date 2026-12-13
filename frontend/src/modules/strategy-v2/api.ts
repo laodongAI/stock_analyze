@@ -149,3 +149,47 @@ export async function fetchStrategyFeatures(): Promise<StrategyFeatureSummary[]>
   if (!response.ok) throw new Error("策略特征目录加载失败");
   return response.features;
 }
+
+export interface StrategySuiteRecord {
+  suite_id: string;
+  name?: string;
+  version?: number;
+  parent_version?: number | null;
+  bindings?: Record<StrategyKind, { asset_id: string; version: number; content_hash: string }>;
+  dependencies?: Record<string, unknown>;
+  content_hash?: string;
+  latest_version?: number;
+  status?: string;
+}
+
+export interface SuiteRiskReport {
+  report_id: string;
+  report_hash: string;
+  status: "passed" | "blocked";
+  blockers: string[];
+  warnings: string[];
+  checks: Array<{ code: string; passed: boolean; detail: string; severity: string }>;
+}
+
+export async function fetchStrategySuites(): Promise<StrategySuiteRecord[]> {
+  const response = await apiGet<{ ok: boolean; suites: StrategySuiteRecord[] }>("/api/v2/strategy/suites");
+  if (!response.ok) throw new Error("策略套装列表加载失败");
+  return response.suites;
+}
+
+export async function createStrategySuite(input: {
+  name: string;
+  bindings: Record<StrategyKind, { asset_id: string; version: number; content_hash: string }>;
+}): Promise<StrategySuiteRecord> {
+  const response = await apiPost<{ ok: boolean; suite: StrategySuiteRecord }>("/api/v2/strategy/suites", input);
+  if (!response.ok) throw new Error("策略套装创建失败");
+  return response.suite;
+}
+
+export async function reviewStrategySuite(suiteId: string, version: number): Promise<SuiteRiskReport> {
+  const response = await apiPost<{ ok: boolean; report: SuiteRiskReport }>(
+    `/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/versions/${version}/risk-review`, {},
+  );
+  if (!response.ok) throw new Error("策略套装风险预审失败");
+  return response.report;
+}
