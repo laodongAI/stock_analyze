@@ -70,7 +70,7 @@ const preflightLoading = ref(false);
 const preflightResult = ref<BacktestDataPreflight | null>(null);
 const backtestAccountName = ref("strategy-v2-backtest");
 const backtestStartingCash = ref(100000);
-const backtestWindowType = ref<"in_sample" | "out_of_sample">("out_of_sample");
+const backtestWindowType = ref<"in_sample" | "out_of_sample">("in_sample");
 const backtestLoading = ref(false);
 const backtestRunResult = ref<BacktestRunStartResponse | null>(null);
 const backtestLookupRunId = ref("");
@@ -791,8 +791,8 @@ watch(selectedSuiteId, () => {
               <el-input v-model="backtestAccountName" placeholder="模拟账户名称" />
               <el-input-number v-model="backtestStartingCash" :min="1000" :step="10000" />
               <el-select v-model="backtestWindowType">
-                <el-option label="样本外验证" value="out_of_sample" />
                 <el-option label="样本内研究" value="in_sample" />
+                <el-option label="样本外验证（必须晚于版本冻结时间）" value="out_of_sample" />
               </el-select>
               <el-button type="primary" :loading="backtestLoading"
                 :disabled="(!suiteSnapshot && !selectedSuiteId) || !preflightResult?.ready"
