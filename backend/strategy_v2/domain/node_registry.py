@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from threading import RLock
+import math
 from typing import Any, Callable, Mapping
 
 
@@ -23,6 +24,7 @@ class NodeResult:
     timeframe: str | None = None
     data_quality: str = "valid"
     evidence: Mapping[str, Any] = field(default_factory=dict)
+    error_code: str | None = None
 
 
 NodeEvaluator = Callable[[Mapping[str, Any], Mapping[str, Any]], NodeResult]
@@ -42,6 +44,44 @@ class NodeDefinition:
     required_features: tuple[str, ...] = ()
     feature_input_types: Mapping[str, str] = field(default_factory=dict)
     warmup_bars: int = 0
+    input_units: Mapping[str, str] = field(default_factory=dict)
+    output_unit: str = "boolean"
+    output_minimum: float | None = None
+    output_maximum: float | None = None
+    missing_policy: str = "unknown"
+    quality_requirements: tuple[str, ...] = ()
+    pure: bool = True
+
+    def validate_result(self, result: NodeResult) -> NodeResult:
+        """Fail closed when trusted evaluator output violates its declared contract."""
+        if not isinstance(result, NodeResult):
+            raise ValueError("节点 evaluator 必须返回 NodeResult")
+        if result.matched is not None and not isinstance(result.matched, bool):
+            raise ValueError("NodeResult.matched 必须是 boolean 或 UNKNOWN(None)")
+        if result.data_quality not in {"valid", "missing", "invalid", "stale", "degraded"}:
+            raise ValueError(f"未知数据质量状态: {result.data_quality}")
+        if result.matched is None and result.data_quality == "valid":
+            raise ValueError("UNKNOWN 节点结果必须说明非 valid 的数据质量")
+        value = result.value
+        if value is not None:
+            valid = {
+                "boolean": lambda x: isinstance(x, bool),
+                "number": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x)),
+                "integer": lambda x: isinstance(x, int) and not isinstance(x, bool),
+                "string": lambda x: isinstance(x, str),
+                "array": lambda x: isinstance(x, (list, tuple)),
+                "object": lambda x: isinstance(x, Mapping),
+            }[self.output_type]
+            if not valid(value):
+                raise ValueError(f"节点输出值不符合声明类型 {self.output_type}")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if self.output_minimum is not None and value < self.output_minimum:
+                    raise ValueError("节点输出低于声明范围")
+                if self.output_maximum is not None and value > self.output_maximum:
+                    raise ValueError("节点输出高于声明范围")
+        elif result.matched is not None:
+            raise ValueError("有效匹配结果必须提供 value")
+        return result
 
     def validate_params(self, params: Mapping[str, Any]) -> None:
         """Validate the JSON-Schema subset supported by the V2 node catalog."""
@@ -93,6 +133,14 @@ class NodeDefinition:
             raise ValueError("parameter_schema必须是对象")
         if self.warmup_bars < 0:
             raise ValueError("warmup_bars不能小于0")
+        if self.missing_policy not in {"unknown", "block", "error"}:
+            raise ValueError("missing_policy 必须是 unknown/block/error")
+        if not self.output_unit:
+            raise ValueError("output_unit 不能为空")
+        if self.output_minimum is not None and self.output_maximum is not None and self.output_minimum > self.output_maximum:
+            raise ValueError("节点输出范围上下界无效")
+        if set(self.input_units) - set(self.required_features):
+            raise ValueError("input_units 只能声明 required_features 中的输入")
 
 
 class NodeRegistry:
