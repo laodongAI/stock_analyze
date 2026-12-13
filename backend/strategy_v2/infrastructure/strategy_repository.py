@@ -1,6 +1,7 @@
 """SQLite repository for immutable strategy assets and versions."""
 from __future__ import annotations
 import hashlib, json, os, sqlite3, uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -30,7 +31,7 @@ class SQLiteStrategyRepository:
         return db
 
     def initialize(self) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as connection, connection as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS strategy_assets(
               asset_id TEXT PRIMARY KEY,name TEXT NOT NULL,strategy_type TEXT NOT NULL,
@@ -38,7 +39,7 @@ class SQLiteStrategyRepository:
               created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS strategy_versions(
               asset_id TEXT NOT NULL REFERENCES strategy_assets(asset_id),
-              version INTEGER NOT NULL CHECK(version>0),expression_json TEXT NOT NULL,
+              version INTEGER NOT NULL CHECK(version>0),parent_version INTEGER,expression_json TEXT NOT NULL,
               metadata_json TEXT NOT NULL,dependency_json TEXT NOT NULL,
               content_hash TEXT NOT NULL,created_at TEXT NOT NULL,
               PRIMARY KEY(asset_id,version),UNIQUE(asset_id,content_hash));
@@ -49,6 +50,9 @@ class SQLiteStrategyRepository:
             CREATE INDEX IF NOT EXISTS idx_strategy_versions_created
               ON strategy_versions(asset_id,created_at DESC);
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(strategy_versions)")}
+            if "parent_version" not in columns:
+                db.execute("ALTER TABLE strategy_versions ADD COLUMN parent_version INTEGER")
 
     @staticmethod
     def _now() -> str: return datetime.now(timezone.utc).isoformat()
@@ -65,7 +69,7 @@ class SQLiteStrategyRepository:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT INTO strategy_assets VALUES(?,?,?,?, 'active',?,?)",
                        (asset_id,name.strip(),strategy_type,description,now,now))
-            db.execute("INSERT INTO strategy_versions VALUES(?,1,?,?,?,?,?)",
+            db.execute("INSERT INTO strategy_versions(asset_id,version,parent_version,expression_json,metadata_json,dependency_json,content_hash,created_at) VALUES(?,1,NULL,?,?,?,?,?)",
                        (asset_id,canonical_json(expression),canonical_json(meta),canonical_json(deps),digest,now))
         return self.get_version(asset_id,1)
 
@@ -81,11 +85,14 @@ class SQLiteStrategyRepository:
             duplicate=db.execute("SELECT version FROM strategy_versions WHERE asset_id=? AND content_hash=?",
                                  (asset_id,digest)).fetchone()
             if duplicate: raise StrategyConflictError(f"内容未变化，已存在版本 v{duplicate['version']}")
-            version=db.execute("SELECT COALESCE(MAX(version),0)+1 AS v FROM strategy_versions WHERE asset_id=?",
-                               (asset_id,)).fetchone()["v"]
+            parent_version=db.execute("SELECT MAX(version) AS v FROM strategy_versions WHERE asset_id=?",
+                                       (asset_id,)).fetchone()["v"]
+            version=parent_version+1
             now=self._now()
-            db.execute("INSERT INTO strategy_versions VALUES(?,?,?,?,?,?,?)",
-                       (asset_id,version,canonical_json(expression),canonical_json(meta),canonical_json(deps),digest,now))
+            db.execute("""INSERT INTO strategy_versions
+                (asset_id,version,parent_version,expression_json,metadata_json,dependency_json,content_hash,created_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (asset_id,version,parent_version,canonical_json(expression),canonical_json(meta),canonical_json(deps),digest,now))
             db.execute("UPDATE strategy_assets SET updated_at=? WHERE asset_id=?",(now,asset_id))
         return self.get_version(asset_id,version)
 
@@ -110,7 +117,7 @@ class SQLiteStrategyRepository:
 
     @staticmethod
     def _decode(row: sqlite3.Row) -> dict[str,Any]:
-        return {"asset_id":row["asset_id"],"version":row["version"],
+        return {"asset_id":row["asset_id"],"version":row["version"],"parent_version":row["parent_version"],
                 "expression":json.loads(row["expression_json"]),"metadata":json.loads(row["metadata_json"]),
                 "dependencies":json.loads(row["dependency_json"]),"content_hash":row["content_hash"],
                 "created_at":row["created_at"]}
