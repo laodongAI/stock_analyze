@@ -22,13 +22,61 @@ class EngineResult:
 
 
 class UnifiedExecutionEngine:
-    """The same process_bar method is called by historical and real-time adapters."""
+    """The same signal and per-Bar order progression is shared by backtest and paper adapters."""
 
     def __init__(self, runtime: StrategyRuntime, execution_model: NextBarExecutionModel,
                  accounts: SQLitePaperAccountRepository) -> None:
         self.runtime = runtime
         self.execution_model = execution_model
         self.accounts = accounts
+
+    @staticmethod
+    def _execution_request(order: dict) -> ExecutionRequest:
+        return ExecutionRequest(
+            signal_timestamp=__import__("datetime").datetime.fromisoformat(order["signal_timestamp"]),
+            side=OrderSide(order["side"]),
+            quantity=int(order["remaining_quantity"]),
+            participation_rate=float(order["participation_rate"]),
+            slippage_bps=float(order["slippage_bps"]),
+            fee_rate=float(order["fee_rate"]),
+            max_wait_bars=1,
+        )
+
+    def _process_order_bar(self, order: dict, bar: ExecutionBar) -> dict:
+        if bar.timestamp <= __import__("datetime").datetime.fromisoformat(order["signal_timestamp"]):
+            raise ValueError("pending order can only advance on a Bar after its signal")
+        execution = self.execution_model.execute(self._execution_request(order), [bar])
+        recorded = []
+        for fill in execution.fills:
+            recorded.append(self.accounts.record_fill(
+                order_id=order["order_id"], timestamp=fill.timestamp, quantity=fill.quantity,
+                price=fill.price, fee=fill.fee,
+                idempotency_key=f'{order["idempotency_key"]}|fill|{fill.timestamp.isoformat()}',
+            ))
+        progressed = self.accounts.mark_order_bar_processed(order["order_id"], bar.timestamp)
+        if progressed["status"] in {"open", "partial"} and progressed["bars_waited"] >= progressed["max_wait_bars"]:
+            progressed = self.accounts.expire_order(
+                order["order_id"],
+                idempotency_key=f'{order["idempotency_key"]}|expire-after-{progressed["bars_waited"]}',
+            )
+        else:
+            progressed = self.accounts.get_order(order["order_id"])
+        return {"order": progressed, "execution": execution, "fills": tuple(recorded)}
+
+    def advance_pending_orders(self, *, account_id: str, completed_bar: ExecutionBar,
+                               run_id: str | None = None) -> list[dict]:
+        """Advance persisted open orders by exactly one newly completed market Bar.
+
+        The database wait counter and last Bar timestamp make repeated delivery safe
+        after reconnect/restart. Orders are never dependent on in-memory queues.
+        """
+        outcomes = []
+        for order in self.accounts.list_open_orders(account_id, run_id=run_id):
+            last = order.get("last_processed_bar_timestamp")
+            if last is not None and completed_bar.timestamp <= __import__("datetime").datetime.fromisoformat(last):
+                continue
+            outcomes.append(self._process_order_bar(order, completed_bar))
+        return outcomes
 
     def process_bar(self, context: DecisionContext, *, account_id: str,
                     future_bars: Sequence[ExecutionBar], order_quantity: int | None = None,
@@ -41,32 +89,23 @@ class UnifiedExecutionEngine:
         quantity = order_quantity if side is OrderSide.BUY else context.position_quantity
         if quantity is None or quantity <= 0:
             return EngineResult(decision, None, None, ())
-        request = ExecutionRequest(
-            signal_timestamp=context.bar_timestamp, side=side, quantity=quantity,
-            participation_rate=participation_rate, slippage_bps=slippage_bps,
-            fee_rate=fee_rate, max_wait_bars=max_wait_bars,
-        )
-        execution = self.execution_model.execute(request, future_bars)
+        if not isinstance(max_wait_bars, int) or isinstance(max_wait_bars, bool) or max_wait_bars < 1:
+            raise ValueError("max_wait_bars must be a positive integer")
+        mark = context.features.get("bond_price")
+        if not isinstance(mark, (int, float)) or isinstance(mark, bool) or mark <= 0:
+            return EngineResult(decision, None, None, ())
+        # Reserve against the signal-time mark only. Looking at future Bars to size
+        # a reservation would leak future prices into order creation.
         slip = slippage_bps / 10000.0
-        projected = [
-            bar.close * (1.0 + slip if side is OrderSide.BUY else 1.0 - slip)
-            for bar in future_bars if bar.timestamp > context.bar_timestamp and bar.is_closed
-            and not bar.is_suspended and bar.open > 0
-        ][:max_wait_bars]
-        if projected:
-            reserve_price = max(projected) if side is OrderSide.BUY else min(projected)
-        else:
-            reserve_price = context.features.get("bond_price")
-            if not isinstance(reserve_price, (int, float)) or isinstance(reserve_price, bool) or reserve_price <= 0:
-                return EngineResult(decision, execution, None, ())
+        reserve_price = float(mark) * (1.0 + slip) if side is OrderSide.BUY else 0.01
         buy_binding = decision.strategy_bindings.get("buy", {})
         sell_binding = decision.strategy_bindings.get("sell", {})
         risk_binding = decision.strategy_bindings.get("risk", {})
-        if decision.reason_code == "MAX_TRADE_LOSS_EXIT":
-            strategy_binding = risk_binding
-        else:
-            strategy_binding = buy_binding if side is OrderSide.BUY else sell_binding
-        strategy_version = f"{strategy_binding.get('asset_id', 'unknown')}@v{strategy_binding.get('version', 0)}"
+        strategy_binding = (
+            risk_binding if decision.reason_code == "MAX_TRADE_LOSS_EXIT"
+            else buy_binding if side is OrderSide.BUY else sell_binding
+        )
+        strategy_version = f'{strategy_binding.get("asset_id", "unknown")}@v{strategy_binding.get("version", 0)}'
         idempotency = "|".join((
             context.run_id, context.symbol, context.timeframe,
             context.bar_timestamp.isoformat(), strategy_version, decision.signal.value,
@@ -76,21 +115,25 @@ class UnifiedExecutionEngine:
             symbol=context.symbol, side=side.value, quantity=quantity,
             limit_price=reserve_price, fee_rate=fee_rate, idempotency_key=idempotency,
             signal_timestamp=context.bar_timestamp, strategy_version=strategy_version,
+            participation_rate=participation_rate, slippage_bps=slippage_bps,
+            max_wait_bars=max_wait_bars,
         )
         fills = []
-        for index, fill in enumerate(execution.fills):
-            recorded = self.accounts.record_fill(
-                order_id=order["order_id"], timestamp=fill.timestamp, quantity=fill.quantity,
-                price=fill.price, fee=fill.fee, idempotency_key=f"{idempotency}|fill|{fill.timestamp.isoformat()}|{index}",
-            )
-            fills.append(recorded)
-        if execution.status is FillStatus.BLOCKED:
-            self.accounts.cancel_order(order["order_id"], idempotency_key=f"{idempotency}|cancel")
-        elif execution.status in {FillStatus.EXPIRED, FillStatus.PARTIAL}:
-            # The execution model has already consumed its bounded wait window.
-            # Do not leave the unfilled remainder open/frozen indefinitely.
-            self.accounts.expire_order(order["order_id"], idempotency_key=f"{idempotency}|expire")
-        return EngineResult(decision, execution, self.accounts.get_order(order["order_id"]), tuple(fills))
+        execution = None
+        # A new order may consume only the first subsequent completed Bar. Any
+        # remainder stays durable and is advanced by advance_pending_orders().
+        first_bar = next((
+            bar for bar in future_bars
+            if bar.timestamp > context.bar_timestamp and bar.is_closed
+        ), None)
+        if first_bar is not None:
+            outcome = self._process_order_bar(order, first_bar)
+            order = outcome["order"]
+            execution = outcome["execution"]
+            fills.extend(outcome["fills"])
+        else:
+            order = self.accounts.get_order(order["order_id"])
+        return EngineResult(decision, execution, order, tuple(fills))
 
 
 class HistoricalBacktestAdapter:
