@@ -21,6 +21,7 @@ from .routers import backtest, client, em, favorites_backtest, manual_paper, ops
 from stock_analysis import cache as _cache, docstore, singleton, store
 from .state import (STARTED_AT, engine, start_background_services,
                     stop_background_services)  # noqa: F401
+from backend.strategy_v2.api.router import bp as strategy_v2_bp
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST_DIR = os.path.join(BASE_DIR, "server", "dist")     # Vue3 构建产物（唯一前端，旧 static 已退役）
@@ -53,7 +54,7 @@ async def sensitive_auth(request: Request, call_next):
                                          "error": "未授权访问：请从系统页面操作，并刷新页面后重试"})
     return await call_next(request)
 
-for router in (quotes.bp, backtest.bp, favorites_backtest.bp, manual_paper.bp, paper_watchlist.bp, paper_reports.bp, paper_methods.bp, strength_scan.bp, strategy_sets.bp, trade.bp, em.bp, client.bp, ops.bp):
+for router in (quotes.bp, backtest.bp, favorites_backtest.bp, manual_paper.bp, paper_watchlist.bp, paper_reports.bp, paper_methods.bp, strength_scan.bp, strategy_sets.bp, strategy_v2_bp, trade.bp, em.bp, client.bp, ops.bp):
     app.include_router(router)
 
 
