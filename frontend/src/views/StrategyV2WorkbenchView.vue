@@ -298,12 +298,20 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .operator-group { flex-direction: row; flex-wrap: wrap; align-content: flex-start; }
 .operator-group h3 { flex-basis: 100%; margin-bottom: 4px; }
 .operator-tag { margin: 0; }
-.builder-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }\n.asset-save-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; padding: 16px; border: 1px solid var(--el-border-color); border-radius: 8px; }\n.asset-save-heading, .asset-save-actions, .version-history { display: flex; align-items: center; justify-content: space-between; gap: 12px; }\n.asset-save-heading h3 { margin: 0; font-size: 14px; }\n.asset-save-heading span { color: var(--el-text-color-secondary); font-size: 12px; }\n.asset-save-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }\n.asset-save-actions .el-select { flex: 1; max-width: 520px; }\n.version-history { justify-content: flex-start; flex-wrap: wrap; }
+.builder-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.asset-save-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; padding: 16px; border: 1px solid var(--el-border-color); border-radius: 8px; }
+.asset-save-heading, .asset-save-actions, .version-history { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.asset-save-heading h3 { margin: 0; font-size: 14px; }
+.asset-save-heading span { color: var(--el-text-color-secondary); font-size: 12px; }
+.asset-save-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.asset-save-actions .el-select { flex: 1; max-width: 520px; }
+.version-history { justify-content: flex-start; flex-wrap: wrap; }
 @media (max-width: 760px) {
   .strategy-v2 { padding: 14px; }
   .workspace-header, .panel-heading { flex-direction: column; }
   .principle-grid, .operator-groups { grid-template-columns: 1fr; }
   .node-filters { grid-template-columns: 1fr; }
-  .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }\n  .asset-save-fields { grid-template-columns: 1fr; }
+  .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }
+  .asset-save-fields { grid-template-columns: 1fr; }
 }
 </style>
