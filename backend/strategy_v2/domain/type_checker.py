@@ -87,6 +87,8 @@ class ExpressionTypeChecker:
         self._warmup = 0
         self._count = 0
         result = self._infer(expression, "$", 0)
+        if result is not None and result.kind != "boolean":
+            self._issue("ROOT_NOT_BOOLEAN", f"策略根表达式必须返回 boolean，当前为 {result.kind}", "$")
         return ValidationReport(
             valid=not self._issues and result is not None,
             output_type=result.kind if result else None,
@@ -112,6 +114,17 @@ class ExpressionTypeChecker:
             self._issue("INVALID_NODE", "表达式节点必须是对象", path)
             return None
         kind = expr.get("type")
+        allowed_fields = {
+            "literal": {"type", "value"},
+            "feature": {"type", "key"},
+            "node": {"type", "node_id", "version", "params"},
+            "operator": {"type", "op", "args"},
+        }.get(kind)
+        if allowed_fields is not None:
+            unknown = sorted(set(expr) - allowed_fields)
+            if unknown:
+                self._issue("UNKNOWN_FIELDS", f"表达式包含未定义字段: {', '.join(unknown)}", path)
+                return None
         if kind == "literal":
             return self._literal_type(expr.get("value"))
         if kind == "feature":
