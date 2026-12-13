@@ -165,4 +165,6 @@ class V1SQLiteMarketDataAdapter:
         return tuple(ExecutionBar(
             bar.timestamp, bar.open, bar.high, bar.low, bar.close, bar.volume,
             bar.is_closed, False, None, None, trusted_volume, False, False,
+            volume_unit=loaded.volume_metadata.get("unit", "unknown"),
+            volume_multiplier=10 if loaded.volume_metadata.get("unit") == "手" else 1,
         ) for bar in loaded.bars)
