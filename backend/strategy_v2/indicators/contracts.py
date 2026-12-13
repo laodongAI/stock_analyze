@@ -53,3 +53,25 @@ class IndicatorSnapshot:
     bars_used: int
     values: Mapping[str, IndicatorValue]
     implementation_version: str = "v2-indicators-1"
+
+    def as_features(self, *, fresh: bool = False) -> dict:
+        """Build a strategy feature payload with explicit provenance and quality metadata."""
+        features = {key: item.value for key, item in self.values.items()}
+        features.update({
+            "bar_timestamp": self.bar_timestamp.isoformat() if self.bar_timestamp else None,
+            "timeframe": self.timeframe,
+            "__meta__": {
+                "as_of": self.as_of.isoformat(),
+                "bar_timestamp": self.bar_timestamp.isoformat() if self.bar_timestamp else None,
+                "source": self.source,
+                "source_revision": self.source_revision,
+                "price_basis": self.price_basis,
+                "validity": self.validity,
+                "warmup_complete": self.warmup_complete,
+                "closed_bar": True,
+                "fresh": bool(fresh),
+                "feature_units": {key: item.unit for key, item in self.values.items()},
+                "feature_validity": {key: item.valid for key, item in self.values.items()},
+            },
+        })
+        return features
