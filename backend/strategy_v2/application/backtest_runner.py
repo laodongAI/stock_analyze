@@ -220,6 +220,14 @@ class BacktestRunner:
                     "signal": outcome.decision.signal.value, "reason_code": outcome.decision.reason_code,
                     "order_id": outcome.order.get("order_id") if outcome.order else None,
                     "fill_count": len(outcome.fills),
+                    "risk_state": {
+                        key: risk_state.get(key) for key in (
+                            "estimated_loss_pct", "stop_triggered",
+                            "single_bond_position_pct", "total_position_pct",
+                            "portfolio_drawdown_pct",
+                        )
+                    },
+                    "evidence": dict(outcome.decision.evidence),
                 })
                 state = self.accounts.get_account(account["account_id"])
                 market_value = sum(
@@ -227,10 +235,14 @@ class BacktestRunner:
                     for position in state["positions"]
                 )
                 current_equity = float(state["cash"]) + market_value
-                equity_curve.append(current_equity)
                 peak = max(peak, current_equity)
-                if peak > 0:
-                    max_drawdown = max(max_drawdown, (peak - current_equity) / peak * 100.0)
+                current_drawdown = (peak - current_equity) / peak * 100.0 if peak > 0 else 0.0
+                max_drawdown = max(max_drawdown, current_drawdown)
+                equity_curve.append({
+                    "timestamp": context.bar_timestamp.isoformat(),
+                    "equity": current_equity,
+                    "drawdown_pct": current_drawdown,
+                })
     
             final_account = self.accounts.get_account(account["account_id"])
             reconciliation = self.accounts.reconcile_account(account["account_id"])
@@ -272,6 +284,10 @@ class BacktestRunner:
                 "status": status, "out_of_sample": window_type == "out_of_sample",
                 "sample_count": len(ordered), "window_type": window_type,
                 "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
+                "decisions": decisions,
+                "fills": fills,
+                "equity_curve": equity_curve,
+                "ledger_reconciliation": reconciliation,
                 "metrics": {
                     "starting_cash": starting_cash, "final_cash": final_account["cash"],
                     "final_market_value": final_market_value, "final_equity": final_equity,
