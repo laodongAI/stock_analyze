@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import math
 import uuid
 from typing import Any, Mapping
 
@@ -66,8 +67,26 @@ class BacktestRunService:
         run_id: str | None = None,
     ) -> dict[str, Any]:
         run_id = run_id or str(uuid.uuid4())
+        if not isinstance(run_id, str) and run_id is not None:
+            raise ValueError("run_id 必须是字符串")
+        if run_id is not None and not run_id.strip():
+            raise ValueError("run_id 不能为空字符串")
         if not isinstance(code, str) or not code.strip():
             raise ValueError("可转债代码不能为空")
+        if not isinstance(account_name, str) or not account_name.strip():
+            raise ValueError("模拟账户名称不能为空")
+        if (not isinstance(starting_cash, (int, float)) or isinstance(starting_cash, bool)
+                or not math.isfinite(float(starting_cash)) or starting_cash <= 0):
+            raise ValueError("初始资金必须是有限正数")
+        for field, value in (
+            ("participation_rate", participation_rate),
+            ("slippage_bps", slippage_bps), ("fee_rate", fee_rate),
+        ):
+            if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                    or not math.isfinite(float(value))):
+                raise ValueError(f"{field} 必须是有限数值")
+        if not 0 < participation_rate <= 1 or slippage_bps < 0 or fee_rate < 0:
+            raise ValueError("成交参与率必须在 (0,1]，滑点和手续费率不得为负")
         if not isinstance(snapshot_id, str) or not snapshot_id.strip():
             raise ValueError("snapshot_id 不能为空")
         if start.tzinfo is None or end.tzinfo is None or start >= end:
@@ -147,14 +166,23 @@ class BacktestRunService:
             self.suites, self.accounts, self.reports,
             StrategyRuntime(self.strategies, self.suites),
         )
-        result = runner.run(
-            run_id=run_id, snapshot_id=snapshot_id, account_name=account_name,
-            starting_cash=starting_cash, contexts=built.contexts,
-            future_bars_by_timestamp=built.future_bars_by_timestamp,
-            window_type=window_type, out_of_sample_start=out_of_sample_start,
-            participation_rate=participation_rate, slippage_bps=slippage_bps,
-            fee_rate=fee_rate, run_already_created=True,
-        )
+        try:
+            result = runner.run(
+                run_id=run_id, snapshot_id=snapshot_id, account_name=account_name,
+                starting_cash=starting_cash, contexts=built.contexts,
+                future_bars_by_timestamp=built.future_bars_by_timestamp,
+                window_type=window_type, out_of_sample_start=out_of_sample_start,
+                participation_rate=participation_rate, slippage_bps=slippage_bps,
+                fee_rate=fee_rate, run_already_created=True,
+            )
+        except Exception as exc:
+            current = self.runs.get_run(run_id)
+            if current["status"] in {"created", "running"}:
+                self.runs.transition(
+                    run_id, "failed", error_code=type(exc).__name__,
+                    error_message=str(exc)[:1000],
+                )
+            raise
         return {
             "status": result.report["status"],
             "run": self.runs.get_run(run_id),
