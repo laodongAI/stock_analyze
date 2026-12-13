@@ -400,6 +400,46 @@ export async function startStrategyBacktest(input: {
   return response;
 }
 
+export interface BacktestReportRecord {
+  report_id: string;
+  report_hash: string;
+  run_id: string;
+  snapshot_id: string;
+  suite_hash: string;
+  status: string;
+  sample_count: number;
+  metrics: Record<string, number | boolean>;
+  blockers: string[];
+  decisions: BacktestRunStartResponse["decisions"];
+  fills: NonNullable<BacktestRunStartResponse["report"]>["fills"];
+  equity_curve: NonNullable<BacktestRunStartResponse["report"]>["equity_curve"];
+  data_provenance: Record<string, unknown>;
+}
+
+export async function fetchStrategyBacktestRun(runId: string): Promise<BacktestRunRecord> {
+  const response = await apiGet<{ ok: boolean; run: BacktestRunRecord }>(
+    `/api/v2/strategy/backtests/runs/${encodeURIComponent(runId)}`,
+  );
+  if (!response.ok) throw new Error("回测运行实例读取失败");
+  return response.run;
+}
+
+export async function fetchStrategyBacktestReport(reportId: string): Promise<BacktestReportRecord> {
+  const response = await apiGet<{ ok: boolean; report: BacktestReportRecord }>(
+    `/api/v2/strategy/backtests/reports/${encodeURIComponent(reportId)}`,
+  );
+  if (!response.ok) throw new Error("回测报告读取失败");
+  return response.report;
+}
+
+export async function fetchStrategyBacktestRunEvents(runId: string): Promise<Array<Record<string, unknown>>> {
+  const response = await apiGet<{ ok: boolean; events: Array<Record<string, unknown>> }>(
+    `/api/v2/strategy/backtests/runs/${encodeURIComponent(runId)}/events`,
+  );
+  if (!response.ok) throw new Error("回测事件读取失败");
+  return response.events;
+}
+
 export async function fetchStrategyBacktestRuns(snapshotId: string): Promise<BacktestRunRecord[]> {
   const response = await apiGet<{ ok: boolean; runs: BacktestRunRecord[] }>(
     `/api/v2/strategy/backtests/runs?snapshot_id=${encodeURIComponent(snapshotId)}`,
