@@ -114,15 +114,19 @@ class IndicatorService:
             raise ValueError("symbol, market and timeframe are required")
         if not request.source or not request.source_revision or not request.price_basis:
             raise ValueError("source, source_revision and price_basis are required")
+        if not isinstance(request.as_of, datetime) or request.as_of.tzinfo is None:
+            raise ValueError("as_of must be a timezone-aware datetime")
         bars = tuple(request.bars)
+        if any(not isinstance(b.timestamp, datetime) or b.timestamp.tzinfo is None for b in bars):
+            raise ValueError("bar timestamps must be timezone-aware datetimes")
         if any(b.timestamp > request.as_of for b in bars):
             raise ValueError("future bar exceeds as_of")
         if any(bars[i].timestamp >= bars[i + 1].timestamp for i in range(len(bars) - 1)):
             raise ValueError("bars must be strictly time ordered without duplicates")
         for bar in bars:
             values = (bar.open, bar.high, bar.low, bar.close, bar.volume)
-            if not all(_finite(float(v)) for v in values):
-                raise ValueError("OHLCV values must be finite")
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(float(v)) for v in values):
+                raise ValueError("OHLCV values must be finite numbers")
             if bar.high < max(bar.open, bar.close, bar.low) or bar.low > min(bar.open, bar.close, bar.high):
                 raise ValueError("invalid OHLC range")
             if bar.volume < 0:
@@ -200,7 +204,16 @@ class IndicatorService:
             put(key, series, unit)
 
         if stock_bars is not None:
-            stock_by_time = {b.timestamp: b for b in stock_bars if b.is_closed and b.timestamp <= request.as_of}
+            stock_bars = tuple(stock_bars)
+            if any(not isinstance(b.timestamp, datetime) or b.timestamp.tzinfo is None or b.timestamp > request.as_of for b in stock_bars):
+                raise ValueError("stock bars must have timezone-aware timestamps not later than as_of")
+            if any(stock_bars[i].timestamp >= stock_bars[i + 1].timestamp for i in range(len(stock_bars) - 1)):
+                raise ValueError("stock bars must be strictly time ordered without duplicates")
+            for stock_bar in stock_bars:
+                stock_values = (stock_bar.open, stock_bar.high, stock_bar.low, stock_bar.close, stock_bar.volume)
+                if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(float(v)) for v in stock_values):
+                    raise ValueError("stock OHLCV values must be finite numbers")
+            stock_by_time = {b.timestamp: b for b in stock_bars if b.is_closed}
             aligned = [(b, stock_by_time.get(b.timestamp)) for b in bars]
             valid_pairs = [(b, s) for b, s in aligned if s is not None]
             relative = None
