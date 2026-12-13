@@ -121,3 +121,17 @@ def test_fill_must_occur_after_signal_bar_and_cash_shortage_blocks_order(tmp_pat
     with pytest.raises(AccountError, match="晚于信号"):
         repo.record_fill(order_id=order["order_id"], timestamp=_time(0), quantity=1,
                          price=10, fee=0, idempotency_key="same-bar")
+
+
+def test_expired_order_releases_frozen_cash_and_is_audited(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = repo.create_account("expiry", 10000)
+    order = repo.submit_order(account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=20, limit_price=100, fee_rate=0.001,
+        idempotency_key="expire-order", signal_timestamp=_time(0), strategy_version="buy@1")
+    assert repo.get_account(account["account_id"])["frozen_cash"] > 0
+    expired = repo.expire_order(order["order_id"], idempotency_key="expired-window")
+    assert expired["status"] == "expired"
+    state = repo.get_account(account["account_id"])
+    assert state["frozen_cash"] == 0
+    assert repo.reconcile_account(account["account_id"])["balanced"] is True
