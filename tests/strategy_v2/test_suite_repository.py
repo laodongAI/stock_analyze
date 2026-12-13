@@ -15,7 +15,7 @@ def _node(feature: str, operator: str, value):
     ]}
 
 
-def _assets(tmp_path, monkeypatch):
+def _assets(tmp_path, monkeypatch, stop_loss_pct=1.5):
     monkeypatch.setenv("STRATEGY_V2_DB_PATH", str(tmp_path / "strategy-v2.db"))
     expressions = {
         "selection": _node("bond_rating", "EQ", "AA"),
@@ -36,7 +36,7 @@ def _assets(tmp_path, monkeypatch):
         if kind == "risk":
             metadata["risk_policy"] = {
                 "max_trade_loss_pct": 2,
-                "stop_loss_pct": 1.5,
+                "stop_loss_pct": stop_loss_pct,
                 "max_single_bond_position_pct": 20,
                 "max_total_position_pct": 70,
                 "max_portfolio_drawdown_pct": 8,
@@ -99,3 +99,12 @@ def test_snapshot_cannot_be_created_without_approval(tmp_path, monkeypatch) -> N
     suite = repo.create_suite("snapshot suite", bindings)
     with pytest.raises(SuiteApprovalError, match="有效审批"):
         repo.create_snapshot(suite["suite_id"], 1, "missing-approval")
+
+
+def test_risk_review_rejects_stop_loss_above_trade_loss_limit(tmp_path, monkeypatch):
+    bindings = _assets(tmp_path, monkeypatch, stop_loss_pct=2.5)
+    repo = SQLiteSuiteRepository()
+    suite = repo.create_suite("invalid stop suite", bindings)
+    report = RiskReviewService(repo).review(suite["suite_id"], 1)
+    assert report["status"] == "blocked"
+    assert "RISK_STOP_LOSS_WITHIN_TRADE_LIMIT" in report["blockers"]
