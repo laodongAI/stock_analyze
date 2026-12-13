@@ -236,3 +236,48 @@ export async function createStrategySuiteSnapshot(
   if (!response.ok) throw new Error("策略套装快照创建失败");
   return response.snapshot;
 }
+
+export interface StrategyVersionChange {
+  path: string;
+  change: "added" | "removed" | "changed";
+  before: unknown;
+  after: unknown;
+}
+
+export interface StrategyVersionDiff {
+  asset_id: string;
+  from_version: number;
+  to_version: number;
+  from_hash: string;
+  to_hash: string;
+  changes: StrategyVersionChange[];
+  metadata_changes: StrategyVersionChange[];
+  dependencies: {
+    added: Record<string, string[]>;
+    removed: Record<string, string[]>;
+  };
+}
+
+export interface StrategyDependencyGraph {
+  asset_id: string;
+  version: number;
+  content_hash: string;
+  nodes: Array<{ id: string; kind: string; label: string }>;
+  edges: Array<{ from: string; to: string; relation: string }>;
+}
+
+export async function fetchStrategyVersionDiff(
+  assetId: string, version: number, compareTo: number,
+): Promise<StrategyVersionDiff> {
+  return apiGet<StrategyVersionDiff>(
+    `/api/v2/strategy/assets/${encodeURIComponent(assetId)}/versions/${version}/diff?compare_to=${compareTo}`,
+  );
+}
+
+export async function fetchStrategyDependencyGraph(
+  assetId: string, version: number,
+): Promise<StrategyDependencyGraph> {
+  return apiGet<StrategyDependencyGraph>(
+    `/api/v2/strategy/assets/${encodeURIComponent(assetId)}/dependency-graph?version=${version}`,
+  );
+}
