@@ -93,6 +93,20 @@ class RiskReviewService:
                   "回测报告必须引用完全相同的套装版本哈希")
             check("BACKTEST_STATUS", backtest_report.get("status") == "passed",
                   "回测报告必须通过服务端回归门禁")
+            provenance = backtest_report.get("data_provenance", {})
+            check(
+                "BACKTEST_POINT_IN_TIME_PROVENANCE",
+                isinstance(provenance, Mapping)
+                and provenance.get("read_only") is True
+                and provenance.get("point_in_time") is True,
+                "回测必须具有服务端只读、逐时点数据构建证据",
+            )
+            preflight = provenance.get("preflight", {}) if isinstance(provenance, Mapping) else {}
+            check(
+                "BACKTEST_DATA_PREFLIGHT_READY",
+                isinstance(preflight, Mapping) and preflight.get("ready") is True,
+                "回测报告必须关联通过的数据结构与覆盖预检",
+            )
             check("BACKTEST_OUT_OF_SAMPLE", backtest_report.get("out_of_sample") is True,
                   "必须包含样本外验证")
             oos_freeze_valid = False
