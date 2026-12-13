@@ -350,7 +350,7 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - 对“成交已提交、等待计数尚未提交”及“等待上限已提交、过期尚未完成”的重启窗口增加恢复保护；重复 Bar 不重复成交/计数；推进按 symbol 过滤，避免把一个可转债的 Bar 用于另一个标的订单。
 - 新增测试覆盖部分成交跨 Bar 完成、模拟仓储/引擎重建后恢复、重复信号和重复 Bar、symbol 隔离、等待计数幂等及等待上限后的重启过期释放。
 
-**重要边界：** 新增的是可恢复的仓储和引擎推进能力。实时行情订阅层/回测 Runner 尚未统一调度这个推进接口，异步任务队列、账户多订单共享成交量预算和真实行情执行状态适配仍未完成；不得把“挂单 API 已有”说成端到端模拟运行已经完成。所有新增测试尚未实际运行。
+**重要边界：** 新增的是可恢复的仓储和引擎推进能力；RealtimePaperAdapter 与 HistoricalBacktestAdapter 已改为接收与 DecisionContext 同时间戳的已完成 Bar，先推进该标的/该 run 的旧挂单，再仅基于当前信号创建新挂单（不向新信号注入未来 Bar）。但生产行情订阅/回测调度入口是否已实际调用这些 Adapter 尚无端到端证据；现有 BacktestRunner 仍走独立执行路径。异步任务队列、账户多订单共享成交量预算和真实行情执行状态适配仍未完成；不得把 Adapter 层接线说成整个模拟系统已验收。所有新增测试尚未实际运行。
 
 ### 本轮验证状态
 
@@ -358,3 +358,17 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - Push run `49138383935` 与 PR run `49138388936` 均失败；后端与前端 job 均失败。此前相同 run 的 job 日志仍不可读取（`BlobNotFound`），没有可用 artifacts，根因未知。
 - Windows pytest、前端构建、浏览器 E2E、真实 V1 数据回测和 DB 对账均未运行/未取得证据。
 - PR #18 保持 Draft，禁止合并 `main`，直到上述门禁完成。
+
+
+### Adapter 接线补充（2026-12-14）
+
+- HistoricalBacktestAdapter 与 RealtimePaperAdapter 已在每个完成 Bar 回调中先调用 advance_pending_orders，然后评估当前 Bar 的新信号；要求 completed_bar.timestamp == context.bar_timestamp 且 context.closed_bar 为真。
+- Adapter 不把未来 Bar 传给新信号订单；新订单留在 SQLite，后续 Bar 通过同一 Adapter 推进。
+- EngineResult.pending_orders 返回本 Bar 推进的旧订单结果，便于上层运行事件/前端审计。
+- 新增 Adapter 接线测试和错误时间戳/未完成 Bar 拒绝测试；仍未实际运行。
+
+### CI runner 诊断补充（2026-12-14）
+
+- Push run 49138737024 与 PR run 49138742006 均指向 HEAD 60c5bd6816ca4a99d833cebf052644fc48edc724，两者 failure。
+- GitHub job 记录显示两个 job 的 runner_id=0、runner_name 为空、steps=[]，开始与结束仅相隔约 2 秒；job log 下载为 BlobNotFound，artifacts 为空。
+- 这说明失败发生在任何 CI step 执行之前，没有证据表明 pytest 或 pnpm build 已经运行。当前最准确的结论是“Runner 未分配/作业未启动，CI 结果不能用于判断代码正确性”；平台侧具体失败原因仍未暴露。
