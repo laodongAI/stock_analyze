@@ -357,3 +357,31 @@ def test_pending_order_advancement_is_scoped_to_requested_symbol(tmp_path):
     assert outcomes[0]["order"]["order_id"] == first["order_id"]
     assert repo.get_order(first["order_id"])["bars_waited"] == 1
     assert repo.get_order(second["order_id"])["bars_waited"] == 0
+
+
+def test_recovery_expires_order_when_wait_limit_was_committed_before_restart(tmp_path):
+    database = str(tmp_path / "expire-recovery.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("expire-recovery", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="expire-recovery-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=1,
+    )
+    # Simulate a process crash after persisting the last allowed Bar count but
+    # before it can release the remaining reservation via expire_order().
+    repo.mark_order_bar_processed(order["order_id"], _time(1))
+    recovered = SQLitePaperAccountRepository(database)
+    class UnusedRuntime:
+        def evaluate(self, context):
+            raise AssertionError("recovery must not evaluate a signal")
+    engine = UnifiedExecutionEngine(UnusedRuntime(), NextBarExecutionModel(), recovered)
+    result = engine.advance_pending_orders(
+        account_id=account["account_id"], symbol="123001", completed_bar=_bar(1),
+    )
+    assert len(result) == 1
+    assert result[0]["order"]["status"] == "expired"
+    state = recovered.get_account(account["account_id"])
+    assert state["frozen_cash"] == pytest.approx(0)
+    assert recovered.reconcile_account(account["account_id"])["balanced"] is True
