@@ -12,7 +12,7 @@ def test_checker_collects_node_feature_timeframe_dependencies():
  r=ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(e)
  assert r.valid and r.output_type=="boolean"
  assert r.node_dependencies==(("indicator.macd_hist.gt",1),)
- assert "kdj_j" in r.feature_dependencies and "15m" in r.required_timeframes
+ assert {"kdj_j","macd_hist"} <= set(r.feature_dependencies) and "15m" in r.required_timeframes
 def test_checker_rejects_unknown_features_and_incompatible_types():
  c=ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
  assert not c.validate(op("AND",feature("not_registered"),lit(True))).valid
