@@ -58,10 +58,10 @@ class V1ExecutionConstraintProvider:
         with closing(self._connect()) as db:
             try:
                 tick_rows = db.execute("""SELECT ts,trading_status,market_phase FROM market_tick
-                    WHERE code=? ORDER BY ts DESC LIMIT 10000""", (str(code),)).fetchall()
+                    WHERE code=? AND substr(ts,1,10)<=? ORDER BY ts DESC LIMIT 10000""", (str(code), local.date().isoformat())).fetchall()
                 profile_rows = db.execute("""SELECT profile_json,observed_at FROM bond_profile_history
-                    WHERE code=? ORDER BY observed_at DESC,id DESC LIMIT 1000""",
-                    (str(code),)).fetchall()
+                    WHERE code=? AND substr(observed_at,1,10)<=? ORDER BY observed_at DESC,id DESC LIMIT 1000""",
+                    (str(code), as_of_local.date().isoformat())).fetchall()
             except sqlite3.OperationalError:
                 return ExecutionConstraints(False, False, None, None, False,
                                             "缺少市场状态或历史债券档案表")
