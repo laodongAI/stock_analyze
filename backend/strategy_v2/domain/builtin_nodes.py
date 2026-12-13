@@ -54,6 +54,11 @@ def _threshold_node(
         required_timeframes=timeframes,
         required_features=(feature_key,),
         feature_input_types={feature_key: "number"},
+        input_units={feature_key: {"macd_hist": "price", "kdj_j": "index", "volume_ratio": "ratio", "stock_bond_relative_strength": "ratio"}[feature_key]},
+        output_unit="boolean",
+        missing_policy="unknown",
+        quality_requirements=("completed_bar", "fresh_feature"),
+        pure=True,
     )
 
 
