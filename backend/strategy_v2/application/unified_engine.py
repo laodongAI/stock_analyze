@@ -61,7 +61,11 @@ class UnifiedExecutionEngine:
                 return EngineResult(decision, execution, None, ())
         buy_binding = decision.strategy_bindings.get("buy", {})
         sell_binding = decision.strategy_bindings.get("sell", {})
-        strategy_binding = buy_binding if side is OrderSide.BUY else sell_binding
+        risk_binding = decision.strategy_bindings.get("risk", {})
+        if decision.reason_code == "MAX_TRADE_LOSS_EXIT":
+            strategy_binding = risk_binding
+        else:
+            strategy_binding = buy_binding if side is OrderSide.BUY else sell_binding
         strategy_version = f"{strategy_binding.get('asset_id', 'unknown')}@v{strategy_binding.get('version', 0)}"
         idempotency = "|".join((
             context.run_id, context.symbol, context.timeframe,
