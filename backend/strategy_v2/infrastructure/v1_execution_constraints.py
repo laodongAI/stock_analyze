@@ -57,15 +57,22 @@ class V1ExecutionConstraintProvider:
         local = timestamp.astimezone(EXCHANGE_TZ)
         with closing(self._connect()) as db:
             try:
-                tick = db.execute("""SELECT ts,trading_status,market_phase FROM market_tick
-                    WHERE code=? AND ts<=? ORDER BY ts DESC LIMIT 1""",
-                    (str(code), local.isoformat())).fetchone()
-                profile_row = db.execute("""SELECT profile_json FROM bond_profile_history
-                    WHERE code=? AND observed_at<=? ORDER BY observed_at DESC,id DESC LIMIT 1""",
-                    (str(code), local.isoformat())).fetchone()
+                tick_rows = db.execute("""SELECT ts,trading_status,market_phase FROM market_tick
+                    WHERE code=? ORDER BY ts DESC LIMIT 10000""", (str(code),)).fetchall()
+                profile_rows = db.execute("""SELECT profile_json,observed_at FROM bond_profile_history
+                    WHERE code=? ORDER BY observed_at DESC,id DESC LIMIT 1000""",
+                    (str(code),)).fetchall()
             except sqlite3.OperationalError:
                 return ExecutionConstraints(False, False, None, None, False,
                                             "缺少市场状态或历史债券档案表")
+            def parse_local(value: str) -> datetime:
+                parsed = datetime.fromisoformat(str(value))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=EXCHANGE_TZ)
+                return parsed.astimezone(EXCHANGE_TZ)
+            tick = next((row for row in tick_rows if parse_local(row["ts"]) <= local), None)
+            profile_row = next((row for row in profile_rows
+                                if parse_local(row["observed_at"]) <= local), None)
             if tick is None or profile_row is None:
                 return ExecutionConstraints(False, False, None, None, False,
                                             "缺少 as-of 行情状态或债券档案")
@@ -103,15 +110,19 @@ class V1ExecutionConstraintProvider:
                 # Coupon/ex-interest events require the exchange-provided reference price;
                 # V1 daily_bar does not persist that reference, so block on such dates.
                 try:
-                    ex_event = db.execute("""SELECT 1 FROM bond_profile_event_history
-                        WHERE code=? AND observed_at<=? AND
-                        (event_type LIKE '%付息%' OR event_type LIKE '%除息%')
-                        AND (effective_date=? OR announced_date=?) LIMIT 1""",
-                        (str(code), local.isoformat(), local.date().isoformat(),
-                         local.date().isoformat())).fetchone()
+                    event_rows = db.execute("""SELECT event_type,effective_date,announced_date,observed_at
+                        FROM bond_profile_event_history WHERE code=?
+                        AND (event_type LIKE '%付息%' OR event_type LIKE '%除息%')
+                        ORDER BY observed_at DESC,id DESC LIMIT 1000""", (str(code),)).fetchall()
                 except sqlite3.OperationalError:
                     return ExecutionConstraints(False, True, None, None, False,
                                                 "缺少付息/除息事件历史，无法确认价格参考价")
+                ex_event = any(
+                    parse_local(row["observed_at"]) <= local
+                    and (str(row["effective_date"] or "")[:10] == local.date().isoformat()
+                         or str(row["announced_date"] or "")[:10] == local.date().isoformat())
+                    for row in event_rows
+                )
                 if ex_event:
                     return ExecutionConstraints(False, True, None, None, False,
                                                 "除息/付息日缺少交易所除息参考价")
