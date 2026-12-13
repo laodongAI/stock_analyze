@@ -2,7 +2,7 @@ from __future__ import annotations
 import sqlite3
 import pytest
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
-from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker, StaticType
+from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository,StrategyConflictError
 from backend.strategy_v2.domain.node_registry import NodeDefinition,NodeRegistry,NodeResult
 def lit(v): return {"type":"literal","value":v}
