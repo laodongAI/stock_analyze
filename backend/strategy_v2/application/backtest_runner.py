@@ -215,6 +215,17 @@ class BacktestRunner:
                     participation_rate=participation_rate, slippage_bps=slippage_bps,
                     fee_rate=fee_rate, max_wait_bars=1,
                 )
+                # A fill is timestamped at the next Bar close. Mark the account at
+                # that Bar before advancing the equity curve; never book a future fill
+                # against the signal Bar's stale close.
+                for fill in outcome.fills:
+                    execution_bar = next(
+                        (bar for bar in future_bars if bar.timestamp == fill.source_bar_timestamp),
+                        None,
+                    )
+                    if execution_bar is not None:
+                        last_prices[context.symbol] = float(execution_bar.close)
+                        last_price_timestamps[context.symbol] = execution_bar.timestamp
                 decisions.append({
                     "symbol": context.symbol, "bar_timestamp": context.bar_timestamp.isoformat(),
                     "signal": outcome.decision.signal.value, "reason_code": outcome.decision.reason_code,
@@ -238,11 +249,18 @@ class BacktestRunner:
                 peak = max(peak, current_equity)
                 current_drawdown = (peak - current_equity) / peak * 100.0 if peak > 0 else 0.0
                 max_drawdown = max(max_drawdown, current_drawdown)
-                equity_curve.append({
-                    "timestamp": context.bar_timestamp.isoformat(),
+                equity_timestamp = max(
+                    [context.bar_timestamp] + [fill.timestamp for fill in outcome.fills]
+                )
+                equity_point = {
+                    "timestamp": equity_timestamp.isoformat(),
                     "equity": current_equity,
                     "drawdown_pct": current_drawdown,
-                })
+                }
+                if equity_curve and equity_curve[-1]["timestamp"] == equity_point["timestamp"]:
+                    equity_curve[-1] = equity_point
+                else:
+                    equity_curve.append(equity_point)
     
             final_account = self.accounts.get_account(account["account_id"])
             reconciliation = self.accounts.reconcile_account(account["account_id"])
