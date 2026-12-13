@@ -59,8 +59,10 @@ class V1BondFeatureProvider:
                     ORDER BY observed_at DESC,id DESC LIMIT 1""",
                     (str(code), as_of_local.isoformat())).fetchone()
                 if row:
-                    profile = json.loads(row["profile_json"])
-                    profile_revision = str(row["fingerprint"])
+                    decoded = json.loads(row["profile_json"])
+                    if isinstance(decoded, Mapping):
+                        profile = dict(decoded)
+                        profile_revision = str(row["fingerprint"])
             except sqlite3.OperationalError:
                 pass
             try:
@@ -115,9 +117,6 @@ class V1BondFeatureProvider:
                 feature_validity["is_redeem_risk"] = True
             elif any(token in normalized for token in _REDEEM_RISK_STATUS):
                 features["is_redeem_risk"] = True
-                feature_validity["is_redeem_risk"] = True
-            elif status in _REDEEM_SAFE_STATUS or normalized in _REDEEM_SAFE_STATUS:
-                features["is_redeem_risk"] = False
                 feature_validity["is_redeem_risk"] = True
             else:
                 features["is_redeem_risk"] = None
