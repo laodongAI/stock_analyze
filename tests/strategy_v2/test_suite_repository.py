@@ -7,6 +7,7 @@ from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.infrastructure.suite_repository import (
     SQLiteSuiteRepository, SuiteApprovalError,
 )
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 
 
 def _node(feature: str, operator: str, value):
@@ -111,6 +112,10 @@ def test_risk_review_rejects_stop_loss_above_trade_loss_limit(tmp_path, monkeypa
 
 
 def test_risk_review_rejects_holdout_window_before_suite_freeze(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        SQLiteStrategyRepository, "_now",
+        staticmethod(lambda: "2026-02-28T00:00:00+00:00"),
+    )
     bindings = _assets(tmp_path, monkeypatch)
     repo = SQLiteSuiteRepository()
     suite = repo.create_suite("freeze validation suite", bindings)
