@@ -110,6 +110,10 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     assert result.report["out_of_sample"] is True
     assert result.report["sample_count"] == 100
     assert result.report["metrics"]["ledger_balanced"] is True
+    assert result.report["decisions"]
+    assert result.report["equity_curve"]
+    assert result.report["fills"]
+    assert result.report["ledger_reconciliation"]["balanced"] is True
     persisted = reports.get_report(result.report["report_id"])
     assert persisted is not None
     assert persisted["report_hash"] == result.report["report_hash"]
