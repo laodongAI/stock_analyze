@@ -144,3 +144,15 @@ def test_execution_fails_closed_when_volume_status_or_price_limits_are_unverifie
     result = NextBarExecutionModel().execute(request, [unverified])
     assert result.status is FillStatus.BLOCKED
     assert result.filled_quantity == 0
+
+
+def test_next_bar_fill_uses_completed_bar_close_not_lookahead_open_price() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10, participation_rate=1,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=1)
+    bar = ExecutionBar(_time(1), 100, 103, 99, 102, 1000,
+        volume_trusted=True, status_trusted=True, limits_trusted=True,
+        limit_up=120, limit_down=80, bar_open_timestamp=_time(0))
+    result = NextBarExecutionModel().execute(request, [bar])
+    assert result.status is FillStatus.FILLED
+    assert result.fills[0].price == 102
+    assert result.fills[0].timestamp == _time(1)
