@@ -179,10 +179,12 @@ class StrategyRuntime:
         # Risk limits must never prevent an existing position from being reduced.
         # A hard single-trade loss breach becomes an emergency exit, even when the
         # discretionary sell expression has not fired yet.
-        if context.position_quantity > 0 and estimated_loss_breach:
+        stop_triggered = context.risk_state.get("stop_triggered") is True
+        evidence["stop_triggered"] = stop_triggered
+        if context.position_quantity > 0 and (stop_triggered or estimated_loss_breach):
             return result(
                 SignalType.SELL, "MAX_TRADE_LOSS_EXIT",
-                "单笔风险已达到/超过套装最大亏损阈值，触发强制退出",
+                "持仓触及策略止损价或单笔风险达到硬上限，触发强制退出",
                 bindings, evidence,
             )
         if context.position_quantity > 0 and truth["sell"] is TruthValue.TRUE:
