@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import sqlite3
+import json
 
 import pytest
 
@@ -122,3 +123,34 @@ def test_builder_rejects_missing_historical_stock_mapping(tmp_path):
         builder.build(bond_code="123001", timeframe="5m", start=start,
                       end=start + timedelta(minutes=5), run_id="run-1",
                       snapshot_id="snap-1")
+
+
+def test_builder_uses_point_in_time_profile_history_when_market_tick_is_absent(tmp_path):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    path = tmp_path / "store.db"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            """CREATE TABLE bond_profile_history(
+                id INTEGER PRIMARY KEY, code TEXT, observed_at TEXT, profile_json TEXT
+            )"""
+        )
+        db.execute(
+            "INSERT INTO bond_profile_history(code,observed_at,profile_json) VALUES(?,?,?)",
+            ("123001", (start - timedelta(days=1)).isoformat(),
+             json.dumps({"code": "123001", "stock_code": "000001"})),
+        )
+    builder = V1BacktestContextBuilder(
+        str(path),
+        risk_state_resolver=lambda *args: {
+            "estimated_loss_pct": 1.0, "single_bond_position_pct": 0.0,
+            "total_position_pct": 0.0, "portfolio_drawdown_pct": 0.0,
+        },
+    )
+    builder.market = FakeMarket([Bar(start, 100, 101, 99, 100, 1000, True)])
+    builder.features = FakeFeatures()
+    built = builder.build(
+        bond_code="123001", timeframe="5m", start=start,
+        end=start + timedelta(minutes=5), run_id="run-profile", snapshot_id="snap-profile",
+    )
+    assert built.provenance["stock_code"] == "000001"
+    assert built.provenance["stock_mapping_source"] == "bond_profile_history"
