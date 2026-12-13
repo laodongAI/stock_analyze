@@ -64,7 +64,8 @@ def _approved_snapshot(path):
         "out_of_sample": True, "sample_count": 120, "report_hash": "d" * 64,
         "suite_version_created_at": suites.get_version(suite["suite_id"], 1)["created_at"],
         "out_of_sample_start": "2026-04-01T00:00:00+00:00",
-        "window_start": "2026-04-01T00:00:00+00:00", "window_type": "out_of_sample",
+        "window_start": "2026-04-01T00:00:00+00:00",
+        "window_end": "2026-04-02T00:00:00+00:00", "window_type": "out_of_sample",
         "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
         "execution_model": {"fill_rule": "next_executable_bar_only"},
     }
