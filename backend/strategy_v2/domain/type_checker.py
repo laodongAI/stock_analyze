@@ -162,6 +162,9 @@ class ExpressionTypeChecker:
             except KeyError:
                 self._issue("UNKNOWN_NODE_VERSION", f"节点版本不存在: {node_id}@{version}", path)
                 return None
+            if definition.status != "published":
+                self._issue("NODE_NOT_EXECUTABLE", f"节点状态 {definition.status} 不允许策略引用", path)
+                return None
             params = expr.get("params", {})
             if not isinstance(params, Mapping):
                 self._issue("INVALID_NODE_PARAMS", "节点参数必须是对象", path)
