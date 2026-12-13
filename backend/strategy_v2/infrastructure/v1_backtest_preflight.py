@@ -214,6 +214,8 @@ class V1BacktestDataPreflight:
                     try:
                         observed = datetime.fromisoformat(str(item["ts"]))
                     except ValueError:
+                        mapping_observations += 1
+                        missing_mapping_observations += 1
                         continue
                     if observed.tzinfo is None:
                         observed = observed.replace(tzinfo=EXCHANGE_TZ)
