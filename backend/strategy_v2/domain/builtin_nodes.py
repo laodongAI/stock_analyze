@@ -52,6 +52,7 @@ def _threshold_node(
         evaluator=evaluate,
         description=f"对已完成K线特征 {feature_key} 执行 {comparison} 比较。",
         required_timeframes=timeframes,
+        required_features=(feature_key,),
     )
 
 
