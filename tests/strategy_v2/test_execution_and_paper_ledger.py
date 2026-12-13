@@ -9,7 +9,9 @@ from backend.strategy_v2.application.execution_model import (
     ExecutionBar, ExecutionRequest, FillStatus, NextBarExecutionModel, OrderSide,
 )
 from backend.strategy_v2.application.decision_runtime import DecisionContext, DecisionResult, SignalType
-from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
+from backend.strategy_v2.application.unified_engine import (
+    HistoricalBacktestAdapter, RealtimePaperAdapter, UnifiedExecutionEngine,
+)
 from backend.strategy_v2.infrastructure.paper_account_repository import (
     AccountError, IdempotencyConflict, SQLitePaperAccountRepository,
 )
@@ -406,3 +408,60 @@ def test_pending_order_does_not_advance_on_unclosed_bar(tmp_path):
             completed_bar=replace(_bar(1), is_closed=False),
         )
     assert repo.get_order(order["order_id"])["bars_waited"] == 0
+
+
+def test_realtime_adapter_advances_pending_orders_on_matching_completed_bar(tmp_path):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "adapter.db"))
+    account = repo.create_account("adapter", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="paper-run", snapshot_id="snapshot",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="adapter-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1", participation_rate=1, slippage_bps=0, max_wait_bars=2,
+    )
+
+    class HoldRuntime:
+        def evaluate(self, context):
+            return DecisionResult(
+                SignalType.HOLD, "NO_SIGNAL", "no new signal", context.run_id,
+                context.snapshot_id, context.symbol, context.timeframe,
+                context.bar_timestamp, {}, {},
+            )
+
+    engine = UnifiedExecutionEngine(HoldRuntime(), NextBarExecutionModel(), repo)
+    adapter = RealtimePaperAdapter(engine)
+    context = DecisionContext(
+        run_id="paper-run", snapshot_id="snapshot", symbol="123001", timeframe="5m",
+        as_of=_time(1), bar_timestamp=_time(1), closed_bar=True,
+        features={"bond_price": 100.0}, execution_mode="paper",
+    )
+    result = adapter.process_completed_bar(
+        context, account_id=account["account_id"], completed_bar=_bar(1),
+    )
+    assert len(result.pending_orders) == 1
+    assert result.pending_orders[0]["order"]["order_id"] == order["order_id"]
+    assert result.pending_orders[0]["order"]["status"] == "filled"
+    assert repo.get_order(order["order_id"])["remaining_quantity"] == 0
+
+
+def test_historical_adapter_rejects_mismatched_or_unclosed_bar(tmp_path):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "historical-adapter.db"))
+    class HoldRuntime:
+        def evaluate(self, context):
+            return DecisionResult(
+                SignalType.HOLD, "NO_SIGNAL", "no new signal", context.run_id,
+                context.snapshot_id, context.symbol, context.timeframe,
+                context.bar_timestamp, {}, {},
+            )
+    adapter = HistoricalBacktestAdapter(
+        UnifiedExecutionEngine(HoldRuntime(), NextBarExecutionModel(), repo)
+    )
+    context = DecisionContext(
+        run_id="backtest-run", snapshot_id="snapshot", symbol="123001", timeframe="5m",
+        as_of=_time(1), bar_timestamp=_time(1), closed_bar=True,
+        features={"bond_price": 100.0}, execution_mode="backtest",
+    )
+    with pytest.raises(ValueError, match="matching completed signal Bar"):
+        adapter.process_bar(
+            context, account_id="missing-account", completed_bar=_bar(2),
+        )
