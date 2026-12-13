@@ -25,6 +25,8 @@ _OPERATORS=(
 )
 def _repository() -> SQLiteStrategyRepository:
     return SQLiteStrategyRepository(os.getenv("STRATEGY_V2_DB_PATH","data_cache/strategy_v2.db"))
+def _suite_repository() -> SQLiteSuiteRepository:
+    return SQLiteSuiteRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
 def _validate(expression: Mapping[str,Any]) -> dict[str,Any]:
     return ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression).as_dict()
 
@@ -196,3 +198,88 @@ def get_strategy_dependencies(asset_id: str, version: int) -> dict[str, Any]:
             "warmup_bars": dependencies.get("warmup_bars", 0),
         },
     }
+
+
+@bp.get("/suites")
+def list_strategy_suites(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+    return {"ok": True, "suites": _suite_repository().list_suites(limit)}
+
+
+@bp.post("/suites", status_code=201)
+def create_strategy_suite(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    bindings = payload.get("bindings")
+    if not isinstance(bindings, Mapping):
+        raise HTTPException(422, "bindings 必须是包含四类精确版本的对象")
+    try:
+        suite = _suite_repository().create_suite(str(payload.get("name", "")), bindings)
+        return {"ok": True, "suite": suite}
+    except (ValueError, StrategyNotFoundError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.post("/suites/{suite_id}/versions", status_code=201)
+def create_strategy_suite_version(suite_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    bindings = payload.get("bindings")
+    if not isinstance(bindings, Mapping):
+        raise HTTPException(422, "bindings 必须是对象")
+    try:
+        return {"ok": True, "suite": _suite_repository().create_version(suite_id, bindings)}
+    except StrategyConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, SuiteRepositoryError, StrategyNotFoundError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.get("/suites/{suite_id}/versions/{version}")
+def get_strategy_suite_version(suite_id: str, version: int) -> dict[str, Any]:
+    try:
+        return {"ok": True, "suite": _suite_repository().get_version(suite_id, version)}
+    except SuiteRepositoryError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.post("/suites/{suite_id}/versions/{version}/risk-review")
+def review_strategy_suite(suite_id: str, version: int,
+                          payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    service = RiskReviewService(_suite_repository())
+    try:
+        report = service.review(suite_id, version,
+                                backtest_report_id=payload.get("backtest_report_id"))
+        return {"ok": True, "report": report}
+    except SuiteRepositoryError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.post("/suites/{suite_id}/versions/{version}/approve")
+def approve_strategy_suite(suite_id: str, version: int,
+                           payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        approval = _suite_repository().approve(
+            suite_id, version, str(payload.get("report_id", "")), str(payload.get("actor", "")))
+        return {"ok": True, "approval": approval}
+    except SuiteApprovalError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@bp.post("/suites/{suite_id}/versions/{version}/snapshots")
+def create_strategy_suite_snapshot(suite_id: str, version: int,
+                                   payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        snapshot = _suite_repository().create_snapshot(
+            suite_id, version, str(payload.get("approval_id", "")))
+        return {"ok": True, "snapshot": snapshot}
+    except SuiteApprovalError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@bp.get("/suite-snapshots/{snapshot_id}")
+def get_strategy_suite_snapshot(snapshot_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "snapshot": _suite_repository().get_snapshot(snapshot_id)}
+    except SuiteRepositoryError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.get("/suites/{suite_id}/events")
+def list_strategy_suite_events(suite_id: str) -> dict[str, Any]:
+    return {"ok": True, "events": _suite_repository().list_events(suite_id)}
