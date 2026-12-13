@@ -17,9 +17,9 @@ EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
 _REQUIRED_COLUMNS = {
     "minute_bar": {"asset", "code", "period", "dt", "open", "high", "low", "close", "volume", "volume_source", "volume_unit", "volume_mode", "volume_period"},
     "daily_bar": {"asset", "code", "date", "open", "high", "low", "close", "volume"},
-    "bond_profile_history": {"code", "observed_at", "profile_json", "fingerprint"},
+    "bond_profile_history": {"id", "code", "observed_at", "profile_json", "fingerprint"},
     "bond_profile_event_history": {
-        "code", "event_type", "event_status", "announced_date", "effective_date",
+        "id", "code", "event_type", "event_status", "announced_date", "effective_date",
         "last_trade_date", "redemption_date", "observed_at", "source", "raw_json",
     },
     "market_tick": {
