@@ -252,11 +252,12 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - Vue 3 V2 工作台和基础表达式编辑器。
 
 当前阻断：
-- PR #18 最新提交 `0b4569c0c6697192fee3dfc331629b7d58371ffc` 的 GitHub Actions 后端和前端任务均显示 failure；GitHub 返回的 jobs 没有 steps/logs_url，下载日志为 BlobNotFound，诊断 artifacts 列表为空，暂不能定位失败根因。
+- PR #18 在提交 `876292b` 时的 push 与 pull_request CI 均失败；jobs 的 steps 为空、日志下载为 BlobNotFound、artifacts 为空，无法定位根因。之后新增的 V1 回测数据预检服务已触发新的 push CI，结果待回收。
 - 没有 Windows 全量 pytest、前端构建、浏览器和真实数据验收证据。
 - 指标服务、缓存和预热已有代码与测试，但尚未运行；V1 只读行情适配器已实现，分钟 Bar 成交量可验证，停牌状态和涨跌停证据尚未接通，执行引擎会 fail-closed。
 - 套装版本、风险预审、审批、快照、决策运行时、下一 Bar 成交模型、模拟账户账本和 OOS 回测报告基础代码已提交；新增版本差异/依赖图 API 与前端查看器、套装审批/快照 UI；尚无真实 V1 数据驱动的端到端运行证据。
-- 当前工作台的 runs/reviews 两个标签仍显示建设中占位，不可误认为 F4/F5 已有可用运行和复盘 UI；回测 Runner 尚未接入可由真实 V1 历史数据驱动的 API。
+- 新增只读 `GET /api/v2/strategy/backtests/data-preflight` 和 `V1BacktestDataPreflight`，按标的/周期/时间窗检查 V1 表结构与粗粒度覆盖，不修改 `store.db`、不回填当前状态；新增缺表/无覆盖/时区/只读测试。该预检是必要条件而非充分条件，不能替代逐 Bar、正股映射、复权口径和成交约束验证。
+- 当前工作台的 runs/reviews 两个标签仍显示建设中占位，不可误认为 F4/F5 已有可用运行和复盘 UI；回测 Runner 尚未接入可由真实 V1 历史数据驱动的 API。V1 预检接口已提供，但尚未取得真实数据库的预检响应。
 
 下一批执行顺序：
 1. 取得 CI 诊断 artifact 或 Windows 运行输出，修复并验证 F1-01 至 F1-06；不能因代码已提交而跳过运行门禁。
@@ -287,7 +288,7 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 | F4-01 | IN_PROGRESS | 快照绑定的统一决策运行时；回测/模拟共用 | 待多标的真实数据验证 |
 | F4-02 | IN_PROGRESS | 下一可执行 Bar 成交、Bar 开盘时间不得早于信号、完成 Bar 收盘价代理成交、成交量单位换算、滑点/费用、状态/涨跌停门禁 | 已补重叠 Bar 排除测试；CI/Windows 未运行，历史状态/事件表覆盖和特殊情形仍需真实 DB 验证，缺失时 fail-closed |
 | F4-03 | IN_PROGRESS | 独立模拟账户、冻结资金/持仓、幂等订单成交、账本对账和过期 | 待并发/重启/账本重放测试 |
-| F4-04 | IN_PROGRESS | 风险状态门禁、审批和运行快照绑定 | 运行生命周期 API/UI 尚未交付，端到端验收未完成 |
+| F4-04 | IN_PROGRESS | 风险状态门禁、审批和运行快照绑定；新增 V1 历史数据只读预检 API | 预检单测待 CI；真实 DB 预检、逐 Bar 完整性和运行生命周期 API/UI 尚未交付 |
 | F5-01 | TODO | 尚未交付；当前 reviews 标签仍为占位 | 依赖 F4 |
 | F5-02 | TODO | 尚未交付；尚无 V2 交易事件叠加到 ECharts 的页面 | 依赖 F4 |
 | F5-03 | TODO | 尚未交付 | 依赖 F5-01/F5-02 |
