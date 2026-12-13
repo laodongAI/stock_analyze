@@ -60,8 +60,9 @@ class V1BondFeatureProvider:
                 return parsed.astimezone(EXCHANGE_TZ)
             try:
                 profile_rows = db.execute("""SELECT observed_at,profile_json,fingerprint
-                    FROM bond_profile_history WHERE code=?
-                    ORDER BY observed_at DESC,id DESC LIMIT 1000""", (str(code), local.date().isoformat())).fetchall()
+                    FROM bond_profile_history WHERE code=? AND substr(observed_at,1,10)<=?
+                    ORDER BY observed_at DESC,id DESC LIMIT 1000""",
+                    (str(code), as_of_local.date().isoformat())).fetchall()
                 row = max((item for item in profile_rows
                            if parse_local(item["observed_at"]) <= as_of_local),
                           key=lambda item: parse_local(item["observed_at"]), default=None)
@@ -76,9 +77,10 @@ class V1BondFeatureProvider:
             try:
                 all_events = db.execute("""SELECT id,event_type,event_status,announced_date,
                     effective_date,last_trade_date,redemption_date,observed_at,source,raw_json
-                    FROM bond_profile_event_history WHERE code=?
+                    FROM bond_profile_event_history WHERE code=? AND substr(observed_at,1,10)<=?
                     AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redeem%')
-                    ORDER BY observed_at DESC,id DESC LIMIT 1000""", (str(code), as_of_local.date().isoformat())).fetchall()
+                    ORDER BY observed_at DESC,id DESC LIMIT 1000""",
+                    (str(code), as_of_local.date().isoformat())).fetchall()
                 event_rows = [item for item in all_events
                               if parse_local(item["observed_at"]) <= as_of_local]
                 event_rows.sort(key=lambda item: parse_local(item["observed_at"]), reverse=True)
@@ -88,7 +90,7 @@ class V1BondFeatureProvider:
                 tick_rows = db.execute("""SELECT ts,price,amount,premium,stock_code,stock_price,
                     stock_chg,trading_status,market_phase,best_bid,best_ask
                     FROM market_tick WHERE code=? AND substr(ts,1,10)<=? ORDER BY ts DESC LIMIT 10000""",
-                    (str(code),)).fetchall()
+                    (str(code), as_of_local.date().isoformat())).fetchall()
                 tick = max((item for item in tick_rows if parse_local(item["ts"]) <= as_of_local),
                            key=lambda item: parse_local(item["ts"]), default=None)
             except sqlite3.OperationalError:
