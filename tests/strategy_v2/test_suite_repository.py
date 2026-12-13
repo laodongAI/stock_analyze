@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import pytest
+
+from backend.strategy_v2.api.router import create_strategy_asset
+from backend.strategy_v2.application.risk_review import RiskReviewService
+from backend.strategy_v2.infrastructure.suite_repository import (
+    SQLiteSuiteRepository, SuiteApprovalError,
+)
+
+
+def _node(feature: str, operator: str, value):
+    return {"type": "operator", "op": operator, "args": [
+        {"type": "feature", "key": feature}, {"type": "literal", "value": value},
+    ]}
+
+
+def _assets(tmp_path, monkeypatch):
+    monkeypatch.setenv("STRATEGY_V2_DB_PATH", str(tmp_path / "strategy-v2.db"))
+    expressions = {
+        "selection": _node("bond_rating", "EQ", "AA"),
+        "buy": _node("macd_hist", "GT", 0),
+        "sell": _node("macd_hist", "LT", 0),
+        "risk": {"type": "operator", "op": "AND", "args": [
+            _node("is_suspended", "EQ", False),
+            _node("is_redeem_risk", "EQ", False),
+            _node("bond_amount", "GT", 1000000),
+            _node("remaining_years", "GT", 0.5),
+        ]},
+    }
+    result = {}
+    for kind, expression in expressions.items():
+        metadata = {"validation": {"valid": True}}
+        if kind == "risk":
+            metadata["risk_policy"] = {
+                "max_trade_loss_pct": 2,
+                "max_single_bond_position_pct": 20,
+                "max_total_position_pct": 70,
+                "max_portfolio_drawdown_pct": 8,
+            }
+        created = create_strategy_asset({
+            "name": f"test-{kind}", "strategy_type": kind,
+            "expression": expression, "metadata": metadata,
+        })
+        result[kind] = {
+            "asset_id": created["version"]["asset_id"],
+            "version": 1,
+            "content_hash": created["version"]["content_hash"],
+        }
+    return result
+
+
+def test_suite_requires_exact_four_versioned_bindings_and_freezes_snapshot(tmp_path, monkeypatch) -> None:
+    bindings = _assets(tmp_path, monkeypatch)
+    repo = SQLiteSuiteRepository()
+    suite = repo.create_suite("test suite", bindings)
+    assert suite["version"] == 1
+    assert suite["bindings"] == bindings
+    second = repo.create_version(suite["suite_id"], bindings | {
+        "buy": {**bindings["buy"], "version": 1},
+    })
+    assert second["version"] == 2
+
+
+def test_suite_rejects_missing_or_wrong_type_binding(tmp_path, monkeypatch) -> None:
+    bindings = _assets(tmp_path, monkeypatch)
+    repo = SQLiteSuiteRepository()
+    with pytest.raises(ValueError, match="四类"):
+        repo.create_suite("incomplete", {key: value for key, value in bindings.items() if key != "risk"})
+    wrong = dict(bindings)
+    wrong["risk"] = bindings["buy"]
+    with pytest.raises(ValueError, match="错误类型"):
+        repo.create_suite("wrong type", wrong)
+
+
+def test_risk_review_is_real_and_blocks_without_verified_backtest(tmp_path, monkeypatch) -> None:
+    bindings = _assets(tmp_path, monkeypatch)
+    repo = SQLiteSuiteRepository()
+    suite = repo.create_suite("review suite", bindings)
+    report = RiskReviewService(repo).review(suite["suite_id"], 1)
+    assert report["status"] == "blocked"
+    assert "BACKTEST_EVIDENCE" in report["blockers"]
+    with pytest.raises(SuiteApprovalError, match="未通过"):
+        repo.approve(suite["suite_id"], 1, report["report_id"], "unit-test")
+
+
+def test_snapshot_cannot_be_created_without_approval(tmp_path, monkeypatch) -> None:
+    bindings = _assets(tmp_path, monkeypatch)
+    repo = SQLiteSuiteRepository()
+    suite = repo.create_suite("snapshot suite", bindings)
+    with pytest.raises(SuiteApprovalError, match="有效审批"):
+        repo.create_snapshot(suite["suite_id"], 1, "missing-approval")
