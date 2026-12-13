@@ -23,6 +23,7 @@ def _comparison(key, operator, value):
 def _setup(path):
     strategies = SQLiteStrategyRepository(path)
     suites = SQLiteSuiteRepository(path)
+    suites._now = lambda: "2026-03-01T00:00:00+00:00"
     checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
     expressions = {
         "selection": _comparison("bond_rating", "EQ", "AA"),
@@ -61,6 +62,9 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     strategies, suites, reports, accounts, suite = _setup(path)
     loader = lambda report_id: {
         "status": "passed", "suite_hash": suite["content_hash"], "out_of_sample": True,
+        "suite_version_created_at": suites.get_version(suite["suite_id"], 1)["created_at"],
+        "out_of_sample_start": "2026-04-01T00:00:00+00:00",
+        "window_start": "2026-04-01T00:00:00+00:00", "window_type": "out_of_sample",
         "sample_count": 120, "report_hash": "b" * 64,
         "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
         "execution_model": {"fill_rule": "next_executable_bar_only"},
@@ -134,6 +138,9 @@ def test_runner_derives_stop_trigger_from_paper_position_not_context_risk(tmp_pa
     strategies, suites, reports, accounts, suite = _setup(path)
     loader = lambda report_id: {
         "status": "passed", "suite_hash": suite["content_hash"], "out_of_sample": True,
+        "suite_version_created_at": suites.get_version(suite["suite_id"], 1)["created_at"],
+        "out_of_sample_start": "2026-04-01T00:00:00+00:00",
+        "window_start": "2026-04-01T00:00:00+00:00", "window_type": "out_of_sample",
         "sample_count": 120, "report_hash": "c" * 64,
         "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
         "execution_model": {"fill_rule": "next_executable_bar_only"},
