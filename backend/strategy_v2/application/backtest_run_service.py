@@ -9,7 +9,9 @@ from typing import Any, Mapping
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
 from backend.strategy_v2.application.decision_runtime import StrategyRuntime
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
-from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestRunRepository
+from backend.strategy_v2.infrastructure.backtest_run_repository import (
+    BacktestRunConflict, BacktestRunError, BacktestRunRepository,
+)
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
@@ -73,11 +75,17 @@ class BacktestRunService:
         fee_rate: float = 0.0005,
         run_id: str | None = None,
     ) -> dict[str, Any]:
-        run_id = run_id or str(uuid.uuid4())
-        if not isinstance(run_id, str) and run_id is not None:
+        if run_id is not None and not isinstance(run_id, str):
             raise ValueError("run_id 必须是字符串")
         if run_id is not None and not run_id.strip():
             raise ValueError("run_id 不能为空字符串")
+        run_id = run_id or str(uuid.uuid4())
+        try:
+            self.runs.get_run(run_id)
+        except BacktestRunError:
+            pass
+        else:
+            raise BacktestRunConflict(f"run_id 已存在: {run_id}")
         if not isinstance(code, str) or not code.strip():
             raise ValueError("可转债代码不能为空")
         if not isinstance(account_name, str) or not account_name.strip():
