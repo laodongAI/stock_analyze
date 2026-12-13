@@ -65,6 +65,12 @@ class BacktestRunner:
                 raise ValueError("duplicate symbol/bar timestamp in backtest contexts")
             seen.add(key)
         snapshot = self.suites.get_snapshot(snapshot_id)
+        suite_version = self.suites.get_version(snapshot["suite_id"], snapshot["suite_version"])
+        suite_version_created_at = datetime.fromisoformat(
+            str(suite_version["created_at"]).replace("Z", "+00:00")
+        )
+        if suite_version_created_at.tzinfo is None:
+            raise ValueError("套装版本冻结时间缺少时区，不能验证样本外区间")
         risk_policy = snapshot["dependencies"].get("risk", {}).get("metadata", {}).get("risk_policy", {})
         stop_loss_pct = risk_policy.get("stop_loss_pct") if isinstance(risk_policy, Mapping) else None
         valid_stop_loss = (
@@ -74,6 +80,8 @@ class BacktestRunner:
         if window_type == "out_of_sample":
             if out_of_sample_start is None or out_of_sample_start.tzinfo is None:
                 raise ValueError("out-of-sample run requires timezone-aware out_of_sample_start")
+            if out_of_sample_start <= suite_version_created_at:
+                raise ValueError("样本外区间必须严格晚于不可变套装版本冻结时间；历史已知数据只能作为样本内研究")
             if any(context.bar_timestamp < out_of_sample_start for context in ordered):
                 raise ValueError("out-of-sample contexts include bars before the declared OOS window")
         elif out_of_sample_start is not None:
@@ -301,6 +309,9 @@ class BacktestRunner:
                 "run_id": run_id, "snapshot_id": snapshot_id, "suite_hash": snapshot["suite_hash"],
                 "status": status, "out_of_sample": window_type == "out_of_sample",
                 "sample_count": len(ordered), "window_type": window_type,
+                "suite_version_created_at": suite_version_created_at.isoformat(),
+                "window_start": ordered[0].bar_timestamp.isoformat(),
+                "window_end": ordered[-1].bar_timestamp.isoformat(),
                 "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
                 "decisions": decisions,
                 "fills": fills,
