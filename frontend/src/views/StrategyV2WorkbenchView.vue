@@ -3,7 +3,8 @@ import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import {
   approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot, fetchBacktestDataPreflight,
-  startStrategyBacktest, createStrategyVersion, fetchStrategyAssets, fetchStrategyDependencyGraph, fetchStrategyVersionDiff,
+  startStrategyBacktest, fetchStrategyBacktestRun, fetchStrategyBacktestReport, fetchStrategyBacktestRunEvents,
+  createStrategyVersion, fetchStrategyAssets, fetchStrategyDependencyGraph, fetchStrategyVersionDiff,
   fetchStrategyFeatures, fetchStrategyNodes, fetchStrategySuites, fetchStrategyVersions,
   reviewStrategySuite, validateStrategyExpression,
 } from "@/modules/strategy-v2/api";
@@ -72,6 +73,9 @@ const backtestStartingCash = ref(100000);
 const backtestWindowType = ref<"in_sample" | "out_of_sample">("out_of_sample");
 const backtestLoading = ref(false);
 const backtestRunResult = ref<BacktestRunStartResponse | null>(null);
+const backtestLookupRunId = ref("");
+const backtestLookupLoading = ref(false);
+const backtestRunEvents = ref<Array<Record<string, unknown>>>([]);
 
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
@@ -332,6 +336,38 @@ async function loadNodes(): Promise<void> {
 }
 
 
+async function loadPersistedBacktestRun(): Promise<void> {
+  const runId = backtestLookupRunId.value.trim();
+  if (!runId) {
+    ElMessage.warning("请输入回测运行 ID");
+    return;
+  }
+  backtestLookupLoading.value = true;
+  try {
+    const run = await fetchStrategyBacktestRun(runId);
+    backtestRunEvents.value = await fetchStrategyBacktestRunEvents(runId);
+    if (run.report_id) {
+      const report = await fetchStrategyBacktestReport(run.report_id);
+      backtestRunResult.value = {
+        status: report.status === "passed" ? "passed" : "blocked",
+        run,
+        report,
+        decisions: report.decisions ?? [],
+        provenance: report.data_provenance,
+      };
+    } else {
+      backtestRunResult.value = {
+        status: run.status === "failed" ? "failed" : "blocked",
+        run,
+      };
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "回测记录读取失败");
+  } finally {
+    backtestLookupLoading.value = false;
+  }
+}
+
 async function startHistoricalBacktest(): Promise<void> {
   const selectedSuite = suites.value.find((item) => item.suite_id === selectedSuiteId.value);
   if (!suiteSnapshot.value && (!selectedSuite?.latest_version || !selectedSuiteId.value)) {
@@ -370,6 +406,8 @@ async function startHistoricalBacktest(): Promise<void> {
       fee_rate: 0.0005,
     });
     backtestRunResult.value = result;
+    backtestLookupRunId.value = result.run.run_id;
+    backtestRunEvents.value = await fetchStrategyBacktestRunEvents(result.run.run_id);
     if (result.status === "passed") ElMessage.success("历史回测完成，服务端报告已保存");
     else if (result.status === "blocked") ElMessage.warning("回测已被数据或风险门禁阻断，运行记录已保存");
     else ElMessage.error("回测上下文构建失败，失败运行记录已保存");
@@ -409,6 +447,7 @@ watch(selectedSuiteId, () => {
   suiteApproval.value = null;
   suiteSnapshot.value = null;
   backtestRunResult.value = null;
+  backtestRunEvents.value = [];
 });
 </script>
 
@@ -736,6 +775,11 @@ watch(selectedSuiteId, () => {
               <el-descriptions-item label="套装哈希">{{ suiteSnapshot.suite_hash }}</el-descriptions-item>
             </el-descriptions>
             <div class="preflight-form backtest-run-form">
+              <el-input v-model="backtestLookupRunId" placeholder="已有运行 ID，可读取历史报告" />
+              <el-button :loading="backtestLookupLoading" :disabled="!backtestLookupRunId.trim()"
+                @click="loadPersistedBacktestRun">读取运行记录</el-button>
+            </div>
+            <div class="preflight-form backtest-run-form">
               <el-input v-model="backtestAccountName" placeholder="模拟账户名称" />
               <el-input-number v-model="backtestStartingCash" :min="1000" :step="10000" />
               <el-select v-model="backtestWindowType">
@@ -777,6 +821,10 @@ watch(selectedSuiteId, () => {
                 <el-table-column prop="quantity" label="数量" width="90" />
                 <el-table-column prop="price" label="成交价" width="100" />
                 <el-table-column prop="fee" label="手续费" width="100" />
+              </el-table>
+              <el-table v-if="backtestRunEvents.length" :data="backtestRunEvents" size="small" max-height="220">
+                <el-table-column prop="created_at" label="事件时间" min-width="180" />
+                <el-table-column prop="event_type" label="生命周期事件" min-width="160" />
               </el-table>
             </template>
           </section>
