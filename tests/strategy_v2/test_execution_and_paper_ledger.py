@@ -241,3 +241,37 @@ def test_forced_risk_exit_order_binds_risk_strategy_version(tmp_path) -> None:
     assert result.order is not None
     assert result.order["strategy_version"] == "risk-asset@v2"
     assert result.order["status"] == "filled"
+
+
+def test_execution_rejects_unknown_side_instead_of_treating_it_as_sell() -> None:
+    request = ExecutionRequest(_time(0), "BUY", 10)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="side must be an OrderSide"):
+        NextBarExecutionModel().execute(request, [_bar(1)])
+
+
+def test_execution_rejects_boolean_max_wait_bars() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10, max_wait_bars=True)
+    with pytest.raises(ValueError, match="max_wait_bars invalid"):
+        NextBarExecutionModel().execute(request, [_bar(1)])
+
+
+def test_execution_skips_fill_when_slippage_price_is_outside_observed_bar_range() -> None:
+    request = ExecutionRequest(
+        _time(0), OrderSide.BUY, 10, participation_rate=1,
+        slippage_bps=200, fee_rate=0, max_wait_bars=1,
+    )
+    result = NextBarExecutionModel().execute(request, [_bar(1)])
+    assert result.status is FillStatus.BLOCKED
+    assert result.filled_quantity == 0
+    assert result.reason_code == "NO_EXECUTABLE_LIQUIDITY"
+
+
+def test_execution_rejects_boolean_volume_multiplier_even_when_equal_to_one() -> None:
+    request = ExecutionRequest(
+        _time(0), OrderSide.BUY, 10, participation_rate=1,
+        slippage_bps=0, fee_rate=0, max_wait_bars=1,
+    )
+    malformed = replace(_bar(1), volume_multiplier=True)
+    result = NextBarExecutionModel().execute(request, [malformed])
+    assert result.status is FillStatus.BLOCKED
+    assert result.filled_quantity == 0
