@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -156,3 +157,13 @@ def test_next_bar_fill_uses_completed_bar_close_not_lookahead_open_price() -> No
     assert result.status is FillStatus.FILLED
     assert result.fills[0].price == 102
     assert result.fills[0].timestamp == _time(1)
+
+
+def test_execution_skips_bar_that_opened_before_signal_timestamp() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10, participation_rate=1,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=2)
+    overlapping = replace(_bar(1), bar_open_timestamp=_time(-1))
+    next_bar = replace(_bar(2), bar_open_timestamp=_time(0))
+    result = NextBarExecutionModel().execute(request, [overlapping, next_bar])
+    assert result.status is FillStatus.FILLED
+    assert result.fills[0].source_bar_timestamp == _time(2)
