@@ -35,6 +35,8 @@ class ExecutionBar:
     volume_trusted: bool = False
     status_trusted: bool = False
     limits_trusted: bool = False
+    volume_unit: str = "张"
+    volume_multiplier: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,9 +81,11 @@ class NextBarExecutionModel:
             raise ValueError("quantity and lot_size must be positive")
         if not 0 < request.participation_rate <= 1:
             raise ValueError("participation_rate must be in (0,1]")
-        if request.slippage_bps < 0 or request.fee_rate < 0 or request.max_wait_bars < 1:
+        if request.slippage_bps < 0 or request.slippage_bps >= 10000 or request.fee_rate < 0 or request.fee_rate >= 1 or request.max_wait_bars < 1:
             raise ValueError("slippage/fee/max_wait_bars invalid")
         ordered = tuple(bars)
+        if any(bar.timestamp.tzinfo is None for bar in ordered):
+            raise ValueError("execution bar timestamps must be timezone-aware")
         if any(ordered[i].timestamp >= ordered[i + 1].timestamp for i in range(len(ordered) - 1)):
             raise ValueError("execution bars must be strictly time ordered")
         eligible = [bar for bar in ordered
@@ -98,6 +102,13 @@ class NextBarExecutionModel:
                 break
             if bar.is_suspended or not bar.volume_trusted or not bar.status_trusted or not bar.limits_trusted:
                 continue
+            if (bar.volume_unit not in {"张", "手"}
+                    or bar.volume_multiplier != (10 if bar.volume_unit == "手" else 1)):
+                continue
+            if (bar.limit_up is None or bar.limit_down is None
+                    or not math.isfinite(float(bar.limit_up)) or not math.isfinite(float(bar.limit_down))
+                    or bar.limit_up <= 0 or bar.limit_down <= 0 or bar.limit_up < bar.limit_down):
+                continue
             numeric = (bar.open, bar.high, bar.low, bar.close, bar.volume)
             if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric):
                 continue
@@ -107,7 +118,7 @@ class NextBarExecutionModel:
                 continue
             if request.side is OrderSide.SELL and bar.limit_down is not None and bar.open <= bar.limit_down:
                 continue
-            capacity = int(bar.volume * request.participation_rate) // request.lot_size * request.lot_size
+            capacity = int(bar.volume * bar.volume_multiplier * request.participation_rate) // request.lot_size * request.lot_size
             quantity = min(remaining, capacity)
             quantity = quantity // request.lot_size * request.lot_size
             if quantity <= 0:
