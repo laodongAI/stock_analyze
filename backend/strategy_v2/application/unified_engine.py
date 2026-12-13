@@ -97,13 +97,17 @@ class HistoricalBacktestAdapter:
     def __init__(self, engine: UnifiedExecutionEngine) -> None:
         self.engine = engine
 
-    def process_bar(self, *args, **kwargs) -> EngineResult:
-        return self.engine.process_bar(*args, **kwargs)
+    def process_bar(self, context: DecisionContext, **kwargs) -> EngineResult:
+        if context.execution_mode != "backtest":
+            raise ValueError("HistoricalBacktestAdapter requires backtest-mode context")
+        return self.engine.process_bar(context, **kwargs)
 
 
 class RealtimePaperAdapter:
     def __init__(self, engine: UnifiedExecutionEngine) -> None:
         self.engine = engine
 
-    def process_completed_bar(self, *args, **kwargs) -> EngineResult:
-        return self.engine.process_bar(*args, **kwargs)
+    def process_completed_bar(self, context: DecisionContext, **kwargs) -> EngineResult:
+        if context.execution_mode != "paper":
+            raise ValueError("RealtimePaperAdapter only accepts paper-mode context")
+        return self.engine.process_bar(context, **kwargs)
