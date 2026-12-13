@@ -124,8 +124,7 @@ def _built(snapshot, run_id):
             future[stamp] = (ExecutionBar(
                 next_stamp, 100, 101, 99, 100, 1000,
                 volume_trusted=True, status_trusted=True, limits_trusted=True,
-                limit_up=120, limit_down=80,
-                bar_open_timestamp=stamp,
+                limit_up=120, limit_down=80, bar_open_timestamp=stamp,
             ),)
     return BuiltBacktestInputs(
         tuple(contexts), future,
@@ -155,6 +154,7 @@ def test_service_runs_server_built_contexts_and_persists_full_evidence(tmp_path)
     assert result["report"]["suite_hash"] == snapshot["suite_hash"]
     assert result["provenance"]["point_in_time"] is True
     assert result["report"]["metrics"]["ledger_balanced"] is True
+    assert result["report"]["metrics"]["fill_count"] >= 2
 
 
 def test_service_persists_preflight_block_and_never_builds_context(tmp_path):
