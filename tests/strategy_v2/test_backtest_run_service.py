@@ -153,6 +153,7 @@ def test_service_runs_server_built_contexts_and_persists_full_evidence(tmp_path)
     assert result["run"]["snapshot_id"] == snapshot["snapshot_id"]
     assert result["report"]["suite_hash"] == snapshot["suite_hash"]
     assert result["provenance"]["point_in_time"] is True
+    assert result["report"]["data_provenance"]["source"] == "test-v1"
     assert result["report"]["metrics"]["ledger_balanced"] is True
     assert result["report"]["metrics"]["fill_count"] >= 2
 
