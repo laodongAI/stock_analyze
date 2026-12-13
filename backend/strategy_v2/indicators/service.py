@@ -183,7 +183,61 @@ class IndicatorService:
         ma5, ma10, ma20 = sma(closes, 5), sma(closes, 10), sma(closes, 20)
         ema12, ema26 = _ema(closes, 12), _ema(closes, 26)
 
-        values: dict[str, IndicatorValue] = {}
+        latest = len(bars) - 1
+        warmup = max(self.macd_slow + self.macd_signal, self.kdj_period,
+                     self.rsi_period + 1, self.atr_period, self.volume_period, 2)
+        valid = latest + 1 >= warmup
+        series_map: dict[str, tuple[tuple[float, ...], str]] = {
+            "macd_dif": (dif, "price"), "macd_dea": (dea, "price"),
+            "macd_hist": (hist, "price"), "kdj_k": (k_values, "index"),
+            "kdj_d": (d_values, "index"), "kdj_j": (j_values, "index"),
+            "rsi": (rsi_values, "index"), "atr": (atr_values, "price"),
+            "volume_sma": (volume_mean, "volume"), "volume_ratio": (volume_ratio, "ratio"),
+            "change_pct": (change_pct, "ratio"), "ma5": (ma5, "price"),
+            "ma10": (ma10, "price"), "ma20": (ma20, "price"),
+            "ema12": (ema12, "price"), "ema26": (ema26, "price"),
+        }
+
+        if stock_bars is not None:
+            stock_bars = tuple(stock_bars)
+            if any(not isinstance(b.timestamp, datetime) or b.timestamp.tzinfo is None or b.timestamp > request.as_of for b in stock_bars):
+                raise ValueError("stock bars must have timezone-aware timestamps not later than as_of")
+            if any(stock_bars[i].timestamp >= stock_bars[i + 1].timestamp for i in range(len(stock_bars) - 1)):
+                raise ValueError("stock bars must be strictly time ordered without duplicates")
+            for stock_bar in stock_bars:
+                stock_values = (stock_bar.open, stock_bar.high, stock_bar.low, stock_bar.close, stock_bar.volume)
+                if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(float(v)) for v in stock_values):
+                    raise ValueError("stock OHLCV values must be finite numbers")
+            stock_by_time = {b.timestamp: b for b in stock_bars if b.is_closed}
+            aligned = [(b, stock_by_time.get(b.timestamp)) for b in bars]
+            relative_values = [math.nan] * len(bars)
+            matched: list[tuple[int, Bar, Bar]] = [
+                (i, bond, stock) for i, (bond, stock) in enumerate(aligned) if stock is not None
+            ]
+            for pos in range(self.relative_period, len(matched)):
+                index, bond_end, stock_end = matched[pos]
+                _, bond_start, stock_start = matched[pos - self.relative_period]
+                if bond_start.close > 0 and stock_start.close > 0:
+                    relative_values[index] = (
+                        (bond_end.close / bond_start.close - 1.0)
+                        - (stock_end.close / stock_start.close - 1.0)
+                    )
+            series_map["stock_bond_relative_strength"] = (tuple(relative_values), "ratio")
+
+        from types import MappingProxyType
+        history = {
+            key: tuple(
+                IndicatorValue(value if _finite(value) else None, unit, _finite(value),
+                               None if _finite(value) else "INSUFFICIENT_OR_ZERO_DENOMINATOR")
+                for value in series
+            )
+            for key, (series, unit) in series_map.items()
+        }
+        values = {key: items[-1] for key, items in history.items()}
+        return IndicatorSnapshot(request.symbol, request.market, request.timeframe,
+            request.as_of, bars[-1].timestamp, request.source, request.source_revision,
+            request.price_basis, "valid" if valid else "warmup", valid, len(bars),
+            MappingProxyType(values), IMPLEMENTATION_VERSION, MappingProxyType(history))
         latest = len(bars) - 1
         warmup = max(self.macd_slow + self.macd_signal, self.kdj_period,
                      self.rsi_period + 1, self.atr_period, self.volume_period, 2)
@@ -226,8 +280,3 @@ class IndicatorService:
                 relative, "ratio", relative is not None and _finite(relative),
                 None if relative is not None and _finite(relative) else "INSUFFICIENT_ALIGNED_STOCK_BARS")
 
-        from types import MappingProxyType
-        return IndicatorSnapshot(request.symbol, request.market, request.timeframe,
-            request.as_of, bars[-1].timestamp, request.source, request.source_revision,
-            request.price_basis, "valid" if valid else "warmup", valid, len(bars),
-            MappingProxyType(values), IMPLEMENTATION_VERSION)
