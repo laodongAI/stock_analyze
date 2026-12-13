@@ -185,3 +185,12 @@ def test_runner_derives_stop_trigger_from_paper_position_not_context_risk(tmp_pa
     assert result.decisions[1]["reason_code"] == "MAX_TRADE_LOSS_EXIT"
     assert result.account["positions"] == []
     assert accounts.reconcile_account(result.account["account_id"])["balanced"] is True
+
+
+def test_realized_trade_loss_includes_open_positions_marked_at_window_end():
+    fills = [{
+        "symbol": "123001", "side": "BUY", "quantity": 100,
+        "price": 100.0, "fee": 0.0,
+    }]
+    loss = BacktestRunner._max_realized_trade_loss(fills, {"123001": 97.5})
+    assert loss == 2.5
