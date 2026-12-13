@@ -40,19 +40,26 @@ class BacktestRunService:
 
     @staticmethod
     def _validate_snapshot(snapshot: Mapping[str, Any]) -> None:
-        approval_id = snapshot.get("approval_id")
-        risk_report = snapshot.get("risk_report")
-        if not isinstance(approval_id, str) or not approval_id.strip():
-            raise ValueError("回测必须绑定经过审批的套装快照")
-        if not isinstance(risk_report, Mapping) or risk_report.get("status") != "passed":
-            raise ValueError("套装快照缺少已通过的服务端风险预审报告")
+        snapshot_type = snapshot.get("snapshot_type", "approved")
+        if snapshot_type == "research":
+            if snapshot.get("approval_id") is not None or snapshot.get("risk_report") is not None:
+                raise ValueError("研究快照不得伪装成已审批快照")
+        else:
+            approval_id = snapshot.get("approval_id")
+            risk_report = snapshot.get("risk_report")
+            if not isinstance(approval_id, str) or not approval_id.strip():
+                raise ValueError("生产回测必须绑定经过审批的套装快照")
+            if not isinstance(risk_report, Mapping) or risk_report.get("status") != "passed":
+                raise ValueError("套装快照缺少已通过的服务端风险预审报告")
         if not snapshot.get("suite_hash") or not snapshot.get("snapshot_hash"):
             raise ValueError("套装快照缺少哈希证据")
 
     def run(
         self,
         *,
-        snapshot_id: str,
+        snapshot_id: str | None = None,
+        suite_id: str | None = None,
+        suite_version: int | None = None,
         code: str,
         timeframe: str,
         start: datetime,
@@ -87,8 +94,15 @@ class BacktestRunService:
                 raise ValueError(f"{field} 必须是有限数值")
         if not 0 < participation_rate <= 1 or slippage_bps < 0 or fee_rate < 0:
             raise ValueError("成交参与率必须在 (0,1]，滑点和手续费率不得为负")
-        if not isinstance(snapshot_id, str) or not snapshot_id.strip():
-            raise ValueError("snapshot_id 不能为空")
+        if snapshot_id is not None and (not isinstance(snapshot_id, str) or not snapshot_id.strip()):
+            raise ValueError("snapshot_id 不能为空字符串")
+        if snapshot_id is None:
+            if not isinstance(suite_id, str) or not suite_id.strip():
+                raise ValueError("必须提供 snapshot_id 或 suite_id/suite_version")
+            if not isinstance(suite_version, int) or isinstance(suite_version, bool) or suite_version < 1:
+                raise ValueError("研究回测必须提供正整数 suite_version")
+        elif suite_id is not None or suite_version is not None:
+            raise ValueError("snapshot_id 与 suite_id/suite_version 不能同时提供")
         if start.tzinfo is None or end.tzinfo is None or start >= end:
             raise ValueError("回测开始/结束时间必须有时区且开始早于结束")
         if window_type not in {"in_sample", "out_of_sample"}:
@@ -101,7 +115,11 @@ class BacktestRunService:
         elif out_of_sample_start is not None:
             raise ValueError("样本内回测不能设置 out_of_sample_start")
 
-        snapshot = self.suites.get_snapshot(snapshot_id)
+        if snapshot_id is None:
+            snapshot = self.suites.create_research_snapshot(suite_id, suite_version)
+            snapshot_id = snapshot["snapshot_id"]
+        else:
+            snapshot = self.suites.get_snapshot(snapshot_id)
         self._validate_snapshot(snapshot)
         preflight = self.preflight.inspect(
             code=code.strip(), timeframe=timeframe, start=start, end=end,
