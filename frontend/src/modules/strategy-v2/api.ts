@@ -253,8 +253,8 @@ export interface StrategyVersionDiff {
   changes: StrategyVersionChange[];
   metadata_changes: StrategyVersionChange[];
   dependencies: {
-    added: Record<string, string[]>;
-    removed: Record<string, string[]>;
+    added: Record<string, unknown[]>;
+    removed: Record<string, unknown[]>;
   };
 }
 
