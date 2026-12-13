@@ -114,9 +114,9 @@ def test_preflight_rejects_profile_history_first_observed_after_window_start(tmp
         INSERT INTO minute_bar VALUES('bond','123001','5','2026-03-01 09:30:00',100,101,99,100,1000,
             'eastmoney_push2his','手','per_bar','5');
         INSERT INTO daily_bar VALUES('bond','123001','2026-03-01',100,101,99,100,1000);
-        INSERT INTO bond_profile_history VALUES(1,'123001','2026-03-02 09:00:00','{}','late-profile');
+        INSERT INTO bond_profile_history VALUES(1,'123001','2026-03-01 09:00:00','{}','late-profile');
         INSERT INTO bond_profile_event_history VALUES(1,'123001','redemption','未触发',NULL,NULL,NULL,NULL,
-            '2026-03-02 09:00:00','test','{}');
+            '2026-03-01 09:00:00','test','{}');
         INSERT INTO market_tick VALUES('2026-03-01 09:30:00','123001',100,100000,0,'123000',10,0,
             '正常','continuous',99.9,100.1);
         """)
