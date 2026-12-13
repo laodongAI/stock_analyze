@@ -87,12 +87,16 @@ class ExpressionEvaluator:
             node_id, version = expr.get("node_id"), expr.get("version")
             if self.registry is None:
                 raise ExpressionError("当前 evaluator 未配置节点注册中心")
-            if not isinstance(node_id, str) or not isinstance(version, int):
+            if not isinstance(node_id, str) or not isinstance(version, int) or isinstance(version, bool):
                 raise ExpressionError("node表达式必须提供node_id和整数version")
             definition = self.registry.get(node_id, version)
             params = expr.get("params", {})
             if not isinstance(params, Mapping):
                 raise ExpressionError("node.params必须是对象")
+            try:
+                definition.validate_params(params)
+            except ValueError as exc:
+                raise ExpressionError(str(exc)) from exc
             result = definition.evaluator(context.features, params)
             if result.matched is None:
                 return EvaluationResult(TruthValue.UNKNOWN, result.value, result.reason, ())
@@ -105,7 +109,7 @@ class ExpressionEvaluator:
             raise ExpressionError(f"不支持的表达式类型: {kind!r}")
 
         operator = expr.get("op")
-        if operator not in _ALLOWED_OPERATORS:
+        if not isinstance(operator, str) or operator not in _ALLOWED_OPERATORS:
             raise ExpressionError(f"不支持的运算符: {operator!r}")
         args = expr.get("args")
         if not isinstance(args, Sequence) or isinstance(args, (str, bytes)):
