@@ -105,7 +105,10 @@ class SQLitePaperAccountRepository:
                      symbol: str, side: str, quantity: int, limit_price: float,
                      fee_rate: float, idempotency_key: str, signal_timestamp: datetime,
                      strategy_version: str) -> dict[str, Any]:
-        if side not in {"BUY", "SELL"} or quantity <= 0 or limit_price <= 0 or fee_rate < 0:
+        numeric = (limit_price, fee_rate)
+        if (side not in {"BUY", "SELL"} or quantity <= 0
+                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric)
+                or limit_price <= 0 or fee_rate < 0):
             raise ValueError("订单参数无效")
         if not idempotency_key or not run_id or not snapshot_id or not strategy_version:
             raise ValueError("订单必须绑定幂等键、run、snapshot 和策略版本")
@@ -162,7 +165,10 @@ class SQLitePaperAccountRepository:
 
     def record_fill(self, *, order_id: str, timestamp: datetime, quantity: int,
                     price: float, fee: float, idempotency_key: str) -> dict[str, Any]:
-        if timestamp.tzinfo is None or quantity <= 0 or price <= 0 or fee < 0 or not idempotency_key:
+        numeric = (price, fee)
+        if (timestamp.tzinfo is None or quantity <= 0 or not idempotency_key
+                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric)
+                or price <= 0 or fee < 0):
             raise ValueError("成交参数无效")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
