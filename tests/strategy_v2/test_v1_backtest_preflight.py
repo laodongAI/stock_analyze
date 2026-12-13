@@ -95,8 +95,10 @@ def test_daily_preflight_does_not_require_intraday_table(tmp_path):
     start, end = _range()
     result = V1BacktestDataPreflight(str(path)).inspect(
         code="123001", timeframe="1d", start=start, end=end)
-    assert result["ready"] is True
+    assert result["ready"] is False
     assert "minute_bar" not in result["tables"]
+    assert any(item["code"] == "DAILY_EXECUTION_CONSTRAINTS_UNAVAILABLE"
+               for item in result["blockers"])
 
 
 def test_preflight_rejects_profile_history_first_observed_after_window_start(tmp_path):
