@@ -293,6 +293,8 @@ export interface BacktestDataPreflight {
     exists: boolean;
     missing_columns: string[];
     rows_in_window: number;
+    unique_stock_codes?: string[];
+    missing_observations?: number;
   }>;
   blockers: Array<{ code: string; message: string }>;
   policy: {
