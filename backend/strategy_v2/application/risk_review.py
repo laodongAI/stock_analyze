@@ -107,12 +107,17 @@ class RiskReviewService:
                 window_start = datetime.fromisoformat(
                     str(backtest_report["window_start"]).replace("Z", "+00:00")
                 )
+                window_end = datetime.fromisoformat(
+                    str(backtest_report["window_end"]).replace("Z", "+00:00")
+                )
                 oos_freeze_valid = (
                     frozen_at.tzinfo is not None and report_frozen_at.tzinfo is not None
                     and oos_start.tzinfo is not None and window_start.tzinfo is not None
+                    and window_end.tzinfo is not None
                     and report_frozen_at == frozen_at
                     and oos_start > frozen_at
                     and window_start >= oos_start
+                    and window_end >= window_start
                     and backtest_report.get("window_type") == "out_of_sample"
                 )
             except (KeyError, TypeError, ValueError):
