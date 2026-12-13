@@ -56,6 +56,8 @@ def _approved_snapshot(tmp_path):
     loader = lambda report_id: {
         "report_id": report_id, "status": "passed", "suite_hash": suite["content_hash"],
         "out_of_sample": True, "sample_count": 120, "report_hash": "a" * 64,
+        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 2, "max_trade_loss_pct": 1},
+        "execution_model": {"fill_rule": "next_executable_bar_only"},
     }
     report = RiskReviewService(suites, loader).review(suite["suite_id"], 1, backtest_report_id="bt-verified-1")
     assert report["status"] == "passed"
