@@ -1,0 +1,129 @@
+"""Next-executable-Bar fill model shared by backtest and paper execution."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+import math
+from typing import Sequence
+
+
+class OrderSide(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+class FillStatus(str, Enum):
+    FILLED = "filled"
+    PARTIAL = "partial"
+    BLOCKED = "blocked"
+    EXPIRED = "expired"
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionBar:
+    timestamp: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    is_closed: bool = True
+    is_suspended: bool = False
+    limit_up: float | None = None
+    limit_down: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionRequest:
+    signal_timestamp: datetime
+    side: OrderSide
+    quantity: int
+    lot_size: int = 10
+    participation_rate: float = 0.05
+    slippage_bps: float = 5.0
+    fee_rate: float = 0.0005
+    max_wait_bars: int = 3
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionFill:
+    timestamp: datetime
+    quantity: int
+    price: float
+    fee: float
+    source_bar_timestamp: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionResult:
+    status: FillStatus
+    requested_quantity: int
+    filled_quantity: int
+    remaining_quantity: int
+    fills: tuple[ExecutionFill, ...]
+    reason_code: str
+    reason: str
+
+
+class NextBarExecutionModel:
+    """Fill only after the signal bar; no same-bar close/open look-ahead."""
+
+    def execute(self, request: ExecutionRequest, bars: Sequence[ExecutionBar]) -> ExecutionResult:
+        if request.signal_timestamp.tzinfo is None:
+            raise ValueError("signal_timestamp must be timezone-aware")
+        if request.quantity <= 0 or request.lot_size <= 0:
+            raise ValueError("quantity and lot_size must be positive")
+        if not 0 < request.participation_rate <= 1:
+            raise ValueError("participation_rate must be in (0,1]")
+        if request.slippage_bps < 0 or request.fee_rate < 0 or request.max_wait_bars < 1:
+            raise ValueError("slippage/fee/max_wait_bars invalid")
+        ordered = tuple(bars)
+        if any(ordered[i].timestamp >= ordered[i + 1].timestamp for i in range(len(ordered) - 1)):
+            raise ValueError("execution bars must be strictly time ordered")
+        eligible = [bar for bar in ordered
+                    if bar.timestamp > request.signal_timestamp and bar.is_closed]
+        if not eligible:
+            return ExecutionResult(FillStatus.EXPIRED, request.quantity, 0, request.quantity,
+                                   (), "NO_NEXT_BAR", "信号后没有可执行 Bar")
+        remaining = request.quantity
+        fills: list[ExecutionFill] = []
+        considered = 0
+        for bar in eligible:
+            considered += 1
+            if considered > request.max_wait_bars:
+                break
+            if bar.is_suspended:
+                continue
+            numeric = (bar.open, bar.high, bar.low, bar.close, bar.volume)
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric):
+                continue
+            if bar.open <= 0 or bar.volume <= 0:
+                continue
+            if request.side is OrderSide.BUY and bar.limit_up is not None and bar.open >= bar.limit_up:
+                continue
+            if request.side is OrderSide.SELL and bar.limit_down is not None and bar.open <= bar.limit_down:
+                continue
+            capacity = int(bar.volume * request.participation_rate) // request.lot_size * request.lot_size
+            quantity = min(remaining, capacity)
+            quantity = quantity // request.lot_size * request.lot_size
+            if quantity <= 0:
+                continue
+            slip = request.slippage_bps / 10000.0
+            price = bar.open * (1.0 + slip if request.side is OrderSide.BUY else 1.0 - slip)
+            if request.side is OrderSide.BUY and bar.limit_up is not None and price > bar.limit_up:
+                continue
+            if request.side is OrderSide.SELL and bar.limit_down is not None and price < bar.limit_down:
+                continue
+            fee = price * quantity * request.fee_rate
+            fills.append(ExecutionFill(bar.timestamp, quantity, price, fee, bar.timestamp))
+            remaining -= quantity
+            if remaining <= 0:
+                return ExecutionResult(FillStatus.FILLED, request.quantity, request.quantity,
+                                       0, tuple(fills), "FILLED", "订单全部成交")
+        if fills:
+            return ExecutionResult(FillStatus.PARTIAL, request.quantity,
+                request.quantity - remaining, remaining, tuple(fills),
+                "PARTIAL_FILL", "订单在有效窗口内部分成交")
+        return ExecutionResult(FillStatus.BLOCKED, request.quantity, 0, request.quantity,
+            (), "NO_EXECUTABLE_LIQUIDITY", "有效窗口内无可执行流动性")
