@@ -44,8 +44,35 @@ class UnifiedExecutionEngine:
         )
 
     def _process_order_bar(self, order: dict, bar: ExecutionBar) -> dict:
-        if bar.timestamp <= __import__("datetime").datetime.fromisoformat(order["signal_timestamp"]):
+        signal_time = datetime.fromisoformat(order["signal_timestamp"])
+        if bar.timestamp <= signal_time:
             raise ValueError("pending order can only advance on a Bar after its signal")
+        last_processed = order.get("last_processed_bar_timestamp")
+        if last_processed is not None and bar.timestamp <= datetime.fromisoformat(last_processed):
+            return {"order": self.accounts.get_order(order["order_id"]), "execution": None, "fills": ()}
+        if int(order["bars_waited"]) >= int(order["max_wait_bars"]):
+            expired = self.accounts.expire_order(
+                order["order_id"],
+                idempotency_key=f'{order["idempotency_key"]}|expire-after-{order["bars_waited"]}',
+            )
+            return {"order": expired, "execution": None, "fills": ()}
+
+        # A crash may happen after the fill transaction commits but before the
+        # wait-counter transaction. Complete progression without replaying a fill
+        # with a different remaining quantity on the same Bar.
+        prior_bar_fills = [
+            fill for fill in self.accounts.list_fills(order["order_id"])
+            if fill["timestamp"] == bar.timestamp.isoformat()
+        ]
+        if prior_bar_fills:
+            progressed = self.accounts.mark_order_bar_processed(order["order_id"], bar.timestamp)
+            if progressed["status"] in {"open", "partial"} and progressed["bars_waited"] >= progressed["max_wait_bars"]:
+                progressed = self.accounts.expire_order(
+                    order["order_id"],
+                    idempotency_key=f'{order["idempotency_key"]}|expire-after-{progressed["bars_waited"]}',
+                )
+            return {"order": progressed, "execution": None, "fills": tuple(prior_bar_fills)}
+
         execution = self.execution_model.execute(self._execution_request(order), [bar])
         recorded = []
         for fill in execution.fills:
@@ -66,15 +93,18 @@ class UnifiedExecutionEngine:
 
     def advance_pending_orders(self, *, account_id: str, symbol: str, completed_bar: ExecutionBar,
                                run_id: str | None = None) -> list[dict]:
-        """Advance persisted open orders by exactly one newly completed market Bar.
+        """Advance persisted orders by one completed Bar, scoped to its symbol.
 
-        The database wait counter and last Bar timestamp make repeated delivery safe
-        after reconnect/restart. Orders are never dependent on in-memory queues.
+        The wait counter and last processed timestamp live in SQLite, so a new
+        engine instance can recover open orders after process restart.
         """
         outcomes = []
         for order in self.accounts.list_open_orders(account_id, run_id=run_id, symbol=symbol):
+            signal_time = datetime.fromisoformat(order["signal_timestamp"])
+            if completed_bar.timestamp <= signal_time:
+                continue
             last = order.get("last_processed_bar_timestamp")
-            if last is not None and completed_bar.timestamp <= __import__("datetime").datetime.fromisoformat(last):
+            if last is not None and completed_bar.timestamp <= datetime.fromisoformat(last):
                 continue
             outcomes.append(self._process_order_bar(order, completed_bar))
         return outcomes
@@ -95,8 +125,8 @@ class UnifiedExecutionEngine:
         mark = context.features.get("bond_price")
         if not isinstance(mark, (int, float)) or isinstance(mark, bool) or mark <= 0:
             return EngineResult(decision, None, None, ())
-        # Reserve against the signal-time mark only. Looking at future Bars to size
-        # a reservation would leak future prices into order creation.
+        # Reserve against the signal-time mark only; never size an order using
+        # prices from future Bars that have not happened at signal time.
         slip = slippage_bps / 10000.0
         reserve_price = float(mark) * (1.0 + slip) if side is OrderSide.BUY else 0.01
         buy_binding = decision.strategy_bindings.get("buy", {})
@@ -121,8 +151,8 @@ class UnifiedExecutionEngine:
         )
         fills = []
         execution = None
-        # A new order may consume only the first subsequent completed Bar. Any
-        # remainder stays durable and is advanced by advance_pending_orders().
+        # Process only the first subsequent completed Bar. Partial/unfilled
+        # quantity remains open and can be advanced by later completed Bars.
         first_bar = next((
             bar for bar in future_bars
             if bar.timestamp > context.bar_timestamp and bar.is_closed
