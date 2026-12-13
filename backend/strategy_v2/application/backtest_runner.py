@@ -106,13 +106,23 @@ class BacktestRunner:
                 available_cash=float(account_state["cash"]) - float(account_state["frozen_cash"]),
                 risk_state=risk_state,
             )
-            future_bars = future_bars_by_timestamp.get(context.bar_timestamp, ())
+            # A historical signal may consume only the immediately next eligible
+            # completed Bar. Passing several future Bars to the engine would book
+            # fills from later timestamps before the runner reaches those timestamps.
+            candidates = future_bars_by_timestamp.get(context.bar_timestamp, ())
+            future_bars = tuple(
+                bar for bar in candidates
+                if bar.timestamp > context.bar_timestamp and bar.is_closed
+                and (bar.bar_open_timestamp is None
+                     or bar.bar_open_timestamp >= context.bar_timestamp)
+            )[:1]
             quantity = order_sizer(execution_context) if order_sizer else risk_state.get("order_quantity")
             valid_quantity = isinstance(quantity, int) and not isinstance(quantity, bool) and quantity > 0
             outcome = self.engine.process_bar(
                 execution_context, account_id=account["account_id"], future_bars=future_bars,
                 order_quantity=quantity if valid_quantity else None,
-                participation_rate=participation_rate, slippage_bps=slippage_bps, fee_rate=fee_rate,
+                participation_rate=participation_rate, slippage_bps=slippage_bps,
+                fee_rate=fee_rate, max_wait_bars=1,
             )
             decisions.append({
                 "symbol": context.symbol, "bar_timestamp": context.bar_timestamp.isoformat(),
