@@ -87,6 +87,8 @@ class BacktestRunService:
         preflight = self.preflight.inspect(
             code=code.strip(), timeframe=timeframe, start=start, end=end,
         )
+        # Do not disclose host filesystem paths in the API result or persisted evidence.
+        preflight["database"] = "configured V1 market database"
         request_base = {
             "code": code.strip(), "timeframe": timeframe,
             "start": start.isoformat(), "end": end.isoformat(),
