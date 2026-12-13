@@ -60,6 +60,12 @@ class BacktestRunner:
                 raise ValueError("duplicate symbol/bar timestamp in backtest contexts")
             seen.add(key)
         snapshot = self.suites.get_snapshot(snapshot_id)
+        risk_policy = snapshot["dependencies"].get("risk", {}).get("metadata", {}).get("risk_policy", {})
+        stop_loss_pct = risk_policy.get("stop_loss_pct") if isinstance(risk_policy, Mapping) else None
+        valid_stop_loss = (
+            isinstance(stop_loss_pct, (int, float)) and not isinstance(stop_loss_pct, bool)
+            and math.isfinite(float(stop_loss_pct)) and 0 < float(stop_loss_pct) <= 2
+        )
         if window_type == "out_of_sample":
             if out_of_sample_start is None or out_of_sample_start.tzinfo is None:
                 raise ValueError("out-of-sample run requires timezone-aware out_of_sample_start")
@@ -119,9 +125,13 @@ class BacktestRunner:
                     for item in account_state["positions"]
                 )
                 equity_before = float(account_state["cash"]) + market_value_before
+                # Never trust client/context estimates for account-dependent risk.
+                # Derive exposure, drawdown, and stop-loss risk from the evolving paper
+                # ledger and the current as-of close. A missing mark stays UNKNOWN.
                 risk_state = dict(context.risk_state)
-                if equity_before > 0 and not missing_position_marks:
-                    current_value = position_quantity * last_prices.get(context.symbol, 0.0)
+                current_mark = last_prices.get(context.symbol)
+                if equity_before > 0 and not missing_position_marks and current_mark is not None:
+                    current_value = position_quantity * current_mark
                     risk_state["single_bond_position_pct"] = current_value / equity_before * 100.0
                     risk_state["total_position_pct"] = market_value_before / equity_before * 100.0
                     risk_state["portfolio_drawdown_pct"] = (
@@ -131,6 +141,24 @@ class BacktestRunner:
                     risk_state["single_bond_position_pct"] = None
                     risk_state["total_position_pct"] = None
                     risk_state["portfolio_drawdown_pct"] = None
+
+                if not valid_stop_loss:
+                    risk_state["estimated_loss_pct"] = None
+                    risk_state["stop_triggered"] = None
+                elif current_position is None:
+                    # Before entry, this is the planned loss budget from entry to
+                    # the frozen strategy stop price, not a fabricated market loss.
+                    risk_state["estimated_loss_pct"] = float(stop_loss_pct)
+                    risk_state["stop_triggered"] = False
+                elif current_mark is None or float(current_position["average_price"]) <= 0:
+                    risk_state["estimated_loss_pct"] = None
+                    risk_state["stop_triggered"] = None
+                else:
+                    average_entry = float(current_position["average_price"])
+                    mark_loss_pct = max(0.0, (average_entry - current_mark) / average_entry * 100.0)
+                    risk_state["estimated_loss_pct"] = max(float(stop_loss_pct), mark_loss_pct)
+                    stop_price = average_entry * (1.0 - float(stop_loss_pct) / 100.0)
+                    risk_state["stop_triggered"] = current_mark <= stop_price
                 execution_context = replace(
                     context, position_quantity=position_quantity,
                     available_cash=float(account_state["cash"]) - float(account_state["frozen_cash"]),
@@ -184,7 +212,6 @@ class BacktestRunner:
             )
             final_equity = float(final_account["cash"]) + final_market_value
             total_return = (final_equity / starting_cash - 1.0) * 100.0
-            risk_policy = snapshot["dependencies"].get("risk", {}).get("metadata", {}).get("risk_policy", {})
             blockers = []
             if not reconciliation["balanced"]:
                 blockers.append("LEDGER_NOT_BALANCED")
