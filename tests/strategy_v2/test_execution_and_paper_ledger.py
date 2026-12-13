@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend.strategy_v2.application.execution_model import (
+    ExecutionBar, ExecutionRequest, FillStatus, NextBarExecutionModel, OrderSide,
+)
+from backend.strategy_v2.infrastructure.paper_account_repository import (
+    AccountError, IdempotencyConflict, SQLitePaperAccountRepository,
+)
+
+
+def _time(minute: int) -> datetime:
+    return datetime(2026, 2, 3, 10, minute, tzinfo=timezone.utc)
+
+
+def _bar(minute: int, *, volume: float = 1000, suspended: bool = False,
+         limit_up=None, limit_down=None, open_price: float = 100) -> ExecutionBar:
+    return ExecutionBar(_time(minute), open_price, open_price + 1, open_price - 1,
+                        open_price, volume, True, suspended, limit_up, limit_down)
+
+
+def test_execution_uses_next_bar_and_supports_partial_fill() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 80, participation_rate=0.05,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=1)
+    result = NextBarExecutionModel().execute(request, [_bar(0), _bar(1)])
+    assert result.status is FillStatus.PARTIAL
+    assert result.filled_quantity == 50
+    assert result.remaining_quantity == 30
+    assert result.fills[0].timestamp == _time(1)
+    assert result.fills[0].source_bar_timestamp > request.signal_timestamp
+
+
+def test_execution_skips_suspension_and_locked_limit_then_fills_next_executable_bar() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 20, participation_rate=0.5,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=3)
+    result = NextBarExecutionModel().execute(request, [
+        _bar(1, suspended=True), _bar(2, limit_up=100, open_price=100), _bar(3),
+    ])
+    assert result.status is FillStatus.FILLED
+    assert result.fills[0].timestamp == _time(3)
+
+
+def test_execution_never_fills_on_signal_bar() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.SELL, 10)
+    result = NextBarExecutionModel().execute(request, [_bar(0)])
+    assert result.status is FillStatus.EXPIRED
+    assert result.filled_quantity == 0
+
+
+def test_paper_account_partial_fills_idempotency_and_reconciliation(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = repo.create_account("paper", 100000)
+    account_id = account["account_id"]
+    order = repo.submit_order(
+        account_id=account_id, run_id="run-1", snapshot_id="snapshot-1",
+        symbol="123001", side="BUY", quantity=20, limit_price=100,
+        fee_rate=0.0005, idempotency_key="buy:run-1:bar-0",
+        signal_timestamp=_time(0), strategy_version="buy-asset@v1",
+    )
+    assert repo.submit_order(
+        account_id=account_id, run_id="run-1", snapshot_id="snapshot-1",
+        symbol="123001", side="BUY", quantity=20, limit_price=100,
+        fee_rate=0.0005, idempotency_key="buy:run-1:bar-0",
+        signal_timestamp=_time(0), strategy_version="buy-asset@v1",
+    )["order_id"] == order["order_id"]
+    with pytest.raises(IdempotencyConflict):
+        repo.submit_order(
+            account_id=account_id, run_id="run-1", snapshot_id="snapshot-1",
+            symbol="123001", side="BUY", quantity=30, limit_price=100,
+            fee_rate=0.0005, idempotency_key="buy:run-1:bar-0",
+            signal_timestamp=_time(0), strategy_version="buy-asset@v1",
+        )
+
+    first = repo.record_fill(order_id=order["order_id"], timestamp=_time(1),
+                             quantity=10, price=99, fee=0.5, idempotency_key="fill-1")
+    assert repo.record_fill(order_id=order["order_id"], timestamp=_time(1),
+                            quantity=10, price=99, fee=0.5, idempotency_key="fill-1")["fill_id"] == first["fill_id"]
+    with pytest.raises(IdempotencyConflict):
+        repo.record_fill(order_id=order["order_id"], timestamp=_time(1),
+                         quantity=9, price=99, fee=0.5, idempotency_key="fill-1")
+    repo.record_fill(order_id=order["order_id"], timestamp=_time(2),
+                     quantity=10, price=100, fee=0.5, idempotency_key="fill-2")
+    state = repo.get_account(account_id)
+    assert state["cash"] == pytest.approx(98009.0)
+    assert state["frozen_cash"] == pytest.approx(0)
+    assert state["positions"][0]["quantity"] == 20
+    assert repo.reconcile_account(account_id)["balanced"] is True
+
+
+def test_sell_order_freezes_position_and_cancel_releases_it(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = repo.create_account("paper", 100000)
+    account_id = account["account_id"]
+    buy = repo.submit_order(account_id=account_id, run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=20, limit_price=100, fee_rate=0,
+        idempotency_key="buy", signal_timestamp=_time(0), strategy_version="buy@1")
+    repo.record_fill(order_id=buy["order_id"], timestamp=_time(1), quantity=20,
+                     price=100, fee=0, idempotency_key="fill-buy")
+    sell = repo.submit_order(account_id=account_id, run_id="r", snapshot_id="s",
+        symbol="123001", side="SELL", quantity=10, limit_price=110, fee_rate=0,
+        idempotency_key="sell", signal_timestamp=_time(2), strategy_version="sell@1")
+    assert repo.get_account(account_id)["positions"][0]["frozen_quantity"] == 10
+    repo.cancel_order(sell["order_id"], idempotency_key="cancel-sell")
+    assert repo.get_account(account_id)["positions"][0]["frozen_quantity"] == 0
+    assert repo.reconcile_account(account_id)["balanced"] is True
+
+
+def test_fill_must_occur_after_signal_bar_and_cash_shortage_blocks_order(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = repo.create_account("small", 100)
+    with pytest.raises(AccountError, match="资金不足"):
+        repo.submit_order(account_id=account["account_id"], run_id="r", snapshot_id="s",
+            symbol="123001", side="BUY", quantity=20, limit_price=100, fee_rate=0,
+            idempotency_key="too-large", signal_timestamp=_time(0), strategy_version="buy@1")
+    order = repo.submit_order(account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=1, limit_price=10, fee_rate=0,
+        idempotency_key="small-order", signal_timestamp=_time(0), strategy_version="buy@1")
+    with pytest.raises(AccountError, match="晚于信号"):
+        repo.record_fill(order_id=order["order_id"], timestamp=_time(0), quantity=1,
+                         price=10, fee=0, idempotency_key="same-bar")
