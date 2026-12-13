@@ -98,6 +98,10 @@ class ExpressionEvaluator:
             except ValueError as exc:
                 raise ExpressionError(str(exc)) from exc
             result = definition.evaluator(context.features, params)
+            try:
+                result = definition.validate_result(result)
+            except (TypeError, ValueError) as exc:
+                return EvaluationResult(TruthValue.UNKNOWN, reason=f"节点输出契约失败: {exc}")
             if result.data_quality != "valid":
                 return EvaluationResult(TruthValue.UNKNOWN, result.value, result.reason or result.reason_code, ())
             if definition.output_type == "boolean":
