@@ -135,7 +135,10 @@ class StrategyRuntime:
         ):
             observed = context.risk_state.get(field)
             limit = risk_policy.get(policy_key) if isinstance(risk_policy, Mapping) else None
-            if observed is None or limit is None or not math.isfinite(float(observed)) or float(observed) > float(limit):
+            if (not isinstance(observed, (int, float)) or isinstance(observed, bool)
+                    or not math.isfinite(float(observed))
+                    or not isinstance(limit, (int, float)) or isinstance(limit, bool)
+                    or not math.isfinite(float(limit)) or float(observed) > float(limit)):
                 evidence["risk_state_blocker"] = {"field": field, "observed": observed, "limit": limit}
                 return result(SignalType.BLOCKED, "RISK_LIMIT_BLOCKED",
                               f"风险状态 {field} 缺失或超过套装硬限额", bindings, evidence)
