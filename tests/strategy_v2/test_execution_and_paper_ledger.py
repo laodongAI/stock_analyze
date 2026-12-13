@@ -8,6 +8,8 @@ import pytest
 from backend.strategy_v2.application.execution_model import (
     ExecutionBar, ExecutionRequest, FillStatus, NextBarExecutionModel, OrderSide,
 )
+from backend.strategy_v2.application.decision_runtime import DecisionContext, DecisionResult, SignalType
+from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
 from backend.strategy_v2.infrastructure.paper_account_repository import (
     AccountError, IdempotencyConflict, SQLitePaperAccountRepository,
 )
@@ -167,3 +169,37 @@ def test_execution_skips_bar_that_opened_before_signal_timestamp() -> None:
     result = NextBarExecutionModel().execute(request, [overlapping, next_bar])
     assert result.status is FillStatus.FILLED
     assert result.fills[0].source_bar_timestamp == _time(2)
+
+
+def test_unified_engine_expires_partial_remainder_and_releases_reservations(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "engine.db"))
+    account = repo.create_account("engine", 100000)
+
+    class BuyRuntime:
+        def evaluate(self, context):
+            return DecisionResult(
+                SignalType.BUY, "BUY_RULE_MATCH", "test buy", context.run_id,
+                context.snapshot_id, context.symbol, context.timeframe,
+                context.bar_timestamp, {"buy": {"asset_id": "buy-asset", "version": 1}}, {},
+            )
+
+    engine = UnifiedExecutionEngine(BuyRuntime(), NextBarExecutionModel(), repo)
+    context = DecisionContext(
+        run_id="run-partial", snapshot_id="snapshot-1", symbol="123001",
+        timeframe="5m", as_of=_time(0), bar_timestamp=_time(0), closed_bar=True,
+        features={"bond_price": 100.0}, available_cash=100000,
+    )
+    outcome = engine.process_bar(
+        context, account_id=account["account_id"], future_bars=[_bar(1)],
+        order_quantity=80, participation_rate=0.05, slippage_bps=0, fee_rate=0,
+        max_wait_bars=1,
+    )
+    assert outcome.execution is not None
+    assert outcome.execution.status is FillStatus.PARTIAL
+    assert outcome.execution.filled_quantity == 50
+    assert outcome.order is not None and outcome.order["status"] == "expired"
+    assert outcome.order["remaining_quantity"] == 30
+    state = repo.get_account(account["account_id"])
+    assert state["frozen_cash"] == pytest.approx(0)
+    assert state["positions"][0]["quantity"] == 50
+    assert repo.reconcile_account(account["account_id"])["balanced"] is True
