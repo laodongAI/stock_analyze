@@ -2,8 +2,9 @@ from __future__ import annotations
 import sqlite3
 import pytest
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
-from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
+from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker, StaticType
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository,StrategyConflictError
+from backend.strategy_v2.domain.node_registry import NodeDefinition,NodeRegistry,NodeResult
 def lit(v): return {"type":"literal","value":v}
 def feature(k): return {"type":"feature","key":k}
 def op(n,*a): return {"type":"operator","op":n,"args":list(a)}
@@ -55,3 +56,12 @@ def test_checker_rejects_non_string_ast_kind_and_operator():
  c=ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
  assert not c.validate({"type":[]}).valid
  assert not c.validate({"type":"operator","op":[],"args":[]}).valid
+
+def test_checker_validates_declared_node_input_types():
+ registry=NodeRegistry()
+ registry.register(NodeDefinition(node_id="test.string",version=1,title="字符串输入",category="test",
+   parameter_schema={"type":"object","properties":{},"additionalProperties":False},
+   output_type="boolean",required_features=("kdj_j",),feature_input_types={"kdj_j":"string"},
+   evaluator=lambda features,params:NodeResult(matched=True)))
+ report=ExpressionTypeChecker(registry).validate({"type":"node","node_id":"test.string","version":1,"params":{}})
+ assert not report.valid and any(i.code=="NODE_INPUT_TYPE_MISMATCH" for i in report.issues)
