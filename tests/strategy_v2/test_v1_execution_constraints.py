@@ -69,9 +69,10 @@ def test_listing_day_uses_first_day_limits_from_issue_price(tmp_path):
     provider = V1ExecutionConstraintProvider(str(path))
     timestamp = datetime(2026, 4, 2, 10, 0, tzinfo=timezone(timedelta(hours=8)))
     constraints = provider.for_timestamp(code="123001", timestamp=timestamp)
-    assert constraints.limits_trusted is True
+    assert constraints.limits_trusted is False
     assert constraints.limit_up == 157.3
     assert constraints.limit_down == 56.7
+    assert "临停机制" in constraints.reason
 
 
 def test_unrecognized_market_phase_or_missing_event_history_fails_closed(tmp_path):
