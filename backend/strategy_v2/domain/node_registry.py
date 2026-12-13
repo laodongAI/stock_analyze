@@ -52,6 +52,39 @@ class NodeDefinition:
     quality_requirements: tuple[str, ...] = ()
     pure: bool = True
 
+    def validate_inputs(self, features: Mapping[str, Any]) -> str | None:
+        """Validate required values, units and quality metadata before evaluation."""
+        metadata = features.get("__meta__", {})
+        if not isinstance(metadata, Mapping):
+            return "输入缺少有效的 __meta__ 数据质量元数据"
+        if "completed_bar" in self.quality_requirements and metadata.get("closed_bar") is not True:
+            return "输入不是已完成 Bar"
+        if "fresh_feature" in self.quality_requirements and metadata.get("fresh") is not True:
+            return "输入特征新鲜度未确认"
+        if "warmup_complete" in self.quality_requirements and metadata.get("warmup_complete") is not True:
+            return "指标预热尚未完成"
+        feature_units = metadata.get("feature_units", {})
+        feature_validity = metadata.get("feature_validity", {})
+        for key in self.required_features:
+            if key not in features or features[key] is None:
+                return f"缺少必需特征: {key}"
+            expected = self.feature_input_types.get(key)
+            value = features[key]
+            if expected == "number" and (not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value))):
+                return f"特征 {key} 不是有限数值"
+            if expected == "integer" and (not isinstance(value, int) or isinstance(value, bool)):
+                return f"特征 {key} 不是整数"
+            if expected == "string" and not isinstance(value, str):
+                return f"特征 {key} 不是字符串"
+            if expected == "boolean" and not isinstance(value, bool):
+                return f"特征 {key} 不是布尔值"
+            if feature_validity and feature_validity.get(key) is not True:
+                return f"特征 {key} 数据质量无效"
+            unit = self.input_units.get(key)
+            if unit and feature_units.get(key) != unit:
+                return f"特征 {key} 单位不匹配，要求 {unit}"
+        return None
+
     def validate_result(self, result: NodeResult) -> NodeResult:
         """Fail closed when trusted evaluator output violates its declared contract."""
         if not isinstance(result, NodeResult):
