@@ -1,8 +1,8 @@
-from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
 """Strategy V2 catalog, static validation and immutable asset APIs."""
 from __future__ import annotations
 import json
 import os
+from datetime import datetime
 from typing import Any, Mapping
 from fastapi import APIRouter, Body, HTTPException, Query
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
@@ -18,6 +18,8 @@ from backend.strategy_v2.infrastructure.backtest_report_repository import Backte
 from backend.strategy_v2.infrastructure.paper_account_repository import (
     AccountError, SQLitePaperAccountRepository,
 )
+from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
+
 bp=APIRouter(prefix="/api/v2/strategy",tags=["strategy-v2"])
 _OPERATORS=(
  {"value":"AND","label":"并且 AND","min_args":2,"max_args":16,"group":"logic"},
