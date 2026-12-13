@@ -315,17 +315,22 @@ class SQLitePaperAccountRepository:
             db.execute("COMMIT")
         return self.get_order(order_id)
 
-    def list_open_orders(self, account_id: str, *, run_id: str | None = None) -> list[dict[str, Any]]:
+    def list_open_orders(self, account_id: str, *, run_id: str | None = None,
+                         symbol: str | None = None) -> list[dict[str, Any]]:
         """Return durable open/partial orders for recovery after process restart."""
+        clauses = ["account_id=?", "status IN ('open','partial')"]
+        params: list[Any] = [account_id]
+        if run_id is not None:
+            clauses.append("run_id=?")
+            params.append(run_id)
+        if symbol is not None:
+            clauses.append("symbol=?")
+            params.append(symbol)
         with closing(self._connect()) as db:
-            if run_id is None:
-                rows = db.execute("""SELECT * FROM paper_orders
-                    WHERE account_id=? AND status IN ('open','partial')
-                    ORDER BY created_at,order_id""", (account_id,)).fetchall()
-            else:
-                rows = db.execute("""SELECT * FROM paper_orders
-                    WHERE account_id=? AND run_id=? AND status IN ('open','partial')
-                    ORDER BY created_at,order_id""", (account_id, run_id)).fetchall()
+            rows = db.execute(
+                "SELECT * FROM paper_orders WHERE " + " AND ".join(clauses) +
+                " ORDER BY created_at,order_id", params,
+            ).fetchall()
         return [dict(row) for row in rows]
 
     def mark_order_bar_processed(self, order_id: str, timestamp: datetime) -> dict[str, Any]:
