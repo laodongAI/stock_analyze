@@ -150,9 +150,6 @@ class V1BacktestContextBuilder:
             raise ValueError("start must be earlier than end")
         if not bond_code.strip() or not run_id.strip() or not snapshot_id.strip():
             raise ValueError("bond_code, run_id and snapshot_id are required")
-        if self.risk_state_resolver is None:
-            raise ValueError("缺少 point-in-time 风险状态解析器；不能使用默认风险值运行回测")
-
         # Include later bars only as execution candidates; contexts remain inside [start, end].
         execution_end = end_local + timedelta(days=1)
         loaded = self.market.load(
@@ -195,9 +192,16 @@ class V1BacktestContextBuilder:
                 raise ValueError("特征 as_of 与当前 Bar 时间不一致")
             if meta.get("fresh") is not True or meta.get("validity") != "valid":
                 raise ValueError(f"{bar.timestamp.isoformat()} 特征质量未通过")
-            risk_state = self.risk_state_resolver(bond_code, bar.timestamp, features)
-            if not isinstance(risk_state, Mapping) or not risk_state:
-                raise ValueError(f"{bar.timestamp.isoformat()} 缺少 point-in-time 风险状态")
+            # Account-dependent risk is intentionally deferred to BacktestRunner,
+            # which derives it from the sequential paper ledger and as-of market marks.
+            # An optional resolver may add independently sourced historical controls,
+            # but it cannot replace the ledger-derived position and loss measurements.
+            risk_state = (
+                self.risk_state_resolver(bond_code, bar.timestamp, features)
+                if self.risk_state_resolver is not None else {}
+            )
+            if not isinstance(risk_state, Mapping):
+                raise ValueError(f"{bar.timestamp.isoformat()} 风险状态解析结果必须是对象")
             contexts.append(DecisionContext(
                 run_id=run_id, snapshot_id=snapshot_id, symbol=str(bond_code),
                 timeframe=timeframe, as_of=bar.timestamp, bar_timestamp=bar.timestamp,
@@ -230,6 +234,8 @@ class V1BacktestContextBuilder:
             "feature_revision_count": len(feature_revisions),
             "read_only": True,
             "no_current_state_backfill": True,
+            "risk_state_source": "sequential_paper_ledger_at_runner",
+            "risk_state_deferred_to_runner": True,
             "point_in_time": True,
         }
         return BuiltBacktestInputs(tuple(contexts), future, provenance)
