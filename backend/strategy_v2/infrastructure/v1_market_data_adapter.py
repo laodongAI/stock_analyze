@@ -109,27 +109,30 @@ class V1SQLiteMarketDataAdapter:
                 raise ValueError(f"unsupported V1 timeframe: {timeframe}")
             period = _PERIODS[timeframe]
             minutes = int(period)
-            max_label = (as_of_local - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
-            clauses = ["asset=?", "code=?", "period=?", "dt<=?"]
-            params = [asset, str(code), period, max_label]
-            if start_local is not None:
-                clauses.append("dt>=?")
-                params.append((start_local - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S"))
-            params.append(limit)
             with closing(self._connect()) as db:
-                rows = db.execute("SELECT dt,open,high,low,close,volume,volume_source,volume_unit,volume_mode,volume_period "
-                    "FROM minute_bar WHERE " + " AND ".join(clauses) + " ORDER BY dt DESC LIMIT ?",
-                    tuple(params)).fetchall()
+                rows = db.execute("""SELECT dt,open,high,low,close,volume,
+                    volume_source,volume_unit,volume_mode,volume_period
+                    FROM minute_bar WHERE asset=? AND code=? AND period=?
+                    ORDER BY dt DESC LIMIT ?""",
+                    (asset, str(code), period, limit)).fetchall()
             raw = list(reversed(rows))
             metadata = {}
             bars = []
             revision_rows = []
             included_rows = []
+            parsed_rows = []
             for row in raw:
-                label = datetime.fromisoformat(str(row["dt"])).replace(tzinfo=EXCHANGE_TZ)
+                label = datetime.fromisoformat(str(row["dt"]))
+                if label.tzinfo is None:
+                    label = label.replace(tzinfo=EXCHANGE_TZ)
+                else:
+                    label = label.astimezone(EXCHANGE_TZ)
                 close_time = label + timedelta(minutes=minutes)
                 if close_time > as_of_local or (start_local and close_time < start_local):
                     continue
+                parsed_rows.append((close_time, row))
+            parsed_rows.sort(key=lambda item: item[0])
+            for close_time, row in parsed_rows:
                 bars.append(Bar(close_time, float(row["open"]), float(row["high"]),
                                 float(row["low"]), float(row["close"]), float(row["volume"]), True))
                 included_rows.append(row)
