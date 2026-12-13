@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from hashlib import sha256
+import json
 from typing import Any
 
 from backend.strategy_v2.indicators import IndicatorService
@@ -32,12 +34,14 @@ class V1StrategyFeatureProvider:
             asset="bond", code=bond_code, timeframe=timeframe, as_of=as_of, limit=history_limit,
         )
         stock_bars = None
+        stock_revision = None
         if stock_code:
             stock_loaded = self.market.load(
                 asset="stock", code=stock_code, timeframe=timeframe,
                 as_of=as_of, limit=history_limit,
             )
             stock_bars = stock_loaded.bars
+            stock_revision = stock_loaded.source_revision
         snapshot = self.indicators.calculate(bond_request, stock_bars=stock_bars)
         interval = self._bar_interval(timeframe)
         bar_age = None if snapshot.bar_timestamp is None else (as_of - snapshot.bar_timestamp).total_seconds()
@@ -45,6 +49,9 @@ class V1StrategyFeatureProvider:
         fresh = bar_age is not None and 0 <= bar_age <= max_age
         features = snapshot.as_features(fresh=fresh)
         metadata = features["__meta__"]
+        metadata["source_revision"] = sha256(json.dumps({
+            "bond": metadata.get("source_revision"), "stock": stock_revision,
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         result = self.bond.build(
             code=bond_code, as_of=as_of, bar_timestamp=snapshot.bar_timestamp or as_of,
             timeframe=timeframe, indicator_features=features, indicator_metadata=metadata,
