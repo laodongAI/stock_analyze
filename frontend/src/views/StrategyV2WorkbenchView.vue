@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import {
   approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot,
-  createStrategyVersion, fetchStrategyAssets,
+  createStrategyVersion, fetchStrategyAssets, fetchStrategyDependencyGraph, fetchStrategyVersionDiff,
   fetchStrategyFeatures, fetchStrategyNodes, fetchStrategySuites, fetchStrategyVersions,
   reviewStrategySuite, validateStrategyExpression,
 } from "@/modules/strategy-v2/api";
@@ -11,7 +11,7 @@ import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
-import type { StrategyAssetSummary, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
+import type { StrategyAssetSummary, StrategyDependencyGraph, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionDiff, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
@@ -30,6 +30,11 @@ const assetsLoading = ref(false);
 const assets = ref<StrategyAssetSummary[]>([]);
 const selectedAssetId = ref("");
 const versions = ref<StrategyVersionRecord[]>([]);
+const diffVersion = ref<number | null>(null);
+const diffCompareTo = ref<number | null>(null);
+const versionDiff = ref<StrategyVersionDiff | null>(null);
+const dependencyGraph = ref<StrategyDependencyGraph | null>(null);
+const versionInspecting = ref(false);
 const validationIssues = ref<Array<{ code: string; message: string; path: string }>>([]);
 const validationSummary = ref("");
 const selectionTargetCount = ref(10);
@@ -217,6 +222,36 @@ async function loadAssets(): Promise<void> {
 async function loadVersions(assetId: string): Promise<void> {
   selectedAssetId.value = assetId;
   versions.value = assetId ? await fetchStrategyVersions(assetId) : [];
+  diffVersion.value = versions.value[0]?.version ?? null;
+  diffCompareTo.value = versions.value[1]?.version ?? null;
+  versionDiff.value = null;
+  dependencyGraph.value = null;
+}
+
+async function inspectVersionDiff(): Promise<void> {
+  if (!selectedAssetId.value || !diffVersion.value || !diffCompareTo.value) return;
+  versionInspecting.value = true;
+  try {
+    versionDiff.value = await fetchStrategyVersionDiff(
+      selectedAssetId.value, diffVersion.value, diffCompareTo.value,
+    );
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "版本差异加载失败");
+  } finally {
+    versionInspecting.value = false;
+  }
+}
+
+async function inspectDependencyGraph(): Promise<void> {
+  if (!selectedAssetId.value || !diffVersion.value) return;
+  versionInspecting.value = true;
+  try {
+    dependencyGraph.value = await fetchStrategyDependencyGraph(selectedAssetId.value, diffVersion.value);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "策略依赖图加载失败");
+  } finally {
+    versionInspecting.value = false;
+  }
 }
 
 async function saveStrategy(): Promise<void> {
@@ -246,7 +281,7 @@ async function saveStrategy(): Promise<void> {
         expression: builtExpression.value, metadata,
       });
       ElMessage.success(`已创建不可变版本 v${version.version}`);
-      versions.value = await fetchStrategyVersions(selectedAssetId.value);
+      await loadVersions(selectedAssetId.value);
     } else {
       const created = await createStrategyAsset({
         name: assetName.value.trim(),
@@ -257,6 +292,8 @@ async function saveStrategy(): Promise<void> {
       });
       selectedAssetId.value = created.asset.asset_id;
       versions.value = [created.version];
+      diffVersion.value = created.version.version;
+      diffCompareTo.value = null;
       ElMessage.success("策略资产及首个不可变版本已保存");
       await loadAssets();
     }
@@ -427,8 +464,43 @@ watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value
               v{{ version.version }} · {{ version.content_hash.slice(0, 10) }}
             </el-tag>
           </div>
+          <section v-if="versions.length" class="version-inspector">
+            <div class="version-inspector-controls">
+              <el-select v-model="diffVersion" placeholder="目标版本">
+                <el-option v-for="version in versions" :key="version.version"
+                  :label="'目标 v' + version.version" :value="version.version" />
+              </el-select>
+              <el-select v-model="diffCompareTo" placeholder="对比基准版本" :disabled="versions.length < 2">
+                <el-option v-for="version in versions.filter((item) => item.version < (diffVersion || Infinity))"
+                  :key="version.version" :label="'对比 v' + version.version" :value="version.version" />
+              </el-select>
+              <el-button plain :loading="versionInspecting" :disabled="!diffCompareTo || !diffVersion || diffVersion <= diffCompareTo"
+                @click="inspectVersionDiff">比较版本</el-button>
+              <el-button plain :loading="versionInspecting" :disabled="!diffVersion"
+                @click="inspectDependencyGraph">查看依赖图</el-button>
+            </div>
+            <el-table v-if="versionDiff" :data="versionDiff.changes" size="small" stripe>
+              <el-table-column prop="path" label="表达式路径" min-width="240" />
+              <el-table-column prop="change" label="变化" width="90" />
+              <el-table-column label="旧值" min-width="180">
+                <template #default="{ row }">{{ JSON.stringify(row.before) }}</template>
+              </el-table-column>
+              <el-table-column label="新值" min-width="180">
+                <template #default="{ row }">{{ JSON.stringify(row.after) }}</template>
+              </el-table-column>
+            </el-table>
+            <el-alert v-if="versionDiff && !versionDiff.changes.length" title="表达式未变化" type="info" :closable="false" />
+            <el-alert v-if="versionDiff && (versionDiff.metadata_changes.length || Object.values(versionDiff.dependencies.added).some((items) => items.length) || Object.values(versionDiff.dependencies.removed).some((items) => items.length))"
+              title="元数据或依赖发生变化，详情见版本差异" type="warning" :closable="false" />
+            <pre v-if="versionDiff">{{ JSON.stringify({ metadata: versionDiff.metadata_changes, dependencies: versionDiff.dependencies }, null, 2) }}</pre>
+            <el-table v-if="dependencyGraph" :data="dependencyGraph.nodes" size="small" stripe>
+              <el-table-column prop="kind" label="依赖类型" width="120" />
+              <el-table-column prop="label" label="依赖项" min-width="260" />
+              <el-table-column prop="id" label="节点 ID" min-width="300" />
+            </el-table>
+          </section>
         </section>
-        <el-alert v-if="builtExpression" title="当前表达式已在前端生成 AST；策略版本持久化和后端静态校验尚未开放。" type="info" :closable="false" />
+        <el-alert v-if="builtExpression" title="表达式由前端生成受限 AST，保存前会调用服务端静态类型校验；已保存版本不可原位修改。" type="info" :closable="false" />
       </template>
 
       <template v-else-if="activeTab === 'suites'">
@@ -523,6 +595,10 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .suite-builder-heading, .suite-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .suite-builder-heading h3 { margin: 0 0 5px; font-size: 14px; }
 .suite-builder-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }
+.version-inspector { display: grid; gap: 12px; margin-top: 14px; }
+.version-inspector-controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.version-inspector-controls .el-select { min-width: 160px; }
+.version-inspector pre { max-height: 280px; overflow: auto; padding: 12px; background: var(--el-fill-color-light); border-radius: 8px; }
 .suite-approval-panel { display: flex; align-items: center; gap: 10px; max-width: 620px; }
 .suite-binding-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .suite-binding { display: grid; grid-template-columns: 90px 1fr 150px; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--el-border-color); border-radius: 8px; }
