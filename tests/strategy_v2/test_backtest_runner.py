@@ -93,6 +93,7 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
             features=features, available_cash=100000,
             risk_state={"estimated_loss_pct": 1, "single_bond_position_pct": 0,
                         "total_position_pct": 0, "portfolio_drawdown_pct": 0, "order_quantity": 10},
+            execution_mode="backtest",
         ))
         if i < 99:
             next_time = timestamp + timedelta(minutes=5)
