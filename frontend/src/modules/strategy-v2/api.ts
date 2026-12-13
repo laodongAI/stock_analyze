@@ -322,3 +322,78 @@ export async function fetchBacktestDataPreflight(input: {
   if (!response.ok) throw new Error("V1 历史数据预检失败");
   return response.preflight;
 }
+
+
+export interface BacktestRunRecord {
+  run_id: string;
+  snapshot_id: string;
+  suite_hash: string;
+  status: "created" | "running" | "completed" | "blocked" | "failed";
+  account_id?: string | null;
+  report_id?: string | null;
+  request?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error_code?: string | null;
+  error_message?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface BacktestRunStartResponse {
+  status: "passed" | "blocked" | "failed";
+  run: BacktestRunRecord;
+  report?: {
+    report_id: string;
+    report_hash: string;
+    status: string;
+    sample_count: number;
+    metrics: Record<string, number | boolean>;
+    blockers: string[];
+  };
+  account?: {
+    account_id: string;
+    cash: number;
+    frozen_cash: number;
+    positions: Array<Record<string, unknown>>;
+  };
+  decisions?: Array<{
+    symbol: string;
+    bar_timestamp: string;
+    signal: string;
+    reason_code: string;
+    order_id: string | null;
+    fill_count: number;
+  }>;
+  preflight?: BacktestDataPreflight;
+  provenance?: Record<string, unknown>;
+}
+
+export async function startStrategyBacktest(input: {
+  snapshot_id: string;
+  code: string;
+  timeframe: string;
+  start: string;
+  end: string;
+  account_name: string;
+  starting_cash: number;
+  window_type: "in_sample" | "out_of_sample";
+  out_of_sample_start?: string;
+  participation_rate?: number;
+  slippage_bps?: number;
+  fee_rate?: number;
+}): Promise<BacktestRunStartResponse> {
+  const response = await apiPost<{ ok: boolean } & BacktestRunStartResponse>(
+    "/api/v2/strategy/backtests/runs", input,
+  );
+  if (!response.ok) throw new Error("服务端回测启动失败");
+  return response;
+}
+
+export async function fetchStrategyBacktestRuns(snapshotId: string): Promise<BacktestRunRecord[]> {
+  const response = await apiGet<{ ok: boolean; runs: BacktestRunRecord[] }>(
+    `/api/v2/strategy/backtests/runs?snapshot_id=${encodeURIComponent(snapshotId)}`,
+  );
+  if (!response.ok) throw new Error("回测运行历史加载失败");
+  return response.runs;
+}
