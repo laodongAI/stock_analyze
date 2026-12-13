@@ -31,6 +31,8 @@ const selectedAssetId = ref("");
 const versions = ref<StrategyVersionRecord[]>([]);
 const validationIssues = ref<Array<{ code: string; message: string; path: string }>>([]);
 const validationSummary = ref("");
+const selectionTargetCount = ref(10);
+const riskPolicy = ref({ max_trade_loss_pct: 2, max_single_bond_position_pct: 20, max_total_position_pct: 70, max_portfolio_drawdown_pct: 8 });
 const suiteName = ref("");
 const suiteSaving = ref(false);
 const suiteLoading = ref(false);
@@ -182,11 +184,13 @@ async function saveStrategy(): Promise<void> {
       validationSummary.value = "后端静态校验未通过，不能保存策略";
       return;
     }
-    const metadata = {
+    const metadata: Record<string, unknown> = {
       editor: "strategy-v2-workbench",
       validation,
       expression_version: 1,
     };
+    if (activeKind.value === "risk") metadata.risk_policy = { ...riskPolicy.value };
+    if (activeKind.value === "selection") metadata.selection_config = { target_count: selectionTargetCount.value };
     if (selectedAssetId.value) {
       const version = await createStrategyVersion(selectedAssetId.value, {
         expression: builtExpression.value, metadata,
@@ -325,6 +329,23 @@ watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void 
           show-icon
         />
         <ExpressionBuilder :nodes="nodes" :features="features" @update:expression="builtExpression = $event" />
+        <section v-if="activeKind === 'selection'" class="strategy-policy-panel">
+          <strong>选债策略配置</strong>
+          <label>目标入选数量
+            <el-input-number v-model="selectionTargetCount" :min="1" :max="50" />
+          </label>
+          <span>默认筛选 10 只；最终候选、入选和排除证据由选债执行服务生成。</span>
+        </section>
+        <section v-if="activeKind === 'risk'" class="strategy-policy-panel">
+          <strong>风险策略硬约束</strong>
+          <div class="risk-policy-grid">
+            <label>单笔最大亏损 %<el-input-number v-model="riskPolicy.max_trade_loss_pct" :min="0.1" :max="2" :step="0.1" /></label>
+            <label>单债最大仓位 %<el-input-number v-model="riskPolicy.max_single_bond_position_pct" :min="1" :max="30" /></label>
+            <label>总仓位上限 %<el-input-number v-model="riskPolicy.max_total_position_pct" :min="1" :max="80" /></label>
+            <label>组合回撤上限 %<el-input-number v-model="riskPolicy.max_portfolio_drawdown_pct" :min="1" :max="10" /></label>
+          </div>
+          <span>服务端风险预审会再次检查这些参数；前端限制不构成风控边界。</span>
+        </section>
         <section class="asset-save-panel">
           <div class="asset-save-heading">
             <h3>保存策略资产</h3>
@@ -446,6 +467,10 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .operator-group h3 { flex-basis: 100%; margin-bottom: 4px; }
 .operator-tag { margin: 0; }
 .builder-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.strategy-policy-panel { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding: 14px; border: 1px solid var(--el-border-color); border-radius: 8px; }
+.strategy-policy-panel label { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.strategy-policy-panel span { color: var(--el-text-color-secondary); font-size: 12px; }
+.risk-policy-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .asset-save-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; padding: 16px; border: 1px solid var(--el-border-color); border-radius: 8px; }
 .asset-save-heading, .asset-save-actions, .version-history { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .asset-save-heading h3 { margin: 0; font-size: 14px; }
@@ -463,5 +488,6 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
   .suite-actions, .suite-builder-heading { align-items: stretch; flex-direction: column; }
   .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }
   .asset-save-fields { grid-template-columns: 1fr; }
+  .risk-policy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>
