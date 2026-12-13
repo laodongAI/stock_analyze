@@ -37,3 +37,9 @@ def test_immutable_versions_and_duplicate_content(tmp_path):
   with pytest.raises(sqlite3.IntegrityError): db.execute("UPDATE strategy_versions SET expression_json='{}' WHERE asset_id=? AND version=1",(aid,))
   with pytest.raises(sqlite3.IntegrityError): db.execute("DELETE FROM strategy_versions WHERE asset_id=? AND version=1",(aid,))
  assert len(repo.list_versions(aid))==2
+
+def test_strategy_root_must_be_boolean_and_ast_fields_are_closed():
+ c=ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
+ assert any(i.code=="ROOT_NOT_BOOLEAN" for i in c.validate(lit(42)).issues)
+ invalid={"type":"feature","key":"kdj_j","python":"__import__('os')"}
+ assert any(i.code=="UNKNOWN_FIELDS" for i in c.validate(invalid).issues)
