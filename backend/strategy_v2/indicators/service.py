@@ -174,7 +174,19 @@ class IndicatorService:
                             len(tr[max(0, i - self.atr_period + 1):i + 1]) for i in range(len(tr)))
         volume_mean = tuple(sum(volumes[max(0, i - self.volume_period + 1):i + 1]) /
                              len(volumes[max(0, i - self.volume_period + 1):i + 1]) for i in range(len(volumes)))
-        volume_ratio = tuple((v / m if m > 0 else math.nan) for v, m in zip(volumes, volume_mean))
+        volume_meta = dict(request.volume_metadata)
+        expected_volume_period = request.timeframe.removesuffix("m")
+        volume_trusted = (
+            volume_meta.get("source") in {"eastmoney_push2his", "akshare_eastmoney_cov_min", "sina_kline"}
+            and volume_meta.get("unit") == "手"
+            and volume_meta.get("mode") == "per_bar"
+            and str(volume_meta.get("period") or "") == expected_volume_period
+        )
+        volume_sma = volume_mean if volume_trusted else tuple(math.nan for _ in volume_mean)
+        volume_ratio = (
+            tuple((v / m if m > 0 else math.nan) for v, m in zip(volumes, volume_mean))
+            if volume_trusted else tuple(math.nan for _ in volume_mean)
+        )
         change_pct = tuple(math.nan if i == 0 or closes[i - 1] == 0 else closes[i] / closes[i - 1] - 1.0
                            for i in range(len(closes)))
         def sma(series: tuple[float, ...], period: int) -> tuple[float, ...]:
