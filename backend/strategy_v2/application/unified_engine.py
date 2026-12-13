@@ -44,6 +44,8 @@ class UnifiedExecutionEngine:
         )
 
     def _process_order_bar(self, order: dict, bar: ExecutionBar) -> dict:
+        if bar.is_closed is not True:
+            raise ValueError("pending orders can only advance on a completed Bar")
         signal_time = datetime.fromisoformat(order["signal_timestamp"])
         if bar.timestamp <= signal_time:
             raise ValueError("pending order can only advance on a Bar after its signal")
@@ -98,6 +100,8 @@ class UnifiedExecutionEngine:
         The wait counter and last processed timestamp live in SQLite, so a new
         engine instance can recover open orders after process restart.
         """
+        if completed_bar.is_closed is not True:
+            raise ValueError("pending orders can only advance on a completed Bar")
         outcomes = []
         for order in self.accounts.list_open_orders(account_id, run_id=run_id, symbol=symbol):
             signal_time = datetime.fromisoformat(order["signal_timestamp"])
