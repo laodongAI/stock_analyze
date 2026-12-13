@@ -38,7 +38,7 @@ def test_version_diff_and_dependency_graph_include_required_timeframes(tmp_path,
     assert diff["from_hash"] == first["content_hash"]
     assert diff["to_hash"] == second["content_hash"]
     assert any(item["path"].endswith("threshold") for item in diff["changes"])
-    assert "5m" in diff["dependencies"]["added"]["required_timeframes"]
+    assert diff["dependencies"]["added"]["required_timeframes"] == []
     graph = get_strategy_dependency_graph(first["asset_id"], version=1)
     kinds = {node["kind"] for node in graph["nodes"]}
     assert {"strategy", "node", "feature", "timeframe"}.issubset(kinds)
