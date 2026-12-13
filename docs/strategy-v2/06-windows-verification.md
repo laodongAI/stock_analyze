@@ -29,7 +29,7 @@ The script runs `python -m pytest -q tests/strategy_v2` and then `pnpm run build
 
 - The script redirects `STRATEGY_V2_DB_PATH` to a uniquely named temporary database under the Windows TEMP directory.
 - It removes that temporary database and its SQLite sidecar files after completion.
-- It snapshots the presence, file size, and last-write time of V1 `store.db`, `store.db-wal`, and `store.db-shm`; it fails if any of these change during verification.
+- It snapshots the presence, file size, and last-write time of V1 `store.db` and `store.db-wal`; it fails if any of these change during verification.
 - It does not set a writable path to V1 `data_cache/store.db`; V1 market data remains read-only.
 - It does not start FastAPI, Redis, broker connectivity, or any real-money order flow.
 
