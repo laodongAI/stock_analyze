@@ -75,10 +75,13 @@ class ExpressionTypeChecker:
     """Validate an AST against a versioned registry and a closed feature catalog."""
 
     def __init__(self, registry: NodeRegistry, feature_types: Mapping[str, StaticType] | None = None,
-                 *, max_depth: int = 16, max_nodes: int = 128) -> None:
+                 *, max_depth: int = 16, max_nodes: int = 128,
+                 max_collection_items: int = 256, max_string_length: int = 4096) -> None:
         self.registry = registry
         self.feature_types = dict(feature_types or DEFAULT_FEATURE_TYPES)
         self.max_depth, self.max_nodes = max_depth, max_nodes
+        self.max_collection_items = max_collection_items
+        self.max_string_length = max_string_length
 
     def validate(self, expression: Mapping[str, Any]) -> ValidationReport:
         self._issues: list[TypeIssue] = []
@@ -133,7 +136,10 @@ class ExpressionTypeChecker:
             if "value" not in expr:
                 self._issue("MISSING_LITERAL_VALUE", "literal 必须提供 value 字段", path)
                 return None
-            return self._literal_type(expr.get("value"))
+            value = expr.get("value")
+            if not self._validate_literal_bounds(value, path):
+                return None
+            return self._literal_type(value)
         if kind == "feature":
             key = expr.get("key")
             if not isinstance(key, str) or not key:
@@ -235,6 +241,48 @@ class ExpressionTypeChecker:
         if op in {"GT", "GTE", "LT", "LTE", "BETWEEN"} and comparable.kind not in {"number", "integer", "string"}:
             self._issue("NOT_ORDERABLE", f"{op} 不支持 {comparable.kind} 类型", path)
         return BOOL
+
+    def _validate_literal_bounds(self, value: Any, path: str) -> bool:
+        """Reject non-JSON values and oversized literals before persistence."""
+        if value is None or isinstance(value, (bool, int)):
+            return True
+        if isinstance(value, float):
+            if not math.isfinite(value):
+                self._issue("NON_FINITE_LITERAL", "数值字面量必须是有限数值", path)
+                return False
+            return True
+        if isinstance(value, str):
+            if len(value) > self.max_string_length:
+                self._issue("STRING_LITERAL_TOO_LONG",
+                            f"字符串字面量长度超过 {self.max_string_length}", path)
+                return False
+            return True
+        if isinstance(value, (list, tuple)):
+            if len(value) > self.max_collection_items:
+                self._issue("COLLECTION_TOO_LARGE",
+                            f"数组字面量元素数量超过 {self.max_collection_items}", path)
+                return False
+            return all(self._validate_literal_bounds(item, f"{path}[{i}]")
+                       for i, item in enumerate(value))
+        if isinstance(value, Mapping):
+            if len(value) > self.max_collection_items:
+                self._issue("COLLECTION_TOO_LARGE",
+                            f"对象字面量字段数量超过 {self.max_collection_items}", path)
+                return False
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    self._issue("INVALID_LITERAL_OBJECT_KEY", "对象字面量的键必须是字符串", path)
+                    return False
+                if len(key) > self.max_string_length:
+                    self._issue("STRING_LITERAL_TOO_LONG",
+                                f"对象键长度超过 {self.max_string_length}", path)
+                    return False
+                if not self._validate_literal_bounds(item, f"{path}.{key}"):
+                    return False
+            return True
+        self._issue("UNSUPPORTED_LITERAL_TYPE",
+                    f"不支持的字面量类型: {type(value).__name__}", path)
+        return False
 
     @staticmethod
     def _literal_type(value: Any) -> StaticType:
