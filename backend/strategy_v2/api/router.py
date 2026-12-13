@@ -388,8 +388,17 @@ def _backtest_runs() -> BacktestRunRepository:
 @bp.post("/backtests/runs")
 def start_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     """Start a server-built historical run; callers cannot inject contexts or features."""
-    required = ("snapshot_id", "code", "timeframe", "start", "end", "account_name", "starting_cash")
+    required = ("code", "timeframe", "start", "end", "account_name", "starting_cash")
     missing = [key for key in required if payload.get(key) is None]
+    has_snapshot = payload.get("snapshot_id") is not None
+    has_suite = payload.get("suite_id") is not None or payload.get("suite_version") is not None
+    if not has_snapshot and not (payload.get("suite_id") is not None and payload.get("suite_version") is not None):
+        missing.append("snapshot_id or suite_id+suite_version")
+    if has_snapshot and has_suite:
+        raise HTTPException(422, detail={
+            "code": "BACKTEST_SNAPSHOT_AMBIGUOUS",
+            "message": "snapshot_id 与 suite_id/suite_version 只能选择一种方式",
+        })
     if missing:
         raise HTTPException(422, detail={"code": "BACKTEST_REQUEST_INCOMPLETE", "missing": missing})
     forbidden = sorted(set(payload) & {"contexts", "features", "future_bars", "future_bars_by_timestamp"})
@@ -421,7 +430,9 @@ def start_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, An
         )
         result = service.run(
             run_id=payload.get("run_id"),
-            snapshot_id=str(payload["snapshot_id"]),
+            snapshot_id=str(payload["snapshot_id"]) if payload.get("snapshot_id") is not None else None,
+            suite_id=str(payload["suite_id"]) if payload.get("suite_id") is not None else None,
+            suite_version=payload.get("suite_version"),
             code=str(payload["code"]),
             timeframe=str(payload["timeframe"]),
             start=parse_datetime(payload["start"], "start"),
