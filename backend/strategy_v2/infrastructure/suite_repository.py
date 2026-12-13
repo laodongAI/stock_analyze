@@ -87,6 +87,14 @@ class SQLiteSuiteRepository:
               BEGIN SELECT RAISE(ABORT,'suite snapshots are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS suite_snapshots_no_delete BEFORE DELETE ON suite_snapshots
               BEGIN SELECT RAISE(ABORT,'suite snapshots are immutable'); END;
+            CREATE TABLE IF NOT EXISTS suite_research_snapshots(
+              snapshot_id TEXT PRIMARY KEY, suite_id TEXT NOT NULL, suite_version INTEGER NOT NULL,
+              snapshot_json TEXT NOT NULL, snapshot_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+              FOREIGN KEY(suite_id,suite_version) REFERENCES strategy_suite_versions(suite_id,version));
+            CREATE TRIGGER IF NOT EXISTS suite_research_snapshots_no_update BEFORE UPDATE ON suite_research_snapshots
+              BEGIN SELECT RAISE(ABORT,'research snapshots are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS suite_research_snapshots_no_delete BEFORE DELETE ON suite_research_snapshots
+              BEGIN SELECT RAISE(ABORT,'research snapshots are immutable'); END;
             CREATE TABLE IF NOT EXISTS suite_audit_events(
               event_id TEXT PRIMARY KEY, suite_id TEXT NOT NULL, suite_version INTEGER,
               event_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -268,16 +276,48 @@ class SQLiteSuiteRepository:
             db.execute("COMMIT")
         return {"snapshot_id": snapshot_id, "snapshot_hash": digest, **payload, "created_at": now}
 
+    def create_research_snapshot(self, suite_id: str, version: int) -> dict[str, Any]:
+        """Freeze an unapproved suite version for historical research only."""
+        suite = self.get_version(suite_id, version)
+        payload = {
+            "snapshot_type": "research",
+            "suite_id": suite_id, "suite_version": version,
+            "suite_hash": suite["content_hash"],
+            "bindings": suite["bindings"], "dependencies": suite["dependencies"],
+            "approval_id": None, "risk_report": None, "risk_report_hash": None,
+        }
+        digest, snapshot_id, now = content_hash(payload), str(uuid.uuid4()), self._now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """INSERT INTO suite_research_snapshots
+                   (snapshot_id,suite_id,suite_version,snapshot_json,snapshot_hash,created_at)
+                   VALUES(?,?,?,?,?,?)""",
+                (snapshot_id, suite_id, version, canonical_json(payload), digest, now),
+            )
+            self._event(db, suite_id, version, "SUITE_RESEARCH_SNAPSHOT_CREATED", {
+                "snapshot_id": snapshot_id, "snapshot_hash": digest,
+                "purpose": "historical_backtest_only",
+            })
+            db.execute("COMMIT")
+        return {"snapshot_id": snapshot_id, "snapshot_hash": digest, **payload, "created_at": now}
+
     def get_snapshot(self, snapshot_id: str) -> dict[str, Any]:
         with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM suite_snapshots WHERE snapshot_id=?", (snapshot_id,)).fetchone()
+            snapshot_type = "approved"
+            if row is None:
+                row = db.execute(
+                    "SELECT * FROM suite_research_snapshots WHERE snapshot_id=?", (snapshot_id,)
+                ).fetchone()
+                snapshot_type = "research"
         if row is None:
             raise SuiteRepositoryError(f"快照不存在: {snapshot_id}")
         payload = json.loads(row["snapshot_json"])
         if content_hash(payload) != row["snapshot_hash"]:
             raise SuiteRepositoryError("套装快照内容哈希校验失败")
-        return {"snapshot_id": snapshot_id, "snapshot_hash": row["snapshot_hash"], **payload,
-                "created_at": row["created_at"]}
+        return {"snapshot_id": snapshot_id, "snapshot_hash": row["snapshot_hash"],
+                "snapshot_type": snapshot_type, **payload, "created_at": row["created_at"]}
 
     def list_events(self, suite_id: str) -> list[dict[str, Any]]:
         with closing(self._connect()) as db:
