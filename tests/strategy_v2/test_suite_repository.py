@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.strategy_v2.api.router import create_strategy_asset
+from backend.strategy_v2.api.router import create_strategy_asset, create_strategy_version
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.infrastructure.suite_repository import (
     SQLiteSuiteRepository, SuiteApprovalError,
@@ -56,9 +56,15 @@ def test_suite_requires_exact_four_versioned_bindings_and_freezes_snapshot(tmp_p
     suite = repo.create_suite("test suite", bindings)
     assert suite["version"] == 1
     assert suite["bindings"] == bindings
-    second = repo.create_version(suite["suite_id"], bindings | {
-        "buy": {**bindings["buy"], "version": 1},
-    })
+    next_version = create_strategy_version(bindings["buy"]["asset_id"], {
+        "expression": _node("macd_hist", "GT", 0.1),
+        "metadata": {"validation": {"valid": True}},
+    })["version"]
+    next_bindings = {**bindings, "buy": {
+        "asset_id": bindings["buy"]["asset_id"], "version": next_version["version"],
+        "content_hash": next_version["content_hash"],
+    }}
+    second = repo.create_version(suite["suite_id"], next_bindings)
     assert second["version"] == 2
 
 
