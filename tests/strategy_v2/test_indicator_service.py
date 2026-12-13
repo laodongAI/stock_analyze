@@ -26,7 +26,7 @@ def _sample(count: int = 80) -> tuple[Bar, ...]:
 def _request(bars: tuple[Bar, ...]) -> IndicatorRequest:
     return IndicatorRequest(
         symbol="123001", market="CB", timeframe="5m", bars=bars,
-        as_of=bars[-1].timestamp, source="test-fixture",
+        as_of=max(b.timestamp for b in bars), source="test-fixture",
         source_revision="fixture-v1", price_basis="raw",
     )
 
@@ -54,8 +54,10 @@ def test_v2_latest_indicators_match_v1_formula_compatibility() -> None:
 def test_future_bar_is_rejected_and_unclosed_tail_is_excluded() -> None:
     bars = _sample(10)
     future = Bar(bars[-1].timestamp + timedelta(minutes=5), 1, 2, 0.5, 1, 10)
+    future_request = IndicatorRequest("123001", "CB", "5m", bars + (future,),
+        bars[-1].timestamp, "test-fixture", "fixture-v1", "raw")
     with pytest.raises(ValueError, match="future bar"):
-        IndicatorService().calculate(_request(bars + (future,)))
+        IndicatorService().calculate(future_request)
 
     open_tail = Bar(**{**{k: getattr(bars[-1], k) for k in
         ("timestamp", "open", "high", "low", "close", "volume")}, "is_closed": False})
