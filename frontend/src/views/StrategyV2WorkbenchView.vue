@@ -3,18 +3,19 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import {
   createStrategyAsset, createStrategyVersion, fetchStrategyAssets,
-  fetchStrategyNodes, fetchStrategyVersions, validateStrategyExpression,
+  fetchStrategyFeatures, fetchStrategyNodes, fetchStrategyVersions, validateStrategyExpression,
 } from "@/modules/strategy-v2/api";
 import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy-v2/types";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
-import type { StrategyAssetSummary, StrategyVersionRecord } from "@/modules/strategy-v2/api";
+import type { StrategyAssetSummary, StrategyFeatureSummary, StrategyVersionRecord } from "@/modules/strategy-v2/api";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
 const activeKind = ref<StrategyKind>("buy");
 const nodes = ref<StrategyNodeSummary[]>([]);
+const features = ref<StrategyFeatureSummary[]>([]);
 const nodesLoading = ref(false);
 const nodesError = ref("");
 const builtExpression = ref<StrategyExpression | null>(null);
@@ -45,6 +46,14 @@ const kinds: Array<{ value: StrategyKind; label: string }> = [
 
 const operators = computed(() => OPERATOR_CATALOG);
 const activeDescription = computed(() => tabs.find((tab) => tab.key === activeTab.value)?.description ?? "");
+
+async function loadFeatures(): Promise<void> {
+  try {
+    features.value = await fetchStrategyFeatures();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "策略特征目录加载失败");
+  }
+}
 
 async function loadAssets(): Promise<void> {
   assetsLoading.value = true;
@@ -121,7 +130,7 @@ async function loadNodes(): Promise<void> {
   }
 }
 
-onMounted(() => { void loadNodes(); void loadAssets(); });
+onMounted(() => { void loadNodes(); void loadAssets(); void loadFeatures(); });
 watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void loadAssets(); });
 </script>
 
@@ -206,7 +215,7 @@ watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void 
           :closable="false"
           show-icon
         />
-        <ExpressionBuilder :nodes="nodes" @update:expression="builtExpression = $event" />
+        <ExpressionBuilder :nodes="nodes" :features="features" @update:expression="builtExpression = $event" />
         <section class="asset-save-panel">
           <div class="asset-save-heading">
             <h3>保存策略资产</h3>
