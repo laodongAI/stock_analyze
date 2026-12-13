@@ -89,3 +89,19 @@ def test_unrecognized_market_phase_or_missing_event_history_fails_closed(tmp_pat
     missing = V1ExecutionConstraintProvider(str(path2)).for_timestamp(code="123001", timestamp=timestamp)
     assert missing.status_trusted
     assert not missing.limits_trusted
+
+
+def test_ex_interest_day_blocks_unadjusted_previous_close_limits(tmp_path):
+    path = tmp_path / "store.db"
+    _make_db(path)
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO bond_profile_event_history VALUES(2,?,?,?,?,?,?,?,?,?,?)", (
+            "123001", "付息", "实施", "2026-03-20", "2026-04-02", None, None,
+            "2026-04-01T09:00:00+08:00", "test", "{}",
+        ))
+    timestamp = datetime(2026, 4, 2, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    constraints = V1ExecutionConstraintProvider(str(path)).for_timestamp(
+        code="123001", timestamp=timestamp)
+    assert constraints.status_trusted is True
+    assert constraints.limits_trusted is False
+    assert "除息/付息" in constraints.reason
