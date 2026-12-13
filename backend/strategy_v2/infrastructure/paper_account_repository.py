@@ -76,6 +76,20 @@ class SQLitePaperAccountRepository:
             CREATE INDEX IF NOT EXISTS idx_paper_orders_run ON paper_orders(run_id,created_at);
             CREATE INDEX IF NOT EXISTS idx_paper_fills_order ON paper_fills(order_id,timestamp);
             """)
+            # Forward-only schema migration for durable pending-order progression.
+            order_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(paper_orders)").fetchall()
+            }
+            migrations = {
+                "participation_rate": "REAL NOT NULL DEFAULT 0.05",
+                "slippage_bps": "REAL NOT NULL DEFAULT 5.0",
+                "max_wait_bars": "INTEGER NOT NULL DEFAULT 3",
+                "bars_waited": "INTEGER NOT NULL DEFAULT 0",
+                "last_processed_bar_timestamp": "TEXT",
+            }
+            for column, definition in migrations.items():
+                if column not in order_columns:
+                    db.execute(f"ALTER TABLE paper_orders ADD COLUMN {column} {definition}")
 
     @staticmethod
     def _now() -> str:
@@ -104,11 +118,14 @@ class SQLitePaperAccountRepository:
     def submit_order(self, *, account_id: str, run_id: str, snapshot_id: str,
                      symbol: str, side: str, quantity: int, limit_price: float,
                      fee_rate: float, idempotency_key: str, signal_timestamp: datetime,
-                     strategy_version: str) -> dict[str, Any]:
-        numeric = (limit_price, fee_rate)
-        if (side not in {"BUY", "SELL"} or quantity <= 0
+                     strategy_version: str, participation_rate: float = 0.05,
+                     slippage_bps: float = 5.0, max_wait_bars: int = 3) -> dict[str, Any]:
+        numeric = (limit_price, fee_rate, participation_rate, slippage_bps)
+        if (side not in {"BUY", "SELL"} or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
                 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric)
-                or limit_price <= 0 or fee_rate < 0):
+                or limit_price <= 0 or fee_rate < 0 or not 0 < participation_rate <= 1
+                or slippage_bps < 0 or slippage_bps >= 10000
+                or not isinstance(max_wait_bars, int) or isinstance(max_wait_bars, bool) or max_wait_bars < 1):
             raise ValueError("订单参数无效")
         if not idempotency_key or not run_id or not snapshot_id or not strategy_version:
             raise ValueError("订单必须绑定幂等键、run、snapshot 和策略版本")
@@ -125,7 +142,10 @@ class SQLitePaperAccountRepository:
                         and existing["limit_price"] == limit_price
                         and existing["fee_rate"] == fee_rate
                         and existing["signal_timestamp"] == signal_timestamp.isoformat()
-                        and existing["strategy_version"] == strategy_version)
+                        and existing["strategy_version"] == strategy_version
+                        and existing["participation_rate"] == participation_rate
+                        and existing["slippage_bps"] == slippage_bps
+                        and existing["max_wait_bars"] == max_wait_bars)
                 if not same:
                     raise IdempotencyConflict("订单幂等键已被不同订单参数占用")
                 db.execute("COMMIT")
@@ -151,11 +171,13 @@ class SQLitePaperAccountRepository:
             order_id, now = str(uuid.uuid4()), self._now()
             db.execute("""INSERT INTO paper_orders
                 (order_id,account_id,run_id,snapshot_id,symbol,side,quantity,remaining_quantity,
-                 status,idempotency_key,signal_timestamp,strategy_version,limit_price,fee_rate,reserved_cash,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 status,idempotency_key,signal_timestamp,strategy_version,limit_price,fee_rate,reserved_cash,created_at,
+                 participation_rate,slippage_bps,max_wait_bars,bars_waited,last_processed_bar_timestamp)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (order_id, account_id, run_id, snapshot_id, symbol, side, quantity, quantity,
                  "open", idempotency_key, signal_timestamp.isoformat(), strategy_version,
-                 limit_price, fee_rate, reserve, now))
+                 limit_price, fee_rate, reserve, now, participation_rate, slippage_bps,
+                 max_wait_bars, 0, None))
             self._event(db, account_id, "ORDER_SUBMITTED", order_id, 0,
                         quantity if side == "SELL" else 0, f"order:{idempotency_key}",
                         {"symbol": symbol, "side": side, "quantity": quantity, "snapshot_id": snapshot_id,
@@ -189,6 +211,10 @@ class SQLitePaperAccountRepository:
                 raise AccountError("成交时间必须晚于信号 Bar 时间")
             if quantity > order["remaining_quantity"]:
                 raise AccountError("成交数量超过订单剩余数量")
+            if order["side"] == "BUY" and price > order["limit_price"] + 1e-8:
+                raise AccountError("买入成交价超过订单价格上限")
+            if order["side"] == "SELL" and price < order["limit_price"] - 1e-8:
+                raise AccountError("卖出成交价低于订单价格下限")
             account_id, symbol, side = order["account_id"], order["symbol"], order["side"]
             gross = quantity * price
             if side == "BUY":
@@ -286,6 +312,53 @@ class SQLitePaperAccountRepository:
             db.execute("UPDATE paper_orders SET status='expired' WHERE order_id=?", (order_id,))
             self._event(db, order["account_id"], "ORDER_EXPIRED", order_id, 0, remaining,
                         f"expire:{idempotency_key}", {"order_id": order_id, "released_cash": release})
+            db.execute("COMMIT")
+        return self.get_order(order_id)
+
+    def list_open_orders(self, account_id: str, *, run_id: str | None = None) -> list[dict[str, Any]]:
+        """Return durable open/partial orders for recovery after process restart."""
+        with closing(self._connect()) as db:
+            if run_id is None:
+                rows = db.execute("""SELECT * FROM paper_orders
+                    WHERE account_id=? AND status IN ('open','partial')
+                    ORDER BY created_at,order_id""", (account_id,)).fetchall()
+            else:
+                rows = db.execute("""SELECT * FROM paper_orders
+                    WHERE account_id=? AND run_id=? AND status IN ('open','partial')
+                    ORDER BY created_at,order_id""", (account_id, run_id)).fetchall()
+        return [dict(row) for row in rows]
+
+    def mark_order_bar_processed(self, order_id: str, timestamp: datetime) -> dict[str, Any]:
+        """Advance an order's durable wait counter once per completed market Bar."""
+        if not isinstance(timestamp, datetime) or timestamp.tzinfo is None:
+            raise ValueError("processed Bar timestamp must be timezone-aware")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            order = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
+            if order is None:
+                raise AccountError("订单不存在")
+            if order["status"] not in {"open", "partial"}:
+                db.execute("COMMIT")
+                return dict(order)
+            signal_timestamp = datetime.fromisoformat(order["signal_timestamp"])
+            if timestamp <= signal_timestamp:
+                raise AccountError("等待计数只能推进到信号之后的 Bar")
+            last = order["last_processed_bar_timestamp"]
+            if last is not None:
+                last_timestamp = datetime.fromisoformat(last)
+                if timestamp < last_timestamp:
+                    raise AccountError("订单 Bar 推进时间不能倒退")
+                if timestamp == last_timestamp:
+                    db.execute("COMMIT")
+                    return dict(order)
+            waited = int(order["bars_waited"]) + 1
+            db.execute("UPDATE paper_orders SET bars_waited=?,last_processed_bar_timestamp=? WHERE order_id=?",
+                       (waited, timestamp.isoformat(), order_id))
+            self._event(
+                db, order["account_id"], "ORDER_BAR_PROCESSED", order_id, 0, waited,
+                f"order-bar:{order_id}:{timestamp.isoformat()}",
+                {"bars_waited": waited, "max_wait_bars": order["max_wait_bars"]},
+            )
             db.execute("COMMIT")
         return self.get_order(order_id)
 
