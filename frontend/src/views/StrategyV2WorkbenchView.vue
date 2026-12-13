@@ -290,7 +290,8 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .workspace-panel { margin-top: 18px; padding: 20px; border: 1px solid var(--el-border-color); border-radius: 10px; background: var(--el-bg-color); }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .panel-heading h2 { margin: 0 0 6px; font-size: 18px; }
-.node-filters { display: grid; grid-template-columns: minmax(220px, 1fr) 180px auto; gap: 10px; margin: 14px 0; }\n.principle-grid, .operator-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.node-filters { display: grid; grid-template-columns: minmax(220px, 1fr) 180px auto; gap: 10px; margin: 14px 0; }
+.principle-grid, .operator-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
 .principle-grid article, .operator-group { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--el-border-color); border-radius: 8px; }
 .principle-grid strong, .operator-group h3 { margin: 0; font-size: 13px; }
 .principle-grid span { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
@@ -301,7 +302,8 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 @media (max-width: 760px) {
   .strategy-v2 { padding: 14px; }
   .workspace-header, .panel-heading { flex-direction: column; }
-  .principle-grid, .operator-groups { grid-template-columns: 1fr; }\n  .node-filters { grid-template-columns: 1fr; }
+  .principle-grid, .operator-groups { grid-template-columns: 1fr; }
+  .node-filters { grid-template-columns: 1fr; }
   .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }\n  .asset-save-fields { grid-template-columns: 1fr; }
 }
 </style>
