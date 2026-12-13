@@ -1,4 +1,10 @@
-from backend.strategy_v2.api.router import list_features, list_nodes, list_operators, validate_expression
+import pytest
+from fastapi import HTTPException
+
+from backend.strategy_v2.api.router import (
+    list_features, list_nodes, list_operators, validate_expression,
+    start_strategy_backtest,
+)
 
 
 def test_node_catalog_api_returns_versioned_builtin_nodes() -> None:
@@ -48,3 +54,17 @@ def test_node_catalog_filters_by_output_type_and_timeframe() -> None:
     assert response["nodes"]
     assert all(item["output_type"] == "boolean" for item in response["nodes"])
     assert all("15m" in item["required_timeframes"] for item in response["nodes"])
+
+
+def test_backtest_start_api_rejects_client_supplied_market_contexts() -> None:
+    payload = {
+        "snapshot_id": "snapshot-1", "code": "123001", "timeframe": "5m",
+        "start": "2026-04-01T10:00:00+08:00",
+        "end": "2026-04-01T11:00:00+08:00",
+        "account_name": "api-test", "starting_cash": 100000,
+        "contexts": [{"symbol": "123001", "features": {"macd_hist": 999}}],
+    }
+    with pytest.raises(HTTPException) as raised:
+        start_strategy_backtest(payload)
+    assert raised.value.status_code == 422
+    assert raised.value.detail["code"] == "CLIENT_MARKET_DATA_FORBIDDEN"
