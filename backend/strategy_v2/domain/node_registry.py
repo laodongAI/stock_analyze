@@ -40,6 +40,7 @@ class NodeDefinition:
     description: str = ""
     required_timeframes: tuple[str, ...] = ()
     required_features: tuple[str, ...] = ()
+    feature_input_types: Mapping[str, str] = field(default_factory=dict)
     warmup_bars: int = 0
 
     def validate_params(self, params: Mapping[str, Any]) -> None:
@@ -86,6 +87,10 @@ class NodeDefinition:
             raise ValueError("节点版本必须大于0")
         if not self.title.strip():
             raise ValueError("节点标题不能为空")
+        if self.output_type not in {"boolean", "number", "integer", "string", "array", "object"}:
+            raise ValueError(f"不支持的节点输出类型: {self.output_type}")
+        if not isinstance(self.parameter_schema, Mapping):
+            raise ValueError("parameter_schema必须是对象")
         if self.warmup_bars < 0:
             raise ValueError("warmup_bars不能小于0")
 
