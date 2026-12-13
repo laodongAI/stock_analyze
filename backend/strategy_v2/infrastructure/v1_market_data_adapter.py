@@ -5,6 +5,7 @@ create/migrate tables). It opens the V1 database in SQLite read-only mode.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -80,10 +81,15 @@ class V1SQLiteMarketDataAdapter:
         start_local = self._aware(start) if start is not None else None
         limit = max(1, min(int(limit), 20000))
         if timeframe in {"1d", "daily"}:
-            with self._connect() as db:
-                rows = db.execute("""SELECT date,open,high,low,close,volume
-                    FROM daily_bar WHERE asset=? AND code=? ORDER BY date DESC LIMIT ?""",
-                    (asset, str(code), limit)).fetchall()
+            clauses = ["asset=?", "code=?", "date<=?"]
+            params: list = [asset, str(code), as_of_local.date().isoformat()]
+            if start_local is not None:
+                clauses.append("date>=?")
+                params.append(start_local.date().isoformat())
+            params.append(limit)
+            with closing(self._connect()) as db:
+                rows = db.execute("SELECT date,open,high,low,close,volume FROM daily_bar WHERE "
+                    + " AND ".join(clauses) + " ORDER BY date DESC LIMIT ?", tuple(params)).fetchall()
             raw = list(reversed(rows))
             bars = []
             for row in raw:
@@ -101,17 +107,23 @@ class V1SQLiteMarketDataAdapter:
             if timeframe not in _PERIODS:
                 raise ValueError(f"unsupported V1 timeframe: {timeframe}")
             period = _PERIODS[timeframe]
-            with self._connect() as db:
-                rows = db.execute("""SELECT dt,open,high,low,close,volume,
-                    volume_source,volume_unit,volume_mode,volume_period
-                    FROM minute_bar WHERE asset=? AND code=? AND period=?
-                    ORDER BY dt DESC LIMIT ?""",
-                    (asset, str(code), period, limit)).fetchall()
+            max_label = (as_of_local - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+            clauses = ["asset=?", "code=?", "period=?", "dt<=?"]
+            params = [asset, str(code), period, max_label]
+            if start_local is not None:
+                clauses.append("dt>=?")
+                params.append((start_local - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S"))
+            params.append(limit)
+            with closing(self._connect()) as db:
+                rows = db.execute("SELECT dt,open,high,low,close,volume,volume_source,volume_unit,volume_mode,volume_period "
+                    "FROM minute_bar WHERE " + " AND ".join(clauses) + " ORDER BY dt DESC LIMIT ?",
+                    tuple(params)).fetchall()
             raw = list(reversed(rows))
-            metadata = self._volume_metadata(raw, period)
+            metadata = {}
             minutes = int(period)
             bars = []
             revision_rows = []
+            included_rows = []
             for row in raw:
                 label = datetime.fromisoformat(str(row["dt"])).replace(tzinfo=EXCHANGE_TZ)
                 close_time = label + timedelta(minutes=minutes)
@@ -119,9 +131,11 @@ class V1SQLiteMarketDataAdapter:
                     continue
                 bars.append(Bar(close_time, float(row["open"]), float(row["high"]),
                                 float(row["low"]), float(row["close"]), float(row["volume"]), True))
+                included_rows.append(row)
                 revision_rows.append([row["dt"], row["open"], row["high"], row["low"], row["close"],
                     row["volume"], row["volume_source"], row["volume_unit"],
                     row["volume_mode"], row["volume_period"]])
+            metadata = self._volume_metadata(included_rows, period)
         if any(bars[i].timestamp >= bars[i + 1].timestamp for i in range(len(bars) - 1)):
             raise ValueError("V1 market bars contain duplicate or unordered timestamps")
         revision = sha256(json.dumps(revision_rows, sort_keys=True, separators=(",", ":"),
@@ -145,25 +159,10 @@ class V1SQLiteMarketDataAdapter:
                        limit: int = 5000) -> tuple[ExecutionBar, ...]:
         loaded = self.load(asset=asset, code=code, timeframe=timeframe,
                            as_of=as_of, start=start, limit=limit)
-        trusted = bool(loaded.volume_metadata)
-        with self._connect() as db:
-            if timeframe in {"1d", "daily"}:
-                rows = db.execute("""SELECT date,open,high,low,close,volume FROM daily_bar
-                    WHERE asset=? AND code=? ORDER BY date DESC LIMIT ?""",
-                    (asset, str(code), max(1, min(int(limit), 20000)))).fetchall()
-                row_by_time = {
-                    datetime.fromisoformat(str(row["date"])[:10]).replace(
-                        hour=15, tzinfo=EXCHANGE_TZ): row for row in rows
-                }
-                return tuple(ExecutionBar(
-                    bar.timestamp, bar.open, bar.high, bar.low, bar.close, bar.volume,
-                    bar.is_closed, False, None, None, False,
-                ) for bar in loaded.bars)
-            period = _PERIODS[timeframe]
-            rows = db.execute("""SELECT dt FROM minute_bar
-                WHERE asset=? AND code=? AND period=? ORDER BY dt DESC LIMIT ?""",
-                (asset, str(code), period, max(1, min(int(limit), 20000)))).fetchall()
+        trusted_volume = bool(loaded.volume_metadata)
+        # V1 minute_bar does not contain authoritative suspension or daily price-limit
+        # evidence. Keep these flags false until a verified status/limit adapter is wired.
         return tuple(ExecutionBar(
             bar.timestamp, bar.open, bar.high, bar.low, bar.close, bar.volume,
-            bar.is_closed, False, None, None, trusted,
+            bar.is_closed, False, None, None, trusted_volume, False, False,
         ) for bar in loaded.bars)
