@@ -221,7 +221,7 @@ class V1BacktestContextBuilder:
             "database": "configured V1 market database",
             "bond_code": str(bond_code),
             "stock_code": next(iter(stock_codes)),
-            "stock_mapping_source": next(iter(mapping_sources)),
+            "stock_mapping_source": (next(iter(mapping_sources)) if len(mapping_sources) == 1 else ",".join(sorted(mapping_sources))),
             "timeframe": timeframe,
             "start": start_local.isoformat(),
             "end": end_local.isoformat(),
