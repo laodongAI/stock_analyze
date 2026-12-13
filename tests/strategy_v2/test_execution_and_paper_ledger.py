@@ -171,8 +171,9 @@ def test_execution_skips_bar_that_opened_before_signal_timestamp() -> None:
     assert result.fills[0].source_bar_timestamp == _time(2)
 
 
-def test_unified_engine_expires_partial_remainder_and_releases_reservations(tmp_path) -> None:
-    repo = SQLitePaperAccountRepository(str(tmp_path / "engine.db"))
+def test_unified_engine_keeps_partial_order_across_bars_and_recovers_after_restart(tmp_path) -> None:
+    database = str(tmp_path / "engine.db")
+    repo = SQLitePaperAccountRepository(database)
     account = repo.create_account("engine", 100000)
 
     class BuyRuntime:
@@ -192,17 +193,57 @@ def test_unified_engine_expires_partial_remainder_and_releases_reservations(tmp_
     outcome = engine.process_bar(
         context, account_id=account["account_id"], future_bars=[_bar(1)],
         order_quantity=80, participation_rate=0.05, slippage_bps=0, fee_rate=0,
-        max_wait_bars=1,
+        max_wait_bars=2,
     )
     assert outcome.execution is not None
     assert outcome.execution.status is FillStatus.PARTIAL
     assert outcome.execution.filled_quantity == 50
-    assert outcome.order is not None and outcome.order["status"] == "expired"
+    assert outcome.order is not None and outcome.order["status"] == "partial"
     assert outcome.order["remaining_quantity"] == 30
-    state = repo.get_account(account["account_id"])
+    assert outcome.order["bars_waited"] == 1
+
+    # Simulate process restart: a new repository/engine instance reads the open
+    # order, remaining quantity, reservation and wait counter from SQLite.
+    recovered_repo = SQLitePaperAccountRepository(database)
+    assert recovered_repo.list_open_orders(account["account_id"])[0]["order_id"] == outcome.order["order_id"]
+    recovered_engine = UnifiedExecutionEngine(BuyRuntime(), NextBarExecutionModel(), recovered_repo)
+    progressed = recovered_engine.advance_pending_orders(
+        account_id=account["account_id"], completed_bar=_bar(2),
+    )
+    assert len(progressed) == 1
+    assert progressed[0]["execution"].status is FillStatus.FILLED
+    assert progressed[0]["order"]["status"] == "filled"
+    assert progressed[0]["order"]["remaining_quantity"] == 0
+
+    # Re-delivery of the same Bar after reconnect must not advance/fill twice.
+    assert recovered_engine.advance_pending_orders(
+        account_id=account["account_id"], completed_bar=_bar(2),
+    ) == []
+    state = recovered_repo.get_account(account["account_id"])
     assert state["frozen_cash"] == pytest.approx(0)
-    assert state["positions"][0]["quantity"] == 50
-    assert repo.reconcile_account(account["account_id"])["balanced"] is True
+    assert state["positions"][0]["quantity"] == 80
+    assert recovered_repo.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_pending_order_wait_counter_is_idempotent_and_persisted(tmp_path):
+    database = str(tmp_path / "pending.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("pending", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="pending-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=3,
+    )
+    first = repo.mark_order_bar_processed(order["order_id"], _time(1))
+    duplicate = repo.mark_order_bar_processed(order["order_id"], _time(1))
+    assert first["bars_waited"] == duplicate["bars_waited"] == 1
+    assert duplicate["last_processed_bar_timestamp"] == _time(1).isoformat()
+    with pytest.raises(AccountError, match="不能倒退"):
+        repo.mark_order_bar_processed(order["order_id"], _time(0) + timedelta(seconds=30))
+    recovered = SQLitePaperAccountRepository(database).list_open_orders(account["account_id"])
+    assert recovered[0]["max_wait_bars"] == 3
+    assert recovered[0]["bars_waited"] == 1
 
 
 def test_forced_risk_exit_order_binds_risk_strategy_version(tmp_path) -> None:
