@@ -92,7 +92,7 @@ jobs:
         with:
           name: frontend-diagnostics
           path: |
-            frontend-install.log
-            frontend-build.log
+            frontend/frontend-install.log
+            frontend/frontend-build.log
           if-no-files-found: warn
           retention-days: 14
