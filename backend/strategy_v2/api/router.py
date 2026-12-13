@@ -15,7 +15,9 @@ from backend.strategy_v2.infrastructure.suite_repository import (
 )
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
-from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestRunError, BacktestRunRepository
+from backend.strategy_v2.infrastructure.backtest_run_repository import (
+    BacktestRunConflict, BacktestRunError, BacktestRunRepository,
+)
 from backend.strategy_v2.infrastructure.paper_account_repository import (
     AccountError, SQLitePaperAccountRepository,
 )
@@ -449,6 +451,10 @@ def start_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, An
             fee_rate=payload.get("fee_rate", 0.0005),
         )
         return {"ok": True, **result}
+    except BacktestRunConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except AccountError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except (ValueError, TypeError, SuiteRepositoryError, FileNotFoundError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
