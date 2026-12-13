@@ -252,11 +252,11 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - Vue 3 V2 工作台和基础表达式编辑器。
 
 当前阻断：
-- PR #18 在提交 `876292b` 时的 push 与 pull_request CI 均失败；jobs 的 steps 为空、日志下载为 BlobNotFound、artifacts 为空，无法定位根因。之后新增 V1 回测数据预检服务和前端预检面板，最新 push CI run `49113106022` 仍显示前后端 job failure；steps 为空、日志为 BlobNotFound、artifacts 为空，不能判断失败原因。
+- PR #18 在提交 `876292b` 时的 push 与 pull_request CI 均失败；jobs 的 steps 为空、日志下载为 BlobNotFound、artifacts 为空，无法定位根因。之后新增 V1 回测数据预检服务和前端预检面板，最新可读取 CI run `49114916842` 的前后端 job 均 failure；steps 为空、日志为 BlobNotFound、artifacts 为空，不能判断失败原因。
 - 没有 Windows 全量 pytest、前端构建、浏览器和真实数据验收证据。
 - 指标服务、缓存和预热已有代码与测试，但尚未运行；V1 只读行情适配器已实现，分钟 Bar 成交量可验证，停牌状态和涨跌停证据尚未接通，执行引擎会 fail-closed。
 - 套装版本、风险预审、审批、快照、决策运行时、下一 Bar 成交模型、模拟账户账本和 OOS 回测报告基础代码已提交；新增版本差异/依赖图 API 与前端查看器、套装审批/快照 UI；尚无真实 V1 数据驱动的端到端运行证据。
-- 新增只读 `GET /api/v2/strategy/backtests/data-preflight` 和 `V1BacktestDataPreflight`，按标的/周期/时间窗检查 V1 表结构与粗粒度覆盖；runs 工作台新增预检表单、表结构/覆盖展示和阻断原因展示。不修改 `store.db`、不回填当前状态；新增缺表/无覆盖/时区/只读测试，尚未取得可读 CI/Windows 执行证据。该预检是必要条件而非充分条件，不能替代逐 Bar、正股映射、复权口径和成交约束验证。
+- 新增只读 `GET /api/v2/strategy/backtests/data-preflight` 和 `V1BacktestDataPreflight`，按标的/周期/时间窗检查 V1 表结构与粗粒度覆盖；runs 工作台提供预检表单和阻断原因展示。近期进一步修复回测窗口起止时刻的闭合 Bar 计数、回测开始时点之前的历史档案/事件检查、日线不依赖分钟线表，并增加正股映射唯一性和对应周期正股 K 线覆盖检查。所有检查只读，不修改 `store.db`、不回填当前状态；仍不是逐 Bar 执行约束验收。新增测试未取得 CI/Windows 实际通过证据。
 - 当前工作台的 runs/reviews 两个标签仍显示建设中占位，不可误认为 F4/F5 已有可用运行和复盘 UI；回测 Runner 尚未接入可由真实 V1 历史数据驱动的 API。V1 预检接口已提供，但尚未取得真实数据库的预检响应。
 
 下一批执行顺序：
