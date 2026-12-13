@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from backend.strategy_v2.application.backtest_run_service import BacktestRunService
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
@@ -232,3 +234,24 @@ def test_research_backtest_report_can_feed_suite_risk_review(tmp_path):
         suite_snapshot["suite_id"], 1, backtest_report_id=result["report"]["report_id"],
     )
     assert reviewed["status"] == "passed"
+
+
+def test_service_rejects_user_declared_oos_before_suite_freeze(tmp_path):
+    path = str(tmp_path / "premature-oos.db")
+    snapshot = _approved_snapshot(path)
+    preflight = FakePreflight(True)
+    builder = FakeBuilder()
+    service = BacktestRunService(
+        path, str(tmp_path / "store.db"), preflight=preflight, context_builder=builder,
+    )
+    start = datetime(2026, 2, 1, 10, 0, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="晚于不可变套装版本冻结时间"):
+        service.run(
+            run_id="premature-oos-run", snapshot_id=snapshot["snapshot_id"],
+            code="123001", timeframe="5m", start=start,
+            end=start + timedelta(minutes=5), account_name="premature-oos",
+            starting_cash=100000, window_type="out_of_sample",
+            out_of_sample_start=start,
+        )
+    assert preflight.calls == 0
+    assert builder.calls == 0
