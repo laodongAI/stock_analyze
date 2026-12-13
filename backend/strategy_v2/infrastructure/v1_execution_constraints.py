@@ -90,7 +90,7 @@ class V1ExecutionConstraintProvider:
             if not isinstance(profile, Mapping):
                 profile = {}
             listing_date = str(profile.get("listing_date") or profile.get("list_date") or "")[:10]
-            issue_price = profile.get("issue_price") or profile.get("issuePrice") or 100.0
+            issue_price = profile.get("issue_price") or profile.get("issuePrice")
             if local.date().isoformat() < _RULE_EFFECTIVE_DATE or not listing_date:
                 return ExecutionConstraints(False, True, None, None, False,
                                             "规则生效日期或上市日期不可验证")
@@ -110,7 +110,8 @@ class V1ExecutionConstraintProvider:
                         (str(code), local.isoformat(), local.date().isoformat(),
                          local.date().isoformat())).fetchone()
                 except sqlite3.OperationalError:
-                    ex_event = None
+                    return ExecutionConstraints(False, True, None, None, False,
+                                                "缺少付息/除息事件历史，无法确认价格参考价")
                 if ex_event:
                     return ExecutionConstraints(False, True, None, None, False,
                                                 "除息/付息日缺少交易所除息参考价")
