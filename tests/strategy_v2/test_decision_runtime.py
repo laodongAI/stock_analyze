@@ -166,3 +166,20 @@ def test_runtime_allows_exit_when_selection_or_opening_risk_state_is_unavailable
     result = runtime.evaluate(context)
     assert result.signal is SignalType.SELL
     assert result.reason_code == "SELL_RULE_MATCH"
+
+
+def test_research_snapshot_is_historical_backtest_only(tmp_path):
+    strategies, suites, approved = _approved_snapshot(tmp_path)
+    research = suites.create_research_snapshot(approved["suite_id"], approved["suite_version"])
+    runtime = StrategyRuntime(strategies, suites)
+    paper_context = _context(research)
+    blocked = runtime.evaluate(paper_context)
+    assert blocked.signal is SignalType.BLOCKED
+    assert blocked.reason_code == "RESEARCH_SNAPSHOT_NOT_EXECUTABLE"
+
+    backtest_context = DecisionContext(**{
+        **{field: getattr(paper_context, field) for field in paper_context.__dataclass_fields__},
+        "execution_mode": "backtest",
+    })
+    allowed = runtime.evaluate(backtest_context)
+    assert allowed.signal is SignalType.BUY
