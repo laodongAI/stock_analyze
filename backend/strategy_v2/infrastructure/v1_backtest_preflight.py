@@ -15,7 +15,10 @@ from zoneinfo import ZoneInfo
 EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
 
 _REQUIRED_COLUMNS = {
-    "minute_bar": {"asset", "code", "period", "dt", "open", "high", "low", "close", "volume", "volume_source", "volume_unit", "volume_mode", "volume_period"},
+    "minute_bar": {
+        "asset", "code", "period", "dt", "open", "high", "low", "close", "volume",
+        "volume_source", "volume_unit", "volume_mode", "volume_period",
+    },
     "daily_bar": {"asset", "code", "date", "open", "high", "low", "close", "volume"},
     "bond_profile_history": {"id", "code", "observed_at", "profile_json", "fingerprint"},
     "bond_profile_event_history": {
