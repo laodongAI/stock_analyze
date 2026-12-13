@@ -126,3 +126,23 @@ def test_stock_bond_relative_strength_uses_only_aligned_closed_bars() -> None:
     expected = (bond[-1].close / bond[-2].close - 1.0) - (stock[-1].close / stock[-2].close - 1.0)
     assert snapshot.values["stock_bond_relative_strength"].value == pytest.approx(expected)
     assert len(snapshot.history["stock_bond_relative_strength"]) == len(bond)
+
+
+def test_volume_ratio_requires_matching_source_unit_mode_and_period() -> None:
+    bars = _sample(40)
+    base = _request(bars)
+    trusted = IndicatorRequest(
+        base.symbol, base.market, base.timeframe, base.bars, base.as_of,
+        base.source, base.source_revision, base.price_basis,
+        volume_metadata={"source": "eastmoney_push2his", "unit": "手",
+                         "mode": "per_bar", "period": "5"},
+    )
+    snapshot = IndicatorService().calculate(trusted)
+    assert snapshot.values["volume_ratio"].valid
+    invalid_metadata = IndicatorRequest(
+        base.symbol, base.market, base.timeframe, base.bars, base.as_of,
+        base.source, base.source_revision, base.price_basis,
+        volume_metadata={"source": "unknown", "unit": "手", "mode": "per_bar", "period": "5"},
+    )
+    invalid = IndicatorService().calculate(invalid_metadata)
+    assert not invalid.values["volume_ratio"].valid
