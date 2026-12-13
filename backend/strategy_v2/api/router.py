@@ -13,6 +13,9 @@ from backend.strategy_v2.infrastructure.suite_repository import (
 )
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
+from backend.strategy_v2.infrastructure.paper_account_repository import (
+    AccountError, SQLitePaperAccountRepository,
+)
 bp=APIRouter(prefix="/api/v2/strategy",tags=["strategy-v2"])
 _OPERATORS=(
  {"value":"AND","label":"并且 AND","min_args":2,"max_args":16,"group":"logic"},
@@ -302,3 +305,33 @@ def get_strategy_backtest_report(report_id: str) -> dict[str, Any]:
     if report is None:
         raise HTTPException(404, "回测报告不存在")
     return {"ok": True, "report": report}
+
+
+def _paper_accounts() -> SQLitePaperAccountRepository:
+    return SQLitePaperAccountRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+
+
+@bp.post("/paper/accounts", status_code=201)
+def create_paper_account(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        account = _paper_accounts().create_account(
+            str(payload.get("name", "")), payload.get("starting_cash", 0))
+        return {"ok": True, "account": account}
+    except (ValueError, AccountError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.get("/paper/accounts/{account_id}")
+def get_paper_account(account_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "account": _paper_accounts().get_account(account_id)}
+    except AccountError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.get("/paper/accounts/{account_id}/reconciliation")
+def reconcile_paper_account(account_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "reconciliation": _paper_accounts().reconcile_account(account_id)}
+    except AccountError as exc:
+        raise HTTPException(404, str(exc)) from exc
