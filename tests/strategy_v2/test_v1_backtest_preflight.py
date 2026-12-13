@@ -55,8 +55,8 @@ def test_preflight_is_not_ready_when_requested_symbol_has_no_bar_coverage(tmp_pa
             open REAL, high REAL, low REAL, close REAL, volume REAL,\n            volume_source TEXT, volume_unit TEXT, volume_mode TEXT, volume_period TEXT);
         CREATE TABLE daily_bar(asset TEXT, code TEXT, date TEXT,
             open REAL, high REAL, low REAL, close REAL, volume REAL);
-        CREATE TABLE bond_profile_history(code TEXT, observed_at TEXT, profile_json TEXT, fingerprint TEXT);
-        CREATE TABLE bond_profile_event_history(code TEXT, event_type TEXT, event_status TEXT,
+        CREATE TABLE bond_profile_history(id INTEGER PRIMARY KEY, code TEXT, observed_at TEXT, profile_json TEXT, fingerprint TEXT);
+        CREATE TABLE bond_profile_event_history(id INTEGER PRIMARY KEY, code TEXT, event_type TEXT, event_status TEXT,
             announced_date TEXT, effective_date TEXT, last_trade_date TEXT, redemption_date TEXT,
             observed_at TEXT, source TEXT, raw_json TEXT);
         CREATE TABLE market_tick(code TEXT, ts TEXT, price REAL, amount REAL, premium REAL,
