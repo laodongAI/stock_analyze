@@ -91,7 +91,7 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
         if i < 99:
             next_time = timestamp + timedelta(minutes=5)
             future[timestamp] = [ExecutionBar(next_time, 100 + (2 if i >= 50 else 0),
-                102, 99, 100, 1000, volume_trusted=True, status_trusted=True, limits_trusted=True)]
+                102, 99, 100, 1000, volume_trusted=True, status_trusted=True, limits_trusted=True, limit_up=120, limit_down=80)]
     runner = BacktestRunner(suites, accounts, reports, StrategyRuntime(strategies, suites))
     result = runner.run(
         run_id="backtest-1", snapshot_id=snapshot["snapshot_id"], account_name="oos-test",
