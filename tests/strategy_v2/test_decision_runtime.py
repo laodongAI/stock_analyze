@@ -25,6 +25,7 @@ def _approved_snapshot(tmp_path):
     path = str(tmp_path / "strategy-v2.db")
     strategies = SQLiteStrategyRepository(path)
     suites = SQLiteSuiteRepository(path)
+    suites._now = lambda: "2026-03-01T00:00:00+00:00"
     checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
     expressions = {
         "selection": _expr_feature("bond_rating", "EQ", "AA"),
@@ -56,6 +57,9 @@ def _approved_snapshot(tmp_path):
     loader = lambda report_id: {
         "report_id": report_id, "status": "passed", "suite_hash": suite["content_hash"],
         "out_of_sample": True, "sample_count": 120, "report_hash": "a" * 64,
+        "suite_version_created_at": suites.get_version(suite["suite_id"], 1)["created_at"],
+        "out_of_sample_start": "2026-04-01T00:00:00+00:00",
+        "window_start": "2026-04-01T00:00:00+00:00", "window_type": "out_of_sample",
         "metrics": {"ledger_balanced": True, "max_drawdown_pct": 2, "max_trade_loss_pct": 1},
         "execution_model": {"fill_rule": "next_executable_bar_only"},
     }
