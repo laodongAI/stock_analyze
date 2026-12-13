@@ -345,7 +345,11 @@ async function loadPersistedBacktestRun(): Promise<void> {
   backtestLookupLoading.value = true;
   try {
     const run = await fetchStrategyBacktestRun(runId);
-    backtestRunEvents.value = await fetchStrategyBacktestRunEvents(runId);
+    try {
+      backtestRunEvents.value = await fetchStrategyBacktestRunEvents(runId);
+    } catch {
+      backtestRunEvents.value = [];
+    }
     if (run.report_id) {
       const report = await fetchStrategyBacktestReport(run.report_id);
       backtestRunResult.value = {
@@ -407,7 +411,11 @@ async function startHistoricalBacktest(): Promise<void> {
     });
     backtestRunResult.value = result;
     backtestLookupRunId.value = result.run.run_id;
-    backtestRunEvents.value = await fetchStrategyBacktestRunEvents(result.run.run_id);
+    try {
+      backtestRunEvents.value = await fetchStrategyBacktestRunEvents(result.run.run_id);
+    } catch {
+      backtestRunEvents.value = [];
+    }
     if (result.status === "passed") ElMessage.success("历史回测完成，服务端报告已保存");
     else if (result.status === "blocked") ElMessage.warning("回测已被数据或风险门禁阻断，运行记录已保存");
     else ElMessage.error("回测上下文构建失败，失败运行记录已保存");
