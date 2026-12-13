@@ -56,6 +56,8 @@ class BacktestRunner:
         if any(context.run_id != run_id or context.snapshot_id != snapshot_id for context in contexts):
             raise ValueError("all contexts must bind to the same run_id and suite snapshot")
         ordered = tuple(sorted(contexts, key=lambda item: (item.bar_timestamp, item.symbol)))
+        if len({item.symbol for item in ordered}) != 1:
+            raise ValueError("当前历史 Runner 仅支持单一可转债标的；多标的组合账本尚未验收")
         seen: set[tuple[str, datetime]] = set()
         for context in ordered:
             key = (context.symbol, context.bar_timestamp)
@@ -115,21 +117,28 @@ class BacktestRunner:
                 raise
             self.runs.transition(run_id, "running", account_id=account["account_id"])
             last_prices: dict[str, float] = {}
+            last_price_timestamps: dict[str, datetime] = {}
+            latest_context_timestamps: dict[str, datetime] = {}
             equity_curve: list[float] = []
             decisions: list[Mapping] = []
             peak = float(starting_cash)
             max_drawdown = 0.0
             for context in ordered:
                 price = context.features.get("bond_price")
+                current_bar_mark: float | None = None
+                latest_context_timestamps[context.symbol] = context.bar_timestamp
                 if isinstance(price, (int, float)) and not isinstance(price, bool) and math.isfinite(float(price)) and price > 0:
-                    last_prices[context.symbol] = float(price)
+                    current_bar_mark = float(price)
+                    last_prices[context.symbol] = current_bar_mark
+                    last_price_timestamps[context.symbol] = context.bar_timestamp
                 account_state = self.accounts.get_account(account["account_id"])
                 current_position = next((item for item in account_state["positions"]
                                          if item["symbol"] == context.symbol), None)
                 position_quantity = 0 if current_position is None else int(current_position["quantity"])
                 missing_position_marks = [
                     item["symbol"] for item in account_state["positions"]
-                    if item["symbol"] not in last_prices
+                    if (item["symbol"] not in last_prices
+                        or last_price_timestamps.get(item["symbol"]) != context.bar_timestamp)
                 ]
                 market_value_before = sum(
                     item["quantity"] * last_prices.get(item["symbol"], 0.0)
@@ -140,7 +149,7 @@ class BacktestRunner:
                 # Derive exposure, drawdown, and stop-loss risk from the evolving paper
                 # ledger and the current as-of close. A missing mark stays UNKNOWN.
                 risk_state = dict(context.risk_state)
-                current_mark = last_prices.get(context.symbol)
+                current_mark = current_bar_mark
                 if equity_before > 0 and not missing_position_marks and current_mark is not None:
                     current_value = position_quantity * current_mark
                     risk_state["single_bond_position_pct"] = current_value / equity_before * 100.0
@@ -228,8 +237,12 @@ class BacktestRunner:
             fills = self.accounts.list_account_fills(account["account_id"])
             fees = sum(float(fill["fee"]) for fill in fills)
             max_trade_loss = self._max_realized_trade_loss(fills, last_prices)
-            missing_marks = [position["symbol"] for position in final_account["positions"]
-                             if position["symbol"] not in last_prices]
+            missing_marks = [
+                position["symbol"] for position in final_account["positions"]
+                if (position["symbol"] not in last_prices
+                    or last_price_timestamps.get(position["symbol"])
+                    != latest_context_timestamps.get(position["symbol"]))
+            ]
             final_market_value = sum(
                 position["quantity"] * last_prices.get(position["symbol"], 0.0)
                 for position in final_account["positions"]
