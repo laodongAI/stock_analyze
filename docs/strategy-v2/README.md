@@ -45,10 +45,12 @@
 
 - 已建立 V1 远程归档分支和 V2 独立开发分支。
 - 已完成远程 main 静态审计和 V2 代码分层规范。
-- 已在 backend/strategy_v2 建立节点注册、参数校验、AST 解释器和只读 FastAPI 节点目录 API。
+- 已在 backend/strategy_v2 建立版本化节点注册、参数校验、三值逻辑 AST 解释器和静态类型校验器；支持闭合 AST 字段、节点/版本引用、参数 schema、特征白名单、运算符元数与类型兼容检查。
+- 已建立独立 SQLite 策略资产/不可变版本仓储：版本追加、父版本链、依赖快照、SHA-256 内容哈希及防修改/删除触发器；默认使用 data_cache/strategy_v2.db，不写 V1 store.db。
+- 已提供特征目录、表达式校验、策略资产创建、版本追加和历史读取 API；策略根表达式必须返回 boolean。
 - 已在 frontend/src/modules/strategy-v2 建立类型化 API、节点目录页面和交互式 AND/OR/NOT 节点构建器。
 - 已创建 Draft PR #18，尚未合并。
-- GitHub Actions 在当前连接下显示后端和前端检查均 failure，job steps/logs 未能读取；不得视为通过，也暂不能归因于代码或 runner。需在可访问的 Actions 页面/本地环境复核。
+- 最近一次 GitHub Actions run（49094971868）中 Backend tests 与 Frontend typecheck/build 均 failure；连接器返回的 jobs 没有 logs_url/steps，根因仍未确定。不得视为通过，也不能推断为 runner 或代码问题。
 - Windows 本地工作区备份、SQLite 一致性备份、完整 pytest、pnpm build、浏览器验收和真实行情验证尚未完成。
 
 V2 当前仅为第一阶段基础切片，不代表完整策略构建、套装、回测、模拟或复盘闭环已经交付。
