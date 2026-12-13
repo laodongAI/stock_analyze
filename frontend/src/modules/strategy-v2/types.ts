@@ -13,6 +13,14 @@ export interface StrategyNodeSummary {
   outputType: "boolean" | "number" | "string" | "object";
   requiredTimeframes: string[];
   warmupBars: number;
+  parameterSchema?: { type?: string; properties?: Record<string, { type?: string; default?: unknown; minimum?: number; maximum?: number; enum?: unknown[] }> };
+  inputUnits?: Record<string, string>;
+  outputUnit?: string;
+  qualityRequirements?: string[];
+  formula?: string;
+  tags?: string[];
+  status?: "draft" | "published" | "deprecated";
+  testStatus?: "not_run" | "passed" | "failed";
 }
 
 export interface LiteralExpression {
