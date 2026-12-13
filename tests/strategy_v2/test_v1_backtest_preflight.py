@@ -85,6 +85,7 @@ def test_daily_preflight_does_not_require_intraday_table(tmp_path):
         CREATE TABLE market_tick(ts TEXT, code TEXT, price REAL, amount REAL, premium REAL, stock_code TEXT,
             stock_price REAL, stock_chg REAL, trading_status TEXT, market_phase TEXT, best_bid REAL, best_ask REAL);
         INSERT INTO daily_bar VALUES('bond','123001','2026-03-01',100,101,99,100,1000);
+        INSERT INTO daily_bar VALUES('stock','123000','2026-03-01',10,11,9,10.5,10000);
         INSERT INTO bond_profile_history VALUES(1,'123001','2026-02-28 15:00:00','{}','profile-v1');
         INSERT INTO bond_profile_event_history VALUES(1,'123001','redemption','未触发',NULL,NULL,NULL,NULL,
             '2026-02-28 15:00:00','test','{}');
