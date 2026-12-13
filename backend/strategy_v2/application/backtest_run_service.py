@@ -135,6 +135,7 @@ class BacktestRunService:
             "participation_rate": participation_rate, "slippage_bps": slippage_bps,
             "fee_rate": fee_rate, "preflight_ready": bool(preflight.get("ready")),
             "preflight_blockers": preflight.get("blockers", []),
+            "preflight_summary": preflight,
         }
         if not preflight.get("ready"):
             self.runs.create_run(
@@ -192,7 +193,7 @@ class BacktestRunService:
                 window_type=window_type, out_of_sample_start=out_of_sample_start,
                 participation_rate=participation_rate, slippage_bps=slippage_bps,
                 fee_rate=fee_rate, run_already_created=True,
-                data_provenance=built.provenance,
+                data_provenance={**dict(built.provenance), "preflight": preflight},
             )
         except Exception as exc:
             current = self.runs.get_run(run_id)
