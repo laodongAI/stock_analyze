@@ -102,6 +102,11 @@ class IndicatorService:
             IndicatorSpec("atr", "SMA(TR,period), min_periods=1 (V1 compatible)", (("period", self.atr_period),), self.atr_period, "price"),
             IndicatorSpec("volume_ratio", "volume / SMA(volume,period)", (("period", self.volume_period),), self.volume_period, "ratio"),
             IndicatorSpec("change_pct", "close / previous_close - 1", (), 2, "ratio"),
+            IndicatorSpec("ma5", "SMA(close,5)", (("period", 5),), 5, "price"),
+            IndicatorSpec("ma10", "SMA(close,10)", (("period", 10),), 10, "price"),
+            IndicatorSpec("ma20", "SMA(close,20)", (("period", 20),), 20, "price"),
+            IndicatorSpec("ema12", "EMA(close,12)", (("period", 12),), 12, "price"),
+            IndicatorSpec("ema26", "EMA(close,26)", (("period", 26),), 26, "price"),
         )
 
     def calculate(self, request: IndicatorRequest, *, stock_bars: tuple[Bar, ...] | None = None) -> IndicatorSnapshot:
@@ -148,7 +153,6 @@ class IndicatorService:
             low_n = min(lows[max(0, i - self.kdj_period + 1):i + 1])
             high_n = max(highs[max(0, i - self.kdj_period + 1):i + 1])
             rsv.append((close - low_n) / (high_n - low_n) * 100.0 if high_n != low_n else 50.0)
-        k_values = _ema(tuple(rsv), 5) if False else ()
         # V1 K/D smoothing uses EMA(alpha=1/3), equivalent to span=5.
         k_values = _ema(tuple(rsv), 5)
         d_values = _ema(k_values, 5)
@@ -169,6 +173,11 @@ class IndicatorService:
         volume_ratio = tuple((v / m if m > 0 else math.nan) for v, m in zip(volumes, volume_mean))
         change_pct = tuple(math.nan if i == 0 or closes[i - 1] == 0 else closes[i] / closes[i - 1] - 1.0
                            for i in range(len(closes)))
+        def sma(series: tuple[float, ...], period: int) -> tuple[float, ...]:
+            return tuple(sum(series[max(0, i - period + 1):i + 1]) /
+                         len(series[max(0, i - period + 1):i + 1]) for i in range(len(series)))
+        ma5, ma10, ma20 = sma(closes, 5), sma(closes, 10), sma(closes, 20)
+        ema12, ema26 = _ema(closes, 12), _ema(closes, 26)
 
         values: dict[str, IndicatorValue] = {}
         latest = len(bars) - 1
@@ -184,7 +193,9 @@ class IndicatorService:
             ("kdj_k", k_values, "index"), ("kdj_d", d_values, "index"), ("kdj_j", j_values, "index"),
             ("rsi", rsi_values, "index"), ("atr", atr_values, "price"),
             ("volume_sma", volume_mean, "volume"), ("volume_ratio", volume_ratio, "ratio"),
-            ("change_pct", change_pct, "ratio"),
+            ("change_pct", change_pct, "ratio"), ("ma5", ma5, "price"),
+            ("ma10", ma10, "price"), ("ma20", ma20, "price"),
+            ("ema12", ema12, "price"), ("ema26", ema26, "price"),
         ):
             put(key, series, unit)
 
@@ -202,7 +213,8 @@ class IndicatorService:
                 relative, "ratio", relative is not None and _finite(relative),
                 None if relative is not None and _finite(relative) else "INSUFFICIENT_ALIGNED_STOCK_BARS")
 
+        from types import MappingProxyType
         return IndicatorSnapshot(request.symbol, request.market, request.timeframe,
             request.as_of, bars[-1].timestamp, request.source, request.source_revision,
             request.price_basis, "valid" if valid else "warmup", valid, len(bars),
-            values, IMPLEMENTATION_VERSION)
+            MappingProxyType(values), IMPLEMENTATION_VERSION)
