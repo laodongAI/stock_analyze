@@ -63,16 +63,19 @@
 - 三值逻辑 TRUE/FALSE/UNKNOWN；缺失特征返回 UNKNOWN。
 - 表达式最大深度/节点数限制；不执行用户代码。
 - 初始内置特征节点：MACD histogram、KDJ-J、volume ratio、stock/bond relative strength。
-- FastAPI 只读节点目录和运算符目录 API。
+- FastAPI 节点、特征、运算符目录 API；表达式静态校验 API。
+- 策略资产创建、版本追加、资产/版本历史读取 API。
+- SQLite append-only 策略版本表，含父版本、依赖快照、SHA-256 内容哈希和防 UPDATE/DELETE 触发器。
 - 独立 Vue 3 V2 工作台路由、菜单入口、节点目录表格和类型化 API client。
 - V2 独立单元测试。
 
 尚未实现：
 - 指标计算本身的统一服务和历史数据预热。
-- AST 完整静态类型推导、表达式编辑器画布和持久化。
-- 策略资产/不可变版本 API、策略套装和审批。
+- 完整指标计算服务与统一 point-in-time feature provider；当前静态特征目录仍需和真实指标服务逐项对齐。
+- 表达式编辑器的通用节点参数 schema 动态表单和可视化 AST 编辑体验。
+- 策略套装、精确绑定四类策略版本、审批和发布生命周期。
 - 统一回测/模拟 runtime、订单账本和复盘。
-- Windows 本地测试、浏览器交互验收和真实数据验证。
+- Windows 本地测试、浏览器交互验收和真实数据验证；当前 GitHub Actions 后端/前端 job 仍显示 failure，尚未取得日志根因。
 
 ## 6. 质量门禁
 
