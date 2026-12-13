@@ -37,6 +37,7 @@ class ExecutionBar:
     limits_trusted: bool = False
     volume_unit: str = "张"
     volume_multiplier: int = 1
+    bar_open_timestamp: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +95,11 @@ class NextBarExecutionModel:
             raise ValueError("slippage/fee/max_wait_bars invalid")
         ordered = tuple(bars)
         if any(bar.timestamp.tzinfo is None for bar in ordered):
-            raise ValueError("execution bar timestamps must be timezone-aware")
+            raise ValueError("execution bar close timestamps must be timezone-aware")
+        if any(bar.bar_open_timestamp is not None and
+               (bar.bar_open_timestamp.tzinfo is None or bar.bar_open_timestamp > bar.timestamp)
+               for bar in ordered):
+            raise ValueError("execution bar open timestamp must be aware and no later than close")
         if any(ordered[i].timestamp >= ordered[i + 1].timestamp for i in range(len(ordered) - 1)):
             raise ValueError("execution bars must be strictly time ordered")
         eligible = [bar for bar in ordered
@@ -130,9 +135,9 @@ class NextBarExecutionModel:
                     or bar.limit_up < bar.limit_down
                     or not bar.limit_down <= bar.open <= bar.limit_up):
                 continue
-            if request.side is OrderSide.BUY and bar.open >= bar.limit_up:
+            if request.side is OrderSide.BUY and bar.close >= bar.limit_up:
                 continue
-            if request.side is OrderSide.SELL and bar.open <= bar.limit_down:
+            if request.side is OrderSide.SELL and bar.close <= bar.limit_down:
                 continue
             capacity = int(bar.volume * bar.volume_multiplier * request.participation_rate) // request.lot_size * request.lot_size
             quantity = min(remaining, capacity)
@@ -140,7 +145,9 @@ class NextBarExecutionModel:
             if quantity <= 0:
                 continue
             slip = request.slippage_bps / 10000.0
-            price = bar.open * (1.0 + slip if request.side is OrderSide.BUY else 1.0 - slip)
+            # The next Bar is fully observed before this close-proxy fill is recorded;
+            # using its opening price together with its full volume would introduce look-ahead.
+            price = bar.close * (1.0 + slip if request.side is OrderSide.BUY else 1.0 - slip)
             if request.side is OrderSide.BUY and bar.limit_up is not None and price > bar.limit_up:
                 continue
             if request.side is OrderSide.SELL and bar.limit_down is not None and price < bar.limit_down:
