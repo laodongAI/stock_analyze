@@ -53,6 +53,7 @@ def _threshold_node(
         description=f"对已完成K线特征 {feature_key} 执行 {comparison} 比较。",
         required_timeframes=timeframes,
         required_features=(feature_key,),
+        feature_input_types={feature_key: "number"},
     )
 
 
