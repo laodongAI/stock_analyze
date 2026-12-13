@@ -385,3 +385,24 @@ def test_recovery_expires_order_when_wait_limit_was_committed_before_restart(tmp
     state = recovered.get_account(account["account_id"])
     assert state["frozen_cash"] == pytest.approx(0)
     assert recovered.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_pending_order_does_not_advance_on_unclosed_bar(tmp_path):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "unclosed.db"))
+    account = repo.create_account("unclosed", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="unclosed-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=2,
+    )
+    class UnusedRuntime:
+        def evaluate(self, context):
+            raise AssertionError("pending order advancement must not evaluate a signal")
+    engine = UnifiedExecutionEngine(UnusedRuntime(), NextBarExecutionModel(), repo)
+    with pytest.raises(ValueError, match="completed Bar"):
+        engine.advance_pending_orders(
+            account_id=account["account_id"], symbol="123001",
+            completed_bar=replace(_bar(1), is_closed=False),
+        )
+    assert repo.get_order(order["order_id"])["bars_waited"] == 0
