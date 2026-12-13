@@ -80,6 +80,13 @@ class StrategyRuntime:
         metadata = context.features.get("__meta__", {})
         if not isinstance(metadata, Mapping) or metadata.get("closed_bar") is not True:
             return result(SignalType.BLOCKED, "FEATURE_PROVENANCE_MISSING", "特征快照未证明 Bar 已完成")
+        if (metadata.get("fresh") is not True or metadata.get("validity") != "valid"
+                or metadata.get("warmup_complete") is not True
+                or not metadata.get("source") or not metadata.get("source_revision")
+                or not metadata.get("price_basis")):
+            return result(SignalType.BLOCKED, "FEATURE_QUALITY_BLOCKED", "特征新鲜度、预热或数据来源质量未通过")
+        if metadata.get("timeframe") not in {None, context.timeframe}:
+            return result(SignalType.BLOCKED, "FEATURE_TIMEFRAME_MISMATCH", "特征周期与决策周期不一致")
         if metadata.get("bar_timestamp") != context.bar_timestamp.isoformat():
             return result(SignalType.BLOCKED, "FEATURE_BAR_MISMATCH", "特征时间戳与决策 Bar 不一致")
         if metadata.get("as_of") != context.as_of.isoformat():
@@ -106,13 +113,28 @@ class StrategyRuntime:
                               {"issues": [issue.code for issue in validation.issues]})
             versions[kind] = version
 
+        feature_validity = metadata.get("feature_validity", {})
+        if not isinstance(feature_validity, Mapping):
+            return result(SignalType.BLOCKED, "FEATURE_VALIDITY_MISSING", "缺少逐特征质量元数据", bindings)
+        required_features = {
+            key for kind in ("selection", "buy", "sell", "risk")
+            for key in versions[kind]["dependencies"].get("feature_dependencies", [])
+        }
+        invalid_features = sorted(key for key in required_features if feature_validity.get(key) is not True)
+        if invalid_features:
+            return result(SignalType.BLOCKED, "FEATURE_VALIDITY_BLOCKED",
+                          "策略依赖特征未通过质量校验: " + ", ".join(invalid_features), bindings)
         evaluation_context = EvaluationContext(
             features=context.features, as_of=context.as_of.isoformat(), timeframe=context.timeframe,
         )
-        evaluations = {
-            kind: self.evaluator.evaluate(versions[kind]["expression"], evaluation_context)
-            for kind in ("selection", "buy", "sell", "risk")
-        }
+        try:
+            evaluations = {
+                kind: self.evaluator.evaluate(versions[kind]["expression"], evaluation_context)
+                for kind in ("selection", "buy", "sell", "risk")
+            }
+        except Exception as exc:
+            return result(SignalType.BLOCKED, "EVALUATION_ERROR",
+                          f"策略表达式运行异常，已阻断执行: {type(exc).__name__}: {exc}", bindings)
         truth = {kind: item.truth for kind, item in evaluations.items()}
         evidence = {
             "truth": {kind: value.value for kind, value in truth.items()},
