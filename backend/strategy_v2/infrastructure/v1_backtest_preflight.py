@@ -1,0 +1,133 @@
+"""Read-only readiness diagnostics for point-in-time V1 backtest inputs.
+
+This is a diagnostic gate, not a backtest data adapter. It never creates tables,
+repairs history, or substitutes current-state values for missing historical data.
+"""
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+import sqlite3
+from typing import Any
+from zoneinfo import ZoneInfo
+
+EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
+
+_REQUIRED_COLUMNS = {
+    "minute_bar": {"asset", "code", "period", "dt", "open", "high", "low", "close", "volume"},
+    "daily_bar": {"asset", "code", "date", "open", "high", "low", "close", "volume"},
+    "bond_profile_history": {"code", "observed_at", "profile_json", "fingerprint"},
+    "bond_profile_event_history": {
+        "code", "event_type", "event_status", "announced_date", "effective_date",
+        "last_trade_date", "redemption_date", "observed_at", "source", "raw_json",
+    },
+    "market_tick": {
+        "code", "ts", "price", "amount", "premium", "stock_code", "stock_price",
+        "stock_chg", "trading_status", "market_phase", "best_bid", "best_ask",
+    },
+}
+
+
+class V1BacktestDataPreflight:
+    """Inspect V1 SQLite coverage without mutating the source database."""
+
+    def __init__(self, database_path: str = "data_cache/store.db") -> None:
+        self.database_path = str(Path(database_path).expanduser().resolve())
+
+    @staticmethod
+    def _aware(value: datetime, field: str) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError(f"{field} 必须包含时区")
+        return value.astimezone(EXCHANGE_TZ)
+
+    def inspect(self, *, code: str, timeframe: str, start: datetime,
+                end: datetime) -> dict[str, Any]:
+        start_local = self._aware(start, "start")
+        end_local = self._aware(end, "end")
+        if start_local >= end_local:
+            raise ValueError("start 必须早于 end")
+        periods = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "60m": "60"}
+        if timeframe not in {*periods, "1d", "daily"}:
+            raise ValueError(f"不支持的周期: {timeframe}")
+        path = Path(self.database_path)
+        blockers: list[dict[str, str]] = []
+        tables: dict[str, Any] = {}
+        if not path.is_file():
+            return {
+                "ready": False, "database": self.database_path,
+                "code": str(code), "timeframe": timeframe,
+                "start": start_local.isoformat(), "end": end_local.isoformat(),
+                "tables": {}, "blockers": [{"code": "V1_DATABASE_MISSING", "message": "V1 行情数据库不存在"}],
+            }
+
+        uri = path.as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=10)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA query_only=ON")
+            existing = {row["name"] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            for table, required in _REQUIRED_COLUMNS.items():
+                if table not in existing:
+                    tables[table] = {"exists": False, "missing_columns": sorted(required), "rows_in_window": 0}
+                    blockers.append({"code": f"TABLE_MISSING:{table}", "message": f"缺少历史数据表 {table}"})
+                    continue
+                columns = {row["name"] for row in db.execute(f'PRAGMA table_info("{table}")').fetchall()}
+                missing = sorted(required - columns)
+                row_count = 0
+                if not missing:
+                    if table == "minute_bar":
+                        period = periods.get(timeframe)
+                        if period:
+                            row_count = db.execute(
+                                """SELECT COUNT(*) FROM minute_bar
+                                   WHERE asset='bond' AND code=? AND period=?
+                                   AND dt>=? AND dt<?""",
+                                (str(code), period, start_local.strftime("%Y-%m-%d %H:%M:%S"),
+                                 end_local.strftime("%Y-%m-%d %H:%M:%S")),
+                            ).fetchone()[0]
+                    elif table == "daily_bar":
+                        row_count = db.execute(
+                            """SELECT COUNT(*) FROM daily_bar WHERE asset='bond' AND code=?
+                               AND date>=? AND date<=?""",
+                            (str(code), start_local.date().isoformat(), end_local.date().isoformat()),
+                        ).fetchone()[0]
+                    elif table == "market_tick":
+                        row_count = db.execute(
+                            "SELECT COUNT(*) FROM market_tick WHERE code=? AND ts>=? AND ts<=?",
+                            (str(code), start_local.isoformat(), end_local.isoformat()),
+                        ).fetchone()[0]
+                    elif table == "bond_profile_history":
+                        row_count = db.execute(
+                            """SELECT COUNT(*) FROM bond_profile_history WHERE code=?
+                               AND observed_at<=?""", (str(code), end_local.isoformat()),
+                        ).fetchone()[0]
+                    elif table == "bond_profile_event_history":
+                        row_count = db.execute(
+                            """SELECT COUNT(*) FROM bond_profile_event_history WHERE code=?
+                               AND observed_at<=?""", (str(code), end_local.isoformat()),
+                        ).fetchone()[0]
+                tables[table] = {
+                    "exists": True, "missing_columns": missing, "rows_in_window": int(row_count),
+                }
+                if missing:
+                    blockers.append({"code": f"COLUMNS_MISSING:{table}",
+                                      "message": f"{table} 缺少字段: {', '.join(missing)}"})
+                elif table in {"minute_bar", "daily_bar", "market_tick"} and row_count == 0:
+                    blockers.append({"code": f"NO_WINDOW_DATA:{table}",
+                                      "message": f"{table} 在指定标的和时间范围内没有数据"})
+                elif table in {"bond_profile_history", "bond_profile_event_history"} and row_count == 0:
+                    blockers.append({"code": f"NO_ASOF_HISTORY:{table}",
+                                      "message": f"{table} 没有该标的截至回测结束时间的历史记录"})
+
+        return {
+            "ready": not blockers, "database": self.database_path,
+            "code": str(code), "timeframe": timeframe,
+            "start": start_local.isoformat(), "end": end_local.isoformat(),
+            "tables": tables, "blockers": blockers,
+            "policy": {
+                "read_only": True,
+                "no_current_state_backfill": True,
+                "note": "此检查只验证表结构和粗粒度覆盖；不能替代逐 Bar 时间点完整性、复权口径、正股映射及成交约束验证。",
+            },
+        }
