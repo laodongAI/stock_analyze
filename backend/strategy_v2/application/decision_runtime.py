@@ -106,7 +106,7 @@ class StrategyRuntime:
             risk_report = snapshot.get("risk_report", {})
             checks = risk_report.get("checks", []) if isinstance(risk_report, Mapping) else []
             holdout_check = next(
-                (item for item in checks if item.get("code") == "BACKTEST_OOS_AFTER_FREEZE"),
+                (item for item in checks if isinstance(item, Mapping) and item.get("code") == "BACKTEST_OOS_AFTER_FREEZE"),
                 None,
             ) if isinstance(checks, list) else None
             if not isinstance(holdout_check, Mapping) or holdout_check.get("passed") is not True:
