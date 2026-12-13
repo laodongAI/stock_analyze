@@ -32,6 +32,7 @@ const strategyAdvancedResearchTabs = [
 ];
 const strategyConfigTabs = [
   { path: "/strategy-combinations", label: "策略组合与选债" },
+  { path: "/strategy-v2", label: "策略系统 V2（新）" },
   { path: "/strategy-center", label: "策略目录" },
 ];
 const strategyExecutionTabs = [
