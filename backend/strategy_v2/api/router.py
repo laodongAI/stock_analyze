@@ -185,7 +185,7 @@ def get_strategy_dependency_graph(asset_id: str, version: int = Query(..., ge=1)
     edges = []
     dependencies = record["dependencies"]
     for field, kind in (("node_dependencies", "node"), ("feature_dependencies", "feature"),
-                        ("timeframe_dependencies", "timeframe")):
+                        ("required_timeframes", "timeframe")):
         for dependency in dependencies.get(field, []):
             node_id = f"{kind}:{dependency}"
             nodes.append({"id": node_id, "kind": kind, "label": str(dependency)})
