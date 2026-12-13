@@ -203,3 +203,41 @@ def test_unified_engine_expires_partial_remainder_and_releases_reservations(tmp_
     assert state["frozen_cash"] == pytest.approx(0)
     assert state["positions"][0]["quantity"] == 50
     assert repo.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_forced_risk_exit_order_binds_risk_strategy_version(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "risk-exit.db"))
+    account = repo.create_account("risk-exit", 100000)
+    opening = repo.submit_order(
+        account_id=account["account_id"], run_id="run-risk", snapshot_id="snapshot-1",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="opening-buy", signal_timestamp=_time(0), strategy_version="buy@v1",
+    )
+    repo.record_fill(
+        order_id=opening["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=0, idempotency_key="opening-fill",
+    )
+
+    class ForcedRiskRuntime:
+        def evaluate(self, context):
+            return DecisionResult(
+                SignalType.SELL, "MAX_TRADE_LOSS_EXIT", "hard loss limit",
+                context.run_id, context.snapshot_id, context.symbol, context.timeframe,
+                context.bar_timestamp,
+                {"sell": {"asset_id": "sell-asset", "version": 3},
+                 "risk": {"asset_id": "risk-asset", "version": 2}}, {},
+            )
+
+    engine = UnifiedExecutionEngine(ForcedRiskRuntime(), NextBarExecutionModel(), repo)
+    context = DecisionContext(
+        run_id="run-risk", snapshot_id="snapshot-1", symbol="123001", timeframe="5m",
+        as_of=_time(2), bar_timestamp=_time(2), closed_bar=True,
+        features={"bond_price": 100.0}, position_quantity=10, available_cash=99000,
+    )
+    result = engine.process_bar(
+        context, account_id=account["account_id"], future_bars=[_bar(3)],
+        participation_rate=1, slippage_bps=0, fee_rate=0, max_wait_bars=1,
+    )
+    assert result.order is not None
+    assert result.order["strategy_version"] == "risk-asset@v2"
+    assert result.order["status"] == "filled"
