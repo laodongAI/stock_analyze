@@ -143,7 +143,54 @@ class V1BacktestDataPreflight:
                                       "message": f"{table} 在指定标的和时间范围内没有数据"})
                 elif table in {"bond_profile_history", "bond_profile_event_history"} and row_count == 0:
                     blockers.append({"code": f"NO_ASOF_HISTORY:{table}",
-                                      "message": f"{table} 没有该标的截至回测结束时间的历史记录"})
+                                      "message": f"{table} 没有该标的在回测开始时点之前的历史记录"})
+
+
+            # Resolve the underlying stock only from tick observations inside the
+            # requested window. A missing or changing mapping blocks linkage-dependent runs.
+            tick_info = tables.get("market_tick", {})
+            if tick_info.get("exists") and not tick_info.get("missing_columns"):
+                mapping_rows = db.execute(
+                    "SELECT ts,stock_code FROM market_tick WHERE code=? AND substr(ts,1,10)>=? AND substr(ts,1,10)<=?",
+                    (str(code), start_local.date().isoformat(), end_local.date().isoformat()),
+                ).fetchall()
+                mapped_codes: set[str] = set()
+                for item in mapping_rows:
+                    try:
+                        observed = datetime.fromisoformat(str(item["ts"]))
+                    except ValueError:
+                        continue
+                    if observed.tzinfo is None:
+                        observed = observed.replace(tzinfo=EXCHANGE_TZ)
+                    observed = observed.astimezone(EXCHANGE_TZ)
+                    stock_code = str(item["stock_code"] or "").strip()
+                    if start_local <= observed <= end_local and stock_code:
+                        mapped_codes.add(stock_code)
+                tables["stock_mapping"] = {
+                    "exists": bool(mapped_codes), "missing_columns": [],
+                    "rows_in_window": len(mapped_codes),
+                }
+                if len(mapped_codes) != 1:
+                    reason = "未找到回测窗口内的正股映射" if not mapped_codes else "回测窗口内正股映射发生变化，需逐时点解析"
+                    blockers.append({"code": "STOCK_MAPPING_UNRESOLVED", "message": reason})
+                else:
+                    stock_code = next(iter(mapped_codes))
+                    if timeframe in {"1d", "daily"}:
+                        stock_rows = db.execute(
+                            "SELECT COUNT(*) FROM daily_bar WHERE asset='stock' AND code=? AND date>=? AND date<=?",
+                            (stock_code, start_local.date().isoformat(), end_local.date().isoformat()),
+                        ).fetchone()[0]
+                    else:
+                        stock_rows = db.execute(
+                            "SELECT COUNT(*) FROM minute_bar WHERE asset='stock' AND code=? AND period=? AND substr(dt,1,10)>=? AND substr(dt,1,10)<=?",
+                            (stock_code, periods[timeframe], start_local.date().isoformat(), end_local.date().isoformat()),
+                        ).fetchone()[0]
+                    tables["stock_bars"] = {
+                        "exists": True, "missing_columns": [], "rows_in_window": int(stock_rows),
+                    }
+                    if stock_rows == 0:
+                        blockers.append({"code": "NO_STOCK_BAR_COVERAGE",
+                                          "message": "映射正股在指定周期和时间范围内没有历史 K 线"})
 
         return {
             "ready": not blockers, "database": self.database_path,
