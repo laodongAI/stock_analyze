@@ -208,6 +208,10 @@ class IndicatorService:
                 stock_values = (stock_bar.open, stock_bar.high, stock_bar.low, stock_bar.close, stock_bar.volume)
                 if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(float(v)) for v in stock_values):
                     raise ValueError("stock OHLCV values must be finite numbers")
+                if stock_bar.high < max(stock_bar.open, stock_bar.close, stock_bar.low) or stock_bar.low > min(stock_bar.open, stock_bar.close, stock_bar.high):
+                    raise ValueError("invalid stock OHLC range")
+                if stock_bar.volume < 0:
+                    raise ValueError("stock volume cannot be negative")
             stock_by_time = {b.timestamp: b for b in stock_bars if b.is_closed}
             aligned = [(b, stock_by_time.get(b.timestamp)) for b in bars]
             relative_values = [math.nan] * len(bars)
