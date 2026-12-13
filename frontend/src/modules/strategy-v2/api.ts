@@ -21,8 +21,16 @@ interface NodeDto {
 }
 interface NodeListResponse { ok: boolean; nodes: NodeDto[] }
 
-export async function fetchStrategyNodes(category?: string): Promise<StrategyNodeSummary[]> {
-  const query = category ? `?category=${encodeURIComponent(category)}` : "";
+export async function fetchStrategyNodes(filters: {
+  category?: string; q?: string; timeframe?: string; outputType?: string; status?: string;
+} = {}): Promise<StrategyNodeSummary[]> {
+  const params = new URLSearchParams();
+  if (filters.category) params.set("category", filters.category);
+  if (filters.q) params.set("q", filters.q);
+  if (filters.timeframe) params.set("timeframe", filters.timeframe);
+  if (filters.outputType) params.set("output_type", filters.outputType);
+  if (filters.status) params.set("status", filters.status);
+  const query = params.size ? `?${params.toString()}` : "";
   const response = await apiGet<NodeListResponse>(`/api/v2/strategy/nodes${query}`);
   if (!response.ok) throw new Error("策略节点目录加载失败");
   return response.nodes.map((node) => ({
