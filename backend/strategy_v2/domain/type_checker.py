@@ -115,6 +115,9 @@ class ExpressionTypeChecker:
             self._issue("INVALID_NODE", "表达式节点必须是对象", path)
             return None
         kind = expr.get("type")
+        if not isinstance(kind, str):
+            self._issue("UNKNOWN_EXPRESSION_KIND", "表达式 type 必须是字符串", path)
+            return None
         allowed_fields = {
             "literal": {"type", "value"},
             "feature": {"type", "key"},
@@ -174,6 +177,9 @@ class ExpressionTypeChecker:
             self._issue("UNKNOWN_EXPRESSION_KIND", f"不支持的表达式类型: {kind!r}", path)
             return None
         op = expr.get("op")
+        if not isinstance(op, str):
+            self._issue("UNKNOWN_OPERATOR", "operator.op 必须是字符串", path)
+            return None
         args = expr.get("args")
         if not isinstance(args, Sequence) or isinstance(args, (str, bytes)):
             self._issue("INVALID_ARGUMENTS", "operator.args 必须是数组", path)
