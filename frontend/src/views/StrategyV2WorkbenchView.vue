@@ -822,7 +822,7 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .strategy-policy-panel { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding: 14px; border: 1px solid var(--el-border-color); border-radius: 8px; }
 .strategy-policy-panel label { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .strategy-policy-panel span { color: var(--el-text-color-secondary); font-size: 12px; }
-.risk-policy-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+ .risk-policy-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .asset-save-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; padding: 16px; border: 1px solid var(--el-border-color); border-radius: 8px; }
 .asset-save-heading, .asset-save-actions, .version-history { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .asset-save-heading h3 { margin: 0; font-size: 14px; }
