@@ -319,6 +319,8 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - 新增 `BacktestRunService` 和 `POST /api/v2/strategy/backtests/runs`：客户端只传快照、标的、周期、时间窗、资金和执行参数；服务端验证审批快照，运行只读数据预检，生成 point-in-time contexts/future bars，再调用统一 Runner；预检阻断和上下文构建失败均写入运行实例事件。
 - 新增前端 `startStrategyBacktest` API 和运行表单/结果面板；风险策略编辑器增加止损触发比例；拒绝客户端提交 contexts/features/future bars。预检与启动均使用明确的北京时间偏移。
 - 修复“必须先审批才能回测、但审批又必须有样本外回测报告”的闭环死锁：新增不可变 research snapshot，可对未审批套装版本启动历史研究回测；`StrategyRuntime` 强制 research snapshot 只能在 `execution_mode=backtest` 使用，实时/模拟盘模式拒绝。研究报告通过后可回填风险预审，审批后再创建 approved production snapshot。
+- 收紧 OOS 真实性：样本外区间必须严格晚于不可变套装版本 `created_at`，报告固化版本冻结时间、OOS 起点和实际窗口起止；RiskReview、数据库审批、运行时和生产回测服务都校验 `BACKTEST_OOS_AFTER_FREEZE` 证据。历史已知区间只能做样本内研究，不能通过用户自填 OOS 标记获得生产审批。
+- 回测执行 Bar 也被限制在请求窗口结束时间以内；期末之后的 Bar 不可用于成交，报告另有 `FILL_OUTSIDE_BACKTEST_WINDOW` 防御性阻断。净值曲线在下一 Bar 实际成交时间记账，避免把未来成交按信号 Bar 价格估值。
 - 新增服务端编排成功/预检阻断、账本止损触发、期末未实现亏损、客户端上下文注入拒绝等测试。所有新增测试仍未实际运行，前端 typecheck/build 和浏览器 E2E 也未执行。
 - 当前重要边界：服务端启动接口仍是同步请求执行，尚未接入异步任务队列；单次构建器当前仍限制窗口内唯一正股映射；预检严格依赖真实 market_tick 状态/涨跌停历史，缺失时阻断；多 Bar 挂单等待与进程重启恢复仍未完成。
 - 最新可见 CI：HEAD `805d9d04b22ff0429ba1249a6971b353061ed45d` 的 push run `49125886366` 中 Backend tests 和 Frontend typecheck/build 两个 job 均失败；job log 返回 BlobNotFound，artifacts 为空，无法确认根因。当前 HEAD 后续若有提交需重新查 Actions；不能声称 CI 通过。
