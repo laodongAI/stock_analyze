@@ -1,0 +1,1 @@
+"""Use cases and orchestration; adapters are injected through ports."""
