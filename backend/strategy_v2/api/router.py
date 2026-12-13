@@ -95,3 +95,75 @@ def list_strategy_versions(asset_id:str)->dict[str,Any]:
 def get_strategy_version(asset_id:str,version:int)->dict[str,Any]:
     try: return {"ok":True,"version":_repository().get_version(asset_id,version)}
     except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
+
+
+def _expression_diff(left: Any, right: Any, path: str = "$") -> list[dict[str, Any]]:
+    changes: list[dict[str, Any]] = []
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        for key in sorted(set(left) | set(right)):
+            child = f"{path}.{key}"
+            if key not in left:
+                changes.append({"path": child, "kind": "added", "after": right[key]})
+            elif key not in right:
+                changes.append({"path": child, "kind": "removed", "before": left[key]})
+            else:
+                changes.extend(_expression_diff(left[key], right[key], child))
+        return changes
+    if isinstance(left, list) and isinstance(right, list):
+        for index in range(max(len(left), len(right))):
+            child = f"{path}[{index}]"
+            if index >= len(left):
+                changes.append({"path": child, "kind": "added", "after": right[index]})
+            elif index >= len(right):
+                changes.append({"path": child, "kind": "removed", "before": left[index]})
+            else:
+                changes.extend(_expression_diff(left[index], right[index], child))
+        return changes
+    if left != right:
+        changes.append({"path": path, "kind": "changed", "before": left, "after": right})
+    return changes
+
+
+@bp.get("/assets/{asset_id}/versions/{left_version}/diff/{right_version}")
+def compare_strategy_versions(asset_id: str, left_version: int, right_version: int) -> dict[str, Any]:
+    try:
+        left = _repository().get_version(asset_id, left_version)
+        right = _repository().get_version(asset_id, right_version)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {
+        "ok": True,
+        "asset_id": asset_id,
+        "left_version": left_version,
+        "right_version": right_version,
+        "same_content": left["content_hash"] == right["content_hash"],
+        "changes": _expression_diff(
+            {"expression": left["expression"], "metadata": left["metadata"], "dependencies": left["dependencies"]},
+            {"expression": right["expression"], "metadata": right["metadata"], "dependencies": right["dependencies"]},
+        ),
+    }
+
+
+@bp.get("/assets/{asset_id}/versions/{version}/dependencies")
+def get_strategy_dependencies(asset_id: str, version: int) -> dict[str, Any]:
+    try:
+        record = _repository().get_version(asset_id, version)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    dependencies = record["dependencies"]
+    nodes = dependencies.get("node_dependencies", [])
+    features = dependencies.get("feature_dependencies", [])
+    timeframes = dependencies.get("required_timeframes", [])
+    return {
+        "ok": True,
+        "asset_id": asset_id,
+        "version": version,
+        "content_hash": record["content_hash"],
+        "graph": {
+            "strategy": {"asset_id": asset_id, "version": version},
+            "nodes": nodes,
+            "features": features,
+            "timeframes": timeframes,
+            "warmup_bars": dependencies.get("warmup_bars", 0),
+        },
+    }
