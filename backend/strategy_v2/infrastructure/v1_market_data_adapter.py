@@ -180,11 +180,14 @@ class V1SQLiteMarketDataAdapter:
         result = []
         for bar in loaded.bars:
             bar_open_time = bar.timestamp - timedelta(minutes=int(_PERIODS[timeframe]))
-            rule = constraints.for_timestamp(code=code, timestamp=bar_open_time)
+            open_rule = constraints.for_timestamp(code=code, timestamp=bar_open_time)
+            close_rule = constraints.for_timestamp(code=code, timestamp=bar.timestamp)
+            status_trusted = open_rule.status_trusted and close_rule.status_trusted
+            is_suspended = open_rule.is_suspended or close_rule.is_suspended
             result.append(ExecutionBar(
                 bar.timestamp, bar.open, bar.high, bar.low, bar.close, bar.volume,
-                bar.is_closed, rule.is_suspended, rule.limit_up, rule.limit_down,
-                trusted_volume, rule.status_trusted, rule.limits_trusted,
+                bar.is_closed, is_suspended, open_rule.limit_up, open_rule.limit_down,
+                trusted_volume, status_trusted, open_rule.limits_trusted,
                 volume_unit=loaded.volume_metadata.get("unit", "unknown"),
                 volume_multiplier=10 if loaded.volume_metadata.get("unit") == "手" else 1,
                 bar_open_timestamp=bar_open_time,
