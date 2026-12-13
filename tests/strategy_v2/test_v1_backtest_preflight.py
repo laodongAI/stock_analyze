@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import sqlite3
+
+import pytest
+
+from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
+
+
+def _range():
+    return (
+        datetime(2026, 3, 1, tzinfo=timezone.utc),
+        datetime(2026, 3, 2, tzinfo=timezone.utc),
+    )
+
+
+def test_preflight_reports_missing_market_tick_and_history_without_mutating_db(tmp_path):
+    path = tmp_path / "store.db"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+        CREATE TABLE minute_bar(asset TEXT, code TEXT, period TEXT, dt TEXT,
+            open REAL, high REAL, low REAL, close REAL, volume REAL);
+        CREATE TABLE daily_bar(asset TEXT, code TEXT, date TEXT,
+            open REAL, high REAL, low REAL, close REAL, volume REAL);
+        """)
+        db.execute("INSERT INTO minute_bar VALUES('bond','123001','5','2026-03-01 09:30:00',100,101,99,100,1000)")
+    before = path.stat().st_size
+    start, end = _range()
+    result = V1BacktestDataPreflight(str(path)).inspect(
+        code="123001", timeframe="5m", start=start, end=end)
+    codes = {item["code"] for item in result["blockers"]}
+    assert result["ready"] is False
+    assert "TABLE_MISSING:market_tick" in codes
+    assert "TABLE_MISSING:bond_profile_history" in codes
+    assert "TABLE_MISSING:bond_profile_event_history" in codes
+    assert path.stat().st_size == before
+
+
+def test_preflight_rejects_naive_or_reversed_time_range(tmp_path):
+    preflight = V1BacktestDataPreflight(str(tmp_path / "missing.db"))
+    start, end = _range()
+    with pytest.raises(ValueError, match="时区"):
+        preflight.inspect(code="123001", timeframe="5m",
+                          start=datetime(2026, 3, 1), end=end)
+    with pytest.raises(ValueError, match="早于"):
+        preflight.inspect(code="123001", timeframe="5m", start=end, end=start)
+
+
+def test_preflight_is_not_ready_when_requested_symbol_has_no_bar_coverage(tmp_path):
+    path = tmp_path / "store.db"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+        CREATE TABLE minute_bar(asset TEXT, code TEXT, period TEXT, dt TEXT,
+            open REAL, high REAL, low REAL, close REAL, volume REAL);
+        CREATE TABLE daily_bar(asset TEXT, code TEXT, date TEXT,
+            open REAL, high REAL, low REAL, close REAL, volume REAL);
+        CREATE TABLE bond_profile_history(code TEXT, observed_at TEXT, profile_json TEXT, fingerprint TEXT);
+        CREATE TABLE bond_profile_event_history(code TEXT, event_type TEXT, event_status TEXT,
+            announced_date TEXT, effective_date TEXT, last_trade_date TEXT, redemption_date TEXT,
+            observed_at TEXT, source TEXT, raw_json TEXT);
+        CREATE TABLE market_tick(code TEXT, ts TEXT, price REAL, amount REAL, premium REAL,
+            stock_code TEXT, stock_price REAL, stock_chg REAL, trading_status TEXT,
+            market_phase TEXT, best_bid REAL, best_ask REAL);
+        """)
+    start, end = _range()
+    result = V1BacktestDataPreflight(str(path)).inspect(
+        code="123001", timeframe="5m", start=start, end=end)
+    assert result["ready"] is False
+    assert any(item["code"] == "NO_WINDOW_DATA:minute_bar" for item in result["blockers"])
