@@ -70,6 +70,8 @@ class BacktestRunner:
         last_prices: dict[str, float] = {}
         equity_curve: list[float] = []
         decisions: list[Mapping] = []
+        peak = float(starting_cash)
+        max_drawdown = 0.0
         for context in ordered:
             price = context.features.get("bond_price")
             if isinstance(price, (int, float)) and not isinstance(price, bool) and math.isfinite(float(price)) and price > 0:
@@ -115,19 +117,17 @@ class BacktestRunner:
                 position["quantity"] * last_prices.get(position["symbol"], 0.0)
                 for position in state["positions"]
             )
-            equity_curve.append(float(state["cash"]) + market_value)
+            current_equity = float(state["cash"]) + market_value
+            equity_curve.append(current_equity)
+            peak = max(peak, current_equity)
+            if peak > 0:
+                max_drawdown = max(max_drawdown, (peak - current_equity) / peak * 100.0)
 
         final_account = self.accounts.get_account(account["account_id"])
         reconciliation = self.accounts.reconcile_account(account["account_id"])
         fills = self.accounts.list_account_fills(account["account_id"])
         fees = sum(float(fill["fee"]) for fill in fills)
         max_trade_loss = self._max_realized_trade_loss(fills)
-        peak = float(starting_cash)
-        max_drawdown = 0.0
-        for equity in equity_curve:
-            peak = max(peak, equity)
-            if peak > 0:
-                max_drawdown = max(max_drawdown, (peak - equity) / peak * 100.0)
         missing_marks = [position["symbol"] for position in final_account["positions"]
                          if position["symbol"] not in last_prices]
         final_market_value = sum(
