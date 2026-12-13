@@ -4,9 +4,15 @@
 
 ### A. 远程 Git 基线（已创建）
 
-- `archive/strategy-v1-2026-12-13`：从 main 基线创建，作为远程 V1 归档分支。
-- 基线 SHA：`3fe3ce22ae2df1e938219e46c9686bfcd078584e`。
-- 管理约定：只读；禁止在归档分支直接开发、force push 或删除旧代码。
+- `archive/strategy-v1-2026-12-13`：从 main 基线创建。
+- `archive/strategy-v1-paper-trading-workbench-2026-12-13`：从未合并的模拟交易工作分支创建。
+- `archive/strategy-v1-strength-scanner-2026-12-13`：从未合并的强势扫描分支创建。
+- `archive/strategy-v1-kline-workbench-2026-12-13`：从 K 线/交易工作分支创建。
+- `archive/strategy-v1-convertible-rules-2026-12-13`：从可转债交易规则分支创建。
+
+各归档分支保留各自来源分支的精确提交快照；它们不代表来源分支已经合并、测试通过或适合直接移植。管理约定：只读；禁止在归档分支直接开发、force push 或删除旧代码。
+- main 归档基线 SHA：`3fe3ce22ae2df1e938219e46c9686bfcd078584e`。
+- V2 开发分支：`feat/strategy-v2.0`。
 
 ### B. 本地工作区备份（待执行）
 
