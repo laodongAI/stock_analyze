@@ -122,3 +122,66 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     reviewed = RiskReviewService(suites, reports.get_report).review(
         suite["suite_id"], 1, backtest_report_id=result.report["report_id"])
     assert reviewed["status"] == "passed"
+
+
+def test_runner_derives_stop_trigger_from_paper_position_not_context_risk(tmp_path):
+    path = str(tmp_path / "stop-loss.db")
+    strategies, suites, reports, accounts, suite = _setup(path)
+    loader = lambda report_id: {
+        "status": "passed", "suite_hash": suite["content_hash"], "out_of_sample": True,
+        "sample_count": 120, "report_hash": "c" * 64,
+        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
+        "execution_model": {"fill_rule": "next_executable_bar_only"},
+    }
+    report = RiskReviewService(suites, loader).review(
+        suite["suite_id"], 1, backtest_report_id="seed-stop")
+    approval = suites.approve(suite["suite_id"], 1, report["report_id"], "tester")
+    snapshot = suites.create_snapshot(suite["suite_id"], 1, approval["approval_id"])
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+
+    def context(index, price):
+        timestamp = start + timedelta(minutes=5 * index)
+        features = {
+            "bond_rating": "AA", "macd_hist": 1.0, "is_suspended": False,
+            "is_redeem_risk": False, "bond_amount": 2_000_000,
+            "remaining_years": 2.0, "bond_price": price,
+            "__meta__": {
+                "closed_bar": True, "fresh": True, "validity": "valid",
+                "warmup_complete": True, "source": "test-fixture",
+                "source_revision": "stop-test-v1", "price_basis": "raw",
+                "timeframe": "5m", "bar_timestamp": timestamp.isoformat(),
+                "as_of": timestamp.isoformat(),
+                "feature_validity": {"bond_rating": True, "macd_hist": True,
+                    "is_suspended": True, "is_redeem_risk": True,
+                    "bond_amount": True, "remaining_years": True},
+            },
+        }
+        return DecisionContext(
+            run_id="stop-run", snapshot_id=snapshot["snapshot_id"], symbol="123001",
+            timeframe="5m", as_of=timestamp, bar_timestamp=timestamp, closed_bar=True,
+            features=features, risk_state={
+                "estimated_loss_pct": 99, "single_bond_position_pct": 99,
+                "total_position_pct": 99, "portfolio_drawdown_pct": 99,
+            },
+        )
+
+    contexts = [context(0, 100.0), context(1, 98.4)]
+    future = {
+        start: [ExecutionBar(start + timedelta(minutes=5), 100, 101, 99, 100, 1000,
+            volume_trusted=True, status_trusted=True, limits_trusted=True,
+            limit_up=120, limit_down=80)],
+        start + timedelta(minutes=5): [ExecutionBar(start + timedelta(minutes=10),
+            98.4, 99, 98, 98.3, 1000, volume_trusted=True, status_trusted=True,
+            limits_trusted=True, limit_up=120, limit_down=80)],
+    }
+    runner = BacktestRunner(suites, accounts, reports, StrategyRuntime(strategies, suites))
+    result = runner.run(
+        run_id="stop-run", snapshot_id=snapshot["snapshot_id"], account_name="stop-test",
+        starting_cash=100000, contexts=contexts, future_bars_by_timestamp=future,
+        order_sizer=lambda _: 10, participation_rate=1, slippage_bps=0, fee_rate=0,
+    )
+    assert result.decisions[0]["signal"] == "BUY"
+    assert result.decisions[1]["signal"] == "SELL"
+    assert result.decisions[1]["reason_code"] == "MAX_TRADE_LOSS_EXIT"
+    assert result.account["positions"] == []
+    assert accounts.reconcile_account(result.account["account_id"])["balanced"] is True
