@@ -10,8 +10,7 @@ $previousStrategyDb = $env:STRATEGY_V2_DB_PATH
 $previousBytecode = $env:PYTHONDONTWRITEBYTECODE
 $v1DbFiles = @(
     (Join-Path $repoRoot "data_cache/store.db"),
-    (Join-Path $repoRoot "data_cache/store.db-wal"),
-    (Join-Path $repoRoot "data_cache/store.db-shm")
+    (Join-Path $repoRoot "data_cache/store.db-wal")
 )
 $v1DbBefore = @{}
 foreach ($file in $v1DbFiles) {
