@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import threading
 import time
 
@@ -11,7 +11,22 @@ from backend.strategy_v2.indicators import (
     Bar, IndicatorCache, IndicatorRequest, IndicatorService,
     WarmupManager, WarmupState,
 )
-from test_indicator_service import _request, _sample
+
+
+def _sample(count: int = 80) -> tuple[Bar, ...]:
+    start = datetime(2026, 1, 5, 9, 30, tzinfo=timezone.utc)
+    result = []
+    close = 100.0
+    for i in range(count):
+        close += ((i % 7) - 3) * 0.17 + 0.04
+        result.append(Bar(start + timedelta(minutes=5 * i), close - 0.08,
+            close + 0.65, close - 0.55, close, 1000.0 + i * 13))
+    return tuple(result)
+
+
+def _request(bars: tuple[Bar, ...]) -> IndicatorRequest:
+    return IndicatorRequest("123001", "CB", "5m", bars, bars[-1].timestamp,
+                             "test-fixture", "fixture-v1", "raw")
 
 
 class CountingService(IndicatorService):
