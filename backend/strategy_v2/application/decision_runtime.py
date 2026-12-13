@@ -145,10 +145,9 @@ class StrategyRuntime:
             "bar_timestamp": context.bar_timestamp.isoformat(),
             "as_of": context.as_of.isoformat(),
         }
-        if truth["risk"] is not TruthValue.TRUE:
-            return result(SignalType.BLOCKED, "RISK_RULE_BLOCKED",
-                          "风控策略未明确通过（FALSE/UNKNOWN 均阻断）", bindings, evidence)
         risk_policy = versions["risk"]["metadata"].get("risk_policy", {})
+        risk_state_blockers: list[dict[str, Any]] = []
+        estimated_loss_breach = False
         for field, policy_key in (
             ("estimated_loss_pct", "max_trade_loss_pct"),
             ("single_bond_position_pct", "max_single_bond_position_pct"),
@@ -157,21 +156,54 @@ class StrategyRuntime:
         ):
             observed = context.risk_state.get(field)
             limit = risk_policy.get(policy_key) if isinstance(risk_policy, Mapping) else None
-            if (not isinstance(observed, (int, float)) or isinstance(observed, bool)
-                    or not math.isfinite(float(observed))
-                    or not isinstance(limit, (int, float)) or isinstance(limit, bool)
-                    or not math.isfinite(float(limit)) or float(observed) > float(limit)):
-                evidence["risk_state_blocker"] = {"field": field, "observed": observed, "limit": limit}
-                return result(SignalType.BLOCKED, "RISK_LIMIT_BLOCKED",
-                              f"风险状态 {field} 缺失或超过套装硬限额", bindings, evidence)
+            valid = (
+                isinstance(observed, (int, float)) and not isinstance(observed, bool)
+                and math.isfinite(float(observed))
+                and isinstance(limit, (int, float)) and not isinstance(limit, bool)
+                and math.isfinite(float(limit))
+            )
+            if not valid:
+                risk_state_blockers.append({
+                    "field": field, "observed": observed, "limit": limit,
+                    "reason": "missing_or_invalid",
+                })
+            elif float(observed) > float(limit):
+                risk_state_blockers.append({
+                    "field": field, "observed": observed, "limit": limit,
+                    "reason": "limit_exceeded",
+                })
+                if field == "estimated_loss_pct":
+                    estimated_loss_breach = True
+        evidence["risk_state_blockers"] = risk_state_blockers
+
+        # Risk limits must never prevent an existing position from being reduced.
+        # A hard single-trade loss breach becomes an emergency exit, even when the
+        # discretionary sell expression has not fired yet.
+        if context.position_quantity > 0 and estimated_loss_breach:
+            return result(
+                SignalType.SELL, "MAX_TRADE_LOSS_EXIT",
+                "单笔风险已达到/超过套装最大亏损阈值，触发强制退出",
+                bindings, evidence,
+            )
+        if context.position_quantity > 0 and truth["sell"] is TruthValue.TRUE:
+            return result(
+                SignalType.SELL, "SELL_RULE_MATCH",
+                "卖出策略触发；退出信号不受选债结果或开仓风控阻断",
+                bindings, evidence,
+            )
+        if truth["risk"] is not TruthValue.TRUE:
+            return result(SignalType.BLOCKED, "RISK_RULE_BLOCKED",
+                          "风控策略未明确通过（FALSE/UNKNOWN 均阻断新开仓）", bindings, evidence)
+        if risk_state_blockers:
+            evidence["risk_state_blocker"] = risk_state_blockers[0]
+            return result(SignalType.BLOCKED, "RISK_LIMIT_BLOCKED",
+                          "风险状态缺失或超过套装硬限额，禁止新开仓", bindings, evidence)
         if truth["selection"] is not TruthValue.TRUE:
             return result(SignalType.HOLD, "NOT_SELECTED", "选债策略未明确选中当前标的", bindings, evidence)
         if truth["buy"] is TruthValue.UNKNOWN or truth["sell"] is TruthValue.UNKNOWN:
             return result(SignalType.BLOCKED, "TRADE_RULE_UNKNOWN", "买入或卖出策略输入不可用", bindings, evidence)
         if truth["buy"] is TruthValue.TRUE and truth["sell"] is TruthValue.TRUE:
             return result(SignalType.BLOCKED, "SIGNAL_CONFLICT", "买入与卖出条件同时满足，阻断执行", bindings, evidence)
-        if context.position_quantity > 0 and truth["sell"] is TruthValue.TRUE:
-            return result(SignalType.SELL, "SELL_RULE_MATCH", "卖出策略触发", bindings, evidence)
         if context.position_quantity <= 0 and truth["buy"] is TruthValue.TRUE:
             if context.available_cash <= 0:
                 return result(SignalType.BLOCKED, "INSUFFICIENT_CASH", "可用资金不足", bindings, evidence)
