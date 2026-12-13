@@ -71,6 +71,10 @@ def _approved_snapshot(path):
         "window_end": "2026-04-02T00:00:00+00:00", "window_type": "out_of_sample",
         "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
         "execution_model": {"fill_rule": "next_executable_bar_only"},
+        "data_provenance": {
+            "read_only": True, "point_in_time": True,
+            "preflight": {"ready": True, "blockers": []},
+        },
     }
     risk_report = RiskReviewService(suites, loader).review(
         suite["suite_id"], 1, backtest_report_id="seed-report")
