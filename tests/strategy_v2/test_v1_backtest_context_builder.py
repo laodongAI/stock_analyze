@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import sqlite3
+
+import pytest
+
+from backend.strategy_v2.application.execution_model import ExecutionBar
+from backend.strategy_v2.infrastructure.v1_backtest_context_builder import (
+    V1BacktestContextBuilder,
+)
+from backend.strategy_v2.infrastructure.v1_market_data_adapter import LoadedMarketBars
+from backend.strategy_v2.indicators import Bar
+
+
+TZ = __import__("zoneinfo").ZoneInfo("Asia/Shanghai")
+
+
+class FakeMarket:
+    def __init__(self, bars):
+        self.bars = tuple(bars)
+
+    def load(self, **kwargs):
+        return LoadedMarketBars(
+            "bond", "123001", kwargs["timeframe"], self.bars,
+            "bars-revision", {"source": "eastmoney_push2his", "unit": "手",
+                              "mode": "per_bar", "period": "5"},
+        )
+
+    def execution_bars(self, **kwargs):
+        return tuple(
+            ExecutionBar(
+                bar.timestamp, bar.open, bar.high, bar.low, bar.close, bar.volume,
+                True, False, 120, 80, True, True, True,
+                volume_unit="手", volume_multiplier=10,
+                bar_open_timestamp=bar.timestamp - timedelta(minutes=5),
+            )
+            for bar in self.bars
+        )
+
+
+class FakeFeatures:
+    def build(self, *, bond_code, stock_code, timeframe, as_of, history_limit):
+        return {
+            "bond_price": 100.0,
+            "__meta__": {
+                "as_of": as_of.isoformat(), "bar_timestamp": as_of.isoformat(),
+                "timeframe": timeframe, "closed_bar": True, "fresh": True,
+                "validity": "valid", "warmup_complete": True,
+                "source": "test", "source_revision": "feature-revision",
+                "price_basis": "raw", "feature_validity": {},
+            },
+        }
+
+
+def _db(path, timestamps):
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE market_tick(ts TEXT, code TEXT, stock_code TEXT)")
+        for stamp in timestamps:
+            db.execute(
+                "INSERT INTO market_tick VALUES(?,?,?)",
+                (stamp.isoformat(), "123001", "000001"),
+            )
+
+
+def test_builder_requires_real_risk_state_resolver(tmp_path):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    end = start + timedelta(minutes=5)
+    path = tmp_path / "store.db"
+    _db(path, [start])
+    builder = V1BacktestContextBuilder(str(path))
+    builder.market = FakeMarket([Bar(start, 100, 101, 99, 100, 1000, True)])
+    builder.features = FakeFeatures()
+    with pytest.raises(ValueError, match="风险状态解析器"):
+        builder.build(bond_code="123001", timeframe="5m", start=start,
+                      end=end, run_id="run-1", snapshot_id="snap-1")
+
+
+def test_builder_creates_asof_context_and_provenance(tmp_path):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    end = start + timedelta(minutes=5)
+    path = tmp_path / "store.db"
+    _db(path, [start])
+    bars = [
+        Bar(start, 100, 101, 99, 100, 1000, True),
+        Bar(end, 100, 102, 99, 101, 1200, True),
+    ]
+    builder = V1BacktestContextBuilder(
+        str(path),
+        risk_state_resolver=lambda code, stamp, features: {
+            "estimated_loss_pct": 1.0, "single_bond_position_pct": 0.0,
+            "total_position_pct": 0.0, "portfolio_drawdown_pct": 0.0,
+        },
+    )
+    builder.market = FakeMarket(bars)
+    builder.features = FakeFeatures()
+    built = builder.build(
+        bond_code="123001", timeframe="5m", start=start, end=end,
+        run_id="run-1", snapshot_id="snap-1",
+    )
+    assert len(built.contexts) == 2
+    assert built.contexts[0].as_of == start
+    assert built.contexts[0].bar_timestamp == start
+    assert built.contexts[0].features["__meta__"]["as_of"] == start.isoformat()
+    assert len(built.future_bars_by_timestamp[start]) == 1
+    assert built.provenance["stock_code"] == "000001"
+    assert built.provenance["read_only"] is True
+    assert built.provenance["point_in_time"] is True
+
+
+def test_builder_rejects_missing_historical_stock_mapping(tmp_path):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    path = tmp_path / "store.db"
+    _db(path, [])
+    builder = V1BacktestContextBuilder(
+        str(path),
+        risk_state_resolver=lambda *args: {"estimated_loss_pct": 1.0},
+    )
+    builder.market = FakeMarket([Bar(start, 100, 101, 99, 100, 1000, True)])
+    builder.features = FakeFeatures()
+    with pytest.raises(ValueError, match="没有正股映射"):
+        builder.build(bond_code="123001", timeframe="5m", start=start,
+                      end=start + timedelta(minutes=5), run_id="run-1",
+                      snapshot_id="snap-1")
