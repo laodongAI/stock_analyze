@@ -202,6 +202,16 @@ def test_unified_engine_keeps_partial_order_across_bars_and_recovers_after_resta
     assert outcome.order["remaining_quantity"] == 30
     assert outcome.order["bars_waited"] == 1
 
+    # Replaying the same signal/Bar is idempotent and cannot change the partial fill.
+    replay = engine.process_bar(
+        context, account_id=account["account_id"], future_bars=[_bar(1)],
+        order_quantity=80, participation_rate=0.05, slippage_bps=0, fee_rate=0,
+        max_wait_bars=2,
+    )
+    assert replay.order is not None and replay.order["remaining_quantity"] == 30
+    assert replay.execution is None
+    assert repo.get_account(account["account_id"])["positions"][0]["quantity"] == 50
+
     # Simulate process restart: a new repository/engine instance reads the open
     # order, remaining quantity, reservation and wait counter from SQLite.
     recovered_repo = SQLitePaperAccountRepository(database)
@@ -316,3 +326,34 @@ def test_execution_rejects_boolean_volume_multiplier_even_when_equal_to_one() ->
     result = NextBarExecutionModel().execute(request, [malformed])
     assert result.status is FillStatus.BLOCKED
     assert result.filled_quantity == 0
+
+
+def test_pending_order_advancement_is_scoped_to_requested_symbol(tmp_path):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "symbol-scope.db"))
+    account = repo.create_account("symbol-scope", 100000)
+    first = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="order-123001", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=3,
+    )
+    second = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123002", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="order-123002", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=3,
+    )
+
+    class UnusedRuntime:
+        def evaluate(self, context):
+            raise AssertionError("pending order advancement must not evaluate a new signal")
+
+    engine = UnifiedExecutionEngine(UnusedRuntime(), NextBarExecutionModel(), repo)
+    outcomes = engine.advance_pending_orders(
+        account_id=account["account_id"], symbol="123001",
+        completed_bar=_bar(1, suspended=True),
+    )
+    assert len(outcomes) == 1
+    assert outcomes[0]["order"]["order_id"] == first["order_id"]
+    assert repo.get_order(first["order_id"])["bars_waited"] == 1
+    assert repo.get_order(second["order_id"])["bars_waited"] == 0
