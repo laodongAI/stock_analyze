@@ -27,13 +27,19 @@ class IndicatorCache:
         self._inflight: dict[str, Future[IndicatorSnapshot]] = {}
         self._stats = {"hits": 0, "misses": 0, "waits": 0, "evictions": 0, "errors": 0}
 
-    @staticmethod
-    def _key(request: IndicatorRequest, stock_bars=(), implementation_version: str = IMPLEMENTATION_VERSION) -> str:
+    def _key(self, request: IndicatorRequest, stock_bars=(), implementation_version: str = IMPLEMENTATION_VERSION) -> str:
         payload = {
             "symbol": request.symbol, "market": request.market, "timeframe": request.timeframe,
             "as_of": request.as_of.isoformat(), "source": request.source,
             "source_revision": request.source_revision, "price_basis": request.price_basis,
             "implementation_version": implementation_version,
+            "indicator_parameters": {
+                "macd_fast": self.service.macd_fast, "macd_slow": self.service.macd_slow,
+                "macd_signal": self.service.macd_signal, "kdj_period": self.service.kdj_period,
+                "rsi_period": self.service.rsi_period, "atr_period": self.service.atr_period,
+                "volume_period": self.service.volume_period,
+                "relative_period": self.service.relative_period,
+            },
             "bars": [(b.timestamp.isoformat(), b.open, b.high, b.low, b.close, b.volume, b.is_closed)
                      for b in request.bars],
             "stock_bars": [(b.timestamp.isoformat(), b.open, b.high, b.low, b.close, b.volume, b.is_closed)
