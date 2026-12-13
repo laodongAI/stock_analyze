@@ -53,6 +53,7 @@ class IndicatorSnapshot:
     bars_used: int
     values: Mapping[str, IndicatorValue]
     implementation_version: str = "v2-indicators-1"
+    history: Mapping[str, tuple[IndicatorValue, ...]] = None
 
     def as_features(self, *, fresh: bool = False) -> dict:
         """Build a strategy feature payload with explicit provenance and quality metadata."""
