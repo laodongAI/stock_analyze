@@ -1,0 +1,184 @@
+"""Build reproducible, point-in-time V1 backtest inputs from read-only SQLite data.
+
+This is deliberately a data builder, not an API or an execution engine. It refuses
+ambiguous stock mappings, incomplete feature provenance, missing risk inputs, and
+missing executable-bar evidence instead of manufacturing defaults.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+import sqlite3
+from typing import Callable, Mapping
+from zoneinfo import ZoneInfo
+
+from backend.strategy_v2.application.decision_runtime import DecisionContext
+from backend.strategy_v2.application.execution_model import ExecutionBar
+from backend.strategy_v2.infrastructure.v1_market_data_adapter import V1SQLiteMarketDataAdapter
+from backend.strategy_v2.infrastructure.v1_strategy_feature_provider import V1StrategyFeatureProvider
+
+EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
+RiskStateResolver = Callable[[str, datetime, Mapping[str, object]], Mapping[str, float]]
+
+
+@dataclass(frozen=True, slots=True)
+class BuiltBacktestInputs:
+    contexts: tuple[DecisionContext, ...]
+    future_bars_by_timestamp: Mapping[datetime, tuple[ExecutionBar, ...]]
+    provenance: Mapping[str, object]
+
+
+class V1BacktestContextBuilder:
+    """Construct one context per completed bond bar using only information available then."""
+
+    def __init__(
+        self,
+        database_path: str = "data_cache/store.db",
+        *,
+        risk_state_resolver: RiskStateResolver | None = None,
+        history_limit: int = 5000,
+    ) -> None:
+        self.database_path = str(Path(database_path).expanduser().resolve())
+        self.market = V1SQLiteMarketDataAdapter(self.database_path)
+        self.features = V1StrategyFeatureProvider(self.database_path)
+        self.risk_state_resolver = risk_state_resolver
+        self.history_limit = max(100, min(int(history_limit), 20000))
+
+    @staticmethod
+    def _local(value: datetime, field: str) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError(f"{field} must be timezone-aware")
+        return value.astimezone(EXCHANGE_TZ)
+
+    def _stock_code_as_of(self, bond_code: str, as_of: datetime) -> str:
+        path = Path(self.database_path)
+        if not path.is_file():
+            raise FileNotFoundError(self.database_path)
+        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA query_only=ON")
+            try:
+                rows = db.execute(
+                    """SELECT ts, stock_code FROM market_tick
+                       WHERE code=? AND substr(ts,1,10)<=?
+                       ORDER BY ts DESC LIMIT 10000""",
+                    (str(bond_code), as_of.date().isoformat()),
+                ).fetchall()
+            except sqlite3.OperationalError as exc:
+                raise ValueError("历史 market_tick/stock_code 映射不可用") from exc
+        observed: list[tuple[datetime, str]] = []
+        for row in rows:
+            try:
+                stamp = datetime.fromisoformat(str(row["ts"]))
+            except ValueError:
+                continue
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=EXCHANGE_TZ)
+            stamp = stamp.astimezone(EXCHANGE_TZ)
+            if stamp <= as_of:
+                observed.append((stamp, str(row["stock_code"] or "").strip()))
+        if not observed:
+            raise ValueError(f"{bond_code} 在 {as_of.isoformat()} 之前没有正股映射观测")
+        latest_stamp = max(item[0] for item in observed)
+        latest_codes = {code for stamp, code in observed if stamp == latest_stamp and code}
+        if len(latest_codes) != 1:
+            raise ValueError(f"{bond_code} 在 {latest_stamp.isoformat()} 的正股映射缺失或冲突")
+        return next(iter(latest_codes))
+
+    def build(
+        self,
+        *,
+        bond_code: str,
+        timeframe: str,
+        start: datetime,
+        end: datetime,
+        run_id: str,
+        snapshot_id: str,
+    ) -> BuiltBacktestInputs:
+        start_local = self._local(start, "start")
+        end_local = self._local(end, "end")
+        if start_local >= end_local:
+            raise ValueError("start must be earlier than end")
+        if not bond_code.strip() or not run_id.strip() or not snapshot_id.strip():
+            raise ValueError("bond_code, run_id and snapshot_id are required")
+        if self.risk_state_resolver is None:
+            raise ValueError("缺少 point-in-time 风险状态解析器；不能使用默认风险值运行回测")
+
+        # Include later bars only as execution candidates; contexts remain inside [start, end].
+        execution_end = end_local + timedelta(days=1)
+        loaded = self.market.load(
+            asset="bond", code=bond_code, timeframe=timeframe,
+            as_of=execution_end, start=start_local, limit=self.history_limit,
+        )
+        window_bars = tuple(
+            bar for bar in loaded.bars if start_local <= bar.timestamp <= end_local
+        )
+        if not window_bars:
+            raise ValueError("指定时间窗口没有已完成的债券 Bar")
+        execution_bars = self.market.execution_bars(
+            asset="bond", code=bond_code, timeframe=timeframe,
+            as_of=execution_end, start=start_local, limit=self.history_limit,
+        )
+        by_timestamp = {bar.timestamp: bar for bar in execution_bars}
+        if len(by_timestamp) != len(execution_bars):
+            raise ValueError("执行 Bar 存在重复时间戳")
+        contexts: list[DecisionContext] = []
+        future: dict[datetime, tuple[ExecutionBar, ...]] = []
+        stock_codes: set[str] = set()
+        feature_revisions: set[str] = set()
+
+        for bar in window_bars:
+            stock_code = self._stock_code_as_of(bond_code, bar.timestamp)
+            stock_codes.add(stock_code)
+            features = self.features.build(
+                bond_code=bond_code, stock_code=stock_code, timeframe=timeframe,
+                as_of=bar.timestamp, history_limit=self.history_limit,
+            )
+            meta = features.get("__meta__", {})
+            if meta.get("bar_timestamp") != bar.timestamp.isoformat():
+                raise ValueError(
+                    f"特征 Bar 与行情 Bar 不一致: {bar.timestamp.isoformat()} != "
+                    f"{meta.get('bar_timestamp')}"
+                )
+            if meta.get("as_of") != bar.timestamp.isoformat():
+                raise ValueError("特征 as_of 与当前 Bar 时间不一致")
+            if meta.get("fresh") is not True or meta.get("validity") != "valid":
+                raise ValueError(f"{bar.timestamp.isoformat()} 特征质量未通过")
+            risk_state = self.risk_state_resolver(bond_code, bar.timestamp, features)
+            if not isinstance(risk_state, Mapping) or not risk_state:
+                raise ValueError(f"{bar.timestamp.isoformat()} 缺少 point-in-time 风险状态")
+            contexts.append(DecisionContext(
+                run_id=run_id, snapshot_id=snapshot_id, symbol=str(bond_code),
+                timeframe=timeframe, as_of=bar.timestamp, bar_timestamp=bar.timestamp,
+                closed_bar=True, features=features, risk_state=dict(risk_state),
+            ))
+            feature_revisions.add(str(meta["source_revision"]))
+            future[bar.timestamp] = tuple(
+                candidate for stamp, candidate in sorted(by_timestamp.items())
+                if stamp > bar.timestamp
+            )
+
+        if len(stock_codes) != 1:
+            raise ValueError(
+                "回测窗口内正股映射发生变化；当前构建器不支持映射切换，必须拆分窗口"
+            )
+        if not all(context.features.get("__meta__", {}).get("closed_bar") is True
+                   for context in contexts):
+            raise ValueError("存在未证明已收盘的特征 Bar")
+        provenance = {
+            "source": "v1_sqlite_read_only",
+            "database": "configured V1 market database",
+            "bond_code": str(bond_code),
+            "stock_code": next(iter(stock_codes)),
+            "timeframe": timeframe,
+            "start": start_local.isoformat(),
+            "end": end_local.isoformat(),
+            "bar_count": len(contexts),
+            "bond_bar_revision": loaded.source_revision,
+            "feature_revision_count": len(feature_revisions),
+            "read_only": True,
+            "no_current_state_backfill": True,
+            "point_in_time": True,
+        }
+        return BuiltBacktestInputs(tuple(contexts), future, provenance)
