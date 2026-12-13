@@ -20,6 +20,7 @@ from backend.strategy_v2.infrastructure.paper_account_repository import (
     AccountError, SQLitePaperAccountRepository,
 )
 from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
+from backend.strategy_v2.application.backtest_run_service import BacktestRunService
 
 bp=APIRouter(prefix="/api/v2/strategy",tags=["strategy-v2"])
 _OPERATORS=(
@@ -382,6 +383,56 @@ def list_strategy_suite_events(suite_id: str) -> dict[str, Any]:
 
 def _backtest_runs() -> BacktestRunRepository:
     return BacktestRunRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+
+
+@bp.post("/backtests/runs")
+def start_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Start a server-built historical run; callers cannot inject contexts or features."""
+    required = ("snapshot_id", "code", "timeframe", "start", "end", "account_name", "starting_cash")
+    missing = [key for key in required if payload.get(key) is None]
+    if missing:
+        raise HTTPException(422, detail={"code": "BACKTEST_REQUEST_INCOMPLETE", "missing": missing})
+
+    def parse_datetime(value: Any, field: str) -> datetime:
+        if isinstance(value, datetime):
+            parsed = value
+        elif isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError(f"{field} 时间格式无效") from exc
+        else:
+            raise ValueError(f"{field} 必须是 ISO-8601 时间")
+        if parsed.tzinfo is None:
+            raise ValueError(f"{field} 必须包含时区")
+        return parsed
+
+    try:
+        service = BacktestRunService(
+            strategy_database_path=os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"),
+            market_database_path=os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db"),
+        )
+        result = service.run(
+            run_id=payload.get("run_id"),
+            snapshot_id=str(payload["snapshot_id"]),
+            code=str(payload["code"]),
+            timeframe=str(payload["timeframe"]),
+            start=parse_datetime(payload["start"], "start"),
+            end=parse_datetime(payload["end"], "end"),
+            account_name=str(payload["account_name"]),
+            starting_cash=payload["starting_cash"],
+            window_type=str(payload.get("window_type", "in_sample")),
+            out_of_sample_start=(
+                parse_datetime(payload["out_of_sample_start"], "out_of_sample_start")
+                if payload.get("out_of_sample_start") is not None else None
+            ),
+            participation_rate=payload.get("participation_rate", 0.05),
+            slippage_bps=payload.get("slippage_bps", 5.0),
+            fee_rate=payload.get("fee_rate", 0.0005),
+        )
+        return {"ok": True, **result}
+    except (ValueError, TypeError, SuiteRepositoryError, FileNotFoundError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @bp.get("/backtests/runs")
