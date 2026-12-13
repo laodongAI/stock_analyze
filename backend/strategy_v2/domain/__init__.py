@@ -1,0 +1,1 @@
+"""Pure strategy domain models; no FastAPI, database, or market-data dependencies."""
