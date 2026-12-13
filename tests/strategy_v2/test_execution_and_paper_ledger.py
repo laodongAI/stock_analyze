@@ -17,7 +17,7 @@ def _time(minute: int) -> datetime:
 
 
 def _bar(minute: int, *, volume: float = 1000, suspended: bool = False,
-         limit_up=None, limit_down=None, open_price: float = 100) -> ExecutionBar:
+         limit_up=120, limit_down=80, open_price: float = 100) -> ExecutionBar:
     return ExecutionBar(_time(minute), open_price, open_price + 1, open_price - 1,
                         open_price, volume, True, suspended, limit_up, limit_down, True, True, True)
 
