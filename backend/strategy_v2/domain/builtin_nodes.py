@@ -59,6 +59,10 @@ def _threshold_node(
         missing_policy="unknown",
         quality_requirements=("completed_bar", "fresh_feature"),
         pure=True,
+        status="published",
+        tags=("技术指标", "条件节点"),
+        formula=f"{feature_key} {comparison} threshold",
+        examples=({"features": {feature_key: default_threshold + (0.1 if comparison == "GT" else -0.1)}, "params": {"threshold": default_threshold}},),
     )
 
 
