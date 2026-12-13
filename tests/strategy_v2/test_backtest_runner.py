@@ -199,3 +199,29 @@ def test_realized_trade_loss_includes_open_positions_marked_at_window_end():
     }]
     loss = BacktestRunner._max_realized_trade_loss(fills, {"123001": 97.5})
     assert loss == 2.5
+
+
+def test_default_order_sizing_obeys_position_risk_cash_and_cb_lot_caps():
+    risk_policy = {
+        "max_trade_loss_pct": 2.0, "stop_loss_pct": 1.5,
+        "max_single_bond_position_pct": 20.0, "max_total_position_pct": 70.0,
+    }
+    quantity = BacktestRunner._max_safe_order_quantity(
+        account_state={"cash": 100000.0, "frozen_cash": 0.0},
+        current_position=None, equity=100000.0, market_value=0.0,
+        current_mark=100.0,
+        future_bars=[ExecutionBar(
+            datetime(2026, 4, 1, 10, 5, tzinfo=timezone.utc),
+            100, 101, 99, 100, 1000,
+        )],
+        risk_policy=risk_policy, fee_rate=0.0005, slippage_bps=5,
+    )
+    assert quantity == 190  # conservative next-Bar price and 10-bond lot rounding
+
+    cash_limited = BacktestRunner._max_safe_order_quantity(
+        account_state={"cash": 950.0, "frozen_cash": 0.0},
+        current_position=None, equity=100000.0, market_value=0.0,
+        current_mark=100.0, future_bars=[], risk_policy=risk_policy,
+        fee_rate=0.0005, slippage_bps=0,
+    )
+    assert cash_limited == 0  # insufficient for one 10-bond lot including fees
