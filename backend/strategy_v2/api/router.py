@@ -52,11 +52,16 @@ def create_strategy_asset(payload:dict[str,Any]=Body(...))->dict[str,Any]:
     if not isinstance(expression,Mapping): raise HTTPException(422,"expression 必须是对象")
     validation=_validate(expression)
     if not validation["valid"]: raise HTTPException(422,detail={"code":"EXPRESSION_INVALID","validation":validation})
+    metadata=payload.get("metadata") or {}
+    if not isinstance(metadata,Mapping):
+      raise HTTPException(422,"metadata 必须是对象")
+    if not isinstance(payload.get("name"),str) or not isinstance(payload.get("strategy_type"),str):
+      raise HTTPException(422,"name 和 strategy_type 必须是字符串")
     try:
       repo=_repository()
-      version=repo.create_asset(name=str(payload.get("name","")),strategy_type=str(payload.get("strategy_type","")),
+      version=repo.create_asset(name=payload["name"],strategy_type=payload["strategy_type"],
         description=str(payload.get("description","")),expression=expression,validation=validation,
-        metadata=payload.get("metadata") or {})
+        metadata=metadata)
       return {"ok":True,"asset":repo.get_asset(version["asset_id"]),"version":version}
     except ValueError as exc: raise HTTPException(422,str(exc)) from exc
 @bp.post("/assets/{asset_id}/versions",status_code=201)
@@ -65,10 +70,19 @@ def create_strategy_version(asset_id:str,payload:dict[str,Any]=Body(...))->dict[
     if not isinstance(expression,Mapping): raise HTTPException(422,"expression 必须是对象")
     validation=_validate(expression)
     if not validation["valid"]: raise HTTPException(422,detail={"code":"EXPRESSION_INVALID","validation":validation})
+    metadata=payload.get("metadata") or {}
+    if not isinstance(metadata,Mapping):
+        raise HTTPException(422,"metadata 必须是对象")
     try: return {"ok":True,"version":_repository().create_version(asset_id,expression=expression,
-        validation=validation,metadata=payload.get("metadata") or {})}
+        validation=validation,metadata=metadata)}
     except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
     except StrategyConflictError as exc: raise HTTPException(409,str(exc)) from exc
+@bp.get("/assets")
+def list_strategy_assets(strategy_type:str|None=Query(default=None),limit:int=Query(default=100,ge=1,le=500),offset:int=Query(default=0,ge=0))->dict[str,Any]:
+    if strategy_type is not None and strategy_type not in {"selection","buy","sell","risk"}:
+        raise HTTPException(422,"strategy_type 必须是 selection/buy/sell/risk")
+    return {"ok":True,"assets":_repository().list_assets(strategy_type=strategy_type,limit=limit,offset=offset)}
+
 @bp.get("/assets/{asset_id}")
 def get_strategy_asset(asset_id:str)->dict[str,Any]:
     try: return {"ok":True,"asset":_repository().get_asset(asset_id)}
