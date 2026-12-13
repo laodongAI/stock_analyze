@@ -117,7 +117,7 @@ def _built(snapshot, run_id):
         contexts.append(DecisionContext(
             run_id=run_id, snapshot_id=snapshot["snapshot_id"], symbol="123001",
             timeframe="5m", as_of=stamp, bar_timestamp=stamp, closed_bar=True,
-            features=features, risk_state={},
+            features=features, risk_state={}, execution_mode="backtest",
         ))
         if i < 99:
             next_stamp = stamp + timedelta(minutes=5)
