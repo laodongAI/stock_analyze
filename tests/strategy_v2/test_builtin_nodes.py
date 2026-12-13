@@ -19,7 +19,12 @@ def test_macd_and_kdj_nodes_evaluate_completed_feature_snapshot() -> None:
         "type": "node", "node_id": "indicator.kdj_j.lt", "version": 1,
         "params": {"threshold": 20},
     }
-    context = EvaluationContext(features={"macd_hist": 0.15, "kdj_j": 17.2, "timeframe": "15m"})
+    context = EvaluationContext(features={
+        "macd_hist": 0.15, "kdj_j": 17.2, "timeframe": "15m",
+        "__meta__": {"closed_bar": True, "fresh": True, "warmup_complete": True,
+                     "feature_units": {"macd_hist": "price", "kdj_j": "index"},
+                     "feature_validity": {"macd_hist": True, "kdj_j": True}},
+    })
     assert evaluator.evaluate(macd, context).truth is TruthValue.TRUE
     assert evaluator.evaluate(kdj, context).truth is TruthValue.TRUE
 
