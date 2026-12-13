@@ -267,6 +267,82 @@ class SQLitePaperAccountRepository:
         return {**dict(account), "positions": [dict(row) for row in positions],
                 "ledger_event_count": events}
 
+    def reconcile_account(self, account_id: str) -> dict[str, Any]:
+        """Rebuild balances/positions from immutable fills and open order reservations."""
+        with closing(self._connect()) as db:
+            account = db.execute("SELECT * FROM paper_accounts WHERE account_id=?", (account_id,)).fetchone()
+            if account is None:
+                raise AccountError("模拟账户不存在")
+            opening = db.execute("""SELECT amount FROM paper_ledger_events
+                WHERE account_id=? AND event_type='ACCOUNT_OPENED' ORDER BY created_at LIMIT 1""",
+                (account_id,)).fetchone()
+            if opening is None:
+                raise AccountError("账户缺少初始资金账本事件")
+            fills = db.execute("""SELECT f.*,o.side,o.symbol FROM paper_fills f
+                JOIN paper_orders o ON o.order_id=f.order_id
+                WHERE o.account_id=? ORDER BY f.timestamp,f.fill_id""", (account_id,)).fetchall()
+            open_orders = db.execute("""SELECT * FROM paper_orders
+                WHERE account_id=? AND status IN ('open','partial')""", (account_id,)).fetchall()
+            actual_positions = db.execute("SELECT * FROM paper_positions WHERE account_id=?",
+                                          (account_id,)).fetchall()
+
+        expected_cash = float(opening["amount"])
+        expected_positions: dict[str, dict[str, float]] = {}
+        for fill in fills:
+            gross = fill["quantity"] * fill["price"]
+            if fill["side"] == "BUY":
+                expected_cash -= gross + fill["fee"]
+                state = expected_positions.setdefault(fill["symbol"], {"quantity": 0, "cost": 0.0})
+                state["quantity"] += fill["quantity"]
+                state["cost"] += gross + fill["fee"]
+            else:
+                expected_cash += gross - fill["fee"]
+                state = expected_positions.setdefault(fill["symbol"], {"quantity": 0, "cost": 0.0})
+                average = state["cost"] / state["quantity"] if state["quantity"] else 0.0
+                state["quantity"] -= fill["quantity"]
+                state["cost"] -= average * fill["quantity"]
+        expected_frozen_cash = sum(
+            row["reserved_cash"] for row in open_orders if row["side"] == "BUY"
+        )
+        expected_frozen_positions: dict[str, int] = {}
+        for row in open_orders:
+            if row["side"] == "SELL":
+                expected_frozen_positions[row["symbol"]] = (
+                    expected_frozen_positions.get(row["symbol"], 0) + row["remaining_quantity"]
+                )
+        actual_by_symbol = {row["symbol"]: row for row in actual_positions}
+        differences: list[str] = []
+        if abs(expected_cash - account["cash"]) > 1e-6:
+            differences.append("CASH_MISMATCH")
+        if abs(expected_frozen_cash - account["frozen_cash"]) > 1e-6:
+            differences.append("FROZEN_CASH_MISMATCH")
+        for symbol in set(expected_positions) | set(actual_by_symbol) | set(expected_frozen_positions):
+            expected = expected_positions.get(symbol, {"quantity": 0, "cost": 0.0})
+            actual = actual_by_symbol.get(symbol)
+            actual_qty = 0 if actual is None else actual["quantity"]
+            actual_frozen = 0 if actual is None else actual["frozen_quantity"]
+            actual_avg = 0.0 if actual is None else actual["average_price"]
+            expected_qty = int(expected["quantity"])
+            expected_avg = expected["cost"] / expected_qty if expected_qty > 0 else 0.0
+            if expected_qty != actual_qty or expected_frozen_positions.get(symbol, 0) != actual_frozen:
+                differences.append(f"POSITION_QUANTITY_MISMATCH:{symbol}")
+            if expected_qty > 0 and abs(expected_avg - actual_avg) > 1e-6:
+                differences.append(f"POSITION_COST_MISMATCH:{symbol}")
+        return {
+            "account_id": account_id,
+            "balanced": not differences,
+            "differences": differences,
+            "expected": {"cash": expected_cash, "frozen_cash": expected_frozen_cash,
+                         "positions": {key: {"quantity": int(value["quantity"]),
+                            "average_price": value["cost"] / value["quantity"] if value["quantity"] > 0 else 0.0,
+                            "frozen_quantity": expected_frozen_positions.get(key, 0)}
+                            for key, value in expected_positions.items()}},
+            "actual": {"cash": account["cash"], "frozen_cash": account["frozen_cash"],
+                       "positions": {key: {"quantity": row["quantity"], "average_price": row["average_price"],
+                           "frozen_quantity": row["frozen_quantity"]}
+                           for key, row in actual_by_symbol.items()}},
+        }
+
     def list_fills(self, order_id: str) -> list[dict[str, Any]]:
         with closing(self._connect()) as db:
             rows = db.execute("SELECT * FROM paper_fills WHERE order_id=? ORDER BY timestamp,fill_id",
