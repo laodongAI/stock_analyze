@@ -163,7 +163,7 @@ def test_runner_derives_stop_trigger_from_paper_position_not_context_risk(tmp_pa
             features=features, risk_state={
                 "estimated_loss_pct": 99, "single_bond_position_pct": 99,
                 "total_position_pct": 99, "portfolio_drawdown_pct": 99,
-            },
+            }, execution_mode="backtest",
         )
 
     contexts = [context(0, 100.0), context(1, 98.4)]
