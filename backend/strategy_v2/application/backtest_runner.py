@@ -224,7 +224,7 @@ class BacktestRunner:
             reconciliation = self.accounts.reconcile_account(account["account_id"])
             fills = self.accounts.list_account_fills(account["account_id"])
             fees = sum(float(fill["fee"]) for fill in fills)
-            max_trade_loss = self._max_realized_trade_loss(fills)
+            max_trade_loss = self._max_realized_trade_loss(fills, last_prices)
             missing_marks = [position["symbol"] for position in final_account["positions"]
                              if position["symbol"] not in last_prices]
             final_market_value = sum(
@@ -242,6 +242,8 @@ class BacktestRunner:
                 blockers.append("OUT_OF_SAMPLE_REQUIRED")
             if len(ordered) < 100:
                 blockers.append("SAMPLE_SIZE_TOO_SMALL")
+            if not fills:
+                blockers.append("NO_EXECUTED_TRADES")
             max_dd_limit = risk_policy.get("max_portfolio_drawdown_pct")
             if not isinstance(max_dd_limit, (int, float)) or max_drawdown > float(max_dd_limit):
                 blockers.append("MAX_DRAWDOWN_LIMIT_EXCEEDED")
@@ -335,7 +337,9 @@ class BacktestRunner:
         return max(0, int(max_notional / reserve_price / 10.0) * 10)
 
     @staticmethod
-    def _max_realized_trade_loss(fills: Sequence[Mapping]) -> float:
+    def _max_realized_trade_loss(
+        fills: Sequence[Mapping], final_marks: Mapping[str, float] | None = None,
+    ) -> float:
         positions: dict[str, dict[str, float]] = {}
         max_loss = 0.0
         for fill in fills:
@@ -353,4 +357,12 @@ class BacktestRunner:
                     max_loss = max(max_loss, max(0.0, -pnl / cost * 100.0))
                 state["quantity"] = max(0, state["quantity"] - quantity)
                 state["cost"] = max(0.0, state["cost"] - cost)
+        for symbol, state in positions.items():
+            if state["quantity"] <= 0 or state["cost"] <= 0:
+                continue
+            mark = (final_marks or {}).get(symbol)
+            if isinstance(mark, (int, float)) and not isinstance(mark, bool) and math.isfinite(float(mark)) and mark > 0:
+                average_cost = state["cost"] / state["quantity"]
+                unrealized_loss = max(0.0, (average_cost - float(mark)) / average_cost * 100.0)
+                max_loss = max(max_loss, unrealized_loss)
         return max_loss
