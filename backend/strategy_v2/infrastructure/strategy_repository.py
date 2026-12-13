@@ -65,7 +65,7 @@ class SQLiteStrategyRepository:
         meta=dict(metadata or {})
         deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars")}
         digest=content_hash({"expression":expression,"metadata":meta,"dependencies":deps})
-        with self._connect() as db:
+        with closing(self._connect()) as connection, connection as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT INTO strategy_assets VALUES(?,?,?,?, 'active',?,?)",
                        (asset_id,name.strip(),strategy_type,description,now,now))
@@ -78,7 +78,7 @@ class SQLiteStrategyRepository:
         meta=dict(metadata or {})
         deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars")}
         digest=content_hash({"expression":expression,"metadata":meta,"dependencies":deps})
-        with self._connect() as db:
+        with closing(self._connect()) as connection, connection as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM strategy_assets WHERE asset_id=?",(asset_id,)).fetchone() is None:
                 raise StrategyNotFoundError(asset_id)
@@ -97,21 +97,21 @@ class SQLiteStrategyRepository:
         return self.get_version(asset_id,version)
 
     def get_asset(self, asset_id: str) -> dict[str,Any]:
-        with self._connect() as db:
+        with closing(self._connect()) as connection, connection as db:
             row=db.execute("SELECT * FROM strategy_assets WHERE asset_id=?",(asset_id,)).fetchone()
             if row is None: raise StrategyNotFoundError(asset_id)
             latest=db.execute("SELECT MAX(version) AS v FROM strategy_versions WHERE asset_id=?",(asset_id,)).fetchone()["v"]
         return {**dict(row),"latest_version":latest}
 
     def get_version(self, asset_id: str, version: int) -> dict[str,Any]:
-        with self._connect() as db:
+        with closing(self._connect()) as connection, connection as db:
             row=db.execute("SELECT * FROM strategy_versions WHERE asset_id=? AND version=?",(asset_id,version)).fetchone()
         if row is None: raise StrategyNotFoundError(f"{asset_id}@v{version}")
         return self._decode(row)
 
     def list_versions(self, asset_id: str) -> list[dict[str,Any]]:
         self.get_asset(asset_id)
-        with self._connect() as db:
+        with closing(self._connect()) as connection, connection as db:
             rows=db.execute("SELECT * FROM strategy_versions WHERE asset_id=? ORDER BY version DESC",(asset_id,)).fetchall()
         return [self._decode(row) for row in rows]
 
