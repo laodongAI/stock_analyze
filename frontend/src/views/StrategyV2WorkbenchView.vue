@@ -63,7 +63,7 @@ async function loadVersions(assetId: string): Promise<void> {
 }
 
 async function saveStrategy(): Promise<void> {
-  if (!builtExpression.value || !assetName.value.trim()) {
+  if (!builtExpression.value || (!selectedAssetId.value && !assetName.value.trim())) {
     ElMessage.warning("请填写策略名称并构建有效表达式");
     return;
   }
