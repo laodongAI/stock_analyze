@@ -50,6 +50,8 @@ class BacktestRunner:
             raise ValueError("window_type must be in_sample or out_of_sample")
         if not contexts:
             raise ValueError("backtest contexts cannot be empty")
+        if any(context.execution_mode != "backtest" for context in contexts):
+            raise ValueError("BacktestRunner only accepts server-built backtest-mode contexts")
         if any(context.run_id != run_id or context.snapshot_id != snapshot_id for context in contexts):
             raise ValueError("all contexts must bind to the same run_id and suite snapshot")
         ordered = tuple(sorted(contexts, key=lambda item: (item.bar_timestamp, item.symbol)))
