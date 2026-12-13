@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { ElMessage } from "element-plus";
+import { fetchStrategyNodes } from "@/modules/strategy-v2/api";
+import type { StrategyNodeSummary } from "@/modules/strategy-v2/types";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
 const activeKind = ref<StrategyKind>("buy");
+const nodes = ref<StrategyNodeSummary[]>([]);
+const nodesLoading = ref(false);
+const nodesError = ref("");
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
   { key: "nodes", label: "节点库", description: "管理可复用、可版本化的策略逻辑节点。" },
@@ -24,6 +30,21 @@ const kinds: Array<{ value: StrategyKind; label: string }> = [
 
 const operators = computed(() => OPERATOR_CATALOG);
 const activeDescription = computed(() => tabs.find((tab) => tab.key === activeTab.value)?.description ?? "");
+
+async function loadNodes(): Promise<void> {
+  nodesLoading.value = true;
+  nodesError.value = "";
+  try {
+    nodes.value = await fetchStrategyNodes();
+  } catch (error) {
+    nodesError.value = error instanceof Error ? error.message : "策略节点目录加载失败";
+    ElMessage.error(nodesError.value);
+  } finally {
+    nodesLoading.value = false;
+  }
+}
+
+onMounted(loadNodes);
 </script>
 
 <template>
@@ -64,7 +85,21 @@ const activeDescription = computed(() => tabs.find((tab) => tab.key === activeTa
           <article><strong>输入有契约</strong><span>参数、数据周期、预热长度和输出类型明确。</span></article>
           <article><strong>结果可解释</strong><span>输出命中状态、实际值、原因和数据质量。</span></article>
         </div>
-        <el-empty description="节点目录 API 接入后，将在这里展示指标、量价、正股联动、市场环境和风控节点。" />
+        <el-alert v-if="nodesError" :title="nodesError" type="error" :closable="false" show-icon />
+        <el-skeleton v-if="nodesLoading" :rows="3" animated />
+        <el-table v-else-if="nodes.length" :data="nodes" stripe size="small" style="width: 100%">
+          <el-table-column prop="title" label="节点名称" min-width="180" />
+          <el-table-column prop="nodeId" label="节点标识" min-width="210" />
+          <el-table-column prop="category" label="分类" width="120" />
+          <el-table-column prop="version" label="版本" width="75" />
+          <el-table-column prop="outputType" label="输出" width="90" />
+          <el-table-column label="周期" min-width="120">
+            <template #default="{ row }">{{ row.requiredTimeframes.join(" / ") }}</template>
+          </el-table-column>
+          <el-table-column prop="warmupBars" label="预热K线" width="100" />
+          <el-table-column prop="description" label="说明" min-width="220" show-overflow-tooltip />
+        </el-table>
+        <el-empty v-else description="暂无可用策略节点" />
       </template>
 
       <template v-else-if="activeTab === 'strategies'">
