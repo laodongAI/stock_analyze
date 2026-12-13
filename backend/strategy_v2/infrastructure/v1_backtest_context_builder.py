@@ -1,8 +1,9 @@
 """Build reproducible, point-in-time V1 backtest inputs from read-only SQLite data.
 
-This is deliberately a data builder, not an API or an execution engine. It refuses
-ambiguous stock mappings, incomplete feature provenance, missing risk inputs, and
-missing executable-bar evidence instead of manufacturing defaults.
+This is deliberately a market-data builder, not an API or an execution engine. It
+refuses ambiguous stock mappings and incomplete feature provenance. Account-dependent
+risk is calculated later by the runner from its sequential paper ledger; it is never
+fabricated or backfilled from current account state.
 """
 from __future__ import annotations
 
