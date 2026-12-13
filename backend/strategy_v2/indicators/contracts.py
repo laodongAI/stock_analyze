@@ -29,6 +29,7 @@ class IndicatorRequest:
     source_revision: str
     price_basis: str = "raw"
     include_unclosed_tail: bool = False
+    volume_metadata: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True, slots=True)
