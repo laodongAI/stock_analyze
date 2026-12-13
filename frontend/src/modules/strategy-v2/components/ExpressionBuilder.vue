@@ -37,7 +37,10 @@ const rows = ref<ConditionRow[]>([
     value: "20", upperValue: "20", negate: false },
 ]);
 
-const comparableFeatures = computed(() => props.features.filter((feature) =>\n  ["boolean", "number", "integer", "string"].includes(feature.valueType),\n));\nconst availableNodes = computed(() => props.nodes.filter(
+const comparableFeatures = computed(() => props.features.filter((feature) =>
+  ["boolean", "number", "integer", "string"].includes(feature.valueType),
+));
+const availableNodes = computed(() => props.nodes.filter(
   (node) => node.outputType === "boolean" && node.status === "published",
 ));
 const expression = computed<StrategyExpression>(() => {
