@@ -11,7 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from .strategy_repository import canonical_json, content_hash, StrategyNotFoundError, StrategyConflictError
+from .strategy_repository import (
+    SQLiteStrategyRepository, canonical_json, content_hash,
+    StrategyNotFoundError, StrategyConflictError,
+)
 
 
 REQUIRED_STRATEGY_TYPES = ("selection", "buy", "sell", "risk")
@@ -30,6 +33,7 @@ class SQLiteSuiteRepository:
         self.database_path = database_path or os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
         if self.database_path != ":memory:":
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        SQLiteStrategyRepository(self.database_path)
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
@@ -71,6 +75,18 @@ class SQLiteSuiteRepository:
               approval_id TEXT NOT NULL REFERENCES suite_approvals(approval_id),
               snapshot_json TEXT NOT NULL, snapshot_hash TEXT NOT NULL, created_at TEXT NOT NULL,
               FOREIGN KEY(suite_id,suite_version) REFERENCES strategy_suite_versions(suite_id,version));
+            CREATE TRIGGER IF NOT EXISTS suite_risk_reports_no_update BEFORE UPDATE ON suite_risk_reports
+              BEGIN SELECT RAISE(ABORT,'risk reports are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS suite_risk_reports_no_delete BEFORE DELETE ON suite_risk_reports
+              BEGIN SELECT RAISE(ABORT,'risk reports are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS suite_approvals_no_update BEFORE UPDATE ON suite_approvals
+              BEGIN SELECT RAISE(ABORT,'suite approvals are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS suite_approvals_no_delete BEFORE DELETE ON suite_approvals
+              BEGIN SELECT RAISE(ABORT,'suite approvals are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS suite_snapshots_no_update BEFORE UPDATE ON suite_snapshots
+              BEGIN SELECT RAISE(ABORT,'suite snapshots are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS suite_snapshots_no_delete BEFORE DELETE ON suite_snapshots
+              BEGIN SELECT RAISE(ABORT,'suite snapshots are immutable'); END;
             CREATE TABLE IF NOT EXISTS suite_audit_events(
               event_id TEXT PRIMARY KEY, suite_id TEXT NOT NULL, suite_version INTEGER,
               event_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL);
