@@ -158,9 +158,13 @@ class V1BacktestDataPreflight:
                 elif table == "minute_bar" and timeframe in periods and row_count == 0:
                     blockers.append({"code": f"NO_WINDOW_DATA:{table}",
                                       "message": f"{table} 在指定标的和时间范围内没有数据"})
-                elif table in {"daily_bar", "market_tick"} and row_count == 0:
+                elif table == "daily_bar" and row_count == 0:
+                    detail = ("缺少回测窗口开始前的上一交易日收盘参考价"
+                              if timeframe in periods else "指定标的在回测窗口内没有日线数据")
+                    blockers.append({"code": f"NO_WINDOW_DATA:{table}", "message": detail})
+                elif table == "market_tick" and row_count == 0:
                     blockers.append({"code": f"NO_WINDOW_DATA:{table}",
-                                      "message": f"{table} 在指定标的和时间范围内没有数据"})
+                                      "message": "指定标的在回测窗口内没有历史市场状态快照"})
                 elif table in {"bond_profile_history", "bond_profile_event_history"} and row_count == 0:
                     blockers.append({"code": f"NO_ASOF_HISTORY:{table}",
                                       "message": f"{table} 没有该标的在回测开始时点之前的历史记录"})
