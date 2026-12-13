@@ -70,7 +70,10 @@ class V1BacktestDataPreflight:
             db.execute("PRAGMA query_only=ON")
             existing = {row["name"] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-            for table, required in _REQUIRED_COLUMNS.items():
+            required_tables = dict(_REQUIRED_COLUMNS)
+            if timeframe in {"1d", "daily"}:
+                required_tables.pop("minute_bar", None)
+            for table, required in required_tables.items():
                 if table not in existing:
                     tables[table] = {"exists": False, "missing_columns": sorted(required), "rows_in_window": 0}
                     blockers.append({"code": f"TABLE_MISSING:{table}", "message": f"缺少历史数据表 {table}"})
@@ -101,12 +104,18 @@ class V1BacktestDataPreflight:
                             (str(code), start_local.date().isoformat(), end_local.date().isoformat()),
                         ).fetchone()[0]
                     elif table == "bond_profile_history":
+                        # Require an observation available at the beginning of the window.
                         row_count = db.execute(
-                            """SELECT COUNT(*) FROM bond_profile_history WHERE code=? AND substr(observed_at,1,10)<=?""", (str(code), end_local.date().isoformat()),
+                            """SELECT COUNT(*) FROM bond_profile_history
+                               WHERE code=? AND substr(observed_at,1,10)<=?""",
+                            (str(code), start_local.date().isoformat()),
                         ).fetchone()[0]
                     elif table == "bond_profile_event_history":
+                        # A later observation must never imply an earlier event state.
                         row_count = db.execute(
-                            """SELECT COUNT(*) FROM bond_profile_event_history WHERE code=? AND substr(observed_at,1,10)<=?""", (str(code), end_local.date().isoformat()),
+                            """SELECT COUNT(*) FROM bond_profile_event_history
+                               WHERE code=? AND substr(observed_at,1,10)<=?""",
+                            (str(code), start_local.date().isoformat()),
                         ).fetchone()[0]
                 tables[table] = {
                     "exists": True, "missing_columns": missing, "rows_in_window": int(row_count),
