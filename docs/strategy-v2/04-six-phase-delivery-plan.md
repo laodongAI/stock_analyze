@@ -302,7 +302,7 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 
 - 新增 `backend/strategy_v2/infrastructure/v1_backtest_context_builder.py`，只读 V1 SQLite，逐个已完成债券 Bar 构造 `DecisionContext` 和未来执行 Bar 映射。
 - 正股代码按每根 Bar 的 as-of 时点从 `market_tick` 解析；缺失/冲突映射阻断；当前实现要求整个窗口正股代码唯一，映射变化时必须拆分窗口。
-- 特征快照必须与债券 Bar 的 `as_of`、`bar_timestamp` 完全一致，且 `fresh/valid`；风险状态必须由外部 point-in-time resolver 注入，禁止填默认值。
+- 特征快照必须与债券 Bar 的 `as_of`、`bar_timestamp` 完全一致，且 `fresh/valid`；账户风险不在静态上下文构建阶段猜测，由 Runner 根据逐 Bar 模拟账本计算。
 - 返回行情修订、特征修订数量、正股代码、窗口和只读策略等 provenance。
 - 新增 `tests/strategy_v2/test_v1_backtest_context_builder.py`，覆盖缺风险解析器、上下文时间和 provenance、正股映射缺失；未运行。
 - 最新 PR HEAD 及 CI 状态需以本次提交后的 GitHub 结果为准；本轮重试仍然出现 job failure，但 steps/logs/artifacts 不可读取，根因未知。
@@ -316,6 +316,7 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - 回测报告把期末仍持有仓位的未实现亏损纳入最大单笔亏损；没有任何真实成交的回测增加 `NO_EXECUTED_TRADES` 阻断，避免零交易报告通过审批。
 - 新增 `BacktestRunService` 和 `POST /api/v2/strategy/backtests/runs`：客户端只传快照、标的、周期、时间窗、资金和执行参数；服务端验证审批快照，运行只读数据预检，生成 point-in-time contexts/future bars，再调用统一 Runner；预检阻断和上下文构建失败均写入运行实例事件。
 - 新增前端 `startStrategyBacktest` API 和运行表单/结果面板；风险策略编辑器增加止损触发比例；拒绝客户端提交 contexts/features/future bars。预检与启动均使用明确的北京时间偏移。
+- 修复“必须先审批才能回测、但审批又必须有样本外回测报告”的闭环死锁：新增不可变 research snapshot，可对未审批套装版本启动历史研究回测；`StrategyRuntime` 强制 research snapshot 只能在 `execution_mode=backtest` 使用，实时/模拟盘模式拒绝。研究报告通过后可回填风险预审，审批后再创建 approved production snapshot。
 - 新增服务端编排成功/预检阻断、账本止损触发、期末未实现亏损、客户端上下文注入拒绝等测试。所有新增测试仍未实际运行，前端 typecheck/build 和浏览器 E2E 也未执行。
 - 当前重要边界：服务端启动接口仍是同步请求执行，尚未接入异步任务队列；单次构建器当前仍限制窗口内唯一正股映射；预检严格依赖真实 market_tick 状态/涨跌停历史，缺失时阻断；多 Bar 挂单等待与进程重启恢复仍未完成。
 - 最新 CI 结果必须以本次提交后的 Actions 为准；之前 HEAD 的 Backend/Frontend jobs 失败且 job log 返回 BlobNotFound，无法确认根因。
