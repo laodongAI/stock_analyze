@@ -202,7 +202,9 @@ async function runSuiteRiskReview(): Promise<void> {
   }
   suiteReviewing.value = true;
   try {
-    suiteRiskReport.value = await reviewStrategySuite(suite.suite_id, suite.latest_version);
+    suiteRiskReport.value = await reviewStrategySuite(
+      suite.suite_id, suite.latest_version, backtestRunResult.value?.report?.report_id,
+    );
     suiteApproval.value = null;
     suiteSnapshot.value = null;
   } catch (error) {
@@ -331,8 +333,9 @@ async function loadNodes(): Promise<void> {
 
 
 async function startHistoricalBacktest(): Promise<void> {
-  if (!suiteSnapshot.value) {
-    ElMessage.warning("请先在策略套装中完成风险预审、审批并创建运行快照");
+  const selectedSuite = suites.value.find((item) => item.suite_id === selectedSuiteId.value);
+  if (!suiteSnapshot.value && (!selectedSuite?.latest_version || !selectedSuiteId.value)) {
+    ElMessage.warning("请先选择一个已保存的策略套装版本；未审批版本可先进行研究回测");
     return;
   }
   if (!preflightResult.value?.ready) {
@@ -351,7 +354,9 @@ async function startHistoricalBacktest(): Promise<void> {
   backtestRunResult.value = null;
   try {
     const result = await startStrategyBacktest({
-      snapshot_id: suiteSnapshot.value.snapshot_id,
+      ...(suiteSnapshot.value
+        ? { snapshot_id: suiteSnapshot.value.snapshot_id }
+        : { suite_id: selectedSuiteId.value, suite_version: selectedSuite!.latest_version }),
       code: preflightCode.value.trim(),
       timeframe: preflightTimeframe.value,
       start,
@@ -399,7 +404,12 @@ async function inspectBacktestData(): Promise<void> {
 
 onMounted(() => { void loadNodes(); void loadAssets(); void loadFeatures(); void loadSuites(); void loadSuiteAssets(); });
 watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void loadAssets(); });
-watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value = null; suiteSnapshot.value = null; });
+watch(selectedSuiteId, () => {
+  suiteRiskReport.value = null;
+  suiteApproval.value = null;
+  suiteSnapshot.value = null;
+  backtestRunResult.value = null;
+});
 </script>
 
 <template>
@@ -718,7 +728,9 @@ watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value
               </div>
               <el-tag effect="plain" type="warning">不连接真实下单</el-tag>
             </div>
-            <el-alert v-if="!suiteSnapshot" title="尚未选择已审批的运行快照：请先到“策略套装”完成风险预审、审批和快照创建。" type="warning" :closable="false" />
+            <el-alert v-if="!suiteSnapshot"
+              title="当前没有已审批快照：选择套装后可先启动研究回测；研究快照仅用于历史研究，不能用于模拟盘执行。"
+              type="warning" :closable="false" />
             <el-descriptions v-else :column="1" border size="small">
               <el-descriptions-item label="运行快照">{{ suiteSnapshot.snapshot_id }}</el-descriptions-item>
               <el-descriptions-item label="套装哈希">{{ suiteSnapshot.suite_hash }}</el-descriptions-item>
@@ -731,8 +743,8 @@ watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value
                 <el-option label="样本内研究" value="in_sample" />
               </el-select>
               <el-button type="primary" :loading="backtestLoading"
-                :disabled="!suiteSnapshot || !preflightResult?.ready"
-                @click="startHistoricalBacktest">启动服务端回测</el-button>
+                :disabled="(!suiteSnapshot && !selectedSuiteId) || !preflightResult?.ready"
+                @click="startHistoricalBacktest">{{ suiteSnapshot ? "启动已审批快照回测" : "启动研究回测" }}</el-button>
             </div>
             <template v-if="backtestRunResult">
               <el-alert
