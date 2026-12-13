@@ -130,6 +130,70 @@ def get_strategy_asset(asset_id:str)->dict[str,Any]:
 def list_strategy_versions(asset_id:str)->dict[str,Any]:
     try: return {"ok":True,"versions":_repository().list_versions(asset_id)}
     except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
+def _diff_values(before: Any, after: Any, path: str = "$") -> list[dict[str, Any]]:
+    if isinstance(before, Mapping) and isinstance(after, Mapping):
+        changes = []
+        for key in sorted(set(before) | set(after)):
+            child = f"{path}.{key}"
+            if key not in before:
+                changes.append({"path": child, "change": "added", "before": None, "after": after[key]})
+            elif key not in after:
+                changes.append({"path": child, "change": "removed", "before": before[key], "after": None})
+            else:
+                changes.extend(_diff_values(before[key], after[key], child))
+        return changes
+    if isinstance(before, list) and isinstance(after, list):
+        return [] if before == after else [{"path": path, "change": "changed", "before": before, "after": after}]
+    return [] if before == after else [{"path": path, "change": "changed", "before": before, "after": after}]
+
+
+@bp.get("/assets/{asset_id}/versions/{version}/diff")
+def diff_strategy_versions(asset_id: str, version: int,
+                           compare_to: int = Query(..., ge=1)) -> dict[str, Any]:
+    try:
+        repo = _repository()
+        newer = repo.get_version(asset_id, version)
+        older = repo.get_version(asset_id, compare_to)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if version <= compare_to:
+        raise HTTPException(422, "version 必须大于 compare_to")
+    return {
+        "ok": True, "asset_id": asset_id, "from_version": compare_to, "to_version": version,
+        "from_hash": older["content_hash"], "to_hash": newer["content_hash"],
+        "changes": _diff_values(older["expression"], newer["expression"]),
+        "metadata_changes": _diff_values(older["metadata"], newer["metadata"]),
+        "dependencies": {
+            "added": {key: sorted(set(newer["dependencies"].get(key, [])) -
+                                  set(older["dependencies"].get(key, [])))
+                      for key in ("node_dependencies", "feature_dependencies", "timeframe_dependencies")},
+            "removed": {key: sorted(set(older["dependencies"].get(key, [])) -
+                                    set(newer["dependencies"].get(key, [])))
+                        for key in ("node_dependencies", "feature_dependencies", "timeframe_dependencies")},
+        },
+    }
+
+
+@bp.get("/assets/{asset_id}/dependency-graph")
+def get_strategy_dependency_graph(asset_id: str, version: int = Query(..., ge=1)) -> dict[str, Any]:
+    try:
+        record = _repository().get_version(asset_id, version)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    root = f"strategy:{asset_id}@v{version}"
+    nodes = [{"id": root, "kind": "strategy", "label": f"{asset_id} v{version}"}]
+    edges = []
+    dependencies = record["dependencies"]
+    for field, kind in (("node_dependencies", "node"), ("feature_dependencies", "feature"),
+                        ("timeframe_dependencies", "timeframe")):
+        for dependency in dependencies.get(field, []):
+            node_id = f"{kind}:{dependency}"
+            nodes.append({"id": node_id, "kind": kind, "label": str(dependency)})
+            edges.append({"from": root, "to": node_id, "relation": "requires"})
+    return {"ok": True, "asset_id": asset_id, "version": version,
+            "content_hash": record["content_hash"], "nodes": nodes, "edges": edges}
+
+
 @bp.get("/assets/{asset_id}/versions/{version}")
 def get_strategy_version(asset_id:str,version:int)->dict[str,Any]:
     try: return {"ok":True,"version":_repository().get_version(asset_id,version)}
