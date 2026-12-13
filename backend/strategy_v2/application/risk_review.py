@@ -44,6 +44,12 @@ class RiskReviewService:
                   bool(item.get("content_hash")) and item.get("version", 0) >= 1,
                   f"{kind} 策略绑定必须固定版本和内容哈希")
 
+        selection_config = deps.get("selection", {}).get("metadata", {}).get("selection_config", {})
+        target_count = selection_config.get("target_count") if isinstance(selection_config, Mapping) else None
+        check("SELECTION_TARGET_COUNT",
+              isinstance(target_count, int) and not isinstance(target_count, bool) and 1 <= target_count <= 50,
+              "选债策略必须明确配置 1..50 只目标标的（默认 10）")
+
         risk = deps.get("risk", {})
         risk_features = set(risk.get("dependencies", {}).get("feature_dependencies", []))
         missing_controls = sorted(self.REQUIRED_RISK_FEATURES - risk_features)
