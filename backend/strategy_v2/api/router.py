@@ -4,7 +4,7 @@ import os
 from typing import Any, Mapping
 from fastapi import APIRouter, Body, HTTPException, Query
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
-from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
+from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES, ExpressionTypeChecker
 from backend.strategy_v2.infrastructure.strategy_repository import (
     SQLiteStrategyRepository, StrategyConflictError, StrategyNotFoundError,
 )
@@ -35,6 +35,10 @@ def list_nodes(category: str|None=Query(default=None,max_length=64))->dict[str,A
        "description":n.description,"parameter_schema":n.parameter_schema,"output_type":n.output_type,
        "required_timeframes":list(n.required_timeframes),"warmup_bars":n.warmup_bars}
       for n in BUILTIN_NODE_REGISTRY.list_definitions(category)]}
+@bp.get("/features")
+def list_features()->dict[str,Any]:
+    return {"ok":True,"features":[{"key":key,"value_type":value.kind} for key,value in sorted(DEFAULT_FEATURE_TYPES.items())]}
+
 @bp.get("/operators")
 def list_operators()->dict[str,Any]: return {"ok":True,"operators":list(_OPERATORS)}
 @bp.post("/expressions/validate")
