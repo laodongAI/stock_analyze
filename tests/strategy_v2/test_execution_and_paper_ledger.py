@@ -135,3 +135,12 @@ def test_expired_order_releases_frozen_cash_and_is_audited(tmp_path) -> None:
     state = repo.get_account(account["account_id"])
     assert state["frozen_cash"] == 0
     assert repo.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_execution_fails_closed_when_volume_status_or_price_limits_are_unverified() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10, participation_rate=1,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=1)
+    unverified = ExecutionBar(_time(1), 100, 101, 99, 100, 1000, volume_trusted=True)
+    result = NextBarExecutionModel().execute(request, [unverified])
+    assert result.status is FillStatus.BLOCKED
+    assert result.filled_quantity == 0
