@@ -282,6 +282,7 @@ async function loadNodes(): Promise<void> {
 
 onMounted(() => { void loadNodes(); void loadAssets(); void loadFeatures(); void loadSuites(); void loadSuiteAssets(); });
 watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void loadAssets(); });
+watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value = null; suiteSnapshot.value = null; });
 </script>
 
 <template>
