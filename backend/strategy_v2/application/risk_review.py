@@ -61,6 +61,7 @@ class RiskReviewService:
             policy = {}
         limits = {
             "max_trade_loss_pct": (0.0, 2.0),
+            "stop_loss_pct": (0.0, 2.0),
             "max_single_bond_position_pct": (0.0, 30.0),
             "max_total_position_pct": (0.0, 80.0),
             "max_portfolio_drawdown_pct": (0.0, 10.0),
@@ -70,6 +71,17 @@ class RiskReviewService:
             valid = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)) and lower < float(value) <= upper
             check(f"RISK_LIMIT_{field.upper()}", valid,
                   f"{field} 必须大于 {lower:g}% 且不超过 {upper:g}%（当前值：{value!r}）")
+
+        stop_loss = policy.get("stop_loss_pct")
+        max_trade_loss = policy.get("max_trade_loss_pct")
+        stop_loss_consistent = (
+            isinstance(stop_loss, (int, float)) and not isinstance(stop_loss, bool)
+            and isinstance(max_trade_loss, (int, float)) and not isinstance(max_trade_loss, bool)
+            and math.isfinite(float(stop_loss)) and math.isfinite(float(max_trade_loss))
+            and float(stop_loss) <= float(max_trade_loss)
+        )
+        check("RISK_STOP_LOSS_WITHIN_TRADE_LIMIT", stop_loss_consistent,
+              "止损比例必须有效，且不得高于单笔最大亏损上限")
 
         backtest_report = None
         if backtest_report_id and self.backtest_report_loader:
