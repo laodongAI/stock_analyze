@@ -182,8 +182,21 @@ class BacktestRunner:
                     and (bar.bar_open_timestamp is None
                          or bar.bar_open_timestamp >= context.bar_timestamp)
                 )[:1]
-                quantity = order_sizer(execution_context) if order_sizer else risk_state.get("order_quantity")
-                valid_quantity = isinstance(quantity, int) and not isinstance(quantity, bool) and quantity > 0
+                max_quantity = self._max_safe_order_quantity(
+                    account_state=account_state, current_position=current_position,
+                    equity=equity_before, market_value=market_value_before,
+                    current_mark=current_mark, future_bars=future_bars,
+                    risk_policy=risk_policy, fee_rate=fee_rate, slippage_bps=slippage_bps,
+                )
+                requested_quantity = order_sizer(execution_context) if order_sizer else max_quantity
+                valid_requested = (
+                    isinstance(requested_quantity, int) and not isinstance(requested_quantity, bool)
+                    and requested_quantity > 0
+                )
+                quantity = min(requested_quantity, max_quantity) if valid_requested and max_quantity else None
+                if quantity is not None:
+                    quantity = (quantity // 10) * 10
+                valid_quantity = isinstance(quantity, int) and quantity >= 10
                 outcome = self.engine.process_bar(
                     execution_context, account_id=account["account_id"], future_bars=future_bars,
                     order_quantity=quantity if valid_quantity else None,
@@ -276,6 +289,50 @@ class BacktestRunner:
                     error_message=str(exc)[:1000],
                 )
             raise
+
+    @staticmethod
+    def _max_safe_order_quantity(
+        *, account_state: Mapping, current_position: Mapping | None,
+        equity: float, market_value: float, current_mark: float | None,
+        future_bars: Sequence[ExecutionBar], risk_policy: Mapping,
+        fee_rate: float, slippage_bps: float,
+    ) -> int:
+        """Size CB orders under stop-risk, per-bond, portfolio and cash caps.
+
+        Quantities are rounded down to the standard 10-bond lot. The requested
+        strategy/order-sizer quantity is clamped to this independent hard ceiling.
+        """
+        if current_position is not None or current_mark is None or current_mark <= 0 or equity <= 0:
+            return 0
+        required = (
+            risk_policy.get("max_trade_loss_pct"),
+            risk_policy.get("stop_loss_pct"),
+            risk_policy.get("max_single_bond_position_pct"),
+            risk_policy.get("max_total_position_pct"),
+        )
+        if any(not isinstance(value, (int, float)) or isinstance(value, bool)
+               or not math.isfinite(float(value)) or float(value) <= 0 for value in required):
+            return 0
+        max_trade, stop_loss, single_cap, total_cap = map(float, required)
+        if stop_loss > max_trade:
+            return 0
+        reserve_price = max(
+            [float(current_mark)] + [
+                float(bar.close) * (1.0 + slippage_bps / 10000.0)
+                for bar in future_bars if bar.is_closed and bar.close > 0
+            ]
+        )
+        if reserve_price <= 0:
+            return 0
+        available_cash = float(account_state["cash"]) - float(account_state["frozen_cash"])
+        single_remaining = equity * single_cap / 100.0
+        total_remaining = equity * total_cap / 100.0 - market_value
+        risk_budget_notional = equity * max_trade / stop_loss
+        cash_capacity = available_cash / (1.0 + fee_rate)
+        max_notional = min(single_remaining, total_remaining, risk_budget_notional, cash_capacity)
+        if max_notional <= 0:
+            return 0
+        return max(0, int(max_notional / reserve_price / 10.0) * 10)
 
     @staticmethod
     def _max_realized_trade_loss(fills: Sequence[Mapping]) -> float:
