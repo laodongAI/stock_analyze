@@ -49,7 +49,7 @@ class UnifiedExecutionEngine:
         execution = self.execution_model.execute(request, future_bars)
         slip = slippage_bps / 10000.0
         projected = [
-            bar.open * (1.0 + slip if side is OrderSide.BUY else 1.0 - slip)
+            bar.close * (1.0 + slip if side is OrderSide.BUY else 1.0 - slip)
             for bar in future_bars if bar.timestamp > context.bar_timestamp and bar.is_closed
             and not bar.is_suspended and bar.open > 0
         ][:max_wait_bars]
