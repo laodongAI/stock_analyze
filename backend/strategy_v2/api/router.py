@@ -171,11 +171,11 @@ def diff_strategy_versions(asset_id: str, version: int,
         "changes": _diff_values(older["expression"], newer["expression"]),
         "metadata_changes": _diff_values(older["metadata"], newer["metadata"]),
         "dependencies": {
-            "added": {key: _dependency_difference(older["dependencies"].get(key, []),
-                                                  newer["dependencies"].get(key, []))
+            "added": {key: _dependency_difference(newer["dependencies"].get(key, []),
+                                                  older["dependencies"].get(key, []))
                       for key in ("node_dependencies", "feature_dependencies", "required_timeframes")},
-            "removed": {key: _dependency_difference(newer["dependencies"].get(key, []),
-                                                    older["dependencies"].get(key, []))
+            "removed": {key: _dependency_difference(older["dependencies"].get(key, []),
+                                                    newer["dependencies"].get(key, []))
                         for key in ("node_dependencies", "feature_dependencies", "required_timeframes")},
         },
     }
