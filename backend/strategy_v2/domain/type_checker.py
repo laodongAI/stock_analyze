@@ -6,7 +6,8 @@ feature contract before an expression can be persisted or executed.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+import math
 from typing import Any, Mapping, Sequence
 
 from .node_registry import NodeRegistry
@@ -126,6 +127,9 @@ class ExpressionTypeChecker:
                 self._issue("UNKNOWN_FIELDS", f"表达式包含未定义字段: {', '.join(unknown)}", path)
                 return None
         if kind == "literal":
+            if "value" not in expr:
+                self._issue("MISSING_LITERAL_VALUE", "literal 必须提供 value 字段", path)
+                return None
             return self._literal_type(expr.get("value"))
         if kind == "feature":
             key = expr.get("key")
@@ -213,7 +217,10 @@ class ExpressionTypeChecker:
         if value is None: return NULL
         if isinstance(value, bool): return BOOL
         if isinstance(value, int): return StaticType("integer")
-        if isinstance(value, float): return NUMBER
+        if isinstance(value, float):
+            if not math.isfinite(value):
+                return ANY
+            return NUMBER
         if isinstance(value, str): return STRING
         if isinstance(value, (list, tuple)):
             item_types = [ExpressionTypeChecker._literal_type(v) for v in value]
