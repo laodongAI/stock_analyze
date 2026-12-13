@@ -98,13 +98,30 @@ class ExpressionEvaluator:
             except ValueError as exc:
                 raise ExpressionError(str(exc)) from exc
             result = definition.evaluator(context.features, params)
-            if result.matched is None:
-                return EvaluationResult(TruthValue.UNKNOWN, result.value, result.reason, ())
-            return EvaluationResult(
-                TruthValue.TRUE if result.matched else TruthValue.FALSE,
-                result.value,
-                result.reason or result.reason_code,
-            )
+            if result.data_quality != "valid":
+                return EvaluationResult(TruthValue.UNKNOWN, result.value, result.reason or result.reason_code, ())
+            if definition.output_type == "boolean":
+                if result.matched is None:
+                    return EvaluationResult(TruthValue.UNKNOWN, result.value, result.reason or result.reason_code, ())
+                return EvaluationResult(
+                    TruthValue.TRUE if result.matched else TruthValue.FALSE,
+                    result.value,
+                    result.reason or result.reason_code,
+                )
+            value = result.value
+            valid_output = {
+                "number": lambda item: isinstance(item, (int, float)) and not isinstance(item, bool),
+                "integer": lambda item: isinstance(item, int) and not isinstance(item, bool),
+                "string": lambda item: isinstance(item, str),
+                "array": lambda item: isinstance(item, (list, tuple)),
+                "object": lambda item: isinstance(item, Mapping),
+            }.get(definition.output_type, lambda item: False)
+            if value is None or not valid_output(value):
+                return EvaluationResult(
+                    TruthValue.UNKNOWN, value,
+                    f"节点输出类型不符合契约: {definition.output_type}",
+                )
+            return EvaluationResult(_truth(value), value, result.reason or result.reason_code)
         if kind != "operator":
             raise ExpressionError(f"不支持的表达式类型: {kind!r}")
 
