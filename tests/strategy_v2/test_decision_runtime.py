@@ -133,3 +133,36 @@ def test_unified_engine_uses_next_bar_and_paper_ledger(tmp_path) -> None:
     assert result.order is not None and result.order["status"] == "filled"
     assert result.fills[0]["timestamp"] == next_time.isoformat()
     assert accounts.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_runtime_forces_sell_when_single_trade_loss_limit_is_breached(tmp_path) -> None:
+    strategies, suites, snapshot = _approved_snapshot(tmp_path)
+    runtime = StrategyRuntime(strategies, suites)
+    context = _context(snapshot, macd_hist=0.2, position=10)
+    context = DecisionContext(**{
+        **{field: getattr(context, field) for field in context.__dataclass_fields__},
+        "risk_state": {
+            "estimated_loss_pct": 2.1, "single_bond_position_pct": 5,
+            "total_position_pct": 30, "portfolio_drawdown_pct": 2,
+        },
+    })
+    result = runtime.evaluate(context)
+    assert result.signal is SignalType.SELL
+    assert result.reason_code == "MAX_TRADE_LOSS_EXIT"
+    assert result.evidence["risk_state_blockers"][0]["field"] == "estimated_loss_pct"
+
+
+def test_runtime_allows_exit_when_selection_or_opening_risk_state_is_unavailable(tmp_path) -> None:
+    strategies, suites, snapshot = _approved_snapshot(tmp_path)
+    runtime = StrategyRuntime(strategies, suites)
+    context = _context(snapshot, macd_hist=-0.2, position=10)
+    features = dict(context.features)
+    features["bond_rating"] = "BBB"
+    context = DecisionContext(**{
+        **{field: getattr(context, field) for field in context.__dataclass_fields__},
+        "features": features,
+        "risk_state": {},
+    })
+    result = runtime.evaluate(context)
+    assert result.signal is SignalType.SELL
+    assert result.reason_code == "SELL_RULE_MATCH"
