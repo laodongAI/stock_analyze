@@ -45,7 +45,7 @@ class BacktestRunner:
             order_sizer: OrderSizer | None = None, window_type: str = "in_sample",
             out_of_sample_start: datetime | None = None,
             participation_rate: float = 0.05, slippage_bps: float = 5.0,
-            fee_rate: float = 0.0005) -> BacktestRunResult:
+            fee_rate: float = 0.0005, run_already_created: bool = False) -> BacktestRunResult:
         if window_type not in {"in_sample", "out_of_sample"}:
             raise ValueError("window_type must be in_sample or out_of_sample")
         if not contexts:
@@ -78,21 +78,29 @@ class BacktestRunner:
             str(context.features.get("__meta__", {}).get("source_revision", ""))
             for context in contexts
         })
-        self.runs.create_run(
-            run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
-            request={
-                "account_name": account_name, "starting_cash": starting_cash,
-                "window_type": window_type,
-                "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
-                "participation_rate": participation_rate, "slippage_bps": slippage_bps,
-                "fee_rate": fee_rate, "context_count": len(contexts),
-                "first_bar": min(item.bar_timestamp for item in contexts).isoformat(),
-                "last_bar": max(item.bar_timestamp for item in contexts).isoformat(),
-                "symbols": sorted({item.symbol for item in contexts}),
-                "timeframes": sorted({item.timeframe for item in contexts}),
-                "feature_revisions": context_revisions,
-            },
-        )
+        run_request = {
+            "account_name": account_name, "starting_cash": starting_cash,
+            "window_type": window_type,
+            "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
+            "participation_rate": participation_rate, "slippage_bps": slippage_bps,
+            "fee_rate": fee_rate, "context_count": len(contexts),
+            "first_bar": min(item.bar_timestamp for item in contexts).isoformat(),
+            "last_bar": max(item.bar_timestamp for item in contexts).isoformat(),
+            "symbols": sorted({item.symbol for item in contexts}),
+            "timeframes": sorted({item.timeframe for item in contexts}),
+            "feature_revisions": context_revisions,
+        }
+        if run_already_created:
+            existing_run = self.runs.get_run(run_id)
+            if (existing_run["status"] != "created"
+                    or existing_run["snapshot_id"] != snapshot_id
+                    or existing_run["suite_hash"] != snapshot["suite_hash"]):
+                raise ValueError("预创建回测运行记录与当前套装快照不匹配或状态不正确")
+        else:
+            self.runs.create_run(
+                run_id=run_id, snapshot_id=snapshot_id,
+                suite_hash=snapshot["suite_hash"], request=run_request,
+            )
         try:
             try:
                 account = self.accounts.create_account(account_name, starting_cash)
