@@ -1,3 +1,4 @@
+from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
 """Strategy V2 catalog, static validation and immutable asset APIs."""
 from __future__ import annotations
 import json
@@ -417,3 +418,22 @@ def reconcile_paper_account(account_id: str) -> dict[str, Any]:
         return {"ok": True, "reconciliation": _paper_accounts().reconcile_account(account_id)}
     except AccountError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+@bp.get("/backtests/data-preflight")
+def preflight_v1_backtest_data(
+    code: str = Query(..., min_length=1, max_length=16),
+    timeframe: str = Query(default="5m", max_length=8),
+    start: datetime = Query(...),
+    end: datetime = Query(...),
+) -> dict[str, Any]:
+    """Read-only diagnostics; a green result is necessary but not sufficient to run a backtest."""
+    try:
+        result = V1BacktestDataPreflight(
+            os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db")
+        ).inspect(code=code, timeframe=timeframe, start=start, end=end)
+        # Do not expose server filesystem paths through the public API.
+        result["database"] = "configured V1 market database"
+        return {"ok": True, "preflight": result}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
