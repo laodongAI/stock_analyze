@@ -64,7 +64,7 @@ def _db(path, timestamps):
             )
 
 
-def test_builder_requires_real_risk_state_resolver(tmp_path):
+def test_builder_defers_account_risk_to_sequential_runner(tmp_path):
     start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
     end = start + timedelta(minutes=5)
     path = tmp_path / "store.db"
@@ -72,9 +72,13 @@ def test_builder_requires_real_risk_state_resolver(tmp_path):
     builder = V1BacktestContextBuilder(str(path))
     builder.market = FakeMarket([Bar(start, 100, 101, 99, 100, 1000, True)])
     builder.features = FakeFeatures()
-    with pytest.raises(ValueError, match="风险状态解析器"):
-        builder.build(bond_code="123001", timeframe="5m", start=start,
-                      end=end, run_id="run-1", snapshot_id="snap-1")
+    built = builder.build(
+        bond_code="123001", timeframe="5m", start=start, end=end,
+        run_id="run-1", snapshot_id="snap-1",
+    )
+    assert built.contexts[0].risk_state == {}
+    assert built.provenance["risk_state_source"] == "sequential_paper_ledger_at_runner"
+    assert built.provenance["risk_state_deferred_to_runner"] is True
 
 
 def test_builder_creates_asof_context_and_provenance(tmp_path):
