@@ -218,8 +218,11 @@ def create_strategy_suite(payload: dict[str, Any] = Body(...)) -> dict[str, Any]
     bindings = payload.get("bindings")
     if not isinstance(bindings, Mapping):
         raise HTTPException(422, "bindings 必须是包含四类精确版本的对象")
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise HTTPException(422, "套装名称不能为空")
     try:
-        suite = _suite_repository().create_suite(str(payload.get("name", "")), bindings)
+        suite = _suite_repository().create_suite(name, bindings)
         return {"ok": True, "suite": suite}
     except (ValueError, StrategyNotFoundError) as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -262,9 +265,13 @@ def review_strategy_suite(suite_id: str, version: int,
 @bp.post("/suites/{suite_id}/versions/{version}/approve")
 def approve_strategy_suite(suite_id: str, version: int,
                            payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    report_id, actor = payload.get("report_id"), payload.get("actor")
+    if not isinstance(report_id, str) or not report_id.strip():
+        raise HTTPException(422, "report_id 必填")
+    if not isinstance(actor, str) or not actor.strip():
+        raise HTTPException(422, "actor 必须是实际审批人标识")
     try:
-        approval = _suite_repository().approve(
-            suite_id, version, str(payload.get("report_id", "")), str(payload.get("actor", "")))
+        approval = _suite_repository().approve(suite_id, version, report_id, actor)
         return {"ok": True, "approval": approval}
     except SuiteApprovalError as exc:
         raise HTTPException(409, str(exc)) from exc
