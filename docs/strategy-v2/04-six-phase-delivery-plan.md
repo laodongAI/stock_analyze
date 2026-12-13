@@ -268,9 +268,9 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 | Task ID | 状态 | 已有代码 | 测试/验收 |
 |---|---|---|---|
 | F1-01 | IN_PROGRESS | 静态校验器；新增字面量有限数值/嵌套字符串/集合长度边界检查 | 新增边界测试；待 CI/Windows 实际运行 |
-| F1-02 | IN_PROGRESS | 初版节点输入输出契约 | 待补齐单位/范围/质量语义并运行 |
-| F1-03 | IN_PROGRESS | 已完成源码审计文档；V2 服务尚未交付 | 需建立纯计算契约并逐值对照 |
-| F1-04 | TODO | 尚未交付 | 依赖 F1-03 |
-| F1-05 | TODO | 尚未交付 | 依赖 F1-03/F1-04 |
+| F1-02 | IN_PROGRESS | 节点输入/输出单位、质量元数据、纯函数声明、缺失策略与运行时 fail-closed 校验已补齐 | 新增契约测试；待 CI/Windows 实际运行 |
+| F1-03 | IN_PROGRESS | 纯计算指标服务已实现 MACD/KDJ/RSI/ATR/MA/EMA/量比/涨跌幅/正股相对强弱及 point-in-time 元数据 | 新增 V1 公式逐值对照和边界测试；待运行 |
+| F1-04 | IN_PROGRESS | 有版本/参数/标的/周期/Bar 时间/数据源修订/价格口径/输入指纹的 LRU TTL single-flight 缓存 | 新增隔离、并发、淘汰测试；待运行 |
+| F1-05 | IN_PROGRESS | NOT_STARTED/LOADING/READY/DEGRADED/FAILED 预热状态管理；不足时不进入 READY | 新增不足/成功/加载异常测试；待运行 |
 | F1-06 | TODO | 尚未交付 | 依赖 F1-03 至 F1-05 |
 | F2-F6 | TODO | 尚未进入 | 等前置阶段门禁通过 |
