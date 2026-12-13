@@ -21,7 +21,7 @@ def test_builtin_node_contract_declares_units_quality_and_purity() -> None:
 def test_runtime_rejects_wrong_typed_node_result_as_unknown() -> None:
     original = build_builtin_registry().get("indicator.macd_hist.gt", 1)
     bad = replace(original, evaluator=lambda features, params: NodeResult(
-        value="yes", matched=True, data_quality="valid"))
+        value=0.5, matched="yes", data_quality="valid"))
     # Use an isolated registry so the immutable built-in registry is untouched.
     from backend.strategy_v2.domain.node_registry import NodeRegistry
     custom = NodeRegistry()
