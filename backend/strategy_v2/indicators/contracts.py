@@ -1,7 +1,8 @@
 """Immutable contracts for point-in-time indicator calculation."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from datetime import datetime
 from typing import Mapping
 
@@ -53,7 +54,7 @@ class IndicatorSnapshot:
     bars_used: int
     values: Mapping[str, IndicatorValue]
     implementation_version: str = "v2-indicators-1"
-    history: Mapping[str, tuple[IndicatorValue, ...]] = None
+    history: Mapping[str, tuple[IndicatorValue, ...]] = field(default_factory=lambda: MappingProxyType({}))
 
     def as_features(self, *, fresh: bool = False) -> dict:
         """Build a strategy feature payload with explicit provenance and quality metadata."""
