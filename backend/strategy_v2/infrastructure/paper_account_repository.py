@@ -89,7 +89,15 @@ class SQLitePaperAccountRepository:
             }
             for column, definition in migrations.items():
                 if column not in order_columns:
-                    db.execute(f"ALTER TABLE paper_orders ADD COLUMN {column} {definition}")
+                    try:
+                        db.execute(f"ALTER TABLE paper_orders ADD COLUMN {column} {definition}")
+                    except sqlite3.OperationalError as exc:
+                        # Multiple API workers may initialize the same V2 DB at
+                        # startup. Another worker winning the ALTER is harmless.
+                        if "duplicate column name" not in str(exc).lower():
+                            raise
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_paper_orders_pending
+                ON paper_orders(account_id,symbol,status,created_at)""")
 
     @staticmethod
     def _now() -> str:
