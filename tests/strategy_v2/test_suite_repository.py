@@ -31,6 +31,8 @@ def _assets(tmp_path, monkeypatch):
     result = {}
     for kind, expression in expressions.items():
         metadata = {"validation": {"valid": True}}
+        if kind == "selection":
+            metadata["selection_config"] = {"target_count": 10}
         if kind == "risk":
             metadata["risk_policy"] = {
                 "max_trade_loss_pct": 2,
