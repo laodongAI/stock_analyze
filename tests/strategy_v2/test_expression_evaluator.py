@@ -61,7 +61,7 @@ def test_node_registry_is_versioned_and_duplicate_safe() -> None:
         version=1,
         title="MACD红柱",
         category="momentum",
-        parameter_schema={},
+        parameter_schema={"type": "object", "properties": {}, "additionalProperties": False},
         output_type="boolean",
         evaluator=lambda features, params: NodeResult(
             value=features.get("macd_hist"), matched=features.get("macd_hist", 0) > 0
@@ -90,3 +90,25 @@ def test_expression_size_is_bounded() -> None:
     expression = op("AND", feature("a"), op("OR", feature("b"), feature("c")))
     with pytest.raises(ExpressionError):
         evaluator.evaluate(expression, EvaluationContext(features={"a": True, "b": True, "c": True}))
+
+def test_node_parameter_schema_rejects_unknown_or_wrong_typed_values() -> None:
+    registry = NodeRegistry()
+    registry.register(NodeDefinition(
+        node_id="indicator.threshold", version=1, title="阈值测试", category="test",
+        parameter_schema={
+            "type": "object",
+            "properties": {"threshold": {"type": "number", "minimum": 0, "maximum": 10}},
+            "required": ["threshold"],
+            "additionalProperties": False,
+        },
+        output_type="boolean",
+        evaluator=lambda features, params: NodeResult(matched=True, value=params["threshold"]),
+    ))
+    evaluator = ExpressionEvaluator(registry)
+    base = {"type": "node", "node_id": "indicator.threshold", "version": 1}
+    with pytest.raises(ExpressionError):
+        evaluator.evaluate({**base, "params": {"threshold": "3"}}, EvaluationContext())
+    with pytest.raises(ExpressionError):
+        evaluator.evaluate({**base, "params": {"threshold": 3, "unsafe": True}}, EvaluationContext())
+    with pytest.raises(ExpressionError):
+        evaluator.evaluate({**base, "params": {"threshold": 30}}, EvaluationContext())
