@@ -86,6 +86,30 @@ class RiskReviewService:
             sample_count = backtest_report.get("sample_count", 0)
             check("BACKTEST_SAMPLE_SIZE", isinstance(sample_count, int) and sample_count >= 100,
                   "样本外有效样本数不得少于 100")
+            metrics = backtest_report.get("metrics", {})
+            if not isinstance(metrics, Mapping):
+                metrics = {}
+            check("BACKTEST_LEDGER_RECONCILIATION", metrics.get("ledger_balanced") is True,
+                  "回测账户资金、持仓和账本必须对平")
+            max_drawdown = metrics.get("max_drawdown_pct")
+            max_drawdown_limit = policy.get("max_portfolio_drawdown_pct")
+            check("BACKTEST_MAX_DRAWDOWN",
+                  isinstance(max_drawdown, (int, float)) and not isinstance(max_drawdown, bool)
+                  and isinstance(max_drawdown_limit, (int, float))
+                  and float(max_drawdown) <= float(max_drawdown_limit),
+                  "回测最大回撤必须在套装风险上限内")
+            max_trade_loss = metrics.get("max_trade_loss_pct")
+            max_trade_loss_limit = policy.get("max_trade_loss_pct")
+            check("BACKTEST_MAX_TRADE_LOSS",
+                  isinstance(max_trade_loss, (int, float)) and not isinstance(max_trade_loss, bool)
+                  and isinstance(max_trade_loss_limit, (int, float))
+                  and float(max_trade_loss) <= float(max_trade_loss_limit),
+                  "回测单笔最大亏损必须在套装风险上限内")
+            execution_model = backtest_report.get("execution_model", {})
+            check("BACKTEST_NEXT_BAR_EXECUTION",
+                  isinstance(execution_model, Mapping)
+                  and execution_model.get("fill_rule") == "next_executable_bar_only",
+                  "回测必须使用信号 Bar 之后的下一可执行 Bar 成交")
             report_hash = backtest_report.get("report_hash")
             check("BACKTEST_REPORT_HASH", isinstance(report_hash, str) and len(report_hash) == 64,
                   "回测报告必须包含 SHA-256 报告哈希")
