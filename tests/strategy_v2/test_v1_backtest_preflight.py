@@ -115,7 +115,7 @@ def test_preflight_rejects_profile_history_first_observed_after_window_start(tmp
         CREATE TABLE market_tick(ts TEXT, code TEXT, price REAL, amount REAL, premium REAL, stock_code TEXT,
             stock_price REAL, stock_chg REAL, trading_status TEXT, market_phase TEXT, best_bid REAL, best_ask REAL);
         INSERT INTO minute_bar VALUES('bond','123001','5','2026-03-01 09:30:00',100,101,99,100,1000,
-            'eastmoney_push2his','手','per_bar','5');
+            'unknown','手','per_bar','5');
         INSERT INTO daily_bar VALUES('bond','123001','2026-03-01',100,101,99,100,1000);
         INSERT INTO bond_profile_history VALUES(1,'123001','2026-03-01 09:00:00','{}','late-profile');
         INSERT INTO bond_profile_event_history VALUES(1,'123001','redemption','未触发',NULL,NULL,NULL,NULL,
@@ -129,3 +129,4 @@ def test_preflight_rejects_profile_history_first_observed_after_window_start(tmp
     codes = {item["code"] for item in result["blockers"]}
     assert "NO_ASOF_HISTORY:bond_profile_history" in codes
     assert "NO_ASOF_HISTORY:bond_profile_event_history" in codes
+    assert "UNTRUSTED_BOND_VOLUME_PROVENANCE" in codes
