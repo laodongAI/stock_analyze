@@ -50,6 +50,7 @@ class IndicatorCache:
         return hashlib.sha256(encoded).hexdigest()
 
     def calculate(self, request: IndicatorRequest, *, stock_bars=()) -> IndicatorSnapshot:
+        stock_bars = tuple(stock_bars)
         key = self._key(request, stock_bars)
         now = time.monotonic()
         with self._lock:
