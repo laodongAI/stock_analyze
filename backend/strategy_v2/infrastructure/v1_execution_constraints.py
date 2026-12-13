@@ -70,9 +70,11 @@ class V1ExecutionConstraintProvider:
                 if parsed.tzinfo is None:
                     parsed = parsed.replace(tzinfo=EXCHANGE_TZ)
                 return parsed.astimezone(EXCHANGE_TZ)
-            tick = next((row for row in tick_rows if parse_local(row["ts"]) <= local), None)
-            profile_row = next((row for row in profile_rows
-                                if parse_local(row["observed_at"]) <= local), None)
+            tick = max((row for row in tick_rows if parse_local(row["ts"]) <= local),
+                       key=lambda row: parse_local(row["ts"]), default=None)
+            profile_row = max((row for row in profile_rows
+                               if parse_local(row["observed_at"]) <= local),
+                              key=lambda row: parse_local(row["observed_at"]), default=None)
             if tick is None or profile_row is None:
                 return ExecutionConstraints(False, False, None, None, False,
                                             "缺少 as-of 行情状态或债券档案")
