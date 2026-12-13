@@ -1,5 +1,6 @@
 """Strategy V2 catalog, static validation and immutable asset APIs."""
 from __future__ import annotations
+import json
 import os
 from typing import Any, Mapping
 from fastapi import APIRouter, Body, HTTPException, Query
@@ -130,6 +131,12 @@ def get_strategy_asset(asset_id:str)->dict[str,Any]:
 def list_strategy_versions(asset_id:str)->dict[str,Any]:
     try: return {"ok":True,"versions":_repository().list_versions(asset_id)}
     except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
+def _dependency_difference(before: list[Any], after: list[Any]) -> list[Any]:
+    before_map = {json.dumps(item, sort_keys=True, ensure_ascii=False): item for item in before}
+    after_map = {json.dumps(item, sort_keys=True, ensure_ascii=False): item for item in after}
+    return [before_map[key] for key in sorted(set(before_map) - set(after_map))]
+
+
 def _diff_values(before: Any, after: Any, path: str = "$") -> list[dict[str, Any]]:
     if isinstance(before, Mapping) and isinstance(after, Mapping):
         changes = []
@@ -164,12 +171,12 @@ def diff_strategy_versions(asset_id: str, version: int,
         "changes": _diff_values(older["expression"], newer["expression"]),
         "metadata_changes": _diff_values(older["metadata"], newer["metadata"]),
         "dependencies": {
-            "added": {key: sorted(set(newer["dependencies"].get(key, [])) -
-                                  set(older["dependencies"].get(key, [])))
+            "added": {key: _dependency_difference(older["dependencies"].get(key, []),
+                                                  newer["dependencies"].get(key, []))
                       for key in ("node_dependencies", "feature_dependencies", "required_timeframes")},
-            "removed": {key: sorted(set(older["dependencies"].get(key, [])) -
-                                    set(newer["dependencies"].get(key, [])))
-                        for key in ("node_dependencies", "feature_dependencies", "timeframe_dependencies")},
+            "removed": {key: _dependency_difference(newer["dependencies"].get(key, []),
+                                                    older["dependencies"].get(key, []))
+                        for key in ("node_dependencies", "feature_dependencies", "required_timeframes")},
         },
     }
 
@@ -187,8 +194,12 @@ def get_strategy_dependency_graph(asset_id: str, version: int = Query(..., ge=1)
     for field, kind in (("node_dependencies", "node"), ("feature_dependencies", "feature"),
                         ("required_timeframes", "timeframe")):
         for dependency in dependencies.get(field, []):
-            node_id = f"{kind}:{dependency}"
-            nodes.append({"id": node_id, "kind": kind, "label": str(dependency)})
+            if kind == "node" and isinstance(dependency, Mapping):
+                label = f"{dependency.get('node_id')}@v{dependency.get('version')}"
+            else:
+                label = str(dependency)
+            node_id = f"{kind}:{label}"
+            nodes.append({"id": node_id, "kind": kind, "label": label})
             edges.append({"from": root, "to": node_id, "relation": "requires"})
     return {"ok": True, "asset_id": asset_id, "version": version,
             "content_hash": record["content_hash"], "nodes": nodes, "edges": edges}
