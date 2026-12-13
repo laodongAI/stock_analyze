@@ -32,6 +32,7 @@ class ExecutionBar:
     is_suspended: bool = False
     limit_up: float | None = None
     limit_down: float | None = None
+    volume_trusted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +94,7 @@ class NextBarExecutionModel:
             considered += 1
             if considered > request.max_wait_bars:
                 break
-            if bar.is_suspended:
+            if bar.is_suspended or not bar.volume_trusted:
                 continue
             numeric = (bar.open, bar.high, bar.low, bar.close, bar.volume)
             if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric):
