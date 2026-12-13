@@ -212,7 +212,7 @@ class V1BacktestContextBuilder:
             feature_revisions.add(str(meta["source_revision"]))
             future[bar.timestamp] = tuple(
                 candidate for stamp, candidate in sorted(by_timestamp.items())
-                if stamp > bar.timestamp
+                if bar.timestamp < stamp <= end_local
             )
 
         if len(stock_codes) != 1:
