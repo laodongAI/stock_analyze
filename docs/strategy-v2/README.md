@@ -2,6 +2,10 @@
 
 本目录是策略系统 V2 的正式设计与迁移工作区。V2 在独立分支 `feat/strategy-v2.0` 开发，不直接覆盖 V1 代码。
 
+## 六阶段实施计划
+
+详细任务分解、依赖关系和验收门槛见 [04-six-phase-delivery-plan.md](./04-six-phase-delivery-plan.md)。
+
 ## 分支与基线
 
 - V1 远程代码封存分支：`archive/strategy-v1-2026-12-13`
