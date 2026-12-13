@@ -196,12 +196,16 @@ class BacktestRunner:
                 # completed Bar. Passing several future Bars to the engine would book
                 # fills from later timestamps before the runner reaches those timestamps.
                 candidates = future_bars_by_timestamp.get(context.bar_timestamp, ())
-                future_bars = tuple(
-                    bar for bar in candidates
-                    if bar.timestamp > context.bar_timestamp and bar.is_closed
-                    and (bar.bar_open_timestamp is None
-                         or bar.bar_open_timestamp >= context.bar_timestamp)
-                )[:1]
+                future_bars = tuple(sorted(
+                    (
+                        bar for bar in candidates
+                        if context.bar_timestamp < bar.timestamp <= ordered[-1].bar_timestamp
+                        and bar.is_closed
+                        and (bar.bar_open_timestamp is None
+                             or bar.bar_open_timestamp >= context.bar_timestamp)
+                    ),
+                    key=lambda bar: bar.timestamp,
+                ))[:1]
                 max_quantity = self._max_safe_order_quantity(
                     account_state=account_state, current_position=current_position,
                     equity=equity_before, market_value=market_value_before,
@@ -298,6 +302,8 @@ class BacktestRunner:
                 blockers.append("SAMPLE_SIZE_TOO_SMALL")
             if not fills:
                 blockers.append("NO_EXECUTED_TRADES")
+            if any(fill["timestamp"] > ordered[-1].bar_timestamp.isoformat() for fill in fills):
+                blockers.append("FILL_OUTSIDE_BACKTEST_WINDOW")
             max_dd_limit = risk_policy.get("max_portfolio_drawdown_pct")
             if not isinstance(max_dd_limit, (int, float)) or max_drawdown > float(max_dd_limit):
                 blockers.append("MAX_DRAWDOWN_LIMIT_EXCEEDED")
