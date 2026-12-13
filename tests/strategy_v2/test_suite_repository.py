@@ -147,3 +147,31 @@ def test_repository_refuses_approval_without_freeze_time_holdout_check(tmp_path,
     })
     with pytest.raises(SuiteApprovalError, match="样本外证据"):
         repo.approve(suite["suite_id"], 1, report["report_id"], "unit-test")
+
+
+def test_risk_review_rejects_oos_report_without_point_in_time_data_provenance(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        SQLiteStrategyRepository, "_now",
+        staticmethod(lambda: "2026-02-28T00:00:00+00:00"),
+    )
+    bindings = _assets(tmp_path, monkeypatch)
+    repo = SQLiteSuiteRepository()
+    suite = repo.create_suite("missing provenance suite", bindings)
+    frozen_at = repo.get_version(suite["suite_id"], 1)["created_at"]
+    report_loader = lambda report_id: {
+        "status": "passed", "suite_hash": suite["content_hash"],
+        "out_of_sample": True, "window_type": "out_of_sample",
+        "suite_version_created_at": frozen_at,
+        "out_of_sample_start": "2026-04-01T00:00:00+00:00",
+        "window_start": "2026-04-01T00:00:00+00:00",
+        "window_end": "2026-04-02T00:00:00+00:00",
+        "sample_count": 120, "report_hash": "f" * 64,
+        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
+        "execution_model": {"fill_rule": "next_executable_bar_only"},
+    }
+    report = RiskReviewService(repo, report_loader).review(
+        suite["suite_id"], 1, backtest_report_id="missing-provenance",
+    )
+    assert report["status"] == "blocked"
+    assert "BACKTEST_POINT_IN_TIME_PROVENANCE" in report["blockers"]
+    assert "BACKTEST_DATA_PREFLIGHT_READY" in report["blockers"]
