@@ -33,6 +33,7 @@ def test_immutable_versions_and_duplicate_content(tmp_path):
  assert (first["version"],second["version"])==(1,2)
  assert first["parent_version"] is None and second["parent_version"]==1
  assert repo.get_version(aid,1)["expression"]==expr
+ assert repo.list_assets(strategy_type="buy")[0]["asset_id"]==aid
  with pytest.raises(StrategyConflictError): repo.create_version(aid,expression=expr2,validation=c.validate(expr2).as_dict())
  with sqlite3.connect(repo.database_path) as db:
   with pytest.raises(sqlite3.IntegrityError): db.execute("UPDATE strategy_versions SET expression_json='{}' WHERE asset_id=? AND version=1",(aid,))
@@ -49,3 +50,8 @@ def test_checker_rejects_missing_literal_payload():
  c=ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
  report=c.validate({"type":"literal"})
  assert not report.valid and any(i.code=="MISSING_LITERAL_VALUE" for i in report.issues)
+
+def test_checker_rejects_non_string_ast_kind_and_operator():
+ c=ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
+ assert not c.validate({"type":[]}).valid
+ assert not c.validate({"type":"operator","op":[],"args":[]}).valid
