@@ -29,12 +29,41 @@ def _validate(expression: Mapping[str,Any]) -> dict[str,Any]:
     return ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression).as_dict()
 
 @bp.get("/nodes")
-def list_nodes(category: str|None=Query(default=None,max_length=64))->dict[str,Any]:
-    return {"ok":True,"nodes":[
-      {"node_id":n.node_id,"version":n.version,"title":n.title,"category":n.category,
-       "description":n.description,"parameter_schema":n.parameter_schema,"output_type":n.output_type,
-       "required_timeframes":list(n.required_timeframes),"required_features":list(n.required_features),"feature_input_types":dict(n.feature_input_types),"input_units":dict(n.input_units),"output_unit":n.output_unit,"output_minimum":n.output_minimum,"output_maximum":n.output_maximum,"missing_policy":n.missing_policy,"quality_requirements":list(n.quality_requirements),"pure":n.pure,"warmup_bars":n.warmup_bars}
-      for n in BUILTIN_NODE_REGISTRY.list_definitions(category)]}
+def list_nodes(
+    category: str | None = Query(default=None, max_length=64),
+    q: str | None = Query(default=None, max_length=128),
+    timeframe: str | None = Query(default=None, max_length=16),
+    output_type: str | None = Query(default=None, max_length=16),
+    status: str | None = Query(default="published", max_length=16),
+) -> dict[str, Any]:
+    if output_type is not None and output_type not in {"boolean", "number", "integer", "string", "array", "object"}:
+        raise HTTPException(422, "output_type 无效")
+    if status is not None and status not in {"draft", "published", "deprecated"}:
+        raise HTTPException(422, "status 无效")
+    nodes = BUILTIN_NODE_REGISTRY.list_definitions(category)
+    if q:
+        needle = q.casefold()
+        nodes = tuple(n for n in nodes if needle in n.node_id.casefold()
+                      or needle in n.title.casefold() or needle in n.description.casefold()
+                      or any(needle in tag.casefold() for tag in n.tags))
+    if timeframe:
+        nodes = tuple(n for n in nodes if timeframe in n.required_timeframes)
+    if output_type:
+        nodes = tuple(n for n in nodes if n.output_type == output_type)
+    if status:
+        nodes = tuple(n for n in nodes if n.status == status)
+    return {"ok": True, "nodes": [
+        {"node_id": n.node_id, "version": n.version, "title": n.title, "category": n.category,
+         "description": n.description, "formula": n.formula, "tags": list(n.tags),
+         "examples": list(n.examples), "status": n.status, "test_status": n.test_status,
+         "parameter_schema": n.parameter_schema, "output_type": n.output_type,
+         "required_timeframes": list(n.required_timeframes), "required_features": list(n.required_features),
+         "feature_input_types": dict(n.feature_input_types), "input_units": dict(n.input_units),
+         "output_unit": n.output_unit, "output_minimum": n.output_minimum,
+         "output_maximum": n.output_maximum, "missing_policy": n.missing_policy,
+         "quality_requirements": list(n.quality_requirements), "pure": n.pure,
+         "warmup_bars": n.warmup_bars}
+        for n in nodes]}
 @bp.get("/features")
 def list_features()->dict[str,Any]:
     return {"ok":True,"features":[{"key":key,"value_type":value.kind} for key,value in sorted(DEFAULT_FEATURE_TYPES.items())]}
