@@ -109,12 +109,17 @@ class V1SQLiteMarketDataAdapter:
                 raise ValueError(f"unsupported V1 timeframe: {timeframe}")
             period = _PERIODS[timeframe]
             minutes = int(period)
+            clauses = ["asset=?", "code=?", "period=?", "substr(dt,1,10)<=?"]
+            params = [asset, str(code), period, as_of_local.date().isoformat()]
+            if start_local is not None:
+                clauses.append("substr(dt,1,10)>=?")
+                params.append(start_local.date().isoformat())
+            params.append(limit)
             with closing(self._connect()) as db:
                 rows = db.execute("""SELECT dt,open,high,low,close,volume,
                     volume_source,volume_unit,volume_mode,volume_period
-                    FROM minute_bar WHERE asset=? AND code=? AND period=?
-                    ORDER BY dt DESC LIMIT ?""",
-                    (asset, str(code), period, limit)).fetchall()
+                    FROM minute_bar WHERE """ + " AND ".join(clauses)
+                    + " ORDER BY dt DESC LIMIT ?", tuple(params)).fetchall()
             raw = list(reversed(rows))
             metadata = {}
             bars = []
