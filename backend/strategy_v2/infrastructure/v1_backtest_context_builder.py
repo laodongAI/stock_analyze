@@ -206,6 +206,7 @@ class V1BacktestContextBuilder:
                 run_id=run_id, snapshot_id=snapshot_id, symbol=str(bond_code),
                 timeframe=timeframe, as_of=bar.timestamp, bar_timestamp=bar.timestamp,
                 closed_bar=True, features=features, risk_state=dict(risk_state),
+                execution_mode="backtest",
             ))
             feature_revisions.add(str(meta["source_revision"]))
             future[bar.timestamp] = tuple(
