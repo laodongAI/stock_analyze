@@ -41,6 +41,43 @@ class NodeDefinition:
     required_timeframes: tuple[str, ...] = ()
     warmup_bars: int = 0
 
+    def validate_params(self, params: Mapping[str, Any]) -> None:
+        """Validate the JSON-Schema subset supported by the V2 node catalog."""
+        schema = self.parameter_schema
+        if schema.get("type") != "object" or not isinstance(params, Mapping):
+            raise ValueError("节点参数必须是符合object schema的对象")
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+        if not isinstance(properties, Mapping) or not isinstance(required, (list, tuple)):
+            raise ValueError("节点参数schema格式无效")
+        missing = [key for key in required if key not in params]
+        if missing:
+            raise ValueError(f"缺少必填参数: {', '.join(missing)}")
+        if schema.get("additionalProperties", True) is False:
+            unknown = sorted(set(params) - set(properties))
+            if unknown:
+                raise ValueError(f"不支持的参数: {', '.join(unknown)}")
+        for key, value in params.items():
+            rule = properties.get(key)
+            if not isinstance(rule, Mapping):
+                continue
+            expected = rule.get("type")
+            valid = {
+                "number": lambda item: isinstance(item, (int, float)) and not isinstance(item, bool),
+                "integer": lambda item: isinstance(item, int) and not isinstance(item, bool),
+                "string": lambda item: isinstance(item, str),
+                "boolean": lambda item: isinstance(item, bool),
+                "array": lambda item: isinstance(item, (list, tuple)),
+                "object": lambda item: isinstance(item, Mapping),
+            }.get(expected)
+            if valid is not None and not valid(value):
+                raise ValueError(f"参数 {key} 类型错误，要求 {expected}")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if "minimum" in rule and value < rule["minimum"]:
+                    raise ValueError(f"参数 {key} 小于最小值 {rule['minimum']}")
+                if "maximum" in rule and value > rule["maximum"]:
+                    raise ValueError(f"参数 {key} 大于最大值 {rule['maximum']}")
+
     def __post_init__(self) -> None:
         if not self.node_id.strip():
             raise ValueError("node_id不能为空")
