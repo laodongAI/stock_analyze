@@ -112,6 +112,13 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     persisted = reports.get_report(result.report["report_id"])
     assert persisted is not None
     assert persisted["report_hash"] == result.report["report_hash"]
+    run_record = runner.runs.get_run("backtest-1")
+    assert run_record["status"] == "completed"
+    assert run_record["snapshot_id"] == snapshot["snapshot_id"]
+    assert run_record["report_id"] == result.report["report_id"]
+    assert [event["event_type"] for event in runner.runs.list_events("backtest-1")] == [
+        "RUN_CREATED", "RUN_RUNNING", "RUN_COMPLETED",
+    ]
     reviewed = RiskReviewService(suites, reports.get_report).review(
         suite["suite_id"], 1, backtest_report_id=result.report["report_id"])
     assert reviewed["status"] == "passed"
