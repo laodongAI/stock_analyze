@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { fetchStrategyNodes } from "@/modules/strategy-v2/api";
+import {
+  createStrategyAsset, createStrategyVersion, fetchStrategyAssets,
+  fetchStrategyNodes, fetchStrategyVersions, validateStrategyExpression,
+} from "@/modules/strategy-v2/api";
 import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy-v2/types";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
+import type { StrategyAssetSummary, StrategyVersionRecord } from "@/modules/strategy-v2/api";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
@@ -14,6 +18,15 @@ const nodes = ref<StrategyNodeSummary[]>([]);
 const nodesLoading = ref(false);
 const nodesError = ref("");
 const builtExpression = ref<StrategyExpression | null>(null);
+const assetName = ref("");
+const assetDescription = ref("");
+const assetSaving = ref(false);
+const assetsLoading = ref(false);
+const assets = ref<StrategyAssetSummary[]>([]);
+const selectedAssetId = ref("");
+const versions = ref<StrategyVersionRecord[]>([]);
+const validationIssues = ref<Array<{ code: string; message: string; path: string }>>([]);
+const validationSummary = ref("");
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
   { key: "nodes", label: "节点库", description: "管理可复用、可版本化的策略逻辑节点。" },
@@ -33,6 +46,68 @@ const kinds: Array<{ value: StrategyKind; label: string }> = [
 const operators = computed(() => OPERATOR_CATALOG);
 const activeDescription = computed(() => tabs.find((tab) => tab.key === activeTab.value)?.description ?? "");
 
+async function loadAssets(): Promise<void> {
+  assetsLoading.value = true;
+  try {
+    assets.value = await fetchStrategyAssets(activeKind.value);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "策略资产加载失败");
+  } finally {
+    assetsLoading.value = false;
+  }
+}
+
+async function loadVersions(assetId: string): Promise<void> {
+  selectedAssetId.value = assetId;
+  versions.value = assetId ? await fetchStrategyVersions(assetId) : [];
+}
+
+async function saveStrategy(): Promise<void> {
+  if (!builtExpression.value || !assetName.value.trim()) {
+    ElMessage.warning("请填写策略名称并构建有效表达式");
+    return;
+  }
+  assetSaving.value = true;
+  validationIssues.value = [];
+  validationSummary.value = "";
+  try {
+    const validation = await validateStrategyExpression(builtExpression.value);
+    validationIssues.value = validation.issues;
+    if (!validation.valid) {
+      validationSummary.value = "后端静态校验未通过，不能保存策略";
+      return;
+    }
+    const metadata = {
+      editor: "strategy-v2-workbench",
+      validation,
+      expression_version: 1,
+    };
+    if (selectedAssetId.value) {
+      const version = await createStrategyVersion(selectedAssetId.value, {
+        expression: builtExpression.value, metadata,
+      });
+      ElMessage.success(`已创建不可变版本 v${version.version}`);
+      versions.value = await fetchStrategyVersions(selectedAssetId.value);
+    } else {
+      const created = await createStrategyAsset({
+        name: assetName.value.trim(),
+        strategy_type: activeKind.value,
+        description: assetDescription.value.trim(),
+        expression: builtExpression.value,
+        metadata,
+      });
+      selectedAssetId.value = created.asset.asset_id;
+      versions.value = [created.version];
+      ElMessage.success("策略资产及首个不可变版本已保存");
+      await loadAssets();
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "策略保存失败");
+  } finally {
+    assetSaving.value = false;
+  }
+}
+
 async function loadNodes(): Promise<void> {
   nodesLoading.value = true;
   nodesError.value = "";
@@ -46,7 +121,8 @@ async function loadNodes(): Promise<void> {
   }
 }
 
-onMounted(loadNodes);
+onMounted(() => { void loadNodes(); void loadAssets(); });
+watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void loadAssets(); });
 </script>
 
 <template>
@@ -131,6 +207,37 @@ onMounted(loadNodes);
           show-icon
         />
         <ExpressionBuilder :nodes="nodes" @update:expression="builtExpression = $event" />
+        <section class="asset-save-panel">
+          <div class="asset-save-heading">
+            <h3>保存策略资产</h3>
+            <span>服务端重新校验 · 不可变版本</span>
+          </div>
+          <div class="asset-save-fields">
+            <el-input v-model="assetName" placeholder="策略名称，例如：15分钟超跌反弹买入" />
+            <el-input v-model="assetDescription" placeholder="策略说明（可选）" />
+          </div>
+          <div class="asset-save-actions">
+            <el-select v-model="selectedAssetId" clearable filterable placeholder="选择已有资产以追加版本"
+              :loading="assetsLoading" @change="loadVersions">
+              <el-option v-for="asset in assets" :key="asset.asset_id"
+                :label="`${asset.name} · v${asset.latest_version}`" :value="asset.asset_id" />
+            </el-select>
+            <el-button type="primary" :loading="assetSaving" :disabled="!builtExpression"
+              @click="saveStrategy">校验并保存</el-button>
+          </div>
+          <el-alert v-if="validationSummary" :title="validationSummary" type="error" :closable="false" />
+          <el-table v-if="validationIssues.length" :data="validationIssues" size="small" stripe>
+            <el-table-column prop="code" label="错误码" width="180" />
+            <el-table-column prop="path" label="AST路径" width="180" />
+            <el-table-column prop="message" label="诊断" />
+          </el-table>
+          <div v-if="versions.length" class="version-history">
+            <strong>版本历史</strong>
+            <el-tag v-for="version in versions" :key="version.version" effect="plain">
+              v{{ version.version }} · {{ version.content_hash.slice(0, 10) }}
+            </el-tag>
+          </div>
+        </section>
         <el-alert v-if="builtExpression" title="当前表达式已在前端生成 AST；策略版本持久化和后端静态校验尚未开放。" type="info" :closable="false" />
       </template>
 
@@ -166,11 +273,11 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .operator-group { flex-direction: row; flex-wrap: wrap; align-content: flex-start; }
 .operator-group h3 { flex-basis: 100%; margin-bottom: 4px; }
 .operator-tag { margin: 0; }
-.builder-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.builder-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }\n.asset-save-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; padding: 16px; border: 1px solid var(--el-border-color); border-radius: 8px; }\n.asset-save-heading, .asset-save-actions, .version-history { display: flex; align-items: center; justify-content: space-between; gap: 12px; }\n.asset-save-heading h3 { margin: 0; font-size: 14px; }\n.asset-save-heading span { color: var(--el-text-color-secondary); font-size: 12px; }\n.asset-save-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }\n.asset-save-actions .el-select { flex: 1; max-width: 520px; }\n.version-history { justify-content: flex-start; flex-wrap: wrap; }
 @media (max-width: 760px) {
   .strategy-v2 { padding: 14px; }
   .workspace-header, .panel-heading { flex-direction: column; }
   .principle-grid, .operator-groups { grid-template-columns: 1fr; }
-  .builder-toolbar { align-items: flex-start; flex-direction: column; }
+  .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }\n  .asset-save-fields { grid-template-columns: 1fr; }
 }
 </style>
