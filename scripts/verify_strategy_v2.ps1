@@ -59,16 +59,19 @@ try {
     Write-Host "Strategy V2 verification completed successfully." -ForegroundColor Green
 }
 finally {
+    $v1DbChange = $null
     foreach ($file in $v1DbFiles) {
         $before = $v1DbBefore[$file]
         $existsNow = Test-Path $file
         if ($before.Exists -ne $existsNow) {
-            throw "V1 database file presence changed during verification: $file"
+            $v1DbChange = "V1 database file presence changed during verification: $file"
+            break
         }
         if ($existsNow) {
             $after = Get-Item $file
             if ($before.Length -ne $after.Length -or $before.LastWriteTimeUtc -ne $after.LastWriteTimeUtc) {
-                throw "V1 database file was modified during verification: $file"
+                $v1DbChange = "V1 database file was modified during verification: $file"
+                break
             }
         }
     }
@@ -89,4 +92,8 @@ finally {
 
     Get-ChildItem -Path ($tempDb + "*") -ErrorAction SilentlyContinue |
         Remove-Item -Force -ErrorAction SilentlyContinue
+
+    if ($null -ne $v1DbChange) {
+        throw $v1DbChange
+    }
 }
