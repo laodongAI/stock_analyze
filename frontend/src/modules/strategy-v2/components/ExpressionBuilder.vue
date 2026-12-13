@@ -60,6 +60,10 @@ function defaultParams(node: StrategyNodeSummary): Record<string, unknown> {
   ]));
 }
 
+function setParam(row: ConditionRow, key: string, value: unknown): void {
+  row.params[key] = value;
+}
+
 function addCondition(): void {
   const first = availableNodes.value[0];
   if (!first) return;
@@ -119,15 +123,19 @@ function onNodeChange(row: ConditionRow, nodeId: string): void {
           <template v-for="param in parameterEntries(row)" :key="param.key">
             <label class="parameter-field">
               <span>{{ param.key }}</span>
-              <el-select v-if="param.rule.enum?.length" v-model="row.params[param.key]" size="small">
+              <el-select v-if="param.rule.enum?.length" :model-value="row.params[param.key]" size="small"
+                @update:model-value="setParam(row, param.key, $event)">
                 <el-option v-for="option in param.rule.enum" :key="String(option)"
                   :label="String(option)" :value="option" />
               </el-select>
               <el-input-number v-else-if="['number', 'integer'].includes(param.rule.type ?? '')"
-                v-model="row.params[param.key]" size="small" :step="param.rule.type === 'integer' ? 1 : 0.1"
-                :min="param.rule.minimum" :max="param.rule.maximum" controls-position="right" />
-              <el-switch v-else-if="param.rule.type === 'boolean'" v-model="row.params[param.key]" />
-              <el-input v-else v-model="row.params[param.key]" size="small" />
+                :model-value="Number(row.params[param.key] ?? 0)" size="small" :step="param.rule.type === 'integer' ? 1 : 0.1"
+                :min="param.rule.minimum" :max="param.rule.maximum" controls-position="right"
+                @update:model-value="setParam(row, param.key, $event)" />
+              <el-switch v-else-if="param.rule.type === 'boolean'" :model-value="Boolean(row.params[param.key])"
+                @update:model-value="setParam(row, param.key, $event)" />
+              <el-input v-else :model-value="String(row.params[param.key] ?? '')" size="small"
+                @update:model-value="setParam(row, param.key, $event)" />
             </label>
           </template>
         </div>
