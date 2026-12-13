@@ -25,7 +25,7 @@ class BacktestRunRepository:
     """Mutable run projection backed by immutable lifecycle events."""
 
     _TRANSITIONS = {
-        "created": {"running", "failed"},
+        "created": {"running", "blocked", "failed"},
         "running": {"completed", "blocked", "failed"},
         "completed": set(),
         "blocked": set(),
