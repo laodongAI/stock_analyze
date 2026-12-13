@@ -272,5 +272,5 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 | F1-03 | IN_PROGRESS | 纯计算指标服务已实现 MACD/KDJ/RSI/ATR/MA/EMA/量比/涨跌幅/正股相对强弱及 point-in-time 元数据 | 新增 V1 公式逐值对照和边界测试；待运行 |
 | F1-04 | IN_PROGRESS | 有版本/参数/标的/周期/Bar 时间/数据源修订/价格口径/输入指纹的 LRU TTL single-flight 缓存 | 新增隔离、并发、淘汰测试；待运行 |
 | F1-05 | IN_PROGRESS | NOT_STARTED/LOADING/READY/DEGRADED/FAILED 预热状态管理；不足时不进入 READY | 新增不足/成功/加载异常测试；待运行 |
-| F1-06 | TODO | 尚未交付 | 依赖 F1-03 至 F1-05 |
-| F2-F6 | TODO | 尚未进入 | 等前置阶段门禁通过 |
+| F1-06 | IN_PROGRESS | 增加 V1 逐 Bar 公式对照、缓存并发/预热边界测试和合成数据 benchmark 脚本 | 尚未运行；真实数据和 p50/p95/p99 基线待测 |
+| F2-01 | IN_PROGRESS | 节点搜索/分类/周期/输出类型/生命周期目录，显示公式、参数 schema、单位和测试状态 | API 单测已补；待前端浏览器验收 |\n| F2-02 | IN_PROGRESS | Schema 驱动参数表单；AND/OR/NOT、比较、IN/NOT_IN、BETWEEN 的 AST 编辑 | 待 typecheck/build/E2E |\n| F2-03 | IN_PROGRESS | 前端支持四类策略资产创建、后端校验、追加不可变版本 | 待真实 API/DB/浏览器验收 |\n| F2-04 | IN_PROGRESS | 版本内容差异和节点/特征/周期依赖图 API | 待 API/前端验收 |\n| F3-F6 | TODO | 尚未交付 | 等前置阶段门禁通过 |
