@@ -90,6 +90,8 @@ class ExpressionEvaluator:
             if not isinstance(node_id, str) or not isinstance(version, int) or isinstance(version, bool):
                 raise ExpressionError("node表达式必须提供node_id和整数version")
             definition = self.registry.get(node_id, version)
+            if definition.status != "published":
+                return EvaluationResult(TruthValue.UNKNOWN, reason=f"节点状态不允许执行: {definition.status}")
             params = expr.get("params", {})
             if not isinstance(params, Mapping):
                 raise ExpressionError("node.params必须是对象")
