@@ -314,12 +314,13 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - 风控策略新增必填 `stop_loss_pct`，服务端要求其不高于 `max_trade_loss_pct`。Runner 根据模拟持仓加权成本和当前 Bar 收盘价计算止损价触发状态及单笔风险；止损触发后发出强制卖出信号，订单绑定 risk 策略版本。下一可执行 Bar 可能跳空，成交损失仍可能超过止损比例，报告会保留真实已实现/期末未实现亏损。
 - 回测下单量不再依赖客户端传入的 `order_quantity`：默认按止损风险预算、单债仓位上限、总仓位上限、可用现金和下一 Bar 保守预估价格计算，向下取整到 10 张整数倍；外部 sizing callback 也会被硬上限裁剪。
 - 回测报告把期末仍持有仓位的未实现亏损纳入最大单笔亏损；没有任何真实成交的回测增加 `NO_EXECUTED_TRADES` 阻断，避免零交易报告通过审批。
+- 当前 Runner 明确只接受单一可转债标的；风险估值只使用当前 Bar 的有效价格，不复用旧 Bar 价格冒充当前 mark；期末标记价格必须对应该标的最后一个上下文 Bar，否则报告阻断。
 - 新增 `BacktestRunService` 和 `POST /api/v2/strategy/backtests/runs`：客户端只传快照、标的、周期、时间窗、资金和执行参数；服务端验证审批快照，运行只读数据预检，生成 point-in-time contexts/future bars，再调用统一 Runner；预检阻断和上下文构建失败均写入运行实例事件。
 - 新增前端 `startStrategyBacktest` API 和运行表单/结果面板；风险策略编辑器增加止损触发比例；拒绝客户端提交 contexts/features/future bars。预检与启动均使用明确的北京时间偏移。
 - 修复“必须先审批才能回测、但审批又必须有样本外回测报告”的闭环死锁：新增不可变 research snapshot，可对未审批套装版本启动历史研究回测；`StrategyRuntime` 强制 research snapshot 只能在 `execution_mode=backtest` 使用，实时/模拟盘模式拒绝。研究报告通过后可回填风险预审，审批后再创建 approved production snapshot。
 - 新增服务端编排成功/预检阻断、账本止损触发、期末未实现亏损、客户端上下文注入拒绝等测试。所有新增测试仍未实际运行，前端 typecheck/build 和浏览器 E2E 也未执行。
 - 当前重要边界：服务端启动接口仍是同步请求执行，尚未接入异步任务队列；单次构建器当前仍限制窗口内唯一正股映射；预检严格依赖真实 market_tick 状态/涨跌停历史，缺失时阻断；多 Bar 挂单等待与进程重启恢复仍未完成。
-- 已观察到的最近一次 CI：HEAD `4d867761` 的 push run `49125553173` 与 pull_request run `49125559280` 均失败，Backend tests 和 Frontend typecheck/build 两个 job 都失败；job log 返回 BlobNotFound，artifacts 为空，无法确认根因。当前 HEAD 后续又有提交，尚未看到对应 Actions run；不能声称 CI 通过。
+- 最新可见 CI：HEAD `6c6e36e9d88c1cab42840a8874e429f5629e7172` 的 push run `49125710735` 中 Backend tests 和 Frontend typecheck/build 两个 job 均失败；job log 返回 BlobNotFound，artifacts 为空，无法确认根因。当前 HEAD 后续若有提交需重新查 Actions；不能声称 CI 通过。
 
 ## 最近一轮增量（回测执行正确性与运行实例持久化）
 
