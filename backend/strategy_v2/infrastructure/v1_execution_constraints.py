@@ -108,6 +108,11 @@ class V1ExecutionConstraintProvider:
                     return ExecutionConstraints(False, True, None, None, False, "上市首日发行价缺失")
                 reference = float(issue_price)
                 upper, lower = reference * 1.573, reference * 0.567
+                # Daily limits alone are insufficient on listing day: the dynamic
+                # declaration price cage and intraday suspension/resumption rules
+                # also apply. Keep actual fills blocked until those are modeled.
+                return ExecutionConstraints(False, True, self._price(upper), self._price(lower),
+                    False, "上市首日动态申报价格范围和临停机制尚未完整建模")
             else:
                 # Coupon/ex-interest events require the exchange-provided reference price;
                 # V1 daily_bar does not persist that reference, so block on such dates.
