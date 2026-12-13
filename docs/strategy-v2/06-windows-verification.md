@@ -14,13 +14,13 @@ Run this from a Windows 11 PowerShell terminal after activating the project's Py
 From the repository root:
 
 ```powershell
-.scripts\verify_strategy_v2.ps1
+.\scripts\verify_strategy_v2.ps1
 ```
 
 To run backend tests only:
 
 ```powershell
-.scripts\verify_strategy_v2.ps1 -SkipFrontend
+.\scripts\verify_strategy_v2.ps1 -SkipFrontend
 ```
 
 The script runs `python -m pytest -q tests/strategy_v2` and then `pnpm run build` in `frontend`. It stops at the first failure and returns a non-zero exit code.
