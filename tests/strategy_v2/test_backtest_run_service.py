@@ -90,7 +90,7 @@ class FakeBuilder:
 
     def build(self, **kwargs):
         self.calls += 1
-        return self.built
+        return self.built(**kwargs) if callable(self.built) else self.built
 
 
 def _built(snapshot, run_id):
@@ -196,3 +196,29 @@ def test_service_creates_research_snapshot_for_unapproved_suite(tmp_path):
     assert research["snapshot_type"] == "research"
     assert research["approval_id"] is None
     assert builder.calls == 0
+
+
+def test_research_backtest_report_can_feed_suite_risk_review(tmp_path):
+    path = str(tmp_path / "research-evidence.db")
+    suite_snapshot = _approved_snapshot(path)
+    preflight = FakePreflight(True)
+    builder = FakeBuilder(lambda **kwargs: _built(
+        {"snapshot_id": kwargs["snapshot_id"]}, kwargs["run_id"],
+    ))
+    service = BacktestRunService(
+        path, str(tmp_path / "store.db"), preflight=preflight, context_builder=builder,
+    )
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    result = service.run(
+        run_id="research-evidence-run", suite_id=suite_snapshot["suite_id"],
+        suite_version=1, code="123001", timeframe="5m", start=start,
+        end=start + timedelta(minutes=5 * 99), account_name="research-evidence",
+        starting_cash=100000, window_type="out_of_sample",
+        out_of_sample_start=start, participation_rate=1, slippage_bps=0, fee_rate=0,
+    )
+    assert result["status"] == "passed"
+    assert result["run"]["snapshot_id"] == result["report"]["snapshot_id"]
+    reviewed = RiskReviewService(service.suites, service.reports.get_report).review(
+        suite_snapshot["suite_id"], 1, backtest_report_id=result["report"]["report_id"],
+    )
+    assert reviewed["status"] == "passed"
