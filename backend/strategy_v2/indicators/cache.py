@@ -45,6 +45,7 @@ class IndicatorCache:
             "stock_bars": [(b.timestamp.isoformat(), b.open, b.high, b.low, b.close, b.volume, b.is_closed)
                            for b in stock_bars],
             "include_unclosed_tail": request.include_unclosed_tail,
+            "volume_metadata": dict(request.volume_metadata),
         }
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
         return hashlib.sha256(encoded).hexdigest()
