@@ -43,7 +43,7 @@ def _setup(path):
             metadata["selection_config"] = {"target_count": 10}
         if kind == "risk":
             metadata["risk_policy"] = {
-                "max_trade_loss_pct": 2, "max_single_bond_position_pct": 20,
+                "max_trade_loss_pct": 2, "stop_loss_pct": 1.5, "max_single_bond_position_pct": 20,
                 "max_total_position_pct": 70, "max_portfolio_drawdown_pct": 8,
             }
         version = strategies.create_asset(name=kind, strategy_type=kind,
