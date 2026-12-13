@@ -166,7 +166,7 @@ def diff_strategy_versions(asset_id: str, version: int,
         "dependencies": {
             "added": {key: sorted(set(newer["dependencies"].get(key, [])) -
                                   set(older["dependencies"].get(key, [])))
-                      for key in ("node_dependencies", "feature_dependencies", "timeframe_dependencies")},
+                      for key in ("node_dependencies", "feature_dependencies", "required_timeframes")},
             "removed": {key: sorted(set(older["dependencies"].get(key, [])) -
                                     set(newer["dependencies"].get(key, [])))
                         for key in ("node_dependencies", "feature_dependencies", "timeframe_dependencies")},
