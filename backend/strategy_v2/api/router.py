@@ -12,6 +12,7 @@ from backend.strategy_v2.infrastructure.suite_repository import (
     SQLiteSuiteRepository, SuiteApprovalError, SuiteRepositoryError,
 )
 from backend.strategy_v2.application.risk_review import RiskReviewService
+from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
 bp=APIRouter(prefix="/api/v2/strategy",tags=["strategy-v2"])
 _OPERATORS=(
  {"value":"AND","label":"并且 AND","min_args":2,"max_args":16,"group":"logic"},
@@ -245,7 +246,8 @@ def get_strategy_suite_version(suite_id: str, version: int) -> dict[str, Any]:
 @bp.post("/suites/{suite_id}/versions/{version}/risk-review")
 def review_strategy_suite(suite_id: str, version: int,
                           payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    service = RiskReviewService(_suite_repository())
+    report_repository = BacktestReportRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+    service = RiskReviewService(_suite_repository(), report_repository.get_report)
     try:
         report = service.review(suite_id, version,
                                 backtest_report_id=payload.get("backtest_report_id"))
@@ -287,3 +289,16 @@ def get_strategy_suite_snapshot(snapshot_id: str) -> dict[str, Any]:
 @bp.get("/suites/{suite_id}/events")
 def list_strategy_suite_events(suite_id: str) -> dict[str, Any]:
     return {"ok": True, "events": _suite_repository().list_events(suite_id)}
+
+
+@bp.get("/backtests/reports/{report_id}")
+def get_strategy_backtest_report(report_id: str) -> dict[str, Any]:
+    try:
+        report = BacktestReportRepository(
+            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        ).get_report(report_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if report is None:
+        raise HTTPException(404, "回测报告不存在")
+    return {"ok": True, "report": report}
