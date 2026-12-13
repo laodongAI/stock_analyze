@@ -44,6 +44,24 @@ class V1BacktestDataPreflight:
             raise ValueError(f"{field} 必须包含时区")
         return value.astimezone(EXCHANGE_TZ)
 
+    @staticmethod
+    def _history_count_as_of(db: sqlite3.Connection, table: str, code: str,
+                             as_of: datetime) -> int:
+        rows = db.execute(
+            f"SELECT observed_at FROM {table} WHERE code=? AND substr(observed_at,1,10)<=?",
+            (str(code), as_of.date().isoformat()),
+        ).fetchall()
+        count = 0
+        for row in rows:
+            try:
+                observed = datetime.fromisoformat(str(row["observed_at"]))
+            except ValueError:
+                continue
+            if observed.tzinfo is None:
+                observed = observed.replace(tzinfo=EXCHANGE_TZ)
+            if observed.astimezone(EXCHANGE_TZ) <= as_of:
+                count += 1
+        return count
     def inspect(self, *, code: str, timeframe: str, start: datetime,
                 end: datetime) -> dict[str, Any]:
         start_local = self._aware(start, "start")
@@ -105,18 +123,12 @@ class V1BacktestDataPreflight:
                         ).fetchone()[0]
                     elif table == "bond_profile_history":
                         # Require an observation available at the beginning of the window.
-                        row_count = db.execute(
-                            """SELECT COUNT(*) FROM bond_profile_history
-                               WHERE code=? AND substr(observed_at,1,10)<=?""",
-                            (str(code), start_local.date().isoformat()),
-                        ).fetchone()[0]
+                        row_count = self._history_count_as_of(
+                            db, "bond_profile_history", str(code), start_local)
                     elif table == "bond_profile_event_history":
                         # A later observation must never imply an earlier event state.
-                        row_count = db.execute(
-                            """SELECT COUNT(*) FROM bond_profile_event_history
-                               WHERE code=? AND substr(observed_at,1,10)<=?""",
-                            (str(code), start_local.date().isoformat()),
-                        ).fetchone()[0]
+                        row_count = self._history_count_as_of(
+                            db, "bond_profile_event_history", str(code), start_local)
                 tables[table] = {
                     "exists": True, "missing_columns": missing, "rows_in_window": int(row_count),
                 }
