@@ -262,6 +262,33 @@ class SQLitePaperAccountRepository:
             db.execute("COMMIT")
         return self.get_order(order_id)
 
+    def expire_order(self, order_id: str, *, idempotency_key: str) -> dict[str, Any]:
+        if not idempotency_key:
+            raise ValueError("expire idempotency_key 必填")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            order = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
+            if order is None:
+                raise AccountError("订单不存在")
+            if order["status"] in {"cancelled", "filled", "expired"}:
+                db.execute("COMMIT")
+                return dict(order)
+            remaining = order["remaining_quantity"]
+            if order["side"] == "BUY":
+                release = order["reserved_cash"]
+                db.execute("UPDATE paper_accounts SET frozen_cash=frozen_cash-? WHERE account_id=?",
+                           (release, order["account_id"]))
+                db.execute("UPDATE paper_orders SET reserved_cash=0 WHERE order_id=?", (order_id,))
+            else:
+                release = 0.0
+                db.execute("UPDATE paper_positions SET frozen_quantity=frozen_quantity-? WHERE account_id=? AND symbol=?",
+                           (remaining, order["account_id"], order["symbol"]))
+            db.execute("UPDATE paper_orders SET status='expired' WHERE order_id=?", (order_id,))
+            self._event(db, order["account_id"], "ORDER_EXPIRED", order_id, 0, remaining,
+                        f"expire:{idempotency_key}", {"order_id": order_id, "released_cash": release})
+            db.execute("COMMIT")
+        return self.get_order(order_id)
+
     def get_order(self, order_id: str) -> dict[str, Any]:
         with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
