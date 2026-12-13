@@ -769,6 +769,15 @@ watch(selectedSuiteId, () => {
                 <el-table-column prop="reason_code" label="原因" min-width="190" />
                 <el-table-column prop="fill_count" label="成交数" width="90" />
               </el-table>
+              <el-table v-if="backtestRunResult.report?.fills?.length"
+                :data="backtestRunResult.report.fills" size="small" stripe max-height="260">
+                <el-table-column prop="timestamp" label="成交时间" min-width="180" />
+                <el-table-column prop="symbol" label="标的" width="100" />
+                <el-table-column prop="side" label="方向" width="80" />
+                <el-table-column prop="quantity" label="数量" width="90" />
+                <el-table-column prop="price" label="成交价" width="100" />
+                <el-table-column prop="fee" label="手续费" width="100" />
+              </el-table>
             </template>
           </section>
         </section>
