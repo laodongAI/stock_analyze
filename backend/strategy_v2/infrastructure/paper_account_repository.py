@@ -178,7 +178,8 @@ class SQLitePaperAccountRepository:
             order = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
             if order is None or order["status"] not in {"open", "partial"}:
                 raise AccountError("订单不存在或已结束")
-            if timestamp.isoformat() <= order["signal_timestamp"]:
+            signal_time = datetime.fromisoformat(order["signal_timestamp"])
+            if timestamp <= signal_time:
                 raise AccountError("成交时间必须晚于信号 Bar 时间")
             if quantity > order["remaining_quantity"]:
                 raise AccountError("成交数量超过订单剩余数量")
