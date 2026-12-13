@@ -62,6 +62,7 @@ class V1BacktestDataPreflight:
             if observed.astimezone(EXCHANGE_TZ) <= as_of:
                 count += 1
         return count
+
     def inspect(self, *, code: str, timeframe: str, start: datetime,
                 end: datetime) -> dict[str, Any]:
         start_local = self._aware(start, "start")
@@ -207,6 +208,8 @@ class V1BacktestDataPreflight:
                     (str(code), start_local.date().isoformat(), end_local.date().isoformat()),
                 ).fetchall()
                 mapped_codes: set[str] = set()
+                mapping_observations = 0
+                missing_mapping_observations = 0
                 for item in mapping_rows:
                     try:
                         observed = datetime.fromisoformat(str(item["ts"]))
@@ -215,17 +218,27 @@ class V1BacktestDataPreflight:
                     if observed.tzinfo is None:
                         observed = observed.replace(tzinfo=EXCHANGE_TZ)
                     observed = observed.astimezone(EXCHANGE_TZ)
+                    if not start_local <= observed <= end_local:
+                        continue
+                    mapping_observations += 1
                     stock_code = str(item["stock_code"] or "").strip()
-                    if start_local <= observed <= end_local and stock_code:
+                    if stock_code:
                         mapped_codes.add(stock_code)
+                    else:
+                        missing_mapping_observations += 1
                 tables["stock_mapping"] = {
                     "exists": bool(mapped_codes), "missing_columns": [],
-                    "rows_in_window": len(mapped_codes),
+                    "rows_in_window": mapping_observations,
+                    "unique_stock_codes": sorted(mapped_codes),
+                    "missing_observations": missing_mapping_observations,
                 }
+                if missing_mapping_observations:
+                    blockers.append({"code": "STOCK_MAPPING_INCOMPLETE",
+                                      "message": "回测窗口内存在缺失正股代码的历史行情快照"})
                 if len(mapped_codes) != 1:
                     reason = "未找到回测窗口内的正股映射" if not mapped_codes else "回测窗口内正股映射发生变化，需逐时点解析"
                     blockers.append({"code": "STOCK_MAPPING_UNRESOLVED", "message": reason})
-                else:
+                elif not missing_mapping_observations:
                     stock_code = next(iter(mapped_codes))
                     if timeframe in {"1d", "daily"}:
                         stock_rows = db.execute(
