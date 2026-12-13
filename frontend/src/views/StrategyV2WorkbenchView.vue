@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import {
   approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot, fetchBacktestDataPreflight,
-  createStrategyVersion, fetchStrategyAssets, fetchStrategyDependencyGraph, fetchStrategyVersionDiff,
+  startStrategyBacktest, createStrategyVersion, fetchStrategyAssets, fetchStrategyDependencyGraph, fetchStrategyVersionDiff,
   fetchStrategyFeatures, fetchStrategyNodes, fetchStrategySuites, fetchStrategyVersions,
   reviewStrategySuite, validateStrategyExpression,
 } from "@/modules/strategy-v2/api";
@@ -38,7 +38,7 @@ const versionInspecting = ref(false);
 const validationIssues = ref<Array<{ code: string; message: string; path: string }>>([]);
 const validationSummary = ref("");
 const selectionTargetCount = ref(10);
-const riskPolicy = ref({ max_trade_loss_pct: 2, max_single_bond_position_pct: 20, max_total_position_pct: 70, max_portfolio_drawdown_pct: 8 });
+const riskPolicy = ref({ max_trade_loss_pct: 2, stop_loss_pct: 1.5, max_single_bond_position_pct: 20, max_total_position_pct: 70, max_portfolio_drawdown_pct: 8 });
 const suiteName = ref("");
 const suiteSaving = ref(false);
 const suiteLoading = ref(false);
@@ -67,6 +67,11 @@ const preflightStart = ref("");
 const preflightEnd = ref("");
 const preflightLoading = ref(false);
 const preflightResult = ref<BacktestDataPreflight | null>(null);
+const backtestAccountName = ref("strategy-v2-backtest");
+const backtestStartingCash = ref(100000);
+const backtestWindowType = ref<"in_sample" | "out_of_sample">("out_of_sample");
+const backtestLoading = ref(false);
+const backtestRunResult = ref<BacktestRunStartResponse | null>(null);
 
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
@@ -325,6 +330,51 @@ async function loadNodes(): Promise<void> {
 }
 
 
+async function startHistoricalBacktest(): Promise<void> {
+  if (!suiteSnapshot.value) {
+    ElMessage.warning("请先在策略套装中完成风险预审、审批并创建运行快照");
+    return;
+  }
+  if (!preflightResult.value?.ready) {
+    ElMessage.warning("必须先通过当前标的和时间窗的数据预检");
+    return;
+  }
+  const start = `${preflightStart.value}+08:00`;
+  const end = `${preflightEnd.value}+08:00`;
+  if (preflightResult.value.code !== preflightCode.value.trim()
+      || preflightResult.value.timeframe !== preflightTimeframe.value
+      || preflightResult.value.start !== start || preflightResult.value.end !== end) {
+    ElMessage.warning("标的、周期或时间窗已变化，请重新执行数据预检");
+    return;
+  }
+  backtestLoading.value = true;
+  backtestRunResult.value = null;
+  try {
+    const result = await startStrategyBacktest({
+      snapshot_id: suiteSnapshot.value.snapshot_id,
+      code: preflightCode.value.trim(),
+      timeframe: preflightTimeframe.value,
+      start,
+      end,
+      account_name: backtestAccountName.value.trim(),
+      starting_cash: backtestStartingCash.value,
+      window_type: backtestWindowType.value,
+      ...(backtestWindowType.value === "out_of_sample" ? { out_of_sample_start: start } : {}),
+      participation_rate: 0.05,
+      slippage_bps: 5,
+      fee_rate: 0.0005,
+    });
+    backtestRunResult.value = result;
+    if (result.status === "passed") ElMessage.success("历史回测完成，服务端报告已保存");
+    else if (result.status === "blocked") ElMessage.warning("回测已被数据或风险门禁阻断，运行记录已保存");
+    else ElMessage.error("回测上下文构建失败，失败运行记录已保存");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "历史回测启动失败");
+  } finally {
+    backtestLoading.value = false;
+  }
+}
+
 async function inspectBacktestData(): Promise<void> {
   if (!preflightCode.value.trim() || !preflightStart.value || !preflightEnd.value) {
     ElMessage.warning("请填写可转债代码和完整的起止时间");
@@ -458,6 +508,7 @@ watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value
           <strong>风险策略硬约束</strong>
           <div class="risk-policy-grid">
             <label>单笔最大亏损 %<el-input-number v-model="riskPolicy.max_trade_loss_pct" :min="0.1" :max="2" :step="0.1" /></label>
+            <label>止损触发比例 %<el-input-number v-model="riskPolicy.stop_loss_pct" :min="0.1" :max="riskPolicy.max_trade_loss_pct" :step="0.1" /></label>
             <label>单债最大仓位 %<el-input-number v-model="riskPolicy.max_single_bond_position_pct" :min="1" :max="30" /></label>
             <label>总仓位上限 %<el-input-number v-model="riskPolicy.max_total_position_pct" :min="1" :max="80" /></label>
             <label>组合回撤上限 %<el-input-number v-model="riskPolicy.max_portfolio_drawdown_pct" :min="1" :max="10" /></label>
@@ -659,6 +710,55 @@ watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value
             </el-table>
             <el-alert :title="preflightResult.policy.note" type="info" :closable="false" />
           </template>
+          <section class="backtest-run-panel">
+            <div class="preflight-heading">
+              <div>
+                <h3>服务端历史回测执行</h3>
+                <p>仅提交快照、标的和时间窗；历史行情、特征、风险状态及成交 Bar 均由服务端生成。</p>
+              </div>
+              <el-tag effect="plain" type="warning">不连接真实下单</el-tag>
+            </div>
+            <el-alert v-if="!suiteSnapshot" title="尚未选择已审批的运行快照：请先到“策略套装”完成风险预审、审批和快照创建。" type="warning" :closable="false" />
+            <el-descriptions v-else :column="1" border size="small">
+              <el-descriptions-item label="运行快照">{{ suiteSnapshot.snapshot_id }}</el-descriptions-item>
+              <el-descriptions-item label="套装哈希">{{ suiteSnapshot.suite_hash }}</el-descriptions-item>
+            </el-descriptions>
+            <div class="preflight-form backtest-run-form">
+              <el-input v-model="backtestAccountName" placeholder="模拟账户名称" />
+              <el-input-number v-model="backtestStartingCash" :min="1000" :step="10000" />
+              <el-select v-model="backtestWindowType">
+                <el-option label="样本外验证" value="out_of_sample" />
+                <el-option label="样本内研究" value="in_sample" />
+              </el-select>
+              <el-button type="primary" :loading="backtestLoading"
+                :disabled="!suiteSnapshot || !preflightResult?.ready"
+                @click="startHistoricalBacktest">启动服务端回测</el-button>
+            </div>
+            <template v-if="backtestRunResult">
+              <el-alert
+                :title="`运行状态：${backtestRunResult.run.status} · 结果：${backtestRunResult.status}`"
+                :type="backtestRunResult.status === 'passed' ? 'success' : 'warning'" :closable="false" />
+              <el-descriptions :column="2" border size="small">
+                <el-descriptions-item label="运行 ID">{{ backtestRunResult.run.run_id }}</el-descriptions-item>
+                <el-descriptions-item label="报告 ID">{{ backtestRunResult.report?.report_id || "—" }}</el-descriptions-item>
+                <el-descriptions-item label="样本数">{{ backtestRunResult.report?.sample_count ?? "—" }}</el-descriptions-item>
+                <el-descriptions-item label="成交笔数">{{ backtestRunResult.report?.metrics.fill_count ?? "—" }}</el-descriptions-item>
+                <el-descriptions-item label="收益率">{{ backtestRunResult.report?.metrics.total_return_pct ?? "—" }}%</el-descriptions-item>
+                <el-descriptions-item label="最大回撤">{{ backtestRunResult.report?.metrics.max_drawdown_pct ?? "—" }}%</el-descriptions-item>
+              </el-descriptions>
+              <el-table v-if="backtestRunResult.report?.blockers?.length"
+                :data="backtestRunResult.report.blockers.map((code) => ({ code }))" size="small">
+                <el-table-column prop="code" label="报告阻断项" />
+              </el-table>
+              <el-table v-if="backtestRunResult.decisions?.length"
+                :data="backtestRunResult.decisions" size="small" stripe max-height="320">
+                <el-table-column prop="bar_timestamp" label="信号 Bar" min-width="180" />
+                <el-table-column prop="signal" label="信号" width="90" />
+                <el-table-column prop="reason_code" label="原因" min-width="190" />
+                <el-table-column prop="fill_count" label="成交数" width="90" />
+              </el-table>
+            </template>
+          </section>
         </section>
       </template>
       <template v-else>
@@ -680,7 +780,9 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .workspace-panel { margin-top: 18px; padding: 20px; border: 1px solid var(--el-border-color); border-radius: 10px; background: var(--el-bg-color); }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .panel-heading h2 { margin: 0 0 6px; font-size: 18px; }
- .preflight-panel { display: flex; flex-direction: column; gap: 14px; }
+  .preflight-panel { display: flex; flex-direction: column; gap: 14px; }
+.backtest-run-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; padding: 16px; border: 1px solid var(--el-border-color); border-radius: 8px; }
+.backtest-run-form { grid-template-columns: minmax(160px, 1fr) minmax(150px, .7fr) minmax(140px, .7fr) auto; }
 .preflight-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .preflight-heading h3 { margin: 0 0 5px; font-size: 15px; }
 .preflight-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }
@@ -722,7 +824,7 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
   .principle-grid, .operator-groups { grid-template-columns: 1fr; }
   .node-filters { grid-template-columns: 1fr; }
   .suite-binding-grid { grid-template-columns: 1fr; }
-  .preflight-form { grid-template-columns: 1fr; }
+  .preflight-form, .backtest-run-form { grid-template-columns: 1fr; }
   .preflight-heading { flex-direction: column; }
   .suite-binding { grid-template-columns: 1fr; }
   .suite-actions, .suite-builder-heading, .suite-approval-panel { align-items: stretch; flex-direction: column; }
