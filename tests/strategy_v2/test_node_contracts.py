@@ -41,3 +41,16 @@ def test_unknown_result_must_carry_non_valid_quality() -> None:
     node = build_builtin_registry().get("indicator.macd_hist.gt", 1)
     with pytest.raises(ValueError, match="UNKNOWN"):
         node.validate_result(NodeResult(value=None, matched=None, data_quality="valid"))
+
+
+def test_builtin_node_requires_closed_fresh_and_unit_checked_feature() -> None:
+    node = build_builtin_registry().get("indicator.macd_hist.gt", 1)
+    features = {"macd_hist": 0.2, "__meta__": {
+        "closed_bar": True, "fresh": False, "warmup_complete": True,
+        "feature_units": {"macd_hist": "price"},
+        "feature_validity": {"macd_hist": True},
+    }}
+    assert "新鲜度" in node.validate_inputs(features)
+    features["__meta__"]["fresh"] = True
+    features["__meta__"]["feature_units"]["macd_hist"] = "percent"
+    assert "单位不匹配" in node.validate_inputs(features)
