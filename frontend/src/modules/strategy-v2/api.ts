@@ -128,3 +128,16 @@ export async function fetchStrategyVersions(assetId: string): Promise<StrategyVe
   if (!response.ok) throw new Error("策略版本历史加载失败");
   return response.versions;
 }
+
+export interface StrategyFeatureSummary {
+  key: string;
+  valueType: "boolean" | "number" | "integer" | "string" | "array" | "object";
+}
+
+export async function fetchStrategyFeatures(): Promise<StrategyFeatureSummary[]> {
+  const response = await apiGet<{ ok: boolean; features: StrategyFeatureSummary[] }>(
+    "/api/v2/strategy/features",
+  );
+  if (!response.ok) throw new Error("策略特征目录加载失败");
+  return response.features;
+}
