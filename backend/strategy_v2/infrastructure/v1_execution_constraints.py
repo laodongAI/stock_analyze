@@ -118,9 +118,10 @@ class V1ExecutionConstraintProvider:
                 # V1 daily_bar does not persist that reference, so block on such dates.
                 try:
                     event_rows = db.execute("""SELECT event_type,effective_date,announced_date,observed_at
-                        FROM bond_profile_event_history WHERE code=?
+                        FROM bond_profile_event_history WHERE code=? AND substr(observed_at,1,10)<=?
                         AND (event_type LIKE '%付息%' OR event_type LIKE '%除息%')
-                        ORDER BY observed_at DESC,id DESC LIMIT 1000""", (str(code),)).fetchall()
+                        ORDER BY observed_at DESC,id DESC LIMIT 1000""",
+                        (str(code), local.date().isoformat())).fetchall()
                 except sqlite3.OperationalError:
                     return ExecutionConstraints(False, True, None, None, False,
                                                 "缺少付息/除息事件历史，无法确认价格参考价")
