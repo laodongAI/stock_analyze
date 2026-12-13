@@ -1,4 +1,4 @@
-import { apiGet } from "@/api/http";
+import { apiGet, apiPost } from "@/api/http";
 import type { StrategyNodeSummary } from "./types";
 
 interface NodeDto {
@@ -27,4 +27,88 @@ export async function fetchStrategyNodes(category?: string): Promise<StrategyNod
     requiredTimeframes: node.required_timeframes,
     warmupBars: node.warmup_bars,
   }));
+}
+
+import type { StrategyExpression, StrategyKind } from "./types";
+
+export interface StrategyAssetSummary {
+  asset_id: string;
+  name: string;
+  strategy_type: StrategyKind;
+  description: string;
+  status: string;
+  latest_version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StrategyVersionRecord {
+  asset_id: string;
+  version: number;
+  parent_version: number | null;
+  expression: StrategyExpression;
+  metadata: Record<string, unknown>;
+  dependencies: Record<string, unknown>;
+  content_hash: string;
+  created_at: string;
+}
+
+export interface ExpressionValidation {
+  valid: boolean;
+  output_type: string | null;
+  issues: Array<{ code: string; message: string; path: string }>;
+  node_dependencies: Array<{ node_id: string; version: number }>;
+  feature_dependencies: string[];
+  required_timeframes: string[];
+  warmup_bars: number;
+}
+
+export async function validateStrategyExpression(expression: StrategyExpression): Promise<ExpressionValidation> {
+  const response = await apiPost<{ ok: boolean; validation: ExpressionValidation }>(
+    "/api/v2/strategy/expressions/validate", { expression },
+  );
+  if (!response.ok) throw new Error("策略表达式校验失败");
+  return response.validation;
+}
+
+export async function fetchStrategyAssets(strategyType?: StrategyKind): Promise<StrategyAssetSummary[]> {
+  const query = strategyType ? `?strategy_type=${encodeURIComponent(strategyType)}` : "";
+  const response = await apiGet<{ ok: boolean; assets: StrategyAssetSummary[] }>(
+    `/api/v2/strategy/assets${query}`,
+  );
+  if (!response.ok) throw new Error("策略资产加载失败");
+  return response.assets;
+}
+
+export async function createStrategyAsset(input: {
+  name: string;
+  strategy_type: StrategyKind;
+  description?: string;
+  expression: StrategyExpression;
+  metadata?: Record<string, unknown>;
+}): Promise<{ asset: StrategyAssetSummary; version: StrategyVersionRecord }> {
+  const response = await apiPost<{
+    ok: boolean; asset: StrategyAssetSummary; version: StrategyVersionRecord;
+  }>("/api/v2/strategy/assets", input);
+  if (!response.ok) throw new Error("策略资产创建失败");
+  return response;
+}
+
+export async function createStrategyVersion(assetId: string, input: {
+  expression: StrategyExpression;
+  metadata?: Record<string, unknown>;
+}): Promise<StrategyVersionRecord> {
+  const response = await apiPost<{ ok: boolean; version: StrategyVersionRecord }>(
+    `/api/v2/strategy/assets/${encodeURIComponent(assetId)}/versions`, input,
+  );
+  if (!response.ok) throw new Error("策略版本创建失败");
+  return response.version;
+}
+
+export async function fetchStrategyVersions(assetId: string): Promise<StrategyVersionRecord[]> {
+  const response = await apiGet<{ ok: boolean; versions: StrategyVersionRecord[] }>(
+    `/api/v2/strategy/assets/${encodeURIComponent(assetId)}/versions`,
+  );
+  if (!response.ok) throw new Error("策略版本历史加载失败");
+  return response.versions;
 }
