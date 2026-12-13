@@ -10,6 +10,7 @@ from backend.strategy_v2.application.decision_runtime import DecisionContext
 from backend.strategy_v2.application.execution_model import ExecutionBar, NextBarExecutionModel
 from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
+from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestRunRepository
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
@@ -32,6 +33,7 @@ class BacktestRunner:
         self.suites = suites
         self.accounts = accounts
         self.reports = reports
+        self.runs = BacktestRunRepository(accounts.database_path)
         self.engine = UnifiedExecutionEngine(
             runtime or StrategyRuntime(SQLiteStrategyRepository(accounts.database_path), suites),
             NextBarExecutionModel(), accounts,
@@ -58,6 +60,24 @@ class BacktestRunner:
                 raise ValueError("duplicate symbol/bar timestamp in backtest contexts")
             seen.add(key)
         snapshot = self.suites.get_snapshot(snapshot_id)
+        context_revisions = sorted({
+            str(context.features.get("__meta__", {}).get("source_revision", ""))
+            for context in contexts
+        })
+        self.runs.create_run(
+            run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
+            request={
+                "account_name": account_name, "starting_cash": starting_cash,
+                "window_type": window_type,
+                "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
+                "participation_rate": participation_rate, "slippage_bps": slippage_bps,
+                "fee_rate": fee_rate, "context_count": len(contexts),
+                "first_bar": min(item.bar_timestamp for item in contexts).isoformat(),
+                "last_bar": max(item.bar_timestamp for item in contexts).isoformat(),
+                "symbols": sorted({item.symbol for item in contexts}),
+                "feature_revisions": context_revisions,
+            },
+        )
         if window_type == "out_of_sample":
             if out_of_sample_start is None or out_of_sample_start.tzinfo is None:
                 raise ValueError("out-of-sample run requires timezone-aware out_of_sample_start")
@@ -66,7 +86,15 @@ class BacktestRunner:
         elif out_of_sample_start is not None:
             raise ValueError("in-sample run must not set out_of_sample_start")
 
-        account = self.accounts.create_account(account_name, starting_cash)
+        try:
+            account = self.accounts.create_account(account_name, starting_cash)
+        except Exception as exc:
+            self.runs.transition(
+                run_id, "failed", error_code=type(exc).__name__,
+                error_message=str(exc)[:1000],
+            )
+            raise
+        self.runs.transition(run_id, "running", account_id=account["account_id"])
         last_prices: dict[str, float] = {}
         equity_curve: list[float] = []
         decisions: list[Mapping] = []
@@ -188,6 +216,20 @@ class BacktestRunner:
                 "slippage_bps": slippage_bps, "fee_rate": fee_rate,
                 "fill_rule": "next_executable_bar_only"},
         })
+        terminal_status = "completed" if report["status"] == "passed" else "blocked"
+        self.runs.transition(
+            run_id, terminal_status, account_id=account["account_id"],
+            report_id=report["report_id"],
+            result={
+                "report_hash": report["report_hash"],
+                "sample_count": len(ordered),
+                "total_return_pct": total_return,
+                "max_drawdown_pct": max_drawdown,
+                "fill_count": len(fills),
+                "ledger_balanced": reconciliation["balanced"],
+                "blockers": blockers,
+            },
+        )
         return BacktestRunResult(report, final_account, tuple(decisions))
 
     @staticmethod
