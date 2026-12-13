@@ -357,6 +357,13 @@ class SQLitePaperAccountRepository:
                            for key, row in actual_by_symbol.items()}},
         }
 
+    def list_account_fills(self, account_id: str) -> list[dict[str, Any]]:
+        with closing(self._connect()) as db:
+            rows = db.execute("""SELECT f.*,o.symbol,o.side,o.run_id,o.snapshot_id
+                FROM paper_fills f JOIN paper_orders o ON o.order_id=f.order_id
+                WHERE o.account_id=? ORDER BY f.timestamp,f.fill_id""", (account_id,)).fetchall()
+        return [dict(row) for row in rows]
+
     def list_fills(self, order_id: str) -> list[dict[str, Any]]:
         with closing(self._connect()) as db:
             rows = db.execute("SELECT * FROM paper_fills WHERE order_id=? ORDER BY timestamp,fill_id",
