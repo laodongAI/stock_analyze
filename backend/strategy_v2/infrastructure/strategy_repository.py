@@ -1,0 +1,116 @@
+"""SQLite repository for immutable strategy assets and versions."""
+from __future__ import annotations
+import hashlib, json, os, sqlite3, uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+class StrategyRepositoryError(RuntimeError): pass
+class StrategyNotFoundError(StrategyRepositoryError): pass
+class StrategyConflictError(StrategyRepositoryError): pass
+
+def canonical_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+def content_hash(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+class SQLiteStrategyRepository:
+    """Append-only strategy version store isolated from the V1 trading database."""
+    def __init__(self, database_path: str | None = None) -> None:
+        self.database_path = database_path or os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        if self.database_path != ":memory:": Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        db=sqlite3.connect(self.database_path,timeout=10,isolation_level=None)
+        db.row_factory=sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=10000")
+        return db
+
+    def initialize(self) -> None:
+        with self._connect() as db:
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS strategy_assets(
+              asset_id TEXT PRIMARY KEY,name TEXT NOT NULL,strategy_type TEXT NOT NULL,
+              description TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'active',
+              created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS strategy_versions(
+              asset_id TEXT NOT NULL REFERENCES strategy_assets(asset_id),
+              version INTEGER NOT NULL CHECK(version>0),expression_json TEXT NOT NULL,
+              metadata_json TEXT NOT NULL,dependency_json TEXT NOT NULL,
+              content_hash TEXT NOT NULL,created_at TEXT NOT NULL,
+              PRIMARY KEY(asset_id,version),UNIQUE(asset_id,content_hash));
+            CREATE TRIGGER IF NOT EXISTS strategy_versions_no_update BEFORE UPDATE ON strategy_versions
+              BEGIN SELECT RAISE(ABORT,'strategy versions are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS strategy_versions_no_delete BEFORE DELETE ON strategy_versions
+              BEGIN SELECT RAISE(ABORT,'strategy versions are immutable'); END;
+            CREATE INDEX IF NOT EXISTS idx_strategy_versions_created
+              ON strategy_versions(asset_id,created_at DESC);
+            """)
+
+    @staticmethod
+    def _now() -> str: return datetime.now(timezone.utc).isoformat()
+
+    def create_asset(self, *, name: str, strategy_type: str, expression: Mapping[str,Any],
+                     validation: Mapping[str,Any], description: str="", metadata: Mapping[str,Any]|None=None) -> dict[str,Any]:
+        if not name.strip() or strategy_type not in {"selection","buy","sell","risk"}:
+            raise ValueError("策略名称不能为空，strategy_type 必须是 selection/buy/sell/risk")
+        asset_id,now=str(uuid.uuid4()),self._now()
+        meta=dict(metadata or {})
+        deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars")}
+        digest=content_hash({"expression":expression,"metadata":meta,"dependencies":deps})
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO strategy_assets VALUES(?,?,?,?, 'active',?,?)",
+                       (asset_id,name.strip(),strategy_type,description,now,now))
+            db.execute("INSERT INTO strategy_versions VALUES(?,1,?,?,?,?,?)",
+                       (asset_id,canonical_json(expression),canonical_json(meta),canonical_json(deps),digest,now))
+        return self.get_version(asset_id,1)
+
+    def create_version(self, asset_id: str, *, expression: Mapping[str,Any],
+                       validation: Mapping[str,Any], metadata: Mapping[str,Any]|None=None) -> dict[str,Any]:
+        meta=dict(metadata or {})
+        deps={k:validation.get(k,[]) for k in ("node_dependencies","feature_dependencies","required_timeframes","warmup_bars")}
+        digest=content_hash({"expression":expression,"metadata":meta,"dependencies":deps})
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM strategy_assets WHERE asset_id=?",(asset_id,)).fetchone() is None:
+                raise StrategyNotFoundError(asset_id)
+            duplicate=db.execute("SELECT version FROM strategy_versions WHERE asset_id=? AND content_hash=?",
+                                 (asset_id,digest)).fetchone()
+            if duplicate: raise StrategyConflictError(f"内容未变化，已存在版本 v{duplicate['version']}")
+            version=db.execute("SELECT COALESCE(MAX(version),0)+1 AS v FROM strategy_versions WHERE asset_id=?",
+                               (asset_id,)).fetchone()["v"]
+            now=self._now()
+            db.execute("INSERT INTO strategy_versions VALUES(?,?,?,?,?,?,?)",
+                       (asset_id,version,canonical_json(expression),canonical_json(meta),canonical_json(deps),digest,now))
+            db.execute("UPDATE strategy_assets SET updated_at=? WHERE asset_id=?",(now,asset_id))
+        return self.get_version(asset_id,version)
+
+    def get_asset(self, asset_id: str) -> dict[str,Any]:
+        with self._connect() as db:
+            row=db.execute("SELECT * FROM strategy_assets WHERE asset_id=?",(asset_id,)).fetchone()
+            if row is None: raise StrategyNotFoundError(asset_id)
+            latest=db.execute("SELECT MAX(version) AS v FROM strategy_versions WHERE asset_id=?",(asset_id,)).fetchone()["v"]
+        return {**dict(row),"latest_version":latest}
+
+    def get_version(self, asset_id: str, version: int) -> dict[str,Any]:
+        with self._connect() as db:
+            row=db.execute("SELECT * FROM strategy_versions WHERE asset_id=? AND version=?",(asset_id,version)).fetchone()
+        if row is None: raise StrategyNotFoundError(f"{asset_id}@v{version}")
+        return self._decode(row)
+
+    def list_versions(self, asset_id: str) -> list[dict[str,Any]]:
+        self.get_asset(asset_id)
+        with self._connect() as db:
+            rows=db.execute("SELECT * FROM strategy_versions WHERE asset_id=? ORDER BY version DESC",(asset_id,)).fetchall()
+        return [self._decode(row) for row in rows]
+
+    @staticmethod
+    def _decode(row: sqlite3.Row) -> dict[str,Any]:
+        return {"asset_id":row["asset_id"],"version":row["version"],
+                "expression":json.loads(row["expression_json"]),"metadata":json.loads(row["metadata_json"]),
+                "dependencies":json.loads(row["dependency_json"]),"content_hash":row["content_hash"],
+                "created_at":row["created_at"]}
