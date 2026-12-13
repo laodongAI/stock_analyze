@@ -94,8 +94,8 @@ class V1BacktestDataPreflight:
                         ).fetchone()[0]
                     elif table == "market_tick":
                         row_count = db.execute(
-                            "SELECT COUNT(*) FROM market_tick WHERE code=? AND ts>=? AND ts<=?",
-                            (str(code), start_local.isoformat(), end_local.isoformat()),
+                            "SELECT COUNT(*) FROM market_tick WHERE code=? AND substr(ts,1,10)>=? AND substr(ts,1,10)<=?",
+                            (str(code), start_local.date().isoformat(), end_local.date().isoformat()),
                         ).fetchone()[0]
                     elif table == "bond_profile_history":
                         row_count = db.execute(
@@ -113,7 +113,10 @@ class V1BacktestDataPreflight:
                 if missing:
                     blockers.append({"code": f"COLUMNS_MISSING:{table}",
                                       "message": f"{table} 缺少字段: {', '.join(missing)}"})
-                elif table in {"minute_bar", "daily_bar", "market_tick"} and row_count == 0:
+                elif table == "minute_bar" and timeframe in periods and row_count == 0:
+                    blockers.append({"code": f"NO_WINDOW_DATA:{table}",
+                                      "message": f"{table} 在指定标的和时间范围内没有数据"})
+                elif table in {"daily_bar", "market_tick"} and row_count == 0:
                     blockers.append({"code": f"NO_WINDOW_DATA:{table}",
                                       "message": f"{table} 在指定标的和时间范围内没有数据"})
                 elif table in {"bond_profile_history", "bond_profile_event_history"} and row_count == 0:
