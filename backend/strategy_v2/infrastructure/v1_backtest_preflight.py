@@ -106,15 +106,15 @@ class V1BacktestDataPreflight:
                             row_count = db.execute(
                                 """SELECT COUNT(*) FROM minute_bar
                                    WHERE asset='bond' AND code=? AND period=?
-                                   AND dt>=? AND dt<?""",
-                                (str(code), period, start_local.strftime("%Y-%m-%d %H:%M:%S"),
-                                 end_local.strftime("%Y-%m-%d %H:%M:%S")),
+                                   AND datetime(dt, printf('+%s minutes', ?))>=datetime(?) AND datetime(dt, printf('+%s minutes', ?))<=datetime(?)""",
+                                (str(code), period, period, start_local.strftime("%Y-%m-%d %H:%M:%S"),
+                                 period, end_local.strftime("%Y-%m-%d %H:%M:%S")),
                             ).fetchone()[0]
                     elif table == "daily_bar":
                         row_count = db.execute(
                             """SELECT COUNT(*) FROM daily_bar WHERE asset='bond' AND code=?
-                               AND date>=? AND date<=?""",
-                            (str(code), start_local.date().isoformat(), end_local.date().isoformat()),
+                               AND datetime(date || ' 15:00:00')>=datetime(?) AND datetime(date || ' 15:00:00')<=datetime(?)""",
+                            (str(code), start_local.strftime("%Y-%m-%d %H:%M:%S"), end_local.strftime("%Y-%m-%d %H:%M:%S")),
                         ).fetchone()[0]
                     elif table == "market_tick":
                         row_count = db.execute(
@@ -177,13 +177,14 @@ class V1BacktestDataPreflight:
                     stock_code = next(iter(mapped_codes))
                     if timeframe in {"1d", "daily"}:
                         stock_rows = db.execute(
-                            "SELECT COUNT(*) FROM daily_bar WHERE asset='stock' AND code=? AND date>=? AND date<=?",
-                            (stock_code, start_local.date().isoformat(), end_local.date().isoformat()),
+                            "SELECT COUNT(*) FROM daily_bar WHERE asset='stock' AND code=? AND datetime(date || ' 15:00:00')>=datetime(?) AND datetime(date || ' 15:00:00')<=datetime(?)",
+                            (stock_code, start_local.strftime("%Y-%m-%d %H:%M:%S"), end_local.strftime("%Y-%m-%d %H:%M:%S")),
                         ).fetchone()[0]
                     else:
                         stock_rows = db.execute(
-                            "SELECT COUNT(*) FROM minute_bar WHERE asset='stock' AND code=? AND period=? AND substr(dt,1,10)>=? AND substr(dt,1,10)<=?",
-                            (stock_code, periods[timeframe], start_local.date().isoformat(), end_local.date().isoformat()),
+                            "SELECT COUNT(*) FROM minute_bar WHERE asset='stock' AND code=? AND period=? AND datetime(dt, printf('+%s minutes', ?))>=datetime(?) AND datetime(dt, printf('+%s minutes', ?))<=datetime(?)",
+                            (stock_code, periods[timeframe], periods[timeframe], start_local.strftime("%Y-%m-%d %H:%M:%S"),
+                             periods[timeframe], end_local.strftime("%Y-%m-%d %H:%M:%S")),
                         ).fetchone()[0]
                     tables["stock_bars"] = {
                         "exists": True, "missing_columns": [], "rows_in_window": int(stock_rows),
