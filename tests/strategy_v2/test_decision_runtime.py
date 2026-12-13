@@ -120,7 +120,7 @@ def test_unified_engine_uses_next_bar_and_paper_ledger(tmp_path) -> None:
     context = _context(snapshot)
     next_time = context.bar_timestamp + timedelta(minutes=5)
     result = engine.process_bar(context, account_id=account["account_id"],
-        future_bars=[ExecutionBar(next_time, 100, 101, 99, 100, 1000)],
+        future_bars=[ExecutionBar(next_time, 100, 101, 99, 100, 1000, volume_trusted=True)],
         order_quantity=20, participation_rate=1, slippage_bps=0, fee_rate=0)
     assert result.decision.signal is SignalType.BUY
     assert result.execution is not None and result.execution.fills[0].timestamp > context.bar_timestamp
