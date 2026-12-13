@@ -34,7 +34,8 @@ class DecisionContext:
     features: Mapping[str, Any]
     position_quantity: int = 0
     available_cash: float = 0.0
-    risk_state: Mapping[str, float] = field(default_factory=dict)
+    risk_state: Mapping[str, Any] = field(default_factory=dict)
+    execution_mode: str = "paper"
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +97,13 @@ class StrategyRuntime:
             snapshot = self.suite_repository.get_snapshot(context.snapshot_id)
         except Exception as exc:
             return result(SignalType.BLOCKED, "SUITE_SNAPSHOT_INVALID", f"套装快照不可用: {exc}")
+        if snapshot.get("snapshot_type") == "research" and context.execution_mode != "backtest":
+            return result(
+                SignalType.BLOCKED, "RESEARCH_SNAPSHOT_NOT_EXECUTABLE",
+                "研究快照仅允许历史回测，不允许模拟盘/实时执行",
+            )
+        if context.execution_mode not in {"paper", "backtest"}:
+            return result(SignalType.BLOCKED, "EXECUTION_MODE_INVALID", "未知策略执行模式")
         bindings = snapshot.get("bindings", {})
         if set(bindings) != {"selection", "buy", "sell", "risk"}:
             return result(SignalType.BLOCKED, "SUITE_BINDINGS_INCOMPLETE", "套装快照未绑定完整四类策略")
