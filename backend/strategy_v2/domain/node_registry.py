@@ -85,8 +85,8 @@ class NodeDefinition:
                 return f"特征 {key} 不是字符串"
             if expected == "boolean" and not isinstance(value, bool):
                 return f"特征 {key} 不是布尔值"
-            if feature_validity and feature_validity.get(key) is not True:
-                return f"特征 {key} 数据质量无效"
+            if "fresh_feature" in self.quality_requirements and feature_validity.get(key) is not True:
+                return f"特征 {key} 数据质量未被明确验证"
             unit = self.input_units.get(key)
             if unit and feature_units.get(key) != unit:
                 return f"特征 {key} 单位不匹配，要求 {unit}"
