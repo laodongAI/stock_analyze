@@ -107,6 +107,7 @@ class V1SQLiteMarketDataAdapter:
             if timeframe not in _PERIODS:
                 raise ValueError(f"unsupported V1 timeframe: {timeframe}")
             period = _PERIODS[timeframe]
+            minutes = int(period)
             max_label = (as_of_local - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
             clauses = ["asset=?", "code=?", "period=?", "dt<=?"]
             params = [asset, str(code), period, max_label]
@@ -120,7 +121,6 @@ class V1SQLiteMarketDataAdapter:
                     tuple(params)).fetchall()
             raw = list(reversed(rows))
             metadata = {}
-            minutes = int(period)
             bars = []
             revision_rows = []
             included_rows = []
