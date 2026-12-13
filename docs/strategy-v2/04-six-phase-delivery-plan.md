@@ -336,3 +336,25 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - 新增/扩展回归测试：profile history 映射回退、部分成交余量过期释放、运行实例状态迁移/事件不可变、Runner 运行记录与 snapshot/report 绑定。所有测试均尚未实际运行。
 - 当时记录的未完成项已由后续增量推进：目前已有 BacktestRunService 和服务端启动 API，账户风险由 Runner 顺序账本计算；仍需 Windows/CI/浏览器/真实 DB 验收。旧库若缺 market_tick，正股映射可从历史档案回退，但成交状态/涨跌停约束仍无法证明，预检必须阻断。
 - 最新 HEAD 952305797 的 GitHub Actions 已产生 push run 49122823392 与 pull_request run 49122829466；两次均为 failure，Backend tests 和 Frontend typecheck/build 两个 job 都失败。尝试读取 job logs 返回 BlobNotFound，run artifacts 列表为空，当前无法确认根因；不得把失败归因于本轮具体代码。Windows pytest、前端 build、浏览器和真实历史数据验收均未完成。
+
+
+## 最新增量（2026-12-14：跨 Bar 挂单与重启恢复）
+
+本节覆盖上方“最近一轮增量”中关于“部分成交后立即过期、跨多 Bar 等待与进程重启恢复尚未完成”的旧状态描述；不代表验收门禁已通过。
+
+- `paper_orders` 新增持久化字段：`participation_rate`、`slippage_bps`、`max_wait_bars`、`bars_waited`、`last_processed_bar_timestamp`；旧 V2 数据库通过只增列迁移兼容，不触碰 V1 `store.db`。
+- 订单仓储新增 `list_open_orders` 和 `mark_order_bar_processed`，等待计数按订单和 Bar 时间戳幂等，支持按账户、run 和债券代码恢复未完成订单。
+- 统一执行引擎新增 `advance_pending_orders(account_id, symbol, completed_bar, run_id?)`，每次只推进一个已完成 Bar；部分成交保留剩余订单和冻结资源，达到等待上限才过期并释放余量。
+- 新信号只使用信号时点价格创建订单，不再用未来 Bar 价格计算冻结资金/限价；新订单最多先处理下一根已完成 Bar，后续 Bar 由持久化挂单推进接口处理。
+- 成交记账新增订单限价约束；买入不得高于订单价格上限，卖出不得低于订单价格下限。
+- 对“成交已提交、等待计数尚未提交”及“等待上限已提交、过期尚未完成”的重启窗口增加恢复保护；重复 Bar 不重复成交/计数；推进按 symbol 过滤，避免把一个可转债的 Bar 用于另一个标的订单。
+- 新增测试覆盖部分成交跨 Bar 完成、模拟仓储/引擎重建后恢复、重复信号和重复 Bar、symbol 隔离、等待计数幂等及等待上限后的重启过期释放。
+
+**重要边界：** 新增的是可恢复的仓储和引擎推进能力。实时行情订阅层/回测 Runner 尚未统一调度这个推进接口，异步任务队列、账户多订单共享成交量预算和真实行情执行状态适配仍未完成；不得把“挂单 API 已有”说成端到端模拟运行已经完成。所有新增测试尚未实际运行。
+
+### 本轮验证状态
+
+- 最新功能分支 HEAD：`62c45844f7f750cef0a42bb3b8dbd2d61e59d97a`。
+- Push run `49138383935` 与 PR run `49138388936` 均失败；后端与前端 job 均失败。此前相同 run 的 job 日志仍不可读取（`BlobNotFound`），没有可用 artifacts，根因未知。
+- Windows pytest、前端构建、浏览器 E2E、真实 V1 数据回测和 DB 对账均未运行/未取得证据。
+- PR #18 保持 Draft，禁止合并 `main`，直到上述门禁完成。
