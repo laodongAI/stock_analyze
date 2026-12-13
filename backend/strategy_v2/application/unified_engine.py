@@ -47,15 +47,15 @@ class UnifiedExecutionEngine:
         signal_time = datetime.fromisoformat(order["signal_timestamp"])
         if bar.timestamp <= signal_time:
             raise ValueError("pending order can only advance on a Bar after its signal")
-        last_processed = order.get("last_processed_bar_timestamp")
-        if last_processed is not None and bar.timestamp <= datetime.fromisoformat(last_processed):
-            return {"order": self.accounts.get_order(order["order_id"]), "execution": None, "fills": ()}
         if int(order["bars_waited"]) >= int(order["max_wait_bars"]):
             expired = self.accounts.expire_order(
                 order["order_id"],
                 idempotency_key=f'{order["idempotency_key"]}|expire-after-{order["bars_waited"]}',
             )
             return {"order": expired, "execution": None, "fills": ()}
+        last_processed = order.get("last_processed_bar_timestamp")
+        if last_processed is not None and bar.timestamp <= datetime.fromisoformat(last_processed):
+            return {"order": self.accounts.get_order(order["order_id"]), "execution": None, "fills": ()}
 
         # A crash may happen after the fill transaction commits but before the
         # wait-counter transaction. Complete progression without replaying a fill
@@ -102,6 +102,9 @@ class UnifiedExecutionEngine:
         for order in self.accounts.list_open_orders(account_id, run_id=run_id, symbol=symbol):
             signal_time = datetime.fromisoformat(order["signal_timestamp"])
             if completed_bar.timestamp <= signal_time:
+                continue
+            if int(order["bars_waited"]) >= int(order["max_wait_bars"]):
+                outcomes.append(self._process_order_bar(order, completed_bar))
                 continue
             last = order.get("last_processed_bar_timestamp")
             if last is not None and completed_bar.timestamp <= datetime.fromisoformat(last):
