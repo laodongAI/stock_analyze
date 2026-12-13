@@ -108,3 +108,36 @@ def test_risk_review_rejects_stop_loss_above_trade_loss_limit(tmp_path, monkeypa
     report = RiskReviewService(repo).review(suite["suite_id"], 1)
     assert report["status"] == "blocked"
     assert "RISK_STOP_LOSS_WITHIN_TRADE_LIMIT" in report["blockers"]
+
+
+def test_risk_review_rejects_holdout_window_before_suite_freeze(tmp_path, monkeypatch):
+    bindings = _assets(tmp_path, monkeypatch)
+    repo = SQLiteSuiteRepository()
+    suite = repo.create_suite("freeze validation suite", bindings)
+    frozen_at = repo.get_version(suite["suite_id"], 1)["created_at"]
+    report_loader = lambda report_id: {
+        "status": "passed", "suite_hash": suite["content_hash"],
+        "out_of_sample": True, "window_type": "out_of_sample",
+        "suite_version_created_at": frozen_at,
+        "out_of_sample_start": "2026-01-01T00:00:00+00:00",
+        "window_start": "2026-01-01T00:00:00+00:00",
+        "sample_count": 120, "report_hash": "e" * 64,
+        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
+        "execution_model": {"fill_rule": "next_executable_bar_only"},
+    }
+    report = RiskReviewService(repo, report_loader).review(
+        suite["suite_id"], 1, backtest_report_id="before-freeze",
+    )
+    assert report["status"] == "blocked"
+    assert "BACKTEST_OOS_AFTER_FREEZE" in report["blockers"]
+
+
+def test_repository_refuses_approval_without_freeze_time_holdout_check(tmp_path, monkeypatch):
+    bindings = _assets(tmp_path, monkeypatch)
+    repo = SQLiteSuiteRepository()
+    suite = repo.create_suite("missing holdout suite", bindings)
+    report = repo.save_risk_report(suite["suite_id"], 1, {
+        "status": "passed", "suite_hash": suite["content_hash"], "checks": [],
+    })
+    with pytest.raises(SuiteApprovalError, match="样本外证据"):
+        repo.approve(suite["suite_id"], 1, report["report_id"], "unit-test")
