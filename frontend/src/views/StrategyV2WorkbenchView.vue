@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import {
-  approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot,
+  approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot, fetchBacktestDataPreflight,
   createStrategyVersion, fetchStrategyAssets, fetchStrategyDependencyGraph, fetchStrategyVersionDiff,
   fetchStrategyFeatures, fetchStrategyNodes, fetchStrategySuites, fetchStrategyVersions,
   reviewStrategySuite, validateStrategyExpression,
@@ -11,7 +11,7 @@ import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
-import type { StrategyAssetSummary, StrategyDependencyGraph, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionDiff, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
+import type { BacktestDataPreflight, StrategyAssetSummary, StrategyDependencyGraph, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionDiff, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
@@ -61,6 +61,13 @@ const suiteApproval = ref<SuiteApprovalRecord | null>(null);
 const suiteSnapshot = ref<SuiteSnapshotRecord | null>(null);
 const suiteApproving = ref(false);
 const suiteSnapshotSaving = ref(false);
+const preflightCode = ref("");
+const preflightTimeframe = ref("5m");
+const preflightStart = ref("");
+const preflightEnd = ref("");
+const preflightLoading = ref(false);
+const preflightResult = ref<BacktestDataPreflight | null>(null);
+
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
   { key: "nodes", label: "节点库", description: "管理可复用、可版本化的策略逻辑节点。" },
@@ -317,6 +324,29 @@ async function loadNodes(): Promise<void> {
   }
 }
 
+
+async function inspectBacktestData(): Promise<void> {
+  if (!preflightCode.value.trim() || !preflightStart.value || !preflightEnd.value) {
+    ElMessage.warning("请填写可转债代码和完整的起止时间");
+    return;
+  }
+  preflightLoading.value = true;
+  preflightResult.value = null;
+  try {
+    const asExchangeTime = (value: string) => `${value}+08:00`;
+    preflightResult.value = await fetchBacktestDataPreflight({
+      code: preflightCode.value.trim(),
+      timeframe: preflightTimeframe.value,
+      start: asExchangeTime(preflightStart.value),
+      end: asExchangeTime(preflightEnd.value),
+    });
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "历史数据预检失败");
+  } finally {
+    preflightLoading.value = false;
+  }
+}
+
 onMounted(() => { void loadNodes(); void loadAssets(); void loadFeatures(); void loadSuites(); void loadSuiteAssets(); });
 watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void loadAssets(); });
 watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value = null; suiteSnapshot.value = null; });
@@ -570,10 +600,63 @@ watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value
           </el-table>
         </section>
       </template>
+      <template v-else-if="activeTab === 'runs'">
+        <section class="preflight-panel">
+          <div class="preflight-heading">
+            <div>
+              <h3>V1 历史行情数据预检</h3>
+              <p>只读检查指定可转债、周期和时间窗的历史表结构及数据覆盖，不会修改 V1 数据库。</p>
+            </div>
+            <el-tag type="warning" effect="plain">预检不是回测</el-tag>
+          </div>
+          <div class="preflight-form">
+            <el-input v-model="preflightCode" placeholder="可转债代码，例如 123001" maxlength="16" />
+            <el-select v-model="preflightTimeframe">
+              <el-option v-for="period in ['5m', '15m', '30m', '60m', '1d']" :key="period"
+                :label="period" :value="period" />
+            </el-select>
+            <el-date-picker v-model="preflightStart" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss"
+              placeholder="回测开始时间（北京时间）" />
+            <el-date-picker v-model="preflightEnd" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss"
+              placeholder="回测结束时间（北京时间）" />
+            <el-button type="primary" :loading="preflightLoading" @click="inspectBacktestData">
+              检查历史数据
+            </el-button>
+          </div>
+          <el-alert
+            title="安全规则：历史时点缺失、数据过期或执行约束不可验证时必须阻断；不能用当前行情回填历史，也不能将预检通过等同于回测可执行。"
+            type="warning" :closable="false" show-icon />
+          <template v-if="preflightResult">
+            <el-alert
+              :title="preflightResult.ready ? '基础数据结构与覆盖检查通过（仍需逐 Bar 验证）' : '历史数据不满足回测预检条件'"
+              :type="preflightResult.ready ? 'success' : 'error'" :closable="false" show-icon />
+            <el-descriptions :column="2" border size="small">
+              <el-descriptions-item label="标的">{{ preflightResult.code }}</el-descriptions-item>
+              <el-descriptions-item label="周期">{{ preflightResult.timeframe }}</el-descriptions-item>
+              <el-descriptions-item label="开始">{{ preflightResult.start }}</el-descriptions-item>
+              <el-descriptions-item label="结束">{{ preflightResult.end }}</el-descriptions-item>
+            </el-descriptions>
+            <el-table :data="Object.entries(preflightResult.tables).map(([name, value]) => ({ name, ...value }))"
+              size="small" stripe>
+              <el-table-column prop="name" label="数据表" min-width="200" />
+              <el-table-column label="表状态" width="100">
+                <template #default="{ row }">{{ row.exists ? "存在" : "缺失" }}</template>
+              </el-table-column>
+              <el-table-column prop="rows_in_window" label="记录数（粗略覆盖）" width="160" />
+              <el-table-column label="缺失字段" min-width="220">
+                <template #default="{ row }">{{ row.missing_columns.join("、") || "无" }}</template>
+              </el-table-column>
+            </el-table>
+            <el-table v-if="preflightResult.blockers.length" :data="preflightResult.blockers" size="small" stripe>
+              <el-table-column prop="code" label="阻断码" min-width="220" />
+              <el-table-column prop="message" label="说明" min-width="280" />
+            </el-table>
+            <el-alert :title="preflightResult.policy.note" type="info" :closable="false" />
+          </template>
+        </section>
+      </template>
       <template v-else>
-        <el-empty :description="activeTab === 'runs'
-          ? '统一决策运行时、回测与模拟执行尚未开放。'
-          : '自动报告与人工结论共同形成可追溯的策略优化任务，正在建设中。'" />
+        <el-empty description="自动报告与人工结论共同形成可追溯的策略优化任务，正在建设中。" />
       </template>
     </section>
   </main>
@@ -591,7 +674,12 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .workspace-panel { margin-top: 18px; padding: 20px; border: 1px solid var(--el-border-color); border-radius: 10px; background: var(--el-bg-color); }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .panel-heading h2 { margin: 0 0 6px; font-size: 18px; }
- .suite-builder { display: flex; flex-direction: column; gap: 14px; }
+ .preflight-panel { display: flex; flex-direction: column; gap: 14px; }
+.preflight-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.preflight-heading h3 { margin: 0 0 5px; font-size: 15px; }
+.preflight-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }
+.preflight-form { display: grid; grid-template-columns: minmax(150px, 1fr) 110px minmax(190px, 1fr) minmax(190px, 1fr) auto; gap: 10px; align-items: center; }
+.suite-builder { display: flex; flex-direction: column; gap: 14px; }
 .suite-builder-heading, .suite-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .suite-builder-heading h3 { margin: 0 0 5px; font-size: 14px; }
 .suite-builder-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }
@@ -628,6 +716,8 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
   .principle-grid, .operator-groups { grid-template-columns: 1fr; }
   .node-filters { grid-template-columns: 1fr; }
   .suite-binding-grid { grid-template-columns: 1fr; }
+  .preflight-form { grid-template-columns: 1fr; }
+  .preflight-heading { flex-direction: column; }
   .suite-binding { grid-template-columns: 1fr; }
   .suite-actions, .suite-builder-heading, .suite-approval-panel { align-items: stretch; flex-direction: column; }
   .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }
