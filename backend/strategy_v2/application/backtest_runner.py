@@ -60,6 +60,14 @@ class BacktestRunner:
                 raise ValueError("duplicate symbol/bar timestamp in backtest contexts")
             seen.add(key)
         snapshot = self.suites.get_snapshot(snapshot_id)
+        if window_type == "out_of_sample":
+            if out_of_sample_start is None or out_of_sample_start.tzinfo is None:
+                raise ValueError("out-of-sample run requires timezone-aware out_of_sample_start")
+            if any(context.bar_timestamp < out_of_sample_start for context in ordered):
+                raise ValueError("out-of-sample contexts include bars before the declared OOS window")
+        elif out_of_sample_start is not None:
+            raise ValueError("in-sample run must not set out_of_sample_start")
+
         context_revisions = sorted({
             str(context.features.get("__meta__", {}).get("source_revision", ""))
             for context in contexts
@@ -78,14 +86,6 @@ class BacktestRunner:
                 "feature_revisions": context_revisions,
             },
         )
-        if window_type == "out_of_sample":
-            if out_of_sample_start is None or out_of_sample_start.tzinfo is None:
-                raise ValueError("out-of-sample run requires timezone-aware out_of_sample_start")
-            if any(context.bar_timestamp < out_of_sample_start for context in ordered):
-                raise ValueError("out-of-sample contexts include bars before the declared OOS window")
-        elif out_of_sample_start is not None:
-            raise ValueError("in-sample run must not set out_of_sample_start")
-
         try:
             account = self.accounts.create_account(account_name, starting_cash)
         except Exception as exc:
