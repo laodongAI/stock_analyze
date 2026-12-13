@@ -71,9 +71,18 @@ class V1BacktestDataPreflight:
         periods = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "60m": "60"}
         if timeframe not in {*periods, "1d", "daily"}:
             raise ValueError(f"不支持的周期: {timeframe}")
+        if timeframe in {"1d", "daily"}:
+            blockers_for_daily = {
+                "code": "DAILY_EXECUTION_CONSTRAINTS_UNAVAILABLE",
+                "message": "当前 V1 日线执行 Bar 无法验证逐 Bar 停复牌、涨跌幅限制和可信成交量，不能用于可成交回测",
+            }
+        else:
+            blockers_for_daily = None
         path = Path(self.database_path)
         blockers: list[dict[str, str]] = []
         tables: dict[str, Any] = {}
+        if blockers_for_daily is not None:
+            blockers.append(blockers_for_daily)
         if not path.is_file():
             return {
                 "ready": False, "database": self.database_path,
