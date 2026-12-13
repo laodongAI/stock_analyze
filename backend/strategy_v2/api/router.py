@@ -15,6 +15,7 @@ from backend.strategy_v2.infrastructure.suite_repository import (
 )
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
+from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestRunError, BacktestRunRepository
 from backend.strategy_v2.infrastructure.paper_account_repository import (
     AccountError, SQLitePaperAccountRepository,
 )
@@ -377,6 +378,36 @@ def get_strategy_suite_snapshot(snapshot_id: str) -> dict[str, Any]:
 @bp.get("/suites/{suite_id}/events")
 def list_strategy_suite_events(suite_id: str) -> dict[str, Any]:
     return {"ok": True, "events": _suite_repository().list_events(suite_id)}
+
+
+def _backtest_runs() -> BacktestRunRepository:
+    return BacktestRunRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+
+
+@bp.get("/backtests/runs")
+def list_strategy_backtest_runs(
+    snapshot_id: str = Query(..., min_length=1, max_length=128),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    return {"ok": True, "runs": _backtest_runs().list_runs(snapshot_id, limit)}
+
+
+@bp.get("/backtests/runs/{run_id}")
+def get_strategy_backtest_run(run_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "run": _backtest_runs().get_run(run_id)}
+    except BacktestRunError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.get("/backtests/runs/{run_id}/events")
+def list_strategy_backtest_run_events(run_id: str) -> dict[str, Any]:
+    try:
+        repository = _backtest_runs()
+        repository.get_run(run_id)
+        return {"ok": True, "events": repository.list_events(run_id)}
+    except BacktestRunError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @bp.get("/backtests/reports/{report_id}")
