@@ -52,7 +52,7 @@ def test_preflight_is_not_ready_when_requested_symbol_has_no_bar_coverage(tmp_pa
     with sqlite3.connect(path) as db:
         db.executescript("""
         CREATE TABLE minute_bar(asset TEXT, code TEXT, period TEXT, dt TEXT,
-            open REAL, high REAL, low REAL, close REAL, volume REAL);
+            open REAL, high REAL, low REAL, close REAL, volume REAL,\n            volume_source TEXT, volume_unit TEXT, volume_mode TEXT, volume_period TEXT);
         CREATE TABLE daily_bar(asset TEXT, code TEXT, date TEXT,
             open REAL, high REAL, low REAL, close REAL, volume REAL);
         CREATE TABLE bond_profile_history(code TEXT, observed_at TEXT, profile_json TEXT, fingerprint TEXT);
