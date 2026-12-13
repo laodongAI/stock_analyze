@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from backend.strategy_v2.application.backtest_runner import BacktestRunner
+from backend.strategy_v2.application.risk_review import RiskReviewService
+from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
+from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
+from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+from backend.strategy_v2.application.decision_runtime import DecisionContext, StrategyRuntime
+from backend.strategy_v2.application.execution_model import ExecutionBar
+
+
+def _comparison(key, operator, value):
+    return {"type": "operator", "op": operator, "args": [
+        {"type": "feature", "key": key}, {"type": "literal", "value": value},
+    ]}
+
+
+def _setup(path):
+    strategies = SQLiteStrategyRepository(path)
+    suites = SQLiteSuiteRepository(path)
+    checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
+    expressions = {
+        "selection": _comparison("bond_rating", "EQ", "AA"),
+        "buy": _comparison("macd_hist", "GT", 0),
+        "sell": _comparison("macd_hist", "LT", 0),
+        "risk": {"type": "operator", "op": "AND", "args": [
+            _comparison("is_suspended", "EQ", False),
+            _comparison("is_redeem_risk", "EQ", False),
+            _comparison("bond_amount", "GT", 1000000),
+            _comparison("remaining_years", "GT", 0.5),
+        ]},
+    }
+    bindings = {}
+    for kind, expression in expressions.items():
+        validation = checker.validate(expression).as_dict()
+        metadata = {"validation": validation}
+        if kind == "selection":
+            metadata["selection_config"] = {"target_count": 10}
+        if kind == "risk":
+            metadata["risk_policy"] = {
+                "max_trade_loss_pct": 2, "max_single_bond_position_pct": 20,
+                "max_total_position_pct": 70, "max_portfolio_drawdown_pct": 8,
+            }
+        version = strategies.create_asset(name=kind, strategy_type=kind,
+            expression=expression, validation=validation, metadata=metadata)
+        bindings[kind] = {"asset_id": version["asset_id"], "version": 1,
+                          "content_hash": version["content_hash"]}
+    suite = suites.create_suite("backtest suite", bindings)
+    reports = BacktestReportRepository(path)
+    accounts = SQLitePaperAccountRepository(path)
+    return strategies, suites, reports, accounts, suite
+
+
+def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
+    path = str(tmp_path / "strategy-v2.db")
+    strategies, suites, reports, accounts, suite = _setup(path)
+    loader = lambda report_id: {
+        "status": "passed", "suite_hash": suite["content_hash"], "out_of_sample": True,
+        "sample_count": 120, "report_hash": "b" * 64,
+        "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
+        "execution_model": {"fill_rule": "next_executable_bar_only"},
+    }
+    risk_report = RiskReviewService(suites, loader).review(suite["suite_id"], 1, backtest_report_id="seed")
+    approval = suites.approve(suite["suite_id"], 1, risk_report["report_id"], "tester")
+    snapshot = suites.create_snapshot(suite["suite_id"], 1, approval["approval_id"])
+
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    contexts = []
+    future = {}
+    for i in range(100):
+        timestamp = start + timedelta(minutes=5 * i)
+        features = {
+            "bond_rating": "AA", "macd_hist": 1.0 if i < 50 else -1.0,
+            "is_suspended": False, "is_redeem_risk": False,
+            "bond_amount": 2_000_000, "remaining_years": 2.0, "bond_price": 100 + (2 if i >= 50 else 0),
+            "__meta__": {"closed_bar": True, "bar_timestamp": timestamp.isoformat(),
+                         "as_of": timestamp.isoformat()},
+        }
+        contexts.append(DecisionContext(
+            run_id="backtest-1", snapshot_id=snapshot["snapshot_id"], symbol="123001",
+            timeframe="5m", as_of=timestamp, bar_timestamp=timestamp, closed_bar=True,
+            features=features, available_cash=100000,
+            risk_state={"estimated_loss_pct": 1, "single_bond_position_pct": 0,
+                        "total_position_pct": 0, "portfolio_drawdown_pct": 0, "order_quantity": 10},
+        ))
+        if i < 99:
+            next_time = timestamp + timedelta(minutes=5)
+            future[timestamp] = [ExecutionBar(next_time, 100 + (2 if i >= 50 else 0),
+                102, 99, 100, 1000)]
+    runner = BacktestRunner(suites, accounts, reports, StrategyRuntime(strategies, suites))
+    result = runner.run(
+        run_id="backtest-1", snapshot_id=snapshot["snapshot_id"], account_name="oos-test",
+        starting_cash=100000, contexts=contexts, future_bars_by_timestamp=future,
+        window_type="out_of_sample", out_of_sample_start=start,
+        participation_rate=1, slippage_bps=0, fee_rate=0,
+    )
+    assert result.report["status"] == "passed"
+    assert result.report["out_of_sample"] is True
+    assert result.report["sample_count"] == 100
+    assert result.report["metrics"]["ledger_balanced"] is True
+    persisted = reports.get_report(result.report["report_id"])
+    assert persisted is not None
+    assert persisted["report_hash"] == result.report["report_hash"]
+    reviewed = RiskReviewService(suites, reports.get_report).review(
+        suite["suite_id"], 1, backtest_report_id=result.report["report_id"])
+    assert reviewed["status"] == "passed"
