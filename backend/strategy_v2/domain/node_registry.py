@@ -39,6 +39,7 @@ class NodeDefinition:
     evaluator: NodeEvaluator
     description: str = ""
     required_timeframes: tuple[str, ...] = ()
+    required_features: tuple[str, ...] = ()
     warmup_bars: int = 0
 
     def validate_params(self, params: Mapping[str, Any]) -> None:
