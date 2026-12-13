@@ -643,6 +643,12 @@ watch(selectedSuiteId, () => { suiteRiskReport.value = null; suiteApproval.value
                 <template #default="{ row }">{{ row.exists ? "存在" : "缺失" }}</template>
               </el-table-column>
               <el-table-column prop="rows_in_window" label="记录数（粗略覆盖）" width="160" />
+              <el-table-column label="正股映射" min-width="150">
+                <template #default="{ row }">{{ row.unique_stock_codes?.join("、") || "—" }}</template>
+              </el-table-column>
+              <el-table-column label="缺失映射观测" width="130">
+                <template #default="{ row }">{{ row.missing_observations ?? "—" }}</template>
+              </el-table-column>
               <el-table-column label="缺失字段" min-width="220">
                 <template #default="{ row }">{{ row.missing_columns.join("、") || "无" }}</template>
               </el-table-column>
