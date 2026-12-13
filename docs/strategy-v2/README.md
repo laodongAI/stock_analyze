@@ -19,6 +19,17 @@
 - [01 V2 目标架构](./01-target-architecture.md)
 - [02 迁移与备份策略](./02-migration-and-backup.md)
 
+## 归档分支清单
+
+除 main 快照外，已对仍含有策略/回测/模拟交易独有改动的远程分支建立归档快照：
+
+- `archive/strategy-v1-2026-12-13` ← `main`
+- `archive/strategy-v1-paper-trading-workbench-2026-12-13` ← `feat/paper-trading-workbench`
+- `archive/strategy-v1-strength-scanner-2026-12-13` ← `feat/convertible-strength-scanner`
+- `archive/strategy-v1-kline-workbench-2026-12-13` ← `feat/trading-workbench-kline-performance-2026-11-27`
+- `archive/strategy-v1-convertible-rules-2026-12-13` ← `feature/convertible-trading-rules`
+
+这些归档保留不同分支各自的历史代码，不代表它们已合并或已通过验收。
 ## V2 总原则
 
 1. 节点是可测试、可版本化、可解释的最小逻辑单元。
