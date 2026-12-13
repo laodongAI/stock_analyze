@@ -146,6 +146,7 @@ class SQLiteSuiteRepository:
                 VALUES(?,1,NULL,?,?,?,?)""",
                 (suite_id, canonical_json(bindings), canonical_json(dependencies), digest, now))
             self._event(db, suite_id, 1, "SUITE_CREATED", {"content_hash": digest})
+            db.execute("COMMIT")
         return self.get_version(suite_id, 1)
 
     def create_version(self, suite_id: str, bindings: Mapping[str, Any]) -> dict[str, Any]:
@@ -168,6 +169,7 @@ class SQLiteSuiteRepository:
                 (suite_id, version, parent, canonical_json(bindings), canonical_json(dependencies), digest, now))
             db.execute("UPDATE strategy_suites SET updated_at=?,status='draft' WHERE suite_id=?", (now, suite_id))
             self._event(db, suite_id, version, "SUITE_VERSION_CREATED", {"content_hash": digest})
+            db.execute("COMMIT")
         return self.get_version(suite_id, version)
 
     def get_version(self, suite_id: str, version: int) -> dict[str, Any]:
@@ -207,6 +209,7 @@ class SQLiteSuiteRepository:
                 (report_id, suite_id, version, canonical_json(report_payload), digest, status, now))
             self._event(db, suite_id, version, "RISK_REVIEW_COMPLETED",
                         {"report_id": report_id, "report_hash": digest, "status": status})
+            db.execute("COMMIT")
         return {"report_id": report_id, "report_hash": digest, **report_payload, "created_at": now}
 
     def approve(self, suite_id: str, version: int, report_id: str, actor: str) -> dict[str, Any]:
@@ -233,6 +236,7 @@ class SQLiteSuiteRepository:
             db.execute("UPDATE strategy_suites SET status='approved',updated_at=? WHERE suite_id=?", (now, suite_id))
             self._event(db, suite_id, version, "SUITE_APPROVED",
                         {"approval_id": approval_id, "report_id": report_id, "actor": actor})
+            db.execute("COMMIT")
         return {"approval_id": approval_id, "suite_id": suite_id, "suite_version": version,
                 "report_id": report_id, "report_hash": report["report_hash"], "actor": actor,
                 "status": "approved", "created_at": now}
@@ -261,6 +265,7 @@ class SQLiteSuiteRepository:
                 (snapshot_id, suite_id, version, approval_id, canonical_json(payload), digest, now))
             self._event(db, suite_id, version, "SUITE_SNAPSHOT_CREATED",
                         {"snapshot_id": snapshot_id, "snapshot_hash": digest})
+            db.execute("COMMIT")
         return {"snapshot_id": snapshot_id, "snapshot_hash": digest, **payload, "created_at": now}
 
     def get_snapshot(self, snapshot_id: str) -> dict[str, Any]:
