@@ -21,6 +21,7 @@ V2 API 当前由 `server/app.py` 显式挂载，以避免迁移期重复启动�
 - `POST /api/v2/strategy/expressions/validate`：AST 静态校验，检查闭合字段集、节点版本、参数 schema、特征白名单、操作符元数和类型兼容性；策略根节点必须返回 boolean。
 - `POST /api/v2/strategy/assets`：创建策略资产及首个不可变版本。
 - `POST /api/v2/strategy/assets/{asset_id}/versions`：基于修改后的表达式追加新版本。
+- `GET /api/v2/strategy/assets`：按策略类型分页查询资产。
 - `GET /api/v2/strategy/assets/{asset_id}`、`.../versions`、`.../versions/{version}`：资产和历史版本查询。
 
 版本记录包含表达式 JSON、元数据、节点/特征/周期依赖、父版本、创建时间和 SHA-256 内容哈希。SQLite 触发器禁止更新或删除版本记录。默认数据库为独立文件 `data_cache/strategy_v2.db`，可通过 `STRATEGY_V2_DB_PATH` 指定；不会写入 V1 的 `data_cache/store.db`。
