@@ -47,18 +47,18 @@ class UnifiedExecutionEngine:
             fee_rate=fee_rate, max_wait_bars=max_wait_bars,
         )
         execution = self.execution_model.execute(request, future_bars)
-        if not execution.fills:
-            return EngineResult(decision, execution, None, ())
-
         slip = slippage_bps / 10000.0
         projected = [
             bar.open * (1.0 + slip if side is OrderSide.BUY else 1.0 - slip)
             for bar in future_bars if bar.timestamp > context.bar_timestamp and bar.is_closed
             and not bar.is_suspended and bar.open > 0
         ][:max_wait_bars]
-        if not projected:
-            return EngineResult(decision, execution, None, ())
-        reserve_price = max(projected) if side is OrderSide.BUY else min(projected)
+        if projected:
+            reserve_price = max(projected) if side is OrderSide.BUY else min(projected)
+        else:
+            reserve_price = context.features.get("bond_price")
+            if not isinstance(reserve_price, (int, float)) or isinstance(reserve_price, bool) or reserve_price <= 0:
+                return EngineResult(decision, execution, None, ())
         buy_binding = decision.strategy_bindings.get("buy", {})
         sell_binding = decision.strategy_bindings.get("sell", {})
         strategy_binding = buy_binding if side is OrderSide.BUY else sell_binding
@@ -80,8 +80,10 @@ class UnifiedExecutionEngine:
                 price=fill.price, fee=fill.fee, idempotency_key=f"{idempotency}|fill|{fill.timestamp.isoformat()}|{index}",
             )
             fills.append(recorded)
-        if execution.status in {FillStatus.BLOCKED, FillStatus.EXPIRED}:
+        if execution.status is FillStatus.BLOCKED:
             self.accounts.cancel_order(order["order_id"], idempotency_key=f"{idempotency}|cancel")
+        elif execution.status is FillStatus.EXPIRED:
+            self.accounts.expire_order(order["order_id"], idempotency_key=f"{idempotency}|expire")
         return EngineResult(decision, execution, self.accounts.get_order(order["order_id"]), tuple(fills))
 
 
