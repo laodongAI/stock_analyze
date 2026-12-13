@@ -97,6 +97,9 @@ class ExpressionEvaluator:
                 definition.validate_params(params)
             except ValueError as exc:
                 raise ExpressionError(str(exc)) from exc
+            input_issue = definition.validate_inputs(context.features)
+            if input_issue is not None:
+                return EvaluationResult(TruthValue.UNKNOWN, reason=f"节点输入契约失败: {input_issue}")
             result = definition.evaluator(context.features, params)
             try:
                 result = definition.validate_result(result)
