@@ -120,11 +120,22 @@ class V1BacktestDataPreflight:
                                  period, end_local.strftime("%Y-%m-%d %H:%M:%S")),
                             ).fetchone()[0]
                     elif table == "daily_bar":
-                        row_count = db.execute(
-                            """SELECT COUNT(*) FROM daily_bar WHERE asset='bond' AND code=?
-                               AND datetime(date || ' 15:00:00')>=datetime(?) AND datetime(date || ' 15:00:00')<=datetime(?)""",
-                            (str(code), start_local.strftime("%Y-%m-%d %H:%M:%S"), end_local.strftime("%Y-%m-%d %H:%M:%S")),
-                        ).fetchone()[0]
+                        if timeframe in periods:
+                            # Intraday limit checks need the last completed daily close before the window.
+                            row_count = db.execute(
+                                """SELECT COUNT(*) FROM (SELECT date FROM daily_bar
+                                   WHERE asset='bond' AND code=? AND date<?
+                                   ORDER BY date DESC LIMIT 1)""",
+                                (str(code), start_local.date().isoformat()),
+                            ).fetchone()[0]
+                        else:
+                            row_count = db.execute(
+                                """SELECT COUNT(*) FROM daily_bar WHERE asset='bond' AND code=?
+                                   AND datetime(date || ' 15:00:00')>=datetime(?)
+                                   AND datetime(date || ' 15:00:00')<=datetime(?)""",
+                                (str(code), start_local.strftime("%Y-%m-%d %H:%M:%S"),
+                                 end_local.strftime("%Y-%m-%d %H:%M:%S")),
+                            ).fetchone()[0]
                     elif table == "market_tick":
                         row_count = db.execute(
                             "SELECT COUNT(*) FROM market_tick WHERE code=? AND substr(ts,1,10)>=? AND substr(ts,1,10)<=?",
