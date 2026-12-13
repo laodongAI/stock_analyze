@@ -102,6 +102,18 @@ class StrategyRuntime:
                 SignalType.BLOCKED, "RESEARCH_SNAPSHOT_NOT_EXECUTABLE",
                 "研究快照仅允许历史回测，不允许模拟盘/实时执行",
             )
+        if snapshot.get("snapshot_type") != "research":
+            risk_report = snapshot.get("risk_report", {})
+            checks = risk_report.get("checks", []) if isinstance(risk_report, Mapping) else []
+            holdout_check = next(
+                (item for item in checks if item.get("code") == "BACKTEST_OOS_AFTER_FREEZE"),
+                None,
+            ) if isinstance(checks, list) else None
+            if not isinstance(holdout_check, Mapping) or holdout_check.get("passed") is not True:
+                return result(
+                    SignalType.BLOCKED, "APPROVAL_HOLDOUT_EVIDENCE_INVALID",
+                    "生产快照缺少版本冻结后的样本外证据，禁止执行",
+                )
         if context.execution_mode not in {"paper", "backtest"}:
             return result(SignalType.BLOCKED, "EXECUTION_MODE_INVALID", "未知策略执行模式")
         bindings = snapshot.get("bindings", {})
