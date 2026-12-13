@@ -93,27 +93,29 @@ class NodeDefinition:
             raise ValueError("NodeResult.matched 必须是 boolean 或 UNKNOWN(None)")
         if result.data_quality not in {"valid", "missing", "invalid", "stale", "degraded"}:
             raise ValueError(f"未知数据质量状态: {result.data_quality}")
-        if result.matched is None and result.data_quality == "valid":
-            raise ValueError("UNKNOWN 节点结果必须说明非 valid 的数据质量")
+        if self.output_type == "boolean":
+            if result.matched is None and result.data_quality == "valid":
+                raise ValueError("UNKNOWN 节点结果必须说明非 valid 的数据质量")
+            return result
         value = result.value
-        if value is not None:
-            valid = {
-                "boolean": lambda x: isinstance(x, bool),
-                "number": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x)),
-                "integer": lambda x: isinstance(x, int) and not isinstance(x, bool),
-                "string": lambda x: isinstance(x, str),
-                "array": lambda x: isinstance(x, (list, tuple)),
-                "object": lambda x: isinstance(x, Mapping),
-            }[self.output_type]
-            if not valid(value):
-                raise ValueError(f"节点输出值不符合声明类型 {self.output_type}")
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                if self.output_minimum is not None and value < self.output_minimum:
-                    raise ValueError("节点输出低于声明范围")
-                if self.output_maximum is not None and value > self.output_maximum:
-                    raise ValueError("节点输出高于声明范围")
-        elif result.matched is not None:
-            raise ValueError("有效匹配结果必须提供 value")
+        if value is None:
+            if result.data_quality == "valid":
+                raise ValueError("有效节点结果必须提供 value")
+            return result
+        valid = {
+            "number": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x)),
+            "integer": lambda x: isinstance(x, int) and not isinstance(x, bool),
+            "string": lambda x: isinstance(x, str),
+            "array": lambda x: isinstance(x, (list, tuple)),
+            "object": lambda x: isinstance(x, Mapping),
+        }[self.output_type]
+        if not valid(value):
+            raise ValueError(f"节点输出值不符合声明类型 {self.output_type}")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if self.output_minimum is not None and value < self.output_minimum:
+                raise ValueError("节点输出低于声明范围")
+            if self.output_maximum is not None and value > self.output_maximum:
+                raise ValueError("节点输出高于声明范围")
         return result
 
     def validate_params(self, params: Mapping[str, Any]) -> None:
