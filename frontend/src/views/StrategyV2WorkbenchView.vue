@@ -2,14 +2,15 @@
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import {
-  createStrategyAsset, createStrategyVersion, fetchStrategyAssets,
-  fetchStrategyFeatures, fetchStrategyNodes, fetchStrategyVersions, validateStrategyExpression,
+  createStrategyAsset, createStrategySuite, createStrategyVersion, fetchStrategyAssets,
+  fetchStrategyFeatures, fetchStrategyNodes, fetchStrategySuites, fetchStrategyVersions,
+  reviewStrategySuite, validateStrategyExpression,
 } from "@/modules/strategy-v2/api";
 import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy-v2/types";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
-import type { StrategyAssetSummary, StrategyFeatureSummary, StrategyVersionRecord } from "@/modules/strategy-v2/api";
+import type { StrategyAssetSummary, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionRecord, SuiteRiskReport } from "@/modules/strategy-v2/api";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
@@ -30,6 +31,23 @@ const selectedAssetId = ref("");
 const versions = ref<StrategyVersionRecord[]>([]);
 const validationIssues = ref<Array<{ code: string; message: string; path: string }>>([]);
 const validationSummary = ref("");
+const suiteName = ref("");
+const suiteSaving = ref(false);
+const suiteLoading = ref(false);
+const suiteAssets = ref<Record<StrategyKind, StrategyAssetSummary[]>>({
+  selection: [], buy: [], sell: [], risk: [],
+});
+const suiteVersionOptions = ref<Record<StrategyKind, StrategyVersionRecord[]>>({
+  selection: [], buy: [], sell: [], risk: [],
+});
+const suiteSelection = ref<Record<StrategyKind, { assetId: string; version: number }>>({
+  selection: { assetId: "", version: 0 }, buy: { assetId: "", version: 0 },
+  sell: { assetId: "", version: 0 }, risk: { assetId: "", version: 0 },
+});
+const suites = ref<StrategySuiteRecord[]>([]);
+const selectedSuiteId = ref("");
+const suiteRiskReport = ref<SuiteRiskReport | null>(null);
+const suiteReviewing = ref(false);
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
   { key: "nodes", label: "节点库", description: "管理可复用、可版本化的策略逻辑节点。" },
@@ -48,6 +66,82 @@ const kinds: Array<{ value: StrategyKind; label: string }> = [
 
 const operators = computed(() => OPERATOR_CATALOG);
 const activeDescription = computed(() => tabs.find((tab) => tab.key === activeTab.value)?.description ?? "");
+
+async function loadSuites(): Promise<void> {
+  suiteLoading.value = true;
+  try {
+    suites.value = await fetchStrategySuites();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "策略套装列表加载失败");
+  } finally {
+    suiteLoading.value = false;
+  }
+}
+
+async function loadSuiteAssets(): Promise<void> {
+  const kinds: StrategyKind[] = ["selection", "buy", "sell", "risk"];
+  const entries = await Promise.all(kinds.map(async (kind) => [kind, await fetchStrategyAssets(kind)] as const));
+  suiteAssets.value = Object.fromEntries(entries) as Record<StrategyKind, StrategyAssetSummary[]>;
+}
+
+async function onSuiteAssetChange(kind: StrategyKind, assetId: string): Promise<void> {
+  suiteSelection.value[kind] = { assetId, version: 0 };
+  suiteVersionOptions.value[kind] = [];
+  if (!assetId) return;
+  try {
+    const versions = await fetchStrategyVersions(assetId);
+    suiteVersionOptions.value[kind] = versions;
+    suiteSelection.value[kind].version = versions[0]?.version ?? 0;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "策略版本加载失败");
+  }
+}
+
+async function saveSuite(): Promise<void> {
+  if (!suiteName.value.trim()) {
+    ElMessage.warning("请填写套装名称");
+    return;
+  }
+  const kinds: StrategyKind[] = ["selection", "buy", "sell", "risk"];
+  const bindings = {} as Record<StrategyKind, { asset_id: string; version: number; content_hash: string }>;
+  for (const kind of kinds) {
+    const selected = suiteSelection.value[kind];
+    const version = suiteVersionOptions.value[kind].find((item) => item.version === selected.version);
+    if (!selected.assetId || !version) {
+      ElMessage.warning(`请为${kinds.find((item) => item === kind)}绑定精确策略版本`);
+      return;
+    }
+    bindings[kind] = { asset_id: selected.assetId, version: version.version, content_hash: version.content_hash };
+  }
+  suiteSaving.value = true;
+  try {
+    const suite = await createStrategySuite({ name: suiteName.value.trim(), bindings });
+    selectedSuiteId.value = suite.suite_id;
+    suiteRiskReport.value = null;
+    ElMessage.success("套装首个不可变版本已创建");
+    await loadSuites();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "套装创建失败");
+  } finally {
+    suiteSaving.value = false;
+  }
+}
+
+async function runSuiteRiskReview(): Promise<void> {
+  const suite = suites.value.find((item) => item.suite_id === selectedSuiteId.value);
+  if (!suite?.latest_version) {
+    ElMessage.warning("请先选择已保存的策略套装");
+    return;
+  }
+  suiteReviewing.value = true;
+  try {
+    suiteRiskReport.value = await reviewStrategySuite(suite.suite_id, suite.latest_version);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "风险预审失败");
+  } finally {
+    suiteReviewing.value = false;
+  }
+}
 
 async function loadFeatures(): Promise<void> {
   try {
@@ -132,7 +226,7 @@ async function loadNodes(): Promise<void> {
   }
 }
 
-onMounted(() => { void loadNodes(); void loadAssets(); void loadFeatures(); });
+onMounted(() => { void loadNodes(); void loadAssets(); void loadFeatures(); void loadSuites(); void loadSuiteAssets(); });
 watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void loadAssets(); });
 </script>
 
@@ -265,14 +359,61 @@ watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void 
         <el-alert v-if="builtExpression" title="当前表达式已在前端生成 AST；策略版本持久化和后端静态校验尚未开放。" type="info" :closable="false" />
       </template>
 
+      <template v-else-if="activeTab === 'suites'">
+        <section class="suite-builder">
+          <div class="suite-builder-heading">
+            <div><h3>创建策略套装</h3><p>必须绑定四类策略的明确版本和内容哈希，禁止使用 latest 别名。</p></div>
+            <el-tag effect="plain">四类精确版本</el-tag>
+          </div>
+          <el-input v-model="suiteName" placeholder="套装名称，例如：15分钟超跌反弹组合" />
+          <div class="suite-binding-grid">
+            <div v-for="kind in kinds" :key="kind.value" class="suite-binding">
+              <strong>{{ kind.label }}</strong>
+              <el-select :model-value="suiteSelection[kind.value].assetId" filterable clearable
+                placeholder="选择策略资产" @change="onSuiteAssetChange(kind.value, $event)">
+                <el-option v-for="asset in suiteAssets[kind.value]" :key="asset.asset_id"
+                  :label="asset.name" :value="asset.asset_id" />
+              </el-select>
+              <el-select v-model="suiteSelection[kind.value].version" placeholder="策略版本"
+                :disabled="!suiteVersionOptions[kind.value].length">
+                <el-option v-for="version in suiteVersionOptions[kind.value]" :key="version.version"
+                  :label="`v${version.version} · ${version.content_hash.slice(0, 10)}`"
+                  :value="version.version" />
+              </el-select>
+            </div>
+          </div>
+          <div class="suite-actions">
+            <el-button type="primary" :loading="suiteSaving" @click="saveSuite">校验并创建套装</el-button>
+            <el-select v-model="selectedSuiteId" clearable filterable placeholder="选择已保存套装">
+              <el-option v-for="suite in suites" :key="suite.suite_id"
+                :label="`${suite.name} · v${suite.latest_version}`" :value="suite.suite_id" />
+            </el-select>
+            <el-button plain :loading="suiteReviewing" :disabled="!selectedSuiteId"
+              @click="runSuiteRiskReview">运行真实风险预审</el-button>
+          </div>
+          <el-alert v-if="suiteRiskReport" :title="`风险预审：${suiteRiskReport.status}`"
+            :type="suiteRiskReport.status === 'passed' ? 'success' : 'warning'" :closable="false" />
+          <el-table v-if="suiteRiskReport" :data="suiteRiskReport.checks" size="small" stripe>
+            <el-table-column prop="code" label="检查项" min-width="210" />
+            <el-table-column prop="passed" label="结果" width="85">
+              <template #default="{ row }">{{ row.passed ? "通过" : "阻断" }}</template>
+            </el-table-column>
+            <el-table-column prop="detail" label="证据/原因" min-width="300" />
+          </el-table>
+          <el-alert v-if="suiteRiskReport?.blockers.length"
+            :title="`当前阻断：${suiteRiskReport.blockers.join('、')}`" type="warning" :closable="false" />
+          <el-table v-if="suites.length" :data="suites" size="small" stripe>
+            <el-table-column prop="name" label="套装" min-width="180" />
+            <el-table-column prop="suite_id" label="套装 ID" min-width="240" />
+            <el-table-column prop="latest_version" label="版本" width="80" />
+            <el-table-column prop="status" label="状态" width="100" />
+          </el-table>
+        </section>
+      </template>
       <template v-else>
-        <el-empty
-          :description="activeTab === 'suites'
-            ? '套装版本固定绑定选债、买入、卖出、风控四类策略。'
-            : activeTab === 'runs'
-              ? '回测和模拟共用策略决策运行时，成交适配器独立。'
-              : '自动报告与人工结论共同形成可追溯的策略优化任务。'"
-        />
+        <el-empty :description="activeTab === 'runs'
+          ? '统一决策运行时、回测与模拟执行尚未开放。'
+          : '自动报告与人工结论共同形成可追溯的策略优化任务，正在建设中。'" />
       </template>
     </section>
   </main>
@@ -290,6 +431,12 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .workspace-panel { margin-top: 18px; padding: 20px; border: 1px solid var(--el-border-color); border-radius: 10px; background: var(--el-bg-color); }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .panel-heading h2 { margin: 0 0 6px; font-size: 18px; }
+ .suite-builder { display: flex; flex-direction: column; gap: 14px; }
+.suite-builder-heading, .suite-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.suite-builder-heading h3 { margin: 0 0 5px; font-size: 14px; }
+.suite-builder-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }
+.suite-binding-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.suite-binding { display: grid; grid-template-columns: 90px 1fr 150px; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--el-border-color); border-radius: 8px; }
 .node-filters { display: grid; grid-template-columns: minmax(220px, 1fr) 180px auto; gap: 10px; margin: 14px 0; }
 .principle-grid, .operator-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
 .principle-grid article, .operator-group { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--el-border-color); border-radius: 8px; }
@@ -311,6 +458,9 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
   .workspace-header, .panel-heading { flex-direction: column; }
   .principle-grid, .operator-groups { grid-template-columns: 1fr; }
   .node-filters { grid-template-columns: 1fr; }
+  .suite-binding-grid { grid-template-columns: 1fr; }
+  .suite-binding { grid-template-columns: 1fr; }
+  .suite-actions, .suite-builder-heading { align-items: stretch; flex-direction: column; }
   .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }
   .asset-save-fields { grid-template-columns: 1fr; }
 }
