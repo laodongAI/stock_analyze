@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pandas as pd
+import pytest
+
+from backend.strategy_v2.indicators import Bar, IndicatorRequest, IndicatorService
+from stock_analysis.indicators import atr, kdj, macd, rsi
+
+
+def _sample(count: int = 80) -> tuple[Bar, ...]:
+    start = datetime(2026, 1, 5, 9, 30, tzinfo=timezone.utc)
+    result = []
+    close = 100.0
+    for i in range(count):
+        close += ((i % 7) - 3) * 0.17 + 0.04
+        result.append(Bar(
+            timestamp=start + timedelta(minutes=5 * i),
+            open=close - 0.08, high=close + 0.65 + (i % 3) * 0.03,
+            low=close - 0.55, close=close, volume=1000.0 + i * 13,
+        ))
+    return tuple(result)
+
+
+def _request(bars: tuple[Bar, ...]) -> IndicatorRequest:
+    return IndicatorRequest(
+        symbol="123001", market="CB", timeframe="5m", bars=bars,
+        as_of=bars[-1].timestamp, source="test-fixture",
+        source_revision="fixture-v1", price_basis="raw",
+    )
+
+
+def test_v2_latest_indicators_match_v1_formula_compatibility() -> None:
+    bars = _sample()
+    frame = pd.DataFrame(
+        {"open": [b.open for b in bars], "high": [b.high for b in bars],
+         "low": [b.low for b in bars], "close": [b.close for b in bars],
+         "volume": [b.volume for b in bars]},
+        index=[b.timestamp for b in bars],
+    )
+    snapshot = IndicatorService().calculate(_request(bars))
+    old_macd, old_kdj, old_rsi = macd(frame["close"]), kdj(frame), rsi(frame["close"], 14)
+    assert snapshot.values["macd_dif"].value == pytest.approx(old_macd["dif"].iloc[-1], abs=1e-10)
+    assert snapshot.values["macd_dea"].value == pytest.approx(old_macd["dea"].iloc[-1], abs=1e-10)
+    assert snapshot.values["macd_hist"].value == pytest.approx(old_macd["hist"].iloc[-1], abs=1e-10)
+    assert snapshot.values["kdj_k"].value == pytest.approx(old_kdj["k"].iloc[-1], abs=1e-10)
+    assert snapshot.values["kdj_d"].value == pytest.approx(old_kdj["d"].iloc[-1], abs=1e-10)
+    assert snapshot.values["kdj_j"].value == pytest.approx(old_kdj["j"].iloc[-1], abs=1e-10)
+    assert snapshot.values["rsi"].value == pytest.approx(old_rsi.iloc[-1], abs=1e-10)
+    assert snapshot.values["atr"].value == pytest.approx(atr(frame).iloc[-1], abs=1e-10)
+
+
+def test_future_bar_is_rejected_and_unclosed_tail_is_excluded() -> None:
+    bars = _sample(10)
+    future = Bar(bars[-1].timestamp + timedelta(minutes=5), 1, 2, 0.5, 1, 10)
+    with pytest.raises(ValueError, match="future bar"):
+        IndicatorService().calculate(_request(bars + (future,)))
+
+    open_tail = Bar(**{**{k: getattr(bars[-1], k) for k in
+        ("timestamp", "open", "high", "low", "close", "volume")}, "is_closed": False})
+    req = IndicatorRequest("123001", "CB", "5m", bars[:-1] + (open_tail,),
+        bars[-1].timestamp, "test-fixture", "fixture-v1", include_unclosed_tail=True)
+    result = IndicatorService().calculate(req)
+    assert result.bars_used == len(bars) - 1
+    assert result.bar_timestamp == bars[-2].timestamp
+
+
+def test_duplicate_or_out_of_order_bars_are_rejected() -> None:
+    bars = _sample(5)
+    with pytest.raises(ValueError, match="strictly time ordered"):
+        IndicatorService().calculate(_request((bars[0], bars[2], bars[1])))
+
+
+def test_empty_and_warmup_states_are_explicit() -> None:
+    bars = _sample(4)
+    snapshot = IndicatorService().calculate(_request(bars))
+    assert snapshot.validity == "warmup"
+    assert not snapshot.warmup_complete
+    empty_request = IndicatorRequest("123001", "CB", "5m", (), bars[-1].timestamp,
+        "test-fixture", "fixture-v1")
+    empty = IndicatorService().calculate(empty_request)
+    assert empty.validity == "missing"
+    assert empty.bar_timestamp is None
+
+
+def test_zero_volume_ratio_is_invalid_not_infinite() -> None:
+    bars = tuple(Bar(b.timestamp, b.open, b.high, b.low, b.close, 0.0) for b in _sample(30))
+    snapshot = IndicatorService().calculate(_request(bars))
+    assert not snapshot.values["volume_ratio"].valid
+    assert snapshot.values["volume_ratio"].value is None
