@@ -87,150 +87,159 @@ class BacktestRunner:
             },
         )
         try:
-            account = self.accounts.create_account(account_name, starting_cash)
-        except Exception as exc:
-            self.runs.transition(
-                run_id, "failed", error_code=type(exc).__name__,
-                error_message=str(exc)[:1000],
-            )
-            raise
-        self.runs.transition(run_id, "running", account_id=account["account_id"])
-        last_prices: dict[str, float] = {}
-        equity_curve: list[float] = []
-        decisions: list[Mapping] = []
-        peak = float(starting_cash)
-        max_drawdown = 0.0
-        for context in ordered:
-            price = context.features.get("bond_price")
-            if isinstance(price, (int, float)) and not isinstance(price, bool) and math.isfinite(float(price)) and price > 0:
-                last_prices[context.symbol] = float(price)
-            account_state = self.accounts.get_account(account["account_id"])
-            current_position = next((item for item in account_state["positions"]
-                                     if item["symbol"] == context.symbol), None)
-            position_quantity = 0 if current_position is None else int(current_position["quantity"])
-            missing_position_marks = [
-                item["symbol"] for item in account_state["positions"]
-                if item["symbol"] not in last_prices
-            ]
-            market_value_before = sum(
-                item["quantity"] * last_prices.get(item["symbol"], 0.0)
-                for item in account_state["positions"]
-            )
-            equity_before = float(account_state["cash"]) + market_value_before
-            risk_state = dict(context.risk_state)
-            if equity_before > 0 and not missing_position_marks:
-                current_value = position_quantity * last_prices.get(context.symbol, 0.0)
-                risk_state["single_bond_position_pct"] = current_value / equity_before * 100.0
-                risk_state["total_position_pct"] = market_value_before / equity_before * 100.0
-                risk_state["portfolio_drawdown_pct"] = (
-                    max(0.0, (peak - equity_before) / peak * 100.0) if peak > 0 else 0.0
+            try:
+                account = self.accounts.create_account(account_name, starting_cash)
+            except Exception as exc:
+                self.runs.transition(
+                    run_id, "failed", error_code=type(exc).__name__,
+                    error_message=str(exc)[:1000],
                 )
-            else:
-                risk_state["single_bond_position_pct"] = None
-                risk_state["total_position_pct"] = None
-                risk_state["portfolio_drawdown_pct"] = None
-            execution_context = replace(
-                context, position_quantity=position_quantity,
-                available_cash=float(account_state["cash"]) - float(account_state["frozen_cash"]),
-                risk_state=risk_state,
-            )
-            # A historical signal may consume only the immediately next eligible
-            # completed Bar. Passing several future Bars to the engine would book
-            # fills from later timestamps before the runner reaches those timestamps.
-            candidates = future_bars_by_timestamp.get(context.bar_timestamp, ())
-            future_bars = tuple(
-                bar for bar in candidates
-                if bar.timestamp > context.bar_timestamp and bar.is_closed
-                and (bar.bar_open_timestamp is None
-                     or bar.bar_open_timestamp >= context.bar_timestamp)
-            )[:1]
-            quantity = order_sizer(execution_context) if order_sizer else risk_state.get("order_quantity")
-            valid_quantity = isinstance(quantity, int) and not isinstance(quantity, bool) and quantity > 0
-            outcome = self.engine.process_bar(
-                execution_context, account_id=account["account_id"], future_bars=future_bars,
-                order_quantity=quantity if valid_quantity else None,
-                participation_rate=participation_rate, slippage_bps=slippage_bps,
-                fee_rate=fee_rate, max_wait_bars=1,
-            )
-            decisions.append({
-                "symbol": context.symbol, "bar_timestamp": context.bar_timestamp.isoformat(),
-                "signal": outcome.decision.signal.value, "reason_code": outcome.decision.reason_code,
-                "order_id": outcome.order.get("order_id") if outcome.order else None,
-                "fill_count": len(outcome.fills),
-            })
-            state = self.accounts.get_account(account["account_id"])
-            market_value = sum(
+                raise
+            self.runs.transition(run_id, "running", account_id=account["account_id"])
+            last_prices: dict[str, float] = {}
+            equity_curve: list[float] = []
+            decisions: list[Mapping] = []
+            peak = float(starting_cash)
+            max_drawdown = 0.0
+            for context in ordered:
+                price = context.features.get("bond_price")
+                if isinstance(price, (int, float)) and not isinstance(price, bool) and math.isfinite(float(price)) and price > 0:
+                    last_prices[context.symbol] = float(price)
+                account_state = self.accounts.get_account(account["account_id"])
+                current_position = next((item for item in account_state["positions"]
+                                         if item["symbol"] == context.symbol), None)
+                position_quantity = 0 if current_position is None else int(current_position["quantity"])
+                missing_position_marks = [
+                    item["symbol"] for item in account_state["positions"]
+                    if item["symbol"] not in last_prices
+                ]
+                market_value_before = sum(
+                    item["quantity"] * last_prices.get(item["symbol"], 0.0)
+                    for item in account_state["positions"]
+                )
+                equity_before = float(account_state["cash"]) + market_value_before
+                risk_state = dict(context.risk_state)
+                if equity_before > 0 and not missing_position_marks:
+                    current_value = position_quantity * last_prices.get(context.symbol, 0.0)
+                    risk_state["single_bond_position_pct"] = current_value / equity_before * 100.0
+                    risk_state["total_position_pct"] = market_value_before / equity_before * 100.0
+                    risk_state["portfolio_drawdown_pct"] = (
+                        max(0.0, (peak - equity_before) / peak * 100.0) if peak > 0 else 0.0
+                    )
+                else:
+                    risk_state["single_bond_position_pct"] = None
+                    risk_state["total_position_pct"] = None
+                    risk_state["portfolio_drawdown_pct"] = None
+                execution_context = replace(
+                    context, position_quantity=position_quantity,
+                    available_cash=float(account_state["cash"]) - float(account_state["frozen_cash"]),
+                    risk_state=risk_state,
+                )
+                # A historical signal may consume only the immediately next eligible
+                # completed Bar. Passing several future Bars to the engine would book
+                # fills from later timestamps before the runner reaches those timestamps.
+                candidates = future_bars_by_timestamp.get(context.bar_timestamp, ())
+                future_bars = tuple(
+                    bar for bar in candidates
+                    if bar.timestamp > context.bar_timestamp and bar.is_closed
+                    and (bar.bar_open_timestamp is None
+                         or bar.bar_open_timestamp >= context.bar_timestamp)
+                )[:1]
+                quantity = order_sizer(execution_context) if order_sizer else risk_state.get("order_quantity")
+                valid_quantity = isinstance(quantity, int) and not isinstance(quantity, bool) and quantity > 0
+                outcome = self.engine.process_bar(
+                    execution_context, account_id=account["account_id"], future_bars=future_bars,
+                    order_quantity=quantity if valid_quantity else None,
+                    participation_rate=participation_rate, slippage_bps=slippage_bps,
+                    fee_rate=fee_rate, max_wait_bars=1,
+                )
+                decisions.append({
+                    "symbol": context.symbol, "bar_timestamp": context.bar_timestamp.isoformat(),
+                    "signal": outcome.decision.signal.value, "reason_code": outcome.decision.reason_code,
+                    "order_id": outcome.order.get("order_id") if outcome.order else None,
+                    "fill_count": len(outcome.fills),
+                })
+                state = self.accounts.get_account(account["account_id"])
+                market_value = sum(
+                    position["quantity"] * last_prices.get(position["symbol"], 0.0)
+                    for position in state["positions"]
+                )
+                current_equity = float(state["cash"]) + market_value
+                equity_curve.append(current_equity)
+                peak = max(peak, current_equity)
+                if peak > 0:
+                    max_drawdown = max(max_drawdown, (peak - current_equity) / peak * 100.0)
+    
+            final_account = self.accounts.get_account(account["account_id"])
+            reconciliation = self.accounts.reconcile_account(account["account_id"])
+            fills = self.accounts.list_account_fills(account["account_id"])
+            fees = sum(float(fill["fee"]) for fill in fills)
+            max_trade_loss = self._max_realized_trade_loss(fills)
+            missing_marks = [position["symbol"] for position in final_account["positions"]
+                             if position["symbol"] not in last_prices]
+            final_market_value = sum(
                 position["quantity"] * last_prices.get(position["symbol"], 0.0)
-                for position in state["positions"]
+                for position in final_account["positions"]
             )
-            current_equity = float(state["cash"]) + market_value
-            equity_curve.append(current_equity)
-            peak = max(peak, current_equity)
-            if peak > 0:
-                max_drawdown = max(max_drawdown, (peak - current_equity) / peak * 100.0)
-
-        final_account = self.accounts.get_account(account["account_id"])
-        reconciliation = self.accounts.reconcile_account(account["account_id"])
-        fills = self.accounts.list_account_fills(account["account_id"])
-        fees = sum(float(fill["fee"]) for fill in fills)
-        max_trade_loss = self._max_realized_trade_loss(fills)
-        missing_marks = [position["symbol"] for position in final_account["positions"]
-                         if position["symbol"] not in last_prices]
-        final_market_value = sum(
-            position["quantity"] * last_prices.get(position["symbol"], 0.0)
-            for position in final_account["positions"]
-        )
-        final_equity = float(final_account["cash"]) + final_market_value
-        total_return = (final_equity / starting_cash - 1.0) * 100.0
-        risk_policy = snapshot["dependencies"].get("risk", {}).get("metadata", {}).get("risk_policy", {})
-        blockers = []
-        if not reconciliation["balanced"]:
-            blockers.append("LEDGER_NOT_BALANCED")
-        if missing_marks:
-            blockers.append("FINAL_MARK_PRICE_MISSING")
-        if window_type != "out_of_sample":
-            blockers.append("OUT_OF_SAMPLE_REQUIRED")
-        if len(ordered) < 100:
-            blockers.append("SAMPLE_SIZE_TOO_SMALL")
-        max_dd_limit = risk_policy.get("max_portfolio_drawdown_pct")
-        if not isinstance(max_dd_limit, (int, float)) or max_drawdown > float(max_dd_limit):
-            blockers.append("MAX_DRAWDOWN_LIMIT_EXCEEDED")
-        trade_loss_limit = risk_policy.get("max_trade_loss_pct")
-        if not isinstance(trade_loss_limit, (int, float)) or max_trade_loss > float(trade_loss_limit):
-            blockers.append("MAX_TRADE_LOSS_LIMIT_EXCEEDED")
-        status = "passed" if not blockers else "blocked"
-        report = self.reports.save_report({
-            "run_id": run_id, "snapshot_id": snapshot_id, "suite_hash": snapshot["suite_hash"],
-            "status": status, "out_of_sample": window_type == "out_of_sample",
-            "sample_count": len(ordered), "window_type": window_type,
-            "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
-            "metrics": {
-                "starting_cash": starting_cash, "final_cash": final_account["cash"],
-                "final_market_value": final_market_value, "final_equity": final_equity,
-                "total_return_pct": total_return, "max_drawdown_pct": max_drawdown,
-                "max_trade_loss_pct": max_trade_loss, "fees": fees,
-                "fill_count": len(fills), "ledger_balanced": reconciliation["balanced"],
-            },
-            "blockers": blockers,
-            "execution_model": {"participation_rate": participation_rate,
-                "slippage_bps": slippage_bps, "fee_rate": fee_rate,
-                "fill_rule": "next_executable_bar_only"},
-        })
-        terminal_status = "completed" if report["status"] == "passed" else "blocked"
-        self.runs.transition(
-            run_id, terminal_status, account_id=account["account_id"],
-            report_id=report["report_id"],
-            result={
-                "report_hash": report["report_hash"],
-                "sample_count": len(ordered),
-                "total_return_pct": total_return,
-                "max_drawdown_pct": max_drawdown,
-                "fill_count": len(fills),
-                "ledger_balanced": reconciliation["balanced"],
+            final_equity = float(final_account["cash"]) + final_market_value
+            total_return = (final_equity / starting_cash - 1.0) * 100.0
+            risk_policy = snapshot["dependencies"].get("risk", {}).get("metadata", {}).get("risk_policy", {})
+            blockers = []
+            if not reconciliation["balanced"]:
+                blockers.append("LEDGER_NOT_BALANCED")
+            if missing_marks:
+                blockers.append("FINAL_MARK_PRICE_MISSING")
+            if window_type != "out_of_sample":
+                blockers.append("OUT_OF_SAMPLE_REQUIRED")
+            if len(ordered) < 100:
+                blockers.append("SAMPLE_SIZE_TOO_SMALL")
+            max_dd_limit = risk_policy.get("max_portfolio_drawdown_pct")
+            if not isinstance(max_dd_limit, (int, float)) or max_drawdown > float(max_dd_limit):
+                blockers.append("MAX_DRAWDOWN_LIMIT_EXCEEDED")
+            trade_loss_limit = risk_policy.get("max_trade_loss_pct")
+            if not isinstance(trade_loss_limit, (int, float)) or max_trade_loss > float(trade_loss_limit):
+                blockers.append("MAX_TRADE_LOSS_LIMIT_EXCEEDED")
+            status = "passed" if not blockers else "blocked"
+            report = self.reports.save_report({
+                "run_id": run_id, "snapshot_id": snapshot_id, "suite_hash": snapshot["suite_hash"],
+                "status": status, "out_of_sample": window_type == "out_of_sample",
+                "sample_count": len(ordered), "window_type": window_type,
+                "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
+                "metrics": {
+                    "starting_cash": starting_cash, "final_cash": final_account["cash"],
+                    "final_market_value": final_market_value, "final_equity": final_equity,
+                    "total_return_pct": total_return, "max_drawdown_pct": max_drawdown,
+                    "max_trade_loss_pct": max_trade_loss, "fees": fees,
+                    "fill_count": len(fills), "ledger_balanced": reconciliation["balanced"],
+                },
                 "blockers": blockers,
-            },
-        )
-        return BacktestRunResult(report, final_account, tuple(decisions))
+                "execution_model": {"participation_rate": participation_rate,
+                    "slippage_bps": slippage_bps, "fee_rate": fee_rate,
+                    "fill_rule": "next_executable_bar_only"},
+            })
+            terminal_status = "completed" if report["status"] == "passed" else "blocked"
+            self.runs.transition(
+                run_id, terminal_status, account_id=account["account_id"],
+                report_id=report["report_id"],
+                result={
+                    "report_hash": report["report_hash"],
+                    "sample_count": len(ordered),
+                    "total_return_pct": total_return,
+                    "max_drawdown_pct": max_drawdown,
+                    "fill_count": len(fills),
+                    "ledger_balanced": reconciliation["balanced"],
+                    "blockers": blockers,
+                },
+            )
+            return BacktestRunResult(report, final_account, tuple(decisions))
+        except Exception as exc:
+            current = self.runs.get_run(run_id)
+            if current["status"] in {"created", "running"}:
+                self.runs.transition(
+                    run_id, "failed", error_code=type(exc).__name__,
+                    error_message=str(exc)[:1000],
+                )
+            raise
 
     @staticmethod
     def _max_realized_trade_loss(fills: Sequence[Mapping]) -> float:
