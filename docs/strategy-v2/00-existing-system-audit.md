@@ -140,13 +140,43 @@ GitHub Actions 最近一次 main CI：
 
 另：GitHub main 分支当前 API 元数据报告 `protected=false`，没有启用 required status checks。后续建议在明确现有发布流程后启用分支保护，至少要求后端测试、前端 typecheck/build 和 PR review 通过。
 
-## 6. 本次远程工作区实际变更
+## 6. V2 第一阶段代码审计
 
-本次仅在 `feat/strategy-v2.0` 添加 V2 文档和本地备份脚本：
-- `docs/strategy-v2/README.md`
-- `docs/strategy-v2/00-existing-system-audit.md`
-- `docs/strategy-v2/01-target-architecture.md`
-- `docs/strategy-v2/02-migration-and-backup.md`
-- `scripts/backup_strategy_v1_worktree.ps1`
+新增文件/入口：
+- backend/README.md
+- backend/strategy_v2/domain/node_registry.py
+- backend/strategy_v2/domain/builtin_nodes.py
+- backend/strategy_v2/domain/expressions.py
+- backend/strategy_v2/api/router.py
+- frontend/src/modules/strategy-v2/*
+- frontend/src/modules/strategy-v2/components/ExpressionBuilder.vue
+- frontend/src/views/StrategyV2WorkbenchView.vue
+- tests/strategy_v2/*
 
-未修改 main、V1 归档分支、旧策略业务代码、数据库 schema 或线上运行配置。
+现有应用组装通过 server/app.py 挂载 V2 只读 API；V1 server 与 stock_analysis 保持原位。前端通过独立 /strategy-v2 路由和菜单进入，不覆盖旧策略中心。
+
+当前 AST evaluator 支持 AND/OR/NOT、IN/NOT_IN、EQ/NE/GT/GTE/LT/LTE/BETWEEN，并采用 TRUE/FALSE/UNKNOWN 三值逻辑。节点注册按 node_id + version 固定，参数校验为 JSON Schema 的有限子集。当前内置节点消费已计算好的 point-in-time features，并不负责 MACD/KDJ/成交量指标计算；指标计算统一服务尚未实现。
+
+当前节点目录 API 是只读接口；策略 AST 还未持久化，也没有策略版本/套装版本仓储。因此 UI 的交互式构建器目前生成前端 AST，不可保存、回测或运行。
+
+## 7. 本次远程工作区变更与验证边界
+
+代码和文档已提交到 feat/strategy-v2.0，并创建 Draft PR #18：
+- docs/strategy-v2/README.md
+- docs/strategy-v2/00-existing-system-audit.md
+- docs/strategy-v2/01-target-architecture.md
+- docs/strategy-v2/02-migration-and-backup.md
+- docs/strategy-v2/03-code-architecture.md
+- backend/README.md
+- backend/strategy_v2/*
+- frontend/src/modules/strategy-v2/*
+- frontend/src/views/StrategyV2WorkbenchView.vue
+- frontend/src/router/index.ts
+- frontend/src/App.vue
+- server/app.py（只增加 V2 router 挂载）
+- tests/strategy_v2/*
+- scripts/backup_strategy_v1_worktree.ps1
+
+CI 在 PR #18 当前 head 上报告后端和前端 job failure；连接器未返回 job steps/logs（logs_url 为空），故无法从当前证据判断失败根因。不得宣称通过，也不应在没有日志时归因于新增代码。下一步需取得 Actions 原始日志或在 Windows 本地执行独立测试。
+
+未修改 main、V1 归档分支、V1 数据库 schema 或线上运行配置；未删除任何旧页面/旧代码。
