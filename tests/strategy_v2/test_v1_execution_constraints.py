@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone, timedelta
+import json
+import sqlite3
+
+from backend.strategy_v2.infrastructure.v1_execution_constraints import V1ExecutionConstraintProvider
+
+
+def _make_db(path, *, listing_date="2026-03-01", status="交易中", phase="连续竞价",
+             include_event_table=True, include_previous=True):
+    db = sqlite3.connect(path)
+    db.executescript("""
+    CREATE TABLE bond_profile_history(
+      id INTEGER PRIMARY KEY, code TEXT, observed_at TEXT, source TEXT,
+      profile_json TEXT, change_fields_json TEXT, fingerprint TEXT);
+    CREATE TABLE market_tick(
+      ts TEXT, code TEXT, name TEXT, price REAL, chg_pct REAL, open REAL, high REAL,
+      low REAL, volume REAL, amount REAL, premium REAL, convert_value REAL,
+      convert_price REAL, stock_code TEXT, stock_price REAL, stock_chg REAL,
+      trading_status TEXT, market_phase TEXT, best_bid REAL, best_ask REAL,
+      PRIMARY KEY(ts,code));
+    CREATE TABLE daily_bar(
+      asset TEXT, code TEXT, date TEXT, open REAL, high REAL, low REAL,
+      close REAL, volume REAL, PRIMARY KEY(asset,code,date));
+    """)
+    if include_event_table:
+        db.execute("""CREATE TABLE bond_profile_event_history(
+          id INTEGER PRIMARY KEY, code TEXT, event_type TEXT, event_status TEXT,
+          announced_date TEXT, effective_date TEXT, last_trade_date TEXT,
+          redemption_date TEXT, observed_at TEXT, source TEXT, raw_json TEXT)""")
+    db.execute("INSERT INTO bond_profile_history VALUES(1,?,?,?,?,?,?)", (
+        "123001", "2026-04-01T09:00:00+08:00", "test",
+        json.dumps({"listing_date": listing_date, "issue_price": 100}),
+        "[]", "profile-hash",
+    ))
+    if include_event_table:
+        db.execute("INSERT INTO bond_profile_event_history VALUES(1,?,?,?,?,?,?,?,?,?,?)", (
+            "123001", "redemption", "未触发", "2026-03-01", None, None, None,
+            "2026-04-01T09:00:00+08:00", "test", "{}",
+        ))
+    if include_previous:
+        db.execute("INSERT INTO daily_bar VALUES(?,?,?,?,?,?,?,?)", (
+            "bond", "123001", "2026-04-01", 100, 101, 99, 100, 1000,
+        ))
+    db.execute("INSERT INTO market_tick VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        "2026-04-02T10:00:00+08:00", "123001", "测试转债", 100, 0, 100, 101, 99,
+        1000, 100000, 0, 100, 10, "000001", 10, 0, status, phase, 99.9, 100.1,
+    ))
+    db.commit()
+    db.close()
+
+
+def test_normal_day_uses_previous_close_twenty_percent_limits(tmp_path):
+    path = tmp_path / "store.db"
+    _make_db(path)
+    provider = V1ExecutionConstraintProvider(str(path))
+    timestamp = datetime(2026, 4, 2, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    constraints = provider.for_timestamp(code="123001", timestamp=timestamp)
+    assert constraints.status_trusted is True
+    assert constraints.limits_trusted is True
+    assert constraints.limit_up == 120
+    assert constraints.limit_down == 80
+
+
+def test_listing_day_uses_first_day_limits_from_issue_price(tmp_path):
+    path = tmp_path / "store.db"
+    _make_db(path, listing_date="2026-04-02", include_previous=False)
+    provider = V1ExecutionConstraintProvider(str(path))
+    timestamp = datetime(2026, 4, 2, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    constraints = provider.for_timestamp(code="123001", timestamp=timestamp)
+    assert constraints.limits_trusted is True
+    assert constraints.limit_up == 157.3
+    assert constraints.limit_down == 56.7
+
+
+def test_unrecognized_market_phase_or_missing_event_history_fails_closed(tmp_path):
+    path = tmp_path / "store.db"
+    _make_db(path, phase="临时停牌")
+    provider = V1ExecutionConstraintProvider(str(path))
+    timestamp = datetime(2026, 4, 2, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    phase = provider.for_timestamp(code="123001", timestamp=timestamp)
+    assert not phase.status_trusted
+    assert not phase.limits_trusted
+
+    path2 = tmp_path / "store2.db"
+    _make_db(path2, include_event_table=False)
+    missing = V1ExecutionConstraintProvider(str(path2)).for_timestamp(code="123001", timestamp=timestamp)
+    assert missing.status_trusted
+    assert not missing.limits_trusted
