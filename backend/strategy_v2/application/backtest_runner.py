@@ -1,7 +1,7 @@
 """Reproducible backtest runner over the shared decision and execution engine."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import math
 from typing import Callable, Mapping, Sequence
@@ -12,6 +12,7 @@ from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngin
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.application.decision_runtime import StrategyRuntime
 
 
@@ -32,11 +33,7 @@ class BacktestRunner:
         self.accounts = accounts
         self.reports = reports
         self.engine = UnifiedExecutionEngine(
-            runtime or StrategyRuntime(
-                __import__("backend.strategy_v2.infrastructure.strategy_repository",
-                           fromlist=["SQLiteStrategyRepository"]).SQLiteStrategyRepository(accounts.database_path),
-                suites,
-            ),
+            runtime or StrategyRuntime(SQLiteStrategyRepository(accounts.database_path), suites),
             NextBarExecutionModel(), accounts,
         )
 
@@ -74,16 +71,37 @@ class BacktestRunner:
         equity_curve: list[float] = []
         decisions: list[Mapping] = []
         for context in ordered:
-            if context.symbol in context.features:
-                pass
             price = context.features.get("bond_price")
             if isinstance(price, (int, float)) and not isinstance(price, bool) and math.isfinite(float(price)) and price > 0:
                 last_prices[context.symbol] = float(price)
+            account_state = self.accounts.get_account(account["account_id"])
+            current_position = next((item for item in account_state["positions"]
+                                     if item["symbol"] == context.symbol), None)
+            position_quantity = 0 if current_position is None else int(current_position["quantity"])
+            market_value_before = sum(
+                item["quantity"] * last_prices.get(item["symbol"], 0.0)
+                for item in account_state["positions"]
+            )
+            equity_before = float(account_state["cash"]) + market_value_before
+            risk_state = dict(context.risk_state)
+            if equity_before > 0:
+                current_value = position_quantity * last_prices.get(context.symbol, 0.0)
+                risk_state["single_bond_position_pct"] = current_value / equity_before * 100.0
+                risk_state["total_position_pct"] = market_value_before / equity_before * 100.0
+            risk_state["portfolio_drawdown_pct"] = (
+                max(0.0, (peak - equity_before) / peak * 100.0) if peak > 0 else 0.0
+            )
+            execution_context = replace(
+                context, position_quantity=position_quantity,
+                available_cash=float(account_state["cash"]) - float(account_state["frozen_cash"]),
+                risk_state=risk_state,
+            )
             future_bars = future_bars_by_timestamp.get(context.bar_timestamp, ())
-            quantity = order_sizer(context) if order_sizer else context.risk_state.get("order_quantity")
+            quantity = order_sizer(execution_context) if order_sizer else risk_state.get("order_quantity")
+            valid_quantity = isinstance(quantity, int) and not isinstance(quantity, bool) and quantity > 0
             outcome = self.engine.process_bar(
-                context, account_id=account["account_id"], future_bars=future_bars,
-                order_quantity=int(quantity) if isinstance(quantity, (int, float)) and not isinstance(quantity, bool) and quantity > 0 else None,
+                execution_context, account_id=account["account_id"], future_bars=future_bars,
+                order_quantity=quantity if valid_quantity else None,
                 participation_rate=participation_rate, slippage_bps=slippage_bps, fee_rate=fee_rate,
             )
             decisions.append({
@@ -110,6 +128,8 @@ class BacktestRunner:
             peak = max(peak, equity)
             if peak > 0:
                 max_drawdown = max(max_drawdown, (peak - equity) / peak * 100.0)
+        missing_marks = [position["symbol"] for position in final_account["positions"]
+                         if position["symbol"] not in last_prices]
         final_market_value = sum(
             position["quantity"] * last_prices.get(position["symbol"], 0.0)
             for position in final_account["positions"]
@@ -120,6 +140,8 @@ class BacktestRunner:
         blockers = []
         if not reconciliation["balanced"]:
             blockers.append("LEDGER_NOT_BALANCED")
+        if missing_marks:
+            blockers.append("FINAL_MARK_PRICE_MISSING")
         if window_type != "out_of_sample":
             blockers.append("OUT_OF_SAMPLE_REQUIRED")
         if len(ordered) < 100:
