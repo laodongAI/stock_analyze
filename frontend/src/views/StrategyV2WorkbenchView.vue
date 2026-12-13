@@ -17,6 +17,8 @@ const activeKind = ref<StrategyKind>("buy");
 const nodes = ref<StrategyNodeSummary[]>([]);
 const features = ref<StrategyFeatureSummary[]>([]);
 const nodesLoading = ref(false);
+const nodeSearch = ref("");
+const nodeCategory = ref("");
 const nodesError = ref("");
 const builtExpression = ref<StrategyExpression | null>(null);
 const assetName = ref("");
@@ -121,7 +123,7 @@ async function loadNodes(): Promise<void> {
   nodesLoading.value = true;
   nodesError.value = "";
   try {
-    nodes.value = await fetchStrategyNodes();
+    nodes.value = await fetchStrategyNodes({ q: nodeSearch.value.trim(), category: nodeCategory.value || undefined, status: "published" });
   } catch (error) {
     nodesError.value = error instanceof Error ? error.message : "策略节点目录加载失败";
     ElMessage.error(nodesError.value);
@@ -173,6 +175,16 @@ watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void 
           <article><strong>结果可解释</strong><span>输出命中状态、实际值、原因和数据质量。</span></article>
         </div>
         <el-alert v-if="nodesError" :title="nodesError" type="error" :closable="false" show-icon />
+        <div class="node-filters">
+          <el-input v-model="nodeSearch" clearable placeholder="搜索节点名称、标识或标签"
+            @keyup.enter="loadNodes" />
+          <el-select v-model="nodeCategory" clearable placeholder="全部分类">
+            <el-option label="动量" value="momentum" />
+            <el-option label="成交量" value="volume" />
+            <el-option label="正股联动" value="stock_linkage" />
+          </el-select>
+          <el-button type="primary" plain :loading="nodesLoading" @click="loadNodes">搜索节点</el-button>
+        </div>
         <el-skeleton v-if="nodesLoading" :rows="3" animated />
         <el-table v-else-if="nodes.length" :data="nodes" stripe size="small" style="width: 100%">
           <el-table-column prop="title" label="节点名称" min-width="180" />
@@ -180,6 +192,9 @@ watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void 
           <el-table-column prop="category" label="分类" width="120" />
           <el-table-column prop="version" label="版本" width="75" />
           <el-table-column prop="outputType" label="输出" width="90" />
+          <el-table-column prop="outputUnit" label="单位" width="90" />
+          <el-table-column prop="formula" label="计算/判断公式" min-width="180" />
+          <el-table-column label="状态" width="100"><template #default="{ row }">{{ row.status }} / {{ row.testStatus }}</template></el-table-column>
           <el-table-column label="周期" min-width="120">
             <template #default="{ row }">{{ row.requiredTimeframes.join(" / ") }}</template>
           </el-table-column>
@@ -275,7 +290,7 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .workspace-panel { margin-top: 18px; padding: 20px; border: 1px solid var(--el-border-color); border-radius: 10px; background: var(--el-bg-color); }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .panel-heading h2 { margin: 0 0 6px; font-size: 18px; }
-.principle-grid, .operator-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.node-filters { display: grid; grid-template-columns: minmax(220px, 1fr) 180px auto; gap: 10px; margin: 14px 0; }\n.principle-grid, .operator-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
 .principle-grid article, .operator-group { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--el-border-color); border-radius: 8px; }
 .principle-grid strong, .operator-group h3 { margin: 0; font-size: 13px; }
 .principle-grid span { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
@@ -286,7 +301,7 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 @media (max-width: 760px) {
   .strategy-v2 { padding: 14px; }
   .workspace-header, .panel-heading { flex-direction: column; }
-  .principle-grid, .operator-groups { grid-template-columns: 1fr; }
+  .principle-grid, .operator-groups { grid-template-columns: 1fr; }\n  .node-filters { grid-template-columns: 1fr; }
   .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }\n  .asset-save-fields { grid-template-columns: 1fr; }
 }
 </style>
