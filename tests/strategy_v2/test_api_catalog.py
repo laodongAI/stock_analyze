@@ -30,3 +30,21 @@ def test_expression_validation_api_returns_dependency_snapshot():
     assert response["ok"] is True
     assert response["validation"]["valid"] is True
     assert "kdj_j" in response["validation"]["feature_dependencies"]
+
+
+def test_node_catalog_exposes_contract_and_lifecycle_metadata() -> None:
+    response = list_nodes(category="momentum", q="MACD", status="published")
+    assert response["ok"] is True
+    node = next(item for item in response["nodes"] if item["node_id"] == "indicator.macd_hist.gt")
+    assert node["status"] == "published"
+    assert node["test_status"] == "not_run"
+    assert node["input_units"] == {"macd_hist": "price"}
+    assert node["quality_requirements"] == ["completed_bar", "fresh_feature"]
+    assert node["formula"]
+
+
+def test_node_catalog_filters_by_output_type_and_timeframe() -> None:
+    response = list_nodes(category=None, timeframe="15m", output_type="boolean", status="published")
+    assert response["nodes"]
+    assert all(item["output_type"] == "boolean" for item in response["nodes"])
+    assert all("15m" in item["required_timeframes"] for item in response["nodes"])
