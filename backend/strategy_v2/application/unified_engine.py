@@ -20,6 +20,7 @@ class EngineResult:
     execution: ExecutionResult | None
     order: dict | None
     fills: tuple[dict, ...]
+    pending_orders: tuple[dict, ...] = ()
 
 
 class UnifiedExecutionEngine:
@@ -178,17 +179,41 @@ class HistoricalBacktestAdapter:
     def __init__(self, engine: UnifiedExecutionEngine) -> None:
         self.engine = engine
 
-    def process_bar(self, context: DecisionContext, **kwargs) -> EngineResult:
+    def process_bar(self, context: DecisionContext, *, account_id: str,
+                    completed_bar: ExecutionBar, **kwargs) -> EngineResult:
         if context.execution_mode != "backtest":
             raise ValueError("HistoricalBacktestAdapter requires backtest-mode context")
-        return self.engine.process_bar(context, **kwargs)
+        if not context.closed_bar or completed_bar.timestamp != context.bar_timestamp:
+            raise ValueError("adapter requires the matching completed signal Bar")
+        pending = self.engine.advance_pending_orders(
+            account_id=account_id, symbol=context.symbol,
+            completed_bar=completed_bar, run_id=context.run_id,
+        )
+        result = self.engine.process_bar(
+            context, account_id=account_id, future_bars=(), **kwargs,
+        )
+        return EngineResult(
+            result.decision, result.execution, result.order, result.fills, tuple(pending),
+        )
 
 
 class RealtimePaperAdapter:
     def __init__(self, engine: UnifiedExecutionEngine) -> None:
         self.engine = engine
 
-    def process_completed_bar(self, context: DecisionContext, **kwargs) -> EngineResult:
+    def process_completed_bar(self, context: DecisionContext, *, account_id: str,
+                              completed_bar: ExecutionBar, **kwargs) -> EngineResult:
         if context.execution_mode != "paper":
             raise ValueError("RealtimePaperAdapter only accepts paper-mode context")
-        return self.engine.process_bar(context, **kwargs)
+        if not context.closed_bar or completed_bar.timestamp != context.bar_timestamp:
+            raise ValueError("adapter requires the matching completed signal Bar")
+        pending = self.engine.advance_pending_orders(
+            account_id=account_id, symbol=context.symbol,
+            completed_bar=completed_bar, run_id=context.run_id,
+        )
+        result = self.engine.process_bar(
+            context, account_id=account_id, future_bars=(), **kwargs,
+        )
+        return EngineResult(
+            result.decision, result.execution, result.order, result.fills, tuple(pending),
+        )
