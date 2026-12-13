@@ -314,6 +314,7 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - stock_mapping_source 写入 provenance；窗口内正股映射变化仍阻断。
 - 修复历史 Runner 多根未来 Bar 提前成交入账：每个信号只传入下一根合格已完成 Bar，max_wait_bars=1。当前策略保守处理，若下一根不可执行即阻断/过期，不模拟跨多 Bar 挂单等待。
 - 修复统一执行引擎部分成交后遗留开放订单的问题：有限窗口结束后将余量过期并释放剩余冻结资金/持仓；已成交部分保留在账本。
+- 修复风险状态门禁误拦截退出的问题：持仓退出信号优先于选债结果/开仓风险门禁；单笔亏损超过套装阈值时触发强制 SELL，并将订单策略版本绑定到 risk 策略版本，而非误记为普通 sell 版本。
 - 新增 BacktestRunRepository：保存运行实例、请求哈希、状态、账户/报告引用及 append-only 生命周期事件；Runner 写入 created/running/completed/blocked/failed，API 增加运行实例查询和事件查询。
 - 新增/扩展回归测试：profile history 映射回退、部分成交余量过期释放、运行实例状态迁移/事件不可变、Runner 运行记录与 snapshot/report 绑定。所有测试均尚未实际运行。
 - 当前未完成项：BacktestRunService 尚未把 preflight、上下文构建、真实风险状态解析和 Runner 组成服务端启动闭环；当前 API 仅有运行查询，没有服务端启动接口。estimated_loss_pct 必须来自真实止损/仓位风险计算，不能以策略阈值本身伪造。旧库若缺 market_tick，虽然正股映射可从历史档案回退，但成交状态/涨跌停约束仍无法通过，预检应阻断。
