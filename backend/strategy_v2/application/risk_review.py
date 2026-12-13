@@ -95,6 +95,30 @@ class RiskReviewService:
                   "回测报告必须通过服务端回归门禁")
             check("BACKTEST_OUT_OF_SAMPLE", backtest_report.get("out_of_sample") is True,
                   "必须包含样本外验证")
+            oos_freeze_valid = False
+            try:
+                frozen_at = datetime.fromisoformat(str(suite["created_at"]).replace("Z", "+00:00"))
+                report_frozen_at = datetime.fromisoformat(
+                    str(backtest_report["suite_version_created_at"]).replace("Z", "+00:00")
+                )
+                oos_start = datetime.fromisoformat(
+                    str(backtest_report["out_of_sample_start"]).replace("Z", "+00:00")
+                )
+                window_start = datetime.fromisoformat(
+                    str(backtest_report["window_start"]).replace("Z", "+00:00")
+                )
+                oos_freeze_valid = (
+                    frozen_at.tzinfo is not None and report_frozen_at.tzinfo is not None
+                    and oos_start.tzinfo is not None and window_start.tzinfo is not None
+                    and report_frozen_at == frozen_at
+                    and oos_start > frozen_at
+                    and window_start >= oos_start
+                    and backtest_report.get("window_type") == "out_of_sample"
+                )
+            except (KeyError, TypeError, ValueError):
+                oos_freeze_valid = False
+            check("BACKTEST_OOS_AFTER_FREEZE", oos_freeze_valid,
+                  "样本外区间必须严格晚于该不可变套装版本冻结时间，且报告窗口不得越界")
             sample_count = backtest_report.get("sample_count", 0)
             check("BACKTEST_SAMPLE_SIZE", isinstance(sample_count, int) and sample_count >= 100,
                   "样本外有效样本数不得少于 100")
