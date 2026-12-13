@@ -56,6 +56,7 @@ class WarmupManager:
                 bars=bars, as_of=request.as_of, source=request.source,
                 source_revision=request.source_revision, price_basis=request.price_basis,
                 include_unclosed_tail=request.include_unclosed_tail,
+                volume_metadata=request.volume_metadata,
             )
             snapshot = self.cache.calculate(hydrated, stock_bars=stock_bars)
             count = snapshot.bars_used
