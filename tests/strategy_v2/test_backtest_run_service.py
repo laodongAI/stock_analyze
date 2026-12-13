@@ -156,6 +156,9 @@ def test_service_runs_server_built_contexts_and_persists_full_evidence(tmp_path)
     assert result["report"]["data_provenance"]["source"] == "test-v1"
     assert result["report"]["metrics"]["ledger_balanced"] is True
     assert result["report"]["metrics"]["fill_count"] >= 2
+    assert result["report"]["equity_curve"][0]["timestamp"] == (
+        start + timedelta(minutes=5)
+    ).isoformat()
 
 
 def test_service_persists_preflight_block_and_never_builds_context(tmp_path):
