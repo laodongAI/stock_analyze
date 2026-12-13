@@ -281,3 +281,42 @@ export async function fetchStrategyDependencyGraph(
     `/api/v2/strategy/assets/${encodeURIComponent(assetId)}/dependency-graph?version=${version}`,
   );
 }
+
+export interface BacktestDataPreflight {
+  ready: boolean;
+  database: string;
+  code: string;
+  timeframe: string;
+  start: string;
+  end: string;
+  tables: Record<string, {
+    exists: boolean;
+    missing_columns: string[];
+    rows_in_window: number;
+  }>;
+  blockers: Array<{ code: string; message: string }>;
+  policy: {
+    read_only: boolean;
+    no_current_state_backfill: boolean;
+    note: string;
+  };
+}
+
+export async function fetchBacktestDataPreflight(input: {
+  code: string;
+  timeframe: string;
+  start: string;
+  end: string;
+}): Promise<BacktestDataPreflight> {
+  const params = new URLSearchParams({
+    code: input.code,
+    timeframe: input.timeframe,
+    start: input.start,
+    end: input.end,
+  });
+  const response = await apiGet<{ ok: boolean; preflight: BacktestDataPreflight }>(
+    `/api/v2/strategy/backtests/data-preflight?${params.toString()}`,
+  );
+  if (!response.ok) throw new Error("V1 历史数据预检失败");
+  return response.preflight;
+}
