@@ -319,7 +319,7 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - 修复“必须先审批才能回测、但审批又必须有样本外回测报告”的闭环死锁：新增不可变 research snapshot，可对未审批套装版本启动历史研究回测；`StrategyRuntime` 强制 research snapshot 只能在 `execution_mode=backtest` 使用，实时/模拟盘模式拒绝。研究报告通过后可回填风险预审，审批后再创建 approved production snapshot。
 - 新增服务端编排成功/预检阻断、账本止损触发、期末未实现亏损、客户端上下文注入拒绝等测试。所有新增测试仍未实际运行，前端 typecheck/build 和浏览器 E2E 也未执行。
 - 当前重要边界：服务端启动接口仍是同步请求执行，尚未接入异步任务队列；单次构建器当前仍限制窗口内唯一正股映射；预检严格依赖真实 market_tick 状态/涨跌停历史，缺失时阻断；多 Bar 挂单等待与进程重启恢复仍未完成。
-- 最新 CI 结果必须以本次提交后的 Actions 为准；之前 HEAD 的 Backend/Frontend jobs 失败且 job log 返回 BlobNotFound，无法确认根因。
+- 已观察到的最近一次 CI：HEAD `4d867761` 的 push run `49125553173` 与 pull_request run `49125559280` 均失败，Backend tests 和 Frontend typecheck/build 两个 job 都失败；job log 返回 BlobNotFound，artifacts 为空，无法确认根因。当前 HEAD 后续又有提交，尚未看到对应 Actions run；不能声称 CI 通过。
 
 ## 最近一轮增量（回测执行正确性与运行实例持久化）
 
