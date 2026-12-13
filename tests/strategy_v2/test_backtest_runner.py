@@ -177,7 +177,7 @@ def test_runner_derives_stop_trigger_from_paper_position_not_context_risk(tmp_pa
             }, execution_mode="backtest",
         )
 
-    contexts = [context(0, 100.0), context(1, 98.4)]
+    contexts = [context(0, 100.0), context(1, 98.4), context(2, 98.3)]
     future = {
         start: [ExecutionBar(start + timedelta(minutes=5), 100, 101, 99, 100, 1000,
             volume_trusted=True, status_trusted=True, limits_trusted=True,
