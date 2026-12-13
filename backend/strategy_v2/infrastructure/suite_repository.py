@@ -1,0 +1,274 @@
+"""Immutable strategy suite versions, risk reports, approvals and run snapshots."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import uuid
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+from .strategy_repository import canonical_json, content_hash, StrategyNotFoundError, StrategyConflictError
+
+
+REQUIRED_STRATEGY_TYPES = ("selection", "buy", "sell", "risk")
+
+
+class SuiteRepositoryError(RuntimeError):
+    pass
+
+
+class SuiteApprovalError(SuiteRepositoryError):
+    pass
+
+
+class SQLiteSuiteRepository:
+    def __init__(self, database_path: str | None = None) -> None:
+        self.database_path = database_path or os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        if self.database_path != ":memory:":
+            Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=10000")
+        return db
+
+    def initialize(self) -> None:
+        with closing(self._connect()) as db:
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS strategy_suites(
+              suite_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS strategy_suite_versions(
+              suite_id TEXT NOT NULL REFERENCES strategy_suites(suite_id),
+              version INTEGER NOT NULL CHECK(version>0), parent_version INTEGER,
+              bindings_json TEXT NOT NULL, dependency_json TEXT NOT NULL,
+              content_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+              PRIMARY KEY(suite_id,version), UNIQUE(suite_id,content_hash));
+            CREATE TRIGGER IF NOT EXISTS suite_versions_no_update BEFORE UPDATE ON strategy_suite_versions
+              BEGIN SELECT RAISE(ABORT,'suite versions are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS suite_versions_no_delete BEFORE DELETE ON strategy_suite_versions
+              BEGIN SELECT RAISE(ABORT,'suite versions are immutable'); END;
+            CREATE TABLE IF NOT EXISTS suite_risk_reports(
+              report_id TEXT PRIMARY KEY, suite_id TEXT NOT NULL, suite_version INTEGER NOT NULL,
+              report_json TEXT NOT NULL, report_hash TEXT NOT NULL, status TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              FOREIGN KEY(suite_id,suite_version) REFERENCES strategy_suite_versions(suite_id,version));
+            CREATE TABLE IF NOT EXISTS suite_approvals(
+              approval_id TEXT PRIMARY KEY, suite_id TEXT NOT NULL, suite_version INTEGER NOT NULL,
+              report_id TEXT NOT NULL REFERENCES suite_risk_reports(report_id),
+              report_hash TEXT NOT NULL, actor TEXT NOT NULL, status TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              FOREIGN KEY(suite_id,suite_version) REFERENCES strategy_suite_versions(suite_id,version));
+            CREATE TABLE IF NOT EXISTS suite_snapshots(
+              snapshot_id TEXT PRIMARY KEY, suite_id TEXT NOT NULL, suite_version INTEGER NOT NULL,
+              approval_id TEXT NOT NULL REFERENCES suite_approvals(approval_id),
+              snapshot_json TEXT NOT NULL, snapshot_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+              FOREIGN KEY(suite_id,suite_version) REFERENCES strategy_suite_versions(suite_id,version));
+            CREATE TABLE IF NOT EXISTS suite_audit_events(
+              event_id TEXT PRIMARY KEY, suite_id TEXT NOT NULL, suite_version INTEGER,
+              event_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS suite_audit_no_update BEFORE UPDATE ON suite_audit_events
+              BEGIN SELECT RAISE(ABORT,'suite audit events are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS suite_audit_no_delete BEFORE DELETE ON suite_audit_events
+              BEGIN SELECT RAISE(ABORT,'suite audit events are append-only'); END;
+            """)
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+    def _verify_bindings(self, db: sqlite3.Connection, bindings: Mapping[str, Any]) -> dict[str, Any]:
+        if set(bindings) != set(REQUIRED_STRATEGY_TYPES):
+            raise ValueError("套装必须且只能绑定 selection/buy/sell/risk 四类策略")
+        dependencies: dict[str, Any] = {}
+        for strategy_type in REQUIRED_STRATEGY_TYPES:
+            ref = bindings[strategy_type]
+            if not isinstance(ref, Mapping):
+                raise ValueError(f"{strategy_type} 绑定必须是对象")
+            asset_id, version, expected_hash = ref.get("asset_id"), ref.get("version"), ref.get("content_hash")
+            if not isinstance(asset_id, str) or not asset_id:
+                raise ValueError(f"{strategy_type}.asset_id 必填")
+            if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+                raise ValueError(f"{strategy_type}.version 必须是正整数")
+            row = db.execute("""
+                SELECT a.strategy_type, v.content_hash, v.dependency_json, v.expression_json, v.metadata_json
+                FROM strategy_assets a JOIN strategy_versions v ON v.asset_id=a.asset_id
+                WHERE a.asset_id=? AND v.version=?
+            """, (asset_id, version)).fetchone()
+            if row is None:
+                raise StrategyNotFoundError(f"{asset_id}@v{version}")
+            if row["strategy_type"] != strategy_type:
+                raise ValueError(f"{strategy_type} 绑定了错误类型资产: {row['strategy_type']}")
+            if not isinstance(expected_hash, str) or expected_hash != row["content_hash"]:
+                raise ValueError(f"{strategy_type} 内容哈希不匹配")
+            dependencies[strategy_type] = {
+                "asset_id": asset_id, "version": version, "content_hash": row["content_hash"],
+                "dependencies": json.loads(row["dependency_json"]),
+                "expression": json.loads(row["expression_json"]),
+                "metadata": json.loads(row["metadata_json"]),
+            }
+        return dependencies
+
+    def create_suite(self, name: str, bindings: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("套装名称不能为空")
+        now, suite_id = self._now(), str(uuid.uuid4())
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            dependencies = self._verify_bindings(db, bindings)
+            digest = content_hash({"bindings": bindings, "dependencies": dependencies})
+            db.execute("INSERT INTO strategy_suites VALUES(?,?,'draft',?,?)", (suite_id, name.strip(), now, now))
+            db.execute("""INSERT INTO strategy_suite_versions
+                (suite_id,version,parent_version,bindings_json,dependency_json,content_hash,created_at)
+                VALUES(?,1,NULL,?,?,?,?)""",
+                (suite_id, canonical_json(bindings), canonical_json(dependencies), digest, now))
+            self._event(db, suite_id, 1, "SUITE_CREATED", {"content_hash": digest})
+        return self.get_version(suite_id, 1)
+
+    def create_version(self, suite_id: str, bindings: Mapping[str, Any]) -> dict[str, Any]:
+        now = self._now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM strategy_suites WHERE suite_id=?", (suite_id,)).fetchone() is None:
+                raise SuiteRepositoryError(f"套装不存在: {suite_id}")
+            dependencies = self._verify_bindings(db, bindings)
+            digest = content_hash({"bindings": bindings, "dependencies": dependencies})
+            if db.execute("SELECT 1 FROM strategy_suite_versions WHERE suite_id=? AND content_hash=?",
+                          (suite_id, digest)).fetchone():
+                raise StrategyConflictError("套装内容未变化，拒绝创建重复版本")
+            parent = db.execute("SELECT MAX(version) AS v FROM strategy_suite_versions WHERE suite_id=?",
+                                (suite_id,)).fetchone()["v"]
+            version = int(parent or 0) + 1
+            db.execute("""INSERT INTO strategy_suite_versions
+                (suite_id,version,parent_version,bindings_json,dependency_json,content_hash,created_at)
+                VALUES(?,?,?,?,?,?,?)""",
+                (suite_id, version, parent, canonical_json(bindings), canonical_json(dependencies), digest, now))
+            db.execute("UPDATE strategy_suites SET updated_at=?,status='draft' WHERE suite_id=?", (now, suite_id))
+            self._event(db, suite_id, version, "SUITE_VERSION_CREATED", {"content_hash": digest})
+        return self.get_version(suite_id, version)
+
+    def get_version(self, suite_id: str, version: int) -> dict[str, Any]:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT * FROM strategy_suite_versions WHERE suite_id=? AND version=?",
+                             (suite_id, version)).fetchone()
+        if row is None:
+            raise SuiteRepositoryError(f"套装版本不存在: {suite_id}@v{version}")
+        return {
+            "suite_id": row["suite_id"], "version": row["version"],
+            "parent_version": row["parent_version"],
+            "bindings": json.loads(row["bindings_json"]),
+            "dependencies": json.loads(row["dependency_json"]),
+            "content_hash": row["content_hash"], "created_at": row["created_at"],
+        }
+
+    def list_suites(self, limit: int = 100) -> list[dict[str, Any]]:
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT s.*, MAX(v.version) AS latest_version
+                FROM strategy_suites s LEFT JOIN strategy_suite_versions v ON v.suite_id=s.suite_id
+                GROUP BY s.suite_id ORDER BY s.updated_at DESC LIMIT ?
+            """, (max(1, min(limit, 500)),)).fetchall()
+        return [dict(row) for row in rows]
+
+    def save_risk_report(self, suite_id: str, version: int, report: Mapping[str, Any]) -> dict[str, Any]:
+        suite = self.get_version(suite_id, version)
+        report_payload = {**dict(report), "suite_id": suite_id, "suite_version": version,
+                          "suite_hash": suite["content_hash"]}
+        digest, report_id, now = content_hash(report_payload), str(uuid.uuid4()), self._now()
+        status = str(report_payload.get("status", "blocked"))
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""INSERT INTO suite_risk_reports
+                (report_id,suite_id,suite_version,report_json,report_hash,status,created_at)
+                VALUES(?,?,?,?,?,?,?)""",
+                (report_id, suite_id, version, canonical_json(report_payload), digest, status, now))
+            self._event(db, suite_id, version, "RISK_REVIEW_COMPLETED",
+                        {"report_id": report_id, "report_hash": digest, "status": status})
+        return {"report_id": report_id, "report_hash": digest, **report_payload, "created_at": now}
+
+    def approve(self, suite_id: str, version: int, report_id: str, actor: str) -> dict[str, Any]:
+        if not actor.strip():
+            raise ValueError("审批人不能为空")
+        now, approval_id = self._now(), str(uuid.uuid4())
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            suite_row = db.execute("SELECT content_hash FROM strategy_suite_versions WHERE suite_id=? AND version=?",
+                                   (suite_id, version)).fetchone()
+            report = db.execute("SELECT * FROM suite_risk_reports WHERE report_id=? AND suite_id=? AND suite_version=?",
+                                (report_id, suite_id, version)).fetchone()
+            if suite_row is None or report is None:
+                raise SuiteApprovalError("套装版本或风险报告不存在")
+            if report["status"] != "passed":
+                raise SuiteApprovalError("风险预审未通过，禁止审批")
+            payload = json.loads(report["report_json"])
+            if payload.get("suite_hash") != suite_row["content_hash"] or report["report_hash"] != content_hash(payload):
+                raise SuiteApprovalError("风险报告与套装版本哈希不一致")
+            db.execute("""INSERT INTO suite_approvals
+                (approval_id,suite_id,suite_version,report_id,report_hash,actor,status,created_at)
+                VALUES(?,?,?,?,?,?, 'approved',?)""",
+                (approval_id, suite_id, version, report_id, report["report_hash"], actor, now))
+            db.execute("UPDATE strategy_suites SET status='approved',updated_at=? WHERE suite_id=?", (now, suite_id))
+            self._event(db, suite_id, version, "SUITE_APPROVED",
+                        {"approval_id": approval_id, "report_id": report_id, "actor": actor})
+        return {"approval_id": approval_id, "suite_id": suite_id, "suite_version": version,
+                "report_id": report_id, "report_hash": report["report_hash"], "actor": actor,
+                "status": "approved", "created_at": now}
+
+    def create_snapshot(self, suite_id: str, version: int, approval_id: str) -> dict[str, Any]:
+        suite = self.get_version(suite_id, version)
+        with closing(self._connect()) as db:
+            approval = db.execute("""SELECT * FROM suite_approvals
+                WHERE approval_id=? AND suite_id=? AND suite_version=? AND status='approved'""",
+                (approval_id, suite_id, version)).fetchone()
+            if approval is None:
+                raise SuiteApprovalError("没有匹配的有效审批，禁止创建运行快照")
+            report = db.execute("SELECT report_json FROM suite_risk_reports WHERE report_id=?",
+                                (approval["report_id"],)).fetchone()
+            payload = {
+                "suite_id": suite_id, "suite_version": version,
+                "suite_hash": suite["content_hash"], "bindings": suite["bindings"],
+                "dependencies": suite["dependencies"], "risk_report": json.loads(report["report_json"]),
+                "risk_report_hash": approval["report_hash"], "approval_id": approval_id,
+            }
+            digest, snapshot_id, now = content_hash(payload), str(uuid.uuid4()), self._now()
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""INSERT INTO suite_snapshots
+                (snapshot_id,suite_id,suite_version,approval_id,snapshot_json,snapshot_hash,created_at)
+                VALUES(?,?,?,?,?,?,?)""",
+                (snapshot_id, suite_id, version, approval_id, canonical_json(payload), digest, now))
+            self._event(db, suite_id, version, "SUITE_SNAPSHOT_CREATED",
+                        {"snapshot_id": snapshot_id, "snapshot_hash": digest})
+        return {"snapshot_id": snapshot_id, "snapshot_hash": digest, **payload, "created_at": now}
+
+    def get_snapshot(self, snapshot_id: str) -> dict[str, Any]:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT * FROM suite_snapshots WHERE snapshot_id=?", (snapshot_id,)).fetchone()
+        if row is None:
+            raise SuiteRepositoryError(f"快照不存在: {snapshot_id}")
+        payload = json.loads(row["snapshot_json"])
+        if content_hash(payload) != row["snapshot_hash"]:
+            raise SuiteRepositoryError("套装快照内容哈希校验失败")
+        return {"snapshot_id": snapshot_id, "snapshot_hash": row["snapshot_hash"], **payload,
+                "created_at": row["created_at"]}
+
+    def list_events(self, suite_id: str) -> list[dict[str, Any]]:
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT * FROM suite_audit_events WHERE suite_id=? ORDER BY created_at,event_id",
+                              (suite_id,)).fetchall()
+        return [{"event_id": r["event_id"], "suite_id": r["suite_id"], "suite_version": r["suite_version"],
+                 "event_type": r["event_type"], "payload": json.loads(r["payload_json"]),
+                 "created_at": r["created_at"]} for r in rows]
+
+    @staticmethod
+    def _event(db: sqlite3.Connection, suite_id: str, version: int | None,
+               event_type: str, payload: Mapping[str, Any]) -> None:
+        db.execute("INSERT INTO suite_audit_events VALUES(?,?,?,?,?,?)",
+                   (str(uuid.uuid4()), suite_id, version, event_type, canonical_json(payload),
+                    datetime.now(timezone.utc).isoformat()))
