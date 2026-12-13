@@ -36,6 +36,7 @@ def _assets(tmp_path, monkeypatch):
         if kind == "risk":
             metadata["risk_policy"] = {
                 "max_trade_loss_pct": 2,
+                "stop_loss_pct": 1.5,
                 "max_single_bond_position_pct": 20,
                 "max_total_position_pct": 70,
                 "max_portfolio_drawdown_pct": 8,
