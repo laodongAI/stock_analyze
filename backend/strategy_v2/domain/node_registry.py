@@ -51,6 +51,11 @@ class NodeDefinition:
     missing_policy: str = "unknown"
     quality_requirements: tuple[str, ...] = ()
     pure: bool = True
+    status: str = "published"
+    tags: tuple[str, ...] = ()
+    formula: str = ""
+    examples: tuple[Mapping[str, Any], ...] = ()
+    test_status: str = "not_run"
 
     def validate_inputs(self, features: Mapping[str, Any]) -> str | None:
         """Validate required values, units and quality metadata before evaluation."""
@@ -166,6 +171,10 @@ class NodeDefinition:
             raise ValueError("节点版本必须大于0")
         if not self.title.strip():
             raise ValueError("节点标题不能为空")
+        if self.status not in {"draft", "published", "deprecated"}:
+            raise ValueError("节点状态必须是 draft/published/deprecated")
+        if self.test_status not in {"not_run", "passed", "failed"}:
+            raise ValueError("test_status 必须是 not_run/passed/failed")
         if self.output_type not in {"boolean", "number", "integer", "string", "array", "object"}:
             raise ValueError(f"不支持的节点输出类型: {self.output_type}")
         if not isinstance(self.parameter_schema, Mapping):
