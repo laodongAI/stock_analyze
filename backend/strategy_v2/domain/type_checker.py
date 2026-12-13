@@ -170,6 +170,20 @@ class ExpressionTypeChecker:
                 if feature_key not in self.feature_types:
                     self._issue("UNKNOWN_NODE_FEATURE", f"节点依赖未注册特征: {feature_key}", path)
                 self._features.add(feature_key)
+            expected_inputs = {"boolean": BOOL, "number": NUMBER, "integer": StaticType("integer"),
+                               "string": STRING, "array": StaticType("array", ANY), "object": StaticType("object")}
+            for feature_key, expected_name in definition.feature_input_types.items():
+                actual_type = self.feature_types.get(feature_key)
+                expected_type = expected_inputs.get(expected_name)
+                if expected_type is None:
+                    self._issue("INVALID_NODE_INPUT_CONTRACT", f"节点输入类型声明无效: {feature_key} -> {expected_name}", path)
+                elif actual_type is None:
+                    self._issue("UNKNOWN_NODE_FEATURE", f"节点依赖未注册特征: {feature_key}", path)
+                    self._features.add(feature_key)
+                elif not expected_type.accepts(actual_type):
+                    self._issue("NODE_INPUT_TYPE_MISMATCH",
+                                f"节点 {node_id} 需要 {feature_key}:{expected_name}，特征目录声明为 {actual_type.kind}", path)
+                self._features.add(feature_key)
             self._warmup = max(self._warmup, definition.warmup_bars)
             kind_map = {"boolean": BOOL, "number": NUMBER, "integer": StaticType("integer"),
                         "string": STRING, "array": StaticType("array", ANY), "object": StaticType("object")}
