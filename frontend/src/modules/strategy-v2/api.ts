@@ -353,6 +353,11 @@ export interface BacktestRunStartResponse {
     sample_count: number;
     metrics: Record<string, number | boolean>;
     blockers: string[];
+    fills?: Array<{
+      fill_id: string; order_id: string; timestamp: string; symbol: string;
+      side: "BUY" | "SELL"; quantity: number; price: number; fee: number;
+    }>;
+    equity_curve?: Array<{ timestamp: string; equity: number; drawdown_pct: number }>;
   };
   account?: {
     account_id: string;
