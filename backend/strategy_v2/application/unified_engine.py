@@ -82,7 +82,9 @@ class UnifiedExecutionEngine:
             fills.append(recorded)
         if execution.status is FillStatus.BLOCKED:
             self.accounts.cancel_order(order["order_id"], idempotency_key=f"{idempotency}|cancel")
-        elif execution.status is FillStatus.EXPIRED:
+        elif execution.status in {FillStatus.EXPIRED, FillStatus.PARTIAL}:
+            # The execution model has already consumed its bounded wait window.
+            # Do not leave the unfilled remainder open/frozen indefinitely.
             self.accounts.expire_order(order["order_id"], idempotency_key=f"{idempotency}|expire")
         return EngineResult(decision, execution, self.accounts.get_order(order["order_id"]), tuple(fills))
 
