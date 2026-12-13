@@ -130,6 +130,12 @@ class BacktestRunService:
         else:
             snapshot = self.suites.get_snapshot(snapshot_id)
         self._validate_snapshot(snapshot)
+        suite_version_record = self.suites.get_version(snapshot["suite_id"], snapshot["suite_version"])
+        suite_frozen_at = datetime.fromisoformat(
+            str(suite_version_record["created_at"]).replace("Z", "+00:00")
+        )
+        if window_type == "out_of_sample" and out_of_sample_start <= suite_frozen_at:
+            raise ValueError("样本外起始时间必须晚于不可变套装版本冻结时间")
         preflight = self.preflight.inspect(
             code=code.strip(), timeframe=timeframe, start=start, end=end,
         )
