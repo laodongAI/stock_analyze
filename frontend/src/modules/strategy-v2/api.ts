@@ -193,3 +193,46 @@ export async function reviewStrategySuite(suiteId: string, version: number): Pro
   if (!response.ok) throw new Error("策略套装风险预审失败");
   return response.report;
 }
+
+export interface SuiteApprovalRecord {
+  approval_id: string;
+  suite_id: string;
+  suite_version: number;
+  report_id: string;
+  report_hash: string;
+  actor: string;
+  status: "approved";
+  created_at: string;
+}
+
+export interface SuiteSnapshotRecord {
+  snapshot_id: string;
+  snapshot_hash: string;
+  suite_id: string;
+  suite_version: number;
+  suite_hash: string;
+  approval_id: string;
+  created_at: string;
+}
+
+export async function approveStrategySuite(
+  suiteId: string, version: number, reportId: string, actor: string,
+): Promise<SuiteApprovalRecord> {
+  const response = await apiPost<{ ok: boolean; approval: SuiteApprovalRecord }>(
+    `/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/versions/${version}/approve`,
+    { report_id: reportId, actor },
+  );
+  if (!response.ok) throw new Error("策略套装审批失败");
+  return response.approval;
+}
+
+export async function createStrategySuiteSnapshot(
+  suiteId: string, version: number, approvalId: string,
+): Promise<SuiteSnapshotRecord> {
+  const response = await apiPost<{ ok: boolean; snapshot: SuiteSnapshotRecord }>(
+    `/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/versions/${version}/snapshots`,
+    { approval_id: approvalId },
+  );
+  if (!response.ok) throw new Error("策略套装快照创建失败");
+  return response.snapshot;
+}
