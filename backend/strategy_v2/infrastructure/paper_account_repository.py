@@ -119,7 +119,10 @@ class SQLitePaperAccountRepository:
                 same = (existing["account_id"] == account_id and existing["run_id"] == run_id
                         and existing["snapshot_id"] == snapshot_id and existing["symbol"] == symbol
                         and existing["side"] == side and existing["quantity"] == quantity
-                        and existing["limit_price"] == limit_price)
+                        and existing["limit_price"] == limit_price
+                        and existing["fee_rate"] == fee_rate
+                        and existing["signal_timestamp"] == signal_timestamp.isoformat()
+                        and existing["strategy_version"] == strategy_version)
                 if not same:
                     raise IdempotencyConflict("订单幂等键已被不同订单参数占用")
                 db.execute("COMMIT")
@@ -175,6 +178,8 @@ class SQLitePaperAccountRepository:
             order = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
             if order is None or order["status"] not in {"open", "partial"}:
                 raise AccountError("订单不存在或已结束")
+            if timestamp.isoformat() <= order["signal_timestamp"]:
+                raise AccountError("成交时间必须晚于信号 Bar 时间")
             if quantity > order["remaining_quantity"]:
                 raise AccountError("成交数量超过订单剩余数量")
             account_id, symbol, side = order["account_id"], order["symbol"], order["side"]
@@ -224,6 +229,8 @@ class SQLitePaperAccountRepository:
         return dict(row)
 
     def cancel_order(self, order_id: str, *, idempotency_key: str) -> dict[str, Any]:
+        if not idempotency_key:
+            raise ValueError("cancel idempotency_key 必填")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             order = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
