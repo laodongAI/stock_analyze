@@ -103,7 +103,9 @@ class NextBarExecutionModel:
         if any(ordered[i].timestamp >= ordered[i + 1].timestamp for i in range(len(ordered) - 1)):
             raise ValueError("execution bars must be strictly time ordered")
         eligible = [bar for bar in ordered
-                    if bar.timestamp > request.signal_timestamp and bar.is_closed]
+                    if bar.timestamp > request.signal_timestamp and bar.is_closed
+                    and (bar.bar_open_timestamp is None
+                         or bar.bar_open_timestamp >= request.signal_timestamp)]
         if not eligible:
             return ExecutionResult(FillStatus.EXPIRED, request.quantity, 0, request.quantity,
                                    (), "NO_NEXT_BAR", "信号后没有可执行 Bar")
