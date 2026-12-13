@@ -208,7 +208,7 @@ def test_unified_engine_keeps_partial_order_across_bars_and_recovers_after_resta
     assert recovered_repo.list_open_orders(account["account_id"])[0]["order_id"] == outcome.order["order_id"]
     recovered_engine = UnifiedExecutionEngine(BuyRuntime(), NextBarExecutionModel(), recovered_repo)
     progressed = recovered_engine.advance_pending_orders(
-        account_id=account["account_id"], completed_bar=_bar(2),
+        account_id=account["account_id"], symbol="123001", completed_bar=_bar(2),
     )
     assert len(progressed) == 1
     assert progressed[0]["execution"].status is FillStatus.FILLED
@@ -217,7 +217,7 @@ def test_unified_engine_keeps_partial_order_across_bars_and_recovers_after_resta
 
     # Re-delivery of the same Bar after reconnect must not advance/fill twice.
     assert recovered_engine.advance_pending_orders(
-        account_id=account["account_id"], completed_bar=_bar(2),
+        account_id=account["account_id"], symbol="123001", completed_bar=_bar(2),
     ) == []
     state = recovered_repo.get_account(account["account_id"])
     assert state["frozen_cash"] == pytest.approx(0)
