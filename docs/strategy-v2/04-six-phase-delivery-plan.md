@@ -372,3 +372,9 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - Push run 49138737024 与 PR run 49138742006 均指向 HEAD 60c5bd6816ca4a99d833cebf052644fc48edc724，两者 failure。
 - GitHub job 记录显示两个 job 的 runner_id=0、runner_name 为空、steps=[]，开始与结束仅相隔约 2 秒；job log 下载为 BlobNotFound，artifacts 为空。
 - 这说明失败发生在任何 CI step 执行之前，没有证据表明 pytest 或 pnpm build 已经运行。当前最准确的结论是“Runner 未分配/作业未启动，CI 结果不能用于判断代码正确性”；平台侧具体失败原因仍未暴露。
+
+
+### 最新 CI 复核（2026-12-14）
+
+- 当前 HEAD `1b729ea2d67d18c053496abd5254934c84c3fc4e` 的 Push run `49138875383` 与 PR run `49138880921` 均失败。GitHub job 详情仍为 runner_id=0、runner_name 为空、steps=[]，每个 job 约 2 秒结束；logs 返回 BlobNotFound，artifacts 为空。
+- 因此这不是一次 pytest/pnpm 执行失败的可诊断记录；Runner 未分配/作业未启动是目前可观测事实，平台内部原因未知。代码验证必须等待可运行的 CI Runner 或用户本地 Windows 输出。
