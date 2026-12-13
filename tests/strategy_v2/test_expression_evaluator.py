@@ -112,3 +112,34 @@ def test_node_parameter_schema_rejects_unknown_or_wrong_typed_values() -> None:
         evaluator.evaluate({**base, "params": {"threshold": 3, "unsafe": True}}, EvaluationContext())
     with pytest.raises(ExpressionError):
         evaluator.evaluate({**base, "params": {"threshold": 30}}, EvaluationContext())
+
+def test_typed_numeric_node_output_can_be_used_in_comparison():
+    registry = NodeRegistry()
+    registry.register(NodeDefinition(
+        node_id="feature.score", version=1, title="分数", category="test",
+        parameter_schema={"type":"object","properties":{},"additionalProperties":False},
+        output_type="number", required_features=("score",),
+        feature_input_types={"score":"number"},
+        evaluator=lambda features, params: NodeResult(value=features.get("score"), matched=None),
+    ))
+    evaluator = ExpressionEvaluator(registry)
+    expression = op("GT",
+        {"type":"node","node_id":"feature.score","version":1,"params":{}},
+        literal(5))
+    assert evaluator.evaluate(expression, EvaluationContext(features={"score":8})).matched is True
+    assert evaluator.evaluate(expression, EvaluationContext(features={"score":None})).truth is TruthValue.UNKNOWN
+
+
+def test_typed_node_output_mismatch_fails_closed():
+    registry = NodeRegistry()
+    registry.register(NodeDefinition(
+        node_id="feature.numeric", version=1, title="数值", category="test",
+        parameter_schema={"type":"object","properties":{},"additionalProperties":False},
+        output_type="number",
+        evaluator=lambda features, params: NodeResult(value="not-a-number", matched=None),
+    ))
+    result = ExpressionEvaluator(registry).evaluate(
+        {"type":"node","node_id":"feature.numeric","version":1,"params":{}},
+        EvaluationContext(),
+    )
+    assert result.truth is TruthValue.UNKNOWN
