@@ -33,7 +33,7 @@ def list_nodes(category: str|None=Query(default=None,max_length=64))->dict[str,A
     return {"ok":True,"nodes":[
       {"node_id":n.node_id,"version":n.version,"title":n.title,"category":n.category,
        "description":n.description,"parameter_schema":n.parameter_schema,"output_type":n.output_type,
-       "required_timeframes":list(n.required_timeframes),"required_features":list(n.required_features),"warmup_bars":n.warmup_bars}
+       "required_timeframes":list(n.required_timeframes),"required_features":list(n.required_features),"feature_input_types":dict(n.feature_input_types),"warmup_bars":n.warmup_bars}
       for n in BUILTIN_NODE_REGISTRY.list_definitions(category)]}
 @bp.get("/features")
 def list_features()->dict[str,Any]:
