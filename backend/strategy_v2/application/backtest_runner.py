@@ -80,19 +80,27 @@ class BacktestRunner:
             current_position = next((item for item in account_state["positions"]
                                      if item["symbol"] == context.symbol), None)
             position_quantity = 0 if current_position is None else int(current_position["quantity"])
+            missing_position_marks = [
+                item["symbol"] for item in account_state["positions"]
+                if item["symbol"] not in last_prices
+            ]
             market_value_before = sum(
                 item["quantity"] * last_prices.get(item["symbol"], 0.0)
                 for item in account_state["positions"]
             )
             equity_before = float(account_state["cash"]) + market_value_before
             risk_state = dict(context.risk_state)
-            if equity_before > 0:
+            if equity_before > 0 and not missing_position_marks:
                 current_value = position_quantity * last_prices.get(context.symbol, 0.0)
                 risk_state["single_bond_position_pct"] = current_value / equity_before * 100.0
                 risk_state["total_position_pct"] = market_value_before / equity_before * 100.0
-            risk_state["portfolio_drawdown_pct"] = (
-                max(0.0, (peak - equity_before) / peak * 100.0) if peak > 0 else 0.0
-            )
+                risk_state["portfolio_drawdown_pct"] = (
+                    max(0.0, (peak - equity_before) / peak * 100.0) if peak > 0 else 0.0
+                )
+            else:
+                risk_state["single_bond_position_pct"] = None
+                risk_state["total_position_pct"] = None
+                risk_state["portfolio_drawdown_pct"] = None
             execution_context = replace(
                 context, position_quantity=position_quantity,
                 available_cash=float(account_state["cash"]) - float(account_state["frozen_cash"]),
