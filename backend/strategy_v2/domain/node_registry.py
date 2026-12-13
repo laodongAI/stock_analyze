@@ -65,6 +65,8 @@ class NodeDefinition:
             return "指标预热尚未完成"
         feature_units = metadata.get("feature_units", {})
         feature_validity = metadata.get("feature_validity", {})
+        if not isinstance(feature_units, Mapping) or not isinstance(feature_validity, Mapping):
+            return "特征单位/质量元数据格式无效"
         for key in self.required_features:
             if key not in features or features[key] is None:
                 return f"缺少必需特征: {key}"
@@ -140,7 +142,7 @@ class NodeDefinition:
                 continue
             expected = rule.get("type")
             valid = {
-                "number": lambda item: isinstance(item, (int, float)) and not isinstance(item, bool),
+                "number": lambda item: isinstance(item, (int, float)) and not isinstance(item, bool) and math.isfinite(float(item)),
                 "integer": lambda item: isinstance(item, int) and not isinstance(item, bool),
                 "string": lambda item: isinstance(item, str),
                 "boolean": lambda item: isinstance(item, bool),
@@ -150,6 +152,8 @@ class NodeDefinition:
             if valid is not None and not valid(value):
                 raise ValueError(f"参数 {key} 类型错误，要求 {expected}")
             if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if not math.isfinite(float(value)):
+                    raise ValueError(f"参数 {key} 必须是有限数值")
                 if "minimum" in rule and value < rule["minimum"]:
                     raise ValueError(f"参数 {key} 小于最小值 {rule['minimum']}")
                 if "maximum" in rule and value > rule["maximum"]:
