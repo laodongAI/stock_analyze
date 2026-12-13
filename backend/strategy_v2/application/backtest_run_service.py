@@ -192,6 +192,7 @@ class BacktestRunService:
                 window_type=window_type, out_of_sample_start=out_of_sample_start,
                 participation_rate=participation_rate, slippage_bps=slippage_bps,
                 fee_rate=fee_rate, run_already_created=True,
+                data_provenance=built.provenance,
             )
         except Exception as exc:
             current = self.runs.get_run(run_id)
