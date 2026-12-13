@@ -10,6 +10,14 @@ interface NodeDto {
   output_type: StrategyNodeSummary["outputType"];
   required_timeframes: string[];
   warmup_bars: number;
+  parameter_schema: StrategyNodeSummary["parameterSchema"];
+  input_units: Record<string, string>;
+  output_unit: string;
+  quality_requirements: string[];
+  formula: string;
+  tags: string[];
+  status: "draft" | "published" | "deprecated";
+  test_status: "not_run" | "passed" | "failed";
 }
 interface NodeListResponse { ok: boolean; nodes: NodeDto[] }
 
@@ -26,6 +34,14 @@ export async function fetchStrategyNodes(category?: string): Promise<StrategyNod
     outputType: node.output_type,
     requiredTimeframes: node.required_timeframes,
     warmupBars: node.warmup_bars,
+    parameterSchema: node.parameter_schema,
+    inputUnits: node.input_units,
+    outputUnit: node.output_unit,
+    qualityRequirements: node.quality_requirements,
+    formula: node.formula,
+    tags: node.tags,
+    status: node.status,
+    testStatus: node.test_status,
   }));
 }
 
