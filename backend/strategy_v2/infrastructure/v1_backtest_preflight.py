@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
 
 _REQUIRED_COLUMNS = {
-    "minute_bar": {"asset", "code", "period", "dt", "open", "high", "low", "close", "volume"},
+    "minute_bar": {"asset", "code", "period", "dt", "open", "high", "low", "close", "volume", "volume_source", "volume_unit", "volume_mode", "volume_period"},
     "daily_bar": {"asset", "code", "date", "open", "high", "low", "close", "volume"},
     "bond_profile_history": {"code", "observed_at", "profile_json", "fingerprint"},
     "bond_profile_event_history": {
@@ -99,13 +99,11 @@ class V1BacktestDataPreflight:
                         ).fetchone()[0]
                     elif table == "bond_profile_history":
                         row_count = db.execute(
-                            """SELECT COUNT(*) FROM bond_profile_history WHERE code=?
-                               AND observed_at<=?""", (str(code), end_local.isoformat()),
+                            """SELECT COUNT(*) FROM bond_profile_history WHERE code=? AND substr(observed_at,1,10)<=?""", (str(code), end_local.date().isoformat()),
                         ).fetchone()[0]
                     elif table == "bond_profile_event_history":
                         row_count = db.execute(
-                            """SELECT COUNT(*) FROM bond_profile_event_history WHERE code=?
-                               AND observed_at<=?""", (str(code), end_local.isoformat()),
+                            """SELECT COUNT(*) FROM bond_profile_event_history WHERE code=? AND substr(observed_at,1,10)<=?""", (str(code), end_local.date().isoformat()),
                         ).fetchone()[0]
                 tables[table] = {
                     "exists": True, "missing_columns": missing, "rows_in_window": int(row_count),
