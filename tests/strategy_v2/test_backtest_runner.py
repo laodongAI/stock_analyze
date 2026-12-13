@@ -78,8 +78,14 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
             "bond_rating": "AA", "macd_hist": 1.0 if i < 50 else -1.0,
             "is_suspended": False, "is_redeem_risk": False,
             "bond_amount": 2_000_000, "remaining_years": 2.0, "bond_price": 100 + (2 if i >= 50 else 0),
-            "__meta__": {"closed_bar": True, "bar_timestamp": timestamp.isoformat(),
-                         "as_of": timestamp.isoformat()},
+            "__meta__": {"closed_bar": True, "fresh": True, "validity": "valid",
+                         "warmup_complete": True, "source": "test-fixture",
+                         "source_revision": "test-v1", "price_basis": "raw",
+                         "timeframe": "5m", "bar_timestamp": timestamp.isoformat(),
+                         "as_of": timestamp.isoformat(),
+                         "feature_validity": {"bond_rating": True, "macd_hist": True,
+                           "is_suspended": True, "is_redeem_risk": True,
+                           "bond_amount": True, "remaining_years": True}},
         }
         contexts.append(DecisionContext(
             run_id="backtest-1", snapshot_id=snapshot["snapshot_id"], symbol="123001",
