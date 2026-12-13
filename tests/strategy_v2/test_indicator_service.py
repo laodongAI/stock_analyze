@@ -49,6 +49,19 @@ def test_v2_latest_indicators_match_v1_formula_compatibility() -> None:
     assert snapshot.values["kdj_j"].value == pytest.approx(old_kdj["j"].iloc[-1], abs=1e-10)
     assert snapshot.values["rsi"].value == pytest.approx(old_rsi.iloc[-1], abs=1e-10)
     assert snapshot.values["atr"].value == pytest.approx(atr(frame).iloc[-1], abs=1e-10)
+    for key, series in (
+        ("macd_dif", old_macd["dif"]), ("macd_dea", old_macd["dea"]),
+        ("macd_hist", old_macd["hist"]), ("kdj_k", old_kdj["k"]),
+        ("kdj_d", old_kdj["d"]), ("kdj_j", old_kdj["j"]),
+        ("rsi", old_rsi), ("atr", atr(frame)),
+    ):
+        actual = [item.value for item in snapshot.history[key]]
+        expected = series.tolist()
+        for left, right in zip(actual, expected, strict=True):
+            if pd.isna(right):
+                assert left is None
+            else:
+                assert left == pytest.approx(float(right), abs=1e-10)
 
 
 def test_future_bar_is_rejected_and_unclosed_tail_is_excluded() -> None:
@@ -91,3 +104,13 @@ def test_zero_volume_ratio_is_invalid_not_infinite() -> None:
     snapshot = IndicatorService().calculate(_request(bars))
     assert not snapshot.values["volume_ratio"].valid
     assert snapshot.values["volume_ratio"].value is None
+
+
+def test_feature_payload_carries_point_in_time_provenance() -> None:
+    snapshot = IndicatorService().calculate(_request(_sample()))
+    features = snapshot.as_features(fresh=True)
+    assert features["timeframe"] == "5m"
+    assert features["__meta__"]["closed_bar"] is True
+    assert features["__meta__"]["fresh"] is True
+    assert features["__meta__"]["source_revision"] == "fixture-v1"
+    assert features["__meta__"]["feature_units"]["macd_hist"] == "price"
