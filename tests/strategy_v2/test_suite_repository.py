@@ -121,6 +121,7 @@ def test_risk_review_rejects_holdout_window_before_suite_freeze(tmp_path, monkey
         "suite_version_created_at": frozen_at,
         "out_of_sample_start": "2026-01-01T00:00:00+00:00",
         "window_start": "2026-01-01T00:00:00+00:00",
+        "window_end": "2026-01-02T00:00:00+00:00",
         "sample_count": 120, "report_hash": "e" * 64,
         "metrics": {"ledger_balanced": True, "max_drawdown_pct": 1, "max_trade_loss_pct": 1},
         "execution_model": {"fill_rule": "next_executable_bar_only"},
