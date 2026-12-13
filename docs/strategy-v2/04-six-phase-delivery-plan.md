@@ -330,5 +330,5 @@ V1 指标/缓存源码审计已记录于 [05-v1-indicator-cache-audit.md](./05-v
 - 修复风险状态门禁误拦截退出的问题：持仓退出信号优先于选债结果/开仓风险门禁；单笔亏损超过套装阈值时触发强制 SELL，并将订单策略版本绑定到 risk 策略版本，而非误记为普通 sell 版本。
 - 新增 BacktestRunRepository：保存运行实例、请求哈希、状态、账户/报告引用及 append-only 生命周期事件；Runner 写入 created/running/completed/blocked/failed，API 增加运行实例查询和事件查询。
 - 新增/扩展回归测试：profile history 映射回退、部分成交余量过期释放、运行实例状态迁移/事件不可变、Runner 运行记录与 snapshot/report 绑定。所有测试均尚未实际运行。
-- 当前未完成项：BacktestRunService 尚未把 preflight、上下文构建、真实风险状态解析和 Runner 组成服务端启动闭环；当前 API 仅有运行查询，没有服务端启动接口。estimated_loss_pct 必须来自真实止损/仓位风险计算，不能以策略阈值本身伪造。旧库若缺 market_tick，虽然正股映射可从历史档案回退，但成交状态/涨跌停约束仍无法通过，预检应阻断。
+- 当时记录的未完成项已由后续增量推进：目前已有 BacktestRunService 和服务端启动 API，账户风险由 Runner 顺序账本计算；仍需 Windows/CI/浏览器/真实 DB 验收。旧库若缺 market_tick，正股映射可从历史档案回退，但成交状态/涨跌停约束仍无法证明，预检必须阻断。
 - 最新 HEAD 952305797 的 GitHub Actions 已产生 push run 49122823392 与 pull_request run 49122829466；两次均为 failure，Backend tests 和 Frontend typecheck/build 两个 job 都失败。尝试读取 job logs 返回 BlobNotFound，run artifacts 列表为空，当前无法确认根因；不得把失败归因于本轮具体代码。Windows pytest、前端 build、浏览器和真实历史数据验收均未完成。
