@@ -1,0 +1,154 @@
+"""Shared deterministic decision runtime for historical backtests and paper trading."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+import math
+from typing import Any, Mapping
+
+from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
+from backend.strategy_v2.domain.expressions import EvaluationContext, ExpressionEvaluator, TruthValue
+from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+
+
+class SignalType(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+    REDUCE = "REDUCE"
+    HOLD = "HOLD"
+    BLOCKED = "BLOCKED"
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionContext:
+    run_id: str
+    snapshot_id: str
+    symbol: str
+    timeframe: str
+    as_of: datetime
+    bar_timestamp: datetime
+    closed_bar: bool
+    features: Mapping[str, Any]
+    position_quantity: int = 0
+    available_cash: float = 0.0
+    risk_state: Mapping[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionResult:
+    signal: SignalType
+    reason_code: str
+    reason: str
+    run_id: str
+    snapshot_id: str
+    symbol: str
+    timeframe: str
+    bar_timestamp: datetime
+    strategy_bindings: Mapping[str, Mapping[str, Any]]
+    evidence: Mapping[str, Any]
+
+
+class StrategyRuntime:
+    """Evaluate a frozen suite snapshot; never resolves mutable latest aliases."""
+
+    def __init__(self, strategy_repository: SQLiteStrategyRepository,
+                 suite_repository: SQLiteSuiteRepository) -> None:
+        self.strategy_repository = strategy_repository
+        self.suite_repository = suite_repository
+        self.evaluator = ExpressionEvaluator(BUILTIN_NODE_REGISTRY)
+        self.type_checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
+
+    def evaluate(self, context: DecisionContext) -> DecisionResult:
+        def result(signal: SignalType, code: str, reason: str,
+                   bindings: Mapping[str, Mapping[str, Any]] | None = None,
+                   evidence: Mapping[str, Any] | None = None) -> DecisionResult:
+            return DecisionResult(signal, code, reason, context.run_id, context.snapshot_id,
+                context.symbol, context.timeframe, context.bar_timestamp,
+                bindings or {}, evidence or {})
+
+        if not context.run_id or not context.snapshot_id or not context.symbol or not context.timeframe:
+            return result(SignalType.BLOCKED, "CONTEXT_INCOMPLETE", "运行上下文缺少 run/snapshot/symbol/timeframe")
+        if context.as_of.tzinfo is None or context.bar_timestamp.tzinfo is None:
+            return result(SignalType.BLOCKED, "TIMEZONE_MISSING", "决策时间和 Bar 时间必须包含时区")
+        if context.bar_timestamp > context.as_of:
+            return result(SignalType.BLOCKED, "FUTURE_BAR", "Bar 时间晚于决策 as_of")
+        if not context.closed_bar:
+            return result(SignalType.BLOCKED, "BAR_NOT_CLOSED", "仅允许已完成 Bar 触发决策")
+        metadata = context.features.get("__meta__", {})
+        if not isinstance(metadata, Mapping) or metadata.get("closed_bar") is not True:
+            return result(SignalType.BLOCKED, "FEATURE_PROVENANCE_MISSING", "特征快照未证明 Bar 已完成")
+        if metadata.get("bar_timestamp") != context.bar_timestamp.isoformat():
+            return result(SignalType.BLOCKED, "FEATURE_BAR_MISMATCH", "特征时间戳与决策 Bar 不一致")
+        if metadata.get("as_of") != context.as_of.isoformat():
+            return result(SignalType.BLOCKED, "FEATURE_AS_OF_MISMATCH", "特征 as_of 与决策上下文不一致")
+
+        try:
+            snapshot = self.suite_repository.get_snapshot(context.snapshot_id)
+        except Exception as exc:
+            return result(SignalType.BLOCKED, "SUITE_SNAPSHOT_INVALID", f"套装快照不可用: {exc}")
+        bindings = snapshot.get("bindings", {})
+        if set(bindings) != {"selection", "buy", "sell", "risk"}:
+            return result(SignalType.BLOCKED, "SUITE_BINDINGS_INCOMPLETE", "套装快照未绑定完整四类策略")
+        versions: dict[str, Mapping[str, Any]] = {}
+        for kind, binding in bindings.items():
+            try:
+                version = self.strategy_repository.get_version(binding["asset_id"], binding["version"])
+            except Exception as exc:
+                return result(SignalType.BLOCKED, "STRATEGY_VERSION_MISSING", f"{kind} 策略版本不可用: {exc}", bindings)
+            if version["content_hash"] != binding["content_hash"]:
+                return result(SignalType.BLOCKED, "STRATEGY_HASH_MISMATCH", f"{kind} 策略版本哈希不匹配", bindings)
+            validation = self.type_checker.validate(version["expression"])
+            if not validation.valid:
+                return result(SignalType.BLOCKED, "STRATEGY_VALIDATION_FAILED", f"{kind} 策略静态校验失败", bindings,
+                              {"issues": [issue.code for issue in validation.issues]})
+            versions[kind] = version
+
+        evaluation_context = EvaluationContext(
+            features=context.features, as_of=context.as_of.isoformat(), timeframe=context.timeframe,
+        )
+        evaluations = {
+            kind: self.evaluator.evaluate(versions[kind]["expression"], evaluation_context)
+            for kind in ("selection", "buy", "sell", "risk")
+        }
+        truth = {kind: item.truth for kind, item in evaluations.items()}
+        evidence = {
+            "truth": {kind: value.value for kind, value in truth.items()},
+            "reasons": {kind: item.reason for kind, item in evaluations.items()},
+            "suite_hash": snapshot["suite_hash"],
+            "risk_report_hash": snapshot["risk_report_hash"],
+            "approval_id": snapshot["approval_id"],
+            "bar_timestamp": context.bar_timestamp.isoformat(),
+            "as_of": context.as_of.isoformat(),
+        }
+        if truth["risk"] is not TruthValue.TRUE:
+            return result(SignalType.BLOCKED, "RISK_RULE_BLOCKED",
+                          "风控策略未明确通过（FALSE/UNKNOWN 均阻断）", bindings, evidence)
+        risk_policy = versions["risk"]["metadata"].get("risk_policy", {})
+        for field, policy_key in (
+            ("estimated_loss_pct", "max_trade_loss_pct"),
+            ("single_bond_position_pct", "max_single_bond_position_pct"),
+            ("total_position_pct", "max_total_position_pct"),
+            ("portfolio_drawdown_pct", "max_portfolio_drawdown_pct"),
+        ):
+            observed = context.risk_state.get(field)
+            limit = risk_policy.get(policy_key) if isinstance(risk_policy, Mapping) else None
+            if observed is None or limit is None or not math.isfinite(float(observed)) or float(observed) > float(limit):
+                evidence["risk_state_blocker"] = {"field": field, "observed": observed, "limit": limit}
+                return result(SignalType.BLOCKED, "RISK_LIMIT_BLOCKED",
+                              f"风险状态 {field} 缺失或超过套装硬限额", bindings, evidence)
+        if truth["selection"] is not TruthValue.TRUE:
+            return result(SignalType.HOLD, "NOT_SELECTED", "选债策略未明确选中当前标的", bindings, evidence)
+        if truth["buy"] is TruthValue.UNKNOWN or truth["sell"] is TruthValue.UNKNOWN:
+            return result(SignalType.BLOCKED, "TRADE_RULE_UNKNOWN", "买入或卖出策略输入不可用", bindings, evidence)
+        if truth["buy"] is TruthValue.TRUE and truth["sell"] is TruthValue.TRUE:
+            return result(SignalType.BLOCKED, "SIGNAL_CONFLICT", "买入与卖出条件同时满足，阻断执行", bindings, evidence)
+        if context.position_quantity > 0 and truth["sell"] is TruthValue.TRUE:
+            return result(SignalType.SELL, "SELL_RULE_MATCH", "卖出策略触发", bindings, evidence)
+        if context.position_quantity <= 0 and truth["buy"] is TruthValue.TRUE:
+            if context.available_cash <= 0:
+                return result(SignalType.BLOCKED, "INSUFFICIENT_CASH", "可用资金不足", bindings, evidence)
+            return result(SignalType.BUY, "BUY_RULE_MATCH", "选债、买入和风控策略均通过", bindings, evidence)
+        return result(SignalType.HOLD, "NO_ACTION", "当前 Bar 无可执行交易信号", bindings, evidence)
