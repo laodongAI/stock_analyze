@@ -8,6 +8,21 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $tempDb = Join-Path $env:TEMP ("strategy-v2-verify-" + [guid]::NewGuid().ToString("N") + ".db")
 $previousStrategyDb = $env:STRATEGY_V2_DB_PATH
 $previousBytecode = $env:PYTHONDONTWRITEBYTECODE
+$v1DbFiles = @(
+    (Join-Path $repoRoot "data_cache/store.db"),
+    (Join-Path $repoRoot "data_cache/store.db-wal"),
+    (Join-Path $repoRoot "data_cache/store.db-shm")
+)
+$v1DbBefore = @{}
+foreach ($file in $v1DbFiles) {
+    if (Test-Path $file) {
+        $item = Get-Item $file
+        $v1DbBefore[$file] = @{ Exists = $true; Length = $item.Length; LastWriteTimeUtc = $item.LastWriteTimeUtc }
+    }
+    else {
+        $v1DbBefore[$file] = @{ Exists = $false; Length = 0; LastWriteTimeUtc = $null }
+    }
+}
 
 try {
     Set-Location $repoRoot
@@ -44,6 +59,20 @@ try {
     Write-Host "Strategy V2 verification completed successfully." -ForegroundColor Green
 }
 finally {
+    foreach ($file in $v1DbFiles) {
+        $before = $v1DbBefore[$file]
+        $existsNow = Test-Path $file
+        if ($before.Exists -ne $existsNow) {
+            throw "V1 database file presence changed during verification: $file"
+        }
+        if ($existsNow) {
+            $after = Get-Item $file
+            if ($before.Length -ne $after.Length -or $before.LastWriteTimeUtc -ne $after.LastWriteTimeUtc) {
+                throw "V1 database file was modified during verification: $file"
+            }
+        }
+    }
+
     if ($null -eq $previousStrategyDb) {
         Remove-Item Env:STRATEGY_V2_DB_PATH -ErrorAction SilentlyContinue
     }
