@@ -197,14 +197,18 @@ class IndicatorService:
 
         latest = len(bars) - 1
         warmup = max(self.macd_slow + self.macd_signal, self.kdj_period,
-                     self.rsi_period + 1, self.atr_period, self.volume_period, 2)
+                     self.rsi_period + 1, self.atr_period, 20, 2)
+        if volume_trusted:
+            warmup = max(warmup, self.volume_period)
+        if stock_bars is not None:
+            warmup = max(warmup, self.relative_period + 1)
         valid = latest + 1 >= warmup
         series_map: dict[str, tuple[tuple[float, ...], str]] = {
             "macd_dif": (dif, "price"), "macd_dea": (dea, "price"),
             "macd_hist": (hist, "price"), "kdj_k": (k_values, "index"),
             "kdj_d": (d_values, "index"), "kdj_j": (j_values, "index"),
             "rsi": (rsi_values, "index"), "atr": (atr_values, "price"),
-            "volume_sma": (volume_mean, "volume"), "volume_ratio": (volume_ratio, "ratio"),
+            "volume_sma": (volume_sma, "volume"), "volume_ratio": (volume_ratio, "ratio"),
             "change_pct": (change_pct, "ratio"), "ma5": (ma5, "price"),
             "ma10": (ma10, "price"), "ma20": (ma20, "price"),
             "ema12": (ema12, "price"), "ema26": (ema26, "price"),
