@@ -53,32 +53,44 @@ class V1BondFeatureProvider:
         event_rows: list[sqlite3.Row] = []
         tick = None
         with closing(self._connect()) as db:
+            def parse_local(value: str) -> datetime:
+                parsed = datetime.fromisoformat(str(value))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=EXCHANGE_TZ)
+                return parsed.astimezone(EXCHANGE_TZ)
             try:
-                row = db.execute("""SELECT observed_at,profile_json,fingerprint
-                    FROM bond_profile_history WHERE code=? AND observed_at<=?
-                    ORDER BY observed_at DESC,id DESC LIMIT 1""",
-                    (str(code), as_of_local.isoformat())).fetchone()
+                profile_rows = db.execute("""SELECT observed_at,profile_json,fingerprint
+                    FROM bond_profile_history WHERE code=?
+                    ORDER BY observed_at DESC,id DESC LIMIT 1000""", (str(code),)).fetchall()
+                row = max((item for item in profile_rows
+                           if parse_local(item["observed_at"]) <= as_of_local),
+                          key=lambda item: parse_local(item["observed_at"]), default=None)
                 if row:
                     decoded = json.loads(row["profile_json"])
                     if isinstance(decoded, Mapping):
                         profile = dict(decoded)
                         profile_revision = str(row["fingerprint"])
-            except sqlite3.OperationalError:
-                pass
+            except (sqlite3.OperationalError, json.JSONDecodeError):
+                profile = {}
+                profile_revision = ""
             try:
-                event_rows = db.execute("""SELECT id,event_type,event_status,announced_date,
+                all_events = db.execute("""SELECT id,event_type,event_status,announced_date,
                     effective_date,last_trade_date,redemption_date,observed_at,source,raw_json
-                    FROM bond_profile_event_history WHERE code=? AND observed_at<=?
+                    FROM bond_profile_event_history WHERE code=?
                     AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redeem%')
-                    ORDER BY observed_at DESC,id DESC""",
-                    (str(code), as_of_local.isoformat())).fetchall()
+                    ORDER BY observed_at DESC,id DESC LIMIT 1000""", (str(code),)).fetchall()
+                event_rows = [item for item in all_events
+                              if parse_local(item["observed_at"]) <= as_of_local]
+                event_rows.sort(key=lambda item: parse_local(item["observed_at"]), reverse=True)
             except sqlite3.OperationalError:
                 event_rows = []
             try:
-                tick = db.execute("""SELECT ts,price,amount,premium,stock_code,stock_price,
+                tick_rows = db.execute("""SELECT ts,price,amount,premium,stock_code,stock_price,
                     stock_chg,trading_status,market_phase,best_bid,best_ask
-                    FROM market_tick WHERE code=? AND ts<=? ORDER BY ts DESC LIMIT 1""",
-                    (str(code), as_of_local.isoformat())).fetchone()
+                    FROM market_tick WHERE code=? ORDER BY ts DESC LIMIT 10000""",
+                    (str(code),)).fetchall()
+                tick = max((item for item in tick_rows if parse_local(item["ts"]) <= as_of_local),
+                           key=lambda item: parse_local(item["ts"]), default=None)
             except sqlite3.OperationalError:
                 tick = None
 
