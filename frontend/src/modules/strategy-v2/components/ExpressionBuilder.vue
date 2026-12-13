@@ -83,7 +83,7 @@ function onNodeChange(row: ConditionRow, nodeId: string): void {
           filterable
           placeholder="选择策略节点"
           class="node-select"
-          @change="(value: string) => onNodeChange(row, value)"
+          @change="onNodeChange(row, $event)"
         >
           <el-option
             v-for="node in availableNodes"
