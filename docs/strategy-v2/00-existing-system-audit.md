@@ -109,3 +109,44 @@
 - 补充模块依赖图、API/数据表/页面映射和实际测试证据。
 
 上述工作未完成前，不迁移/删除旧代码，不发布 V2 执行能力。
+
+
+## 5. 相关远程分支与 CI 基线补充
+
+### 5.1 相关分支不是可直接整体合并的状态
+
+以当前 main 为 base 比较相关策略/交易工作分支，发现多个分支与 main 已明显分叉：
+
+| 分支 | 相对 main 状态 | ahead / behind | 审计处理 |
+|---|---|---:|---|
+| `feat/paper-trading-workbench` | diverged | 76 / 1015 | 逐文件/逐提交审计，不整体合并 |
+| `feat/convertible-strength-scanner` | diverged | 29 / 1014 | 扫描器代码作为业务资产评估，择优移植 |
+| `feat/trading-workbench-kline-performance-2026-11-27` | diverged | 47 / 1163 | K线/交易/策略改动逐项比对 |
+| `feature/convertible-trading-rules` | diverged | 12 / 1141 | 规则引擎和测试择优适配 |
+| `feature/convertible-lifecycle-risk-engine` | behind | 0 / 1141 | 当前没有领先 main 的独有提交 |
+
+这些比较反映提交图已经分叉，不能用“分支同名模块存在”推断功能已经合并。V2 只吸收经过代码、测试和数据契约验证的业务逻辑；禁止把这些分支直接 merge 到 V2 或 main。
+
+### 5.2 CI 基线
+
+GitHub Actions 最近一次 main CI：
+- Run：`48826642946`
+- Commit：`3fe3ce22ae2df1e938219e46c9686bfcd078584e`
+- 时间：2026-12-11
+- Backend tests (Ubuntu)：failure
+- Frontend typecheck and build (Ubuntu)：failure
+
+因此当前 main 没有绿色 CI 基线。V2 不能将 CI 失败归因于本次文档提交；阶段一必须先取得失败 job 的具体日志，分类为既存失败、环境问题或真实回归，再建立可重复的基线。
+
+另：GitHub main 分支当前 API 元数据报告 `protected=false`，没有启用 required status checks。后续建议在明确现有发布流程后启用分支保护，至少要求后端测试、前端 typecheck/build 和 PR review 通过。
+
+## 6. 本次远程工作区实际变更
+
+本次仅在 `feat/strategy-v2.0` 添加 V2 文档和本地备份脚本：
+- `docs/strategy-v2/README.md`
+- `docs/strategy-v2/00-existing-system-audit.md`
+- `docs/strategy-v2/01-target-architecture.md`
+- `docs/strategy-v2/02-migration-and-backup.md`
+- `scripts/backup_strategy_v1_worktree.ps1`
+
+未修改 main、V1 归档分支、旧策略业务代码、数据库 schema 或线上运行配置。
