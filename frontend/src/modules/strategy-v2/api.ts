@@ -353,6 +353,7 @@ export interface BacktestRunStartResponse {
     sample_count: number;
     metrics: Record<string, number | boolean>;
     blockers: string[];
+    decisions?: BacktestRunStartResponse["decisions"];
     fills?: Array<{
       fill_id: string; order_id: string; timestamp: string; symbol: string;
       side: "BUY" | "SELL"; quantity: number; price: number; fee: number;
