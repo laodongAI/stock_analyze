@@ -166,6 +166,10 @@ class ExpressionTypeChecker:
                 return None
             self._nodes.add((node_id, version))
             self._timeframes.update(definition.required_timeframes)
+            for feature_key in definition.required_features:
+                if feature_key not in self.feature_types:
+                    self._issue("UNKNOWN_NODE_FEATURE", f"节点依赖未注册特征: {feature_key}", path)
+                self._features.add(feature_key)
             self._warmup = max(self._warmup, definition.warmup_bars)
             kind_map = {"boolean": BOOL, "number": NUMBER, "integer": StaticType("integer"),
                         "string": STRING, "array": StaticType("array", ANY), "object": StaticType("object")}
