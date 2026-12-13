@@ -31,6 +31,7 @@ def test_immutable_versions_and_duplicate_content(tmp_path):
  aid=first["asset_id"]; expr2=op("GT",feature("kdj_j"),lit(18))
  second=repo.create_version(aid,expression=expr2,validation=c.validate(expr2).as_dict())
  assert (first["version"],second["version"])==(1,2)
+ assert first["parent_version"] is None and second["parent_version"]==1
  assert repo.get_version(aid,1)["expression"]==expr
  with pytest.raises(StrategyConflictError): repo.create_version(aid,expression=expr2,validation=c.validate(expr2).as_dict())
  with sqlite3.connect(repo.database_path) as db:
@@ -43,3 +44,8 @@ def test_strategy_root_must_be_boolean_and_ast_fields_are_closed():
  assert any(i.code=="ROOT_NOT_BOOLEAN" for i in c.validate(lit(42)).issues)
  invalid={"type":"feature","key":"kdj_j","python":"__import__('os')"}
  assert any(i.code=="UNKNOWN_FIELDS" for i in c.validate(invalid).issues)
+
+def test_checker_rejects_missing_literal_payload():
+ c=ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
+ report=c.validate({"type":"literal"})
+ assert not report.valid and any(i.code=="MISSING_LITERAL_VALUE" for i in report.issues)
