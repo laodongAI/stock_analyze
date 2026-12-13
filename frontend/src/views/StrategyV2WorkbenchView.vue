@@ -2,7 +2,8 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import {
-  createStrategyAsset, createStrategySuite, createStrategyVersion, fetchStrategyAssets,
+  approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot,
+  createStrategyVersion, fetchStrategyAssets,
   fetchStrategyFeatures, fetchStrategyNodes, fetchStrategySuites, fetchStrategyVersions,
   reviewStrategySuite, validateStrategyExpression,
 } from "@/modules/strategy-v2/api";
@@ -10,7 +11,7 @@ import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
-import type { StrategyAssetSummary, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionRecord, SuiteRiskReport } from "@/modules/strategy-v2/api";
+import type { StrategyAssetSummary, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
@@ -50,6 +51,11 @@ const suites = ref<StrategySuiteRecord[]>([]);
 const selectedSuiteId = ref("");
 const suiteRiskReport = ref<SuiteRiskReport | null>(null);
 const suiteReviewing = ref(false);
+const suiteApprover = ref("");
+const suiteApproval = ref<SuiteApprovalRecord | null>(null);
+const suiteSnapshot = ref<SuiteSnapshotRecord | null>(null);
+const suiteApproving = ref(false);
+const suiteSnapshotSaving = ref(false);
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
   { key: "nodes", label: "节点库", description: "管理可复用、可版本化的策略逻辑节点。" },
@@ -120,12 +126,54 @@ async function saveSuite(): Promise<void> {
     const suite = await createStrategySuite({ name: suiteName.value.trim(), bindings });
     selectedSuiteId.value = suite.suite_id;
     suiteRiskReport.value = null;
+    suiteApproval.value = null;
+    suiteSnapshot.value = null;
     ElMessage.success("套装首个不可变版本已创建");
     await loadSuites();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "套装创建失败");
   } finally {
     suiteSaving.value = false;
+  }
+}
+
+async function approveSuite(): Promise<void> {
+  const suite = suites.value.find((item) => item.suite_id === selectedSuiteId.value);
+  if (!suite?.latest_version || !suiteRiskReport.value || suiteRiskReport.value.status !== "passed") {
+    ElMessage.warning("只有风险预审通过的套装版本才能审批");
+    return;
+  }
+  if (!suiteApprover.value.trim()) {
+    ElMessage.warning("请填写实际审批人");
+    return;
+  }
+  suiteApproving.value = true;
+  try {
+    suiteApproval.value = await approveStrategySuite(
+      suite.suite_id, suite.latest_version, suiteRiskReport.value.report_id, suiteApprover.value.trim(),
+    );
+    ElMessage.success("套装版本审批通过");
+    await loadSuites();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "套装审批失败");
+  } finally {
+    suiteApproving.value = false;
+  }
+}
+
+async function saveSuiteSnapshot(): Promise<void> {
+  const suite = suites.value.find((item) => item.suite_id === selectedSuiteId.value);
+  if (!suite?.latest_version || !suiteApproval.value) return;
+  suiteSnapshotSaving.value = true;
+  try {
+    suiteSnapshot.value = await createStrategySuiteSnapshot(
+      suite.suite_id, suite.latest_version, suiteApproval.value.approval_id,
+    );
+    ElMessage.success("不可变套装快照已创建");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "套装快照创建失败");
+  } finally {
+    suiteSnapshotSaving.value = false;
   }
 }
 
@@ -138,6 +186,8 @@ async function runSuiteRiskReview(): Promise<void> {
   suiteReviewing.value = true;
   try {
     suiteRiskReport.value = await reviewStrategySuite(suite.suite_id, suite.latest_version);
+    suiteApproval.value = null;
+    suiteSnapshot.value = null;
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "风险预审失败");
   } finally {
@@ -423,6 +473,22 @@ watch(activeKind, () => { selectedAssetId.value = ""; versions.value = []; void 
           </el-table>
           <el-alert v-if="suiteRiskReport?.blockers.length"
             :title="`当前阻断：${suiteRiskReport.blockers.join('、')}`" type="warning" :closable="false" />
+          <div v-if="suiteRiskReport?.status === 'passed'" class="suite-approval-panel">
+            <el-input v-model="suiteApprover" placeholder="实际审批人/操作人" />
+            <el-button type="success" :loading="suiteApproving" :disabled="!suiteApprover.trim() || !!suiteApproval"
+              @click="approveSuite">审批套装版本</el-button>
+          </div>
+          <el-alert v-if="suiteApproval" :title="'审批已通过：' + suiteApproval.actor + ' · ' + suiteApproval.approval_id"
+            type="success" :closable="false" />
+          <div v-if="suiteApproval" class="suite-approval-panel">
+            <el-button type="primary" plain :loading="suiteSnapshotSaving" :disabled="!!suiteSnapshot"
+              @click="saveSuiteSnapshot">创建运行快照</el-button>
+          </div>
+          <el-descriptions v-if="suiteSnapshot" :column="1" border size="small">
+            <el-descriptions-item label="运行快照 ID">{{ suiteSnapshot.snapshot_id }}</el-descriptions-item>
+            <el-descriptions-item label="快照 SHA-256">{{ suiteSnapshot.snapshot_hash }}</el-descriptions-item>
+            <el-descriptions-item label="套装版本">{{ suiteSnapshot.suite_id }} · v{{ suiteSnapshot.suite_version }}</el-descriptions-item>
+          </el-descriptions>
           <el-table v-if="suites.length" :data="suites" size="small" stripe>
             <el-table-column prop="name" label="套装" min-width="180" />
             <el-table-column prop="suite_id" label="套装 ID" min-width="240" />
@@ -456,6 +522,7 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .suite-builder-heading, .suite-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .suite-builder-heading h3 { margin: 0 0 5px; font-size: 14px; }
 .suite-builder-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }
+.suite-approval-panel { display: flex; align-items: center; gap: 10px; max-width: 620px; }
 .suite-binding-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .suite-binding { display: grid; grid-template-columns: 90px 1fr 150px; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--el-border-color); border-radius: 8px; }
 .node-filters { display: grid; grid-template-columns: minmax(220px, 1fr) 180px auto; gap: 10px; margin: 14px 0; }
@@ -485,7 +552,7 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
   .node-filters { grid-template-columns: 1fr; }
   .suite-binding-grid { grid-template-columns: 1fr; }
   .suite-binding { grid-template-columns: 1fr; }
-  .suite-actions, .suite-builder-heading { align-items: stretch; flex-direction: column; }
+  .suite-actions, .suite-builder-heading, .suite-approval-panel { align-items: stretch; flex-direction: column; }
   .builder-toolbar, .asset-save-actions { align-items: stretch; flex-direction: column; }
   .asset-save-fields { grid-template-columns: 1fr; }
   .risk-policy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
