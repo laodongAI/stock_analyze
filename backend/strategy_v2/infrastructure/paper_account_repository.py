@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -88,7 +89,7 @@ class SQLitePaperAccountRepository:
                     key, canonical_json(payload), SQLitePaperAccountRepository._now()))
 
     def create_account(self, name: str, starting_cash: float) -> dict[str, Any]:
-        if not name.strip() or starting_cash <= 0:
+        if not name.strip() or not isinstance(starting_cash, (int, float)) or isinstance(starting_cash, bool) or not math.isfinite(float(starting_cash)) or starting_cash <= 0:
             raise ValueError("账户名称和正数初始资金必填")
         account_id, now = str(uuid.uuid4()), self._now()
         with closing(self._connect()) as db:
@@ -115,6 +116,12 @@ class SQLitePaperAccountRepository:
             existing = db.execute("SELECT * FROM paper_orders WHERE idempotency_key=?",
                                    (idempotency_key,)).fetchone()
             if existing:
+                same = (existing["account_id"] == account_id and existing["run_id"] == run_id
+                        and existing["snapshot_id"] == snapshot_id and existing["symbol"] == symbol
+                        and existing["side"] == side and existing["quantity"] == quantity
+                        and existing["limit_price"] == limit_price)
+                if not same:
+                    raise IdempotencyConflict("订单幂等键已被不同订单参数占用")
                 db.execute("COMMIT")
                 return dict(existing)
             account = db.execute("SELECT * FROM paper_accounts WHERE account_id=?", (account_id,)).fetchone()
@@ -143,9 +150,10 @@ class SQLitePaperAccountRepository:
                 (order_id, account_id, run_id, snapshot_id, symbol, side, quantity, quantity,
                  "open", idempotency_key, signal_timestamp.isoformat(), strategy_version,
                  limit_price, fee_rate, reserve, now))
-            self._event(db, account_id, "ORDER_SUBMITTED", order_id, -reserve if side == "BUY" else 0,
+            self._event(db, account_id, "ORDER_SUBMITTED", order_id, 0,
                         quantity if side == "SELL" else 0, f"order:{idempotency_key}",
-                        {"symbol": symbol, "side": side, "quantity": quantity, "snapshot_id": snapshot_id})
+                        {"symbol": symbol, "side": side, "quantity": quantity, "snapshot_id": snapshot_id,
+                         "reserved_cash": reserve})
             db.execute("COMMIT")
         return self.get_order(order_id)
 
@@ -158,6 +166,10 @@ class SQLitePaperAccountRepository:
             existing = db.execute("SELECT * FROM paper_fills WHERE idempotency_key=?",
                                   (idempotency_key,)).fetchone()
             if existing:
+                same = (existing["order_id"] == order_id and existing["timestamp"] == timestamp.isoformat()
+                        and existing["quantity"] == quantity and existing["price"] == price and existing["fee"] == fee)
+                if not same:
+                    raise IdempotencyConflict("成交幂等键已被不同成交参数占用")
                 db.execute("COMMIT")
                 return dict(existing)
             order = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
@@ -231,8 +243,8 @@ class SQLitePaperAccountRepository:
                 db.execute("UPDATE paper_positions SET frozen_quantity=frozen_quantity-? WHERE account_id=? AND symbol=?",
                            (remaining, order["account_id"], order["symbol"]))
             db.execute("UPDATE paper_orders SET status='cancelled' WHERE order_id=?", (order_id,))
-            self._event(db, order["account_id"], "ORDER_CANCELLED", order_id, release, remaining,
-                        f"cancel:{idempotency_key}", {"order_id": order_id})
+            self._event(db, order["account_id"], "ORDER_CANCELLED", order_id, 0, remaining,
+                        f"cancel:{idempotency_key}", {"order_id": order_id, "released_cash": release})
             db.execute("COMMIT")
         return self.get_order(order_id)
 
