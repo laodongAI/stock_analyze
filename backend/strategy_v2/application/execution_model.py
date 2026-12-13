@@ -76,12 +76,14 @@ class NextBarExecutionModel:
     """Fill only after the signal bar; no same-bar close/open look-ahead."""
 
     def execute(self, request: ExecutionRequest, bars: Sequence[ExecutionBar]) -> ExecutionResult:
-        if request.signal_timestamp.tzinfo is None:
+        if not isinstance(request.signal_timestamp, datetime) or request.signal_timestamp.tzinfo is None:
             raise ValueError("signal_timestamp must be timezone-aware")
+        if not isinstance(request.side, OrderSide):
+            raise ValueError("side must be an OrderSide")
         if (not isinstance(request.quantity, int) or isinstance(request.quantity, bool)
                 or not isinstance(request.lot_size, int) or isinstance(request.lot_size, bool)
                 or request.quantity <= 0 or request.lot_size <= 0):
-            raise ValueError("quantity and lot_size must be positive")
+            raise ValueError("quantity and lot_size must be positive integers")
         if (not isinstance(request.participation_rate, (int, float))
                 or isinstance(request.participation_rate, bool)
                 or not math.isfinite(float(request.participation_rate))
@@ -91,24 +93,33 @@ class NextBarExecutionModel:
                     for v in (request.slippage_bps, request.fee_rate))
                 or request.slippage_bps < 0 or request.slippage_bps >= 10000
                 or request.fee_rate < 0 or request.fee_rate >= 1
-                or not isinstance(request.max_wait_bars, int) or request.max_wait_bars < 1):
+                or not isinstance(request.max_wait_bars, int)
+                or isinstance(request.max_wait_bars, bool) or request.max_wait_bars < 1):
             raise ValueError("slippage/fee/max_wait_bars invalid")
+
         ordered = tuple(bars)
-        if any(bar.timestamp.tzinfo is None for bar in ordered):
-            raise ValueError("execution bar close timestamps must be timezone-aware")
-        if any(bar.bar_open_timestamp is not None and
-               (bar.bar_open_timestamp.tzinfo is None or bar.bar_open_timestamp > bar.timestamp)
-               for bar in ordered):
-            raise ValueError("execution bar open timestamp must be aware and no later than close")
+        for bar in ordered:
+            if not isinstance(bar.timestamp, datetime) or bar.timestamp.tzinfo is None:
+                raise ValueError("execution bar close timestamps must be timezone-aware")
+            if bar.bar_open_timestamp is not None and (
+                not isinstance(bar.bar_open_timestamp, datetime)
+                or bar.bar_open_timestamp.tzinfo is None
+                or bar.bar_open_timestamp > bar.timestamp
+            ):
+                raise ValueError("execution bar open timestamp must be aware and no later than close")
         if any(ordered[i].timestamp >= ordered[i + 1].timestamp for i in range(len(ordered) - 1)):
             raise ValueError("execution bars must be strictly time ordered")
-        eligible = [bar for bar in ordered
-                    if bar.timestamp > request.signal_timestamp and bar.is_closed
-                    and (bar.bar_open_timestamp is None
-                         or bar.bar_open_timestamp >= request.signal_timestamp)]
+
+        eligible = [
+            bar for bar in ordered
+            if bar.timestamp > request.signal_timestamp and bar.is_closed is True
+            and (bar.bar_open_timestamp is None
+                 or bar.bar_open_timestamp >= request.signal_timestamp)
+        ]
         if not eligible:
             return ExecutionResult(FillStatus.EXPIRED, request.quantity, 0, request.quantity,
                                    (), "NO_NEXT_BAR", "信号后没有可执行 Bar")
+
         remaining = request.quantity
         fills: list[ExecutionFill] = []
         considered = 0
@@ -116,15 +127,20 @@ class NextBarExecutionModel:
             considered += 1
             if considered > request.max_wait_bars:
                 break
-            if bar.is_suspended or not bar.volume_trusted or not bar.status_trusted or not bar.limits_trusted:
+            if (not isinstance(bar.is_closed, bool) or not isinstance(bar.is_suspended, bool)
+                    or not isinstance(bar.volume_trusted, bool)
+                    or not isinstance(bar.status_trusted, bool)
+                    or not isinstance(bar.limits_trusted, bool)):
+                continue
+            if (bar.is_suspended or not bar.is_closed or not bar.volume_trusted
+                    or not bar.status_trusted or not bar.limits_trusted):
                 continue
             if (bar.volume_unit not in {"张", "手"}
+                    or not isinstance(bar.volume_multiplier, int)
+                    or isinstance(bar.volume_multiplier, bool)
                     or bar.volume_multiplier != (10 if bar.volume_unit == "手" else 1)):
                 continue
-            if (bar.limit_up is None or bar.limit_down is None
-                    or not math.isfinite(float(bar.limit_up)) or not math.isfinite(float(bar.limit_down))
-                    or bar.limit_up <= 0 or bar.limit_down <= 0 or bar.limit_up < bar.limit_down):
-                continue
+
             numeric = (bar.open, bar.high, bar.low, bar.close, bar.volume,
                        bar.limit_up, bar.limit_down)
             if not all(isinstance(v, (int, float)) and not isinstance(v, bool)
@@ -141,25 +157,36 @@ class NextBarExecutionModel:
                 continue
             if request.side is OrderSide.SELL and bar.close <= bar.limit_down:
                 continue
-            capacity = int(bar.volume * bar.volume_multiplier * request.participation_rate) // request.lot_size * request.lot_size
+
+            capacity = (
+                int(bar.volume * bar.volume_multiplier * request.participation_rate)
+                // request.lot_size * request.lot_size
+            )
             quantity = min(remaining, capacity)
             quantity = quantity // request.lot_size * request.lot_size
             if quantity <= 0:
                 continue
+
             slip = request.slippage_bps / 10000.0
             # The next Bar is fully observed before this close-proxy fill is recorded;
             # using its opening price together with its full volume would introduce look-ahead.
             price = bar.close * (1.0 + slip if request.side is OrderSide.BUY else 1.0 - slip)
-            if request.side is OrderSide.BUY and bar.limit_up is not None and price > bar.limit_up:
+            # A close-proxy plus slippage is still required to be inside the observed
+            # OHLC range. Otherwise the assumed fill price was never traded in this Bar.
+            if not bar.low <= price <= bar.high:
                 continue
-            if request.side is OrderSide.SELL and bar.limit_down is not None and price < bar.limit_down:
+            if request.side is OrderSide.BUY and price > bar.limit_up:
                 continue
+            if request.side is OrderSide.SELL and price < bar.limit_down:
+                continue
+
             fee = price * quantity * request.fee_rate
             fills.append(ExecutionFill(bar.timestamp, quantity, price, fee, bar.timestamp))
             remaining -= quantity
             if remaining <= 0:
                 return ExecutionResult(FillStatus.FILLED, request.quantity, request.quantity,
                                        0, tuple(fills), "FILLED", "订单全部成交")
+
         if fills:
             return ExecutionResult(FillStatus.PARTIAL, request.quantity,
                 request.quantity - remaining, remaining, tuple(fills),
