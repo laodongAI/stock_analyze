@@ -24,6 +24,7 @@ def _expr(key, op, value):
 
 def _approved_snapshot(path):
     strategies = SQLiteStrategyRepository(path)
+    strategies._now = lambda: "2026-02-28T00:00:00+00:00"
     suites = SQLiteSuiteRepository(path)
     suites._now = lambda: "2026-03-01T00:00:00+00:00"
     checker = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY)
