@@ -67,6 +67,7 @@ class V1BondFeatureProvider:
                 event_rows = db.execute("""SELECT id,event_type,event_status,announced_date,
                     effective_date,last_trade_date,redemption_date,observed_at,source,raw_json
                     FROM bond_profile_event_history WHERE code=? AND observed_at<=?
+                    AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redeem%')
                     ORDER BY observed_at DESC,id DESC""",
                     (str(code), as_of_local.isoformat())).fetchall()
             except sqlite3.OperationalError:
@@ -109,7 +110,10 @@ class V1BondFeatureProvider:
             latest_event = event_rows[0]
             status = str(latest_event["event_status"] or "").strip()
             normalized = status.casefold()
-            if status in _REDEEM_RISK_STATUS or normalized in _REDEEM_RISK_STATUS:
+            if any(token in normalized for token in _REDEEM_SAFE_STATUS):
+                features["is_redeem_risk"] = False
+                feature_validity["is_redeem_risk"] = True
+            elif any(token in normalized for token in _REDEEM_RISK_STATUS):
                 features["is_redeem_risk"] = True
                 feature_validity["is_redeem_risk"] = True
             elif status in _REDEEM_SAFE_STATUS or normalized in _REDEEM_SAFE_STATUS:
