@@ -45,7 +45,8 @@ class BacktestRunner:
             order_sizer: OrderSizer | None = None, window_type: str = "in_sample",
             out_of_sample_start: datetime | None = None,
             participation_rate: float = 0.05, slippage_bps: float = 5.0,
-            fee_rate: float = 0.0005, run_already_created: bool = False) -> BacktestRunResult:
+            fee_rate: float = 0.0005, run_already_created: bool = False,
+            data_provenance: Mapping | None = None) -> BacktestRunResult:
         if window_type not in {"in_sample", "out_of_sample"}:
             raise ValueError("window_type must be in_sample or out_of_sample")
         if not contexts:
@@ -266,6 +267,7 @@ class BacktestRunner:
                     "fill_count": len(fills), "ledger_balanced": reconciliation["balanced"],
                 },
                 "blockers": blockers,
+                "data_provenance": dict(data_provenance or {}),
                 "execution_model": {"participation_rate": participation_rate,
                     "slippage_bps": slippage_bps, "fee_rate": fee_rate,
                     "fill_rule": "next_executable_bar_only"},
