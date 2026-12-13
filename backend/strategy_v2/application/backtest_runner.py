@@ -83,6 +83,7 @@ class BacktestRunner:
                 "first_bar": min(item.bar_timestamp for item in contexts).isoformat(),
                 "last_bar": max(item.bar_timestamp for item in contexts).isoformat(),
                 "symbols": sorted({item.symbol for item in contexts}),
+                "timeframes": sorted({item.timeframe for item in contexts}),
                 "feature_revisions": context_revisions,
             },
         )
