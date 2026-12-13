@@ -175,3 +175,24 @@ def test_service_persists_preflight_block_and_never_builds_context(tmp_path):
     assert result["run"]["status"] == "blocked"
     assert builder.calls == 0
     assert BacktestRunRepository(path).list_events("blocked-run-1")[-1]["event_type"] == "RUN_BLOCKED"
+
+
+def test_service_creates_research_snapshot_for_unapproved_suite(tmp_path):
+    path = str(tmp_path / "research-suite.db")
+    approved = _approved_snapshot(path)
+    preflight = FakePreflight(False)
+    builder = FakeBuilder()
+    service = BacktestRunService(
+        path, str(tmp_path / "store.db"), preflight=preflight, context_builder=builder,
+    )
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    result = service.run(
+        run_id="research-run-1", suite_id=approved["suite_id"], suite_version=1,
+        code="123001", timeframe="5m", start=start, end=start + timedelta(minutes=5),
+        account_name="research-account", starting_cash=100000,
+    )
+    assert result["status"] == "blocked"
+    research = service.suites.get_snapshot(result["run"]["snapshot_id"])
+    assert research["snapshot_type"] == "research"
+    assert research["approval_id"] is None
+    assert builder.calls == 0
