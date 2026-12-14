@@ -1,5 +1,8 @@
 """Compatibility and ownership tests for the canonical versioned API routers."""
 from importlib import import_module
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 ROUTER_MODULES = [
@@ -44,3 +47,8 @@ def test_legacy_request_helpers_reexport_canonical_v1_helpers():
     compatibility = import_module("server.helpers")
     assert compatibility.code_error is canonical.code_error
     assert compatibility._CODE_RE is canonical._CODE_RE
+
+
+def test_auth_secret_default_path_remains_at_repository_root():
+    canonical = import_module("api.auth.auth")
+    assert Path(canonical.__file__).resolve().parents[3] == PROJECT_ROOT
