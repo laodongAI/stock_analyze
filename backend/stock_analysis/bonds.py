@@ -19,11 +19,11 @@ from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
 from .log import get_logger
 from .performance import timed
 from infrastructure.market_data.providers.registry import get_market_data_provider
+from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
+from .store import is_trading_time, ttl as _ttl
 
 _sina = get_market_data_provider("sina")
 _tencent = get_market_data_provider("tencent")
-from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
-from .store import is_trading_time, ttl as _ttl
 
 log = get_logger("bonds")
 
