@@ -606,3 +606,11 @@ read-only capture does not modify the database file.
 
 This utility is ready for use against user-supplied safe copies; no production
 database path is opened automatically by the application or this migration.
+
+
+A Strategy V2 schema-idempotency regression now initializes the strategy,
+suite and paper-account repositories against one isolated V2 file, captures
+its schema fingerprint and row-count baseline, reopens all three repositories,
+and asserts both remain unchanged. It deliberately does not impose the V1 WAL
+or timeout policy on V2; the two database policies remain independently
+configured.
