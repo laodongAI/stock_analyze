@@ -90,3 +90,73 @@ def test_v2_loss_calculator_preserves_multi_cause_and_primary_order():
     assert finding["causes"].count("no_volume") == 1
     assert result["causes"][0]["primary"] == 1
     assert result["trades"] == 1 and result["pnl"] == -100.0
+
+
+from backend.strategy_v2.application.review_calculators import (
+    MissedBuySettings,
+    MissedSellSettings,
+    detect_missed_buys as detect_missed_buys_v2,
+    detect_missed_sells as detect_missed_sells_v2,
+)
+from stock_analysis import strategy_set_review as review_v1
+from stock_analysis import strategy_set_rules as rules_v1
+
+
+def _v2_dataset_and_settings(legacy_data, strategy_set):
+    output = {}
+    for code, item in legacy_data.items():
+        signals = item.signals(strategy_set.rules)
+        notes = {}
+        for stage in ("t1", "sell"):
+            stage_notes = {}
+            for index in range(len(item.frame)):
+                stage_notes[index] = rules_v1.requirement_notes(
+                    strategy_set.rules, stage, signals, index, item.frame
+                )
+            notes[stage] = stage_notes
+        output[code] = ReviewCodeData(
+            code=code, name=item.name, frame=item.frame, signals=signals,
+            requirement_notes=notes,
+        )
+    buy_settings = MissedBuySettings(
+        last_entry_minute=rules_v1._hhmm_to_minutes(strategy_set.rules.last_entry),
+        order_valid_minutes=int(strategy_set.account.order_valid_minutes),
+        required_keys=rules_v1._required_keys(strategy_set.rules, "t1"),
+        condition_labels=rules_v1._LABELS,
+    )
+    sell_settings = MissedSellSettings(
+        require_break_prev_low=strategy_set.rules.require_break_prev_low,
+        condition_labels=rules_v1._LABELS,
+    )
+    return output, buy_settings, sell_settings
+
+
+def test_v2_missed_buys_matches_v1_for_same_frames_events_and_trades(world):
+    legacy_data, replay_result, events = world
+    strategy_set = presets.preset("rs_node_kdj")
+    v2_data, buy_settings, _sell_settings = _v2_dataset_and_settings(legacy_data, strategy_set)
+    v1 = review_v1.detect_missed_buys(legacy_data, strategy_set, replay_result["trades"], events)
+    v2 = detect_missed_buys_v2(v2_data, buy_settings, replay_result["trades"], events)
+    assert v2 == v1
+
+
+def test_v2_missed_sells_matches_v1_near_peak_and_tp_estimate(world):
+    legacy_data, _replay_result, _events = world
+    strategy_set = presets.preset("rs_node_kdj")
+    frame = legacy_data["110001"].frame
+    days = sorted(frame["day"].unique())
+    rows = np.flatnonzero((frame["day"] == days[3]).to_numpy())
+    window, next_row = rows[5:25], int(rows[25])
+    closes = frame["close"].to_numpy(dtype=float)
+    peak = int(window[np.argmax(closes[window])])
+    entry_price = closes[peak] / 1.012
+    stamp = lambda index: pd.Timestamp(frame.at[index, "dt"]).strftime("%Y-%m-%d %H:%M:%S")
+    trade = _trade(
+        "110001", stamp(int(window[0])), stamp(next_row), 0.0, 0.0,
+        max_gain=closes[peak] / entry_price - 1,
+    )
+    trade["entry_price"], trade["quantity"] = entry_price, 1000
+    v2_data, _buy_settings, sell_settings = _v2_dataset_and_settings(legacy_data, strategy_set)
+    v1 = review_v1.detect_missed_sells(legacy_data, strategy_set, [trade])
+    v2 = detect_missed_sells_v2(v2_data, sell_settings, [trade])
+    assert v2 == v1
