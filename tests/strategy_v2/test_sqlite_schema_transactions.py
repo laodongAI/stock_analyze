@@ -93,6 +93,11 @@ def test_repository_schema_initialization_is_repeatable_and_multiworker_safe(
     # This preservation fixture does not replace the historical production DB.
     _initialize_repository_worker(repository_key, database_path)
     table = _seed_legacy_repository_row(repository_key, database_path)
+    with sqlite3.connect(database_path) as db:
+        schema_before = db.execute(
+            "SELECT type,name,sql FROM sqlite_master "
+            "WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
+        ).fetchall()
     context = multiprocessing.get_context("spawn")
     workers = [
         context.Process(
@@ -117,6 +122,11 @@ def test_repository_schema_initialization_is_repeatable_and_multiworker_safe(
             )
         }
         assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 1
+        schema_after = db.execute(
+            "SELECT type,name,sql FROM sqlite_master "
+            "WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
+        ).fetchall()
+    assert schema_after == schema_before
     assert tables
 
 
