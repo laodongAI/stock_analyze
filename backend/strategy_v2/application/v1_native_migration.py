@@ -1,0 +1,197 @@
+"""Conservative import of V1 presets into immutable V2-native contracts.
+
+The current generic expression runtime cannot execute the V1 stateful rules
+without semantic loss. Imported ASTs therefore depend on a reserved unavailable
+feature and remain blocked until a dedicated evaluator and parity proof exist.
+"""
+from __future__ import annotations
+
+from typing import Any, Mapping
+
+from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
+from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+from stock_analysis.strategy_set_presets import PRESETS
+
+MIGRATION_FEATURE = "__v1_migration_contract_not_executable__"
+KINDS = ("selection", "buy", "sell", "risk")
+UNSUPPORTED = {
+    "entry_style", "entry_phases", "habit_window_minutes", "habit_afternoon_buy",
+    "habit_morning_high", "habit_late_exit", "panic_drop_pct", "panic_vol_ratio",
+    "panic_confirm_vol_ratio", "require_stock_entry", "max_rounds_per_day",
+    "reentry_cooldown_bars", "tranches",
+}
+
+
+def build_contract(preset: Any, kind: str) -> dict[str, Any]:
+    if kind not in KINDS:
+        raise ValueError(f"unknown strategy kind: {kind}")
+    source = preset.to_definition()
+    rules = dict(source.get("rules") or {})
+    selection = dict(source.get("selection") or {})
+    account = dict(source.get("account") or {})
+    mappings = []
+    for key, value in sorted({**rules, **{f"account.{k}": v for k, v in account.items()}}.items()):
+        source_key = key.removeprefix("account.")
+        status = "unsupported" if source_key in UNSUPPORTED else "different"
+        mappings.append({
+            "source_path": key, "source_value": value, "status": status,
+            "target": f"contract.{source_key}",
+            "rationale": (
+                "需要跨Bar状态/日内时段记忆/分批状态机，当前通用表达式运行时不能等价执行。"
+                if status == "unsupported" else
+                "参数原样保留，但执行语义尚未通过同数据逐笔等价验证。"
+            ),
+        })
+    common = {
+        "schema_version": 1,
+        "source": {
+            "system": "stock_analysis.strategy_set_presets",
+            "strategy_id": preset.strategy_id, "version": 1,
+            "definition_version": source.get("definition_version"),
+            "source_digest": preset.digest(), "regularities": preset.regularities,
+        },
+        "rule_mappings": mappings,
+        "parity": {
+            "exact": 0,
+            "different": sum(x["status"] == "different" for x in mappings),
+            "unsupported": sum(x["status"] == "unsupported" for x in mappings),
+            "status": "not_proven",
+        },
+        "execution_gate": {
+            "status": "blocked_until_native_evaluator",
+            "reason": "V1规则已保留，专用V2执行器和逐笔parity尚未完成。",
+        },
+    }
+    if kind == "selection":
+        return {
+            **common, "contract_type": "selection_scoring", "target_count": 10,
+            "legacy_pool_size": int(selection.get("pool_size", 8)),
+            "filters": {"min_amount": selection.get("min_amount"),
+                        "min_hist_days": selection.get("min_hist_days")},
+            "score_factors": [
+                {"factor": str(k), "weight": float(v)}
+                for k, v in sorted((selection.get("weights") or {}).items())
+            ],
+            "ranking": {"order": "score_desc", "tie_breakers": ["liquidity_desc", "symbol_asc"]},
+            "required_evidence": [
+                "candidate_universe", "factor_values", "factor_scores",
+                "exclusion_reasons", "selected_top_10", "market_snapshot_id",
+            ],
+            "legacy_snapshot": {"selection": selection},
+        }
+    if kind == "buy":
+        return {
+            **common, "contract_type": "entry_state_machine",
+            "timeframes": ["5m", "15m"],
+            "entry_style": rules.get("entry_style", "kdj_node"),
+            "phases": list(rules.get("entry_phases", ("PRE", "AT", "POST"))),
+            "parameters": rules,
+            "tranches": rules.get("tranches", ((0.2, "试探"), (0.3, "加仓"), (0.5, "满仓"))),
+            "states": ["WAIT_WINDOW", "PROBE", "CONFIRM", "ADD", "FULL", "COOLDOWN"],
+            "signal_bar_policy": "completed_bar_only",
+            "fill_policy": "next_executable_bar_only",
+            "legacy_snapshot": {"rules": rules},
+        }
+    if kind == "sell":
+        return {
+            **common, "contract_type": "exit_state_machine",
+            "timeframes": ["5m", "15m", "30m"], "parameters": rules,
+            "priority": ["hard_stop", "force_exit", "index_regime_exit",
+                         "kdj_top_turn", "macd_green_and_prev_low_break",
+                         "max_hold", "take_profit"],
+            "states": ["HOLD", "REDUCE", "EXIT", "COOLDOWN"],
+            "legacy_snapshot": {"rules": rules},
+        }
+    return {
+        **common, "contract_type": "risk_policy", "account": account,
+        "limits": {
+            "max_trade_loss_pct": min(2.0, float(account.get("max_trade_risk_ratio", 0.02)) * 100),
+            "max_single_position_pct": float(account.get("max_single_position_ratio", 0.2)) * 100,
+            "max_total_exposure_pct": float(account.get("max_total_exposure", 0.8)) * 100,
+            "max_participation": float(account.get("max_participation", 0.1)),
+            "order_valid_minutes": int(account.get("order_valid_minutes", 10)),
+            "lot_size": int(account.get("lot_size", 10)),
+        },
+        "missing_data_policy": "block_new_entry_allow_risk_reduction",
+        "legacy_snapshot": {"rules": rules, "account": account},
+    }
+
+
+def import_v1_presets_native(
+    strategy_repository: SQLiteStrategyRepository | None = None,
+    suite_repository: SQLiteSuiteRepository | None = None,
+) -> dict[str, Any]:
+    strategies = strategy_repository or SQLiteStrategyRepository()
+    suites = suite_repository or SQLiteSuiteRepository(strategies.database_path)
+    expression = {"type": "feature", "key": MIGRATION_FEATURE}
+    validation = ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression)
+    if not validation.valid:
+        raise RuntimeError(f"reserved migration feature missing: {validation.as_dict()}")
+
+    imported, suite_results = [], []
+    for preset in PRESETS:
+        refs: dict[str, dict[str, Any]] = {}
+        for kind in KINDS:
+            migration_key = f"{preset.strategy_id}@v1:{kind}"
+            contract = build_contract(preset, kind)
+            metadata = {
+                "migration_key": migration_key,
+                "migration_status": "blocked_until_native_evaluator",
+                "native_contract": contract,
+                "source_exact_snapshot": preset.to_definition(),
+            }
+            existing = None
+            for asset in strategies.list_assets(limit=500):
+                latest = int(asset.get("latest_version") or 0)
+                if latest:
+                    candidate = strategies.get_version(asset["asset_id"], latest)
+                    if candidate["metadata"].get("migration_key") == migration_key:
+                        existing = candidate
+                        break
+            if existing:
+                if existing["expression"] != expression or existing["metadata"] != metadata:
+                    raise ValueError(f"native migration source conflict: {migration_key}")
+                version, created = existing, False
+            else:
+                version = strategies.create_asset(
+                    name=f"{preset.name} · V2原生{kind}", strategy_type=kind,
+                    description=f"V1 {preset.strategy_id}@v1 导入；待专用执行器和逐笔对照。",
+                    expression=expression, validation=validation.as_dict(), metadata=metadata,
+                )
+                created = True
+            refs[kind] = {
+                "asset_id": version["asset_id"], "version": version["version"],
+                "content_hash": version["content_hash"],
+            }
+            imported.append({
+                "migration_key": migration_key, "asset_id": version["asset_id"],
+                "version": version["version"], "content_hash": version["content_hash"],
+                "created": created, "contract_type": contract["contract_type"],
+                "parity": contract["parity"],
+            })
+        suite_name = f"V1迁移研究 · {preset.name}"
+        existing_suite = next((x for x in suites.list_suites(limit=500)
+                               if x["name"] == suite_name), None)
+        if existing_suite:
+            suite = suites.get_version(existing_suite["suite_id"], int(existing_suite["latest_version"]))
+            if suite["bindings"] != refs:
+                raise ValueError(f"native suite binding conflict: {preset.strategy_id}")
+            created_suite = False
+        else:
+            suite = suites.create_suite(suite_name, refs)
+            created_suite = True
+        research = suites.create_research_snapshot(suite["suite_id"], suite["version"])
+        suite_results.append({
+            "legacy_strategy_id": preset.strategy_id, "suite_id": suite["suite_id"],
+            "suite_version": suite["version"], "suite_hash": suite["content_hash"],
+            "bindings": refs, "research_snapshot_id": research["snapshot_id"],
+            "created": created_suite, "execution_enabled": False,
+        })
+    return {
+        "assets": imported, "asset_count": len(imported),
+        "suites": suite_results, "suite_count": len(suite_results),
+        "approval_granted": False, "paper_enabled": False, "engine_started": False,
+        "execution_status": "blocked_until_native_evaluator", "parity_status": "not_proven",
+    }
