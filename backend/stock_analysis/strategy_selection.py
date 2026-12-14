@@ -13,6 +13,7 @@ from application.ports.selection_runs import SelectionRunRepository
 from domains.selection.performance import (
     forward_performance_from_frame as _domain_forward_performance,
 )
+from domains.selection.candidate_rules import evaluate_selection_candidate
 from domains.selection.scoring import weighted_score as _domain_weighted_score
 from infrastructure.persistence.repositories.v1_strategy_selection import (
     SQLiteV1StrategySelectionRepository,
@@ -111,65 +112,20 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     candidates = list(ranked.get("candidates") or [])
     accepted, excluded = [], list(ranked.get("excluded") or [])
     source_candidate_count = len(candidates) + len(excluded)
+    needs_daily = (
+        int(filters.get("min_history_days", 0) or 0) > 0
+        or enabled_rules.get("prior_2day_price_volume", False)
+    )
     for item in candidates:
-        reasons = list(item.get("reasons") or [])
-        if market_block_reason:
-            reasons.append(market_block_reason)
         code = str(item.get("code") or "")
-        amount = float(item.get("amount") or 0)
-        price = float(item.get("price") or 0)
-        premium = float(item.get("premium") or 0)
-        if amount < float(filters.get("min_amount", 0) or 0):
-            reasons.append("成交额低于策略下限")
-        if price < float(filters.get("min_price", 0) or 0):
-            reasons.append("转债价格低于策略下限")
-        if filters.get("max_price") is not None and price > float(filters.get("max_price")):
-            reasons.append("转债价格高于策略上限")
-        if filters.get("max_premium") is not None and premium > float(filters.get("max_premium")):
-            reasons.append("溢价率超过策略上限")
-        if filters.get("require_stock_linkage") and item.get("stock_linkage") == "bond_up_stock_weak":
-            reasons.append("正股走弱而转债走强，存在补跌风险")
-        min_history_days = int(filters.get("min_history_days", 0) or 0)
-        needs_daily = min_history_days > 0 or enabled_rules.get("prior_2day_price_volume", False)
         daily = store.load_daily("bond", code) if needs_daily else None
-        history_missing = bool(min_history_days > 0 and (daily is None or len(daily) < min_history_days))
-        if history_missing:
-            reasons.append(f"日线历史不足{min_history_days}个交易日")
-        daily_closes = pd.to_numeric(daily["close"], errors="coerce").dropna() if daily is not None and "close" in daily else pd.Series(dtype=float)
-        daily_volumes = pd.to_numeric(daily["volume"], errors="coerce").dropna() if daily is not None and "volume" in daily else pd.Series(dtype=float)
-        prior_2day_score = 0.0
-        if len(daily_closes) >= 3:
-            prior_return = float(daily_closes.iloc[-1] / daily_closes.iloc[-3] - 1)
-            prior_volume_ratio = (
-                float(daily_volumes.iloc[-1] / daily_volumes.iloc[-3:-1].mean())
-                if len(daily_volumes) >= 3 and float(daily_volumes.iloc[-3:-1].mean()) > 0 else 0.0
-            )
-            price_component = 5.0 if prior_return > 0 else 3.0 if prior_return >= -0.01 else 0.0
-            volume_component = 5.0 if prior_volume_ratio >= 1.2 else 3.0 if prior_volume_ratio >= 1 else 1.0
-            prior_2day_score = price_component + volume_component
-        elif enabled_rules.get("prior_2day_price_volume", False):
-            history_missing = True
-            reasons.append("前两日量价数据不足，无法确认短线结构")
-        structure_score = 10.0 if item.get("higher_high_higher_low_15m") else 0.0
-        second_bottom_score = 10.0 if item.get("second_bottom_confirmed_15m") else 0.0
-        if item.get("profile_known") is False:
-            reasons.append("债券档案缺失，暂不纳入自动监控")
-        hard_excluded = any(x in reasons for x in (
-            "成交额低于策略下限", "转债价格低于策略下限", "转债价格高于策略上限",
-            "溢价率超过策略上限", "正股走弱而转债走强，存在补跌风险",
-            "债券档案缺失，暂不纳入自动监控",
-        )) or history_missing or bool(market_block_reason)
-        if hard_excluded:
-            excluded.append({"code": code, "name": item.get("name"), "reasons": reasons})
-            continue
-        score_item = dict(item)
-        score_parts = dict(item.get("score_parts") or {})
-        score_parts["prior_2day_price_volume"] = prior_2day_score
-        score_parts["higher_high_higher_low"] = structure_score
-        score_parts["second_bottom_15m"] = second_bottom_score
-        score_item["score_parts"] = score_parts
-        score = _weighted_score(score_item, weights, enabled_rules)
-        accepted.append({**score_item, "score": score, "reasons": reasons})
+        is_accepted, evaluated = evaluate_selection_candidate(
+            item, filters, enabled_rules, weights, daily, market_block_reason,
+        )
+        if is_accepted:
+            accepted.append(evaluated)
+        else:
+            excluded.append(evaluated)
     accepted.sort(key=lambda x: (float(x["score"]), float(x.get("amount") or 0)), reverse=True)
     selected = accepted[:10]
     # Accepted candidates outside the top ten are also exclusions and must carry an explicit reason.
