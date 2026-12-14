@@ -152,6 +152,46 @@ def test_schema_transaction_rejects_nested_transaction(tmp_path):
         ).fetchone() is None
 
 
+
+def test_strategy_repository_upgrades_legacy_version_table_without_losing_rows(tmp_path):
+    from backend.strategy_v2.infrastructure.strategy_repository import (
+        SQLiteStrategyRepository,
+    )
+
+    database = tmp_path / "legacy-strategy.db"
+    with sqlite3.connect(database) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE strategy_assets(
+              asset_id TEXT PRIMARY KEY,name TEXT NOT NULL,strategy_type TEXT NOT NULL,
+              description TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'active',
+              created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+            CREATE TABLE strategy_versions(
+              asset_id TEXT NOT NULL REFERENCES strategy_assets(asset_id),
+              version INTEGER NOT NULL CHECK(version>0),expression_json TEXT NOT NULL,
+              metadata_json TEXT NOT NULL,dependency_json TEXT NOT NULL,
+              content_hash TEXT NOT NULL,created_at TEXT NOT NULL,
+              PRIMARY KEY(asset_id,version),UNIQUE(asset_id,content_hash));
+            INSERT INTO strategy_assets VALUES(
+              'legacy-asset','legacy','buy','','active','t0','t0');
+            INSERT INTO strategy_versions VALUES(
+              'legacy-asset',1,'{}','{}','{}','legacy-hash','t0');
+            """
+        )
+
+    repository = SQLiteStrategyRepository(str(database))
+    version = repository.get_version("legacy-asset", 1)
+    assert version["parent_version"] is None
+    assert version["content_hash"] == "legacy-hash"
+    with connect_sqlite(database, row_factory=None) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM strategy_versions"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT parent_version FROM strategy_versions WHERE asset_id='legacy-asset'"
+        ).fetchone()[0] is None
+
+
 def test_backend_uses_one_sqlite_connection_factory():
     backend_root = PROJECT_ROOT / "backend"
     connection_factory = (
