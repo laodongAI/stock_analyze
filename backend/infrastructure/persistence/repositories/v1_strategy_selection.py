@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from typing import Callable
 
 from infrastructure.persistence.sqlite.schema import execute_schema_transaction
@@ -158,7 +159,7 @@ class SQLiteV1StrategySelectionRepository:
                         ),
                     ),
                 )
-            now_created = run["created_at"]
+            now_created = datetime.now(timezone.utc).isoformat()
             for code in sorted(set(previous_ranks) | set(current_ranks)):
                 old_rank = previous_ranks.get(code)
                 new_rank = current_ranks.get(code)
