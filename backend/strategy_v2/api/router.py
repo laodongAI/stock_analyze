@@ -662,7 +662,7 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
         ).hexdigest()[:24]
         report = V2NativeReviewCalculationService().calculate(
             context, report_id=report_id,
-            generated_at=datetime.now(timezone.utc).isoformat(),
+            generated_at=run.get("finished_at") or datetime.now(timezone.utc).isoformat(),
         )
         saved = ReviewReportRepository(
             os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
