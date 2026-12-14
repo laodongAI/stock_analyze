@@ -133,6 +133,7 @@ class IndicatorSnapshot:
                 "fresh": bool(fresh),
                 "feature_units": {key: item.unit for key, item in self.values.items()},
                 "feature_validity": {key: item.valid for key, item in self.values.items()},
+                "feature_warmup_complete": {key: self.warmup_complete for key in self.values},
             },
         })
         return features
