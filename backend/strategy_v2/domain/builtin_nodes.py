@@ -135,6 +135,99 @@ def _boolean_node(feature_key: str, title: str, category: str, expected: bool) -
     )
 
 
+def _cross_node(*, left_key: str, right_key: str, direction: str,
+                title: str, category: str, unit: str, warmup_bars: int) -> NodeDefinition:
+    previous_left, previous_right = f"prev_{left_key}", f"prev_{right_key}"
+    keys = (previous_left, previous_right, left_key, right_key)
+
+    def evaluate(features: Mapping[str, Any], params: Mapping[str, Any]) -> NodeResult:
+        try:
+            prev_left, prev_right, current_left, current_right = (
+                float(features[key]) for key in keys
+            )
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return NodeResult(matched=None, reason_code="INPUT_MISSING",
+                              reason=f"{title}缺少当前/前一根已完成Bar指标", data_quality="missing")
+        import math
+        if not all(math.isfinite(value) for value in (prev_left, prev_right, current_left, current_right)):
+            return NodeResult(matched=None, reason_code="INPUT_INVALID",
+                              reason=f"{title}输入不是有限数值", data_quality="invalid")
+        matched = (prev_left <= prev_right and current_left > current_right
+                   if direction == "cross_up"
+                   else prev_left >= prev_right and current_left < current_right)
+        return NodeResult(
+            value=current_left - current_right, matched=matched,
+            reason_code="CROSS" if matched else "NO_CROSS",
+            reason=f"{title}{'发生上穿' if direction == 'cross_up' else '发生下穿'}"
+                   if matched else f"{title}未形成确认交叉",
+            observed_at=str(features.get("bar_timestamp") or "") or None,
+            timeframe=str(features.get("timeframe") or "") or None,
+            evidence={"previous_left": prev_left, "previous_right": prev_right,
+                      "current_left": current_left, "current_right": current_right,
+                      "direction": direction, "unit": unit},
+        )
+
+    return NodeDefinition(
+        node_id=f"series.{left_key}.{direction}.{right_key}", version=1,
+        title=f"{title}{'金叉/上穿' if direction == 'cross_up' else '死叉/下穿'}",
+        category=category,
+        parameter_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        output_type="boolean", evaluator=evaluate,
+        description="仅比较当前已完成Bar与前一根已完成Bar，不读取未来数据。",
+        required_timeframes=SUPPORTED_TIMEFRAMES, required_features=keys,
+        feature_input_types={key: "number" for key in keys},
+        input_units={key: unit for key in keys}, warmup_bars=warmup_bars,
+        output_unit="boolean", missing_policy="unknown",
+        quality_requirements=("completed_bar", "fresh_feature", "warmup_complete"),
+        pure=True, status="published", tags=(category, "交叉", "时间序列"),
+        formula=f"{previous_left} <=/>= {previous_right} then {left_key} >/< {right_key}",
+    )
+
+
+def _slope_node(*, feature_key: str, direction: str, title: str,
+                category: str, unit: str, warmup_bars: int) -> NodeDefinition:
+    previous_key = f"prev_{feature_key}"
+
+    def evaluate(features: Mapping[str, Any], params: Mapping[str, Any]) -> NodeResult:
+        try:
+            previous, current = float(features[previous_key]), float(features[feature_key])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return NodeResult(matched=None, reason_code="INPUT_MISSING",
+                              reason=f"{title}缺少当前/前一根Bar指标", data_quality="missing")
+        import math
+        if not math.isfinite(previous) or not math.isfinite(current):
+            return NodeResult(matched=None, reason_code="INPUT_INVALID",
+                              reason=f"{title}输入不是有限数值", data_quality="invalid")
+        matched = current > previous if direction == "rising" else current < previous
+        return NodeResult(
+            value=current - previous, matched=matched,
+            reason_code="RISING" if matched and direction == "rising" else
+                        "FALLING" if matched else "NO_SLOPE_MATCH",
+            reason=f"{title}{'上升' if direction == 'rising' else '下降'}"
+                   if matched else f"{title}未满足方向条件",
+            observed_at=str(features.get("bar_timestamp") or "") or None,
+            timeframe=str(features.get("timeframe") or "") or None,
+            evidence={"previous": previous, "current": current, "unit": unit},
+        )
+
+    return NodeDefinition(
+        node_id=f"series.{feature_key}.{direction}", version=1,
+        title=f"{title}{'上升' if direction == 'rising' else '下降'}",
+        category=category,
+        parameter_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        output_type="boolean", evaluator=evaluate,
+        description="比较当前与前一根已完成Bar指标值，不读取未来数据。",
+        required_timeframes=SUPPORTED_TIMEFRAMES,
+        required_features=(previous_key, feature_key),
+        feature_input_types={previous_key: "number", feature_key: "number"},
+        input_units={previous_key: unit, feature_key: unit}, warmup_bars=warmup_bars,
+        output_unit="boolean", missing_policy="unknown",
+        quality_requirements=("completed_bar", "fresh_feature", "warmup_complete"),
+        pure=True, status="published", tags=(category, "斜率", "时间序列"),
+        formula=f"{feature_key} {'>' if direction == 'rising' else '<'} {previous_key}",
+    )
+
+
 def build_builtin_registry() -> NodeRegistry:
     registry = NodeRegistry()
     for feature_key, title, category, unit, threshold, warmup in _NUMERIC_FEATURES:
@@ -148,6 +241,46 @@ def build_builtin_registry() -> NodeRegistry:
     registry.register(_boolean_node("is_suspended", "停牌状态", "bond_lifecycle", False))
     registry.register(_boolean_node("is_redeem_risk", "强赎风险", "bond_lifecycle", True))
     registry.register(_boolean_node("is_redeem_risk", "强赎风险", "bond_lifecycle", False))
+
+    cross_specs = []
+    for prefix, category, asset_title in (
+        ("", "momentum", "可转债"),
+        ("stock_", "stock_technical", "正股"),
+        ("index_", "market_regime", "大盘指数"),
+        ("sector_", "sector_analysis", "行业板块"),
+    ):
+        cross_specs.extend((
+            (prefix + "macd_dif", prefix + "macd_dea", "MACD", category, "price", 34),
+            (prefix + "kdj_k", prefix + "kdj_d", "KDJ", category, "index", 9),
+        ))
+        for left, right, label, node_category, unit, warmup in cross_specs[-2:]:
+            for direction in ("cross_up", "cross_down"):
+                registry.register(_cross_node(
+                    left_key=left, right_key=right, direction=direction,
+                    title=f"{asset_title}{label}", category=node_category,
+                    unit=unit, warmup_bars=warmup,
+                ))
+
+    slope_specs = (
+        ("macd_hist", "MACD柱体", "momentum", "price", 34),
+        ("kdj_j", "KDJ-J", "momentum", "index", 9),
+        ("rsi", "RSI", "momentum", "index", 15),
+        ("volume_ratio", "成交量比", "volume", "ratio", 20),
+    )
+    for prefix, category, asset_title in (
+        ("", "momentum", "可转债"),
+        ("stock_", "stock_technical", "正股"),
+        ("index_", "market_regime", "大盘指数"),
+        ("sector_", "sector_analysis", "行业板块"),
+    ):
+        for key, label, base_category, unit, warmup in slope_specs:
+            node_category = base_category if not prefix else category
+            for direction in ("rising", "falling"):
+                registry.register(_slope_node(
+                    feature_key=prefix + key, direction=direction,
+                    title=f"{asset_title}{label}", category=node_category,
+                    unit=unit, warmup_bars=warmup,
+                ))
     return registry
 
 
