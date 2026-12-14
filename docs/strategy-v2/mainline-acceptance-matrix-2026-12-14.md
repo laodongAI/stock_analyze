@@ -489,3 +489,27 @@ This section records source changes and test definitions only. No tests in this 
 
 
 - CI follow-up for this continuation: push runs #3139 (49237282297), #3140 (49237416258), #3141 (49237529406) and #3143 (49237675120) all ended with failure. For the inspected jobs in #3141, GitHub returned `steps=[]` and `logs_url=null`; no backend/frontend command output is available. The other runs also returned failed jobs without step summaries in the inspected workflow-run payload. These are not pytest failures and not passes. M-14 remains BLOCKED; all newly added tests remain TEST_DEFINED_NOT_RUN.
+
+
+## Continued audit — per-lot diagnostics and market-input validation (2026-12-14)
+
+### M-07 — explain FIFO mismatches by fill lineage
+- Added compare_round_trip_reconstructions to compare immutable report reconstruction against reconstruction from persisted fills and same-run market bars.
+- Closed lots are keyed by trade_id and report entry_fill_id, exit_fill_id, code, quantity and every differing field; open lots are keyed by entry_fill_id. Summary and run/snapshot/timeframe/market-coverage fields are compared separately.
+- The production review endpoint now returns the first 200 field-level differences in its conflict detail rather than a single generic FIFO mismatch string.
+- Added a test covering changed exit fill ID, PnL, and remaining open-lot quantity.
+- Commits: implementation 69bca9098a664146a80ba4567afbec594fd23889; route b02fa5b6323414689c7d89180c734213e9297b00; test b36b441233af67c1f6c5a33aeb7b42d2c256341d.
+- The route already compares report fills, account-ledger fills, decision-evidence fills, orders, and a FIFO reconstruction rebuilt from persisted account fills. Real historical run evidence is still absent. Status: TEST_DEFINED_NOT_RUN / RUNTIME_NOT_DEMONSTRATED.
+
+### M-01 — positive price contract at indicator and adapter boundaries
+- IndicatorService now rejects zero or negative OHLC prices for both bond and aligned stock bars; zero volume remains allowed, preserving the valid zero-current-volume case when the trusted rolling baseline is positive.
+- V1SQLiteMarketDataAdapter now converts and validates every daily/minute OHLCV row before building Bars or computing source revision: numeric, finite, positive OHLC, internally consistent high/low, and non-negative volume.
+- Native Review independently rejects non-positive OHLC prices in immutable decision evidence, even if a forged record marks the Bar complete.
+- Added tests in test_indicator_service.py, test_v1_market_data_adapter.py and test_native_review.py for non-positive bond/stock prices, malformed OHLC range, non-finite daily values and forged review evidence.
+- Commits: IndicatorService 92e6bba0e2af5bdec0368e2c750f9c9b2a012110, tests 6dc54dde6113203a14b3ca19def55da9a97ce329; adapter 568e0aac1869cf54a6671395bfeceaad30c7bfcb, tests 9a723fba8b9c9d94721007b348a09ff42d58845d; Native Review cb6454b416ca7bc5b272d5b2b3e1312e21f2c58, tests c2e6ccc61799b72bf160352f4a37c96212054d14.
+- Status: SOURCE_CHANGED / TEST_DEFINED_NOT_RUN. Full indicator provider and adapter error taxonomy audit remains open.
+
+### CI evidence for this continuation
+- Push runs #3148 (49238442397), #3150 (49238510077), #3152 (49238567187) and #3154 (49238643157) all concluded failure.
+- The returned backend/frontend job payloads have steps=null and logs_url=null; no command was started and no test output exists. Treat these as runner/provisioning failures, not code-test results.
+- No tests in this section are accepted as passing. The local Windows test execution and historical V1/V2 DB-copy migration test remain outstanding.
