@@ -38,7 +38,7 @@ def test_application_factory_registers_existing_api_routes():
 
 def test_asgi_lifespan_owns_worker_start_and_stop_once(monkeypatch):
     calls = []
-    monkeypatch.setattr(state, "start_background_services", lambda: calls.append("start"))
+    monkeypatch.setattr(state, "start_background_services", lambda: (calls.append("start"), True)[1])
     monkeypatch.setattr(state, "stop_background_services", lambda: calls.append("stop"))
     async def exercise():
         async with app.router.lifespan_context(app):
@@ -52,3 +52,17 @@ def test_cli_entrypoint_resolves_canonical_worker_supervisor():
     import main_fastapi
 
     assert main_fastapi.main is state.main
+
+
+def test_asgi_lifespan_does_not_stop_workers_owned_elsewhere(monkeypatch):
+    calls = []
+    monkeypatch.setattr(state, "start_background_services", lambda: False)
+    monkeypatch.setattr(state, "stop_background_services", lambda: calls.append("stop"))
+
+    async def exercise():
+        async with app.router.lifespan_context(app):
+            assert calls == []
+        assert calls == []
+
+    import asyncio
+    asyncio.run(exercise())
