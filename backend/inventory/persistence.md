@@ -173,3 +173,45 @@ The V1 migration workflow reads the legacy `store.db` and writes the V2 `strateg
 
 
 The two schema initialization exceptions identified in the first audit have now been corrected: V2 review parity and external broker evidence DDL both use the shared atomic schema helper. Regression tests cover rollback after a late trigger/index failure and concurrent initialization for both repositories. This removes the previously documented unprotected `executescript` paths without changing their table definitions or WAL settings.
+
+
+
+## 8. P2 transaction-boundary audit and shared application port
+
+The application-wide transaction contract is now owned by
+`backend/application/ports/unit_of_work.py`. The former
+`backend/strategy_v2/application/ports/unit_of_work.py` path is a module-identity
+compatibility alias; it no longer defines a second Protocol. The concrete
+`SQLiteUnitOfWork` remains in `infrastructure/persistence/sqlite/unit_of_work.py`
+and owns one connection to one database file.
+
+Static transaction review of the current Strategy V2 repositories found that
+write methods continue to open their own connections and start local
+`BEGIN IMMEDIATE` transactions. This is intentional for now:
+
+- Paper-account order/fill/ledger operations contain multi-table invariants and
+  idempotency checks that must remain inside their existing local transaction.
+- Backtest-run transitions atomically update the run projection and append its
+  lifecycle event; decision evidence is separately append-only.
+- Suite writes validate immutable version bindings and append audit/snapshot
+  records within the suite repository's transaction.
+- Backtest-job claims serialize worker ownership with `BEGIN IMMEDIATE`.
+- Review, monitor-pool and external-broker evidence repositories retain their
+  own database-local write boundaries.
+- V1 `strategy_run_ledger` and V1 strategy-set storage remain on the legacy
+  `store.db`; they are not transactionally coupled to V2 `strategy_v2.db`.
+
+The audit did not find evidence that these repository operations should be
+combined into one transaction merely because they belong to one user workflow.
+Cross-repository Unit-of-Work injection is therefore deferred until a concrete
+same-database use case is identified and has failure-injection, concurrency,
+idempotency and ledger-balance tests.
+
+Added regression coverage for the shared Protocol's canonical import identity,
+runtime conformance of `SQLiteUnitOfWork`, and rollback of DDL plus data writes
+when a Unit-of-Work scope raises.
+
+**Verification status:** source and tests are committed; the CI run for commit
+`69ed7c4d68f9411940c52d40b8bdb8b6711677bc` is pending. This static audit does
+not substitute for running the tests or capturing schema fingerprints from
+safe copies of both configured databases.
