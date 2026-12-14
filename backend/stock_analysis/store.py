@@ -22,6 +22,53 @@ from infrastructure.persistence.sqlite import v1_database as _v1_database
 from .log import get_logger
 from .performance import timed
 
+from infrastructure.persistence.repositories.v1_universe import (
+    SQLiteV1UniverseRepository,
+)
+
+from infrastructure.persistence.repositories.v1_bond_profiles import (
+    SQLiteV1BondProfileRepository,
+)
+
+from infrastructure.persistence.repositories.v1_market_bars import (
+    MINUTE_RETAIN_DAYS,
+    SQLiteV1MarketBarRepository,
+)
+
+from infrastructure.persistence.repositories.v1_snapshots import (
+    SQLiteV1SnapshotRepository,
+)
+
+from infrastructure.persistence.repositories.v1_market_ticks import (
+    SQLiteV1MarketTickRepository,
+)
+
+from infrastructure.persistence.repositories.v1_fusion_strategies import (
+    SQLiteV1FusionStrategyRepository,
+)
+
+from infrastructure.persistence.repositories.v1_sync_state import (
+    SQLiteV1SyncStateRepository,
+)
+
+from application.services.dynamic_backtest_pools import (
+    DYNAMIC_POOL_FIELDS as _DYNAMIC_POOL_FIELDS,
+    DYNAMIC_POOL_FILTER_KEYS as _DYNAMIC_POOL_FILTER_KEYS,
+    DynamicBacktestPoolService,
+    validate_dynamic_pool_filters,
+)
+from infrastructure.persistence.repositories.v1_dynamic_backtest_pools import (
+    SQLiteV1DynamicBacktestPoolRepository,
+)
+
+from infrastructure.persistence.repositories.v1_backtest_pools import (
+    SQLiteV1BacktestPoolRepository,
+)
+
+from infrastructure.persistence.repositories.v1_bond_queries import (
+    SQLiteV1BondQueryRepository,
+)
+
 # Preserve legacy module attributes while the implementations live in Infrastructure.
 _cache = _local_ttl._cache
 GATE_TIMEOUT = _local_ttl.GATE_TIMEOUT
@@ -176,10 +223,6 @@ def is_calendar_loaded() -> bool:
     return _calendar_loaded
 
 
-from infrastructure.persistence.repositories.v1_universe import (
-    SQLiteV1UniverseRepository,
-)
-
 _universe_repository: SQLiteV1UniverseRepository | None = None
 
 
@@ -221,10 +264,6 @@ def save_universe(comp: pd.DataFrame):
 def load_universe() -> pd.DataFrame:
     return _get_universe_repository().load_universe()
 
-
-from infrastructure.persistence.repositories.v1_bond_profiles import (
-    SQLiteV1BondProfileRepository,
-)
 
 _bond_profile_repository: SQLiteV1BondProfileRepository | None = None
 
@@ -275,11 +314,6 @@ def profile_stats() -> dict:
 def set_industry(stock_code: str, industry: str):
     return _get_universe_repository().set_industry(stock_code, industry)
 
-
-from infrastructure.persistence.repositories.v1_market_bars import (
-    MINUTE_RETAIN_DAYS,
-    SQLiteV1MarketBarRepository,
-)
 
 _market_bar_repository: SQLiteV1MarketBarRepository | None = None
 
@@ -355,10 +389,6 @@ def load_minute(asset: str, code: str, period: str) -> pd.DataFrame:
     return _get_market_bar_repository().load_minute(asset, code, period)
 
 
-from infrastructure.persistence.repositories.v1_snapshots import (
-    SQLiteV1SnapshotRepository,
-)
-
 _snapshot_repository: SQLiteV1SnapshotRepository | None = None
 
 
@@ -426,10 +456,6 @@ def status() -> dict:
 TICK_RETAIN_DAYS = 100
 
 
-from infrastructure.persistence.repositories.v1_market_ticks import (
-    SQLiteV1MarketTickRepository,
-)
-
 _market_tick_repository: SQLiteV1MarketTickRepository | None = None
 
 
@@ -462,10 +488,6 @@ def prune_market_tick(keep_days: int = TICK_RETAIN_DAYS) -> int:
     return _get_market_tick_repository().prune_market_tick(keep_days)
 
 
-from infrastructure.persistence.repositories.v1_fusion_strategies import (
-    SQLiteV1FusionStrategyRepository,
-)
-
 _fusion_strategy_repository: SQLiteV1FusionStrategyRepository | None = None
 
 
@@ -494,10 +516,6 @@ def list_fusion_strategy_versions(limit: int = 500) -> list[dict]:
 def get_fusion_strategy(strategy_id: str, version: int | None = None) -> dict | None:
     return _get_fusion_strategy_repository().get_fusion_strategy(strategy_id, version)
 
-
-from infrastructure.persistence.repositories.v1_sync_state import (
-    SQLiteV1SyncStateRepository,
-)
 
 _sync_state_repository: SQLiteV1SyncStateRepository | None = None
 
@@ -531,16 +549,6 @@ def tick_status() -> dict:
             "tick_retain_days": TICK_RETAIN_DAYS}
 
 
-
-from application.services.dynamic_backtest_pools import (
-    DYNAMIC_POOL_FIELDS as _DYNAMIC_POOL_FIELDS,
-    DYNAMIC_POOL_FILTER_KEYS as _DYNAMIC_POOL_FILTER_KEYS,
-    DynamicBacktestPoolService,
-    validate_dynamic_pool_filters,
-)
-from infrastructure.persistence.repositories.v1_dynamic_backtest_pools import (
-    SQLiteV1DynamicBacktestPoolRepository,
-)
 
 _dynamic_backtest_pool_service: DynamicBacktestPoolService | None = None
 
@@ -576,10 +584,6 @@ def evaluate_dynamic_backtest_universe(
 def capture_dynamic_backtest_universe_pools(snapshot_date: str) -> dict:
     return _get_dynamic_backtest_pool_service().capture_all(snapshot_date)
 
-
-from infrastructure.persistence.repositories.v1_backtest_pools import (
-    SQLiteV1BacktestPoolRepository,
-)
 
 _backtest_pool_repository: SQLiteV1BacktestPoolRepository | None = None
 
@@ -617,10 +621,6 @@ def delete_backtest_universe_pool(pool_id: str) -> bool:
 def list_backtest_universe_codes(status: str = "active") -> dict:
     return _get_backtest_pool_repository().list_backtest_universe_codes(status)
 
-
-from infrastructure.persistence.repositories.v1_bond_queries import (
-    SQLiteV1BondQueryRepository,
-)
 
 _bond_query_repository: SQLiteV1BondQueryRepository | None = None
 
