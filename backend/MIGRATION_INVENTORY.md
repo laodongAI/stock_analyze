@@ -181,3 +181,13 @@ The implementation deliberately leaves worker implementations, business routers 
 ### Verification gate
 
 The new tests and static route inventory have been committed but not executed. The latest Actions attempts continue to fail before runner allocation (`runner_id=0`, `steps=[]`). No claim of pytest, Ruff, frontend build, Windows startup or runtime API/DB parity is made. Do not delete the compatibility facades or legacy root packages until a real run and import-reference audit pass.
+
+
+### Additional P1 transport extraction
+
+- Moved the shared `err()` HTTP response helper to `backend/api/responses.py`; `server.responses` is now a compatibility facade.
+- Moved chart/request helpers (`code_error`, `sig_params`, chart payload/tail helpers and related constants) to `backend/api/v1/helpers.py`; `server.helpers` delegates to the canonical implementation, including legacy private attributes.
+- Updated canonical routers to import API response/request helpers directly. The lifecycle supervisor no longer imports an HTTP response helper.
+- Added compatibility tests for the response and request-helper facades.
+
+The routers still contain some orchestration/business logic and call `stock_analysis` directly. That is intentionally not declared complete: application use-case extraction belongs to the next boundary pass after real tests and API parity validation.
