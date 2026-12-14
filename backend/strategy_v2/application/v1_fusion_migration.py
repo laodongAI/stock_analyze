@@ -6,8 +6,9 @@ an explicit unsupported placeholder, never a fabricated equivalent.
 """
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 import json
-import sqlite3
 from contextlib import closing
 from typing import Any, Mapping
 
@@ -34,7 +35,7 @@ class MigrationManifest:
 
     def __init__(self, database_path: str):
         self.database_path = database_path
-        with closing(sqlite3.connect(database_path)) as db:
+        with closing(connect_sqlite(database_path, row_factory=None)) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS v1_migration_manifest(
                 source_family TEXT NOT NULL,
                 source_id TEXT NOT NULL,
@@ -50,7 +51,7 @@ class MigrationManifest:
             db.commit()
 
     def get(self, family: str, source_id: str, version: int) -> dict[str, Any] | None:
-        with closing(sqlite3.connect(self.database_path)) as db:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
             row = db.execute("""SELECT source_digest,target_json,status,detail_json
                 FROM v1_migration_manifest
                 WHERE source_family=? AND source_id=? AND source_version=?""",
@@ -62,7 +63,7 @@ class MigrationManifest:
 
     def put(self, family: str, source_id: str, version: int, digest: str,
             targets: Mapping[str, Any], status: str, detail: Mapping[str, Any]) -> None:
-        with closing(sqlite3.connect(self.database_path)) as db:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("""SELECT source_digest,target_json FROM v1_migration_manifest
                 WHERE source_family=? AND source_id=? AND source_version=?""",
