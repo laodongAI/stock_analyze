@@ -374,3 +374,18 @@ selection snapshots, market ticks, sync state, legacy fusion strategy
 persistence and bond-universe reads. The V1 and V2 database identities remain
 separate. Repository extraction does not imply that the shared Unit of Work is
 already injected into all V1/V2 write workflows.
+
+
+The same P2-3 slice also extracted append-only V1 market-tick persistence to
+`backend/infrastructure/persistence/repositories/v1_market_ticks.py`.
+The repository owns snapshot append, bounded history reads, retention pruning
+and persisted-data freshness health queries. Legacy `store.py` entry points
+remain as wrappers; the existing `@timed` instrumentation, 100-day retention
+default, SQL table/column layout, code zero-padding and query ordering remain
+at the compatibility boundary. New repository tests cover normalization,
+append/read behavior, freshness metrics and retention pruning.
+
+This extraction does not move the separate `sync_state` row or its
+`tick_status()` projection, and it does not change V1 DDL initialization.
+The market-tick table's existence and additive migration remain owned by the
+V1 database initializer.
