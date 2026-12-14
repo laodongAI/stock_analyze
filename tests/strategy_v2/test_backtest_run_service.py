@@ -6,6 +6,7 @@ import sqlite3
 import pytest
 
 from backend.strategy_v2.application.backtest_run_service import BacktestRunService
+from backend.strategy_v2.api.router import create_strategy_backtest_review
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
@@ -350,3 +351,34 @@ def test_service_persists_actionable_context_build_failure_categories(
         assert "internal diagnostic secret" not in str(diagnostic)
     if must_not_persist:
         assert must_not_persist not in result["run"].get("error_message", "")
+
+
+def test_completed_runtime_report_passes_native_review_end_to_end(tmp_path, monkeypatch):
+    path = str(tmp_path / "strategy-v2-native-review.sqlite")
+    monkeypatch.setenv("STRATEGY_V2_DB_PATH", path)
+    snapshot = _approved_snapshot(path)
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    builder = FakeBuilder(_built(snapshot, "native-review-e2e"))
+    service = BacktestRunService(
+        path, str(tmp_path / "store.db"),
+        preflight=FakePreflight(True), context_builder=builder,
+    )
+    result = service.run(
+        run_id="native-review-e2e", snapshot_id=snapshot["snapshot_id"],
+        code="123001", timeframe="5m", start=start,
+        end=start + timedelta(minutes=5 * 99), account_name="native-review-account",
+        starting_cash=100000, window_type="out_of_sample",
+        out_of_sample_start=start, participation_rate=1, slippage_bps=0, fee_rate=0,
+    )
+    assert result["run"]["status"] == "completed"
+    report = result["report"]
+    assert report["run_id"] == "native-review-e2e"
+    assert report["snapshot_id"] == snapshot["snapshot_id"]
+    assert report["metrics"]["fill_count"] >= 2
+    # Invoke the same production review handler used by the API, not a fake
+    # report fixture or a hand-built FIFO object.
+    reviewed = create_strategy_backtest_review("native-review-e2e")
+    assert reviewed["ok"] is True
+    assert reviewed["review"]["run_id"] == "native-review-e2e"
+    assert reviewed["review"]["snapshot_id"] == snapshot["snapshot_id"]
+    assert reviewed["review"]["evidence_manifest_hash"]
