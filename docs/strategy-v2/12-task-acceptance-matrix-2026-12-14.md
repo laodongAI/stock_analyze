@@ -19,7 +19,7 @@ This ledger separates source implementation from executable acceptance. A commit
 
 | ID | Acceptance target | Current evidence / source map | Status | What remains before acceptance |
 |---|---|---|---|---|
-| T01 | Full backend pytest and frontend typecheck/build with auditable logs | `.github/workflows/ci.yml`; latest run #3396 `49273104019` | BLOCKED_ENVIRONMENT | Restore runner provisioning; require nonzero runner ID, executed steps, logs and test/build summaries. |
+| T01 | Full backend pytest and frontend typecheck/build with auditable logs | `.github/workflows/ci.yml`; latest run #3420 `49274141368` | BLOCKED_ENVIRONMENT | Restore runner provisioning; require nonzero runner ID, executed steps, logs and test/build summaries. |
 | T02 | Same-input V1/V2 review parity with explained per-item differences | `backend/strategy_v2/application/review_parity.py`, `review_parity_service.py`, `tests/strategy_v2/test_review_parity*.py` | SOURCE_COMMITTED / BLOCKED_EVIDENCE | Execute against one real historical run's same market, trade and event inputs; explain every divergence; retain original V1 report. |
 | T03 | Risk pre-review → OOS → backtest/paper run end-to-end using a valid sample | `api/router.py` suite risk-review/approve/snapshot and backtest routes; `backtest_run_service.py` | BLOCKED_EVIDENCE | Need a real valid suite/version and market sample; prove immutable binding, risk evidence, OOS result, run ledger and account reconciliation. |
 | T04 | Unified signal/decision/order-submit/fill/cancel timestamps | Run decision evidence, backtest run events, paper account order/fill/event repositories; `DetailView.vue` and `PaperLiveView.vue` | IN_PROGRESS | Define timestamp semantics and timezone; preserve all distinct event times; add one run timeline and test delayed/partial/cancel paths. |
@@ -51,9 +51,9 @@ This ledger separates source implementation from executable acceptance. A commit
 
 ## Latest CI evidence
 
-Run #3396: https://github.com/laodongAI/stock_analyze/actions/runs/49273104019
+Run #3420: https://github.com/laodongAI/stock_analyze/actions/runs/49274141368
 
-Both jobs (Frontend typecheck/build and Backend tests) completed with failure and returned `steps=null`; job logs are unavailable (`BlobNotFound`). A failed-jobs rerun was also attempted and again completed without step records. No pytest, typecheck, or build command execution is evidenced. This is not a code-test failure and is not a passing result; runner provisioning/log retention remains unresolved. Earlier runs #3376 and #3393 had the same no-step outcome.
+Both jobs (Frontend typecheck/build and Backend tests) completed with failure and returned `steps=null`; job logs are unavailable. A failed-jobs rerun was also attempted and again completed without step records. No pytest, typecheck, or build command execution is evidenced. This is not a code-test failure and is not a passing result; runner provisioning/log retention remains unresolved. Earlier runs #3376, #3393 and #3396 had the same no-step outcome.
 
 ## Acceptance rule
 
