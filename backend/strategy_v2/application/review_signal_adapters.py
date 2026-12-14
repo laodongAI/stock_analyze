@@ -55,8 +55,10 @@ class V2NativeReviewSignalAdapter:
                 not isinstance(binding, Mapping) or not binding.get("asset_id")
                 or not isinstance(binding.get("version"), int)
                 or isinstance(binding.get("version"), bool) or binding["version"] < 1
+                or not isinstance(binding.get("content_hash"), str)
+                or not binding.get("content_hash", "").strip()
             ):
-                raise ReviewSignalAdapterError(f"{kind} 策略版本绑定无效")
+                raise ReviewSignalAdapterError(f"{kind} 策略版本绑定缺少 asset_id/version/content_hash")
         return {
             "adapter_id": self.adapter_id,
             "adapter_version": self.version,
