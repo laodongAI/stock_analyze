@@ -3,7 +3,7 @@
 > Snapshot: 2026-12-14
 > Branch: `main`
 > Inspected commit: `643d0232c1621e2b83350efc33d20c775abb8d69`
-> Status: P0 source-tree inventory started; runtime and full test baselines are not yet verified.
+> Status: P1 API/application source relocation implemented; P2 shared SQLite primitives extracted; runtime, full test and database baselines remain unverified.
 
 ## 1. Executive findings
 
@@ -41,30 +41,34 @@ The built frontend assets are also duplicated under root `server/dist/` and `bac
 
 ## 2. Entrypoints and runtime assembly
 
-Current entrypoints observed:
+Current entrypoints and canonical ownership:
 
-- `main_fastapi.py` inserts the repository's `backend/` directory into `sys.path` and imports `server.state.main`.
-- `backend/server/app.py` creates the FastAPI app, installs middleware, registers routers, serves `backend/server/dist/`, and owns startup/shutdown hooks.
-- `backend/server/state.py` owns process-level singleton state and starts/stops multiple background services and threads.
-- Root `main.py` is a separate CLI research/backtest entrypoint and imports `stock_analysis.*` after inserting `backend/` into `sys.path`. It must remain functional during the migration.
+- `main_fastapi.py` inserts repository `backend/` into `sys.path` and imports `server.state.main`; `server.state` is now a compatibility module alias to `app.worker_supervisor`.
+- `backend/app/main.py` creates the FastAPI app, installs middleware, registers canonical `api.v1` routers, serves `backend/server/dist/`, and defines health/bootstrap/root endpoints.
+- `backend/app/lifespan.py` owns the ASGI lifespan boundary and calls `app.worker_supervisor`.
+- `backend/app/worker_supervisor.py` owns process-level singleton state and the ordered start/stop/rollback of background services.
+- `backend/server/app.py`, `backend/server/state.py`, authentication/helpers/responses and the old router paths are compatibility aliases, not canonical implementations.
+- Root `main.py` remains a separate CLI research/backtest entrypoint and imports `stock_analysis.*` after inserting `backend/` into `sys.path`. It must remain functional during the migration.
 
-The first application refactor must preserve:
+The application refactor must preserve:
 - The single-process constraint and singleton ownership.
 - Startup order, idempotency, partial-start rollback and shutdown behavior.
 - All existing HTTP routes, authentication behavior, response shapes and static asset URLs.
 - Existing runtime data locations under repository-root `data_cache/` and `results/`.
 
-The current app uses FastAPI `@app.on_event("startup"/"shutdown")`; moving to an application lifespan context must preserve equivalent semantics and be covered by lifecycle tests.
+FastAPI now uses an ASGI lifespan context rather than the old startup/shutdown event registration. Its parity tests are committed but still await execution on a real runner.
 
 ## 3. Persistence and external infrastructure
 
-Observed persistence configuration:
+Observed persistence configuration and current source state:
 
-- Legacy application storage is centered on `stock_analysis.store` and the root runtime cache directory `data_cache/`.
-- The V2 strategy API currently constructs SQLite repositories using `STRATEGY_V2_DB_PATH`, defaulting to `data_cache/strategy_v2.db`.
+- Legacy application storage is centered on `stock_analysis.store` and repository-root `data_cache/store.db`. Its thread-local connection now uses the shared SQLite connection factory while preserving the 30-second timeout, 30-second busy timeout, tuple rows and WAL initialization.
+- The V2 strategy store remains a distinct `STRATEGY_V2_DB_PATH` database, defaulting to the working-directory-relative `data_cache/strategy_v2.db`. Ten V2 repositories and six V1 read-only adapters now use the shared connection factory with their previous per-caller connection settings.
+- The shared atomic DDL transaction helper now lives under `backend/infrastructure/persistence/sqlite/transactions.py`; the old V2 path is a compatibility alias.
+- V1 migration manifest/history/research storage and native migration audit reads also use the shared factory, but their concrete persistence code still sits in application modules and must be moved behind explicit ports/adapters.
 - Test fixtures deliberately redirect the legacy store and source-guard state to a temporary directory before importing trading modules.
 
-Before unifying persistence, inventory every SQLite database path, connection factory, schema initializer, migration, transaction boundary, WAL/checkpoint owner and repository. Do not merge the legacy `store.db` and V2 `strategy_v2.db` schemas or change database identity as a side effect of moving Python modules.
+Remaining P2 inventory: capture real `sqlite_master`, PRAGMA metadata, schema fingerprints and critical-table row counts from safe copies of both DB files; map every schema initializer and transaction scope; verify path selection from both repository-root and alternate working directories. Do not merge the legacy `store.db` and V2 `strategy_v2.db` schemas or change database identity as a side effect of moving Python modules.
 
 ## 4. Existing test and CI baseline
 
@@ -135,7 +139,7 @@ The 11 differing root/backend Python pairs were compared line-by-line:
 This comparison supports treating the backend copies as the current canonical runtime implementation, while retaining root packages only as temporary compatibility/source-history material until references are proven absent. It does not by itself prove that deleting root packages is safe: CLI scripts, developer tools, external launchers and imports outside the inspected package tree still need checking.
 
 
-## 9. P1 application-composition extraction (in progress, unverified)
+## 9. P1 initial application-composition extraction (historical first slice)
 
 Committed on `main` after the inventory snapshot:
 
@@ -148,7 +152,7 @@ Committed on `main` after the inventory snapshot:
 - Changed `server.state.main()` to retain the process singleton lock while delegating service startup/shutdown to the ASGI lifespan.
 - Added `tests/test_app_composition.py` for import compatibility, path invariants and representative route registration.
 
-The implementation deliberately leaves worker implementations, business routers and the `stock_analysis` package in place. It is a boundary extraction, not a completed API/domain/infrastructure migration.
+The implementation deliberately left worker implementations, business routers and the `stock_analysis` package in place. It was the first boundary extraction; subsequent sections below record the later API transport and worker-supervisor moves.
 
 **Verification status:** the CI run triggered by this change (`49297602434`, commit `0c3791367c66abbd81c6b3188d53650187c9879a`) again failed before any job step ran: both Ubuntu jobs report `runner_id=0` and `steps=[]`. No Python tests or frontend build results are available. Treat the new composition code as committed but unverified. The next gate is to obtain an actual runner/local execution and fix any failures before extending the migration.
 
