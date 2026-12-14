@@ -94,8 +94,8 @@ class V1SQLiteMarketDataAdapter:
     def load(self, *, asset: str, code: str, timeframe: str,
              as_of: datetime, start: datetime | None = None,
              limit: int = 5000) -> LoadedMarketBars:
-        if asset not in {"bond", "stock"} or not code:
-            raise ValueError("asset must be bond/stock and code is required")
+        if asset not in {"bond", "stock", "index", "sector"} or not code:
+            raise ValueError("asset must be bond/stock/index/sector and code is required")
         as_of_local = self._aware(as_of)
         start_local = self._aware(start) if start is not None else None
         limit = max(1, min(int(limit), 20000))
