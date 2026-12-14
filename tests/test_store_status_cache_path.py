@@ -3,10 +3,11 @@ from __future__ import annotations
 import threading
 
 from stock_analysis import store
+from infrastructure.persistence.sqlite import v1_database
 
 
 def test_store_status_cache_and_repository_follow_database_path(monkeypatch, tmp_path):
-    monkeypatch.setattr(store, "_local", threading.local())
+    local = threading.local()\n    monkeypatch.setattr(v1_database, "_local", local)\n    monkeypatch.setattr(store, "_local", local)
     monkeypatch.setattr(store, "_store_status_repository", None)
     monkeypatch.setattr(store, "_store_status_repository_path", None)
     monkeypatch.setattr(store, "_status_cache", None)
