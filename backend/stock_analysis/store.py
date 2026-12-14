@@ -5,14 +5,11 @@
   - 分钟线：交易时段实时抓取并逐日沉淀（数据源只给约4~5天，靠本地累积深度）；
   - 非交易时段分钟线也直接读本地，不再重复抓历史。
 """
-import io
 import json
-import math
 import os
 import sqlite3
 import threading
 import time
-import uuid
 from datetime import date, datetime, time as dtime, timedelta
 
 import pandas as pd
@@ -25,7 +22,6 @@ from .performance import timed
 from infrastructure.persistence.repositories.v1_universe import (
     SQLiteV1UniverseRepository,
 )
-
 from infrastructure.persistence.repositories.v1_bond_profiles import (
     SQLiteV1BondProfileRepository,
 )
@@ -50,7 +46,6 @@ from infrastructure.persistence.repositories.v1_fusion_strategies import (
 from infrastructure.persistence.repositories.v1_sync_state import (
     SQLiteV1SyncStateRepository,
 )
-
 from application.services.dynamic_backtest_pools import (
     DYNAMIC_POOL_FIELDS as _DYNAMIC_POOL_FIELDS,
     DYNAMIC_POOL_FILTER_KEYS as _DYNAMIC_POOL_FILTER_KEYS,
