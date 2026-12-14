@@ -133,6 +133,26 @@ class SQLiteV1MarketBarRepository:
         return frame
 
 
+    def load_daily_history_for_codes(
+        self, asset: str, codes: list[str], after_date: str,
+    ) -> pd.DataFrame:
+        """Load forward daily bars for a bounded set of symbols in one query."""
+        normalized = sorted({str(code) for code in codes if str(code)})
+        if not normalized:
+            return pd.DataFrame(columns=["code", "date", "close", "high", "low"])
+        placeholders = ",".join("?" for _ in normalized)
+        sql = (
+            "SELECT code,date,close,high,low FROM daily_bar "
+            f"WHERE asset=? AND code IN ({placeholders}) AND date>? "
+            "ORDER BY code,date"
+        )
+        return pd.read_sql_query(
+            sql, self._connection_factory(),
+            params=(asset, *normalized, after_date),
+        )
+
+
+
     def prune_minute_bars(self) -> dict:
         """Keep the latest configured number of stored trading dates per minute period."""
         result = {}
