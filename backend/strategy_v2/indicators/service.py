@@ -18,7 +18,7 @@ from domains.market.indicator_math import (
 
 from .contracts import Bar, IndicatorRequest, IndicatorSnapshot, IndicatorValue
 
-IMPLEMENTATION_VERSION = "v2-indicators-1"
+IMPLEMENTATION_VERSION = "v2-indicators-2"
 
 
 @dataclass(frozen=True, slots=True)
