@@ -33,5 +33,6 @@ The existing `strategy_v2` package currently provides versioned strategy nodes/f
 - [Persistence inventory](inventory/persistence.md) — current SQLite/MongoDB/Redis ownership and table groups.
 - `scripts/audit_backend_imports.py` — static AST import graph and transitional dependency report.
 - `scripts/audit_backend_persistence.py` — read-only live SQLite schema inventory.
+- `backend/infrastructure/persistence/sqlite/` — shared connection factory and atomic schema transaction primitives; V1/V2 repositories retain explicit per-store connection and transaction policies.
 - [Worker inventory](inventory/workers.md) — background workers, shutdown ownership and known lifecycle risks.
 - [Migration inventory](MIGRATION_INVENTORY.md) — phased status and acceptance gates.
