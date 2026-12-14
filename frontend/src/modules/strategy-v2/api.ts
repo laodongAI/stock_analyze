@@ -417,6 +417,36 @@ export interface BacktestReportRecord {
   data_provenance: Record<string, unknown>;
 }
 
+export interface StrategyNativeReviewRecord {
+  report_id: string;
+  run_id: string;
+  snapshot_id: string;
+  strategy_version_refs: Record<string, Record<string, unknown>>;
+  metric_definitions: Array<Record<string, unknown>>;
+  findings: Array<Record<string, any>>;
+  generated_at: string;
+  source: "automatic" | "manual" | "legacy_import";
+  metadata_json: string;
+  report_hash: string;
+  created_at: string;
+}
+
+export async function createStrategyBacktestReview(runId: string): Promise<StrategyNativeReviewRecord> {
+  const response = await apiPost<{ ok: boolean; review: StrategyNativeReviewRecord }>(
+    `/api/v2/strategy/backtests/runs/${encodeURIComponent(runId)}/review`, {},
+  );
+  if (!response.ok) throw new Error("V2 原生复盘生成失败");
+  return response.review;
+}
+
+export async function fetchStrategyBacktestReview(runId: string): Promise<StrategyNativeReviewRecord> {
+  const response = await apiGet<{ ok: boolean; review: StrategyNativeReviewRecord }>(
+    `/api/v2/strategy/backtests/runs/${encodeURIComponent(runId)}/review`,
+  );
+  if (!response.ok) throw new Error("V2 原生复盘读取失败");
+  return response.review;
+}
+
 export async function fetchStrategyBacktestRun(runId: string): Promise<BacktestRunRecord> {
   const response = await apiGet<{ ok: boolean; run: BacktestRunRecord }>(
     `/api/v2/strategy/backtests/runs/${encodeURIComponent(runId)}`,
