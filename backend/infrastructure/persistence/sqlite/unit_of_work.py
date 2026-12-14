@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 from os import PathLike
-from typing import Literal
+from typing import Callable, Literal
 
 from .connection import connect_sqlite
 
@@ -90,7 +90,7 @@ class SQLiteBorrowedConnectionUnitOfWork:
 
     def __init__(
         self,
-        connection_factory,
+        connection_factory: Callable[[], sqlite3.Connection],
         *,
         begin_mode: BeginMode = "IMMEDIATE",
     ) -> None:
@@ -147,4 +147,4 @@ class SQLiteBorrowedConnectionUnitOfWork:
         return False
 
 
-__all__ = ["BeginMode", "SQLiteUnitOfWork", "SQLiteBorrowedConnectionUnitOfWork"]
+__all__ = [\n    "BeginMode", "SQLiteUnitOfWork", "SQLiteBorrowedConnectionUnitOfWork",\n]
