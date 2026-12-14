@@ -34,7 +34,7 @@ Both paths are asserted by regression tests after module relocation. Do not move
 
 - `stock_analysis.data` remains a transitional compatibility facade with residual responsibilities: AkShare daily/index fetches and fallback, historical stock-Kline page orchestration, daily-bar incremental synchronization, bulk stock-daily synchronization and legacy cache-file access. EastMoney wire protocol, minute accumulation orchestration, stock-minute fallback, bar schedule/aggregation and OHLC normalization have canonical modules. Move the remaining use cases behind Application services and persistence/provider ports; keep the facade signatures during migration.
 - `stock_analysis.bonds` still mixes bond-universe operations, quote aggregation, sector/industry mapping and market-data orchestration. It needs a responsibility map before extraction.
-- `stock_analysis.store` remains the legacy SQLite persistence adapter and L1 cache owner. It uses the shared SQLite factory and Redis infrastructure adapter, but the L1 TTL cache and persistence responsibilities still need separate ports/adapters.
+- `stock_analysis.store` is now a compatibility facade over Infrastructure-owned L1 TTL cache, V1 SQLite connection/schema lifecycle, and extracted V1 market-bar, bond-profile, market-tick, snapshot, universe, sync-state, fusion-strategy and static backtest-pool repositories. Remaining dynamic-pool use cases, bond coverage queries, calendar state and schema lifecycle still need explicit ownership boundaries.
 - `stock_analysis.performance` and `stock_analysis.log` remain transitional observability dependencies.
 - AkShare remains a provider dependency for legacy daily/index fetches, Sina daily fallback and the private code-map compatibility patch. Move those calls behind provider adapters while preserving lazy patching, retry/source-guard behavior and existing adjustment/volume units.
 
@@ -186,3 +186,17 @@ specific raw parsing remains inside each provider adapter.
 Static source review at HEAD `61f78a9d274cd9b5ab09952d5d9b080290272258` confirms the EastMoney adapter and three-provider registry are present. The remaining daily/index and historical stock-Kline synchronization functions are still in `stock_analysis.data`; P2-2 is therefore in progress, not complete.
 
 The latest GitHub Actions run (`49323125744`) completed with both backend and frontend jobs failing before runner allocation (no steps executed). No test, typecheck or build success is claimed.
+
+
+## P2-3 persistence facade status
+
+The legacy L1 TTL implementation has moved to
+`infrastructure.cache.local_ttl`; `stock_analysis.store` preserves its old
+module attributes as aliases. Dedicated V1 repositories now own market bars
+(including retention pruning), bond profiles/history/events, market ticks,
+snapshots/selection snapshots, universe/fetch markers, sync-state documents,
+fusion-strategy versions and static backtest pools. These are incremental
+extractions, not completion of the V1 persistence migration. Dynamic-pool
+evaluation/capture, bond coverage queries, trading-calendar state and schema
+initialization remain to be separated or explicitly retained as infrastructure
+lifecycle responsibilities.
