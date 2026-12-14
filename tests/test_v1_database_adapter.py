@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import multiprocessing
 import threading
 
 from infrastructure.persistence.sqlite import v1_database
@@ -109,3 +110,60 @@ def test_v1_database_closes_connection_when_base_schema_initialization_fails(
     else:
         raise AssertionError("failed bootstrap connection must be closed")
     assert not hasattr(local, "conn")
+
+
+
+def _v1_bootstrap_process(database_path, barrier, result_queue):
+    connection = None
+    try:
+        from infrastructure.persistence.sqlite import v1_database as child_database
+        barrier.wait(timeout=15)
+        connection = child_database.get_connection(database_path)
+        result_queue.put(
+            connection.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='daily_bar'"
+            ).fetchone()[0]
+        )
+    except Exception as exc:
+        result_queue.put(f"ERROR:{type(exc).__name__}:{exc}")
+    finally:
+        if connection is not None:
+            connection.close()
+            if hasattr(child_database._local, "conn"):
+                del child_database._local.conn
+
+
+def test_v1_database_multiprocess_cold_initialization_serializes_schema(tmp_path):
+    context = multiprocessing.get_context("spawn")
+    database = str(tmp_path / "multiprocess-store.db")
+    workers = 4
+    barrier = context.Barrier(workers)
+    results = context.Queue()
+    processes = [
+        context.Process(
+            target=_v1_bootstrap_process,
+            args=(database, barrier, results),
+        )
+        for _ in range(workers)
+    ]
+    for process in processes:
+        process.start()
+    observed = [results.get(timeout=45) for _ in processes]
+    for process in processes:
+        process.join(timeout=15)
+
+    assert all(not process.is_alive() for process in processes)
+    assert all(process.exitcode == 0 for process in processes)
+    assert observed == [1] * workers
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='daily_bar'"
+        ).fetchone()[0] == 1
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(minute_bar)")
+        }
+        assert {"volume_source", "volume_unit", "volume_mode", "volume_period"} <= columns
+    finally:
+        connection.close()
