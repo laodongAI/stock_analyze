@@ -51,7 +51,8 @@ def rebuild_round_trips(
             not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0
         ):
             raise TradeReconstructionError("execution_sequence must be a non-negative integer")
-        return stamp.astimezone(timezone.utc), sequence, str(item.get("fill_id", ""))
+        return (stamp.astimezone(timezone.utc), str(item.get("symbol") or ""),
+                sequence if sequence is not None else -1, str(item.get("fill_id", ""))
 
     # A UUID/fill_id lexical order is not proof of actual execution order. When
     # multiple fills for one symbol share a timestamp, require a persisted
