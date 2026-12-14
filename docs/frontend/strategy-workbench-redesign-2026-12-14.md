@@ -222,3 +222,11 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 ### CI runner allocation remains a hard blocker
 - Run #3230 (`49245178551`) for `e326891472759dae031a8f30335e692468232259` again failed before execution. Backend and frontend jobs both report `runner_id=0`, empty runner name and zero steps.
 - This is runner allocation/provisioning failure, not a failing test suite. No pytest, typecheck or build ran.
+
+
+### Replay integrity hardening and indicator warm-up
+- The replay endpoint now independently checks each selected evidence record and payload against the requested run ID, run snapshot, symbol, timeframe, closed-bar flag, as_of/bar_timestamp and the embedded market-bar timestamp/timeframe. The SQLite repository verifies each payload hash before returning the evidence.
+- It now includes up to 26 preceding same-run bars as an indicator warm-up window while keeping the requested trade holding interval as the visible focus. The response records `warmup_bar_count` in provenance. This avoids restarting MACD/MA/KDJ/RSI calculations at the entry fill and misrepresenting the initial indicator state.
+- The replay tests now assert warm-up inclusion and that every indicator array aligns with the returned bar sequence.
+- Commits: same-run warm-up `1d51b3e3f815a2f3dd53200f4536855e376d8094`; warm-up test fixture `e10d4b20f2a09343c638d3415b759182971ce8f0`; aligned array assertion `d45d03eaaafb89d8abb5e250f58437b823acbe3c`; run/snapshot/closed-bar identity checks `65da6fd41de318290abbc6e3a2ffe84900235ef0`; identity test fixture `3cb6a47026628c0a4349ee5bf5103a1d212c55c0`.
+- These checks are source-reviewed but remain TEST_NOT_RUN pending runner recovery.
