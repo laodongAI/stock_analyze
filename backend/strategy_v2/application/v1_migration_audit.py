@@ -222,7 +222,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
         "database_present": os.path.exists(native_db_path),
         "asset_count": 0, "version_count": 0, "by_strategy_type": {},
         "suite_count": 0, "suite_version_count": 0,
-        "research_snapshot_count": 0, "manifest_count": 0,
+        "research_snapshot_count": 0, "research_definition_count": 0, "research_by_kind": {}, "manifest_count": 0,
         "manifest_by_family_status": {},
     }
     if native_target["database_present"]:
@@ -241,6 +241,13 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
                 native_target["suite_count"] = _table_count(native_conn, native_tables, "strategy_suites")
                 native_target["suite_version_count"] = _table_count(native_conn, native_tables, "strategy_suite_versions")
                 native_target["research_snapshot_count"] = _table_count(native_conn, native_tables, "suite_research_snapshots")
+            if "v1_research_definitions" in native_tables:
+                native_target["research_definition_count"] = _table_count(native_conn, native_tables, "v1_research_definitions")
+                native_target["research_by_kind"] = {
+                    str(row[0]): int(row[1]) for row in native_conn.execute(
+                        "SELECT research_kind,COUNT(*) FROM v1_research_definitions GROUP BY research_kind"
+                    ).fetchall()
+                }
             if "v1_migration_manifest" in native_tables:
                 native_target["manifest_count"] = _table_count(native_conn, native_tables, "v1_migration_manifest")
                 native_target["manifest_by_family_status"] = {
@@ -288,7 +295,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
                 "record_count": len(research), "trade_count": sum(x["kind"] == "trade" for x in research),
                 "event_count": sum(x["kind"] == "event" for x in research),
                 "records": research,
-                "migration_status": "trade_and_event_research_not_imported",
+                "migration_status": "native research-only catalog importer implemented; parity pending",
             },
             "history_and_references": history,
             "v2_selection_tables_not_v1_sources": v2_selection_tables,
