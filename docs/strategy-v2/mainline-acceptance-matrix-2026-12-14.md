@@ -265,3 +265,8 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 - Added partial BUY fill then cancel/expire tests proving only the remaining reservation is released, the 40-unit partial fill/position remains, account cash reconciles, and repeated same-intent cancellation does not release funds twice.
 - Commits: race fix `341bbcab32988a01b9c6dd1a88f2b56a76e9ee15`; race test `52862d3b200a019e901c2f78d51c90d6806c9c32`; partial BUY reservation tests `68187fc9db9c5cc80a83e93e81d1bca0e5d1432d`.
 - These tests remain TEST_DEFINED_NOT_RUN. Process-kill recovery and multi-process stress remain outstanding.
+
+### CI evidence after M-03 supplemental commits
+
+- Latest main head: `fcc2a1f22b91c876acef0b54e7ca99da6001aa11`.
+- Actions run #2978 ([run](https://github.com/laodongAI/stock_analyze/actions/runs/49219639694)) again failed before runner allocation. Backend and frontend jobs both show `runner_id=0`, empty `runner_name`, and `steps=[]`. No pytest, typecheck or build command executed. M-14 remains BLOCKED.
