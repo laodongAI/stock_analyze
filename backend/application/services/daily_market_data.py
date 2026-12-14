@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Callable
 from typing import Any
+
+from application.ports.daily_history_cache import DailyHistoryCache
 
 import pandas as pd
 
@@ -14,7 +15,7 @@ class DailyMarketDataService:
 
     def __init__(
         self,
-        cache_dir: str,
+        cache: DailyHistoryCache,
         eastmoney_daily: Callable[[str, str, str], pd.DataFrame],
         sina_daily: Callable[[str], pd.DataFrame],
         index_daily: Callable[[], pd.DataFrame],
@@ -27,7 +28,7 @@ class DailyMarketDataService:
         sina_source: str,
         logger: logging.Logger | None = None,
     ):
-        self.cache_dir = cache_dir
+        self.cache = cache
         self.eastmoney_daily = eastmoney_daily
         self.sina_daily = sina_daily
         self.index_daily = index_daily
@@ -42,9 +43,10 @@ class DailyMarketDataService:
 
     def fetch_daily(self, symbol: str, start: str, end: str,
                     use_cache: bool = True) -> pd.DataFrame:
-        path = os.path.join(self.cache_dir, f"daily_{symbol}_{start}_{end}.csv")
-        if use_cache and os.path.exists(path):
-            return pd.read_csv(path, parse_dates=["date"])
+        if use_cache:
+            cached = self.cache.load("daily", symbol, start, end)
+            if cached is not None:
+                return cached
         try:
             raw = self.retry_call(
                 lambda: self.eastmoney_daily(symbol, start, end),
@@ -57,7 +59,7 @@ class DailyMarketDataService:
                 & (pd.to_datetime(raw["date"]) <= pd.Timestamp(end))
             ]
         frame = self.normalizer(raw, "date")
-        frame.to_csv(path, index=False)
+        self.cache.save("daily", frame, symbol, start, end)
         return frame
 
     def stock_daily_sina(self, symbol: str) -> pd.DataFrame:
@@ -86,18 +88,17 @@ class DailyMarketDataService:
 
     def fetch_index_daily(self, start: str, end: str,
                           use_cache: bool = True) -> pd.DataFrame:
-        path = os.path.join(
-            self.cache_dir, f"index_sh000001_{start}_{end}.csv"
-        )
-        if use_cache and os.path.exists(path):
-            return pd.read_csv(path, parse_dates=["date"])
+        if use_cache:
+            cached = self.cache.load("index_sh000001", start, end)
+            if cached is not None:
+                return cached
         raw = self.retry_call(self.index_daily)
         frame = self.normalizer(raw, "date")
         frame = frame[
             (frame["date"] >= pd.to_datetime(start))
             & (frame["date"] <= pd.to_datetime(end))
         ].reset_index(drop=True)
-        frame.to_csv(path, index=False)
+        self.cache.save("index_sh000001", frame, start, end)
         return frame
 
 
