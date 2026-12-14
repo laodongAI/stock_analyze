@@ -5,14 +5,13 @@ import {
   approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot, fetchBacktestDataPreflight,
   enqueueStrategyBacktest, fetchStrategyBacktestJob, fetchStrategyBacktestJobEvents,
   fetchStrategyBacktestRun, fetchStrategyBacktestReport, fetchStrategyBacktestRunEvents,
-  createStrategyBacktestReview, fetchStrategyBacktestReview,
   createStrategyVersion, fetchStrategyAssets, fetchStrategyDependencyGraph, fetchStrategyVersionDiff,
   fetchStrategyFeatures, fetchStrategyNodes, fetchStrategySuites, fetchStrategyVersions,
   reviewStrategySuite, validateStrategyExpression,
-  type StrategyNativeReviewRecord,
 } from "@/modules/strategy-v2/api";
 import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy-v2/types";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
+import StrategyNativeReviewPanel from "@/modules/strategy-v2/components/StrategyNativeReviewPanel.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
 import type { BacktestDataPreflight, BacktestJobRecord, BacktestRunStartResponse, StrategyAssetSummary, StrategyDependencyGraph, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionDiff, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
@@ -81,25 +80,6 @@ const backtestLookupRunId = ref("");
 const backtestLookupLoading = ref(false);
 const backtestRunEvents = ref<Array<Record<string, unknown>>>([]);
 const reviewRunId = ref("");
-const nativeReview = ref<StrategyNativeReviewRecord | null>(null);
-const nativeReviewLoading = ref(false);
-const nativeReviewGenerating = ref(false);
-const nativeReviewError = ref("");
-const nativeReviewMetadata = computed<Record<string, any>>(() => {
-  const raw = nativeReview.value?.metadata_json;
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-});
-const nativeReviewTrades = computed(() => Array.isArray(nativeReviewMetadata.value.closed_trade_lots)
-  ? nativeReviewMetadata.value.closed_trade_lots : []);
-const nativeReviewOpenLots = computed(() => Array.isArray(nativeReviewMetadata.value.open_lots)
-  ? nativeReviewMetadata.value.open_lots : []);
-
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
   { key: "nodes", label: "节点库", description: "管理可复用、可版本化的策略逻辑节点。" },
@@ -119,55 +99,11 @@ const kinds: Array<{ value: StrategyKind; label: string }> = [
 const operators = computed(() => OPERATOR_CATALOG);
 const activeDescription = computed(() => tabs.find((tab) => tab.key === activeTab.value)?.description ?? "");
 
-async function loadNativeReview(): Promise<void> {
-  const runId = reviewRunId.value.trim();
-  if (!runId) {
-    ElMessage.warning("请输入回测运行 ID");
-    return;
-  }
-  nativeReviewLoading.value = true;
-  nativeReviewError.value = "";
-  nativeReview.value = null;
-  try {
-    nativeReview.value = await fetchStrategyBacktestReview(runId);
-  } catch (error) {
-    nativeReviewError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    nativeReviewLoading.value = false;
-  }
-}
-
-async function generateNativeReview(): Promise<void> {
-  const runId = reviewRunId.value.trim();
-  if (!runId) {
-    ElMessage.warning("请输入回测运行 ID");
-    return;
-  }
-  nativeReviewGenerating.value = true;
-  nativeReviewError.value = "";
-  try {
-    nativeReview.value = await createStrategyBacktestReview(runId);
-    ElMessage.success("V2 原生复盘报告已生成并持久化");
-  } catch (error) {
-    nativeReviewError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    nativeReviewGenerating.value = false;
-  }
-}
-
 function openNativeReviewForCurrentRun(): void {
   const runId = backtestRunResult.value?.run?.run_id || backtestLookupRunId.value.trim();
   if (!runId) return;
   reviewRunId.value = runId;
-  nativeReview.value = null;
-  nativeReviewError.value = "";
   activeTab.value = "reviews";
-  void loadNativeReview();
-}
-
-function reviewPercent(value: unknown): string {
-  const number = Number(value);
-  return Number.isFinite(number) ? `${(number * 100).toFixed(2)}%` : "—";
 }
 
 async function loadSuites(): Promise<void> {
@@ -963,12 +899,15 @@ watch(selectedSuiteId, () => {
                 <el-table-column prop="created_at" label="事件时间" min-width="180" />
                 <el-table-column prop="event_type" label="生命周期事件" min-width="160" />
               </el-table>
+              <el-button v-if="backtestRunResult.run.report_id" type="primary" plain @click="openNativeReviewForCurrentRun">
+                生成 / 查看逐笔复盘
+              </el-button>
             </template>
           </section>
         </section>
       </template>
       <template v-else>
-        <el-empty description="自动报告与人工结论共同形成可追溯的策略优化任务，正在建设中。" />
+        <StrategyNativeReviewPanel :initial-run-id="reviewRunId" :key="reviewRunId || 'manual-review-entry'" />
       </template>
     </section>
   </main>
