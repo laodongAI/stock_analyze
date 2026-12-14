@@ -57,6 +57,7 @@ def test_eastmoney_quote_adapter_normalizes_stock_bond_and_index_fields(monkeypa
     raw = eastmoney.quotes(["sh600000", "sz123001"])
     assert calls[0][0] == "/api/qt/ulist.np/get"
     assert calls[0][1]["secids"] == "1.600000,0.123001"
+    assert "f13" in calls[0][1]["fields"].split(",")
     assert raw["sh600000"]["prev_close"] == 10.3
     assert raw["sz123001"]["volume"] == 200
 
