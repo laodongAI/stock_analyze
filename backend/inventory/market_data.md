@@ -1,0 +1,44 @@
+# Market-data and cache ownership inventory
+
+## Canonical ownership moved in this slice
+
+| Legacy import path | Canonical module | Responsibility |
+|---|---|---|
+| `stock_analysis.indicators` | `domains.market.indicators` | MACD, KDJ, RSI and ATR calculation functions |
+| `stock_analysis.indicator_cache` | `infrastructure.cache.indicator_cache` | Bounded, content-addressed in-process indicator-result cache |
+| `stock_analysis.cache` | `infrastructure.cache.redis_cache` | Optional Redis L2 cache, HMAC-protected serialization and cooldown/fallback |
+| `stock_analysis.http` | `infrastructure.market_data.http_client` | Shared requests session, connection pool, host serialization and redacted diagnostics |
+| `stock_analysis.source_guard` | `infrastructure.market_data.source_guard` | Per-source circuit breaker, priority token bucket, recovery ramp and persisted state |
+| `stock_analysis.sina_source` | `infrastructure.market_data.providers.sina` | Sina K-line, snapshot and normalized quote adapter |
+| `stock_analysis.tencent_source` | `infrastructure.market_data.providers.tencent` | Tencent K-line, snapshot and normalized quote adapter |
+
+Legacy paths are module-identity-preserving aliases. Existing consumers, tests, monkeypatches and external scripts can continue importing the old names during the transition.
+
+## Provider contract and registry
+
+- `backend/application/ports/market_data.py` defines the shared `MarketDataProvider` protocol.
+- `backend/infrastructure/market_data/providers/registry.py` registers Sina and Tencent under stable provider names.
+- The V1 `stock_analysis.data` and `stock_analysis.bonds` orchestration modules now resolve Sina/Tencent through the registry rather than importing concrete provider modules independently.
+- Provider-specific response parsing, symbol conventions, volume-unit conversions and source-guard policies remain inside each provider adapter. Those are not duplicate implementations: they encode different upstream protocols.
+- EastMoney remains the primary provider implemented by the existing `stock_analysis.data` adapter. It has not yet been extracted into a first-class provider adapter; the next market-data slice should define and migrate that boundary before changing fallback order.
+
+## Runtime path preservation
+
+- Redis HMAC key: repository-root `data_cache/cache_mac.key`.
+- Source circuit-breaker state: repository-root `data_cache/source_guard.json`.
+
+Both paths are asserted by regression tests after module relocation. Do not move these files, rotate the key, or reset circuit-breaker state as a side effect of package migration.
+
+## Remaining ownership boundaries
+
+- `stock_analysis.data` remains a large legacy orchestration module: EastMoney request/retry behavior, source fallback, minute-bar accumulation, trading-session grid logic and stock K-line synchronization. Do not move the whole module into Infrastructure; split transport adapters, application orchestration and market-domain time/bar policies separately.
+- `stock_analysis.bonds` still mixes bond-universe operations, quote aggregation, sector/industry mapping and market-data orchestration. It needs a responsibility map before extraction.
+- `stock_analysis.store` remains the legacy SQLite persistence adapter and L1 cache owner. It uses the shared SQLite factory and Redis infrastructure adapter, but the L1 TTL cache and persistence responsibilities still need separate ports/adapters.
+- `stock_analysis.performance` and `stock_analysis.log` remain transitional observability dependencies.
+- AkShare remains a provider dependency used by legacy EastMoney and Sina paths. Its private API patching and compatibility behavior must be preserved during the EastMoney provider extraction.
+
+## Compatibility and verification gates
+
+New tests cover module identity for indicator functions/cache, Redis cache, HTTP transport, source guard and both quote providers; provider Protocol conformance; and the two persisted runtime paths.
+
+These tests are committed but have not executed because GitHub Actions jobs are still failing before runner allocation. No runtime/provider-parity success is claimed.
