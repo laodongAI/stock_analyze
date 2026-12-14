@@ -434,3 +434,25 @@ def test_native_review_rejects_mfe_mae_values_not_recomputed_from_real_ohlc():
             evidence_records=_evidence(), trade_reconstruction=trades,
             events=[], run_id="run-1", snapshot_id="snapshot-1",
         )
+
+
+def test_native_review_rejects_non_positive_price_in_complete_market_evidence():
+    import copy
+    evidence = copy.deepcopy(_evidence())
+    evidence[0]["payload"]["market_bar"]["ohlcv"]["low"] = 0
+    evidence[0]["payload_hash"] = hashlib.sha256(
+        _canonical(evidence[0]["payload"]).encode()
+    ).hexdigest()
+    with __import__("pytest").raises(
+        NativeReviewUnavailable, match="含非正 OHLC 价格"
+    ):
+        V2NativeReviewContextBuilder().build(
+            evidence_records=evidence,
+            trade_reconstruction={
+                "run_id": "run-1", "snapshot_id": "snapshot-1",
+                "timeframe": "5m", "market_bars_complete": True,
+                "market_bar_count": 1, "summary": {"closed_trade_lots": 0, "open_lots": 0},
+                "closed_trade_lots": [], "open_lots": [],
+            },
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
