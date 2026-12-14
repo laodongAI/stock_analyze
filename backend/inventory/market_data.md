@@ -156,3 +156,16 @@ The remaining `stock_analysis.data` module still contains legacy AkShare daily
 fetching, local CSV compatibility, stock/index history pagination and wrappers.
 Those paths are not declared migrated until their cache, repository and source
 semantics have been separately audited.
+
+## Pure OHLCV aggregation moved into Market Domain
+
+`domains/market/bar_aggregation.py` now owns 5-minute-to-higher-period
+aggregation and natural-week aggregation. The legacy `data.resample_*`
+functions are compatibility wrappers only. The extraction preserves the
+existing bar-end bucketing rule, lunch-session separation, partial current-bar
+emission, OHLC first/max/min/last semantics, summed volume, and weekly labels
+at the last trading date.
+
+Offline golden examples cover intraday boundaries, OHLCV aggregation and week
+labels. This completes another pure-rule boundary; it does not yet remove the
+remaining legacy history pagination and AkShare daily-data orchestration.
