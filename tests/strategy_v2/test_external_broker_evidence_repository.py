@@ -90,8 +90,10 @@ def test_unmapped_external_deal_is_persisted_as_blocked_not_assigned_to_a_run(tm
         candidates=normalized["candidates"],
     )
     assert result == {"inserted": 1, "replayed": 0}
-    rows = repo.list_fills(run_id="", source="eastmoney")
-    assert rows == []
+    rows = repo.list_account_fills(source="eastmoney", external_account_id="broker-account")
+    assert len(rows) == 1
+    assert rows[0]["accounting_eligible"] is False
+    assert rows[0]["run_id"] is None
     with repo._connect() as db:
         row = db.execute(
             "SELECT run_id,v2_order_id,accounting_eligible,blockers_json FROM external_broker_fills"
