@@ -70,6 +70,8 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
             "excursion_bar_count": 1,
             "max_favorable_excursion_pct": 0.025,
             "max_adverse_excursion_pct": 0.03,
+            "mfe_at": "2026-04-01T10:05:00+00:00",
+            "mae_at": "2026-04-01T10:05:00+00:00",
             "holding_minutes": 35, "excursion_coverage": "complete_over_run_market_bars",
         }],
     }
@@ -276,5 +278,27 @@ def test_native_review_rejects_per_trade_excursion_coverage_claim_drift():
     with __import__("pytest").raises(NativeReviewUnavailable, match="覆盖声明"):
         V2NativeReviewContextBuilder().build(
             evidence_records=evidence, trade_reconstruction=trades,
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
+
+
+def test_native_review_rejects_partial_mfe_mae_pair():
+    trades = {
+        "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+        "market_bars_complete": True, "market_bar_count": 1,
+        "summary": {"closed_trade_lots": 1, "open_lots": 0, "closed_quantity": 1, "open_quantity": 0},
+        "open_lots": [],
+        "closed_trade_lots": [{
+            "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "timeframe": "5m", "quantity": 1,
+            "excursion_coverage": "complete_over_run_market_bars",
+            "excursion_bar_count": 1,
+            "max_favorable_excursion_pct": 0.01,
+            "max_adverse_excursion_pct": None,
+        }],
+    }
+    with __import__("pytest").raises(NativeReviewUnavailable, match="同时存在"):
+        V2NativeReviewContextBuilder().build(
+            evidence_records=_evidence(), trade_reconstruction=trades,
             events=[], run_id="run-1", snapshot_id="snapshot-1",
         )
