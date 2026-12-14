@@ -9,7 +9,7 @@
 import pandas as pd
 
 from .config import SignalParams
-from .indicators import macd, kdj, rsi
+from domains.market.indicators import macd, kdj, rsi
 
 
 def market_filter(index_df: pd.DataFrame) -> pd.Series:
