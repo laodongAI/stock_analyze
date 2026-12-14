@@ -1,13 +1,12 @@
 """Application use case for persisting the daily convertible-bond universe."""
 from __future__ import annotations
 
-import json
-import os
 from datetime import date, datetime
 from typing import Callable
 
 import pandas as pd
 
+from application.ports.industry_mapping import IndustryMappingRepository
 from application.ports.universe import UniverseRepository
 
 
@@ -15,23 +14,19 @@ class UniverseSyncService:
     def __init__(
         self,
         repository: UniverseRepository,
-        cache_dir: str,
+        industry_mapping: IndustryMappingRepository,
         now: Callable[[], datetime] | None = None,
         today: Callable[[], date] | None = None,
     ):
         self.repository = repository
-        self.cache_dir = cache_dir
+        self.industry_mapping = industry_mapping
         self.now = now or datetime.now
         self.today = today or date.today
 
     def save(self, frame: pd.DataFrame) -> None:
         if self.repository.fetched_today("universe"):
             return
-        industry_path = os.path.join(self.cache_dir, "stock_industry.json")
-        industries = {}
-        if os.path.exists(industry_path):
-            with open(industry_path, encoding="utf-8") as source:
-                industries = json.load(source)
+        industries = self.industry_mapping.load_mapping()
         updated_at = self.now().isoformat(timespec="seconds")
         rows = [
             (
