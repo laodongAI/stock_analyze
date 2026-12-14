@@ -542,3 +542,10 @@ This section records source changes and test definitions only. No tests in this 
 - This confirms this continuation changed transaction boundaries, not the declared table/column/index/trigger schema for those six repositories. It does not prove compatibility with a production DB created before that baseline or with manually drifted schemas.
 - Multi-worker test now also compares sqlite_master schema fingerprints before and after concurrent/repeated initialization, in addition to preserving the pre-existing sentinel row.
 - Test commit: ababf64ee55dd7dddb64b6b20e62385a246e5e23. Status remains TEST_DEFINED_NOT_RUN; historical production DB compatibility remains RUNTIME_NOT_DEMONSTRATED.
+
+
+### M-03 follow-up — terminal-transition crash after partial fill
+- Added a second six-case crash matrix starting from a durable 40/100 BUY partial fill and 6,000 remaining frozen cash. It terminates the cancel or expiry worker after terminal status update, after terminal event insertion, or immediately after COMMIT.
+- Pre-COMMIT interruption must leave the order partially_filled, preserve exactly 6,000 frozen cash and create no terminal event. Post-COMMIT interruption must retain the terminal status, release exactly 6,000 once, and preserve filled quantity 40. Restart retry then must be idempotent; the final audit checks zero frozen cash, one terminal event, released_cash=6,000 and balanced ledger.
+- Test: tests/test_strategy_run_ledger_audit.py::test_partial_fill_terminal_crash_recovery_releases_remaining_reservation_once (six parameter combinations). Commit: 36d9faa7d0c48a59bc2ca7962cdd8e408712c2d2.
+- Combined with the earlier six-case matrix that crashes inside the partial fill transaction and then recovers through cancel/expiry, this now defines 12 partial-fill crash/recovery combinations. All remain TEST_DEFINED_NOT_RUN until executed.
