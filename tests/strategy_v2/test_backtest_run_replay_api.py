@@ -48,10 +48,15 @@ def _fixture():
             "evidence_id": f"evidence-{index}", "run_id": "run-1",
             "snapshot_id": "snapshot-1", "symbol": "123001",
             "timeframe": "5m", "bar_timestamp": stamp,
-            "payload": {"market_bar": {
-                "timestamp": stamp, "timeframe": "5m",
-                "complete": True, "ohlcv": ohlcv,
-            }},
+            "payload": {
+                "run_id": "run-1", "snapshot_id": "snapshot-1",
+                "symbol": "123001", "timeframe": "5m",
+                "bar_timestamp": stamp, "as_of": stamp, "closed_bar": True,
+                "market_bar": {
+                    "timestamp": stamp, "timeframe": "5m",
+                    "complete": True, "ohlcv": ohlcv,
+                },
+            },
         })
     report = {
         "run_id": "run-1", "snapshot_id": "snapshot-1",
