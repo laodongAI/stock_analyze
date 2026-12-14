@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkflowStageNav from "@/components/strategy-workbench/WorkflowStageNav.vue";
 /**
  * 实时策略模拟工作台：策略自动模拟、模拟持仓、事件流水与运行状态。
  * 所有数据均来自 paper API；此页面不触发真实交易客户端。
@@ -443,6 +444,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-button @click="router.push('/strategy-loop')">策略闭环驾驶舱</el-button>
       </div>
     </div>
+    <WorkflowStageNav active="execute" />
     <el-alert v-if="loadErr" type="warning" :closable="false" :title="loadErr" show-icon />
 
     <el-tabs v-model="workspaceTab" class="paper-workspace-tabs">
