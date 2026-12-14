@@ -415,3 +415,36 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Push run #3107 (49234383357) for commit 5d235ef58750a19547a621ecf3b98105a7797a33 ended before job execution. Both backend and frontend jobs have runner_id=0, empty runner_name, and steps=[]. No pytest, typecheck or build command ran.
 - M-14 remains BLOCKED. All newly added tests remain TEST_DEFINED_NOT_RUN; no migration or parity item is accepted.
 
+## Ordered continuation — second audit pass (2026-12-14)
+
+### M-03 — fill/cancel/expire ordering and crash recovery
+
+- Fixed the expiry race worker: when production correctly skips an already-terminal order, the worker now reads persisted state rather than indexing an empty outcomes list. Commit: 473f9e86afb6306295cdb68150e13dd050a7410d.
+- Added five-round, eight-process fill/expire race coverage. It checks the terminal winner, duplicate/losing fill results, one terminal transition event, fill count, and full ledger audit. Commits: 36112ab5f0a351cb8d60a7d30c3b8a4bc9223c49, 8292294008da019bf0a9649211af6fa674b7d18c.
+- Added a six-cell process-death matrix for cancel/expire at three boundaries: after terminal order update, after terminal event insert but before COMMIT, and immediately after COMMIT. It checks order state, event count, reserved cash release, and post-restart audit. Commits: b377afb80f6afd1df2e50c86ee37959a1689d06f, f4473c429e88337c62a55277c039db0662e9d2d6, 2796e6a82bc700634d76c1e8d05b18633575f1bd, 5ca46f7f34fe8c67d85b3c80200237043d42d119.
+- These are test definitions only. Existing fill/cancel race and fill commit recovery tests also remain unexecuted on current main. Status: TEST_DEFINED_NOT_RUN.
+
+### M-07 — FIFO and excursion evidence mapping
+
+- FIFO reconstruction now rejects fills and market bars later than the run's explicit as_of_timestamp. Added both boundary tests. Commits: 17408bd1a652d3803e929aad3972a15476176ab1, 06d0a48c459f36be5dc81ae3774db1297053c005.
+- Native Review now compares each closed lot's excursion_bar_count with the exact number of same-symbol run market bars strictly between entry_at and exit_at. Added a regression test for a claimed zero-bar excursion when an actual in-window bar exists. Commits: 446cebe5b333e7c5e82a9640ba738d7c80eae7a1, 971d0a2bf86096437ccfc042aa6496d1a5ae22df, ff2762687fbf5e08ae3fbcb1b4f9f43a78c689cc.
+- Remaining M-07 gap: the production report still needs a real persisted run's full fill/order/FIFO reconciliation and human-readable per-lot variance explanations. The current endpoint e2e uses controlled historical inputs. Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN; REAL_RUN_REVIEW_NOT_DONE.
+
+### M-01 — execution constraint provider anomaly classification
+
+- V1ExecutionConstraintProvider no longer converts every SQLite OperationalError into a missing-table response. Only genuinely absent optional event history returns a fail-closed constraint; other SQLite errors propagate to the context builder's database classifier.
+- Malformed/non-object historical profile JSON now raises a data-quality error instead of becoming an empty profile. Added tests for malformed profile JSON and an unrelated missing daily_bar schema error. Commits: 5f80988d8acb9b400b7839189fea08fb3e1a6e32, 6fa73b84ce8ddf21e39113b399ffd4385093944e.
+- Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN. Feature Provider, market adapter, execution constraint and risk resolver tests still require a single executable full pass.
+
+### M-06 — schema owner and atomic migration boundary
+
+- V1 run ledger now starts BEGIN IMMEDIATE inside the schema script so base DDL, signal_id ALTER, and indexes are one transaction; failures roll back the base DDL as well. Added a duplicate legacy signal_id index failure rollback test. Commits: 4000cc303dd8c7184ed5ab6497ec96487b29a95b, 18165002ac025a9caf5fddc8825ec3b5c92e94e6, a25d5ac658fea024617d291c371c06657a5cae77.
+- Strategy asset/version repository now runs base DDL and legacy parent_version migration under one BEGIN IMMEDIATE transaction. Added six-worker legacy migration coverage. Commits: 851fb24ee14c009f61cd78f88f617341dba57400, 4ba66727a4c651c4805f8377bdd4cda7a82a319c.
+- Reviewed the other V2 repository initializers: suite, backtest run, backtest job, monitor pool, backtest report, and review report currently have idempotent base DDL but no corresponding ALTER migration in their initializer. They remain schema owners for their respective tables; no duplicated V2 paper-account DDL was found outside paper_account_repository.
+- Real historical DB copy remains unavailable. No migration/rollback/repeated-init/multi-worker claim against the user's actual historical store.db or strategy_v2.db is accepted.
+
+### CI evidence
+
+- Latest push run #3128 (`49235606546`) for `5ca46f7f34fe8c67d85b3c80200237043d42d119`: backend and frontend jobs both failed before execution with `runner_id=0`, empty runner name, and zero steps. No test/typecheck/build command ran. M-14 remains BLOCKED.
+- All newly added tests remain TEST_DEFINED_NOT_RUN. No migration, parity, or real-run review item is marked complete.
+
