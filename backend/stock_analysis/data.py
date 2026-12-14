@@ -11,6 +11,7 @@ from domains.market import bar_schedule as _bar_schedule
 from application.services.market_data_sync import MarketDataSyncService
 from application.services.stock_market_data import StockMarketDataService
 from application.services.daily_market_data import DailyMarketDataService
+from application.services.stock_kline_history import StockKlineHistoryService
 from infrastructure.market_data.providers.akshare_compat import (
     _CodeIdMap,
     patch_code_id_map as _patch_akshare_code_id_map,
@@ -348,39 +349,27 @@ def fetch_index_daily(start: str, end: str, use_cache=True) -> pd.DataFrame:
     return _get_daily_market_data_service().fetch_index_daily(start, end, use_cache)
 
 
+_stock_kline_history_service: StockKlineHistoryService | None = None
+
+
+def _get_stock_kline_history_service() -> StockKlineHistoryService:
+    global _stock_kline_history_service
+    if _stock_kline_history_service is None:
+        from . import store
+        _stock_kline_history_service = StockKlineHistoryService(
+            repository=store,
+            resample_minute=resample_minute_from5,
+            resample_weekly=resample_weekly,
+        )
+    return _stock_kline_history_service
+
+
 def fetch_stock_kline_page(symbol: str, period: str, before: pd.Timestamp | None = None,
                             limit: int = 500) -> tuple[pd.DataFrame, bool]:
-    """从本地沉淀按时间游标读取正股K线历史页；不在历史翻页请求中触发网络抓取。"""
-    from . import store
-
-    limit = max(1, min(int(limit), 1000))
-    before_text = None
-    if before is not None:
-        stamp = pd.Timestamp(before)
-        before_text = stamp.strftime("%Y-%m-%d") if period in ("daily", "weekly") else stamp.strftime("%Y-%m-%d %H:%M:%S")
-    if period == "daily":
-        rows = store.load_daily_page("stock", symbol, before_text, limit + 1)
-    elif period == "weekly":
-        daily = store.load_daily_page("stock", symbol, before_text, min(5000, (limit + 3) * 7 + 10))
-        rows = resample_weekly(daily) if not daily.empty else daily
-        if before_text and not rows.empty:
-            rows = rows[rows["date"] < pd.Timestamp(before_text)]
-        rows = rows.tail(limit + 1).reset_index(drop=True)
-    elif period in ("1", "5"):
-        rows = store.load_minute_page("stock", symbol, period, before_text, limit + 1)
-    elif period in ("15", "30", "60"):
-        factor = int(period) // 5
-        base = store.load_minute_page("stock", symbol, "5", before_text,
-                                      min(5000, (limit + 3) * factor),
-                                      inclusive=bool(before_text))
-        rows = resample_minute_from5(base, int(period)) if not base.empty else base
-        if before_text and not rows.empty:
-            rows = rows[rows["datetime"] < pd.Timestamp(before_text)]
-        rows = rows.tail(limit + 1).reset_index(drop=True)
-    else:
-        raise ValueError(f"不支持的正股K线周期：{period}")
-    has_more = len(rows) > limit
-    return rows.tail(limit).reset_index(drop=True), has_more
+    """兼容入口：从本地沉淀按时间游标读取正股K线历史页。"""
+    return _get_stock_kline_history_service().fetch_page(
+        symbol, period, before, limit,
+    )
 
 
 def _stock_daily_page(symbol: str, limit: int, before: pd.Timestamp | None = None):
