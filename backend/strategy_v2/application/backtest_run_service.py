@@ -16,7 +16,9 @@ from backend.strategy_v2.infrastructure.backtest_run_repository import (
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
-from backend.strategy_v2.infrastructure.v1_backtest_context_builder import V1BacktestContextBuilder
+from backend.strategy_v2.infrastructure.v1_backtest_context_builder import (
+    V1BacktestContextBuilder, V1ContextContractError, V1ContextMarketDataError,
+)
 from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
 
 
@@ -222,14 +224,35 @@ class BacktestRunService:
                 run_id=run_id, snapshot_id=snapshot_id,
             )
         except Exception as exc:
+            # Keep context construction fail-closed, but persist an operator-usable
+            # category. Never persist raw OS/SQLite exception text: it can contain
+            # host paths or database details. Domain errors retain bounded messages.
+            if isinstance(exc, sqlite3.Error):
+                failure_code = "V1_CONTEXT_DATABASE_ERROR"
+                safe_message = "读取 V1 历史行情数据库失败"
+            elif isinstance(exc, OSError):
+                failure_code = "V1_CONTEXT_ENVIRONMENT_ERROR"
+                safe_message = "V1 历史行情数据文件或运行环境不可访问"
+            elif isinstance(exc, V1ContextMarketDataError):
+                failure_code = "V1_CONTEXT_MARKET_DATA_ERROR"
+                safe_message = str(exc)[:500]
+            elif isinstance(exc, V1ContextContractError):
+                failure_code = "V1_CONTEXT_CONTRACT_ERROR"
+                safe_message = str(exc)[:500]
+            else:
+                failure_code = "V1_CONTEXT_UNEXPECTED_ERROR"
+                safe_message = "构建时点上下文时发生未分类异常，请检查服务端诊断日志"
             self.runs.create_run(
                 run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
                 request=request_base,
             )
             failed = self.runs.transition(
-                run_id, "failed", error_code=type(exc).__name__,
-                error_message=str(exc)[:1000],
-                result={"reason": "POINT_IN_TIME_CONTEXT_BUILD_FAILED"},
+                run_id, "failed", error_code=failure_code,
+                error_message=safe_message,
+                result={
+                    "reason": failure_code,
+                    "diagnostic_error_type": type(exc).__name__,
+                },
             )
             return {"run": failed, "preflight": preflight, "status": "failed"}
 
