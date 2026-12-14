@@ -11,7 +11,7 @@ from typing import Any
 
 import pandas as pd
 
-from .indicators import macd
+from domains.market.indicators import macd
 
 
 def evaluate_growth_index_regime(
