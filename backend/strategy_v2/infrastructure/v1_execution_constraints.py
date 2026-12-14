@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 import json
+import math
 import sqlite3
 from pathlib import Path
 from typing import Any, Mapping
@@ -34,9 +35,16 @@ class V1ExecutionConstraintProvider:
     """Requires as-of profile, tick status and an unadjusted previous-close reference."""
 
     def __init__(self, database_path: str = "data_cache/store.db",
-                 *, max_tick_age_seconds: int = 120) -> None:
+                 *, max_tick_age_seconds: int | float = 120) -> None:
+        if (
+            not isinstance(max_tick_age_seconds, (int, float))
+            or isinstance(max_tick_age_seconds, bool)
+            or not math.isfinite(float(max_tick_age_seconds))
+            or max_tick_age_seconds < 0
+        ):
+            raise ValueError("max_tick_age_seconds must be a finite non-negative number")
         self.database_path = str(Path(database_path).expanduser().resolve())
-        self.max_tick_age_seconds = max_tick_age_seconds
+        self.max_tick_age_seconds = float(max_tick_age_seconds)
 
     def _connect(self) -> sqlite3.Connection:
         if not Path(self.database_path).is_file():
