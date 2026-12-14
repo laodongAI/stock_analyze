@@ -74,3 +74,10 @@ semantics.
 P2 market-data/persistence source extraction is structurally in place, but its
 pytest and live provider parity gates remain unverified while GitHub Actions
 jobs fail before runner allocation. No P2 phase is marked runtime-verified.
+
+
+The rolling spot-velocity calculation used by the legacy bond monitoring
+facade is now a pure `domains/bonds/market_features.py` function. The facade
+continues to own the in-memory 60-snapshot history and delegates the N-minute
+percentage-change calculation to Domain. Tests cover target-time selection,
+insufficient history, missing codes and missing/zero baseline prices.
