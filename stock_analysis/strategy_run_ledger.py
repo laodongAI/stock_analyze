@@ -110,23 +110,28 @@ def _json(value: Any) -> str:
 def ensure_schema() -> None:
     """Own the complete V1 run-ledger schema and its forward-only migrations."""
     with store.connect() as conn:
-        conn.executescript(SCHEMA)
-        # Serialize introspection + ALTER so concurrent API workers cannot both
-        # observe the old schema and race to add the same column.
-        conn.execute("BEGIN IMMEDIATE")
-        order_columns = {
-            row[1] for row in conn.execute(
-                "PRAGMA table_info(strategy_run_ledger_order)").fetchall()
-        }
-        if "signal_id" not in order_columns:
-            conn.execute(
-                "ALTER TABLE strategy_run_ledger_order ADD COLUMN signal_id TEXT")
-        conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_run_order_signal
-            ON strategy_run_ledger_order(run_id,signal_id)
-            WHERE signal_id IS NOT NULL""")
-        conn.execute("""CREATE INDEX IF NOT EXISTS idx_run_order_queue
-            ON strategy_run_ledger_order(run_id,status,side,signal_at)""")
-        conn.commit()
+        # executescript implicitly commits any active transaction. Start the
+        # transaction inside the script so base DDL, legacy ALTERs and indexes
+        # share one atomic migration boundary across concurrent workers.
+        conn.executescript("BEGIN IMMEDIATE;\\n" + SCHEMA)
+        try:
+            order_columns = {
+                row[1] for row in conn.execute(
+                    "PRAGMA table_info(strategy_run_ledger_order)").fetchall()
+            }
+            if "signal_id" not in order_columns:
+                conn.execute(
+                    "ALTER TABLE strategy_run_ledger_order ADD COLUMN signal_id TEXT")
+            conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_run_order_signal
+                ON strategy_run_ledger_order(run_id,signal_id)
+                WHERE signal_id IS NOT NULL""")
+            conn.execute("""CREATE INDEX IF NOT EXISTS idx_run_order_queue
+                ON strategy_run_ledger_order(run_id,status,side,signal_at)""")
+            conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
 
 
 def initialize_account(run_id: str, initial_cash: float, max_drawdown_pct: float = 8) -> dict[str, Any]:
