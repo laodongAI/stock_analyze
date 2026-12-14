@@ -54,6 +54,16 @@ def test_composed_v1_feature_provider_builds_fresh_point_in_time_context(tmp_pat
             price, price + 0.2, price - 0.2, price + 0.1, 1000 + i * 10,
             "eastmoney_push2his", "手", "per_bar", "5"))
     db.executemany("INSERT INTO minute_bar VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    for asset, code, offset in (("stock", "000001", 1.0), ("index", "399006", 2.0),
+                                ("sector", "BK0001", 3.0)):
+        related_rows = []
+        for i in range(40):
+            label = start + timedelta(minutes=5 * i)
+            price = 10 + offset + i * 0.01
+            related_rows.append((asset, code, "5", label.strftime("%Y-%m-%d %H:%M:%S"),
+                price, price + 0.1, price - 0.1, price + 0.05, 5000 + i * 20,
+                "eastmoney_push2his", "手", "per_bar", "5"))
+        db.executemany("INSERT INTO minute_bar VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", related_rows)
     as_of = start + timedelta(minutes=5 * 39 + 5)
     db.execute("INSERT INTO market_tick VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
         as_of.replace(tzinfo=timezone(timedelta(hours=8))).isoformat(), "123001", "测试转债",
@@ -65,7 +75,8 @@ def test_composed_v1_feature_provider_builds_fresh_point_in_time_context(tmp_pat
 
     as_of_aware = as_of.replace(tzinfo=timezone(timedelta(hours=8)))
     features = V1StrategyFeatureProvider(str(path)).build(
-        bond_code="123001", stock_code=None, timeframe="5m", as_of=as_of_aware,
+        bond_code="123001", stock_code="000001", index_code="399006",
+        sector_code="BK0001", timeframe="5m", as_of=as_of_aware,
     )
     metadata = features["__meta__"]
     assert metadata["validity"] == "valid"
@@ -90,6 +101,10 @@ def test_composed_v1_feature_provider_builds_fresh_point_in_time_context(tmp_pat
     assert market_bar["volume_trusted"] is True
     assert market_bar["indicator_implementation"] == "v2-indicators-1"
     assert metadata["source_revision"]
+    for key in ("stock_macd_hist", "index_macd_hist", "sector_macd_hist"):
+        assert features[key] is not None
+        assert metadata["feature_validity"][key] is True
+        assert metadata["feature_warmup_complete"][key] is True
 
 
 def _tick_provider_db(path, tick_values):
