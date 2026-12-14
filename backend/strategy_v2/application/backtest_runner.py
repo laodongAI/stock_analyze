@@ -411,7 +411,7 @@ class BacktestRunner:
     
             final_account = self.accounts.get_account(account["account_id"])
             reconciliation = self.accounts.reconcile_account(account["account_id"])
-            fills = self.accounts.list_account_fills(account["account_id"])
+            fills = self.accounts.list_account_fills(account["account_id"], run_id=run_id)
             market_bar_evidence = []
             for item in ordered:
                 normalized = _normalized_market_snapshot(item)
