@@ -535,3 +535,10 @@ This section records source changes and test definitions only. No tests in this 
 
 ### CI evidence
 - Push run #3163 (49239062060) for ecc6e2dd72761fa4c96dea33339b10085f50aca5 returned backend and frontend jobs completed as failure with steps=null and logs_url=null. No test/build command ran; M-14 remains BLOCKED.
+
+
+### M-06 follow-up — compare current schema DDL with audit baseline
+- Compared the exact schema SQL bodies for all six remaining repositories on main against audit baseline commit 91606696c8e737b0e5d2cba4ee2ffa85c664dc1d. All six DDL bodies are byte-for-byte unchanged: suite_repository (4,759 chars), backtest_run_repository (2,566), backtest_job_repository (1,912), monitor_pool_repository (3,101), backtest_report_repository (786), review_report_repository (839).
+- This confirms this continuation changed transaction boundaries, not the declared table/column/index/trigger schema for those six repositories. It does not prove compatibility with a production DB created before that baseline or with manually drifted schemas.
+- Multi-worker test now also compares sqlite_master schema fingerprints before and after concurrent/repeated initialization, in addition to preserving the pre-existing sentinel row.
+- Test commit: ababf64ee55dd7dddb64b6b20e62385a246e5e23. Status remains TEST_DEFINED_NOT_RUN; historical production DB compatibility remains RUNTIME_NOT_DEMONSTRATED.
