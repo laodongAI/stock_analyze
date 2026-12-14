@@ -65,7 +65,8 @@ def _retry_after_seconds(response) -> float | None:
 def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0,
                 priority: str = NORMAL, source: str | None = None) -> dict:
     """统一东财 HTTP 出口：请求调度、熔断、协议校验和同源镜像降级。"""
-    from infrastructure.market_data.http_client import http_get
+    from infrastructure.market_data.normalization import normalize_ohlc
+
     from infrastructure.scheduler.eastmoney import SCHEDULER
 
     source = source or _source_for_hosts(hosts)
@@ -128,24 +129,6 @@ def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15
     if last is not None:
         raise last
     raise EastmoneyResponseError("东财没有可用镜像节点")
-
-
-def normalize_ohlc(frame: pd.DataFrame, time_col: str) -> pd.DataFrame:
-    """Normalize EastMoney's wire-format OHLCV frame without importing legacy orchestration."""
-    rename = {"日期": "date", "时间": "datetime", "开盘": "open", "收盘": "close",
-              "最高": "high", "最低": "low", "成交量": "volume", "成交额": "amount"}
-    frame = frame.rename(columns=rename)
-    if time_col not in frame.columns:
-        raise ValueError(f"数据源返回异常：期望列 {time_col}，实际列 {list(frame.columns)[:10]}")
-    cols = [c for c in ("date", "datetime", "open", "close", "high", "low", "volume")
-            if c in frame.columns]
-    frame = frame[cols].copy()
-    frame[time_col] = pd.to_datetime(frame[time_col])
-    for column in ("open", "close", "high", "low", "volume"):
-        if column in frame:
-            frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    return (frame.dropna().sort_values(time_col)
-            .drop_duplicates(time_col, keep="last").reset_index(drop=True))
 
 
 def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0",
