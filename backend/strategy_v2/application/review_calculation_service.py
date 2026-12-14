@@ -31,6 +31,7 @@ class ReviewCalculationService:
             "loss_attribution": asdict(context.loss_settings),
             "missed_buy": asdict(context.missed_buy_settings),
             "missed_sell": asdict(context.missed_sell_settings),
+            "signal_adapter": dict(context.signal_adapter_metadata),
         }
         report = build_review_report(
             report_id=report_id,
