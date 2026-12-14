@@ -180,3 +180,15 @@ def test_large_60m_initial_page_sync_uses_same_warmup_budget(monkeypatch):
     assert captured == {
         "symbol": "600001", "period": "5", "page_limit": 12036,
     }
+
+
+
+def test_weekly_cursor_excludes_the_entire_cursor_week():
+    repository = FakeStockBars()
+    cursor = pd.Timestamp("2026-12-18")
+    _service(repository).fetch_page(
+        "600001", "weekly", before=cursor, limit=10,
+    )
+    call = repository.calls[0]
+    assert call[0] == "daily"
+    assert call[3] == "2026-12-14"
