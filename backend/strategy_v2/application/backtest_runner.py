@@ -410,9 +410,20 @@ class BacktestRunner:
             final_account = self.accounts.get_account(account["account_id"])
             reconciliation = self.accounts.reconcile_account(account["account_id"])
             fills = self.accounts.list_account_fills(account["account_id"])
+            market_bar_evidence = []
+            for item in ordered:
+                normalized = _normalized_market_snapshot(item)
+                if normalized["complete"] is True:
+                    market_bar_evidence.append({
+                        "run_id": run_id, "snapshot_id": snapshot_id,
+                        "symbol": item.symbol, **normalized,
+                    })
+            market_bars_complete = len(market_bar_evidence) == len(ordered)
             trade_reconstruction = rebuild_round_trips(
                 fills, run_id=run_id, snapshot_id=snapshot_id,
                 timeframe=ordered[0].timeframe,
+                market_bars=market_bar_evidence if market_bars_complete else (),
+                market_bars_complete=market_bars_complete,
             )
             orders = self.accounts.list_account_orders(account["account_id"], run_id=run_id)
             execution_events = self.accounts.list_account_events(account["account_id"], run_id=run_id)
@@ -479,6 +490,12 @@ class BacktestRunner:
                 "orders": orders,
                 "execution_events": execution_events,
                 "decision_evidence_manifest": decision_evidence_manifest,
+                "market_bar_manifest": {
+                    "bar_count": len(market_bar_evidence),
+                    "expected_bar_count": len(ordered),
+                    "complete": market_bars_complete,
+                    "schema_version": 1,
+                },
                 "equity_curve": equity_curve,
                 "ledger_reconciliation": reconciliation,
                 "metrics": {
