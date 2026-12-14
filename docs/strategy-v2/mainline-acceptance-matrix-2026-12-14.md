@@ -60,7 +60,7 @@ Do not report “62 confirmed defects”. Use three separate counts in future re
 
 Workflow source already defines backend `python -m pytest -q` and frontend `pnpm run build` (including the configured frontend typecheck/build script). The subsequent runs [#2922](https://github.com/laodongAI/stock_analyze/actions/runs/49216334177) and [#2923](https://github.com/laodongAI/stock_analyze/actions/runs/49216338251) also failed before any step ran. Raw GitHub job payloads show `steps: []`, `runner_id: 0`, `runner_name: ""`, and the requested label `ubuntu-latest`; #2922 backend failed while its frontend job was cancelled, and both #2923 jobs failed. Fetching step summaries returned empty arrays and job-log downloads returned 404. This is strong evidence that no runner was allocated to either job; it is not evidence of pytest/build failure.
 
-Stop blind retries and do not change workflow YAML to disguise the infrastructure failure. Repository source and this connector cannot inspect GitHub-hosted runner provisioning, account billing/concurrency limits, or GitHub service-side diagnostics. The repository owner must inspect the Actions run details and account/repository Actions availability. Keep M-14 BLOCKED until a run has a non-empty runner identity, steps, logs, test counts/exit codes, and build result.
+Stop blind retries and do not change workflow YAML to disguise the infrastructure failure. Repository source and this connector cannot inspect GitHub-hosted runner provisioning, account billing/concurrency limits, or GitHub service-side diagnostics. Follow-up runs #2925 (49216521894) and #2926 (49216525703) repeat the same condition: #2925 jobs have runner_id=0/empty runner_name and no steps; #2926 backend has runner_id=0/no steps while frontend remains queued without runner assignment. The repository owner must inspect the Actions run details and account/repository Actions availability. Keep M-14 BLOCKED until a run has a non-empty runner identity, steps, logs, test counts/exit codes, and build result.
 
 
 ## Source audit progress — M-02 and M-13 (2026-12-14)
@@ -68,10 +68,11 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 ### M-13 Router/provider contract
 
 - Confirmed A3 in source: `list_nodes` and other router handlers used `Query(...)` objects as Python default values. A direct call such as `list_nodes()` could receive FastAPI metadata objects instead of normal Python values; existing catalog tests passed `category=None` explicitly and therefore did not cover omitted defaults.
-- Fixed by using `Annotated[..., Query(...)]` with ordinary Python defaults across router query parameters. Added `test_node_catalog_direct_call_uses_python_defaults` for the omitted-argument path.
-- Commits: router fix `bcb39f197accbbe8028de22b05e4bd0acb914adf`; regression test `f23fb50dff7d3ba84de5c2dacd8fcc0a8b8ab7a2`.
+- Fixed by using `Annotated[..., Query(...)]` with ordinary Python defaults across every `Query` parameter in the router. A follow-up scan caught and fixed one remaining `limit=Query(default=2000, ...)` on the decision-evidence route.
+- Added `test_node_catalog_direct_call_uses_python_defaults` and `test_node_catalog_http_route_resolves_query_defaults`, covering both direct Python invocation and FastAPI HTTP binding.
+- Commits: initial router fix `bcb39f197accbbe8028de22b05e4bd0acb914adf`; initial direct-call test `f23fb50dff7d3ba84de5c2dacd8fcc0a8b8ab7a2`; final router sweep `d9d2b808673c1f0bafcded22c822b822c4bb864b`; HTTP/direct regression tests `9161503bf1f4b8211e5e5c45a0506c4c4ebf30d9`.
 - A4 is not confirmed by the inspected V1 backtest path: `V1StrategyFeatureProvider.build` returns `dict[str, Any]`, `V1BacktestContextBuilder` consumes it as a mapping, and `DecisionContext.features` is declared `Mapping[str, Any]`. Existing provider tests assert dictionary feature payloads. This does not prove every provider consumer is correct; keep A4 open for complete call-site audit rather than calling it a confirmed defect.
-- Neither fix nor test is accepted until CI actually executes.
+- Source scan now finds no router `Query(...)` defaults outside `Annotated` metadata. Neither fix nor tests are accepted until CI actually executes.
 
 ### M-02 Indicator semantics
 
