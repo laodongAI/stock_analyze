@@ -277,6 +277,7 @@ def set_industry(stock_code: str, industry: str):
 
 
 from infrastructure.persistence.repositories.v1_market_bars import (
+    MINUTE_RETAIN_DAYS,
     SQLiteV1MarketBarRepository,
 )
 
@@ -453,34 +454,8 @@ def load_market_ticks(code: str, start: str = "", end: str = "",
 # 分钟 K 分周期保留窗口（交易日，用户 2026-11-20 定）：
 # 1 分钟找炒作风格 5 天足够；5/15/30 分钟操作与回测 30 天；60 分钟看趋势 120 天；
 # 日线全量（daily_bar 不参与清理）。
-MINUTE_RETAIN_DAYS = {"1": 5, "5": 30, "15": 30, "30": 30, "60": 120}
-
-
 def prune_minute_bars() -> dict:
-    """按周期保留窗口清理 minute_bar（保留最近 N 个有数据的交易日）。
-
-    cutoff 取「该周期现有数据的 distinct 日期降序第 N 个」——只依赖交易日历
-    有数据的日期，节假日自动跳过；DELETE 幂等可重复执行。返回各周期删除行数。
-    """
-    out = {}
-    with _conn() as c:
-        periods = [r[0] for r in c.execute(
-            "SELECT DISTINCT period FROM minute_bar").fetchall()]
-        for period in periods:
-            keep = MINUTE_RETAIN_DAYS.get(period)
-            if keep is None:
-                continue   # 未定义保留策略的周期不动（保守）
-            row = c.execute(
-                "SELECT substr(dt,1,10) FROM minute_bar WHERE period=? "
-                "GROUP BY substr(dt,1,10) ORDER BY 1 DESC LIMIT 1 OFFSET ?",
-                (period, keep - 1)).fetchone()
-            if row is None:
-                out[period] = 0   # 数据不足保留窗口，无需清理
-                continue
-            cur = c.execute("DELETE FROM minute_bar WHERE period=? AND substr(dt,1,10) < ?",
-                            (period, row[0]))
-            out[period] = cur.rowcount
-    return out
+    return _get_market_bar_repository().prune_minute_bars()
 
 
 def prune_market_tick(keep_days: int = TICK_RETAIN_DAYS) -> int:
