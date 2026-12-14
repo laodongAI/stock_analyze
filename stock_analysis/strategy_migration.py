@@ -18,6 +18,9 @@ def _asset(strategy_id: str, kind: StrategyKind, name: str, description: str,
     if existing:
         if existing.get("kind") != kind.value:
             raise ValueError(f"迁移目标ID类型冲突：{strategy_id}")
+        snapshot = existing.get("snapshot") or {}
+        if snapshot.get("definition") != definition or snapshot.get("parameters") != {}:
+            raise ValueError(f"迁移目标已存在但V1源规则快照不一致：{strategy_id}@v1")
         return {"strategy_id": strategy_id, "version": 1, "created": False,
                 "kind": kind.value, "digest": existing["digest"]}
     saved = strategy_repository.create_version(
@@ -148,8 +151,10 @@ def migrate_strategy_sets_and_build_combinations() -> dict[str, Any]:
         }
         if existing:
             definition = (existing.get("snapshot") or {}).get("definition") or {}
-            if definition.get("refs") != refs:
-                raise ValueError(f"组合迁移目标已存在但引用不一致: {combo_id}@v1")
+            if (definition.get("refs") != refs
+                    or definition.get("account") != account_config
+                    or definition.get("execution") != execution):
+                raise ValueError(f"组合迁移目标已存在但引用或执行参数不一致: {combo_id}@v1")
             combinations.append({
                 "strategy_id": combo_id, "version": 1, "created": False,
                 "lifecycle": existing.get("lifecycle"), "refs": refs,
