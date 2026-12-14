@@ -276,3 +276,18 @@ def test_full_ledger_audit_detects_equity_snapshot_arithmetic_drift():
     assert result["ready"] is False
     assert any("equity 与 cash+market_value 不平" in item for item in result["blockers"])
     db.close()
+
+
+def test_full_ledger_audit_detects_fill_without_parent_order_or_position():
+    db = _balanced_fixture()
+    db.execute(
+        """INSERT INTO strategy_run_ledger_fill
+           (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+           VALUES('audit-run','orphan-fill','missing-order','110002','BUY','t2',100,10,0,'t2',
+                  '{"fill_id":"orphan-fill"}')"""
+    )
+    result = audit_run(db, "audit-run")
+    assert result["ready"] is False
+    assert any("引用不存在的委托" in item for item in result["blockers"])
+    assert any("缺少持仓账本记录" in item for item in result["blockers"])
+    db.close()
