@@ -204,6 +204,9 @@ def test_process_death_immediately_after_fill_commit_preserves_complete_ledger(t
     strategy_run_ledger.initialize_account("after-commit-run", 100000, 8)
     with store.connect() as db:
         db.execute(
+            "UPDATE strategy_run_ledger_account SET available_cash=90000 WHERE run_id='after-commit-run'"
+        )
+        db.execute(
             """INSERT INTO strategy_run_ledger_order
                (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
                VALUES('after-commit-run','after-commit-buy','110001','BUY','filled',100,100,'t0','t0','{}')"""
