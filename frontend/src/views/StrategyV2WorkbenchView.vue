@@ -933,7 +933,7 @@ h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; }
 .panel-heading h2 { margin: 0 0 6px; font-size: 18px; }
   .preflight-panel { display: flex; flex-direction: column; gap: 14px; }
 .backtest-run-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; padding: 16px; border: 1px solid var(--el-border-color); border-radius: 8px; }
-.backtest-run-form { grid-template-columns: minmax(160px, 1fr) minmax(150px, .7fr) minmax(140px, .7fr) auto; }
+.backtest-run-form { grid-template-columns: minmax(160px, 1fr) minmax(150px, .7fr) minmax(180px, 1fr) minmax(180px, 1fr) auto; }
 .preflight-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .preflight-heading h3 { margin: 0 0 5px; font-size: 15px; }
 .preflight-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }
