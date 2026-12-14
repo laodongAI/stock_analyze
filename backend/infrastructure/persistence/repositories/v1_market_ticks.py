@@ -79,7 +79,7 @@ class SQLiteV1MarketTickRepository:
     # 日线全量（daily_bar 不参与清理）。
     MINUTE_RETAIN_DAYS = {"1": 5, "5": 30, "15": 30, "30": 30, "60": 120}
 
-    def prune_market_tick(self, keep_days: int = TICK_RETAIN_DAYS) -> int:
+    def prune_market_tick(self, keep_days: int = 100) -> int:
         """清理保留期之外的 tick（默认仅删 100 天前的数据——「最少保留 100 天」的上界动作）。
     
         每天最多调用一次（同步线程的非交易时段分支负责调度）。
