@@ -6,9 +6,11 @@ from application.services.stock_daily_sync import StockDailySyncService
 
 
 def _frame(dates):
+    size = len(dates)
     return pd.DataFrame({
-        "date": pd.to_datetime(dates), "open": 10.0, "high": 11.0,
-        "low": 9.0, "close": 10.5, "volume": 1000.0,
+        "date": pd.to_datetime(dates), "open": [10.0] * size,
+        "high": [11.0] * size, "low": [9.0] * size,
+        "close": [10.5] * size, "volume": [1000.0] * size,
     })
 
 
