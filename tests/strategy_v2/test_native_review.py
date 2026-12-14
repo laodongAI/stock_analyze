@@ -5,7 +5,7 @@ import json
 import sqlite3
 
 from backend.strategy_v2.application.native_review import (
-    V2NativeReviewCalculationService, V2NativeReviewContextBuilder,
+    NativeReviewUnavailable, V2NativeReviewCalculationService, V2NativeReviewContextBuilder,
 )
 from backend.strategy_v2.infrastructure.review_report_repository import ReviewReportRepository
 
@@ -150,3 +150,35 @@ def test_review_report_repository_is_idempotent_hash_checked_and_append_only(tmp
             assert "immutable" in str(exc)
         else:
             raise AssertionError("review report rows must be immutable")
+
+def test_native_review_rejects_record_payload_identity_mismatch():
+    evidence = _evidence()
+    evidence[0]["symbol"] = "999999"
+    try:
+        V2NativeReviewContextBuilder().build(
+            evidence_records=evidence,
+            trade_reconstruction={"run_id": "run-1", "snapshot_id": "snapshot-1"},
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
+    except NativeReviewUnavailable as exc:
+        assert "symbol 不一致" in str(exc)
+    else:
+        raise AssertionError("record/payload symbol mismatch must be rejected")
+
+
+def test_native_review_rejects_invalid_ohlcv_marked_complete():
+    evidence = _evidence()
+    evidence[0]["payload"]["market_bar"]["ohlcv"]["high"] = 98
+    evidence[0]["payload_hash"] = hashlib.sha256(
+        _canonical(evidence[0]["payload"]).encode()
+    ).hexdigest()
+    try:
+        V2NativeReviewContextBuilder().build(
+            evidence_records=evidence,
+            trade_reconstruction={"run_id": "run-1", "snapshot_id": "snapshot-1"},
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
+    except NativeReviewUnavailable as exc:
+        assert "OHLCV 区间关系无效" in str(exc)
+    else:
+        raise AssertionError("invalid complete market bar must be rejected")
