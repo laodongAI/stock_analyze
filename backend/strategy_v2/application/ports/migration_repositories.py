@@ -6,9 +6,10 @@ remain implementation concerns of infrastructure adapters.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping, Protocol
+from typing import Any, Mapping, Protocol, runtime_checkable
 
 
+@runtime_checkable
 class MigrationManifestPort(Protocol):
     def get(
         self, family: str, source_id: str, version: int
@@ -26,6 +27,7 @@ class MigrationManifestPort(Protocol):
     ) -> None: ...
 
 
+@runtime_checkable
 class HistoricalArchiveRepositoryPort(Protocol):
     def put_record(
         self, table: str, key: str, payload: dict[str, Any], digest: str
@@ -55,6 +57,7 @@ class HistoricalArchiveRepositoryPort(Protocol):
     ) -> None: ...
 
 
+@runtime_checkable
 class ResearchDefinitionRepositoryPort(Protocol):
     def get(self, source_id: str, version: int = 1) -> dict[str, Any] | None: ...
 
