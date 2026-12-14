@@ -507,3 +507,52 @@ def test_same_bond_can_be_open_in_distinct_strategy_versions(monkeypatch):
         fusion_live.open_paper_position(
             "demo", 1, "123456", "bull", "baseline", now, 100.0, 20,
         )
+
+def test_schema_upgrades_legacy_position_index_atomically(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    fusion_live.ensure_schema()
+    connection.execute("DROP INDEX uq_fusion_paper_open_position")
+    connection.execute("""CREATE UNIQUE INDEX uq_fusion_paper_open_position
+        ON fusion_paper_position(strategy_id,code) WHERE status='open'""")
+    connection.commit()
+
+    fusion_live.ensure_schema()
+    index_sql = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+    ).fetchone()[0]
+    assert "strategy_version" in index_sql
+    # The next startup is a no-op migration, not a repeated DROP/CREATE.
+    fusion_live.ensure_schema()
+    assert connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+    ).fetchone()[0] == index_sql
+    connection.close()
+
+
+def test_schema_index_upgrade_rolls_back_drop_when_recreation_fails(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    fusion_live.ensure_schema()
+    connection.execute("DROP INDEX uq_fusion_paper_open_position")
+    connection.execute("""CREATE UNIQUE INDEX uq_fusion_paper_open_position
+        ON fusion_paper_position(strategy_id,code) WHERE status='open'""")
+    connection.commit()
+
+    def deny_target_index(action, arg1, arg2, database, trigger):
+        if action == sqlite3.SQLITE_CREATE_INDEX and arg1 == "uq_fusion_paper_open_position":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    connection.set_authorizer(deny_target_index)
+    with pytest.raises(sqlite3.DatabaseError):
+        fusion_live.ensure_schema()
+    connection.set_authorizer(None)
+
+    index_sql = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+    ).fetchone()[0]
+    assert "strategy_version" not in index_sql
+    connection.close()
