@@ -1,4 +1,6 @@
 import sqlite3
+import multiprocessing
+import threading
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
@@ -556,3 +558,125 @@ def test_schema_index_upgrade_rolls_back_drop_when_recreation_fails(monkeypatch)
     ).fetchone()[0]
     assert "strategy_version" not in index_sql
     connection.close()
+
+
+def test_schema_upgrades_legacy_tables_with_missing_forward_columns(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(fusion_live.store, "connect", lambda: connection)
+    connection.executescript("""
+        CREATE TABLE fusion_paper_position(
+            position_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL,
+            strategy_version INTEGER NOT NULL, code TEXT NOT NULL,
+            market_regime TEXT NOT NULL, variant_key TEXT NOT NULL,
+            entry_at TEXT NOT NULL, entry_price REAL NOT NULL, quantity INTEGER NOT NULL,
+            entry_fee REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open',
+            exit_at TEXT, exit_price REAL, exit_fee REAL, realized_pnl REAL
+        );
+        CREATE UNIQUE INDEX uq_fusion_paper_open_position
+            ON fusion_paper_position(strategy_id,code) WHERE status='open';
+        CREATE TABLE fusion_paper_order(
+            order_id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL,
+            strategy_version INTEGER NOT NULL, code TEXT NOT NULL,
+            market_regime TEXT NOT NULL, variant_key TEXT NOT NULL,
+            signal_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+            requested_quantity INTEGER NOT NULL, filled_quantity INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE fusion_manual_order(
+            order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, code TEXT NOT NULL,
+            side TEXT NOT NULL, order_type TEXT NOT NULL DEFAULT 'LIMIT',
+            limit_price REAL NOT NULL, requested_quantity INTEGER NOT NULL,
+            filled_quantity INTEGER NOT NULL DEFAULT 0, reserved_cash REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending', signal_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        INSERT INTO fusion_paper_position
+            (position_id,strategy_id,strategy_version,code,market_regime,variant_key,
+             entry_at,entry_price,quantity,entry_fee,status,exit_at,exit_price,exit_fee,realized_pnl)
+            VALUES('legacy-position','legacy-strategy',1,'123456','bull','baseline',
+                   '2026-01-01',100,20,0,'closed','2026-01-02',101,0,20);
+        INSERT INTO fusion_paper_order
+            (order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+             signal_at,expires_at,requested_quantity,filled_quantity,status,created_at,updated_at)
+            VALUES('legacy-paper-order','legacy-strategy',1,'123456','bull','baseline',
+                   '2026-01-01','2026-01-02',20,0,'pending','2026-01-01','2026-01-01');
+        INSERT INTO fusion_manual_order
+            (order_id,account_id,code,side,limit_price,requested_quantity,
+             status,signal_at,expires_at,created_at,updated_at)
+            VALUES('legacy-manual-order','legacy-account','123456','BUY',100,10,
+                   'pending','2026-01-01','2026-01-02','2026-01-01','2026-01-01');
+    """)
+    connection.commit()
+
+    fusion_live.ensure_schema()
+
+    def columns(table):
+        return {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+
+    assert {"exit_quantity"} <= columns("fusion_paper_position")
+    assert {"position_id", "signal_key", "side"} <= columns("fusion_paper_order")
+    assert {"reserved_quantity", "stop_price", "risk_amount", "risk_pct"} <= columns("fusion_manual_order")
+    assert connection.execute(
+        "SELECT exit_quantity FROM fusion_paper_position WHERE position_id='legacy-position'"
+    ).fetchone()[0] == 20
+    assert connection.execute(
+        "SELECT position_id,signal_key,side FROM fusion_paper_order WHERE order_id='legacy-paper-order'"
+    ).fetchone() == (None, None, "BUY")
+    assert connection.execute(
+        "SELECT reserved_quantity,stop_price,risk_amount,risk_pct "
+        "FROM fusion_manual_order WHERE order_id='legacy-manual-order'"
+    ).fetchone() == (0, None, None, None)
+    index_sql = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+    ).fetchone()[0]
+    assert "strategy_version" in index_sql
+    connection.close()
+
+
+def _fusion_schema_init_worker(db_path, result_queue):
+    from stock_analysis import store as child_store
+    from stock_analysis import fusion_live as child_fusion_live
+
+    child_store.DB_PATH = db_path
+    child_store._local = threading.local()
+    try:
+        child_fusion_live.ensure_schema()
+        connection = child_store.connect()
+        columns = {
+            row[1] for row in connection.execute(
+                "PRAGMA table_info(fusion_paper_position)"
+            ).fetchall()
+        }
+        result_queue.put(("ok", "exit_quantity" in columns))
+    except Exception as exc:
+        result_queue.put(("error", type(exc).__name__, str(exc)[:300]))
+
+
+def test_fusion_live_schema_initialization_is_safe_across_workers(tmp_path):
+    db_path = str(tmp_path / "fusion-workers.sqlite")
+    context = multiprocessing.get_context("spawn")
+    result_queue = context.Queue()
+    workers = [
+        context.Process(target=_fusion_schema_init_worker, args=(db_path, result_queue))
+        for _ in range(6)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(60)
+        assert not worker.is_alive(), "fusion schema worker timed out"
+        assert worker.exitcode == 0
+    results = [result_queue.get(timeout=5) for _ in workers]
+    assert all(result[0] == "ok" and result[1] is True for result in results), results
+    with sqlite3.connect(db_path) as connection:
+        columns = {row[1] for row in connection.execute(
+            "PRAGMA table_info(fusion_paper_position)"
+        ).fetchall()}
+        assert "exit_quantity" in columns
+        index_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
+        ).fetchone()[0]
+        assert "strategy_version" in index_sql
