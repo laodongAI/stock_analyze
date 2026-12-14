@@ -692,6 +692,7 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
             events=events,
             run_id=run_id,
             snapshot_id=run["snapshot_id"],
+            strategy_repository=_repository(),
         )
         report_id = "v2-review-" + hashlib.sha256(
             f"{run_id}:{context.evidence_manifest_hash}".encode("utf-8")
