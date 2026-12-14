@@ -111,6 +111,9 @@ def ensure_schema() -> None:
     """Own the complete V1 run-ledger schema and its forward-only migrations."""
     with store.connect() as conn:
         conn.executescript(SCHEMA)
+        # Serialize introspection + ALTER so concurrent API workers cannot both
+        # observe the old schema and race to add the same column.
+        conn.execute("BEGIN IMMEDIATE")
         order_columns = {
             row[1] for row in conn.execute(
                 "PRAGMA table_info(strategy_run_ledger_order)").fetchall()
@@ -123,6 +126,7 @@ def ensure_schema() -> None:
             WHERE signal_id IS NOT NULL""")
         conn.execute("""CREATE INDEX IF NOT EXISTS idx_run_order_queue
             ON strategy_run_ledger_order(run_id,status,side,signal_at)""")
+        conn.commit()
 
 
 def initialize_account(run_id: str, initial_cash: float, max_drawdown_pct: float = 8) -> dict[str, Any]:
