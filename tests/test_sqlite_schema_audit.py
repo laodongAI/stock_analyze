@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
 from infrastructure.persistence.sqlite.schema_audit import (
+    backup_database_safely,
     capture_database_snapshot,
     compare_database_snapshots,
 )
@@ -52,3 +55,28 @@ def test_schema_audit_comparison_reports_object_and_row_count_differences(tmp_pa
     assert diff["row_count_deltas"] == {
         "sample": {"left": 1, "right": 2, "delta": 1},
     }
+
+
+
+def test_safe_backup_includes_committed_wal_rows_and_refuses_overwrite(tmp_path):
+    source = tmp_path / "live.db"
+    destination = tmp_path / "safe-copy.db"
+    source_connection = sqlite3.connect(source)
+    try:
+        source_connection.execute("PRAGMA journal_mode=WAL")
+        source_connection.execute("CREATE TABLE ledger(value TEXT)")
+        source_connection.execute("INSERT INTO ledger VALUES('committed-in-wal')")
+        source_connection.commit()
+
+        result = backup_database_safely(source, destination)
+        assert result["integrity_check"] == "ok"
+        with sqlite3.connect(destination) as copy:
+            assert copy.execute("SELECT value FROM ledger").fetchone() == (
+                "committed-in-wal",
+            )
+        with pytest.raises(FileExistsError):
+            backup_database_safely(source, destination)
+        with pytest.raises(ValueError):
+            backup_database_safely(source, source)
+    finally:
+        source_connection.close()
