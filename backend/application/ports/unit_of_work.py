@@ -1,7 +1,7 @@
 """Application-owned transaction boundary shared by all persistence adapters."""
 from __future__ import annotations
 
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 @runtime_checkable
@@ -21,4 +21,12 @@ class UnitOfWork(Protocol):
     def rollback(self) -> None: ...
 
 
-__all__ = ["UnitOfWork"]
+@runtime_checkable
+class ConnectionUnitOfWork(UnitOfWork, Protocol):
+    """Unit of Work that exposes its single-database transaction connection."""
+
+    @property
+    def connection(self) -> Any: ...
+
+
+__all__ = ["UnitOfWork", "ConnectionUnitOfWork"]
