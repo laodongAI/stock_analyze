@@ -366,3 +366,5 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Push workflow run #3058 (`49229219844`) was created for implementation commit `09c2f30e84cbc8eef3b81b3bbbf2ab0f9e6d1f05` and ended in failure after approximately two seconds.
 - Both backend and frontend jobs report `runner_id=0`, empty `runner_name`, and `steps=[]`; fetching job logs returned 404 BlobNotFound. Therefore neither pytest nor frontend typecheck/build started. This is runner allocation/provisioning failure evidence, not a code test failure and not a pass.
 - Latest implementation commit after that CI attempt: `b26bb190e46f61e0e8e16a2c2689172d20f2e766`; latest matrix commit will be recorded by this update. All new tests remain TEST_DEFINED_NOT_RUN.
+
+- Parity API now additionally requires the immutable backtest report hash to equal the `report_hash` persisted in the same backtest run's terminal result, in addition to matching run_id and snapshot_id. This closes the final report-to-run content binding. Implementation commit: `58082afb1502328802822cb3483ffb07bf7720ff`. Test status remains TEST_DEFINED_NOT_RUN.
