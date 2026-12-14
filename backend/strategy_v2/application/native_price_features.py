@@ -34,6 +34,14 @@ def _validate_bars(bars: Sequence[Bar], *, as_of: datetime, timeframe: str) -> t
     return rows
 
 
+def _is_v1_session_bar(bar: Bar) -> bool:
+    local = bar.timestamp.astimezone(EXCHANGE_TZ)
+    end_mod = local.hour * 60 + local.minute
+    start_mod = end_mod - 5
+    return ((570 <= start_mod and end_mod <= 690)
+            or (780 <= start_mod and end_mod <= 900))
+
+
 def _v1_volume_ratios(bars: Sequence[Bar], *, trusted: bool) -> tuple[float | None, ...]:
     """V1 _slot_vol_ratio then _roll_vol_ratio fallback, using prior bars only."""
     if not trusted:
@@ -179,6 +187,9 @@ def aggregate_completed_15m_from_5m(
 ) -> tuple[Bar, ...]:
     """Reproduce V1 _bucket_end/_aggregate_15m grouping from completed 5m bars."""
     rows = _validate_bars(bars_5m, as_of=as_of, timeframe="5m")
+    rows = tuple(bar for bar in rows if _is_v1_session_bar(bar))
+    if not rows:
+        raise NativePriceFeatureError("v1_continuous_session_bars_missing")
     groups: dict[datetime, list[Bar]] = {}
     for bar in rows:
         local = bar.timestamp.astimezone(EXCHANGE_TZ)
@@ -215,9 +226,13 @@ def derive_price_structure_features_from_5m(
     max_age_15m: timedelta = timedelta(minutes=20),
 ) -> dict:
     """V1-compatible wrapper: aggregate 15m bars from the same 5m point-in-time set."""
-    completed_15m = aggregate_completed_15m_from_5m(bond_5m_bars, as_of=as_of)
+    session_bars = tuple(
+        bar for bar in _validate_bars(bond_5m_bars, as_of=as_of, timeframe="5m")
+        if _is_v1_session_bar(bar)
+    )
+    completed_15m = aggregate_completed_15m_from_5m(session_bars, as_of=as_of)
     return derive_price_structure_features(
-        bond_5m_bars=bond_5m_bars,
+        bond_5m_bars=session_bars,
         bond_15m_bars=completed_15m,
         as_of=as_of,
         source=source,
