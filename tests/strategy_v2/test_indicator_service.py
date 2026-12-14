@@ -67,9 +67,9 @@ def test_v2_latest_indicators_match_v1_formula_compatibility() -> None:
 def test_future_bar_is_rejected_and_unclosed_tail_is_excluded() -> None:
     bars = _sample(10)
     future = Bar(bars[-1].timestamp + timedelta(minutes=5), 1, 2, 0.5, 1, 10)
-    future_request = IndicatorRequest("123001", "CB", "5m", bars + (future,),
-        bars[-1].timestamp, "test-fixture", "fixture-v1", "raw")
     with pytest.raises(ValueError, match="future bar"):
+        future_request = IndicatorRequest("123001", "CB", "5m", bars + (future,),
+            bars[-1].timestamp, "test-fixture", "fixture-v1", "raw")
         IndicatorService().calculate(future_request)
 
     open_tail = Bar(**{**{k: getattr(bars[-1], k) for k in
