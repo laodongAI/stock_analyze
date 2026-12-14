@@ -53,3 +53,10 @@ These tests are committed but have not executed because GitHub Actions jobs are 
 | `stock_analysis.secrets` | `infrastructure.security.secrets` | Windows DPAPI protection and account masking |
 
 The logging directory remains repository-root `data_cache/logs`. All three old imports remain module aliases; infrastructure modules now import the canonical logging/security implementations directly.
+
+
+## Indicator formula ownership
+
+`domains/market/indicators.py` is the canonical vectorized indicator implementation. MACD now exposes explicit per-EMA `min_periods` controls: default values preserve the historical general indicator output, while staged-exit callers request the V1 12/26/9 warm-up contract. The strategy sell policy and Strategy V2 completed-30m exit adapter both call this formula; the latter converts its output to the native feature representation. An independent pandas EMA golden-vector test remains in the V2 30m feature tests.
+
+`stock_analysis.incremental_indicators` remains an optimized incremental cache/update algorithm. Its recurrence updates only the appended bar and retains internal EMA state; it is not a second public MACD definition. Its full-refresh path continues to call the canonical market indicator function.
