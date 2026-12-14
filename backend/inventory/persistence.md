@@ -589,3 +589,20 @@ The V1 WAL checkpoint operation has also moved into
 `store.checkpoint()` delegates to it. This removes the last direct PRAGMA
 write from the Store facade. The database adapter owns the warning/debug
 logging and retains the existing `wal_checkpoint(TRUNCATE)` behavior.
+
+
+### Read-only database schema audit utility
+
+`infrastructure.persistence.sqlite.schema_audit` now provides
+`capture_database_snapshot()` and `compare_database_snapshots()`. The
+capture path opens an existing file with SQLite `mode=ro` and
+`query_only=ON`, then records a deterministic SHA-256 schema fingerprint,
+table columns, indexes, foreign keys, triggers/views, page/freelist counts,
+journal mode and user_version. Optional row counts are explicit because
+counting every table in the 90 MB-class legacy database can be expensive.
+The comparison reports added/removed/changed schema objects and row-count
+deltas. Tests verify fingerprint stability, schema differences and that
+read-only capture does not modify the database file.
+
+This utility is ready for use against user-supplied safe copies; no production
+database path is opened automatically by the application or this migration.
