@@ -20,10 +20,9 @@ from infrastructure.market_data.providers.akshare_compat import (
     patch_code_id_map as _patch_akshare_code_id_map,
 )
 from .log import get_logger
-from .performance import timed
-from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_LIST, SINA, NORMAL, CRITICAL,
+from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_LIST, SINA, NORMAL,
                            SourceBusyError, SourceUnavailableError, after_request,
-                           before_request, block_source, on_recover)
+                           before_request, on_recover)
 from infrastructure.market_data.providers.registry import get_market_data_provider
 from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 from infrastructure.market_data.providers import eastmoney as _eastmoney
