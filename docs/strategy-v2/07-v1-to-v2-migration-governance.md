@@ -170,6 +170,17 @@ V1 `strategy_set_review.py` 文件头已明确：应买/应卖判断会使用事
 
 ## 7. 首批实施任务顺序
 
+### 7.0 已提交的第一批迁移基础（尚未运行验收）
+
+- 新增 `backend/strategy_v2/domain/review.py`：定义不可变 ReviewReport、ReviewFinding、ReviewMetricDefinition、EvidenceReference。
+- 明确区分 `as_of_decision`、`post_hoc`、`legacy_unverified` 三类证据；节点归因必须同时有 node_id/version/AST path 和 node_evaluation 证据，禁止旧报告伪造节点归因。
+- 新增 `backend/strategy_v2/application/legacy_review_adapter.py`：只读适配 V1 build_review 输出，保留损失/应买未买/应卖未卖条目和指标公式参数；要求调用方显式提供 V2 run_id/snapshot_id 映射。
+- 旧版应买未买、应卖未卖和亏损归因被标记为使用事后观察数据；适配器不重跑算法、不写数据库、不接在线决策。
+- 新增 `tests/strategy_v2/test_review_contracts.py` 和 `tests/strategy_v2/test_legacy_review_adapter.py`。
+
+状态：代码和测试文件已提交；**pytest 尚未实际运行**。最近 GitHub Actions run `49209035072` 的后端/前端 jobs 均 `runner_id=0` 且 `steps=[]`，不能作为通过或代码失败证据。仍需 Windows 本地执行测试。
+
+
 1. 完成 V1 复盘模块逐函数审计，固定卖飞率、应买未买、应卖未卖、亏损归因的公式、输入字段、时间窗口和输出 schema。
 2. 定义 V2 Review Evidence 数据契约：legacy finding、decision reference、node evaluation reference、post-hoc observation 分层。
 3. 从 V1 复盘算法中提取纯计算适配层，先以只读 fixture 对照 V1 报告；此步不接线上运行，不迁移数据库写入。
