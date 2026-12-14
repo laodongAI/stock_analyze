@@ -6,7 +6,10 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Callable
 
-from infrastructure.persistence.sqlite import execute_schema_transaction
+from infrastructure.persistence.sqlite import (
+    SQLiteBorrowedConnectionUnitOfWork,
+    execute_schema_transaction,
+)
 from infrastructure.persistence.sqlite.v1_database import _schema_migration_lock
 
 
@@ -98,9 +101,10 @@ class SQLiteV1StrategySelectionRepository:
         selected_items: list[dict],
     ) -> dict:
         self.ensure_schema()
-        connection = self._conn()
-        connection.execute("BEGIN IMMEDIATE")
-        try:
+        with SQLiteBorrowedConnectionUnitOfWork(
+            self._connection_factory,
+        ) as unit_of_work:
+            connection = unit_of_work.connection
             previous_run = connection.execute(
                 """SELECT run_id FROM strategy_combo_selection_run
                    WHERE combination_id=? AND combination_version=?
@@ -190,10 +194,6 @@ class SQLiteV1StrategySelectionRepository:
                         now_created,
                     ),
                 )
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
         unchanged = sum(
             1 for code in set(previous_ranks) & set(current_ranks)
             if previous_ranks[code] == current_ranks[code]
