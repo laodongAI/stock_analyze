@@ -26,7 +26,7 @@ def _evidence():
         },
         "market_bar": {
             "complete": True, "timestamp": "2026-04-01T10:00:00+08:00",
-            "source_revision": "market-r1",
+            "timeframe": "5m", "source_revision": "market-r1",
             "ohlcv": {
                 "open": 100.0, "high": 102.0, "low": 99.0,
                 "close": 101.0, "volume": 1000.0,
