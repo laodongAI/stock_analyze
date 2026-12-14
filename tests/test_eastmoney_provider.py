@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import pandas as pd
+from infrastructure.market_data import http_client
 
 from application.ports.market_data import MarketDataProvider
 from infrastructure.market_data.providers import eastmoney
@@ -104,3 +107,47 @@ def test_eastmoney_quote_adapter_keeps_beijing_market_mapping(monkeypatch):
     )
     result = eastmoney.quotes(["bj430047"])
     assert result["bj430047"]["price"] == 12.3
+
+
+
+def test_eastmoney_provider_resolves_shared_http_client_and_guard_injections(monkeypatch):
+    events = []
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"rc": 0, "data": {"ok": True}}
+
+    class Scheduler:
+        def request(self, source, priority):
+            events.append(("scheduled", source, priority))
+            return nullcontext()
+
+    def fake_http_get(url, params=None, headers=None, timeout=None):
+        events.append(("http", url, params, timeout))
+        return Response()
+
+    monkeypatch.setattr(http_client, "http_get", fake_http_get)
+    payload = eastmoney.em_get_json(
+        "/provider-test", {"secid": "1.600000"},
+        hosts=("push2his.eastmoney.com",), source="eastmoney-test",
+        scheduler_instance=Scheduler(),
+        before_request_fn=lambda source, priority: events.append(("before", source, priority)),
+        after_request_fn=lambda source, error=None: events.append(
+            ("after", source, type(error).__name__ if error else None)
+        ),
+    )
+
+    assert payload == {"rc": 0, "data": {"ok": True}}
+    assert events == [
+        ("before", "eastmoney-test", "normal"),
+        ("scheduled", "eastmoney-test", "normal"),
+        ("http", "https://push2his.eastmoney.com/provider-test",
+         {"secid": "1.600000"}, 15.0),
+        ("after", "eastmoney-test", None),
+    ]
