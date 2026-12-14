@@ -210,8 +210,15 @@ class V1BondFeatureProvider:
         required = {"bond_rating", "remaining_years", "is_redeem_risk",
                     "is_suspended", "bond_amount"}
         complete = all(feature_validity.get(key) is True for key in required)
+        feature_fresh = dict(indicator_metadata.get("feature_fresh", {}))
+        for key in indicator_metadata.get("feature_units", {}):
+            feature_fresh[key] = bool(tick_fresh and indicator_metadata.get("fresh") is True)
+        for key in ("bond_rating", "remaining_years", "is_redeem_risk", "is_suspended",
+                    "bond_amount", "bond_price", "premium_rate", "stock_price", "stock_chg"):
+            feature_fresh[key] = bool(tick_fresh and feature_validity.get(key) is True)
         metadata = {
             **dict(indicator_metadata),
+            "feature_fresh": feature_fresh,
             "as_of": as_of_local.isoformat(),
             "bar_timestamp": bar_local.isoformat(),
             "timeframe": timeframe,
