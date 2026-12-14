@@ -85,4 +85,53 @@ class SQLiteUnitOfWork:
         return False
 
 
-__all__ = ["BeginMode", "SQLiteUnitOfWork"]
+class SQLiteBorrowedConnectionUnitOfWork:
+    """Own a transaction while the injected connection factory owns lifecycle."""
+
+    def __init__(
+        self,
+        connection_factory,
+        *,
+        begin_mode: BeginMode = "IMMEDIATE",
+    ) -> None:
+        if begin_mode not in {"DEFERRED", "IMMEDIATE", "EXCLUSIVE"}:
+            raise ValueError("unsupported SQLite transaction begin mode")
+        self._connection_factory = connection_factory
+        self.begin_mode = begin_mode
+        self._connection: sqlite3.Connection | None = None
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        if self._connection is None:
+            raise RuntimeError("SQLite borrowed Unit of Work is not active")
+        return self._connection
+
+    def __enter__(self) -> "SQLiteBorrowedConnectionUnitOfWork":
+        if self._connection is not None:
+            raise RuntimeError("SQLite Unit of Work cannot be entered twice")
+        connection = self._connection_factory()
+        if connection.in_transaction:
+            raise sqlite3.ProgrammingError(
+                "borrowed connection already has an active transaction"
+            )
+        try:
+            connection.execute(f"BEGIN {self.begin_mode}")
+        except BaseException:
+            raise
+        self._connection = connection
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> bool:
+        connection = self.connection
+        try:
+            if exc_type is not None:
+                if connection.in_transaction:
+                    connection.rollback()
+            elif connection.in_transaction:
+                connection.commit()
+        finally:
+            self._connection = None
+        return False
+
+
+__all__ = ["BeginMode", "SQLiteUnitOfWork", "SQLiteBorrowedConnectionUnitOfWork"]
