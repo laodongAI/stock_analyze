@@ -27,20 +27,24 @@ def test_v1_store_status_repository_reports_counts_and_tick_state(tmp_path):
     connection.commit()
     connection.close()
 
+    connection = sqlite3.connect(database)
     repository = SQLiteV1StoreStatusRepository(
-        lambda: sqlite3.connect(database), str(database), tick_retain_days=100,
+        lambda: connection, str(database), tick_retain_days=100,
     )
-    status = repository.status()
-    assert status["bonds"] == 2
-    assert status["mapped"] == 1
-    assert status["industries"] == 1
-    assert status["sectors"] == 1
-    assert status["daily_bars"] == 2
-    assert status["minute_bars"] == 1
-    assert status["tick_last_rows"] == 318
-    assert status["tick_total_rows"] == 9000
-    assert status["tick_retain_days"] == 100
-    assert status["db_mb"] > 0
+    try:
+        status = repository.status()
+        assert status["bonds"] == 2
+        assert status["mapped"] == 1
+        assert status["industries"] == 1
+        assert status["sectors"] == 1
+        assert status["daily_bars"] == 2
+        assert status["minute_bars"] == 1
+        assert status["tick_last_rows"] == 318
+        assert status["tick_total_rows"] == 9000
+        assert status["tick_retain_days"] == 100
+        assert status["db_mb"] > 0
+    finally:
+        connection.close()
 
 
 def test_v1_store_status_repository_degrades_corrupt_tick_state_to_defaults(tmp_path):
@@ -55,10 +59,14 @@ def test_v1_store_status_repository_degrades_corrupt_tick_state_to_defaults(tmp_
     """)
     connection.commit()
     connection.close()
+    connection = sqlite3.connect(database)
     repository = SQLiteV1StoreStatusRepository(
-        lambda: sqlite3.connect(database), str(database),
+        lambda: connection, str(database),
     )
-    assert repository.tick_status() == {
-        "tick_last_ts": None, "tick_last_rows": 0,
-        "tick_total_rows": 0, "tick_retain_days": 100,
-    }
+    try:
+        assert repository.tick_status() == {
+            "tick_last_ts": None, "tick_last_rows": 0,
+            "tick_total_rows": 0, "tick_retain_days": 100,
+        }
+    finally:
+        connection.close()
