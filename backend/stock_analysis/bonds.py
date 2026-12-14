@@ -22,13 +22,16 @@ from domains.bonds.sector_matching import match_sector as _domain_match_sector
 from domains.bonds.minute_validation import validate_minute_source_frame as _domain_validate_minute_source_frame
 from domains.bonds.market_features import calculate_price_velocity
 from application.services.bond_profile_sync import BondProfileSyncService
+from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
 from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
 from infrastructure.market_data.http_client import http_get_json
 from infrastructure.market_data.providers.eastmoney_stock_industry import EastMoneyStockIndustryProvider
 from infrastructure.market_data.cache.json_board_map import JsonBoardMapCache
+from infrastructure.market_data.cache.json_bond_stock_mapping import JsonBondStockMappingRepository
 from infrastructure.market_data.providers.eastmoney_board_map import EastMoneyBoardMapProvider
 from infrastructure.market_data.providers.eastmoney_bond_profiles import EastMoneyBondProfileProvider
+from infrastructure.market_data.providers.akshare_bond_stock_mapping import AkShareBondStockMappingProvider
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
 
@@ -37,7 +40,6 @@ _tencent = get_market_data_provider("tencent")
 
 log = get_logger("bonds")
 
-_MAP_FILE = os.path.join(CACHE_DIR, "bond_stock_map.json")
 _spot_history = deque(maxlen=60)  # (timestamp, {code: price})，用于算涨速
 
 # 列表类 TTL（审计 B5）：比价表顺序抓 7 页，P99 可达 20~30s。TTL 必须大于抓取耗时，
@@ -865,22 +867,22 @@ def fetch_bond_kline_page(code: str, period: str, before: pd.Timestamp | None = 
     return rows.tail(limit).reset_index(drop=True), has_more
 
 
+_bond_stock_mapping_service: BondStockMappingService | None = None
+
+
+def _get_bond_stock_mapping_service() -> BondStockMappingService:
+    global _bond_stock_mapping_service
+    if _bond_stock_mapping_service is None:
+        _bond_stock_mapping_service = BondStockMappingService(
+            repository=JsonBondStockMappingRepository(CACHE_DIR),
+            provider=AkShareBondStockMappingProvider(ak),
+        )
+    return _bond_stock_mapping_service
+
+
 def bond_stock_mapping(code: str) -> dict:
-    """转债 -> 正股映射（东财基本信息），磁盘缓存。"""
-    mapping = {}
-    if os.path.exists(_MAP_FILE):
-        with open(_MAP_FILE, encoding="utf-8") as f:
-            mapping = json.load(f)
-    if code in mapping:
-        return mapping[code]
-    info = retry_call(lambda: ak.bond_zh_cov_info(symbol=code, indicator="基本信息"))
-    row = info.iloc[0]
-    entry = {"stock_code": str(row["CONVERT_STOCK_CODE"]),
-             "bond_name": str(row["SECURITY_NAME_ABBR"])}
-    mapping[code] = entry
-    with open(_MAP_FILE, "w", encoding="utf-8") as f:
-        json.dump(mapping, f, ensure_ascii=False, indent=1)
-    return entry
+    """兼容入口：读取或抓取转债对应正股映射。"""
+    return _get_bond_stock_mapping_service().get(code)
 
 
 def fetch_indices_spot() -> list[dict]:
