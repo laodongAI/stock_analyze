@@ -138,3 +138,14 @@ def test_legacy_data_bar_aggregation_delegates_to_market_domain():
     assert data.resample_minute_from5(frame, 15).equals(
         bar_aggregation.resample_minute_from5(frame, 15)
     )
+
+def test_legacy_store_ttl_cache_delegates_to_infrastructure():
+    from stock_analysis import store
+    from infrastructure.cache import local_ttl
+
+    assert store.ttl is local_ttl.ttl
+    assert store.ttl_get is local_ttl.ttl_get
+    assert store.ttl_age is local_ttl.ttl_age
+    assert store.ttl_put is local_ttl.ttl_put
+    assert store._ttl_cache is local_ttl._ttl_cache
+    assert store._ttl_lock is local_ttl._ttl_lock
