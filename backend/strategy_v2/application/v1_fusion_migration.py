@@ -6,8 +6,6 @@ an explicit unsupported placeholder, never a fabricated equivalent.
 """
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite
-
 import json
 from contextlib import closing
 from typing import Any, Mapping
@@ -26,64 +24,7 @@ KINDS = ("selection", "buy", "sell", "risk")
 TIMEFRAMES = ["5m", "15m", "30m"]
 
 
-class V1FusionMigrationError(RuntimeError):
-    pass
-
-
-class MigrationManifest:
-    """Append/update status ledger stored in the V2 strategy database."""
-
-    def __init__(self, database_path: str):
-        self.database_path = database_path
-        with closing(connect_sqlite(database_path, row_factory=None)) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS v1_migration_manifest(
-                source_family TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                source_version INTEGER NOT NULL CHECK(source_version>0),
-                source_digest TEXT NOT NULL,
-                target_json TEXT NOT NULL,
-                status TEXT NOT NULL,
-                detail_json TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY(source_family,source_id,source_version)
-            )""")
-            db.commit()
-
-    def get(self, family: str, source_id: str, version: int) -> dict[str, Any] | None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            row = db.execute("""SELECT source_digest,target_json,status,detail_json
-                FROM v1_migration_manifest
-                WHERE source_family=? AND source_id=? AND source_version=?""",
-                (family, source_id, version)).fetchone()
-        if row is None:
-            return None
-        return {"source_digest": row[0], "targets": json.loads(row[1]),
-                "status": row[2], "detail": json.loads(row[3])}
-
-    def put(self, family: str, source_id: str, version: int, digest: str,
-            targets: Mapping[str, Any], status: str, detail: Mapping[str, Any]) -> None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            db.execute("BEGIN IMMEDIATE")
-            current = db.execute("""SELECT source_digest,target_json FROM v1_migration_manifest
-                WHERE source_family=? AND source_id=? AND source_version=?""",
-                (family, source_id, version)).fetchone()
-            if current and current[0] != digest:
-                raise V1FusionMigrationError(
-                    f"source digest changed for {family}:{source_id}@v{version}; "
-                    "immutable migration mapping requires manual reconciliation"
-                )
-            db.execute("""INSERT INTO v1_migration_manifest
-                (source_family,source_id,source_version,source_digest,target_json,status,detail_json)
-                VALUES(?,?,?,?,?,?,?)
-                ON CONFLICT(source_family,source_id,source_version) DO UPDATE SET
-                  target_json=excluded.target_json,status=excluded.status,
-                  detail_json=excluded.detail_json,updated_at=CURRENT_TIMESTAMP""",
-                (family, source_id, version, digest,
-                 json.dumps(dict(targets), ensure_ascii=False, sort_keys=True),
-                 status, json.dumps(dict(detail), ensure_ascii=False, sort_keys=True)))
-            db.commit()
-
+undefined
 
 def _flatten(value: Any, prefix: str = "") -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
