@@ -5,6 +5,8 @@ repairs history, or substitutes current-state values for missing historical data
 """
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -93,9 +95,7 @@ class V1BacktestDataPreflight:
             }
 
         uri = path.as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=10)) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA query_only=ON")
+        with closing(connect_sqlite(uri, uri=True, timeout=10, query_only=True)) as db:
             existing = {row["name"] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             required_tables = dict(_REQUIRED_COLUMNS)
