@@ -42,13 +42,13 @@ def _checkpoint_loop():
 def start_background_services() -> None:
     """启动后台服务（幂等）；启动中途失败时回滚本轮可停止的服务。"""
     global _services_started, _checkpoint_thread
+    from stock_analysis import em_sync
     with _services_lock:
         if _services_started:
             return
         _services_started = True
-    setup_logging()
-    from stock_analysis import em_sync
     try:
+        setup_logging()
         ops.start_supervisor()
         ops.ensure_services()
         threading.Thread(target=store.refresh_trading_calendar, daemon=True,
