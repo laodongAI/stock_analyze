@@ -67,9 +67,12 @@ def derive_session_features(
     previous_morning = [bar for bar in previous if 630 <= _hhmm(bar.timestamp) <= 1100]
     previous_afternoon = [bar for bar in previous if 1300 <= _hhmm(bar.timestamp) <= 1345]
     late = [bar for bar in previous if _hhmm(bar.timestamp) >= 1400]
-    afternoon_rebound = bool(
-        previous_afternoon and previous_afternoon[-1].close > previous_afternoon[0].open
-    )
+    afternoon_rebound_streak = 0
+    for bar in reversed(previous_afternoon):
+        if bar.close > bar.open:
+            afternoon_rebound_streak += 1
+        else:
+            break
     morning_high = bool(
         previous_morning and high_bar in previous_morning
     )
@@ -84,7 +87,7 @@ def derive_session_features(
         "day_ret": _day_return(current, previous),
         "pd_low_mod": float(_hhmm(low_bar.timestamp)),
         "pd_high_mod": float(_hhmm(high_bar.timestamp)),
-        "pd_pm_rebound_streak": float(1 if afternoon_rebound else 0),
+        "pd_pm_rebound_streak": float(afternoon_rebound_streak),
         "pd_morning_high": float(1 if morning_high else 0),
         "pd_late_selloff_streak": float(late_selloff_streak),
     }
