@@ -38,6 +38,8 @@ def derive_session_features(
     index_current_5m: Sequence[Bar] | None = None,
     index_previous_5m: Sequence[Bar] | None = None,
     as_of: datetime, source: str, source_revision: str, price_basis: str,
+    stock_source_info: Mapping[str, str] | None = None,
+    index_source_info: Mapping[str, str] | None = None,
     max_age: timedelta = timedelta(minutes=8),
 ) -> dict:
     """Derive session returns and prior-day time-pattern inputs without future bars.
@@ -103,6 +105,18 @@ def derive_session_features(
         raise NativePriceFeatureError("session_feature_non_finite")
     stamp = current[-1].timestamp.astimezone(timezone.utc).isoformat()
     keys = tuple(values)
+    asset_for = {key: "bond" for key in keys}
+    for key in keys:
+        if key == "stk_day_ret": asset_for[key] = "stock"
+        elif key == "idx_day_ret": asset_for[key] = "index"
+    info_for = {"bond": {"source": source, "source_revision": source_revision, "price_basis": price_basis},
+                "stock": dict(stock_source_info or {}), "index": dict(index_source_info or {})}
+    for asset in ("stock", "index"):
+        if any(asset_for[key] == asset for key in keys) and not all(
+            isinstance(info_for[asset].get(field), str) and info_for[asset][field].strip()
+            for field in ("source", "source_revision", "price_basis")
+        ):
+            raise NativePriceFeatureError(f"{asset}_session_provenance_missing")
     return {
         **values,
         "__meta__": {
@@ -116,11 +130,8 @@ def derive_session_features(
             "feature_fresh": {key: True for key in keys},
             "feature_warmup_complete": {key: True for key in keys},
             "feature_provenance": {
-                key: {"asset_type": "bond" if key.startswith("pd_") or key == "day_ret" else
-                      "stock" if key == "stk_day_ret" else "index",
-                      "timeframe": "5m", "bar_timestamp": stamp,
-                      "source": source, "source_revision": source_revision,
-                      "price_basis": price_basis}
+                key: {"asset_type": asset_for[key], "timeframe": "5m",
+                      "bar_timestamp": stamp, **info_for[asset_for[key]]}
                 for key in keys
             },
             "semantic_status": "derived_conservative_not_yet_v1_parity",
