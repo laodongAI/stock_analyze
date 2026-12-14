@@ -23,10 +23,7 @@ def calculate_price_velocity(
             past = prices[code]
     if past is None or past <= 0:
         return None
-    current = now_prices[code]
-    if current is None or current <= 0:
-        return None
-    return round((current / past - 1) * 100, 3)
+    return round((now_prices[code] / past - 1) * 100, 3)
 
 
 __all__ = ["calculate_price_velocity"]
