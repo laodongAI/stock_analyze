@@ -13,7 +13,8 @@ from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
 from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository, content_hash
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
-from stock_analysis.strategy_set_presets import PRESETS
+from stock_analysis.strategy_set_presets import PRESETS, StrategySet
+from stock_analysis import strategy_set_store
 
 MIGRATION_FEATURE = "__v1_migration_contract_not_executable__"
 KINDS = ("selection", "buy", "sell", "risk")
@@ -25,7 +26,7 @@ UNSUPPORTED = {
 }
 
 
-def build_contract(preset: Any, kind: str) -> dict[str, Any]:
+def build_contract(preset: Any, kind: str, *, source_version: int = 1) -> dict[str, Any]:
     if kind not in KINDS:
         raise ValueError(f"unknown strategy kind: {kind}")
     source = preset.to_definition()
@@ -55,7 +56,7 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
         "schema_version": 1,
         "source": {
             "system": "stock_analysis.strategy_set_presets",
-            "strategy_id": preset.strategy_id, "version": 1,
+            "strategy_id": preset.strategy_id, "version": int(source_version),
             "definition_version": source.get("definition_version"),
             "source_digest": content_hash(source), "regularities": preset.regularities,
         },
@@ -168,11 +169,23 @@ def import_v1_presets_native(
         raise RuntimeError(f"reserved migration feature missing: {validation.as_dict()}")
 
     imported, suite_results = [], []
-    for preset in PRESETS:
+    # Import every immutable V1 strategy-set version, not just the six built-in
+    # v1 presets. Built-ins are included as a fallback if their first version
+    # has not yet been materialized by ensure_presets().
+    source_versions: dict[tuple[str, int], StrategySet] = {}
+    for record in strategy_set_store.list_versions():
+        definition = record.get("definition")
+        if not isinstance(definition, Mapping):
+            raise ValueError(f"invalid_v1_strategy_definition:{record.get('strategy_id')}")
+        item = StrategySet.from_definition(dict(definition))
+        source_versions[(item.strategy_id, int(record["version"]))] = item
+    for item in PRESETS:
+        source_versions.setdefault((item.strategy_id, 1), item)
+    for (source_strategy_id, source_version), preset in sorted(source_versions.items()):
         refs: dict[str, dict[str, Any]] = {}
         for kind in KINDS:
-            migration_key = f"{preset.strategy_id}@v1:{kind}"
-            contract = build_contract(preset, kind)
+            migration_key = f"{preset.strategy_id}@v{source_version}:{kind}"
+            contract = build_contract(preset, kind, source_version=source_version)
             validate_native_contract(kind, contract)
             metadata = {
                 "migration_key": migration_key,
@@ -210,12 +223,13 @@ def import_v1_presets_native(
                 "content_hash": version["content_hash"],
             }
             imported.append({
-                "migration_key": migration_key, "asset_id": version["asset_id"],
+                "migration_key": migration_key, "legacy_strategy_id": preset.strategy_id,
+                "legacy_version": source_version, "asset_id": version["asset_id"],
                 "version": version["version"], "content_hash": version["content_hash"],
                 "created": created, "contract_type": contract["contract_type"],
                 "parity": contract["parity"],
             })
-        suite_name = f"V1迁移研究 · {preset.name}"
+        suite_name = f"V1迁移研究 · {preset.name} · v{source_version}"
         existing_suite = next((x for x in suites.list_suites(limit=500)
                                if x["name"] == suite_name), None)
         if existing_suite:
@@ -228,7 +242,8 @@ def import_v1_presets_native(
             created_suite = True
         research = suites.create_research_snapshot(suite["suite_id"], suite["version"])
         suite_results.append({
-            "legacy_strategy_id": preset.strategy_id, "suite_id": suite["suite_id"],
+            "legacy_strategy_id": preset.strategy_id, "legacy_version": source_version,
+            "suite_id": suite["suite_id"],
             "suite_version": suite["version"], "suite_hash": suite["content_hash"],
             "bindings": refs, "research_snapshot_id": research["snapshot_id"],
             "created": created_suite, "execution_enabled": False,
