@@ -1,6 +1,7 @@
 """Strategy V2 catalog, static validation and immutable asset APIs."""
 from __future__ import annotations
 import json
+import math
 import os
 from datetime import datetime
 from typing import Annotated, Any, Mapping
