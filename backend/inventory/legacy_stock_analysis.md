@@ -135,3 +135,14 @@ calculation. `SQLiteV1StrategySelectionRepository` now owns the three
 writes in one `BEGIN IMMEDIATE` transaction, pool/history reads and review
 candidate reads. `stock_analysis.strategy_selection` retains the selection
 orchestration and V2 monitor-pool mirror but contains no direct SQL/DDL.
+
+
+The remaining bond reference caches have been split from the legacy facade:
+`EastMoneyBoardMapProvider` plus `JsonBoardMapCache` own the paginated
+EastMoney board list, same-day cache and stale-cache/cooldown fallback;
+`BondStockMappingService` plus `AkShareBondStockMappingProvider` and
+`JsonBondStockMappingRepository` own the cache-first convertible-bond to
+underlying-stock lookup. The legacy `_board_map()` and
+`bond_stock_mapping()` functions remain wrappers. Board matching itself is
+pure Selection/Bonds Domain policy and no longer performs network I/O for an
+empty or unknown industry.
