@@ -225,3 +225,28 @@ def test_open_lots_carry_exact_run_snapshot_and_timeframe_identity():
     assert result["open_lots"][0]["run_id"] == "run-1"
     assert result["open_lots"][0]["snapshot_id"] == "snapshot-1"
     assert result["open_lots"][0]["timeframe"] == "5m"
+
+def test_fifo_reconstruction_rejects_fills_after_run_as_of_timestamp():
+    with pytest.raises(TradeReconstructionError, match="fill timestamp exceeds"):
+        rebuild_round_trips(
+            [_fill("buy", "BUY", "2026-04-01T10:05:00+00:00", 10, 100)],
+            run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+            as_of_timestamp=datetime.fromisoformat("2026-04-01T10:00:00+00:00"),
+        )
+
+
+def test_fifo_reconstruction_rejects_excursion_bars_after_run_as_of_timestamp():
+    bar = {
+        "run_id": "run-1", "snapshot_id": "snapshot-1",
+        "symbol": "123001", "timeframe": "5m",
+        "timestamp": "2026-04-01T10:10:00+00:00", "complete": True,
+        "ohlcv": {"open": 100, "high": 101, "low": 99, "close": 100, "volume": 100},
+    }
+    with pytest.raises(TradeReconstructionError, match="market bar timestamp exceeds"):
+        rebuild_round_trips(
+            [_fill("buy", "BUY", "2026-04-01T10:00:00+00:00", 10, 100)],
+            run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+            market_bars=[bar], market_bars_complete=True,
+            as_of_timestamp=datetime.fromisoformat("2026-04-01T10:05:00+00:00"),
+        )
+
