@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import sqlite3
 from collections import Counter
 from typing import Any
 
@@ -200,6 +202,43 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
     target_versions = v2_repository.list_all_versions(limit=limit)
     target_kinds = Counter(str(row.get("kind") or "unknown") for row in target_versions)
 
+    # The backend.strategy_v2 repository is a distinct native target from the
+    # older stock_analysis.strategy_repository inventory above.
+    native_db_path = os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+    native_target = {
+        "database_path": native_db_path,
+        "database_present": os.path.exists(native_db_path),
+        "asset_count": 0, "version_count": 0, "by_strategy_type": {},
+        "suite_count": 0, "suite_version_count": 0,
+        "research_snapshot_count": 0, "manifest_count": 0,
+        "manifest_by_family_status": {},
+    }
+    if native_target["database_present"]:
+        native_conn = sqlite3.connect(f"file:{os.path.abspath(native_db_path)}?mode=ro", uri=True)
+        try:
+            native_tables = _table_names(native_conn)
+            if "strategy_assets" in native_tables:
+                native_target["asset_count"] = _table_count(native_conn, native_tables, "strategy_assets")
+                native_target["version_count"] = _table_count(native_conn, native_tables, "strategy_versions")
+                native_target["by_strategy_type"] = {
+                    str(row[0]): int(row[1]) for row in native_conn.execute(
+                        "SELECT strategy_type,COUNT(*) FROM strategy_assets GROUP BY strategy_type"
+                    ).fetchall()
+                }
+            if "strategy_suites" in native_tables:
+                native_target["suite_count"] = _table_count(native_conn, native_tables, "strategy_suites")
+                native_target["suite_version_count"] = _table_count(native_conn, native_tables, "strategy_suite_versions")
+                native_target["research_snapshot_count"] = _table_count(native_conn, native_tables, "suite_research_snapshots")
+            if "v1_migration_manifest" in native_tables:
+                native_target["manifest_count"] = _table_count(native_conn, native_tables, "v1_migration_manifest")
+                native_target["manifest_by_family_status"] = {
+                    f"{row[0]}::{row[1]}": int(row[2]) for row in native_conn.execute(
+                        "SELECT source_family,status,COUNT(*) FROM v1_migration_manifest GROUP BY source_family,status"
+                    ).fetchall()
+                }
+        finally:
+            native_conn.close()
+
     rule_engines = {
         "strategy_set_rules": "V1 StrategySet entry/exit rules",
         "paper_intraday_rules": "V1 intraday decision state machine",
@@ -227,11 +266,11 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
                 "record_count": len(fusion_records), "strategy_count": len(fusion_ids),
                 "strategy_ids": fusion_ids, "records": fusion_records,
                 "source_table": "fusion_strategy_version",
-                "migration_status": "not_imported_to_native_four_part_contracts",
+                "migration_status": "native_importer_implemented; per-source manifest reconciliation and parity pending",
             },
             "paper_strategy_presets": {
                 "record_count": len(paper_presets), "records": paper_presets,
-                "migration_status": "not_imported",
+                "migration_status": "preset importer not yet implemented; deduplication against fusion versions pending",
             },
             "strategy_lab": {
                 "record_count": len(research), "trade_count": sum(x["kind"] == "trade" for x in research),
@@ -245,10 +284,11 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
             "source_record_total": source_records,
         },
         "v2_target_inventory": {
-            "strategy_definition_version_count": len(target_versions),
-            "by_kind": dict(sorted(target_kinds.items())),
-            "inventory_truncated": len(target_versions) >= limit,
-            "note": "strategy_repository and strategy_combo_selection_* are V2 destination data",
+            "legacy_repository_strategy_definition_version_count": len(target_versions),
+            "legacy_repository_by_kind": dict(sorted(target_kinds.items())),
+            "legacy_repository_inventory_truncated": len(target_versions) >= limit,
+            "native_strategy_v2": native_target,
+            "note": "legacy stock_analysis.strategy_repository, native backend.strategy_v2 repositories, and V2 selection tables are distinct target inventories",
         },
         "acceptance": {
             "all_v1_sources_migrated": False,
