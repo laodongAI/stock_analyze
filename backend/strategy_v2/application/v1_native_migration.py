@@ -83,6 +83,10 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
             ],
             "ranking": {"method": "cross_sectional_percentile_rank_average", "missing_factor_rank": 0.0,
                         "order": "score_desc", "tie_breakers": ["liquidity_desc", "symbol_asc"]},
+            "required_features": ["amount", "history_days", *[item["factor"] for item in [
+                {"factor": str(k)} for k in sorted((selection.get("weights") or {}).keys())
+            ]]],
+            "required_timeframes": ["daily", "5m", "15m"],
             "required_evidence": [
                 "candidate_universe", "factor_values", "factor_scores",
                 "exclusion_reasons", "selected_top_10", "market_snapshot_id",
@@ -98,6 +102,20 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
             "parameters": rules,
             "tranches": rules.get("tranches", ((0.2, "试探"), (0.3, "加仓"), (0.5, "满仓"))),
             "states": ["WAIT_WINDOW", "PROBE", "CONFIRM", "ADD", "FULL", "COOLDOWN"],
+            "required_features": [
+                "phase", "mod", "idx_available", "idx_regime15", "idx_vr15",
+                "idx_hist5", "idx_hist5_prev", "j15l", "j15l_prev", "k15l",
+                "d15l", "k15l_prev", "d15l_prev", "c15_age", "c15_j",
+                "c15_j_prev", "c15_k", "c15_k_prev", "c15_d", "c15_d_prev",
+                "c15_close", "c15_open", "c15_close_prev", "c15_vr", "close",
+                "open", "prev_close5", "vr5", "stk_day_ret", "stk_ret3",
+                "stk_hist15", "c15_ma20", "c15_breakout_high", "c15_ma5", "low",
+                "c15_ret", "c15_ret_prev", "c15_vr_prev", "c15_mid",
+                "c15_mid_prev", "c15_low_prev", "day_ret", "idx_day_ret",
+                "pd_low_mod", "pd_pm_rebound_streak", "pd_high_mod",
+                "pd_morning_high", "idx_enter_red_vol",
+            ],
+            "required_timeframes": ["5m", "15m"],
             "signal_bar_policy": "completed_bar_only",
             "fill_policy": "next_executable_bar_only",
             "legacy_snapshot": {"rules": rules},
@@ -110,6 +128,12 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
                          "kdj_top_turn", "macd_green_and_prev_low_break",
                          "max_hold", "take_profit"],
             "states": ["HOLD", "REDUCE", "EXIT", "COOLDOWN"],
+            "required_features": [
+                "mod", "idx_available", "idx_regime15", "j15l", "j15l_prev",
+                "k15l", "d15l", "k15l_prev", "d15l_prev", "hist", "hist_prev5",
+                "close", "prev_low5", "pd_late_selloff_streak", "pd_morning_high",
+            ],
+            "required_timeframes": ["5m", "15m", "30m"],
             "legacy_snapshot": {"rules": rules},
         }
     return {
@@ -124,6 +148,10 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
             "order_valid_minutes": int(account.get("order_valid_minutes", 10)),
             "lot_size": int(account.get("lot_size", 10)),
         },
+        "required_state_fields": [
+            "estimated_loss_pct", "single_bond_position_pct",
+            "total_position_pct", "participation_rate",
+        ],
         "missing_data_policy": "block_new_entry_allow_risk_reduction",
         "legacy_snapshot": {"rules": rules, "account": account},
     }
