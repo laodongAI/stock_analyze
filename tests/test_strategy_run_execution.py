@@ -560,3 +560,34 @@ def test_record_event_replay_rejects_conflicting_payload_for_same_event_id(monke
         ("run-event-replay", event_id)).fetchone()[0] == 1
     conn.close()
 
+def test_run_ledger_repository_owns_repeatable_signal_id_migration(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    # Simulate the pre-migration V1 database: the order table exists but has
+    # no signal_id column or its supporting uniqueness/index definitions.
+    conn.execute(
+        """CREATE TABLE strategy_run_ledger_order(
+             run_id TEXT NOT NULL, order_id TEXT NOT NULL, code TEXT NOT NULL,
+             side TEXT NOT NULL, status TEXT NOT NULL, quantity INTEGER NOT NULL,
+             filled INTEGER NOT NULL DEFAULT 0, signal_at TEXT NOT NULL,
+             updated_at TEXT NOT NULL, payload_json TEXT NOT NULL DEFAULT '{}',
+             PRIMARY KEY(run_id,order_id))""")
+    conn.commit()
+
+    strategy_run_ledger.ensure_schema()
+    columns = {row[1] for row in conn.execute(
+        "PRAGMA table_info(strategy_run_ledger_order)").fetchall()}
+    indexes = {row[1] for row in conn.execute(
+        "PRAGMA index_list(strategy_run_ledger_order)").fetchall()}
+    assert "signal_id" in columns
+    assert "uq_run_order_signal" in indexes
+    assert "idx_run_order_queue" in indexes
+
+    # Repeated initialization must be safe and must not attempt duplicate ALTERs.
+    strategy_run_ledger.ensure_schema()
+    assert "signal_id" in {
+        row[1] for row in conn.execute(
+            "PRAGMA table_info(strategy_run_ledger_order)").fetchall()
+    }
+    conn.close()
+
