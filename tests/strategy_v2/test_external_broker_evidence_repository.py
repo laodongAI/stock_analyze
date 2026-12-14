@@ -212,3 +212,27 @@ def test_late_order_mapping_unblocks_existing_ocr_deal_without_mutating_raw_evid
     )
     assert replay == {"inserted": 0, "replayed": 1}
     assert len(repo.list_fills(run_id="run-1", source="eastmoney")) == 1
+
+
+def test_external_order_mappings_and_ocr_fills_are_append_only(tmp_path):
+    repo = ExternalBrokerEvidenceRepository(str(tmp_path / "external-append-only.db"))
+    repo.create_order_mapping({
+        "source": "eastmoney", "external_account_id": "broker-account",
+        "external_order_id": "O-001", **_mapping(),
+    })
+    candidate = normalize_eastmoney_deals(
+        [_row()], account_id="broker-account", timezone_name="Asia/Shanghai",
+        order_mapping={"O-001": _mapping()},
+    )["candidates"]
+    repo.persist_candidates(
+        source="eastmoney", external_account_id="broker-account", candidates=candidate,
+    )
+    with repo._connect() as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE external_broker_order_mappings SET v2_order_id='changed'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "DELETE FROM external_broker_fills WHERE external_deal_id='D-001'"
+            )
