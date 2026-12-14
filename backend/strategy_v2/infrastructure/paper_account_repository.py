@@ -60,7 +60,7 @@ class SQLitePaperAccountRepository:
             CREATE TABLE IF NOT EXISTS paper_fills(
               fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES paper_orders(order_id),
               timestamp TEXT NOT NULL, quantity INTEGER NOT NULL, price REAL NOT NULL, fee REAL NOT NULL,
-              idempotency_key TEXT NOT NULL UNIQUE);
+              idempotency_key TEXT NOT NULL UNIQUE, execution_sequence INTEGER);
             CREATE TABLE IF NOT EXISTS paper_ledger_events(
               event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, event_type TEXT NOT NULL,
               reference_id TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, quantity INTEGER NOT NULL DEFAULT 0,
@@ -76,8 +76,11 @@ class SQLitePaperAccountRepository:
             CREATE INDEX IF NOT EXISTS idx_paper_orders_run ON paper_orders(run_id,created_at);
             CREATE INDEX IF NOT EXISTS idx_paper_fills_order ON paper_fills(order_id,timestamp);
             """)
-            # Forward-only schema migration for durable pending-order progression.
-            order_columns = {
+            # Serialize forward-only schema inspection and ALTERs across API workers.
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                # Forward-only schema migration for durable pending-order progression.
+                order_columns = {
                 row["name"] for row in db.execute("PRAGMA table_info(paper_orders)").fetchall()
             }
             migrations = {
@@ -96,8 +99,19 @@ class SQLitePaperAccountRepository:
                         # startup. Another worker winning the ALTER is harmless.
                         if "duplicate column name" not in str(exc).lower():
                             raise
-            db.execute("""CREATE INDEX IF NOT EXISTS idx_paper_orders_pending
-                ON paper_orders(account_id,symbol,status,created_at)""")
+                fill_columns = {
+                    row["name"] for row in db.execute("PRAGMA table_info(paper_fills)").fetchall()
+                }
+                if "execution_sequence" not in fill_columns:
+                    db.execute("ALTER TABLE paper_fills ADD COLUMN execution_sequence INTEGER")
+                db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_paper_fill_execution_sequence
+                    ON paper_fills(execution_sequence) WHERE execution_sequence IS NOT NULL""")
+                db.execute("""CREATE INDEX IF NOT EXISTS idx_paper_orders_pending
+                    ON paper_orders(account_id,symbol,status,created_at)""")
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
 
     @staticmethod
     def _now() -> str:
@@ -261,8 +275,16 @@ class SQLitePaperAccountRepository:
             db.execute("UPDATE paper_orders SET remaining_quantity=?,status=? WHERE order_id=?",
                        (remaining, status, order_id))
             fill_id = str(uuid.uuid4())
-            db.execute("INSERT INTO paper_fills VALUES(?,?,?,?,?,?,?)",
-                       (fill_id, order_id, timestamp.isoformat(), quantity, price, fee, idempotency_key))
+            execution_sequence = int(db.execute(
+                "SELECT COALESCE(MAX(execution_sequence),0)+1 FROM paper_fills"
+            ).fetchone()[0])
+            db.execute(
+                """INSERT INTO paper_fills
+                   (fill_id,order_id,timestamp,quantity,price,fee,idempotency_key,execution_sequence)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (fill_id, order_id, timestamp.isoformat(), quantity, price, fee,
+                 idempotency_key, execution_sequence),
+            )
             self._event(db, account_id, "FILL_RECORDED", fill_id,
                         -gross - fee if side == "BUY" else gross - fee,
                         quantity if side == "BUY" else -quantity, f"fill-event:{idempotency_key}",
@@ -421,7 +443,7 @@ class SQLitePaperAccountRepository:
                 raise AccountError("账户缺少初始资金账本事件")
             fills = db.execute("""SELECT f.*,o.side,o.symbol FROM paper_fills f
                 JOIN paper_orders o ON o.order_id=f.order_id
-                WHERE o.account_id=? ORDER BY f.timestamp,f.fill_id""", (account_id,)).fetchall()
+                WHERE o.account_id=? ORDER BY f.timestamp,f.execution_sequence,f.fill_id""", (account_id,)).fetchall()
             open_orders = db.execute("""SELECT * FROM paper_orders
                 WHERE account_id=? AND status IN ('open','partial')""", (account_id,)).fetchall()
             actual_positions = db.execute("SELECT * FROM paper_positions WHERE account_id=?",
@@ -532,6 +554,6 @@ class SQLitePaperAccountRepository:
 
     def list_fills(self, order_id: str) -> list[dict[str, Any]]:
         with closing(self._connect()) as db:
-            rows = db.execute("SELECT * FROM paper_fills WHERE order_id=? ORDER BY timestamp,fill_id",
+            rows = db.execute("SELECT * FROM paper_fills WHERE order_id=? ORDER BY timestamp,execution_sequence,fill_id",
                               (order_id,)).fetchall()
         return [dict(row) for row in rows]
