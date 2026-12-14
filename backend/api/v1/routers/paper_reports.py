@@ -2,7 +2,7 @@
 """实盘模拟每日收益报告API。"""
 from fastapi import APIRouter, Query
 
-from server.responses import err
+from api.responses import err
 from stock_analysis import paper_reports
 from stock_analysis.log import get_logger
 
