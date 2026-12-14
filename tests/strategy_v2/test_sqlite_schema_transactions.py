@@ -146,6 +146,15 @@ def test_repository_initializer_rolls_back_its_own_schema_on_late_ddl_failure(
 
     module, repository_class = _repository_module_and_class(repository_key)
     database_path = str(tmp_path / f"{repository_key}-rollback.sqlite")
+    if repository_key == "suite":
+        from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+        SQLiteStrategyRepository(database_path)
+    with sqlite3.connect(database_path) as db:
+        baseline_tables = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
 
     def fail_after_repository_ddl(db, script):
         execute_schema_transaction(db, script + """
@@ -161,4 +170,4 @@ def test_repository_initializer_rolls_back_its_own_schema_on_late_ddl_failure(
         tables = db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()
-    assert tables == []
+    assert {row[0] for row in tables} == baseline_tables
