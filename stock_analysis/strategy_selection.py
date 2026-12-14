@@ -358,6 +358,15 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         import os
         import hashlib
         from backend.strategy_v2.infrastructure.monitor_pool_repository import MonitorPoolRepository
+        universe_revision = hashlib.sha256(json.dumps({
+            "as_of": as_of,
+            "candidate_symbols": sorted(
+                str(item.get("code") or "").strip()
+                for item in persisted_items if str(item.get("code") or "").strip()
+            ),
+            "selection_rule_hash": rule_version,
+            "source": "paper_watchlist.rank_watchlist_candidates",
+        }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
         members = []
         for rank, item in enumerate(persisted_items, start=1):
             code = str(item.get("code") or "").strip()
@@ -393,12 +402,6 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
                     "market_state": market_state,
                 },
             })
-        universe_revision = hashlib.sha256(json.dumps({
-            "as_of": as_of,
-            "candidate_symbols": sorted(item["symbol"] for item in members),
-            "selection_rule_hash": rule_version,
-            "source": "paper_watchlist.rank_watchlist_candidates",
-        }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
         if members:
             monitor_snapshot = MonitorPoolRepository(
                 os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
