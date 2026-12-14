@@ -110,3 +110,75 @@ def migrate_strategy_set_presets() -> dict[str, Any]:
         "paper_enabled": False,
         "note": "只导入六套策略集的规则快照；旧策略集和模拟账本未修改，导入资产仍处于research状态。",
     }
+
+def migrate_strategy_sets_and_build_combinations() -> dict[str, Any]:
+    """Import six legacy presets as 24 typed assets and build six draft combinations.
+
+    This operation is idempotent and does not enable approval, paper execution,
+    engine startup, or account creation. Source preset versions remain unchanged.
+    """
+    from . import strategy_repository
+
+    imported = migrate_strategy_set_presets()
+    combinations = []
+    for preset in strategy_set_presets.PRESETS:
+        base = preset.strategy_id
+        combo_id = f"{base}.combo"
+        existing = strategy_repository.get_version(combo_id, 1)
+        refs = {
+            kind: {"strategy_id": f"{base}.{kind}", "version": 1}
+            for kind in ("selection", "buy", "sell", "risk")
+        }
+        account = preset.account
+        account_config = {
+            "initial_cash": float(account.initial_cash),
+            "max_single_position_pct": float(account.max_single_position_ratio) * 100.0,
+            "max_total_exposure_pct": float(account.max_total_exposure) * 100.0,
+            "max_trade_loss_pct": min(2.0, float(account.max_trade_risk_ratio) * 100.0),
+            "max_drawdown_pct": 8.0,
+        }
+        execution = {
+            "max_participation": float(account.max_participation),
+            "order_valid_minutes": int(account.order_valid_minutes),
+            "lot_size": int(account.lot_size),
+            "legacy_source": "strategy_set_presets",
+            "legacy_strategy_id": base,
+            "legacy_version": 1,
+            "migration_status": "draft_requires_rule_parity",
+        }
+        if existing:
+            definition = (existing.get("snapshot") or {}).get("definition") or {}
+            if definition.get("refs") != refs:
+                raise ValueError(f"组合迁移目标已存在但引用不一致: {combo_id}@v1")
+            combinations.append({
+                "strategy_id": combo_id, "version": 1, "created": False,
+                "lifecycle": existing.get("lifecycle"), "refs": refs,
+            })
+            continue
+        created = strategy_repository.create_four_part_combination_version(
+            combination_id=combo_id,
+            name=f"{preset.name} · V2组合",
+            description=(
+                f"由V1策略集 {base}@v1 拆分迁移；规律：{preset.regularities}。"
+                "当前为研究草稿，必须完成V1/V2规则逐项对照和回测后才能申请审批。"
+            ),
+            version=1,
+            refs=refs,
+            account=account_config,
+            execution=execution,
+            actor="legacy-migration",
+            reason="V1六套策略预设迁移并创建四策略组合草稿",
+        )
+        combinations.append({
+            "strategy_id": combo_id, "version": 1, "created": True,
+            "lifecycle": created.get("lifecycle"), "refs": refs,
+        })
+    return {
+        "assets": imported,
+        "combinations": combinations,
+        "combination_created": sum(bool(item["created"]) for item in combinations),
+        "approval_granted": False,
+        "paper_enabled": False,
+        "engine_started": False,
+        "note": "仅创建研究资产和草稿组合；未创建模拟账户、未启动引擎、未授予审批权限。",
+    }
