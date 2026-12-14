@@ -584,24 +584,26 @@ def get_fusion_strategy(strategy_id: str, version: int | None = None) -> dict | 
         raise ValueError("保存的融合策略配置JSON损坏")
 
 
+from infrastructure.persistence.repositories.v1_sync_state import (
+    SQLiteV1SyncStateRepository,
+)
+
+_sync_state_repository: SQLiteV1SyncStateRepository | None = None
+
+
+def _get_sync_state_repository() -> SQLiteV1SyncStateRepository:
+    global _sync_state_repository
+    if _sync_state_repository is None:
+        _sync_state_repository = SQLiteV1SyncStateRepository(lambda: _conn())
+    return _sync_state_repository
+
+
 def save_sync_state(name: str, state: dict):
-    """同步线程状态落库（单行 JSON，读方毫秒级）。"""
-    import json as _json
-    with _conn() as c:
-        c.execute("INSERT OR REPLACE INTO sync_state VALUES (?,?,?)",
-                  (name, _json.dumps(state, ensure_ascii=False),
-                   datetime.now().isoformat(timespec="seconds")))
+    return _get_sync_state_repository().save_sync_state(name, state)
 
 
 def load_sync_state(name: str) -> dict | None:
-    import json as _json
-    row = _conn().execute("SELECT state FROM sync_state WHERE name=?", (name,)).fetchone()
-    if not row:
-        return None
-    try:
-        return _json.loads(row[0])
-    except ValueError:
-        return None
+    return _get_sync_state_repository().load_sync_state(name)
 
 
 @timed("db.market_tick_health")
