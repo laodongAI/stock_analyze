@@ -755,6 +755,7 @@ def create_strategy_backtest_review_parity(
         )
         if (
             not isinstance(backtest_report, Mapping)
+            or backtest_report.get("run_id") != run.get("run_id")
             or backtest_report.get("snapshot_id") != run.get("snapshot_id")
         ):
             raise ReviewParityUnavailable("回测原始报告缺失或与当前 snapshot 不一致")
