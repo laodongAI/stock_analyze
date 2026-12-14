@@ -158,7 +158,9 @@ class HistoricalArchiveRepository:
                 raise HistoricalMigrationError(f"immutable history conflict: {table}:{key}")
             if current is None:
                 db.execute(
-                    "INSERT INTO v1_history_records(source_table,source_key,source_digest,payload_json) VALUES(?,?,?,?)",
+                    "INSERT INTO v1_history_records("
+                    "source_table,source_key,source_digest,payload_json"
+                    ") VALUES(?,?,?,?)",
                     (table, key, digest, payload_json),
                 )
 
