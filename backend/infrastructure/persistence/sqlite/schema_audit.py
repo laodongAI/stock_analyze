@@ -33,30 +33,41 @@ def backup_database_safely(
         raise FileNotFoundError(source_path)
     if destination_path.exists():
         raise FileExistsError(destination_path)
+    temporary_path = destination_path.with_name(
+        destination_path.name + ".partial"
+    )
+    if temporary_path.exists():
+        raise FileExistsError(temporary_path)
     destination_path.parent.mkdir(parents=True, exist_ok=True)
     source_uri = source_path.as_uri() + "?mode=ro"
-    with closing(connect_sqlite(
-        source_uri, uri=True, timeout=timeout, isolation_level=None,
-        row_factory=None, query_only=True,
-    )) as source_connection:
+    try:
         with closing(connect_sqlite(
-            destination_path, timeout=timeout, isolation_level=None,
-            row_factory=None,
-        )) as destination_connection:
-            source_connection.backup(destination_connection, pages=256, sleep=0.1)
-            result = destination_connection.execute(
-                "PRAGMA integrity_check"
-            ).fetchone()[0]
-            if result != "ok":
-                raise sqlite3.DatabaseError(
-                    f"SQLite backup integrity check failed: {result}"
+            source_uri, uri=True, timeout=timeout, isolation_level=None,
+            row_factory=None, query_only=True,
+        )) as source_connection:
+            with closing(connect_sqlite(
+                temporary_path, timeout=timeout, isolation_level=None,
+                row_factory=None,
+            )) as destination_connection:
+                source_connection.backup(
+                    destination_connection, pages=256, sleep=0.1,
                 )
+                result = destination_connection.execute(
+                    "PRAGMA integrity_check"
+                ).fetchone()[0]
+                if result != "ok":
+                    raise sqlite3.DatabaseError(
+                        f"SQLite backup integrity check failed: {result}"
+                    )
+        temporary_path.replace(destination_path)
+    except BaseException:
+        temporary_path.unlink(missing_ok=True)
+        raise
     return {
         "source": str(source_path),
         "destination": str(destination_path),
         "integrity_check": "ok",
     }
-
 
 def capture_database_snapshot(
     database: str | PathLike[str],
