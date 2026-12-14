@@ -903,3 +903,28 @@ print(json.dumps(fill, sort_keys=True))
     assert first_fill["fill_id"] == second_fill["fill_id"]
     assert len(repo.list_fills(order["order_id"])) == 1
     assert repo.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_reconciliation_audits_expiry_terminal_event_payload(tmp_path):
+    database = str(tmp_path / "expiry-terminal-audit.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("expiry-audit", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="expiry-run", snapshot_id="expiry-snapshot",
+        symbol="123001", side="BUY", quantity=20, limit_price=100, fee_rate=0,
+        idempotency_key="expiry-order", signal_timestamp=_time(0), strategy_version="buy@v1",
+    )
+    repo.record_fill(
+        order_id=order["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=0, idempotency_key="expiry-partial-fill",
+    )
+    repo.expire_order(order["order_id"], idempotency_key="expiry-terminal")
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER paper_ledger_no_update")
+        db.execute(
+            "UPDATE paper_ledger_events SET payload_json=? WHERE event_type='ORDER_EXPIRED'",
+            ('{"order_id":"wrong","terminal_status":"expired","released_cash":0}',),
+        )
+    audit = repo.reconcile_account(account["account_id"])
+    assert audit["balanced"] is False
+    assert f"ORDER_EXPIRED_EVENT_PAYLOAD_MISMATCH:{order['order_id']}" in audit["differences"]
