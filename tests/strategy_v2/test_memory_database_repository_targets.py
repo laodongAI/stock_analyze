@@ -69,3 +69,17 @@ def test_migration_evidence_repositories_retain_memory_schema_and_uow_writes():
 def test_persistent_backtest_job_queue_rejects_memory_database():
     with pytest.raises(ValueError, match="必须使用文件型 SQLite"):
         BacktestJobRepository(":memory:")
+
+
+
+def test_strategy_asset_repository_can_write_and_read_after_memory_bootstrap():
+    repository = SQLiteStrategyRepository(":memory:")
+    created = repository.create_asset(
+        name="内存测试策略",
+        strategy_type="buy",
+        expression={"signal": "MACD_RED"},
+        validation={},
+    )
+    loaded = repository.get_version(created["asset_id"], 1)
+    assert loaded["expression"] == {"signal": "MACD_RED"}
+    assert loaded["content_hash"] == created["content_hash"]
