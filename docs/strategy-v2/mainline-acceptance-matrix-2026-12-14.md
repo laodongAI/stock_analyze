@@ -333,3 +333,10 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Added spawn-based multi-worker startup tests for V1 run-ledger signal_id migration, fusion_live schema initialization, and V2 paper-account migration.
 - V2 paper-account migration now adds a durable execution_sequence to existing paper_fills (historical rows remain NULL) and serializes migration inspection/ALTER/index creation under `BEGIN IMMEDIATE`.
 - Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN. Existing deployed database snapshots, Windows spawn behavior, and multi-worker startup still require execution evidence.
+
+
+### Latest revision lookup for this follow-up
+
+- Latest implementation commit in this ordered follow-up: `9342ea26a92a4d2c55a32372129f3881228e1cb5`.
+- Acceptance-matrix update: `593e0761945cac321a23e75c71286feb5b00c50b`.
+- GitHub workflow-run lookup for the inspected implementation commits returned no workflow-run records. This is not test execution evidence and does not supersede the earlier recorded runner-allocation failures. All added tests remain TEST_DEFINED_NOT_RUN.
