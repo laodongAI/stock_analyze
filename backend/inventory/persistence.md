@@ -627,6 +627,7 @@ The audit module also exposes a read-only CLI (run with the backend package
 root on `PYTHONPATH`):
 
 ```powershell
+$env:PYTHONPATH = "E:\stock-analysis\backend"
 python -m infrastructure.persistence.sqlite.schema_audit E:\audit\store.db --backup-to E:\audit\store-safe.db --row-counts --output E:\audit\store-report.json
 python -m infrastructure.persistence.sqlite.schema_audit E:\audit\strategy_v2.db --backup-to E:\audit\strategy_v2-safe.db --row-counts --output E:\audit\strategy-v2-report.json
 python -m infrastructure.persistence.sqlite.schema_audit E:\audit\store-before.db E:\audit\store-after.db --row-counts --output E:\audit\store-comparison.json
