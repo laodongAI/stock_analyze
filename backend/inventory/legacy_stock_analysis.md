@@ -146,3 +146,13 @@ underlying-stock lookup. The legacy `_board_map()` and
 `bond_stock_mapping()` functions remain wrappers. Board matching itself is
 pure Selection/Bonds Domain policy and no longer performs network I/O for an
 empty or unknown industry.
+
+
+Selection candidate evaluation has now moved to
+`domains/selection/candidate_rules.py`: amount/price/premium/stock-linkage hard
+filters, minimum daily-history checks, prior-two-day price/volume scoring,
+higher-high/higher-low and second-bottom score parts, profile-known gating and
+market-state blocking are evaluated in one pure policy function. The legacy
+orchestrator now only loads the required daily frame and delegates the decision.
+The Selection Domain architecture test rejects imports from Application,
+Infrastructure, legacy packages and runtime frameworks.
