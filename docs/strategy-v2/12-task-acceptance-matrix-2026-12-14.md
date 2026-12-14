@@ -125,3 +125,11 @@ No production trading execution, V1 retirement, risk-gate relaxation or destruct
 - Commits: `558327ff8c3bddd7096861dcc63fa304a8304cf9`, `a7f85c32a918d32ebf4425bbc83d4d217da18981`, `48710bfd6aeec2b8560ef2b44682df59d05753a5`, `334d9da5d7a7b3f966149fd995ce67cc2a298666`, `9a53b02a963eaface0b69c731197803774b13457`, `b7126effe151d1d997b78366be404be7e44460b8`, `6e965a72907465d3473b9216b8f6c81c5f93674d`, `7ab0c61ede9c54940e66828b803fdf87ab4188b1`.
 - Limitations: the EastMoney adapter is currently a tested-source candidate normalizer only; it is not yet connected to an account/order mapping registry, review API or frontend. External deals remain separate from V2 paper fills until a verified mapping and fee source exist.
 - Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. No tests have run in this environment; no real broker-to-V2 parity claim is made.
+
+
+## 2026-12-14 follow-up — corruption-safe ledger numeric validation
+
+- Extended M-03 reconciliation to treat malformed text/non-finite opening balances and ledger event amounts as explicit differences rather than raising during `float()` conversion or allowing NaN comparisons to pass.
+- Added test cases for nonnumeric ACCOUNT_OPENED and FILL_RECORDED event amounts.
+- Commits: `d7ebb1ffac5f2626eb004eded2de7310e255436c`, `25a813159fc06920c8d0bab17e436abbc466c900`, `e6c42c5a9a327cdc3c5e510c1f71fded16abb082`, `d606449512264e58b4f38f6d410bae913d4bbe53`.
+- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. Full ledger replay, corruption suite and existing-account compatibility still require execution.
