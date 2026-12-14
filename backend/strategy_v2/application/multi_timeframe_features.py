@@ -62,6 +62,20 @@ class FeatureSnapshot:
                 raise FeatureAssemblyError(f"{quality_name}_references_unknown_feature")
         if any(key not in self.values for key in self.feature_provenance):
             raise FeatureAssemblyError("feature_provenance_references_unknown_feature")
+        if set(self.feature_provenance) != set(self.values):
+            stamp = self.bar_timestamp.astimezone(timezone.utc).isoformat()
+            completed = {
+                key: {
+                    "asset_type": self.asset_type, "symbol": self.symbol,
+                    "timeframe": self.timeframe, "bar_timestamp": stamp,
+                    "source": self.source, "source_revision": self.source_revision,
+                    "price_basis": self.price_basis,
+                }
+                for key in self.values if key not in self.feature_provenance
+            }
+            object.__setattr__(self, "feature_provenance", {
+                **completed, **dict(self.feature_provenance)
+            })
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +205,18 @@ def assemble_multi_timeframe_features(
             raise FeatureAssemblyError(f"alias_source_missing:{alias.output_key}:{alias.source_key}")
         if alias.output_key in output:
             raise FeatureAssemblyError(f"duplicate_alias_output:{alias.output_key}")
+        feature_provenance = snapshot.feature_provenance.get(alias.source_key, {})
+        from datetime import datetime as dt
+        feature_stamp_raw = feature_provenance.get("bar_timestamp")
+        try:
+            feature_stamp = dt.fromisoformat(str(feature_stamp_raw).replace("Z", "+00:00")) if feature_stamp_raw else snapshot.bar_timestamp
+        except ValueError as exc:
+            raise FeatureAssemblyError(f"feature_timestamp_invalid:{alias.output_key}") from exc
+        if feature_stamp.tzinfo is None or feature_stamp > as_of:
+            raise FeatureAssemblyError(f"feature_point_in_time_invalid:{alias.output_key}")
+        max_age = (policy.max_age or {}).get(alias.timeframe)
+        if max_age is not None and as_of - feature_stamp > max_age:
+            raise FeatureAssemblyError(f"feature_stale:{alias.output_key}:{alias.timeframe}")
         output[alias.output_key] = snapshot.values[alias.source_key]
         validity[alias.output_key] = snapshot.feature_validity.get(alias.source_key) is True
         freshness[alias.output_key] = snapshot.feature_fresh.get(alias.source_key) is True
