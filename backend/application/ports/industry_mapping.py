@@ -7,6 +7,7 @@ from typing import Protocol, runtime_checkable
 @runtime_checkable
 class IndustryMappingRepository(Protocol):
     def load_mapping(self) -> dict[str, str]: ...
+    def save_mapping(self, mapping: dict[str, str]) -> None: ...
 
 
 __all__ = ["IndustryMappingRepository"]
