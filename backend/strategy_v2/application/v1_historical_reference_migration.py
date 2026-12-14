@@ -251,8 +251,6 @@ def import_v1_historical_records(
         _, records, pks = _rows(conn, table)
         by_id[table] = {str(row.get(pks[0])): row for row in records}
     for table in ("rs_fill", "rs_order", "rs_position"):
-        for source_key, record in []:
-            pass
         if table not in by_id:
             continue
         _, records, pks = _rows(conn, table)
