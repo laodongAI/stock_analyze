@@ -34,11 +34,6 @@ def connect_sqlite(
         raise ValueError("SQLite timeout must be non-negative")
     if busy_timeout_ms is not None and busy_timeout_ms < 0:
         raise ValueError("SQLite busy_timeout_ms must be non-negative")
-    if query_only and not uri:
-        # query_only is safe for a normal connection too; this branch is
-        # intentionally not restrictive. Read-only URI mode is caller-owned.
-        pass
-
     connection = sqlite3.connect(
         database,
         timeout=timeout,
