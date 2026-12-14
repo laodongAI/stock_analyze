@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 import multiprocessing
 import sqlite3
 
+import pytest
+
 from backend.strategy_v2.application.trade_reconstructor import rebuild_round_trips
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 
