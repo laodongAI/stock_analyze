@@ -51,7 +51,11 @@ class V2NativeReviewSignalAdapter:
         if not isinstance(bindings, Mapping) or set(bindings) != required:
             raise ReviewSignalAdapterError("V2 原生决策缺少四类策略版本绑定")
         for kind, binding in bindings.items():
-            if not isinstance(binding, Mapping) or not binding.get("asset_id") or not binding.get("version"):
+            if (
+                not isinstance(binding, Mapping) or not binding.get("asset_id")
+                or not isinstance(binding.get("version"), int)
+                or isinstance(binding.get("version"), bool) or binding["version"] < 1
+            ):
                 raise ReviewSignalAdapterError(f"{kind} 策略版本绑定无效")
         return {
             "adapter_id": self.adapter_id,
