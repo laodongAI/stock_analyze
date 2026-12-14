@@ -5,9 +5,14 @@ from typing import Protocol, runtime_checkable
 
 
 @runtime_checkable
+class BondProfileSource(Protocol):
+    def fetch_page(self, page_number: int, page_size: int = 500) -> dict: ...
+
+
+@runtime_checkable
 class BondProfileRepository(Protocol):
     def upsert_bond_profiles(self, rows: list[dict]) -> None: ...
     def profile_stats(self) -> dict: ...
 
 
-__all__ = ["BondProfileRepository"]
+__all__ = ["BondProfileSource", "BondProfileRepository"]
