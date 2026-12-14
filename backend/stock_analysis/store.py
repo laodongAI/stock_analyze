@@ -47,6 +47,7 @@ from infrastructure.persistence.repositories.v1_fusion_strategies import (
 from infrastructure.persistence.repositories.v1_sync_state import (
     SQLiteV1SyncStateRepository,
 )
+from application.services.universe_sync import UniverseSyncService
 from application.services.dynamic_backtest_pools import (
     DYNAMIC_POOL_FIELDS as _DYNAMIC_POOL_FIELDS,
     DYNAMIC_POOL_FILTER_KEYS as _DYNAMIC_POOL_FILTER_KEYS,
@@ -206,24 +207,21 @@ def mark_fetched(key: str):
     return _get_universe_repository().mark_fetched(key)
 
 
+_universe_sync_service: UniverseSyncService | None = None
+
+
+def _get_universe_sync_service() -> UniverseSyncService:
+    global _universe_sync_service
+    if _universe_sync_service is None:
+        _universe_sync_service = UniverseSyncService(
+            _get_universe_repository(), CACHE_DIR,
+        )
+    return _universe_sync_service
+
+
 def save_universe(comp: pd.DataFrame):
-    """比价表全量 -> 转债清单+正股映射，每日只写一次；行业从已有磁盘缓存补。"""
-    if fetched_today("universe"):
-        return
-    import json
-    ind_path = os.path.join(CACHE_DIR, "stock_industry.json")
-    industries = {}
-    if os.path.exists(ind_path):
-        with open(ind_path, encoding="utf-8") as f:
-            industries = json.load(f)
-    now = datetime.now().isoformat(timespec="seconds")
-    rows = [(str(r["code"]), str(r["name"]), str(r.get("stock_code") or ""),
-             str(r.get("stock_name") or ""), industries.get(str(r.get("stock_code") or "")),
-             None if pd.isna(r.get("convert_price")) else float(r["convert_price"]), now)
-            for _, r in comp.iterrows()]
-    repository = _get_universe_repository()
-    repository.upsert_universe(rows, date.today().isoformat())
-    repository.mark_fetched("universe")
+    """兼容入口：保存每日可转债清单及正股映射。"""
+    return _get_universe_sync_service().save(comp)
 
 
 def load_universe() -> pd.DataFrame:
