@@ -23,6 +23,8 @@ def test_native_contracts_preserve_v1_rules_and_classify_unproven_semantics():
     buy = build_contract(preset, "buy")
     sell = build_contract(preset, "sell")
     risk = build_contract(preset, "risk")
+    buy_v2 = build_contract(preset, "buy", source_version=2)
+    assert buy_v2["source"]["version"] == 2
 
     assert selection["target_count"] == 10
     assert selection["legacy_pool_size"] == preset.selection.pool_size
@@ -53,7 +55,7 @@ def test_native_import_creates_24_assets_six_exactly_bound_research_suites_and_i
     strategies = SQLiteStrategyRepository(database)
     suites = SQLiteSuiteRepository(database)
 
-    first = import_v1_presets_native(strategies, suites)
+    first = import_v1_presets_native(strategies, suites, include_saved_versions=False)
     assert first["asset_count"] == 24
     assert first["suite_count"] == 6
     assert first["approval_granted"] is False
