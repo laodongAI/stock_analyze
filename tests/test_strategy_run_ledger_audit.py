@@ -114,7 +114,25 @@ def _race_worker(db_path, action, result_queue):
             result = child_execution.process_pending_orders(
                 "race-run", now=datetime(2026, 12, 9, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
             )
-            result_queue.put(("expire", result["outcomes"][0]["status"] == "expired", ""))
+            # A terminal order is intentionally omitted from the executor's
+            # active-order outcomes. Read persisted state instead of treating
+            # an empty outcomes list as a worker failure.
+            statuses = {item.get("status") for item in result.get("outcomes", [])}
+            if "expired" in statuses:
+                applied = True
+            elif "cancelled" in statuses:
+                applied = False
+            else:
+                with child_store.connect() as db:
+                    row = db.execute(
+                        "SELECT status FROM strategy_run_ledger_order "
+                        "WHERE run_id=? AND order_id=?",
+                        ("race-run", "race-sell"),
+                    ).fetchone()
+                applied = bool(row and row[0] == "expired")
+                if not row or row[0] not in {"expired", "cancelled"}:
+                    raise AssertionError(f"unexpected expiry observation: {statuses}, {row}")
+            result_queue.put(("expire", applied, ""))
         else:
             result = child_execution.cancel_order("race-run", "race-sell", "same-intent")
             result_queue.put(("cancel", result.get("status") == "cancelled", ""))
