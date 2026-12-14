@@ -670,3 +670,9 @@ to Infrastructure repositories; WAL checkpointing delegates to
 signatures, repository/service composition, trading-calendar refresh state,
 and the 30-second overview cache. This is a source-boundary result, not a
 runtime parity claim.
+
+
+The WAL backup test now snapshots the source main-file and WAL bytes before
+backup and asserts both remain unchanged afterward, in addition to verifying
+the committed WAL row appears in the safe copy and the destination integrity
+check succeeds.
