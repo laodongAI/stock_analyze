@@ -4,6 +4,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+import subprocess
+import sys
 
 import pytest
 
@@ -636,3 +638,62 @@ def test_partial_fill_races_with_cancel_or_expiry_release_only_remaining_reserva
     assert types.count("FILL_RECORDED") == len(fills)
     assert types.count("ORDER_CANCELLED") == (1 if final_order["status"] == "cancelled" else 0)
     assert types.count("ORDER_EXPIRED") == (1 if final_order["status"] == "expired" else 0)
+
+
+
+def test_process_crash_after_fill_event_insert_rolls_back_entire_transaction_and_recovers(tmp_path):
+    database = str(tmp_path / "crash-during-fill.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("crash-recovery", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="crash-run", snapshot_id="crash-snapshot",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="crash-order", signal_timestamp=_time(0), strategy_version="buy@v1",
+    )
+    child = """
+import os, sys
+from datetime import datetime, timezone
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+
+database, order_id = sys.argv[1], sys.argv[2]
+repo = SQLitePaperAccountRepository(database)
+original = SQLitePaperAccountRepository._event
+
+def crash_after_event_insert(db, account_id, event_type, reference_id, amount, quantity, key, payload):
+    original(db, account_id, event_type, reference_id, amount, quantity, key, payload)
+    if event_type == "FILL_RECORDED":
+        os._exit(73)
+
+SQLitePaperAccountRepository._event = staticmethod(crash_after_event_insert)
+repo.record_fill(
+    order_id=order_id,
+    timestamp=datetime(2026, 2, 3, 10, 1, tzinfo=timezone.utc),
+    quantity=10, price=100, fee=0, idempotency_key="crash-fill",
+)
+"""
+    process = subprocess.run(
+        [sys.executable, "-c", child, database, order["order_id"]],
+        capture_output=True, text=True, timeout=20,
+    )
+    assert process.returncode == 73, process.stderr
+
+    recovered = SQLitePaperAccountRepository(database)
+    state = recovered.get_account(account["account_id"])
+    recovered_order = recovered.get_order(order["order_id"])
+    assert state["cash"] == pytest.approx(10000)
+    assert state["frozen_cash"] == pytest.approx(1000)
+    assert state["positions"] == []
+    assert recovered_order["status"] == "open"
+    assert recovered_order["remaining_quantity"] == 10
+    assert recovered.list_fills(order["order_id"]) == []
+    events = recovered.list_account_events(account["account_id"], run_id="crash-run")
+    assert [item["event_type"] for item in events] == ["ORDER_SUBMITTED"]
+    assert recovered.reconcile_account(account["account_id"])["balanced"] is True
+
+    replay = recovered.record_fill(
+        order_id=order["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=0, idempotency_key="crash-fill",
+    )
+    assert replay["quantity"] == 10
+    assert recovered.get_order(order["order_id"])["status"] == "filled"
+    assert recovered.reconcile_account(account["account_id"])["balanced"] is True
