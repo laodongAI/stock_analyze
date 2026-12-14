@@ -275,6 +275,6 @@ def test_legacy_store_facade_contains_no_sql_or_pragma_statements():
     )
     source = store_path.read_text(encoding="utf-8")
     assert not re.search(
-        r"\\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\\s+TABLE|ALTER\\s+TABLE|PRAGMA)\\b",
+        r"\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\s+TABLE|ALTER\s+TABLE|PRAGMA)\b",
         source, flags=re.IGNORECASE,
     )
