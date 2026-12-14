@@ -263,3 +263,18 @@ def test_market_data_application_services_do_not_import_infrastructure_details()
         assert "stock_analysis" not in imported, (
             f"{path.name} must not depend on the legacy Store facade"
         )
+
+
+
+def test_legacy_store_facade_contains_no_sql_or_pragma_statements():
+    import re
+    from pathlib import Path
+
+    store_path = (
+        Path(__file__).parents[1] / "backend" / "stock_analysis" / "store.py"
+    )
+    source = store_path.read_text(encoding="utf-8")
+    assert not re.search(
+        r"\\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\\s+TABLE|ALTER\\s+TABLE|PRAGMA)\\b",
+        source, flags=re.IGNORECASE,
+    )
