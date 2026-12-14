@@ -19,7 +19,7 @@ This ledger separates source implementation from executable acceptance. A commit
 
 | ID | Acceptance target | Current evidence / source map | Status | What remains before acceptance |
 |---|---|---|---|---|
-| T01 | Full backend pytest and frontend typecheck/build with auditable logs | `.github/workflows/ci.yml`; latest run #3238 `49245650623` | BLOCKED_ENVIRONMENT | Restore runner provisioning; require nonzero runner ID, executed steps, logs and test/build summaries. |
+| T01 | Full backend pytest and frontend typecheck/build with auditable logs | `.github/workflows/ci.yml`; latest run #3376 `49270087921` | BLOCKED_ENVIRONMENT | Restore runner provisioning; require nonzero runner ID, executed steps, logs and test/build summaries. |
 | T02 | Same-input V1/V2 review parity with explained per-item differences | `backend/strategy_v2/application/review_parity.py`, `review_parity_service.py`, `tests/strategy_v2/test_review_parity*.py` | SOURCE_COMMITTED / BLOCKED_EVIDENCE | Execute against one real historical run's same market, trade and event inputs; explain every divergence; retain original V1 report. |
 | T03 | Risk pre-review → OOS → backtest/paper run end-to-end using a valid sample | `api/router.py` suite risk-review/approve/snapshot and backtest routes; `backtest_run_service.py` | BLOCKED_EVIDENCE | Need a real valid suite/version and market sample; prove immutable binding, risk evidence, OOS result, run ledger and account reconciliation. |
 | T04 | Unified signal/decision/order-submit/fill/cancel timestamps | Run decision evidence, backtest run events, paper account order/fill/event repositories; `DetailView.vue` and `PaperLiveView.vue` | IN_PROGRESS | Define timestamp semantics and timezone; preserve all distinct event times; add one run timeline and test delayed/partial/cancel paths. |
@@ -51,9 +51,9 @@ This ledger separates source implementation from executable acceptance. A commit
 
 ## Latest CI evidence
 
-Run #3238: https://github.com/laodongAI/stock_analyze/actions/runs/49245650623
+Run #3376: https://github.com/laodongAI/stock_analyze/actions/runs/49270087921
 
-Both backend and frontend jobs failed before executing steps: `runner_id=0`, empty runner name, `steps=0`. This is an environment/provisioning blocker, not a pytest or frontend build result.
+Both jobs (Frontend typecheck/build and Backend tests) completed with failure before any step summaries were returned: `steps=null`. No pytest, typecheck, or build command execution is evidenced. This is not a code-test failure and is not a passing result; runner provisioning remains unresolved.
 
 ## Acceptance rule
 
@@ -195,3 +195,12 @@ Both backend and frontend jobs completed as failures before executing any step: 
 Run #3335: https://github.com/laodongAI/stock_analyze/actions/runs/49265185763
 
 Backend and frontend jobs both completed before any step ran: `runner_id=0`, empty runner name, `steps=0`. No test, typecheck or build command executed.
+
+## 2026-12-14 follow-up — index feature runtime wiring
+
+- `V1StrategyFeatureProvider` already computed namespaced bond/stock/index/sector indicators, but the V2 historical context builder did not pass an index code. The V2 backtest path therefore could not consume those index features even though the provider supported them.
+- `V1BacktestContextBuilder` now passes a configurable index code to the feature provider. Configuration is explicit constructor argument first, then `STRATEGY_V2_MARKET_INDEX_CODE`, defaulting to the legacy rule engine's `399006` (创业板指).
+- Feature snapshots now retain per-asset codes and source revisions; backtest provenance records the configured index code, index source revisions and observed index Bar timestamps. This allows later review to identify missing/stale index evidence rather than infer it from the bond feature hash.
+- Added regression assertions to the feature-provider and context-builder test sources.
+- Commits: `1577bf8a9105abf5904134e7e23c9b20f6864175`, `d544ab48a95de2fc33b6a28aaa645a600994dbb8`, `d0cbf9cf92b290645c79c2c94e08c53be164ae4b`, `2e2a3d0476624b84a9f7155002d4310a20ed8d6e`, `800d4a13b52e3c28b1d9acd5acccad4279f8d637`.
+- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. This does not yet provide a configurable per-suite index selection UI/API, sector-code historical mapping, live-paper runtime wiring, or real market-data proof.
