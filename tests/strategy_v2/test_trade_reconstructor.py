@@ -23,6 +23,7 @@ def test_fifo_reconstruction_allocates_fees_and_supports_partial_closes():
     ]
     result = rebuild_round_trips(
         fills, run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+        as_of_timestamp=__import__("datetime").datetime.fromisoformat("2026-04-01T10:20:00+00:00"),
     )
     assert [item["quantity"] for item in result["closed_trade_lots"]] == [100, 50]
     first, second = result["closed_trade_lots"]
@@ -35,6 +36,8 @@ def test_fifo_reconstruction_allocates_fees_and_supports_partial_closes():
     assert first["bars_held"] == 3
     assert second["bars_held"] == 2
     assert result["open_lots"][0]["remaining_quantity"] == 50
+    assert result["open_lots"][0]["holding_minutes_as_of"] == 15
+    assert result["open_lots"][0]["holding_period_basis"] == "open_position_as_of_run_end"
     assert result["summary"]["buy_quantity"] == 200
     assert result["summary"]["sell_quantity"] == 150
 
