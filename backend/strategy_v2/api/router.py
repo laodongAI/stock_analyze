@@ -771,23 +771,31 @@ def get_strategy_backtest_run_replay_kline(
             stamp = datetime.fromisoformat(str(market.get("timestamp") or "").replace("Z", "+00:00"))
             if stamp.tzinfo is None:
                 raise HTTPException(409, "运行内行情 Bar 时间戳缺少时区")
-            if start_at <= stamp <= end_at:
-                ohlcv = market.get("ohlcv")
-                if not isinstance(ohlcv, Mapping):
-                    raise HTTPException(409, "运行内行情 Bar 缺少 OHLCV")
-                values = [ohlcv.get(key) for key in ("open", "high", "low", "close", "volume")]
-                if any(not isinstance(value, (int, float)) or isinstance(value, bool)
-                       or not math.isfinite(float(value)) for value in values):
-                    raise HTTPException(409, "运行内行情 Bar 含有无效 OHLCV 数值")
-                bars.append({
-                    "timestamp": stamp.isoformat(),
-                    "open": float(values[0]), "high": float(values[1]),
-                    "low": float(values[2]), "close": float(values[3]),
-                    "volume": float(values[4]),
-                })
+            ohlcv = market.get("ohlcv")
+            if not isinstance(ohlcv, Mapping):
+                raise HTTPException(409, "运行内行情 Bar 缺少 OHLCV")
+            values = [ohlcv.get(key) for key in ("open", "high", "low", "close", "volume")]
+            if any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                   or not math.isfinite(float(value)) for value in values):
+                raise HTTPException(409, "运行内行情 Bar 含有无效 OHLCV 数值")
+            bars.append({
+                "timestamp": stamp.isoformat(),
+                "open": float(values[0]), "high": float(values[1]),
+                "low": float(values[2]), "close": float(values[3]),
+                "volume": float(values[4]),
+            })
         bars.sort(key=lambda item: item["timestamp"])
-        if not bars:
+        window_bars = [
+            item for item in bars
+            if start_at <= datetime.fromisoformat(item["timestamp"]) <= end_at
+        ]
+        if not window_bars:
             raise HTTPException(404, "该回测运行没有此标的在指定区间内的持久化行情 Bar；不会回退到实时行情")
+        warmup_bars = [
+            item for item in bars
+            if datetime.fromisoformat(item["timestamp"]) < start_at
+        ][-26:]
+        bars = warmup_bars + window_bars
         if len(bars) > 2000:
             raise HTTPException(422, "回放区间超过2000根 Bar，请缩小时间范围")
         reconstruction = report.get("trade_reconstruction") or {}
@@ -844,7 +852,7 @@ def get_strategy_backtest_run_replay_kline(
             "provenance": {
                 "source": "v2_persisted_run_decision_evidence",
                 "run_id": run_id, "snapshot_id": run.get("snapshot_id"),
-                "evidence_count": len(evidence), "returned_bar_count": len(bars),
+                "evidence_count": len(evidence), "returned_bar_count": len(bars), "warmup_bar_count": len(warmup_bars),
                 "market_bar_manifest_hash": manifest.get("sha256") or manifest.get("manifest_hash"),
             },
         }
