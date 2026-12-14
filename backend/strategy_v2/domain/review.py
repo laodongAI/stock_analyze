@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 
@@ -35,8 +36,16 @@ class EvidenceReference:
         if self.scope is EvidenceScope.AS_OF_DECISION:
             if not self.data_as_of:
                 raise ValueError("as_of_decision evidence requires data_as_of")
-            if self.observed_at and self.observed_at > self.data_as_of:
-                raise ValueError("decision evidence cannot be observed after data_as_of")
+            if self.observed_at:
+                try:
+                    observed = datetime.fromisoformat(self.observed_at.replace("Z", "+00:00"))
+                    as_of = datetime.fromisoformat(self.data_as_of.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise ValueError("decision evidence timestamps must be ISO-8601") from exc
+                if observed.tzinfo is None or as_of.tzinfo is None:
+                    raise ValueError("decision evidence timestamps must include timezone")
+                if observed.astimezone(timezone.utc) > as_of.astimezone(timezone.utc):
+                    raise ValueError("decision evidence cannot be observed after data_as_of")
 
 
 @dataclass(frozen=True, slots=True)
