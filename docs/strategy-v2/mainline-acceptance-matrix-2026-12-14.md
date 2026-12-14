@@ -376,3 +376,5 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - CI run #3065 (`49229585268`, implementation `4c84c96f1888a4f456cdfcd91b4034c080e38d59`) and #3066 (`49229612830`, matrix `672d221d32f5762741012735edc70faa55beecec`) both failed before job steps: backend and frontend jobs report `runner_id=0`, blank runner name, and no steps. No tests or builds ran. This continues to be an infrastructure allocation blocker.
 
 - Native review now requires MFE and MAE to be present as a pair; when excursion bars exist, both finite metrics and both timestamps must exist, while zero excursion bars must not carry invented values. Added a partial-pair regression test. Latest implementation commit: `1df64dc2c1d93c1edaf5369f465060b559409076`. Test status remains TEST_DEFINED_NOT_RUN.
+
+- CI run #3069 (`49229760961`) for implementation `1df64dc2c1d93c1edaf5369f465060b559409076` again ended before any step: backend and frontend jobs both have `runner_id=0`, blank runner name and `steps=[]`. No test process ran.
