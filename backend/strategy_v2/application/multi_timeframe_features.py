@@ -38,6 +38,10 @@ class FeatureSnapshot:
     def __post_init__(self) -> None:
         if self.timeframe not in SUPPORTED_TIMEFRAMES:
             raise FeatureAssemblyError(f"unsupported_timeframe:{self.timeframe}")
+        if self.asset_type not in {"bond", "stock", "index", "sector"}:
+            raise FeatureAssemblyError(f"unsupported_asset_type:{self.asset_type}")
+        if not isinstance(self.closed_bar, bool):
+            raise FeatureAssemblyError("closed_bar_must_be_boolean")
         if not self.asset_type or not self.symbol:
             raise FeatureAssemblyError("asset_identity_missing")
         for name, stamp in (("as_of", self.as_of), ("bar_timestamp", self.bar_timestamp)):
@@ -82,8 +86,12 @@ class AssemblyPolicy:
     require_same_as_of: bool = True
 
     def __post_init__(self) -> None:
-        if not self.required_timeframes or any(x not in SUPPORTED_TIMEFRAMES for x in self.required_timeframes):
+        if (not self.required_timeframes
+                or any(x not in SUPPORTED_TIMEFRAMES for x in self.required_timeframes)
+                or len(set(self.required_timeframes)) != len(self.required_timeframes)):
             raise FeatureAssemblyError("invalid_required_timeframes")
+        if not isinstance(self.require_closed_bars, bool) or not isinstance(self.require_same_as_of, bool):
+            raise FeatureAssemblyError("assembly_policy_flags_must_be_boolean")
         if self.max_age is not None:
             for timeframe, age in self.max_age.items():
                 if timeframe not in SUPPORTED_TIMEFRAMES or age.total_seconds() < 0:
