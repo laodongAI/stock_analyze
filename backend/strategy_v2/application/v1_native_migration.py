@@ -177,28 +177,37 @@ def import_v1_presets_native(
     # v1 presets. Built-ins are included as a fallback if their first version
     # has not yet been materialized by ensure_presets().
     source_versions: dict[tuple[str, int], StrategySet] = {}
+    source_snapshots: dict[tuple[str, int], dict[str, Any]] = {}
     saved_records = strategy_set_store.list_versions() if include_saved_versions else []
     for record in saved_records:
         definition = record.get("definition")
         if not isinstance(definition, Mapping):
             raise ValueError(f"invalid_v1_strategy_definition:{record.get('strategy_id')}")
         item = StrategySet.from_definition(dict(definition))
-        source_versions[(item.strategy_id, int(record["version"]))] = item
+        key = (item.strategy_id, int(record["version"]))
+        source_versions[key] = item
+        source_snapshots[key] = dict(definition)
     saved_keys = set(source_versions)
     for item in PRESETS:
-        source_versions.setdefault((item.strategy_id, 1), item)
+        key = (item.strategy_id, 1)
+        source_versions.setdefault(key, item)
+        source_snapshots.setdefault(key, item.to_definition())
     for (source_strategy_id, source_version), preset in sorted(source_versions.items()):
         refs: dict[str, dict[str, Any]] = {}
         for kind in KINDS:
             source_family = "strategy_set_store" if (source_strategy_id, source_version) in saved_keys else "strategy_set_presets"
             migration_key = f"{source_family}:{preset.strategy_id}@v{source_version}:{kind}"
             contract = build_contract(preset, kind, source_version=source_version)
+            source_snapshot = source_snapshots[(source_strategy_id, source_version)]
+            source_digest = content_hash(source_snapshot)
+            contract["source"]["source_digest"] = source_digest
             validate_native_contract(kind, contract)
             metadata = {
                 "migration_key": migration_key,
                 "migration_status": "blocked_until_native_evaluator",
                 "native_contract": contract,
-                "source_exact_snapshot": preset.to_definition(),
+                "source_exact_snapshot": source_snapshot,
+                "source_digest": source_digest,
             }
             existing = None
             offset = 0
@@ -248,7 +257,8 @@ def import_v1_presets_native(
             suite = suites.create_suite(suite_name, refs)
             created_suite = True
         research = suites.create_research_snapshot(suite["suite_id"], suite["version"])
-        source_digest = content_hash(preset.to_definition())
+        source_snapshot = source_snapshots[(source_strategy_id, source_version)]
+        source_digest = content_hash(source_snapshot)
         source_family = "strategy_set_store" if (source_strategy_id, source_version) in saved_keys else "strategy_set_presets"
         targets = {
             "assets": refs, "suite_id": suite["suite_id"],
