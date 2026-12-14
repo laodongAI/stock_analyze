@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 import math
 import uuid
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from backend.strategy_v2.application.backtest_runner import BacktestRunner
 from backend.strategy_v2.application.decision_runtime import StrategyRuntime
@@ -81,6 +81,7 @@ class BacktestRunService:
         slippage_bps: float = 5.0,
         fee_rate: float = 0.0005,
         run_id: str | None = None,
+        lease_guard: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         if run_id is not None and not isinstance(run_id, str):
             raise ValueError("run_id 必须是字符串")
@@ -143,9 +144,13 @@ class BacktestRunService:
         )
         if window_type == "out_of_sample" and out_of_sample_start <= suite_frozen_at:
             raise ValueError("样本外起始时间必须晚于不可变套装版本冻结时间")
+        if lease_guard is not None:
+            lease_guard()
         preflight = self.preflight.inspect(
             code=code.strip(), timeframe=timeframe, start=start, end=end,
         )
+        if lease_guard is not None:
+            lease_guard()
         # Do not disclose host filesystem paths in the API result or persisted evidence.
         preflight["database"] = "configured V1 market database"
         request_base = {
@@ -170,6 +175,8 @@ class BacktestRunService:
             )
             return {"run": blocked, "preflight": preflight, "status": "blocked"}
 
+        if lease_guard is not None:
+            lease_guard()
         try:
             built = self.context_builder.build(
                 bond_code=code.strip(), timeframe=timeframe, start=start, end=end,
@@ -216,6 +223,7 @@ class BacktestRunService:
                 participation_rate=participation_rate, slippage_bps=slippage_bps,
                 fee_rate=fee_rate, run_already_created=True,
                 data_provenance={**dict(built.provenance), "preflight": preflight},
+                lease_guard=lease_guard,
             )
         except Exception as exc:
             current = self.runs.get_run(run_id)
