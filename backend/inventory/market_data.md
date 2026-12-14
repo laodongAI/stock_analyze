@@ -283,3 +283,12 @@ Infrastructure executor. `stock_analysis.data.retry_call` and
 `_call_bounded` remain compatibility wrappers and pass their current module
 callbacks at invocation time, preserving the existing source-guard monkeypatch
 tests and external imports.
+
+
+A final static review found and corrected a quote-field omission: the EastMoney
+`ulist` request now explicitly asks for `f13` (market identifier), which the
+parser uses to distinguish Shanghai from Shenzhen/Beijing securities and to
+match returned rows against requested `secid` values. Without requesting this
+field, real Shanghai quote rows could be dropped or misclassified even though
+fixtures supplied `f13`. The provider regression test now asserts that the
+wire request includes it.
