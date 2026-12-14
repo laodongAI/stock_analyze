@@ -239,9 +239,14 @@ class SQLitePaperAccountRepository:
     def record_fill(self, *, order_id: str, timestamp: datetime, quantity: int,
                     price: float, fee: float, idempotency_key: str) -> dict[str, Any]:
         numeric = (price, fee)
-        if (timestamp.tzinfo is None or quantity <= 0 or not idempotency_key
-                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric)
-                or price <= 0 or fee < 0):
+        if (
+            not isinstance(timestamp, datetime) or timestamp.tzinfo is None
+            or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
+            or not isinstance(idempotency_key, str) or not idempotency_key.strip()
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                       and math.isfinite(float(v)) for v in numeric)
+            or price <= 0 or fee < 0
+        ):
             raise ValueError("成交参数无效")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
