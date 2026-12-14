@@ -63,6 +63,7 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     strategies, suites, reports, accounts, suite = _setup(path)
     loader = lambda report_id: {
         "status": "passed", "suite_hash": suite["content_hash"], "out_of_sample": True,
+        "data_provenance": {"read_only": True, "point_in_time": True, "preflight": {"ready": True}},
         "suite_version_created_at": suites.get_version(suite["suite_id"], 1)["created_at"],
         "out_of_sample_start": "2026-04-01T00:00:00+00:00",
         "window_start": "2026-04-01T00:00:00+00:00",
@@ -174,6 +175,7 @@ def test_runner_derives_stop_trigger_from_paper_position_not_context_risk(tmp_pa
     strategies, suites, reports, accounts, suite = _setup(path)
     loader = lambda report_id: {
         "status": "passed", "suite_hash": suite["content_hash"], "out_of_sample": True,
+        "data_provenance": {"read_only": True, "point_in_time": True, "preflight": {"ready": True}},
         "suite_version_created_at": suites.get_version(suite["suite_id"], 1)["created_at"],
         "out_of_sample_start": "2026-04-01T00:00:00+00:00",
         "window_start": "2026-04-01T00:00:00+00:00",
