@@ -175,6 +175,8 @@ class ReviewParityService:
             not isinstance(v2_closed_trades, (list, tuple))
             or not isinstance(v2_open_lots, (list, tuple))
             or not isinstance(v2_summary, Mapping)
+            or any(not isinstance(item, Mapping)
+                   for item in list(v2_closed_trades) + list(v2_open_lots))
         ):
             raise ReviewParityUnavailable("V2 原生交易回合结构不完整")
         if any(
