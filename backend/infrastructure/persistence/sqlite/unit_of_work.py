@@ -114,12 +114,20 @@ class SQLiteBorrowedConnectionUnitOfWork:
             raise sqlite3.ProgrammingError(
                 "borrowed connection already has an active transaction"
             )
-        try:
-            connection.execute(f"BEGIN {self.begin_mode}")
-        except BaseException:
-            raise
+        connection.execute(f"BEGIN {self.begin_mode}")
         self._connection = connection
         return self
+
+    def commit(self) -> None:
+        if not self.connection.in_transaction:
+            raise sqlite3.ProgrammingError(
+                "SQLite borrowed Unit of Work has no active transaction"
+            )
+        self.connection.commit()
+
+    def rollback(self) -> None:
+        if self.connection.in_transaction:
+            self.connection.rollback()
 
     def __exit__(self, exc_type, exc, traceback) -> bool:
         connection = self.connection
