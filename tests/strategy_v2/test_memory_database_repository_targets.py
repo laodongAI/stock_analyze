@@ -6,6 +6,7 @@ from backend.strategy_v2.infrastructure.backtest_job_repository import BacktestJ
 from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
     ExternalBrokerEvidenceRepository,
 )
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.v1_migration_repository import (
     HistoricalArchiveRepository,
     MigrationManifest,
