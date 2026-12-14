@@ -493,6 +493,7 @@ def test_account_ledger_events_are_queryable_by_run_and_include_order_fill_links
     assert all(item["run_id"] == "run-1" for item in events)
     assert events[1]["payload"]["order_id"] == order["order_id"]
     assert events[1]["payload"]["fill_id"] == fill["fill_id"]
+    assert events[1]["payload"]["fill_timestamp"] == _time(1).isoformat()
     assert events[1]["payload"]["order_status"] == "filled"
     assert events[1]["payload"]["remaining_quantity"] == 0
     assert events[1]["reference_id"] == fill["fill_id"]
