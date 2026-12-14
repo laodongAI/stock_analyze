@@ -11,6 +11,7 @@ import uuid
 from typing import Any, Mapping
 
 from backend.strategy_v2.infrastructure.strategy_repository import canonical_json, content_hash
+from .sqlite_schema import execute_schema_transaction
 
 
 class BacktestRunError(RuntimeError):
@@ -49,7 +50,7 @@ class BacktestRunRepository:
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
-            db.executescript("""
+            execute_schema_transaction(db, """
             CREATE TABLE IF NOT EXISTS strategy_backtest_runs(
               run_id TEXT PRIMARY KEY, snapshot_id TEXT NOT NULL, suite_hash TEXT NOT NULL,
               request_json TEXT NOT NULL, request_hash TEXT NOT NULL,
