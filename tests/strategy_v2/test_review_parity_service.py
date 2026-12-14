@@ -3,6 +3,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from backend.strategy_v2.application import review_parity_service as service_module
+from backend.strategy_v2.application.review_parity_service import (
+    ReviewParityUnavailable, _frame_from_evidence,
+)
 from backend.strategy_v2.infrastructure.review_parity_repository import ReviewParityRepository
 
 
@@ -118,3 +121,35 @@ def test_parity_service_rejects_uncompleted_run_or_non_five_minute_evidence(tmp_
     evidence[0]["payload"]["timeframe"] = "15m"
     with __import__("pytest").raises(service_module.ReviewParityUnavailable, match="5m"):
         service_module._frame_from_evidence(evidence)
+
+def test_parity_frame_rejects_duplicate_timestamps_instead_of_silently_deduplicating():
+    evidence = _evidence()
+    duplicate = {
+        **evidence[0],
+        "payload": {
+            **evidence[0]["payload"],
+            "market_bar": {
+                **evidence[0]["payload"]["market_bar"],
+                "ohlcv": {
+                    **evidence[0]["payload"]["market_bar"]["ohlcv"],
+                    "close": 99.0,
+                },
+            },
+        },
+    }
+    with __import__("pytest").raises(ReviewParityUnavailable, match="重复 Bar 时间戳"):
+        _frame_from_evidence([evidence[0], duplicate])
+
+
+def test_parity_frame_rejects_record_payload_identity_mismatch():
+    evidence = _evidence()
+    evidence[0]["payload"]["symbol"] = "999999"
+    with __import__("pytest").raises(ReviewParityUnavailable, match="symbol 不一致"):
+        _frame_from_evidence(evidence)
+
+
+def test_parity_frame_rejects_non_finite_or_invalid_ohlcv():
+    evidence = _evidence()
+    evidence[0]["payload"]["market_bar"]["ohlcv"]["high"] = float("nan")
+    with __import__("pytest").raises(ReviewParityUnavailable, match="OHLCV 字段无效"):
+        _frame_from_evidence(evidence)
