@@ -241,6 +241,21 @@ class V2NativeReviewContextBuilder:
         expected_reconstruction_count = market_count if market_complete else 0
         if reconstruction_market_count != expected_reconstruction_count:
             raise NativeReviewUnavailable("决策证据与交易回合的市场 Bar 数量不一致")
+        for trade in trades:
+            excursion_count = trade.get("excursion_bar_count")
+            if (
+                not isinstance(excursion_count, int)
+                or isinstance(excursion_count, bool)
+                or excursion_count < 0
+                or excursion_count > reconstruction_market_count
+            ):
+                raise NativeReviewUnavailable("交易回合 excursion_bar_count 超出同一 run 的行情覆盖")
+            has_excursion_value = any(
+                trade.get(key) is not None
+                for key in ("max_favorable_excursion_pct", "max_adverse_excursion_pct")
+            )
+            if has_excursion_value and excursion_count == 0:
+                raise NativeReviewUnavailable("交易回合 MFE/MAE 有数值但没有对应行情 Bar")
         normalized_events = []
         for event in events:
             item = dict(event)
