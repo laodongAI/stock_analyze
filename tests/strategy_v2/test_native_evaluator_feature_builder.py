@@ -65,7 +65,7 @@ def test_builds_direct_multi_asset_evaluator_view_with_provenance():
 
 def test_direct_evaluator_view_refuses_pending_context_features():
     provider = NativeMarketFeatureProvider(FakeMarketData())
-    with pytest.raises(ValueError, match="native_feature_mapping_not_ready:idx_regime15"):
+    with pytest.raises(ValueError, match="native_feature_mapping_not_direct:idx_regime15"):
         build_direct_evaluator_feature_view(
             provider,
             symbols={"bond": "123001", "index": "399006"},
