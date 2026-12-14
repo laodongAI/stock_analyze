@@ -69,6 +69,7 @@ def backup_database_safely(
         "integrity_check": "ok",
     }
 
+
 def capture_database_snapshot(
     database: str | PathLike[str],
     *,
