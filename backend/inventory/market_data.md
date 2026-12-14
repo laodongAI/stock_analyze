@@ -351,3 +351,31 @@ The daily universe sync use case no longer opens or parses
 `JsonIndustryMappingRepository` in Infrastructure. The market-data
 architecture test now forbids the Application services from importing SQLite,
 AkShare, FastAPI, Redis, or direct JSON/OS/path file-I/O modules.
+
+
+## P2-2 follow-up reconciliation
+
+The earlier note that stock-history pagination and incremental daily sync were
+still in `stock_analysis.data` is stale. Current `data.py` is now a
+compatibility/composition facade for these workflows:
+
+- `StockKlineHistoryService` reads persisted stock K-line pages through the
+  V1 stock-bar port adapter.
+- `StockDailySyncService` coordinates bounded EastMoney daily fetches,
+  fallback history, V1 daily-bar persistence and cursor-based page reads.
+- `V1MinuteBarRepositoryAdapter`, `V1DailyBarRepositoryAdapter` and
+  `V1StockBarRepositoryAdapter` bridge the legacy V1 Repository to the
+  Application ports.
+- `MarketDataSyncService` owns minute-bar gap fill, cooldown, TTL, paging and
+  fallback coordination; `data.accumulate_minute` remains the compatibility
+  entry point.
+- `DailyMarketDataService` owns daily/index history cache and provider
+  fallback; AkShare wire calls are delegated to
+  `AkShareDailyProvider`, and CSV cache handling to
+  `CsvDailyHistoryCache`.
+
+P2-2 is therefore at the facade-hardening and behavior-parity stage, not at the
+initial extraction stage. Remaining checks are legacy signature parity,
+monkeypatch seam compatibility, provider fallback semantics, bounded paging,
+and end-to-end persisted-bar consistency. CI has not yet executed the new
+regression tests.
