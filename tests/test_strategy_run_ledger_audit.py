@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+import multiprocessing
+import sqlite3
+import threading
+
+from stock_analysis import store, strategy_run_ledger
+from stock_analysis.strategy_run_ledger_audit import audit_run
+
+
+def _balanced_fixture():
+    db = sqlite3.connect(":memory:")
+    strategy_run_ledger.ensure_schema()
+    db.execute(
+        """INSERT INTO strategy_run_ledger_account
+           (run_id,initial_cash,available_cash,frozen_cash,realized_pnl,peak_equity,
+            max_drawdown_pct,updated_at)
+           VALUES('audit-run',100000,94388,0,394,100000,8,'now')"""
+    )
+    db.executemany(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES('audit-run',?,'110001',?,?,?,?,'now','now','{}')""",
+        [
+            ("buy-order", "BUY", "filled", 100, 100),
+            ("sell-order", "SELL", "partially_filled", 100, 40),
+        ],
+    )
+    db.executemany(
+        """INSERT INTO strategy_run_ledger_fill
+           (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+           VALUES('audit-run',? ,?,'110001',?,'now',?,?,?,'now',?)""",
+        [
+            ("buy-fill", "buy-order", "BUY", 100, 100, 10, '{"fill_id":"buy-fill"}'),
+            ("sell-fill", "sell-order", "SELL", 110, 40, 2, '{"fill_id":"sell-fill"}'),
+        ],
+    )
+    db.execute(
+        """INSERT INTO strategy_run_ledger_position
+           (run_id,code,trade_id,quantity,avg_price,amount,entry_fee,status,
+            opened_at,updated_at,payload_json)
+           VALUES('audit-run','110001','trade-1',60,100,6000,6,'open','now','now','{}')"""
+    )
+    db.executemany(
+        """INSERT INTO strategy_run_ledger_event
+           (event_id,run_id,occurred_at,event_type,code,payload_json)
+           VALUES(?, 'audit-run','now','FILL_APPLIED','110001',?)""",
+        [("event-buy", '{"fill_id":"buy-fill"}'), ("event-sell", '{"fill_id":"sell-fill"}')],
+    )
+    return db
+
+
+def test_full_ledger_audit_reconciles_cash_position_cost_fees_and_realized_pnl():
+    db = _balanced_fixture()
+    result = audit_run(db, "audit-run")
+    assert result["ready"] is True
+    assert result["fill_count"] == 2
+    assert result["expected_cash"] == 94388
+    assert result["expected_realized_pnl"] == 394
+    db.close()
+
+
+def test_full_ledger_audit_detects_realized_pnl_and_cost_basis_drift():
+    db = _balanced_fixture()
+    db.execute(
+        "UPDATE strategy_run_ledger_account SET realized_pnl=393 WHERE run_id='audit-run'"
+    )
+    db.execute(
+        "UPDATE strategy_run_ledger_position SET amount=5900 WHERE run_id='audit-run'"
+    )
+    result = audit_run(db, "audit-run")
+    assert result["ready"] is False
+    assert any("已实现盈亏不平" in item for item in result["blockers"])
+    assert any("amount" in item for item in result["blockers"])
+    db.close()
+
+
+def test_full_ledger_audit_detects_missing_fill_event_and_orphan_fill():
+    db = _balanced_fixture()
+    db.execute("DELETE FROM strategy_run_ledger_event WHERE event_id='event-buy'")
+    result = audit_run(db, "audit-run")
+    assert result["ready"] is False
+    assert any("FILL_APPLIED事件" in item for item in result["blockers"])
+    db.close()
+
+
+def _race_worker(db_path, action, result_queue):
+    from stock_analysis import store as child_store
+    from stock_analysis import strategy_run_execution as child_execution
+    from stock_analysis import strategy_run_ledger as child_ledger
+
+    child_store.DB_PATH = db_path
+    child_store._local = threading.local()
+    try:
+        if action == "fill":
+            result = child_ledger.record_fill("race-run", {
+                "fill_id": "race-fill", "order_id": "race-sell",
+                "code": "110001", "side": "SELL", "quantity": 100,
+                "price": 110, "fee": 2, "bar_end": "2026-12-08 10:15:00",
+            })
+            result_queue.put(("fill", result.get("applied", False), ""))
+        else:
+            result = child_execution.cancel_order("race-run", "race-sell", "same-intent")
+            result_queue.put(("cancel", result.get("status") == "cancelled", ""))
+    except Exception as exc:
+        result_queue.put((action, False, type(exc).__name__))
+
+
+def test_multiprocess_fill_cancel_race_keeps_one_terminal_outcome_and_balanced_ledger(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "fill-cancel-race.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "_local", threading.local())
+    strategy_run_ledger.ensure_schema()
+    strategy_run_ledger.initialize_account("race-run", 100000, 8)
+    with store.connect() as db:
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('race-run','race-buy','110001','BUY','filled',100,100,'t0','t0','{}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_fill
+               (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+               VALUES('race-run','seed-buy','race-buy','110001','BUY','t1',100,100,0,'t1','{}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_position
+               (run_id,code,trade_id,quantity,avg_price,amount,entry_fee,status,
+                opened_at,updated_at,payload_json)
+               VALUES('race-run','110001','trade-1',100,100,10000,0,'open','t1','t1','{}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('race-run','race-sell','110001','SELL','pending',100,0,'t2','t2','{}')"""
+        )
+        db.commit()
+
+    ctx = multiprocessing.get_context("spawn")
+    queue = ctx.Queue()
+    actions = ["fill"] * 4 + ["cancel"] * 4
+    workers = [ctx.Process(target=_race_worker, args=(db_path, action, queue))
+               for action in actions]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+        assert not worker.is_alive(), "race worker timed out"
+        assert worker.exitcode == 0
+    outcomes = [queue.get(timeout=5) for _ in workers]
+
+    with sqlite3.connect(db_path) as db:
+        status, filled = db.execute(
+            "SELECT status,filled FROM strategy_run_ledger_order "
+            "WHERE run_id='race-run' AND order_id='race-sell'"
+        ).fetchone()
+        assert status in ("filled", "cancelled")
+        assert (status == "filled" and filled == 100) or (status == "cancelled" and filled == 0)
+        assert db.execute(
+            "SELECT COUNT(*) FROM strategy_run_ledger_fill "
+            "WHERE run_id='race-run' AND side='SELL'"
+        ).fetchone()[0] == (1 if status == "filled" else 0)
+    assert sum(1 for item in outcomes if item[0] == "fill" and item[1]) <= 1
+    assert sum(1 for item in outcomes if item[0] == "cancel" and item[1]) >= 1
+
+    # Reopen through the canonical audit path; the winner's state must reconcile.
+    with store.connect() as db:
+        report = audit_run(db, "race-run")
+    assert report["ready"] is True, report["blockers"]
