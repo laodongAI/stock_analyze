@@ -82,3 +82,69 @@ def test_weekly_page_reads_daily_warmup_and_rejects_unsupported_period():
     assert repository.calls[0][0] == "daily"
     with pytest.raises(ValueError, match="不支持"):
         _service(repository).fetch_page("600001", "2")
+
+
+
+def test_initial_stock_page_syncs_then_delegates_to_cursor_reader(monkeypatch):
+    from stock_analysis import data
+
+    calls = []
+    frame = pd.DataFrame({"datetime": pd.to_datetime(["2026-12-14 15:00"])})
+    monkeypatch.setattr(
+        data, "fetch_minute",
+        lambda symbol, period, page_limit=None: calls.append(
+            ("minute", symbol, period, page_limit)
+        ),
+    )
+    monkeypatch.setattr(
+        data, "_stock_daily_page",
+        lambda symbol, limit, before=None: calls.append(
+            ("daily", symbol, limit, before)
+        ),
+    )
+    monkeypatch.setattr(
+        data, "fetch_stock_kline_page",
+        lambda symbol, period, before=None, limit=500: (
+            calls.append(("page", symbol, period, before, limit))
+            or (frame, True)
+        ),
+    )
+
+    rows, has_more = data.fetch_stock_kline_initial_page(
+        "600001", "15", limit=200,
+    )
+    assert rows.equals(frame)
+    assert has_more is True
+    assert calls == [
+        ("minute", "600001", "5", 660),
+        ("page", "600001", "15", None, 200),
+    ]
+
+
+def test_initial_daily_stock_page_only_triggers_sync_before_local_page(monkeypatch):
+    from stock_analysis import data
+
+    calls = []
+    frame = pd.DataFrame({"date": pd.to_datetime(["2026-12-14"])})
+    monkeypatch.setattr(
+        data, "_stock_daily_page",
+        lambda symbol, limit, before=None: calls.append(
+            ("sync", symbol, limit)
+        ),
+    )
+    monkeypatch.setattr(
+        data, "fetch_stock_kline_page",
+        lambda symbol, period, before=None, limit=500: (
+            calls.append(("page", symbol, period, before, limit))
+            or (frame, False)
+        ),
+    )
+    rows, has_more = data.fetch_stock_kline_initial_page(
+        "600001", "daily", limit=150,
+    )
+    assert rows.equals(frame)
+    assert has_more is False
+    assert calls == [
+        ("sync", "600001", 1),
+        ("page", "600001", "daily", None, 150),
+    ]
