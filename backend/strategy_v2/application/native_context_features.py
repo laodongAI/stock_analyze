@@ -63,11 +63,14 @@ def derive_stock_context_features(
     if rows[-4].close <= 0:
         raise NativePriceFeatureError("stock_return_denominator_invalid")
     ret3 = float(rows[-1].close / rows[-4].close - 1.0)
+    _, _, hist5 = _macd(tuple(float(bar.close) for bar in rows))
     stock15 = aggregate_completed_15m_from_5m(rows, as_of=as_of)
     if len(stock15) < 35:
         raise NativePriceFeatureError("stock_15m_macd_warmup_incomplete")
     _, _, hist = _macd(tuple(float(bar.close) for bar in stock15))
-    values = {"stk_ret3": ret3, "stk_hist15": float(hist[-1])}
+    values = {"stk_ret3": ret3, "stk_hist5": float(hist5[-1]),
+              "stk_bar_up": float(rows[-1].close > rows[-1].open),
+              "stk_close": float(rows[-1].close), "stk_hist15": float(hist[-1])}
     if not all(math.isfinite(value) for value in values.values()):
         raise NativePriceFeatureError("stock_context_non_finite")
     return {
@@ -77,8 +80,11 @@ def derive_stock_context_features(
             asset_type="stock", timeframe="5m",
             dependencies={"stk_ret3": "stock 5m close[-1]/close[-4]-1",
                           "stk_hist15": "stock 5m aggregated to completed 15m; MACD(12,26,9)"},
-            feature_timeframes={"stk_ret3": "5m", "stk_hist15": "15m"},
-            feature_timestamps={"stk_ret3": rows[-1].timestamp, "stk_hist15": stock15[-1].timestamp},
+            feature_timeframes={"stk_ret3": "5m", "stk_hist5": "5m", "stk_bar_up": "5m",
+                                "stk_close": "5m", "stk_hist15": "15m"},
+            feature_timestamps={"stk_ret3": rows[-1].timestamp, "stk_hist5": rows[-1].timestamp,
+                                "stk_bar_up": rows[-1].timestamp, "stk_close": rows[-1].timestamp,
+                                "stk_hist15": stock15[-1].timestamp},
         ),
     }
 
@@ -104,6 +110,7 @@ def derive_index_context_features(
     fifteen = aggregate_completed_15m_from_5m(rows, as_of=as_of)
     if len(fifteen) < 35:
         raise NativePriceFeatureError("index_15m_macd_warmup_incomplete")
+    _, _, hist5 = _macd(tuple(float(bar.close) for bar in rows))
     dif, dea, hist = _macd(tuple(float(bar.close) for bar in fifteen))
     ratios = _v1_volume_ratios(fifteen, trusted=volume_trusted)
     current_ratio = ratios[-1]
@@ -113,6 +120,10 @@ def derive_index_context_features(
         and current_ratio >= red_volume_threshold
     )
     values = {
+        "idx_close": float(rows[-1].close),
+        "idx_prev_close5": float(rows[-2].close),
+        "idx_hist5": float(hist5[-1]),
+        "idx_hist5_prev": float(hist5[-2]),
         "idx_available": 1.0,
         "idx_regime15": regime,
         "idx_hist15": float(hist[-1]),
@@ -126,6 +137,10 @@ def derive_index_context_features(
             values, rows[-1], as_of, source, source_revision, price_basis,
             asset_type="index", timeframe="5m",
             dependencies={
+                "idx_close": "latest completed index 5m close",
+                "idx_prev_close5": "previous completed index 5m close",
+                "idx_hist5": "index 5m MACD(12,26,9) histogram",
+                "idx_hist5_prev": "previous completed index 5m MACD histogram",
                 "idx_available": "V1 index _index_frame idx_bar_no >= 35 completed 15m bars",
                 "idx_regime15": "index 5m aggregated to completed 15m; MACD histogram sign",
                 "idx_hist15": "MACD(12,26,9), hist=2*(DIF-DEA)",
@@ -133,8 +148,8 @@ def derive_index_context_features(
                 "idx_vr15": "prior same-clock-slot median volume ratio; unavailable unless trusted",
                 "idx_enter_red_vol": "hist crosses <=0 to >0 and trusted volume ratio meets threshold",
             },
-            feature_timeframes={key: "15m" for key in values},
-            feature_timestamps={key: fifteen[-1].timestamp for key in values},
+            feature_timeframes={key: ("5m" if key in {"idx_close", "idx_prev_close5", "idx_hist5", "idx_hist5_prev"} else "15m") for key in values},
+            feature_timestamps={key: (rows[-1].timestamp if key in {"idx_close", "idx_prev_close5", "idx_hist5", "idx_hist5_prev"} else fifteen[-1].timestamp) for key in values},
         ),
     }
 
