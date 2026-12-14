@@ -175,7 +175,7 @@ specific raw parsing remains inside each provider adapter.
 
 EastMoney and the three-provider registry are present. Daily/index fallback, bounded stock-history pagination, incremental daily stock synchronization and AkShare compatibility now have Application/Infrastructure owners, while the legacy function names remain as facades. P2-2 is structurally close to complete; live three-source parity and automated test execution remain outstanding.
 
-GitHub Actions continues to fail before runner allocation (zero steps executed) on the latest checked run `49331549767`. No test, typecheck or build success is claimed.
+GitHub Actions continues to fail before runner allocation (zero steps executed) on the latest checked run `49332205149`. No test, typecheck or build success is claimed.
 
 
 ## P2-3 persistence facade status
