@@ -140,9 +140,9 @@ The connection factory consolidation intentionally did not normalize transaction
 | V2 backtest jobs/runs/reports | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` for state transitions/claims |
 | V2 paper accounts | `isolation_level=None` | Custom `BEGIN IMMEDIATE` migration sequence, including additive column checks | Explicit `BEGIN IMMEDIATE`; ledger and order invariants remain repository-owned |
 | V2 review reports | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
-| V2 review parity | `isolation_level=None` | `executescript` without the shared explicit schema transaction | Explicit `BEGIN IMMEDIATE` for immutable report/assessment writes |
+| V2 review parity | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` for immutable report/assessment writes |
 | V2 monitor pools | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
-| External broker evidence | SQLite default implicit transaction mode | `executescript` followed by commit | Explicit `BEGIN IMMEDIATE` for evidence writes |
+| External broker evidence | SQLite default implicit transaction mode | Shared `execute_schema_transaction`; WAL mode remains enabled before DDL | Explicit `BEGIN IMMEDIATE` for evidence writes |
 | V1 migration manifest | SQLite default implicit transaction mode | Shared atomic DDL transaction helper | Explicit `BEGIN IMMEDIATE` for digest-guarded idempotent upsert |
 | V1 historical archive | SQLite default implicit transaction mode | Shared atomic DDL transaction plus separately guarded additive-column migration | Explicit `BEGIN IMMEDIATE` for immutable record/link writes; single-statement idempotent edge writes |
 | V1 research definitions | SQLite default implicit transaction mode | Shared atomic DDL transaction including immutable triggers | Explicit `BEGIN IMMEDIATE` for immutable upsert |
@@ -170,3 +170,6 @@ These are source-level changes only until pytest executes on a real runner and t
 
 
 The V1 migration workflow reads the legacy `store.db` and writes the V2 `strategy_v2.db`. These are separate database identities. A SQLite Unit of Work cannot make a transaction atomic across both files; migration resumability therefore continues to rely on immutable source digests, idempotent target writes and the durable migration manifest. No ATTACH-based cross-database transaction or database merge is introduced.
+
+
+The two schema initialization exceptions identified in the first audit have now been corrected: V2 review parity and external broker evidence DDL both use the shared atomic schema helper. Regression tests cover rollback after a late trigger/index failure and concurrent initialization for both repositories. This removes the previously documented unprotected `executescript` paths without changing their table definitions or WAL settings.
