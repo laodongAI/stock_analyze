@@ -84,13 +84,26 @@ def rebuild_round_trips(
             **dict(item), "_timestamp": stamp,
             "ohlcv": {"open": open_, "high": high, "low": low, "close": close, "volume": volume},
         })
-    normalized_market_bars.sort(key=lambda item: item["_timestamp"])
-    if any(normalized_market_bars[i]["_timestamp"] >= normalized_market_bars[i + 1]["_timestamp"]
-           for i in range(len(normalized_market_bars) - 1)):
-        raise TradeReconstructionError("market bars must be strictly time ordered")
+    # Multiple symbols legitimately share a market timestamp. Enforce strict
+    # chronology within each symbol, not across the entire multi-asset run.
+    normalized_market_bars.sort(
+        key=lambda item: (str(item.get("symbol") or ""), item["_timestamp"])
+    )
+    last_bar_at: dict[str, datetime] = {}
+    for item in normalized_market_bars:
+        symbol = str(item.get("symbol") or "").strip()
+        if not symbol:
+            raise TradeReconstructionError("market bar symbol is required")
+        previous = last_bar_at.get(symbol)
+        if previous is not None and item["_timestamp"] <= previous:
+            raise TradeReconstructionError(
+                f"market bars for {symbol} must have strictly increasing timestamps"
+            )
+        last_bar_at[symbol] = item["_timestamp"]
     queues: dict[str, deque[dict[str, Any]]] = defaultdict(deque)
     trades: list[dict[str, Any]] = []
     total_buy_qty = total_sell_qty = 0
+    seen_fill_ids: set[str] = set()
 
     for fill in ordered:
         if fill.get("run_id") != run_id or fill.get("snapshot_id") != snapshot_id:
@@ -98,8 +111,12 @@ def rebuild_round_trips(
         symbol = str(fill.get("symbol") or "")
         side = fill.get("side")
         quantity, price, fee = fill.get("quantity"), fill.get("price"), fill.get("fee")
-        if not symbol or side not in {"BUY", "SELL"} or not str(fill.get("fill_id") or "").strip():
+        fill_id = str(fill.get("fill_id") or "").strip()
+        if not symbol or side not in {"BUY", "SELL"} or not fill_id:
             raise TradeReconstructionError("fill id, symbol or side is invalid")
+        if fill_id in seen_fill_ids:
+            raise TradeReconstructionError("duplicate fill_id in immutable fill stream")
+        seen_fill_ids.add(fill_id)
         if (not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
                 or not isinstance(price, (int, float)) or isinstance(price, bool) or price <= 0
                 or not isinstance(fee, (int, float)) or isinstance(fee, bool) or fee < 0):
