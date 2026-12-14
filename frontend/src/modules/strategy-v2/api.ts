@@ -470,9 +470,6 @@ export interface BacktestJobRecord {
 }
 
 export async function enqueueStrategyBacktest(input: {
-  snapshot_id?: string;
-  suite_id?: string;
-  suite_version?: number;
   code: string;
   timeframe: string;
   start: string;
@@ -485,7 +482,10 @@ export async function enqueueStrategyBacktest(input: {
   slippage_bps?: number;
   fee_rate?: number;
   idempotency_key: string;
-}): Promise<BacktestJobRecord> {
+} & (
+  | { snapshot_id: string; suite_id?: never; suite_version?: never }
+  | { snapshot_id?: never; suite_id: string; suite_version: number }
+)): Promise<BacktestJobRecord> {
   const response = await apiPost<{
     ok: boolean; job: BacktestJobRecord; job_id: string; run_id: string; status: string;
   }>("/api/v2/strategy/backtests/jobs", input);
