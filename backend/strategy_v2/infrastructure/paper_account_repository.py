@@ -432,7 +432,8 @@ class SQLitePaperAccountRepository:
             self._event(
                 db, order["account_id"], "ORDER_BAR_PROCESSED", order_id, 0, waited,
                 f"order-bar:{order_id}:{timestamp.isoformat()}",
-                {"bars_waited": waited, "max_wait_bars": order["max_wait_bars"]},
+                {"bars_waited": waited, "max_wait_bars": order["max_wait_bars"],
+                 "bar_timestamp": timestamp.isoformat()},
             )
             db.execute("COMMIT")
         return self.get_order(order_id)
