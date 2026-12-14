@@ -118,3 +118,47 @@ def test_repository_schema_initialization_is_repeatable_and_multiworker_safe(
         }
         assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 1
     assert tables
+
+
+def _repository_module_and_class(repository_key: str):
+    import importlib
+    entries = {
+        "suite": ("backend.strategy_v2.infrastructure.suite_repository", "SQLiteSuiteRepository"),
+        "run": ("backend.strategy_v2.infrastructure.backtest_run_repository", "BacktestRunRepository"),
+        "job": ("backend.strategy_v2.infrastructure.backtest_job_repository", "BacktestJobRepository"),
+        "monitor": ("backend.strategy_v2.infrastructure.monitor_pool_repository", "MonitorPoolRepository"),
+        "backtest_report": ("backend.strategy_v2.infrastructure.backtest_report_repository", "BacktestReportRepository"),
+        "review_report": ("backend.strategy_v2.infrastructure.review_report_repository", "ReviewReportRepository"),
+    }
+    module_name, class_name = entries[repository_key]
+    module = importlib.import_module(module_name)
+    return module, getattr(module, class_name)
+
+
+@pytest.mark.parametrize(
+    "repository_key",
+    ["suite", "run", "job", "monitor", "backtest_report", "review_report"],
+)
+def test_repository_initializer_rolls_back_its_own_schema_on_late_ddl_failure(
+    tmp_path, monkeypatch, repository_key,
+):
+    from backend.strategy_v2.infrastructure.sqlite_schema import execute_schema_transaction
+
+    module, repository_class = _repository_module_and_class(repository_key)
+    database_path = str(tmp_path / f"{repository_key}-rollback.sqlite")
+
+    def fail_after_repository_ddl(db, script):
+        execute_schema_transaction(db, script + """
+            CREATE TABLE schema_rollback_probe(id INTEGER, marker TEXT);
+            INSERT INTO schema_rollback_probe VALUES(1,'duplicate'),(2,'duplicate');
+            CREATE UNIQUE INDEX idx_schema_rollback_probe ON schema_rollback_probe(marker);
+        """)
+
+    monkeypatch.setattr(module, "execute_schema_transaction", fail_after_repository_ddl)
+    with pytest.raises(sqlite3.IntegrityError):
+        repository_class(database_path)
+    with sqlite3.connect(database_path) as db:
+        tables = db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    assert tables == []
