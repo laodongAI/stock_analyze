@@ -451,3 +451,13 @@ projection. Dynamic-pool evaluation/capture and filter validation remain in
 the transitional application-facing store path for a separate use-case
 extraction. Direct repository tests cover static pool snapshots, invalid
 codes, active/delisted/all code lists, deletion and real stored trading dates.
+
+
+Minute-bar retention pruning is now owned by
+`SQLiteV1MarketBarRepository`; the configured windows are exported back
+through the legacy `store.MINUTE_RETAIN_DAYS` name. The old
+`prune_minute_bars()` entry point delegates to the repository. The SQL
+retention rule remains based on the Nth most recent distinct stored date per
+period, so weekends/holidays without bars do not consume the retention window;
+unknown periods remain untouched. A direct repository regression test covers
+the configured window and conservative handling of unknown periods.
