@@ -5,12 +5,10 @@ V2 destination tables are reported separately and never counted as V1 sources.
 """
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
+from infrastructure.persistence.sqlite import strategy_v2_database_path
 
 import hashlib
 import json
-import os
-from pathlib import Path
 from collections import Counter
 from typing import Any
 
@@ -18,6 +16,7 @@ from stock_analysis import store, strategy_lab, strategy_set_store
 from backend.strategy_v2.infrastructure.strategy_repository import content_hash
 from stock_analysis.paper_strategy_presets import PRESETS as PAPER_PRESETS
 from stock_analysis.strategy_set_presets import PRESETS as STRATEGY_SET_PRESETS
+from backend.strategy_v2.infrastructure.v1_migration_repository import audit_native_migration_database
 
 
 def _canonical_digest(value: Any) -> str:
@@ -278,55 +277,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
     # The backend.strategy_v2 repository is a distinct native target from the
     # older stock_analysis.strategy_repository inventory above.
     native_db_path = strategy_v2_database_path(target_database_path)
-    native_target = {
-        "database_path": native_db_path,
-        "database_present": os.path.exists(native_db_path),
-        "asset_count": 0, "version_count": 0, "by_strategy_type": {},
-        "suite_count": 0, "suite_version_count": 0,
-        "research_snapshot_count": 0, "research_definition_count": 0, "research_by_kind": {}, "history_record_count": 0,
-        "history_link_count": 0, "history_edge_count": 0, "manifest_count": 0,
-        "manifest_by_family_status": {},
-    }
-    if native_target["database_present"]:
-        native_uri = Path(native_db_path).resolve().as_uri() + "?mode=ro"
-        native_conn = connect_sqlite(native_uri, uri=True, row_factory=None)
-        try:
-            native_tables = _table_names(native_conn)
-            if "strategy_assets" in native_tables:
-                native_target["asset_count"] = _table_count(native_conn, native_tables, "strategy_assets")
-                native_target["version_count"] = _table_count(native_conn, native_tables, "strategy_versions")
-                native_target["by_strategy_type"] = {
-                    str(row[0]): int(row[1]) for row in native_conn.execute(
-                        "SELECT strategy_type,COUNT(*) FROM strategy_assets GROUP BY strategy_type"
-                    ).fetchall()
-                }
-            if "strategy_suites" in native_tables:
-                native_target["suite_count"] = _table_count(native_conn, native_tables, "strategy_suites")
-                native_target["suite_version_count"] = _table_count(native_conn, native_tables, "strategy_suite_versions")
-                native_target["research_snapshot_count"] = _table_count(native_conn, native_tables, "suite_research_snapshots")
-            if "v1_research_definitions" in native_tables:
-                native_target["research_definition_count"] = _table_count(native_conn, native_tables, "v1_research_definitions")
-                native_target["research_by_kind"] = {
-                    str(row[0]): int(row[1]) for row in native_conn.execute(
-                        "SELECT research_kind,COUNT(*) FROM v1_research_definitions GROUP BY research_kind"
-                    ).fetchall()
-                }
-            for table, field in (
-                ("v1_history_records", "history_record_count"),
-                ("v1_history_links", "history_link_count"),
-                ("v1_history_edges", "history_edge_count"),
-            ):
-                if table in native_tables:
-                    native_target[field] = _table_count(native_conn, native_tables, table)
-            if "v1_migration_manifest" in native_tables:
-                native_target["manifest_count"] = _table_count(native_conn, native_tables, "v1_migration_manifest")
-                native_target["manifest_by_family_status"] = {
-                    f"{row[0]}::{row[1]}": int(row[2]) for row in native_conn.execute(
-                        "SELECT source_family,status,COUNT(*) FROM v1_migration_manifest GROUP BY source_family,status"
-                    ).fetchall()
-                }
-        finally:
-            native_conn.close()
+    native_target = audit_native_migration_database(native_db_path)
 
     rule_engines = {
         "strategy_set_rules": "V1 StrategySet entry/exit rules",
