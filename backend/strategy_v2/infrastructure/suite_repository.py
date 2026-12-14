@@ -1,12 +1,11 @@
 """Immutable strategy suite versions, risk reports, approvals and run snapshots."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite
+from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
 
 from infrastructure.persistence.sqlite import execute_schema_transaction
 import hashlib
 import json
-import os
 import sqlite3
 import uuid
 from contextlib import closing
@@ -33,7 +32,7 @@ class SuiteApprovalError(SuiteRepositoryError):
 
 class SQLiteSuiteRepository:
     def __init__(self, database_path: str | None = None) -> None:
-        self.database_path = database_path or os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        self.database_path = strategy_v2_database_path(database_path)
         if self.database_path != ":memory:":
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         SQLiteStrategyRepository(self.database_path)
