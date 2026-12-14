@@ -4,7 +4,7 @@ from fastapi import FastAPI
 
 def include_routers(app: FastAPI) -> None:
     """Register every existing router without changing prefixes or contracts."""
-    from server.routers import (
+    from api.v1.routers import (
         backtest, client, em, favorites_backtest, manual_paper, ops,
         paper_methods, paper_reports, paper_watchlist, quotes, strength_scan,
         strategy_sets, trade,
