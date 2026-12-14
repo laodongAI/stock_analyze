@@ -130,6 +130,7 @@ class MonitorPoolRepository:
             raise MonitorPoolError("as_of 必须是 ISO-8601 时间") from exc
         if stamp.tzinfo is None:
             raise MonitorPoolError("as_of 必须包含时区")
+        as_of = stamp.astimezone(timezone.utc).isoformat()
         if not members:
             raise MonitorPoolError("监控池快照不允许空成员集合；空池必须显式使用单独的 universe-empty 事件")
         normalized = [self._normalize_member(item) for item in members]
