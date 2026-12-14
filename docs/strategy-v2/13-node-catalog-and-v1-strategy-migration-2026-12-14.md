@@ -48,6 +48,10 @@
 
 组合只处于 draft。不会创建模拟账户、不会启动引擎、不会授予审批或模拟交易权限。
 
+重要架构边界：上述 24 个资产和 6 个组合草稿当前由 stock_analysis.strategy_repository（现有 typed-domain 迁移层）持久化；它们尚未写入 backend/strategy_v2/infrastructure/strategy_repository.py 的独立 strategy_v2.db，也没有转换为 backend/strategy_v2 的 AST 节点依赖闭包。因此这属于 V1 规则快照拆分和组合草稿构建，不得标记为最终 V2 原生迁移完成。下一步必须完成双仓库映射/迁移，且只在规则等价转换通过后才能将策略发布到最终 V2 资产库。
+
+另外，六套预设的 selection 是可转债候选池筛选，并不等同于完整 A 股正股选股模型。正股独立股票池、行业/指数选股排名仍需单独迁移。
+
 ### 2.2 迁移语义边界
 
 24 个资产当前保存的是类型化规则快照和来源映射，不等于所有 V1 规则都已转换为 V2 AST 节点。尤其：
