@@ -9,6 +9,7 @@ import pytest
 from backend.strategy_v2.application.execution_model import ExecutionBar
 from backend.strategy_v2.infrastructure.v1_backtest_context_builder import (
     V1BacktestContextBuilder, V1ContextContractError, V1ContextMarketDataError,
+    V1ContextRiskStateError,
 )
 from backend.strategy_v2.infrastructure.v1_market_data_adapter import LoadedMarketBars
 from backend.strategy_v2.indicators import Bar
@@ -181,3 +182,24 @@ def test_builder_classifies_naive_timestamps_as_context_contract_errors(tmp_path
             end=datetime(2026, 4, 1, 10, 5, tzinfo=TZ),
             run_id="run-naive", snapshot_id="snap-naive",
         )
+
+
+def test_builder_classifies_risk_resolver_exception_without_leaking_its_message(tmp_path):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    path = tmp_path / "store.db"
+    _db(path, [start])
+
+    def broken_resolver(*args):
+        raise RuntimeError("private risk resolver diagnostic")
+
+    builder = V1BacktestContextBuilder(str(path), risk_state_resolver=broken_resolver)
+    builder.market = FakeMarket([Bar(start, 100, 101, 99, 100, 1000, True)])
+    builder.features = FakeFeatures()
+    with pytest.raises(V1ContextRiskStateError, match="历史风险状态解析失败") as error:
+        builder.build(
+            bond_code="123001", timeframe="5m", start=start,
+            end=start + timedelta(minutes=5), run_id="run-risk-error",
+            snapshot_id="snapshot-risk-error",
+        )
+    assert isinstance(error.value.__cause__, RuntimeError)
+    assert "private risk resolver diagnostic" in str(error.value.__cause__)
