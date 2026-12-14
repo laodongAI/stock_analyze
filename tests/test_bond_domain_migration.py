@@ -73,3 +73,21 @@ def test_bond_lifecycle_domain_has_no_database_or_provider_dependencies():
             if any(module == root or module.startswith(root + ".") for root in forbidden)
         )
     assert offenders == []
+
+
+
+def test_legacy_sector_matching_facade_delegates_without_network_for_empty_input(monkeypatch):
+    from stock_analysis import bonds
+    from domains.bonds.sector_matching import match_sector
+
+    monkeypatch.setattr(
+        bonds, "_board_map",
+        lambda: (_ for _ in ()).throw(AssertionError("empty industry must not fetch boards")),
+    )
+    assert bonds.match_sector("") is None
+    assert bonds.match_sector("未知") is None
+
+    monkeypatch.setattr(bonds, "_board_map", lambda: ["银行", "专用设备"])
+    assert bonds.match_sector("货币金融服务") == match_sector(
+        "货币金融服务", ["银行", "专用设备"],
+    )
