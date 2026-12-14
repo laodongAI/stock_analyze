@@ -28,16 +28,18 @@ its lease expires. The maximum attempt count is bounded in the job row.
 
 ## API contract
 
-- `POST /api/v2/strategy/backtests/jobs` returns HTTP 202 and requires an
-  already-created `snapshot_id` plus a client-generated `idempotency_key`.
+- `POST /api/v2/strategy/backtests/jobs` returns HTTP 202 and accepts either an
+  approved `snapshot_id` or a `suite_id + suite_version` research request, plus
+  a client-generated `idempotency_key`. Research snapshots are frozen
+  idempotently per immutable suite version before the queue row is committed.
 - `GET /api/v2/strategy/backtests/jobs/{job_id}` returns current queue state.
 - `GET /api/v2/strategy/backtests/jobs/{job_id}/events` returns append-only
   lifecycle events.
 - The job ID is also the run ID, so a browser refresh can recover the job using
   the existing run-ID input.
-- The asynchronous endpoint currently accepts immutable suite snapshots only.
-  Research runs submitted by `suite_id + suite_version` still use the existing
-  synchronous endpoint until research-snapshot creation is made idempotent.
+- Both approved and research backtests now use the durable queue. Research
+  snapshots are historical-research-only and do not grant paper/live execution
+  approval.
 
 ## Recovery safety
 
