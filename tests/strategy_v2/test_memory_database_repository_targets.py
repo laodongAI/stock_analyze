@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import pytest
+
+from backend.strategy_v2.infrastructure.backtest_job_repository import BacktestJobRepository
 from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
     ExternalBrokerEvidenceRepository,
 )
@@ -60,3 +63,9 @@ def test_migration_evidence_repositories_retain_memory_schema_and_uow_writes():
     saved = research.put(record)
     assert saved["definition"] == record["definition"]
     assert research.get("legacy-research-a", 1)["source_digest"] == "research-digest"
+
+
+
+def test_persistent_backtest_job_queue_rejects_memory_database():
+    with pytest.raises(ValueError, match="必须使用文件型 SQLite"):
+        BacktestJobRepository(":memory:")
