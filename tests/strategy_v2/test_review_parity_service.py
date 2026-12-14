@@ -20,6 +20,10 @@ def _evidence():
             "phase": "AT", "f15_bars": 1, "hist": 0.2,
             "hist_prev5": 0.1, "prev_low5": 99.0, "node_mod": 600,
         },
+        "strategy_bindings": {
+            kind: {"asset_id": f"{kind}-asset", "version": 2, "content_hash": f"{kind}-hash"}
+            for kind in ("selection", "buy", "sell", "risk")
+        },
         "market_bar": {
             "complete": True, "timestamp": "2026-04-01T10:00:00+08:00",
             "source_revision": "market-r1",
