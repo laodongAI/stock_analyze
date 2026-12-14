@@ -547,11 +547,22 @@ class SQLitePaperAccountRepository:
             for row in rows
         ]
 
-    def list_account_fills(self, account_id: str) -> list[dict[str, Any]]:
+    def list_account_fills(
+        self, account_id: str, *, run_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = ["o.account_id=?"]
+        params: list[Any] = [account_id]
+        if run_id is not None:
+            clauses.append("o.run_id=?")
+            params.append(run_id)
         with closing(self._connect()) as db:
-            rows = db.execute("""SELECT f.*,o.symbol,o.side,o.run_id,o.snapshot_id
-                FROM paper_fills f JOIN paper_orders o ON o.order_id=f.order_id
-                WHERE o.account_id=? ORDER BY f.timestamp,f.execution_sequence,f.fill_id""", (account_id,)).fetchall()
+            rows = db.execute(
+                """SELECT f.*,o.symbol,o.side,o.run_id,o.snapshot_id
+                   FROM paper_fills f JOIN paper_orders o ON o.order_id=f.order_id
+                   WHERE """ + " AND ".join(clauses)
+                + " ORDER BY f.timestamp,f.execution_sequence,f.fill_id",
+                params,
+            ).fetchall()
         return [dict(row) for row in rows]
 
     def list_fills(self, order_id: str) -> list[dict[str, Any]]:
