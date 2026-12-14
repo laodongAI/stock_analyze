@@ -83,9 +83,8 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
             ],
             "ranking": {"method": "cross_sectional_percentile_rank_average", "missing_factor_rank": 0.0,
                         "order": "score_desc", "tie_breakers": ["liquidity_desc", "symbol_asc"]},
-            "required_features": ["amount", "history_days", *[item["factor"] for item in [
-                {"factor": str(k)} for k in sorted((selection.get("weights") or {}).keys())
-            ]]],
+            "required_features": ["amount", "history_days",
+                                  *[str(k) for k in sorted((selection.get("weights") or {}).keys())]],
             "required_timeframes": ["daily", "5m", "15m"],
             "required_evidence": [
                 "candidate_universe", "factor_values", "factor_scores",
