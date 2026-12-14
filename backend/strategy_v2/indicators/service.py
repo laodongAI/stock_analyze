@@ -53,13 +53,36 @@ class IndicatorService:
     @property
     def specs(self) -> tuple[IndicatorSpec, ...]:
         return (
-            IndicatorSpec("macd_dif", "EMA(close,fast)-EMA(close,slow)", (("fast", self.macd_fast), ("slow", self.macd_slow)), self.macd_slow, "price"),
-            IndicatorSpec("macd_dea", "EMA(macd_dif,signal)", (("signal", self.macd_signal),), self.macd_slow + self.macd_signal, "price"),
-            IndicatorSpec("macd_hist", "2*(DIF-DEA)", (), self.macd_slow + self.macd_signal, "price"),
-            IndicatorSpec("kdj_j", "3*K-2*D; RSV rolling high/low; K/D EMA(alpha=1/3)", (("period", self.kdj_period),), self.kdj_period, "index"),
-            IndicatorSpec("rsi", "Wilder EWM RSI; zero-loss fallback=50 (V1 compatible)", (("period", self.rsi_period),), self.rsi_period + 1, "index"),
-            IndicatorSpec("atr", "SMA(TR,period), min_periods=1 (V1 compatible)", (("period", self.atr_period),), self.atr_period, "price"),
-            IndicatorSpec("volume_ratio", "volume / SMA(volume,period)", (("period", self.volume_period),), self.volume_period, "ratio"),
+            IndicatorSpec(
+                "macd_dif", "EMA(close,fast)-EMA(close,slow)",
+                (("fast", self.macd_fast), ("slow", self.macd_slow)),
+                self.macd_slow, "price",
+            ),
+            IndicatorSpec(
+                "macd_dea", "EMA(macd_dif,signal)",
+                (("signal", self.macd_signal),),
+                self.macd_slow + self.macd_signal, "price",
+            ),
+            IndicatorSpec(
+                "macd_hist", "2*(DIF-DEA)", (),
+                self.macd_slow + self.macd_signal, "price",
+            ),
+            IndicatorSpec(
+                "kdj_j", "3*K-2*D; RSV rolling high/low; K/D EMA(alpha=1/3)",
+                (("period", self.kdj_period),), self.kdj_period, "index",
+            ),
+            IndicatorSpec(
+                "rsi", "Wilder EWM RSI; zero-loss fallback=50 (V1 compatible)",
+                (("period", self.rsi_period),), self.rsi_period + 1, "index",
+            ),
+            IndicatorSpec(
+                "atr", "SMA(TR,period), min_periods=1 (V1 compatible)",
+                (("period", self.atr_period),), self.atr_period, "price",
+            ),
+            IndicatorSpec(
+                "volume_ratio", "volume / SMA(volume,period)",
+                (("period", self.volume_period),), self.volume_period, "ratio",
+            ),
             IndicatorSpec("change_pct", "close / previous_close - 1", (), 2, "ratio"),
             IndicatorSpec("ma5", "SMA(close,5)", (("period", 5),), 5, "price"),
             IndicatorSpec("ma10", "SMA(close,10)", (("period", 10),), 10, "price"),
@@ -165,19 +188,32 @@ class IndicatorService:
 
         if stock_bars is not None:
             stock_bars = tuple(stock_bars)
-            if any(not isinstance(b.timestamp, datetime) or b.timestamp.tzinfo is None or b.timestamp > request.as_of for b in stock_bars):
+            if any(
+                not isinstance(b.timestamp, datetime)
+                or b.timestamp.tzinfo is None
+                or b.timestamp > request.as_of
+                for b in stock_bars
+            ):
                 raise ValueError("stock bars must have timezone-aware timestamps not later than as_of")
             if any(stock_bars[i].timestamp >= stock_bars[i + 1].timestamp for i in range(len(stock_bars) - 1)):
                 raise ValueError("stock bars must be strictly time ordered without duplicates")
             for stock_bar in stock_bars:
                 stock_values = (stock_bar.open, stock_bar.high, stock_bar.low, stock_bar.close, stock_bar.volume)
-                if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(float(v)) for v in stock_values):
+                if not all(
+                    isinstance(v, (int, float))
+                    and not isinstance(v, bool)
+                    and _finite(float(v))
+                    for v in stock_values
+                ):
                     raise ValueError("stock OHLCV values must be finite numbers")
                 if any(value <= 0 for value in (
                     stock_bar.open, stock_bar.high, stock_bar.low, stock_bar.close
                 )):
                     raise ValueError("stock OHLC prices must be positive")
-                if stock_bar.high < max(stock_bar.open, stock_bar.close, stock_bar.low) or stock_bar.low > min(stock_bar.open, stock_bar.close, stock_bar.high):
+                if (
+                    stock_bar.high < max(stock_bar.open, stock_bar.close, stock_bar.low)
+                    or stock_bar.low > min(stock_bar.open, stock_bar.close, stock_bar.high)
+                ):
                     raise ValueError("invalid stock OHLC range")
                 if stock_bar.volume < 0:
                     raise ValueError("stock volume cannot be negative")
