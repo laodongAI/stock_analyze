@@ -12,6 +12,7 @@ from application.services.market_data_sync import MarketDataSyncService
 from application.services.stock_market_data import StockMarketDataService
 from application.services.daily_market_data import DailyMarketDataService
 from application.services.stock_kline_history import StockKlineHistoryService
+from application.services.stock_daily_sync import StockDailySyncService
 from infrastructure.market_data.providers.akshare_compat import (
     _CodeIdMap,
     patch_code_id_map as _patch_akshare_code_id_map,
@@ -372,85 +373,37 @@ def fetch_stock_kline_page(symbol: str, period: str, before: pd.Timestamp | None
     )
 
 
-def _stock_daily_page(symbol: str, limit: int, before: pd.Timestamp | None = None):
-    """有限同步正股日线，并从 SQLite 读取最近页。"""
-    from . import store
-    now = pd.Timestamp.now()
-    latest = store.load_daily_page("stock", symbol, limit=1)
-    last_date = latest["date"].max() if not latest.empty else None
-    target = pd.Timestamp(store.last_trading_day())
-    if last_date is None or last_date.date() < target.date():
-        beg = (last_date - pd.Timedelta(days=10)).strftime("%Y%m%d") if last_date is not None else (now - pd.Timedelta(days=5 * 365)).strftime("%Y%m%d")
-        try:
-            raw = em_kline(stock_secid(symbol), "101", fq="1", beg=beg, end=now.strftime("%Y%m%d"))
-            daily = normalize_ohlc(raw, "date")
-            if not daily.empty:
-                store.merge_daily("stock", symbol, daily)
-        except Exception as exc:
-            # 东财窗口失败（熔断/限流）→ 走 _stock_daily 的东财→新浪→腾讯三级
-            # 备用链（2026-12-14 修复：此前只记日志不落库，全市场回填 315 只仅 82 只成功）。
-            # 首次建库用全量（新浪/腾讯给不了 beg 之前的部分，后续增量自然补齐）。
-            try:
-                full = _stock_daily(symbol)
-                full = normalize_ohlc(full, "date") if "date" in full.columns else full
-                full = full[(full["date"] >= pd.Timestamp(beg))
-                            & (full["date"] <= now)] if last_date is not None else full
-                if not full.empty:
-                    store.merge_daily("stock", symbol, full)
-                    log.info("正股%s日线经备用源同步成功 %d 行（东财失败：%s）",
-                             symbol, len(full), str(exc)[:80])
-            except Exception as alt_exc:
-                if last_date is None:
-                    log.warning("正股%s日线有限初始化失败（三源均不可用）：%s | %s",
-                                symbol, exc, str(alt_exc)[:80])
-                else:
-                    log.info("正股%s日线增量同步失败，使用本地数据：%s", symbol, exc)
-    before_text = pd.Timestamp(before).strftime("%Y-%m-%d") if before is not None else None
-    return store.load_daily_page("stock", symbol, before_text, limit + 1)
+_stock_daily_sync_service: StockDailySyncService | None = None
 
 
-def sync_stock_dailies(limit: int | None = None, sleep_sec: float = 0.2) -> dict:
-    """全市场正股日线批量同步落库（2026-12-14 数据审计缺口修复）。
+def _fetch_stock_daily_eastmoney(symbol: str, beg: str, end: str) -> pd.DataFrame:
+    return em_kline(stock_secid(symbol), "101", fq="1", beg=beg, end=end)
 
-    背景：正股日线此前只在用户打开某只正股 K 线时才经 _stock_daily_page 沉淀，
-    实测 daily_bar(asset='stock') 仅覆盖 1 只——相对强度/前两日量价类策略在
-    回测与复盘时无本地历史可用。本函数遍历转债清单的全部正股，逐只走
-    「本地优先、增量抓取、merge_daily 落库」的既有通路。
 
-    限速：每只之间 sleep_sec 秒 + source_guard 令牌桶双重保护；bulk 优先级
-    保证行情实时链路（critical）优先。单只失败只记错误不中断整轮。
+def _get_stock_daily_sync_service() -> StockDailySyncService:
+    global _stock_daily_sync_service
+    if _stock_daily_sync_service is None:
+        from . import store
+        _stock_daily_sync_service = StockDailySyncService(
+            repository=store,
+            fetch_eastmoney=_fetch_stock_daily_eastmoney,
+            fetch_fallback=_stock_daily,
+            normalizer=normalize_ohlc,
+            logger=log,
+        )
+    return _stock_daily_sync_service
 
-    参数:
-        limit: 仅同步前 N 只（测试/分批用）；None 为全量。
-        sleep_sec: 每只之间的固定间隔秒。
-    返回:
-        {"total", "synced", "fail", "errors": [前5条错误摘要]}
-    """
-    from . import store
-    universe = store.load_universe()
-    if universe is None or "stock_code" not in getattr(universe, "columns", []):
-        log.warning("正股日线批量同步跳过：转债清单缺少 stock_code 列")
-        return {"total": 0, "synced": 0, "fail": 0, "errors": []}
-    codes = sorted({str(c).strip() for c in universe["stock_code"].dropna().astype(str)
-                    if str(c).strip().isdigit()})
-    if limit:
-        codes = codes[:int(limit)]
-    synced = fail = 0
-    errors: list[str] = []
-    for i, code in enumerate(codes):
-        try:
-            # limit=1 只为触发同步落库，不关心返回页内容
-            _stock_daily_page(code, limit=1)
-            synced += 1
-        except Exception as exc:   # noqa: BLE001 - 单只失败不中断整轮
-            fail += 1
-            if len(errors) < 5:
-                errors.append(f"{code}: {str(exc)[:80]}")
-            log.warning("正股 %s 日线批量同步失败（%d/%d）：%s", code, i + 1, len(codes), exc)
-        if sleep_sec > 0:
-            time.sleep(sleep_sec)
-    log.info("全市场正股日线同步完成：总数 %d，成功 %d，失败 %d", len(codes), synced, fail)
-    return {"total": len(codes), "synced": synced, "fail": fail, "errors": errors}
+
+def _stock_daily_page(symbol: str, limit: int,
+                      before: pd.Timestamp | None = None):
+    """兼容入口：有限同步正股日线，并从 SQLite 读取最近页。"""
+    return _get_stock_daily_sync_service().fetch_page(symbol, limit, before)
+
+
+def sync_stock_dailies(limit: int | None = None,
+                       sleep_sec: float = 0.2) -> dict:
+    """兼容入口：批量同步转债清单对应的正股日线。"""
+    return _get_stock_daily_sync_service().sync_all(limit, sleep_sec)
 
 
 def fetch_stock_kline_initial_page(symbol: str, period: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:
