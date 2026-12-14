@@ -212,3 +212,14 @@ These tools are committed but have not yet been executed against the user's loca
 - Compatibility tests cover `server.state`, `server.app` and the root CLI entrypoint.
 
 This completes the P1 ownership move for app assembly, authentication, shared HTTP response/request helpers, router registration and process-level lifecycle orchestration. Business use cases still need extraction from API routers and `stock_analysis`; P1 is not yet fully accepted until tests and API parity evidence pass.
+
+
+### Current P1 verification checkpoint
+
+- Canonical app layer now contains `main.py`, `lifespan.py`, `settings.py`, `middleware.py`, `routers.py` and `worker_supervisor.py`.
+- Canonical API layer now contains local auth, response helpers, V1 request/chart helpers and all 14 route modules (322 statically declared endpoints).
+- Legacy `server` modules are module aliases to canonical implementations, preserving object identity and monkeypatch behavior; the Strategy V2 router path is also an alias.
+- The worker supervisor returns an ownership flag, so ASGI shutdown only stops workers started by that lifespan.
+- Added tests verify module identity, import compatibility, root runtime paths, CLI entrypoint mapping, lifecycle ownership, all route registrations against the 322-route manifest, duplicate-free static inventory, and that `backend/server` contains no business function/class definitions.
+
+Latest CI checkpoint: run `49301266360`, commit `4f4e8c7a13d3ec803bf8474ffefa4a7510497984`. Both jobs completed with `runner_id=0` and `steps=[]`; the runner never started. The changes remain **committed but unverified**. The container environment also cannot resolve GitHub, so it cannot clone the checkout for a local test run. No test/build success is claimed.
