@@ -335,3 +335,11 @@ data services are composed with named V1 Infrastructure adapters
 (`V1MinuteBarRepositoryAdapter`, `V1DailyBarRepositoryAdapter` and
 `V1StockBarRepositoryAdapter`) rather than receiving the Store module. These
 composition checks do not open the database or issue network requests.
+
+
+Daily CSV cache file access has moved behind the `DailyHistoryCache` port and
+the Infrastructure `CsvDailyHistoryCache` adapter. The adapter preserves the
+legacy `daily_{symbol}_{start}_{end}.csv` and
+`index_sh000001_{start}_{end}.csv` filenames and parsed-date behavior. The
+Application daily-history service no longer imports `os` or performs direct
+CSV reads/writes.
