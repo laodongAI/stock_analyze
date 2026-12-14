@@ -137,7 +137,7 @@ class SQLiteV1MarketBarRepository:
         self, asset: str, codes: list[str], after_date: str,
     ) -> pd.DataFrame:
         """Load forward daily bars for a bounded set of symbols in one query."""
-        normalized = sorted({str(code) for code in codes if str(code)})
+        normalized = sorted({str(code) for code in codes if code not in (None, "")})
         if not normalized:
             return pd.DataFrame(columns=["code", "date", "close", "high", "low"])
         placeholders = ",".join("?" for _ in normalized)
