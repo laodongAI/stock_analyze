@@ -477,10 +477,16 @@ class SQLitePaperAccountRepository:
             fills = db.execute("""SELECT f.*,o.side,o.symbol FROM paper_fills f
                 JOIN paper_orders o ON o.order_id=f.order_id
                 WHERE o.account_id=? ORDER BY f.timestamp,f.execution_sequence,f.fill_id""", (account_id,)).fetchall()
-            open_orders = db.execute("""SELECT * FROM paper_orders
-                WHERE account_id=? AND status IN ('open','partial')""", (account_id,)).fetchall()
+            all_orders = db.execute(
+                "SELECT * FROM paper_orders WHERE account_id=?", (account_id,)
+            ).fetchall()
+            open_orders = [row for row in all_orders if row["status"] in {"open", "partial"}]
             actual_positions = db.execute("SELECT * FROM paper_positions WHERE account_id=?",
                                           (account_id,)).fetchall()
+            ledger_events = db.execute(
+                "SELECT * FROM paper_ledger_events WHERE account_id=? ORDER BY created_at,event_id",
+                (account_id,),
+            ).fetchall()
 
         expected_cash = float(opening["amount"])
         expected_positions: dict[str, dict[str, float]] = {}
@@ -508,6 +514,56 @@ class SQLitePaperAccountRepository:
                 )
         actual_by_symbol = {row["symbol"]: row for row in actual_positions}
         differences: list[str] = []
+        event_rows = [
+            {**dict(row), "payload": json.loads(row["payload_json"])}
+            for row in ledger_events
+        ]
+        opening_events = [row for row in event_rows if row["event_type"] == "ACCOUNT_OPENED"]
+        if len(opening_events) != 1:
+            differences.append("ACCOUNT_OPEN_EVENT_COUNT_MISMATCH")
+        fill_rows_by_id = {row["fill_id"]: row for row in fills}
+        fill_events_by_id: dict[str, list[dict[str, Any]]] = {}
+        for event in event_rows:
+            if event["event_type"] == "FILL_RECORDED":
+                fill_events_by_id.setdefault(event["reference_id"], []).append(event)
+        for fill_id, fill in fill_rows_by_id.items():
+            linked = fill_events_by_id.get(fill_id, [])
+            if len(linked) != 1:
+                differences.append(f"FILL_EVENT_COUNT_MISMATCH:{fill_id}")
+                continue
+            payload = linked[0]["payload"]
+            if (
+                payload.get("fill_id") != fill_id
+                or payload.get("order_id") != fill["order_id"]
+                or payload.get("fill_quantity") != fill["quantity"]
+                or payload.get("price") != fill["price"]
+                or payload.get("fee") != fill["fee"]
+            ):
+                differences.append(f"FILL_EVENT_PAYLOAD_MISMATCH:{fill_id}")
+        for fill_id in set(fill_events_by_id) - set(fill_rows_by_id):
+            differences.append(f"ORPHAN_FILL_EVENT:{fill_id}")
+        for order in all_orders:
+            order_id = order["order_id"]
+            submitted = [
+                row for row in event_rows
+                if row["event_type"] == "ORDER_SUBMITTED" and row["reference_id"] == order_id
+            ]
+            if len(submitted) != 1:
+                differences.append(f"ORDER_SUBMITTED_EVENT_COUNT_MISMATCH:{order_id}")
+            for status, event_type in (("cancelled", "ORDER_CANCELLED"), ("expired", "ORDER_EXPIRED")):
+                terminal = [
+                    row for row in event_rows
+                    if row["event_type"] == event_type and row["reference_id"] == order_id
+                ]
+                expected_count = 1 if order["status"] == status else 0
+                if len(terminal) != expected_count:
+                    differences.append(f"{event_type}_EVENT_COUNT_MISMATCH:{order_id}")
+            processed = [
+                row for row in event_rows
+                if row["event_type"] == "ORDER_BAR_PROCESSED" and row["reference_id"] == order_id
+            ]
+            if len(processed) != int(order["bars_waited"]):
+                differences.append(f"ORDER_BAR_EVENT_COUNT_MISMATCH:{order_id}")
         if abs(expected_cash - account["cash"]) > 1e-6:
             differences.append("CASH_MISMATCH")
         if abs(expected_frozen_cash - account["frozen_cash"]) > 1e-6:
