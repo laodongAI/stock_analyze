@@ -136,10 +136,15 @@ def verify(source: Path, output_dir: Path, workers: int) -> dict[str, Any]:
     if failed_workers:
         raise RuntimeError("concurrent repository initialization failed: " + json.dumps(failed_workers, ensure_ascii=False))
 
+    after_concurrent = _table_state(copy_path)
     # Repeat initialization serially to prove the post-migration schema is stable.
     repositories = _repositories(str(copy_path))
     after_integrity = _integrity(copy_path)
     after = _table_state(copy_path)
+    repeat_schema_stable = (
+        after_concurrent["schema_sha256"] == after["schema_sha256"]
+        and after_concurrent["row_counts"] == after["row_counts"]
+    )
     missing_tables = sorted(set(before["tables"]) - set(after["tables"]))
     changed_counts = {
         table: {"before": before["row_counts"][table], "after": after["row_counts"].get(table)}
@@ -148,15 +153,20 @@ def verify(source: Path, output_dir: Path, workers: int) -> dict[str, Any]:
     }
     report = {
         "status": "passed" if (
-            after_integrity["integrity_check"] == "ok"
+            source_integrity["integrity_check"] == "ok"
+            and source_integrity["foreign_key_violation_count"] == 0
+            and after_integrity["integrity_check"] == "ok"
             and after_integrity["foreign_key_violation_count"] == 0
+            and repeat_schema_stable
             and not missing_tables and not changed_counts
         ) else "failed",
         "source_database": source.name,
         "source_integrity": source_integrity,
         "migration_copy": str(copy_path),
         "before": before,
-        "after": after,
+        "after_concurrent_initialization": after_concurrent,
+        "after_repeat_initialization": after,
+        "repeat_schema_stable": repeat_schema_stable,
         "after_integrity": after_integrity,
         "missing_original_tables": missing_tables,
         "changed_original_table_row_counts": changed_counts,
