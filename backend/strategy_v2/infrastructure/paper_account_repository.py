@@ -551,7 +551,7 @@ class SQLitePaperAccountRepository:
         with closing(self._connect()) as db:
             rows = db.execute("""SELECT f.*,o.symbol,o.side,o.run_id,o.snapshot_id
                 FROM paper_fills f JOIN paper_orders o ON o.order_id=f.order_id
-                WHERE o.account_id=? ORDER BY f.timestamp,f.fill_id""", (account_id,)).fetchall()
+                WHERE o.account_id=? ORDER BY f.timestamp,f.execution_sequence,f.fill_id""", (account_id,)).fetchall()
         return [dict(row) for row in rows]
 
     def list_fills(self, order_id: str) -> list[dict[str, Any]]:
