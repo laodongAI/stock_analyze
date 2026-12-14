@@ -72,11 +72,12 @@ class MarketDataSyncService:
             current = pd.Timestamp(self.now())
             last = None if local.empty else local["datetime"].max()
             trading = repository.is_trading_time(current.to_pydatetime())
-            expected = bar_schedule.expected_last_bar(
-                period_min, current, repository.last_trading_day
-            )
-            if last is not None and not trading and last >= expected:
-                return local
+            if last is not None and not trading:
+                expected = bar_schedule.expected_last_bar(
+                    period_min, current, repository.last_trading_day
+                )
+                if last >= expected:
+                    return local
             cooldown_at = self.gap_cooldown.get(gap_key)
             if (last is not None and cooldown_at is not None
                     and self.monotonic() - cooldown_at < self.gap_cooldown_seconds):
