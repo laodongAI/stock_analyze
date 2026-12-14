@@ -23,7 +23,7 @@ def _get_selection_repository() -> SQLiteV1StrategySelectionRepository:
     global _selection_repository
     if _selection_repository is None:
         _selection_repository = SQLiteV1StrategySelectionRepository(
-            lambda: store._conn(),
+            lambda: store.connect(),
         )
     return _selection_repository
 
