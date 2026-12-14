@@ -19,6 +19,9 @@ from backend.strategy_v2.domain.review import (
     EvidenceReference, EvidenceScope, ReviewFinding,
     ReviewMetricDefinition, ReviewReport,
 )
+from backend.strategy_v2.infrastructure.strategy_repository import (
+    SQLiteStrategyRepository, StrategyRepositoryError,
+)
 
 
 class NativeReviewUnavailable(ValueError):
@@ -62,6 +65,7 @@ class V2NativeReviewContextBuilder:
         events: Sequence[Mapping[str, Any]],
         run_id: str,
         snapshot_id: str,
+        strategy_repository: SQLiteStrategyRepository | None = None,
     ) -> NativeReviewRunContext:
         if not evidence_records:
             raise NativeReviewUnavailable("回测没有逐 Bar 决策证据，不能生成 V2 原生复盘")
@@ -127,6 +131,25 @@ class V2NativeReviewContextBuilder:
                 }
                 for kind, binding in bindings.items()
             }
+            if strategy_repository is not None:
+                for kind, binding in bindings.items():
+                    try:
+                        asset = strategy_repository.get_asset(str(binding["asset_id"]))
+                        version = strategy_repository.get_version(
+                            str(binding["asset_id"]), int(binding["version"])
+                        )
+                    except (StrategyRepositoryError, KeyError, TypeError, ValueError) as exc:
+                        raise NativeReviewUnavailable(
+                            f"{kind} 策略绑定无法解析到不可变资产版本"
+                        ) from exc
+                    if asset.get("strategy_type") != kind:
+                        raise NativeReviewUnavailable(
+                            f"{kind} 策略绑定指向错误类型的策略资产"
+                        )
+                    if version.get("content_hash") != binding.get("content_hash"):
+                        raise NativeReviewUnavailable(
+                            f"{kind} 策略版本 Hash 与不可变资产版本不一致"
+                        )
             if version_refs is None:
                 version_refs = current_refs
             elif current_refs != version_refs:
