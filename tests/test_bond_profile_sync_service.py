@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from application.ports.bond_profiles import BondProfileRepository
 from application.services.bond_profile_sync import BondProfileSyncService
+from infrastructure.market_data.providers import eastmoney_bond_profiles
 
 
 class FakeBondProfileRepository:
@@ -118,3 +119,25 @@ def test_bond_profile_sync_keeps_partial_page_progress_when_provider_fails():
     assert result["upserted"] == 1
     assert result["sync_complete"] is False
     assert provider.calls == [(1, 500), (2, 500)]
+
+
+
+def test_eastmoney_bond_profile_provider_preserves_datacenter_query_contract(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        eastmoney_bond_profiles, "http_get_json",
+        lambda url, params, timeout: (
+            calls.append((url, params, timeout)) or {"result": {"data": []}}
+        ),
+    )
+    result = eastmoney_bond_profiles.EastMoneyBondProfileProvider().fetch_page(
+        3, 250,
+    )
+    assert result == {"result": {"data": []}}
+    url, params, timeout = calls[0]
+    assert url.endswith("/api/data/v1/get")
+    assert params["reportName"] == "RPT_BOND_CB_LIST"
+    assert params["pageNumber"] == "3"
+    assert params["pageSize"] == "250"
+    assert "TRANSFER_PRICE" in params["quoteColumns"]
+    assert timeout == 20
