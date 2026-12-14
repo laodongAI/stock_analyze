@@ -15,7 +15,7 @@ from backend.strategy_v2.infrastructure.suite_repository import (
 )
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
-from backend.strategy_v2.infrastructure.backtest_run_repository import (
+from backend.strategy_v2.infrastructure.backtest_job_repository import (\n    BacktestJobConflict, BacktestJobError, BacktestJobRepository,\n)\nfrom backend.strategy_v2.infrastructure.backtest_run_repository import (
     BacktestRunConflict, BacktestRunError, BacktestRunRepository,
 )
 from backend.strategy_v2.infrastructure.paper_account_repository import (
@@ -385,6 +385,113 @@ def list_strategy_suite_events(suite_id: str) -> dict[str, Any]:
 
 def _backtest_runs() -> BacktestRunRepository:
     return BacktestRunRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+
+
+def _backtest_jobs() -> BacktestJobRepository:
+    return BacktestJobRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+
+
+@bp.post("/backtests/jobs", status_code=202)
+def enqueue_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Durably enqueue an approved-snapshot backtest; a separate worker executes it."""
+    required = ("snapshot_id", "code", "timeframe", "start", "end",
+                "account_name", "starting_cash", "idempotency_key")
+    missing = [key for key in required if payload.get(key) is None]
+    if missing:
+        raise HTTPException(422, detail={"code": "BACKTEST_JOB_REQUEST_INCOMPLETE", "missing": missing})
+    forbidden = sorted(set(payload) & {
+        "contexts", "features", "future_bars", "future_bars_by_timestamp",
+    })
+    if forbidden:
+        raise HTTPException(422, detail={
+            "code": "CLIENT_MARKET_DATA_FORBIDDEN",
+            "message": "行情、特征和未来成交 Bar 必须由服务端生成",
+            "fields": forbidden,
+        })
+    if payload.get("suite_id") is not None or payload.get("suite_version") is not None:
+        raise HTTPException(422, "异步任务当前必须绑定已创建的 snapshot_id；研究快照异步提交将在下一阶段接入")
+    if not isinstance(payload.get("idempotency_key"), str) or not payload["idempotency_key"].strip():
+        raise HTTPException(422, "idempotency_key 必须是非空字符串")
+
+    def parse_job_datetime(value: Any, field: str) -> datetime:
+        if isinstance(value, datetime):
+            parsed = value
+        elif isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError(f"{field} 时间格式无效") from exc
+        else:
+            raise ValueError(f"{field} 必须是 ISO-8601 时间")
+        if parsed.tzinfo is None:
+            raise ValueError(f"{field} 必须包含时区")
+        return parsed
+
+    try:
+        snapshot_id = str(payload["snapshot_id"])
+        snapshot = _suite_repository().get_snapshot(snapshot_id)
+        BacktestRunService._validate_snapshot(snapshot)
+        start = parse_job_datetime(payload["start"], "start")
+        end = parse_job_datetime(payload["end"], "end")
+        if start >= end:
+            raise ValueError("回测开始时间必须早于结束时间")
+        window_type = str(payload.get("window_type", "in_sample"))
+        out_of_sample_start = (
+            parse_job_datetime(payload["out_of_sample_start"], "out_of_sample_start")
+            if payload.get("out_of_sample_start") is not None else None
+        )
+        if window_type == "out_of_sample":
+            if out_of_sample_start is None or start < out_of_sample_start:
+                raise ValueError("样本外回测必须提供有效的 out_of_sample_start")
+        elif window_type != "in_sample" or out_of_sample_start is not None:
+            raise ValueError("window_type 或 out_of_sample_start 无效")
+        normalized = {
+            "snapshot_id": snapshot_id,
+            "code": str(payload["code"]).strip(),
+            "timeframe": str(payload["timeframe"]),
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "account_name": str(payload["account_name"]).strip(),
+            "starting_cash": payload["starting_cash"],
+            "window_type": window_type,
+            "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
+            "participation_rate": payload.get("participation_rate", 0.05),
+            "slippage_bps": payload.get("slippage_bps", 5.0),
+            "fee_rate": payload.get("fee_rate", 0.0005),
+        }
+        if not normalized["code"] or not normalized["account_name"]:
+            raise ValueError("code 和 account_name 不能为空")
+        job = _backtest_jobs().create_job(
+            payload=normalized,
+            idempotency_key=payload["idempotency_key"].strip(),
+        )
+        return {
+            "ok": True, "job": job,
+            "job_id": job["job_id"], "run_id": job["run_id"],
+            "status": job["status"],
+        }
+    except BacktestJobConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError, SuiteRepositoryError, FileNotFoundError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.get("/backtests/jobs/{job_id}")
+def get_strategy_backtest_job(job_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "job": _backtest_jobs().get_job(job_id)}
+    except BacktestJobError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.get("/backtests/jobs/{job_id}/events")
+def list_strategy_backtest_job_events(job_id: str) -> dict[str, Any]:
+    try:
+        repository = _backtest_jobs()
+        repository.get_job(job_id)
+        return {"ok": True, "events": repository.list_events(job_id)}
+    except BacktestJobError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @bp.post("/backtests/runs")
