@@ -52,6 +52,7 @@ class SQLiteUnitOfWork:
             row_factory=None,
             busy_timeout_ms=self.busy_timeout_ms,
             foreign_keys=self.foreign_keys,
+            uri=str(self.database).startswith("file:"),
         )
         try:
             connection.execute(f"BEGIN {self.begin_mode}")
