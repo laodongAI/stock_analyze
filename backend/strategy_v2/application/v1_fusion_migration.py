@@ -7,7 +7,6 @@ an explicit unsupported placeholder, never a fabricated equivalent.
 from __future__ import annotations
 
 import json
-from contextlib import closing
 from typing import Any, Mapping
 
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
@@ -24,6 +23,7 @@ KINDS = ("selection", "buy", "sell", "risk")
 TIMEFRAMES = ["5m", "15m", "30m"]
 
 
+from backend.strategy_v2.application.ports.migration_repositories import MigrationManifestPort
 from backend.strategy_v2.infrastructure.v1_migration_repository import (
     MigrationManifest,
     V1FusionMigrationError,
@@ -206,7 +206,7 @@ def _find_asset(repo: SQLiteStrategyRepository, migration_key: str) -> dict[str,
 def import_v1_fusion_versions_native(
     strategy_repository: SQLiteStrategyRepository | None = None,
     suite_repository: SQLiteSuiteRepository | None = None,
-    *, manifest: MigrationManifest | None = None,
+    *, manifest: MigrationManifestPort | None = None,
 ) -> dict[str, Any]:
     strategies = strategy_repository or SQLiteStrategyRepository()
     suites = suite_repository or SQLiteSuiteRepository(strategies.database_path)
