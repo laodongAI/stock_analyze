@@ -313,3 +313,11 @@ Weekly cursor pagination was also tightened: a weekly cursor now moves the
 daily-history query boundary to the Monday of the cursor week before resampling.
 This prevents Monday-through-Thursday fragments from being emitted as a
 duplicate partial week when the cursor is a Friday weekly-bar label.
+
+
+Daily stock synchronization now also receives an Infrastructure-owned
+`V1DailyBarRepositoryAdapter`, composing the V1 market-bar and universe
+repositories with the exchange-calendar callback. The Application
+`StockDailySyncService` no longer receives the legacy Store module directly;
+its daily-bar and universe dependencies are expressed by
+`DailyBarRepository`.
