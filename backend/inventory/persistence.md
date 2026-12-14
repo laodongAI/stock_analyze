@@ -76,7 +76,7 @@ The list above is not yet a complete dump of every lazily-created table in every
 | `monitor_pool_repository.py` | `strategy_monitor_pool_snapshots`, `strategy_monitor_pool_members`, `strategy_monitor_pool_transitions` |
 | `external_broker_evidence_repository.py` | `external_broker_order_mappings`, `external_broker_fills` |
 
-The V2 repositories use a mix of `executescript` and `execute_schema_transaction`. The latter exists specifically to avoid sqlite3 `executescript()` implicit-commit behavior. This transaction helper should become the shared schema/transaction boundary, but only after tests prove no schema or commit-order changes.
+V2 repository schema initialization now uses the shared `execute_schema_transaction` helper, including the review-parity and external-broker repositories that were previously separate exceptions. The helper executes complete DDL statements inside one `BEGIN IMMEDIATE` transaction and rolls back late DDL/trigger/index failures. The paper-account and strategy repositories retain their migration callbacks inside that same atomic boundary.
 
 ## 4. P2 risks to resolve before unifying persistence
 
@@ -135,10 +135,10 @@ The connection factory consolidation intentionally did not normalize transaction
 | Persistence component | Connection mode | Schema initialization / migration boundary | Write boundary |
 |---|---|---|---|
 | Legacy `stock_analysis.store` | SQLite default implicit transaction mode; thread-local; WAL | Atomic `execute_schema_transaction` under process schema lock; additive column migration guarded by a separate `BEGIN IMMEDIATE` | Existing store methods own their current commit/transaction scopes |
-| V2 strategy assets/versions | `isolation_level=None` | Explicit `BEGIN IMMEDIATE` embedded in schema script, followed by guarded additive migration | Explicit `BEGIN IMMEDIATE` |
+| V2 strategy assets/versions | `isolation_level=None` | Shared `execute_schema_transaction` with guarded additive migration callback | Explicit `BEGIN IMMEDIATE` |
 | V2 suites | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
 | V2 backtest jobs/runs/reports | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` for state transitions/claims |
-| V2 paper accounts | `isolation_level=None` | Custom `BEGIN IMMEDIATE` migration sequence, including additive column checks | Explicit `BEGIN IMMEDIATE`; ledger and order invariants remain repository-owned |
+| V2 paper accounts | `isolation_level=None` | Shared `execute_schema_transaction` with custom additive-column migration callback | Explicit `BEGIN IMMEDIATE`; ledger and order invariants remain repository-owned |
 | V2 review reports | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
 | V2 review parity | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` for immutable report/assessment writes |
 | V2 monitor pools | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
@@ -148,7 +148,7 @@ The connection factory consolidation intentionally did not normalize transaction
 | V1 research definitions | SQLite default implicit transaction mode | Shared atomic DDL transaction including immutable triggers | Explicit `BEGIN IMMEDIATE` for immutable upsert |
 | V1 data/preflight adapters | Read-only URI plus `query_only` | No schema initialization | Read-only queries only |
 
-The differences are not automatically defects: some are deliberate (e.g. per-operation autocommit for V2 state machines, thread-local legacy store, immutable migration evidence). However, the schema initialization paths that still use `executescript` without an explicit transaction deserve a focused failure-injection review before any conversion to `execute_schema_transaction`. The next transaction refactor must test process interruption, DDL rollback, concurrent initialization, trigger creation, busy timeout and ledger invariants against disposable copies. Do not bulk-replace `executescript` based on style alone.
+The differences are not automatically defects: some are deliberate (e.g. per-operation autocommit for V2 state machines, thread-local legacy store, immutable migration evidence). The remaining transaction audit is now about behavior rather than bulk DDL conversion: test process interruption between V1 base DDL and additive migration, concurrent initialization, trigger creation, busy timeout, per-operation rollback and ledger invariants against disposable copies. Do not normalize repository transaction scopes solely for stylistic consistency.
 
 
 ## 9. V1 migration persistence extraction and transaction hardening
