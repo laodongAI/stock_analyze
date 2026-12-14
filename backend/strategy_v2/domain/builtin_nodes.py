@@ -38,6 +38,26 @@ _NUMERIC_FEATURES = (
     ("remaining_years", "剩余期限", "bond_lifecycle", "year", 1.0, 0),
 )
 
+# The same indicator contract is reusable across independently loaded assets.
+# These are namespaced features, not aliases of the bond's indicator values.
+_ASSET_INDICATOR_BASE = tuple(
+    item for item in _NUMERIC_FEATURES
+    if item[0] in {
+        "macd_dif", "macd_dea", "macd_hist", "kdj_k", "kdj_d", "kdj_j",
+        "rsi", "atr", "volume_ratio", "change_pct", "ma5", "ma10",
+        "ma20", "ema12", "ema26",
+    }
+)
+_NUMERIC_FEATURES = _NUMERIC_FEATURES + tuple(
+    (prefix + "_" + key, asset_title + title, category, unit, threshold, warmup)
+    for prefix, asset_title, category in (
+        ("stock", "正股", "stock_technical"),
+        ("index", "大盘指数", "market_regime"),
+        ("sector", "行业板块", "sector_analysis"),
+    )
+    for key, title, _, unit, threshold, warmup in _ASSET_INDICATOR_BASE
+)
+
 
 def _threshold_node(*, feature_key: str, title: str, category: str,
                     comparison: str, unit: str, default_threshold: float,
