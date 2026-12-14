@@ -14,6 +14,13 @@ def test_node_catalog_api_returns_versioned_builtin_nodes() -> None:
     assert all(node["version"] == 1 for node in response["nodes"])
 
 
+def test_node_catalog_direct_call_uses_python_defaults() -> None:
+    # FastAPI Query metadata must not leak into direct application-layer calls.
+    response = list_nodes()
+    assert response["ok"] is True
+    assert response["nodes"]
+
+
 def test_operator_catalog_api_exposes_logic_and_comparison_groups() -> None:
     response = list_operators()
     assert response["ok"] is True
