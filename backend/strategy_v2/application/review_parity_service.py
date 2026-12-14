@@ -6,6 +6,8 @@ import json
 import math
 from typing import Any, Mapping, Sequence
 
+from backend.strategy_v2.infrastructure.strategy_repository import content_hash
+
 import pandas as pd
 
 from backend.strategy_v2.application.review_parity import ReviewParityRunner
@@ -24,6 +26,13 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         payload = record.get("payload")
         if not isinstance(payload, Mapping):
             raise ReviewParityUnavailable("逐 Bar 决策证据 payload 缺失")
+        if (
+            record.get("run_id") != payload.get("run_id")
+            or record.get("snapshot_id") != payload.get("snapshot_id")
+        ):
+            raise ReviewParityUnavailable("逐 Bar 证据记录与 payload 的 run/snapshot 不一致")
+        if not record.get("payload_hash") or content_hash(dict(payload)) != record.get("payload_hash"):
+            raise ReviewParityUnavailable("逐 Bar 证据 payload_hash 缺失或校验失败")
         record_symbol = str(record.get("symbol") or "")
         payload_symbol = str(payload.get("symbol") or "")
         if record_symbol and payload_symbol and record_symbol != payload_symbol:
