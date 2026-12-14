@@ -1,7 +1,11 @@
 """Append-only paper account ledger with idempotent orders and fills."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
+from infrastructure.persistence.sqlite import (
+    connect_sqlite,
+    execute_schema_transaction,
+    strategy_v2_database_path,
+)
 
 from contextlib import closing
 from datetime import datetime, timezone
@@ -41,106 +45,97 @@ class SQLitePaperAccountRepository:
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
-            # Keep base DDL, legacy ALTERs, indexes and immutability triggers in
-            # one transaction. executescript() implicitly commits in sqlite3,
-            # so use individual execute() calls instead.
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                statements = (
-                    """CREATE TABLE IF NOT EXISTS paper_accounts(
-                      account_id TEXT PRIMARY KEY, name TEXT NOT NULL,
-                      cash REAL NOT NULL CHECK(cash>=0),
-                      frozen_cash REAL NOT NULL DEFAULT 0 CHECK(frozen_cash>=0),
-                      created_at TEXT NOT NULL)""",
-                    """CREATE TABLE IF NOT EXISTS paper_positions(
-                      account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
-                      symbol TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0 CHECK(quantity>=0),
-                      frozen_quantity INTEGER NOT NULL DEFAULT 0 CHECK(frozen_quantity>=0),
-                      average_price REAL NOT NULL DEFAULT 0,
-                      PRIMARY KEY(account_id,symbol))""",
-                    """CREATE TABLE IF NOT EXISTS paper_orders(
-                      order_id TEXT PRIMARY KEY,
-                      account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
-                      run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, symbol TEXT NOT NULL,
-                      side TEXT NOT NULL, quantity INTEGER NOT NULL,
-                      remaining_quantity INTEGER NOT NULL, status TEXT NOT NULL,
-                      idempotency_key TEXT NOT NULL UNIQUE, signal_timestamp TEXT NOT NULL,
-                      strategy_version TEXT NOT NULL, limit_price REAL NOT NULL,
-                      fee_rate REAL NOT NULL, reserved_cash REAL NOT NULL DEFAULT 0,
-                      created_at TEXT NOT NULL)""",
-                    """CREATE TABLE IF NOT EXISTS paper_fills(
-                      fill_id TEXT PRIMARY KEY,
-                      order_id TEXT NOT NULL REFERENCES paper_orders(order_id),
-                      timestamp TEXT NOT NULL, quantity INTEGER NOT NULL, price REAL NOT NULL,
-                      fee REAL NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
-                      execution_sequence INTEGER)""",
-                    """CREATE TABLE IF NOT EXISTS paper_ledger_events(
-                      event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
-                      event_type TEXT NOT NULL, reference_id TEXT NOT NULL,
-                      amount REAL NOT NULL DEFAULT 0, quantity INTEGER NOT NULL DEFAULT 0,
-                      idempotency_key TEXT NOT NULL UNIQUE, payload_json TEXT NOT NULL,
-                      created_at TEXT NOT NULL)""",
-                )
-                for statement in statements:
-                    db.execute(statement)
-
+            def migrate(connection: sqlite3.Connection) -> None:
                 order_columns = {
-                    row["name"] for row in db.execute(
+                    row["name"]
+                    for row in connection.execute(
                         "PRAGMA table_info(paper_orders)"
-                    ).fetchall()
+                    )
                 }
-                migrations = {
+                order_migrations = {
                     "participation_rate": "REAL NOT NULL DEFAULT 0.05",
                     "slippage_bps": "REAL NOT NULL DEFAULT 5.0",
                     "max_wait_bars": "INTEGER NOT NULL DEFAULT 3",
                     "bars_waited": "INTEGER NOT NULL DEFAULT 0",
                     "last_processed_bar_timestamp": "TEXT",
                 }
-                for column, definition in migrations.items():
+                for column, definition in order_migrations.items():
                     if column not in order_columns:
-                        db.execute(
+                        connection.execute(
                             f"ALTER TABLE paper_orders ADD COLUMN {column} {definition}"
                         )
 
                 fill_columns = {
-                    row["name"] for row in db.execute(
+                    row["name"]
+                    for row in connection.execute(
                         "PRAGMA table_info(paper_fills)"
-                    ).fetchall()
+                    )
                 }
                 if "execution_sequence" not in fill_columns:
-                    db.execute(
+                    connection.execute(
                         "ALTER TABLE paper_fills ADD COLUMN execution_sequence INTEGER"
                     )
 
-                db.execute("""CREATE TRIGGER IF NOT EXISTS paper_fills_no_update
-                    BEFORE UPDATE ON paper_fills
-                    BEGIN SELECT RAISE(ABORT,'paper fills are immutable'); END""")
-                db.execute("""CREATE TRIGGER IF NOT EXISTS paper_fills_no_delete
-                    BEFORE DELETE ON paper_fills
-                    BEGIN SELECT RAISE(ABORT,'paper fills are immutable'); END""")
-                db.execute("""CREATE TRIGGER IF NOT EXISTS paper_ledger_no_update
-                    BEFORE UPDATE ON paper_ledger_events
-                    BEGIN SELECT RAISE(ABORT,'paper ledger is append-only'); END""")
-                db.execute("""CREATE TRIGGER IF NOT EXISTS paper_ledger_no_delete
-                    BEFORE DELETE ON paper_ledger_events
-                    BEGIN SELECT RAISE(ABORT,'paper ledger is append-only'); END""")
-                db.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_paper_orders_run "
-                    "ON paper_orders(run_id,created_at)"
-                )
-                db.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_paper_fills_order "
-                    "ON paper_fills(order_id,timestamp)"
-                )
-                db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_paper_fill_execution_sequence
-                    ON paper_fills(execution_sequence) WHERE execution_sequence IS NOT NULL""")
-                db.execute("""CREATE INDEX IF NOT EXISTS idx_paper_orders_pending
-                    ON paper_orders(account_id,symbol,status,created_at)""")
-                db.execute("COMMIT")
-            except Exception:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-                raise
+            execute_schema_transaction(
+                db,
+                """
+                CREATE TABLE IF NOT EXISTS paper_accounts(
+                  account_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                  cash REAL NOT NULL CHECK(cash>=0),
+                  frozen_cash REAL NOT NULL DEFAULT 0 CHECK(frozen_cash>=0),
+                  created_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS paper_positions(
+                  account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
+                  symbol TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0 CHECK(quantity>=0),
+                  frozen_quantity INTEGER NOT NULL DEFAULT 0 CHECK(frozen_quantity>=0),
+                  average_price REAL NOT NULL DEFAULT 0,
+                  PRIMARY KEY(account_id,symbol));
+                CREATE TABLE IF NOT EXISTS paper_orders(
+                  order_id TEXT PRIMARY KEY,
+                  account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
+                  run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, symbol TEXT NOT NULL,
+                  side TEXT NOT NULL, quantity INTEGER NOT NULL,
+                  remaining_quantity INTEGER NOT NULL, status TEXT NOT NULL,
+                  idempotency_key TEXT NOT NULL UNIQUE, signal_timestamp TEXT NOT NULL,
+                  strategy_version TEXT NOT NULL, limit_price REAL NOT NULL,
+                  fee_rate REAL NOT NULL, reserved_cash REAL NOT NULL DEFAULT 0,
+                  created_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS paper_fills(
+                  fill_id TEXT PRIMARY KEY,
+                  order_id TEXT NOT NULL REFERENCES paper_orders(order_id),
+                  timestamp TEXT NOT NULL, quantity INTEGER NOT NULL, price REAL NOT NULL,
+                  fee REAL NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
+                  execution_sequence INTEGER);
+                CREATE TABLE IF NOT EXISTS paper_ledger_events(
+                  event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
+                  event_type TEXT NOT NULL, reference_id TEXT NOT NULL,
+                  amount REAL NOT NULL DEFAULT 0, quantity INTEGER NOT NULL DEFAULT 0,
+                  idempotency_key TEXT NOT NULL UNIQUE, payload_json TEXT NOT NULL,
+                  created_at TEXT NOT NULL);
+                CREATE TRIGGER IF NOT EXISTS paper_fills_no_update
+                  BEFORE UPDATE ON paper_fills
+                  BEGIN SELECT RAISE(ABORT,'paper fills are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS paper_fills_no_delete
+                  BEFORE DELETE ON paper_fills
+                  BEGIN SELECT RAISE(ABORT,'paper fills are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS paper_ledger_no_update
+                  BEFORE UPDATE ON paper_ledger_events
+                  BEGIN SELECT RAISE(ABORT,'paper ledger is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS paper_ledger_no_delete
+                  BEFORE DELETE ON paper_ledger_events
+                  BEGIN SELECT RAISE(ABORT,'paper ledger is append-only'); END;
+                CREATE INDEX IF NOT EXISTS idx_paper_orders_run
+                  ON paper_orders(run_id,created_at);
+                CREATE INDEX IF NOT EXISTS idx_paper_fills_order
+                  ON paper_fills(order_id,timestamp);
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_paper_fill_execution_sequence
+                  ON paper_fills(execution_sequence)
+                  WHERE execution_sequence IS NOT NULL;
+                CREATE INDEX IF NOT EXISTS idx_paper_orders_pending
+                  ON paper_orders(account_id,symbol,status,created_at);
+                """,
+                migration=migrate,
+            )
 
     @staticmethod
     def _now() -> str:
