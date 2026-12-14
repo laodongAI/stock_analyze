@@ -66,7 +66,9 @@ def test_universe_sync_maps_industries_and_persists_once(tmp_path):
 
 def test_universe_sync_does_not_write_when_daily_fetch_marker_exists(tmp_path):
     repository = FakeUniverseRepository(fetched=True)
-    service = UniverseSyncService(\n        repository, JsonIndustryMappingRepository(str(tmp_path)),\n    )
+    service = UniverseSyncService(
+        repository, JsonIndustryMappingRepository(str(tmp_path)),
+    )
     service.save(pd.DataFrame([{"code": "123001", "name": "转债甲"}]))
     assert repository.rows is None
     assert repository.marked == []
