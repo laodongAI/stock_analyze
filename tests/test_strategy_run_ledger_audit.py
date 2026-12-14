@@ -524,6 +524,7 @@ class _CrashAfterSqliteOperation:
         self.connection = connection
         self.action = action
         self.stage = stage
+        self.armed = False
 
     def __enter__(self):
         return self
@@ -538,11 +539,11 @@ class _CrashAfterSqliteOperation:
         result = self.connection.execute(sql, parameters)
         normalized = " ".join(str(sql).lower().split())
         terminal = "cancelled" if self.action == "cancel" else "expired"
-        if self.stage == "after_terminal_update" and (
-            f"set status='{terminal}'" in normalized
-        ):
-            import os
-            os._exit(81)
+        if f"set status='{terminal}'" in normalized:
+            self.armed = True
+            if self.stage == "after_terminal_update":
+                import os
+                os._exit(81)
         if self.stage == "after_terminal_event" and (
             ("insert into strategy_run_ledger_event" in normalized
              or "insert or ignore into strategy_run_ledger_event" in normalized)
@@ -554,7 +555,7 @@ class _CrashAfterSqliteOperation:
 
     def commit(self):
         self.connection.commit()
-        if self.stage == "after_commit":
+        if self.stage == "after_commit" and self.armed:
             import os
             os._exit(83)
 
