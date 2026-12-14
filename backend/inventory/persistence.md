@@ -405,3 +405,19 @@ The V1 store now has dedicated adapters for market bars, bond profiles,
 market ticks and snapshots. Universe/pool persistence, sync-state, legacy
 fusion-strategy persistence, schema lifecycle and trading-calendar state are
 still transitional responsibilities and remain on the next extraction list.
+
+
+The V1 universe persistence boundary has also been extracted to
+`backend/infrastructure/persistence/repositories/v1_universe.py`.
+It owns the existing `universe`, `universe_snapshot` and `fetch_log`
+SQL operations. The compatibility facade still reads the existing
+`stock_industry.json` cache and constructs the same row payload; file/cache
+orchestration has not been pushed into the repository. The existing update
+rule that preserves a previously known industry when the incoming snapshot
+has no industry remains intact. Direct repository tests cover upsert,
+industry preservation/update, snapshot counts and daily fetch markers.
+
+The remaining `store.py` work now includes dynamic backtest-pool snapshots,
+legacy fusion strategy versions, sync-state persistence, minute-bar pruning,
+trading-calendar/cache state and V1 schema lifecycle. These are still
+unmigrated; P2-3 remains open.
