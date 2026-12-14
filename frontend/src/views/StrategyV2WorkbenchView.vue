@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import {
   approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot, fetchBacktestDataPreflight,
-  startStrategyBacktest, enqueueStrategyBacktest, fetchStrategyBacktestJob, fetchStrategyBacktestJobEvents,
+  enqueueStrategyBacktest, fetchStrategyBacktestJob, fetchStrategyBacktestJobEvents,
   fetchStrategyBacktestRun, fetchStrategyBacktestReport, fetchStrategyBacktestRunEvents,
   createStrategyVersion, fetchStrategyAssets, fetchStrategyDependencyGraph, fetchStrategyVersionDiff,
   fetchStrategyFeatures, fetchStrategyNodes, fetchStrategySuites, fetchStrategyVersions,
