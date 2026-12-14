@@ -146,7 +146,7 @@ def _contracts(source: Mapping[str, Any], digest: str) -> dict[str, dict[str, An
         "score_factors": [{"factor": "unsupported_no_legacy_selector", "weight": 1.0}],
         "ranking": {"method": "unsupported", "order": "score_desc", "tie_breakers": []},
         "required_features": [], "required_timeframes": [],
-        "required_evidence": ["legacy_source_snapshot"],
+        "required_evidence": ["candidate_universe", "factor_values", "factor_scores", "exclusion_reasons", "selected_top_10", "market_snapshot_id", "legacy_source_snapshot"],
         "legacy_snapshot": snapshot,
         "migration_class": "unsupported_placeholder",
     }
@@ -203,11 +203,25 @@ def _contracts(source: Mapping[str, Any], digest: str) -> dict[str, dict[str, An
     except (TypeError, ValueError):
         stop_pct = 2.0
     risk_map = []
+    stop_keys = [key for key in ("stop_loss_pct", "stop_loss") if key in execution]
     for key, value in sorted(execution.items()):
         status = "different" if key in {"stop_loss", "stop_loss_pct"} else "unsupported"
+        rationale = "原始止损参数保留；当前只做百分比单位换算，尚未证明触发价、成交价和风险预算语义等价。"
+        if key in stop_keys:
+            raw_value = execution.get(key)
+            if stop_pct < 0.01 or stop_pct > 2.0:
+                rationale += (
+                    f" 源值换算结果为 {stop_pct:g}%，V2 合约边界为 0.01%–2.00%，"
+                    f"实际写入值被钳制为 {min(2.0, max(0.01, stop_pct)):g}%；"
+                    "该钳制属于明确语义差异，原始值仍保存在 legacy_snapshot。"
+                )
+            else:
+                rationale += f" 源值 {raw_value!r} 换算为 {stop_pct:g}%，未触发边界钳制。"
+        else:
+            rationale = "该执行参数仅保留在源快照，尚未映射到经验证的风控行为。"
         risk_map.append({"source_path": f"execution.{key}", "source_value": value,
                          "status": status, "target": "risk_policy.legacy_snapshot",
-                         "rationale": "止损比例只做数值换算；其余执行参数尚未完成风控语义验证。"})
+                         "rationale": rationale})
     if not risk_map:
         risk_map = [{"source_path": "execution", "source_value": {},
                      "status": "unsupported", "target": None,
