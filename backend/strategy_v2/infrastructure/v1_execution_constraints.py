@@ -1,6 +1,8 @@
 """Versioned convertible-bond trading status and daily price-limit constraints."""
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
@@ -49,11 +51,8 @@ class V1ExecutionConstraintProvider:
     def _connect(self) -> sqlite3.Connection:
         if not Path(self.database_path).is_file():
             raise FileNotFoundError(self.database_path)
-        db = sqlite3.connect(Path(self.database_path).as_uri() + "?mode=ro",
-                             uri=True, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA query_only=ON")
-        return db
+        return connect_sqlite(Path(self.database_path).as_uri() + "?mode=ro",
+                               uri=True, timeout=10, query_only=True)
 
     @staticmethod
     def _price(value: float) -> float:
