@@ -5,9 +5,9 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from application.ports.daily_history_cache import DailyHistoryCache
-
 import pandas as pd
+
+from application.ports.daily_history_cache import DailyHistoryCache
 
 
 class DailyMarketDataService:
