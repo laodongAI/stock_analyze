@@ -470,7 +470,9 @@ export interface BacktestJobRecord {
 }
 
 export async function enqueueStrategyBacktest(input: {
-  snapshot_id: string;
+  snapshot_id?: string;
+  suite_id?: string;
+  suite_version?: number;
   code: string;
   timeframe: string;
   start: string;
