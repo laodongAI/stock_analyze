@@ -1,8 +1,8 @@
 """Auditable mapping catalog for V2 native evaluator inputs.
 
-Only DIRECT mappings are eligible for automatic aliases. DERIVED and CONTEXT
-inputs remain explicitly blocked until their point-in-time implementation is
-reviewed and tested; this module never fabricates fallback values.
+Only DIRECT mappings are eligible for automatic aliases. DERIVED/CONTEXT entries
+are produced by dedicated point-in-time builders; pending entries remain blocked.
+This module never fabricates fallback values.
 """
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ _specs = [
     _derived("stk_hist15", "V1 underlying-stock 15m MACD histogram", "stock 5m bars aggregated into V1 15m buckets"),
     _derived_ready("c15_close", "V1 completed 15m close aggregated from 5m bars", "bond 5m OHLCV and V1 bucket-end convention"),
     _derived_ready("c15_open", "V1 completed 15m open aggregated from 5m bars", "bond 5m OHLCV and V1 bucket-end convention"),
-    _derived("c15_close_prev", "previous completed 15m close", "bond 15m close history"),
+    _derived_ready("c15_close_prev", "previous completed 15m close", "bond 15m close history"),
     _derived_ready("c15_j", "V1 completed 15m KDJ J", "V1 aggregate_15m_from_5m + KDJ smoothing"),
     _derived_ready("c15_j_prev", "previous V1 completed 15m KDJ J", "V1 aggregate_15m_from_5m + KDJ history"),
     _derived_ready("c15_k", "V1 completed 15m KDJ K", "V1 aggregate_15m_from_5m + KDJ smoothing"),
@@ -131,7 +131,7 @@ def build_direct_feature_aliases(
     """Build aliases only for fully specified direct mappings.
 
     Symbols are supplied by the caller per asset type (bond/stock/index/sector).
-    Pending derived/context features raise an error rather than silently passing.
+    Non-direct features raise an error here; their dedicated builders must supply them.
     """
     aliases: list[FeatureAlias] = []
     for key in required_keys:
