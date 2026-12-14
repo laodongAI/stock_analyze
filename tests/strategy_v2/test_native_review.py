@@ -57,7 +57,7 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
     trades = {
         "run_id": "run-1", "snapshot_id": "snapshot-1",
         "timeframe": "5m", "market_bars_complete": True, "market_bar_count": 1,
-        "summary": {"closed_trade_count": 1, "open_lot_count": 1, "realized_pnl": -120.0},
+        "summary": {"closed_trade_lots": 1, "open_lots": 1, "closed_quantity": 20, "open_quantity": 20},
         "open_lots": [{
             "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
             "symbol": "123001", "entry_fill_id": "entry-open",
@@ -66,7 +66,7 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
         "closed_trade_lots": [{
             "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
             "timeframe": "5m",
-            "code": "123001", "pnl": -120.0, "ret": -0.012,
+            "code": "123001", "quantity": 20, "pnl": -120.0, "ret": -0.012,
             "excursion_bar_count": 1,
             "max_favorable_excursion_pct": 0.025,
             "max_adverse_excursion_pct": 0.03,
@@ -136,7 +136,7 @@ def test_review_report_repository_is_idempotent_hash_checked_and_append_only(tmp
         evidence_records=evidence,
         trade_reconstruction={
             "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
-            "market_bars_complete": True, "market_bar_count": 1, "closed_trade_lots": [],
+            "market_bars_complete": True, "market_bar_count": 1, "summary": {"closed_trade_lots": 0, "open_lots": 0, "closed_quantity": 0, "open_quantity": 0}, "closed_trade_lots": [],
         },
         events=[], run_id="run-1", snapshot_id="snapshot-1",
     )
@@ -265,7 +265,7 @@ def test_native_review_rejects_per_trade_excursion_coverage_claim_drift():
     trades = {
         "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
         "market_bars_complete": False, "market_bar_count": 0,
-        "summary": {}, "open_lots": [],
+        "summary": {"closed_trade_lots": 1, "open_lots": 0, "closed_quantity": 0, "open_quantity": 0}, "open_lots": [],
         "closed_trade_lots": [{
             "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
             "timeframe": "5m", "excursion_coverage": "complete_over_run_market_bars",
