@@ -74,6 +74,7 @@ const backtestStartingCash = ref(100000);
 const backtestWindowType = ref<"in_sample" | "out_of_sample">("in_sample");
 const backtestLoading = ref(false);
 const backtestRunResult = ref<BacktestRunStartResponse | null>(null);
+const backtestJob = ref<BacktestJobRecord | null>(null);
 const backtestLookupRunId = ref("");
 const backtestLookupLoading = ref(false);
 const backtestRunEvents = ref<Array<Record<string, unknown>>>([]);
