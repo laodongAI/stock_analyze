@@ -89,3 +89,18 @@ def test_eastmoney_minute_window_preserves_requested_date_window(monkeypatch):
         "secid": "0.123001", "klt": "5", "beg": "20261201",
         "end": "20261214", "priority": "critical",
     }
+
+
+
+def test_eastmoney_quote_adapter_keeps_beijing_market_mapping(monkeypatch):
+    monkeypatch.setattr(
+        eastmoney, "em_get_json",
+        lambda *args, **kwargs: {"data": {"diff": [{
+            "f12": "430047", "f13": 0, "f14": "北交所标的",
+            "f2": "12.3", "f3": "0.5", "f5": "10",
+            "f6": "12300", "f15": "12.4", "f16": "12.1",
+            "f17": "12.2", "f18": "12.0",
+        }]}},
+    )
+    result = eastmoney.quotes(["bj430047"])
+    assert result["bj430047"]["price"] == 12.3
