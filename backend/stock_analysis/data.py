@@ -26,6 +26,7 @@ from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_L
 from infrastructure.market_data.providers.registry import get_market_data_provider
 from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 from infrastructure.market_data.providers import eastmoney as _eastmoney
+from infrastructure.market_data.providers.akshare_daily import AkShareDailyProvider
 
 # Legacy names remain aliases to the canonical EastMoney adapter.
 EM_HIS_HOSTS = _eastmoney.EM_HIS_HOSTS
@@ -272,26 +273,25 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window,
 _daily_market_data_service: DailyMarketDataService | None = None
 
 
+_akshare_daily_provider = AkShareDailyProvider(ak)
+
+
 def _akshare_daily(symbol: str, start: str, end: str) -> pd.DataFrame:
-    fn = getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist")
-    return fn(symbol=symbol, period="daily", start_date=start,
-              end_date=end, adjust="qfq")
+    return _akshare_daily_provider.fetch_daily(symbol, start, end)
 
 
 def _akshare_sina_daily(symbol: str) -> pd.DataFrame:
-    sina = getattr(ak, "stock_zh_a_hist_sina", None) or getattr(ak, "stock_zh_a_daily")
-    prefix = ("sh" if symbol.startswith(("6", "9", "5")) else
-              "bj" if symbol.startswith(("4", "8")) else "sz")
-    return sina(symbol=f"{prefix}{symbol}", adjust="qfq")
+    return _akshare_daily_provider.fetch_sina_daily(symbol)
 
 
 def _akshare_sina_stock_daily(symbol: str) -> pd.DataFrame:
-    sina = getattr(ak, "stock_zh_a_hist_sina", None) or getattr(ak, "stock_zh_a_daily")
-    return sina(symbol=_sina.stock_symbol(symbol), adjust="qfq")
+    return _akshare_daily_provider.fetch_sina_stock_daily(
+        symbol, _sina.stock_symbol,
+    )
 
 
 def _akshare_index_daily() -> pd.DataFrame:
-    return ak.stock_zh_index_daily(symbol="sh000001")
+    return _akshare_daily_provider.fetch_index_daily()
 
 
 def _eastmoney_stock_daily(symbol: str) -> pd.DataFrame:
