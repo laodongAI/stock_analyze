@@ -125,6 +125,8 @@ def validate_native_contract(strategy_type: str, contract: Mapping[str, Any]) ->
         _finite_number(limits.get("max_single_position_pct"), "max_single_position_pct", minimum=0.0, maximum=100.0)
         _finite_number(limits.get("max_total_exposure_pct"), "max_total_exposure_pct", minimum=0.0, maximum=100.0)
         _finite_number(limits.get("max_participation"), "max_participation", minimum=0.0, maximum=1.0)
+        if limits.get("max_daily_loss_pct") is not None:
+            _finite_number(limits.get("max_daily_loss_pct"), "max_daily_loss_pct", minimum=0.0, maximum=100.0)
         _finite_number(limits.get("order_valid_minutes"), "order_valid_minutes", minimum=1.0)
         _finite_number(limits.get("lot_size"), "lot_size", minimum=1.0)
         if contract.get("missing_data_policy") != "block_new_entry_allow_risk_reduction":
