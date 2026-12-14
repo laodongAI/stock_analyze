@@ -440,3 +440,14 @@ The adapter retains the existing append-only version table, per-strategy
 reads. The old `store.py` functions remain facades. Direct tests cover
 version immutability, latest/historical reads and rejection of non-finite JSON;
 the existing fusion strategy store suite remains the compatibility test.
+
+
+Static V1 backtest-universe persistence has been extracted to
+`backend/infrastructure/persistence/repositories/v1_backtest_pools.py`.
+The adapter now owns static pool validation and persistence, latest pool
+listing, point-in-time snapshot reads, snapshot-range queries, explicit
+deletion, local bond trading-date lookup and the combined bond-universe code
+projection. Dynamic-pool evaluation/capture and filter validation remain in
+the transitional application-facing store path for a separate use-case
+extraction. Direct repository tests cover static pool snapshots, invalid
+codes, active/delisted/all code lists, deletion and real stored trading dates.
