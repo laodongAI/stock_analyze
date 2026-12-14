@@ -6,6 +6,8 @@ and protected by expiring leases so a crashed worker cannot hold a job forever.
 """
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
@@ -42,11 +44,7 @@ class BacktestJobRepository:
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.database_path, timeout=15, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA busy_timeout=15000")
-        return db
+        return connect_sqlite(self.database_path, timeout=15, isolation_level=None, busy_timeout_ms=15000, foreign_keys=True)
 
     @staticmethod
     def _now() -> datetime:
