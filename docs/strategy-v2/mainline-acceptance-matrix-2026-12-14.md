@@ -292,3 +292,10 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 
 - Main head: `6067ddbe9bd5235248ffea0a7b6fa1b6d624ba7f`.
 - Actions run #2982 ([run](https://github.com/laodongAI/stock_analyze/actions/runs/49220109013)) failed before runner allocation. Both backend and frontend jobs have `runner_id=0`, empty `runner_name`, and `steps=[]`; no test/build step executed. M-14 remains BLOCKED.
+
+### M-07 supplemental — native V2 review evidence integrity
+
+- The native review context builder previously preferred the record-level symbol/timeframe/timestamp when both record and payload supplied values, without rejecting disagreement. It also treated non-finite OHLCV and impossible high/low ranges as structurally valid if the field types were numeric.
+- It now rejects record/payload symbol, timeframe and timestamp drift, requires payload timestamp to match the closed-bar `as_of`, and validates finite OHLCV plus high/low/volume relationships whenever a market bar claims `complete=true`.
+- Commits: implementation `6809f77d0c58b032794332abd208e9dcb92cae9f`; tests `4c55f4a562baed982a5dabf934fdcc8cdba9aabf`.
+- Regression tests cover record/payload symbol mismatch and invalid complete OHLCV. TEST_DEFINED_NOT_RUN.
