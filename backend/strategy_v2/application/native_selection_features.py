@@ -1,7 +1,7 @@
 """V1-compatible point-in-time selection factors from bond 5m history."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 from statistics import median
 from typing import Sequence
@@ -62,6 +62,8 @@ def derive_v1_selection_features(
     history_days = float(len(prior_days))
 
     latest5 = rows[-1]
+    if as_of - latest5.timestamp > timedelta(minutes=8):
+        raise NativePriceFeatureError("selection_latest_5m_bar_stale")
     latest15 = fifteen[-1] if fifteen else latest5
     values = {
         "sel_amount5": amount5,
