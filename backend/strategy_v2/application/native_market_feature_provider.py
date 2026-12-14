@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from hashlib import sha256
+import json
+from zoneinfo import ZoneInfo
 from typing import Mapping, Sequence
 
 from backend.strategy_v2.application.multi_timeframe_features import (
@@ -9,6 +12,39 @@ from backend.strategy_v2.application.multi_timeframe_features import (
     SUPPORTED_TIMEFRAMES,
 )
 from backend.strategy_v2.indicators import IndicatorService
+
+
+EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _v1_session_filtered_request(request):
+    if request.timeframe != "5m":
+        return request
+    kept = []
+    for bar in request.bars:
+        local = bar.timestamp.astimezone(EXCHANGE_TZ)
+        end_mod = local.hour * 60 + local.minute
+        start_mod = end_mod - 5
+        in_session = ((570 <= start_mod and end_mod <= 690)
+                      or (780 <= start_mod and end_mod <= 900))
+        if in_session:
+            kept.append(bar)
+    if not kept:
+        raise ValueError(f"native_feature_no_v1_session_bars:{request.symbol}:5m")
+    revision_payload = [
+        [bar.timestamp.isoformat(), bar.open, bar.high, bar.low, bar.close, bar.volume]
+        for bar in kept
+    ]
+    revision = sha256(json.dumps(
+        [request.source_revision, revision_payload], separators=(",", ":"), allow_nan=False
+    ).encode()).hexdigest()
+    return type(request)(
+        symbol=request.symbol, market=request.market, timeframe=request.timeframe,
+        bars=tuple(kept), as_of=request.as_of, source=request.source,
+        source_revision=revision, price_basis=request.price_basis,
+        include_unclosed_tail=request.include_unclosed_tail,
+        volume_metadata=request.volume_metadata,
+    )
 
 
 DEFAULT_MAX_AGE = {
@@ -74,6 +110,7 @@ class NativeMarketFeatureProvider:
                     as_of=as_of,
                     limit=self.history_limit,
                 )
+                request = _v1_session_filtered_request(request)
                 indicator = self.indicator_service.calculate(request)
                 if indicator.bar_timestamp is None:
                     raise ValueError(f"native_feature_bars_missing:{asset}:{code}:{timeframe}")
