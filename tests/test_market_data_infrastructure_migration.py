@@ -245,7 +245,7 @@ def test_market_data_application_services_do_not_import_infrastructure_details()
             "stock_market_data.py", "stock_daily_sync.py",
             "stock_kline_history.py", "dynamic_backtest_pools.py",
             "universe_sync.py", "bond_profile_sync.py",
-            "stock_industry_sync.py",
+            "stock_industry_sync.py", "bond_stock_mapping.py",
         ]
     ]
     forbidden_roots = {"sqlite3", "akshare", "fastapi", "redis", "os", "json", "pathlib"}
