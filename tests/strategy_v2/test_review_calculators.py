@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from backend.strategy_v2.application.review_calculators import (
     LossReviewSettings,
@@ -10,7 +11,28 @@ from backend.strategy_v2.application.review_calculators import (
 )
 from rs_helpers import make_code_data
 from stock_analysis import strategy_set_presets as presets
+from stock_analysis import strategy_set_engine as engine_v1
 from stock_analysis import strategy_set_review as classify_losses_v1
+
+
+
+@pytest.fixture(scope="module")
+def review_world():
+    """Independent V1 oracle fixture; pytest fixtures are module-scoped unless shared via conftest."""
+    legacy_data = make_code_data(("110001", "110002", "110003"), days=10)
+    events = []
+
+    def sink(kind, record):
+        if kind == "event":
+            events.append(record)
+
+    replay = engine_v1.replay(
+        legacy_data, [presets.preset("rs_node_kdj")], sink=sink,
+    )
+    result = replay["sets"][0]
+    return legacy_data, result, [
+        event for event in events if event.get("strategy_id") == "rs_node_kdj"
+    ]
 
 
 def _trade(code, entry_at, exit_at, pnl, ret=0.0, **extra):
@@ -131,8 +153,8 @@ def _v2_dataset_and_settings(legacy_data, strategy_set):
     return output, buy_settings, sell_settings
 
 
-def test_v2_missed_buys_matches_v1_for_same_frames_events_and_trades(world):
-    legacy_data, replay_result, events = world
+def test_v2_missed_buys_matches_v1_for_same_frames_events_and_trades(review_world):
+    legacy_data, replay_result, events = review_world
     strategy_set = presets.preset("rs_node_kdj")
     v2_data, buy_settings, _sell_settings = _v2_dataset_and_settings(legacy_data, strategy_set)
     v1 = review_v1.detect_missed_buys(legacy_data, strategy_set, replay_result["trades"], events)
@@ -141,7 +163,7 @@ def test_v2_missed_buys_matches_v1_for_same_frames_events_and_trades(world):
 
 
 def test_v2_missed_sells_matches_v1_near_peak_and_tp_estimate(world):
-    legacy_data, _replay_result, _events = world
+    legacy_data, _replay_result, _events = review_world
     strategy_set = presets.preset("rs_node_kdj")
     frame = legacy_data["110001"].frame
     days = sorted(frame["day"].unique())
