@@ -95,6 +95,13 @@ def rebuild_round_trips(
         not isinstance(as_of_timestamp, datetime) or as_of_timestamp.tzinfo is None
     ):
         raise TradeReconstructionError("as_of_timestamp must be timezone-aware")
+    as_of_utc = as_of_timestamp.astimezone(timezone.utc) if as_of_timestamp else None
+    for fill in ordered:
+        fill_stamp = datetime.fromisoformat(
+            str(fill.get("timestamp", "")).replace("Z", "+00:00")
+        )
+        if as_of_utc is not None and fill_stamp.astimezone(timezone.utc) > as_of_utc:
+            raise TradeReconstructionError("fill timestamp exceeds the run as_of_timestamp")
     if market_bars and market_bars_complete is not True:
         raise TradeReconstructionError("MFE/MAE requires an explicitly complete run-scoped market-bar set")
     if market_bars_complete is True and not market_bars:
@@ -115,6 +122,8 @@ def rebuild_round_trips(
             raise TradeReconstructionError("market bar timestamp must be ISO-8601") from exc
         if stamp.tzinfo is None:
             raise TradeReconstructionError("market bar timestamp must include timezone")
+        if as_of_utc is not None and stamp.astimezone(timezone.utc) > as_of_utc:
+            raise TradeReconstructionError("market bar timestamp exceeds the run as_of_timestamp")
         ohlcv = item.get("ohlcv")
         if not isinstance(ohlcv, Mapping):
             raise TradeReconstructionError("market bar is missing normalized OHLCV")
