@@ -237,3 +237,27 @@ def test_watchlist_review_compares_selected_and_rejected_candidates(monkeypatch,
     assert bounded["candidate_review_limit"] == 10
 
 
+
+
+def test_rank_watchlist_candidates_keeps_full_universe_beyond_legacy_sixty_cap(monkeypatch):
+    import sqlite3
+    from datetime import datetime, timezone
+    import pandas as pd
+    from stock_analysis import paper_watchlist, store
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE bond_profile(code TEXT,status TEXT,expire_date TEXT,rating TEXT)")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    monkeypatch.setattr(
+        store, "_exchange_local_datetime",
+        lambda: datetime(2026, 12, 14, 9, 45, tzinfo=timezone.utc),
+    )
+    spot = pd.DataFrame([{
+        "code": f"{index:06d}", "name": f"bond-{index}",
+        "price": 200.0, "amount": 1_000_000.0, "premium": 50.0,
+        "chg_pct": 99.0, "stock_code": "", "stock_chg": None,
+    } for index in range(1, 76)])
+    result = paper_watchlist.rank_watchlist_candidates(spot, limit=1000)
+    assert len(result["excluded"]) == 75
+    assert result["candidate_count"] == 0
+    conn.close()
