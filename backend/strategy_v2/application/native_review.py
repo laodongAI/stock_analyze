@@ -6,7 +6,7 @@ indicator replay remains a separate, explicitly versioned adapter path.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -179,6 +179,24 @@ class V2NativeReviewContextBuilder:
         if len(decision_timeframes) != 1:
             raise NativeReviewUnavailable("同一复盘 run 必须使用唯一 Bar timeframe")
         run_timeframe = next(iter(decision_timeframes))
+        # Build the exact run-scoped market-bar timestamp index from immutable
+        # decision evidence. MFE/MAE must resolve to real bars for this symbol.
+        market_bar_times: dict[str, set[datetime]] = {}
+        for decision in decisions:
+            market = decision.get("market_bar")
+            if not isinstance(market, Mapping) or market.get("complete") is not True:
+                continue
+            try:
+                market_stamp = datetime.fromisoformat(
+                    str(market.get("timestamp", "")).replace("Z", "+00:00")
+                )
+            except (TypeError, ValueError) as exc:
+                raise NativeReviewUnavailable("决策行情 Bar 时间戳不是有效 ISO-8601") from exc
+            if market_stamp.tzinfo is None:
+                raise NativeReviewUnavailable("决策行情 Bar 时间戳缺少时区")
+            market_bar_times.setdefault(str(decision["symbol"]), set()).add(
+                market_stamp.astimezone(timezone.utc)
+            )
         if trade_reconstruction.get("timeframe") != run_timeframe:
             raise NativeReviewUnavailable("交易回合 timeframe 与决策证据不一致")
         raw_trades = trade_reconstruction.get("closed_trade_lots", ())
@@ -294,6 +312,34 @@ class V2NativeReviewContextBuilder:
                 or not isinstance(trade.get("mae_at"), str) or not trade.get("mae_at")
             ):
                 raise NativeReviewUnavailable("交易回合 MFE/MAE 缺少对应行情时间戳")
+            if excursion_count > 0:
+                symbol = str(trade.get("code") or trade.get("symbol") or "")
+                if not symbol or symbol not in market_bar_times:
+                    raise NativeReviewUnavailable("MFE/MAE 交易标的在同一 run 决策行情证据中不存在")
+                try:
+                    entry_at = datetime.fromisoformat(
+                        str(trade.get("entry_at", "")).replace("Z", "+00:00")
+                    )
+                    exit_at = datetime.fromisoformat(
+                        str(trade.get("exit_at", "")).replace("Z", "+00:00")
+                    )
+                    mfe_at = datetime.fromisoformat(
+                        str(trade["mfe_at"]).replace("Z", "+00:00")
+                    )
+                    mae_at = datetime.fromisoformat(
+                        str(trade["mae_at"]).replace("Z", "+00:00")
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise NativeReviewUnavailable("交易回合 entry/exit/MFE/MAE 时间戳不是有效 ISO-8601") from exc
+                if any(stamp.tzinfo is None for stamp in (entry_at, exit_at, mfe_at, mae_at)):
+                    raise NativeReviewUnavailable("交易回合 entry/exit/MFE/MAE 时间戳必须包含时区")
+                entry_utc, exit_utc = entry_at.astimezone(timezone.utc), exit_at.astimezone(timezone.utc)
+                mfe_utc, mae_utc = mfe_at.astimezone(timezone.utc), mae_at.astimezone(timezone.utc)
+                known_times = market_bar_times[symbol]
+                if not (entry_utc < mfe_utc < exit_utc and mfe_utc in known_times):
+                    raise NativeReviewUnavailable("MFE 时间戳不属于同一标的、同一 run 且位于 entry/exit 之间的行情 Bar")
+                if not (entry_utc < mae_utc < exit_utc and mae_utc in known_times):
+                    raise NativeReviewUnavailable("MAE 时间戳不属于同一标的、同一 run 且位于 entry/exit 之间的行情 Bar")
         normalized_events = []
         for event in events:
             item = dict(event)
