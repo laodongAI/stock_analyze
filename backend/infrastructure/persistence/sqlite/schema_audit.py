@@ -1,0 +1,141 @@
+"""Read-only SQLite schema and row-count snapshots for migration audits."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from os import PathLike
+from pathlib import Path
+from typing import Any
+
+from .connection import connect_sqlite
+
+
+def _quote_identifier(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def capture_database_snapshot(
+    database: str | PathLike[str],
+    *,
+    include_row_counts: bool = False,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """Capture schema metadata from an existing SQLite file without writing to it."""
+    path = Path(database).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    uri = path.as_uri() + "?mode=ro"
+    with connect_sqlite(
+        uri, uri=True, timeout=timeout, isolation_level=None,
+        row_factory=None, query_only=True,
+    ) as connection:
+        objects = connection.execute(
+            """SELECT type,name,tbl_name,sql FROM sqlite_master
+               WHERE name NOT LIKE 'sqlite_%'
+               ORDER BY type,name"""
+        ).fetchall()
+        schema = []
+        row_counts = {}
+        for object_type, name, table_name, sql in objects:
+            item = {
+                "type": object_type, "name": name,
+                "table_name": table_name, "sql": sql,
+            }
+            if object_type == "table":
+                quoted = _quote_identifier(name)
+                item["columns"] = [
+                    {
+                        "cid": row[0], "name": row[1], "type": row[2],
+                        "notnull": row[3], "default": row[4], "pk": row[5],
+                    }
+                    for row in connection.execute(
+                        f"PRAGMA table_info({quoted})"
+                    ).fetchall()
+                ]
+                item["indexes"] = []
+                for index in connection.execute(
+                    f"PRAGMA index_list({quoted})"
+                ).fetchall():
+                    index_name = index[1]
+                    index_info = connection.execute(
+                        f"PRAGMA index_info({_quote_identifier(index_name)})"
+                    ).fetchall()
+                    item["indexes"].append({
+                        "name": index_name, "unique": index[2],
+                        "origin": index[3] if len(index) > 3 else None,
+                        "columns": [entry[2] for entry in index_info],
+                    })
+                item["foreign_keys"] = [
+                    {
+                        "id": row[0], "seq": row[1], "table": row[2],
+                        "from": row[3], "to": row[4],
+                        "on_update": row[5], "on_delete": row[6],
+                    }
+                    for row in connection.execute(
+                        f"PRAGMA foreign_key_list({quoted})"
+                    ).fetchall()
+                ]
+                if include_row_counts:
+                    row_counts[name] = int(connection.execute(
+                        f"SELECT COUNT(*) FROM {quoted}"
+                    ).fetchone()[0])
+        canonical = json.dumps(
+            schema, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        return {
+            "database": str(path),
+            "schema_fingerprint": hashlib.sha256(
+                canonical.encode("utf-8")
+            ).hexdigest(),
+            "schema": schema,
+            "row_counts": row_counts if include_row_counts else None,
+            "page_count": connection.execute("PRAGMA page_count").fetchone()[0],
+            "freelist_count": connection.execute("PRAGMA freelist_count").fetchone()[0],
+            "journal_mode": connection.execute("PRAGMA journal_mode").fetchone()[0],
+            "user_version": connection.execute("PRAGMA user_version").fetchone()[0],
+        }
+
+
+def compare_database_snapshots(left: dict, right: dict) -> dict[str, Any]:
+    """Compare schema objects and optional row counts without mutating either file."""
+    left_objects = {
+        (item["type"], item["name"]): item for item in left.get("schema", [])
+    }
+    right_objects = {
+        (item["type"], item["name"]): item for item in right.get("schema", [])
+    }
+    left_keys, right_keys = set(left_objects), set(right_objects)
+    changed = [
+        {"type": key[0], "name": key[1]}
+        for key in sorted(left_keys & right_keys)
+        if left_objects[key] != right_objects[key]
+    ]
+    left_counts = left.get("row_counts")
+    right_counts = right.get("row_counts")
+    count_deltas = None
+    if left_counts is not None and right_counts is not None:
+        names = set(left_counts) | set(right_counts)
+        count_deltas = {
+            name: {
+                "left": left_counts.get(name, 0),
+                "right": right_counts.get(name, 0),
+                "delta": right_counts.get(name, 0) - left_counts.get(name, 0),
+            }
+            for name in sorted(names)
+            if left_counts.get(name, 0) != right_counts.get(name, 0)
+        }
+    return {
+        "same_schema": left.get("schema_fingerprint") == right.get("schema_fingerprint"),
+        "added": [
+            {"type": key[0], "name": key[1]} for key in sorted(right_keys - left_keys)
+        ],
+        "removed": [
+            {"type": key[0], "name": key[1]} for key in sorted(left_keys - right_keys)
+        ],
+        "changed": changed,
+        "row_count_deltas": count_deltas,
+    }
+
+
+__all__ = ["capture_database_snapshot", "compare_database_snapshots"]
