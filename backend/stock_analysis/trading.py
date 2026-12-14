@@ -20,6 +20,8 @@ from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import TypedDict
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from . import store
 from .bonds import comparison_last_ok_age, fetch_comparison
 from .bond_trading_rules import validate_quantity
@@ -116,7 +118,7 @@ def _migrate_position_table(conn: sqlite3.Connection):
         return
     backup = store.DB_PATH + ".bak-" + datetime.now().strftime("%Y%m%d%H%M%S")
     try:
-        dst = sqlite3.connect(backup)
+        dst = connect_sqlite(backup, row_factory=None)
         conn.backup(dst)
         dst.close()
         log.info("持仓表结构升级前已备份数据库")
