@@ -223,3 +223,14 @@ This completes the P1 ownership move for app assembly, authentication, shared HT
 - Added tests verify module identity, import compatibility, root runtime paths, CLI entrypoint mapping, lifecycle ownership, all route registrations against the 322-route manifest, duplicate-free static inventory, and that `backend/server` contains no business function/class definitions.
 
 Latest CI checkpoint: run `49301420509`, commit `dbdfe7d66974e7d54b3463549dc1a12cb1841610`. Both jobs completed with `runner_id=0` and `steps=[]`; the runner never started. The changes remain **committed but unverified**. The container environment also cannot resolve GitHub, so it cannot clone the checkout for a local test run. No test/build success is claimed.
+
+
+### P2 slice 1: shared SQLite connection and DDL transaction primitives
+
+- Added `backend/infrastructure/persistence/sqlite/connection.py` and routed all inspected legacy `stock_analysis` and Strategy V2 infrastructure SQLite opens through it.
+- Preserved per-caller timeout, busy timeout, row factory, foreign-key enforcement, explicit transaction mode, and read-only `mode=ro` / `query_only` behavior. The legacy store remains thread-local; V2 repositories remain per-operation connections.
+- Moved the atomic schema-script transaction helper into `backend/infrastructure/persistence/sqlite/transactions.py`; the old Strategy V2 module path remains an alias.
+- Added `tests/test_sqlite_persistence_primitives.py` for connection policy, implicit versus autocommit transaction behavior, read-only enforcement, trigger-safe DDL parsing, rollback, and static prohibition of direct SQLite connection creation in the legacy/V2 persistence modules.
+- Did not normalize the V2 relative DB path, merge database files, alter schemas, change connection lifetimes, or modify ledger behavior.
+
+P2 slice 1 is source-complete for the inspected modules but not accepted: tests have not executed because GitHub Actions jobs still fail before runner allocation. Next work is to finish the full persistence call-site inventory, inspect repository transaction scopes and migration ownership, then add Repository/Unit-of-Work contracts without changing runtime semantics.
