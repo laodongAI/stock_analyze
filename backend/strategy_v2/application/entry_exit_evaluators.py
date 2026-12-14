@@ -283,11 +283,11 @@ def evaluate_exit_state(
         take_profit = float(params.get("take_profit_pct", 0.0)) * 100
         if take_profit > 0 and pnl_pct >= take_profit:
             return {"action": "EXIT", "reason_code": "TAKE_PROFIT", "exit_ratio": 1.0}
-        if (_number(features, "pd_late_selloff_streak") >= 1
-                and mod >= _hhmm_minutes(int(params.get("habit_late_exit", 1430)))):
+        if (mod >= _hhmm_minutes(int(params.get("habit_late_exit", 1430)))
+                and _number(features, "pd_late_selloff_streak") >= 1):
             return {"action": "EXIT", "reason_code": "PRIOR_DAY_LATE_SELLOFF", "exit_ratio": 1.0}
-        if (_number(features, "pd_morning_high") >= 1
-                and _hhmm_minutes(1030) <= mod <= _hhmm_minutes(1100)):
+        if (_hhmm_minutes(1030) <= mod <= _hhmm_minutes(1100)
+                and _number(features, "pd_morning_high") >= 1):
             return {"action": "REDUCE", "reason_code": "PRIOR_DAY_MORNING_HIGH", "exit_ratio": 0.5}
         return {"action": "HOLD", "reason_code": "EXIT_RULES_NOT_TRIGGERED"}
     except (EvaluationInputError, TypeError, ValueError, OverflowError) as exc:
