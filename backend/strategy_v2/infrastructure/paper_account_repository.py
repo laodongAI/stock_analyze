@@ -514,13 +514,27 @@ class SQLitePaperAccountRepository:
                 )
         actual_by_symbol = {row["symbol"]: row for row in actual_positions}
         differences: list[str] = []
-        event_rows = [
-            {**dict(row), "payload": json.loads(row["payload_json"])}
-            for row in ledger_events
-        ]
+        event_rows = []
+        for row in ledger_events:
+            event = dict(row)
+            try:
+                payload = json.loads(event["payload_json"])
+                if not isinstance(payload, dict):
+                    raise ValueError("ledger payload must be a JSON object")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                payload = {}
+                differences.append(f"LEDGER_EVENT_PAYLOAD_INVALID:{event['event_id']}")
+            event["payload"] = payload
+            event_rows.append(event)
         opening_events = [row for row in event_rows if row["event_type"] == "ACCOUNT_OPENED"]
         if len(opening_events) != 1:
             differences.append("ACCOUNT_OPEN_EVENT_COUNT_MISMATCH")
+        elif (
+            opening_events[0]["reference_id"] != account_id
+            or abs(float(opening_events[0]["amount"]) -
+                   float(opening_events[0]["payload"].get("starting_cash", float("nan")))) > 1e-6
+        ):
+            differences.append("ACCOUNT_OPEN_EVENT_PAYLOAD_MISMATCH")
         fill_rows_by_id = {row["fill_id"]: row for row in fills}
         fill_events_by_id: dict[str, list[dict[str, Any]]] = {}
         for event in event_rows:
@@ -532,12 +546,23 @@ class SQLitePaperAccountRepository:
                 differences.append(f"FILL_EVENT_COUNT_MISMATCH:{fill_id}")
                 continue
             payload = linked[0]["payload"]
+            expected_amount = (
+                -(fill["quantity"] * fill["price"]) - fill["fee"]
+                if fill["side"] == "BUY"
+                else fill["quantity"] * fill["price"] - fill["fee"]
+            )
+            expected_event_quantity = fill["quantity"] if fill["side"] == "BUY" else -fill["quantity"]
             if (
                 payload.get("fill_id") != fill_id
                 or payload.get("order_id") != fill["order_id"]
+                or payload.get("symbol") != fill["symbol"]
+                or payload.get("side") != fill["side"]
                 or payload.get("fill_quantity") != fill["quantity"]
                 or payload.get("price") != fill["price"]
                 or payload.get("fee") != fill["fee"]
+                or payload.get("fill_timestamp") != fill["timestamp"]
+                or linked[0]["quantity"] != expected_event_quantity
+                or abs(float(linked[0]["amount"]) - expected_amount) > 1e-6
             ):
                 differences.append(f"FILL_EVENT_PAYLOAD_MISMATCH:{fill_id}")
         for fill_id in set(fill_events_by_id) - set(fill_rows_by_id):
@@ -550,6 +575,16 @@ class SQLitePaperAccountRepository:
             ]
             if len(submitted) != 1:
                 differences.append(f"ORDER_SUBMITTED_EVENT_COUNT_MISMATCH:{order_id}")
+            elif (
+                submitted[0]["payload"].get("order_id") != order_id
+                or submitted[0]["payload"].get("symbol") != order["symbol"]
+                or submitted[0]["payload"].get("side") != order["side"]
+                or submitted[0]["payload"].get("quantity") != order["quantity"]
+                or submitted[0]["payload"].get("snapshot_id") != order["snapshot_id"]
+                or submitted[0]["payload"].get("strategy_version") != order["strategy_version"]
+                or submitted[0]["payload"].get("signal_timestamp") != order["signal_timestamp"]
+            ):
+                differences.append(f"ORDER_SUBMITTED_EVENT_PAYLOAD_MISMATCH:{order_id}")
             for status, event_type in (("cancelled", "ORDER_CANCELLED"), ("expired", "ORDER_EXPIRED")):
                 terminal = [
                     row for row in event_rows
