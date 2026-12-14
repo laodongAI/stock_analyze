@@ -396,23 +396,21 @@ def _backtest_jobs() -> BacktestJobRepository:
 
 @bp.post("/backtests/jobs", status_code=202)
 def enqueue_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    """Durably enqueue an approved-snapshot backtest; a separate worker executes it."""
-    required = ("code", "timeframe", "start", "end",
-                "account_name", "starting_cash", "idempotency_key")
+    """Durably enqueue an approved-snapshot or research-snapshot backtest."""
+    required = ("code", "timeframe", "start", "end", "account_name",
+                "starting_cash", "idempotency_key")
     missing = [key for key in required if payload.get(key) is None]
     has_snapshot = payload.get("snapshot_id") is not None
-    has_suite_id = payload.get("suite_id") is not None
-    has_suite_version = payload.get("suite_version") is not None
-    has_research_version = has_suite_id and has_suite_version
-    if not has_snapshot and not has_research_version:
+    has_suite = payload.get("suite_id") is not None or payload.get("suite_version") is not None
+    if not has_snapshot and not (
+        payload.get("suite_id") is not None and payload.get("suite_version") is not None
+    ):
         missing.append("snapshot_id or suite_id+suite_version")
-    if has_snapshot and (has_suite_id or has_suite_version):
+    if has_snapshot and has_suite:
         raise HTTPException(422, detail={
             "code": "BACKTEST_SNAPSHOT_AMBIGUOUS",
             "message": "snapshot_id 与 suite_id/suite_version 只能选择一种方式",
         })
-    if has_suite_id != has_suite_version:
-        missing.append("suite_id and suite_version must be provided together")
     if missing:
         raise HTTPException(422, detail={"code": "BACKTEST_JOB_REQUEST_INCOMPLETE", "missing": missing})
     forbidden = sorted(set(payload) & {
@@ -442,9 +440,10 @@ def enqueue_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, 
         return parsed
 
     try:
+        suites = _suite_repository()
         if has_snapshot:
             snapshot_id = str(payload["snapshot_id"]).strip()
-            snapshot = _suite_repository().get_snapshot(snapshot_id)
+            snapshot = suites.get_snapshot(snapshot_id)
         else:
             suite_id = str(payload["suite_id"]).strip()
             suite_version = payload["suite_version"]
@@ -452,7 +451,10 @@ def enqueue_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, 
                 raise ValueError("suite_id 不能为空")
             if not isinstance(suite_version, int) or isinstance(suite_version, bool) or suite_version < 1:
                 raise ValueError("suite_version 必须是正整数")
-            snapshot = _suite_repository().create_research_snapshot(suite_id, suite_version)
+            # This repository operation is idempotent for an immutable suite
+            # version. If the API process crashes after freezing the research
+            # snapshot but before inserting the job, a retry reuses this ID.
+            snapshot = suites.create_research_snapshot(suite_id, suite_version)
             snapshot_id = snapshot["snapshot_id"]
         BacktestRunService._validate_snapshot(snapshot)
         start = parse_job_datetime(payload["start"], "start")
@@ -498,7 +500,6 @@ def enqueue_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, 
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, TypeError, SuiteRepositoryError, FileNotFoundError) as exc:
         raise HTTPException(422, str(exc)) from exc
-
 
 @bp.get("/backtests/jobs/{job_id}")
 def get_strategy_backtest_job(job_id: str) -> dict[str, Any]:
