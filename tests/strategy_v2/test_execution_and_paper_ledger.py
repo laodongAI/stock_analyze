@@ -18,7 +18,7 @@ from backend.strategy_v2.infrastructure.paper_account_repository import (
 
 
 def _time(minute: int) -> datetime:
-    return datetime(2026, 2, 3, 10, minute, tzinfo=timezone.utc)
+    return datetime(2026, 2, 3, 10, 0, tzinfo=timezone.utc) + timedelta(minutes=minute)
 
 
 def _bar(minute: int, *, volume: float = 1000, suspended: bool = False,
