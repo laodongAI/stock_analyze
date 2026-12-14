@@ -627,8 +627,8 @@ The audit module also exposes a read-only CLI (run with the backend package
 root on `PYTHONPATH`):
 
 ```powershell
-python -m infrastructure.persistence.sqlite.schema_audit E:\\audit\\store.db
-python -m infrastructure.persistence.sqlite.schema_audit E:\\audit\\store.db E:\\audit\\strategy_v2.db --row-counts --output E:\\audit\\comparison.json
+python -m infrastructure.persistence.sqlite.schema_audit E:\\audit\\store.db --backup-to E:\\audit\\store-safe.db --row-counts --output E:\\audit\\store-report.json
+python -m infrastructure.persistence.sqlite.schema_audit E:\\audit\\store-safe.db E:\\audit\\strategy_v2-safe.db --row-counts --output E:\\audit\\comparison.json
 ```
 
 It accepts one database for a schema snapshot or two for a schema comparison;
@@ -654,3 +654,11 @@ Application warm-up budgets: minute history is bounded at 20,000 rows and
 daily history at 10,000 rows. This preserves a hard query/memory ceiling while
 allowing the largest supported 60-minute and weekly pages to receive enough
 source bars. Direct repository tests assert both caps.
+
+
+The optional `--backup-to` uses SQLite's online backup API against a read-only
+source connection, so committed WAL content is included without copying a
+possibly stale main database file. It writes to a temporary `.partial` file,
+runs `PRAGMA integrity_check`, then atomically publishes the safe copy; it
+refuses to overwrite existing destinations and removes partial output on
+failure. It accepts exactly one source database per invocation.
