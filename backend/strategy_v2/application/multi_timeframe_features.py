@@ -63,11 +63,12 @@ class FeatureAlias:
 
     output_key: str
     asset_type: str
+    symbol: str
     timeframe: str
     source_key: str
 
     def __post_init__(self) -> None:
-        if not all((self.output_key, self.asset_type, self.source_key)):
+        if not all((self.output_key, self.asset_type, self.symbol, self.source_key)):
             raise FeatureAssemblyError("alias_identity_missing")
         if self.timeframe not in SUPPORTED_TIMEFRAMES:
             raise FeatureAssemblyError(f"unsupported_alias_timeframe:{self.timeframe}")
@@ -109,6 +110,8 @@ def assemble_multi_timeframe_features(
     is copied from the originating feature, never inferred from sibling fields.
     """
     policy = policy or AssemblyPolicy()
+    if not aliases:
+        raise FeatureAssemblyError("feature_aliases_empty")
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         raise FeatureAssemblyError("decision_as_of_timezone_missing")
     if primary_timeframe not in SUPPORTED_TIMEFRAMES:
@@ -143,10 +146,7 @@ def assemble_multi_timeframe_features(
     provenance: dict[str, dict[str, Any]] = {}
 
     for alias in aliases:
-        snapshot = by_key.get((alias.asset_type, next(
-            (s.symbol for s in snapshots if s.asset_type == alias.asset_type and s.timeframe == alias.timeframe),
-            ""
-        ), alias.timeframe))
+        snapshot = by_key.get((alias.asset_type, alias.symbol, alias.timeframe))
         if snapshot is None:
             raise FeatureAssemblyError(
                 f"alias_snapshot_missing:{alias.asset_type}:{alias.timeframe}:{alias.output_key}"
@@ -184,7 +184,7 @@ def assemble_multi_timeframe_features(
         "bar_timestamp": _iso(primary_latest.bar_timestamp),
         "as_of": _iso(as_of),
         "closed_bar": all(s.closed_bar for s in snapshots),
-        "fresh": all(all(freshness.get(k, False) for k in freshness) for _ in (0,)),
+        "fresh": bool(freshness) and all(freshness.values()),
         "validity": "valid" if all(validity.values()) else "invalid",
         "warmup_complete": all(warmup.values()),
         "feature_validity": validity,
