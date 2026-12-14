@@ -11,7 +11,7 @@ from typing import Any, Mapping
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
 from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
-from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository, content_hash
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from stock_analysis.strategy_set_presets import PRESETS
 
@@ -57,7 +57,7 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
             "system": "stock_analysis.strategy_set_presets",
             "strategy_id": preset.strategy_id, "version": 1,
             "definition_version": source.get("definition_version"),
-            "source_digest": preset.digest(), "regularities": preset.regularities,
+            "source_digest": content_hash(source), "regularities": preset.regularities,
         },
         "rule_mappings": mappings,
         "parity": {
