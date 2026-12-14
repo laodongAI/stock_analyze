@@ -153,10 +153,7 @@ incremental gap handling and TTL behavior are delegated to
 Offline tests cover all three fallback outcomes and verify that later providers
 are called only after preceding providers fail.
 
-The remaining `stock_analysis.data` module still contains legacy AkShare daily
-fetching, local CSV compatibility, stock/index history pagination and wrappers.
-Those paths are not declared migrated until their cache, repository and source
-semantics have been separately audited.
+The remaining `stock_analysis.data` module at this checkpoint contained legacy AkShare daily fetching, local CSV compatibility, stock/index history pagination and wrappers. The follow-up sections below record the subsequent extraction of those daily and history paths; the compatibility facade remains by design.
 
 ## Pure OHLCV aggregation moved into Market Domain
 
@@ -183,9 +180,9 @@ specific raw parsing remains inside each provider adapter.
 
 ## P2-2 follow-up status (2026-12-14)
 
-Static source review at HEAD `61f78a9d274cd9b5ab09952d5d9b080290272258` confirms the EastMoney adapter and three-provider registry are present. The remaining daily/index and historical stock-Kline synchronization functions are still in `stock_analysis.data`; P2-2 is therefore in progress, not complete.
+EastMoney and the three-provider registry are present. Daily/index fallback, bounded stock-history pagination, incremental daily stock synchronization and AkShare compatibility now have Application/Infrastructure owners, while the legacy function names remain as facades. P2-2 is structurally close to complete; live three-source parity and automated test execution remain outstanding.
 
-The latest GitHub Actions run (`49323125744`) completed with both backend and frontend jobs failing before runner allocation (no steps executed). No test, typecheck or build success is claimed.
+GitHub Actions continues to fail before runner allocation (zero steps executed) on the latest checked run. No test, typecheck or build success is claimed.
 
 
 ## P2-3 persistence facade status
@@ -195,11 +192,7 @@ The legacy L1 TTL implementation has moved to
 module attributes as aliases. Dedicated V1 repositories now own market bars
 (including retention pruning), bond profiles/history/events, market ticks,
 snapshots/selection snapshots, universe/fetch markers, sync-state documents,
-fusion-strategy versions and static backtest pools. These are incremental
-extractions, not completion of the V1 persistence migration. Dynamic-pool
-evaluation/capture, bond coverage queries, trading-calendar state and schema
-initialization remain to be separated or explicitly retained as infrastructure
-lifecycle responsibilities.
+fusion-strategy versions and static backtest pools. These are incremental extractions. Dynamic-pool evaluation/capture and bond coverage queries have since moved to an Application service and dedicated repositories; trading-calendar policy now lives in Market Domain and its AkShare provider in Infrastructure. V1 schema initialization remains an Infrastructure lifecycle responsibility.
 
 
 ## P2-2 daily-history and AkShare compatibility extraction
@@ -218,9 +211,11 @@ fail-soft and exposed through the legacy `data._CodeIdMap`,
 `data._patch_code_id_map` and `ensure_akshare_patch()` entry points.
 
 New application-service tests cover source fallback, requested date windows,
-cache reuse, index filtering and volume conversion. These tests are committed
-but still await a CI runner. Historical stock-Kline pagination and incremental
-daily-bar persistence remain in `stock_analysis.data`; P2-2 is still open.
+cache reuse, index filtering, volume conversion, bounded cursor pagination,
+incremental daily-bar persistence and bulk failure isolation. These tests are
+committed but still await a CI runner. The old pagination and daily-sync
+functions now delegate to their extracted services; live provider parity and
+runtime verification remain open.
 
 
 ## Follow-up: bounded stock-history reads and daily synchronization
