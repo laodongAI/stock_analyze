@@ -1341,14 +1341,18 @@ def create_external_broker_order_mapping(payload: dict[str, Any] = Body(...)) ->
     v2_order_id = str(payload.get("v2_order_id") or "").strip()
     run_id = str(payload.get("run_id") or "").strip()
     timeframe = str(payload.get("timeframe") or "").strip()
-    if not all((external_account_id, external_order_id, v2_account_id, v2_order_id, run_id, timeframe)):
-        raise HTTPException(422, "券商账户、券商委托号、V2账户/委托号、运行ID和周期均必填")
+    if not all((external_account_id, external_order_id, v2_order_id, run_id, timeframe)):
+        raise HTTPException(422, "券商账户、券商委托号、V2委托号、运行ID和周期均必填")
     try:
         run = _backtest_runs().get_run(run_id)
         if run.get("status") not in {"completed", "blocked"}:
             raise HTTPException(409, "只能绑定已完成或已阻断且已持久化的 V2 运行实例")
-        if run.get("account_id") != v2_account_id:
+        run_account_id = str(run.get("account_id") or "")
+        if not run_account_id:
+            raise HTTPException(409, "运行实例没有关联持久化模拟账户")
+        if v2_account_id and run_account_id != v2_account_id:
             raise HTTPException(409, "V2账户与运行实例绑定账户不一致")
+        v2_account_id = run_account_id
         v2_order = _paper_accounts().get_order(v2_order_id)
         if (v2_order.get("account_id") != v2_account_id or v2_order.get("run_id") != run_id
                 or v2_order.get("snapshot_id") != run.get("snapshot_id")):
@@ -1375,6 +1379,26 @@ def create_external_broker_order_mapping(payload: dict[str, Any] = Body(...)) ->
         raise HTTPException(404, str(exc)) from exc
     except ExternalBrokerEvidenceError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@bp.get("/backtests/runs/{run_id}/paper-orders")
+def list_backtest_run_paper_orders(run_id: str) -> dict[str, Any]:
+    try:
+        run = _backtest_runs().get_run(run_id)
+        account_id = str(run.get("account_id") or "")
+        if not account_id:
+            raise HTTPException(409, "运行实例没有关联持久化模拟账户")
+        return {
+            "ok": True, "run_id": run_id, "snapshot_id": run.get("snapshot_id"),
+            "account_id": account_id,
+            "orders": _paper_accounts().list_account_orders(account_id, run_id=run_id),
+        }
+    except HTTPException:
+        raise
+    except BacktestRunError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except AccountError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @bp.get("/paper/external/order-mappings")
