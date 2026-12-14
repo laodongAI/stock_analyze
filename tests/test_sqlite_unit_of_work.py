@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from backend.strategy_v2.application.ports.unit_of_work import UnitOfWork
+from application.ports.unit_of_work import ConnectionUnitOfWork
 from infrastructure.persistence.sqlite import SQLiteUnitOfWork, connect_sqlite
 
 
@@ -66,3 +67,12 @@ def test_sqlite_unit_of_work_rollback_method_is_explicit_and_safe(tmp_path):
 
     with connect_sqlite(database, row_factory=None) as connection:
         assert connection.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+
+
+
+def test_sqlite_unit_of_work_exposes_connection_aware_application_contract(tmp_path):
+    unit_of_work = SQLiteUnitOfWork(tmp_path / "connection-contract.db")
+    assert isinstance(unit_of_work, UnitOfWork)
+    assert isinstance(unit_of_work, ConnectionUnitOfWork)
+    with unit_of_work as active:
+        assert active.connection.in_transaction is True
