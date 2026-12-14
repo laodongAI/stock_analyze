@@ -150,10 +150,17 @@ class ExternalBrokerEvidenceRepository:
                     key,
                 ).fetchone()
                 if existing is not None:
-                    if existing["payload_json"] != payload:
+                    previous = json.loads(existing["payload_json"])
+                    raw_fields = (
+                        "external_deal_id", "trade_date", "external_order_id", "symbol",
+                        "side", "timestamp", "quantity", "price", "fee", "gross_amount", "fill_id",
+                    )
+                    previous_raw = {field: previous.get(field) for field in raw_fields}
+                    current_raw = {field: candidate.get(field) for field in raw_fields}
+                    if previous_raw != current_raw:
                         db.rollback()
                         raise ExternalBrokerEvidenceError(
-                            f"broker deal identity already exists with different payload: {key[2]} / {key[3]}"
+                            f"broker deal identity already exists with different source fields: {key[2]} / {key[3]}"
                         )
                     replayed += 1
                     continue
@@ -183,38 +190,93 @@ class ExternalBrokerEvidenceRepository:
     def list_account_fills(
         self, *, source: str, external_account_id: str, run_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        clauses = ["source=?", "external_account_id=?"]
+        clauses = ["f.source=?", "f.external_account_id=?"]
         params: list[Any] = [source, external_account_id]
         if run_id is not None:
-            clauses.append("run_id=?")
+            clauses.append("COALESCE(m.run_id,f.run_id)=?")
             params.append(run_id)
         with closing(self._connect()) as db:
             rows = db.execute(
-                "SELECT * FROM external_broker_fills WHERE " + " AND ".join(clauses)
-                + " ORDER BY timestamp,fill_id", params,
+                """SELECT f.*,
+                   m.v2_account_id AS mapped_v2_account_id,
+                   m.v2_order_id AS mapped_v2_order_id,
+                   m.run_id AS mapped_run_id,
+                   m.snapshot_id AS mapped_snapshot_id,
+                   m.timeframe AS mapped_timeframe,
+                   m.strategy_version AS mapped_strategy_version
+                   FROM external_broker_fills f
+                   LEFT JOIN external_broker_order_mappings m
+                     ON m.source=f.source
+                    AND m.external_account_id=f.external_account_id
+                    AND m.external_order_id=f.external_order_id
+                   WHERE """ + " AND ".join(clauses)
+                + " ORDER BY f.timestamp,f.fill_id", params,
             ).fetchall()
         return self._decode_fill_rows(rows)
 
     def list_fills(self, *, run_id: str, source: str | None = None) -> list[dict[str, Any]]:
-        clauses = ["run_id=?"]
+        clauses = ["COALESCE(m.run_id,f.run_id)=?"]
         params: list[Any] = [run_id]
         if source:
-            clauses.append("source=?")
+            clauses.append("f.source=?")
             params.append(source)
         with closing(self._connect()) as db:
             rows = db.execute(
-                "SELECT * FROM external_broker_fills WHERE " + " AND ".join(clauses)
-                + " ORDER BY timestamp,fill_id", params,
+                """SELECT f.*,
+                   m.v2_account_id AS mapped_v2_account_id,
+                   m.v2_order_id AS mapped_v2_order_id,
+                   m.run_id AS mapped_run_id,
+                   m.snapshot_id AS mapped_snapshot_id,
+                   m.timeframe AS mapped_timeframe,
+                   m.strategy_version AS mapped_strategy_version
+                   FROM external_broker_fills f
+                   LEFT JOIN external_broker_order_mappings m
+                     ON m.source=f.source
+                    AND m.external_account_id=f.external_account_id
+                    AND m.external_order_id=f.external_order_id
+                   WHERE """ + " AND ".join(clauses)
+                + " ORDER BY f.timestamp,f.fill_id", params,
             ).fetchall()
         return self._decode_fill_rows(rows)
 
     @staticmethod
     def _decode_fill_rows(rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
         result = []
+        mapping_fields = {
+            "v2_account_id": "mapped_v2_account_id",
+            "v2_order_id": "mapped_v2_order_id",
+            "run_id": "mapped_run_id",
+            "snapshot_id": "mapped_snapshot_id",
+            "timeframe": "mapped_timeframe",
+            "strategy_version": "mapped_strategy_version",
+        }
         for row in rows:
             item = dict(row)
-            item["accounting_eligible"] = bool(item["accounting_eligible"])
-            item["blockers"] = json.loads(item.pop("blockers_json"))
-            item["payload"] = json.loads(item.pop("payload_json"))
+            payload = json.loads(item.pop("payload_json"))
+            blockers = list(json.loads(item.pop("blockers_json")))
+            for target, source in mapping_fields.items():
+                mapped_value = item.pop(source, None)
+                if mapped_value:
+                    item[target] = mapped_value
+                    payload[target] = mapped_value
+            if item.get("v2_order_id") and item.get("run_id"):
+                blockers = [value for value in blockers if value != "UNMAPPED_V2_ORDER"]
+            if not item.get("external_order_id") and "MISSING_BROKER_ORDER_NO" not in blockers:
+                blockers.append("MISSING_BROKER_ORDER_NO")
+            if item.get("fee") is None and "MISSING_VERIFIED_FEE" not in blockers:
+                blockers.append("MISSING_VERIFIED_FEE")
+            item["blockers"] = blockers
+            item["accounting_eligible"] = not blockers
+            payload.update({
+                "v2_account_id": item.get("v2_account_id"),
+                "v2_order_id": item.get("v2_order_id"),
+                "run_id": item.get("run_id"),
+                "snapshot_id": item.get("snapshot_id"),
+                "timeframe": payload.get("timeframe") or item.get("mapped_timeframe"),
+                "strategy_version": payload.get("strategy_version") or item.get("mapped_strategy_version"),
+                "blockers": blockers,
+                "accounting_eligible": not blockers,
+            })
+            item["payload"] = payload
             result.append(item)
         return result
