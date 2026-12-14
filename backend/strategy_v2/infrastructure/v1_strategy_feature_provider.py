@@ -1,4 +1,4 @@
-"""Composable point-in-time V1 feature pipeline for a single completed Bar."""
+"""Composable point-in-time features for bond, stock, index and sector assets."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -28,20 +28,51 @@ class V1StrategyFeatureProvider:
             return timedelta(days=1)
         raise ValueError(f"unsupported strategy timeframe: {timeframe}")
 
+    def _merge_asset_snapshot(self, features: dict[str, Any], *, asset: str,
+                              code: str, timeframe: str, as_of: datetime,
+                              history_limit: int) -> str:
+        request = self.market.indicator_request(
+            asset=asset, code=code, timeframe=timeframe, as_of=as_of, limit=history_limit,
+        )
+        snapshot = self.indicators.calculate(request)
+        interval = self._bar_interval(timeframe)
+        age = None if snapshot.bar_timestamp is None else (as_of - snapshot.bar_timestamp).total_seconds()
+        fresh = age is not None and 0 <= age <= interval.total_seconds() * self.max_bar_age_multiplier
+        prefix = {"stock": "stock", "index": "index", "sector": "sector"}[asset]
+        for key, item in snapshot.values.items():
+            feature_key = f"{prefix}_{key}"
+            features[feature_key] = item.value
+            metadata = features["__meta__"]
+            metadata.setdefault("feature_units", {})[feature_key] = item.unit
+            metadata.setdefault("feature_validity", {})[feature_key] = bool(item.valid)
+            metadata.setdefault("feature_warmup_complete", {})[feature_key] = bool(snapshot.warmup_complete)
+        metadata = features["__meta__"]
+        metadata[f"{prefix}_bar_timestamp"] = (
+            snapshot.bar_timestamp.isoformat() if snapshot.bar_timestamp else None
+        )
+        metadata[f"{prefix}_fresh"] = bool(fresh)
+        metadata[f"{prefix}_warmup_complete"] = bool(snapshot.warmup_complete)
+        features[f"{prefix}_bar_timestamp"] = (
+            snapshot.bar_timestamp.isoformat() if snapshot.bar_timestamp else None
+        )
+        features[f"{prefix}_timeframe"] = timeframe
+        return request.source_revision
+
     def build(self, *, bond_code: str, stock_code: str | None, timeframe: str,
-              as_of: datetime, history_limit: int = 5000) -> dict[str, Any]:
+              as_of: datetime, history_limit: int = 5000,
+              index_code: str | None = None,
+              sector_code: str | None = None) -> dict[str, Any]:
         bond_request = self.market.indicator_request(
             asset="bond", code=bond_code, timeframe=timeframe, as_of=as_of, limit=history_limit,
         )
         stock_bars = None
         stock_revision = None
         if stock_code:
-            stock_loaded = self.market.load(
-                asset="stock", code=stock_code, timeframe=timeframe,
-                as_of=as_of, limit=history_limit,
+            stock_request = self.market.indicator_request(
+                asset="stock", code=stock_code, timeframe=timeframe, as_of=as_of, limit=history_limit,
             )
-            stock_bars = stock_loaded.bars
-            stock_revision = stock_loaded.source_revision
+            stock_bars = stock_request.bars
+            stock_revision = stock_request.source_revision
         snapshot = self.indicators.calculate(bond_request, stock_bars=stock_bars)
         interval = self._bar_interval(timeframe)
         bar_age = None if snapshot.bar_timestamp is None else (as_of - snapshot.bar_timestamp).total_seconds()
@@ -49,8 +80,27 @@ class V1StrategyFeatureProvider:
         fresh = bar_age is not None and 0 <= bar_age <= max_age
         features = snapshot.as_features(fresh=fresh)
         metadata = features["__meta__"]
+
+        # Add separate, explicitly namespaced technical features. Each asset keeps
+        # its own as-of timestamp, freshness, validity, warmup and source revision.
+        auxiliary_revisions: dict[str, str] = {}
+        if stock_code:
+            auxiliary_revisions["stock"] = self._merge_asset_snapshot(
+                features, asset="stock", code=stock_code, timeframe=timeframe,
+                as_of=as_of, history_limit=history_limit,
+            )
+        if index_code:
+            auxiliary_revisions["index"] = self._merge_asset_snapshot(
+                features, asset="index", code=index_code, timeframe=timeframe,
+                as_of=as_of, history_limit=history_limit,
+            )
+        if sector_code:
+            auxiliary_revisions["sector"] = self._merge_asset_snapshot(
+                features, asset="sector", code=sector_code, timeframe=timeframe,
+                as_of=as_of, history_limit=history_limit,
+            )
+
         # Preserve the exact completed source Bar separately from derived indicators.
-        # The review path must never try to reconstruct OHLCV from indicator values.
         source_bar = next(
             (item for item in bond_request.bars if item.timestamp == snapshot.bar_timestamp),
             None,
@@ -79,7 +129,9 @@ class V1StrategyFeatureProvider:
             "indicator_implementation": snapshot.implementation_version,
         }
         metadata["source_revision"] = sha256(json.dumps({
-            "bond": metadata.get("source_revision"), "stock": stock_revision,
+            "bond": metadata.get("source_revision"),
+            "stock": stock_revision,
+            "auxiliary": auxiliary_revisions,
         }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         result = self.bond.build(
             code=bond_code, as_of=as_of, bar_timestamp=snapshot.bar_timestamp or as_of,
