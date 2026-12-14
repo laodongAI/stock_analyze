@@ -58,8 +58,7 @@ def derive_v1_selection_features(
         rolling[i] for i, bar in enumerate(fifteen)
         if bar.timestamp.astimezone(TZ).date() in prior_two
     ]
-    valid_ratio = [value for value in prior_ratio if value is not None]
-    above_ratio = float(valid_ratio[-1]) if valid_ratio else None
+    above_ratio = float(prior_ratio[-1]) if prior_ratio and prior_ratio[-1] is not None else None
     history_days = float(len(prior_days))
 
     latest5 = rows[-1]
