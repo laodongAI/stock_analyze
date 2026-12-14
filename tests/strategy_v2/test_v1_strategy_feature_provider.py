@@ -101,6 +101,11 @@ def test_composed_v1_feature_provider_builds_fresh_point_in_time_context(tmp_pat
     assert market_bar["volume_trusted"] is True
     assert market_bar["indicator_implementation"] == "v2-indicators-1"
     assert metadata["source_revision"]
+    assert metadata["asset_codes"] == {
+        "bond": "123001", "stock": "000001", "index": "399006", "sector": "BK0001"
+    }
+    assert set(metadata["asset_source_revisions"]) == {"bond", "stock", "index", "sector"}
+    assert all(metadata["asset_source_revisions"].values())
     for key in ("stock_macd_hist", "index_macd_hist", "sector_macd_hist"):
         assert features[key] is not None
         assert metadata["feature_validity"][key] is True
