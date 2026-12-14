@@ -1,0 +1,305 @@
+"""V2-native post-hoc review pipeline built only from persisted run evidence.
+
+This path deliberately does not call V1 indicator calculators. V1-compatible
+indicator replay remains a separate, explicitly versioned adapter path.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+import hashlib
+import json
+from typing import Any, Mapping, Sequence
+
+from backend.strategy_v2.application.review_signal_adapters import (
+    V2NativeReviewSignalAdapter,
+)
+from backend.strategy_v2.domain.review import (
+    EvidenceReference, EvidenceScope, ReviewFinding,
+    ReviewMetricDefinition, ReviewReport,
+)
+
+
+class NativeReviewUnavailable(ValueError):
+    """A completed run lacks sufficient immutable V2-native evidence."""
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    )
+
+
+def _hash(value: Any) -> str:
+    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class NativeReviewRunContext:
+    run_id: str
+    snapshot_id: str
+    strategy_version_refs: Mapping[str, Mapping[str, Any]]
+    decisions: tuple[Mapping[str, Any], ...]
+    trades: tuple[Mapping[str, Any], ...]
+    events: tuple[Mapping[str, Any], ...]
+    market_bar_count: int
+    market_bar_complete: bool
+    evidence_manifest_hash: str
+
+
+class V2NativeReviewContextBuilder:
+    """Load persisted decision evidence; keep V2 truth tri-state and independent."""
+
+    def build(
+        self,
+        *,
+        evidence_records: Sequence[Mapping[str, Any]],
+        trade_reconstruction: Mapping[str, Any],
+        events: Sequence[Mapping[str, Any]],
+        run_id: str,
+        snapshot_id: str,
+    ) -> NativeReviewRunContext:
+        if not evidence_records:
+            raise NativeReviewUnavailable("回测没有逐 Bar 决策证据，不能生成 V2 原生复盘")
+        if trade_reconstruction.get("run_id") != run_id or trade_reconstruction.get("snapshot_id") != snapshot_id:
+            raise NativeReviewUnavailable("交易回合重建结果没有绑定当前 run/snapshot")
+        adapter = V2NativeReviewSignalAdapter()
+        decisions: list[dict[str, Any]] = []
+        version_refs: dict[str, dict[str, Any]] | None = None
+        market_count = 0
+        market_complete = True
+        hashes = []
+        expected = {"selection", "buy", "sell", "risk"}
+        seen: set[tuple[str, str, str]] = set()
+
+        for record in evidence_records:
+            payload = record.get("payload")
+            if not isinstance(payload, Mapping):
+                raise NativeReviewUnavailable("逐 Bar 证据缺少已解析 payload")
+            payload_hash = _hash(dict(payload))
+            if payload_hash != record.get("payload_hash"):
+                raise NativeReviewUnavailable("逐 Bar 证据 Hash 校验失败")
+            if (
+                record.get("run_id") != run_id
+                or record.get("snapshot_id") != snapshot_id
+                or payload.get("run_id") != run_id
+                or payload.get("snapshot_id") != snapshot_id
+            ):
+                raise NativeReviewUnavailable("逐 Bar 证据跨越 run/snapshot")
+            symbol = str(record.get("symbol") or payload.get("symbol") or "")
+            timeframe = str(record.get("timeframe") or payload.get("timeframe") or "")
+            stamp = str(record.get("bar_timestamp") or payload.get("bar_timestamp") or "")
+            identity = (symbol, timeframe, stamp)
+            if not all(identity) or identity in seen:
+                raise NativeReviewUnavailable("逐 Bar 证据标识缺失或重复")
+            seen.add(identity)
+            if payload.get("closed_bar") is not True or payload.get("as_of") != stamp:
+                raise NativeReviewUnavailable("逐 Bar 证据不是同一时点的已收盘 Bar")
+            native = adapter.adapt(payload)
+            bindings = native["strategy_bindings"]
+            if set(bindings) != expected:
+                raise NativeReviewUnavailable("V2 原生决策缺少四类策略版本")
+            current_refs = {
+                kind: {
+                    "asset_id": binding["asset_id"],
+                    "version": binding["version"],
+                    **({"content_hash": binding["content_hash"]} if binding.get("content_hash") else {}),
+                }
+                for kind, binding in bindings.items()
+            }
+            if version_refs is None:
+                version_refs = current_refs
+            elif current_refs != version_refs:
+                raise NativeReviewUnavailable("同一回测 run 的四类策略版本绑定发生变化")
+            market = payload.get("market_bar")
+            valid_market = (
+                isinstance(market, Mapping)
+                and market.get("complete") is True
+                and market.get("timestamp") == stamp
+                and market.get("timeframe") == timeframe
+                and isinstance(market.get("ohlcv"), Mapping)
+                and market.get("source_revision")
+            )
+            if valid_market:
+                ohlcv = market["ohlcv"]
+                valid_market = all(
+                    isinstance(ohlcv.get(key), (int, float)) and not isinstance(ohlcv.get(key), bool)
+                    for key in ("open", "high", "low", "close", "volume")
+                )
+            market_count += int(bool(valid_market))
+            market_complete = market_complete and bool(valid_market)
+            decisions.append({
+                "evidence_id": record.get("evidence_id"),
+                "evidence_hash": payload_hash,
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "bar_timestamp": stamp,
+                "native_decision": native,
+                "market_bar": dict(market) if isinstance(market, Mapping) else None,
+                "risk_state": payload.get("risk_state", {}),
+                "order": payload.get("order"),
+                "fills": payload.get("fills", []),
+            })
+            hashes.append({
+                "evidence_id": record.get("evidence_id"),
+                "payload_hash": payload_hash,
+            })
+
+        if version_refs is None:
+            raise NativeReviewUnavailable("没有可用的策略版本绑定")
+        trades = tuple(dict(item) for item in trade_reconstruction.get("closed_trade_lots", ()))
+        for trade in trades:
+            if trade.get("run_id") != run_id or trade.get("snapshot_id") != snapshot_id:
+                raise NativeReviewUnavailable("交易回合跨越 run/snapshot")
+        normalized_events = []
+        for event in events:
+            item = dict(event)
+            if item.get("run_id") != run_id:
+                raise NativeReviewUnavailable("事件没有绑定当前 run_id")
+            if item.get("snapshot_id") not in {None, snapshot_id}:
+                raise NativeReviewUnavailable("事件没有绑定当前 snapshot_id")
+            if not item.get("event_type"):
+                raise NativeReviewUnavailable("事件类型缺失")
+            normalized_events.append(item)
+        return NativeReviewRunContext(
+            run_id=run_id,
+            snapshot_id=snapshot_id,
+            strategy_version_refs=version_refs,
+            decisions=tuple(decisions),
+            trades=trades,
+            events=tuple(normalized_events),
+            market_bar_count=market_count,
+            market_bar_complete=market_complete,
+            evidence_manifest_hash=_hash(hashes),
+        )
+
+
+class V2NativeReviewCalculationService:
+    """Generate V2-native findings; never reinterpret strategy truth as KDJ/MACD."""
+
+    def calculate(
+        self,
+        context: NativeReviewRunContext,
+        *,
+        report_id: str,
+        generated_at: str,
+    ) -> ReviewReport:
+        findings: list[ReviewFinding] = []
+
+        def finding(category: str, source_id: str, summary: str,
+                    payload: Mapping[str, Any], *, severity: str = "warning",
+                    scope: EvidenceScope = EvidenceScope.POST_HOC,
+                    observed_at: str | None = None,
+                    data_as_of: str | None = None,
+                    post_hoc: bool = True) -> ReviewFinding:
+            body = _canonical(dict(payload))
+            digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+            reference = EvidenceReference(
+                evidence_id=f"v2-review:{category}:{digest[:20]}",
+                source_kind="v2_native_review",
+                source_id=source_id,
+                scope=scope,
+                observed_at=observed_at,
+                data_as_of=data_as_of,
+                symbol=str(payload.get("symbol") or payload.get("code") or "") or None,
+                timeframe=str(payload.get("timeframe") or "") or None,
+                payload_hash=digest,
+                payload_json=body,
+            )
+            finding_id = hashlib.sha256(
+                f"{context.run_id}:{category}:{source_id}:{digest}".encode()
+            ).hexdigest()
+            return ReviewFinding(
+                finding_id=finding_id, category=category, severity=severity,
+                summary=summary, evidence=(reference,),
+                legacy_reason_code=str(payload.get("reason_code") or "") or None,
+                attributed=False, post_hoc=post_hoc,
+            )
+
+        # Realized losses use net FIFO PnL and attach MFE/MAE only when the run
+        # supplied a complete normalized market-bar set.
+        for trade in context.trades:
+            if float(trade.get("pnl") or 0.0) >= 0:
+                continue
+            findings.append(finding(
+                "realized_loss",
+                str(trade.get("trade_id") or "unknown"),
+                f"已实现亏损 {trade.get('code', '')}：净亏损 {float(trade.get('pnl') or 0):.2f}",
+                trade,
+            ))
+
+        for event in context.events:
+            event_type = str(event.get("event_type") or "")
+            payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
+            if event_type == "BUY_BLOCKED":
+                body = {**dict(payload), "symbol": event.get("symbol") or payload.get("symbol"),
+                        "event_type": event_type, "timeframe": event.get("timeframe")}
+                findings.append(finding(
+                    "blocked_buy_decision",
+                    str(event.get("event_id") or payload.get("evidence_id") or "unknown"),
+                    f"V2 买入决策被阻断 {body.get('symbol') or ''}：{body.get('reason_code') or 'UNKNOWN'}",
+                    body,
+                    scope=EvidenceScope.POST_HOC,
+                ))
+            if event_type in {"ORDER_EXPIRED", "ORDER_CANCELLED"} and event.get("side") == "SELL":
+                body = {**dict(payload), "symbol": event.get("symbol"),
+                        "side": "SELL", "event_type": event_type}
+                findings.append(finding(
+                    "unfilled_sell_order",
+                    str(event.get("reference_id") or event.get("event_id") or "unknown"),
+                    f"V2 卖出委托未完成 {body.get('symbol') or ''}：{event_type}",
+                    body,
+                ))
+
+        loss_count = sum(float(item.get("pnl") or 0.0) < 0 for item in context.trades)
+        blocked_buys = sum(item.category == "blocked_buy_decision" for item in findings)
+        unfilled_sells = sum(item.category == "unfilled_sell_order" for item in findings)
+        metrics = (
+            ReviewMetricDefinition(
+                metric_id="v2.realized_loss", version=1,
+                formula="FIFO realized net PnL < 0; MFE/MAE are descriptive and not causal attribution",
+                observation_window="entry fill to exit fill; excursion bars strictly exclude entry and exit fill bars",
+                price_basis="actual fill prices and fees; complete run-scoped raw OHLCV for MFE/MAE",
+                uses_future_data=True, includes_costs=True,
+                parameters={"trade_reconstruction": "FIFO", "market_bar_count": context.market_bar_count},
+            ),
+            ReviewMetricDefinition(
+                metric_id="v2.blocked_buy_decision", version=1,
+                formula="V2 Runtime emitted BLOCKED while position quantity before decision was zero",
+                observation_window="single completed decision Bar",
+                price_basis="point-in-time V2 expression truth and risk state; no hypothetical future return",
+                uses_future_data=False, includes_costs=False,
+                parameters={"truth_values": ["true", "false", "unknown"]},
+            ),
+            ReviewMetricDefinition(
+                metric_id="v2.unfilled_sell_order", version=1,
+                formula="SELL order reached expired or cancelled state with remaining quantity",
+                observation_window="order lifecycle from submission to terminal event",
+                price_basis="immutable paper order and ledger event",
+                uses_future_data=True, includes_costs=True,
+                parameters={"terminal_events": ["ORDER_EXPIRED", "ORDER_CANCELLED"]},
+            ),
+        )
+        metadata = {
+            "review_semantics": "v2_native_expression_truth",
+            "signal_adapter": {"adapter_id": "v2-native-expression-truth", "version": "1.0.0"},
+            "source_bar_count": len(context.decisions),
+            "market_bar_count": context.market_bar_count,
+            "market_bar_complete": context.market_bar_complete,
+            "evidence_manifest_hash": context.evidence_manifest_hash,
+            "closed_trade_count": len(context.trades),
+            "realized_loss_count": loss_count,
+            "blocked_buy_count": blocked_buys,
+            "unfilled_sell_count": unfilled_sells,
+            "mfe_mae_available": context.market_bar_complete,
+            "attribution_policy": "No AST/node attribution without real node_evaluation evidence.",
+            "v1_indicator_signal_policy": "V1 indicator booleans are not derived from V2 truth and are excluded from this native report.",
+        }
+        return ReviewReport(
+            report_id=report_id, run_id=context.run_id, snapshot_id=context.snapshot_id,
+            strategy_version_refs={key: dict(value) for key, value in context.strategy_version_refs.items()},
+            metric_definitions=metrics, findings=tuple(findings),
+            generated_at=generated_at, source="automatic",
+            metadata_json=_canonical(metadata),
+        )
