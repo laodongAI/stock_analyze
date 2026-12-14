@@ -614,3 +614,9 @@ its schema fingerprint and row-count baseline, reopens all three repositories,
 and asserts both remain unchanged. It deliberately does not impose the V1 WAL
 or timeout policy on V2; the two database policies remain independently
 configured.
+
+
+The V1 cold-reopen test now also captures the schema fingerprint and table
+row-count baseline before and after the second initialization and asserts exact
+parity. Together with the V2 reopen test, this gives isolated schema-idempotency
+coverage for both database identities.
