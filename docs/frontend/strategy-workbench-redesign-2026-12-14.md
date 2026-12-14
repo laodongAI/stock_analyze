@@ -136,3 +136,17 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 - Implementation commits: navigation `f55e39ad0c0f0f23f15aa899823cd79c47113898`; shortcut cleanup `7519983ee0b162c3421afa372d8c14e4df5aeacb`; sidebar styling `1e7278424f7410ca0591fa83611173f3943ba9d9`; workflow nav component `4e496df74de78108c67f1ad59c07bfef082e8e3c`; combination integration `d21c133f0e14bc5eb0fe3c5274aaf855a74a5e8c`; paper integration `423304638fee9a159e7bd35523c85eceaeeb1def`; backtest integration `553135af185b3f35ecd8d4c565c03bde4ecb35b9`; research integration `1d1530324813866f265af470026c0e8dd59910f0`.
 - Not yet implemented: detailed page decomposition, evidence-first review panels, unified order/fill/ledger tabs, K-line replay unification, responsive interaction testing and actual frontend build/typecheck.
 - Acceptance status: UI navigation/workflow shell source committed; visual/browser acceptance NOT_RUN; typecheck/build NOT_RUN. CI runner provisioning remains a blocker and must not be represented as a frontend pass.
+
+
+## Combination Center — first page-level decomposition (continued)
+
+- Replaced the single long detail scroll with five task tabs: **Combination Overview**, **Selection Results**, **Risk & Version**, **Approval & Evidence**, and **Paper Run Instances**. The active detail tab resets to overview when the user switches combination or version, avoiding a stale context.
+- The overview retains immutable combination identity and the four exact strategy bindings; missing bindings are visually distinct from pinned versions.
+- Extracted the four strategy bindings into reusable `StrategyBindingCard.vue`, with explicit pinned/missing status and the bound strategy ID/version.
+- Added local search for combinations by name, ID, lifecycle state or version; the list remains selected independently of detail tabs and is sticky on wide layouts.
+- Selection evidence, excluded candidates, full candidate list, snapshot history, change history and forward performance remain intact in the Selection Results tab; no records or API calls were fabricated.
+- Risk limits/version digest/diff are separated from lifecycle transitions, evidence and audit timeline. Prepared paper-run creation and run ledger status have their own tab.
+- Commits: tabbed page layout `80a737c79362debd7fd75382218867994332ba78`; binding card `8cfebd1ba507e8dd966dcbeeea0380327a679354`; binding integration `7dec48a25269ada38a740d23c6d952af04f57980`; searchable combination list `a5dd08ec0092a6ff64f7e7d8701db759156f27ac`; version-context reset `b91a3138dbcbca0a1bba53db33aaf72012bdda14`.
+- Structural source check: script/template/style top-level blocks and tab/pane open-close counts were checked against GitHub source; this is not a Vue compiler or browser test.
+- Remaining page work: split selection result tables, risk evidence, lifecycle timeline and run instance table into independent presentational components; replace raw JSON rule detail with readable field groups; add a side-by-side version comparison; add row-level K-line drill-through where API supports it.
+- Acceptance status: SOURCE_COMMITTED; typecheck/build/browser interaction NOT_RUN.
