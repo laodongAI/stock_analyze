@@ -39,10 +39,13 @@ class V1StrategyFeatureProvider:
         age = None if snapshot.bar_timestamp is None else (as_of - snapshot.bar_timestamp).total_seconds()
         fresh = age is not None and 0 <= age <= interval.total_seconds() * self.max_bar_age_multiplier
         prefix = {"stock": "stock", "index": "index", "sector": "sector"}[asset]
-        for key, item in snapshot.values.items():
-            feature_key = f"{prefix}_{key}"
+        metadata = features["__meta__"]
+        namespaced_values = {f"{prefix}_{key}": item for key, item in snapshot.values.items()}
+        for key, series in snapshot.history.items():
+            if len(series) >= 2:
+                namespaced_values[f"prev_{prefix}_{key}"] = series[-2]
+        for feature_key, item in namespaced_values.items():
             features[feature_key] = item.value
-            metadata = features["__meta__"]
             metadata.setdefault("feature_units", {})[feature_key] = item.unit
             metadata.setdefault("feature_validity", {})[feature_key] = bool(item.valid)
             metadata.setdefault("feature_fresh", {})[feature_key] = bool(fresh)
