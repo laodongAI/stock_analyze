@@ -789,6 +789,10 @@ def get_strategy_backtest_run_replay_kline(
             stamp = datetime.fromisoformat(str(market.get("timestamp") or "").replace("Z", "+00:00"))
             if stamp.tzinfo is None:
                 raise HTTPException(409, "运行内行情 Bar 时间戳缺少时区")
+            # Normalize to UTC before sorting, de-duplicating, comparing windows,
+            # and joining MFE/MAE markers. ISO strings with different offsets are
+            # not chronologically sortable as plain strings.
+            stamp = stamp.astimezone(timezone.utc)
             ohlcv = market.get("ohlcv")
             if not isinstance(ohlcv, Mapping):
                 raise HTTPException(409, "运行内行情 Bar 缺少 OHLCV")
@@ -796,22 +800,34 @@ def get_strategy_backtest_run_replay_kline(
             if any(not isinstance(value, (int, float)) or isinstance(value, bool)
                    or not math.isfinite(float(value)) for value in values):
                 raise HTTPException(409, "运行内行情 Bar 含有无效 OHLCV 数值")
+            open_price, high_price, low_price, close_price, volume = map(float, values)
+            if (
+                min(open_price, high_price, low_price, close_price) <= 0
+                or volume < 0
+                or high_price < max(open_price, close_price, low_price)
+                or low_price > min(open_price, close_price, high_price)
+            ):
+                raise HTTPException(409, "运行内行情 Bar 的 OHLC 关系或成交量不合法")
             bars.append({
                 "timestamp": stamp.isoformat(),
-                "open": float(values[0]), "high": float(values[1]),
-                "low": float(values[2]), "close": float(values[3]),
-                "volume": float(values[4]),
+                "open": open_price, "high": high_price,
+                "low": low_price, "close": close_price, "volume": volume,
             })
-        bars.sort(key=lambda item: item["timestamp"])
+        bars.sort(key=lambda item: datetime.fromisoformat(item["timestamp"]))
+        bar_instants = [datetime.fromisoformat(item["timestamp"]) for item in bars]
+        if len(set(bar_instants)) != len(bar_instants):
+            raise HTTPException(409, "运行内行情 Bar 存在重复时间点")
+        start_utc = start_at.astimezone(timezone.utc)
+        end_utc = end_at.astimezone(timezone.utc)
         window_bars = [
             item for item in bars
-            if start_at <= datetime.fromisoformat(item["timestamp"]) <= end_at
+            if start_utc <= datetime.fromisoformat(item["timestamp"]) <= end_utc
         ]
         if not window_bars:
             raise HTTPException(404, "该回测运行没有此标的在指定区间内的持久化行情 Bar；不会回退到实时行情")
         warmup_bars = [
             item for item in bars
-            if datetime.fromisoformat(item["timestamp"]) < start_at
+            if datetime.fromisoformat(item["timestamp"]) < start_utc
         ][-26:]
         bars = warmup_bars + window_bars
         if len(bars) > 2000:
@@ -826,15 +842,22 @@ def get_strategy_backtest_run_replay_kline(
             entry_at, exit_at = str(trade.get("entry_at") or ""), str(trade.get("exit_at") or "")
             if not entry_at or not exit_at:
                 continue
-            if datetime.fromisoformat(entry_at.replace("Z", "+00:00")) > end_at:
+            entry_stamp = datetime.fromisoformat(entry_at.replace("Z", "+00:00"))
+            exit_stamp = datetime.fromisoformat(exit_at.replace("Z", "+00:00"))
+            if entry_stamp.tzinfo is None or exit_stamp.tzinfo is None:
+                raise HTTPException(409, "FIFO 交易回合时间戳缺少时区")
+            entry_stamp = entry_stamp.astimezone(timezone.utc)
+            exit_stamp = exit_stamp.astimezone(timezone.utc)
+            if entry_stamp > end_utc or exit_stamp < start_utc:
                 continue
-            if datetime.fromisoformat(exit_at.replace("Z", "+00:00")) < start_at:
-                continue
-            entry_price, exit_price = float(trade.get("entry_price") or 0), float(trade.get("exit_price") or 0)
+            entry_price = float(trade.get("entry_price") or 0)
+            exit_price = float(trade.get("exit_price") or 0)
+            trade_ret = float(trade.get("ret") or 0)
+            if any(not math.isfinite(value) for value in (entry_price, exit_price, trade_ret)) or min(entry_price, exit_price) <= 0:
+                raise HTTPException(409, "FIFO 交易回合包含无效价格或收益率")
             trades.append({
-                "entry_time": entry_at, "exit_time": exit_at,
-                "entry_price": entry_price, "exit_price": exit_price,
-                "ret": float(trade.get("ret") or 0),
+                "entry_time": entry_stamp.isoformat(), "exit_time": exit_stamp.isoformat(),
+                "entry_price": entry_price, "exit_price": exit_price, "ret": trade_ret,
             })
             for field, kind, key in (
                 ("mfe_at", "mfe_peak", "high"), ("mae_at", "mae_trough", "low"),
