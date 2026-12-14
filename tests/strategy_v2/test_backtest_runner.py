@@ -84,6 +84,19 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
             "bond_rating": "AA", "macd_hist": 1.0 if i < 50 else -1.0,
             "is_suspended": False, "is_redeem_risk": False,
             "bond_amount": 2_000_000, "remaining_years": 2.0, "bond_price": 100 + (2 if i >= 50 else 0),
+            "__market_bar__": {
+                "schema_version": 1, "timestamp": timestamp.isoformat(),
+                "as_of": timestamp.isoformat(), "timeframe": "5m",
+                "open": 100 + (2 if i >= 50 else 0),
+                "high": 103 + (2 if i >= 50 else 0),
+                "low": 99 + (2 if i >= 50 else 0),
+                "close": 100 + (2 if i >= 50 else 0), "volume": 1000,
+                "volume_unit": "手", "volume_source": "test-fixture",
+                "volume_mode": "per_bar", "volume_period": "5",
+                "volume_trusted": True, "is_closed": True,
+                "source": "test-fixture", "source_revision": "test-v1",
+                "price_basis": "raw", "indicator_implementation": "v2-indicators-1",
+            },
             "__meta__": {"closed_bar": True, "fresh": True, "validity": "valid",
                          "warmup_complete": True, "source": "test-fixture",
                          "source_revision": "test-v1", "price_basis": "raw",
@@ -121,6 +134,10 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     assert result.report["fills"]
     assert result.report["trade_reconstruction"]["method"] == "FIFO"
     assert result.report["trade_reconstruction"]["summary"]["closed_trade_lots"] >= 1
+    assert result.report["trade_reconstruction"]["market_bars_complete"] is True
+    assert result.report["trade_reconstruction"]["market_bar_count"] == 100
+    assert result.report["market_bar_manifest"]["complete"] is True
+    assert result.report["trade_reconstruction"]["closed_trade_lots"][0]["max_gain"] is not None
     assert result.report["orders"]
     assert result.report["execution_events"]
     assert len(result.report["decision_evidence_manifest"]) == 100
@@ -138,11 +155,15 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     assert run_record["status"] == "completed"
     assert run_record["snapshot_id"] == snapshot["snapshot_id"]
     assert run_record["report_id"] == result.report["report_id"]
-    assert [event["event_type"] for event in runner.runs.list_events("backtest-1")] == [
-        "RUN_CREATED", "RUN_RUNNING",
-        *["DECISION_EVIDENCE_RECORDED"] * 100,
-        "RUN_COMPLETED",
-    ]
+    expected_run_events = ["RUN_CREATED", "RUN_RUNNING"]
+    for _ in range(100):
+        expected_run_events.extend([
+            "DECISION_EVIDENCE_RECORDED",
+            "DECISION_EVALUATED",
+            "MONITOR_POOL_MEMBERSHIP_OBSERVED",
+        ])
+    expected_run_events.append("RUN_COMPLETED")
+    assert [event["event_type"] for event in runner.runs.list_events("backtest-1")] == expected_run_events
     reviewed = RiskReviewService(suites, reports.get_report).review(
         suite["suite_id"], 1, backtest_report_id=result.report["report_id"])
     assert reviewed["status"] == "passed"
@@ -173,6 +194,16 @@ def test_runner_derives_stop_trigger_from_paper_position_not_context_risk(tmp_pa
             "bond_rating": "AA", "macd_hist": 1.0, "is_suspended": False,
             "is_redeem_risk": False, "bond_amount": 2_000_000,
             "remaining_years": 2.0, "bond_price": price,
+            "__market_bar__": {
+                "schema_version": 1, "timestamp": timestamp.isoformat(),
+                "as_of": timestamp.isoformat(), "timeframe": "5m",
+                "open": price, "high": price + 1, "low": price - 1,
+                "close": price, "volume": 1000, "volume_unit": "手",
+                "volume_source": "test-fixture", "volume_mode": "per_bar",
+                "volume_period": "5", "volume_trusted": True, "is_closed": True,
+                "source": "test-fixture", "source_revision": "stop-test-v1",
+                "price_basis": "raw", "indicator_implementation": "v2-indicators-1",
+            },
             "__meta__": {
                 "closed_bar": True, "fresh": True, "validity": "valid",
                 "warmup_complete": True, "source": "test-fixture",
