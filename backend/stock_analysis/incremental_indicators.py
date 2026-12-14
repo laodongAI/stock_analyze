@@ -13,7 +13,7 @@ import threading
 import numpy as np
 import pandas as pd
 
-from .indicators import kdj, macd, rsi
+from domains.market.indicators import kdj, macd, rsi
 from .performance import timed
 
 _MAX_KEYS = 96
