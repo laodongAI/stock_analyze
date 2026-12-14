@@ -1,7 +1,7 @@
 """Durable, separate storage for externally sourced broker order/fill evidence."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite, execute_schema_transaction
+from infrastructure.persistence.sqlite import SQLiteDatabaseTarget, execute_schema_transaction
 
 from contextlib import closing
 import json
