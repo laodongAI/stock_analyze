@@ -1,6 +1,8 @@
 """Read-only bridge from V1 EastMoney OCR deal table into V2 evidence candidates."""
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 import json
 from contextlib import closing
 from pathlib import Path
@@ -25,11 +27,7 @@ class V1EastMoneyDealReader:
         path = Path(self.database_path)
         if not path.is_file():
             raise FileNotFoundError(f"V1 OCR database not found: {path.name}")
-        connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA query_only=ON")
-        connection.execute("PRAGMA busy_timeout=15000")
-        return connection
+        return connect_sqlite(path.as_uri() + "?mode=ro", uri=True, timeout=15, busy_timeout_ms=15000, query_only=True)
 
     def load_deals(self, *, limit: int = 2000) -> dict[str, Any]:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
