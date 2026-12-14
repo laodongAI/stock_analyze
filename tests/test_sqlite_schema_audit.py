@@ -50,6 +50,5 @@ def test_schema_audit_comparison_reports_object_and_row_count_differences(tmp_pa
     assert diff["added"] == [{"type": "table", "name": "added"}]
     assert diff["changed"] == [{"type": "table", "name": "sample"}]
     assert diff["row_count_deltas"] == {
-        "added": {"left": 0, "right": 0, "delta": 0},
         "sample": {"left": 1, "right": 2, "delta": 1},
     }
