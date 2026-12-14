@@ -295,3 +295,16 @@ The EastMoney provider and the large `stock_analysis.data` / `stock_analysis.bon
 - Preserved the repository-root logging path `data_cache/logs`.
 - Added `backend/inventory/market_data.md` with canonical module ownership, runtime path invariants and remaining legacy responsibilities.
 - `stock_analysis.data` and `stock_analysis.bonds` remain transitional orchestration modules. Their full split is deferred until EastMoney is represented by the same provider contract and the existing source fallback, retry, volume-unit and trading-session semantics have regression coverage.
+
+
+### P3 slice 1: pure bond and strategy domain extraction
+
+- Moved pure bond risk scoring and exchange/lot/tick/order quantity rules into `domains/bonds`.
+- Split bond lifecycle policy evaluation into `domains/bonds/lifecycle.py` and the SQLite-backed evidence query into `application/queries/bond_lifecycle.py`.
+- Moved V1 legacy strategy value objects into `domains/strategy/legacy_models.py`; kept the module explicitly named legacy pending V1/V2 contract parity work.
+- Moved staged MACD sell policy and intraday decision rules into `domains/strategy`.
+- Replaced the sell policy's private MACD formula with the canonical `domains/market/indicators.macd` calculation; retained the previous private return shape through a compatibility wrapper.
+- Added tests for legacy module identity, domain import independence and canonical MACD reuse.
+- Added `backend/inventory/legacy_stock_analysis.md` to classify the remaining 94-module legacy package by responsibility and migration order.
+
+These are initial bounded-context extractions. Strategy V1/V2 contracts, full selection/runtime/backtest services and all old import shims remain in place pending parity and runtime evidence.
