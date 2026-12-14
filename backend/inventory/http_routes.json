@@ -4,1377 +4,1377 @@
   "note": "Static decorator inventory. Verify dynamically mounted routes and runtime conditions with FastAPI OpenAPI/route smoke tests.",
   "total_routes": 322,
   "routers": [
-  {
-    "file": "backend/server/routers/backtest.py",
-    "route_count": 85,
-    "routes": [
-      {
-        "method": "POST",
-        "path": "/api/backtest"
-      },
-      {
-        "method": "POST",
-        "path": "/api/backtest_daytrade"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/universe/coverage"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/universe/coverage/range"
-      },
-      {
-        "method": "POST",
-        "path": "/api/backtest_portfolio"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategies"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/run"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/run"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/oversold-rebound/run"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/oversold-rebound/portfolio"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/oversold-rebound/cost-stress"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/oversold-rebound/walk-forward"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/oversold-rebound/defaults"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/catalog"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/definitions/{strategy_id}/versions"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/definitions/{strategy_id}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/definitions/{strategy_id}/versions/{version}/events"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/definitions/{strategy_id}/versions/{version}/audit"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/definitions/{strategy_id}/versions/{version}/evidence"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/definitions/{strategy_id}/versions/{version}/paper-runs"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/definitions/{strategy_id}/paper-runs"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/combination-center/overview"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/assets/import-legacy"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/assets"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/assets"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/assets/{strategy_id}/versions/{version}/lifecycle"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/combinations"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/combinations/{combination_id}/versions"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/combinations/{combination_id}/versions/{version}/lifecycle"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/combinations/{combination_id}/versions/{version}/risk-review"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/combinations/{combination_id}/selection-pool"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/combinations/{combination_id}/selection-pool/run"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/combinations/{combination_id}/selection-pool/runs/{run_id}/review"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/combinations/{combination_id}/versions/{version}/audit"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/definitions"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/research-presets/ensure"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/definitions/versions"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/definitions/{strategy_id}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/save"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/portfolio/run"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/research/compare"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/ablation"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/market-regimes"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/regime-matrix"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/cost-stress"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/walk-forward"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/optimize"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/walk-forward"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/history"
-      },
-      {
-        "method": "GET",
-        "path": "/api/behavior/rules"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/live/evaluate"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/live/approval"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/event"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/engine/status"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/summary"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/compare"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/live/selection"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/position/open"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/position/exit-order"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/position/close"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/degradation-alerts"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/manual/accounts"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/manual/accounts"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/manual/accounts/{account_id}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/orders"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/orders/{order_id}/trace"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/orders/{order_id}/events"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/orders/{order_id}/cancel"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/positions"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/order"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/order/fill"
-      },
-      {
-        "method": "POST",
-        "path": "/api/backtest/intraday-combo/run"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/intraday-combo/status"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/intraday-combo/report"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/parity"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/loop/overview"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/watchlist/auto-refresh"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/engine/start"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/engine/stop"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/runs"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/runs/{run_id}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/regression/run"
-      },
-      {
-        "method": "POST",
-        "path": "/api/backtest/macd-crossover"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/combinations/{combination_id}/versions/with-part"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/combinations/{combination_id}/versions/with-selection"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/client.py",
-    "route_count": 10,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/client/status"
-      },
-      {
-        "method": "POST",
-        "path": "/api/client/launch"
-      },
-      {
-        "method": "POST",
-        "path": "/api/client/open-trade"
-      },
-      {
-        "method": "POST",
-        "path": "/api/client/login-trade"
-      },
-      {
-        "method": "POST",
-        "path": "/api/client/dismiss-popups"
-      },
-      {
-        "method": "POST",
-        "path": "/api/client/hotkey"
-      },
-      {
-        "method": "POST",
-        "path": "/api/client/open-stock"
-      },
-      {
-        "method": "POST",
-        "path": "/api/client/cancel-orders"
-      },
-      {
-        "method": "GET",
-        "path": "/api/client/hotkeys"
-      },
-      {
-        "method": "GET",
-        "path": "/api/client/cdp"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/em.py",
-    "route_count": 17,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/em/status"
-      },
-      {
-        "method": "POST",
-        "path": "/api/em/autologin"
-      },
-      {
-        "method": "GET",
-        "path": "/api/em/auto-sync"
-      },
-      {
-        "method": "POST",
-        "path": "/api/em/auto-sync"
-      },
-      {
-        "method": "GET",
-        "path": "/api/em/detect"
-      },
-      {
-        "method": "POST",
-        "path": "/api/em/credentials"
-      },
-      {
-        "method": "DELETE",
-        "path": "/api/em/credentials"
-      },
-      {
-        "method": "POST",
-        "path": "/api/em/login"
-      },
-      {
-        "method": "GET",
-        "path": "/api/em/pending-orders"
-      },
-      {
-        "method": "POST",
-        "path": "/api/em/cancel-orders"
-      },
-      {
-        "method": "POST",
-        "path": "/api/em/sync"
-      },
-      {
-        "method": "GET",
-        "path": "/api/em/positions"
-      },
-      {
-        "method": "GET",
-        "path": "/api/em/account"
-      },
-      {
-        "method": "GET",
-        "path": "/api/em/orders"
-      },
-      {
-        "method": "GET",
-        "path": "/api/em/deals"
-      },
-      {
-        "method": "GET",
-        "path": "/api/em/sync-log"
-      },
-      {
-        "method": "GET",
-        "path": "/api/em/snapshot/{name}"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/favorites_backtest.py",
-    "route_count": 1,
-    "routes": [
-      {
-        "method": "POST",
-        "path": "/api/backtest/favorites/daily"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/manual_paper.py",
-    "route_count": 5,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/manual/orders"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/manual/fills"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/manual/orders"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/manual/orders/{order_id}/cancel"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/manual/orders/match"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/ops.py",
-    "route_count": 29,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/ops/overview"
-      },
-      {
-        "method": "GET",
-        "path": "/api/ops/status"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/service/{name}/start"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/service/{name}/stop"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/service/{name}/restart"
-      },
-      {
-        "method": "GET",
-        "path": "/api/ops/logs/{name}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/ops/datafeeds"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/data-scope/sync"
-      },
-      {
-        "method": "GET",
-        "path": "/api/ops/data-scope"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/data-scope/start"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/data-scope/stop"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/data-scope/retry"
-      },
-      {
-        "method": "GET",
-        "path": "/api/ops/alerts"
-      },
-      {
-        "method": "GET",
-        "path": "/api/ops/performance"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/performance/frontend"
-      },
-      {
-        "method": "GET",
-        "path": "/api/data/audit"
-      },
-      {
-        "method": "POST",
-        "path": "/api/data/backfill"
-      },
-      {
-        "method": "GET",
-        "path": "/api/data/backfill/status"
-      },
-      {
-        "method": "POST",
-        "path": "/api/data/backfill/stop"
-      },
-      {
-        "method": "POST",
-        "path": "/api/data/cb-events/sync"
-      },
-      {
-        "method": "GET",
-        "path": "/api/data/cb-events/status"
-      },
-      {
-        "method": "POST",
-        "path": "/api/data/stock-dailies/sync"
-      },
-      {
-        "method": "POST",
-        "path": "/api/data/bond-minutes/sync"
-      },
-      {
-        "method": "GET",
-        "path": "/api/ops/http-logging"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/http-logging"
-      },
-      {
-        "method": "GET",
-        "path": "/api/data/announcements/status"
-      },
-      {
-        "method": "GET",
-        "path": "/api/data/announcements/review-queue"
-      },
-      {
-        "method": "GET",
-        "path": "/api/ops/quote-interval"
-      },
-      {
-        "method": "POST",
-        "path": "/api/ops/quote-interval"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/paper_methods.py",
-    "route_count": 3,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/methods"
-      },
-      {
-        "method": "PUT",
-        "path": "/api/strategy/fusion/paper/methods"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/accounts"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/paper_reports.py",
-    "route_count": 3,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/reports/daily"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/reports/daily/generate"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/reports/history"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/paper_watchlist.py",
-    "route_count": 6,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/watchlist"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/fusion/paper/watchlist/auto-select"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/watchlist/history"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/watchlist/history/review"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/fusion/paper/watchlist/history/{run_id}/review"
-      },
-      {
-        "method": "PUT",
-        "path": "/api/strategy/fusion/paper/watchlist"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/quotes.py",
-    "route_count": 46,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/market/data-source/diagnostics"
-      },
-      {
-        "method": "GET",
-        "path": "/api/market/ulist/diagnostics"
-      },
-      {
-        "method": "GET",
-        "path": "/api/overview"
-      },
-      {
-        "method": "GET",
-        "path": "/api/bonds"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/universe"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/universe/codes"
-      },
-      {
-        "method": "POST",
-        "path": "/api/backtest/universe/pools/dynamic"
-      },
-      {
-        "method": "POST",
-        "path": "/api/backtest/universe/pools/{pool_id}/preview"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/universe/pools"
-      },
-      {
-        "method": "POST",
-        "path": "/api/backtest/universe/pools"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/universe/pools/{pool_id}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/backtest/universe/pools/{pool_id}/delete"
-      },
-      {
-        "method": "GET",
-        "path": "/api/bond_sectors"
-      },
-      {
-        "method": "GET",
-        "path": "/api/favorites"
-      },
-      {
-        "method": "PUT",
-        "path": "/api/favorites"
-      },
-      {
-        "method": "GET",
-        "path": "/api/t0/status"
-      },
-      {
-        "method": "GET",
-        "path": "/api/terms"
-      },
-      {
-        "method": "GET",
-        "path": "/api/alerts/history"
-      },
-      {
-        "method": "GET",
-        "path": "/api/quad"
-      },
-      {
-        "method": "GET",
-        "path": "/api/sub_chart"
-      },
-      {
-        "method": "GET",
-        "path": "/api/bond_sr"
-      },
-      {
-        "method": "GET",
-        "path": "/api/quad_tail"
-      },
-      {
-        "method": "GET",
-        "path": "/api/chart/{kind}/{code}/kline/history"
-      },
-      {
-        "method": "GET",
-        "path": "/api/bond/{code}/kline/history"
-      },
-      {
-        "method": "GET",
-        "path": "/api/bond/{code}/profile-history"
-      },
-      {
-        "method": "GET",
-        "path": "/api/bond/{code}/events"
-      },
-      {
-        "method": "GET",
-        "path": "/api/bond/{code}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/opening"
-      },
-      {
-        "method": "POST",
-        "path": "/api/scan"
-      },
-      {
-        "method": "GET",
-        "path": "/api/scan/interval"
-      },
-      {
-        "method": "POST",
-        "path": "/api/scan/interval"
-      },
-      {
-        "method": "GET",
-        "path": "/api/alerts/retention"
-      },
-      {
-        "method": "POST",
-        "path": "/api/alerts/retention"
-      },
-      {
-        "method": "GET",
-        "path": "/api/selfopt/report"
-      },
-      {
-        "method": "GET",
-        "path": "/api/macro/state"
-      },
-      {
-        "method": "POST",
-        "path": "/api/macro/select"
-      },
-      {
-        "method": "GET",
-        "path": "/api/macro/select/history"
-      },
-      {
-        "method": "GET",
-        "path": "/api/bond_risk"
-      },
-      {
-        "method": "GET",
-        "path": "/api/behavior/research/status"
-      },
-      {
-        "method": "GET",
-        "path": "/api/behavior/intraday-patterns"
-      },
-      {
-        "method": "GET",
-        "path": "/api/behavior/intraday-patterns/{code}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/behavior/research/start"
-      },
-      {
-        "method": "POST",
-        "path": "/api/behavior/research/validate"
-      },
-      {
-        "method": "GET",
-        "path": "/api/behavior/research/candidates"
-      },
-      {
-        "method": "POST",
-        "path": "/api/behavior/research/scan"
-      },
-      {
-        "method": "GET",
-        "path": "/api/behavior/research/bond/{code}"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/strategy_sets.py",
-    "route_count": 41,
-    "routes": [
-      {
-        "method": "POST",
-        "path": "/api/strategy/sets/migrate-v1"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/overview"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/board"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/positions"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/trades"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/fills"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/events"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/sell-policies"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/sets/sell-policies"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/runs"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/runs"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/runs/{run_id}/market"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/runs/{run_id}/market/30m"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/runs/{run_id}/signals/scan"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/runs/{run_id}/signals"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/runs/{run_id}/execution-audit"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/runs/{run_id}/orders/queue"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/runs/{run_id}/orders/process"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/runs/{run_id}/orders/{order_id}/cancel"
-      },
-      {
-        "method": "GET",
-        "path": "/api/backtest/replay-kline"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/runs/{run_id}/replay-kline"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/runs/{run_id}/ledger"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/runs/{run_id}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/runs/{run_id}/prepare"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/runs/{run_id}/start"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/runs/{run_id}/stop"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/sets/engine/start"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/sets/engine/stop"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/sets/backtest/run"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/backtest/status"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/backtest/result"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/compare"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/versions"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/sets/versions/{strategy_id}/{version}/activate"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/sets/versions/{strategy_id}/{version}/paper"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/review"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/sets/review/run"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/iterations"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strategy/sets/iterations/run"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/iterations/{iteration_id}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strategy/sets/kline"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/strength_scan.py",
-    "route_count": 7,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/strength-scan/readiness"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strength-scan"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strength-scan/runs"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strength-scan/runs/{run_id}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strength-scan/runs/{run_id}/feedback"
-      },
-      {
-        "method": "POST",
-        "path": "/api/strength-scan/runs/{run_id}/evaluate"
-      },
-      {
-        "method": "GET",
-        "path": "/api/strength-scan/runs/{run_id}/export"
-      }
-    ]
-  },
-  {
-    "file": "backend/server/routers/trade.py",
-    "route_count": 13,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/trade/status"
-      },
-      {
-        "method": "POST",
-        "path": "/api/trade/connect"
-      },
-      {
-        "method": "POST",
-        "path": "/api/trade/mode"
-      },
-      {
-        "method": "POST",
-        "path": "/api/trade/estimate"
-      },
-      {
-        "method": "POST",
-        "path": "/api/trade/order"
-      },
-      {
-        "method": "GET",
-        "path": "/api/trade/positions"
-      },
-      {
-        "method": "POST",
-        "path": "/api/trade/positions"
-      },
-      {
-        "method": "DELETE",
-        "path": "/api/trade/positions/{code}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/trade/positions/import-em"
-      },
-      {
-        "method": "GET",
-        "path": "/api/trade/orders"
-      },
-      {
-        "method": "GET",
-        "path": "/api/trade/orders/{order_id}/audit"
-      },
-      {
-        "method": "POST",
-        "path": "/api/trade/orders/{order_id}/resolve"
-      },
-      {
-        "method": "POST",
-        "path": "/api/trade/stoploss"
-      }
-    ]
-  },
-  {
-    "file": "backend/strategy_v2/api/router.py",
-    "route_count": 56,
-    "routes": [
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/nodes"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/features"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/operators"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/expressions/validate"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/assets"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/assets/{asset_id}/versions"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/assets"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/assets/{asset_id}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/assets/{asset_id}/versions"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/assets/{asset_id}/versions/{version}/diff"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/assets/{asset_id}/dependency-graph"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/assets/{asset_id}/versions/{version}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/assets/{asset_id}/versions/{left_version}/diff/{right_version}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/assets/{asset_id}/versions/{version}/dependencies"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/suites"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/suites"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/suites/{suite_id}/versions"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/suites/{suite_id}/versions/{version}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/suites/{suite_id}/versions/{version}/risk-review"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/suites/{suite_id}/versions/{version}/approve"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/suites/{suite_id}/versions/{version}/snapshots"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/suite-snapshots/{snapshot_id}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/suites/{suite_id}/events"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/backtests/jobs"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/jobs/{job_id}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/jobs/{job_id}/events"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/backtests/runs"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/runs"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}/decision-evidence"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}/events"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}/timeline"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}/replay-kline"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}/review"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}/review"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/reviews/{report_id}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}/review-parity"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/review-parity"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/review-parity/{parity_report_id}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/review-parity/{parity_report_id}/assessment"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/monitor-pools/{pool_id}/snapshots"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/monitor-pools/snapshots/{pool_snapshot_id}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/reports/{report_id}"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/paper/external/order-mappings"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}/paper-orders"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/paper/external/order-mappings"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/paper/external/deals"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/paper/external/deals"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/paper/external/deals/sync-from-ocr"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/runs/{run_id}/external-reconciliation"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/paper/accounts"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/paper/accounts/{account_id}"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/paper/accounts/{account_id}/reconciliation"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/backtests/data-preflight"
-      },
-      {
-        "method": "GET",
-        "path": "/api/v2/strategy/migrations/v1-audit"
-      },
-      {
-        "method": "POST",
-        "path": "/api/v2/strategy/migrations/v1-presets/import-native"
-      }
-    ]
-  }
-]
+    {
+      "file": "backend/api/v1/routers/backtest.py",
+      "route_count": 85,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/api/backtest"
+        },
+        {
+          "method": "POST",
+          "path": "/api/backtest_daytrade"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/universe/coverage"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/universe/coverage/range"
+        },
+        {
+          "method": "POST",
+          "path": "/api/backtest_portfolio"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategies"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/run"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/run"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/oversold-rebound/run"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/oversold-rebound/portfolio"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/oversold-rebound/cost-stress"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/oversold-rebound/walk-forward"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/oversold-rebound/defaults"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/catalog"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/definitions/{strategy_id}/versions"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/definitions/{strategy_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/definitions/{strategy_id}/versions/{version}/events"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/definitions/{strategy_id}/versions/{version}/audit"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/definitions/{strategy_id}/versions/{version}/evidence"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/definitions/{strategy_id}/versions/{version}/paper-runs"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/definitions/{strategy_id}/paper-runs"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/combination-center/overview"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/assets/import-legacy"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/assets"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/assets"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/assets/{strategy_id}/versions/{version}/lifecycle"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/combinations"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/combinations/{combination_id}/versions"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/combinations/{combination_id}/versions/{version}/lifecycle"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/combinations/{combination_id}/versions/{version}/risk-review"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/combinations/{combination_id}/selection-pool"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/combinations/{combination_id}/selection-pool/run"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/combinations/{combination_id}/selection-pool/runs/{run_id}/review"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/combinations/{combination_id}/versions/{version}/audit"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/definitions"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/research-presets/ensure"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/definitions/versions"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/definitions/{strategy_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/save"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/portfolio/run"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/research/compare"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/ablation"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/market-regimes"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/regime-matrix"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/cost-stress"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/walk-forward"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/optimize"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/walk-forward"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/history"
+        },
+        {
+          "method": "GET",
+          "path": "/api/behavior/rules"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/live/evaluate"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/live/approval"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/event"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/engine/status"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/summary"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/compare"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/live/selection"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/position/open"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/position/exit-order"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/position/close"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/degradation-alerts"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/manual/accounts"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/manual/accounts"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/manual/accounts/{account_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/orders"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/orders/{order_id}/trace"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/orders/{order_id}/events"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/orders/{order_id}/cancel"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/positions"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/order"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/order/fill"
+        },
+        {
+          "method": "POST",
+          "path": "/api/backtest/intraday-combo/run"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/intraday-combo/status"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/intraday-combo/report"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/parity"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/loop/overview"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/watchlist/auto-refresh"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/engine/start"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/engine/stop"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/runs"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/runs/{run_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/regression/run"
+        },
+        {
+          "method": "POST",
+          "path": "/api/backtest/macd-crossover"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/combinations/{combination_id}/versions/with-part"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/combinations/{combination_id}/versions/with-selection"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/client.py",
+      "route_count": 10,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/client/status"
+        },
+        {
+          "method": "POST",
+          "path": "/api/client/launch"
+        },
+        {
+          "method": "POST",
+          "path": "/api/client/open-trade"
+        },
+        {
+          "method": "POST",
+          "path": "/api/client/login-trade"
+        },
+        {
+          "method": "POST",
+          "path": "/api/client/dismiss-popups"
+        },
+        {
+          "method": "POST",
+          "path": "/api/client/hotkey"
+        },
+        {
+          "method": "POST",
+          "path": "/api/client/open-stock"
+        },
+        {
+          "method": "POST",
+          "path": "/api/client/cancel-orders"
+        },
+        {
+          "method": "GET",
+          "path": "/api/client/hotkeys"
+        },
+        {
+          "method": "GET",
+          "path": "/api/client/cdp"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/em.py",
+      "route_count": 17,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/em/status"
+        },
+        {
+          "method": "POST",
+          "path": "/api/em/autologin"
+        },
+        {
+          "method": "GET",
+          "path": "/api/em/auto-sync"
+        },
+        {
+          "method": "POST",
+          "path": "/api/em/auto-sync"
+        },
+        {
+          "method": "GET",
+          "path": "/api/em/detect"
+        },
+        {
+          "method": "POST",
+          "path": "/api/em/credentials"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/em/credentials"
+        },
+        {
+          "method": "POST",
+          "path": "/api/em/login"
+        },
+        {
+          "method": "GET",
+          "path": "/api/em/pending-orders"
+        },
+        {
+          "method": "POST",
+          "path": "/api/em/cancel-orders"
+        },
+        {
+          "method": "POST",
+          "path": "/api/em/sync"
+        },
+        {
+          "method": "GET",
+          "path": "/api/em/positions"
+        },
+        {
+          "method": "GET",
+          "path": "/api/em/account"
+        },
+        {
+          "method": "GET",
+          "path": "/api/em/orders"
+        },
+        {
+          "method": "GET",
+          "path": "/api/em/deals"
+        },
+        {
+          "method": "GET",
+          "path": "/api/em/sync-log"
+        },
+        {
+          "method": "GET",
+          "path": "/api/em/snapshot/{name}"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/favorites_backtest.py",
+      "route_count": 1,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/api/backtest/favorites/daily"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/manual_paper.py",
+      "route_count": 5,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/manual/orders"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/manual/fills"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/manual/orders"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/manual/orders/{order_id}/cancel"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/manual/orders/match"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/ops.py",
+      "route_count": 29,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/ops/overview"
+        },
+        {
+          "method": "GET",
+          "path": "/api/ops/status"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/service/{name}/start"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/service/{name}/stop"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/service/{name}/restart"
+        },
+        {
+          "method": "GET",
+          "path": "/api/ops/logs/{name}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/ops/datafeeds"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/data-scope/sync"
+        },
+        {
+          "method": "GET",
+          "path": "/api/ops/data-scope"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/data-scope/start"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/data-scope/stop"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/data-scope/retry"
+        },
+        {
+          "method": "GET",
+          "path": "/api/ops/alerts"
+        },
+        {
+          "method": "GET",
+          "path": "/api/ops/performance"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/performance/frontend"
+        },
+        {
+          "method": "GET",
+          "path": "/api/data/audit"
+        },
+        {
+          "method": "POST",
+          "path": "/api/data/backfill"
+        },
+        {
+          "method": "GET",
+          "path": "/api/data/backfill/status"
+        },
+        {
+          "method": "POST",
+          "path": "/api/data/backfill/stop"
+        },
+        {
+          "method": "POST",
+          "path": "/api/data/cb-events/sync"
+        },
+        {
+          "method": "GET",
+          "path": "/api/data/cb-events/status"
+        },
+        {
+          "method": "POST",
+          "path": "/api/data/stock-dailies/sync"
+        },
+        {
+          "method": "POST",
+          "path": "/api/data/bond-minutes/sync"
+        },
+        {
+          "method": "GET",
+          "path": "/api/ops/http-logging"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/http-logging"
+        },
+        {
+          "method": "GET",
+          "path": "/api/data/announcements/status"
+        },
+        {
+          "method": "GET",
+          "path": "/api/data/announcements/review-queue"
+        },
+        {
+          "method": "GET",
+          "path": "/api/ops/quote-interval"
+        },
+        {
+          "method": "POST",
+          "path": "/api/ops/quote-interval"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/paper_methods.py",
+      "route_count": 3,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/methods"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/strategy/fusion/paper/methods"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/accounts"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/paper_reports.py",
+      "route_count": 3,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/reports/daily"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/reports/daily/generate"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/reports/history"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/paper_watchlist.py",
+      "route_count": 6,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/watchlist"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/paper/watchlist/auto-select"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/watchlist/history"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/watchlist/history/review"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/fusion/paper/watchlist/history/{run_id}/review"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/strategy/fusion/paper/watchlist"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/quotes.py",
+      "route_count": 46,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/market/data-source/diagnostics"
+        },
+        {
+          "method": "GET",
+          "path": "/api/market/ulist/diagnostics"
+        },
+        {
+          "method": "GET",
+          "path": "/api/overview"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bonds"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/universe"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/universe/codes"
+        },
+        {
+          "method": "POST",
+          "path": "/api/backtest/universe/pools/dynamic"
+        },
+        {
+          "method": "POST",
+          "path": "/api/backtest/universe/pools/{pool_id}/preview"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/universe/pools"
+        },
+        {
+          "method": "POST",
+          "path": "/api/backtest/universe/pools"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/universe/pools/{pool_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/backtest/universe/pools/{pool_id}/delete"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bond_sectors"
+        },
+        {
+          "method": "GET",
+          "path": "/api/favorites"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/favorites"
+        },
+        {
+          "method": "GET",
+          "path": "/api/t0/status"
+        },
+        {
+          "method": "GET",
+          "path": "/api/terms"
+        },
+        {
+          "method": "GET",
+          "path": "/api/alerts/history"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quad"
+        },
+        {
+          "method": "GET",
+          "path": "/api/sub_chart"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bond_sr"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quad_tail"
+        },
+        {
+          "method": "GET",
+          "path": "/api/chart/{kind}/{code}/kline/history"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bond/{code}/kline/history"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bond/{code}/profile-history"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bond/{code}/events"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bond/{code}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/opening"
+        },
+        {
+          "method": "POST",
+          "path": "/api/scan"
+        },
+        {
+          "method": "GET",
+          "path": "/api/scan/interval"
+        },
+        {
+          "method": "POST",
+          "path": "/api/scan/interval"
+        },
+        {
+          "method": "GET",
+          "path": "/api/alerts/retention"
+        },
+        {
+          "method": "POST",
+          "path": "/api/alerts/retention"
+        },
+        {
+          "method": "GET",
+          "path": "/api/selfopt/report"
+        },
+        {
+          "method": "GET",
+          "path": "/api/macro/state"
+        },
+        {
+          "method": "POST",
+          "path": "/api/macro/select"
+        },
+        {
+          "method": "GET",
+          "path": "/api/macro/select/history"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bond_risk"
+        },
+        {
+          "method": "GET",
+          "path": "/api/behavior/research/status"
+        },
+        {
+          "method": "GET",
+          "path": "/api/behavior/intraday-patterns"
+        },
+        {
+          "method": "GET",
+          "path": "/api/behavior/intraday-patterns/{code}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/behavior/research/start"
+        },
+        {
+          "method": "POST",
+          "path": "/api/behavior/research/validate"
+        },
+        {
+          "method": "GET",
+          "path": "/api/behavior/research/candidates"
+        },
+        {
+          "method": "POST",
+          "path": "/api/behavior/research/scan"
+        },
+        {
+          "method": "GET",
+          "path": "/api/behavior/research/bond/{code}"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/strategy_sets.py",
+      "route_count": 41,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/api/strategy/sets/migrate-v1"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/overview"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/board"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/positions"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/trades"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/fills"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/events"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/sell-policies"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/sets/sell-policies"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/runs"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/runs"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/runs/{run_id}/market"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/runs/{run_id}/market/30m"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/runs/{run_id}/signals/scan"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/runs/{run_id}/signals"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/runs/{run_id}/execution-audit"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/runs/{run_id}/orders/queue"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/runs/{run_id}/orders/process"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/runs/{run_id}/orders/{order_id}/cancel"
+        },
+        {
+          "method": "GET",
+          "path": "/api/backtest/replay-kline"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/runs/{run_id}/replay-kline"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/runs/{run_id}/ledger"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/runs/{run_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/runs/{run_id}/prepare"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/runs/{run_id}/start"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/runs/{run_id}/stop"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/sets/engine/start"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/sets/engine/stop"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/sets/backtest/run"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/backtest/status"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/backtest/result"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/compare"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/versions"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/sets/versions/{strategy_id}/{version}/activate"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/sets/versions/{strategy_id}/{version}/paper"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/review"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/sets/review/run"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/iterations"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/sets/iterations/run"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/iterations/{iteration_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strategy/sets/kline"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/strength_scan.py",
+      "route_count": 7,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/strength-scan/readiness"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strength-scan"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strength-scan/runs"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strength-scan/runs/{run_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strength-scan/runs/{run_id}/feedback"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strength-scan/runs/{run_id}/evaluate"
+        },
+        {
+          "method": "GET",
+          "path": "/api/strength-scan/runs/{run_id}/export"
+        }
+      ]
+    },
+    {
+      "file": "backend/api/v1/routers/trade.py",
+      "route_count": 13,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/trade/status"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trade/connect"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trade/mode"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trade/estimate"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trade/order"
+        },
+        {
+          "method": "GET",
+          "path": "/api/trade/positions"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trade/positions"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/trade/positions/{code}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trade/positions/import-em"
+        },
+        {
+          "method": "GET",
+          "path": "/api/trade/orders"
+        },
+        {
+          "method": "GET",
+          "path": "/api/trade/orders/{order_id}/audit"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trade/orders/{order_id}/resolve"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trade/stoploss"
+        }
+      ]
+    },
+    {
+      "file": "backend/strategy_v2/api/router.py",
+      "route_count": 56,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/nodes"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/features"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/operators"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/expressions/validate"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/assets"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/assets/{asset_id}/versions"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/assets"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/assets/{asset_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/assets/{asset_id}/versions"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/assets/{asset_id}/versions/{version}/diff"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/assets/{asset_id}/dependency-graph"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/assets/{asset_id}/versions/{version}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/assets/{asset_id}/versions/{left_version}/diff/{right_version}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/assets/{asset_id}/versions/{version}/dependencies"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/suites"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/suites"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/suites/{suite_id}/versions"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/suites/{suite_id}/versions/{version}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/suites/{suite_id}/versions/{version}/risk-review"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/suites/{suite_id}/versions/{version}/approve"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/suites/{suite_id}/versions/{version}/snapshots"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/suite-snapshots/{snapshot_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/suites/{suite_id}/events"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/backtests/jobs"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/jobs/{job_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/jobs/{job_id}/events"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/backtests/runs"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/runs"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}/decision-evidence"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}/events"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}/timeline"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}/replay-kline"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}/review"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}/review"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/reviews/{report_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}/review-parity"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/review-parity"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/review-parity/{parity_report_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/review-parity/{parity_report_id}/assessment"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/monitor-pools/{pool_id}/snapshots"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/monitor-pools/snapshots/{pool_snapshot_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/reports/{report_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/paper/external/order-mappings"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}/paper-orders"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/paper/external/order-mappings"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/paper/external/deals"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/paper/external/deals"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/paper/external/deals/sync-from-ocr"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/runs/{run_id}/external-reconciliation"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/paper/accounts"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/paper/accounts/{account_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/paper/accounts/{account_id}/reconciliation"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/backtests/data-preflight"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v2/strategy/migrations/v1-audit"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v2/strategy/migrations/v1-presets/import-native"
+        }
+      ]
+    }
+  ]
 }
