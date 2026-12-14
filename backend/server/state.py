@@ -175,5 +175,6 @@ def main() -> None:
         # here, but do not start the workers before the server enters lifespan.
         uvicorn.run(app, host=HOST, port=PORT, workers=1, log_config=None)
     finally:
-        stop_background_services()
+        # The ASGI lifespan is the single owner of worker shutdown. Calling the
+        # supervisor here as well would execute every stop hook twice.
         singleton.release()
