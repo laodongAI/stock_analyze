@@ -378,3 +378,10 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Native review now requires MFE and MAE to be present as a pair; when excursion bars exist, both finite metrics and both timestamps must exist, while zero excursion bars must not carry invented values. Added a partial-pair regression test. Latest implementation commit: `1df64dc2c1d93c1edaf5369f465060b559409076`. Test status remains TEST_DEFINED_NOT_RUN.
 
 - CI run #3069 (`49229760961`) for implementation `1df64dc2c1d93c1edaf5369f465060b559409076` again ended before any step: backend and frontend jobs both have `runner_id=0`, blank runner name and `steps=[]`. No test process ran.
+
+
+### M-03 pre-commit crash-hook correction
+
+- A source-level reinspection found the subprocess crash hook matched `INSERT INTO strategy_run_ledger_event`, while the actual ledger statement is `INSERT OR IGNORE INTO ...`. The old hook therefore did not prove the intended pre-event transaction boundary. Corrected the hook to match the actual parameter-expanded `INSERT OR IGNORE` statement and the `FILL_APPLIED` value; the test also asserts the child exit code is the injected crash code and that all fill/position/order/account/event rows roll back after reopening.
+- This is a correction to the earlier test claim, not runtime evidence. The subprocess test remains TEST_DEFINED_NOT_RUN.
+- Latest implementation commit: `224c4eca70bd8b2d0cc051157cf8d7d863e6cb40`.
