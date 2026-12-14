@@ -116,11 +116,21 @@ def _paper_preset_inventory() -> list[dict]:
     result = []
     for item in PAPER_PRESETS:
         snapshot = json.loads(json.dumps(item, ensure_ascii=False, sort_keys=True, allow_nan=False))
-        result.append({
+        source = {
             "strategy_id": str(item.get("strategy_id") or ""),
-            "version": 1, "name": str(item.get("name") or ""),
+            "name": str(item.get("name") or ""),
+            "description": str(item.get("description") or ""),
+            "config": item.get("config") or {},
+            "execution": item.get("execution") or {},
+            "version": 1,
+            "source_snapshot": snapshot,
+        }
+        result.append({
+            "strategy_id": source["strategy_id"],
+            "version": 1, "name": source["name"],
             "source": "stock_analysis.paper_strategy_presets.PRESETS",
-            "source_digest": _canonical_digest(snapshot), "snapshot": snapshot,
+            "source_digest": _canonical_digest(source), "snapshot": snapshot,
+            "semantic_fields": ["strategy_id", "name", "description", "config", "execution"],
         })
     return result
 
@@ -272,7 +282,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
             },
             "paper_strategy_presets": {
                 "record_count": len(paper_presets), "records": paper_presets,
-                "migration_status": "preset importer not yet implemented; deduplication against fusion versions pending",
+                "migration_status": "native importer implemented; manifest reconciliation and parity pending",
             },
             "strategy_lab": {
                 "record_count": len(research), "trade_count": sum(x["kind"] == "trade" for x in research),
