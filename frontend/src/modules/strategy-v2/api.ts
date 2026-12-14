@@ -511,6 +511,7 @@ export async function enqueueStrategyBacktest(input: {
   participation_rate?: number;
   slippage_bps?: number;
   fee_rate?: number;
+  index_code?: string;
   idempotency_key: string;
 } & (
   | { snapshot_id: string; suite_id?: never; suite_version?: never }
