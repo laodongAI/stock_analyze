@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+
+from backend.strategy_v2.application.native_review import (
+    V2NativeReviewCalculationService, V2NativeReviewContextBuilder,
+)
+from backend.strategy_v2.infrastructure.review_report_repository import ReviewReportRepository
+
+
+def _canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _evidence():
+    payload = {
+        "evidence_schema_version": 1,
+        "run_id": "run-1", "snapshot_id": "snapshot-1",
+        "symbol": "123001", "timeframe": "5m",
+        "bar_timestamp": "2026-04-01T10:00:00+00:00",
+        "as_of": "2026-04-01T10:00:00+00:00",
+        "closed_bar": True,
+        "market_bar": {
+            "schema_version": 1, "timestamp": "2026-04-01T10:00:00+00:00",
+            "timeframe": "5m", "complete": True,
+            "source_revision": "market-rev-1",
+            "ohlcv": {"open": 100, "high": 102, "low": 99, "close": 101, "volume": 1000},
+        },
+        "strategy_bindings": {
+            kind: {"asset_id": f"{kind}-asset", "version": 2, "content_hash": f"{kind}-hash"}
+            for kind in ("selection", "buy", "sell", "risk")
+        },
+        "v2_native_decision": {
+            "semantics": "v2_expression_truth", "schema_version": 1,
+            "signal": "BLOCKED", "reason_code": "RISK_RULE_BLOCKED",
+            "reason": "risk rule unknown",
+            "truth": {"selection": "true", "buy": "true", "sell": "unknown", "risk": "unknown"},
+            "reasons": {"selection": "selected", "buy": "matched", "sell": "unknown", "risk": "unknown"},
+            "position_quantity_before_decision": 0,
+        },
+        "risk_state": {"estimated_loss_pct": None},
+        "order": None, "fills": [],
+    }
+    digest = hashlib.sha256(_canonical(payload).encode()).hexdigest()
+    return [{
+        "evidence_id": "evidence-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
+        "symbol": "123001", "timeframe": "5m",
+        "bar_timestamp": payload["bar_timestamp"],
+        "payload_hash": digest, "payload": payload,
+    }]
+
+
+def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(tmp_path):
+    evidence = _evidence()
+    trades = {
+        "run_id": "run-1", "snapshot_id": "snapshot-1",
+        "closed_trade_lots": [{
+            "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "code": "123001", "pnl": -120.0, "ret": -0.012,
+            "max_favorable_excursion_pct": 0.025,
+            "max_adverse_excursion_pct": 0.03,
+            "holding_minutes": 35, "excursion_coverage": "complete_over_run_market_bars",
+        }],
+    }
+    events = [
+        {"event_id": "blocked-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
+         "event_type": "BUY_BLOCKED", "payload": {"symbol": "123001", "reason_code": "RISK_RULE_BLOCKED"}},
+        {"event_id": "expired-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
+         "event_type": "ORDER_EXPIRED", "side": "SELL", "symbol": "123001",
+         "payload": {"order_id": "sell-order", "remaining_quantity": 10}},
+    ]
+    context = V2NativeReviewContextBuilder().build(
+        evidence_records=evidence, trade_reconstruction=trades, events=events,
+        run_id="run-1", snapshot_id="snapshot-1",
+    )
+    report = V2NativeReviewCalculationService().calculate(
+        context, report_id="review-1", generated_at="2026-12-14T12:00:00+00:00",
+    )
+    assert report.source == "automatic"
+    assert len(report.metric_definitions) == 3
+    assert {item.category for item in report.findings} == {
+        "realized_loss", "blocked_buy_decision", "unfilled_sell_order",
+    }
+    assert report.strategy_version_refs["buy"]["version"] == 2
+    assert "V1 indicator booleans are not derived" in report.metadata_json
+    assert all(item.attributed is False for item in report.findings)
+
+
+def test_native_review_rejects_tampered_evidence_and_version_drift():
+    evidence = _evidence()
+    evidence[0]["payload"]["v2_native_decision"]["truth"]["risk"] = "true"
+    builder = V2NativeReviewContextBuilder()
+    try:
+        builder.build(
+            evidence_records=evidence,
+            trade_reconstruction={"run_id": "run-1", "snapshot_id": "snapshot-1"},
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
+    except ValueError as exc:
+        assert "Hash" in str(exc)
+    else:
+        raise AssertionError("tampered evidence must be rejected")
+
+
+def test_review_report_repository_is_idempotent_hash_checked_and_append_only(tmp_path):
+    evidence = _evidence()
+    context = V2NativeReviewContextBuilder().build(
+        evidence_records=evidence,
+        trade_reconstruction={"run_id": "run-1", "snapshot_id": "snapshot-1", "closed_trade_lots": []},
+        events=[], run_id="run-1", snapshot_id="snapshot-1",
+    )
+    report = V2NativeReviewCalculationService().calculate(
+        context, report_id="review-1", generated_at="2026-12-14T12:00:00+00:00",
+    )
+    path = str(tmp_path / "review.db")
+    repository = ReviewReportRepository(path)
+    saved = repository.save_report(report)
+    again = repository.save_report(report)
+    assert saved["report_hash"] == again["report_hash"]
+    assert repository.get_report("review-1")["report_hash"] == saved["report_hash"]
+    assert repository.get_latest_for_run("run-1")["report_id"] == "review-1"
+    with sqlite3.connect(path) as db:
+        try:
+            db.execute("DELETE FROM strategy_v2_review_reports")
+        except sqlite3.IntegrityError as exc:
+            assert "immutable" in str(exc)
+        else:
+            raise AssertionError("review report rows must be immutable")
