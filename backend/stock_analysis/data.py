@@ -209,9 +209,7 @@ def retry_call(fn, tries=3, wait=2, source: str | None = None,
 
 
 # ---------------- 分钟线增量补缺（交易时段bar网格） ----------------
-_AM_OPEN = 9 * 60 + 30     # 09:30
-_PM_OPEN = 13 * 60         # 13:00
-_SESSION_MINUTES = 120     # 上午/下午各 120 分钟
+from domains.market import bar_schedule as _bar_schedule
 
 
 def _now() -> pd.Timestamp:
@@ -220,74 +218,30 @@ def _now() -> pd.Timestamp:
 
 
 def bar_grid(day, period_min: int) -> list[pd.Timestamp]:
-    """某交易日某周期的bar结束时间序列（东财口径，与本地沉淀逐根对齐）。
-
-    5/15/30/60 分钟：上午 09:30+kP、下午 13:00+kP（k=1..120/P），即 09:35..11:30 / 13:05..15:00；
-    1 分钟分时额外含 09:30 集合竞价根，下午从 13:01 起。
-    """
-    day = pd.Timestamp(day).normalize()
-    p = int(period_min)
-    n = _SESSION_MINUTES // p
-    out = []
-    for base, k0 in ((_AM_OPEN, 0 if p == 1 else 1), (_PM_OPEN, 1)):
-        out.extend(day + pd.Timedelta(minutes=base + k * p) for k in range(k0, n + 1))
-    return out
+    return _bar_schedule.bar_grid(day, period_min)
 
 
 def bars_per_day(period_min: int) -> int:
-    """每交易日bar根数：1分钟241、5分钟48、15分钟16、30分钟8、60分钟4。"""
-    n = _SESSION_MINUTES // int(period_min)
-    return (n + 1 if int(period_min) == 1 else n) + n
+    return _bar_schedule.bars_per_day(period_min)
 
 
 def expected_last_bar(period_min: int, now=None) -> pd.Timestamp:
-    """本地沉淀"已完整"的判据：最近一个已收盘交易日的 15:00。
-
-    只比日期会把"当天只沉淀到 09:40"误判为完整，从而永久丢掉 09:45~15:00 的bar。
-    """
     from . import store
-    now = pd.Timestamp(now) if now is not None else _now()
-    return pd.Timestamp(store.last_trading_day(now.to_pydatetime())) + pd.Timedelta(hours=15)
+    return _bar_schedule.expected_last_bar(period_min, now, store.last_trading_day)
 
 
 def count_missing_bars(last_dt, period_min: int, now=None, cap: int | None = None) -> int:
-    """本地最后一根之后、到当前时刻为止应存在的bar根数（跨午休/跨日/节假日精确计数）。
-
-    含"进行中"的那一根（开始时间已到、结束时间未到），否则盘中永远刷不到最新bar。
-    cap：超过该根数立即返回，避免长时间停机后逐日空转。
-    """
     from . import store
-    now = pd.Timestamp(now) if now is not None else _now()
-    last = pd.Timestamp(last_dt)
-    if now <= last:
-        return 0
-    delta = pd.Timedelta(minutes=int(period_min))
-    count = 0
-    day = last.normalize()
-    while day <= now.normalize():
-        if store.is_trading_day(day.date()):
-            for end in bar_grid(day, period_min):
-                if end > last and end - delta <= now:
-                    count += 1
-                    if cap is not None and count > cap:
-                        return count
-        day += pd.Timedelta(days=1)
-    return count
+    return _bar_schedule.count_missing_bars(
+        last_dt, period_min, now, store.is_trading_day, cap
+    )
 
 
 def initial_beg_date(period_min: int, initial_bars: int, now=None) -> str:
-    """首拉窗口起点：回溯足够覆盖 initial_bars 根的交易日（东财只支持整日窗口，向上取整）。"""
     from . import store
-    now = pd.Timestamp(now) if now is not None else _now()
-    need = max(1, -(-int(initial_bars) // bars_per_day(period_min)))
-    day = now.normalize()
-    found = 0
-    while True:
-        if store.is_trading_day(day.date()):
-            found += 1
-            if found >= need:
-                return day.strftime("%Y%m%d")
-        day -= pd.Timedelta(days=1)
+    return _bar_schedule.initial_beg_date(
+        period_min, initial_bars, now, store.is_trading_day
+    )
 
 
 # 沉淀缺口冷却表（性能优化 2026-11-16）：源历史深度不足导致缺口无法回补时，
