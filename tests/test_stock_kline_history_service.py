@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from application.services.stock_kline_history import StockKlineHistoryService
+
+
+class FakeStockBars:
+    def __init__(self):
+        self.calls = []
+
+    def load_daily_page(self, asset, code, before=None, limit=501, inclusive=False):
+        self.calls.append(("daily", asset, code, before, limit, inclusive))
+        dates = pd.date_range("2026-01-01", periods=limit, freq="D")
+        frame = pd.DataFrame({"date": dates, "close": range(limit)})
+        if before:
+            frame = frame[frame["date"] < pd.Timestamp(before)]
+        return frame.tail(limit).reset_index(drop=True)
+
+    def load_minute_page(self, asset, code, period, before=None, limit=501, inclusive=False):
+        self.calls.append(("minute", asset, code, period, before, limit, inclusive))
+        dates = pd.date_range("2026-12-01 09:30", periods=limit, freq="5min")
+        frame = pd.DataFrame({
+            "datetime": dates, "date": dates.normalize(),
+            "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5,
+            "volume": 100.0,
+        })
+        if before:
+            frame = frame[frame["datetime"] <= pd.Timestamp(before) if inclusive
+                          else frame["datetime"] < pd.Timestamp(before)]
+        return frame.tail(limit).reset_index(drop=True)
+
+
+def _service(repository=None):
+    return StockKlineHistoryService(
+        repository or FakeStockBars(),
+        resample_minute=lambda frame, period: frame,
+        resample_weekly=lambda frame: frame,
+    )
+
+
+def test_daily_history_page_is_bounded_and_reports_has_more():
+    repository = FakeStockBars()
+    rows, has_more = _service(repository).fetch_page("600001", "daily", limit=20)
+    assert len(rows) == 20
+    assert has_more is True
+    assert repository.calls[0][0:5] == ("daily", "stock", "600001", None, 21)
+
+
+def test_minute_cursor_is_exclusive_and_period_is_not_fetched_from_network():
+    repository = FakeStockBars()
+    cursor = pd.Timestamp("2026-12-01 10:00:00")
+    rows, has_more = _service(repository).fetch_page(
+        "600001", "5", before=cursor, limit=10,
+    )
+    assert len(rows) == 10
+    assert has_more is True
+    assert rows["datetime"].max() < cursor
+    assert repository.calls[0][0:7] == (
+        "minute", "stock", "600001", "5", cursor.strftime("%Y-%m-%d %H:%M:%S"),
+        11, False,
+    )
+
+
+def test_aggregated_minute_page_requests_warmup_and_filters_cursor():
+    repository = FakeStockBars()
+    cursor = pd.Timestamp("2026-12-01 10:00:00")
+    rows, _ = _service(repository).fetch_page(
+        "600001", "15", before=cursor, limit=8,
+    )
+    assert rows["datetime"].max() < cursor
+    call = repository.calls[0]
+    assert call[0:4] == ("minute", "stock", "600001", "5")
+    assert call[-1] is True
+
+
+def test_weekly_page_reads_daily_warmup_and_rejects_unsupported_period():
+    repository = FakeStockBars()
+    rows, _ = _service(repository).fetch_page("600001", "weekly", limit=5)
+    assert len(rows) == 5
+    assert repository.calls[0][0] == "daily"
+    with pytest.raises(ValueError, match="不支持"):
+        _service(repository).fetch_page("600001", "2")
