@@ -294,3 +294,20 @@ def test_full_ledger_audit_detects_fill_without_parent_order_or_position():
     assert any("引用不存在的委托" in item for item in result["blockers"])
     assert any("缺少持仓账本记录" in item for item in result["blockers"])
     db.close()
+
+
+def test_full_ledger_audit_fails_closed_on_malformed_persisted_numeric_fields():
+    db = _balanced_fixture()
+    db.execute(
+        "UPDATE strategy_run_ledger_order SET filled='not-a-number' "
+        "WHERE run_id='audit-run' AND order_id='buy-order'"
+    )
+    db.execute(
+        "UPDATE strategy_run_ledger_position SET avg_price='not-a-number' "
+        "WHERE run_id='audit-run' AND code='110001'"
+    )
+    result = audit_run(db, "audit-run")
+    assert result["ready"] is False
+    assert any("成交数量无法核算" in item for item in result["blockers"])
+    assert any("avg_price无法核算" in item for item in result["blockers"])
+    db.close()
