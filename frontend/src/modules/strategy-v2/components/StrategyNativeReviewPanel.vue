@@ -17,6 +17,7 @@ const generating = ref(false);
 const error = ref("");
 const fifoDifferences = ref<Array<Record<string, any>>>([]);
 const fifoDifferencesTruncated = ref(false);
+const busy = computed(() => loading.value || generating.value);
 const detailTab = ref("trades");
 
 const metadata = computed<Record<string, any>>(() => {
@@ -117,6 +118,7 @@ async function generateReview(): Promise<void> {
   }
   generating.value = true;
   error.value = "";
+  review.value = null;
   fifoDifferences.value = [];
   fifoDifferencesTruncated.value = false;
   try {
@@ -145,8 +147,8 @@ watch(() => props.initialRunId, (value) => {
       </div>
       <div class="review-run-actions">
         <el-input v-model="runId" clearable placeholder="输入回测运行 ID" />
-        <el-button :loading="loading" :disabled="!runId.trim()" @click="loadReview">读取复盘</el-button>
-        <el-button type="primary" :loading="generating" :disabled="!runId.trim()" @click="generateReview">生成复盘</el-button>
+        <el-button :loading="loading" :disabled="!runId.trim() || busy" @click="loadReview">读取复盘</el-button>
+        <el-button type="primary" :loading="generating" :disabled="!runId.trim() || busy" @click="generateReview">生成复盘</el-button>
       </div>
     </div>
     <el-alert type="info" :closable="false" show-icon
