@@ -17,7 +17,11 @@ from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
 from .log import get_logger
 from .performance import timed
 from infrastructure.market_data.providers.registry import get_market_data_provider
-from domains.bonds.sector_matching import match_sector as _domain_match_sector
+from domains.bonds.sector_matching import (
+    SECTOR_ALIASES as _SECTOR_ALIAS,
+    longest_common_substring_length as _domain_lcs_len,
+    match_sector as _domain_match_sector,
+)
 from domains.bonds.minute_validation import validate_minute_source_frame as _domain_validate_minute_source_frame
 from domains.bonds.market_features import calculate_price_velocity
 from application.services.bond_profile_sync import BondProfileSyncService
@@ -491,6 +495,11 @@ def _get_board_map_provider() -> EastMoneyBoardMapProvider:
 def _board_map() -> dict:
     """兼容入口：获取东财行业板块名称到代码的映射。"""
     return _get_board_map_provider().get_map()
+
+
+def lcs_len(left: str, right: str) -> int:
+    """兼容入口：返回两个行业名称的最长公共连续子串长度。"""
+    return _domain_lcs_len(left, right)
 
 
 def match_sector(industry: str) -> str | None:
