@@ -14,8 +14,6 @@ from infrastructure.market_data.source_guard import (
     EAST_HIS, EAST_LIST, NORMAL, SourceUnavailableError,
     after_request, before_request, block_source,
 )
-from infrastructure.market_data.http_client import http_get
-from infrastructure.scheduler.eastmoney import SCHEDULER
 
 PROVIDER_NAME = "eastmoney"
 MAX_BARS = 5000
@@ -67,6 +65,9 @@ def _retry_after_seconds(response) -> float | None:
 def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0,
                 priority: str = NORMAL, source: str | None = None) -> dict:
     """统一东财 HTTP 出口：请求调度、熔断、协议校验和同源镜像降级。"""
+    from infrastructure.market_data.http_client import http_get
+    from infrastructure.scheduler.eastmoney import SCHEDULER
+
     source = source or _source_for_hosts(hosts)
     last = None
     for host in hosts:
@@ -234,6 +235,7 @@ def daily(symbol: str, asset: str = "stock", bars: int = 800,
 
 def quotes(symbols, priority: str = NORMAL) -> dict:
     symbols = [str(symbol) for symbol in dict.fromkeys(symbols) if symbol]
+    requested = {_secid(symbol) for symbol in symbols}
     result: dict = {}
     fields = "f2,f3,f5,f6,f12,f14,f15,f16,f17,f18"
     for offset in range(0, len(symbols), QUOTE_CHUNK):
@@ -247,6 +249,9 @@ def quotes(symbols, priority: str = NORMAL) -> dict:
         for row in rows:
             try:
                 code = str(row["f12"])
+                market_id = str(row.get("f13"))
+                if f"{'1' if market_id == '1' else '0'}.{code}" not in requested:
+                    continue
                 market = ("bj" if code.startswith(("4", "8")) else
                           "sh" if str(row.get("f13")) == "1" else "sz")
                 price = float(row["f2"])
@@ -272,9 +277,11 @@ def quotes(symbols, priority: str = NORMAL) -> dict:
 
 
 def stock_quotes(codes, priority: str = NORMAL) -> dict:
+    codes = {str(code) for code in codes}
     raw = quotes([stock_symbol(code) for code in codes], priority)
     keep = ("name", "price", "prev_close", "chg_pct")
-    return {symbol[2:]: {key: quote[key] for key in keep} for symbol, quote in raw.items()}
+    return {symbol[2:]: {key: quote[key] for key in keep}
+            for symbol, quote in raw.items() if symbol[2:] in codes}
 
 
 def bond_quotes(codes, priority: str = NORMAL) -> pd.DataFrame:
@@ -282,9 +289,12 @@ def bond_quotes(codes, priority: str = NORMAL) -> pd.DataFrame:
     columns = ["code", "name", "price", "chg_pct", "open", "high", "low", "volume", "amount"]
     if not codes:
         return pd.DataFrame(columns=columns)
+    requested = set(codes)
     raw = quotes([bond_symbol(code) for code in codes], priority)
     rows = []
     for symbol, quote in raw.items():
+        if symbol[2:] not in requested:
+            continue
         rows.append({"code": symbol[2:], **{key: quote[key] for key in columns[1:]}})
     return pd.DataFrame(rows, columns=columns)
 
