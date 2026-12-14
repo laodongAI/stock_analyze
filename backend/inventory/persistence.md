@@ -477,3 +477,28 @@ these repositories exist: dynamic-pool evaluation/capture, bond coverage
 queries, calendar state, cache facade cleanup and DDL/schema ownership still
 need explicit review and tests. All adapters use the same V1 database file and
 connection factory; no V1/V2 merge or cross-database transaction was introduced.
+
+
+## Follow-up: dynamic pool and bond query ownership
+
+The V1 persistence extraction now also separates the remaining high-level
+selection/backtest read paths:
+
+| Adapter / service | Responsibility |
+|---|---|
+| `v1_dynamic_backtest_pools` | Dynamic pool rule persistence, candidate-row query, immutable point-in-time snapshot write |
+| `application.services.dynamic_backtest_pools` | Filter validation, point-in-time metric evaluation, unknown-metric handling and capture orchestration |
+| `v1_bond_queries` | Bond profile search, overall daily-bar coverage and per-trading-day coverage audit |
+
+The legacy `store.py` functions remain stable facades. Dynamic-pool evaluation
+still refuses to persist a snapshot when any required metric is unknown or the
+candidate set is empty. Historical evaluation queries only the exact requested
+date's daily bars and ticks; it does not silently substitute current/future
+market values. Bond coverage reads remain bounded and chunk selected codes to
+avoid SQLite parameter limits.
+
+This is still a staged extraction. `store.py` retains V1 schema bootstrap
+delegation, exchange calendar policy, compatibility wrappers and a few
+cross-domain convenience projections. The next transaction phase must prove
+that repositories can participate in one explicit Unit of Work without their
+legacy context-manager scopes committing a caller-owned transaction.
