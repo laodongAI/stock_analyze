@@ -181,9 +181,10 @@ def adapt_legacy_review(
         ReviewMetricDefinition(
             metric_id="legacy.missed_sell.gap", version=1,
             formula=(
-                "qualify when close_peak_gain >= swing_pct and "
-                "close_peak_gain - realized_trade_return >= sell_gap_pct; "
-                "inspect up to near_bars after peak until close < peak_close*(1-near_pct)"
+                "prefilter trade.max_gain >= swing_pct and trade.max_gain - trade.ret >= sell_gap_pct; "
+                "then require holding_period_peak_close / entry_price - 1 >= swing_pct and "
+                "close_peak_gain - trade.ret >= sell_gap_pct; inspect subsequent bars until "
+                "close < peak_close*(1-near_pct), bounded by near_bars"
             ),
             observation_window=(
                 f"trade holding interval; top-zone inspection up to {near_bars} subsequent bars"
