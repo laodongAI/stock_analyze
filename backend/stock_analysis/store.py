@@ -532,114 +532,6 @@ def tick_status() -> dict:
 
 
 
-def bond_daily_coverage_range(start_date: str, end_date: str,
-                              status: str = "active",
-                              codes: list[str] | None = None) -> dict:
-    """按真实交易日历检查指定回测区间逐日覆盖；只读本地 daily_bar。"""
-    from datetime import date as _date, timedelta as _timedelta
-    import re
-
-    status = (status or "active").strip().lower()
-    if status not in ("active", "delisted", "all"):
-        raise ValueError("标的状态仅支持 active、delisted、all")
-    try:
-        start = _date.fromisoformat(str(start_date))
-        end = _date.fromisoformat(str(end_date))
-    except (TypeError, ValueError):
-        raise ValueError("回测区间必须使用 YYYY-MM-DD 日期")
-    if end < start:
-        raise ValueError("回测结束日期不能早于开始日期")
-    if (end - start).days > 3653:
-        raise ValueError("单次覆盖检查区间不能超过 10 年")
-
-    requested = []
-    for code in (codes or []):
-        value = str(code).strip()
-        if not re.fullmatch(r"\d{6}", value):
-            raise ValueError(f"非法转债代码：{value}")
-        if value not in requested:
-            requested.append(value)
-    if len(requested) > 1000:
-        raise ValueError("单次最多检查 1000 只转债")
-
-    status_clause = "" if status == "all" else "WHERE status = ?"
-    params = () if status == "all" else (status,)
-    universe_sql = """
-      WITH bond_rows AS (
-        SELECT p.code,p.name,p.status FROM bond_profile p
-        UNION ALL
-        SELECT u.code,u.name,'active' FROM universe u
-         LEFT JOIN bond_profile p ON p.code=u.code WHERE p.code IS NULL
-      )
-      SELECT code,name,status FROM bond_rows
-    """
-    eligible = _conn().execute(universe_sql + " " + status_clause, params).fetchall()
-    eligible_map = {str(row[0]): {"code": str(row[0]), "name": row[1], "status": row[2]}
-                    for row in eligible}
-    unknown = [code for code in requested if code not in eligible_map]
-    selected = requested if requested else sorted(eligible_map)
-    selected = [code for code in selected if code in eligible_map]
-    if len(selected) > 1000:
-        raise ValueError("当前标的池超过 1000 只，请先缩小范围")
-
-    trading_days = []
-    cursor = start
-    while cursor <= end:
-        if is_trading_day(cursor):
-            trading_days.append(cursor.isoformat())
-        cursor += _timedelta(days=1)
-    if not trading_days:
-        raise ValueError("所选区间没有可检查的交易日")
-
-    actual = {}
-    selected_set = set(selected)
-    # 分批查询，避免 SQLite 参数上限，也避免扫描/装载区间内全部债券日线。
-    for offset in range(0, len(selected), 500):
-        chunk = selected[offset:offset + 500]
-        placeholders = ",".join("?" for _ in chunk)
-        rows = _conn().execute(
-            f"SELECT code,date FROM daily_bar WHERE asset='bond' AND date>=? AND date<=? "
-            f"AND code IN ({placeholders})",
-            (start.isoformat(), end.isoformat(), *chunk),
-        ).fetchall()
-        for code, day in rows:
-            actual.setdefault(str(code), set()).add(str(day))
-
-    items = []
-    expected_per_code = len(trading_days)
-    expected_set = set(trading_days)
-    for code in selected:
-        days = actual.get(code, set()) & expected_set
-        missing_days = [day for day in trading_days if day not in days]
-        meta = eligible_map[code]
-        items.append({
-            **meta, "expected_bars": expected_per_code,
-            "actual_bars": len(days),
-            "missing_bars": len(missing_days),
-            "first_bar_date": min(days) if days else None,
-            "last_bar_date": max(days) if days else None,
-            "complete": not missing_days,
-            "missing_dates": missing_days[:30],
-        })
-    expected = len(selected) * expected_per_code
-    actual_count = sum(item["actual_bars"] for item in items)
-    missing_count = expected - actual_count
-    return {
-        "status": status, "start_date": start.isoformat(), "end_date": end.isoformat(),
-        "calendar_loaded": is_calendar_loaded(),
-        "calendar_note": None if is_calendar_loaded() else "交易所日历未加载，当前按周末过滤工作日；节假日/调休口径可能不完整",
-        "trading_days": len(trading_days), "total": len(selected),
-        "expected_bars": expected, "actual_bars": actual_count,
-        "missing_bars": max(0, missing_count),
-        "coverage_pct": round(actual_count / expected * 100, 2) if expected else 0.0,
-        "complete_codes": sum(1 for item in items if item["complete"]),
-        "incomplete_codes": sum(1 for item in items if not item["complete"]),
-        "unknown_codes": unknown, "items": items,
-    }
-
-
-
-
 _DYNAMIC_POOL_FIELDS = {
     "price": "收盘价",
     "premium": "转股溢价率",
@@ -879,109 +771,41 @@ def delete_backtest_universe_pool(pool_id: str) -> bool:
 def list_backtest_universe_codes(status: str = "active") -> dict:
     return _get_backtest_pool_repository().list_backtest_universe_codes(status)
 
+
+from infrastructure.persistence.repositories.v1_bond_queries import (
+    SQLiteV1BondQueryRepository,
+)
+
+_bond_query_repository: SQLiteV1BondQueryRepository | None = None
+
+
+def _get_bond_query_repository() -> SQLiteV1BondQueryRepository:
+    global _bond_query_repository
+    if _bond_query_repository is None:
+        _bond_query_repository = SQLiteV1BondQueryRepository(
+            connection_factory=lambda: _conn(),
+            is_trading_day=is_trading_day,
+            is_calendar_loaded=is_calendar_loaded,
+            last_trading_day=last_trading_day,
+            row_to_dict=row_to_dict,
+        )
+    return _bond_query_repository
+
+
+def bond_daily_coverage_range(start_date: str, end_date: str,
+                              status: str = "active",
+                              codes: list[str] | None = None) -> dict:
+    return _get_bond_query_repository().bond_daily_coverage_range(
+        start_date, end_date, status, codes,
+    )
+
+
 def search_bond_profiles(q: str = "", status: str = "active",
                          page: int = 1, page_size: int = 50) -> dict:
-    """分页检索完整可转债档案；同时补入尚未进入档案同步表的当前 universe 标的。
-
-    搜索范围覆盖转债代码/名称、正股代码/名称；不触发行情网络请求。
-    status 支持 active、delisted、all。
-    """
-    q = (q or "").strip()
-    status = (status or "active").strip().lower()
-    if status not in ("active", "delisted", "all"):
-        raise ValueError("标的状态仅支持 active、delisted、all")
-    page = max(1, int(page))
-    page_size = max(1, min(int(page_size), 100))
-    clauses = []
-    params: list = []
-    if status != "all":
-        clauses.append("status = ?")
-        params.append(status)
-    if q:
-        clauses.append("(code LIKE ? OR name LIKE ? OR stock_code LIKE ? OR stock_name LIKE ?)")
-        like = f"%{q}%"
-        params.extend([like, like, like, like])
-    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    cte = """
-      WITH bond_rows AS (
-        SELECT p.code, COALESCE(NULLIF(p.name,''),u.name) AS name, p.status,
-               p.listing_date, p.delist_date, p.expire_date, p.rating,
-               p.issue_scale, p.coupon_ir, COALESCE(p.convert_price,u.convert_price) AS convert_price,
-               COALESCE(NULLIF(p.stock_code,''),u.stock_code) AS stock_code,
-               COALESCE(NULLIF(p.stock_name,''),u.stock_name) AS stock_name,
-               COALESCE(NULLIF(p.industry,''),u.industry) AS industry
-          FROM bond_profile p LEFT JOIN universe u ON u.code=p.code
-        UNION ALL
-        SELECT u.code, u.name, 'active', NULL, NULL, NULL, NULL,
-               NULL, NULL, u.convert_price, u.stock_code, u.stock_name, u.industry
-          FROM universe u LEFT JOIN bond_profile p ON p.code=u.code
-         WHERE p.code IS NULL
-      )
-    """
-    conn = _conn()
-    total = conn.execute(cte + "SELECT COUNT(*) FROM bond_rows" + where, params).fetchone()[0]
-    rows = conn.execute(
-        cte + "SELECT code,name,status,listing_date,delist_date,expire_date,rating,"
-        "issue_scale,coupon_ir,convert_price,stock_code,stock_name,industry "
-        "FROM bond_rows" + where +
-        " ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, "
-        "COALESCE(listing_date,'') DESC, code LIMIT ? OFFSET ?",
-        (*params, page_size, (page - 1) * page_size),
-    ).fetchall()
-    columns = ("code", "name", "status", "listing_date", "delist_date", "expire_date",
-               "rating", "issue_scale", "coupon_ir", "convert_price",
-               "stock_code", "stock_name", "industry")
-    return {"rows": [row_to_dict(columns, row) for row in rows],
-            "total": int(total), "page": page, "page_size": page_size}
+    return _get_bond_query_repository().search_bond_profiles(
+        q, status, page, page_size,
+    )
 
 
 def bond_daily_coverage(status: str = "active") -> dict:
-    """统计回测标的池本地日线覆盖，不触发网络请求。
-
-    last_bar_date 与最近已收盘交易日比较，仅代表末端新鲜度；
-    bars/first_bar_date 用于判断历史样本深度，不能替代指定区间逐日完整性校验。
-    """
-    status = (status or "active").strip().lower()
-    if status not in ("active", "delisted", "all"):
-        raise ValueError("标的状态仅支持 active、delisted、all")
-    status_clause = "" if status == "all" else "WHERE status = ?"
-    params = () if status == "all" else (status,)
-    sql = f"""
-      WITH bond_rows AS (
-        SELECT p.code, COALESCE(NULLIF(p.name,''),u.name) AS name, p.status
-          FROM bond_profile p LEFT JOIN universe u ON u.code=p.code
-        UNION ALL
-        SELECT u.code, u.name, 'active'
-          FROM universe u LEFT JOIN bond_profile p ON p.code=u.code
-         WHERE p.code IS NULL
-      ),
-      coverage AS (
-        SELECT code, COUNT(*) AS bars, MIN(date) AS first_bar_date, MAX(date) AS last_bar_date
-          FROM daily_bar WHERE asset='bond' GROUP BY code
-      )
-      SELECT b.code,b.name,b.status,COALESCE(c.bars,0),c.first_bar_date,c.last_bar_date
-        FROM bond_rows b LEFT JOIN coverage c ON c.code=b.code
-        {status_clause}
-       ORDER BY CASE b.status WHEN 'active' THEN 0 ELSE 1 END,b.code
-    """
-    rows = _conn().execute(sql, params).fetchall()
-    as_of = last_trading_day().isoformat()
-    items = []
-    for code, name, bond_status, bars, first_date, last_date in rows:
-        items.append({
-            "code": code, "name": name, "status": bond_status,
-            "bars": int(bars or 0), "first_bar_date": first_date,
-            "last_bar_date": last_date,
-            "has_data": bool(bars),
-            "fresh": bool(last_date and str(last_date) >= as_of),
-        })
-    total = len(items)
-    covered = sum(1 for item in items if item["has_data"])
-    fresh = sum(1 for item in items if item["fresh"])
-    return {
-        "status": status, "as_of": as_of, "total": total,
-        "covered": covered, "missing": total - covered,
-        "fresh": fresh, "stale": covered - fresh,
-        "coverage_pct": round(covered / total * 100, 2) if total else 0.0,
-        "items": items,
-    }
+    return _get_bond_query_repository().bond_daily_coverage(status)
