@@ -73,8 +73,9 @@ def test_history_archive_preserves_primary_keys_payloads_and_strategy_trade_edge
     assert json.loads(row[0])["event_id"] == "event-1"
     edge = db.execute("SELECT COUNT(*) FROM v1_history_edges WHERE source_table='rs_fill' AND target_table='rs_trade'").fetchone()[0]
     assert edge == 1
-    link = db.execute("SELECT status,target_suite_id FROM v1_history_links WHERE source_table='rs_event'").fetchone()
+    link = db.execute("SELECT status,target_suite_id,source_family,source_digest FROM v1_history_links WHERE source_table='rs_event'").fetchone()
     assert link[0] == "linked" and link[1]
+    assert link[2] == "strategy_set_store" and link[3]
     db.close()
 
     second = import_v1_historical_records(target, manifest=manifest)
