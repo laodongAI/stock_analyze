@@ -45,6 +45,12 @@ from backend.strategy_v2.application.trade_reconstructor import (
 from backend.strategy_v2.infrastructure.monitor_pool_repository import (
     MonitorPoolError, MonitorPoolRepository,
 )
+from backend.strategy_v2.application.eastmoney_deal_adapter import (
+    EastMoneyDealMappingError, normalize_eastmoney_deals,
+)
+from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
+    ExternalBrokerEvidenceError, ExternalBrokerEvidenceRepository,
+)
 import hashlib
 from datetime import timezone
 
@@ -1315,6 +1321,246 @@ def get_strategy_backtest_report(report_id: str) -> dict[str, Any]:
 
 def _paper_accounts() -> SQLitePaperAccountRepository:
     return SQLitePaperAccountRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+
+
+def _external_broker_evidence() -> ExternalBrokerEvidenceRepository:
+    return ExternalBrokerEvidenceRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+
+
+@bp.post("/paper/external/order-mappings", status_code=201)
+def create_external_broker_order_mapping(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    source = str(payload.get("source") or "eastmoney").strip().lower()
+    if source != "eastmoney":
+        raise HTTPException(422, "当前仅支持 eastmoney 成交来源")
+    external_account_id = str(payload.get("external_account_id") or "").strip()
+    external_order_id = str(payload.get("external_order_id") or "").strip()
+    v2_account_id = str(payload.get("v2_account_id") or "").strip()
+    v2_order_id = str(payload.get("v2_order_id") or "").strip()
+    run_id = str(payload.get("run_id") or "").strip()
+    timeframe = str(payload.get("timeframe") or "").strip()
+    if not all((external_account_id, external_order_id, v2_account_id, v2_order_id, run_id, timeframe)):
+        raise HTTPException(422, "券商账户、券商委托号、V2账户/委托号、运行ID和周期均必填")
+    try:
+        run = _backtest_runs().get_run(run_id)
+        if run.get("status") not in {"completed", "blocked"}:
+            raise HTTPException(409, "只能绑定已完成或已阻断且已持久化的 V2 运行实例")
+        if run.get("account_id") != v2_account_id:
+            raise HTTPException(409, "V2账户与运行实例绑定账户不一致")
+        v2_order = _paper_accounts().get_order(v2_order_id)
+        if (v2_order.get("account_id") != v2_account_id or v2_order.get("run_id") != run_id
+                or v2_order.get("snapshot_id") != run.get("snapshot_id")):
+            raise HTTPException(409, "V2委托不属于指定账户、运行实例或选债快照")
+        if v2_order.get("strategy_version") != str(payload.get("strategy_version") or ""):
+            raise HTTPException(409, "策略版本与 V2 原始委托不一致")
+        report = (BacktestReportRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+                  .get_report(run.get("report_id")) if run.get("report_id") else None)
+        reconstruction = report.get("trade_reconstruction") if isinstance(report, Mapping) else None
+        report_timeframe = reconstruction.get("timeframe") if isinstance(reconstruction, Mapping) else None
+        if report_timeframe and report_timeframe != timeframe:
+            raise HTTPException(409, "周期与 V2 回测报告交易重建周期不一致")
+        mapping = _external_broker_evidence().create_order_mapping({
+            "source": source, "external_account_id": external_account_id,
+            "external_order_id": external_order_id, "v2_account_id": v2_account_id,
+            "v2_order_id": v2_order_id, "run_id": run_id,
+            "snapshot_id": str(run.get("snapshot_id") or ""), "timeframe": timeframe,
+            "strategy_version": str(v2_order.get("strategy_version") or ""),
+        })
+        return {"ok": True, "mapping": mapping}
+    except HTTPException:
+        raise
+    except (BacktestRunError, AccountError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ExternalBrokerEvidenceError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@bp.get("/paper/external/order-mappings")
+def list_external_broker_order_mappings(
+    external_account_id: Annotated[str, Query(min_length=1, max_length=128)],
+    run_id: Annotated[str | None, Query(max_length=128)] = None,
+) -> dict[str, Any]:
+    mappings = _external_broker_evidence().list_order_mappings(
+        source="eastmoney", external_account_id=external_account_id, run_id=run_id,
+    )
+    return {"ok": True, "mappings": mappings}
+
+
+@bp.post("/paper/external/deals")
+def ingest_external_broker_deals(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    external_account_id = str(payload.get("external_account_id") or "").strip()
+    timezone_name = str(payload.get("timezone") or "").strip()
+    rows = payload.get("rows")
+    if not external_account_id or not isinstance(rows, list):
+        raise HTTPException(422, "external_account_id 和 rows 列表必填")
+    mappings = _external_broker_evidence().list_order_mappings(
+        source="eastmoney", external_account_id=external_account_id,
+    )
+    mapping_by_order = {
+        item["external_order_id"]: {
+            "run_id": item["run_id"], "snapshot_id": item["snapshot_id"],
+            "timeframe": item["timeframe"], "strategy_version": item["strategy_version"],
+            "v2_account_id": item["v2_account_id"], "v2_order_id": item["v2_order_id"],
+        } for item in mappings
+    }
+    try:
+        normalized = normalize_eastmoney_deals(
+            rows, account_id=external_account_id, timezone_name=timezone_name,
+            order_mapping=mapping_by_order,
+        )
+        persisted = _external_broker_evidence().persist_candidates(
+            source="eastmoney", external_account_id=external_account_id,
+            candidates=normalized["candidates"],
+        )
+        return {"ok": True, "normalization": {
+            key: normalized[key] for key in (
+                "source", "account_id", "timezone", "candidate_count",
+                "accounting_eligible_count", "blocked_count", "limitations",
+            )
+        }, "persistence": persisted, "candidates": normalized["candidates"]}
+    except (EastMoneyDealMappingError, ExternalBrokerEvidenceError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.get("/backtests/runs/{run_id}/external-reconciliation")
+def get_external_broker_run_reconciliation(
+    run_id: str,
+    external_account_id: Annotated[str, Query(min_length=1, max_length=128)],
+) -> dict[str, Any]:
+    try:
+        run = _backtest_runs().get_run(run_id)
+        if run.get("status") not in {"completed", "blocked"} or not run.get("account_id"):
+            raise HTTPException(409, "运行实例尚无可复盘的持久化账户账本")
+        external = _external_broker_evidence().list_fills(run_id=run_id, source="eastmoney")
+        external = [item for item in external if item["external_account_id"] == external_account_id]
+        if not external:
+            raise HTTPException(404, "该运行实例没有已导入的东方财富成交证据")
+        blocked = [item for item in external if not item["accounting_eligible"]]
+        if blocked:
+            return {"ok": True, "status": "blocked", "run_id": run_id,
+                "snapshot_id": run.get("snapshot_id"), "blocked_count": len(blocked),
+                "blockers": [{"external_deal_id": item["external_deal_id"], "blockers": item["blockers"]}
+                             for item in blocked],
+                "message": "存在未完成委托映射或费用核验的券商成交；不生成 FIFO 一致性结论"}
+        if any(item["snapshot_id"] != run.get("snapshot_id") for item in external):
+            raise HTTPException(409, "外部成交映射的选债快照与运行实例不一致")
+        timeframes = {item["payload"].get("timeframe") for item in external}
+        if len(timeframes) != 1 or not next(iter(timeframes)):
+            raise HTTPException(409, "外部成交映射周期缺失或不一致")
+        timeframe = str(next(iter(timeframes)))
+        paper_fills = _paper_accounts().list_account_fills(run["account_id"], run_id=run_id)
+        paper_orders = _paper_accounts().list_account_orders(run["account_id"], run_id=run_id)
+        order_map = {item["order_id"]: item for item in paper_orders}
+        external_for_fifo = []
+        external_order_by_fill: dict[str, str] = {}
+        seen_times: set[tuple[str, str]] = set()
+        for item in external:
+            if item["v2_account_id"] != run["account_id"]:
+                raise HTTPException(409, "券商成交映射到账户与当前运行实例不一致")
+            mapped_order = order_map.get(item["v2_order_id"])
+            if (mapped_order is None or mapped_order.get("snapshot_id") != run.get("snapshot_id")
+                    or mapped_order.get("symbol") != item["symbol"]
+                    or mapped_order.get("side") != item["side"]):
+                raise HTTPException(409, "券商成交映射的 V2 委托与代码/方向/快照不一致")
+            tie = (item["symbol"], item["timestamp"])
+            if tie in seen_times:
+                raise HTTPException(409, "同一代码存在相同秒级成交时间，券商记录缺少可靠执行顺序，拒绝猜测 FIFO")
+            seen_times.add(tie)
+            external_order_by_fill[item["fill_id"]] = item["v2_order_id"]
+            external_for_fifo.append({
+                "fill_id": item["fill_id"], "order_id": item["v2_order_id"],
+                "run_id": run_id, "snapshot_id": run["snapshot_id"],
+                "symbol": item["symbol"], "side": item["side"], "timestamp": item["timestamp"],
+                "quantity": item["quantity"], "price": item["price"], "fee": item["fee"],
+            })
+        for item in paper_fills:
+            item["run_id"] = run_id
+            item["snapshot_id"] = run["snapshot_id"]
+        paper_fifo = rebuild_round_trips(
+            paper_fills, run_id=run_id, snapshot_id=run["snapshot_id"], timeframe=timeframe,
+        )
+        external_fifo = rebuild_round_trips(
+            external_for_fifo, run_id=run_id, snapshot_id=run["snapshot_id"], timeframe=timeframe,
+        )
+
+        def grouped_fills(items: list[dict[str, Any]], is_external: bool) -> dict[str, dict[str, Any]]:
+            groups: dict[str, dict[str, Any]] = {}
+            for item in items:
+                order_id = item["v2_order_id"] if is_external else item["order_id"]
+                key = f"{order_id}|{item['symbol']}|{item['side']}"
+                group = groups.setdefault(key, {"v2_order_id": order_id, "symbol": item["symbol"],
+                    "side": item["side"], "fill_count": 0, "quantity": 0, "gross": 0.0, "fee": 0.0})
+                group["fill_count"] += 1
+                group["quantity"] += int(item["quantity"])
+                group["gross"] += float(item["quantity"]) * float(item["price"])
+                group["fee"] += float(item["fee"])
+            for group in groups.values():
+                group["average_price"] = round(group["gross"] / group["quantity"], 8)
+                group["gross"] = round(group["gross"], 8)
+                group["fee"] = round(group["fee"], 8)
+            return groups
+
+        paper_groups = grouped_fills(paper_fills, False)
+        broker_groups = grouped_fills(external, True)
+        differences = []
+        for key in sorted(set(paper_groups) | set(broker_groups)):
+            left, right = paper_groups.get(key), broker_groups.get(key)
+            if left is None or right is None:
+                differences.append({"scope": "order_fill_group", "identity": key,
+                    "field": "record_presence", "paper": "present" if left else "missing",
+                    "broker": "present" if right else "missing"})
+                continue
+            for field in ("fill_count", "quantity", "average_price", "fee"):
+                if left[field] != right[field]:
+                    differences.append({"scope": "order_fill_group", "identity": key,
+                        "field": field, "paper": left[field], "broker": right[field]})
+
+        def grouped_fifo(result: Mapping[str, Any], fill_orders: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+            groups: dict[str, dict[str, Any]] = {}
+            for lot in result.get("closed_trade_lots", []):
+                entry_order = fill_orders.get(str(lot.get("entry_fill_id")), str(lot.get("entry_fill_id")))
+                exit_order = fill_orders.get(str(lot.get("exit_fill_id")), str(lot.get("exit_fill_id")))
+                key = f"{lot.get('symbol')}|{entry_order}|{exit_order}"
+                group = groups.setdefault(key, {"symbol": lot.get("symbol"),
+                    "entry_v2_order_id": entry_order, "exit_v2_order_id": exit_order,
+                    "quantity": 0, "pnl": 0.0, "entry_fee": 0.0, "exit_fee": 0.0})
+                for field in ("quantity",):
+                    group[field] += int(lot.get(field) or 0)
+                for field in ("pnl", "entry_fee", "exit_fee"):
+                    group[field] += float(lot.get(field) or 0)
+            return groups
+
+        paper_by_fill = {item["fill_id"]: item["order_id"] for item in paper_fills}
+        paper_lots = grouped_fifo(paper_fifo, paper_by_fill)
+        broker_lots = grouped_fifo(external_fifo, external_order_by_fill)
+        for key in sorted(set(paper_lots) | set(broker_lots)):
+            left, right = paper_lots.get(key), broker_lots.get(key)
+            if left is None or right is None:
+                differences.append({"scope": "fifo_lot_group", "identity": key,
+                    "field": "record_presence", "paper": "present" if left else "missing",
+                    "broker": "present" if right else "missing"})
+                continue
+            for field in ("quantity", "pnl", "entry_fee", "exit_fee"):
+                if round(float(left[field]), 8) != round(float(right[field]), 8):
+                    differences.append({"scope": "fifo_lot_group", "identity": key,
+                        "field": field, "paper": left[field], "broker": right[field]})
+        return {"ok": True, "status": "matched" if not differences else "variance",
+            "run_id": run_id, "snapshot_id": run["snapshot_id"],
+            "external_account_id": external_account_id, "timeframe": timeframe,
+            "external_fill_count": len(external), "paper_fill_count": len(paper_fills),
+            "external_fifo": external_fifo, "paper_fifo": paper_fifo,
+            "difference_count": len(differences), "differences": differences,
+            "limitations": [
+                "券商成交保存在独立证据表，绝不写入 paper_fills",
+                "按精确 V2 委托映射比较，不使用代码/时间相近匹配",
+                "同代码同秒成交因缺乏可靠执行序列而拒绝 FIFO 猜测",
+                "MFE/MAE 仍需同一运行实例完整的点时行情 Bar",
+            ]}
+    except HTTPException:
+        raise
+    except (BacktestRunError, AccountError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (TradeReconstructionError, ExternalBrokerEvidenceError, ValueError, TypeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @bp.post("/paper/accounts", status_code=201)
