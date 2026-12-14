@@ -120,14 +120,40 @@ def build_native_multi_asset_decision_snapshot(
         index_current_5m=index_5m_bars, index_previous_5m=index_previous_5m_bars,
         as_of=as_of, source=bond_info["source"],
         source_revision=bond_info["source_revision"], price_basis=bond_info["price_basis"],
+        stock_source_info=stock_info, index_source_info=index_info,
     )
 
-    snapshots: list[FeatureSnapshot] = []
+    collected: list[FeatureSnapshot] = []
     for result, symbol in (
         (bond_price, bond_symbol), (stock_context, stock_symbol),
         (index_context, index_symbol), (trend30, bond_symbol), (session, bond_symbol),
     ):
-        snapshots.extend(_feature_snapshots(result, symbol=symbol, as_of=as_of))
+        collected.extend(_feature_snapshots(result, symbol=symbol, as_of=as_of))
+    merged: dict[tuple[str, str, str], FeatureSnapshot] = {}
+    for item in collected:
+        key = (item.asset_type, item.symbol, item.timeframe)
+        existing = merged.get(key)
+        if existing is None:
+            merged[key] = item
+            continue
+        if (existing.as_of != item.as_of or existing.bar_timestamp != item.bar_timestamp
+                or existing.source != item.source or existing.source_revision != item.source_revision
+                or existing.price_basis != item.price_basis):
+            raise FeatureAssemblyError(f"native_snapshot_provenance_conflict:{key}")
+        overlap = set(existing.values) & set(item.values)
+        if overlap:
+            raise FeatureAssemblyError(f"native_snapshot_feature_collision:{key}:{sorted(overlap)}")
+        merged[key] = FeatureSnapshot(
+            asset_type=item.asset_type, symbol=item.symbol, timeframe=item.timeframe,
+            as_of=item.as_of, bar_timestamp=item.bar_timestamp, source=item.source,
+            source_revision=item.source_revision, price_basis=item.price_basis,
+            closed_bar=existing.closed_bar and item.closed_bar,
+            values={**existing.values, **item.values},
+            feature_validity={**existing.feature_validity, **item.feature_validity},
+            feature_fresh={**existing.feature_fresh, **item.feature_fresh},
+            feature_warmup_complete={**existing.feature_warmup_complete, **item.feature_warmup_complete},
+        )
+    snapshots = list(merged.values())
     snapshots.extend(daily_snapshots)
     if any(item.as_of != as_of for item in daily_snapshots):
         raise FeatureAssemblyError("daily_snapshot_as_of_mismatch")
