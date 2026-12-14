@@ -321,3 +321,10 @@ repositories with the exchange-calendar callback. The Application
 `StockDailySyncService` no longer receives the legacy Store module directly;
 its daily-bar and universe dependencies are expressed by
 `DailyBarRepository`.
+
+
+Cursor-based stock-history reads now receive
+`V1StockBarRepositoryAdapter` rather than the Store module. This completes
+the Infrastructure implementation of the `StockBarRepository` port used by
+`StockKlineHistoryService`; the legacy data facade only composes adapters and
+keeps the public function signatures.
