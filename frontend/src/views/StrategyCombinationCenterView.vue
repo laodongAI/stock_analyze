@@ -591,11 +591,28 @@ onMounted(() => { void loadAll(); });
               </div>
               <el-collapse>
                 <el-collapse-item title="查看选债规则详情" name="rules">
-                  <p><b>过滤条件：</b>{{ JSON.stringify(selectedSelectionDefinition.filters || {}) }}</p>
-                  <p><b>市场状态：</b>{{ (selectedSelectionDefinition.market_states || []).join("、") || "未设置" }}</p>
-                  <p><b>启用因子：</b>{{ Object.entries(selectedSelectionDefinition.factors || {}).filter(([,enabled])=>enabled).map(([key])=>key).join("、") || "无" }}</p>
-                  <p><b>因子权重：</b>{{ JSON.stringify(selectedSelectionDefinition.ranking?.weights || {}) }}</p>
-                  <p><b>排除条件：</b>{{ (selectedSelectionDefinition.exclusions || []).join("、") || "未设置" }}</p>
+                  <el-descriptions :column="2" border size="small" class="selection-rule-descriptions">
+                    <el-descriptions-item label="最低成交额">{{ Number(selectedSelectionDefinition.filters?.min_amount ?? 0).toLocaleString() }}</el-descriptions-item>
+                    <el-descriptions-item label="价格区间">{{ selectedSelectionDefinition.filters?.min_price ?? "—" }} ～ {{ selectedSelectionDefinition.filters?.max_price ?? "—" }}</el-descriptions-item>
+                    <el-descriptions-item label="最高溢价率">{{ selectedSelectionDefinition.filters?.max_premium ?? "—" }}%</el-descriptions-item>
+                    <el-descriptions-item label="最少历史天数">{{ selectedSelectionDefinition.filters?.min_history_days ?? "—" }} 天</el-descriptions-item>
+                    <el-descriptions-item label="正股联动">{{ selectedSelectionDefinition.filters?.require_stock_linkage === false ? "不启用" : "启用" }}</el-descriptions-item>
+                    <el-descriptions-item label="计算周期">{{ selectedSelectionDefinition.timeframe || "—" }}</el-descriptions-item>
+                    <el-descriptions-item label="允许市场状态" :span="2">
+                      <el-tag v-for="state in (selectedSelectionDefinition.market_states || [])" :key="state" size="small" effect="plain" class="rule-tag">
+                        {{ ({bull:"上涨",range:"震荡",bear:"下跌",high_risk:"高风险"} as Record<string,string>)[state] || state }}
+                      </el-tag>
+                    </el-descriptions-item>
+                    <el-descriptions-item label="启用因子" :span="2">
+                      <el-tag v-for="rule in selectionRuleDefinitions.filter(item => selectedSelectionDefinition.factors?.[item.key])" :key="rule.key" size="small" type="success" effect="plain" class="rule-tag">{{ rule.label }}</el-tag>
+                    </el-descriptions-item>
+                    <el-descriptions-item label="因子权重" :span="2">
+                      <span v-for="(weight,key) in (selectedSelectionDefinition.ranking?.weights || {})" :key="key" class="weight-item">{{ key }} {{ (Number(weight)*100).toFixed(0) }}%</span>
+                    </el-descriptions-item>
+                    <el-descriptions-item label="硬过滤/排除条件" :span="2">
+                      <el-tag v-for="rule in (selectedSelectionDefinition.exclusions || [])" :key="rule" size="small" type="warning" effect="plain" class="rule-tag">{{ ({stock_rebound_bond_lag:"正股反弹但转债滞涨",stale_quote:"行情过期",insufficient_liquidity:"流动性不足",abnormal_premium:"溢价率异常"} as Record<string,string>)[rule] || rule }}</el-tag>
+                    </el-descriptions-item>
+                  </el-descriptions>
                 </el-collapse-item>
               </el-collapse>
               <div v-if="selectionPool.current" class="selection-pool-summary">
@@ -867,7 +884,7 @@ onMounted(() => { void loadAll(); });
 .selection-weight-total.invalid{color:var(--el-color-danger)}
 .selection-editor-form .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .selection-editor-form .form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
-.reason-tag{margin:2px 4px 2px 0}.selection-result-tabs{margin-top:12px}
+.reason-tag{margin:2px 4px 2px 0}.selection-result-tabs{margin-top:12px}.selection-rule-descriptions{margin-top:10px}.rule-tag{margin:2px 5px 2px 0}.weight-item{display:inline-block;margin:2px 10px 2px 0;color:var(--el-text-color-secondary);font-size:12px}
 .selection-panel{margin:18px 0 24px;padding:16px;border:1px solid var(--el-border-color);border-radius:8px;background:var(--el-bg-color)}
 .selection-panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.selection-panel-head h4{margin:0 0 5px}
 .selection-panel-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
