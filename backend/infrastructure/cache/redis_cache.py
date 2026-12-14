@@ -16,7 +16,7 @@ import secrets as _pysecrets
 import threading
 import time
 
-from stock_analysis.log import get_logger
+from infrastructure.observability.logging import get_logger
 
 # 模块日志器
 log = get_logger("cache")
@@ -56,7 +56,7 @@ def _load_or_create_mac_secret() -> bytes:
     try:
         import base64
         import json
-        from stock_analysis import secrets as _dpapi
+        from infrastructure.security import secrets as _dpapi
 
         if os.path.exists(_MAC_KEY_FILE):
             with open(_MAC_KEY_FILE, encoding="utf-8") as fh:
