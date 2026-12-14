@@ -2,7 +2,7 @@
 """自动模拟操盘手法和独立策略账户API。"""
 from fastapi import APIRouter, Body
 
-from server.responses import err
+from api.responses import err
 from stock_analysis import paper_methods
 from stock_analysis.log import get_logger
 
