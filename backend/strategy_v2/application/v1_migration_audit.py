@@ -227,7 +227,8 @@ def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
     }
 
 
-def audit_v1_strategy_inventory(*, limit: int = 20000,\n                               target_database_path: str | None = None) -> dict[str, Any]:
+def audit_v1_strategy_inventory(*, limit: int = 20000,
+                               target_database_path: str | None = None) -> dict[str, Any]:
     """Return exhaustive source records and a separate V2 destination inventory."""
     conn = store.connect()
     tables = _table_names(conn)
