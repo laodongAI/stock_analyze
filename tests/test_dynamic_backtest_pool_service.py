@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
 
 import pytest
 
@@ -57,9 +56,7 @@ def _service():
     )
     connection.commit()
     repository = SQLiteV1DynamicBacktestPoolRepository(lambda: connection)
-    service = DynamicBacktestPoolService(
-        repository, now=lambda: datetime(2026, 12, 14, 16, 0, 0),
-    )
+    service = DynamicBacktestPoolService(repository)
     return connection, service
 
 
