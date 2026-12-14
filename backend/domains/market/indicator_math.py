@@ -182,12 +182,14 @@ def atr_values(
     previous_close: float | None = None
     for high_raw, low_raw, close_raw in zip(highs, lows, closes, strict=True):
         high, low, close = _number(high_raw), _number(low_raw), _number(close_raw)
-        if high is None or low is None:
-            true_ranges.append(None)
-        elif previous_close is None:
-            true_ranges.append(high - low)
-        else:
-            true_ranges.append(max(high - low, abs(high - previous_close), abs(low - previous_close)))
+        components: list[float] = []
+        if high is not None and low is not None:
+            components.append(high - low)
+        if high is not None and previous_close is not None:
+            components.append(abs(high - previous_close))
+        if low is not None and previous_close is not None:
+            components.append(abs(low - previous_close))
+        true_ranges.append(max(components) if components else None)
         previous_close = close
     return sma_values(true_ranges, period)
 
