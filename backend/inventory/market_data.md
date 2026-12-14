@@ -137,3 +137,22 @@ This is an intermediate boundary: the concrete store module still supplies the
 Repository Protocol. P2-3 will replace that transitional binding with a named
 Infrastructure repository adapter and complete the split of the remaining
 `stock_analysis.store` persistence/cache responsibilities.
+
+## Stock-minute provider orchestration extraction
+
+The stock-minute fallback chain has moved to
+`application/services/stock_market_data.py`. It consumes the shared
+`MarketDataProvider` contract and preserves the production order
+EastMoney → Sina → Tencent. The legacy `stock_analysis.data.fetch_minute`
+entry point lazily constructs this service and remains source-compatible.
+
+The Application use case owns only fallback orchestration. Bar persistence,
+incremental gap handling and TTL behavior are delegated to
+`MarketDataSyncService`; provider wire formats remain in Infrastructure.
+Offline tests cover all three fallback outcomes and verify that later providers
+are called only after preceding providers fail.
+
+The remaining `stock_analysis.data` module still contains legacy AkShare daily
+fetching, local CSV compatibility, stock/index history pagination and wrappers.
+Those paths are not declared migrated until their cache, repository and source
+semantics have been separately audited.
