@@ -1,6 +1,8 @@
 """Durable, separate storage for externally sourced broker order/fill evidence."""
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from contextlib import closing
 import json
 import sqlite3
@@ -17,11 +19,7 @@ class ExternalBrokerEvidenceRepository:
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.database_path, timeout=30)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=30000")
-        db.execute("PRAGMA foreign_keys=ON")
-        return db
+        return connect_sqlite(self.database_path, timeout=30, busy_timeout_ms=30000, foreign_keys=True)
 
     def _initialize(self) -> None:
         with closing(self._connect()) as db:
