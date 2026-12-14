@@ -46,7 +46,8 @@ class BacktestRunner:
             out_of_sample_start: datetime | None = None,
             participation_rate: float = 0.05, slippage_bps: float = 5.0,
             fee_rate: float = 0.0005, run_already_created: bool = False,
-            data_provenance: Mapping | None = None) -> BacktestRunResult:
+            data_provenance: Mapping | None = None,
+            lease_guard: Callable[[], None] | None = None) -> BacktestRunResult:
         if window_type not in {"in_sample", "out_of_sample"}:
             raise ValueError("window_type must be in_sample or out_of_sample")
         if not contexts:
@@ -116,6 +117,8 @@ class BacktestRunner:
             )
         try:
             try:
+                if lease_guard is not None:
+                    lease_guard()
                 account = self.accounts.create_account(account_name, starting_cash)
             except Exception as exc:
                 self.runs.transition(
@@ -132,6 +135,8 @@ class BacktestRunner:
             peak = float(starting_cash)
             max_drawdown = 0.0
             for context in ordered:
+                if lease_guard is not None:
+                    lease_guard()
                 price = context.features.get("bond_price")
                 current_bar_mark: float | None = None
                 latest_context_timestamps[context.symbol] = context.bar_timestamp
@@ -314,6 +319,8 @@ class BacktestRunner:
             if not isinstance(trade_loss_limit, (int, float)) or max_trade_loss > float(trade_loss_limit):
                 blockers.append("MAX_TRADE_LOSS_LIMIT_EXCEEDED")
             status = "passed" if not blockers else "blocked"
+            if lease_guard is not None:
+                lease_guard()
             report = self.reports.save_report({
                 "run_id": run_id, "snapshot_id": snapshot_id, "suite_hash": snapshot["suite_hash"],
                 "status": status, "out_of_sample": window_type == "out_of_sample",
