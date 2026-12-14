@@ -627,13 +627,12 @@ The audit module also exposes a read-only CLI (run with the backend package
 root on `PYTHONPATH`):
 
 ```powershell
-python -m infrastructure.persistence.sqlite.schema_audit E:\\audit\\store.db --backup-to E:\\audit\\store-safe.db --row-counts --output E:\\audit\\store-report.json
-python -m infrastructure.persistence.sqlite.schema_audit E:\\audit\\store-safe.db E:\\audit\\strategy_v2-safe.db --row-counts --output E:\\audit\\comparison.json
+python -m infrastructure.persistence.sqlite.schema_audit E:\audit\store.db --backup-to E:\audit\store-safe.db --row-counts --output E:\audit\store-report.json
+python -m infrastructure.persistence.sqlite.schema_audit E:\audit\strategy_v2.db --backup-to E:\audit\strategy_v2-safe.db --row-counts --output E:\audit\strategy-v2-report.json
+python -m infrastructure.persistence.sqlite.schema_audit E:\audit\store-before.db E:\audit\store-after.db --row-counts --output E:\audit\store-comparison.json
 ```
 
-It accepts one database for a schema snapshot or two for a schema comparison;
-`--row-counts` is opt-in, and the report output is rejected if it resolves to
-either audited database path.
+It accepts one database for a schema snapshot or two versions of the same database for a schema comparison; do not compare V1 `store.db` directly with the separate Strategy V2 database. `--row-counts` is opt-in, and the report output is rejected if it resolves to an audited database path.
 
 
 ### V2 transaction boundary decision
