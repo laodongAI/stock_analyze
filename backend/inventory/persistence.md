@@ -80,11 +80,11 @@ The V2 repositories use a mix of `executescript` and `execute_schema_transaction
 
 ## 4. P2 risks to resolve before unifying persistence
 
-1. **Multiple connection factories:** legacy storage has a central thread-local connection, but V2 repositories independently open SQLite connections and set different timeouts/PRAGMAs.
+1. **Connection lifecycle versus connection policy:** all inspected legacy/V2 SQLite access now uses one shared connection factory, while the legacy store retains its thread-local connection and V2 repositories retain per-operation connections. Do not introduce pooling or shared connections without concurrency and transaction evidence.
 2. **Relative V2 database path:** default path is cwd-dependent, unlike the absolute legacy path.
 3. **Split logical records:** legacy strategy definitions/runs, strategy-set `rs_*` records, V2 immutable assets/suites/runs and V2 paper accounts coexist. They must not be collapsed based on similar names; version binding and ledger semantics differ.
 4. **Migration ownership is distributed:** DDL and additive ALTER statements are executed from repository/module initialization. A migration registry/version table and single migration runner are needed before schema evolution is centralized.
-5. **Read-only direct connections:** V1 preflight opens a direct read-only SQLite connection. It should depend on an explicit read-only database port after persistence extraction.
+5. **Read-only adapter contract:** V1 preflight and point-in-time data adapters use the shared factory with SQLite read-only URI mode and `query_only`; an explicit read-only application port remains a later extraction.
 6. **Mongo/Redis are optional:** preserve current best-effort semantics; neither may become a mandatory dependency for core market, order, ledger or strategy workflows.
 
 ## 5. Required evidence before P2 completion
@@ -100,3 +100,19 @@ The V2 repositories use a mix of `executescript` and `execute_schema_transaction
 ## 6. Read-only runtime audit utility
 
 Use `python scripts/audit_backend_persistence.py` from the repository root to capture the current schema of both configured database files. The script opens source DBs in SQLite read-only/query-only mode and writes only the report JSON under `data_cache/reports/`. Use `--no-row-counts` when a fast schema-only snapshot is preferred. Keep the resulting report with the migration evidence; do not attach a live DB or run migrations as part of this audit.
+
+
+## 7. P2 source extraction: shared SQLite primitives
+
+The following source changes are now committed:
+
+- `backend/infrastructure/persistence/sqlite/connection.py` is the shared connection factory. It centralizes connection creation and optional row factory, timeout, busy timeout, foreign-key and query-only settings. It intentionally does not resolve paths, create directories, select journal mode, initialize schemas, or start transactions.
+- `backend/infrastructure/persistence/sqlite/transactions.py` owns the atomic DDL-script transaction helper. The old `backend/strategy_v2/infrastructure/sqlite_schema.py` path is a compatibility alias.
+- Ten Strategy V2 repositories use the shared factory while preserving their existing connection policy: strategy assets, suites, backtest jobs/runs/reports, paper accounts, review reports/parity, monitor pools and external broker evidence.
+- Six V1 read-only Strategy V2 adapters use the same factory with `mode=ro` and `query_only=ON`: backtest preflight/context, bond features, EastMoney deals, execution constraints and market data.
+- The legacy `stock_analysis.store` thread-local connection now uses the shared factory with its original 30-second timeout, 30-second busy timeout, tuple row behavior and WAL initialization. The trading backup connection also uses the shared factory.
+- A static regression test checks that legacy `stock_analysis` and Strategy V2 infrastructure modules do not open independent SQLite connections directly.
+
+No database file path, schema, transaction boundary, connection lifetime, row shape or trading ledger behavior was intentionally changed by this extraction. The V2 default path remains working-directory-relative and is deliberately not normalized yet because that could select a different existing database when launched from a different directory.
+
+These changes are **source committed but not runtime-verified** until the new SQLite tests, complete pytest suite, Windows startup and copied-database schema/ledger checks run successfully.
