@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from backend.strategy_v2.application.ports.unit_of_work import UnitOfWork
 from application.ports.unit_of_work import ConnectionUnitOfWork
-from infrastructure.persistence.sqlite import SQLiteUnitOfWork, connect_sqlite
+from infrastructure.persistence.sqlite import (
+    SQLiteBorrowedConnectionUnitOfWork,
+    SQLiteUnitOfWork,
+    connect_sqlite,
+)
 
 
 def test_sqlite_unit_of_work_commits_all_writes_on_success(tmp_path):
@@ -76,3 +82,26 @@ def test_sqlite_unit_of_work_exposes_connection_aware_application_contract(tmp_p
     assert isinstance(unit_of_work, ConnectionUnitOfWork)
     with unit_of_work as active:
         assert active.connection.in_transaction is True
+
+
+
+def test_borrowed_connection_unit_of_work_commits_and_rolls_back_without_closing():
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE ledger(value TEXT NOT NULL)")
+    unit_of_work = SQLiteBorrowedConnectionUnitOfWork(lambda: connection)
+    assert isinstance(unit_of_work, ConnectionUnitOfWork)
+
+    with unit_of_work as active:
+        active.connection.execute("INSERT INTO ledger VALUES ('committed')")
+    assert connection.execute("SELECT value FROM ledger").fetchall() == [
+        ("committed",),
+    ]
+
+    with pytest.raises(RuntimeError, match="abort borrowed transaction"):
+        with unit_of_work as active:
+            active.connection.execute("INSERT INTO ledger VALUES ('rolled-back')")
+            raise RuntimeError("abort borrowed transaction")
+    assert connection.execute("SELECT value FROM ledger").fetchall() == [
+        ("committed",),
+    ]
+    connection.close()
