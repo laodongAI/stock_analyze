@@ -725,3 +725,12 @@ old connection and opens the requested file; a previously closed cached
 connection is also detected and reopened. This prevents test/runtime path
 overrides from silently continuing to read or write the previous database.
 Regression coverage exercises path switching and closed-connection recovery.
+
+
+The V1 selection-run repository now executes its multi-table run/item/change
+write through `SQLiteBorrowedConnectionUnitOfWork`: the UoW owns
+`BEGIN IMMEDIATE`/commit/rollback while the V1 thread-local database owner
+retains connection lifecycle. This preserves in-memory connection injection
+for tests and production's shared V1 connection semantics. The existing
+path-owning `SQLiteUnitOfWork` remains available for use cases that should
+open and close a dedicated connection.
