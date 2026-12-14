@@ -14,7 +14,7 @@ TZ = ZoneInfo("Asia/Shanghai")
 AS_OF = datetime(2026, 12, 14, 15, 0, tzinfo=TZ)
 
 
-def make_bars(days=30, forming=False):
+def make_bars(days=31, forming=False):
     result = []
     base = datetime(2026, 11, 2, 9, 35, tzinfo=TZ)
     for day in range(days):
