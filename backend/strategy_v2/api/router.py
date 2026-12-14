@@ -31,6 +31,12 @@ from backend.strategy_v2.application.native_review import (
     V2NativeReviewContextBuilder,
 )
 from backend.strategy_v2.infrastructure.review_report_repository import ReviewReportRepository
+from backend.strategy_v2.infrastructure.review_parity_repository import (
+    ReviewParityError, ReviewParityRepository,
+)
+from backend.strategy_v2.infrastructure.monitor_pool_repository import (
+    MonitorPoolError, MonitorPoolRepository,
+)
 import hashlib
 from datetime import timezone
 
@@ -700,6 +706,65 @@ def get_strategy_review_report(report_id: str) -> dict[str, Any]:
     if report is None:
         raise HTTPException(404, "V2 复盘报告不存在")
     return {"ok": True, "review": report}
+
+
+@bp.get("/review-parity")
+def list_strategy_review_parity_reports(
+    run_id: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    reports = ReviewParityRepository(
+        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+    ).list_reports(run_id=run_id, limit=limit)
+    return {"ok": True, "reports": reports}
+
+
+@bp.get("/review-parity/{parity_report_id}")
+def get_strategy_review_parity_report(parity_report_id: str) -> dict[str, Any]:
+    report = ReviewParityRepository(
+        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+    ).get_report(parity_report_id)
+    if report is None:
+        raise HTTPException(404, "V1/V2 parity 报告不存在")
+    return {"ok": True, "parity": report}
+
+
+@bp.post("/review-parity/{parity_report_id}/assessment")
+def assess_strategy_review_parity(
+    parity_report_id: str, payload: dict[str, Any] = Body(...),
+) -> dict[str, Any]:
+    try:
+        result = ReviewParityRepository(
+            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        ).assess(
+            parity_report_id,
+            reviewer=str(payload.get("reviewer") or ""),
+            explanations=payload.get("explanations") or [],
+            accept=payload.get("accept") is True,
+        )
+        return {"ok": True, "assessment": result}
+    except ReviewParityError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@bp.get("/monitor-pools/{pool_id}/snapshots")
+def list_strategy_monitor_pool_snapshots(
+    pool_id: str, limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    snapshots = MonitorPoolRepository(
+        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+    ).list_snapshots(pool_id, limit)
+    return {"ok": True, "snapshots": snapshots}
+
+
+@bp.get("/monitor-pools/snapshots/{pool_snapshot_id}")
+def get_strategy_monitor_pool_snapshot(pool_snapshot_id: str) -> dict[str, Any]:
+    snapshot = MonitorPoolRepository(
+        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+    ).get_snapshot(pool_snapshot_id)
+    if snapshot is None:
+        raise HTTPException(404, "监控池快照不存在")
+    return {"ok": True, "snapshot": snapshot}
 
 
 @bp.get("/backtests/reports/{report_id}")
