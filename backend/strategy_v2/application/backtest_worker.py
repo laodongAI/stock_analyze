@@ -70,6 +70,12 @@ def process_one_job(
     job_id = job["job_id"]
     run_id = job["run_id"]
     stop_heartbeat = threading.Event()
+    lease_lost = threading.Event()
+
+    def lease_guard() -> None:
+        if lease_lost.is_set():
+            raise BacktestJobConflict("Worker 已失去任务租约，停止回测")
+        repository.assert_lease(job_id, worker_id=worker_id)
 
     def heartbeat_loop() -> None:
         interval = max(2, min(30, lease_seconds // 3))
@@ -79,6 +85,7 @@ def process_one_job(
                     job_id, worker_id=worker_id, lease_seconds=lease_seconds,
                 )
             except BacktestJobConflict:
+                lease_lost.set()
                 LOGGER.exception("Lost lease for job %s", job_id)
                 return
             except Exception:
@@ -102,6 +109,7 @@ def process_one_job(
             strategy_database_path=strategy_database_path,
             market_database_path=market_database_path,
         )
+        lease_guard()
         result = service.run(
             run_id=run_id,
             snapshot_id=payload["snapshot_id"],
@@ -116,6 +124,7 @@ def process_one_job(
             participation_rate=payload.get("participation_rate", 0.05),
             slippage_bps=payload.get("slippage_bps", 5.0),
             fee_rate=payload.get("fee_rate", 0.0005),
+            lease_guard=lease_guard,
         )
         run = result["run"]
         state = "succeeded" if run["status"] == "completed" else run["status"]
