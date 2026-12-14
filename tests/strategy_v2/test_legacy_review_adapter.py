@@ -53,7 +53,9 @@ def test_legacy_review_import_preserves_post_hoc_boundary_and_no_fake_node_attri
     assert "same trading day" in report.metric_definitions[0].observation_window
     assert report.metric_definitions[1].parameters["too_fast"].startswith("no subsequent bar")
     assert report.metric_definitions[2].parameters["multi_cause"] is True
-    assert json.loads(report.metadata_json)["legacy_rules_digest"] is None
+    metadata = json.loads(report.metadata_json)
+    assert metadata["legacy_rules_digest"] is None
+    assert json.loads(metadata["legacy_report_json"])["missed_buys"]["items"][0]["gain"] == 0.012
     raw_missed_buy = json.loads(missed_buy.evidence[0].payload_json)
     assert raw_missed_buy["gain"] == 0.012
     assert missed_buy.evidence[0].payload_hash
