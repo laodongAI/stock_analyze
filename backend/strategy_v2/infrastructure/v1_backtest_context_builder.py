@@ -262,10 +262,29 @@ class V1BacktestContextBuilder:
                 raise V1ContextRiskStateError(
                     f"{bar.timestamp.isoformat()} 风险状态解析结果必须是对象"
                 )
+            normalized_risk_state: dict[str, float] = {}
+            for key, value in risk_state.items():
+                if not isinstance(key, str) or not key.strip():
+                    raise V1ContextRiskStateError(
+                        f"{bar.timestamp.isoformat()} 风险状态字段名必须是非空字符串"
+                    )
+                if (
+                    not isinstance(value, (int, float))
+                    or isinstance(value, bool)
+                ):
+                    raise V1ContextRiskStateError(
+                        f"{bar.timestamp.isoformat()} 风险状态字段 {key} 必须是数值"
+                    )
+                numeric_value = float(value)
+                if not __import__("math").isfinite(numeric_value):
+                    raise V1ContextRiskStateError(
+                        f"{bar.timestamp.isoformat()} 风险状态字段 {key} 必须是有限数值"
+                    )
+                normalized_risk_state[key] = numeric_value
             contexts.append(DecisionContext(
                 run_id=run_id, snapshot_id=snapshot_id, symbol=str(bond_code),
                 timeframe=timeframe, as_of=bar.timestamp, bar_timestamp=bar.timestamp,
-                closed_bar=True, features=features, risk_state=dict(risk_state),
+                closed_bar=True, features=features, risk_state=normalized_risk_state,
                 execution_mode="backtest",
             ))
             feature_revisions.add(str(meta["source_revision"]))
