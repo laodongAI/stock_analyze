@@ -154,3 +154,7 @@ def test_strategy_set_store_versions_and_builtin_presets_are_manifested_or_alias
     assert builtin["targets"]["alias_of"]["source_family"] == "strategy_set_store"
     assert saved["targets"]["suite_id"] == builtin["targets"]["suite_id"]
     assert result["execution_status"] == "blocked_until_native_evaluator"
+    conn = getattr(store._local, "conn", None)
+    if conn is not None:
+        conn.close()
+        delattr(store._local, "conn")
