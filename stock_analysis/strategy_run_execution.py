@@ -41,19 +41,11 @@ def _json(value: Any) -> str:
 
 
 def ensure_schema() -> None:
+    # The ledger repository is the sole owner of order/fill/account/event DDL
+    # and its forward-only migrations. Execution only requests initialization.
     strategy_run_ledger.ensure_schema()
     from . import strategy_run_signals
     strategy_run_signals.ensure_schema()
-    with store.connect() as conn:
-        cols = {row[1] for row in conn.execute(
-            "PRAGMA table_info(strategy_run_ledger_order)").fetchall()}
-        if "signal_id" not in cols:
-            conn.execute("ALTER TABLE strategy_run_ledger_order ADD COLUMN signal_id TEXT")
-        conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_run_order_signal
-                        ON strategy_run_ledger_order(run_id,signal_id)
-                        WHERE signal_id IS NOT NULL""")
-        conn.execute("""CREATE INDEX IF NOT EXISTS idx_run_order_queue
-                        ON strategy_run_ledger_order(run_id,status,side,signal_at)""")
 
 
 def audit_run_execution_state(run_id: str) -> dict[str, Any]:
