@@ -583,3 +583,9 @@ This section records source changes and test definitions only. No tests in this 
 
 ### Execution boundary
 - Commits in this section are source changes/test definitions only. No pytest execution, local Windows spawn test, historical database migration, or real persisted run review was performed here. Do not mark any of these checks ACCEPTED.
+
+
+### CI follow-up after the latest source changes
+- Push run #3176 (`49241474703`) for matrix commit `65d253d29f1df1bc2b081f9c75d0d60c979022ce` failed before execution. Backend and frontend jobs both returned `runner_id=0`, empty runner name, and `steps=[]`; no pytest/typecheck/build command ran.
+- Runs #3175 (`49241435116`), #3174 (`49241402712`), #3173 (`49241384909`) and #3172 (`49241369160`) for the preceding commits also failed. No code-test pass is inferred from these failures.
+- M-14 remains BLOCKED; every test added or changed in this continuation remains TEST_DEFINED_NOT_RUN.
