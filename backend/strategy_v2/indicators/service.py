@@ -236,7 +236,13 @@ class IndicatorService:
             ]
             for pos in range(self.relative_period, len(matched)):
                 index, bond_end, stock_end = matched[pos]
-                _, bond_start, stock_start = matched[pos - self.relative_period]
+                start_index, bond_start, stock_start = matched[pos - self.relative_period]
+                # A relative-period comparison is defined in bond-bar intervals,
+                # not merely in the count of surviving stock matches. If an
+                # intermediate stock Bar is absent, do not stretch the return
+                # window silently; leave this feature invalid for that endpoint.
+                if index - start_index != self.relative_period:
+                    continue
                 if bond_start.close > 0 and stock_start.close > 0:
                     relative_values[index] = (
                         (bond_end.close / bond_start.close - 1.0)
