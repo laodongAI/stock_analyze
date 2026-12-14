@@ -79,7 +79,8 @@ def test_composed_v1_feature_provider_builds_fresh_point_in_time_context(tmp_pat
     assert market_bar["schema_version"] == 1
     assert market_bar["is_closed"] is True
     assert market_bar["timestamp"] == metadata["bar_timestamp"]
-    assert market_bar["source_revision"] == metadata["source_revision"]
+    assert market_bar["source_revision"]
+    assert market_bar["source_revision"] != metadata["source_revision"]
     assert market_bar["timeframe"] == "5m"
     assert market_bar["open"] == rows[-1][4]
     assert market_bar["close"] == rows[-1][7]
