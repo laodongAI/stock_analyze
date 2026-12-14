@@ -384,3 +384,7 @@ def test_multiprocess_cancel_expire_race_releases_reservation_once(tmp_path, mon
         ).fetchone()[0]
         assert json.loads(payload)["released_cash"] == 10000.0
     assert sum(1 for action, applied, _ in outcomes if action in ("cancel", "expire") and applied) >= 1
+    assert all(action in {"cancel", "expire"} for action, _, _ in outcomes), outcomes
+    with store.connect() as db:
+        report = audit_run(db, "race-run")
+    assert report["ready"] is True, report["blockers"]
