@@ -10,11 +10,13 @@ ROUTER_MODULES = [
     "strategy_sets", "strength_scan", "trade",
 ]
 
+
 def test_legacy_router_imports_reexport_the_canonical_api_routers():
     for name in ROUTER_MODULES:
         canonical = import_module(f"api.v1.routers.{name}")
         compatibility = import_module(f"server.routers.{name}")
         assert compatibility is canonical, name
+
 
 def test_legacy_auth_import_reexports_the_canonical_auth_adapter():
     canonical = import_module("api.auth.auth")
@@ -24,10 +26,12 @@ def test_legacy_auth_import_reexports_the_canonical_auth_adapter():
     assert compatibility.set_auth_cookie is canonical.set_auth_cookie
     assert compatibility._auth_token == canonical._auth_token
 
+
 def test_strategy_v2_legacy_router_import_reexports_canonical_api_router():
     canonical = import_module("api.v1.routers.strategy_v2")
     compatibility = import_module("backend.strategy_v2.api.router")
     assert compatibility is canonical
+
 
 def test_legacy_response_helper_reexports_canonical_api_response():
     canonical = import_module("api.responses")
@@ -35,12 +39,14 @@ def test_legacy_response_helper_reexports_canonical_api_response():
     assert compatibility is canonical
     assert compatibility.err is canonical.err
 
+
 def test_legacy_request_helpers_reexport_canonical_v1_helpers():
     canonical = import_module("api.v1.helpers")
     compatibility = import_module("server.helpers")
     assert compatibility is canonical
     assert compatibility.code_error is canonical.code_error
     assert compatibility._CODE_RE is canonical._CODE_RE
+
 
 def test_auth_secret_default_path_remains_at_repository_root():
     canonical = import_module("api.auth.auth")
