@@ -180,6 +180,21 @@ class ExternalBrokerEvidenceRepository:
             db.commit()
         return {"inserted": inserted, "replayed": replayed}
 
+    def list_account_fills(
+        self, *, source: str, external_account_id: str, run_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = ["source=?", "external_account_id=?"]
+        params: list[Any] = [source, external_account_id]
+        if run_id is not None:
+            clauses.append("run_id=?")
+            params.append(run_id)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM external_broker_fills WHERE " + " AND ".join(clauses)
+                + " ORDER BY timestamp,fill_id", params,
+            ).fetchall()
+        return self._decode_fill_rows(rows)
+
     def list_fills(self, *, run_id: str, source: str | None = None) -> list[dict[str, Any]]:
         clauses = ["run_id=?"]
         params: list[Any] = [run_id]
@@ -191,6 +206,10 @@ class ExternalBrokerEvidenceRepository:
                 "SELECT * FROM external_broker_fills WHERE " + " AND ".join(clauses)
                 + " ORDER BY timestamp,fill_id", params,
             ).fetchall()
+        return self._decode_fill_rows(rows)
+
+    @staticmethod
+    def _decode_fill_rows(rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
         result = []
         for row in rows:
             item = dict(row)
