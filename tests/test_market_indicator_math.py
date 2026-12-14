@@ -74,6 +74,9 @@ def test_shared_kdj_rsi_and_atr_match_pandas_formulas():
     close = pd.Series(100 + np.cumsum(np.sin(np.arange(100) / 5)), index=index)
     high = close + 1.5 + (np.arange(100) % 4) * 0.1
     low = close - 1.2 - (np.arange(100) % 3) * 0.1
+    high.iloc[10] = np.nan
+    low.iloc[20] = np.nan
+    close.iloc[30] = np.nan
 
     k, d, j = kdj_values(high.tolist(), low.tolist(), close.tolist(), 9)
     low_n = low.rolling(9, min_periods=1).min()
