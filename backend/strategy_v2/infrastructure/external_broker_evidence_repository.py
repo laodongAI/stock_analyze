@@ -68,6 +68,18 @@ class ExternalBrokerEvidenceRepository:
                 );
                 CREATE INDEX IF NOT EXISTS idx_external_fills_run
                     ON external_broker_fills(run_id, external_account_id, timestamp, fill_id);
+                CREATE TRIGGER IF NOT EXISTS external_broker_order_mappings_no_update
+                    BEFORE UPDATE ON external_broker_order_mappings
+                    BEGIN SELECT RAISE(ABORT,'external broker order mappings are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS external_broker_order_mappings_no_delete
+                    BEFORE DELETE ON external_broker_order_mappings
+                    BEGIN SELECT RAISE(ABORT,'external broker order mappings are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS external_broker_fills_no_update
+                    BEFORE UPDATE ON external_broker_fills
+                    BEGIN SELECT RAISE(ABORT,'external broker fill evidence is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS external_broker_fills_no_delete
+                    BEFORE DELETE ON external_broker_fills
+                    BEGIN SELECT RAISE(ABORT,'external broker fill evidence is immutable'); END;
             """)
             db.commit()
 
