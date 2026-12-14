@@ -25,7 +25,10 @@ BUILDER_IDS = {
 }
 
 
-undefined
+from backend.strategy_v2.infrastructure.v1_migration_repository import (
+    ResearchDefinitionRepository,
+    StrategyLabMigrationError,
+)
 
 def _builder_hash(strategy_id: str, expected_builder_id: str | None) -> str | None:
     if not expected_builder_id:
