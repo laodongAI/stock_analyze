@@ -67,6 +67,8 @@ from infrastructure.persistence.repositories.v1_bond_queries import (
 from infrastructure.persistence.repositories.v1_store_status import (
     SQLiteV1StoreStatusRepository,
 )
+from domains.market import trading_calendar as _trading_calendar
+from infrastructure.market_data.providers.akshare_calendar import AkShareTradingCalendarProvider
 
 # Preserve legacy module attributes while the implementations live in Infrastructure.
 _cache = _local_ttl._cache
@@ -165,19 +167,19 @@ def checkpoint():
 
 
 # ---------------- 交易日历（审计 B7） ----------------
-# is_trading_time 原先只判周末：法定节假日会把实盘闸门误放开。
-# 日历从交易所交易日历接口拉一次（进程内缓存，失败自动退化为仅周末判断）。
+# Keep legacy state names for tests and integrations that inject calendar fixtures.
 _calendar_loaded = False
-_calendar_holidays: set[str] = set()   # 工作日中的休市日（ISO 日期串）
+_calendar_holidays: set[str] = set()
 _calendar_lock = threading.Lock()
+_calendar_provider = AkShareTradingCalendarProvider()
+
+
+def _exchange_local_datetime(now: datetime | None = None) -> datetime:
+    return _trading_calendar.exchange_local_datetime(now)
 
 
 def refresh_trading_calendar() -> bool:
-    """加载交易日历到进程内（幂等，已在加载直接返回 True）。
-
-    成功返回 True；接口失败/超时返回 False，闸门退化为「仅周末」判断
-    （与旧行为一致，不会比修复前更差）。
-    """
+    """加载交易日历到进程内；外部接口失败时保持周末降级策略。"""
     global _calendar_loaded, _calendar_holidays
     if _calendar_loaded:
         return True
@@ -185,40 +187,41 @@ def refresh_trading_calendar() -> bool:
         if _calendar_loaded:
             return True
         try:
-            import akshare as ak
-            # akshare 1.20.44 起 tool_trade_date_hist_sina 更名 calendar_trade_date_hist_sina
-            calendar_hist = (getattr(ak, "calendar_trade_date_hist_sina", None)
-                             or getattr(ak, "tool_trade_date_hist_sina"))
-            df = calendar_hist()
-            trade_days = {str(d) for d in df["trade_date"]}
-            # 全部工作日 - 交易日 = 节假日调休休市日（含 2024 前后一年，覆盖今天±1年）
-            holidays = set()
-            d = date(2024, 1, 1)
-            end = date.today() + timedelta(days=400)
-            while d <= end:
-                if d.weekday() < 5 and d.isoformat() not in trade_days:
-                    holidays.add(d.isoformat())
-                d += timedelta(days=1)
-            _calendar_holidays = holidays
+            trade_days = _calendar_provider.fetch_trade_dates()
+            _calendar_holidays = _trading_calendar.build_holiday_dates(trade_days)
             _calendar_loaded = True
-            log.info("交易日历已加载：休市工作日 %d 个", len(holidays))
+            log.info("交易日历已加载：休市工作日 %d 个", len(_calendar_holidays))
             return True
         except Exception as exc:
-            log.warning("交易日历加载失败，节假日暂时退化为按周末判断：%s", exc)
+            log.warning(
+                "交易日历加载失败，节假日暂时退化为按周末判断：%s", exc,
+            )
             return False
 
 
 def is_trading_day(d: date) -> bool:
-    """某日是否交易日：有日历按日历（周末+节假日），无日历按周末。"""
-    if d.weekday() >= 5:
-        return False
-    if _calendar_loaded and d.isoformat() in _calendar_holidays:
-        return False
-    return True
+    return _trading_calendar.is_trading_day(
+        d, _calendar_loaded, _calendar_holidays,
+    )
+
+
+def is_trading_time(now: datetime | None = None) -> bool:
+    return _trading_calendar.is_trading_time(
+        now, _calendar_loaded, _calendar_holidays,
+    )
+
+
+def in_opening_window(now: datetime | None = None) -> bool:
+    return _trading_calendar.in_opening_window(now)
+
+
+def last_trading_day(now: datetime | None = None) -> date:
+    return _trading_calendar.last_trading_day(
+        now, _calendar_loaded, _calendar_holidays,
+    )
 
 
 def is_calendar_loaded() -> bool:
-    """交易日历是否已加载成功（供 /health 展示降级状态）。"""
     return _calendar_loaded
 
 
