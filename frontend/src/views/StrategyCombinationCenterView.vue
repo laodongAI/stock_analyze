@@ -368,6 +368,12 @@ async function reviewSelectionPool(runId?: string) {
 function marketStateLabel(state: string) {
   return ({ bull: "上涨", range: "震荡", bear: "下跌", high_risk: "高风险" } as Record<string, string>)[state] || state;
 }
+function selectionWeightLabel(key: string) {
+  return ({
+    amount: "流动性", relative_strength: "相对强度", support: "支撑质量",
+    momentum: "动量", volume: "量能", prior_2day: "前两日量价", structure: "波段结构",
+  } as Record<string, string>)[key] || key;
+}
 function exclusionRuleLabel(rule: string) {
   return ({
     stock_rebound_bond_lag: "正股反弹但转债滞涨",
@@ -618,7 +624,7 @@ onMounted(() => { void loadAll(); });
                       <el-tag v-for="rule in selectionRuleDefinitions.filter(item => selectedSelectionDefinition.factors?.[item.key])" :key="rule.key" size="small" type="success" effect="plain" class="rule-tag">{{ rule.label }}</el-tag>
                     </el-descriptions-item>
                     <el-descriptions-item label="因子权重" :span="2">
-                      <span v-for="(weight,key) in (selectedSelectionDefinition.ranking?.weights || {})" :key="key" class="weight-item">{{ key }} {{ (Number(weight)*100).toFixed(0) }}%</span>
+                      <span v-for="(weight,key) in (selectedSelectionDefinition.ranking?.weights || {})" :key="key" class="weight-item">{{ selectionWeightLabel(String(key)) }} {{ (Number(weight)*100).toFixed(0) }}%</span>
                     </el-descriptions-item>
                     <el-descriptions-item label="硬过滤/排除条件" :span="2">
                       <el-tag v-for="rule in (selectedSelectionDefinition.exclusions || [])" :key="rule" size="small" type="warning" effect="plain" class="rule-tag">{{ exclusionRuleLabel(rule) }}</el-tag>
