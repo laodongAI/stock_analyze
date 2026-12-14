@@ -1,8 +1,6 @@
 """Immutable archive and reference migration for V1 strategy-set ledgers and selection snapshots."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite
-
 import hashlib
 import json
 from contextlib import closing
@@ -22,127 +20,7 @@ HISTORY_TABLES = (
 )
 
 
-class HistoricalMigrationError(RuntimeError):
-    pass
-
-
-class HistoricalArchiveRepository:
-    """Append-only raw history archive plus explicit version and ledger edges."""
-
-    def __init__(self, database_path: str):
-        self.database_path = database_path
-        with closing(connect_sqlite(database_path, row_factory=None)) as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS v1_history_records(
-                    source_table TEXT NOT NULL,
-                    source_key TEXT NOT NULL,
-                    source_digest TEXT NOT NULL,
-                    payload_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY(source_table,source_key)
-                );
-                CREATE TABLE IF NOT EXISTS v1_history_links(
-                    source_table TEXT NOT NULL,
-                    source_key TEXT NOT NULL,
-                    link_role TEXT NOT NULL,
-                    source_strategy_id TEXT,
-                    source_version INTEGER,
-                    source_family TEXT,
-                    source_digest TEXT,
-                    target_suite_id TEXT,
-                    target_suite_version INTEGER,
-                    target_assets_json TEXT NOT NULL DEFAULT '{}',
-                    status TEXT NOT NULL,
-                    reason TEXT NOT NULL DEFAULT '',
-                    PRIMARY KEY(source_table,source_key,link_role)
-                );
-                CREATE TABLE IF NOT EXISTS v1_history_edges(
-                    source_table TEXT NOT NULL,
-                    source_key TEXT NOT NULL,
-                    target_table TEXT NOT NULL,
-                    target_key TEXT NOT NULL,
-                    relation_type TEXT NOT NULL,
-                    PRIMARY KEY(source_table,source_key,target_table,target_key,relation_type)
-                );
-                CREATE TRIGGER IF NOT EXISTS v1_history_records_no_update
-                    BEFORE UPDATE ON v1_history_records
-                    BEGIN SELECT RAISE(ABORT,'V1 history archive is immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS v1_history_records_no_delete
-                    BEFORE DELETE ON v1_history_records
-                    BEGIN SELECT RAISE(ABORT,'V1 history archive is immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS v1_history_links_no_update
-                    BEFORE UPDATE ON v1_history_links
-                    BEGIN SELECT RAISE(ABORT,'V1 history links are immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS v1_history_links_no_delete
-                    BEFORE DELETE ON v1_history_links
-                    BEGIN SELECT RAISE(ABORT,'V1 history links are immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS v1_history_edges_no_update
-                    BEFORE UPDATE ON v1_history_edges
-                    BEGIN SELECT RAISE(ABORT,'V1 history edges are immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS v1_history_edges_no_delete
-                    BEFORE DELETE ON v1_history_edges
-                    BEGIN SELECT RAISE(ABORT,'V1 history edges are immutable'); END;
-            """)
-            columns = {str(row[1]) for row in db.execute("PRAGMA table_info(v1_history_links)")}
-            if "source_family" not in columns:
-                db.execute("ALTER TABLE v1_history_links ADD COLUMN source_family TEXT")
-            if "source_digest" not in columns:
-                db.execute("ALTER TABLE v1_history_links ADD COLUMN source_digest TEXT")
-            db.commit()
-
-    def put_record(self, table: str, key: str, payload: dict[str, Any], digest: str) -> None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            db.execute("BEGIN IMMEDIATE")
-            current = db.execute(
-                "SELECT source_digest,payload_json FROM v1_history_records WHERE source_table=? AND source_key=?",
-                (table, key),
-            ).fetchone()
-            payload_json = canonical_json(payload)
-            if current and (current[0] != digest or current[1] != payload_json):
-                raise HistoricalMigrationError(f"immutable history conflict: {table}:{key}")
-            if current is None:
-                db.execute(
-                    "INSERT INTO v1_history_records(source_table,source_key,source_digest,payload_json) VALUES(?,?,?,?)",
-                    (table, key, digest, payload_json),
-                )
-            db.commit()
-
-    def put_link(self, table: str, key: str, role: str, strategy_id: str | None,
-                 version: int | None, targets: dict[str, Any] | None,
-                 status: str, reason: str = "", source_family: str | None = None,
-                 source_digest: str | None = None) -> None:
-        targets = targets or {}
-        values = (
-            table, key, role, strategy_id, version, source_family, source_digest,
-            targets.get("suite_id"), targets.get("suite_version"),
-            canonical_json(targets.get("assets", {})), status, reason,
-        )
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            db.execute("BEGIN IMMEDIATE")
-            current = db.execute("""SELECT source_strategy_id,source_version,source_family,source_digest,
-                target_suite_id,target_suite_version,target_assets_json,status,reason
-                FROM v1_history_links WHERE source_table=? AND source_key=? AND link_role=?""",
-                (table, key, role)).fetchone()
-            expected = values[3:]
-            if current and tuple(current) != expected:
-                raise HistoricalMigrationError(f"immutable history link conflict: {table}:{key}:{role}")
-            if current is None:
-                db.execute("""INSERT INTO v1_history_links(
-                    source_table,source_key,link_role,source_strategy_id,source_version,
-                    source_family,source_digest,target_suite_id,target_suite_version,
-                    target_assets_json,status,reason
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", values)
-            db.commit()
-
-    def put_edge(self, source_table: str, source_key: str, target_table: str,
-                 target_key: str, relation_type: str) -> None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            db.execute("""INSERT OR IGNORE INTO v1_history_edges(
-                source_table,source_key,target_table,target_key,relation_type
-            ) VALUES(?,?,?,?,?)""",
-            (source_table, source_key, target_table, target_key, relation_type))
-            db.commit()
-
+undefined
 
 def _rows(conn, table: str) -> tuple[list[str], list[dict[str, Any]], list[str]]:
     info = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
