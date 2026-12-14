@@ -28,7 +28,7 @@ import re
 import pandas as pd
 
 from stock_analysis.log import get_logger
-from stock_analysis.source_guard import NORMAL, SINA, after_request, before_request
+from infrastructure.market_data.source_guard import NORMAL, SINA, after_request, before_request
 
 log = get_logger("sina")
 
