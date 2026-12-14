@@ -64,6 +64,9 @@ from infrastructure.persistence.repositories.v1_backtest_pools import (
 from infrastructure.persistence.repositories.v1_bond_queries import (
     SQLiteV1BondQueryRepository,
 )
+from infrastructure.persistence.repositories.v1_store_status import (
+    SQLiteV1StoreStatusRepository,
+)
 
 # Preserve legacy module attributes while the implementations live in Infrastructure.
 _cache = _local_ttl._cache
@@ -430,19 +433,7 @@ def status() -> dict:
     now = time.time()
     if _status_cache and now - _status_cache[0] < 30:
         return _status_cache[1]
-    c = _conn()
-
-    def q(sql):
-        return c.execute(sql).fetchone()[0]
-
-    out = {"bonds": q("SELECT COUNT(*) FROM universe"),
-           "mapped": q("SELECT COUNT(*) FROM universe WHERE stock_code IS NOT NULL AND stock_code!=''"),
-           "industries": q("SELECT COUNT(*) FROM universe WHERE industry IS NOT NULL AND industry!=''"),
-           "sectors": q("SELECT COUNT(DISTINCT code) FROM daily_bar WHERE asset='sector'"),
-           "daily_bars": q("SELECT COUNT(*) FROM daily_bar"),
-           "minute_bars": q("SELECT COUNT(*) FROM minute_bar"),
-           "db_mb": round(os.path.getsize(DB_PATH) / 1e6, 1) if os.path.exists(DB_PATH) else 0,
-           **tick_status()}
+    out = _get_store_status_repository().status()
     _status_cache = (now, out)
     return out
 
@@ -450,6 +441,20 @@ def status() -> dict:
 # ---------------- 全市场行情 tick（10 秒同步追加，用户 2026-11-17） ----------------
 # 保留期下限：更早的数据允许清理（保证「最少保留 100 天」），调大可永久保留
 TICK_RETAIN_DAYS = 100
+
+
+_store_status_repository: SQLiteV1StoreStatusRepository | None = None
+
+
+def _get_store_status_repository() -> SQLiteV1StoreStatusRepository:
+    global _store_status_repository
+    if _store_status_repository is None:
+        _store_status_repository = SQLiteV1StoreStatusRepository(
+            connection_factory=lambda: _conn(),
+            database_path=DB_PATH,
+            tick_retain_days=TICK_RETAIN_DAYS,
+        )
+    return _store_status_repository
 
 
 _market_tick_repository: SQLiteV1MarketTickRepository | None = None
@@ -537,12 +542,8 @@ def market_tick_health() -> dict:
 
 
 def tick_status() -> dict:
-    """tick 同步状态（/api/overview 的 store 字段展示；读 sync_state 单行，不打大表）。"""
-    st = load_sync_state("market_tick") or {}
-    return {"tick_last_ts": st.get("last_ts"),
-            "tick_last_rows": st.get("last_rows", 0),
-            "tick_total_rows": st.get("total_rows", 0),
-            "tick_retain_days": TICK_RETAIN_DAYS}
+    """兼容入口：读取 tick 同步状态。"""
+    return _get_store_status_repository().tick_status()
 
 
 
