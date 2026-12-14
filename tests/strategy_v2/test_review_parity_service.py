@@ -57,6 +57,19 @@ def _rehash(record):
     ).encode("utf-8")).hexdigest()
 
 
+def _v2_trade_reconstruction():
+    return {
+        "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+        "market_bars_complete": True, "market_bar_count": 1,
+        "closed_trade_lots": [{
+            "trade_id": "v2-trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "code": "123001", "quantity": 10, "pnl": 12.5,
+        }],
+        "open_lots": [],
+        "summary": {"closed_quantity": 10, "open_quantity": 0},
+    }
+
+
 def test_parity_service_replays_pinned_v1_on_persisted_v2_market_frames(
     tmp_path, monkeypatch,
 ):
@@ -107,12 +120,19 @@ def test_parity_service_replays_pinned_v1_on_persisted_v2_market_frames(
         run={"run_id": "run-1", "snapshot_id": "snapshot-1", "status": "completed",
              "request": {"timeframe": "5m", "context_count": 1}},
         evidence_records=_evidence(),
+        v2_trade_reconstruction=_v2_trade_reconstruction(),
         v1_strategy_id="legacy-v1", v1_strategy_version=3,
         repository=repository,
     )
     assert result["report"]["same_input"] is True
     assert result["report"]["execution"]["source_run_id"] == "run-1"
     assert result["report"]["execution"]["v1_baseline"]["version"] == 3
+    native = result["report"]["execution"]["v2_native_trade_reconstruction"]
+    assert native["run_id"] == "run-1"
+    assert native["snapshot_id"] == "snapshot-1"
+    assert native["closed_trade_count"] == 1
+    assert native["net_realized_pnl"] == 12.5
+    assert native["market_bars_complete"] is True
     assert calls["kwargs"]["versions"] == {"legacy-v1": 3}
     frame = calls["data"]["123001"].frame
     assert str(frame["dt"].iloc[0]) == "2026-04-01 10:00:00"
@@ -170,3 +190,16 @@ def test_parity_frame_rejects_non_finite_or_invalid_ohlcv():
     evidence[0]["payload"]["market_bar"]["ohlcv"]["high"] = float("nan")
     with __import__("pytest").raises(ReviewParityUnavailable, match="payload_hash"):
         _frame_from_evidence(evidence)
+
+
+def test_parity_service_rejects_v2_trade_reconstruction_from_another_snapshot(tmp_path):
+    reconstruction = _v2_trade_reconstruction()
+    reconstruction["snapshot_id"] = "other-snapshot"
+    repository = ReviewParityRepository(str(tmp_path / "parity-mismatch.db"))
+    with __import__("pytest").raises(ReviewParityUnavailable, match="run/snapshot/5m"):
+        service_module.ReviewParityService().run_for_backtest(
+            run={"run_id": "run-1", "snapshot_id": "snapshot-1", "status": "completed",
+                 "request": {"timeframe": "5m", "context_count": 1}},
+            evidence_records=_evidence(), v2_trade_reconstruction=reconstruction,
+            v1_strategy_id="legacy-v1", v1_strategy_version=1, repository=repository,
+        )
