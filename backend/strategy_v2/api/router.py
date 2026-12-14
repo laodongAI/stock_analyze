@@ -1602,7 +1602,7 @@ def get_external_broker_run_reconciliation(
             for lot in result.get("closed_trade_lots", []):
                 entry_order = fill_orders.get(str(lot.get("entry_fill_id")), str(lot.get("entry_fill_id")))
                 exit_order = fill_orders.get(str(lot.get("exit_fill_id")), str(lot.get("exit_fill_id")))
-                key = f"{lot.get('symbol')}|{entry_order}|{exit_order}"
+                key = f"{lot.get('symbol') or lot.get('code')}|{entry_order}|{exit_order}"
                 group = groups.setdefault(key, {"symbol": lot.get("symbol"),
                     "entry_v2_order_id": entry_order, "exit_v2_order_id": exit_order,
                     "quantity": 0, "pnl": 0.0, "entry_fee": 0.0, "exit_fee": 0.0})
