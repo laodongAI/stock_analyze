@@ -56,6 +56,11 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
     evidence = _evidence()
     trades = {
         "run_id": "run-1", "snapshot_id": "snapshot-1",
+        "summary": {"closed_trade_count": 1, "open_lot_count": 1, "realized_pnl": -120.0},
+        "open_lots": [{
+            "symbol": "123001", "entry_fill_id": "entry-open",
+            "remaining_quantity": 20, "holding_minutes_as_of": 15,
+        }],
         "closed_trade_lots": [{
             "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
             "code": "123001", "pnl": -120.0, "ret": -0.012,
@@ -97,6 +102,10 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
     assert '"monitor_pool_transition_count":1' in report.metadata_json
     assert '"mfe_mae_available":true' in report.metadata_json
     assert '"mfe_mae_covered_trade_count":1' in report.metadata_json
+    assert '"evidence_id":"evidence-1"' in report.metadata_json
+    assert '"trade_id":"trade-1"' in report.metadata_json
+    assert '"entry_fill_id":"entry-open"' in report.metadata_json
+    assert '"open_lot_count":1' in report.metadata_json
     assert all(item.attributed is False for item in report.findings)
 
 
