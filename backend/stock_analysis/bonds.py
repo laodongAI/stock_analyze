@@ -26,6 +26,8 @@ from application.services.stock_industry_sync import StockIndustrySyncService
 from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
 from infrastructure.market_data.http_client import http_get_json
 from infrastructure.market_data.providers.eastmoney_stock_industry import EastMoneyStockIndustryProvider
+from infrastructure.market_data.cache.json_board_map import JsonBoardMapCache
+from infrastructure.market_data.providers.eastmoney_board_map import EastMoneyBoardMapProvider
 from infrastructure.market_data.providers.eastmoney_bond_profiles import EastMoneyBondProfileProvider
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
@@ -36,7 +38,6 @@ _tencent = get_market_data_provider("tencent")
 log = get_logger("bonds")
 
 _MAP_FILE = os.path.join(CACHE_DIR, "bond_stock_map.json")
-_BOARD_FILE = os.path.join(CACHE_DIR, "board_names.json")
 _spot_history = deque(maxlen=60)  # (timestamp, {code: price})，用于算涨速
 
 # 列表类 TTL（审计 B5）：比价表顺序抓 7 页，P99 可达 20~30s。TTL 必须大于抓取耗时，
@@ -470,60 +471,25 @@ def fetch_stock_industry(stock_code: str) -> str:
     return _get_stock_industry_sync_service().fetch_one(stock_code)
 
 
+_board_map_provider: EastMoneyBoardMapProvider | None = None
+
+
+def _get_board_map_provider() -> EastMoneyBoardMapProvider:
+    global _board_map_provider
+    if _board_map_provider is None:
+        _board_map_provider = EastMoneyBoardMapProvider(
+            cache=JsonBoardMapCache(CACHE_DIR),
+            fetch_json=em_get_json,
+            hosts=EM_LIST_HOSTS,
+            ut_list=UT_LIST,
+            logger=log,
+        )
+    return _board_map_provider
+
+
 def _board_map() -> dict:
-    """东财行业板块 名称->代码。分页直连（akshare接口受clist分页上限与镜像失效影响），每日缓存。
-
-    失败降级（性能优化 2026-11-16）：刷新失败时回退陈旧磁盘缓存（板块映射
-    日级几乎不变）。旧实现日期不匹配即重抓且失败不落盘——网络劣化期实测
-    3 页 × 10.8s = 32s/请求，且每个 quad 请求重复付（cProfile 定位）。
-    """
-    stale = None
-    if os.path.exists(_BOARD_FILE):
-        try:
-            with open(_BOARD_FILE, encoding="utf-8") as f:
-                payload = json.load(f)
-            if payload.get("date") == datetime.now().strftime("%Y-%m-%d") and "codes" in payload:
-                return payload["codes"]
-            stale = payload.get("codes")
-        except Exception:
-            pass
-    # 进程内失败冷却：刷新失败后 5 分钟内直接用陈旧缓存，不再重试网络
-    # （劣化网络下每次重试 3 页 × 多镜像 ≈ 8s+/请求）
-    import time as _time
-    global _board_fail_until
-    now_mono = _time.monotonic()
-    if stale and now_mono < _board_fail_until:
-        return stale
-    rows = []
-    try:
-        for pn in range(1, 8):
-            params = {"pn": str(pn), "pz": "100", "po": "1", "np": "1",
-                      "ut": UT_LIST, "fltt": "2", "invt": "2",
-                      "fid": "f3", "fs": "m:90 t:2 f:!50", "fields": "f12,f14"}
-            # 有陈旧兜底时用短超时（4s）：宁可快点回退也不拖住 quad 请求
-            j = em_get_json("/api/qt/clist/get", params, hosts=EM_LIST_HOSTS,
-                            timeout=4.0 if stale else 15.0)
-            diff = (j.get("data") or {}).get("diff") or []
-            if not diff:
-                break
-            rows.extend(diff)
-    except Exception as exc:
-        if stale:
-            _board_fail_until = now_mono + 300.0
-            log.warning("板块映射刷新失败，回退磁盘缓存（%d 个）并冷却 300s：%s",
-                        len(stale), exc)
-            return stale
-        raise
-    if not rows and stale:      # 接口返回空也回退，不写空表
-        return stale
-    codes = {r["f14"]: r["f12"] for r in rows}
-    with open(_BOARD_FILE, "w", encoding="utf-8") as f:
-        json.dump({"date": datetime.now().strftime("%Y-%m-%d"),
-                   "names": list(codes), "codes": codes}, f, ensure_ascii=False)
-    return codes
-
-
-_board_fail_until = 0.0
+    """兼容入口：获取东财行业板块名称到代码的映射。"""
+    return _get_board_map_provider().get_map()
 
 
 def match_sector(industry: str) -> str | None:
