@@ -1,6 +1,7 @@
 """SQLite repository for immutable V1 fusion-strategy definitions."""
 from __future__ import annotations
 
+import logging
 import sqlite3
 from datetime import datetime
 from typing import Callable
@@ -9,8 +10,12 @@ from typing import Callable
 class SQLiteV1FusionStrategyRepository:
     """Persistence adapter for the existing fusion_strategy_version table."""
 
-    def __init__(self, connection_factory: Callable[[], sqlite3.Connection]):
+    def __init__(
+        self, connection_factory: Callable[[], sqlite3.Connection],
+        logger: logging.Logger | None = None,
+    ):
         self._connection_factory = connection_factory
+        self.log = logger or logging.getLogger(__name__)
 
     def _conn(self) -> sqlite3.Connection:
         return self._connection_factory()
@@ -61,7 +66,7 @@ class SQLiteV1FusionStrategyRepository:
                     "execution": _json.loads(row[5]), "updated_at": row[6],
                 })
             except (TypeError, ValueError):
-                log.warning("融合策略定义JSON损坏 strategy_id=%s version=%s", row[0], row[1])
+                self.log.warning("融合策略定义JSON损坏 strategy_id=%s version=%s", row[0], row[1])
         return result
     
     
