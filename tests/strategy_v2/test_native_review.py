@@ -65,6 +65,14 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
         }],
     }
     events = [
+        {"event_id": "pool-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
+         "event_type": "MONITOR_POOL_MEMBERSHIP_OBSERVED",
+         "payload": {"symbol": "123001", "bar_timestamp": "2026-04-01T09:55:00+00:00",
+                     "membership": "selected", "pool_scope": "single_symbol_backtest"}},
+        {"event_id": "pool-2", "run_id": "run-1", "snapshot_id": "snapshot-1",
+         "event_type": "MONITOR_POOL_MEMBERSHIP_OBSERVED",
+         "payload": {"symbol": "123001", "bar_timestamp": "2026-04-01T10:00:00+00:00",
+                     "membership": "excluded", "pool_scope": "single_symbol_backtest"}},
         {"event_id": "blocked-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
          "event_type": "BUY_BLOCKED", "payload": {"symbol": "123001", "reason_code": "RISK_RULE_BLOCKED"}},
         {"event_id": "expired-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
@@ -82,9 +90,11 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
     assert len(report.metric_definitions) == 3
     assert {item.category for item in report.findings} == {
         "realized_loss", "blocked_buy_decision", "unfilled_sell_order",
+        "monitor_pool_transition",
     }
     assert report.strategy_version_refs["buy"]["version"] == 2
     assert "V1 indicator booleans are not derived" in report.metadata_json
+    assert '"monitor_pool_transition_count":1' in report.metadata_json
     assert all(item.attributed is False for item in report.findings)
 
 
