@@ -1,6 +1,8 @@
 """Point-in-time bond fundamentals/status feature provider over V1 history tables."""
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
@@ -55,10 +57,7 @@ class V1BondFeatureProvider:
         path = Path(self.database_path).expanduser().resolve()
         if not path.is_file():
             raise FileNotFoundError(f"V1 market database not found: {path}")
-        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA query_only=ON")
-        return db
+        return connect_sqlite(path.as_uri() + "?mode=ro", uri=True, timeout=10, query_only=True)
 
     @staticmethod
     def _local(value: datetime) -> datetime:
