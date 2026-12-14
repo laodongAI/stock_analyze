@@ -147,4 +147,6 @@ class SQLiteBorrowedConnectionUnitOfWork:
         return False
 
 
-__all__ = [\n    "BeginMode", "SQLiteUnitOfWork", "SQLiteBorrowedConnectionUnitOfWork",\n]
+__all__ = [
+    "BeginMode", "SQLiteUnitOfWork", "SQLiteBorrowedConnectionUnitOfWork",
+]
