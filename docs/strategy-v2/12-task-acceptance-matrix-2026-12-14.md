@@ -113,3 +113,15 @@ No production trading execution, V1 retirement, risk-gate relaxation or destruct
 - Added subprocess crash rollback/retry coverage and strict integer fill-quantity validation as recorded above.
 - Commits: `89b19c9e7f8251cbdb2fd30d1542a9567462a33f`, `463237dc2808387841c325aeb10331971b8c8e97`.
 - Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. The test suite has not executed; the event audit must be verified against actual ledger databases before acceptance.
+
+
+## 2026-12-14 follow-up — EastMoney broker-deal evidence boundary and ledger payload audit
+
+- Added `eastmoney_deal_adapter.py` as a conservative normalization boundary for EastMoney deal rows. It preserves broker deal/order IDs, explicit IANA timezone, side, quantity, price, amount, and only accepts an exact broker `order_no` → V2 run/snapshot/timeframe/strategy-version mapping.
+- Missing order mapping and missing verified fee remain explicit blockers. The adapter does not insert external rows into `paper_fills`, does not fabricate a fee, and does not match by symbol/time proximity. Stable candidate IDs are scoped by broker account + trade date + broker deal number.
+- Added adapter tests for exact mapping, missing provenance/fee, unknown sides, invalid quantities, duplicate/missing deal IDs, timezone, non-finite prices and cross-date broker deal-number reuse.
+- Hardened `reconcile_account`: malformed/non-object event JSON is reported instead of crashing; account-opening payload/amount, order-submission payload, fill lineage, fill timestamp, fill quantity/side/amount and fee are checked against immutable rows.
+- Added ledger-corruption tests for malformed JSON, opening amount, submission/fill payload and event amount.
+- Commits: `558327ff8c3bddd7096861dcc63fa304a8304cf9`, `a7f85c32a918d32ebf4425bbc83d4d217da18981`, `48710bfd6aeec2b8560ef2b44682df59d05753a5`, `334d9da5d7a7b3f966149fd995ce67cc2a298666`, `9a53b02a963eaface0b69c731197803774b13457`, `b7126effe151d1d997b78366be404be7e44460b8`, `6e965a72907465d3473b9216b8f6c81c5f93674d`, `7ab0c61ede9c54940e66828b803fdf87ab4188b1`.
+- Limitations: the EastMoney adapter is currently a tested-source candidate normalizer only; it is not yet connected to an account/order mapping registry, review API or frontend. External deals remain separate from V2 paper fills until a verified mapping and fee source exist.
+- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. No tests have run in this environment; no real broker-to-V2 parity claim is made.
