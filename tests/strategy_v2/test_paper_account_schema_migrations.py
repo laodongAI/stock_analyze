@@ -18,10 +18,18 @@ def _paper_account_schema_worker(db_path, result_queue):
             order_columns = {
                 row["name"] for row in db.execute("PRAGMA table_info(paper_orders)").fetchall()
             }
+        with repository._connect() as db:
+            legacy_fill_count = db.execute(
+                "SELECT COUNT(*) FROM paper_fills WHERE fill_id='legacy-fill'"
+            ).fetchone()[0]
+            legacy_order_count = db.execute(
+                "SELECT COUNT(*) FROM paper_orders WHERE order_id='legacy-order'"
+            ).fetchone()[0]
         result_queue.put((
             "ok", "execution_sequence" in fill_columns,
             {"participation_rate", "slippage_bps", "max_wait_bars",
              "bars_waited", "last_processed_bar_timestamp"} <= order_columns,
+            legacy_fill_count, legacy_order_count,
         ))
     except Exception as exc:
         result_queue.put(("error", type(exc).__name__, str(exc)[:300]))
@@ -135,7 +143,46 @@ def test_persisted_paper_fills_map_to_fifo_with_durable_same_timestamp_sequence(
 
 
 def test_paper_account_schema_initialization_is_safe_across_workers(tmp_path):
+    # A copied pre-migration database: existing order/fill rows must survive
+    # while six workers concurrently add the new execution columns/indexes.
     path = str(tmp_path / "paper-account-workers.sqlite")
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE paper_accounts(
+              account_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+              cash REAL NOT NULL, frozen_cash REAL NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL);
+            CREATE TABLE paper_positions(
+              account_id TEXT NOT NULL, symbol TEXT NOT NULL,
+              quantity INTEGER NOT NULL DEFAULT 0, frozen_quantity INTEGER NOT NULL DEFAULT 0,
+              average_price REAL NOT NULL DEFAULT 0, PRIMARY KEY(account_id,symbol));
+            CREATE TABLE paper_orders(
+              order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, run_id TEXT NOT NULL,
+              snapshot_id TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL,
+              quantity INTEGER NOT NULL, remaining_quantity INTEGER NOT NULL,
+              status TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
+              signal_timestamp TEXT NOT NULL, strategy_version TEXT NOT NULL,
+              limit_price REAL NOT NULL, fee_rate REAL NOT NULL,
+              reserved_cash REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+            CREATE TABLE paper_fills(
+              fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, timestamp TEXT NOT NULL,
+              quantity INTEGER NOT NULL, price REAL NOT NULL, fee REAL NOT NULL,
+              idempotency_key TEXT NOT NULL UNIQUE);
+            CREATE TABLE paper_ledger_events(
+              event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, event_type TEXT NOT NULL,
+              reference_id TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0,
+              quantity INTEGER NOT NULL DEFAULT 0, idempotency_key TEXT NOT NULL UNIQUE,
+              payload_json TEXT NOT NULL, created_at TEXT NOT NULL);
+            INSERT INTO paper_accounts VALUES('legacy-account','legacy',10000,0,'t0');
+            INSERT INTO paper_orders
+              (order_id,account_id,run_id,snapshot_id,symbol,side,quantity,remaining_quantity,
+               status,idempotency_key,signal_timestamp,strategy_version,limit_price,fee_rate,
+               reserved_cash,created_at)
+              VALUES('legacy-order','legacy-account','legacy-run','legacy-snapshot',
+                     '123001','BUY',10,0,'filled','legacy-order-key','t0','suite-v1',100,0,0,'t0');
+            INSERT INTO paper_fills VALUES(
+              'legacy-fill','legacy-order','t1',10,100,0,'legacy-fill-key');
+        """)
     context = multiprocessing.get_context("spawn")
     result_queue = context.Queue()
     workers = [
@@ -149,4 +196,11 @@ def test_paper_account_schema_initialization_is_safe_across_workers(tmp_path):
         assert not worker.is_alive(), "paper account schema worker timed out"
         assert worker.exitcode == 0
     results = [result_queue.get(timeout=5) for _ in workers]
-    assert all(result == ("ok", True, True) for result in results), results
+    assert all(result == ("ok", True, True, 1, 1) for result in results), results
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT fill_id,quantity,price,execution_sequence FROM paper_fills"
+        ).fetchone() == ("legacy-fill", 10, 100.0, None)
+        assert db.execute(
+            "SELECT order_id,quantity,remaining_quantity,status FROM paper_orders"
+        ).fetchone() == ("legacy-order", 10, 0, "filled")
