@@ -323,3 +323,6 @@ These are initial bounded-context extractions. Strategy V1/V2 contracts, full se
 - Added pandas-oracle tests covering EMA gaps/warm-up, MACD default and V1 warm-up, KDJ, RSI and ATR including partial OHLC gaps. Existing V2 indicator parity and 30-minute golden-vector tests remain in place.
 
 This is a formula consolidation, not a strategy policy redesign. The incremental indicator cache retains its specialized append-only recurrence and still delegates full refreshes to the canonical market formula.
+
+
+- Completed the schema-initialization audit for V2 review parity and external broker evidence: both now use the shared atomic DDL helper. Added rollback and concurrent-startup regression tests for both stores; external broker WAL mode remains unchanged.
