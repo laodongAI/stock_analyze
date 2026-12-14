@@ -17,7 +17,6 @@ from datetime import date, datetime, time as dtime, timedelta
 
 import pandas as pd
 
-from infrastructure.persistence.sqlite import connect_sqlite
 from infrastructure.persistence.sqlite import v1_database as _v1_database
 
 
@@ -44,10 +43,6 @@ _status_cache = None
 # 模块日志器
 log = get_logger("store")
 
-
-# 数据库结构迁移锁：线程锁保护本进程内首次连接；SQLite BEGIN IMMEDIATE
-# 再负责跨进程串行化，避免多个线程/进程同时检查并添加同一列。
-_schema_migration_lock = threading.Lock()
 
 
 def _exchange_local_datetime(now: datetime | None = None) -> datetime:
