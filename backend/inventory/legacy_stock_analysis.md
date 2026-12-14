@@ -92,3 +92,16 @@ uses the V1 bond-profile repository. The legacy function remains a composition
 wrapper. Missing security codes are now skipped instead of being accidentally
 zero-filled into the synthetic code `000000`, and missing underlying-stock
 codes remain `None`.
+
+
+The active-bond-linked stock-industry synchronization path has moved to
+`application/services/stock_industry_sync.py`, using
+`IndustryMappingRepository`, `BondProfileRepository` and
+`StockIndustrySource` ports. EastMoney F10 retrieval is isolated in
+`infrastructure/market_data/providers/eastmoney_stock_industry.py`; the
+legacy JSON mapping file is handled by the atomic
+`JsonIndustryMappingRepository` adapter. The use case retains the
+active-bond-linked stock scope, profile-first mapping preference, stale-cache
+reuse, per-stock fallback, bulk profile update and changed-count semantics.
+The old `sync_stock_industries` and `fetch_stock_industry` functions remain
+compatibility wrappers.
