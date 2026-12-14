@@ -30,7 +30,7 @@ class ExternalBrokerEvidenceRepository:
                 CREATE TABLE IF NOT EXISTS external_broker_order_mappings (
                     source TEXT NOT NULL,
                     external_account_id TEXT NOT NULL,
-                    external_order_id TEXT NOT NULL,
+                    external_order_id TEXT,
                     v2_account_id TEXT,
                     v2_order_id TEXT,
                     run_id TEXT,
