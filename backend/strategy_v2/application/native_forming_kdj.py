@@ -33,10 +33,14 @@ def _kdj_series(bars: Sequence[Bar]) -> tuple[tuple[float, ...], tuple[float, ..
         low = min(item.low for item in window)
         high = max(item.high for item in window)
         rsv = (bar.close - low) / (high - low) * 100.0 if high != low else 50.0
-        previous_k = k_values[-1] if k_values else 50.0
-        previous_d = d_values[-1] if d_values else 50.0
-        k = previous_k + (rsv - previous_k) / 3.0
-        d = previous_d + (k - previous_d) / 3.0
+        if not k_values:
+            k = rsv
+            d = rsv
+        else:
+            previous_k = k_values[-1]
+            previous_d = d_values[-1]
+            k = previous_k + (rsv - previous_k) / 3.0
+            d = previous_d + (k - previous_d) / 3.0
         k_values.append(k)
         d_values.append(d)
         j_values.append(3.0 * k - 2.0 * d)
@@ -105,7 +109,8 @@ def derive_v1_forming_15m_kdj(
         current_completed = previous_completed[-1]
         forming_count = len(bucket_rows)
 
-    c_k, c_d, c_j = _kdj_series(previous_completed)
+    completed_for_c15 = completed if at_node else previous_completed
+    c_k, c_d, c_j = _kdj_series(completed_for_c15)
     result = {
         "j15l": float(current_j),
         "k15l": float(current_k),
