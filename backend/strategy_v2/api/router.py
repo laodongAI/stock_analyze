@@ -703,10 +703,16 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
                               for item in persisted_fills}
         if len(report_fill_map) != len(report_fills) or report_fill_map != persisted_fill_map:
             raise NativeReviewUnavailable("回测报告成交明细与持久化账户成交账本不一致")
+        report_orders = backtest.get("orders")
+        if not isinstance(report_orders, list):
+            raise NativeReviewUnavailable("原始回测报告缺少委托明细")
+        order_sides = {
+            str(item.get("order_id")): item.get("side")
+            for item in report_orders if isinstance(item, Mapping)
+        }
         evidence_fill_map: dict[str, dict[str, Any]] = {}
         for record in evidence:
             payload = record.get("payload") if isinstance(record.get("payload"), Mapping) else {}
-            order = payload.get("order") if isinstance(payload.get("order"), Mapping) else {}
             fills = payload.get("fills", [])
             if not isinstance(fills, list):
                 raise NativeReviewUnavailable("逐 Bar 决策证据 fills 必须是列表")
@@ -720,7 +726,7 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
                     "fill_id": fill_id,
                     "order_id": item.get("order_id"),
                     "symbol": record.get("symbol"),
-                    "side": order.get("side"),
+                    "side": order_sides.get(str(item.get("order_id") or "")),
                     "timestamp": item.get("timestamp"),
                     "quantity": item.get("quantity"),
                     "price": item.get("price"),
