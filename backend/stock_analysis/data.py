@@ -13,7 +13,10 @@ from .performance import timed
 from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_LIST, SINA, NORMAL, CRITICAL,
                            SourceBusyError, SourceUnavailableError, after_request,
                            before_request, block_source, on_recover)
-from infrastructure.market_data.providers import sina as _sina
+from infrastructure.market_data.providers.registry import get_market_data_provider
+
+_sina = get_market_data_provider("sina")
+_tencent = get_market_data_provider("tencent")
 
 log = get_logger("data")
 
@@ -571,7 +574,6 @@ def fetch_minute(symbol: str, period: str = "15", page_limit: int | None = None)
             except Exception as sina_exc:
                 # 新浪也失败 → 腾讯分钟线（成交量已是手口径，2026-12-14 实测校准）
                 log.info("stock %s %s分钟 新浪失败（%s），改用腾讯", symbol, period, sina_exc)
-                from infrastructure.market_data.providers import tencent as _tencent
                 return _tencent.minute_window("stock", _tencent.stock_symbol(symbol),
                                               int(period), beg, end)
 
@@ -598,7 +600,6 @@ def _stock_daily(symbol: str) -> pd.DataFrame:
         except Exception as sina_exc:
             # 腾讯第三源：kline(240) 返回的成交量已是手口径（2026-12-14 实测校准）
             log.info("stock %s 日线 新浪失败（%s），改用腾讯", symbol, sina_exc)
-            from infrastructure.market_data.providers import tencent as _tencent
             df = _tencent.kline(_tencent.stock_symbol(symbol), 240, _tencent.MAX_BARS)
             df = df.rename(columns={"datetime": "date"})
             df["date"] = df["date"].dt.normalize()
