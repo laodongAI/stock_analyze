@@ -192,6 +192,9 @@ class V2NativeReviewContextBuilder:
                 raise NativeReviewUnavailable("交易回合跨越 run/snapshot")
             if trade.get("timeframe") != run_timeframe:
                 raise NativeReviewUnavailable("已平仓交易回合 timeframe 与决策证据不一致")
+            quantity = trade.get("quantity")
+            if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+                raise NativeReviewUnavailable("已平仓交易回合 quantity 必须为正整数")
             coverage = trade.get("excursion_coverage")
             if coverage not in {"complete_over_run_market_bars", "unavailable"}:
                 raise NativeReviewUnavailable("交易回合 MFE/MAE 覆盖状态无效")
@@ -216,6 +219,13 @@ class V2NativeReviewContextBuilder:
                 raise NativeReviewUnavailable("未平仓批次缺少精确的 run/snapshot 绑定")
             if lot.get("timeframe") != run_timeframe:
                 raise NativeReviewUnavailable("未平仓批次 timeframe 与决策证据不一致")
+            remaining_quantity = lot.get("remaining_quantity")
+            if (
+                not isinstance(remaining_quantity, int)
+                or isinstance(remaining_quantity, bool)
+                or remaining_quantity <= 0
+            ):
+                raise NativeReviewUnavailable("未平仓批次 remaining_quantity 必须为正整数")
         reconstruction_summary = trade_reconstruction.get("summary", {})
         if not isinstance(reconstruction_summary, Mapping):
             raise NativeReviewUnavailable("交易回合 summary 必须是对象")
@@ -223,10 +233,10 @@ class V2NativeReviewContextBuilder:
             "closed_trade_lots": len(trades),
             "open_lots": len(open_lots),
             "closed_quantity": sum(
-                int(item.get("quantity") or 0) for item in trades
+                item["quantity"] for item in trades
             ),
             "open_quantity": sum(
-                int(item.get("remaining_quantity") or 0) for item in open_lots
+                item["remaining_quantity"] for item in open_lots
             ),
         }
         for key, expected_value in expected_summary_counts.items():
