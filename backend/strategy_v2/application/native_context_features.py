@@ -106,9 +106,8 @@ def derive_index_context_features(
     ratios = _v1_volume_ratios(fifteen, trusted=volume_trusted)
     current_ratio = ratios[-1]
     regime = "red" if hist[-1] > 0 else "green" if hist[-1] < 0 else "neutral"
-    entered_red = bool(
+    entered_red = None if current_ratio is None else bool(
         hist[-2] <= 0 < hist[-1]
-        and current_ratio is not None
         and current_ratio >= red_volume_threshold
     )
     values = {
