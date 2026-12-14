@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("report output path must not overwrite an audited database")
         output_path.write_text(rendered + "\n", encoding="utf-8")
     else:
-        sys.stdout.write(rendered + "\\n")
+        sys.stdout.write(rendered + "\n")
     return 0
 
 
