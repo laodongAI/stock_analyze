@@ -123,12 +123,8 @@ def row_to_dict(columns, row):
 
 
 def checkpoint():
-    """把 WAL 合并回主库并截断 wal 文件（审计 B14：store.db-wal 长期不 checkpoint 会涨到数 MB）。"""
-    try:
-        row = _conn().execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-        log.debug("WAL checkpoint 完成：%s", row)
-    except Exception as exc:
-        log.warning("WAL checkpoint 失败：%s", exc)
+    """兼容入口：截断 V1 WAL 文件。"""
+    return _v1_database.checkpoint(DB_PATH, logger=log)
 
 
 # ---------------- 交易日历（审计 B7） ----------------
