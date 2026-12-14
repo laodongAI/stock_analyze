@@ -789,14 +789,34 @@ def sync_bond_minute_periods(periods=("15", "30"), sleep_sec: float = 0.3) -> di
     逐只走 fetch_bond_minute 的「本地优先 + 缺口精确回补」通路，把 15/30m 补齐到
     与 5m 相同的标的覆盖面。
 
+    在市过滤（2026-12-14 重试诊断补充）：universe 快照对已赎回摘牌的券有滞后，
+    对退市券抓新分钟线必然三源全空（首轮 14 项失败中 6 只 delisted、1 只无档案、
+    1 只停牌待摘）。按 bond_profile.status 与 delist_date 跳过，避免每日调度
+    在死券上反复烧请求；档案缺失的新券保留尝试（可能当日入档）。
+
     限速：每只 sleep_sec + source_guard 令牌桶；单只失败记录不中断整轮。
     参数:
         periods: 需补齐的周期，默认 15/30 分钟。
         sleep_sec: 每只之间的固定间隔秒。
     返回:
-        {"periods", "total", "synced", "fail", "errors": [前5条错误摘要]}
+        {"periods", "total", "synced", "fail", "skipped_delisted",
+         "errors": [前5条错误摘要]}
     """
-    codes = sorted(str(c) for c in store.load_universe()["code"])
+    universe = store.load_universe()
+    codes = sorted(str(c) for c in universe["code"])
+    # 档案状态索引：delisted 或已过摘牌日的代码剔除出本轮
+    dead: set[str] = set()
+    try:
+        with store.connect() as conn:
+            today = datetime.now().strftime("%Y-%m-%d")
+            for (code, status, delist) in conn.execute(
+                    "SELECT code, status, delist_date FROM bond_profile"):
+                if status == "delisted" or (delist and str(delist)[:10] <= today):
+                    dead.add(str(code))
+    except Exception as exc:   # noqa: BLE001 - 档案不可用时不过滤，保守全量尝试
+        log.warning("转债在市过滤读取档案失败（本轮不过滤）：%s", exc)
+    skipped_delisted = len([c for c in codes if c in dead])
+    codes = [c for c in codes if c not in dead]
     synced = fail = 0
     errors: list[str] = []
     for period in periods:
@@ -812,10 +832,11 @@ def sync_bond_minute_periods(periods=("15", "30"), sleep_sec: float = 0.3) -> di
                             code, period, i + 1, len(codes), str(exc)[:120])
             if sleep_sec > 0:
                 time.sleep(sleep_sec)
-    log.info("转债多周期分钟线批量沉淀完成：周期=%s 成功=%d 失败=%d",
-             list(periods), synced, fail)
+    log.info("转债多周期分钟线批量沉淀完成：周期=%s 在市=%d 跳过退市=%d 成功=%d 失败=%d",
+             list(periods), len(codes), skipped_delisted, synced, fail)
     return {"periods": list(periods), "total": len(codes) * len(periods),
-            "synced": synced, "fail": fail, "errors": errors}
+            "synced": synced, "fail": fail, "skipped_delisted": skipped_delisted,
+            "errors": errors}
 
 
 def _bond_secid(code: str) -> str:
