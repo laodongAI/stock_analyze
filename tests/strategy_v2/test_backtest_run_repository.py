@@ -102,4 +102,7 @@ def test_decision_evidence_is_snapshot_bound_hashed_and_append_only(tmp_path):
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
             db.execute("UPDATE strategy_backtest_decision_evidence SET payload_json='{}'")
     event_types = [item["event_type"] for item in repository.list_events("run-evidence")]
-    assert event_types == ["RUN_CREATED", "RUN_RUNNING", "DECISION_EVIDENCE_RECORDED"]
+    assert event_types == [
+        "RUN_CREATED", "RUN_RUNNING", "DECISION_EVIDENCE_RECORDED",
+        "DECISION_EVALUATED", "MONITOR_POOL_MEMBERSHIP_OBSERVED",
+    ]
