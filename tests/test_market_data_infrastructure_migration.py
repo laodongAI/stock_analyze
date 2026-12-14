@@ -118,3 +118,11 @@ def test_eastmoney_scheduler_legacy_path_is_canonical_module_alias():
 
     assert eastmoney_scheduler is eastmoney
     assert eastmoney_scheduler.SCHEDULER is eastmoney.SCHEDULER
+
+def test_legacy_data_bar_schedule_delegates_to_market_domain():
+    from stock_analysis import data
+    from domains.market import bar_schedule
+
+    assert data.bar_grid is not bar_schedule.bar_grid
+    assert data.bar_grid("2026-12-14", 5) == bar_schedule.bar_grid("2026-12-14", 5)
+    assert data.bars_per_day(15) == bar_schedule.bars_per_day(15)
