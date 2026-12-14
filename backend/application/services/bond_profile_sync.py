@@ -69,7 +69,7 @@ class BondProfileSyncService:
             if rows:
                 self.repository.upsert_bond_profiles(rows)
                 upserted += len(rows)
-            total = int(result.get("count") or total)
+            total = int(result.get("count") or 0)
             page += 1
         stats = self.repository.profile_stats()
         complete = bool(total > 0 and upserted >= total)
