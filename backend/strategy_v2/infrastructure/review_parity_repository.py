@@ -1,12 +1,11 @@
 """Immutable parity reports plus separately audited human acceptance assessments."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite
+from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
 
 from contextlib import closing
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import sqlite3
 import uuid
@@ -21,9 +20,7 @@ class ReviewParityError(ValueError):
 
 class ReviewParityRepository:
     def __init__(self, database_path: str | None = None) -> None:
-        self.database_path = database_path or os.getenv(
-            "STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db",
-        )
+        self.database_path = strategy_v2_database_path(database_path)
         if self.database_path != ":memory:":
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
