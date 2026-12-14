@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
-import json
 from typing import Any, Mapping, Sequence
 
 
@@ -34,9 +33,16 @@ def rebuild_round_trips(
     if minutes <= 0 or timeframe[-1:] not in {"m", "h"}:
         raise TradeReconstructionError("timeframe must be a positive minute/hour interval such as 5m or 1h")
 
-    ordered = sorted(fills, key=lambda item: (
-        str(item.get("timestamp", "")), str(item.get("fill_id", "")),
-    ))
+    def chronological_key(item: Mapping[str, Any]):
+        try:
+            stamp = datetime.fromisoformat(str(item.get("timestamp", "")).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise TradeReconstructionError("fill timestamp must be ISO-8601") from exc
+        if stamp.tzinfo is None:
+            raise TradeReconstructionError("fill timestamp must include timezone")
+        return stamp.astimezone(timezone.utc), str(item.get("fill_id", ""))
+
+    ordered = sorted(fills, key=chronological_key)
     queues: dict[str, deque[dict[str, Any]]] = defaultdict(deque)
     trades: list[dict[str, Any]] = []
     total_buy_qty = total_sell_qty = 0
@@ -47,8 +53,8 @@ def rebuild_round_trips(
         symbol = str(fill.get("symbol") or "")
         side = fill.get("side")
         quantity, price, fee = fill.get("quantity"), fill.get("price"), fill.get("fee")
-        if not symbol or side not in {"BUY", "SELL"}:
-            raise TradeReconstructionError("fill symbol or side is invalid")
+        if not symbol or side not in {"BUY", "SELL"} or not str(fill.get("fill_id") or "").strip():
+            raise TradeReconstructionError("fill id, symbol or side is invalid")
         if (not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
                 or not isinstance(price, (int, float)) or isinstance(price, bool) or price <= 0
                 or not isinstance(fee, (int, float)) or isinstance(fee, bool) or fee < 0):
