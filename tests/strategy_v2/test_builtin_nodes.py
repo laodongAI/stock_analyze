@@ -69,7 +69,7 @@ def test_bond_valuation_and_lifecycle_nodes_are_executable_and_typed() -> None:
     }
     result = evaluator.evaluate(suspended, EvaluationContext(features={
         "is_suspended": False,
-        "__meta__": _meta({}),
+        "__meta__": _meta({"is_suspended": "status"}),
     }))
     assert result.truth is TruthValue.TRUE
 
