@@ -17,6 +17,8 @@ from datetime import date, datetime, time as dtime, timedelta
 
 import pandas as pd
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from . import cache as _cache
 from .log import get_logger
 from .performance import timed
@@ -170,8 +172,7 @@ def last_trading_day(now: datetime | None = None) -> date:
 def _conn() -> sqlite3.Connection:
     conn = getattr(_local, "conn", None)
     if conn is None:
-        conn = sqlite3.connect(DB_PATH, timeout=30)
-        conn.execute("PRAGMA busy_timeout=30000")
+        conn = connect_sqlite(DB_PATH, timeout=30, busy_timeout_ms=30000, row_factory=None)
         # 首次连接的 WAL 模式设置和基础建表也属于初始化临界区；
         # 仅锁 ALTER TABLE 不够，否则多个线程仍可能在 PRAGMA journal_mode 处相撞。
         with _schema_migration_lock:
