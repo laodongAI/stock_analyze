@@ -346,6 +346,8 @@ class BacktestRunner:
                     "slippage_bps": slippage_bps, "fee_rate": fee_rate,
                     "fill_rule": "next_executable_bar_only"},
             })
+            if lease_guard is not None:
+                lease_guard()
             terminal_status = "completed" if report["status"] == "passed" else "blocked"
             self.runs.transition(
                 run_id, terminal_status, account_id=account["account_id"],
