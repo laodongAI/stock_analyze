@@ -12,6 +12,18 @@ class _SuiteRepository:
     def get_snapshot(self, snapshot_id: str):
         return {"snapshot_id": snapshot_id}
 
+    def create_research_snapshot(self, suite_id: str, version: int):
+        return {
+            "snapshot_id": f"research-{suite_id}-v{version}",
+            "snapshot_type": "research",
+            "suite_id": suite_id,
+            "suite_version": version,
+            "suite_hash": "suite-hash",
+            "snapshot_hash": "snapshot-hash",
+            "approval_id": None,
+            "risk_report": None,
+        }
+
 
 def _payload(**overrides):
     payload = {
@@ -59,3 +71,36 @@ def test_async_backtest_api_idempotency_and_client_market_data_rejection(tmp_pat
     with pytest.raises(HTTPException) as forbidden:
         router.enqueue_strategy_backtest(_payload(contexts=[{"future": True}]))
     assert forbidden.value.status_code == 422
+
+
+def test_async_backtest_api_freezes_research_suite_and_enqueues_snapshot(tmp_path, monkeypatch):
+    repository = BacktestJobRepository(str(tmp_path / "jobs.db"))
+    suite_repository = _SuiteRepository()
+    monkeypatch.setattr(router, "_suite_repository", lambda: suite_repository)
+    monkeypatch.setattr(router, "_backtest_jobs", lambda: repository)
+    monkeypatch.setattr(BacktestRunService, "_validate_snapshot", staticmethod(lambda snapshot: None))
+
+    response = router.enqueue_strategy_backtest(_payload(
+        snapshot_id=None, suite_id="suite-research", suite_version=3,
+    ))
+
+    assert response["status"] == "queued"
+    job = repository.get_job(response["job_id"])
+    assert job["payload"]["snapshot_id"] == "research-suite-research-v3"
+    assert "suite_id" not in job["payload"]
+    assert "suite_version" not in job["payload"]
+
+
+def test_async_backtest_api_rejects_partial_or_ambiguous_snapshot_selector(tmp_path, monkeypatch):
+    repository = BacktestJobRepository(str(tmp_path / "jobs.db"))
+    monkeypatch.setattr(router, "_suite_repository", lambda: _SuiteRepository())
+    monkeypatch.setattr(router, "_backtest_jobs", lambda: repository)
+    monkeypatch.setattr(BacktestRunService, "_validate_snapshot", staticmethod(lambda snapshot: None))
+
+    with pytest.raises(HTTPException) as partial:
+        router.enqueue_strategy_backtest(_payload(snapshot_id=None, suite_id="suite-only"))
+    assert partial.value.status_code == 422
+
+    with pytest.raises(HTTPException) as ambiguous:
+        router.enqueue_strategy_backtest(_payload(suite_id="suite-extra", suite_version=2))
+    assert ambiguous.value.status_code == 422
