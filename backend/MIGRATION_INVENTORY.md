@@ -191,3 +191,12 @@ The new tests and static route inventory have been committed but not executed. T
 - Added compatibility tests for the response and request-helper facades.
 
 The routers still contain some orchestration/business logic and call `stock_analysis` directly. That is intentionally not declared complete: application use-case extraction belongs to the next boundary pass after real tests and API parity validation.
+
+
+### P0 audit tooling added
+
+- `scripts/audit_backend_imports.py` statically parses backend, tests, scripts and root launchers without importing application code. It emits internal import edges, strongly connected components, parse errors and transitional imports from `server`, `stock_analysis` and `strategy_v2`.
+- `tests/test_backend_architecture_audit.py` smoke-tests the import scanner once pytest can run.
+- `scripts/audit_backend_persistence.py` captures a read-only schema fingerprint and table/index/foreign-key/trigger metadata from the two SQLite stores.
+
+These tools are committed but have not yet been executed against the user's local checkout or database files. The full import graph and live DB schema snapshots remain evidence gates, not completed inventory results.
