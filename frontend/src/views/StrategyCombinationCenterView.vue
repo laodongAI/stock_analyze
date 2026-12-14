@@ -33,6 +33,7 @@ const loading = ref(false);
 const saving = ref(false);
 const loadError = ref("");
 const selectedId = ref("");
+const detailTab = ref<"overview" | "selection" | "risk" | "lifecycle" | "runs">("overview");
 const activeVersion = ref(0);
 const editorVisible = ref(false);
 const lifecycleBusy = ref(false);
@@ -383,7 +384,7 @@ async function loadVersions(id: string) {
   if (!versions.value.some(x => x.version === activeVersion.value)) activeVersion.value = latest;
 }
 function selectCombo(id: string) {
-  selectedId.value = id; activeVersion.value = 0; void loadVersions(id).catch(e => ElMessage.error(String(e)));
+  selectedId.value = id; activeVersion.value = 0; detailTab.value = "overview"; void loadVersions(id).catch(e => ElMessage.error(String(e)));
 }
 function openCreate() {
   Object.assign(form, {
@@ -538,6 +539,8 @@ onMounted(() => { void loadAll(); });
         </el-select></div></template>
         <el-empty v-if="!selectedVersion" description="选择或创建一个组合以查看版本详情" :image-size="80" />
         <template v-else>
+          <el-tabs v-model="detailTab" class="combination-detail-tabs" type="border-card">
+            <el-tab-pane label="组合概览" name="overview">
           <div class="detail-title"><div><h3>{{ selectedCombo?.name || selectedId }}</h3><span class="muted">{{ selectedId }} · v{{ selectedVersion.version }} · {{ lifecycleLabel(selectedVersion.lifecycle) }}</span></div>
             <el-button size="small" @click="openNewVersion">基于此版本创建新版本</el-button></div>
           <div class="lifecycle-actions" style="margin:10px 0">
@@ -553,6 +556,8 @@ onMounted(() => { void loadAll(); });
               <small>{{ kindMeta[kind].help }}</small>
             </div>
           </div>
+            </el-tab-pane>
+            <el-tab-pane label="选债结果" name="selection">
           <section class="selection-panel">
             <div class="selection-panel-head">
               <div><h4>组合选债池</h4><p class="muted">当前组合版本绑定的选债策略、规则和独立快照；结果只属于 {{ selectedId }} · v{{ selectedVersion.version }}</p></div>
@@ -648,6 +653,8 @@ onMounted(() => { void loadAll(); });
               </template>
             </template>
           </section>
+            </el-tab-pane>
+            <el-tab-pane label="风险与版本" name="risk">
           <h4>账户与风险约束</h4>
           <div class="risk-grid">
             <div><span>初始资金</span><b>{{ (selectedAccount.initial_cash || 0).toLocaleString() }}</b></div>
@@ -664,6 +671,8 @@ onMounted(() => { void loadAll(); });
             <el-table-column prop="after" label="当前版本值" min-width="180"/>
           </el-table>
           <el-empty v-else description="当前为初始版本或与父版本配置相同" :image-size="45"/>
+            </el-tab-pane>
+            <el-tab-pane label="审批与证据" name="lifecycle">
           <h4>生命周期管理</h4>
           <div class="version-meta">
             <el-tag :type="lifecycleAudit?.consistent ? 'success' : 'danger'" effect="plain">审计链{{ lifecycleAudit?.consistent ? '一致' : '待检查' }}</el-tag>
@@ -695,6 +704,8 @@ onMounted(() => { void loadAll(); });
             </el-timeline-item>
           </el-timeline>
           <el-empty v-else description="暂无生命周期事件" :image-size="55"/>
+            </el-tab-pane>
+            <el-tab-pane label="模拟运行实例" name="runs">
           <h4>模拟账户</h4>
           <div class="lifecycle-actions">
             <el-button size="small" type="primary" :disabled="!(['paper_validating','approved'].includes(selectedVersion.lifecycle) && validationEvidence.some(x=>x.evidence_kind==='risk_review' && x.status==='valid') && selectionPool.current?.selected_count===10 && selectionPool.current?.state==='ready')" @click="createPaperRun">风控通过后创建并准备运行实例</el-button>
@@ -726,6 +737,8 @@ onMounted(() => { void loadAll(); });
               </template>
             </el-table-column>
           </el-table>
+            </el-tab-pane>
+          </el-tabs>
         </template>
       </el-card>
     </section>
@@ -859,6 +872,9 @@ onMounted(() => { void loadAll(); });
 </template>
 
 <style scoped>
+.combination-detail-tabs{min-width:0}
+.combination-detail-tabs :deep(.el-tabs__content){padding:16px;min-width:0}
+.combination-detail-tabs :deep(.el-tab-pane){min-width:0}
 .selection-factor-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .selection-factor{padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:6px}
 .selection-factor p{margin:6px 0 0 24px;color:var(--el-text-color-secondary);font-size:12px}
