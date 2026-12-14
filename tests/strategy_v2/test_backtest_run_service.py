@@ -14,7 +14,9 @@ from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestR
 from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
-from backend.strategy_v2.infrastructure.v1_backtest_context_builder import BuiltBacktestInputs
+from backend.strategy_v2.infrastructure.v1_backtest_context_builder import (
+    BuiltBacktestInputs, V1ContextContractError, V1ContextMarketDataError,
+)
 from backend.strategy_v2.application.decision_runtime import DecisionContext
 from backend.strategy_v2.application.execution_model import ExecutionBar
 
@@ -289,3 +291,49 @@ def test_service_persists_preflight_database_error_as_environment_failure(tmp_pa
     assert builder.calls == 0
     assert BacktestRunRepository(path).list_events("preflight-db-error-run")[-1]["event_type"] == "RUN_FAILED"
 
+@pytest.mark.parametrize(("error", "expected_code", "must_not_persist"), [
+    (sqlite3.OperationalError("database is locked"),
+     "V1_CONTEXT_DATABASE_ERROR", "database is locked"),
+    (OSError(r"C:\\private\\store.db is unavailable"),
+     "V1_CONTEXT_ENVIRONMENT_ERROR", "private"),
+    (V1ContextMarketDataError("指定时间窗口没有已完成的债券 Bar"),
+     "V1_CONTEXT_MARKET_DATA_ERROR", None),
+    (V1ContextContractError("特征 as_of 与当前 Bar 时间不一致"),
+     "V1_CONTEXT_CONTRACT_ERROR", None),
+    (RuntimeError("internal diagnostic secret"),
+     "V1_CONTEXT_UNEXPECTED_ERROR", "internal diagnostic secret"),
+])
+def test_service_persists_actionable_context_build_failure_categories(
+    tmp_path, error, expected_code, must_not_persist,
+):
+    path = str(tmp_path / "context-failure.db")
+    snapshot = _approved_snapshot(path)
+
+    class BrokenBuilder:
+        calls = 0
+
+        def build(self, **kwargs):
+            self.calls += 1
+            raise error
+
+    builder = BrokenBuilder()
+    service = BacktestRunService(
+        path, str(tmp_path / "store.db"),
+        preflight=FakePreflight(True), context_builder=builder,
+    )
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    result = service.run(
+        run_id="context-failure-" + expected_code.lower(),
+        snapshot_id=snapshot["snapshot_id"], code="123001", timeframe="5m",
+        start=start, end=start + timedelta(minutes=5),
+        account_name="context-failure", starting_cash=100000,
+    )
+
+    assert result["status"] == "failed"
+    assert result["run"]["status"] == "failed"
+    assert result["run"]["error_code"] == expected_code
+    assert result["run"]["result"]["reason"] == expected_code
+    assert result["run"]["result"]["diagnostic_error_type"] == type(error).__name__
+    assert builder.calls == 1
+    if must_not_persist:
+        assert must_not_persist not in result["run"].get("error_message", "")
