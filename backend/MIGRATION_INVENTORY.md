@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-14
 > Branch: `main`
-> Inspected commit: `4146cf138ba3cbabbbe6d0a329cabf138cccc273`
+> Inspected commit: `d233aec72388897a0e4bdada2541b36925e963f2`
 > Status: P1 API/application source relocation implemented; P2 shared SQLite primitives extracted; runtime, full test and database baselines remain unverified.
 
 ## 1. Executive findings
@@ -248,4 +248,4 @@ P2 slice 1 is source-complete for the inspected modules but not accepted: tests 
 - The static connection audit test now scans every Python file under `backend/` and permits direct `sqlite3.connect()` only in the canonical connection factory.
 - The legacy store and trading backup now use the shared connection factory. The legacy store's thread-local ownership and tuple row behavior remain unchanged.
 
-Latest CI run for this slice: `49304993466`, commit `4146cf138ba3cbabbbe6d0a329cabf138cccc273`. Backend and frontend jobs both terminated with `runner_id=0` and `steps=[]`; no test or build command started. The source changes are committed but remain unverified.
+Latest CI run for this slice: `49305512379`, commit `d233aec72388897a0e4bdada2541b36925e963f2`. Backend and frontend jobs both terminated with `runner_id=0` and `steps=[]`; no test or build command started. The source changes are committed but remain unverified.
