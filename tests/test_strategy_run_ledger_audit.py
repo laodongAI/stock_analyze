@@ -263,3 +263,16 @@ def test_process_death_immediately_after_fill_commit_preserves_complete_ledger(t
     with store.connect() as db:
         report = audit_run(db, "after-commit-run")
     assert report["ready"] is True, report["blockers"]
+
+
+def test_full_ledger_audit_detects_equity_snapshot_arithmetic_drift():
+    db = _balanced_fixture()
+    db.execute(
+        """INSERT INTO strategy_run_ledger_equity
+           (run_id,snapshot_at,cash,market_value,equity,drawdown_pct,payload_json)
+           VALUES('audit-run','2026-04-01T10:00:00+00:00',94388,6000,99999,0,'{}')"""
+    )
+    result = audit_run(db, "audit-run")
+    assert result["ready"] is False
+    assert any("equity 与 cash+market_value 不平" in item for item in result["blockers"])
+    db.close()
