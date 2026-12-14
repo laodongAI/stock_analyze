@@ -69,34 +69,12 @@ def ensure_akshare_patch():
     _patch_code_id_map()
 
 
-_RENAME = {"日期": "date", "时间": "datetime", "开盘": "open", "收盘": "close",
-           "最高": "high", "最低": "low", "成交量": "volume", "成交额": "amount"}
+from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 
 
 def normalize_ohlc(df: pd.DataFrame, time_col: str) -> pd.DataFrame:
-    """把数据源返回的中文列名 DataFrame 规整为标准 OHLC 表。
-
-    统一做四件事：中文列名映射为英文、只保留 OHLCV 列、数值类型转换、
-    按时间升序去重空值。供本模块与 bonds.py 共用（审计 C12：原私有函数
-    改为公开 API，避免跨模块访问下划线成员）。
-
-    参数:
-        df: 数据源原始 DataFrame（列名可能为中文）。
-        time_col: 时间列名（date 或 datetime）。
-    返回:
-        规整后的 DataFrame，索引重置为 0..n-1。
-    """
-    df = df.rename(columns=_RENAME)
-    if time_col not in df.columns:
-        # 接口改版/返回空数据时给出可诊断的错误，而不是裸 KeyError
-        raise ValueError(f"数据源返回异常：期望列 {time_col}，实际列 {list(df.columns)[:10]}")
-    cols = [c for c in ["date", "datetime", "open", "close", "high", "low", "volume"] if c in df.columns]
-    df = df[cols].copy()
-    df[time_col] = pd.to_datetime(df[time_col])
-    for c in ["open", "close", "high", "low", "volume"]:
-        df[c] = pd.to_numeric(df[c], errors="coerce")
-    df = df.dropna().sort_values(time_col).reset_index(drop=True)
-    return df
+    """Compatibility entry point to the shared market-data normalizer."""
+    return _normalize_ohlc(df, time_col)
 
 
 # EastMoney wire protocol and Provider implementation are owned by Infrastructure.
