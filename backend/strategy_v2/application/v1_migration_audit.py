@@ -306,7 +306,10 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
                 "record_count": len(fusion_records), "strategy_count": len(fusion_ids),
                 "strategy_ids": fusion_ids, "records": fusion_records,
                 "source_table": "fusion_strategy_version",
-                "migration_status": "native_importer_implemented; per-source manifest reconciliation and parity pending",
+                "migration_status": (
+                    "native_importer_implemented; per-source manifest reconciliation "
+                    "and parity pending"
+                ),
             },
             "paper_strategy_presets": {
                 "record_count": len(paper_presets), "records": paper_presets,
