@@ -7,8 +7,11 @@ fabricated or backfilled from current account state.
 """
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from contextlib import closing
 from pathlib import Path
 import os
 import sqlite3
@@ -84,9 +87,7 @@ class V1BacktestContextBuilder:
         path = Path(self.database_path)
         if not path.is_file():
             raise FileNotFoundError(self.database_path)
-        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA query_only=ON")
+        with closing(connect_sqlite(path.as_uri() + "?mode=ro", uri=True, timeout=10, query_only=True)) as db:
             tick_rows = []
             try:
                 tick_rows = db.execute(
