@@ -4,6 +4,8 @@ import multiprocessing
 import sqlite3
 import threading
 
+import pytest
+
 from stock_analysis import store, strategy_run_ledger
 from stock_analysis.strategy_run_ledger_audit import audit_run
 
@@ -106,8 +108,9 @@ def _race_worker(db_path, action, result_queue):
         result_queue.put((action, False, type(exc).__name__))
 
 
-def test_multiprocess_fill_cancel_race_keeps_one_terminal_outcome_and_balanced_ledger(tmp_path, monkeypatch):
-    db_path = str(tmp_path / "fill-cancel-race.sqlite")
+@pytest.mark.parametrize("iteration", range(5))
+def test_multiprocess_fill_cancel_race_keeps_one_terminal_outcome_and_balanced_ledger(tmp_path, monkeypatch, iteration):
+    db_path = str(tmp_path / f"fill-cancel-race-{iteration}.sqlite")
     monkeypatch.setattr(store, "DB_PATH", db_path)
     monkeypatch.setattr(store, "_local", threading.local())
     strategy_run_ledger.ensure_schema()
