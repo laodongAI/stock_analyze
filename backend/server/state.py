@@ -168,10 +168,11 @@ def main() -> None:
         log.error("启动失败：%s", exc)
         raise SystemExit(1) from exc  # B904：保留锁冲突的异常链便于排障
     try:
-        start_background_services()
         import uvicorn
         from .app import app
         log.info("可转债预警系统启动(FastAPI): http://%s:%s", HOST, PORT)
+        # ASGI lifespan now owns service startup/shutdown. Keep the process lock
+        # here, but do not start the workers before the server enters lifespan.
         uvicorn.run(app, host=HOST, port=PORT, workers=1, log_config=None)
     finally:
         stop_background_services()
