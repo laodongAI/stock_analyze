@@ -1,0 +1,147 @@
+"""Build a reproducible V1/V2 review-calculator parity sample from a completed V2 run."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Mapping, Sequence
+
+import pandas as pd
+
+from backend.strategy_v2.application.review_parity import ReviewParityRunner
+from backend.strategy_v2.infrastructure.review_parity_repository import ReviewParityRepository
+
+
+class ReviewParityUnavailable(ValueError):
+    pass
+
+
+def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    from stock_analysis.strategy_set_engine import CodeData
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        payload = record.get("payload")
+        if not isinstance(payload, Mapping):
+            raise ReviewParityUnavailable("逐 Bar 决策证据 payload 缺失")
+        symbol = str(record.get("symbol") or payload.get("symbol") or "")
+        stamp = str(record.get("bar_timestamp") or payload.get("bar_timestamp") or "")
+        features = payload.get("feature_snapshot")
+        if not symbol or not stamp or not isinstance(features, Mapping):
+            raise ReviewParityUnavailable("逐 Bar 证据缺少 symbol/timestamp/feature_snapshot")
+        try:
+            timestamp = pd.Timestamp(stamp)
+        except (TypeError, ValueError) as exc:
+            raise ReviewParityUnavailable("逐 Bar 时间戳无效") from exc
+        if timestamp.tzinfo is None:
+            raise ReviewParityUnavailable("逐 Bar 时间戳必须包含时区")
+        timestamp = timestamp.tz_convert("Asia/Shanghai").tz_localize(None)
+        row = {
+            key: value for key, value in features.items()
+            if not str(key).startswith("__")
+            and value is None or (
+                not str(key).startswith("__")
+                and isinstance(value, (str, int, float, bool))
+            )
+        }
+        market = payload.get("market_bar")
+        if isinstance(market, Mapping):
+            ohlcv = market.get("ohlcv")
+            if isinstance(ohlcv, Mapping):
+                for key in ("open", "high", "low", "close", "volume"):
+                    if key in ohlcv:
+                        row[key] = ohlcv[key]
+        row["dt"] = timestamp
+        row["day"] = timestamp.normalize()
+        grouped.setdefault(symbol, []).append(row)
+
+    output = {}
+    for symbol, rows in grouped.items():
+        frame = pd.DataFrame(rows).sort_values("dt").drop_duplicates("dt").reset_index(drop=True)
+        if frame.empty:
+            raise ReviewParityUnavailable(f"{symbol} 没有可用历史决策帧")
+        output[symbol] = CodeData(
+            code=symbol, name=symbol, frame=frame,
+            bar_minutes=5,
+        )
+    return output
+
+
+class ReviewParityService:
+    """Run a pinned V1 baseline over the exact persisted V2 run market sample."""
+
+    def run_for_backtest(
+        self, *, run: Mapping[str, Any], evidence_records: Sequence[Mapping[str, Any]],
+        v1_strategy_id: str, v1_strategy_version: int,
+        repository: ReviewParityRepository,
+    ) -> dict[str, Any]:
+        if run.get("status") != "completed":
+            raise ReviewParityUnavailable("只有已完成的 V2 回测可以进行历史样本 parity")
+        if not isinstance(v1_strategy_id, str) or not v1_strategy_id.strip():
+            raise ReviewParityUnavailable("必须明确指定 V1 基准策略 ID")
+        if (
+            not isinstance(v1_strategy_version, int)
+            or isinstance(v1_strategy_version, bool) or v1_strategy_version < 1
+        ):
+            raise ReviewParityUnavailable("必须明确指定正整数 V1 基准策略版本")
+        if not evidence_records:
+            raise ReviewParityUnavailable("V2 回测没有持久化逐 Bar 行情/特征证据")
+        run_id, snapshot_id = run.get("run_id"), run.get("snapshot_id")
+        if not run_id or not snapshot_id:
+            raise ReviewParityUnavailable("回测 run/snapshot 标识缺失")
+        for record in evidence_records:
+            if record.get("run_id") != run_id or record.get("snapshot_id") != snapshot_id:
+                raise ReviewParityUnavailable("逐 Bar 证据跨越回测 run/snapshot")
+
+        from stock_analysis import strategy_set_engine as engine_v1
+        from stock_analysis import strategy_set_store
+
+        strategy_set = strategy_set_store.load_strategy_set(
+            v1_strategy_id, v1_strategy_version,
+        )
+        if strategy_set is None:
+            raise ReviewParityUnavailable(
+                f"找不到指定的 V1 策略版本：{v1_strategy_id}@{v1_strategy_version}"
+            )
+        legacy_data = _frame_from_evidence(evidence_records)
+        replay_events: list[dict[str, Any]] = []
+
+        def sink(kind: str, record: dict[str, Any]) -> None:
+            if kind == "event":
+                replay_events.append(dict(record))
+
+        replay = engine_v1.replay(
+            legacy_data, [strategy_set],
+            versions={v1_strategy_id: v1_strategy_version},
+            source="review_parity",
+            sink=sink,
+        )
+        result_sets = replay.get("sets") or []
+        if len(result_sets) != 1:
+            raise ReviewParityUnavailable("V1 基准回放没有返回唯一策略结果")
+        v1_replay = result_sets[0]
+        trades = list(v1_replay.get("trades") or [])
+        events = [
+            item for item in replay_events
+            if item.get("strategy_id") in {None, v1_strategy_id}
+        ]
+        report = ReviewParityRunner().run(
+            legacy_data=legacy_data, strategy_set=strategy_set,
+            trades=trades, events=events,
+        )
+        report["execution"]["sample_source"] = "persisted_v2_run_feature_snapshots"
+        report["execution"]["source_run_id"] = run_id
+        report["execution"]["source_snapshot_id"] = snapshot_id
+        report["execution"]["v1_baseline"] = {
+            "strategy_id": v1_strategy_id,
+            "version": v1_strategy_version,
+            "rules_digest": strategy_set.rules.digest(),
+        }
+        report["execution"]["v1_replay_trade_count"] = len(trades)
+        report["execution"]["v1_replay_event_count"] = len(events)
+        report["execution"]["comparison_scope"] = (
+            "V1 and V2 review calculators consume the same V1 replay trade/event "
+            "inputs and the same persisted market feature frames; this is metric "
+            "migration parity, not V2 strategy execution equivalence."
+        )
+        return repository.save_report(
+            report, run_id=str(run_id), snapshot_id=str(snapshot_id),
+        )
