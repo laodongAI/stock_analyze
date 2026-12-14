@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import sqlite3
 
 import pytest
 
@@ -259,3 +260,32 @@ def test_service_rejects_user_declared_oos_before_suite_freeze(tmp_path):
         )
     assert preflight.calls == 0
     assert builder.calls == 0
+
+def test_service_persists_preflight_database_error_as_environment_failure(tmp_path):
+    path = str(tmp_path / "strategy-v2.db")
+    snapshot = _approved_snapshot(path)
+
+    class BrokenPreflight:
+        def inspect(self, **kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+    builder = FakeBuilder()
+    service = BacktestRunService(
+        path, str(tmp_path / "store.db"),
+        preflight=BrokenPreflight(), context_builder=builder,
+    )
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    result = service.run(
+        run_id="preflight-db-error-run", snapshot_id=snapshot["snapshot_id"],
+        code="123001", timeframe="5m", start=start,
+        end=start + timedelta(minutes=5), account_name="preflight-error",
+        starting_cash=100000,
+    )
+    assert result["status"] == "failed"
+    assert result["run"]["status"] == "failed"
+    assert result["run"]["error_code"] == "V1_PREFLIGHT_DATABASE_ERROR"
+    assert result["preflight"]["blockers"][0]["code"] == "V1_PREFLIGHT_DATABASE_ERROR"
+    assert "database is locked" not in result["run"].get("error_message", "")
+    assert builder.calls == 0
+    assert BacktestRunRepository(path).list_events("preflight-db-error-run")[-1]["event_type"] == "RUN_FAILED"
+
