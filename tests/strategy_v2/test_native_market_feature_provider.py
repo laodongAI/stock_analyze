@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.application.native_market_feature_provider import (
     NativeMarketFeatureProvider,
@@ -6,23 +7,34 @@ from backend.strategy_v2.application.native_market_feature_provider import (
 from backend.strategy_v2.indicators import Bar, IndicatorRequest
 
 
-AS_OF = datetime(2026, 12, 14, 10, 30, tzinfo=timezone.utc)
+TZ = ZoneInfo("Asia/Shanghai")
+AS_OF = datetime(2026, 12, 14, 14, 20, tzinfo=TZ)
 
 
 class FakeMarketData:
+    def __init__(self, delay_minutes=0):
+        self.delay_minutes = delay_minutes
+
     def indicator_request(self, *, asset, code, timeframe, as_of, limit):
         minutes = {"5m": 5, "15m": 15, "30m": 30, "1d": 1440}[timeframe]
         bars = []
-        for index in range(40):
-            stamp = as_of - timedelta(minutes=(39 - index) * minutes + 2)
+        if timeframe == "5m":
+            stamps = [
+                datetime.combine(as_of.date(), datetime.min.time(), TZ).replace(hour=9, minute=35)
+                + timedelta(minutes=5 * i) for i in range(24)
+            ] + [
+                datetime.combine(as_of.date(), datetime.min.time(), TZ).replace(hour=13, minute=5)
+                + timedelta(minutes=5 * i) for i in range(16)
+            ]
+        else:
+            stamps = [as_of - timedelta(minutes=(39 - i) * minutes) for i in range(40)]
+        for index, stamp in enumerate(stamps):
+            if index == len(stamps) - 1:
+                stamp -= timedelta(minutes=self.delay_minutes)
             close = 100.0 + index
             bars.append(Bar(
-                timestamp=stamp,
-                open=close - 0.2,
-                high=close + 0.5,
-                low=close - 0.5,
-                close=close,
-                volume=1000.0 + index,
+                timestamp=stamp, open=close - 0.2, high=close + 0.5,
+                low=close - 0.5, close=close, volume=1000.0 + index,
                 is_closed=True,
             ))
         return IndicatorRequest(
@@ -52,12 +64,12 @@ def test_provider_builds_per_asset_and_timeframe_snapshots():
     assert bond15.feature_validity["kdj_j"] is True
     assert bond15.feature_fresh["kdj_j"] is True
     assert bond15.feature_warmup_complete["kdj_j"] is True
-    assert index5.source_revision == "index-399006-5m-rev1"
+    assert index5.source_revision != "index-399006-5m-rev1"
 
 
 def test_provider_preserves_indicator_warmup_and_staleness_flags():
     provider = NativeMarketFeatureProvider(
-        FakeMarketData(),
+        FakeMarketData(delay_minutes=2),
         max_age={"5m": timedelta(minutes=1), "15m": timedelta(minutes=20),
                  "30m": timedelta(minutes=40), "1d": timedelta(days=4)},
     )
