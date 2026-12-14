@@ -127,3 +127,21 @@ def test_blocks_timezone_naive_decision_time():
         assemble_multi_timeframe_features(
             valid_snapshots(), aliases(), as_of=datetime(2026, 12, 14, 10, 30),
         )
+
+
+def test_rejects_duplicate_asset_symbol_timeframe_snapshot():
+    rows = valid_snapshots()
+    rows.append(rows[0])
+    with pytest.raises(FeatureAssemblyError, match="duplicate_snapshot"):
+        assemble_multi_timeframe_features(rows, aliases(), as_of=AS_OF)
+
+
+def test_rejects_non_boolean_closed_bar_contract():
+    with pytest.raises(FeatureAssemblyError, match="closed_bar_must_be_boolean"):
+        FeatureSnapshot(
+            asset_type="bond", symbol="123001", timeframe="5m",
+            as_of=AS_OF, bar_timestamp=AS_OF, source="test",
+            source_revision="rev", price_basis="raw", closed_bar=1,
+            values={"x": 1}, feature_validity={"x": True},
+            feature_fresh={"x": True}, feature_warmup_complete={"x": True},
+        )
