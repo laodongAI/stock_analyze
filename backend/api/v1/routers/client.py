@@ -2,7 +2,7 @@
 """全局客户端中心路由（自 client_api.py 平移）：/api/client/* 10 端点。"""
 from fastapi import APIRouter, Body
 
-from server.responses import err
+from api.responses import err
 from stock_analysis import em_client
 from stock_analysis.log import get_logger
 
