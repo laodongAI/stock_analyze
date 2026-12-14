@@ -155,7 +155,7 @@ def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15
     可以尝试下一个镜像。JSON业务 rc 非0视为本次数据请求失败，但不武断认定为封禁。
     """
     from infrastructure.market_data.http_client import http_get
-    from .eastmoney_scheduler import SCHEDULER
+    from infrastructure.scheduler.eastmoney import SCHEDULER
 
     source = source or _eastmoney_source_for_hosts(hosts)
     last = None
