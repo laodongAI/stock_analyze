@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from typing import Any, Mapping, Sequence
 
 import pandas as pd
@@ -27,6 +28,24 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         features = payload.get("feature_snapshot")
         if not symbol or not stamp or not isinstance(features, Mapping):
             raise ReviewParityUnavailable("逐 Bar 证据缺少 symbol/timestamp/feature_snapshot")
+        if payload.get("closed_bar") is not True or payload.get("as_of") != stamp:
+            raise ReviewParityUnavailable("逐 Bar 样本不是同一时点的已收盘 Bar")
+        metadata = features.get("__meta__")
+        if not isinstance(metadata, Mapping) or metadata.get("fresh") is not True or metadata.get("validity") != "valid":
+            raise ReviewParityUnavailable(f"{symbol} {stamp} 特征快照缺少有效性证明")
+        market = payload.get("market_bar")
+        if (
+            not isinstance(market, Mapping) or market.get("complete") is not True
+            or market.get("timestamp") != stamp or not market.get("source_revision")
+            or not isinstance(market.get("ohlcv"), Mapping)
+        ):
+            raise ReviewParityUnavailable(f"{symbol} {stamp} 缺少完整且可追溯的标准 OHLCV")
+        ohlcv = market["ohlcv"]
+        if any(
+            not isinstance(ohlcv.get(key), (int, float)) or isinstance(ohlcv.get(key), bool)
+            for key in ("open", "high", "low", "close", "volume")
+        ):
+            raise ReviewParityUnavailable(f"{symbol} {stamp} OHLCV 字段无效")
         try:
             timestamp = pd.Timestamp(stamp)
         except (TypeError, ValueError) as exc:
@@ -40,13 +59,8 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
                 continue
             if value is None or isinstance(value, (str, int, float, bool)):
                 row[key] = value
-        market = payload.get("market_bar")
-        if isinstance(market, Mapping):
-            ohlcv = market.get("ohlcv")
-            if isinstance(ohlcv, Mapping):
-                for key in ("open", "high", "low", "close", "volume"):
-                    if key in ohlcv:
-                        row[key] = ohlcv[key]
+        for key in ("open", "high", "low", "close", "volume"):
+            row[key] = ohlcv[key]
         row["dt"] = timestamp
         row["day"] = timestamp.normalize()
         grouped.setdefault(symbol, []).append(row)
@@ -93,6 +107,14 @@ class ReviewParityService:
         run_id, snapshot_id = run.get("run_id"), run.get("snapshot_id")
         if not run_id or not snapshot_id:
             raise ReviewParityUnavailable("回测 run/snapshot 标识缺失")
+        request = run.get("request") if isinstance(run.get("request"), Mapping) else {}
+        if request.get("timeframe") != "5m":
+            raise ReviewParityUnavailable("V1 复盘 parity 当前只支持原生 5m 回测样本")
+        expected_count = request.get("context_count")
+        if isinstance(expected_count, int) and expected_count != len(evidence_records):
+            raise ReviewParityUnavailable(
+                f"逐 Bar 证据数量不完整：expected={expected_count}, actual={len(evidence_records)}"
+            )
         for record in evidence_records:
             if record.get("run_id") != run_id or record.get("snapshot_id") != snapshot_id:
                 raise ReviewParityUnavailable("逐 Bar 证据跨越回测 run/snapshot")
@@ -143,6 +165,17 @@ class ReviewParityService:
         }
         report["execution"]["v1_replay_trade_count"] = len(trades)
         report["execution"]["v1_replay_event_count"] = len(events)
+        bindings = [
+            record.get("payload", {}).get("strategy_bindings")
+            for record in evidence_records
+        ]
+        canonical_bindings = {
+            json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            for value in bindings if isinstance(value, Mapping)
+        }
+        if len(canonical_bindings) != 1 or len(bindings) != len(evidence_records):
+            raise ReviewParityUnavailable("V2 回测逐 Bar 策略版本绑定缺失或发生漂移")
+        report["execution"]["v2_strategy_bindings"] = json.loads(next(iter(canonical_bindings)))
         report["execution"]["comparison_scope"] = (
             "V1 and V2 review calculators consume the same V1 replay trade/event "
             "inputs and the same persisted market feature frames; this is metric "
