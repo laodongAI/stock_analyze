@@ -143,6 +143,16 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 
 
 
+
+
+### M-03 stale execution worker versus terminal order race (2026-12-14)
+
+- A further concurrency audit found that `_mark_bar_attempt` updated an order payload by `run_id + order_id` only. A worker that had read a pending order before cancellation could later persist its stale payload after cancellation committed, overwriting `cancel_reason`, released-reservation details, and terminal audit metadata.
+- The update now has a compare-state guard: it only writes the bar cursor while the order remains `pending` or `partially_filled`. A stale worker cannot overwrite a cancelled/expired/filled order's terminal payload.
+- Added `test_stale_bar_cursor_cannot_overwrite_cancelled_order_terminal_payload`, which cancels an order, invokes the stale-worker cursor write with the pre-cancel payload, and verifies the terminal status, cancellation reason, and released reservation remain intact.
+- Commits: implementation `22ab2ad12014d33d1f2c86bb29845c0dc9458051`; test `e25690117417237881093623733c17940eb4b43a`.
+- This is a deterministic stale-worker regression test, not a full multithreaded stress test. Event reordering and transaction-boundary crash coverage remain open. Test is defined but not run because Actions has not allocated runners.
+
 ### M-03 V1 cancellation retry correction (2026-12-14)
 
 - V1 `cancel_order` previously rejected every retry after the first cancellation because it only accepted pending/partially-filled orders. A caller retry after a lost response therefore received an error despite the cancellation having committed.
