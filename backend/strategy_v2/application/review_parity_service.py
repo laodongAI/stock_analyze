@@ -36,7 +36,9 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         market = payload.get("market_bar")
         if (
             not isinstance(market, Mapping) or market.get("complete") is not True
-            or market.get("timestamp") != stamp or not market.get("source_revision")
+            or market.get("timestamp") != stamp
+            or market.get("timeframe") != str(record.get("timeframe") or payload.get("timeframe") or "")
+            or not market.get("source_revision")
             or not isinstance(market.get("ohlcv"), Mapping)
         ):
             raise ReviewParityUnavailable(f"{symbol} {stamp} 缺少完整且可追溯的标准 OHLCV")
