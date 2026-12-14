@@ -241,7 +241,7 @@ async function createManualAccount() {
       account_name: String(value).trim(), initial_cash: 1_000_000,
     });
     ElMessage.success("手动模拟账户已创建");
-    await load();
+    await loadManual();
   } catch (e) {
     if (e !== "cancel" && e !== "close") ElMessage.error((e as Error).message || "创建账户失败");
   } finally { actionLoading.value = false; }
@@ -334,7 +334,7 @@ async function submitManualOrder() {
       expires_at: new Date(now.getTime() + 24 * 3600 * 1000).toISOString(),
     });
     ElMessage.success("模拟限价委托已提交；将等待信号之后的本地可执行Bar撮合");
-    await load();
+    await loadManual();
   } catch (e) { ElMessage.error((e as Error).message || "委托提交失败"); }
   finally { actionLoading.value = false; }
 }
@@ -379,7 +379,7 @@ async function cancelManualOrder(orderId: string) {
   try {
     await apiPost(`/api/strategy/fusion/manual/orders/${orderId}/cancel`, {});
     ElMessage.success("模拟委托已撤销，未使用冻结资金已释放");
-    await load();
+    await loadManual();
   } catch (e) { ElMessage.error((e as Error).message || "撤单失败"); }
 }
 async function matchManualOrders() {
@@ -390,7 +390,7 @@ async function matchManualOrders() {
       account_id: manualForm.value.account_id || undefined, period: "15", max_participation: 0.05,
     });
     ElMessage.success(`撮合完成：新增成交 ${d.filled_count || 0} 笔，过期 ${d.expired_count || 0} 笔`);
-    await load();
+    await loadManual();
   } catch (e) { ElMessage.error((e as Error).message || "撮合失败"); }
   finally { actionLoading.value = false; }
 }
