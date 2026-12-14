@@ -292,3 +292,10 @@ match returned rows against requested `secid` values. Without requesting this
 field, real Shanghai quote rows could be dropped or misclassified even though
 fixtures supplied `f13`. The provider regression test now asserts that the
 wire request includes it.
+
+
+The initial stock-K-line page entry point now shares the same cursor-page reader
+as subsequent history loads. It performs only the required bounded provider
+sync (minute warm-up or one daily-sync trigger), then delegates local reads and
+higher-period aggregation to `StockKlineHistoryService`; this removes a second
+copy of pagination/resampling logic from the compatibility facade.
