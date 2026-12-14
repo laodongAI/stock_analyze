@@ -50,3 +50,63 @@ def test_exit_evaluator_never_requires_market_data_to_hold_when_flat():
     contract = build_contract(PRESETS[0], "sell")
     result = evaluate_exit_state(contract, {}, {"has_position": False})
     assert result == {"action": "HOLD", "reason_code": "NO_POSITION"}
+
+
+def test_staged_macd_exit_uses_5m_arm_then_30m_confirmation():
+    from datetime import datetime, timezone
+
+    features = {
+        "dif5": 0.5, "dea5": 0.6, "dif30": 0.2, "dea30": 0.1,
+        "prev_dif30": 0.3, "prev_dea30": 0.2,
+        "hist30": -0.05, "prev_hist30": -0.01, "close": 102.0,
+        "__meta__": {
+            "closed_bar": True, "fresh": True, "validity": "valid",
+            "warmup_complete": True, "source": "test", "source_revision": "r1",
+            "price_basis": "raw", "timeframe": "5m",
+            "bar_timestamp": "2026-12-14T07:30:00+00:00",
+            "as_of": "2026-12-14T07:30:00+00:00",
+            "feature_validity": {key: True for key in (
+                "dif5", "dea5", "dif30", "dea30", "prev_dif30",
+                "prev_dea30", "hist30", "prev_hist30", "close")},
+            "feature_fresh": {key: True for key in (
+                "dif5", "dea5", "dif30", "dea30", "prev_dif30",
+                "prev_dea30", "hist30", "prev_hist30", "close")},
+            "feature_warmup_complete": {key: True for key in (
+                "dif5", "dea5", "dif30", "dea30", "prev_dif30",
+                "prev_dea30", "hist30", "prev_hist30", "close")},
+        },
+    }
+    contract = {"macd_exit_policy": {
+        "first_exit_on_dead_cross": "half", "first_exit_ratio": 0.5,
+        "remaining_exit_confirmation": "either", "profit_protection": "none",
+    }}
+    first = evaluate_exit_state(contract, features, {"has_position": True})
+    assert first["action"] == "REDUCE"
+    assert first["exit_ratio"] == 0.5
+
+    second = evaluate_exit_state(contract, features, {"has_position": True, "first_exit_done": True})
+    assert second["action"] == "EXIT"
+    assert second["reason_code"] == "MACD_30M_TREND_CONFIRMED"
+
+
+def test_staged_macd_exit_does_not_advance_state_before_fill():
+    features = {
+        "dif5": 0.1, "dea5": 0.2,
+        "__meta__": {
+            "closed_bar": True, "fresh": True, "validity": "valid",
+            "warmup_complete": True, "source": "test", "source_revision": "r1",
+            "price_basis": "raw", "timeframe": "5m",
+            "bar_timestamp": "2026-12-14T07:30:00+00:00",
+            "as_of": "2026-12-14T07:30:00+00:00",
+            "feature_validity": {"dif5": True, "dea5": True},
+            "feature_fresh": {"dif5": True, "dea5": True},
+            "feature_warmup_complete": {"dif5": True, "dea5": True},
+        },
+    }
+    result = evaluate_exit_state(
+        {"macd_exit_policy": {"first_exit_on_dead_cross": "half", "first_exit_ratio": 0.5,
+                              "profit_protection": "none"}},
+        features, {"has_position": True},
+    )
+    assert result["action"] == "REDUCE"
+    assert "first_exit_done" not in result["state"]
