@@ -6,6 +6,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 INVENTORY_PATH = PROJECT_ROOT / "backend" / "inventory" / "http_routes.json"
 
+
 def _router_prefix(tree: ast.Module) -> str:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -16,6 +17,7 @@ def _router_prefix(tree: ast.Module) -> str:
                 if keyword.arg == "prefix" and isinstance(keyword.value, ast.Constant):
                     return str(keyword.value.value)
     return ""
+
 
 def _declared_routes(source_path: Path) -> set[tuple[str, str]]:
     tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
@@ -36,6 +38,7 @@ def _declared_routes(source_path: Path) -> set[tuple[str, str]]:
             if isinstance(path, str):
                 routes.add((method, prefix + path))
     return routes
+
 
 def test_http_route_inventory_matches_source_decorators():
     inventory = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
