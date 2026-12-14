@@ -2,7 +2,7 @@
 """交易路由（自 trading_api.py 平移）：/api/trade/* 11 端点。"""
 from fastapi import APIRouter, Body
 
-from server.responses import err
+from api.responses import err
 from stock_analysis.log import get_logger
 from stock_analysis.trading import manager
 
