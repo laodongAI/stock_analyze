@@ -1,0 +1,32 @@
+"""Tests for the new application composition boundary."""
+from pathlib import Path
+
+from app.main import app, create_app
+from app.settings import BACKEND_ROOT, DIST_DIR, PROJECT_ROOT
+from server.app import BASE_DIR, DIST_DIR as LEGACY_DIST_DIR, app as legacy_app
+
+
+def test_legacy_app_import_is_the_canonical_application():
+    assert legacy_app is app
+    assert Path(BASE_DIR).resolve() == PROJECT_ROOT.resolve()
+    assert Path(LEGACY_DIST_DIR).resolve() == DIST_DIR.resolve()
+
+
+def test_application_paths_keep_runtime_data_outside_backend():
+    assert BACKEND_ROOT == PROJECT_ROOT / "backend"
+    assert DIST_DIR == BACKEND_ROOT / "server" / "dist"
+    assert (PROJECT_ROOT / "data_cache").parent == PROJECT_ROOT
+
+
+def test_application_factory_registers_existing_api_routes():
+    created = create_app()
+    routes = {
+        (method, route.path)
+        for route in created.routes
+        for method in getattr(route, "methods", set())
+    }
+    assert ("GET", "/health") in routes
+    assert ("GET", "/") in routes
+    assert ("GET", "/api/auth/bootstrap") in routes
+    assert ("GET", "/api/v2/strategy/nodes") in routes
+    assert ("POST", "/api/v2/strategy/expressions/validate") in routes
