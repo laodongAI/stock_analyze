@@ -211,3 +211,54 @@ GitHub Actions runner 当前未实际分配，不能将未执行测试标记为�
 - FIFO 交易重建按买入批次分摊开仓手续费、按卖出成交分摊平仓手续费；一笔卖出跨越多个买入批次时拆为多个 closed trade lot。
 - 尚未平仓的买入批次作为 open_lots 保留，不伪造退出时间或收益。
 - 未实现持仓的最大有利波动、完整 K 线持有区间和 V2 节点执行 trace 尚未补齐；这些数据未齐前不得声称 missed-sell 和节点归因已经迁移完成。
+
+
+## 11. V2 逐 Bar 行情证据、交易区间指标与原生复盘（2026-12-14）
+
+### 11.1 标准化 OHLCV / 指标快照
+
+- `V1StrategyFeatureProvider` 在每个已完成 Bar 的指标特征之外，单独保存 `__market_bar__`：open/high/low/close/volume、volume unit/source/mode/period/trusted、source revision、price basis、timeframe、as_of、bar timestamp、indicator implementation version。
+- `BacktestRunner` 将其规范化为逐 Bar `market_bar` evidence，并单独保存 `indicator_snapshot` 和 `data_quality`。原始行情 Bar 与指标派生值不混为一组。
+- `complete` 要求 OHLCV 合法、Bar 时间与决策时间一致、Bar 已收盘、数据新鲜且有效，并具有来源 revision、source 和 price basis。缺失字段不会补零。
+- 原始成交量即使存在也保留可信度标志；volume unit/source/mode/period 未通过验证时，不得把量比解释为可信量能。
+- 决策证据与行情快照一起写入 append-only 表，使用同一 evidence hash 固定内容。
+
+### 11.2 持仓区间 MFE / MAE / 持有时长
+
+- FIFO lot 继续按成交批次匹配，手续费按成交数量分摊。
+- 完整闭合回合的真实持有时长按 entry fill timestamp 到 exit fill timestamp 计算，保存秒、分钟和 Bar 数。
+- MFE/MAE 只使用同一 run/snapshot 的已完成行情 Bar；严格排除入场成交 Bar 和离场成交 Bar，因为分钟内成交先后顺序不可知，纳入整根 Bar 会造成幸存者/前视偏差。
+- `max_gain` / `max_favorable_excursion_pct` 使用区间内最高 high；`max_gain_close` 单独保存区间最高 close 收益；`max_adverse_excursion_pct` 使用区间最低 low。另记录 MFE/MAE 时间戳。
+- 若任一决策 Bar 缺少完整 OHLCV，则整次 run 的 MFE/MAE coverage 标记不完整，不对部分行情计算结果冒充完整持有区间。
+- 未平仓 lot 保存截至回测结束时的持有秒数、分钟数和已观察 Bar 数，明确标记为 open-position-as-of，不伪造退出收益。
+
+### 11.3 V1 / V2 信号语义隔离
+
+- `V2NativeReviewSignalAdapter` 只读取 `v2_expression_truth`，保留 selection/buy/sell/risk 四类 TRUE/FALSE/UNKNOWN、reason 和冻结策略版本。UNKNOWN 永远不会被压成 False。
+- `V1IndicatorReviewSignalAdapter` 只接受显式完整的 V1 历史特征帧，并调用固定版本 V1 rule engine 产生 V1 指标信号和条件说明；adapter id/version、规则参数 SHA-256 均写入上下文。
+- 旧的 `ReviewContextBuilder` 只接受明确标记的 V1 indicator signal adapter 结果。V2 原生 truth 不允许直接传给旧的 KDJ/MACD 布尔信号字段。
+- V2 原生复盘通过 `V2NativeReviewContextBuilder` 独立读取持久化的逐 Bar 证据，不调用 V1 指标复盘算法。
+
+### 11.4 决策、监控池和订单生命周期事件
+
+- 每根 Bar 写入 `DECISION_EVALUATED` 和 `MONITOR_POOL_MEMBERSHIP_OBSERVED`，记录策略 truth、决策结果、选债 membership 与原因。
+- `BUY_BLOCKED` 单独记录无持仓时被阻断的开仓决策及 buy/risk truth、reason code。
+- 模拟账户账本事件保留 `ORDER_SUBMITTED`、`FILL_RECORDED`、`ORDER_BAR_PROCESSED`、`ORDER_CANCELLED`、`ORDER_EXPIRED`；成交事件记录 fill id、order status 和 remaining quantity。
+- 当前历史 Runner 仍限制单债券单周期，因此 monitor-pool 事件只代表单标的在该 run 中的选入/排除状态变化，不等于全市场多债券候选池变更记录。全池成员快照需要多标的组合回测能力后再验收。
+
+### 11.5 V2 原生复盘报告
+
+- 新增 `POST /api/v2/strategy/backtests/runs/{run_id}/review`，从已完成 run 的不可变逐 Bar evidence、FIFO trade reconstruction、run events 和模拟账本 events 构建 V2 原生复盘报告。
+- 新增 `GET /api/v2/strategy/backtests/runs/{run_id}/review` 与 `GET /api/v2/strategy/reviews/{report_id}`。
+- 报告目前明确区分：`realized_loss`（真实净亏损和可用 MFE/MAE）、`blocked_buy_decision`（V2 原生开仓阻断）、`unfilled_sell_order`（卖出委托过期/取消）、`monitor_pool_transition`（单标的选入/排除状态变化）。
+- blocked buy 不等同于事后盈利机会；未成交卖单不等同于“卖飞”；这些结论不会被误命名为 V1 missed-buy/missed-sell。
+- ReviewReport 独立存储、Hash 校验、UPDATE/DELETE 禁止；同一 run/evidence manifest 的报告生成保持幂等。
+- 当前报告不做 AST/node 归因；只有真实 node evaluation evidence 才能产生 attributed finding。
+
+### 11.6 同历史样本 V1/V2 parity runner
+
+- `ReviewParityRunner` 对同一组 V1 历史特征帧、冻结 RuleParams、交易记录和事件，分别执行 V1 oracle 与 V2 三类迁移计算器。
+- 报告保存行情快照、规则参数、交易输入、事件输入四个 SHA-256 指纹；缺失任一指纹拒绝比较。
+- finding/episode 优先按 trade_id 或稳定业务键对齐，差异输出 JSON path、差异类型、V1/V2 值及各自输出 Hash。
+- 此 runner 验证的是 V1 指标语义迁移 parity，不是 V2 原生表达式策略的收益等价。两类信号不能混淆。
+- 当前自动化测试只覆盖确定性 fixture。真实历史生产样本的 parity 报告仍需在本地数据库上运行并留档；未取得该报告前，不能宣称三类复盘算法已完成全量迁移验收。
