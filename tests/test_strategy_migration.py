@@ -24,7 +24,10 @@ def test_v1_migration_builds_six_idempotent_draft_combinations(monkeypatch):
             record = {
                 "strategy_id": kwargs["combination_id"], "version": kwargs["version"],
                 "lifecycle": "draft",
-                "snapshot": {"definition": {"refs": kwargs["refs"]}},
+                "snapshot": {"definition": {
+                    "refs": kwargs["refs"], "account": kwargs["account"],
+                    "execution": kwargs["execution"],
+                }},
             }
             existing[(kwargs["combination_id"], kwargs["version"])] = record
             return record
