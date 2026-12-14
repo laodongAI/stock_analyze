@@ -58,7 +58,7 @@ class V1BacktestContextBuilder:
     @staticmethod
     def _local(value: datetime, field: str) -> datetime:
         if value.tzinfo is None:
-            raise ValueError(f"{field} must be timezone-aware")
+            raise V1ContextContractError(f"{field} must be timezone-aware")
         return value.astimezone(EXCHANGE_TZ)
 
     def _stock_code_as_of(self, bond_code: str, as_of: datetime) -> tuple[str, str]:
