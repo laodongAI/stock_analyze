@@ -6,7 +6,6 @@ import json
 from typing import Any
 
 from stock_analysis import store, strategy_set_store
-from backend.strategy_v2.infrastructure.v1_migration_repository import MigrationManifest
 from backend.strategy_v2.infrastructure.strategy_repository import (
     SQLiteStrategyRepository, canonical_json, content_hash,
 )
