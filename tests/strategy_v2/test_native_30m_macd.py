@@ -65,3 +65,20 @@ def test_30m_macd_blocks_insufficient_history_and_untrusted_forming_bar():
             bond_5m_bars=data, as_of=AS_OF, source="fixture",
             source_revision="r1", price_basis="raw",
         )
+
+
+def test_30m_macd_matches_v1_pandas_ema_golden_vector():
+    import pandas as pd
+    from stock_analysis.strategy_sell_policy import _macd as v1_macd
+
+    data = make_bars()
+    bars30 = aggregate_completed_30m_from_5m(data, as_of=AS_OF)
+    close = pd.Series([item.close for item in bars30], dtype="float64")
+    expected_dif, expected_dea, expected_hist = v1_macd(close)
+    result = derive_30m_macd_exit_features(
+        bond_5m_bars=data, as_of=AS_OF, source="fixture",
+        source_revision="r1", price_basis="raw",
+    )
+    assert result["dif30"] == pytest.approx(float(expected_dif.iloc[-1]), rel=1e-10, abs=1e-10)
+    assert result["dea30"] == pytest.approx(float(expected_dea.iloc[-1]), rel=1e-10, abs=1e-10)
+    assert result["hist30"] == pytest.approx(float(expected_hist.iloc[-1]), rel=1e-10, abs=1e-10)
