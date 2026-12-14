@@ -21,6 +21,7 @@ from .performance import timed
 from infrastructure.market_data.providers.registry import get_market_data_provider
 from domains.bonds.sector_matching import match_sector as _domain_match_sector
 from domains.bonds.minute_validation import validate_minute_source_frame as _domain_validate_minute_source_frame
+from domains.bonds.market_features import calculate_price_velocity
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
 
@@ -152,20 +153,8 @@ def fetch_bond_spot() -> pd.DataFrame:
 
 
 def velocity_pct(code: str, minutes: int = 1):
-    """涨速：相对 N 分钟前快照的涨幅%。快照不足返回 None。"""
-    if len(_spot_history) < 2:
-        return None
-    now_ts, now_prices = _spot_history[-1]
-    if code not in now_prices:
-        return None
-    target = now_ts - minutes * 60
-    past = None
-    for ts, prices in _spot_history:
-        if ts <= target and code in prices:
-            past = prices[code]
-    if past is None or past <= 0:
-        return None
-    return round((now_prices[code] / past - 1) * 100, 3)
+    """兼容入口：基于内存快照计算 N 分钟涨速。"""
+    return calculate_price_velocity(_spot_history, code, minutes)
 
 
 def record_spot_prices(prices: dict) -> None:
