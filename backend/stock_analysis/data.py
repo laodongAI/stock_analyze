@@ -14,10 +14,15 @@ from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_L
 from infrastructure.market_data.providers.registry import get_market_data_provider
 from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 from infrastructure.market_data.providers import eastmoney as _eastmoney
-from infrastructure.market_data.providers.eastmoney import (
-    EM_HIS_HOSTS, EM_LIST_HOSTS, UT_KLINE, UT_LIST, UT_TRENDS,
-    EastmoneyResponseError, _retry_after_seconds,
-)
+
+# Legacy names remain aliases to the canonical EastMoney adapter.
+EM_HIS_HOSTS = _eastmoney.EM_HIS_HOSTS
+EM_LIST_HOSTS = _eastmoney.EM_LIST_HOSTS
+UT_KLINE = _eastmoney.UT_KLINE
+UT_LIST = _eastmoney.UT_LIST
+UT_TRENDS = _eastmoney.UT_TRENDS
+EastmoneyResponseError = _eastmoney.EastmoneyResponseError
+_retry_after_seconds = _eastmoney._retry_after_seconds
 from domains.market import bar_aggregation as _bar_aggregation
 from domains.market import bar_schedule as _bar_schedule
 from application.services.market_data_sync import MarketDataSyncService
