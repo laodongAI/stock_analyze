@@ -337,11 +337,13 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 
 ### Latest revision lookup for this follow-up
 
-- Latest implementation commit in this ordered follow-up: `7783691512252c313064912fa80c23c3803a6cd1`.
+- Latest implementation commit in this ordered follow-up: `6982ee1c46db9526f2f7f26bd121bb411924834b`.
 - Acceptance-matrix update: `593e0761945cac321a23e75c71286feb5b00c50b`.
 - GitHub workflow-run lookup for the inspected implementation commits returned no workflow-run records. This is not test execution evidence and does not supersede the earlier recorded runner-allocation failures. All added tests remain TEST_DEFINED_NOT_RUN.
 
 
 - Additional M-03 ledger audit coverage now includes equity snapshot arithmetic and orphan fills without parent orders/positions. These tests are still TEST_DEFINED_NOT_RUN.
 - Additional M-07 hardening now validates the original immutable backtest report's run/snapshot before attaching its trade reconstruction to parity; persisted fills are queried with an explicit run_id filter. The same_input claim remains scoped to the V1 replay inputs consumed by the two metric calculators, not to V1/V2 strategy execution equivalence.
-- Latest M-03/M-07/M-01/M-06 implementation revision: `7783691512252c313064912fa80c23c3803a6cd1`. Workflow lookup for this revision has not yet produced test-run evidence.
+- Latest M-03/M-07/M-01/M-06 implementation revision: `6982ee1c46db9526f2f7f26bd121bb411924834b`. Workflow lookup for this revision has not yet produced test-run evidence.
+
+- Final test-contract cleanup after the previous matrix edit: `trade_reconstructor` validates duplicate fill IDs before same-timestamp sequence requirements; execution schema tests now assert delegation to the V1 ledger's single schema owner. Latest implementation commit: `6982ee1c46db9526f2f7f26bd121bb411924834b`. Still TEST_DEFINED_NOT_RUN.
