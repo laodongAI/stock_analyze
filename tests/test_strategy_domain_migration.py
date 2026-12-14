@@ -57,3 +57,11 @@ def test_strategy_sell_policy_domain_does_not_duplicate_macd_formula():
     text = source.read_text(encoding="utf-8")
     assert "ewm(span=12" not in text
     assert "calculate_macd" in text
+
+
+def test_intraday_rules_are_domain_owned_and_legacy_import_is_preserved():
+    from stock_analysis import paper_intraday_rules as legacy
+    from domains.strategy import intraday_rules
+
+    assert legacy is intraday_rules
+    assert legacy.evaluate_intraday is intraday_rules.evaluate_intraday
