@@ -125,3 +125,13 @@ factor-disable switches, weight clamping, fallback weights and four-decimal
 score rounding. `stock_analysis.strategy_selection._weighted_score` remains
 a compatibility facade. Domain tests cover the full-score fixture, factor
 switches, invalid/out-of-range weights and non-mutation of the input item.
+
+
+The legacy combination-selection persistence boundary has also been extracted.
+`domains/selection/scoring.py` owns the weighted score and factor switches;
+`domains/selection/performance.py` owns forward-return/MFE/MAE horizon
+calculation. `SQLiteV1StrategySelectionRepository` now owns the three
+`strategy_combo_selection_*` tables, legacy additive columns, run/item/change
+writes in one `BEGIN IMMEDIATE` transaction, pool/history reads and review
+candidate reads. `stock_analysis.strategy_selection` retains the selection
+orchestration and V2 monitor-pool mirror but contains no direct SQL/DDL.
