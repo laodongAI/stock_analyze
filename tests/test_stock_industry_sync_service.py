@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from application.services.stock_industry_sync import StockIndustrySyncService
+from infrastructure.market_data.providers.eastmoney_stock_industry import EastMoneyStockIndustryProvider
 
 
 class FakeIndustryMapping:
@@ -87,3 +88,17 @@ def test_stock_industry_lookup_caches_unknown_and_updates_profile():
     assert provider.calls == ["600001"]
     assert mapping.values == {"600001": "未知"}
     assert profiles.updated == [("600001", "未知")]
+
+
+
+def test_eastmoney_stock_industry_provider_maps_exchange_prefix_and_field():
+    calls = []
+    provider = EastMoneyStockIndustryProvider(
+        lambda url, **kwargs: (
+            calls.append((url, kwargs))
+            or {"jbzl": [{"INDUSTRYCSRC1": "制造业-专用设备制造业"}]}
+        )
+    )
+    assert provider.fetch_industry("430047") == "制造业-专用设备制造业"
+    assert calls[0][1]["params"] == {"code": "BJ430047"}
+    assert calls[0][1]["timeout"] == 15
