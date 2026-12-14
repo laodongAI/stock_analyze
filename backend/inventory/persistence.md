@@ -8,7 +8,7 @@
 
 | Logical store | Default path / service | Current owners | Transaction / connection notes |
 |---|---|---|---|
-| Legacy operational and market store | Repository-root `data_cache/store.db` | `stock_analysis.store` | Thread-local SQLite connection, WAL, 30s connect timeout, migration lock plus `BEGIN IMMEDIATE`; broad legacy module access through `store.connect()`. |
+| Legacy operational and market store | Repository-root `data_cache/store.db` | `infrastructure.persistence.sqlite.v1_database` plus V1 repositories; `stock_analysis.store` remains the compatibility facade and schema/calendar owner | Thread-local SQLite connection, WAL, 30s connect timeout, migration lock and existing transaction scopes; V1 repositories share the same `store._conn()` factory. |
 | Strategy V2 store | `STRATEGY_V2_DB_PATH`, default relative path `data_cache/strategy_v2.db` | V2 strategy, suite, backtest job/run/report, paper account, review, parity, monitor-pool and external broker repositories | Each repository currently owns its own `sqlite3.connect` and schema initialization; most use autocommit mode plus explicit `BEGIN IMMEDIATE`; busy timeout and foreign-key PRAGMA vary. |
 | MongoDB archive | `SA_MONGO_HOST` / `SA_MONGO_PORT`, DB `stock_analysis` | `stock_analysis.docstore` | Optional best-effort archive for alerts, scan snapshots and audit logs. Mongo failure is designed not to block the main workflow. |
 | Redis cache | `127.0.0.1:6379` defaults, configurable through cache settings | `stock_analysis.cache` and ops health/supervisor | Optional cache layer; connection lifecycle and fallback currently live in the legacy cache module. |
@@ -20,7 +20,7 @@ Important path distinction:
 
 ## 2. Legacy `store.db` table ownership observed
 
-### Core market, universe and selection tables (`stock_analysis.store`)
+### Core market, universe and selection tables (legacy V1 schema; access is being split)
 
 `universe`, `bond_profile`, `bond_profile_history`, `bond_profile_event_history`, `universe_snapshot`, `backtest_universe_pool`, `backtest_universe_pool_snapshot`, `daily_bar`, `minute_bar`, `fetch_log`, `snapshot`, `selection_snapshot`, `market_tick`, `sync_state`, `fusion_strategy_version`.
 
@@ -221,12 +221,7 @@ safe copies of both configured databases.
 
 ### Legacy V1 store ownership
 
-Static inspection of `stock_analysis.store` confirms it currently combines four distinct responsibilities:
-
-1. SQLite connection/schema lifecycle for `data_cache/store.db`.
-2. L1 TTL/single-flight cache plus Redis L2 fallback.
-3. Market persistence: universe, bond profiles/history/events, daily/minute bars, snapshots, ticks and sync state.
-4. Selection/backtest-pool/legacy fusion-strategy query and persistence operations.
+At the start of P2-3, `stock_analysis.store` combined four distinct responsibilities: SQLite connection/schema lifecycle, L1 TTL/single-flight cache, market persistence, and selection/backtest-pool/fusion-strategy persistence. The current split status is listed below; this baseline description is retained to explain the extraction sequence.
 
 The core V1 schema created by its `_conn()` currently includes:
 `universe`, `bond_profile`, `bond_profile_history`,
@@ -461,3 +456,24 @@ retention rule remains based on the Nth most recent distinct stored date per
 period, so weekends/holidays without bars do not consume the retention window;
 unknown periods remain untouched. A direct repository regression test covers
 the configured window and conservative handling of unknown periods.
+
+
+### Current V1 repository ownership after the follow-up slices
+
+| Adapter | Responsibilities now delegated from `stock_analysis.store` |
+|---|---|
+| `v1_database` | Thread-local V1 connection and schema initialization/migrations |
+| `v1_market_bars` | Daily/minute bar reads/writes, cursor pages, volume provenance, configured retention pruning |
+| `v1_bond_profiles` | Bond profile upserts, observed profile/event history, industry mappings and profile statistics |
+| `v1_market_ticks` | Tick append, history reads, retention pruning and persisted-data freshness |
+| `v1_snapshots` | General snapshots and first-observation selection snapshots |
+| `v1_universe` | Universe SQL, fetch markers and universe industry updates |
+| `v1_sync_state` | JSON synchronization state |
+| `v1_fusion_strategies` | Immutable legacy fusion strategy versions |
+| `v1_backtest_pools` | Static backtest pools, point-in-time snapshots, code projection and stored trading dates |
+
+The remaining Store responsibilities are not considered migrated merely because
+these repositories exist: dynamic-pool evaluation/capture, bond coverage
+queries, calendar state, cache facade cleanup and DDL/schema ownership still
+need explicit review and tests. All adapters use the same V1 database file and
+connection factory; no V1/V2 merge or cross-database transaction was introduced.
