@@ -162,3 +162,34 @@ GitHub Actions runner 当前未实际分配，不能将未执行测试标记为�
 - 新增 `tests/strategy_v2/test_review_report_builder.py`，验证三类 finding、证据 payload/hash、future-data 标志及禁止伪造节点归因。
 
 状态：Report builder 和契约测试已提交，尚未运行。当前完成的是纯组装层；尚未接入正式回测 run 的 context builder、repository 持久化、API 查询和前端展示。真实 run/snapshot/version 引用必须由已有 V2 生命周期实体提供，不能仅凭字符串参数就视为已验证关联。
+
+
+## 10. V2 真实回测复盘上下文与同输入 parity（2026-12-14）
+
+### 10.1 严格上下文契约
+
+- 新增 `backend/strategy_v2/application/review_context_builder.py`。
+- Builder 只接受同一 run、snapshot、单一标的的已完成历史决策 Bar；要求每根 Bar 的 `as_of`、时间戳、来源 revision、新鲜度和 closed-bar provenance 完整。
+- 市场行和信号快照必须按 `(symbol, bar_timestamp)` 精确对应；市场字段、必要信号、条件说明缺失时直接拒绝，不把 UNKNOWN 或缺失值转换为 False。
+- trade/event 必须显式绑定相同 run_id/snapshot_id；策略版本引用必须完整绑定 selection/buy/sell/risk 四类。
+- 新增 `ReviewContextUnavailable`，表示当前回测证据不足以进行可审计复盘。
+
+### 10.2 三类算法执行服务
+
+- 新增 `backend/strategy_v2/application/review_calculation_service.py`，对经过校验的上下文运行三类 V2 计算器并组装统一 `ReviewReport`。
+- 新增 `backend/strategy_v2/application/review_parity.py`，按 JSON path 比较 V1/V2 三类结果，生成差异项、两侧 payload SHA-256 和汇总。
+- parity 工具要求同时提供 market snapshot、strategy parameters、trade inputs、event inputs 四类 fingerprint；缺少任何一项就拒绝比较，不把不同数据集上的结果误报为算法差异或一致。
+
+### 10.3 当前集成限制（重要）
+
+当前 `BacktestRunner` 持久化的是 decisions/fills/equity curve；V2 决策 evidence 记录四类策略 truth/reasons，但尚未持久化复盘所需的逐 Bar canonical review signal map、完整 monitor-pool membership、委托/阻断事件和 round-trip trade records。现有回测 runner 仍限制单一可转债标的。
+因此本轮先完成严格 Builder、计算服务和 parity 工具，不把 V1 回放事件或 V1 rule signals 偷偷当成 V2 生产上下文。Builder 目前尚未接入 `BacktestRunService` 自动生成报告；在上述证据由 V2 执行链真实产出前，不应对真实 V2 run 生成三类复盘结论。
+
+### 10.4 本轮新增测试
+
+- `tests/strategy_v2/test_review_context_builder.py`：完整点时输入、缺失信号拒绝、跨 run 交易证据拒绝、三类计算服务编排。
+- `tests/strategy_v2/test_review_parity.py`：同输入一致、逐路径差异和缺少 fingerprint 拒绝。
+- `tests/strategy_v2/test_review_calculators.py`：修正独立 fixture；新增 calculator import/helper 覆盖。
+- 发现并修复 `review_calculators.py` 缺失 `dataclasses.field` 导入和 `_mean` helper 的导入期/运行期错误。
+
+状态：代码与测试已提交，未运行。当前完成严格复盘上下文契约、计算编排与 parity 工具；真实回测数据生产与自动持久化仍是下一道集成门槛。
