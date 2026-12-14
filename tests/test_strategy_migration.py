@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 import pytest
 
 from stock_analysis import strategy_migration, strategy_set_presets
@@ -31,8 +29,6 @@ def test_v1_migration_builds_six_idempotent_draft_combinations(monkeypatch):
             existing[(kwargs["combination_id"], kwargs["version"])] = record
             return record
 
-    monkeypatch.setattr(strategy_migration, "strategy_set_presets", strategy_set_presets)
-    monkeypatch.setitem(strategy_migration.__dict__, "_unused_test_marker", True)
     monkeypatch.setattr("stock_analysis.strategy_repository.get_version", FakeRepository.get_version)
     monkeypatch.setattr(
         "stock_analysis.strategy_repository.create_four_part_combination_version",
