@@ -81,7 +81,8 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
                 {"factor": str(k), "weight": float(v)}
                 for k, v in sorted((selection.get("weights") or {}).items())
             ],
-            "ranking": {"order": "score_desc", "tie_breakers": ["liquidity_desc", "symbol_asc"]},
+            "ranking": {"method": "cross_sectional_percentile_rank_average", "missing_factor_rank": 0.0,
+                        "order": "score_desc", "tie_breakers": ["liquidity_desc", "symbol_asc"]},
             "required_evidence": [
                 "candidate_universe", "factor_values", "factor_scores",
                 "exclusion_reasons", "selected_top_10", "market_snapshot_id",
