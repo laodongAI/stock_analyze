@@ -130,3 +130,9 @@ def test_execution_constraint_database_schema_error_is_not_reported_as_missing_e
     with pytest.raises(sqlite3.OperationalError, match="daily_bar"):
         V1ExecutionConstraintProvider(str(path)).for_timestamp(
             code="123001", timestamp=timestamp)
+
+
+@pytest.mark.parametrize("max_age", [float("nan"), float("inf"), -1, True, "120"])
+def test_execution_constraint_provider_rejects_invalid_tick_age_configuration(max_age):
+    with pytest.raises(ValueError, match="finite non-negative"):
+        V1ExecutionConstraintProvider("unused.db", max_tick_age_seconds=max_age)
