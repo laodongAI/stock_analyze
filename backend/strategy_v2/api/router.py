@@ -664,6 +664,195 @@ def list_strategy_backtest_run_events(run_id: str) -> dict[str, Any]:
         raise HTTPException(404, str(exc)) from exc
 
 
+
+def _replay_ema(values: list[float], period: int) -> list[float]:
+    if not values:
+        return []
+    alpha = 2.0 / (period + 1.0)
+    output = [values[0]]
+    for value in values[1:]:
+        output.append(alpha * value + (1.0 - alpha) * output[-1])
+    return output
+
+
+def _replay_indicators(
+    highs: list[float], lows: list[float], closes: list[float],
+) -> dict[str, list[float | None]]:
+    """Calculate chart indicators from this run's persisted close-bar sequence."""
+    def moving_average(period: int) -> list[float | None]:
+        return [
+            None if index + 1 < period else sum(closes[index + 1 - period:index + 1]) / period
+            for index in range(len(closes))
+        ]
+
+    ema12, ema26 = _replay_ema(closes, 12), _replay_ema(closes, 26)
+    dif = [left - right for left, right in zip(ema12, ema26)]
+    dea = _replay_ema(dif, 9)
+    hist = [(left - right) * 2.0 for left, right in zip(dif, dea)]
+    k_values: list[float] = []
+    d_values: list[float] = []
+    k, d = 50.0, 50.0
+    for index, close in enumerate(closes):
+        start = max(0, index - 8)
+        highest, lowest = max(highs[start:index + 1]), min(lows[start:index + 1])
+        rsv = 50.0 if highest == lowest else (close - lowest) / (highest - lowest) * 100.0
+        k = (2.0 * k + rsv) / 3.0
+        d = (2.0 * d + k) / 3.0
+        k_values.append(k)
+        d_values.append(d)
+    gains = [0.0]
+    losses = [0.0]
+    for previous, current in zip(closes, closes[1:]):
+        delta = current - previous
+        gains.append(max(delta, 0.0))
+        losses.append(max(-delta, 0.0))
+    rsi: list[float | None] = []
+    for index in range(len(closes)):
+        start = max(1, index - 13)
+        gain = sum(gains[start:index + 1])
+        loss = sum(losses[start:index + 1])
+        count = max(1, index - start + 1)
+        avg_gain, avg_loss = gain / count, loss / count
+        rsi.append(None if index < 14 else (100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)))
+    return {
+        "ma5": moving_average(5), "ma10": moving_average(10), "ma20": moving_average(20),
+        "dif": dif, "dea": dea, "hist": hist,
+        "kdj_k": k_values, "kdj_d": d_values,
+        "kdj_j": [3.0 * kv - 2.0 * dv for kv, dv in zip(k_values, d_values)],
+        "rsi": rsi,
+    }
+
+
+@bp.get("/backtests/runs/{run_id}/replay-kline")
+def get_strategy_backtest_run_replay_kline(
+    run_id: str,
+    code: Annotated[str, Query(pattern=r"^\d{6}$")],
+    start_at: Annotated[datetime, Query()],
+    end_at: Annotated[datetime, Query()],
+) -> dict[str, Any]:
+    """Return only hash-verified OHLCV bars and FIFO markers persisted for this exact run."""
+    if start_at.tzinfo is None or end_at.tzinfo is None or start_at >= end_at:
+        raise HTTPException(422, "start_at/end_at 必须是有效且带时区的时间范围")
+    if (end_at - start_at).total_seconds() > 31 * 24 * 3600:
+        raise HTTPException(422, "单次运行回放时间范围不能超过31天")
+    try:
+        run = _backtest_runs().get_run(run_id)
+        if run.get("status") not in {"completed", "blocked"} or not run.get("report_id"):
+            raise HTTPException(409, "回测运行尚未完成或没有正式报告，不能回放")
+        report = BacktestReportRepository(
+            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        ).get_report(run["report_id"])
+        if (
+            report is None or report.get("run_id") != run_id
+            or report.get("snapshot_id") != run.get("snapshot_id")
+        ):
+            raise HTTPException(409, "回测报告与运行实例/快照绑定不一致")
+        evidence = _backtest_runs().list_decision_evidence(run_id)
+        manifest = report.get("market_bar_manifest")
+        if not isinstance(manifest, Mapping) or manifest.get("complete") is not True:
+            raise HTTPException(409, "该运行没有完整、可验证的运行内行情 Bar manifest")
+        if (
+            manifest.get("expected_bar_count") != len(evidence)
+            or manifest.get("bar_count") != len(evidence)
+        ):
+            raise HTTPException(409, "行情 Bar manifest 与逐 Bar 证据数量不一致")
+        timeframe = str((report.get("trade_reconstruction") or {}).get("timeframe") or "")
+        bars: list[dict[str, Any]] = []
+        for record in evidence:
+            if record.get("symbol") != code or record.get("timeframe") != timeframe:
+                continue
+            payload = record.get("payload")
+            market = payload.get("market_bar") if isinstance(payload, Mapping) else None
+            if not isinstance(market, Mapping) or market.get("complete") is not True:
+                raise HTTPException(409, "该运行的标的行情 Bar 存在缺失或未收盘证据")
+            stamp = datetime.fromisoformat(str(market.get("timestamp") or "").replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                raise HTTPException(409, "运行内行情 Bar 时间戳缺少时区")
+            if start_at <= stamp <= end_at:
+                ohlcv = market.get("ohlcv")
+                if not isinstance(ohlcv, Mapping):
+                    raise HTTPException(409, "运行内行情 Bar 缺少 OHLCV")
+                values = [ohlcv.get(key) for key in ("open", "high", "low", "close", "volume")]
+                if any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                       or not math.isfinite(float(value)) for value in values):
+                    raise HTTPException(409, "运行内行情 Bar 含有无效 OHLCV 数值")
+                bars.append({
+                    "timestamp": stamp.isoformat(),
+                    "open": float(values[0]), "high": float(values[1]),
+                    "low": float(values[2]), "close": float(values[3]),
+                    "volume": float(values[4]),
+                })
+        bars.sort(key=lambda item: item["timestamp"])
+        if not bars:
+            raise HTTPException(404, "该回测运行没有此标的在指定区间内的持久化行情 Bar；不会回退到实时行情")
+        if len(bars) > 2000:
+            raise HTTPException(422, "回放区间超过2000根 Bar，请缩小时间范围")
+        reconstruction = report.get("trade_reconstruction") or {}
+        trades = []
+        marks = []
+        bars_by_stamp = {item["timestamp"]: item for item in bars}
+        for trade in reconstruction.get("closed_trade_lots", []):
+            if not isinstance(trade, Mapping) or str(trade.get("code") or "") != code:
+                continue
+            entry_at, exit_at = str(trade.get("entry_at") or ""), str(trade.get("exit_at") or "")
+            if not entry_at or not exit_at:
+                continue
+            if datetime.fromisoformat(entry_at.replace("Z", "+00:00")) > end_at:
+                continue
+            if datetime.fromisoformat(exit_at.replace("Z", "+00:00")) < start_at:
+                continue
+            entry_price, exit_price = float(trade.get("entry_price") or 0), float(trade.get("exit_price") or 0)
+            trades.append({
+                "entry_time": entry_at, "exit_time": exit_at,
+                "entry_price": entry_price, "exit_price": exit_price,
+                "ret": float(trade.get("ret") or 0),
+            })
+            for field, kind, key in (
+                ("mfe_at", "mfe_peak", "high"), ("mae_at", "mae_trough", "low"),
+            ):
+                stamp = str(trade.get(field) or "")
+                bar = bars_by_stamp.get(stamp)
+                if bar is None:
+                    # ISO offsets may differ while denoting the same instant.
+                    try:
+                        target = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                        bar = next((item for item in bars if datetime.fromisoformat(
+                            item["timestamp"].replace("Z", "+00:00")) == target), None)
+                    except ValueError:
+                        bar = None
+                if bar is not None:
+                    marks.append({
+                        "time": bar["timestamp"], "price": bar[key], "kind": kind,
+                        "text": f"{'MFE' if kind == 'mfe_peak' else 'MAE'} {float(trade.get('max_favorable_excursion_pct' if kind == 'mfe_peak' else 'max_adverse_excursion_pct') or 0) * 100:.2f}%",
+                    })
+        opens = [item["open"] for item in bars]
+        highs = [item["high"] for item in bars]
+        lows = [item["low"] for item in bars]
+        closes = [item["close"] for item in bars]
+        return {
+            "ok": True, "run_id": run_id, "code": code,
+            "day": start_at.date().isoformat(), "timeframe": timeframe,
+            "fill_count": len(trades) * 2,
+            "times": [item["timestamp"] for item in bars],
+            "ohlc": [[item["open"], item["close"], item["low"], item["high"]] for item in bars],
+            "volume": [item["volume"] for item in bars],
+            "indicators": _replay_indicators(highs, lows, closes),
+            "trades": trades, "marks": marks,
+            "provenance": {
+                "source": "v2_persisted_run_decision_evidence",
+                "run_id": run_id, "snapshot_id": run.get("snapshot_id"),
+                "evidence_count": len(evidence), "returned_bar_count": len(bars),
+                "market_bar_manifest_hash": manifest.get("sha256") or manifest.get("manifest_hash"),
+            },
+        }
+    except HTTPException:
+        raise
+    except BacktestRunError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(409, "运行内行情/成交证据无法构成安全回放") from exc
+
+
 @bp.post("/backtests/runs/{run_id}/review")
 def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
     """Generate a V2-native review from immutable decision, trade and ledger evidence."""
