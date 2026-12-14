@@ -379,3 +379,21 @@ initial extraction stage. Remaining checks are legacy signature parity,
 monkeypatch seam compatibility, provider fallback semantics, bounded paging,
 and end-to-end persisted-bar consistency. CI has not yet executed the new
 regression tests.
+
+
+## P2-1 EastMoney adapter compatibility hardening
+
+Static review found that the extracted EastMoney Provider referenced the shared
+HTTP client and OHLCV normalizer without importing them. The provider now
+resolves the shared HTTP client lazily and imports the canonical normalizer.
+Its HTTP entry point accepts optional injected HTTP, guard and scheduler
+callables; the legacy `stock_analysis.data.em_get_json` facade passes its
+existing `before_request`, `after_request` and `block_source` seams through
+to the provider. This preserves the old ingestion tests' monkeypatch behavior
+while keeping the default provider path independent of the legacy facade.
+
+A direct provider test now verifies shared HTTP-client resolution, scheduler
+entry, guard callbacks and successful payload validation. Existing provider
+K-line tests exercise the canonical OHLCV normalizer; legacy ingestion tests
+cover 429 retry-after, business rc errors and malformed payloads. These tests
+are committed but remain unexecuted while Actions has no allocated Runner.
