@@ -1385,6 +1385,17 @@ def list_external_broker_order_mappings(
     return {"ok": True, "mappings": mappings}
 
 
+@bp.get("/paper/external/deals")
+def list_external_broker_deals(
+    external_account_id: Annotated[str, Query(min_length=1, max_length=128)],
+    run_id: Annotated[str | None, Query(max_length=128)] = None,
+) -> dict[str, Any]:
+    fills = _external_broker_evidence().list_account_fills(
+        source="eastmoney", external_account_id=external_account_id, run_id=run_id,
+    )
+    return {"ok": True, "fills": fills, "count": len(fills)}
+
+
 @bp.post("/paper/external/deals")
 def ingest_external_broker_deals(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     external_account_id = str(payload.get("external_account_id") or "").strip()
