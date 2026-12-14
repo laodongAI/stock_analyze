@@ -94,13 +94,14 @@ def test_schema_transaction_rolls_back_partial_ddl(tmp_path):
 
 
 def test_legacy_and_v2_persistence_modules_use_the_shared_connection_factory():
-    source_roots = (
-        PROJECT_ROOT / "backend" / "stock_analysis",
-        PROJECT_ROOT / "backend" / "strategy_v2" / "infrastructure",
-        PROJECT_ROOT / "backend" / "strategy_v2" / "application",
+    backend_root = PROJECT_ROOT / "backend"
+    connection_factory = (
+        backend_root / "infrastructure" / "persistence" / "sqlite" / "connection.py"
     )
     offenders = []
-    for source in (path for root in source_roots for path in root.glob("*.py")):
+    for source in backend_root.rglob("*.py"):
+        if source == connection_factory or "__pycache__" in source.parts:
+            continue
         tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
