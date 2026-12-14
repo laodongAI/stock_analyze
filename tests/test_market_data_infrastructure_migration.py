@@ -206,3 +206,28 @@ def test_akshare_code_map_compatibility_is_infrastructure_owned():
     assert mapping["600001"] == 1
     assert mapping["000001"] == 0
     assert mapping["430047"] == 0
+
+
+
+def test_application_market_data_services_use_named_v1_adapters(monkeypatch):
+    from stock_analysis import data
+    from infrastructure.persistence.repositories.v1_minute_bar_port_adapter import V1MinuteBarRepositoryAdapter
+    from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import V1DailyBarRepositoryAdapter
+    from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import V1StockBarRepositoryAdapter
+
+    monkeypatch.setattr(data, "_market_sync_service", None)
+    monkeypatch.setattr(data, "_stock_daily_sync_service", None)
+    monkeypatch.setattr(data, "_stock_kline_history_service", None)
+
+    assert isinstance(
+        data._get_market_sync_service().repository,
+        V1MinuteBarRepositoryAdapter,
+    )
+    assert isinstance(
+        data._get_stock_daily_sync_service().repository,
+        V1DailyBarRepositoryAdapter,
+    )
+    assert isinstance(
+        data._get_stock_kline_history_service().repository,
+        V1StockBarRepositoryAdapter,
+    )
