@@ -280,3 +280,13 @@ Backend and frontend jobs both completed before any step ran: `runner_id=0`, emp
 - Test fixtures now use actual A-share session timestamps. No test execution has been evidenced because CI #3484 still reports completed failure with `steps=null` and no logs. Source-only status remains unchanged.
 - Commits: `246b539ddb067db09eb4f12f7239bec4c414e383`, `c7d67141697e12e662aa938accd382f9f51d845b`, `81183010720a9d286f5381f076d94d2b958d463f`.
 - CI run #3484: https://github.com/laodongAI/stock_analyze/actions/runs/49279493752 — backend and frontend jobs both have no step records/logs; no pytest/typecheck/build result is available.
+
+
+## 2026-12-14 follow-up — V1 forming-15m KDJ derivation
+
+- Added `backend/strategy_v2/application/native_forming_kdj.py`. It calculates the V1 `j15l/k15l/d15l` values from the last completed 15m KDJ state plus the current 5m bucket's partial high/low/close for PRE and POST; AT uses the newly completed 15m KDJ. It also emits the completed `c15_j/k/d` and previous values, `phase`, `mod`, `node_mod`, `f15_bars`, and point-in-time provenance.
+- KDJ initialization and smoothing were aligned to V1 `kdj()`: first K/D are initialized from the first RSV, then recursively smoothed with alpha=1/3. The forming-bar calculation uses the previous eight completed 15m lows/highs plus the current partial bucket, matching V1 `ll8/hh8` semantics. The builder filters to the V1 continuous session and requires at least 30 completed 5m bars, matching V1 decision-frame minimum history.
+- The mapping catalog now distinguishes direct, derived-ready, derived-pending, context-ready and context-pending features. Forming KDJ, completed 15m KDJ, V1 price/volume features and phase/time fields are marked derived/context-ready through their dedicated builders; index regime, index slot-volume, stock 15m MACD, day returns and prior-session habit fields remain pending. Direct alias builder refuses every non-direct feature.
+- Added `tests/strategy_v2/test_native_forming_kdj.py` for PRE/AT/POST, completed-vs-forming separation, and minimum history; mapping tests were updated for derived-ready statuses.
+- Commits: `4c4a869bccfc9b6e5ef0e11af4514e691be4cada`, `bca59723740cc9a1f6b6a4e05c9e3e868e706e4c`, `50f579c157ac934a19c59a2f7f858f9c1bfde8b6`, `a41415e818df098a3faf3c5b3f09c901aec2b9c9`, `7ee453c5bb24a3355a56936c3b63c7dc9822887d`, `7afbc4cc206d8c62d0a2534f9517ab656d00ec19`, `b04c9aef202fac8f905137da3e02dec49a1f4f86`, `bd444e837e00fb607727bac8edc4faa2a4f9eee9`.
+- CI run #3494: https://github.com/laodongAI/stock_analyze/actions/runs/49279925037. Both backend and frontend jobs still have `steps=null` and no logs. No test command has been evidenced as executed. Status remains **SOURCE_COMMITTED / TEST_NOT_RUN / NOT_INTEGRATED**.
