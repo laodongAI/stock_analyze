@@ -63,6 +63,9 @@ Workflow source already defines backend `python -m pytest -q` and frontend `pnpm
 Stop blind retries and do not change workflow YAML to disguise the infrastructure failure. Repository source and this connector cannot inspect GitHub-hosted runner provisioning, account billing/concurrency limits, or GitHub service-side diagnostics. Follow-up runs #2925 (49216521894) and #2926 (49216525703) repeat the same condition: #2925 jobs have runner_id=0/empty runner_name and no steps; #2926 backend has runner_id=0/no steps while frontend remains queued without runner assignment. The repository owner must inspect the Actions run details and account/repository Actions availability. Keep M-14 BLOCKED until a run has a non-empty runner identity, steps, logs, test counts/exit codes, and build result.
 
 
+
+- Latest follow-up run #2937 ([run](https://github.com/laodongAI/stock_analyze/actions/runs/49217527195), commit `9e9be4f9ed8049e362afec2f5f6b150576466b1d`) repeats the same infrastructure failure: both jobs completed as failure in about one second, with `runner_id=0`, empty `runner_name`, and `steps=[]`. No pytest or frontend build step ran. Do not interpret this as a code-test failure or a pass; M-14 remains BLOCKED.
+
 ## Source audit progress — M-02 and M-13 (2026-12-14)
 
 ### M-13 Router/provider contract
