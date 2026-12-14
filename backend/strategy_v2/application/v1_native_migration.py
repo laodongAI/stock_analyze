@@ -15,6 +15,7 @@ from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrateg
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from stock_analysis.strategy_set_presets import PRESETS, StrategySet
 from stock_analysis import strategy_set_store
+from backend.strategy_v2.application.v1_fusion_migration import MigrationManifest
 
 MIGRATION_FEATURE = "__v1_migration_contract_not_executable__"
 KINDS = ("selection", "buy", "sell", "risk")
@@ -160,7 +161,7 @@ def build_contract(preset: Any, kind: str, *, source_version: int = 1) -> dict[s
 def import_v1_presets_native(
     strategy_repository: SQLiteStrategyRepository | None = None,
     suite_repository: SQLiteSuiteRepository | None = None,
-    *, include_saved_versions: bool = True,
+    *, include_saved_versions: bool = True, manifest: MigrationManifest | None = None,
 ) -> dict[str, Any]:
     strategies = strategy_repository or SQLiteStrategyRepository()
     suites = suite_repository or SQLiteSuiteRepository(strategies.database_path)
@@ -169,7 +170,9 @@ def import_v1_presets_native(
     if not validation.valid:
         raise RuntimeError(f"reserved migration feature missing: {validation.as_dict()}")
 
+    ledger = manifest or MigrationManifest(strategies.database_path)
     imported, suite_results = [], []
+    targets_by_source: dict[tuple[str, int], dict[str, Any]] = {}
     # Import every immutable V1 strategy-set version, not just the six built-in
     # v1 presets. Built-ins are included as a fallback if their first version
     # has not yet been materialized by ensure_presets().
@@ -181,12 +184,14 @@ def import_v1_presets_native(
             raise ValueError(f"invalid_v1_strategy_definition:{record.get('strategy_id')}")
         item = StrategySet.from_definition(dict(definition))
         source_versions[(item.strategy_id, int(record["version"]))] = item
+    saved_keys = set(source_versions)
     for item in PRESETS:
         source_versions.setdefault((item.strategy_id, 1), item)
     for (source_strategy_id, source_version), preset in sorted(source_versions.items()):
         refs: dict[str, dict[str, Any]] = {}
         for kind in KINDS:
-            migration_key = f"{preset.strategy_id}@v{source_version}:{kind}"
+            source_family = "strategy_set_store" if (source_strategy_id, source_version) in saved_keys else "strategy_set_presets"
+            migration_key = f"{source_family}:{preset.strategy_id}@v{source_version}:{kind}"
             contract = build_contract(preset, kind, source_version=source_version)
             validate_native_contract(kind, contract)
             metadata = {
@@ -243,6 +248,20 @@ def import_v1_presets_native(
             suite = suites.create_suite(suite_name, refs)
             created_suite = True
         research = suites.create_research_snapshot(suite["suite_id"], suite["version"])
+        source_digest = content_hash(preset.to_definition())
+        source_family = "strategy_set_store" if (source_strategy_id, source_version) in saved_keys else "strategy_set_presets"
+        targets = {
+            "assets": refs, "suite_id": suite["suite_id"],
+            "suite_version": suite["version"], "suite_hash": suite["content_hash"],
+            "research_snapshot_id": research["snapshot_id"],
+        }
+        ledger.put(source_family, preset.strategy_id, source_version, source_digest,
+                   targets, "imported_blocked", {
+                       "classification": "strategy_set_native_contracts",
+                       "execution_gate": "blocked_until_native_evaluator",
+                       "parity": "not_proven",
+                   })
+        targets_by_source[(preset.strategy_id, source_version)] = targets
         suite_results.append({
             "legacy_strategy_id": preset.strategy_id, "legacy_version": source_version,
             "suite_id": suite["suite_id"],
@@ -250,6 +269,34 @@ def import_v1_presets_native(
             "bindings": refs, "research_snapshot_id": research["snapshot_id"],
             "created": created_suite, "execution_enabled": False,
         })
+
+    # Built-in presets are a separate source family. If an identical immutable
+    # first version already exists in the saved store, record an alias instead
+    # of silently counting it as the same source or creating duplicate assets.
+    for builtin in PRESETS:
+        key = (builtin.strategy_id, 1)
+        builtin_digest = content_hash(builtin.to_definition())
+        saved = next((x for x in saved_records
+                      if str(x.get("strategy_id")) == builtin.strategy_id
+                      and int(x.get("version") or 0) == 1), None)
+        if saved:
+            saved_definition = saved.get("definition") or {}
+            if saved_definition == builtin.to_definition() and key in targets_by_source:
+                alias_targets = {
+                    "alias_of": {"source_family": "strategy_set_store",
+                                 "source_id": builtin.strategy_id, "source_version": 1},
+                    **targets_by_source[key],
+                }
+                ledger.put("strategy_set_presets", builtin.strategy_id, 1,
+                           builtin_digest, alias_targets, "deduplicated_alias", {
+                               "matched": "canonical_strategy_set_definition",
+                               "parity": "inherited_not_proven",
+                           })
+            else:
+                ledger.put("strategy_set_presets", builtin.strategy_id, 1,
+                           builtin_digest, {}, "excluded_semantic_conflict", {
+                               "reason": "builtin preset differs from saved V1 version; requires explicit source reconciliation",
+                           })
     return {
         "assets": imported, "asset_count": len(imported),
         "suites": suite_results, "suite_count": len(suite_results),
