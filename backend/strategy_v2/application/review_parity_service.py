@@ -136,12 +136,17 @@ class ReviewParityService:
             if kind == "event":
                 replay_events.append(dict(record))
 
-        replay = engine_v1.replay(
-            legacy_data, [strategy_set],
-            versions={v1_strategy_id: v1_strategy_version},
-            source="review_parity",
-            sink=sink,
-        )
+        try:
+            replay = engine_v1.replay(
+                legacy_data, [strategy_set],
+                versions={v1_strategy_id: v1_strategy_version},
+                source="review_parity",
+                sink=sink,
+            )
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise ReviewParityUnavailable(
+                f"V1 基准策略无法在该 V2 历史特征帧上重放：{type(exc).__name__}: {exc}"
+            ) from exc
         result_sets = replay.get("sets") or []
         if len(result_sets) != 1:
             raise ReviewParityUnavailable("V1 基准回放没有返回唯一策略结果")
@@ -151,10 +156,15 @@ class ReviewParityService:
             item for item in replay_events
             if item.get("strategy_id") in {None, v1_strategy_id}
         ]
-        report = ReviewParityRunner().run(
-            legacy_data=legacy_data, strategy_set=strategy_set,
-            trades=trades, events=events,
-        )
+        try:
+            report = ReviewParityRunner().run(
+                legacy_data=legacy_data, strategy_set=strategy_set,
+                trades=trades, events=events,
+            )
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise ReviewParityUnavailable(
+                f"V1/V2 复盘计算输入不完整或不兼容：{type(exc).__name__}: {exc}"
+            ) from exc
         report["execution"]["sample_source"] = "persisted_v2_run_feature_snapshots"
         report["execution"]["source_run_id"] = run_id
         report["execution"]["source_snapshot_id"] = snapshot_id
