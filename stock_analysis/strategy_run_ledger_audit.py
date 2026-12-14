@@ -91,8 +91,11 @@ def audit_run(conn, run_id: str) -> dict[str, Any]:
             blockers.append(f"成交{fill_id}与委托{order_id}的代码/方向不一致")
         fill_qty_by_order[order_id] = fill_qty_by_order.get(order_id, 0) + quantity
         by_code.setdefault(code, []).append((str(side), quantity, price, fee, fill_id, occurred_at))
-        cash_flow += (-1 if side == "BUY" else 1) * price * quantity - fee if side == "BUY" else price * quantity - fee
-        if side not in ("BUY", "SELL"):
+        if side == "BUY":
+            cash_flow -= price * quantity + fee
+        elif side == "SELL":
+            cash_flow += price * quantity - fee
+        else:
             blockers.append(f"成交{fill_id}方向非法")
 
     for order_id, order in order_by_id.items():
