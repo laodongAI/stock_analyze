@@ -122,7 +122,9 @@ def audit_run(conn, run_id: str) -> dict[str, Any]:
                 entry_fee = max(0.0, entry_fee-fee_share)
                 quantity -= fill_qty
                 if quantity == 0:
-                    average = 0.0
+                    # V1 ledger retains the last average entry price on a closed
+                    # position row for historical inspection; only cost and fees
+                    # return to zero. A later BUY starts a fresh cost basis.
                     entry_fee = 0.0
         expected_positions[code] = {
             "quantity": quantity, "avg_price": average,
