@@ -31,6 +31,14 @@ class BuiltBacktestInputs:
     provenance: Mapping[str, object]
 
 
+class V1ContextMarketDataError(RuntimeError):
+    """Historical market inputs are absent, stale, or unusable for this window."""
+
+
+class V1ContextContractError(RuntimeError):
+    """Point-in-time timestamps, mappings, or context invariants are inconsistent."""
+
+
 class V1BacktestContextBuilder:
     """Construct one context per completed bond bar using only information available then."""
 
@@ -74,9 +82,12 @@ class V1BacktestContextBuilder:
                        ORDER BY ts DESC LIMIT 10000""",
                     (str(bond_code), as_of.date().isoformat()),
                 ).fetchall()
-            except sqlite3.OperationalError:
-                # Older V1 databases may not yet contain market_tick. Do not
-                # create/migrate it from this read-only strategy path.
+            except sqlite3.OperationalError as exc:
+                # Only a genuinely absent legacy table is an optional source.
+                # Lock, I/O, corruption and other database errors must remain
+                # visible to the service's database-failure classifier.
+                if "no such table" not in str(exc).lower():
+                    raise
                 tick_rows = []
 
             observed: list[tuple[datetime, str]] = []
@@ -96,7 +107,7 @@ class V1BacktestContextBuilder:
                 if len(latest_codes) == 1:
                     return next(iter(latest_codes)), "market_tick"
                 if len(latest_codes) > 1:
-                    raise ValueError(
+                    raise V1ContextContractError(
                         f"{bond_code} 在 {latest_stamp.isoformat()} 的行情正股映射冲突"
                     )
 
@@ -110,7 +121,9 @@ class V1BacktestContextBuilder:
                        ORDER BY observed_at DESC,id DESC LIMIT 1000""",
                     (str(bond_code), as_of.date().isoformat()),
                 ).fetchall()
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
+                if "no such table" not in str(exc).lower():
+                    raise
                 profile_rows = []
         profile_observed: list[tuple[datetime, str]] = []
         for row in profile_rows:
@@ -130,10 +143,12 @@ class V1BacktestContextBuilder:
             if len(latest_codes) == 1:
                 return next(iter(latest_codes)), "bond_profile_history"
             if len(latest_codes) > 1:
-                raise ValueError(
+                raise V1ContextContractError(
                     f"{bond_code} 在 {latest_stamp.isoformat()} 的历史档案正股映射冲突"
                 )
-        raise ValueError(f"{bond_code} 在 {as_of.isoformat()} 之前没有可用的历史正股映射")
+        raise V1ContextMarketDataError(
+            f"{bond_code} 在 {as_of.isoformat()} 之前没有可用的历史正股映射"
+        )
 
     def build(
         self,
@@ -148,27 +163,37 @@ class V1BacktestContextBuilder:
         start_local = self._local(start, "start")
         end_local = self._local(end, "end")
         if start_local >= end_local:
-            raise ValueError("start must be earlier than end")
+            raise V1ContextContractError("start must be earlier than end")
         if not bond_code.strip() or not run_id.strip() or not snapshot_id.strip():
-            raise ValueError("bond_code, run_id and snapshot_id are required")
+            raise V1ContextContractError("bond_code, run_id and snapshot_id are required")
         # Include later bars only as execution candidates; contexts remain inside [start, end].
         execution_end = end_local + timedelta(days=1)
-        loaded = self.market.load(
-            asset="bond", code=bond_code, timeframe=timeframe,
-            as_of=execution_end, start=start_local, limit=self.history_limit,
-        )
+        try:
+            loaded = self.market.load(
+                asset="bond", code=bond_code, timeframe=timeframe,
+                as_of=execution_end, start=start_local, limit=self.history_limit,
+            )
+        except (sqlite3.Error, OSError):
+            raise
+        except (TypeError, ValueError) as exc:
+            raise V1ContextMarketDataError("无法读取有效的债券历史 Bar") from exc
         window_bars = tuple(
             bar for bar in loaded.bars if start_local <= bar.timestamp <= end_local
         )
         if not window_bars:
-            raise ValueError("指定时间窗口没有已完成的债券 Bar")
-        execution_bars = self.market.execution_bars(
-            asset="bond", code=bond_code, timeframe=timeframe,
-            as_of=execution_end, start=start_local, limit=self.history_limit,
-        )
+            raise V1ContextMarketDataError("指定时间窗口没有已完成的债券 Bar")
+        try:
+            execution_bars = self.market.execution_bars(
+                asset="bond", code=bond_code, timeframe=timeframe,
+                as_of=execution_end, start=start_local, limit=self.history_limit,
+            )
+        except (sqlite3.Error, OSError):
+            raise
+        except (TypeError, ValueError) as exc:
+            raise V1ContextMarketDataError("无法读取有效的可执行债券 Bar") from exc
         by_timestamp = {bar.timestamp: bar for bar in execution_bars}
         if len(by_timestamp) != len(execution_bars):
-            raise ValueError("执行 Bar 存在重复时间戳")
+            raise V1ContextContractError("执行 Bar 存在重复时间戳")
         contexts: list[DecisionContext] = []
         future: dict[datetime, tuple[ExecutionBar, ...]] = {}
         stock_codes: set[str] = set()
@@ -179,20 +204,27 @@ class V1BacktestContextBuilder:
             stock_code, mapping_source = self._stock_code_as_of(bond_code, bar.timestamp)
             stock_codes.add(stock_code)
             mapping_sources.add(mapping_source)
-            features = self.features.build(
-                bond_code=bond_code, stock_code=stock_code, timeframe=timeframe,
-                as_of=bar.timestamp, history_limit=self.history_limit,
-            )
+            try:
+                features = self.features.build(
+                    bond_code=bond_code, stock_code=stock_code, timeframe=timeframe,
+                    as_of=bar.timestamp, history_limit=self.history_limit,
+                )
+            except (sqlite3.Error, OSError):
+                raise
+            except (TypeError, ValueError, KeyError) as exc:
+                raise V1ContextMarketDataError(
+                    f"{bar.timestamp.isoformat()} 的历史特征数据不可用"
+                ) from exc
             meta = features.get("__meta__", {})
             if meta.get("bar_timestamp") != bar.timestamp.isoformat():
-                raise ValueError(
+                raise V1ContextContractError(
                     f"特征 Bar 与行情 Bar 不一致: {bar.timestamp.isoformat()} != "
                     f"{meta.get('bar_timestamp')}"
                 )
             if meta.get("as_of") != bar.timestamp.isoformat():
-                raise ValueError("特征 as_of 与当前 Bar 时间不一致")
+                raise V1ContextContractError("特征 as_of 与当前 Bar 时间不一致")
             if meta.get("fresh") is not True or meta.get("validity") != "valid":
-                raise ValueError(f"{bar.timestamp.isoformat()} 特征质量未通过")
+                raise V1ContextMarketDataError(f"{bar.timestamp.isoformat()} 特征质量未通过")
             # Account-dependent risk is intentionally deferred to BacktestRunner,
             # which derives it from the sequential paper ledger and as-of market marks.
             # An optional resolver may add independently sourced historical controls,
@@ -202,7 +234,7 @@ class V1BacktestContextBuilder:
                 if self.risk_state_resolver is not None else {}
             )
             if not isinstance(risk_state, Mapping):
-                raise ValueError(f"{bar.timestamp.isoformat()} 风险状态解析结果必须是对象")
+                raise V1ContextContractError(f"{bar.timestamp.isoformat()} 风险状态解析结果必须是对象")
             contexts.append(DecisionContext(
                 run_id=run_id, snapshot_id=snapshot_id, symbol=str(bond_code),
                 timeframe=timeframe, as_of=bar.timestamp, bar_timestamp=bar.timestamp,
@@ -216,12 +248,12 @@ class V1BacktestContextBuilder:
             )
 
         if len(stock_codes) != 1:
-            raise ValueError(
+            raise V1ContextContractError(
                 "回测窗口内正股映射发生变化；当前构建器不支持映射切换，必须拆分窗口"
             )
         if not all(context.features.get("__meta__", {}).get("closed_bar") is True
                    for context in contexts):
-            raise ValueError("存在未证明已收盘的特征 Bar")
+            raise V1ContextContractError("存在未证明已收盘的特征 Bar")
         provenance = {
             "source": "v1_sqlite_read_only",
             "database": "configured V1 market database",
