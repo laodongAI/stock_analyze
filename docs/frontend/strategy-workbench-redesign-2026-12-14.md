@@ -204,3 +204,8 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 - Missing MFE/MAE values are formatted as “—” (including null/undefined), never 0.00%.
 - Commits: structured API error preservation `8ef7b0a83000476fe7f6615176d2f628423f4df7`; FIFO diff UI `c9e59bc90c92dfebaae8ad98acee17f734ee8556`; value formatting `7dd64bb85025d7e0327a2a6e80141dc5eaeb460d`; missing excursion formatting `1230d0f4266e0ca77e4056db09300ae69b0d7f31`.
 - Acceptance: SOURCE_COMMITTED; no real HTTP 409 has been exercised from a browser and no frontend compiler/build has run.
+
+
+### CI runner check after FIFO mismatch UI changes
+- Run #3218 (`49244187851`) for `7dd64bb85025d7e0327a2a6e80141dc5eaeb460d`: backend and frontend jobs both failed before execution (`runner_id=0`, empty runner name, zero steps).
+- No typecheck/build or pytest was executed. The review and mismatch UI remains TEST_NOT_RUN.
