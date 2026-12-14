@@ -84,9 +84,10 @@ function onKeydown(e: KeyboardEvent) {
       || t.isContentEditable)) return;
   if (document.querySelector(".el-message-box__wrapper, .el-overlay")) return;
   const n = Number(e.key);
-  if (Number.isInteger(n) && n >= 1 && n <= tabs.length) {
+  // 数字 1-7 对应 shortcutTabs 里的七个高频工作区（导航分组重构后原 tabs 已不存在）
+  if (Number.isInteger(n) && n >= 1 && n <= shortcutTabs.length) {
     e.preventDefault();
-    switchTab(tabs[n - 1].path);
+    switchTab(shortcutTabs[n - 1].path);
   }
 }
 

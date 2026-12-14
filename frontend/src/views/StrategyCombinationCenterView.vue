@@ -89,8 +89,6 @@ const selectedSelectionAsset = computed(() => {
 });
 const selectedSelectionDefinition = computed<Record<string, any>>(() => (selectedSelectionAsset.value?.snapshot as any)?.definition || {});
 const selectionPoolItems = computed<CombinationPoolItem[]>(() => selectionPool.value.current?.items || []);
-const selectionSelectedItems = computed(() => selectionPoolItems.value.filter(item => item.selected));
-const selectionExcludedItems = computed(() => selectionPoolItems.value.filter(item => !item.selected));
 const selectedSelectionReviewRows = computed(() => selectionReview.value?.candidates?.filter((item: any) => item.selected) || []);
 const failedRiskChecks = computed(() => (riskReviewReport.value?.checks || []).filter((check: { passed: boolean }) => !check.passed));
 const workflowReadiness = computed(() => {

@@ -802,7 +802,8 @@ def test_reconciliation_detects_ledger_event_payload_corruption(
             )
     audit = repo.reconcile_account(account["account_id"])
     assert audit["balanced"] is False
-    assert any(code in item for item in audit["differences"])
+    # 断言应引用参数 expected_code（原写成未定义的 code，属笔误）
+    assert any(expected_code in item for item in audit["differences"])
 
 
 def test_reconciliation_detects_negative_fee_in_event_amount(tmp_path):

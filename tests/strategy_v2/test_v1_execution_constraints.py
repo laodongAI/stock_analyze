@@ -4,6 +4,8 @@ from datetime import datetime, timezone, timedelta
 import json
 import sqlite3
 
+import pytest
+
 from backend.strategy_v2.infrastructure.v1_execution_constraints import V1ExecutionConstraintProvider
 
 

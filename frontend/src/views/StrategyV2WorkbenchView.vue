@@ -466,7 +466,7 @@ async function startHistoricalBacktest(): Promise<void> {
       ...request,
       ...(suiteSnapshot.value
         ? { snapshot_id: suiteSnapshot.value.snapshot_id }
-        : { suite_id: selectedSuiteId.value, suite_version: selectedSuite!.latest_version }),
+        : { suite_id: selectedSuiteId.value, suite_version: Number(selectedSuite!.latest_version) }),
       idempotency_key: crypto.randomUUID(),
     });
     backtestJob.value = job;

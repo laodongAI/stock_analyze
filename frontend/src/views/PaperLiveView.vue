@@ -759,7 +759,6 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
         <el-empty v-else description="暂无模拟持仓；策略信号成交后将在此展示" :image-size="56" />
         <div v-if="closedPositions.length" class="hint closed-hint">历史平仓记录：{{ closedPositions.length }} 笔</div>
       </el-card>
-    </div>
 
           </el-tab-pane>
       <el-tab-pane label="委托与事件" name="orders">
