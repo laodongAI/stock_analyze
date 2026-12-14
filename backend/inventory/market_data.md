@@ -272,3 +272,12 @@ repository with the existing TTL and exchange-calendar policies. The legacy
 data facade constructs this Infrastructure adapter; the Application service
 depends only on `MinuteBarRepository`. Protocol conformance and delegation
 have dedicated tests.
+
+
+AkShare daily endpoint details now live in
+`infrastructure/market_data/providers/akshare_daily.py`: EastMoney daily
+history, Sina full-history fallback, Sina stock-symbol formatting and Shanghai
+Composite index history. The legacy facade retains its imported `data.ak`
+module object and wrapper names for compatibility/monkeypatching, but the
+provider owns the endpoint selection and market-prefix mapping. Provider tests
+cover EastMoney arguments, Shanghai/Shenzhen/Beijing prefixes and index lookup.
