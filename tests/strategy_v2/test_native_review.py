@@ -56,8 +56,10 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
     evidence = _evidence()
     trades = {
         "run_id": "run-1", "snapshot_id": "snapshot-1",
+        "timeframe": "5m", "market_bars_complete": True, "market_bar_count": 1,
         "summary": {"closed_trade_count": 1, "open_lot_count": 1, "realized_pnl": -120.0},
         "open_lots": [{
+            "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
             "symbol": "123001", "entry_fill_id": "entry-open",
             "remaining_quantity": 20, "holding_minutes_as_of": 15,
         }],
@@ -130,7 +132,10 @@ def test_review_report_repository_is_idempotent_hash_checked_and_append_only(tmp
     evidence = _evidence()
     context = V2NativeReviewContextBuilder().build(
         evidence_records=evidence,
-        trade_reconstruction={"run_id": "run-1", "snapshot_id": "snapshot-1", "closed_trade_lots": []},
+        trade_reconstruction={
+            "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+            "market_bars_complete": True, "market_bar_count": 1, "closed_trade_lots": [],
+        },
         events=[], run_id="run-1", snapshot_id="snapshot-1",
     )
     report = V2NativeReviewCalculationService().calculate(
