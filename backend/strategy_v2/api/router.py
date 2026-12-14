@@ -765,9 +765,27 @@ def get_strategy_backtest_run_replay_kline(
             if record.get("symbol") != code or record.get("timeframe") != timeframe:
                 continue
             payload = record.get("payload")
-            market = payload.get("market_bar") if isinstance(payload, Mapping) else None
-            if not isinstance(market, Mapping) or market.get("complete") is not True:
-                raise HTTPException(409, "该运行的标的行情 Bar 存在缺失或未收盘证据")
+            if (
+                not isinstance(payload, Mapping)
+                or record.get("run_id") != run_id
+                or record.get("snapshot_id") != run.get("snapshot_id")
+                or payload.get("run_id") != run_id
+                or payload.get("snapshot_id") != run.get("snapshot_id")
+                or payload.get("symbol") != code
+                or payload.get("timeframe") != timeframe
+                or payload.get("closed_bar") is not True
+                or payload.get("as_of") != record.get("bar_timestamp")
+                or payload.get("bar_timestamp") != record.get("bar_timestamp")
+            ):
+                raise HTTPException(409, "运行内逐 Bar 证据的 run/snapshot/标的/时间身份不一致")
+            market = payload.get("market_bar")
+            if (
+                not isinstance(market, Mapping)
+                or market.get("complete") is not True
+                or market.get("timestamp") != record.get("bar_timestamp")
+                or market.get("timeframe") != timeframe
+            ):
+                raise HTTPException(409, "该运行的标的行情 Bar 存在缺失、未收盘或时间身份不一致")
             stamp = datetime.fromisoformat(str(market.get("timestamp") or "").replace("Z", "+00:00"))
             if stamp.tzinfo is None:
                 raise HTTPException(409, "运行内行情 Bar 时间戳缺少时区")
