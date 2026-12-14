@@ -39,7 +39,8 @@ const runReplayError = ref("");
 const isRunReplay = computed(() => String(route.query.source || "") === "run-ledger-replay");
 const isStrategySetReplay = computed(() => String(route.query.source || "") === "strategy-set-replay");
 const isBacktestReplay = computed(() => String(route.query.source || "") === "backtest-replay");
-const isAnyReplay = computed(() => isRunReplay.value || isStrategySetReplay.value || isBacktestReplay.value);
+const isV2BacktestReplay = computed(() => String(route.query.source || "") === "v2-backtest-replay");
+const isAnyReplay = computed(() => isRunReplay.value || isStrategySetReplay.value || isBacktestReplay.value || isV2BacktestReplay.value);
 let runReplayRequest = 0;
 async function loadRunReplay() {
   if (!isAnyReplay.value) { runReplay.value = null; runReplayError.value = ""; return; }
@@ -48,10 +49,10 @@ async function loadRunReplay() {
   const day = String(route.query.day || "");
   const strategyId = String(route.query.strategy_id || "");
   const version = Number(route.query.version || 0);
-  if ((!isRunReplay.value && !isBacktestReplay.value && (!strategyId || !Number.isInteger(version) || version < 1)) ||
-      (isRunReplay.value && !runId) || !/^\d{6}$/.test(replayCode) ||
-      (!isBacktestReplay.value && !/^\d{4}-\d{2}-\d{2}$/.test(day)) ||
-      (isBacktestReplay.value && !/^\d{4}-\d{2}-\d{2}$/.test(String(route.query.start_day || "")))) {
+  if ((!isRunReplay.value && !isBacktestReplay.value && !isV2BacktestReplay.value && (!strategyId || !Number.isInteger(version) || version < 1)) ||
+      ((isRunReplay.value || isV2BacktestReplay.value) && !runId) || !/^\d{6}$/.test(replayCode) ||
+      (!isBacktestReplay.value && !isV2BacktestReplay.value && !/^\d{4}-\d{2}-\d{2}$/.test(day)) ||
+      ((isBacktestReplay.value || isV2BacktestReplay.value) && !/^\d{4}-\d{2}-\d{2}$/.test(String(route.query.start_day || "")))) {
     runReplay.value = null;
     runReplayError.value = "复盘参数不完整：需要来源记录、债券代码和有效交易日期";
     return;
@@ -64,6 +65,14 @@ async function loadRunReplay() {
     if (isRunReplay.value) {
       result = await apiGet<RunReplayData>(
         `/api/strategy/runs/${encodeURIComponent(runId)}/replay-kline?code=${encodeURIComponent(replayCode)}&day=${encodeURIComponent(day)}`);
+    } else if (isV2BacktestReplay.value) {
+      const params = new URLSearchParams({
+        code: replayCode,
+        start_at: String(route.query.start_at || ""),
+        end_at: String(route.query.end_at || ""),
+      });
+      result = await apiGet<RunReplayData>(
+        `/api/v2/strategy/backtests/runs/${encodeURIComponent(runId)}/replay-kline?${params.toString()}`);
     } else if (isStrategySetReplay.value) {
       result = await apiGet<RunReplayData>(
         `/api/strategy/sets/kline?code=${encodeURIComponent(replayCode)}&day=${encodeURIComponent(day)}&strategy_id=${encodeURIComponent(strategyId)}&version=${version}&source=${encodeURIComponent(String(route.query.ledger_source || "paper"))}`);
