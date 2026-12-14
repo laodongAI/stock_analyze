@@ -150,3 +150,15 @@ GitHub Actions runner 当前未实际分配，不能将未执行测试标记为�
 - 这些纯计算器目前仍未连接真实 V2 backtest context builder。上游需要提供与当前策略版本绑定的信号数组、条件解释、监控池事件和执行成交记录，才可成为真实 V2 报告链路。
 
 状态：算法代码和 parity fixture 已提交；未运行测试，不能宣称等价已验证。
+
+## 9. 三类算法统一 ReviewReport（2026-12-14）
+
+- 新增 `backend/strategy_v2/application/review_report_builder.py`。
+- `build_review_report` 将亏损归因、应买未买、应卖未卖的逐条结果转换为 V2 `ReviewFinding`。
+- 每条 finding 保存 canonical JSON payload、SHA-256、source ID；三类 finding 均标记 `post_hoc=True`，证据范围为 `POST_HOC`。
+- 三个指标定义分别固化公式、观察窗口、价格基准、future-data 标志和参数入口。
+- builder 需要调用方传入 `run_id`、`snapshot_id` 和策略版本引用；不会自行猜测或创建这些实体。
+- 未提供真实 `node_evaluation` evidence 时，所有 finding 均保持 `attributed=False`，不写 node_id / AST path。
+- 新增 `tests/strategy_v2/test_review_report_builder.py`，验证三类 finding、证据 payload/hash、future-data 标志及禁止伪造节点归因。
+
+状态：Report builder 和契约测试已提交，尚未运行。当前完成的是纯组装层；尚未接入正式回测 run 的 context builder、repository 持久化、API 查询和前端展示。真实 run/snapshot/version 引用必须由已有 V2 生命周期实体提供，不能仅凭字符串参数就视为已验证关联。
