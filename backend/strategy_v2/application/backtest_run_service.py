@@ -294,6 +294,7 @@ class BacktestRunService:
                 error_message=safe_message,
                 result={
                     "reason": failure_code,
+                    "diagnostic_error_type": type(exc).__name__,
                     **diagnostic,
                 },
             )
