@@ -60,8 +60,9 @@ class ReviewMetricDefinition:
     parameters: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not self.metric_id.strip() or self.version < 1:
-            raise ValueError("metric_id and positive version are required")
+        if (not self.metric_id.strip() or not isinstance(self.version, int)
+                or isinstance(self.version, bool) or self.version < 1):
+            raise ValueError("metric_id and positive integer version are required")
         if not self.formula.strip() or not self.observation_window.strip() or not self.price_basis.strip():
             raise ValueError("formula, observation_window and price_basis are required")
 
@@ -84,6 +85,10 @@ class ReviewFinding:
         if not self.finding_id.strip() or not self.category.strip() or not self.summary.strip():
             raise ValueError("finding_id, category and summary are required")
         node_fields = (self.node_id, self.node_version, self.ast_path)
+        if self.node_version is not None and (
+            not isinstance(self.node_version, int) or isinstance(self.node_version, bool) or self.node_version < 1
+        ):
+            raise ValueError("node_version must be a positive integer")
         if any(value is not None for value in node_fields) and not all(value is not None for value in node_fields):
             raise ValueError("node attribution requires node_id, node_version and ast_path together")
         if self.attributed and self.node_id is None:
