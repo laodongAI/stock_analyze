@@ -8,6 +8,8 @@ from contextlib import AbstractContextManager
 from datetime import date
 from typing import Any
 
+from application.ports.dynamic_backtest_pools import DynamicBacktestPoolRepository
+
 
 DYNAMIC_POOL_FIELDS = {
     "price": "收盘价",
@@ -62,7 +64,7 @@ def validate_dynamic_pool_filters(filters: dict) -> dict:
 class DynamicBacktestPoolService:
     def __init__(
         self,
-        repository: Any,
+        repository: DynamicBacktestPoolRepository,
         logger: logging.Logger | None = None,
         unit_of_work_factory: Callable[[], AbstractContextManager] | None = None,
     ):
