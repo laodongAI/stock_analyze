@@ -36,3 +36,11 @@ def test_legacy_response_helper_reexports_canonical_api_response():
     canonical = import_module("api.responses")
     compatibility = import_module("server.responses")
     assert compatibility.err is canonical.err
+
+
+
+def test_legacy_request_helpers_reexport_canonical_v1_helpers():
+    canonical = import_module("api.v1.helpers")
+    compatibility = import_module("server.helpers")
+    assert compatibility.code_error is canonical.code_error
+    assert compatibility._CODE_RE is canonical._CODE_RE
