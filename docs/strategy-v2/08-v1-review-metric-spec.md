@@ -289,6 +289,8 @@ GitHub Actions runner 当前未实际分配，不能将未执行测试标记为�
 - 每个成员保存 selected/excluded/blocked、score、rank、reason_code、完整原因、评分分项、债券快照和组合/选债策略版本。
 - 每次新快照与同 pool 的上一时点快照比较，生成 added、removed、membership_changed、attributes_changed 转换记录。
 - 快照、成员、转换记录均不可 UPDATE/DELETE；记录包含 as_of、universe revision、来源和内容 Hash。
+- 新增逐 Bar 证据审计 API：`GET /api/v2/strategy/backtests/runs/{run_id}/decision-evidence`；默认只返回 Hash/标识清单，显式设置 `include_payload=true` 才返回完整 feature/indicator/OHLCV payload。
+- V2 原生 ReviewReport 的 metadata 固定保存 decision evidence manifest、每根 Bar 的 OHLCV 来源/复权口径/完整性、指标快照 Hash、四类策略版本、FIFO closed/open lots 与 MFE/MAE coverage；原始指标快照可通过 evidence API 按需核验。
 - 新增查询 API：
   - `GET /api/v2/strategy/monitor-pools/{pool_id}/snapshots`
   - `GET /api/v2/strategy/monitor-pools/snapshots/{pool_snapshot_id}`
