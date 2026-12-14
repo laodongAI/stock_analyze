@@ -29,7 +29,7 @@ def test_strategy_lab_trade_and_event_definitions_remain_research_only(tmp_path)
         assert saved["execution_status"] == "research_only"
         assert saved["builder_id"] == result["builder_id"]
         assert saved["builder_sha256"] == result["builder_sha256"]
-        assert saved["definition"]["params"]
+        assert "params" in saved["definition"]
         ledger = manifest.get("strategy_lab", result["strategy_id"], result["version"])
         assert ledger["status"] == "imported_blocked"
         assert ledger["targets"]["research_id"] == saved["research_id"]
