@@ -315,8 +315,8 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 ### M-07 — real run evidence and FIFO reconstruction
 
 - Confirmed the V2 persisted fill adapter path: `BacktestRunner` reads `paper_fills` joined to `paper_orders`, where order rows supply symbol, side, run_id and snapshot_id. Added a persisted monotonic `execution_sequence` under `BEGIN IMMEDIATE`; historical fills retain NULL sequence rather than inventing historical execution order.
-- FIFO reconstruction now uses the persisted sequence for same-symbol, same-timestamp fills and rejects ambiguous historical ties. It also rejects `market_bars_complete=True` with an empty market-bar set. Open lots now carry run_id, snapshot_id and timeframe.
-- Native review requires exact run/snapshot/timeframe identity for closed trades and open lots, requires the trade-reconstruction market-bar completeness/count to agree with decision evidence, and requires all four immutable strategy bindings (selection/buy/sell/risk) to include content hashes.
+- FIFO reconstruction now uses the persisted sequence for same-symbol, same-timestamp fills and rejects ambiguous historical ties. It also rejects `market_bars_complete=True` with an empty market-bar set. Both closed trade lots and open lots now carry run_id, snapshot_id and timeframe.
+- Native review requires exact run/snapshot/timeframe identity for closed trades and open lots, validates finite per-trade MFE/MAE values, requires each excursion_bar_count to fit within the same run's market-bar coverage, and rejects per-trade coverage claims that contradict the run-level completeness flag/count. It also requires all four immutable strategy bindings (selection/buy/sell/risk) to include content hashes.
 - V1/V2 parity now verifies each decision payload's run/snapshot and canonical payload hash. The persisted parity report is bound to the actual same-run/snapshot V2 trade reconstruction hash and summary; the API loads the immutable original backtest report rather than accepting caller-supplied trade data.
 - Important scope boundary: the current `ReviewParityRunner` still compares the V1 oracle and V2 metric calculators on a shared V1 replay trade/event input over the persisted V2 market frames. The attached V2 native trade reconstruction is execution context, not a claim that V1 and V2 strategy decisions, fills, or returns are equivalent. Any unexplained strategy/return difference remains open.
 - Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN; RUNTIME_NOT_DEMONSTRATED.
@@ -349,3 +349,11 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Final test-contract cleanup after the previous matrix edit: `trade_reconstructor` validates duplicate fill IDs before same-timestamp sequence requirements; execution schema tests now assert delegation to the V1 ledger's single schema owner. Latest implementation commit: `12010ec4a4c9a0222a86bdd0566e36909319785b`. Still TEST_DEFINED_NOT_RUN.
 
 - Parity API now validates both run_id and snapshot_id on the immutable original backtest report before using its V2 trade reconstruction. Latest implementation commit: `12010ec4a4c9a0222a86bdd0566e36909319785b`. Tests remain TEST_DEFINED_NOT_RUN.
+
+
+### M-07 closed-trade excursion identity hardening (latest)
+
+- Added `timeframe` to every reconstructed closed FIFO trade lot; the native review builder now rejects closed lots whose timeframe differs from the decision evidence timeframe.
+- Native review validates MFE/MAE values are finite numeric values, validates `excursion_bar_count` against the run-scoped market-bar count, and requires per-trade excursion coverage to agree with run-level market coverage. A trade cannot claim excursion metrics without corresponding bars.
+- Added tests for timeframe drift, NaN excursion values, coverage-claim drift, and run/snapshot/timeframe persistence in FIFO output. These are test definitions only and remain TEST_DEFINED_NOT_RUN.
+- Latest implementation commit: `2d6641a476455710df7267c08a90b87bd3cf8e23`.
