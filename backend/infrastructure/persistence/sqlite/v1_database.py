@@ -6,6 +6,7 @@ or share a connection with the Strategy V2 database.
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 
@@ -160,5 +161,18 @@ def get_connection(database_path: str) -> sqlite3.Connection:
     return conn
 
 
+def checkpoint(database_path: str, logger: logging.Logger | None = None):
+    """Checkpoint and truncate the V1 WAL using the canonical thread connection."""
+    log = logger or logging.getLogger(__name__)
+    try:
+        row = get_connection(database_path).execute(
+            "PRAGMA wal_checkpoint(TRUNCATE)"
+        ).fetchone()
+        log.debug("WAL checkpoint 完成：%s", row)
+        return row
+    except Exception as exc:
+        log.warning("WAL checkpoint 失败：%s", exc)
+        return None
 
-__all__ = ["get_connection"]
+
+__all__ = ["get_connection", "checkpoint"]
