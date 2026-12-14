@@ -109,3 +109,12 @@ def test_logging_path_stays_at_repository_data_cache():
     from infrastructure.observability import logging
 
     assert Path(logging.LOG_DIR) == PROJECT_ROOT / "data_cache" / "logs"
+
+
+
+def test_eastmoney_scheduler_legacy_path_is_canonical_module_alias():
+    from infrastructure.scheduler import eastmoney
+    from stock_analysis import eastmoney_scheduler
+
+    assert eastmoney_scheduler is eastmoney
+    assert eastmoney_scheduler.SCHEDULER is eastmoney.SCHEDULER
