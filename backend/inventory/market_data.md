@@ -42,3 +42,14 @@ Both paths are asserted by regression tests after module relocation. Do not move
 New tests cover module identity for indicator functions/cache, Redis cache, HTTP transport, source guard and both quote providers; provider Protocol conformance; and the two persisted runtime paths.
 
 These tests are committed but have not executed because GitHub Actions jobs are still failing before runner allocation. No runtime/provider-parity success is claimed.
+
+
+## Cross-cutting infrastructure extracted in the same slice
+
+| Legacy import path | Canonical module | Responsibility |
+|---|---|---|
+| `stock_analysis.log` | `infrastructure.observability.logging` | Structured application logging and rotating file output |
+| `stock_analysis.performance` | `infrastructure.observability.performance` | Bounded timing/gauge metrics and function timing decorator |
+| `stock_analysis.secrets` | `infrastructure.security.secrets` | Windows DPAPI protection and account masking |
+
+The logging directory remains repository-root `data_cache/logs`. All three old imports remain module aliases; infrastructure modules now import the canonical logging/security implementations directly.
