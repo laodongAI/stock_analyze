@@ -111,7 +111,7 @@ def normalize_eastmoney_deals(
 
         mapping = order_mapping.get(order_no) if order_no else None
         mapping = mapping if isinstance(mapping, Mapping) else {}
-        required = ("run_id", "snapshot_id", "timeframe", "strategy_version")
+        required = ("run_id", "snapshot_id", "timeframe", "strategy_version", "v2_account_id", "v2_order_id")
         mapped = all(isinstance(mapping.get(key), str) and mapping[key].strip() for key in required)
         gross = row.get("amount")
         if gross is not None:
@@ -134,7 +134,10 @@ def normalize_eastmoney_deals(
             "external_source": "eastmoney",
             "external_account_id": account_id,
             "external_deal_id": deal_no,
+            "trade_date": trade_date,
             "external_order_id": order_no or None,
+            "v2_account_id": mapping.get("v2_account_id") if mapped else None,
+            "v2_order_id": mapping.get("v2_order_id") if mapped else None,
             "fill_id": f"em:{identity[:32]}",
             "symbol": code,
             "side": side,
