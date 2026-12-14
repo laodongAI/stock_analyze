@@ -60,3 +60,11 @@ def test_redis_cache_mac_key_path_stays_at_repository_data_cache():
     from infrastructure.cache import redis_cache
 
     assert Path(redis_cache._MAC_KEY_FILE) == PROJECT_ROOT / "data_cache" / "cache_mac.key"
+
+
+def test_legacy_source_guard_is_the_canonical_market_data_guard():
+    from stock_analysis import source_guard as legacy_guard
+    from infrastructure.market_data import source_guard
+
+    assert legacy_guard is source_guard
+    assert Path(source_guard.STATE_FILE) == PROJECT_ROOT / "data_cache" / "source_guard.json"
