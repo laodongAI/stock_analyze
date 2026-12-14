@@ -79,7 +79,7 @@ onMounted(() => { void loadExperiments(); });
       </div>
       <el-button @click="loadExperiments" :loading="loading">刷新实验记录</el-button>
     </header>
-    <WorkflowStageNav active="review" />
+    <WorkflowStageNav active="validate" />
     <el-alert v-if="error" type="error" :closable="false" :title="error" />
     <el-tabs v-model="activeTab" type="border-card">
       <el-tab-pane label="策略定义" name="definitions">
