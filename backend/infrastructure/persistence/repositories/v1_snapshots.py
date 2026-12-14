@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import sqlite3
 from datetime import datetime
 from typing import Callable
@@ -13,8 +14,12 @@ import pandas as pd
 class SQLiteV1SnapshotRepository:
     """Persistence adapter for existing V1 snapshot and selection_snapshot tables."""
 
-    def __init__(self, connection_factory: Callable[[], sqlite3.Connection]):
+    def __init__(
+        self, connection_factory: Callable[[], sqlite3.Connection],
+        logger: logging.Logger | None = None,
+    ):
         self._connection_factory = connection_factory
+        self.log = logger or logging.getLogger(__name__)
 
     def _conn(self) -> sqlite3.Connection:
         return self._connection_factory()
@@ -38,7 +43,7 @@ class SQLiteV1SnapshotRepository:
         try:
             return pd.read_json(io.StringIO(row[0]), orient="split", convert_dates=False), row[1]
         except ValueError as exc:
-            log.warning("快照 %s 解析失败，按无沉淀处理：%s", name, exc)
+            self.log.warning("快照 %s 解析失败，按无沉淀处理：%s", name, exc)
             return pd.DataFrame(), None
     
     
