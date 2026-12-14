@@ -359,24 +359,21 @@ def sync_stock_dailies(limit: int | None = None,
 
 
 def fetch_stock_kline_initial_page(symbol: str, period: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:
-    """正股K线首屏：有限分钟窗口或有限日线窗口，不返回全历史 DataFrame。"""
+    """正股K线首屏：同步有限窗口后统一走本地游标分页服务。"""
     limit = max(100, min(int(limit), 1000))
     if period in ("1", "5"):
-        rows = fetch_minute(symbol, period, page_limit=limit + 1)
+        fetch_minute(symbol, period, page_limit=limit + 1)
     elif period in ("15", "30", "60"):
         factor = int(period) // 5
-        base = fetch_minute(symbol, "5", page_limit=min(5000, (limit + 2) * factor + factor))
-        rows = resample_minute_from5(base, int(period)) if not base.empty else base
-        rows = rows.tail(limit + 1).reset_index(drop=True)
+        fetch_minute(
+            symbol, "5",
+            page_limit=min(5000, (limit + 3) * factor),
+        )
     elif period in ("daily", "weekly"):
-        daily_limit = limit + 1 if period == "daily" else min(5000, (limit + 3) * 7 + 10)
-        daily = _stock_daily_page(symbol, daily_limit)
-        rows = daily if period == "daily" else (resample_weekly(daily) if not daily.empty else daily)
-        rows = rows.tail(limit + 1).reset_index(drop=True)
+        _stock_daily_page(symbol, 1)
     else:
         raise ValueError(f"不支持的正股K线周期：{period}")
-    has_more = len(rows) > limit
-    return rows.tail(limit).reset_index(drop=True), has_more
+    return fetch_stock_kline_page(symbol, period, limit=limit)
 
 
 def fetch_stock_kline_tail(symbol: str, period: str, warmup_bars: int = 120) -> pd.DataFrame:
