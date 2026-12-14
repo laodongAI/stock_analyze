@@ -502,3 +502,20 @@ delegation, exchange calendar policy, compatibility wrappers and a few
 cross-domain convenience projections. The next transaction phase must prove
 that repositories can participate in one explicit Unit of Work without their
 legacy context-manager scopes committing a caller-owned transaction.
+
+
+### First V1 Unit of Work integration
+
+The dynamic backtest-pool close capture now uses the shared
+`SQLiteUnitOfWork` against the existing V1 `store.db` path. Its point-in-time
+candidate read, rule read and snapshot write share the same explicit
+`BEGIN IMMEDIATE` connection. The V1 repository accepts a caller-owned
+connection for those operations and does not open nested connection context
+managers when one is supplied. An injected failure after the snapshot INSERT
+must roll back the write. This is the first concrete V1 UoW integration, not
+yet a claim that every V1/V2 workflow has been migrated.
+
+The V1 UoW keeps the legacy database's 30-second busy timeout and does not
+enable foreign keys or alter journal mode. The V2 database remains a separate
+file with its own repository and transaction ownership. Cross-database atomic
+transactions are explicitly out of scope.
