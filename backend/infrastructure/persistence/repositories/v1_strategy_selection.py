@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Callable
 
-from infrastructure.persistence.sqlite.schema import execute_schema_transaction
+from infrastructure.persistence.sqlite import execute_schema_transaction
 from infrastructure.persistence.sqlite.v1_database import _schema_migration_lock
 
 
