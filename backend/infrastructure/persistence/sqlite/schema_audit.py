@@ -1,9 +1,11 @@
 """Read-only SQLite schema and row-count snapshots for migration audits."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 from contextlib import closing
 import json
+import sys
 from os import PathLike
 from pathlib import Path
 from typing import Any
@@ -140,4 +142,40 @@ def compare_database_snapshots(left: dict, right: dict) -> dict[str, Any]:
     }
 
 
-__all__ = ["capture_database_snapshot", "compare_database_snapshots"]
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Read-only SQLite schema and optional row-count audit.",
+    )
+    parser.add_argument("databases", nargs="+", help="Existing SQLite files or safe copies")
+    parser.add_argument(
+        "--row-counts", action="store_true",
+        help="Count every table (may be expensive on large databases)",
+    )
+    parser.add_argument("--output", help="Optional JSON report path")
+    args = parser.parse_args(argv)
+    if len(args.databases) > 2:
+        parser.error("provide one database or a pair to compare")
+    snapshots = [
+        capture_database_snapshot(path, include_row_counts=args.row_counts)
+        for path in args.databases
+    ]
+    report: dict[str, Any] = {"snapshots": snapshots}
+    if len(snapshots) == 2:
+        report["comparison"] = compare_database_snapshots(
+            snapshots[0], snapshots[1],
+        )
+    rendered = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
+    if args.output:
+        Path(args.output).write_text(rendered + "\\n", encoding="utf-8")
+    else:
+        sys.stdout.write(rendered + "\\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+__all__ = [
+    "capture_database_snapshot", "compare_database_snapshots", "main",
+]
