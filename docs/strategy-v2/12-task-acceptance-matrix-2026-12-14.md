@@ -178,3 +178,20 @@ No production trading execution, V1 retirement, risk-gate relaxation or destruct
 Run #3329: https://github.com/laodongAI/stock_analyze/actions/runs/49264832361
 
 Both backend and frontend jobs completed as failures before executing any step: `runner_id=0`, empty runner name, `steps=0`. This remains a runner provisioning failure, not a pytest, typecheck or build result.
+
+
+## 2026-12-14 final follow-up — terminal reservation reconciliation and verifier regression
+
+- M-03 terminal audit now compares the recorded `released_cash` against the remaining BUY reservation reconstructed from the persisted order's remaining quantity, limit price and fee rate; SELL terminal events must reconcile to zero released cash. Orphan order-submission, cancel and expiry events are all detected.
+- Added explicit corruption coverage for a terminal event whose released-reservation amount is wrong.
+- M-07 FIFO comparison now uses the trade reconstructor's actual `code` field when grouping closed lots (the reconstructor does not expose `symbol` on closed lots).
+- M-01 timezone contracts also reject tzinfo objects that return no UTC offset.
+- Added copy-first migration verifier unit tests proving Backup API copies preserve schema/rows, writes to the copy do not alter the source, and foreign-key violations are reported.
+- Commits: `3d5ecdc631776ce196fafaae297e28ce3484e285`, `055712d22a32bfdd7a4f1d79d800197086c55c58`, `54b2fe2db44aadd8631dbea40fdafa196657d3d7`, `44cf71a86ef1a252a78a9996388761e95dd52ac3`, `72a99cf43ded318200346084191d1227f4df9137`, `0c3b53db6adf1b58644a3f5ed18ed5e6816ed6b5`.
+- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**.
+
+## Latest CI environment evidence
+
+Run #3335: https://github.com/laodongAI/stock_analyze/actions/runs/49265185763
+
+Backend and frontend jobs both completed before any step ran: `runner_id=0`, empty runner name, `steps=0`. No test, typecheck or build command executed.
