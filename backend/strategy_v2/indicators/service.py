@@ -130,14 +130,23 @@ class IndicatorService:
         highs = tuple(float(b.high) for b in bars)
         lows = tuple(float(b.low) for b in bars)
         volumes = tuple(float(b.volume) for b in bars)
-        dif, dea, hist = macd_values(
-            closes, self.macd_fast, self.macd_slow, self.macd_signal
+        def as_float_series(values):
+            return tuple(math.nan if value is None else float(value) for value in values)
+
+        dif, dea, hist = (
+            as_float_series(values)
+            for values in macd_values(
+                closes, self.macd_fast, self.macd_slow, self.macd_signal
+            )
         )
-        k_values, d_values, j_values = kdj_values(
-            highs, lows, closes, self.kdj_period
+        k_values, d_values, j_values = (
+            as_float_series(values)
+            for values in kdj_values(highs, lows, closes, self.kdj_period)
         )
-        rsi_series = rsi_values(closes, self.rsi_period)
-        atr_series = atr_values(highs, lows, closes, self.atr_period)
+        rsi_series = as_float_series(rsi_values(closes, self.rsi_period))
+        atr_series = as_float_series(
+            atr_values(highs, lows, closes, self.atr_period)
+        )
         volume_mean = tuple(
             value if value is not None else math.nan
             for value in sma_values(volumes, self.volume_period)
@@ -157,9 +166,6 @@ class IndicatorService:
         )
         change_pct = tuple(math.nan if i == 0 or closes[i - 1] == 0 else closes[i] / closes[i - 1] - 1.0
                            for i in range(len(closes)))
-        def as_float_series(values):
-            return tuple(math.nan if value is None else float(value) for value in values)
-
         ma5, ma10, ma20 = (
             as_float_series(sma_values(closes, period))
             for period in (5, 10, 20)
