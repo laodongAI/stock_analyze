@@ -310,6 +310,12 @@ class V2NativeReviewCalculationService:
                 parameters={"terminal_events": ["ORDER_EXPIRED", "ORDER_CANCELLED"]},
             ),
         )
+        mfe_mae_complete = context.market_bar_complete and all(
+            item.get("excursion_coverage") == "complete_over_run_market_bars"
+            and item.get("max_favorable_excursion_pct") is not None
+            and item.get("max_adverse_excursion_pct") is not None
+            for item in context.trades
+        )
         metadata = {
             "review_semantics": "v2_native_expression_truth",
             "signal_adapter": {"adapter_id": "v2-native-expression-truth", "version": "1.0.0"},
@@ -331,7 +337,19 @@ class V2NativeReviewCalculationService:
                     or item.get("event_type") == "FILL_RECORDED"
                 })
             },
-            "mfe_mae_available": context.market_bar_complete,
+            "mfe_mae_available": mfe_mae_complete,
+            "mfe_mae_covered_trade_count": sum(
+                item.get("excursion_coverage") == "complete_over_run_market_bars"
+                and item.get("max_favorable_excursion_pct") is not None
+                and item.get("max_adverse_excursion_pct") is not None
+                for item in context.trades
+            ),
+            "mfe_mae_uncovered_trade_count": sum(
+                item.get("excursion_coverage") != "complete_over_run_market_bars"
+                or item.get("max_favorable_excursion_pct") is None
+                or item.get("max_adverse_excursion_pct") is None
+                for item in context.trades
+            ),
             "attribution_policy": "No AST/node attribution without real node_evaluation evidence.",
             "v1_indicator_signal_policy": "V1 indicator booleans are not derived from V2 truth and are excluded from this native report.",
         }
