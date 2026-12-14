@@ -220,7 +220,7 @@ def quotes(symbols, priority: str = NORMAL) -> dict:
     symbols = [str(symbol) for symbol in dict.fromkeys(symbols) if symbol]
     requested = {_secid(symbol) for symbol in symbols}
     result: dict = {}
-    fields = "f2,f3,f5,f6,f12,f14,f15,f16,f17,f18"
+    fields = "f2,f3,f5,f6,f12,f13,f14,f15,f16,f17,f18"
     for offset in range(0, len(symbols), QUOTE_CHUNK):
         chunk = symbols[offset:offset + QUOTE_CHUNK]
         secids = ",".join(_secid(symbol) for symbol in chunk)
