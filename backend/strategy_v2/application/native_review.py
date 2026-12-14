@@ -229,6 +229,35 @@ class V2NativeReviewCalculationService:
                 trade,
             ))
 
+        membership_events = sorted(
+            (
+                item for item in context.events
+                if item.get("event_type") == "MONITOR_POOL_MEMBERSHIP_OBSERVED"
+            ),
+            key=lambda item: str(
+                (item.get("payload") or {}).get("bar_timestamp")
+                or item.get("occurred_at") or ""
+            ),
+        )
+        previous_membership: dict[str, str] = {}
+        membership_transitions = 0
+        for event in membership_events:
+            payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
+            symbol = str(payload.get("symbol") or "")
+            current = str(payload.get("membership") or "unknown")
+            previous = previous_membership.get(symbol)
+            previous_membership[symbol] = current
+            if previous is not None and previous != current:
+                membership_transitions += 1
+                body = {**dict(payload), "previous_membership": previous,
+                        "membership": current, "pool_scope": payload.get("pool_scope")}
+                findings.append(finding(
+                    "monitor_pool_transition",
+                    str(event.get("event_id") or f"{symbol}:{payload.get('bar_timestamp')}"),
+                    f"监控池成员状态变化 {symbol}：{previous} → {current}",
+                    body, severity="info",
+                ))
+
         for event in context.events:
             event_type = str(event.get("event_type") or "")
             payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
@@ -292,6 +321,16 @@ class V2NativeReviewCalculationService:
             "realized_loss_count": loss_count,
             "blocked_buy_count": blocked_buys,
             "unfilled_sell_count": unfilled_sells,
+            "monitor_pool_observation_count": len(membership_events),
+            "monitor_pool_transition_count": membership_transitions,
+            "order_lifecycle_event_counts": {
+                event_type: sum(item.get("event_type") == event_type for item in context.events)
+                for event_type in sorted({
+                    str(item.get("event_type") or "") for item in context.events
+                    if str(item.get("event_type") or "").startswith("ORDER_")
+                    or item.get("event_type") == "FILL_RECORDED"
+                })
+            },
             "mfe_mae_available": context.market_bar_complete,
             "attribution_policy": "No AST/node attribution without real node_evaluation evidence.",
             "v1_indicator_signal_policy": "V1 indicator booleans are not derived from V2 truth and are excluded from this native report.",
