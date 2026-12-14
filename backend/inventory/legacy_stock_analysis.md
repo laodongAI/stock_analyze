@@ -105,3 +105,13 @@ active-bond-linked stock scope, profile-first mapping preference, stale-cache
 reuse, per-stock fallback, bulk profile update and changed-count semantics.
 The old `sync_stock_industries` and `fetch_stock_industry` functions remain
 compatibility wrappers.
+
+
+The convertible-bond-to-underlying-stock mapping is now a
+`BondStockMappingService` application use case with separate repository and
+provider ports. AkShare's basic-info endpoint is in
+`AkShareBondStockMappingProvider`, and the existing
+`bond_stock_map.json` cache is handled by
+`JsonBondStockMappingRepository`. The old `bond_stock_mapping(code)`
+function remains a compatibility wrapper and preserves the cache-first
+behavior.
