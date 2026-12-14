@@ -2,7 +2,11 @@
 from importlib import import_module
 
 
-ROUTER_MODULES = ["backtest","client","em","favorites_backtest","manual_paper","ops","paper_methods","paper_reports","paper_watchlist","quotes","strategy_sets","strength_scan","trade"]
+ROUTER_MODULES = [
+    "backtest", "client", "em", "favorites_backtest", "manual_paper",
+    "ops", "paper_methods", "paper_reports", "paper_watchlist", "quotes",
+    "strategy_sets", "strength_scan", "trade",
+]
 
 
 def test_legacy_router_imports_reexport_the_canonical_api_routers():
