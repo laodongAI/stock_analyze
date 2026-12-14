@@ -4,9 +4,11 @@ import { recordFrontendTiming } from "@/utils/performance";
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  detail: unknown;
+  constructor(message: string, status: number, detail?: unknown) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -72,8 +74,14 @@ async function handle(r: Response): Promise<unknown> {
   const obj = body as Record<string, unknown>;
   if (!r.ok) {
     if (r.status === 401) notifyUnauthorized();   // 鉴权失效：统一提示（去重）
-    const msg = typeof obj.error === "string" ? obj.error : `HTTP ${r.status}`;
-    throw new ApiError(msg, r.status);
+    const detail = obj.detail;
+    const detailObject = detail && typeof detail === "object" && !Array.isArray(detail)
+      ? detail as Record<string, unknown> : null;
+    const msg = typeof obj.error === "string" ? obj.error
+      : typeof detail === "string" ? detail
+      : typeof detailObject?.message === "string" ? detailObject.message
+      : `HTTP ${r.status}`;
+    throw new ApiError(msg, r.status, detail);
   }
   if (obj.error && obj.ok === false) throw new ApiError(String(obj.error), r.status);
   return body;
