@@ -1,0 +1,255 @@
+"""Deterministic V2 entry/exit evaluators over completed point-in-time features.
+
+These evaluators intentionally reject PRE decisions until a separately versioned
+forming-15m feature contract is available. They preserve the V1 rule parameters,
+but are not declared behaviorally equivalent until parity reports prove it.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Mapping
+
+
+class EvaluationInputError(ValueError):
+    pass
+
+
+def _number(features: Mapping[str, Any], key: str) -> float:
+    value = features.get(key)
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
+        raise EvaluationInputError(f"missing_or_invalid:{key}")
+    return float(value)
+
+
+def _text(features: Mapping[str, Any], key: str) -> str:
+    value = features.get(key)
+    if not isinstance(value, str) or not value:
+        raise EvaluationInputError(f"missing_or_invalid:{key}")
+    return value
+
+
+def _quality(features: Mapping[str, Any]) -> None:
+    meta = features.get("__meta__")
+    if not isinstance(meta, Mapping) or meta.get("closed_bar") is not True:
+        raise EvaluationInputError("completed_bar_proof_missing")
+    if meta.get("fresh") is not True or meta.get("validity") != "valid" or meta.get("warmup_complete") is not True:
+        raise EvaluationInputError("feature_quality_blocked")
+    validity = meta.get("feature_validity")
+    if not isinstance(validity, Mapping):
+        raise EvaluationInputError("feature_validity_missing")
+
+
+def _hhmm_minutes(value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 2359:
+        raise EvaluationInputError("invalid_hhmm_parameter")
+    return value // 100 * 60 + value % 100
+
+
+def evaluate_entry_state(
+    contract: Mapping[str, Any],
+    features: Mapping[str, Any],
+    state: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return one tranche decision; stage advances only after confirmed fills."""
+    try:
+        _quality(features)
+        phase = _text(features, "phase")
+        if phase == "PRE":
+            raise EvaluationInputError("pre_forming_15m_not_supported")
+        params = contract.get("parameters")
+        if not isinstance(params, Mapping):
+            raise EvaluationInputError("entry_parameters_missing")
+        if phase not in contract.get("phases", []):
+            return {"action": "HOLD", "reason_code": "OUTSIDE_ENTRY_PHASE", "phase": phase}
+        mod = _number(features, "mod")
+        if not _hhmm_minutes(int(params.get("no_buy_before", 945))) <= mod <= _hhmm_minutes(int(params.get("last_entry", 1430))):
+            return {"action": "HOLD", "reason_code": "OUTSIDE_ENTRY_TIME", "phase": phase}
+
+        index_available = _number(features, "idx_available") >= 1
+        index_red = index_available and _text(features, "idx_regime15") == "red"
+        gate_mode = params.get("gate_mode", "red")
+        index_hist5 = _number(features, "idx_hist5")
+        index_hist5_prev = _number(features, "idx_hist5_prev")
+        index_volume = _number(features, "idx_vr15")
+        if gate_mode == "red":
+            gate_ok = index_red
+        elif gate_mode == "red_volume":
+            gate_ok = index_red and index_volume >= float(params.get("gate_vol_ratio", 1.15))
+        elif gate_mode == "relaxed":
+            gate_ok = index_red or (index_available and index_hist5 > 0 and index_hist5_prev <= 0)
+        else:
+            raise EvaluationInputError("unknown_market_gate_mode")
+        if not gate_ok:
+            return {"action": "HOLD", "reason_code": "MARKET_GATE_BLOCKED",
+                    "evidence": {"index_red": index_red, "index_volume_ratio": index_volume}}
+
+        in_window = phase in contract.get("phases", [])
+        j, j_prev = _number(features, "j15l"), _number(features, "j15l_prev")
+        k, k_prev = _number(features, "k15l"), _number(features, "k15l_prev")
+        d, d_prev = _number(features, "d15l"), _number(features, "d15l_prev")
+        low_k = k <= float(params.get("k_bottom_max", 45.0))
+        kdj_bottom = j <= float(params.get("j_bottom", 25.0)) and low_k
+        kdj_decel = (j <= float(params.get("j_decel", 40.0)) and j < j_prev
+                     and (j - j_prev) >= -float(params.get("j_decel_drop", 8.0)) and low_k)
+        kdj_near_bottom = kdj_bottom or kdj_decel
+        c15_age = _number(features, "c15_age")
+        fresh15 = 0 <= c15_age <= 5
+        cj, cj_prev = _number(features, "c15_j"), _number(features, "c15_j_prev")
+        ck, ck_prev = _number(features, "c15_k"), _number(features, "c15_k_prev")
+        cd, cd_prev = _number(features, "c15_d"), _number(features, "c15_d_prev")
+        turn_up = ((cj > cj_prev and ck > ck_prev) or (ck > cd and ck_prev <= cd_prev))
+        c15_close, c15_open = _number(features, "c15_close"), _number(features, "c15_open")
+        rebound = c15_close > c15_open and c15_close > _number(features, "c15_close_prev")
+        vol_ok = _number(features, "c15_vr") >= float(params.get("vol_ratio_min", 1.25))
+        close, open_price = _number(features, "close"), _number(features, "open")
+        prev_close = _number(features, "prev_close5")
+        vr5 = _number(features, "vr5")
+        bar_up = close > open_price
+        momentum_up = bar_up and close > prev_close and vr5 >= float(params.get("vol_ratio_min", 1.25))
+        stock_strong = (
+            (_number(features, "stk_day_ret") > float(params.get("stock_strong_day_ret", 0.0))
+             and _number(features, "stk_ret3") > 0)
+            or _number(features, "stk_hist15") > 0
+        )
+        above_ma = c15_close >= _number(features, "c15_ma20")
+        breakout15 = fresh15 and c15_close > _number(features, "c15_breakout_high") and vol_ok
+        pullback_hold = (_number(features, "low") <= _number(features, "c15_ma5")
+                         and close >= _number(features, "c15_ma5") and ck >= cd)
+
+        style = contract.get("entry_style")
+        if style == "kdj_node":
+            t1 = in_window and kdj_near_bottom
+        elif style == "panic_rebound":
+            panic_drop = float(params.get("panic_drop_pct", 1.2)) / 100.0
+            panic_now = (_number(features, "c15_ret") <= -panic_drop
+                         and _number(features, "c15_vr") >= float(params.get("panic_vol_ratio", 2.0)))
+            panic_prev = (_number(features, "c15_ret_prev") <= -panic_drop
+                          and _number(features, "c15_vr_prev") >= float(params.get("panic_vol_ratio", 2.0))
+                          and c15_age <= 10)
+            t1 = in_window and (panic_now or panic_prev) and j <= float(params.get("j_bottom", 25.0)) and j >= j_prev
+        elif style == "ma_breakout":
+            t1 = in_window and (breakout15 or pullback_hold)
+        elif style == "relative_strength":
+            support = (_number(features, "low") >= _number(features, "c15_low_prev")
+                       or close >= _number(features, "c15_low_prev"))
+            index_turn = index_available and index_hist5 > 0 and index_hist5_prev <= 0
+            t1 = in_window and support and index_turn and _number(features, "idx_day_ret") < 0 and (
+                _number(features, "day_ret") - _number(features, "idx_day_ret") > 0
+            )
+        elif style == "intraday_habit":
+            window = int(params.get("habit_window_minutes", 15))
+            afternoon = _hhmm_minutes(1300) <= mod <= _hhmm_minutes(1345)
+            habit_buy = (abs(mod - _number(features, "pd_low_mod")) <= window
+                         or (_number(features, "pd_pm_rebound_streak") >= 1 and afternoon))
+            morning_high = _hhmm_minutes(1030) <= mod <= _hhmm_minutes(1100)
+            habit_avoid = (abs(mod - _number(features, "pd_high_mod")) <= window
+                           or (_number(features, "pd_morning_high") >= 1 and morning_high))
+            t1 = in_window and habit_buy and not habit_avoid and kdj_near_bottom
+        elif style == "growth_sync":
+            phase_ok = phase in {"AT", "POST"}
+            stock_strict = (_number(features, "stk_day_ret") >= 0.01
+                            or (_number(features, "stk_hist15") > 0 and _number(features, "stk_ret3") > 0))
+            t1 = (in_window and _number(features, "idx_enter_red_vol") > 0
+                  and index_available and phase_ok and stock_strict and _number(features, "day_ret") > 0)
+        else:
+            raise EvaluationInputError("unknown_entry_style")
+
+        if params.get("require_stock_entry") is True:
+            t1 = t1 and stock_strong
+        if style in {"kdj_node", "intraday_habit"}:
+            t2 = fresh15 and turn_up and rebound and vol_ok and bar_up
+        elif style == "panic_rebound":
+            panic_mid = _number(features, "c15_mid")
+            t2 = bar_up and vr5 >= float(params.get("panic_confirm_vol_ratio", 1.5)) and close >= panic_mid
+        else:
+            t2 = momentum_up
+        t3 = (stock_strong if params.get("require_stock_strong", True) else True) and (
+            above_ma if params.get("require_above_ma20", True) else True
+        )
+
+        tranches = contract.get("tranches")
+        if not isinstance(tranches, (list, tuple)) or not tranches:
+            raise EvaluationInputError("tranche_contract_missing")
+        stage = state.get("filled_stage", 0)
+        if not isinstance(stage, int) or isinstance(stage, bool) or stage < 0 or stage > len(tranches):
+            raise EvaluationInputError("invalid_filled_stage")
+        triggers = (t1, t2, t3)
+        if stage >= min(3, len(tranches)):
+            return {"action": "HOLD", "reason_code": "ENTRY_TRANCHES_COMPLETE", "filled_stage": stage}
+        trigger = triggers[min(stage, 2)]
+        if not trigger:
+            return {"action": "HOLD", "reason_code": f"ENTRY_STAGE_{stage + 1}_NOT_CONFIRMED",
+                    "evidence": {"t1": t1, "t2": t2, "t3": t3,
+                                 "stock_strong": stock_strong, "above_ma": above_ma}}
+        ratio, label = tranches[stage]
+        cumulative = sum(float(item[0]) for item in tranches[:stage + 1])
+        return {
+            "action": "BUY", "reason_code": f"ENTRY_STAGE_{stage + 1}_CONFIRMED",
+            "filled_stage": stage, "next_filled_stage": stage + 1,
+            "tranche_ratio": float(ratio), "target_position_pct": round(cumulative * 100, 6),
+            "tranche_label": str(label), "fill_policy": "next_executable_bar_only",
+            "evidence": {"phase": phase, "t1": t1, "t2": t2, "t3": t3,
+                         "market_gate": gate_mode, "stock_strong": stock_strong,
+                         "above_ma20": above_ma},
+        }
+    except (EvaluationInputError, TypeError, ValueError, OverflowError) as exc:
+        return {"action": "BLOCKED", "reason_code": "ENTRY_INPUT_BLOCKED", "reason": str(exc)}
+
+
+def evaluate_exit_state(
+    contract: Mapping[str, Any],
+    features: Mapping[str, Any],
+    state: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Evaluate prioritized exits; risk reduction is never blocked by entry gates."""
+    if not state.get("has_position"):
+        return {"action": "HOLD", "reason_code": "NO_POSITION"}
+    try:
+        _quality(features)
+        params = contract.get("parameters")
+        if not isinstance(params, Mapping):
+            raise EvaluationInputError("exit_parameters_missing")
+        mod = _number(features, "mod")
+        pnl_pct = _number(state, "unrealized_pnl_pct")
+        hold_bars = state.get("hold_bars")
+        if not isinstance(hold_bars, int) or isinstance(hold_bars, bool) or hold_bars < 0:
+            raise EvaluationInputError("hold_bars_missing_or_invalid")
+        if pnl_pct <= -float(params.get("stop_loss_pct", 0.015)) * 100:
+            return {"action": "EXIT", "reason_code": "HARD_STOP", "exit_ratio": 1.0}
+        if mod >= _hhmm_minutes(int(params.get("force_exit", 1455))):
+            return {"action": "EXIT", "reason_code": "FORCE_EXIT_TIME", "exit_ratio": 1.0}
+        index_green = _text(features, "idx_regime15") == "green"
+        index_policy = params.get("exit_on_index_green", "all")
+        if index_green and index_policy == "all":
+            return {"action": "EXIT", "reason_code": "INDEX_GREEN_EXIT", "exit_ratio": 1.0}
+        if index_green and index_policy == "half":
+            return {"action": "REDUCE", "reason_code": "INDEX_GREEN_REDUCE", "exit_ratio": 0.5}
+        j, j_prev = _number(features, "j15l"), _number(features, "j15l_prev")
+        k, d = _number(features, "k15l"), _number(features, "d15l")
+        k_prev, d_prev = _number(features, "k15l_prev"), _number(features, "d15l_prev")
+        kdj_top = ((j >= float(params.get("j_top", 80.0)) and j < j_prev)
+                   or (k >= float(params.get("k_top", 80.0)) and k < d and k_prev >= d_prev))
+        hist = _number(features, "hist")
+        hist_prev = _number(features, "hist_prev5")
+        macd_green = hist < 0 if params.get("green_mode", "state") == "state" else hist < 0 and hist_prev >= 0
+        prev_low_break = _number(features, "close") < _number(features, "prev_low5")
+        if kdj_top and macd_green and (
+            prev_low_break if params.get("require_break_prev_low", True) else True
+        ):
+            return {"action": "EXIT", "reason_code": "KDJ_TOP_MACD_GREEN_BREAK", "exit_ratio": 1.0,
+                    "evidence": {"kdj_top_turn": kdj_top, "macd_green": macd_green,
+                                 "prev_low_break": prev_low_break}}
+        if hold_bars >= int(params.get("max_hold_bars", 24)):
+            return {"action": "EXIT", "reason_code": "MAX_HOLD_BARS", "exit_ratio": 1.0}
+        take_profit = float(params.get("take_profit_pct", 0.0)) * 100
+        if take_profit > 0 and pnl_pct >= take_profit:
+            return {"action": "EXIT", "reason_code": "TAKE_PROFIT", "exit_ratio": 1.0}
+        if (_number(features, "pd_late_selloff_streak") >= 1
+                and mod >= _hhmm_minutes(int(params.get("habit_late_exit", 1430)))):
+            return {"action": "EXIT", "reason_code": "PRIOR_DAY_LATE_SELLOFF", "exit_ratio": 1.0}
+        if (_number(features, "pd_morning_high") >= 1
+                and _hhmm_minutes(1030) <= mod <= _hhmm_minutes(1100)):
+            return {"action": "REDUCE", "reason_code": "PRIOR_DAY_MORNING_HIGH", "exit_ratio": 0.5}
+        return {"action": "HOLD", "reason_code": "EXIT_RULES_NOT_TRIGGERED"}
+    except (EvaluationInputError, TypeError, ValueError, OverflowError) as exc:
+        return {"action": "BLOCKED", "reason_code": "EXIT_INPUT_BLOCKED", "reason": str(exc)}
