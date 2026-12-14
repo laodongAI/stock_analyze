@@ -62,3 +62,52 @@ def test_fifo_reconstruction_rejects_timezone_free_and_invalid_timeframe():
         rebuild_round_trips(
             [], run_id="run-1", snapshot_id="snapshot-1", timeframe="daily",
         )
+
+
+def test_trade_reconstruction_calculates_mfe_mae_and_real_holding_time_from_closed_bars():
+    fills = [
+        _fill("buy", "BUY", "2026-04-01T10:00:00+00:00", 100, 100, 0),
+        _fill("sell", "SELL", "2026-04-01T10:20:00+00:00", 100, 103, 0),
+    ]
+    bars = []
+    for index, (high, low, close) in enumerate((
+        (102.0, 99.0, 101.0),
+        (105.0, 98.0, 103.0),
+        (104.0, 100.0, 102.0),
+    ), start=1):
+        stamp = f"2026-04-01T10:{index * 5:02d}:00+00:00"
+        bars.append({
+            "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "symbol": "123001", "timeframe": "5m", "timestamp": stamp,
+            "complete": True,
+            "ohlcv": {"open": 100.0, "high": high, "low": low, "close": close, "volume": 1000},
+        })
+    result = rebuild_round_trips(
+        fills, run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+        market_bars=bars, market_bars_complete=True,
+    )
+    trade = result["closed_trade_lots"][0]
+    assert trade["holding_seconds"] == 1200
+    assert trade["holding_minutes"] == 20
+    assert trade["holding_bar_count"] == 3
+    assert trade["max_favorable_excursion_pct"] == pytest.approx(0.05)
+    assert trade["max_adverse_excursion_pct"] == pytest.approx(0.02)
+    assert trade["max_gain_close"] == pytest.approx(0.03)
+    assert trade["mfe_at"] == "2026-04-01T10:10:00+00:00"
+    assert trade["mae_at"] == "2026-04-01T10:10:00+00:00"
+    assert trade["excursion_coverage"] == "complete_over_run_market_bars"
+
+
+def test_trade_reconstruction_rejects_partial_market_bar_coverage():
+    with pytest.raises(TradeReconstructionError, match="explicitly complete"):
+        rebuild_round_trips(
+            [_fill("buy", "BUY", "2026-04-01T10:00:00+00:00", 10, 100)],
+            run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+            market_bars=[{
+                "run_id": "run-1", "snapshot_id": "snapshot-1",
+                "symbol": "123001", "timeframe": "5m",
+                "timestamp": "2026-04-01T10:05:00+00:00",
+                "complete": True,
+                "ohlcv": {"open": 100, "high": 101, "low": 99, "close": 100, "volume": 100},
+            }],
+        )
