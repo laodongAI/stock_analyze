@@ -139,12 +139,15 @@ def process_one_job(
             BacktestRunRepository(strategy_database_path), run_id,
         )
         if existing and existing["status"] in {"succeeded", "blocked", "failed"}:
-            repository.finish(
-                job_id, worker_id=worker_id, status=existing["status"],
-                result=existing,
-                error_code=existing.get("error_code"),
-                error_message=existing.get("error_message"),
-            )
+            try:
+                repository.finish(
+                    job_id, worker_id=worker_id, status=existing["status"],
+                    result=existing,
+                    error_code=existing.get("error_code"),
+                    error_message=existing.get("error_message"),
+                )
+            except BacktestJobConflict:
+                LOGGER.warning("Job %s lease changed during terminal-run reconciliation", job_id)
             return True
 
         retryable = not isinstance(
@@ -156,12 +159,15 @@ def process_one_job(
                 "回测运行已创建但未到达终态；为防止重复账户记账，自动重放已阻止。"
                 f" run_id={run_id}, status={existing['run_status']}; 原因: {exc}"
             )
-        repository.fail_or_retry(
-            job_id, worker_id=worker_id,
-            error_code=type(exc).__name__,
-            error_message=str(exc),
-            retryable=retryable,
-        )
+        try:
+            repository.fail_or_retry(
+                job_id, worker_id=worker_id,
+                error_code=type(exc).__name__,
+                error_message=str(exc),
+                retryable=retryable,
+            )
+        except BacktestJobConflict:
+            LOGGER.warning("Job %s lease changed while recording worker failure", job_id)
         LOGGER.exception("Backtest job %s failed", job_id)
         return True
     finally:
