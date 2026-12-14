@@ -562,3 +562,11 @@ connection policy, and verifies that neither schema nor row set appears in the
 other file. This protects the no-merge/no-cross-file-atomicity invariant. It is
 a temporary-file test only; final validation still needs schema fingerprints
 and data/ledger audits against copies of the actual runtime databases.
+
+
+The application transaction contracts now distinguish a generic
+`UnitOfWork` from `ConnectionUnitOfWork`, which explicitly exposes the
+single-database connection required by repository methods that join the same
+transaction. The dynamic-pool application service depends on the connection-
+aware contract rather than an untyped context manager. The concrete SQLite
+implementation is tested against both runtime-checkable protocols.
