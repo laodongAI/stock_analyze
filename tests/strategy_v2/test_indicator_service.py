@@ -305,10 +305,14 @@ def test_indicator_request_allows_only_a_single_unclosed_final_tail():
         bars[-1].open, bars[-1].high, bars[-1].low, bars[-1].close,
         bars[-1].volume, False,
     )
+    open_first = Bar(
+        bars[0].timestamp, bars[0].open, bars[0].high, bars[0].low,
+        bars[0].close, bars[0].volume, False,
+    )
     with pytest.raises(ValueError, match="optional final tail"):
         IndicatorRequest(
-            "123001", "CB", "5m", (bars[0], open_tail, bars[1]),
-            open_tail.timestamp, "test-fixture", "fixture-v1",
+            "123001", "CB", "5m", (open_first, bars[1]),
+            bars[1].timestamp, "test-fixture", "fixture-v1",
             include_unclosed_tail=True,
         )
     request = IndicatorRequest(
