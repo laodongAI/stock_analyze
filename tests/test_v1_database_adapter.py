@@ -191,3 +191,43 @@ def test_v1_database_checkpoint_is_owned_by_infrastructure_adapter(tmp_path, mon
     assert result is not None
     connection.close()
     local.conn = None
+
+
+
+def test_v1_database_connection_cache_is_scoped_to_requested_database_path(
+    tmp_path, monkeypatch,
+):
+    local = threading.local()
+    monkeypatch.setattr(v1_database, "_local", local)
+    first_path = str(tmp_path / "first.db")
+    second_path = str(tmp_path / "second.db")
+
+    first = v1_database.get_connection(first_path)
+    first.execute("INSERT INTO universe(code,name) VALUES(?,?)", ("123001", "甲"))
+    first.commit()
+
+    second = v1_database.get_connection(second_path)
+    assert second is not first
+    assert second.execute("SELECT COUNT(*) FROM universe").fetchone()[0] == 0
+    second.execute("INSERT INTO universe(code,name) VALUES(?,?)", ("123002", "乙"))
+    second.commit()
+
+    first_again = v1_database.get_connection(first_path)
+    assert first_again is not second
+    assert first_again.execute(
+        "SELECT code FROM universe"
+    ).fetchall() == [("123001",)]
+    assert getattr(local, "database_path") == first_path
+
+
+def test_v1_database_reopens_a_closed_thread_local_connection(tmp_path, monkeypatch):
+    local = threading.local()
+    monkeypatch.setattr(v1_database, "_local", local)
+    database = str(tmp_path / "closed-cache.db")
+    first = v1_database.get_connection(database)
+    first.close()
+
+    reopened = v1_database.get_connection(database)
+    assert reopened is not first
+    assert reopened.execute("SELECT COUNT(*) FROM universe").fetchone()[0] == 0
+    reopened.close()
