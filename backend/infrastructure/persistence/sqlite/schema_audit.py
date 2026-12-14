@@ -203,15 +203,23 @@ def main(argv: list[str] | None = None) -> int:
         "--row-counts", action="store_true",
         help="Count every table (may be expensive on large databases)",
     )
+    parser.add_argument("--backup-to", help="Create a consistent safe copy before auditing one database")
     parser.add_argument("--output", help="Optional JSON report path")
     args = parser.parse_args(argv)
     if len(args.databases) > 2:
         parser.error("provide one database or a pair to compare")
+    backup = None
+    audit_paths = list(args.databases)
+    if args.backup_to:
+        if len(audit_paths) != 1:
+            parser.error("--backup-to requires exactly one source database")
+        backup = backup_database_safely(audit_paths[0], args.backup_to)
+        audit_paths = [backup["destination"]]
     snapshots = [
         capture_database_snapshot(path, include_row_counts=args.row_counts)
-        for path in args.databases
+        for path in audit_paths
     ]
-    report: dict[str, Any] = {"snapshots": snapshots}
+    report: dict[str, Any] = {"backup": backup, "snapshots": snapshots}
     if len(snapshots) == 2:
         report["comparison"] = compare_database_snapshots(
             snapshots[0], snapshots[1],
@@ -220,7 +228,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.output:
         output_path = Path(args.output).expanduser().resolve()
         database_paths = {
-            Path(value).expanduser().resolve() for value in args.databases
+            Path(value).expanduser().resolve()
+            for value in [*args.databases, *audit_paths]
         }
         if output_path in database_paths:
             parser.error("report output path must not overwrite an audited database")
