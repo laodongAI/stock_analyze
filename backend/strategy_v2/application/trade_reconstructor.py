@@ -42,11 +42,42 @@ def rebuild_round_trips(
     def chronological_key(item: Mapping[str, Any]):
         try:
             stamp = datetime.fromisoformat(str(item.get("timestamp", "")).replace("Z", "+00:00"))
-        except ValueError as exc:
+        except (TypeError, ValueError) as exc:
             raise TradeReconstructionError("fill timestamp must be ISO-8601") from exc
         if stamp.tzinfo is None:
             raise TradeReconstructionError("fill timestamp must include timezone")
-        return stamp.astimezone(timezone.utc), str(item.get("fill_id", ""))
+        sequence = item.get("execution_sequence")
+        if sequence is not None and (
+            not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0
+        ):
+            raise TradeReconstructionError("execution_sequence must be a non-negative integer")
+        return stamp.astimezone(timezone.utc), sequence, str(item.get("fill_id", ""))
+
+    # A UUID/fill_id lexical order is not proof of actual execution order. When
+    # multiple fills for one symbol share a timestamp, require a persisted
+    # monotonic execution_sequence rather than inventing FIFO chronology.
+    tied_fills: dict[tuple[str, datetime], list[Mapping[str, Any]]] = defaultdict(list)
+    for item in fills:
+        try:
+            stamp = datetime.fromisoformat(str(item.get("timestamp", "")).replace("Z", "+00:00"))
+        except (TypeError, ValueError) as exc:
+            raise TradeReconstructionError("fill timestamp must be ISO-8601") from exc
+        if stamp.tzinfo is None:
+            raise TradeReconstructionError("fill timestamp must include timezone")
+        tied_fills[(str(item.get("symbol") or ""), stamp.astimezone(timezone.utc))].append(item)
+    for (symbol, stamp), tied in tied_fills.items():
+        if len(tied) > 1:
+            sequences = [item.get("execution_sequence") for item in tied]
+            if (
+                not symbol
+                or any(not isinstance(value, int) or isinstance(value, bool) or value < 0
+                       for value in sequences)
+                or len(set(sequences)) != len(sequences)
+            ):
+                raise TradeReconstructionError(
+                    f"same-symbol fills at {stamp.isoformat()} for {symbol or 'unknown'} "
+                    "require unique persisted execution_sequence values"
+                )
 
     ordered = sorted(fills, key=chronological_key)
     if as_of_timestamp is not None and (
@@ -55,6 +86,10 @@ def rebuild_round_trips(
         raise TradeReconstructionError("as_of_timestamp must be timezone-aware")
     if market_bars and market_bars_complete is not True:
         raise TradeReconstructionError("MFE/MAE requires an explicitly complete run-scoped market-bar set")
+    if market_bars_complete is True and not market_bars:
+        raise TradeReconstructionError(
+            "market_bars_complete cannot be true when the run-scoped market-bar set is empty"
+        )
     normalized_market_bars: list[dict[str, Any]] = []
     for item in market_bars:
         if not isinstance(item, Mapping):
@@ -241,6 +276,9 @@ def rebuild_round_trips(
                 and (as_of_timestamp is None or item["_timestamp"] <= as_of_timestamp)
             ]
             open_lots.append({
+                "run_id": run_id,
+                "snapshot_id": snapshot_id,
+                "timeframe": timeframe,
                 "symbol": symbol,
                 "entry_fill_id": lot["fill_id"],
                 "entry_at": lot["timestamp"].isoformat(),
