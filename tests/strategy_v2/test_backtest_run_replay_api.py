@@ -103,7 +103,7 @@ def test_v2_run_replay_uses_only_persisted_bars_and_fifo_markers(monkeypatch):
     assert result["fill_count"] == 2
     assert len(result["trades"]) == 1
     assert {mark["kind"] for mark in result["marks"]} == {"mfe_peak", "mae_trough"}
-    assert len(result["indicators"]["dif"]) == 3
+    assert len(result["indicators"]["dif"]) == len(result["times"])
 
 
 def test_v2_run_replay_fails_closed_when_market_manifest_is_incomplete(monkeypatch):
