@@ -1,4 +1,5 @@
 """Lifecycle ownership and compatibility tests for the app composition layer."""
+import json
 from pathlib import Path
 
 from app.main import app, create_app
@@ -38,6 +39,15 @@ def test_application_factory_registers_existing_api_routes():
     assert ("GET", "/api/auth/bootstrap") in routes
     assert ("GET", "/api/v2/strategy/nodes") in routes
     assert ("POST", "/api/v2/strategy/expressions/validate") in routes
+
+    inventory_path = PROJECT_ROOT / "backend" / "inventory" / "http_routes.json"
+    inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+    expected = {
+        (item["method"], item["path"])
+        for router in inventory["routers"]
+        for item in router["routes"]
+    }
+    assert expected <= routes
 
 
 def test_asgi_lifespan_owns_worker_start_and_stop_once(monkeypatch):
