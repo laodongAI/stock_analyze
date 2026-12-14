@@ -24,7 +24,7 @@ const route = useRoute();
 const router = useRouter();   // 快捷下单浮层跳转交易页用
 const market = useMarketStore();
 type RunReplayData = {
-  ok: boolean; run_id?: string; code: string; day: string; fill_count?: number;
+  ok: boolean; run_id?: string; code: string; day: string; timeframe?: string; fill_count?: number; provenance?: Record<string, unknown>;
   times: string[]; ohlc: number[][]; volume: number[];
   indicators: { ma5: (number|null)[]; ma10: (number|null)[]; ma20: (number|null)[];
     dif: number[]; dea: number[]; hist: number[]; kdj_k: number[]; kdj_d: number[];
@@ -1571,18 +1571,18 @@ watch(() => [route.query.source, route.query.run_id, route.query.code, route.que
       <el-alert v-if="err" type="error" :closable="false" :title="err" style="margin-bottom:8px" />
       <el-card v-if="isAnyReplay" class="run-replay-card" shadow="never" style="margin-bottom:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-          <div><b>{{ isRunReplay ? "策略运行实例历史复盘" : isStrategySetReplay ? "策略集模拟历史复盘" : "回测交易历史复盘" }}</b>
-            <span style="margin-left:12px;color:var(--el-text-color-secondary)">{{ isRunReplay ? 'run_id：' + route.query.run_id : isStrategySetReplay ? '策略：' + route.query.strategy_id + ' v' + route.query.version : '回测交易' }} · {{ runReplay?.code || route.query.code }} · {{ runReplay?.day || route.query.day || route.query.start_day }}</span>
+          <div><b>{{ isV2BacktestReplay ? "V2 同一运行实例 K 线复盘" : isRunReplay ? "策略运行实例历史复盘" : isStrategySetReplay ? "策略集模拟历史复盘" : "回测交易历史复盘" }}</b>
+            <span style="margin-left:12px;color:var(--el-text-color-secondary)">{{ (isRunReplay || isV2BacktestReplay) ? 'run_id：' + route.query.run_id : isStrategySetReplay ? '策略：' + route.query.strategy_id + ' v' + route.query.version : '回测交易' }} · {{ runReplay?.code || route.query.code }} · {{ runReplay?.day || route.query.day || route.query.start_day }}</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px">
-            <el-tag type="info">{{ isRunReplay ? "独立运行账本" : isStrategySetReplay ? "策略版本账本" : "回测历史数据" }}</el-tag>
+            <el-tag type="info">{{ isV2BacktestReplay ? "V2 持久化行情证据" : isRunReplay ? "独立运行账本" : isStrategySetReplay ? "策略版本账本" : "回测历史数据" }}</el-tag>
             <el-button size="small" @click="router.replace({ path: '/detail', query: { code: String(route.query.code || '') } })">退出复盘</el-button>
           </div>
         </div>
         <el-skeleton v-if="runReplayLoading" :rows="5" animated />
         <el-alert v-else-if="runReplayError" type="warning" :closable="false" :title="runReplayError" />
         <template v-else-if="runReplay">
-          <div style="margin:8px 0;color:var(--el-text-color-secondary)">本图按来源记录读取本地5分钟历史Bar及买卖标记；标记 {{ runReplay.fill_count ?? runReplay.trades.length }} 笔</div>
+          <div style="margin:8px 0;color:var(--el-text-color-secondary)">本图按来源记录读取 {{ runReplay.timeframe || "5m" }} 收盘Bar及买卖标记；标记 {{ runReplay.fill_count ?? runReplay.trades.length }} 笔。V2 回放仅使用当前 run/snapshot 的持久化行情证据</div>
           <KLineMultiPanel :kline="{ times: runReplay.times, ohlc: runReplay.ohlc, volume: runReplay.volume }"
             :indicators="runReplay.indicators" :trades="runReplay.trades" :marks="runReplay.marks || []" />
         </template>
