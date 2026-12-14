@@ -25,6 +25,7 @@ backend/
 ├── app/                         # process composition and startup only
 │   ├── main.py                  # create_app() and ASGI app
 │   ├── lifespan.py              # startup/shutdown orchestration
+│   ├── worker_supervisor.py     # process worker ownership and rollback
 │   ├── routers.py               # API router registration only
 │   ├── dependencies.py          # process-level dependency wiring
 │   └── settings.py              # backend settings composition
