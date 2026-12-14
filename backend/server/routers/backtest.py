@@ -1,13 +1,5 @@
-"""Compatibility facade; canonical implementation is :mod:`api.v1.routers.backtest`."""
+"""Compatibility module alias for :mod:`api.v1.routers.backtest`."""
+import sys
 from api.v1.routers import backtest as _implementation
 
-bp = _implementation.bp
-__all__ = [name for name in dir(_implementation) if not name.startswith("__")]
-
-
-def __getattr__(name: str):
-    return getattr(_implementation, name)
-
-
-def __dir__():
-    return sorted(set(globals()) | set(dir(_implementation)))
+sys.modules[__name__] = _implementation
