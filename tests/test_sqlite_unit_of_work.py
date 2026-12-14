@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-
 import pytest
 
 from backend.strategy_v2.application.ports.unit_of_work import UnitOfWork
