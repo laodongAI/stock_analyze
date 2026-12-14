@@ -196,3 +196,11 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 ### CI status after native review integration
 - Run #3213 (`49243923400`) for design-log commit `f4dd036c22567190697a2f943404d2da88b55976`: Frontend and Backend jobs both failed before execution with `runner_id=0`, empty runner name and zero steps.
 - No typecheck, build or pytest command ran. Review UI remains SOURCE_COMMITTED / TEST_NOT_RUN.
+
+
+### Trade Review — structured FIFO mismatch rendering
+- The review endpoint's FIFO conflict is HTTP 409 with a structured `detail` object (`message`, `differences`, `difference_count_returned`, `truncated`). The shared request layer previously discarded that object and exposed only `HTTP 409`, which would have hidden the most useful reconciliation evidence.
+- Extended `ApiError` to preserve `detail` and select a readable message from FastAPI detail payloads. The native review panel now renders each FIFO difference with scope, symbol, trade ID, entry/exit fill IDs, field, expected report value and actual reconstructed value; structured objects are JSON-formatted and the 200-row truncation warning is explicit.
+- Missing MFE/MAE values are formatted as “—” (including null/undefined), never 0.00%.
+- Commits: structured API error preservation `8ef7b0a83000476fe7f6615176d2f628423f4df7`; FIFO diff UI `c9e59bc90c92dfebaae8ad98acee17f734ee8556`; value formatting `7dd64bb85025d7e0327a2a6e80141dc5eaeb460d`; missing excursion formatting `1230d0f4266e0ca77e4056db09300ae69b0d7f31`.
+- Acceptance: SOURCE_COMMITTED; no real HTTP 409 has been exercised from a browser and no frontend compiler/build has run.
