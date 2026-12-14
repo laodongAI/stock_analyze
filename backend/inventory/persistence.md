@@ -538,3 +538,13 @@ pass must still validate real legacy database copies, process-level contention,
 interruption between base DDL and additive migration, and schema drift against
 the actual runtime files. No user database was migrated or modified by this
 source change.
+
+
+### V1 operational status projections
+
+The remaining overview/status SQL has moved to
+`v1_store_status.py`. It owns the universe/bar count projection, database
+file-size observation and tolerant decoding of the `market_tick` sync-state
+document. The 30-second in-process status cache remains in the legacy facade
+to preserve response freshness and existing API behavior. Tests cover count
+projections, tick state and corrupt-state fallback.
