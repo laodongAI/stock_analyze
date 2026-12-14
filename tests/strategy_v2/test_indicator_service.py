@@ -241,3 +241,28 @@ def test_stock_relative_strength_does_not_stretch_across_missing_stock_bar() -> 
     assert value.value is None
     assert snapshot.history["stock_bond_relative_strength"][-1].valid is False
 
+
+
+@pytest.mark.parametrize("field", ["open", "high", "low", "close"])
+def test_indicator_service_rejects_non_positive_bond_prices(field: str) -> None:
+    bars = list(_sample(40))
+    first = bars[0]
+    values = {
+        "open": first.open, "high": first.high, "low": first.low,
+        "close": first.close, "volume": first.volume,
+    }
+    values[field] = 0.0
+    bars[0] = Bar(first.timestamp, **values)
+    with pytest.raises(ValueError, match="OHLC prices must be positive"):
+        IndicatorService().calculate(_request(tuple(bars)))
+
+
+def test_indicator_service_rejects_non_positive_aligned_stock_prices() -> None:
+    bond = _sample(40)
+    stock = list(_sample(40))
+    first = stock[0]
+    stock[0] = Bar(
+        first.timestamp, 0.0, first.high, first.low, first.close, first.volume,
+    )
+    with pytest.raises(ValueError, match="stock OHLC prices must be positive"):
+        IndicatorService().calculate(_request(bond), stock_bars=tuple(stock))
