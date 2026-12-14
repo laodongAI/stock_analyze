@@ -257,6 +257,11 @@ def test_native_review_rejects_non_finite_mfe_mae_values():
 
 
 def test_native_review_rejects_per_trade_excursion_coverage_claim_drift():
+    evidence = _evidence()
+    evidence[0]["payload"]["market_bar"]["complete"] = False
+    evidence[0]["payload_hash"] = hashlib.sha256(
+        _canonical(evidence[0]["payload"]).encode()
+    ).hexdigest()
     trades = {
         "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
         "market_bars_complete": False, "market_bar_count": 0,
@@ -270,6 +275,6 @@ def test_native_review_rejects_per_trade_excursion_coverage_claim_drift():
     }
     with __import__("pytest").raises(NativeReviewUnavailable, match="覆盖声明"):
         V2NativeReviewContextBuilder().build(
-            evidence_records=_evidence(), trade_reconstruction=trades,
+            evidence_records=evidence, trade_reconstruction=trades,
             events=[], run_id="run-1", snapshot_id="snapshot-1",
         )
