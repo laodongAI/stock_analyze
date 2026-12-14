@@ -19,6 +19,7 @@ def rebuild_round_trips(
     snapshot_id: str,
     timeframe: str,
     market_bars: Sequence[Mapping[str, Any]] = (),
+    market_bars_complete: bool = False,
 ) -> dict[str, Any]:
     """Rebuild closed FIFO trade lots and remaining open lots without inventing prices.
 
@@ -47,6 +48,8 @@ def rebuild_round_trips(
         return stamp.astimezone(timezone.utc), str(item.get("fill_id", ""))
 
     ordered = sorted(fills, key=chronological_key)
+    if market_bars and market_bars_complete is not True:
+        raise TradeReconstructionError("MFE/MAE requires an explicitly complete run-scoped market-bar set")
     normalized_market_bars: list[dict[str, Any]] = []
     for item in market_bars:
         if not isinstance(item, Mapping):
@@ -189,7 +192,9 @@ def rebuild_round_trips(
                     if item["ohlcv"]["low"] == lowest
                 ), None),
                 "excursion_bar_count": len(holding_bars),
-                "excursion_coverage": "complete_over_supplied_closed_bars" if market_bars else "unavailable",
+                "excursion_coverage": (
+                    "complete_over_run_market_bars" if market_bars_complete else "unavailable"
+                ),
                 "stages": [],
                 "exit_fill_id": str(fill.get("fill_id") or ""),
                 "entry_fill_id": lot["fill_id"],
@@ -227,6 +232,7 @@ def rebuild_round_trips(
             "open_lots": len(open_lots),
         },
         "market_bar_count": len(normalized_market_bars),
+        "market_bars_complete": bool(market_bars_complete),
         "excursion_method": "closed bars strictly after entry fill timestamp and strictly before exit fill timestamp",
         "limitations": [
             "entry and exit fill bars are excluded from MFE/MAE because intrabar fill ordering is unknown",
