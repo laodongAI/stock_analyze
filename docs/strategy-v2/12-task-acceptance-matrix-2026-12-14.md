@@ -290,3 +290,12 @@ Backend and frontend jobs both completed before any step ran: `runner_id=0`, emp
 - Added `tests/strategy_v2/test_native_forming_kdj.py` for PRE/AT/POST, completed-vs-forming separation, and minimum history; mapping tests were updated for derived-ready statuses.
 - Commits: `4c4a869bccfc9b6e5ef0e11af4514e691be4cada`, `bca59723740cc9a1f6b6a4e05c9e3e868e706e4c`, `50f579c157ac934a19c59a2f7f858f9c1bfde8b6`, `a41415e818df098a3faf3c5b3f09c901aec2b9c9`, `7ee453c5bb24a3355a56936c3b63c7dc9822887d`, `7afbc4cc206d8c62d0a2534f9517ab656d00ec19`, `b04c9aef202fac8f905137da3e02dec49a1f4f86`, `bd444e837e00fb607727bac8edc4faa2a4f9eee9`.
 - CI run #3494: https://github.com/laodongAI/stock_analyze/actions/runs/49279925037. Both backend and frontend jobs still have `steps=null` and no logs. No test command has been evidenced as executed. Status remains **SOURCE_COMMITTED / TEST_NOT_RUN / NOT_INTEGRATED**.
+
+
+## 2026-12-14 follow-up — native stock/index context feature builders
+
+- Added `native_context_features.py`: derives the V1 stock three-bar 5m return and stock 15m MACD histogram, plus index 15m MACD histogram/regime, prior-only 15m volume ratio and red-zone-entry-with-volume event from completed 5m OHLCV.
+- MACD uses the V1 formula (EMA spans 12/26/9, adjust=False, histogram = 2 × (DIF−DEA)); 5m bars are aggregated using the V1 continuous-session bucket convention. Stock/index inputs have separate source revision, price basis, timestamps and per-feature quality metadata.
+- Index volume-dependent features remain invalid unless volume provenance is explicitly trusted. No default volume trust is assumed. Future, forming, stale, or insufficient-history inputs fail closed.
+- Added `test_native_context_features.py`; tests are source committed only. They have not run because Actions jobs still have no runner steps/logs. This does not establish parity against live or historical market data.
+- Commit(s): see native context feature builder and test commits in the repository history. Status: **SOURCE_COMMITTED / TEST_NOT_RUN / NOT_INTEGRATED**.
