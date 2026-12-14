@@ -9,7 +9,7 @@
 | Logical store | Default path / service | Current owners | Transaction / connection notes |
 |---|---|---|---|
 | Legacy operational and market store | Repository-root `data_cache/store.db` | `infrastructure.persistence.sqlite.v1_database` plus V1 repositories; `stock_analysis.store` remains the compatibility facade and schema/calendar owner | Thread-local SQLite connection, WAL, 30s connect timeout, migration lock and existing transaction scopes; V1 repositories share the same `store._conn()` factory. |
-| Strategy V2 store | `STRATEGY_V2_DB_PATH`, default relative path `data_cache/strategy_v2.db` | V2 strategy, suite, backtest job/run/report, paper account, review, parity, monitor-pool and external broker repositories | Each repository currently owns its own `sqlite3.connect` and schema initialization; most use autocommit mode plus explicit `BEGIN IMMEDIATE`; busy timeout and foreign-key PRAGMA vary. |
+| Strategy V2 store | `STRATEGY_V2_DB_PATH`, default relative path `data_cache/strategy_v2.db` | V2 strategy, suite, backtest job/run/report, paper account, review, parity, monitor-pool and external broker repositories | Repositories use the shared SQLite connection factory and stable database target; each retains its own schema initialization and explicit transaction policy. Busy timeout and foreign-key PRAGMA remain repository-specific. |
 | MongoDB archive | `SA_MONGO_HOST` / `SA_MONGO_PORT`, DB `stock_analysis` | `stock_analysis.docstore` | Optional best-effort archive for alerts, scan snapshots and audit logs. Mongo failure is designed not to block the main workflow. |
 | Redis cache | `127.0.0.1:6379` defaults, configurable through cache settings | `stock_analysis.cache` and ops health/supervisor | Optional cache layer; connection lifecycle and fallback currently live in the legacy cache module. |
 
@@ -123,7 +123,7 @@ These changes are **source committed but not runtime-verified** until the new SQ
 
 ### Strategy V2 database path policy
 
-`backend/infrastructure/persistence/sqlite/paths.py` now owns the default V2 path selection for the nine repositories that share the strategy database. It preserves the exact existing selection rule: explicit constructor path first, otherwise `STRATEGY_V2_DB_PATH`, otherwise the literal relative path `data_cache/strategy_v2.db`. It deliberately does not call `resolve()`, anchor the path to the repository root, or create directories. Each repository retains its own existing directory-creation and `:memory:` support/restriction behavior. The explicit-path external broker evidence repository remains separately configured.
+`backend/infrastructure/persistence/sqlite/paths.py` now owns the default V2 path selection for the nine repositories that share the strategy database. It preserves the exact existing selection rule: explicit constructor path first, otherwise `STRATEGY_V2_DB_PATH`, otherwise the literal relative path `data_cache/strategy_v2.db`. It deliberately does not call `resolve()`, anchor the path to the repository root, or create directories. Repositories that support `:memory:` now use an isolated shared-cache database target with an anchor connection; the persistent backtest-job queue continues to reject `:memory:`. The explicit-path external broker evidence repository remains separately configured.
 
 A regression test covers explicit path precedence, environment override, the unchanged relative default and `:memory:`. This centralizes duplicated configuration without silently redirecting an existing user's database.
 
@@ -134,7 +134,7 @@ The connection factory consolidation intentionally did not normalize transaction
 
 | Persistence component | Connection mode | Schema initialization / migration boundary | Write boundary |
 |---|---|---|---|
-| Legacy `stock_analysis.store` | SQLite default implicit transaction mode; thread-local; WAL | Large `executescript` under process schema lock; additive column migration guarded by `BEGIN IMMEDIATE` | Existing store methods own their current commit/transaction scopes |
+| Legacy `stock_analysis.store` | SQLite default implicit transaction mode; thread-local; WAL | Atomic `execute_schema_transaction` under process schema lock; additive column migration guarded by a separate `BEGIN IMMEDIATE` | Existing store methods own their current commit/transaction scopes |
 | V2 strategy assets/versions | `isolation_level=None` | Explicit `BEGIN IMMEDIATE` embedded in schema script, followed by guarded additive migration | Explicit `BEGIN IMMEDIATE` |
 | V2 suites | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
 | V2 backtest jobs/runs/reports | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` for state transitions/claims |
@@ -261,24 +261,28 @@ functions and state objects; it no longer contains a second TTL implementation.
 
 ### Remaining P2-3 work and explicit risks
 
-- Move the V1 connection/schema owner out of `stock_analysis.store` while
-  preserving thread-local lifetime, WAL mode, tuple row behavior, timeout,
-  busy timeout, path derivation and test injection seams.
-- Split market, selection, universe-pool and legacy-fusion operations into
-  named Repository implementations; keep `store.py` as a temporary facade.
-- Decide which V1 and V2 repository methods need injected UoW connections only
-  after concrete same-file multi-repository use cases are identified.
-- The V1 base DDL still uses `executescript` under a process-local lock, then
-  runs additive ALTER checks in a separate `BEGIN IMMEDIATE` transaction.
-  Because `executescript` has implicit-commit behavior, base DDL is restart-
-  idempotent but not one atomic schema transaction. Do not convert it blindly:
-  capture schema fingerprints and add concurrent-initialization plus injected-
-  DDL-failure tests first.
-- The Strategy V2 repositories have shared atomic schema helpers for most
-  modules, but the paper-account custom migration and strategy-repository
-  initialization need focused parity checks before standardization.
+- Keep `stock_analysis.store` as a temporary compatibility facade while
+  deciding whether calendar refresh state, WAL checkpoint and status-cache
+  orchestration need dedicated Application/Infrastructure owners.
+- Repository ports now cover minute bars, daily bars, stock bars, universe,
+  bond profiles, and dynamic backtest pools. V1 static/dynamic pool, sync-state,
+  fusion-version, snapshot and bond-query SQL are delegated to Infrastructure.
+- A real V1 Unit of Work is used by dynamic-pool evaluation/snapshot capture;
+  V1-to-V2 migration evidence writes also use a single-database Unit of Work.
+  Most V2 repositories still own their explicit per-operation transactions.
+  Further UoW injection must be driven by a concrete same-file multi-repository
+  use case; never claim atomicity across V1 and V2 files.
+- V1 base DDL now runs through `execute_schema_transaction`; additive column
+  compatibility migrations run in a separate `BEGIN IMMEDIATE` transaction.
+  The two phases remain separate because `PRAGMA journal_mode=WAL` is outside
+  a transaction. Failure injection, thread/multiprocess cold-start and
+  fingerprint-reopen tests are committed.
+- V2 schema creation uses the shared atomic DDL helper, with paper-account
+  additive migration inside its schema transaction. Concurrent initialization,
+  rollback and schema-reopen tests cover the major repositories.
 - No live database schema fingerprint or row-count evidence has been captured
-  in this turn. The two configured DB files must remain separate.
+  from safe copies of the user's two configured DB files. They must remain
+  separate and must not be modified during the audit.
 
 **Verification status:** source and offline regression tests are committed;
 GitHub Actions still terminates both jobs with `runner_id=0` and zero steps.
@@ -401,10 +405,12 @@ V1 thread-local connection factory. New direct repository tests cover snapshot
 round trips, selection snapshot idempotency and validation; existing
 `tests/test_selection_snapshots.py` remains the compatibility-facade suite.
 
-The V1 store now has dedicated adapters for market bars, bond profiles,
-market ticks and snapshots. Universe/pool persistence, sync-state, legacy
-fusion-strategy persistence, schema lifecycle and trading-calendar state are
-still transitional responsibilities and remain on the next extraction list.
+The V1 store now delegates market bars, bond profiles, market ticks, snapshots,
+universe persistence, static and dynamic backtest pools, sync-state, legacy
+fusion-strategy versions and bond query/coverage operations to Infrastructure
+repositories or Application services. Remaining Store orchestration is limited
+to compatibility wrappers, calendar refresh state, WAL checkpoint and
+status-cache orchestration; schema lifecycle is Infrastructure-owned.
 
 
 The V1 universe persistence boundary has also been extracted to
