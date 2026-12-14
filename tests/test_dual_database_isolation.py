@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 from infrastructure.persistence.sqlite import (
     SQLiteUnitOfWork,
@@ -13,7 +14,7 @@ def test_v1_and_strategy_v2_unit_of_works_are_physically_isolated(tmp_path):
     v2_database = tmp_path / "strategy_v2.db"
     resolved_v2 = strategy_v2_database_path(v2_database)
 
-    assert str(v1_database.resolve()) != str(__import__("pathlib").Path(resolved_v2).resolve())
+    assert str(v1_database.resolve()) != str(Path(resolved_v2).resolve())
 
     with SQLiteUnitOfWork(
         v1_database, timeout=30, busy_timeout_ms=30000, foreign_keys=False,
