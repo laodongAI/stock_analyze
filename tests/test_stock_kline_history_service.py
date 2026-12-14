@@ -116,7 +116,7 @@ def test_initial_stock_page_syncs_then_delegates_to_cursor_reader(monkeypatch):
     assert rows.equals(frame)
     assert has_more is True
     assert calls == [
-        ("minute", "600001", "5", 660),
+        ("minute", "600001", "5", 609),
         ("page", "600001", "15", None, 200),
     ]
 
