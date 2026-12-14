@@ -15,8 +15,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """
     from app.worker_supervisor import start_background_services, stop_background_services
 
-    start_background_services()
+    started_here = start_background_services()
     try:
         yield
     finally:
-        stop_background_services()
+        if started_here:
+            stop_background_services()
