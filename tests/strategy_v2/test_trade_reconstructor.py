@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from backend.strategy_v2.application.trade_reconstructor import (
@@ -23,7 +25,7 @@ def test_fifo_reconstruction_allocates_fees_and_supports_partial_closes():
     ]
     result = rebuild_round_trips(
         fills, run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
-        as_of_timestamp=__import__("datetime").datetime.fromisoformat("2026-04-01T10:20:00+00:00"),
+        as_of_timestamp=datetime.fromisoformat("2026-04-01T10:20:00+00:00"),
     )
     assert [item["quantity"] for item in result["closed_trade_lots"]] == [100, 50]
     first, second = result["closed_trade_lots"]
