@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+
+import pytest
 from datetime import datetime, timezone
 
 from backend.strategy_v2.application.decision_runtime import DecisionContext, SignalType, StrategyRuntime
@@ -24,8 +26,8 @@ def test_native_contracts_preserve_v1_rules_and_classify_unproven_semantics():
 
     assert selection["target_count"] == 10
     assert selection["legacy_pool_size"] == preset.selection.pool_size
-    assert sum(item["weight"] for item in selection["score_factors"]) == sum(
-        preset.selection.weights.values()
+    assert sum(item["weight"] for item in selection["score_factors"]) == pytest.approx(
+        sum(preset.selection.weights.values())
     )
     assert buy["parameters"] == preset.rules.to_dict()
     assert buy["phases"] == list(preset.rules.entry_phases)
