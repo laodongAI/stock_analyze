@@ -1,0 +1,120 @@
+"""Build native V2 feature snapshots from the read-only V1 market-data adapter."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Mapping, Sequence
+
+from backend.strategy_v2.application.multi_timeframe_features import (
+    FeatureSnapshot,
+    SUPPORTED_TIMEFRAMES,
+)
+from backend.strategy_v2.indicators import IndicatorService
+
+
+DEFAULT_MAX_AGE = {
+    "5m": timedelta(minutes=8),
+    "15m": timedelta(minutes=20),
+    "30m": timedelta(minutes=40),
+    "1d": timedelta(days=4),
+}
+
+
+class NativeMarketFeatureProvider:
+    """Load per-asset/per-timeframe histories and calculate V2 indicators.
+
+    The injected market adapter must expose indicator_request(asset, code,
+    timeframe, as_of, limit). The provider is read-only and does not access
+    account state, place orders, or write market data.
+    """
+
+    def __init__(
+        self,
+        market_data,
+        *,
+        indicator_service: IndicatorService | None = None,
+        max_age: Mapping[str, timedelta] | None = None,
+        history_limit: int = 5000,
+    ) -> None:
+        self.market_data = market_data
+        self.indicator_service = indicator_service or IndicatorService()
+        self.max_age = dict(max_age or DEFAULT_MAX_AGE)
+        self.history_limit = max(40, min(int(history_limit), 20000))
+        if set(self.max_age) - set(SUPPORTED_TIMEFRAMES):
+            raise ValueError("unsupported_max_age_timeframe")
+        if any(age.total_seconds() < 0 for age in self.max_age.values()):
+            raise ValueError("max_age_must_be_non_negative")
+
+    def build(
+        self,
+        *,
+        symbols: Mapping[str, str],
+        as_of: datetime,
+        timeframes: Sequence[str] = ("5m", "15m", "30m", "1d"),
+    ) -> tuple[FeatureSnapshot, ...]:
+        if as_of.tzinfo is None or as_of.utcoffset() is None:
+            raise ValueError("native_feature_as_of_timezone_missing")
+        if not symbols:
+            raise ValueError("native_feature_symbols_missing")
+        if any(asset not in {"bond", "stock", "index", "sector"} or not code
+               for asset, code in symbols.items()):
+            raise ValueError("native_feature_asset_symbol_invalid")
+        periods = tuple(timeframes)
+        if not periods or len(set(periods)) != len(periods) or any(
+            timeframe not in SUPPORTED_TIMEFRAMES for timeframe in periods
+        ):
+            raise ValueError("native_feature_timeframes_invalid")
+
+        snapshots: list[FeatureSnapshot] = []
+        for asset, code in sorted(symbols.items()):
+            for timeframe in periods:
+                request = self.market_data.indicator_request(
+                    asset=asset,
+                    code=str(code),
+                    timeframe=timeframe,
+                    as_of=as_of,
+                    limit=self.history_limit,
+                )
+                indicator = self.indicator_service.calculate(request)
+                if indicator.bar_timestamp is None:
+                    raise ValueError(f"native_feature_bars_missing:{asset}:{code}:{timeframe}")
+                age = as_of - indicator.bar_timestamp
+                if age.total_seconds() < 0:
+                    raise ValueError(f"native_feature_future_bar:{asset}:{code}:{timeframe}")
+                fresh = age <= self.max_age[timeframe]
+                feature_payload = indicator.as_features(fresh=fresh)
+                meta = feature_payload.get("__meta__", {})
+                values = {
+                    key: value for key, value in feature_payload.items()
+                    if key not in {"__meta__", "bar_timestamp", "timeframe"}
+                }
+                latest = request.bars[-1]
+                values.update({
+                    "open": float(latest.open),
+                    "high": float(latest.high),
+                    "low": float(latest.low),
+                    "close": float(latest.close),
+                    "volume": float(latest.volume),
+                })
+                validity = dict(meta.get("feature_validity") or {})
+                freshness = dict(meta.get("feature_fresh") or {})
+                warmup = dict(meta.get("feature_warmup_complete") or {})
+                for raw_key in ("open", "high", "low", "close", "volume"):
+                    validity[raw_key] = True
+                    freshness[raw_key] = fresh
+                    warmup[raw_key] = True
+                snapshots.append(FeatureSnapshot(
+                    asset_type=asset,
+                    symbol=str(code),
+                    timeframe=timeframe,
+                    as_of=as_of,
+                    bar_timestamp=indicator.bar_timestamp,
+                    source=indicator.source,
+                    source_revision=indicator.source_revision,
+                    price_basis=indicator.price_basis,
+                    closed_bar=meta.get("closed_bar") is True,
+                    values=values,
+                    feature_validity=validity,
+                    feature_fresh=freshness,
+                    feature_warmup_complete=warmup,
+                ))
+        return tuple(snapshots)
