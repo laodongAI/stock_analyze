@@ -253,35 +253,38 @@ class BacktestRunService:
             else:
                 failure_code = "V1_CONTEXT_UNEXPECTED_ERROR"
                 safe_message = "构建时点上下文时发生未分类异常，请检查服务端诊断日志"
-            diagnostic = {
-                "diagnostic_phase": "V1BacktestContextBuilder.build",
-                "diagnostic_source": type(exc).__module__ + "." + type(exc).__name__,
+            diagnostic_id = uuid.uuid4().hex
+            frames = traceback.extract_tb(exc.__traceback__)
+            safe_frames = [
+                {
+                    "file": frame.filename.replace("\\", "/").rsplit("/", 1)[-1],
+                    "line": int(frame.lineno),
+                    "function": frame.name,
+                }
+                for frame in frames[-12:]
+            ]
+            trace_digest = hashlib.sha256(
+                json.dumps(safe_frames, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            origin = safe_frames[-1] if safe_frames else {
+                "file": "unknown", "line": 0, "function": "unknown",
             }
-            if failure_code == "V1_CONTEXT_UNEXPECTED_ERROR":
-                diagnostic_id = uuid.uuid4().hex
-                frames = traceback.extract_tb(exc.__traceback__)
-                safe_frames = [
-                    {
-                        "file": frame.filename.replace("\\", "/").rsplit("/", 1)[-1],
-                        "line": int(frame.lineno),
-                        "function": frame.name,
-                    }
-                    for frame in frames[-12:]
-                ]
-                trace_digest = hashlib.sha256(
-                    json.dumps(safe_frames, sort_keys=True, separators=(",", ":")).encode("utf-8")
-                ).hexdigest()
-                diagnostic.update({
-                    "diagnostic_id": diagnostic_id,
-                    "diagnostic_stack": safe_frames,
-                    "diagnostic_stack_sha256": trace_digest,
-                })
-                logger.error(
-                    "Unclassified V1 context builder failure diagnostic_id=%s run_id=%s "
-                    "snapshot_id=%s error_type=%s traceback_sha256=%s stack=%s",
-                    diagnostic_id, run_id, snapshot_id, type(exc).__name__,
-                    trace_digest, safe_frames,
-                )
+            diagnostic = {
+                "diagnostic_id": diagnostic_id,
+                "diagnostic_phase": "V1BacktestContextBuilder.build",
+                "diagnostic_source": (
+                    f"{origin['file']}:{origin['line']}:{origin['function']}"
+                ),
+                "diagnostic_exception_type": type(exc).__name__,
+                "diagnostic_stack": safe_frames,
+                "diagnostic_stack_sha256": trace_digest,
+            }
+            logger.error(
+                "V1 context builder failure diagnostic_id=%s run_id=%s snapshot_id=%s "
+                "failure_code=%s exception_type=%s traceback_sha256=%s source=%s stack=%s",
+                diagnostic_id, run_id, snapshot_id, failure_code, type(exc).__name__,
+                trace_digest, diagnostic["diagnostic_source"], safe_frames,
+            )
             self.runs.create_run(
                 run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
                 request=request_base,
@@ -291,7 +294,6 @@ class BacktestRunService:
                 error_message=safe_message,
                 result={
                     "reason": failure_code,
-                    "diagnostic_error_type": type(exc).__name__,
                     **diagnostic,
                 },
             )
