@@ -168,3 +168,41 @@ def test_intraday_preflight_counts_bar_by_close_time_and_requires_stock_linkage(
     assert result["tables"]["stock_mapping"]["rows_in_window"] == 1
     assert result["tables"]["stock_bars"]["rows_in_window"] == 1
     assert result["tables"]["bond_volume_provenance"]["rows_in_window"] == 1
+
+@pytest.mark.parametrize("table", ["bond_profile_history", "bond_profile_event_history"])
+def test_preflight_blocks_malformed_historical_observation_timestamps(tmp_path, table):
+    path = tmp_path / "store.db"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+        CREATE TABLE minute_bar(asset TEXT, code TEXT, period TEXT, dt TEXT,
+            open REAL, high REAL, low REAL, close REAL, volume REAL,
+            volume_source TEXT, volume_unit TEXT, volume_mode TEXT, volume_period TEXT);
+        CREATE TABLE daily_bar(asset TEXT, code TEXT, date TEXT,
+            open REAL, high REAL, low REAL, close REAL, volume REAL);
+        CREATE TABLE bond_profile_history(id INTEGER PRIMARY KEY, code TEXT, observed_at TEXT,
+            profile_json TEXT, fingerprint TEXT);
+        CREATE TABLE bond_profile_event_history(id INTEGER PRIMARY KEY, code TEXT,
+            event_type TEXT, event_status TEXT, announced_date TEXT, effective_date TEXT,
+            last_trade_date TEXT, redemption_date TEXT, observed_at TEXT, source TEXT, raw_json TEXT);
+        CREATE TABLE market_tick(code TEXT, ts TEXT, price REAL, amount REAL, premium REAL,
+            stock_code TEXT, stock_price REAL, stock_chg REAL, trading_status TEXT,
+            market_phase TEXT, best_bid REAL, best_ask REAL);
+        """)
+        if table == "bond_profile_history":
+            db.execute(
+                "INSERT INTO bond_profile_history VALUES(1,'123001','2026-03-01Tbad','{}','x')"
+            )
+        else:
+            db.execute(
+                """INSERT INTO bond_profile_event_history VALUES(
+                   1,'123001','redemption','未触发',NULL,NULL,NULL,NULL,
+                   '2026-03-01Tbad','test','{}')"""
+            )
+    start, end = _range()
+    result = V1BacktestDataPreflight(str(path)).inspect(
+        code="123001", timeframe="5m", start=start, end=end)
+    assert result["ready"] is False
+    assert f"INVALID_HISTORY_TIMESTAMP:{table}" in {
+        item["code"] for item in result["blockers"]
+    }
+
