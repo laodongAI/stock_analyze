@@ -252,3 +252,11 @@ Backend and frontend jobs both completed before any step ran: `runner_id=0`, emp
 - Added `tests/strategy_v2/test_native_market_feature_provider.py` with fake read-only adapter + real indicator calculation to cover multi-asset/multi-timeframe snapshots, previous indicator values, raw OHLCV, warmup and freshness propagation.
 - This now connects the existing V1 SQLite adapter to V2 indicator snapshots, but it is still a provider component only. It has not yet been called by the native decision pipeline or historical context builder, and the catalog's derived/context-pending keys remain unavailable until their dedicated implementations exist. No real local database was queried in this session.
 - Commits: `9045efa14cd39c8269ddf90664a4b35a62af71ae`, `7dcff479733f840b7e4c09c4e999f577254c592c`, `7c400b20182ec3d3c6ea19f90c645679d7906d76`.
+
+
+## 2026-12-14 follow-up — direct evaluator view composition
+
+- Added `backend/strategy_v2/application/native_evaluator_feature_builder.py` to connect the multi-asset provider, explicit feature catalog and point-in-time multi-timeframe assembler. It constructs the 5m/15m/30m/daily snapshot set and returns only the direct-mapping subset with source provenance and per-feature quality. The 5m primary timeframe is mandatory.
+- The builder deliberately refuses `derived_pending` and `context_pending` evaluator inputs before loading data. This prevents the current partial mapping from being mistaken for a complete entry/exit payload. Added tests for multi-asset direct aliases, all four timeframes, metadata and explicit rejection of pending `idx_regime15`.
+- This is a tested-by-design composition path, not yet invoked by `native_decision_pipeline`. It cannot currently provide a complete entry/exit evaluator feature map; index regime, session phase, prior-session habits, stock returns and several 15m price structures remain pending or are supplied by the separate price-structure function. No production strategy execution has been enabled.
+- Commits: `e1ca2dcfc808a050a57541c7ec7033b24852dd1c`, `d98f0a80ba4cb2312ec452869e0d1a617f84cc1d`, `c6f7beb80b859703cf2ff51674d6d4d3b979b2b9`, `d9063c92bd713028f5b261f394cdf26ef2c683be`.
