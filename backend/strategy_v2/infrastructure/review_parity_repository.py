@@ -1,7 +1,11 @@
 """Immutable parity reports plus separately audited human acceptance assessments."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
+from infrastructure.persistence.sqlite import (
+    connect_sqlite,
+    execute_schema_transaction,
+    strategy_v2_database_path,
+)
 
 from contextlib import closing
 from datetime import datetime, timezone
@@ -36,7 +40,7 @@ class ReviewParityRepository:
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
-            db.executescript("""
+            execute_schema_transaction(db, """
             CREATE TABLE IF NOT EXISTS strategy_review_parity_reports(
               parity_report_id TEXT PRIMARY KEY, run_id TEXT, snapshot_id TEXT,
               report_json TEXT NOT NULL, report_hash TEXT NOT NULL,
