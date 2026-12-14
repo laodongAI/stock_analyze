@@ -200,3 +200,24 @@ extractions, not completion of the V1 persistence migration. Dynamic-pool
 evaluation/capture, bond coverage queries, trading-calendar state and schema
 initialization remain to be separated or explicitly retained as infrastructure
 lifecycle responsibilities.
+
+
+## P2-2 daily-history and AkShare compatibility extraction
+
+Daily-history cache and fallback orchestration now lives in
+`application/services/daily_market_data.py`. It coordinates the established
+EastMoney→Sina fallback for bounded A-share daily fetches, the EastMoney→Sina
+→Tencent full-stock-daily fallback, Sina share-to-lot volume conversion and
+cached index daily reads. Legacy `stock_analysis.data` functions remain
+wrappers; AkShare function resolution and EastMoney/Tencent calls are injected
+at the compatibility boundary so existing monkeypatch seams remain usable.
+
+The version-sensitive AkShare private code-map patch now lives in
+`infrastructure/market_data/providers/akshare_compat.py`. It remains lazy,
+fail-soft and exposed through the legacy `data._CodeIdMap`,
+`data._patch_code_id_map` and `ensure_akshare_patch()` entry points.
+
+New application-service tests cover source fallback, requested date windows,
+cache reuse, index filtering and volume conversion. These tests are committed
+but still await a CI runner. Historical stock-Kline pagination and incremental
+daily-bar persistence remain in `stock_analysis.data`; P2-2 is still open.
