@@ -280,7 +280,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
         "database_present": os.path.exists(native_db_path),
         "asset_count": 0, "version_count": 0, "by_strategy_type": {},
         "suite_count": 0, "suite_version_count": 0,
-        "research_snapshot_count": 0, "research_definition_count": 0, "research_by_kind": {}, "manifest_count": 0,
+        "research_snapshot_count": 0, "research_definition_count": 0, "research_by_kind": {}, "history_record_count": 0,\n        "history_link_count": 0, "history_edge_count": 0, "manifest_count": 0,
         "manifest_by_family_status": {},
     }
     if native_target["database_present"]:
@@ -306,6 +306,13 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
                         "SELECT research_kind,COUNT(*) FROM v1_research_definitions GROUP BY research_kind"
                     ).fetchall()
                 }
+            for table, field in (
+                ("v1_history_records", "history_record_count"),
+                ("v1_history_links", "history_link_count"),
+                ("v1_history_edges", "history_edge_count"),
+            ):
+                if table in native_tables:
+                    native_target[field] = _table_count(native_conn, native_tables, table)
             if "v1_migration_manifest" in native_tables:
                 native_target["manifest_count"] = _table_count(native_conn, native_tables, "v1_migration_manifest")
                 native_target["manifest_by_family_status"] = {
