@@ -634,3 +634,16 @@ python -m infrastructure.persistence.sqlite.schema_audit E:\\audit\\store.db E:\
 It accepts one database for a schema snapshot or two for a schema comparison;
 `--row-counts` is opt-in, and the report output is rejected if it resolves to
 either audited database path.
+
+
+### V2 transaction boundary decision
+
+Strategy V2 remains on its own database path and retains repository-owned
+`BEGIN IMMEDIATE` transactions for atomic operations such as suite snapshot
+plus audit-event insertion and paper-account order/fill/ledger mutations.
+Long-running `BacktestRunService` orchestration is intentionally not wrapped in
+one outer transaction: created/running/blocked/failed transitions and each
+ledger event must remain durably observable across process interruption.
+A future V2 connection-aware UoW is appropriate only for a bounded operation
+that genuinely spans multiple V2 repositories and can be rolled back as one
+business unit; it must not encompass an entire backtest or live simulation.
