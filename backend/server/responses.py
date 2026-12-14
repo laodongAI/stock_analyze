@@ -1,2 +1,5 @@
-"""Compatibility facade for HTTP response helpers now owned by :mod:`api.responses`."""
-from api.responses import *  # noqa: F401,F403
+"""Compatibility module alias for the canonical :mod:`api.responses` implementation."""
+import sys
+from api import responses as _implementation
+
+sys.modules[__name__] = _implementation
