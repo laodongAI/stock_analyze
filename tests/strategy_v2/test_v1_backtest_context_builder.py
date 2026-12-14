@@ -8,7 +8,7 @@ import pytest
 
 from backend.strategy_v2.application.execution_model import ExecutionBar
 from backend.strategy_v2.infrastructure.v1_backtest_context_builder import (
-    V1BacktestContextBuilder,
+    V1BacktestContextBuilder, V1ContextContractError, V1ContextMarketDataError,
 )
 from backend.strategy_v2.infrastructure.v1_market_data_adapter import LoadedMarketBars
 from backend.strategy_v2.indicators import Bar
@@ -124,7 +124,7 @@ def test_builder_rejects_missing_historical_stock_mapping(tmp_path):
     )
     builder.market = FakeMarket([Bar(start, 100, 101, 99, 100, 1000, True)])
     builder.features = FakeFeatures()
-    with pytest.raises(ValueError, match="没有正股映射"):
+    with pytest.raises(V1ContextMarketDataError, match="没有可用的历史正股映射"):
         builder.build(bond_code="123001", timeframe="5m", start=start,
                       end=start + timedelta(minutes=5), run_id="run-1",
                       snapshot_id="snap-1")
@@ -159,3 +159,25 @@ def test_builder_uses_point_in_time_profile_history_when_market_tick_is_absent(t
     )
     assert built.provenance["stock_code"] == "000001"
     assert built.provenance["stock_mapping_source"] == "bond_profile_history"
+
+def test_builder_does_not_hide_non_missing_table_database_errors(tmp_path):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    path = tmp_path / "broken-market-tick.db"
+    with sqlite3.connect(path) as db:
+        # The table exists but its schema is incompatible. This must not be
+        # mistaken for an optional legacy table absence and silently skipped.
+        db.execute("CREATE TABLE market_tick(ts TEXT, code TEXT)")
+    builder = V1BacktestContextBuilder(str(path))
+    with pytest.raises(sqlite3.OperationalError, match="no such column"):
+        builder._stock_code_as_of("123001", start)
+
+
+def test_builder_classifies_naive_timestamps_as_context_contract_errors(tmp_path):
+    builder = V1BacktestContextBuilder(str(tmp_path / "unused.db"))
+    with pytest.raises(V1ContextContractError, match="timezone-aware"):
+        builder.build(
+            bond_code="123001", timeframe="5m",
+            start=datetime(2026, 4, 1, 10, 0),
+            end=datetime(2026, 4, 1, 10, 5, tzinfo=TZ),
+            run_id="run-naive", snapshot_id="snap-naive",
+        )
