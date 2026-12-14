@@ -225,7 +225,7 @@ def test_native_review_rejects_closed_trade_with_different_timeframe():
         "summary": {}, "open_lots": [],
         "closed_trade_lots": [{
             "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
-            "timeframe": "15m", "excursion_coverage": "complete_over_run_market_bars",
+            "timeframe": "15m", "quantity": 1, "excursion_coverage": "complete_over_run_market_bars",
             "max_favorable_excursion_pct": 0.01, "max_adverse_excursion_pct": 0.02,
         }],
     }
@@ -243,7 +243,7 @@ def test_native_review_rejects_non_finite_mfe_mae_values():
         "summary": {}, "open_lots": [],
         "closed_trade_lots": [{
             "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
-            "timeframe": "5m", "excursion_coverage": "complete_over_run_market_bars",
+            "timeframe": "5m", "quantity": 1, "excursion_coverage": "complete_over_run_market_bars",
             "excursion_bar_count": 1,
             "max_favorable_excursion_pct": float("nan"),
             "max_adverse_excursion_pct": 0.02,
@@ -265,10 +265,10 @@ def test_native_review_rejects_per_trade_excursion_coverage_claim_drift():
     trades = {
         "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
         "market_bars_complete": False, "market_bar_count": 0,
-        "summary": {"closed_trade_lots": 1, "open_lots": 0, "closed_quantity": 0, "open_quantity": 0}, "open_lots": [],
+        "summary": {"closed_trade_lots": 1, "open_lots": 0, "closed_quantity": 1, "open_quantity": 0}, "open_lots": [],
         "closed_trade_lots": [{
             "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
-            "timeframe": "5m", "excursion_coverage": "complete_over_run_market_bars",
+            "timeframe": "5m", "quantity": 1, "excursion_coverage": "complete_over_run_market_bars",
             "excursion_bar_count": 0,
             "max_favorable_excursion_pct": None, "max_adverse_excursion_pct": None,
         }],
