@@ -9,7 +9,6 @@ import os
 import threading
 import time
 
-from .responses import err  # noqa: F401  (router 统一从这里取响应工具)
 # 仅装配后台线程所需的模块；cache/docstore/macro/strategy_lab 由各使用方自行导入
 from stock_analysis import (bond_announcements, cb_events, data_scope, fusion_paper_engine, market_sync,
                             ops, selfopt, singleton, store, strategy_set_evolution, strategy_set_live,
