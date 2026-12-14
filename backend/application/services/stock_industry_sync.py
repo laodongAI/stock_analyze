@@ -6,13 +6,14 @@ from typing import Callable
 
 from application.ports.bond_profiles import BondProfileRepository
 from application.ports.industry_mapping import IndustryMappingRepository
+from application.ports.stock_industry import StockIndustrySource
 
 
 class StockIndustrySyncService:
     def __init__(
         self,
         scope_provider: Callable[[], dict],
-        industry_provider,
+        industry_provider: StockIndustrySource,
         mapping_repository: IndustryMappingRepository,
         profile_repository: BondProfileRepository,
         logger: logging.Logger | None = None,
