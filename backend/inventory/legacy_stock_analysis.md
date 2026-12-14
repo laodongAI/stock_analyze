@@ -1,0 +1,52 @@
+# Legacy `stock_analysis` responsibility inventory
+
+The package currently contains 94 Python modules. It is a compatibility namespace, not a target architectural layer. Moves are made by responsibility, not by moving the whole package into one destination.
+
+## Canonical modules already extracted
+
+| Legacy module | Canonical owner | Current responsibility |
+|---|---|---|
+| `indicators.py` | `domains/market/indicators.py` | Canonical MACD, KDJ, RSI and ATR formulas |
+| `indicator_cache.py` | `infrastructure/cache/indicator_cache.py` | Indicator-result LRU cache |
+| `cache.py` | `infrastructure/cache/redis_cache.py` | Redis L2 cache and HMAC serialization |
+| `http.py` | `infrastructure/market_data/http_client.py` | Shared HTTP transport |
+| `source_guard.py` | `infrastructure/market_data/source_guard.py` | Circuit breaker and source rate limiting |
+| `sina_source.py` | `infrastructure/market_data/providers/sina.py` | Sina market-data adapter |
+| `tencent_source.py` | `infrastructure/market_data/providers/tencent.py` | Tencent market-data adapter |
+| `log.py` | `infrastructure/observability/logging.py` | Logging adapter |
+| `performance.py` | `infrastructure/observability/performance.py` | Timing/gauge metrics |
+| `secrets.py` | `infrastructure/security/secrets.py` | DPAPI and secret masking |
+| `bond_risk.py` | `domains/bonds/risk.py` | Pure bond risk scoring rules |
+| `bond_trading_rules.py` | `domains/bonds/trading_rules.py` | Exchange/lot/tick/quantity rules |
+| `bond_lifecycle.py` | `domains/bonds/lifecycle.py` plus `application/queries/bond_lifecycle.py` | Pure lifecycle policy separated from SQLite evidence query |
+| `strategy_domain.py` | `domains/strategy/legacy_models.py` | V1 legacy strategy value objects/version model |
+| `strategy_sell_policy.py` | `domains/strategy/sell_policy.py` | Versioned staged-exit policy |
+| `paper_intraday_rules.py` | `domains/strategy/intraday_rules.py` | Pure intraday decision rules |
+
+The old module names remain compatibility aliases. Their persisted runtime paths and public import identities are covered by regression tests.
+
+## Remaining modules by responsibility
+
+This is a first-pass ownership map, not permission to mechanically move every listed module.
+
+| Responsibility | Current legacy modules | Intended target |
+|---|---|---|
+| Market-data orchestration | `data.py`, `bonds.py`, `macro.py`, `market_sync.py`, `opening.py` | Split between `application`, `domains/market`, `domains/bonds` and `infrastructure/market_data` |
+| Local persistence and cache ownership | `store.py`, `terms.py`, `strategy_set_store.py`, `strategy_repository.py`, `docstore.py` | `infrastructure/persistence` repositories; application ports first |
+| Bond facts and lifecycle ingestion | `bond_announcements.py`, `bond_lifecycle.py`, `bond_events.py`, `cb_events.py` | `domains/bonds` policies plus `application` use cases and infrastructure source adapters |
+| Strategy selection and composition | `strategy_selection.py`, `strategy_fusion.py`, `strategy_catalog.py`, `strategy_combo_adapter.py`, `strategy_domain.py` | `domains/strategy` contracts/policies and `application` selection/composition use cases |
+| Strategy runtime and execution | `strategy_run_*.py`, `fusion_live.py`, `fusion_paper_engine.py`, `paper_strategy_runtime.py`, `paper_execution.py`, `trading.py` | `domains/trading` state/ledger rules, `application` execution services and `infrastructure` adapters |
+| Backtest and review | `backtest.py`, `behavior*.py`, `attribution.py`, `paper_parity.py`, `paper_reports.py`, `strategy_set_backtest.py`, `strategy_set_review.py` | `domains/backtest`, `domains/review` and application use cases |
+| Alerts and operational workflows | `alerts.py`, `ops.py`, `data_audit.py`, `data_scope.py`, `eastmoney_scheduler.py`, `em_sync.py`, `em_ocr.py` | Application commands/queries, infrastructure scheduler/observability, and narrowly scoped external adapters |
+
+## Migration order and constraints
+
+1. Finish the EastMoney provider contract and prove EastMoney/Sina/Tencent normalized bar/quote parity, including volume units, bar-end timestamps, pre-open handling and failure/fallback behavior.
+2. Extract market-data orchestration from `data.py` without changing the minute-bar accumulation, cursor paging, cache keys or trading-session grid.
+3. Extract persistence adapters from `store.py` behind ports; preserve thread-local connection ownership, L1 TTL/single-flight behavior, WAL and current schema.
+4. Move bond event ingestion and bond-universe services by responsibility; keep pure policies in `domains/bonds`.
+5. Migrate V1 strategy selection, signal and execution models only after comparing them with Strategy V2 contracts; do not create a second canonical MACD/KDJ or strategy model.
+6. Migrate backtest, paper execution, ledger and review services only with existing replay/parity and ledger-balance evidence.
+7. Keep all compatibility aliases until import graph, pytest, API parity and Windows runtime checks pass.
+
+No old module is deleted as part of this inventory. Runtime behavior, API contracts, persisted data paths, database schemas and strategy-version semantics remain compatibility constraints.
