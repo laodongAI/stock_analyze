@@ -11,7 +11,10 @@ from backend.strategy_v2.infrastructure.v1_migration_repository import (
 
 
 def _assert_initialized(repository):
-    connection = repository._connect()
+    connector = getattr(repository, "_connect", None)
+    if connector is None:
+        connector = repository._database_target.connect
+    connection = connector()
     try:
         assert connection.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
