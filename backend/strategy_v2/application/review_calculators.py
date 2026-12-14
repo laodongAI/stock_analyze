@@ -16,6 +16,7 @@ import pandas as pd
 
 
 SWING_PCT = 0.008
+HORIZON_BARS = 12
 SELL_GAP_PCT = 0.005
 NEAR_PCT = 0.005
 NEAR_BARS = 6
