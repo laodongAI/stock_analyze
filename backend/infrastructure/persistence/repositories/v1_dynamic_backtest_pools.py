@@ -39,8 +39,8 @@ class SQLiteV1DynamicBacktestPoolRepository:
                 raise ValueError("标的池名称已存在，请更换名称") from exc
         return self.get_rule(pool_id)
 
-    def get_rule(self, pool_id: str) -> dict | None:
-        row = self._conn().execute(
+    def get_rule(self, pool_id: str, connection: sqlite3.Connection | None = None) -> dict | None:
+        row = (connection or self._conn()).execute(
             "SELECT id,name,pool_type,filters_json FROM backtest_universe_pool WHERE id=?",
             (pool_id,),
         ).fetchone()
@@ -56,10 +56,10 @@ class SQLiteV1DynamicBacktestPoolRepository:
             "SELECT id FROM backtest_universe_pool WHERE pool_type='dynamic' ORDER BY id"
         ).fetchall()]
 
-    def load_candidates(self, day: date) -> list[tuple]:
+    def load_candidates(self, day: date, connection: sqlite3.Connection | None = None) -> list[tuple]:
         day_start = day.isoformat() + " 00:00:00"
         day_end = (day + timedelta(days=1)).isoformat() + " 00:00:00"
-        return self._conn().execute(
+        return (connection or self._conn()).execute(
             """SELECT p.code,p.name,p.status,p.listing_date,p.delist_date,p.expire_date,
                       p.rating,p.issue_scale,
                       COALESCE(db.close,mt.price) AS price,mt.amount,mt.premium,
@@ -81,17 +81,22 @@ class SQLiteV1DynamicBacktestPoolRepository:
     def save_snapshot(
         self, pool_id: str, day: str, codes: list[str],
         filters: dict, metrics: dict,
+        connection: sqlite3.Connection | None = None,
     ) -> str:
         captured_at = datetime.now().isoformat(timespec="seconds")
-        with self._conn() as connection:
-            connection.execute(
-                """INSERT OR REPLACE INTO backtest_universe_pool_snapshot
-                   (pool_id,snapshot_date,captured_at,codes_json,source,filters_json,metrics_json)
-                   VALUES(?,?,?,?,?,?,?)""",
-                (pool_id, day, captured_at, json.dumps(codes, ensure_ascii=False),
-                 "dynamic_eod", json.dumps(filters, ensure_ascii=False),
-                 json.dumps(metrics, ensure_ascii=False)),
-            )
+        values = (
+            pool_id, day, captured_at, json.dumps(codes, ensure_ascii=False),
+            "dynamic_eod", json.dumps(filters, ensure_ascii=False),
+            json.dumps(metrics, ensure_ascii=False),
+        )
+        sql = """INSERT OR REPLACE INTO backtest_universe_pool_snapshot
+                 (pool_id,snapshot_date,captured_at,codes_json,source,filters_json,metrics_json)
+                 VALUES(?,?,?,?,?,?,?)"""
+        if connection is not None:
+            connection.execute(sql, values)
+        else:
+            with self._conn() as owned_connection:
+                owned_connection.execute(sql, values)
         return captured_at
 
 
