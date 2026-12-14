@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from backend.strategy_v2.application import review_parity_service as service_module
+from backend.strategy_v2.infrastructure.review_parity_repository import ReviewParityRepository
+
+
+def _evidence():
+    payload = {
+        "symbol": "123001", "timeframe": "5m",
+        "bar_timestamp": "2026-04-01T10:00:00+08:00",
+        "feature_snapshot": {
+            "idx_regime15": "red", "j15l": 20.0, "k15l": 30.0,
+            "d15l": 35.0, "vr5": 1.5, "stk_ret3": 0.01,
+            "stk_day_ret": 0.02, "stk_hist15": 0.01,
+            "c15_breakout_high": 100.0, "c15_low_prev": 98.0,
+            "phase": "AT", "f15_bars": 1, "hist": 0.2,
+            "hist_prev5": 0.1, "prev_low5": 99.0, "node_mod": 600,
+        },
+        "market_bar": {"ohlcv": {
+            "open": 100.0, "high": 102.0, "low": 99.0,
+            "close": 101.0, "volume": 1000.0,
+        }},
+    }
+    return [{
+        "run_id": "run-1", "snapshot_id": "snapshot-1",
+        "symbol": "123001", "timeframe": "5m",
+        "bar_timestamp": payload["bar_timestamp"], "payload": payload,
+    }]
+
+
+def test_parity_service_replays_pinned_v1_on_persisted_v2_market_frames(
+    tmp_path, monkeypatch,
+):
+    import stock_analysis.strategy_set_engine as engine_v1
+    import stock_analysis.strategy_set_store as set_store
+
+    calls = {}
+    frozen = SimpleNamespace(
+        rules=SimpleNamespace(digest=lambda: "frozen-v1-rules-hash"),
+    )
+    monkeypatch.setattr(set_store, "load_strategy_set", lambda strategy_id, version: frozen)
+
+    def replay(data, sets, **kwargs):
+        calls["data"] = data
+        calls["sets"] = sets
+        calls["kwargs"] = kwargs
+        kwargs["sink"]("event", {"strategy_id": "legacy-v1", "event_type": "BUY_BLOCKED"})
+        return {"sets": [{"trades": [{"trade_id": "v1-trade"}]}]}
+
+    monkeypatch.setattr(engine_v1, "replay", replay)
+
+    class FakeParityRunner:
+        def run(self, *, legacy_data, strategy_set, trades, events):
+            calls["runner"] = {
+                "legacy_data": legacy_data, "strategy_set": strategy_set,
+                "trades": trades, "events": events,
+            }
+            return {
+                "status": "parity", "same_input": True,
+                "input_fingerprint": {
+                    "market_snapshot_hash": "market",
+                    "strategy_parameters_hash": "params",
+                    "trade_input_hash": "trades",
+                    "event_input_hash": "events",
+                },
+                "metrics": {
+                    key: {"equal": True, "difference_count": 0,
+                          "differences": [], "differences_truncated": False}
+                    for key in ("losses", "missed_buys", "missed_sells")
+                },
+                "summary": {"equal_metrics": 3, "total_metrics": 3, "difference_count": 0},
+                "execution": {"native_v2_truth_used_as_legacy_signal": False},
+            }
+
+    monkeypatch.setattr(service_module, "ReviewParityRunner", FakeParityRunner)
+    repository = ReviewParityRepository(str(tmp_path / "parity.db"))
+    result = service_module.ReviewParityService().run_for_backtest(
+        run={"run_id": "run-1", "snapshot_id": "snapshot-1", "status": "completed"},
+        evidence_records=_evidence(),
+        v1_strategy_id="legacy-v1", v1_strategy_version=3,
+        repository=repository,
+    )
+    assert result["report"]["same_input"] is True
+    assert result["report"]["execution"]["source_run_id"] == "run-1"
+    assert result["report"]["execution"]["v1_baseline"]["version"] == 3
+    assert calls["kwargs"]["versions"] == {"legacy-v1": 3}
+    frame = calls["data"]["123001"].frame
+    assert str(frame["dt"].iloc[0]) == "2026-04-01 10:00:00"
+    assert frame.iloc[0]["close"] == 101.0
+    assert calls["runner"]["trades"] == [{"trade_id": "v1-trade"}]
+    assert calls["runner"]["events"][0]["event_type"] == "BUY_BLOCKED"
+
+
+def test_parity_service_rejects_uncompleted_run_or_non_five_minute_evidence(tmp_path):
+    repository = ReviewParityRepository(str(tmp_path / "parity.db"))
+    service = service_module.ReviewParityService()
+    with __import__("pytest").raises(service_module.ReviewParityUnavailable):
+        service.run_for_backtest(
+            run={"run_id": "run-1", "snapshot_id": "snapshot-1", "status": "running"},
+            evidence_records=_evidence(), v1_strategy_id="legacy-v1",
+            v1_strategy_version=1, repository=repository,
+        )
+    evidence = _evidence()
+    evidence[0]["timeframe"] = "15m"
+    evidence[0]["payload"]["timeframe"] = "15m"
+    with __import__("pytest").raises(service_module.ReviewParityUnavailable, match="5m"):
+        service_module._frame_from_evidence(evidence)
