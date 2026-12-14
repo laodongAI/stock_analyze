@@ -42,6 +42,8 @@ class NativeReviewRunContext:
     strategy_version_refs: Mapping[str, Mapping[str, Any]]
     decisions: tuple[Mapping[str, Any], ...]
     trades: tuple[Mapping[str, Any], ...]
+    open_lots: tuple[Mapping[str, Any], ...]
+    trade_reconstruction_summary: Mapping[str, Any]
     events: tuple[Mapping[str, Any], ...]
     market_bar_count: int
     market_bar_complete: bool
@@ -152,6 +154,13 @@ class V2NativeReviewContextBuilder:
         for trade in trades:
             if trade.get("run_id") != run_id or trade.get("snapshot_id") != snapshot_id:
                 raise NativeReviewUnavailable("交易回合跨越 run/snapshot")
+        open_lots = tuple(dict(item) for item in trade_reconstruction.get("open_lots", ()))
+        for lot in open_lots:
+            if lot.get("run_id") not in {None, run_id} or lot.get("snapshot_id") not in {None, snapshot_id}:
+                raise NativeReviewUnavailable("未平仓批次跨越 run/snapshot")
+        reconstruction_summary = trade_reconstruction.get("summary", {})
+        if not isinstance(reconstruction_summary, Mapping):
+            raise NativeReviewUnavailable("交易回合 summary 必须是对象")
         normalized_events = []
         for event in events:
             item = dict(event)
@@ -168,6 +177,8 @@ class V2NativeReviewContextBuilder:
             strategy_version_refs=version_refs,
             decisions=tuple(decisions),
             trades=trades,
+            open_lots=open_lots,
+            trade_reconstruction_summary=dict(reconstruction_summary),
             events=tuple(normalized_events),
             market_bar_count=market_count,
             market_bar_complete=market_complete,
@@ -320,10 +331,29 @@ class V2NativeReviewCalculationService:
             "review_semantics": "v2_native_expression_truth",
             "signal_adapter": {"adapter_id": "v2-native-expression-truth", "version": "1.0.0"},
             "source_bar_count": len(context.decisions),
+            "decision_evidence_manifest": [
+                {
+                    "evidence_id": item.get("evidence_id"),
+                    "evidence_hash": item.get("evidence_hash"),
+                    "symbol": item.get("symbol"),
+                    "timeframe": item.get("timeframe"),
+                    "bar_timestamp": item.get("bar_timestamp"),
+                    "signal": item.get("native_decision", {}).get("signal"),
+                    "reason_code": item.get("native_decision", {}).get("reason_code"),
+                    "truth": item.get("native_decision", {}).get("truth"),
+                    "reasons": item.get("native_decision", {}).get("reasons"),
+                    "strategy_bindings": item.get("native_decision", {}).get("strategy_bindings"),
+                }
+                for item in context.decisions
+            ],
             "market_bar_count": context.market_bar_count,
             "market_bar_complete": context.market_bar_complete,
             "evidence_manifest_hash": context.evidence_manifest_hash,
             "closed_trade_count": len(context.trades),
+            "closed_trade_lots": [dict(item) for item in context.trades],
+            "open_lot_count": len(context.open_lots),
+            "open_lots": [dict(item) for item in context.open_lots],
+            "trade_reconstruction_summary": dict(context.trade_reconstruction_summary),
             "realized_loss_count": loss_count,
             "blocked_buy_count": blocked_buys,
             "unfilled_sell_count": unfilled_sells,
