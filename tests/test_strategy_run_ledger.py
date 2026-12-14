@@ -186,3 +186,34 @@ def test_run_scoped_macd_exit_queues_and_advances_state_only_after_full_fill(mem
     exit_state = ledger.get_position("run-macd", "110002")["payload"]["macd_exit_state"]
     assert exit_state["first_exit_done"] is True
     assert exit_state["peak_after_first_exit"] == 130
+
+def test_run_ledger_base_schema_and_migrations_roll_back_as_one_unit(tmp_path, monkeypatch):
+    path = tmp_path / "legacy-duplicate-signal.sqlite"
+    conn = sqlite3.connect(path)
+    conn.execute("""CREATE TABLE strategy_run_ledger_order(
+        run_id TEXT, signal_id TEXT, status TEXT, side TEXT, signal_at TEXT)""")
+    conn.executemany(
+        "INSERT INTO strategy_run_ledger_order VALUES(?,?,?,?,?)",
+        [("run-a", "duplicate", "pending", "BUY", "t0"),
+         ("run-b", "duplicate", "pending", "BUY", "t1")],
+    )
+    conn.commit()
+    monkeypatch.setattr(ledger.store, "connect", lambda: conn)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        ledger.ensure_schema()
+
+    assert conn.in_transaction is False
+    tables = {
+        row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    assert "strategy_run_ledger_order" in tables
+    assert "strategy_run_ledger_account" not in tables
+    assert "strategy_run_ledger_fill" not in tables
+    assert conn.execute(
+        "SELECT COUNT(*) FROM strategy_run_ledger_order"
+    ).fetchone()[0] == 2
+    conn.close()
+
