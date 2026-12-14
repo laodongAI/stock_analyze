@@ -20,6 +20,7 @@ def rebuild_round_trips(
     timeframe: str,
     market_bars: Sequence[Mapping[str, Any]] = (),
     market_bars_complete: bool = False,
+    as_of_timestamp: datetime | None = None,
 ) -> dict[str, Any]:
     """Rebuild closed FIFO trade lots and remaining open lots without inventing prices.
 
@@ -48,6 +49,10 @@ def rebuild_round_trips(
         return stamp.astimezone(timezone.utc), str(item.get("fill_id", ""))
 
     ordered = sorted(fills, key=chronological_key)
+    if as_of_timestamp is not None and (
+        not isinstance(as_of_timestamp, datetime) or as_of_timestamp.tzinfo is None
+    ):
+        raise TradeReconstructionError("as_of_timestamp must be timezone-aware")
     if market_bars and market_bars_complete is not True:
         raise TradeReconstructionError("MFE/MAE requires an explicitly complete run-scoped market-bar set")
     normalized_market_bars: list[dict[str, Any]] = []
@@ -208,6 +213,16 @@ def rebuild_round_trips(
     open_lots = []
     for symbol, lots in sorted(queues.items()):
         for lot in lots:
+            elapsed = (
+                max(0.0, (as_of_timestamp - lot["timestamp"]).total_seconds())
+                if as_of_timestamp is not None else None
+            )
+            observed_holding_bars = [
+                item for item in normalized_market_bars
+                if item.get("symbol") == symbol
+                and lot["timestamp"] < item["_timestamp"]
+                and (as_of_timestamp is None or item["_timestamp"] <= as_of_timestamp)
+            ]
             open_lots.append({
                 "symbol": symbol,
                 "entry_fill_id": lot["fill_id"],
@@ -215,6 +230,10 @@ def rebuild_round_trips(
                 "remaining_quantity": int(lot["remaining"]),
                 "entry_price_with_allocated_fee": round(float(lot["unit_cost"]), 8),
                 "remaining_cost": round(float(lot["unit_cost"]) * int(lot["remaining"]), 8),
+                "holding_seconds_as_of": round(elapsed, 3) if elapsed is not None else None,
+                "holding_minutes_as_of": round(elapsed / 60.0, 3) if elapsed is not None else None,
+                "holding_bar_count_as_of": len(observed_holding_bars),
+                "holding_period_basis": "open_position_as_of_run_end",
             })
     return {
         "run_id": run_id,
