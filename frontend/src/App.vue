@@ -50,7 +50,6 @@ const shortcutTabs = [
   executionTabs[0],
   researchTabs[0],
 ];
-const tabs = [...primaryTabs, combinationTab, ...assetTabs, ...researchTabs, ...executionTabs, ...accountTabs, ...systemTabs];
 const activePath = computed(() => route.path);
 const openMenus = computed(() => {
   const path = activePath.value;
