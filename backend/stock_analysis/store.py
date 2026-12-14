@@ -70,6 +70,7 @@ from infrastructure.persistence.repositories.v1_store_status import (
 from domains.market import trading_calendar as _trading_calendar
 from domains.market.volume_provenance import validate_minute_volume_metadata as _validate_volume_metadata
 from infrastructure.market_data.providers.akshare_calendar import AkShareTradingCalendarProvider
+from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
 
 # Preserve legacy module attributes while the implementations live in Infrastructure.
 _cache = _local_ttl._cache
@@ -211,7 +212,7 @@ def _get_universe_sync_service() -> UniverseSyncService:
     global _universe_sync_service
     if _universe_sync_service is None:
         _universe_sync_service = UniverseSyncService(
-            _get_universe_repository(), CACHE_DIR,
+            _get_universe_repository(), JsonIndustryMappingRepository(CACHE_DIR),
         )
     return _universe_sync_service
 
