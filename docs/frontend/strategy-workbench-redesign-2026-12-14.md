@@ -174,3 +174,8 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 - Structural source check: PaperLiveView has one SFC script/template/style block, two tab groups with balanced tab panes. This is not compiler or browser acceptance.
 - Still required: verify tab visibility and preflight deep-links in a browser; ensure manual account operations remain isolated; later extract the event trace drawer and position/queue tables into components.
 - Acceptance status: SOURCE_COMMITTED; typecheck/build/browser interaction NOT_RUN.
+
+
+### CI runner check after Paper Execution changes
+- Run #3202 (`49243148187`) for documentation commit `6ebc3b891e6cfc23256a26359f7a9bbe23e2a872`: Frontend and Backend jobs both failed before execution with `runner_id=0`, empty runner name and zero steps. No frontend typecheck/build or backend tests ran.
+- This is still a runner-allocation failure, not a compiler/test result. Do not mark the frontend slice accepted.
