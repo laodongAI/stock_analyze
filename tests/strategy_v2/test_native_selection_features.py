@@ -12,7 +12,7 @@ TZ = ZoneInfo("Asia/Shanghai")
 AS_OF = datetime(2026, 12, 14, 15, 0, tzinfo=TZ)
 
 
-def make_history(days=12):
+def make_history(days=14):
     result = []
     date = datetime(2026, 11, 25, tzinfo=TZ).date()
     for _ in range(days):
