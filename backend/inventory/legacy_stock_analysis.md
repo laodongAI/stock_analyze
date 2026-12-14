@@ -62,7 +62,7 @@ The following additional pure bond policies are now canonical in Bonds Domain:
 | `bonds._validate_minute_source_frame` | `domains/bonds/minute_validation.py` | Facade injects the canonical OHLCV normalizer; the domain owns required-field, OHLC, volume, date-window and duplicate-bar rules |
 
 The lifecycle, risk and exchange trading-rule aliases listed above remain
-canonical and covered by existing migration tests. The 1,473-line
+canonical and covered by existing migration tests. The 1,307-line
 `stock_analysis.bonds` module is still primarily a data-source/orchestration
 facade: Sina/EastMoney/Tencent acquisition, bond profile/industry synchronization,
 spot/comparison snapshots, board-map caching, daily/minute persistence and K-line
@@ -156,3 +156,11 @@ market-state blocking are evaluated in one pure policy function. The legacy
 orchestrator now only loads the required daily frame and delegates the decision.
 The Selection Domain architecture test rejects imports from Application,
 Infrastructure, legacy packages and runtime frameworks.
+
+
+At this checkpoint the legacy compatibility modules are approximately
+`data.py` 425 lines, `store.py` 607 lines,
+`strategy_selection.py` 329 lines and `bonds.py` 1,307 lines. The Store and
+selection modules no longer contain direct SQL/DDL; the remaining large bond
+module still contains real-time spot/comparison acquisition, bond daily/minute
+sync and historical K-line orchestration that remain to be extracted.
