@@ -54,3 +54,30 @@ def test_t0_alert_and_trade_monitors_stop_and_restart(monkeypatch):
     assert manager_instance.stop_monitor(timeout=2) is True
     assert manager_instance.start_monitor(lambda *args, **kwargs: None) is True
     assert manager_instance.stop_monitor(timeout=2) is True
+
+
+def test_cb_events_thread_stops_and_restarts(monkeypatch):
+    from stock_analysis import cb_events
+
+    monkeypatch.setattr(cb_events.store, "is_trading_day", lambda day: False)
+    assert cb_events.start_sync_thread() is True
+    assert cb_events.start_sync_thread() is False
+    assert cb_events.stop_sync_thread(timeout=2) is True
+    assert cb_events.start_sync_thread() is True
+    assert cb_events.stop_sync_thread(timeout=2) is True
+
+
+def test_ops_supervisor_stops_and_restarts(monkeypatch):
+    import threading
+    from stock_analysis import ops
+
+    entered = threading.Event()
+    monkeypatch.setattr(ops, "AUTO_START_ENABLED", True)
+    monkeypatch.setattr(ops, "ensure_services", lambda: entered.set())
+    assert ops.start_supervisor(interval=60) is True
+    assert ops.start_supervisor(interval=60) is False
+    assert entered.wait(2)
+    assert ops.stop_supervisor(timeout=2) is True
+    assert ops.autostart_state()["supervisor_running"] is False
+    assert ops.start_supervisor(interval=60) is True
+    assert ops.stop_supervisor(timeout=2) is True
