@@ -726,11 +726,13 @@ def _replay_indicators(
 @bp.get("/backtests/runs/{run_id}/replay-kline")
 def get_strategy_backtest_run_replay_kline(
     run_id: str,
-    code: Annotated[str, Query(pattern=r"^\d{6}$")],
+    code: Annotated[str, Query(min_length=6, max_length=6)],
     start_at: Annotated[datetime, Query()],
     end_at: Annotated[datetime, Query()],
 ) -> dict[str, Any]:
     """Return only hash-verified OHLCV bars and FIFO markers persisted for this exact run."""
+    if not code.isdigit():
+        raise HTTPException(422, "code 必须是六位数字转债代码")
     if start_at.tzinfo is None or end_at.tzinfo is None or start_at >= end_at:
         raise HTTPException(422, "start_at/end_at 必须是有效且带时区的时间范围")
     if (end_at - start_at).total_seconds() > 31 * 24 * 3600:
@@ -832,7 +834,7 @@ def get_strategy_backtest_run_replay_kline(
         return {
             "ok": True, "run_id": run_id, "code": code,
             "day": start_at.date().isoformat(), "timeframe": timeframe,
-            "fill_count": len(trades) * 2,
+            "fill_count": sum(1 for item in report.get("fills", []) if isinstance(item, Mapping) and str(item.get("symbol") or "") == code),
             "times": [item["timestamp"] for item in bars],
             "ohlc": [[item["open"], item["close"], item["low"], item["high"]] for item in bars],
             "volume": [item["volume"] for item in bars],
