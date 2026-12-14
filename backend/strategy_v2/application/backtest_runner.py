@@ -94,6 +94,8 @@ def _normalized_market_snapshot(context: DecisionContext) -> dict:
             ohlc_valid and timestamp_valid and context.as_of == context.bar_timestamp
             and context.closed_bar and raw.get("is_closed") is True
             and isinstance(source_revision, str) and bool(source_revision)
+            and bool(raw.get("source") or meta.get("source"))
+            and bool(raw.get("price_basis") or meta.get("price_basis"))
             and meta.get("fresh") is True and meta.get("validity") == "valid"
         ),
     }
@@ -424,6 +426,7 @@ class BacktestRunner:
                 timeframe=ordered[0].timeframe,
                 market_bars=market_bar_evidence if market_bars_complete else (),
                 market_bars_complete=market_bars_complete,
+                as_of_timestamp=ordered[-1].bar_timestamp,
             )
             orders = self.accounts.list_account_orders(account["account_id"], run_id=run_id)
             execution_events = self.accounts.list_account_events(account["account_id"], run_id=run_id)
