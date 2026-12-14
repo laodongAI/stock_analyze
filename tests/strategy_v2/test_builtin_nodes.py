@@ -89,3 +89,30 @@ def test_indicator_nodes_fail_closed_when_warmup_is_incomplete() -> None:
         },
     }))
     assert result.truth is TruthValue.UNKNOWN
+
+def test_index_node_uses_its_own_freshness_and_warmup_contract() -> None:
+    evaluator = ExpressionEvaluator(build_builtin_registry())
+    expression = {
+        "type": "node", "node_id": "indicator.index_macd_hist.gt", "version": 1,
+        "params": {"threshold": 0},
+    }
+    base = {
+        "index_macd_hist": 0.25,
+        "__meta__": {
+            "closed_bar": True, "fresh": False, "warmup_complete": False,
+            "feature_units": {"index_macd_hist": "price"},
+            "feature_validity": {"index_macd_hist": True},
+            "feature_fresh": {"index_macd_hist": True},
+            "feature_warmup_complete": {"index_macd_hist": True},
+        },
+    }
+    assert evaluator.evaluate(expression, EvaluationContext(features=base)).truth is TruthValue.TRUE
+
+    stale = {
+        **base,
+        "__meta__": {
+            **base["__meta__"],
+            "feature_fresh": {"index_macd_hist": False},
+        },
+    }
+    assert evaluator.evaluate(expression, EvaluationContext(features=stale)).truth is TruthValue.UNKNOWN
