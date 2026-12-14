@@ -40,6 +40,8 @@ ANY = StaticType("any")
 NULL = StaticType("null")
 
 DEFAULT_FEATURE_TYPES: dict[str, StaticType] = {
+    # Reserved sentinel: imported legacy contracts stay UNKNOWN until a native evaluator exists.
+    "__v1_migration_contract_not_executable__": BOOL,
     # V2 indicator snapshot (calculated from the selected bond and timeframe).
     "macd_dif": NUMBER, "macd_dea": NUMBER, "macd_hist": NUMBER,
     "kdj_k": NUMBER, "kdj_d": NUMBER, "kdj_j": NUMBER, "rsi": NUMBER,
