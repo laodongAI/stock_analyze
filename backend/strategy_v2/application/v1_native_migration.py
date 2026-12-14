@@ -10,6 +10,7 @@ from typing import Any, Mapping
 
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
+from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from stock_analysis.strategy_set_presets import PRESETS
@@ -142,6 +143,7 @@ def import_v1_presets_native(
         for kind in KINDS:
             migration_key = f"{preset.strategy_id}@v1:{kind}"
             contract = build_contract(preset, kind)
+            validate_native_contract(kind, contract)
             metadata = {
                 "migration_key": migration_key,
                 "migration_status": "blocked_until_native_evaluator",
