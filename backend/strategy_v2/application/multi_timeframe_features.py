@@ -134,6 +134,8 @@ def assemble_multi_timeframe_features(
         key = (snapshot.asset_type, snapshot.symbol, snapshot.timeframe)
         if key in by_key:
             existing = by_key[key]
+            if existing is snapshot or existing == snapshot:
+                raise FeatureAssemblyError(f"duplicate_snapshot:{key}")
             overlap = set(existing.values) & set(snapshot.values)
             if overlap:
                 raise FeatureAssemblyError(f"duplicate_snapshot_features:{key}:{sorted(overlap)}")
@@ -166,6 +168,9 @@ def assemble_multi_timeframe_features(
         by_key[key] = snapshot
         by_timeframe.setdefault(snapshot.timeframe, []).append(snapshot)
 
+    by_timeframe = {}
+    for item in by_key.values():
+        by_timeframe.setdefault(item.timeframe, []).append(item)
     missing = [tf for tf in policy.required_timeframes if tf not in by_timeframe]
     if missing:
         raise FeatureAssemblyError("required_timeframes_missing:" + ",".join(missing))
