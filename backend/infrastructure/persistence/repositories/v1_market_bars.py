@@ -7,6 +7,9 @@ from collections.abc import Callable
 import pandas as pd
 
 
+MINUTE_RETAIN_DAYS = {"1": 5, "5": 30, "15": 30, "30": 30, "60": 120}
+
+
 class SQLiteV1MarketBarRepository:
     """Persistence adapter for the existing V1 daily_bar and minute_bar tables."""
 
@@ -130,4 +133,32 @@ class SQLiteV1MarketBarRepository:
         return frame
 
 
-__all__ = ["SQLiteV1MarketBarRepository"]
+    def prune_minute_bars(self) -> dict:
+        """Keep the latest configured number of stored trading dates per minute period."""
+        result = {}
+        with self._connection_factory() as connection:
+            periods = [row[0] for row in connection.execute(
+                "SELECT DISTINCT period FROM minute_bar"
+            ).fetchall()]
+            for period in periods:
+                keep = MINUTE_RETAIN_DAYS.get(period)
+                if keep is None:
+                    continue
+                row = connection.execute(
+                    "SELECT substr(dt,1,10) FROM minute_bar WHERE period=? "
+                    "GROUP BY substr(dt,1,10) ORDER BY 1 DESC LIMIT 1 OFFSET ?",
+                    (period, keep - 1),
+                ).fetchone()
+                if row is None:
+                    result[period] = 0
+                    continue
+                cursor = connection.execute(
+                    "DELETE FROM minute_bar WHERE period=? AND substr(dt,1,10) < ?",
+                    (period, row[0]),
+                )
+                result[period] = cursor.rowcount
+        return result
+
+
+
+__all__ = ["SQLiteV1MarketBarRepository", "MINUTE_RETAIN_DAYS"]
