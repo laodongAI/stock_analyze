@@ -39,7 +39,7 @@ def _run_ledger_schema_init_worker(db_path, result_queue):
         result_queue.put(("error", type(exc).__name__, str(exc)[:300]))
 
 
-def _crash_process_before_fill_event_commit(db_path):
+def _crash_process_before_fill_event_commit(db_path, crash_stage="event"):
     from stock_analysis import store as child_store, strategy_run_ledger as child_ledger
 
     child_store.DB_PATH = db_path
@@ -51,11 +51,14 @@ def _crash_process_before_fill_event_commit(db_path):
 
         def crash_before_event(sql):
             normalized = sql.lstrip().upper()
-            if (
-                normalized.startswith("INSERT OR IGNORE INTO STRATEGY_RUN_LEDGER_EVENT")
+            event_boundary = (
+                crash_stage == "event"
+                and normalized.startswith("INSERT OR IGNORE INTO STRATEGY_RUN_LEDGER_EVENT")
                 and "'FILL_APPLIED'" in normalized
-            ):
-                os._exit(73)
+            )
+            commit_boundary = crash_stage == "commit" and normalized == "COMMIT"
+            if event_boundary or commit_boundary:
+                os._exit(73 if crash_stage == "event" else 75)
 
         connection.set_trace_callback(crash_before_event)
         return connection
@@ -964,7 +967,13 @@ def test_partial_buy_then_expire_releases_only_remaining_reservation(monkeypatch
     assert execution.audit_run_execution_state(run_id)["ready"] is True
     conn.close()
 
-def test_process_death_before_fill_commit_recovers_all_ledger_rows_atomically(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("crash_stage", "expected_exit_code"), [
+    ("event", 73),
+    ("commit", 75),
+])
+def test_process_death_before_fill_commit_recovers_all_ledger_rows_atomically(
+    tmp_path, monkeypatch, crash_stage, expected_exit_code,
+):
     db_path = str(tmp_path / "process-crash-ledger.db")
     monkeypatch.setattr(store, "DB_PATH", db_path)
     monkeypatch.setattr(store, "_local", threading.local())
@@ -1000,7 +1009,7 @@ def test_process_death_before_fill_commit_recovers_all_ledger_rows_atomically(tm
 
     context = multiprocessing.get_context("spawn")
     process = context.Process(
-        target=_crash_process_before_fill_event_commit, args=(db_path,),
+        target=_crash_process_before_fill_event_commit, args=(db_path, crash_stage),
     )
     process.start()
     process.join(timeout=20)
@@ -1008,7 +1017,7 @@ def test_process_death_before_fill_commit_recovers_all_ledger_rows_atomically(tm
         process.terminate()
         process.join()
         pytest.fail("crash worker did not reach the injected transaction boundary")
-    assert process.exitcode == 73
+    assert process.exitcode == expected_exit_code
 
     # Reopen from a fresh connection after SQLite performs hot-journal/WAL recovery.
     with sqlite3.connect(db_path) as recovered:
