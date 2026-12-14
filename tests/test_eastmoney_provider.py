@@ -48,6 +48,9 @@ def test_eastmoney_quote_adapter_normalizes_stock_bond_and_index_fields(monkeypa
             {"f12": "123001", "f13": 0, "f14": "测试转债", "f2": "120",
              "f3": "2.0", "f5": "200", "f6": "240000", "f15": "121",
              "f16": "118", "f17": "119", "f18": "117"},
+            {"f12": "000001", "f13": 1, "f14": "上证指数", "f2": "3200",
+             "f3": "1.2", "f5": "300", "f6": "960000", "f15": "3210",
+             "f16": "3190", "f17": "3195", "f18": "3162"},
         ]}}
 
     monkeypatch.setattr(eastmoney, "em_get_json", fake_get_json)
