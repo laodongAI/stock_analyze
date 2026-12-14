@@ -533,3 +533,30 @@ def test_record_fill_replay_requires_identical_payload_for_same_fill_id(monkeypa
         ("run-fill-replay", "fill-stable")).fetchone()[0] == 1
     conn.close()
 
+def test_record_event_replay_rejects_conflicting_payload_for_same_event_id(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    strategy_run_ledger.ensure_schema()
+    event_id = "event-stable"
+    first = strategy_run_ledger.record_event(
+        "run-event-replay", "ORDER_CANCELLED",
+        {"order_id": "order-1", "reason": "operator_cancel"},
+        code="110001", occurred_at="2026-12-08T10:10:00+08:00",
+        event_id=event_id)
+    replay = strategy_run_ledger.record_event(
+        "run-event-replay", "ORDER_CANCELLED",
+        {"order_id": "order-1", "reason": "operator_cancel"},
+        code="110001", occurred_at="2026-12-08T10:10:00+08:00",
+        event_id=event_id)
+    assert first == replay
+    with pytest.raises(ValueError, match="事件幂等冲突"):
+        strategy_run_ledger.record_event(
+            "run-event-replay", "ORDER_CANCELLED",
+            {"order_id": "order-1", "reason": "different_reason"},
+            code="110001", occurred_at="2026-12-08T10:10:00+08:00",
+            event_id=event_id)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM strategy_run_ledger_event WHERE run_id=? AND event_id=?",
+        ("run-event-replay", event_id)).fetchone()[0] == 1
+    conn.close()
+
