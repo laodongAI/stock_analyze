@@ -338,13 +338,15 @@ def test_service_persists_actionable_context_build_failure_categories(
     assert result["run"]["result"]["reason"] == expected_code
     assert result["run"]["result"]["diagnostic_error_type"] == type(error).__name__
     assert result["run"]["result"]["diagnostic_phase"] == "V1BacktestContextBuilder.build"
-    assert result["run"]["result"]["diagnostic_source"].endswith(type(error).__name__)
+    diagnostic = result["run"]["result"]
+    assert diagnostic["diagnostic_error_type"] == type(error).__name__
+    assert diagnostic["diagnostic_id"]
+    assert diagnostic["diagnostic_source"].count(":") >= 2
+    assert diagnostic["diagnostic_stack"]
+    assert diagnostic["diagnostic_stack_sha256"]
+    assert diagnostic["diagnostic_stack"][-1]["function"] == "build"
     assert builder.calls == 1
     if expected_code == "V1_CONTEXT_UNEXPECTED_ERROR":
-        diagnostic = result["run"]["result"]
-        assert diagnostic["diagnostic_id"]
-        assert diagnostic["diagnostic_stack"]
-        assert diagnostic["diagnostic_stack_sha256"]
         assert "internal diagnostic secret" not in str(diagnostic)
     if must_not_persist:
         assert must_not_persist not in result["run"].get("error_message", "")
