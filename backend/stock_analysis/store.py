@@ -176,14 +176,26 @@ def is_calendar_loaded() -> bool:
     return _calendar_loaded
 
 
+from infrastructure.persistence.repositories.v1_universe import (
+    SQLiteV1UniverseRepository,
+)
+
+_universe_repository: SQLiteV1UniverseRepository | None = None
+
+
+def _get_universe_repository() -> SQLiteV1UniverseRepository:
+    global _universe_repository
+    if _universe_repository is None:
+        _universe_repository = SQLiteV1UniverseRepository(lambda: _conn())
+    return _universe_repository
+
+
 def fetched_today(key: str) -> bool:
-    row = _conn().execute("SELECT last_date FROM fetch_log WHERE key=?", (key,)).fetchone()
-    return bool(row and row[0] == date.today().isoformat())
+    return _get_universe_repository().fetched_today(key)
 
 
 def mark_fetched(key: str):
-    with _conn() as c:
-        c.execute("INSERT OR REPLACE INTO fetch_log VALUES (?,?)", (key, date.today().isoformat()))
+    return _get_universe_repository().mark_fetched(key)
 
 
 def save_universe(comp: pd.DataFrame):
@@ -201,19 +213,13 @@ def save_universe(comp: pd.DataFrame):
              str(r.get("stock_name") or ""), industries.get(str(r.get("stock_code") or "")),
              None if pd.isna(r.get("convert_price")) else float(r["convert_price"]), now)
             for _, r in comp.iterrows()]
-    with _conn() as c:
-        c.executemany("""INSERT INTO universe VALUES (?,?,?,?,?,?,?)
-            ON CONFLICT(code) DO UPDATE SET name=excluded.name,
-              stock_code=excluded.stock_code, stock_name=excluded.stock_name,
-              convert_price=excluded.convert_price, updated_at=excluded.updated_at,
-              industry=COALESCE(universe.industry, excluded.industry)""", rows)
-        c.execute("INSERT OR REPLACE INTO universe_snapshot VALUES (?,?)",
-                  (date.today().isoformat(), len(rows)))
-    mark_fetched("universe")
+    repository = _get_universe_repository()
+    repository.upsert_universe(rows, date.today().isoformat())
+    repository.mark_fetched("universe")
 
 
 def load_universe() -> pd.DataFrame:
-    return pd.read_sql_query("SELECT * FROM universe", _conn())
+    return _get_universe_repository().load_universe()
 
 
 from infrastructure.persistence.repositories.v1_bond_profiles import (
@@ -267,8 +273,7 @@ def profile_stats() -> dict:
 
 
 def set_industry(stock_code: str, industry: str):
-    with _conn() as c:
-        c.execute("UPDATE universe SET industry=? WHERE stock_code=?", (industry, stock_code))
+    return _get_universe_repository().set_industry(stock_code, industry)
 
 
 from infrastructure.persistence.repositories.v1_market_bars import (
