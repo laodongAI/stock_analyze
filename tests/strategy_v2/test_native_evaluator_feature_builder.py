@@ -35,7 +35,7 @@ def test_builds_direct_multi_asset_evaluator_view_with_provenance():
     result = build_direct_evaluator_feature_view(
         provider,
         symbols={"bond": "123001", "index": "399006"},
-        required_keys=["j15l", "hist", "idx_hist5"],
+        required_keys=["hist", "hist_prev5", "idx_hist5"],
         as_of=AS_OF,
         max_age={
             "5m": timedelta(minutes=8),
@@ -44,10 +44,10 @@ def test_builds_direct_multi_asset_evaluator_view_with_provenance():
             "1d": timedelta(days=4),
         },
     )
-    assert result["j15l"] is not None
     assert result["hist"] is not None
+    assert result["hist_prev5"] is not None
     assert result["idx_hist5"] is not None
-    assert result["__meta__"]["feature_validity"]["j15l"] is True
+    assert result["__meta__"]["feature_validity"]["hist"] is True
     assert result["__meta__"]["feature_provenance"]["idx_hist5"]["asset_type"] == "index"
     assert set(result["__meta__"]["timeframes"]) == {"5m", "15m", "30m", "1d"}
 
@@ -58,6 +58,6 @@ def test_direct_evaluator_view_refuses_pending_context_features():
         build_direct_evaluator_feature_view(
             provider,
             symbols={"bond": "123001", "index": "399006"},
-            required_keys=["j15l", "idx_regime15"],
+            required_keys=["hist", "idx_regime15"],
             as_of=AS_OF,
         )
