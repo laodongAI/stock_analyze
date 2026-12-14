@@ -1,0 +1,129 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend.strategy_v2.application.multi_timeframe_features import (
+    AssemblyPolicy,
+    FeatureAlias,
+    FeatureAssemblyError,
+    FeatureSnapshot,
+    assemble_multi_timeframe_features,
+)
+
+
+AS_OF = datetime(2026, 12, 14, 10, 30, tzinfo=timezone.utc)
+
+
+def snapshot(timeframe, *, asset="bond", symbol="123001", minutes=0,
+             closed=True, as_of=AS_OF, value=1.0, fresh=True):
+    stamp = AS_OF - timedelta(minutes=minutes)
+    return FeatureSnapshot(
+        asset_type=asset,
+        symbol=symbol,
+        timeframe=timeframe,
+        as_of=as_of,
+        bar_timestamp=stamp,
+        source="unit-test-market-data",
+        source_revision=f"rev-{asset}-{symbol}-{timeframe}",
+        price_basis="unadjusted",
+        closed_bar=closed,
+        values={"macd_hist": value},
+        feature_validity={"macd_hist": True},
+        feature_fresh={"macd_hist": fresh},
+        feature_warmup_complete={"macd_hist": True},
+    )
+
+
+def aliases():
+    return [
+        FeatureAlias("hist5", "bond", "123001", "5m", "macd_hist"),
+        FeatureAlias("hist15", "bond", "123001", "15m", "macd_hist"),
+        FeatureAlias("hist30", "bond", "123001", "30m", "macd_hist"),
+        FeatureAlias("hist_day", "bond", "123001", "1d", "macd_hist"),
+    ]
+
+
+def valid_snapshots():
+    return [
+        snapshot("5m", minutes=0, value=0.5),
+        snapshot("15m", minutes=5, value=1.5),
+        snapshot("30m", minutes=10, value=2.5),
+        snapshot("1d", minutes=30, value=3.5),
+    ]
+
+
+def test_assembles_multiple_timeframes_with_per_feature_provenance():
+    result = assemble_multi_timeframe_features(
+        valid_snapshots(), aliases(), as_of=AS_OF,
+        policy=AssemblyPolicy(max_age={
+            "5m": timedelta(minutes=5),
+            "15m": timedelta(minutes=15),
+            "30m": timedelta(minutes=30),
+            "1d": timedelta(days=2),
+        }),
+    )
+    assert [result[key] for key in ("hist5", "hist15", "hist30", "hist_day")] == [
+        0.5, 1.5, 2.5, 3.5
+    ]
+    meta = result["__meta__"]
+    assert meta["closed_bar"] is True
+    assert meta["validity"] == "valid"
+    assert meta["fresh"] is True
+    assert meta["warmup_complete"] is True
+    assert set(meta["timeframes"]) == {"5m", "15m", "30m", "1d"}
+    assert meta["feature_provenance"]["hist30"]["timeframe"] == "30m"
+
+
+def test_blocks_snapshot_as_of_mismatch():
+    rows = valid_snapshots()
+    rows[1] = snapshot("15m", minutes=5, as_of=AS_OF - timedelta(seconds=1))
+    with pytest.raises(FeatureAssemblyError, match="snapshot_as_of_mismatch"):
+        assemble_multi_timeframe_features(rows, aliases(), as_of=AS_OF)
+
+
+def test_blocks_forming_bar_when_completed_bars_required():
+    rows = valid_snapshots()
+    rows[2] = snapshot("30m", minutes=10, closed=False)
+    with pytest.raises(FeatureAssemblyError, match="bar_not_closed"):
+        assemble_multi_timeframe_features(rows, aliases(), as_of=AS_OF)
+
+
+def test_blocks_stale_timeframe():
+    rows = valid_snapshots()
+    rows[2] = snapshot("30m", minutes=45)
+    with pytest.raises(FeatureAssemblyError, match="snapshot_stale"):
+        assemble_multi_timeframe_features(
+            rows, aliases(), as_of=AS_OF,
+            policy=AssemblyPolicy(max_age={"30m": timedelta(minutes=30)}),
+        )
+
+
+def test_blocks_missing_required_timeframe():
+    with pytest.raises(FeatureAssemblyError, match="required_timeframes_missing"):
+        assemble_multi_timeframe_features(
+            valid_snapshots()[:3], aliases(), as_of=AS_OF,
+        )
+
+
+def test_blocks_alias_when_feature_quality_is_not_fresh():
+    rows = valid_snapshots()
+    rows[0] = snapshot("5m", fresh=False)
+    result = assemble_multi_timeframe_features(rows, aliases(), as_of=AS_OF)
+    assert result["__meta__"]["feature_fresh"]["hist5"] is False
+    assert result["__meta__"]["fresh"] is False
+
+
+def test_alias_requires_explicit_asset_symbol_and_timeframe():
+    bad_aliases = [
+        FeatureAlias("hist5", "bond", "wrong-symbol", "5m", "macd_hist"),
+        *aliases()[1:],
+    ]
+    with pytest.raises(FeatureAssemblyError, match="alias_snapshot_missing"):
+        assemble_multi_timeframe_features(valid_snapshots(), bad_aliases, as_of=AS_OF)
+
+
+def test_blocks_timezone_naive_decision_time():
+    with pytest.raises(FeatureAssemblyError, match="decision_as_of_timezone_missing"):
+        assemble_multi_timeframe_features(
+            valid_snapshots(), aliases(), as_of=datetime(2026, 12, 14, 10, 30),
+        )
