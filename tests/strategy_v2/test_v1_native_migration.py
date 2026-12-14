@@ -66,6 +66,9 @@ def test_native_import_creates_24_assets_six_exactly_bound_research_suites_and_i
         assert version["expression"] == {"type": "feature", "key": MIGRATION_FEATURE}
         assert version["metadata"]["migration_status"] == "blocked_until_native_evaluator"
         assert version["metadata"]["native_contract"]["parity"]["status"] == "not_proven"
+        contract_dependencies = version["dependencies"]["contract_dependencies"]
+        assert contract_dependencies["required_features"] == version["metadata"]["native_contract"].get("required_features", [])
+        assert contract_dependencies["required_timeframes"] == version["metadata"]["native_contract"].get("required_timeframes", [])
 
     for item in first["suites"]:
         suite = suites.get_version(item["suite_id"], item["suite_version"])
