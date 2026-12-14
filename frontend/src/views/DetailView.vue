@@ -52,7 +52,10 @@ async function loadRunReplay() {
   if ((!isRunReplay.value && !isBacktestReplay.value && !isV2BacktestReplay.value && (!strategyId || !Number.isInteger(version) || version < 1)) ||
       ((isRunReplay.value || isV2BacktestReplay.value) && !runId) || !/^\d{6}$/.test(replayCode) ||
       (!isBacktestReplay.value && !isV2BacktestReplay.value && !/^\d{4}-\d{2}-\d{2}$/.test(day)) ||
-      ((isBacktestReplay.value || isV2BacktestReplay.value) && !/^\d{4}-\d{2}-\d{2}$/.test(String(route.query.start_day || "")))) {
+      ((isBacktestReplay.value || isV2BacktestReplay.value) && !/^\d{4}-\d{2}-\d{2}$/.test(String(route.query.start_day || ""))) ||
+      (isV2BacktestReplay.value && (!Number.isFinite(Date.parse(String(route.query.start_at || ""))) ||
+        !Number.isFinite(Date.parse(String(route.query.end_at || ""))) ||
+        Date.parse(String(route.query.start_at || "")) >= Date.parse(String(route.query.end_at || ""))))) {
     runReplay.value = null;
     runReplayError.value = "复盘参数不完整：需要来源记录、债券代码和有效交易日期";
     return;
@@ -1450,7 +1453,7 @@ onMounted(() => {
 watch(() => route.query.code, (c) => {
   if (c) { code.value = String(c); loadQuad(); }
 });
-watch(() => [route.query.source, route.query.run_id, route.query.code, route.query.day], () => { void loadRunReplay(); });
+watch(() => [route.query.source, route.query.run_id, route.query.code, route.query.day, route.query.start_day, route.query.start_at, route.query.end_at], () => { void loadRunReplay(); });
 </script>
 
 <template>
