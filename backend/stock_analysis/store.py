@@ -407,16 +407,18 @@ TICK_RETAIN_DAYS = 100
 
 
 _store_status_repository: SQLiteV1StoreStatusRepository | None = None
+_store_status_repository_path: str | None = None
 
 
 def _get_store_status_repository() -> SQLiteV1StoreStatusRepository:
-    global _store_status_repository
-    if _store_status_repository is None:
+    global _store_status_repository, _store_status_repository_path
+    if _store_status_repository is None or _store_status_repository_path != DB_PATH:
         _store_status_repository = SQLiteV1StoreStatusRepository(
             connection_factory=lambda: _conn(),
             database_path=DB_PATH,
             tick_retain_days=TICK_RETAIN_DAYS,
         )
+        _store_status_repository_path = DB_PATH
     return _store_status_repository
 
 
