@@ -834,6 +834,7 @@ def test_reconciliation_detects_negative_fee_in_event_amount(tmp_path):
     ("payload", "ORDER_CANCELLED_EVENT_PAYLOAD_MISMATCH"),
     ("quantity", "ORDER_CANCELLED_EVENT_PAYLOAD_MISMATCH"),
     ("amount", "ORDER_CANCELLED_EVENT_PAYLOAD_MISMATCH"),
+    ("released_cash", "ORDER_CANCELLED_EVENT_PAYLOAD_MISMATCH"),
 ])
 def test_reconciliation_audits_cancel_terminal_event_payload(tmp_path, corruption, expected_code):
     database = str(tmp_path / f"terminal-audit-{corruption}.db")
@@ -859,6 +860,16 @@ def test_reconciliation_audits_cancel_terminal_event_payload(tmp_path, corruptio
         elif corruption == "quantity":
             db.execute(
                 "UPDATE paper_ledger_events SET quantity=999 WHERE event_type='ORDER_CANCELLED'"
+            )
+        elif corruption == "released_cash":
+            event = db.execute(
+                "SELECT payload_json FROM paper_ledger_events WHERE event_type='ORDER_CANCELLED'"
+            ).fetchone()
+            payload = json.loads(event[0])
+            payload["released_cash"] = 1
+            db.execute(
+                "UPDATE paper_ledger_events SET payload_json=? WHERE event_type='ORDER_CANCELLED'",
+                (json.dumps(payload),),
             )
         else:
             db.execute(
