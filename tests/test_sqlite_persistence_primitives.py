@@ -93,10 +93,13 @@ def test_schema_transaction_rolls_back_partial_ddl(tmp_path):
         assert connection.in_transaction is False
 
 
-def test_strategy_v2_infrastructure_does_not_open_sqlite_connections_directly():
-    infrastructure = PROJECT_ROOT / "backend" / "strategy_v2" / "infrastructure"
+def test_legacy_and_v2_persistence_modules_use_the_shared_connection_factory():
+    source_roots = (
+        PROJECT_ROOT / "backend" / "stock_analysis",
+        PROJECT_ROOT / "backend" / "strategy_v2" / "infrastructure",
+    )
     offenders = []
-    for source in infrastructure.glob("*.py"):
+    for source in (path for root in source_roots for path in root.glob("*.py")):
         tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
