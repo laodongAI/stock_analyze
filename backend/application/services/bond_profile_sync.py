@@ -2,16 +2,14 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
-
-from application.ports.bond_profiles import BondProfileRepository
+from application.ports.bond_profiles import BondProfileRepository, BondProfileSource
 
 
 class BondProfileSyncService:
     def __init__(
         self,
         repository: BondProfileRepository,
-        provider: Any,
+        provider: BondProfileSource,
         logger: logging.Logger | None = None,
         page_size: int = 500,
         max_pages: int = 5,
