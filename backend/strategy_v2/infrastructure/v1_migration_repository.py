@@ -18,16 +18,6 @@ from backend.strategy_v2.infrastructure.strategy_repository import canonical_jso
 class V1FusionMigrationError(RuntimeError):
     pass
 
-class HistoricalMigrationError(RuntimeError):
-    pass
-
-class StrategyLabMigrationError(RuntimeError):
-    pass
-
-
-class V1FusionMigrationError(RuntimeError):
-    pass
-
 
 class MigrationManifest:
     """Append/update status ledger stored in the V2 strategy database."""
