@@ -806,3 +806,103 @@ def test_expiry_worker_reports_concurrent_fill_instead_of_false_expired(monkeypa
     ]
     assert execution.audit_run_execution_state(run_id)["ready"] is True
     conn.close()
+
+def _seed_pending_buy_with_reservation(monkeypatch, run_id):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    strategy_run_ledger.ensure_schema()
+    strategy_run_ledger.initialize_account(run_id, 100000, 8)
+    conn.execute(
+        """UPDATE strategy_run_ledger_account
+           SET available_cash=90000,frozen_cash=10000 WHERE run_id=?""",
+        (run_id,),
+    )
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES(?,?,'110001','BUY','pending',100,0,'2026-12-08 10:00:00','',
+                  '{"reserved_cash":10000,"target_notional":10000}')""",
+        (run_id, f"{run_id}-buy"),
+    )
+    conn.commit()
+    return conn
+
+
+def _apply_partial_buy_fill(run_id, fill_id="partial-buy-fill"):
+    return strategy_run_ledger.record_fill(run_id, {
+        "fill_id": fill_id, "order_id": f"{run_id}-buy", "code": "110001",
+        "side": "BUY", "quantity": 40, "price": 100, "fee": 20,
+        "bar_end": "2026-12-08 10:05:00",
+        "_risk_context": {
+            "policy": {
+                "max_single_position_pct": 20, "max_total_exposure_pct": 60,
+                "max_trade_loss_pct": 2, "max_drawdown_pct": 8,
+                "max_quote_age_seconds": 90,
+            },
+            "stop_loss_pct": 1.2, "position_prices": {},
+            "quote_age_seconds": 1,
+        },
+    })
+
+
+def test_partial_buy_then_cancel_releases_only_remaining_reservation(monkeypatch):
+    run_id = "run-partial-buy-cancel"
+    conn = _seed_pending_buy_with_reservation(monkeypatch, run_id)
+    _apply_partial_buy_fill(run_id)
+
+    execution.cancel_order(run_id, f"{run_id}-buy", "operator_cancel")
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id=?",
+        (run_id,),
+    ).fetchone()
+    order = conn.execute(
+        "SELECT status,quantity,filled,payload_json FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?",
+        (run_id, f"{run_id}-buy"),
+    ).fetchone()
+    position = conn.execute(
+        "SELECT quantity,status FROM strategy_run_ledger_position WHERE run_id=? AND code='110001'",
+        (run_id,),
+    ).fetchone()
+
+    assert account == (95980.0, 0.0)
+    assert order[0:3] == ("cancelled", 100, 40)
+    assert json.loads(order[3])["released_cash"] == 6000.0
+    assert position == (40, "open")
+    # A same-intent retry must not release the remaining reservation twice.
+    execution.cancel_order(run_id, f"{run_id}-buy", "operator_cancel")
+    assert conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id=?",
+        (run_id,),
+    ).fetchone() == (95980.0, 0.0)
+    assert execution.audit_run_execution_state(run_id)["ready"] is True
+    conn.close()
+
+
+def test_partial_buy_then_expire_releases_only_remaining_reservation(monkeypatch):
+    run_id = "run-partial-buy-expire"
+    conn = _seed_pending_buy_with_reservation(monkeypatch, run_id)
+    _apply_partial_buy_fill(run_id)
+    compiled = SimpleNamespace(
+        strategy_set=SimpleNamespace(account=SimpleNamespace(order_valid_minutes=10)))
+    monkeypatch.setattr(execution, "_compiled", lambda _run: ({"state": "prepared"}, compiled))
+    monkeypatch.setattr(execution, "_risk_policy", lambda *_: {})
+    result = execution.process_pending_orders(
+        run_id, now=datetime(2026, 12, 8, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai")))
+
+    assert result["outcomes"][0]["status"] == "expired"
+    assert conn.execute(
+        "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account WHERE run_id=?",
+        (run_id,),
+    ).fetchone() == (95980.0, 0.0)
+    order = conn.execute(
+        "SELECT status,filled,payload_json FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?",
+        (run_id, f"{run_id}-buy"),
+    ).fetchone()
+    assert order[0:2] == ("expired", 40)
+    assert json.loads(order[2])["released_cash"] == 6000.0
+    assert conn.execute(
+        "SELECT quantity,status FROM strategy_run_ledger_position WHERE run_id=? AND code='110001'",
+        (run_id,),
+    ).fetchone() == (40, "open")
+    assert execution.audit_run_execution_state(run_id)["ready"] is True
+    conn.close()
