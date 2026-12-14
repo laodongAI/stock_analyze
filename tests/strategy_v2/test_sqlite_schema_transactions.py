@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import multiprocessing
 import sqlite3
 
 import pytest
 
+from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
+    ExternalBrokerEvidenceRepository,
+)
+from backend.strategy_v2.infrastructure.review_parity_repository import (
+    ReviewParityRepository,
+)
 from backend.strategy_v2.infrastructure.sqlite_schema import execute_schema_transaction
 
 
@@ -181,14 +188,6 @@ def test_repository_initializer_rolls_back_its_own_schema_on_late_ddl_failure(
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()
     assert {row[0] for row in tables} == baseline_tables
-
-
-from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
-    ExternalBrokerEvidenceRepository,
-)
-from backend.strategy_v2.infrastructure.review_parity_repository import (
-    ReviewParityRepository,
-)
 
 
 @pytest.mark.parametrize(
