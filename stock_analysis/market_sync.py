@@ -250,6 +250,22 @@ class MarketTickSync:
                         if any(pruned_bars.values()):
                             log.info("分钟K保留期清理：%s",
                                      {k: v for k, v in pruned_bars.items() if v})
+                        # 每日数据维护（2026-12-14 数据审计缺口修复）：
+                        # 全市场正股日线增量沉淀 → daily_bar(asset='stock')。
+                        # 转债事件采集不在这里——cb_events 自带 6 小时线程
+                        # （server/state.py 启动），频率更高且可独立观测。
+                        if is_trading_day(now.date()):
+                            try:
+                                from . import data as _data
+                                _data.sync_stock_dailies()
+                            except Exception as exc:
+                                log.warning("正股日线每日批量同步失败：%s", exc)
+                            # 转债 15/30 分钟全市场沉淀（补齐 V2 节点声明周期）
+                            try:
+                                from . import bonds as _bonds
+                                _bonds.sync_bond_minute_periods()
+                            except Exception as exc:
+                                log.warning("转债15/30分钟每日批量沉淀失败：%s", exc)
                     # 空转也等 wake：盘后改设置能立即被唤醒做强制同步
                     self._wake_event.wait(IDLE_INTERVAL)
                     if self._stop_event.is_set():

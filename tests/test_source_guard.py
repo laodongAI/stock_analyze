@@ -565,7 +565,7 @@ def test_retry_call_without_source_is_not_gated(clock, monkeypatch):
 
 
 def test_bond_minute_skips_akshare_eastmoney_when_unavailable_and_uses_sina(clock, monkeypatch):
-    from stock_analysis import bonds, sina_source
+    from stock_analysis import bonds, sina_source, tencent_source
 
     fallbacks = []
 
@@ -580,10 +580,16 @@ def test_bond_minute_skips_akshare_eastmoney_when_unavailable_and_uses_sina(cloc
     sina_calls = []
     monkeypatch.setattr(sina_source, "minute_window",
                         lambda *a: sina_calls.append(a) or pd.DataFrame())
+    # 2026-12-14 起新浪之后还有腾讯第三源：测试里同样失败才能触发"全部失败"
+    tencent_calls = []
+    monkeypatch.setattr(tencent_source, "minute_window",
+                        lambda *a: tencent_calls.append(a) or pd.DataFrame())
     with pytest.raises(RuntimeError, match="所有数据源均失败"):
         bonds.fetch_bond_minute("127080", "5")
     assert fallbacks == []   # 不打东财的 akshare 接口，直接改走新浪；新浪空数据也不能伪装成功
     assert sina_calls == [("bond", "sz127080", 5, "20261124", "20261124")]
+    # 腾讯收到与新浪一致的窗口参数（接口同构验证）
+    assert tencent_calls and tencent_calls[0][1] == "sz127080"
 
 
 def test_comparison_is_fetched_as_critical(clock, monkeypatch):

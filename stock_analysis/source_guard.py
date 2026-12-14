@@ -55,8 +55,11 @@ STATE_FILE = os.path.join(CACHE_DIR, "source_guard.json")
 EAST_LIST = "eastmoney_list"     # push2.eastmoney.com：比价表 / 快照 / 清单（clist、ulist）
 EAST_HIS = "eastmoney_his"       # push2his.eastmoney.com：历史 K 线 / 分时
 EASTMONEY = EAST_HIS             # akshare 的东财 K 线类接口与之同源
+EAST_DC = "eastmoney_dc"         # datacenter-web.eastmoney.com：报表/公告类数据中心（与行情限流彼此独立）
 SINA = "sina"                    # 新浪财经：东财被封时的备用源（见 sina_source）
-SOURCE_LABELS = {EAST_LIST: "东财·实时列表", EAST_HIS: "东财·历史K线", SINA: "新浪财经"}
+TENCENT = "tencent"              # 腾讯行情（qt.gtimg.cn / ifzq.gtimg.cn）：第三路备用源（见 tencent_source）
+SOURCE_LABELS = {EAST_LIST: "东财·实时列表", EAST_HIS: "东财·历史K线", EAST_DC: "东财·数据中心",
+                 SINA: "新浪财经", TENCENT: "腾讯行情"}
 
 CRITICAL, NORMAL, BULK = "critical", "normal", "bulk"
 

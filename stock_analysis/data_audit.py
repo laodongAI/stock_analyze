@@ -32,6 +32,12 @@ BACKFILL_INTERVAL = 0.25   # 逐券抓取间隔（秒），防东财限流
 MINUTE_CATEGORIES = [
     {"key": "bond_5min", "name": "转债 5 分钟 K", "asset": "bond", "period": "5",
      "universe": "bond"},
+    # 2026-12-14 数据源整合：V2 节点声明 15m/30m，纳入审计与手动回补范围
+    # （每日自动沉淀见 market_sync 盘后维护 → bonds.sync_bond_minute_periods）
+    {"key": "bond_15min", "name": "转债 15 分钟 K", "asset": "bond", "period": "15",
+     "universe": "bond"},
+    {"key": "bond_30min", "name": "转债 30 分钟 K", "asset": "bond", "period": "30",
+     "universe": "bond"},
     {"key": "stock_5min", "name": "正股 5 分钟 K", "asset": "stock", "period": "5",
      "universe": "stock"},
     {"key": "index_5min", "name": "大盘指数 5 分钟 K", "asset": "index", "period": "5",

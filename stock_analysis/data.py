@@ -566,7 +566,14 @@ def fetch_minute(symbol: str, period: str = "15", page_limit: int | None = None)
             return em_kline(secid, str(period), fq="1", beg=beg, end=end)
         except Exception as exc:
             log.info("stock %s %s分钟 东财不可用，改用新浪：%s", symbol, period, exc)
-            return _sina.minute_window("stock", _sina.stock_symbol(symbol), int(period), beg, end)
+            try:
+                return _sina.minute_window("stock", _sina.stock_symbol(symbol), int(period), beg, end)
+            except Exception as sina_exc:
+                # 新浪也失败 → 腾讯分钟线（成交量已是手口径，2026-12-14 实测校准）
+                log.info("stock %s %s分钟 新浪失败（%s），改用腾讯", symbol, period, sina_exc)
+                from . import tencent_source as _tencent
+                return _tencent.minute_window("stock", _tencent.stock_symbol(symbol),
+                                              int(period), beg, end)
 
     return accumulate_minute("stock", symbol, period, _window, page_limit=page_limit)
 
@@ -581,12 +588,21 @@ def _stock_daily_sina(symbol: str) -> pd.DataFrame:
 
 
 def _stock_daily(symbol: str) -> pd.DataFrame:
-    """正股全量日线（前复权）：主源东财，不可用时回退新浪。"""
+    """正股全量日线（前复权）：主源东财，不可用时回退新浪，再失败用腾讯（约3年深度）。"""
     try:
         return em_kline(stock_secid(symbol), "101")
     except Exception as exc:
         log.info("stock %s 日线 东财不可用，改用新浪：%s", symbol, exc)
-        return _stock_daily_sina(symbol)
+        try:
+            return _stock_daily_sina(symbol)
+        except Exception as sina_exc:
+            # 腾讯第三源：kline(240) 返回的成交量已是手口径（2026-12-14 实测校准）
+            log.info("stock %s 日线 新浪失败（%s），改用腾讯", symbol, sina_exc)
+            from . import tencent_source as _tencent
+            df = _tencent.kline(_tencent.stock_symbol(symbol), 240, _tencent.MAX_BARS)
+            df = df.rename(columns={"datetime": "date"})
+            df["date"] = df["date"].dt.normalize()
+            return df[["date", "open", "high", "low", "close", "volume"]]
 
 
 def fetch_index_daily(start: str, end: str, use_cache=True) -> pd.DataFrame:
@@ -652,12 +668,70 @@ def _stock_daily_page(symbol: str, limit: int, before: pd.Timestamp | None = Non
             if not daily.empty:
                 store.merge_daily("stock", symbol, daily)
         except Exception as exc:
-            if last_date is None:
-                log.warning("正股%s日线有限初始化失败：%s", symbol, exc)
-            else:
-                log.info("正股%s日线增量同步失败，使用本地数据：%s", symbol, exc)
+            # 东财窗口失败（熔断/限流）→ 走 _stock_daily 的东财→新浪→腾讯三级
+            # 备用链（2026-12-14 修复：此前只记日志不落库，全市场回填 315 只仅 82 只成功）。
+            # 首次建库用全量（新浪/腾讯给不了 beg 之前的部分，后续增量自然补齐）。
+            try:
+                full = _stock_daily(symbol)
+                full = normalize_ohlc(full, "date") if "date" in full.columns else full
+                full = full[(full["date"] >= pd.Timestamp(beg))
+                            & (full["date"] <= now)] if last_date is not None else full
+                if not full.empty:
+                    store.merge_daily("stock", symbol, full)
+                    log.info("正股%s日线经备用源同步成功 %d 行（东财失败：%s）",
+                             symbol, len(full), str(exc)[:80])
+            except Exception as alt_exc:
+                if last_date is None:
+                    log.warning("正股%s日线有限初始化失败（三源均不可用）：%s | %s",
+                                symbol, exc, str(alt_exc)[:80])
+                else:
+                    log.info("正股%s日线增量同步失败，使用本地数据：%s", symbol, exc)
     before_text = pd.Timestamp(before).strftime("%Y-%m-%d") if before is not None else None
     return store.load_daily_page("stock", symbol, before_text, limit + 1)
+
+
+def sync_stock_dailies(limit: int | None = None, sleep_sec: float = 0.2) -> dict:
+    """全市场正股日线批量同步落库（2026-12-14 数据审计缺口修复）。
+
+    背景：正股日线此前只在用户打开某只正股 K 线时才经 _stock_daily_page 沉淀，
+    实测 daily_bar(asset='stock') 仅覆盖 1 只——相对强度/前两日量价类策略在
+    回测与复盘时无本地历史可用。本函数遍历转债清单的全部正股，逐只走
+    「本地优先、增量抓取、merge_daily 落库」的既有通路。
+
+    限速：每只之间 sleep_sec 秒 + source_guard 令牌桶双重保护；bulk 优先级
+    保证行情实时链路（critical）优先。单只失败只记错误不中断整轮。
+
+    参数:
+        limit: 仅同步前 N 只（测试/分批用）；None 为全量。
+        sleep_sec: 每只之间的固定间隔秒。
+    返回:
+        {"total", "synced", "fail", "errors": [前5条错误摘要]}
+    """
+    from . import store
+    universe = store.load_universe()
+    if universe is None or "stock_code" not in getattr(universe, "columns", []):
+        log.warning("正股日线批量同步跳过：转债清单缺少 stock_code 列")
+        return {"total": 0, "synced": 0, "fail": 0, "errors": []}
+    codes = sorted({str(c).strip() for c in universe["stock_code"].dropna().astype(str)
+                    if str(c).strip().isdigit()})
+    if limit:
+        codes = codes[:int(limit)]
+    synced = fail = 0
+    errors: list[str] = []
+    for i, code in enumerate(codes):
+        try:
+            # limit=1 只为触发同步落库，不关心返回页内容
+            _stock_daily_page(code, limit=1)
+            synced += 1
+        except Exception as exc:   # noqa: BLE001 - 单只失败不中断整轮
+            fail += 1
+            if len(errors) < 5:
+                errors.append(f"{code}: {str(exc)[:80]}")
+            log.warning("正股 %s 日线批量同步失败（%d/%d）：%s", code, i + 1, len(codes), exc)
+        if sleep_sec > 0:
+            time.sleep(sleep_sec)
+    log.info("全市场正股日线同步完成：总数 %d，成功 %d，失败 %d", len(codes), synced, fail)
+    return {"total": len(codes), "synced": synced, "fail": fail, "errors": errors}
 
 
 def fetch_stock_kline_initial_page(symbol: str, period: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:

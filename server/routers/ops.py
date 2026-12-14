@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body, Query, Request
 from ..responses import err
 from stock_analysis import docstore, ops, store, indicator_cache, incremental_indicators, market_sync, performance
 from stock_analysis import data_audit, http as http_client, bond_announcements
+from stock_analysis import cb_events, data, bonds
 from stock_analysis.log import get_logger
 
 log = get_logger("api.ops")
@@ -306,6 +307,62 @@ def data_backfill_status():
 @bp.post("/api/data/backfill/stop")
 def data_backfill_stop():
     return data_audit.stop_backfill()
+
+
+# ---------------- 转债事件证据与正股日线同步（2026-12-14 数据源整合） ----------------
+
+@bp.post("/api/data/cb-events/sync")
+def cb_events_sync():
+    """手动触发一轮东财数据中心转债事件同步（强赎/回售/退市 → 事件历史表）。
+
+    幂等：公告字段无变化的标的自动跳过，可安全重复调用。
+    """
+    try:
+        return {"ok": True, **cb_events.sync_events()}
+    except Exception as exc:
+        log.exception("转债事件同步失败")
+        return err(str(exc))
+
+
+@bp.get("/api/data/cb-events/status")
+def cb_events_status_view():
+    """最近一轮事件同步结果 + 当前强赎风险标的数（供数据质量页展示）。"""
+    try:
+        return {"ok": True, **cb_events.status(),
+                "redeem_risk_count": len(cb_events.redeem_risk_map())}
+    except Exception as exc:
+        log.exception("转债事件状态读取失败")
+        return err(str(exc))
+
+
+@bp.post("/api/data/stock-dailies/sync")
+def stock_dailies_sync(body: dict = Body(default={})):
+    """手动触发全市场正股日线批量同步落库（body.limit 可限制只同步前 N 只）。"""
+    try:
+        limit = body.get("limit")
+        return {"ok": True, **data.sync_stock_dailies(
+            limit=int(limit) if limit else None)}
+    except Exception as exc:
+        log.exception("正股日线批量同步失败")
+        return err(str(exc))
+
+
+@bp.post("/api/data/bond-minutes/sync")
+def bond_minutes_sync(body: dict = Body(default={})):
+    """手动触发全市场转债 15/30 分钟线批量沉淀（body.periods 可自定义周期）。
+
+    参数:
+        periods: 周期列表，默认 ["15","30"]；仅接受 1/5/15/30/60。
+    """
+    periods = body.get("periods") or ["15", "30"]
+    if not isinstance(periods, list) or not all(str(p) in {"1", "5", "15", "30", "60"}
+                                               for p in periods):
+        return err("periods 必须是 1/5/15/30/60 的列表")
+    try:
+        return {"ok": True, **bonds.sync_bond_minute_periods(periods=[str(p) for p in periods])}
+    except Exception as exc:
+        log.exception("转债多周期分钟线批量沉淀失败")
+        return err(str(exc))
 
 
 

@@ -19,6 +19,7 @@ from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
 from .log import get_logger
 from .performance import timed
 from . import sina_source as _sina
+from . import tencent_source as _tencent
 from .source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
 
@@ -291,11 +292,18 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
             # 数据源熔断/让位已由 source_guard 统一告警，这里降到 INFO（否则受限期间每轮刷屏）
             emit = log.info if isinstance(exc, SourceUnavailableError) else log.warning
             # 东财不可用：先用新浪重建比价表（另一家数据源，实时性不打折），
-            # 新浪也不可用才退到旧副本
+            # 新浪也不可用再试腾讯（第三家基础设施），全部失败才退到旧副本
             try:
                 rebuilt = _fetch_sina_comparison()
             except Exception as sina_exc:
                 emit("比价表抓取失败（%s），新浪重建也失败：%s", str(exc)[:120], sina_exc)
+                try:
+                    rebuilt = _fetch_tencent_comparison()
+                except Exception as tx_exc:
+                    emit("新浪、腾讯重建均失败（%s），回退本地副本", str(tx_exc)[:120])
+                else:
+                    log.info("东财与新浪比价表均不可用，已用腾讯重建 %d 行", len(rebuilt))
+                    return rebuilt
             else:
                 log.info("东财比价表不可用（%s），已用新浪重建 %d 行", str(exc)[:80], len(rebuilt))
                 return rebuilt
@@ -314,24 +322,27 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
     return _ttl("bond_comparison", COMPARISON_TTL, _fetch_with_fallback, force=force)
 
 
-def _fetch_sina_comparison() -> pd.DataFrame:
-    """东财不可用时用新浪重建比价表（2026-11-25 东财对本机 IP 持续拒绝连接期间上线）。
+def _fetch_alt_comparison(alt) -> pd.DataFrame:
+    """用备用行情源模块（新浪/腾讯同接口族）重建比价表（2026-12-14 泛化）。
 
     与东财比价表同口径：转债成交量「手」，涨跌幅、溢价率为百分数。转债与正股行情都取
-    新浪批量报价，代码来自系统自己的转债清单；转股价同样取自清单（每日由比价表刷新，
+    备用源批量报价，代码来自系统自己的转债清单；转股价同样取自清单（每日由比价表刷新，
     除权除息外基本不变），据此算转股价值与溢价率。
+
+    参数:
+        alt: 提供 bond_quotes()/stock_quotes() 的源模块（sina_source 或 tencent_source）。
     """
     global _last_good_comp, _last_good_comp_at, _comp_net_ok_at
     universe = store.load_universe()[["code", "stock_code", "stock_name", "convert_price"]]
     universe = universe.drop_duplicates("code").copy()
     universe["code"] = universe["code"].astype(str)
     universe["stock_code"] = universe["stock_code"].fillna("").astype(str)
-    spot = _sina.bond_quotes(universe["code"].tolist(), priority=CRITICAL)
+    spot = alt.bond_quotes(universe["code"].tolist(), priority=CRITICAL)
     if spot.empty:
-        raise ValueError("新浪转债行情为空")
+        raise ValueError(f"{alt.__name__} 转债行情为空")
     df = spot.merge(universe, on="code", how="left")
     stock_codes = sorted(c for c in universe["stock_code"] if c)
-    quotes = _sina.stock_quotes(stock_codes, priority=CRITICAL)
+    quotes = alt.stock_quotes(stock_codes, priority=CRITICAL)
     df["stock_price"] = pd.to_numeric(
         df["stock_code"].map(lambda s: (quotes.get(s) or {}).get("price")), errors="coerce")
     df["stock_chg"] = pd.to_numeric(
@@ -342,12 +353,22 @@ def _fetch_sina_comparison() -> pd.DataFrame:
     df = df.dropna(subset=["price"]).drop_duplicates("code").reset_index(drop=True)
     # 残缺结果不得落库：2026-11-25 一次只重建出 2 行的结果被存成快照，整张比价表随之变成 2 行
     if len(df) < MIN_COMPARISON_ROWS:
-        raise ValueError(f"新浪重建比价表只有 {len(df)} 行（清单 {len(universe)} 只），"
+        raise ValueError(f"{alt.__name__} 重建比价表只有 {len(df)} 行（清单 {len(universe)} 只），"
                          f"疑似数据源异常，拒绝落库")
     store.save_snapshot("bond_comparison", df)
     _last_good_comp, _last_good_comp_at = df, time.monotonic()
     _comp_net_ok_at = time.monotonic()
     return df
+
+
+def _fetch_sina_comparison() -> pd.DataFrame:
+    """新浪重建入口（保留原名：既有测试与降级链按此名引用）。"""
+    return _fetch_alt_comparison(_sina)
+
+
+def _fetch_tencent_comparison() -> pd.DataFrame:
+    """腾讯重建入口：东财→新浪→腾讯三级降级的第三级（2026-12-14 上线）。"""
+    return _fetch_alt_comparison(_tencent)
 
 
 def _index_secid(code: str) -> str:
@@ -368,8 +389,15 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
         except Exception as exc:
             # 东财不可用 → 新浪（另一家数据源；指数成交量在 sina_source 出口换算为手）
             log.info("index %s %s分钟 东财不可用，改用新浪：%s", code, period, exc)
-            return _sina.minute_window("index", ("sh" if code == "000001" else "sz") + code,
-                                       int(period), beg, end)
+            try:
+                return _sina.minute_window("index", ("sh" if code == "000001" else "sz") + code,
+                                           int(period), beg, end)
+            except Exception as sina_exc:
+                # 新浪也失败 → 腾讯指数分钟线（成交量已是手口径）
+                log.info("index %s %s分钟 新浪失败（%s），改用腾讯", code, period, sina_exc)
+                return _tencent.minute_window(
+                    "index", ("sh" if code == "000001" else "sz") + code,
+                    int(period), beg, end)
 
     return accumulate_minute("index", code, period, _window, page_limit=page_limit)
 
@@ -730,6 +758,17 @@ def fetch_bond_minute(code: str, period: str = "15", page_limit: int | None = No
             return checked
         except Exception as exc:
             errors.append(exc)
+            log.info("转债 %s %s分钟 新浪失败/数据无效：%s", code, period, exc)
+
+        # 腾讯是第三路异源（成交量已是手口径，2026-12-14 实测校准）
+        try:
+            raw = _tencent.minute_window("bond", _tencent.bond_symbol(code),
+                                         int(period), beg, end)
+            checked = _validate_minute_source_frame(raw, "腾讯分钟接口", beg, end)
+            source_used["source"] = "tencent_kline"
+            return checked
+        except Exception as exc:
+            errors.append(exc)
             raise RuntimeError(
                 f"转债 {code} {period}分钟所有数据源均失败："
                 + "；".join(str(item)[:160] for item in errors)
@@ -740,6 +779,43 @@ def fetch_bond_minute(code: str, period: str = "15", page_limit: int | None = No
                                  volume_metadata=source_used)
     return accumulate_minute("bond", code, period, _window,
                              volume_metadata=source_used, page_limit=page_limit)
+
+
+def sync_bond_minute_periods(periods=("15", "30"), sleep_sec: float = 0.3) -> dict:
+    """全市场转债 15/30 分钟线批量沉淀（2026-12-14 数据源整合，盘后调度）。
+
+    背景：V2 节点声明 required_timeframes=['5m','15m','30m']，但 15m 实测仅 67 只、
+    30m 仅 6 只有数据——分钟周期覆盖完全靠用户看图时按需触发。本函数遍历在市清单，
+    逐只走 fetch_bond_minute 的「本地优先 + 缺口精确回补」通路，把 15/30m 补齐到
+    与 5m 相同的标的覆盖面。
+
+    限速：每只 sleep_sec + source_guard 令牌桶；单只失败记录不中断整轮。
+    参数:
+        periods: 需补齐的周期，默认 15/30 分钟。
+        sleep_sec: 每只之间的固定间隔秒。
+    返回:
+        {"periods", "total", "synced", "fail", "errors": [前5条错误摘要]}
+    """
+    codes = sorted(str(c) for c in store.load_universe()["code"])
+    synced = fail = 0
+    errors: list[str] = []
+    for period in periods:
+        for i, code in enumerate(codes):
+            try:
+                fetch_bond_minute(code, period)
+                synced += 1
+            except Exception as exc:   # noqa: BLE001 - 单只/单周期失败不中断整轮
+                fail += 1
+                if len(errors) < 5:
+                    errors.append(f"{period}m {code}: {str(exc)[:80]}")
+                log.warning("转债 %s %s分钟批量沉淀失败（%d/%d）：%s",
+                            code, period, i + 1, len(codes), str(exc)[:120])
+            if sleep_sec > 0:
+                time.sleep(sleep_sec)
+    log.info("转债多周期分钟线批量沉淀完成：周期=%s 成功=%d 失败=%d",
+             list(periods), synced, fail)
+    return {"periods": list(periods), "total": len(codes) * len(periods),
+            "synced": synced, "fail": fail, "errors": errors}
 
 
 def _bond_secid(code: str) -> str:
@@ -765,8 +841,14 @@ def fetch_bond_daily(code: str) -> pd.DataFrame:
     except Exception:
         raw = None
     if raw is None or raw.empty:
-        daily_api = _ak_bond_api("bond_cb_daily_sina", "bond_zh_hs_cov_daily")
-        raw = retry_call(lambda: normalize_ohlc(daily_api(symbol=_bond_symbol(code)), "date"))
+        try:
+            daily_api = _ak_bond_api("bond_cb_daily_sina", "bond_zh_hs_cov_daily")
+            raw = retry_call(lambda: normalize_ohlc(daily_api(symbol=_bond_symbol(code)), "date"))
+        except Exception as sina_exc:
+            # 新浪也失败（2026-12-14 实测其无 UA/Referer 时直接超时）：腾讯第三源兜底。
+            # 注意腾讯单次仅回溯约 800 根日线（≈3 年），全史建库仍应等东财/新浪恢复后重取。
+            log.info("转债 %s 日线新浪失败（%s），改用腾讯（深度受限约3年）", code, sina_exc)
+            raw = normalize_ohlc(_tencent.daily(_tencent.bond_symbol(code), "bond"), "date")
     store.merge_daily("bond", code, raw)
     store.mark_fetched(f"bond_daily_{code}")
     return store.load_daily("bond", code)
@@ -794,10 +876,17 @@ def fetch_bond_daily_page(code: str, limit: int = 500) -> tuple[pd.DataFrame, bo
             raw = em_kline(_bond_secid(code), "101", fq="0", beg=beg, end=end)
         except Exception as exc:
             log.info("转债 %s 日线东财窗口同步失败，尝试新浪：%s", code, exc)
-            daily_api = _ak_bond_api("bond_cb_daily_sina", "bond_zh_hs_cov_daily")
-            raw = retry_call(lambda: normalize_ohlc(daily_api(symbol=_bond_symbol(code)), "date"))
-            raw = raw[(raw["date"] >= pd.to_datetime(beg)) &
-                      (raw["date"] <= pd.to_datetime(end))]
+            try:
+                daily_api = _ak_bond_api("bond_cb_daily_sina", "bond_zh_hs_cov_daily")
+                raw = retry_call(lambda: normalize_ohlc(daily_api(symbol=_bond_symbol(code)), "date"))
+                raw = raw[(raw["date"] >= pd.to_datetime(beg)) &
+                          (raw["date"] <= pd.to_datetime(end))]
+            except Exception as sina_exc:
+                # 新浪也失败 → 腾讯窗口兜底（同样受约800根深度限制，缺口由下轮续补）
+                log.info("转债 %s 日线新浪失败（%s），改用腾讯窗口", code, sina_exc)
+                raw = _tencent.daily(_tencent.bond_symbol(code), "bond")
+                raw = raw[(raw["date"] >= pd.to_datetime(beg)) &
+                          (raw["date"] <= pd.to_datetime(end))]
         store.merge_daily("bond", code, raw)
         store.mark_fetched(f"bond_daily_{code}")
         page = store.load_daily_page("bond", code, limit=limit + 1)

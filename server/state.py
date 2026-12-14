@@ -11,7 +11,7 @@ import time
 
 from .responses import err  # noqa: F401  (router 统一从这里取响应工具)
 # 仅装配后台线程所需的模块；cache/docstore/macro/strategy_lab 由各使用方自行导入
-from stock_analysis import (bond_announcements, data_scope, fusion_paper_engine, market_sync,
+from stock_analysis import (bond_announcements, cb_events, data_scope, fusion_paper_engine, market_sync,
                             ops, selfopt, singleton, store, strategy_set_evolution, strategy_set_live,
                             strategy_set_presets, t0, terms)
 from stock_analysis.alerts import AlertEngine
@@ -58,6 +58,9 @@ def start_background_services() -> None:
         _checkpoint_thread.start()
         terms.start_sync_thread()
         bond_announcements.start_sync_thread()
+        # 转债事件证据采集（2026-12-14 数据源整合）：东财数据中心强赎/回售/退市
+        # → bond_profile_event_history，交易日内每 6 小时一轮，幂等可重复。
+        cb_events.start_sync_thread()
         selfopt.start_review_thread()
         t0.start_monitor(engine.push)
         market_sync.start_sync()
@@ -86,6 +89,7 @@ def start_background_services() -> None:
             data_scope.stop_data_scope_sync(),
             terms.stop_sync_thread(),
             bond_announcements.stop_sync_thread(),
+            cb_events.stop_sync_thread(),
             selfopt.stop_review_thread(),
             t0.stop_monitor(),
             engine.stop(),
