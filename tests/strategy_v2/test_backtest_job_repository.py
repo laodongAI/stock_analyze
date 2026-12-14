@@ -129,3 +129,8 @@ def test_job_events_are_append_only(tmp_path):
             db.execute("DELETE FROM strategy_backtest_job_events")
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("UPDATE strategy_backtest_job_events SET event_type='tampered'")
+
+
+def test_durable_queue_rejects_in_memory_database():
+    with pytest.raises(ValueError, match="文件型 SQLite"):
+        BacktestJobRepository(":memory:")
