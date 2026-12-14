@@ -174,9 +174,10 @@ def record_event(run_id: str, event_type: str, payload: dict[str, Any] | None = 
             (str(run_id), eid),
         ).fetchone()
         if existing:
-            expected = (event_at, str(event_type), code, event_payload)
-            actual = (str(existing[0]), str(existing[1]), existing[2], str(existing[3]))
-            if actual != expected:
+            expected = (str(event_type), code, event_payload)
+            actual = (str(existing[1]), existing[2], str(existing[3]))
+            timestamp_conflict = occurred_at is not None and str(existing[0]) != event_at
+            if actual != expected or timestamp_conflict:
                 raise ValueError("事件幂等冲突：相同event_id对应不同事件内容")
             return eid
         conn.execute(
