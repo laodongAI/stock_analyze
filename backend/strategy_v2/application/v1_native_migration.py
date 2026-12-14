@@ -160,6 +160,7 @@ def build_contract(preset: Any, kind: str, *, source_version: int = 1) -> dict[s
 def import_v1_presets_native(
     strategy_repository: SQLiteStrategyRepository | None = None,
     suite_repository: SQLiteSuiteRepository | None = None,
+    *, include_saved_versions: bool = True,
 ) -> dict[str, Any]:
     strategies = strategy_repository or SQLiteStrategyRepository()
     suites = suite_repository or SQLiteSuiteRepository(strategies.database_path)
@@ -173,7 +174,8 @@ def import_v1_presets_native(
     # v1 presets. Built-ins are included as a fallback if their first version
     # has not yet been materialized by ensure_presets().
     source_versions: dict[tuple[str, int], StrategySet] = {}
-    for record in strategy_set_store.list_versions():
+    saved_records = strategy_set_store.list_versions() if include_saved_versions else []
+    for record in saved_records:
         definition = record.get("definition")
         if not isinstance(definition, Mapping):
             raise ValueError(f"invalid_v1_strategy_definition:{record.get('strategy_id')}")
@@ -253,4 +255,5 @@ def import_v1_presets_native(
         "suites": suite_results, "suite_count": len(suite_results),
         "approval_granted": False, "paper_enabled": False, "engine_started": False,
         "execution_status": "blocked_until_native_evaluator", "parity_status": "not_proven",
+        "source_version_count": len(source_versions), "saved_versions_included": include_saved_versions,
     }
