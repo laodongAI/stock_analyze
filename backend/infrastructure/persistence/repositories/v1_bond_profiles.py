@@ -5,7 +5,6 @@ schema, observed-at semantics, immutable history behavior and transaction scopes
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import date, datetime
 from typing import Callable
@@ -20,7 +19,7 @@ class SQLiteV1BondProfileRepository:
     def _conn(self) -> sqlite3.Connection:
         return self._connection_factory()
 
-    def upsert_bond_profiles(rows: list[dict]) -> None:
+    def upsert_bond_profiles(self, rows: list[dict]) -> None:
         """批量 UPSERT 转债档案（sync_bond_profiles 用）：新增即插入，已存在则
         更新档案字段——industry 不被覆盖（板块同步独立维护）。"""
         import datetime as _dt
@@ -76,7 +75,7 @@ class SQLiteV1BondProfileRepository:
     
     
     
-    def get_bond_profile_history(code: str, limit: int = 100) -> list[dict]:
+    def get_bond_profile_history(self, code: str, limit: int = 100) -> list[dict]:
         """返回实际观测到的档案版本；不补造历史记录。"""
         code = str(code).strip()
         if not code.isdigit() or len(code) != 6:
@@ -92,7 +91,7 @@ class SQLiteV1BondProfileRepository:
                 for row in rows]
     
     
-    def get_bond_profile_as_of(code: str, as_of_date: str) -> dict | None:
+    def get_bond_profile_as_of(self, code: str, as_of_date: str) -> dict | None:
         """按系统观测时间返回历史档案。无历史版本时返回 None，不回退当前档案。"""
         code = str(code).strip()
         try:
@@ -119,7 +118,7 @@ class SQLiteV1BondProfileRepository:
                 "historical_evidence": "observed_version"}
     
     
-    def upsert_bond_profile_events(rows: list[dict], source: str) -> int:
+    def upsert_bond_profile_events(self, rows: list[dict], source: str) -> int:
         """写入强赎/赎回/回售事件公告版本；公告日期和生效日期不可混用。"""
         allowed = {"call", "redemption", "put", "resale"}
         inserted = 0
@@ -145,7 +144,7 @@ class SQLiteV1BondProfileRepository:
         return inserted
     
     
-    def get_bond_profile_events_as_of(code: str, as_of_date: str) -> list[dict]:
+    def get_bond_profile_events_as_of(self, code: str, as_of_date: str) -> list[dict]:
         """仅返回 as-of 当日之前已被系统观测到的事件公告版本。"""
         cutoff = date.fromisoformat(str(as_of_date)).isoformat() + " 23:59:59"
         rows = self._conn().execute(
@@ -160,14 +159,14 @@ class SQLiteV1BondProfileRepository:
                  "observed_at":r[6],"source":r[7],"raw":json.loads(r[8])} for r in rows]
     
     
-    def update_profile_industry(stock_code: str, industry: str) -> None:
+    def update_profile_industry(self, stock_code: str, industry: str) -> None:
         """正股行业落档案表（sync_stock_industries 用）。"""
         with self._conn() as c:
             c.execute("UPDATE bond_profile SET industry=? WHERE stock_code=?",
                       (industry, stock_code))
     
     
-    def upsert_industry_bulk(stock_industry: dict[str, str]) -> None:
+    def upsert_industry_bulk(self, stock_industry: dict[str, str]) -> None:
         """行业映射批量落档案表（sync_stock_industries 尾部）：一次事务全量更新。"""
         with self._conn() as c:
             c.executemany(
@@ -175,7 +174,7 @@ class SQLiteV1BondProfileRepository:
                 [(ind, str(code).zfill(6)) for code, ind in stock_industry.items()])
     
     
-    def load_profile_industry_map() -> dict[str, str]:
+    def load_profile_industry_map(self, ) -> dict[str, str]:
         """{转债代码: 行业}（/api/bonds 板块过滤与列显示）。"""
         rows = self._conn().execute(
             "SELECT code, industry FROM bond_profile WHERE industry IS NOT NULL AND industry!=''"
@@ -183,7 +182,7 @@ class SQLiteV1BondProfileRepository:
         return {r[0]: r[1] for r in rows}
     
     
-    def profile_stats() -> dict:
+    def profile_stats(self, ) -> dict:
         """档案库统计（运维/日志用）。"""
         c = self._conn()
         total = c.execute("SELECT COUNT(*) FROM bond_profile").fetchone()[0]
