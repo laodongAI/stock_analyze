@@ -14,7 +14,7 @@ class FakeMarketData:
         minutes = {"5m": 5, "15m": 15, "30m": 30, "1d": 1440}[timeframe]
         bars = []
         for index in range(40):
-            stamp = as_of - timedelta(minutes=(39 - index) * minutes)
+            stamp = as_of - timedelta(minutes=(39 - index) * minutes + 2)
             close = 100.0 + index
             bars.append(Bar(
                 timestamp=stamp,
