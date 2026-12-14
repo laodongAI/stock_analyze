@@ -206,26 +206,27 @@ class ResearchDefinitionRepository:
     def __init__(self, database_path: str):
         self.database_path = database_path
         with closing(connect_sqlite(database_path, row_factory=None)) as db:
-            execute_schema_transaction(db, """CREATE TABLE IF NOT EXISTS v1_research_definitions(
-                research_id TEXT PRIMARY KEY,
-                source_family TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                source_version INTEGER NOT NULL CHECK(source_version>0),
-                source_digest TEXT NOT NULL,
-                research_kind TEXT NOT NULL CHECK(research_kind IN ('trade','event')),
-                definition_json TEXT NOT NULL,
-                builder_id TEXT,
-                builder_sha256 TEXT,
-                execution_status TEXT NOT NULL CHECK(execution_status='research_only'),
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(source_family,source_id,source_version)
-            )""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS v1_research_definitions_no_update
-                BEFORE UPDATE ON v1_research_definitions
-                BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS v1_research_definitions_no_delete
-                BEFORE DELETE ON v1_research_definitions
-                BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END;
+            execute_schema_transaction(db, """
+                CREATE TABLE IF NOT EXISTS v1_research_definitions(
+                    research_id TEXT PRIMARY KEY,
+                    source_family TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    source_version INTEGER NOT NULL CHECK(source_version>0),
+                    source_digest TEXT NOT NULL,
+                    research_kind TEXT NOT NULL CHECK(research_kind IN ('trade','event')),
+                    definition_json TEXT NOT NULL,
+                    builder_id TEXT,
+                    builder_sha256 TEXT,
+                    execution_status TEXT NOT NULL CHECK(execution_status='research_only'),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(source_family,source_id,source_version)
+                );
+                CREATE TRIGGER IF NOT EXISTS v1_research_definitions_no_update
+                    BEFORE UPDATE ON v1_research_definitions
+                    BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS v1_research_definitions_no_delete
+                    BEFORE DELETE ON v1_research_definitions
+                    BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END;
             """)
 
     def get(self, source_id: str, version: int = 1) -> dict[str, Any] | None:
