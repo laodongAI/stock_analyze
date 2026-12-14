@@ -132,6 +132,21 @@ class StrategyRuntime:
                 return result(SignalType.BLOCKED, "STRATEGY_VALIDATION_FAILED", f"{kind} 策略静态校验失败", bindings,
                               {"issues": [issue.code for issue in validation.issues]})
             versions[kind] = version
+            if version["metadata"].get("migration_status") == "blocked_until_native_evaluator":
+                contract = version["metadata"].get("native_contract", {})
+                parity = contract.get("parity", {}) if isinstance(contract, Mapping) else {}
+                return result(
+                    SignalType.BLOCKED,
+                    "NATIVE_CONTRACT_EXECUTOR_UNAVAILABLE",
+                    f"{kind} 策略已迁入原生契约，但专用执行器/逐笔等价验证尚未完成",
+                    bindings,
+                    {
+                        "strategy_type": kind,
+                        "contract_type": contract.get("contract_type") if isinstance(contract, Mapping) else None,
+                        "parity": dict(parity) if isinstance(parity, Mapping) else {},
+                        "migration_status": version["metadata"].get("migration_status"),
+                    },
+                )
 
         feature_validity = metadata.get("feature_validity", {})
         if not isinstance(feature_validity, Mapping):
