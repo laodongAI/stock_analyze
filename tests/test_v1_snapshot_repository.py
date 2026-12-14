@@ -90,3 +90,19 @@ def test_selection_snapshot_repository_rejects_invalid_capture_phase_and_empty_r
         ) is False
     finally:
         connection.close()
+
+
+
+def test_snapshot_repository_handles_corrupt_payload_with_empty_result():
+    connection, repository = _repository()
+    try:
+        connection.execute(
+            "INSERT INTO snapshot VALUES(?,?,?)",
+            ("corrupt", "{invalid", "2026-12-14T10:00:00"),
+        )
+        connection.commit()
+        frame, updated_at = repository.load_snapshot("corrupt")
+        assert frame.empty
+        assert updated_at is None
+    finally:
+        connection.close()
