@@ -67,6 +67,7 @@ const rollingWatchlistReviewLoading = ref(false);
 const selectionResult = ref<any>(null);
 const selectingWatchlist = ref(false);
 const workspaceTab = ref("auto");
+const autoDetailsTab = ref("admission");
 const manualForm = ref({ account_id: "", code: "", side: "BUY", limit_price: 0, stop_price: 0, quantity: 10, reason: "" });
 const selectedManualAccount = computed(() => manualAccounts.value.find(a => a.account_id === manualForm.value.account_id));
 const manualRiskEstimate = computed(() => {
@@ -785,8 +786,9 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 
     </div>
     <div v-show="workspaceTab === 'auto'" class="paper-tab-content">
-    <div class="pl-grid">
-      <el-card shadow="never" class="pl-card">
+    <el-tabs v-model="autoDetailsTab" class="auto-details-tabs">
+      <el-tab-pane label="策略准入" name="admission">
+<el-card shadow="never" class="pl-card">
         <template #header><div class="card-title"><b>策略审批与执行范围</b><el-tag size="small">{{ approvals.length }} 个审批项</el-tag></div></template>
         <div v-if="!approvals.length" class="empty">
           尚无已批准策略。请先在策略回测与融合策略中完成样本外验证、模拟验证和人工审批。
@@ -805,7 +807,9 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
           s.name || s.strategy_id || s.id).join("、") || "暂无可用策略定义" }}</div>
       </el-card>
 
-      <el-card shadow="never" class="pl-card">
+            </el-tab-pane>
+      <el-tab-pane label="模拟持仓" name="positions">
+<el-card shadow="never" class="pl-card">
         <template #header><div class="card-title"><b>当前模拟持仓</b><el-tag size="small">{{ openPositions.length }} 只</el-tag></div></template>
         <el-table v-if="openPositions.length" :data="openPositions" size="small" stripe>
           <el-table-column label="转债代码" min-width="110"><template #default="{ row }"><el-button link type="primary" @click="openBondKline(row.code)">{{ row.code }}</el-button></template></el-table-column>
@@ -854,7 +858,9 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </el-card>
     </div>
 
-    <el-card shadow="never" class="events-card">
+          </el-tab-pane>
+      <el-tab-pane label="委托与事件" name="orders">
+<el-card shadow="never" class="events-card">
       <template #header><div class="card-title"><b>模拟委托队列</b><el-tag size="small">{{ activeOrders.length }} 笔待处理</el-tag></div></template>
       <el-table v-if="orders.length" :data="orders.slice(0, 30)" size="small" stripe>
         <el-table-column label="信号时间" min-width="145"><template #default="{ row }">{{ String(row.signal_at || "-").replace("T", " ").slice(0, 19) }}</template></el-table-column>
@@ -911,6 +917,8 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
       </el-table>
       <el-empty v-else description="暂无模拟事件" :image-size="56" />
     </el-card>
+      </el-tab-pane>
+    </el-tabs>
     </div>
   </div>
   <el-drawer v-model="orderTraceVisible" title="模拟委托全链路追踪" size="560px">
@@ -1048,4 +1056,7 @@ onUnmounted(() => { if (timer) window.clearInterval(timer); });
 .up { color:var(--el-color-danger); } .down { color:var(--el-color-success); }
 @media (max-width:1100px) { .pl-grid { grid-template-columns:1fr; } }
 @media (max-width:760px) { .metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.auto-details-tabs{min-width:0}
+.auto-details-tabs :deep(.el-tabs__content){padding-top:12px;min-width:0}
+.auto-details-tabs :deep(.el-tab-pane){min-width:0}
 </style>
