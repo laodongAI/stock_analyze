@@ -465,3 +465,32 @@ def test_historical_adapter_rejects_mismatched_or_unclosed_bar(tmp_path):
         adapter.process_bar(
             context, account_id="missing-account", completed_bar=_bar(2),
         )
+
+
+def test_account_ledger_events_are_queryable_by_run_and_include_order_fill_links(tmp_path):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "events.db"))
+    account = repo.create_account("events", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="run-1", snapshot_id="snapshot-1",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="event-order-1", signal_timestamp=_time(0),
+        strategy_version="buy-asset@v1",
+    )
+    fill = repo.record_fill(
+        order_id=order["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=0, idempotency_key="event-fill-1",
+    )
+    other = repo.submit_order(
+        account_id=account["account_id"], run_id="run-2", snapshot_id="snapshot-2",
+        symbol="123002", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="event-order-2", signal_timestamp=_time(2),
+        strategy_version="buy-asset@v1",
+    )
+    events = repo.list_account_events(account["account_id"], run_id="run-1")
+    assert [item["event_type"] for item in events] == ["ORDER_SUBMITTED", "FILL_RECORDED"]
+    assert all(item["run_id"] == "run-1" for item in events)
+    assert events[1]["payload"]["order_id"] == order["order_id"]
+    assert events[1]["reference_id"] == fill["fill_id"]
+    assert [item["order_id"] for item in repo.list_account_orders(
+        account["account_id"], run_id="run-2",
+    )] == [other["order_id"]]
