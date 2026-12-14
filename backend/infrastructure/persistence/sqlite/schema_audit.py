@@ -77,10 +77,12 @@ def capture_database_snapshot(
                         f"PRAGMA foreign_key_list({quoted})"
                     ).fetchall()
                 ]
+                item["indexes"].sort(key=lambda index: index["name"])
                 if include_row_counts:
                     row_counts[name] = int(connection.execute(
                         f"SELECT COUNT(*) FROM {quoted}"
                     ).fetchone()[0])
+            schema.append(item)
         canonical = json.dumps(
             schema, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
         )
