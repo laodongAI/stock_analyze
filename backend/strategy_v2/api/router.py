@@ -1,2 +1,13 @@
-"""Compatibility re-export for the canonical :mod:`api.v1.routers.strategy_v2` module."""
-from api.v1.routers.strategy_v2 import *  # noqa: F401,F403
+"""Compatibility facade; canonical router is :mod:`api.v1.routers.strategy_v2`."""
+from api.v1.routers import strategy_v2 as _implementation
+
+bp = _implementation.bp
+__all__ = [name for name in dir(_implementation) if not name.startswith("__")]
+
+
+def __getattr__(name: str):
+    return getattr(_implementation, name)
+
+
+def __dir__():
+    return sorted(set(globals()) | set(dir(_implementation)))
