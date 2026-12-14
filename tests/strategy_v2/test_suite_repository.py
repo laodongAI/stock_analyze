@@ -175,3 +175,20 @@ def test_risk_review_rejects_oos_report_without_point_in_time_data_provenance(tm
     assert report["status"] == "blocked"
     assert "BACKTEST_POINT_IN_TIME_PROVENANCE" in report["blockers"]
     assert "BACKTEST_DATA_PREFLIGHT_READY" in report["blockers"]
+
+
+def test_research_snapshot_creation_is_idempotent_for_same_immutable_version(tmp_path, monkeypatch):
+    bindings = _assets(tmp_path, monkeypatch)
+    repo = SQLiteSuiteRepository()
+    suite = repo.create_suite("idempotent research suite", bindings)
+
+    first = repo.create_research_snapshot(suite["suite_id"], 1)
+    second = repo.create_research_snapshot(suite["suite_id"], 1)
+
+    assert second["snapshot_id"] == first["snapshot_id"]
+    assert second["snapshot_hash"] == first["snapshot_hash"]
+    assert second["created_at"] == first["created_at"]
+    assert repo.get_snapshot(first["snapshot_id"])["snapshot_type"] == "research"
+    events = [event for event in repo.list_events(suite["suite_id"])
+              if event["event_type"] == "SUITE_RESEARCH_SNAPSHOT_CREATED"]
+    assert len(events) == 1
