@@ -21,8 +21,14 @@ def audit_run(conn, run_id: str) -> dict[str, Any]:
     ).fetchone()
     if not account:
         return {"run_id": run_id, "ready": False, "blockers": ["独立模拟账户不存在"]}
-    initial_cash, available, frozen, realized = map(float, account)
-    if not all(math.isfinite(v) for v in account) or initial_cash <= 0 or available < -0.02 or frozen < -0.02:
+    try:
+        initial_cash, available, frozen, realized = map(float, account)
+    except (TypeError, ValueError, OverflowError):
+        return {
+            "run_id": run_id, "ready": False,
+            "blockers": ["账户资金字段无法转换为数值"],
+        }
+    if not all(math.isfinite(v) for v in (initial_cash, available, frozen, realized)) or initial_cash <= 0 or available < -0.02 or frozen < -0.02:
         blockers.append("账户资金字段存在非有限值、初始资金非正或可用/冻结资金为负")
 
     orders = conn.execute(
@@ -99,7 +105,12 @@ def audit_run(conn, run_id: str) -> dict[str, Any]:
             blockers.append(f"成交{fill_id}方向非法")
 
     for order_id, order in order_by_id.items():
-        if int(order[5]) != fill_qty_by_order.get(order_id, 0):
+        try:
+            persisted_filled = int(order[5])
+        except (TypeError, ValueError, OverflowError):
+            blockers.append(f"委托{order_id}账面成交数量无法核算")
+            continue
+        if persisted_filled != fill_qty_by_order.get(order_id, 0):
             blockers.append(f"委托{order_id}已成交数量与成交明细汇总不一致")
 
     # Rebuild moving-average cost, remaining entry fees, and realized PnL
@@ -145,11 +156,20 @@ def audit_run(conn, run_id: str) -> dict[str, Any]:
         if actual is None:
             blockers.append(f"{code}存在成交明细但缺少持仓账本记录")
             continue
-        if int(actual[1]) != int(expected["quantity"]):
+        try:
+            actual_quantity = int(actual[1])
+        except (TypeError, ValueError, OverflowError):
+            blockers.append(f"{code}持仓数量无法核算")
+            actual_quantity = None
+        if actual_quantity != int(expected["quantity"]):
             blockers.append(f"{code}持仓数量与成交明细不一致")
         for index, key in ((2, "avg_price"), (3, "amount"), (4, "entry_fee")):
-            if not _close(float(actual[index]), float(expected[key])):
-                blockers.append(f"{code}持仓{key}与成交重算结果不一致")
+            try:
+                actual_value = float(actual[index])
+                if not math.isfinite(actual_value) or not _close(actual_value, float(expected[key])):
+                    blockers.append(f"{code}持仓{key}与成交重算结果不一致")
+            except (TypeError, ValueError, OverflowError):
+                blockers.append(f"{code}持仓{key}无法核算")
         if str(actual[5]) != str(expected["status"]):
             blockers.append(f"{code}持仓状态与成交重算结果不一致")
     for code in actual_positions.keys() - expected_positions.keys():
