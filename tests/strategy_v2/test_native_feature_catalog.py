@@ -38,7 +38,7 @@ def test_direct_aliases_are_explicit_and_asset_scoped():
 
 
 def test_pending_derived_feature_cannot_be_mapped_as_direct():
-    with pytest.raises(ValueError, match="native_feature_mapping_not_ready:c15_ma20"):
+    with pytest.raises(ValueError, match="native_feature_mapping_not_direct:c15_ma20"):
         build_direct_feature_aliases(
             symbols={"bond": "123001"}, required_keys=["c15_ma20"],
         )
@@ -60,13 +60,13 @@ def test_coverage_report_counts_direct_and_pending_features():
     report = mapping_coverage(["hist", "c15_ma20", "phase"])
     assert report["total"] == 3
     assert report["direct"] == 1
-    assert report["derived_pending"] == 1
+    assert report["derived"] == 1
     assert report["context_pending"] == 1
 
 
 def test_forming_kdj_and_v1_volume_ratios_are_not_misrepresented_as_indicator_aliases():
     for key in ("j15l", "k15l", "d15l", "c15_j", "c15_vr", "vr5", "idx_vr15"):
-        with pytest.raises(ValueError, match=f"native_feature_mapping_not_ready:{key}"):
+        with pytest.raises(ValueError, match=f"native_feature_mapping_not_direct:{key}"):
             build_direct_feature_aliases(
                 symbols={"bond": "123001", "index": "399006"},
                 required_keys=[key],
