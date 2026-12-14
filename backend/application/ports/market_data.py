@@ -14,6 +14,19 @@ class MarketDataProvider(Protocol):
     """
 
     provider_name: str
+    MAX_BARS: int
+
+    def stock_symbol(self, code: str) -> str: ...
+
+    def bond_symbol(self, code: str) -> str: ...
+
+    def kline(
+        self,
+        symbol: str,
+        scale: int = 5,
+        count: int = 800,
+        priority: str = "normal",
+    ) -> Any: ...
 
     def minute_window(
         self,
