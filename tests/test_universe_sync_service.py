@@ -7,6 +7,7 @@ import pandas as pd
 
 from application.ports.universe import UniverseRepository
 from application.services.universe_sync import UniverseSyncService
+from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
 
 
 class FakeUniverseRepository:
@@ -38,7 +39,7 @@ def test_universe_sync_maps_industries_and_persists_once(tmp_path):
     repository = FakeUniverseRepository()
     assert isinstance(repository, UniverseRepository)
     service = UniverseSyncService(
-        repository, str(tmp_path),
+        repository, JsonIndustryMappingRepository(str(tmp_path)),
         now=lambda: datetime(2026, 12, 14, 15, 1, 2),
         today=lambda: date(2026, 12, 14),
     )
@@ -65,7 +66,7 @@ def test_universe_sync_maps_industries_and_persists_once(tmp_path):
 
 def test_universe_sync_does_not_write_when_daily_fetch_marker_exists(tmp_path):
     repository = FakeUniverseRepository(fetched=True)
-    service = UniverseSyncService(repository, str(tmp_path))
+    service = UniverseSyncService(\n        repository, JsonIndustryMappingRepository(str(tmp_path)),\n    )
     service.save(pd.DataFrame([{"code": "123001", "name": "转债甲"}]))
     assert repository.rows is None
     assert repository.marked == []
