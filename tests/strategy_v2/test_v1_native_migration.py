@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from backend.strategy_v2.application.v1_native_migration import (
+    MIGRATION_FEATURE,
+    build_contract,
+    import_v1_presets_native,
+)
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+from stock_analysis.strategy_set_presets import PRESETS
+
+
+def test_native_contracts_preserve_v1_rules_and_classify_unproven_semantics():
+    preset = next(item for item in PRESETS if item.strategy_id == "rs_node_kdj")
+    selection = build_contract(preset, "selection")
+    buy = build_contract(preset, "buy")
+    sell = build_contract(preset, "sell")
+    risk = build_contract(preset, "risk")
+
+    assert selection["target_count"] == 10
+    assert selection["legacy_pool_size"] == preset.selection.pool_size
+    assert sum(item["weight"] for item in selection["score_factors"]) == sum(
+        preset.selection.weights.values()
+    )
+    assert buy["parameters"] == preset.rules.to_dict()
+    assert buy["phases"] == list(preset.rules.entry_phases)
+    assert sell["parameters"] == preset.rules.to_dict()
+    assert risk["account"] == preset.account.__dict__ if hasattr(preset.account, "__dict__") else True
+    assert all(item["status"] != "exact" for item in buy["rule_mappings"])
+    assert buy["parity"]["status"] == "not_proven"
+    assert buy["execution_gate"]["status"] == "blocked_until_native_evaluator"
+    assert any(item["status"] == "unsupported" for item in buy["rule_mappings"])
+
+
+def test_native_import_creates_24_assets_six_exactly_bound_research_suites_and_is_idempotent(tmp_path):
+    database = str(tmp_path / "strategy_v2.db")
+    strategies = SQLiteStrategyRepository(database)
+    suites = SQLiteSuiteRepository(database)
+
+    first = import_v1_presets_native(strategies, suites)
+    assert first["asset_count"] == 24
+    assert first["suite_count"] == 6
+    assert first["approval_granted"] is False
+    assert first["paper_enabled"] is False
+    assert first["engine_started"] is False
+    assert first["execution_status"] == "blocked_until_native_evaluator"
+
+    for item in first["assets"]:
+        version = strategies.get_version(item["asset_id"], item["version"])
+        assert version["expression"] == {"type": "feature", "key": MIGRATION_FEATURE}
+        assert version["metadata"]["migration_status"] == "blocked_until_native_evaluator"
+        assert version["metadata"]["native_contract"]["parity"]["status"] == "not_proven"
+
+    for item in first["suites"]:
+        suite = suites.get_version(item["suite_id"], item["suite_version"])
+        assert set(suite["bindings"]) == {"selection", "buy", "sell", "risk"}
+        assert suite["bindings"] == item["bindings"]
+        snapshot = suites.get_snapshot(item["research_snapshot_id"])
+        assert snapshot["snapshot_type"] == "research"
+        assert snapshot["approval_id"] is None
+
+    second = import_v1_presets_native(strategies, suites)
+    assert second["asset_count"] == 24
+    assert second["suite_count"] == 6
+    assert all(item["created"] is False for item in second["assets"])
+    assert all(item["created"] is False for item in second["suites"])
+    assert [item["research_snapshot_id"] for item in first["suites"]] == [
+        item["research_snapshot_id"] for item in second["suites"]
+    ]
