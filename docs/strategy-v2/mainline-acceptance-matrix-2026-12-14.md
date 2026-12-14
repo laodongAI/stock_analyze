@@ -486,3 +486,6 @@ This section records source changes and test definitions only. No tests in this 
 ### Execution evidence boundary
 
 - All commits above are source changes or test definitions. No local pytest result, Windows spawn result, historical DB migration result, or real-run review artifact was produced by this continuation. The previously observed GitHub Actions runner-allocation failure remains an external blocker; do not report tests as passed until jobs have real runner identities, non-empty steps, logs and exit codes.
+
+
+- CI follow-up for this continuation: push runs #3139 (49237282297), #3140 (49237416258), #3141 (49237529406) and #3143 (49237675120) all ended with failure. For the inspected jobs in #3141, GitHub returned `steps=[]` and `logs_url=null`; no backend/frontend command output is available. The other runs also returned failed jobs without step summaries in the inspected workflow-run payload. These are not pytest failures and not passes. M-14 remains BLOCKED; all newly added tests remain TEST_DEFINED_NOT_RUN.
