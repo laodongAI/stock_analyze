@@ -6,7 +6,7 @@ alignment, provenance, quality and explicit aliases without look-ahead leakage.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
@@ -34,6 +34,7 @@ class FeatureSnapshot:
     feature_validity: Mapping[str, bool]
     feature_fresh: Mapping[str, bool]
     feature_warmup_complete: Mapping[str, bool]
+    feature_provenance: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.timeframe not in SUPPORTED_TIMEFRAMES:
@@ -59,6 +60,8 @@ class FeatureSnapshot:
                 raise FeatureAssemblyError(f"{quality_name}_missing")
             if any(key not in self.values for key in quality):
                 raise FeatureAssemblyError(f"{quality_name}_references_unknown_feature")
+        if any(key not in self.values for key in self.feature_provenance):
+            raise FeatureAssemblyError("feature_provenance_references_unknown_feature")
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +133,27 @@ def assemble_multi_timeframe_features(
     for snapshot in snapshots:
         key = (snapshot.asset_type, snapshot.symbol, snapshot.timeframe)
         if key in by_key:
-            raise FeatureAssemblyError(f"duplicate_snapshot:{key}")
+            existing = by_key[key]
+            overlap = set(existing.values) & set(snapshot.values)
+            if overlap:
+                raise FeatureAssemblyError(f"duplicate_snapshot_features:{key}:{sorted(overlap)}")
+            if existing.as_of != snapshot.as_of:
+                raise FeatureAssemblyError(f"duplicate_snapshot_as_of_mismatch:{key}")
+            by_key[key] = FeatureSnapshot(
+                asset_type=snapshot.asset_type, symbol=snapshot.symbol,
+                timeframe=snapshot.timeframe, as_of=snapshot.as_of,
+                bar_timestamp=max(existing.bar_timestamp, snapshot.bar_timestamp),
+                source="multi_source", source_revision="|".join(sorted({
+                    existing.source_revision, snapshot.source_revision
+                })), price_basis="mixed" if existing.price_basis != snapshot.price_basis else snapshot.price_basis,
+                closed_bar=existing.closed_bar and snapshot.closed_bar,
+                values={**existing.values, **snapshot.values},
+                feature_validity={**existing.feature_validity, **snapshot.feature_validity},
+                feature_fresh={**existing.feature_fresh, **snapshot.feature_fresh},
+                feature_warmup_complete={**existing.feature_warmup_complete, **snapshot.feature_warmup_complete},
+                feature_provenance={**existing.feature_provenance, **snapshot.feature_provenance},
+            )
+            continue
         if policy.require_same_as_of and snapshot.as_of != as_of:
             raise FeatureAssemblyError(f"snapshot_as_of_mismatch:{snapshot.asset_type}:{snapshot.timeframe}")
         if snapshot.bar_timestamp > as_of:
@@ -171,10 +194,14 @@ def assemble_multi_timeframe_features(
             "asset_type": snapshot.asset_type,
             "symbol": snapshot.symbol,
             "timeframe": snapshot.timeframe,
-            "bar_timestamp": _iso(snapshot.bar_timestamp),
-            "source": snapshot.source,
-            "source_revision": snapshot.source_revision,
-            "price_basis": snapshot.price_basis,
+            **dict(snapshot.feature_provenance.get(alias.source_key, {})),
+            "asset_type": snapshot.asset_type,
+            "symbol": snapshot.symbol,
+            "timeframe": snapshot.timeframe,
+            "bar_timestamp": snapshot.feature_provenance.get(alias.source_key, {}).get("bar_timestamp", _iso(snapshot.bar_timestamp)),
+            "source": snapshot.feature_provenance.get(alias.source_key, {}).get("source", snapshot.source),
+            "source_revision": snapshot.feature_provenance.get(alias.source_key, {}).get("source_revision", snapshot.source_revision),
+            "price_basis": snapshot.feature_provenance.get(alias.source_key, {}).get("price_basis", snapshot.price_basis),
         }
 
     primary = by_timeframe.get(primary_timeframe, [])
