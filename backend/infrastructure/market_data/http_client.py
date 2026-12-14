@@ -13,7 +13,7 @@ Session + HTTPAdapter 连接池让同主机后续请求复用已建连接（keep
   - 敏感请求头、认证参数始终脱敏；日志开关不改变业务请求行为。
 
 用法：
-    from .http import http_get_json
+    from infrastructure.market_data.http_client import http_get_json
     j = http_get_json("https://host/path", params=..., timeout=...)
 
 重试策略不变（调用方各自的 retry/multi-host 逻辑）；本模块只管连接复用。
