@@ -1167,3 +1167,16 @@ def create_four_part_combination_version(
         definition=definition, parameters={}, parent_version=parent_version,
     )
     return create_version(strategy_version, name, description, actor=actor, reason=reason)
+
+
+def list_all_versions(limit: int = 5000) -> list[dict[str, Any]]:
+    """List every immutable typed strategy version, including historical parents."""
+    ensure_schema()
+    rows = _connection().execute(
+        """SELECT strategy_id,version,kind,lifecycle,snapshot_json,digest,created_at
+           FROM strategy_definition_version
+           ORDER BY strategy_id,version
+           LIMIT ?""",
+        (max(1, min(int(limit), 20000)),),
+    ).fetchall()
+    return [_decode(row) for row in rows]
