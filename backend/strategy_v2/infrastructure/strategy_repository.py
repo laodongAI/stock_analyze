@@ -1,7 +1,7 @@
 """SQLite repository for immutable strategy assets and versions."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite
+from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
 import hashlib, json, os, sqlite3, uuid
 from contextlib import closing
 from datetime import datetime, timezone
@@ -21,7 +21,7 @@ def content_hash(value: Any) -> str:
 class SQLiteStrategyRepository:
     """Append-only strategy version store isolated from the V1 trading database."""
     def __init__(self, database_path: str | None = None) -> None:
-        self.database_path = database_path or os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        self.database_path = strategy_v2_database_path(database_path)
         if self.database_path != ":memory:": Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
