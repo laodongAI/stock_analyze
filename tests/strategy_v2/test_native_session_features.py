@@ -32,8 +32,10 @@ def test_session_features_derive_day_return_and_previous_day_time_patterns():
         source="fixture", source_revision="r1", price_basis="raw",
     )
     assert result["day_ret"] == pytest.approx(current[-1].close / previous[-1].close - 1)
-    assert 935 <= result["pd_low_mod"] <= 1500
-    assert 935 <= result["pd_high_mod"] <= 1500
+    assert 575 <= result["pd_low_mod"] <= 900
+    assert 575 <= result["pd_high_mod"] <= 900
+    assert result["__meta__"]["feature_validity"]["pd_pm_rebound_streak"] is False
+    assert result["__meta__"]["feature_validity"]["pd_late_selloff_streak"] is False
     assert result["__meta__"]["semantic_status"] == "derived_conservative_not_yet_v1_parity"
 
 
