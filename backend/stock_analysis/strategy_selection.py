@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import json
 import uuid
-
-import pandas as pd
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
+import pandas as pd
+
+from application.ports.selection_runs import SelectionRunRepository
+from domains.selection.performance import (
+    forward_performance_from_frame as _domain_forward_performance,
+)
+from domains.selection.scoring import weighted_score as _domain_weighted_score
+from infrastructure.persistence.repositories.v1_strategy_selection import (
+    SQLiteV1StrategySelectionRepository,
+)
+
 from . import bonds, paper_watchlist, store, strategy_repository
 from .strategy_domain import StrategyKind
-from domains.selection.scoring import weighted_score as _domain_weighted_score
-from domains.selection.performance import forward_performance_from_frame as _domain_forward_performance
-from application.ports.selection_runs import SelectionRunRepository
-from infrastructure.persistence.repositories.v1_strategy_selection import SQLiteV1StrategySelectionRepository
-
 
 _selection_repository: SelectionRunRepository | None = None
 
