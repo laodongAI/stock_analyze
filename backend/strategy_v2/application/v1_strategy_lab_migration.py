@@ -1,10 +1,11 @@
 """Preserve V1 Strategy Lab trade/event research definitions without inventing trade assets."""
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 import hashlib
 import inspect
 import json
-import sqlite3
 import uuid
 from contextlib import closing
 from typing import Any
@@ -35,7 +36,7 @@ class ResearchDefinitionRepository:
 
     def __init__(self, database_path: str):
         self.database_path = database_path
-        with closing(sqlite3.connect(database_path)) as db:
+        with closing(connect_sqlite(database_path, row_factory=None)) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS v1_research_definitions(
                 research_id TEXT PRIMARY KEY,
                 source_family TEXT NOT NULL,
@@ -59,7 +60,7 @@ class ResearchDefinitionRepository:
             db.commit()
 
     def get(self, source_id: str, version: int = 1) -> dict[str, Any] | None:
-        with closing(sqlite3.connect(self.database_path)) as db:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
             row = db.execute("""SELECT research_id,source_digest,research_kind,
                 definition_json,builder_id,builder_sha256,execution_status
                 FROM v1_research_definitions
@@ -74,7 +75,7 @@ class ResearchDefinitionRepository:
         }
 
     def put(self, record: dict[str, Any]) -> dict[str, Any]:
-        with closing(sqlite3.connect(self.database_path)) as db:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("""SELECT research_id,source_digest,definition_json,
                 builder_id,builder_sha256,research_kind FROM v1_research_definitions
