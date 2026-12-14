@@ -65,8 +65,6 @@ def _retry_after_seconds(response) -> float | None:
 def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0,
                 priority: str = NORMAL, source: str | None = None) -> dict:
     """统一东财 HTTP 出口：请求调度、熔断、协议校验和同源镜像降级。"""
-    from infrastructure.market_data.normalization import normalize_ohlc
-
     from infrastructure.scheduler.eastmoney import SCHEDULER
 
     source = source or _source_for_hosts(hosts)
