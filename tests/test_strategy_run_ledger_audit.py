@@ -75,7 +75,7 @@ def test_full_ledger_audit_detects_realized_pnl_and_cost_basis_drift():
     db.close()
 
 
-def test_full_ledger_audit_detects_missing_fill_event_and_orphan_fill():
+def test_full_ledger_audit_detects_missing_fill_event():
     db = _balanced_fixture()
     db.execute("DELETE FROM strategy_run_ledger_event WHERE event_id='event-buy'")
     result = audit_run(db, "audit-run")
