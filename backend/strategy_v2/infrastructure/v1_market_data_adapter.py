@@ -5,6 +5,8 @@ create/migrate tables). It opens the V1 database in SQLite read-only mode.
 """
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -46,10 +48,7 @@ class V1SQLiteMarketDataAdapter:
         if not Path(self.database_path).is_file():
             raise FileNotFoundError(f"V1 market database not found: {self.database_path}")
         uri = Path(self.database_path).as_uri() + "?mode=ro"
-        connection = sqlite3.connect(uri, uri=True, timeout=10)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA query_only=ON")
-        return connection
+        return connect_sqlite(uri, uri=True, timeout=10, query_only=True)
 
     @staticmethod
     def _aware(value: datetime | None, *, default: datetime | None = None) -> datetime:
