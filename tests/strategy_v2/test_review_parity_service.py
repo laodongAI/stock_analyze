@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+import hashlib
+import json
 
 from backend.strategy_v2.application import review_parity_service as service_module
 from backend.strategy_v2.application.review_parity_service import (
@@ -11,6 +13,7 @@ from backend.strategy_v2.infrastructure.review_parity_repository import ReviewPa
 
 def _evidence():
     payload = {
+        "run_id": "run-1", "snapshot_id": "snapshot-1",
         "symbol": "123001", "timeframe": "5m",
         "bar_timestamp": "2026-04-01T10:00:00+08:00",
         "as_of": "2026-04-01T10:00:00+08:00", "closed_bar": True,
@@ -36,11 +39,22 @@ def _evidence():
             },
         },
     }
+    digest = hashlib.sha256(json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
     return [{
         "run_id": "run-1", "snapshot_id": "snapshot-1",
         "symbol": "123001", "timeframe": "5m",
-        "bar_timestamp": payload["bar_timestamp"], "payload": payload,
+        "bar_timestamp": payload["bar_timestamp"], "payload_hash": digest,
+        "payload": payload,
     }]
+
+
+def _rehash(record):
+    record["payload_hash"] = hashlib.sha256(json.dumps(
+        record["payload"], ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
 
 
 def test_parity_service_replays_pinned_v1_on_persisted_v2_market_frames(
@@ -119,6 +133,7 @@ def test_parity_service_rejects_uncompleted_run_or_non_five_minute_evidence(tmp_
     evidence = _evidence()
     evidence[0]["timeframe"] = "15m"
     evidence[0]["payload"]["timeframe"] = "15m"
+    _rehash(evidence[0])
     with __import__("pytest").raises(service_module.ReviewParityUnavailable, match="5m"):
         service_module._frame_from_evidence(evidence)
 
@@ -137,6 +152,7 @@ def test_parity_frame_rejects_duplicate_timestamps_instead_of_silently_deduplica
             },
         },
     }
+    _rehash(duplicate)
     with __import__("pytest").raises(ReviewParityUnavailable, match="重复 Bar 时间戳"):
         _frame_from_evidence([evidence[0], duplicate])
 
@@ -144,6 +160,7 @@ def test_parity_frame_rejects_duplicate_timestamps_instead_of_silently_deduplica
 def test_parity_frame_rejects_record_payload_identity_mismatch():
     evidence = _evidence()
     evidence[0]["payload"]["symbol"] = "999999"
+    _rehash(evidence[0])
     with __import__("pytest").raises(ReviewParityUnavailable, match="symbol 不一致"):
         _frame_from_evidence(evidence)
 
@@ -151,5 +168,5 @@ def test_parity_frame_rejects_record_payload_identity_mismatch():
 def test_parity_frame_rejects_non_finite_or_invalid_ohlcv():
     evidence = _evidence()
     evidence[0]["payload"]["market_bar"]["ohlcv"]["high"] = float("nan")
-    with __import__("pytest").raises(ReviewParityUnavailable, match="OHLCV 字段无效"):
+    with __import__("pytest").raises(ReviewParityUnavailable, match="payload_hash"):
         _frame_from_evidence(evidence)
