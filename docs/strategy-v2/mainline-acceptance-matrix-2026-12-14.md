@@ -41,7 +41,7 @@ Do not report “62 confirmed defects”. Use three separate counts in future re
 
 | ID | Review refs | Requirement / acceptance | Source anchor | Required evidence | Initial status |
 |---|---|---|---|---|---|
-| M-01 | A1,A8,C9,E4,E8 | Risk review distinguishes environment-not-ready, invalid/stale data, and strategy violation; remains fail-closed. A real legal OOS sample must pass without bypasses and bind report hash, suite version, snapshot, and run. | `backend/strategy_v2/application/risk_review.py`; `infrastructure/suite_repository.py`; risk/backtest services | Real historical OOS fixture, persisted report and hash verification, approval/snapshot/run DB consistency; negative tests for each error class | PARTIAL — legal research OOS path and mocked integration test exist; real V1 DB/data acceptance is not demonstrated |
+| M-01 | A1,A8,C9,E4,E8 | Risk review distinguishes environment-not-ready, invalid/stale data, and strategy violation; remains fail-closed. A real legal OOS sample must pass without bypasses and bind report hash, suite version, snapshot, and run. | `backend/strategy_v2/application/risk_review.py`; `infrastructure/suite_repository.py`; risk/backtest services | Real historical OOS fixture, persisted report and hash verification, approval/snapshot/run DB consistency; negative tests for each error class | PARTIAL — structured preflight DB/environment failures now persist as failed runs; context-builder exceptions still need a fuller taxonomy and real V1 DB/OOS acceptance is not demonstrated |
 | M-02 | A5,A6,D2,G3,C11 | Each feature has a versioned formula, units, warm-up, missing-data policy, timeframe/alignment rules, and golden vectors. Preserve distinct volume-ratio definitions; do not silently replace one formula with another. Add BOLL only after its formula/API/node/UI contract is defined. | `backend/strategy_v2/indicators/service.py`; `stock_analysis/indicators.py`; `stock_analysis/strategy_set_rules.py`; `stock_analysis/strategy_selection.py` | Executed parity/golden-vector tests; warm-up, zero-volume, missing-volume, timezone and stock/bond alignment tests | PARTIAL — fixed relative-strength interval stretching across missing stock Bars; added equivalent-timezone duplicate and stock-alignment-gap tests; all new tests await CI execution |
 | M-03 | B5,E3,G2,G5 | Define canonical identity for decision/order/fill/cancel/ledger events; idempotent retries must not duplicate cash, position, or fills. Preserve partial-fill and restart-recovery semantics. | V1 strategy-set and V2 execution/paper repositories | Cross-path contract tests, duplicate/reordered event tests, restart/replay ledger reconciliation | PARTIAL — V2 has unique order/fill/ledger idempotency keys, append-only fill/ledger records, partial-fill replay and restart-recovery tests; V1 cross-path identity and full event-order matrix remain open |
 | M-04 | A9,B10,F7,G6 | Map routes, inbound links, components, APIs, permissions and tests before any removal. Consolidate user journeys only after replacement workflows pass. | `frontend/src/router/index.ts`; strategy center views | Route graph, component import graph, navigation usability acceptance; redirect/backlink tests | PARTIAL |
@@ -115,6 +115,18 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 - This is fail-closed, but not sufficiently diagnostic: operators cannot reliably distinguish missing/stale historical data, a database access/schema failure, a mapping conflict, or a genuine context-contract violation from the persisted reason alone.
 - The preflight's missing-file case is explicit; SQLite open/query errors are not converted into structured readiness blockers in the inspected path. The next implementation should introduce a bounded error taxonomy and preserve the original exception class/message as diagnostic detail, without converting failures into readiness or allowing a run to proceed.
 - No code change to the risk gate in this step. Real V1 database/OOS acceptance remains outstanding.
+
+
+
+### M-01 preflight database failure persistence (2026-12-14)
+
+- `BacktestRunService.run` now catches `sqlite3.Error` and `OSError` raised while inspecting the configured V1 market database, creates a persisted failed run, and returns a structured blocker:
+  - `V1_PREFLIGHT_DATABASE_ERROR` for SQLite access/schema/query failures.
+  - `V1_PREFLIGHT_ENVIRONMENT_ERROR` for OS/file access failures.
+- The error response deliberately does not expose the host filesystem path or raw SQLite message. It does not label the database ready, convert the failure into a strategy rejection, or proceed to context building.
+- Added `test_service_persists_preflight_database_error_as_environment_failure`, using a simulated SQLite lock error and asserting persisted failed state, error code, no context build, and run event.
+- Commits: implementation `2d0f40ed85882fcd046a5c0ec07db9b38672e880`; test `48676294e6a5348d267b63d3627c87af6a62f88a`.
+- This covers preflight access failures only. Context-builder exception taxonomy and real database/OOS evidence remain open. Test is defined but not run; no CI pass is claimed.
 
 ### M-03 execution identity and recovery source audit (2026-12-14)
 
