@@ -39,6 +39,7 @@ from backend.strategy_v2.application.review_parity_service import (
 )
 from backend.strategy_v2.application.trade_reconstructor import (
     TradeReconstructionError, rebuild_round_trips,
+    compare_round_trip_reconstructions,
 )
 from backend.strategy_v2.infrastructure.monitor_pool_repository import (
     MonitorPoolError, MonitorPoolRepository,
@@ -798,10 +799,14 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
             )
         except (TradeReconstructionError, KeyError, TypeError, ValueError) as exc:
             raise NativeReviewUnavailable("无法从当前运行的持久化成交和行情证据重建 FIFO 交易回合") from exc
-        if json.dumps(rebuilt, sort_keys=True, separators=(",", ":"), allow_nan=False) != json.dumps(
-            trade_reconstruction, sort_keys=True, separators=(",", ":"), allow_nan=False
-        ):
-            raise NativeReviewUnavailable("原始回测报告 FIFO 交易回合与持久化成交/行情重建结果不一致")
+        fifo_differences = compare_round_trip_reconstructions(
+            trade_reconstruction, rebuilt, limit=200,
+        )
+        if fifo_differences:
+            raise NativeReviewUnavailable(
+                "原始回测报告 FIFO 与持久化成交/行情重建存在逐笔差异："
+                + json.dumps(fifo_differences, ensure_ascii=False, sort_keys=True, allow_nan=False)
+            )
         events = []
         for item in _backtest_runs().list_events(run_id):
             payload = item.get("payload") if isinstance(item.get("payload"), Mapping) else {}
