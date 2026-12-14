@@ -17,17 +17,15 @@ from backend.strategy_v2.infrastructure.strategy_repository import (
 )
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from stock_analysis import store
-
-MIGRATION_FEATURE = "__v1_migration_contract_not_executable__"
-KINDS = ("selection", "buy", "sell", "risk")
-TIMEFRAMES = ["5m", "15m", "30m"]
-
-
 from backend.strategy_v2.application.ports.migration_repositories import MigrationManifestPort
 from backend.strategy_v2.infrastructure.v1_migration_repository import (
     MigrationManifest,
     V1FusionMigrationError,
 )
+
+MIGRATION_FEATURE = "__v1_migration_contract_not_executable__"
+KINDS = ("selection", "buy", "sell", "risk")
+TIMEFRAMES = ["5m", "15m", "30m"]
 
 def _flatten(value: Any, prefix: str = "") -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
