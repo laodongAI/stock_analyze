@@ -85,3 +85,12 @@ No production trading execution, V1 retirement, risk-gate relaxation or destruct
 - Tests remain **TEST_NOT_RUN**. The latest observed GitHub jobs still report `runner_id=0`, empty runner name, and zero steps; local execution is unavailable in this session because the repository cannot be cloned from the network. These are source/test additions, not runtime acceptance.
 
 - Additional M-03 source coverage: added partial-fill versus cancel/expiry races. The expected outcomes explicitly distinguish (a) partial fill commits first, then terminal action releases only the remaining reservation, from (b) cancel/expiry commits first and the fill is rejected. Both paths assert cash, frozen cash, position quantity, event cardinality, and full reconciliation. Commit: `0ccffd6969bad7dd42986a56dbcd39159f9804c2`. Execution is still pending; this is not a passing test result.
+
+
+## 2026-12-14 follow-up — unified lifecycle timeline API
+
+- Added `GET /api/v2/strategy/backtests/runs/{run_id}/timeline`, merging immutable run/decision events with paper-account ledger events for the exact run and snapshot.
+- The timeline keeps market time distinct from server persistence time: decision/Bar events use `market_bar`; fills use `market_fill` while retaining `recorded_at`; order submission, cancellation, and expiry each have distinct event-time semantics; submitted orders also expose `signal_at` separately.
+- Added an API regression test covering decision → order submission → fill → cancellation ordering and the separate signal, market, and ledger timestamps.
+- Commits: `9e7cebb3e0e220d95dd2d0f0636bc5d4b7181fe5`, `3c171301231c641d1c2544702859e812905e7a7b`, `aa499f211dc217d275e517221f9ec6a3fda5ab7d`, `91320040ec551d6297c6a047dc4e904e6c7a1cfe`.
+- Acceptance remains **SOURCE_COMMITTED / TEST_NOT_RUN** until backend tests and an actual persisted run are executed and inspected.
