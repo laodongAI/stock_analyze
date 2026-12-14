@@ -661,3 +661,12 @@ possibly stale main database file. It writes to a temporary `.partial` file,
 runs `PRAGMA integrity_check`, then atomically publishes the safe copy; it
 refuses to overwrite existing destinations and removes partial output on
 failure. It accepts exactly one source database per invocation.
+
+
+A source-level scan of the current `stock_analysis.store` facade finds no
+remaining SQL statements or direct PRAGMA operations. Reads/writes are delegated
+to Infrastructure repositories; WAL checkpointing delegates to
+`v1_database.checkpoint`. The module retains only legacy public function
+signatures, repository/service composition, trading-calendar refresh state,
+and the 30-second overview cache. This is a source-boundary result, not a
+runtime parity claim.
