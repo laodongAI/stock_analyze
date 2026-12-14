@@ -775,3 +775,34 @@ def test_fill_transaction_failure_rolls_back_fill_position_order_account_and_eve
     ).fetchone()[0] == 0
     assert execution.audit_run_execution_state(run_id)["ready"] is True
     conn.close()
+
+def test_expiry_worker_reports_concurrent_fill_instead_of_false_expired(monkeypatch):
+    run_id = "run-expiry-race-filled"
+    conn = _seed_pending_sell_for_recovery(monkeypatch, run_id, sell_quantity=100)
+    compiled = SimpleNamespace(
+        strategy_set=SimpleNamespace(account=SimpleNamespace(order_valid_minutes=10)))
+    monkeypatch.setattr(execution, "_compiled", lambda _run: ({"state": "prepared"}, compiled))
+    monkeypatch.setattr(execution, "_risk_policy", lambda *_: {})
+    original_list_orders = strategy_run_ledger.list_orders
+
+    def list_orders_then_fill(run, *, limit=500):
+        stale_orders = original_list_orders(run, limit=limit)
+        # Simulate another worker completing the SELL after this worker read
+        # its stale pending snapshot but before it enters the expiry transaction.
+        _apply_sell_fill(run_id, 100, fill_id="concurrent-full-fill")
+        return stale_orders
+
+    monkeypatch.setattr(strategy_run_ledger, "list_orders", list_orders_then_fill)
+    result = execution.process_pending_orders(
+        run_id, now=datetime(2026, 12, 8, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai")))
+
+    assert result["outcomes"][0]["status"] == "filled"
+    assert conn.execute(
+        "SELECT status,filled FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?",
+        (run_id, f"{run_id}-sell"),
+    ).fetchone() == ("filled", 100)
+    assert "ORDER_EXPIRED" not in [
+        item["event_type"] for item in strategy_run_ledger.list_events(run_id)
+    ]
+    assert execution.audit_run_execution_state(run_id)["ready"] is True
+    conn.close()
