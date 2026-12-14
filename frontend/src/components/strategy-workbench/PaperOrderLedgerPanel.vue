@@ -40,7 +40,7 @@ defineEmits<{
     <el-card shadow="never" class="events-card">
       <template #header><div class="card-title"><b>策略事件与决策证据</b><span class="hint">最近50条 · 信号、成交、退出与未成交原因</span></div></template>
       <el-table v-if="eventRows.length" :data="eventRows" size="small" stripe>
-        <el-table-column type="expand>
+        <el-table-column type="expand">
           <template #default="{ row }">
             <div class="event-evidence">
               <b>策略决策证据</b>
