@@ -35,3 +35,25 @@ def test_legacy_strategy_domain_models_do_not_depend_on_infrastructure():
             if any(module == root or module.startswith(root + ".") for root in forbidden)
         )
     assert offenders == []
+
+
+def test_sell_policy_is_domain_owned_and_reuses_canonical_market_macd():
+    from stock_analysis import strategy_sell_policy as legacy
+    from domains.strategy import sell_policy
+    from domains.market.indicators import macd
+
+    assert legacy is sell_policy
+    assert legacy.MacdSellPolicy is sell_policy.MacdSellPolicy
+    values = [float(index) for index in range(1, 80)]
+    dif, dea, hist = sell_policy._macd(values)
+    expected = macd(__import__("pandas").Series(values, dtype="float64"))
+    assert dif.equals(expected["dif"])
+    assert dea.equals(expected["dea"])
+    assert hist.equals(expected["hist"])
+
+
+def test_strategy_sell_policy_domain_does_not_duplicate_macd_formula():
+    source = PROJECT_ROOT / "backend" / "domains" / "strategy" / "sell_policy.py"
+    text = source.read_text(encoding="utf-8")
+    assert "ewm(span=12" not in text
+    assert "calculate_macd" in text
