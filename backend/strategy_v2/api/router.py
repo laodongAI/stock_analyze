@@ -34,6 +34,9 @@ from backend.strategy_v2.infrastructure.review_report_repository import ReviewRe
 from backend.strategy_v2.infrastructure.review_parity_repository import (
     ReviewParityError, ReviewParityRepository,
 )
+from backend.strategy_v2.application.review_parity_service import (
+    ReviewParityService, ReviewParityUnavailable,
+)
 from backend.strategy_v2.infrastructure.monitor_pool_repository import (
     MonitorPoolError, MonitorPoolRepository,
 )
@@ -706,6 +709,29 @@ def get_strategy_review_report(report_id: str) -> dict[str, Any]:
     if report is None:
         raise HTTPException(404, "V2 复盘报告不存在")
     return {"ok": True, "review": report}
+
+
+@bp.post("/backtests/runs/{run_id}/review-parity")
+def create_strategy_backtest_review_parity(
+    run_id: str, payload: dict[str, Any] = Body(...),
+) -> dict[str, Any]:
+    """Replay the pinned V1 baseline over this run's persisted 5m market frames."""
+    try:
+        run = _backtest_runs().get_run(run_id)
+        evidence = _backtest_runs().list_decision_evidence(run_id)
+        result = ReviewParityService().run_for_backtest(
+            run=run, evidence_records=evidence,
+            v1_strategy_id=str(payload.get("v1_strategy_id") or ""),
+            v1_strategy_version=payload.get("v1_strategy_version"),
+            repository=ReviewParityRepository(
+                os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+            ),
+        )
+        return {"ok": True, "parity": result}
+    except BacktestRunError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ReviewParityUnavailable, ReviewParityError, ValueError, TypeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @bp.get("/review-parity")
