@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Annotated, Any, Mapping
 from fastapi import APIRouter, Body, HTTPException, Query
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES, ExpressionTypeChecker
@@ -67,11 +67,11 @@ def _validate(expression: Mapping[str,Any]) -> dict[str,Any]:
 
 @bp.get("/nodes")
 def list_nodes(
-    category: str | None = Query(default=None, max_length=64),
-    q: str | None = Query(default=None, max_length=128),
-    timeframe: str | None = Query(default=None, max_length=16),
-    output_type: str | None = Query(default=None, max_length=16),
-    status: str | None = Query(default="published", max_length=16),
+    category: Annotated[str | None, Query(max_length=64)] = None,
+    q: Annotated[str | None, Query(max_length=128)] = None,
+    timeframe: Annotated[str | None, Query(max_length=16)] = None,
+    output_type: Annotated[str | None, Query(max_length=16)] = None,
+    status: Annotated[str | None, Query(max_length=16)] = "published",
 ) -> dict[str, Any]:
     if output_type is not None and output_type not in {"boolean", "number", "integer", "string", "array", "object"}:
         raise HTTPException(422, "output_type 无效")
@@ -144,7 +144,7 @@ def create_strategy_version(asset_id:str,payload:dict[str,Any]=Body(...))->dict[
     except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
     except StrategyConflictError as exc: raise HTTPException(409,str(exc)) from exc
 @bp.get("/assets")
-def list_strategy_assets(strategy_type:str|None=Query(default=None),limit:int=Query(default=100,ge=1,le=500),offset:int=Query(default=0,ge=0))->dict[str,Any]:
+def list_strategy_assets(strategy_type: Annotated[str | None, Query()] = None, limit: Annotated[int, Query(ge=1, le=500)] = 100, offset: Annotated[int, Query(ge=0)] = 0) -> dict[str, Any]:
     if strategy_type is not None and strategy_type not in {"selection","buy","sell","risk"}:
         raise HTTPException(422,"strategy_type 必须是 selection/buy/sell/risk")
     return {"ok":True,"assets":_repository().list_assets(strategy_type=strategy_type,limit=limit,offset=offset)}
@@ -182,7 +182,7 @@ def _diff_values(before: Any, after: Any, path: str = "$") -> list[dict[str, Any
 
 @bp.get("/assets/{asset_id}/versions/{version}/diff")
 def diff_strategy_versions(asset_id: str, version: int,
-                           compare_to: int = Query(..., ge=1)) -> dict[str, Any]:
+                           compare_to: Annotated[int, Query(ge=1)]) -> dict[str, Any]:
     try:
         repo = _repository()
         newer = repo.get_version(asset_id, version)
@@ -208,7 +208,7 @@ def diff_strategy_versions(asset_id: str, version: int,
 
 
 @bp.get("/assets/{asset_id}/dependency-graph")
-def get_strategy_dependency_graph(asset_id: str, version: int = Query(..., ge=1)) -> dict[str, Any]:
+def get_strategy_dependency_graph(asset_id: str, version: Annotated[int, Query(ge=1)]) -> dict[str, Any]:
     try:
         record = _repository().get_version(asset_id, version)
     except StrategyNotFoundError as exc:
@@ -310,7 +310,7 @@ def get_strategy_dependencies(asset_id: str, version: int) -> dict[str, Any]:
 
 
 @bp.get("/suites")
-def list_strategy_suites(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+def list_strategy_suites(limit: Annotated[int, Query(ge=1, le=500)] = 100) -> dict[str, Any]:
     return {"ok": True, "suites": _suite_repository().list_suites(limit)}
 
 
@@ -609,8 +609,8 @@ def start_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, An
 
 @bp.get("/backtests/runs")
 def list_strategy_backtest_runs(
-    snapshot_id: str = Query(..., min_length=1, max_length=128),
-    limit: int = Query(default=50, ge=1, le=200),
+    snapshot_id: Annotated[str, Query(min_length=1, max_length=128)],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
     return {"ok": True, "runs": _backtest_runs().list_runs(snapshot_id, limit)}
 
@@ -626,7 +626,7 @@ def get_strategy_backtest_run(run_id: str) -> dict[str, Any]:
 @bp.get("/backtests/runs/{run_id}/decision-evidence")
 def list_strategy_backtest_decision_evidence(
     run_id: str,
-    include_payload: bool = Query(default=False),
+    include_payload: Annotated[bool, Query()] = False,
     limit: int = Query(default=2000, ge=1, le=10000),
 ) -> dict[str, Any]:
     """Inspect hash-verified per-Bar evidence; payload inclusion is explicit."""
@@ -763,8 +763,8 @@ def create_strategy_backtest_review_parity(
 
 @bp.get("/review-parity")
 def list_strategy_review_parity_reports(
-    run_id: str | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
+    run_id: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
     reports = ReviewParityRepository(
         os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
@@ -802,7 +802,7 @@ def assess_strategy_review_parity(
 
 @bp.get("/monitor-pools/{pool_id}/snapshots")
 def list_strategy_monitor_pool_snapshots(
-    pool_id: str, limit: int = Query(default=50, ge=1, le=200),
+    pool_id: str, limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
     snapshots = MonitorPoolRepository(
         os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
@@ -864,10 +864,10 @@ def reconcile_paper_account(account_id: str) -> dict[str, Any]:
 
 @bp.get("/backtests/data-preflight")
 def preflight_v1_backtest_data(
-    code: str = Query(..., min_length=1, max_length=16),
-    timeframe: str = Query(default="5m", max_length=8),
-    start: datetime = Query(...),
-    end: datetime = Query(...),
+    code: Annotated[str, Query(min_length=1, max_length=16)],
+    timeframe: Annotated[str, Query(max_length=8)] = "5m",
+    start: Annotated[datetime, Query()],
+    end: Annotated[datetime, Query()],
 ) -> dict[str, Any]:
     """Read-only diagnostics; a green result is necessary but not sufficient to run a backtest."""
     try:
