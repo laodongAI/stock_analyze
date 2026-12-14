@@ -1,23 +1,6 @@
-"""Application contract for transaction-scoped units of work."""
-from __future__ import annotations
+"""Compatibility alias for the application-wide Unit of Work contract."""
+import sys
 
-from typing import Any, Protocol, runtime_checkable
+from application.ports import unit_of_work as _implementation
 
-
-@runtime_checkable
-class UnitOfWork(Protocol):
-    """A transaction boundary that commits on success and rolls back on error."""
-
-    @property
-    def connection(self) -> Any: ...
-
-    def __enter__(self) -> UnitOfWork: ...
-
-    def __exit__(self, exc_type, exc, traceback) -> bool: ...
-
-    def commit(self) -> None: ...
-
-    def rollback(self) -> None: ...
-
-
-__all__ = ["UnitOfWork"]
+sys.modules[__name__] = _implementation
