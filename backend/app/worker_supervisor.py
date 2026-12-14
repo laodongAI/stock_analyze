@@ -176,7 +176,7 @@ def main() -> None:
         raise SystemExit(1) from exc  # B904：保留锁冲突的异常链便于排障
     try:
         import uvicorn
-        from .app import app
+        from .main import app
         log.info("可转债预警系统启动(FastAPI): http://%s:%s", HOST, PORT)
         # ASGI lifespan now owns service startup/shutdown. Keep the process lock
         # here, but do not start the workers before the server enters lifespan.
