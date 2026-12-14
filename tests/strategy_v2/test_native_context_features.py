@@ -42,6 +42,7 @@ def test_stock_context_derives_three_bar_return_and_15m_macd_with_provenance():
     assert isinstance(result["stk_hist15"], float)
     assert result["__meta__"]["feature_validity"]["stk_hist15"]
     assert result["__meta__"]["feature_provenance"]["stk_hist15"]["asset_type"] == "stock"
+    assert result["__meta__"]["feature_provenance"]["stk_hist15"]["timeframe"] == "15m"
 
 
 def test_index_context_volume_dependent_event_is_unavailable_without_trusted_volume():
@@ -79,3 +80,29 @@ def test_context_rejects_future_and_forming_bars():
             stock_5m_bars=forming, as_of=AS_OF, source="test",
             source_revision="r1", price_basis="raw",
         )
+
+
+def test_stock_and_index_context_match_v1_decision_frame_golden_vector():
+    import pandas as pd
+    from stock_analysis.strategy_set_rules import build_decision_frame
+
+    data = bars()
+    def frame(rows):
+        return pd.DataFrame([{
+            "datetime": item.timestamp, "open": item.open, "high": item.high,
+            "low": item.low, "close": item.close, "volume": item.volume,
+        } for item in rows])
+    expected = build_decision_frame(frame(data), stock_5m=frame(data), index_5m=frame(data)).iloc[-1]
+    stock = derive_stock_context_features(
+        stock_5m_bars=data, as_of=AS_OF, source="test",
+        source_revision="r1", price_basis="raw",
+    )
+    index = derive_index_context_features(
+        index_5m_bars=data, as_of=AS_OF, source="test",
+        source_revision="r1", price_basis="raw", volume_trusted=True,
+    )
+    assert stock["stk_hist15"] == pytest.approx(float(expected["stk_hist15"]), rel=1e-10, abs=1e-10)
+    assert index["idx_hist15"] == pytest.approx(float(expected["idx_hist15"]), rel=1e-10, abs=1e-10)
+    assert index["idx_regime15"] == expected["idx_regime15"]
+    assert index["idx_vr15"] == pytest.approx(float(expected["idx_vr15"]), rel=1e-10, abs=1e-10)
+    assert index["idx_enter_red_vol"] == pytest.approx(float(expected["idx_enter_red_vol"]))
