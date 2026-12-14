@@ -150,7 +150,10 @@ class ExternalBrokerEvidenceRepository:
                 if any(candidate.get(key) is None for key in required):
                     db.rollback()
                     raise ExternalBrokerEvidenceError("normalized candidate is missing mapped provenance")
-                payload = json.dumps(dict(candidate), ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                payload = json.dumps(
+                    dict(candidate), ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                )
                 key = (source, external_account_id, str(candidate["trade_date"]), str(candidate["external_deal_id"]))
                 existing = db.execute(
                     """SELECT payload_json FROM external_broker_fills
