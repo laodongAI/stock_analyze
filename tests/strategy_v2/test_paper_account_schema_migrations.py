@@ -303,3 +303,30 @@ def test_fifo_reconstruction_preserves_multiple_partial_entry_and_exit_fill_line
     assert rebuilt["summary"]["closed_quantity"] == 20
     assert rebuilt["summary"]["open_quantity"] == 0
     assert repository.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_paper_schema_and_legacy_columns_roll_back_as_one_transaction(tmp_path, monkeypatch):
+    from backend.strategy_v2.infrastructure import paper_account_repository as module
+    from infrastructure.persistence.sqlite import execute_schema_transaction as execute_atomic
+
+    database = str(tmp_path / "paper-schema-rollback.sqlite")
+
+    def fail_after_legacy_migration(connection, script, *, migration=None):
+        def migrate_then_fail(db):
+            if migration is not None:
+                migration(db)
+            raise RuntimeError("injected paper schema migration failure")
+
+        return execute_atomic(connection, script, migration=migrate_then_fail)
+
+    monkeypatch.setattr(module, "execute_schema_transaction", fail_after_legacy_migration)
+    with pytest.raises(RuntimeError, match="injected paper schema migration failure"):
+        SQLitePaperAccountRepository(database)
+
+    with sqlite3.connect(database) as connection:
+        tables = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+    assert tables == set()
