@@ -135,3 +135,35 @@ def test_bond_provider_does_not_treat_sqlite_read_error_as_missing_history(tmp_p
             indicator_metadata=_indicator_metadata(),
         )
 
+
+
+@pytest.mark.parametrize(
+    "event_status,expected_risk,expected_validity",
+    [
+        ("未触发", False, True),
+        ("已触发", True, True),
+        ("not_triggered", None, False),
+        ("triggered_pending_review", None, False),
+        ("", None, False),
+    ],
+)
+def test_bond_provider_requires_exact_known_redemption_status(
+    tmp_path, event_status, expected_risk, expected_validity,
+):
+    path = tmp_path / "event-status.db"
+    _database(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE bond_profile_event_history SET event_status=? WHERE code='123001'",
+            (event_status,),
+        )
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = V1BondFeatureProvider(str(path)).build(
+        code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+        indicator_features={"macd_hist": 0.2},
+        indicator_metadata=_indicator_metadata(),
+    )
+    assert features["is_redeem_risk"] is expected_risk
+    assert features["__meta__"]["feature_validity"]["is_redeem_risk"] is expected_validity
+    if not expected_validity:
+        assert features["__meta__"]["validity"] == "degraded"
