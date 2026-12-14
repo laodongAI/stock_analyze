@@ -136,7 +136,12 @@ class SQLiteBorrowedConnectionUnitOfWork:
                 if connection.in_transaction:
                     connection.rollback()
             elif connection.in_transaction:
-                connection.commit()
+                try:
+                    connection.commit()
+                except BaseException:
+                    if connection.in_transaction:
+                        connection.rollback()
+                    raise
         finally:
             self._connection = None
         return False
