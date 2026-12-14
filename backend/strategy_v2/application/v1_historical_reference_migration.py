@@ -46,6 +46,8 @@ class HistoricalArchiveRepository:
                     link_role TEXT NOT NULL,
                     source_strategy_id TEXT,
                     source_version INTEGER,
+                    source_family TEXT,
+                    source_digest TEXT,
                     target_suite_id TEXT,
                     target_suite_version INTEGER,
                     target_assets_json TEXT NOT NULL DEFAULT '{}',
@@ -80,6 +82,11 @@ class HistoricalArchiveRepository:
                     BEFORE DELETE ON v1_history_edges
                     BEGIN SELECT RAISE(ABORT,'V1 history edges are immutable'); END;
             """)
+            columns = {str(row[1]) for row in db.execute("PRAGMA table_info(v1_history_links)")}
+            if "source_family" not in columns:
+                db.execute("ALTER TABLE v1_history_links ADD COLUMN source_family TEXT")
+            if "source_digest" not in columns:
+                db.execute("ALTER TABLE v1_history_links ADD COLUMN source_digest TEXT")
             db.commit()
 
     def put_record(self, table: str, key: str, payload: dict[str, Any], digest: str) -> None:
@@ -101,17 +108,18 @@ class HistoricalArchiveRepository:
 
     def put_link(self, table: str, key: str, role: str, strategy_id: str | None,
                  version: int | None, targets: dict[str, Any] | None,
-                 status: str, reason: str = "") -> None:
+                 status: str, reason: str = "", source_family: str | None = None,
+                 source_digest: str | None = None) -> None:
         targets = targets or {}
         values = (
-            table, key, role, strategy_id, version,
+            table, key, role, strategy_id, version, source_family, source_digest,
             targets.get("suite_id"), targets.get("suite_version"),
             canonical_json(targets.get("assets", {})), status, reason,
         )
         with closing(sqlite3.connect(self.database_path)) as db:
             db.execute("BEGIN IMMEDIATE")
-            current = db.execute("""SELECT source_strategy_id,source_version,target_suite_id,
-                target_suite_version,target_assets_json,status,reason
+            current = db.execute("""SELECT source_strategy_id,source_version,source_family,source_digest,
+                target_suite_id,target_suite_version,target_assets_json,status,reason
                 FROM v1_history_links WHERE source_table=? AND source_key=? AND link_role=?""",
                 (table, key, role)).fetchone()
             expected = values[3:]
@@ -120,8 +128,9 @@ class HistoricalArchiveRepository:
             if current is None:
                 db.execute("""INSERT INTO v1_history_links(
                     source_table,source_key,link_role,source_strategy_id,source_version,
-                    target_suite_id,target_suite_version,target_assets_json,status,reason
-                ) VALUES(?,?,?,?,?,?,?,?,?,?)""", values)
+                    source_family,source_digest,target_suite_id,target_suite_version,
+                    target_assets_json,status,reason
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", values)
             db.commit()
 
     def put_edge(self, source_table: str, source_key: str, target_table: str,
@@ -170,13 +179,13 @@ def _source_refs(table: str, record: dict[str, Any]) -> list[tuple[str, int, str
 
 
 def _resolve_strategy_targets(ledger: MigrationManifest, strategy_id: str,
-                              version: int) -> tuple[dict[str, Any] | None, str]:
+                              version: int) -> tuple[dict[str, Any] | None, str, str | None]:
     for family in ("strategy_set_store", "strategy_set_presets",
                    "fusion_strategy_version", "paper_strategy_presets"):
         entry = ledger.get(family, strategy_id, version)
         if entry and entry["status"] in {"imported_blocked", "deduplicated_alias"}:
-            return entry["targets"], family
-    return None, "unresolved"
+            return entry["targets"], family, entry["source_digest"]
+    return None, "unresolved", None
 
 
 def import_v1_historical_records(
@@ -210,14 +219,14 @@ def import_v1_historical_records(
             link_refs = _source_refs(table, record)
             links = []
             for strategy_id, version, role in link_refs:
-                targets, source_family = _resolve_strategy_targets(ledger, strategy_id, version)
+                targets, source_family, source_digest = _resolve_strategy_targets(ledger, strategy_id, version)
                 status = "linked" if targets else "unresolved_source_version"
                 reason = "" if targets else (
                     f"No imported V1 strategy manifest for {strategy_id}@v{version}; "
                     "raw history is archived and remains queryable."
                 )
                 archive.put_link(table, source_key, role, strategy_id, version,
-                                 targets, status, reason)
+                                 targets, status, reason, source_family, source_digest)
                 links.append({
                     "role": role, "strategy_id": strategy_id, "version": version,
                     "source_family": source_family, "status": status,
