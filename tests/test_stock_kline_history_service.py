@@ -148,3 +148,35 @@ def test_initial_daily_stock_page_only_triggers_sync_before_local_page(monkeypat
         ("sync", "600001", 1),
         ("page", "600001", "daily", None, 150),
     ]
+
+
+
+def test_large_60m_and_weekly_pages_request_enough_source_bars():
+    minute_repository = FakeStockBars()
+    _service(minute_repository).fetch_page("600001", "60", limit=1000)
+    assert minute_repository.calls[0][5] == 12036
+
+    daily_repository = FakeStockBars()
+    _service(daily_repository).fetch_page("600001", "weekly", limit=1000)
+    assert daily_repository.calls[0][4] == 7021
+
+
+def test_large_60m_initial_page_sync_uses_same_warmup_budget(monkeypatch):
+    from stock_analysis import data
+
+    captured = {}
+    monkeypatch.setattr(
+        data, "fetch_minute",
+        lambda symbol, period, page_limit=None: captured.update(
+            symbol=symbol, period=period, page_limit=page_limit,
+        ),
+    )
+    frame = pd.DataFrame({"datetime": pd.to_datetime(["2026-12-14 15:00"])})
+    monkeypatch.setattr(
+        data, "fetch_stock_kline_page",
+        lambda symbol, period, before=None, limit=500: (frame, False),
+    )
+    data.fetch_stock_kline_initial_page("600001", "60", limit=1000)
+    assert captured == {
+        "symbol": "600001", "period": "5", "page_limit": 12036,
+    }
