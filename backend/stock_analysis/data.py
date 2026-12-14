@@ -244,112 +244,47 @@ def initial_beg_date(period_min: int, initial_bars: int, now=None) -> str:
     )
 
 
-# 沉淀缺口冷却表（性能优化 2026-11-16）：源历史深度不足导致缺口无法回补时，
-# 记录时间戳，冷却期内直接读本地——否则每次 TTL 过期都重付 2s+ 网络费
-# （实测 399006 15min 缺口使 /api/quad 热路径恒定 3.1s）。
+# 分钟线缺口冷却状态由旧入口保留；用例编排已迁入 Application。
 _gap_cooldown: dict[tuple[str, str, str], float] = {}
 GAP_COOLDOWN_SEC = 300.0
-BUSY_RETRY_SEC = 5.0        # 数据源恢复限速中被让位后的重试间隔
-# 数据源熔断恢复后清空各 key 的失败冷却：否则长冷却结束后，已进入 300s 冷却的券
-# 还要再等最多 5 分钟才续上实时数据
+BUSY_RETRY_SEC = 5.0
 on_recover(lambda: _gap_cooldown.clear())
+
+from application.services.market_data_sync import MarketDataSyncService
+
+_market_sync_service: MarketDataSyncService | None = None
+
+
+def _get_market_sync_service() -> MarketDataSyncService:
+    global _market_sync_service
+    if _market_sync_service is None:
+        from . import store
+        from .config import FETCH_PARAMS
+
+        _market_sync_service = MarketDataSyncService(
+            repository=store,
+            fetch_params=FETCH_PARAMS,
+            normalizer=normalize_ohlc,
+            source_unavailable_types=(SourceUnavailableError,),
+            source_busy_types=(SourceBusyError,),
+            logger=log,
+            now=_now,
+            monotonic=time.monotonic,
+            gap_cooldown=_gap_cooldown,
+            gap_cooldown_seconds=GAP_COOLDOWN_SEC,
+            busy_retry_seconds=BUSY_RETRY_SEC,
+        )
+    return _market_sync_service
 
 
 def accumulate_minute(asset: str, code: str, period: str, fetch_window,
                       ttl_seconds: float | None = None,
                       volume_metadata: dict | None = None,
                       page_limit: int | None = None):
-    """分钟线累计取数统一入口（正股/转债/指数共用，替代三份重复逻辑）。
-
-    参数:
-        fetch_window(beg, end): 取数函数，beg/end 为 YYYYMMDD（beg="0" 表示全量可得历史）。
-    行为:
-        1) 盘外且已完整沉淀到最近收盘 15:00 -> 直接读本地，不走网络；
-        2) 本地无数据 -> 按 FETCH_PARAMS.initial_bars 首拉；
-        3) 本地有数据 -> 对照"最后一根bar时间 vs 当前时间"算出缺口，只拉缺口所在日期窗口
-           （回看 overlap_bars 根，覆盖进行中的最后一根）；盘中即使无缺口也刷新最新bar；
-        4) 缺口超过 max_gap_bars -> 全量回补；
-        5) 抓取失败 -> 退回本地沉淀，无沉淀才抛错；
-        6) 缺口确认无法回补（源深度不足）-> 冷却 300s 内不再重试网络。
-    """
-    import time as _time
-
-    from . import store
-    from .config import FETCH_PARAMS
-
-    p = int(period)
-    seconds = FETCH_PARAMS.minute_ttl if ttl_seconds is None else ttl_seconds
-    gap_key = (asset, str(code), period)
-
-    def _run():
-        def _load_local():
-            if page_limit is None:
-                return store.load_minute(asset, code, period)
-            return store.load_minute_page(asset, code, period, limit=max(1, int(page_limit)))
-
-        local = _load_local()
-        now = _now()
-        last = None if local.empty else local["datetime"].max()
-        trading = store.is_trading_time(now.to_pydatetime())
-        if last is not None and not trading and last >= expected_last_bar(p, now):
-            return local
-        # 冷却期内且本地有数据：缺口已确认补不上，直接读本地（省 2s+ 网络）
-        if (last is not None and gap_key in _gap_cooldown
-                and _time.monotonic() - _gap_cooldown[gap_key] < GAP_COOLDOWN_SEC):
-            return local
-        if last is None:
-            beg = initial_beg_date(p, FETCH_PARAMS.initial_bars, now)
-        else:
-            missing = count_missing_bars(last, p, now, cap=FETCH_PARAMS.max_gap_bars)
-            if missing <= 0 and not trading:
-                return local
-            if missing > FETCH_PARAMS.max_gap_bars:
-                # 首屏分页模式只需要最近窗口，绝不因历史缺口退化为 beg=0 全量拉取。
-                # 完整历史补洞由独立后台维护任务负责，避免首屏请求物化/下载全历史。
-                beg = (initial_beg_date(
-                    p, max(FETCH_PARAMS.initial_bars, int(page_limit or 0) * 2), now)
-                    if page_limit is not None else "0")
-            else:
-                beg = (last - pd.Timedelta(minutes=p * FETCH_PARAMS.overlap_bars)).strftime("%Y%m%d")
-        end = now.strftime("%Y%m%d")
-        try:
-            df = normalize_ohlc(fetch_window(beg, end), "datetime")
-        except Exception as exc:
-            if not local.empty:
-                if isinstance(exc, SourceUnavailableError):
-                    # 数据源熔断/让位不是单个券的问题，已由 source_guard 统一告警；
-                    # 按券刷 WARNING 会淹没日志（实测 18 分钟 1177 条）
-                    log.info("%s %s %s分钟 数据源暂不可用，读本地沉淀 %d 根：%s",
-                             asset, code, period, len(local), exc)
-                else:
-                    log.warning("%s %s %s分钟 增量抓取失败（beg=%s），退回本地沉淀 %d 根，"
-                                "冷却 %.0fs 内不再重试：%s",
-                                asset, code, period, beg, len(local), GAP_COOLDOWN_SEC, exc)
-                # 异常回退同样进入冷却：否则每次 TTL 过期都重付整轮
-                # retry+多镜像的失败耗时（实测 2~4s/次，quad 热路径的元凶）
-                if isinstance(exc, SourceBusyError):
-                    # 让位不是失败：额度几秒后就会有，只做短退避，不能用 300s 把数据拖旧
-                    _gap_cooldown[gap_key] = _time.monotonic() - (GAP_COOLDOWN_SEC - BUSY_RETRY_SEC)
-                else:
-                    _gap_cooldown[gap_key] = _time.monotonic()
-                return local
-            raise
-        if df.empty:
-            return local
-        if last is not None and df["datetime"].min() > last + pd.Timedelta(minutes=p):
-            log.warning("%s %s %s分钟 缺口无法回补：本地最后 %s，数据源最早 %s（源历史深度不足），"
-                        "冷却 %.0fs 内读本地",
-                        asset, code, period, last, df["datetime"].min(), GAP_COOLDOWN_SEC)
-            _gap_cooldown[gap_key] = _time.monotonic()
-        else:
-            _gap_cooldown.pop(gap_key, None)   # 正常推进则清掉冷却
-        df = df.copy()
-        df["date"] = df["datetime"].dt.normalize()
-        store.merge_minute(asset, code, period, df, volume_metadata=volume_metadata)
-        return _load_local()
-
-    cache_key = f"{asset}_min_{code}_{period}" + (f"_page_{int(page_limit)}" if page_limit is not None else "")
-    return store.ttl(cache_key, seconds, _run)
+    """兼容入口：委托 Application MarketDataSyncService 执行累计取数。"""
+    return _get_market_sync_service().accumulate_minute(
+        asset, code, period, fetch_window, ttl_seconds, volume_metadata, page_limit
+    )
 
 
 def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFrame:
