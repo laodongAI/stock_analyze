@@ -12,7 +12,7 @@ import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
-import type { BacktestDataPreflight, BacktestRunStartResponse, StrategyAssetSummary, StrategyDependencyGraph, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionDiff, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
+import type { BacktestDataPreflight, BacktestJobRecord, BacktestRunStartResponse, StrategyAssetSummary, StrategyDependencyGraph, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionDiff, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
@@ -336,6 +336,53 @@ async function loadNodes(): Promise<void> {
 }
 
 
+async function loadRunReport(runId: string): Promise<void> {
+  const run = await fetchStrategyBacktestRun(runId);
+  try {
+    backtestRunEvents.value = await fetchStrategyBacktestRunEvents(runId);
+  } catch {
+    backtestRunEvents.value = [];
+  }
+  if (run.report_id) {
+    const report = await fetchStrategyBacktestReport(run.report_id);
+    backtestRunResult.value = {
+      status: report.status === "passed" ? "passed" : "blocked",
+      run, report, decisions: report.decisions ?? [], provenance: report.data_provenance,
+    };
+  } else {
+    backtestRunResult.value = { status: run.status === "failed" ? "failed" : "blocked", run };
+  }
+}
+
+async function pollBacktestJob(jobId: string): Promise<void> {
+  for (let attempt = 0; attempt < 900; attempt += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 2000));
+    try {
+      const job = await fetchStrategyBacktestJob(jobId);
+      backtestJob.value = job;
+      if (job.status === "queued" || job.status === "running") continue;
+      try {
+        backtestRunEvents.value = await fetchStrategyBacktestJobEvents(jobId);
+      } catch {
+        backtestRunEvents.value = [];
+      }
+      try {
+        await loadRunReport(job.run_id);
+      } catch {
+        backtestRunResult.value = null;
+      }
+      if (job.status === "succeeded") ElMessage.success("异步回测完成，服务端报告已保存");
+      else if (job.status === "blocked") ElMessage.warning("异步回测被数据或风险门禁阻断");
+      else ElMessage.error(job.error_message || "异步回测执行失败");
+      return;
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : "回测任务状态读取失败");
+      return;
+    }
+  }
+  ElMessage.warning("回测仍在运行，可使用运行 ID 重新读取任务状态");
+}
+
 async function loadPersistedBacktestRun(): Promise<void> {
   const runId = backtestLookupRunId.value.trim();
   if (!runId) {
@@ -344,27 +391,18 @@ async function loadPersistedBacktestRun(): Promise<void> {
   }
   backtestLookupLoading.value = true;
   try {
-    const run = await fetchStrategyBacktestRun(runId);
     try {
-      backtestRunEvents.value = await fetchStrategyBacktestRunEvents(runId);
+      const job = await fetchStrategyBacktestJob(runId);
+      backtestJob.value = job;
+      if (job.status === "queued" || job.status === "running") {
+        void pollBacktestJob(job.job_id);
+        ElMessage.info("已恢复异步回测任务状态，正在继续轮询");
+        return;
+      }
     } catch {
-      backtestRunEvents.value = [];
+      backtestJob.value = null;
     }
-    if (run.report_id) {
-      const report = await fetchStrategyBacktestReport(run.report_id);
-      backtestRunResult.value = {
-        status: report.status === "passed" ? "passed" : "blocked",
-        run,
-        report,
-        decisions: report.decisions ?? [],
-        provenance: report.data_provenance,
-      };
-    } else {
-      backtestRunResult.value = {
-        status: run.status === "failed" ? "failed" : "blocked",
-        run,
-      };
-    }
+    await loadRunReport(runId);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "回测记录读取失败");
   } finally {
@@ -392,11 +430,9 @@ async function startHistoricalBacktest(): Promise<void> {
   }
   backtestLoading.value = true;
   backtestRunResult.value = null;
+  backtestJob.value = null;
   try {
-    const result = await startStrategyBacktest({
-      ...(suiteSnapshot.value
-        ? { snapshot_id: suiteSnapshot.value.snapshot_id }
-        : { suite_id: selectedSuiteId.value, suite_version: selectedSuite!.latest_version }),
+    const request = {
       code: preflightCode.value.trim(),
       timeframe: preflightTimeframe.value,
       start,
@@ -408,19 +444,36 @@ async function startHistoricalBacktest(): Promise<void> {
       participation_rate: 0.05,
       slippage_bps: 5,
       fee_rate: 0.0005,
-    });
-    backtestRunResult.value = result;
-    backtestLookupRunId.value = result.run.run_id;
-    try {
-      backtestRunEvents.value = await fetchStrategyBacktestRunEvents(result.run.run_id);
-    } catch {
-      backtestRunEvents.value = [];
+    } as const;
+    if (suiteSnapshot.value) {
+      const job = await enqueueStrategyBacktest({
+        ...request,
+        snapshot_id: suiteSnapshot.value.snapshot_id,
+        idempotency_key: crypto.randomUUID(),
+      });
+      backtestJob.value = job;
+      backtestLookupRunId.value = job.run_id;
+      ElMessage.info("回测任务已持久化入队；Worker 将异步执行，可刷新页面后通过运行 ID 恢复");
+      void pollBacktestJob(job.job_id);
+    } else {
+      const result = await startStrategyBacktest({
+        ...request,
+        suite_id: selectedSuiteId.value,
+        suite_version: selectedSuite!.latest_version,
+      });
+      backtestRunResult.value = result;
+      backtestLookupRunId.value = result.run.run_id;
+      try {
+        backtestRunEvents.value = await fetchStrategyBacktestRunEvents(result.run.run_id);
+      } catch {
+        backtestRunEvents.value = [];
+      }
+      if (result.status === "passed") ElMessage.success("研究回测完成，服务端报告已保存");
+      else if (result.status === "blocked") ElMessage.warning("研究回测已被数据或风险门禁阻断");
+      else ElMessage.error("研究回测失败，运行记录已保存");
     }
-    if (result.status === "passed") ElMessage.success("历史回测完成，服务端报告已保存");
-    else if (result.status === "blocked") ElMessage.warning("回测已被数据或风险门禁阻断，运行记录已保存");
-    else ElMessage.error("回测上下文构建失败，失败运行记录已保存");
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "历史回测启动失败");
+    ElMessage.error(error instanceof Error ? error.message : "历史回测提交失败");
   } finally {
     backtestLoading.value = false;
   }
@@ -798,6 +851,19 @@ watch(selectedSuiteId, () => {
                 :disabled="(!suiteSnapshot && !selectedSuiteId) || !preflightResult?.ready"
                 @click="startHistoricalBacktest">{{ suiteSnapshot ? "启动已审批快照回测" : "启动研究回测" }}</el-button>
             </div>
+            <template v-if="backtestJob">
+              <el-alert
+                :title="`异步任务：${backtestJob.status === 'queued' ? '排队中' : backtestJob.status === 'running' ? '执行中' : backtestJob.status === 'succeeded' ? '已完成' : backtestJob.status === 'blocked' ? '已阻断' : '失败'} · 尝试 ${backtestJob.attempt_count}/${backtestJob.max_attempts}`"
+                :type="backtestJob.status === 'succeeded' ? 'success' : backtestJob.status === 'failed' || backtestJob.status === 'blocked' ? 'danger' : 'warning'"
+                :closable="false" />
+              <el-descriptions :column="2" border size="small">
+                <el-descriptions-item label="任务 ID">{{ backtestJob.job_id }}</el-descriptions-item>
+                <el-descriptions-item label="Worker">{{ backtestJob.lease_owner || "等待领取" }}</el-descriptions-item>
+                <el-descriptions-item label="租约到期">{{ backtestJob.lease_expires_at || "—" }}</el-descriptions-item>
+                <el-descriptions-item label="结束时间">{{ backtestJob.finished_at || "—" }}</el-descriptions-item>
+              </el-descriptions>
+              <el-alert v-if="backtestJob.error_message" :title="backtestJob.error_message" type="error" :closable="false" />
+            </template>
             <template v-if="backtestRunResult">
               <el-alert
                 :title="`运行状态：${backtestRunResult.run.status} · 结果：${backtestRunResult.status}`"
