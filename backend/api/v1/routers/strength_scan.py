@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
-from server.responses import err
+from api.responses import err
 from stock_analysis import strength_scan
 
 bp = APIRouter()
