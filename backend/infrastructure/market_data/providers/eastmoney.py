@@ -10,6 +10,7 @@ from typing import Callable
 import pandas as pd
 
 from infrastructure.observability.logging import get_logger
+from infrastructure.market_data.normalization import normalize_ohlc
 from infrastructure.market_data.source_guard import (
     EAST_HIS, EAST_LIST, NORMAL, SourceUnavailableError,
     after_request, before_request, block_source,
@@ -62,26 +63,49 @@ def _retry_after_seconds(response) -> float | None:
             return None
 
 
-def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0,
-                priority: str = NORMAL, source: str | None = None) -> dict:
-    """统一东财 HTTP 出口：请求调度、熔断、协议校验和同源镜像降级。"""
-    from infrastructure.scheduler.eastmoney import SCHEDULER
+def em_get_json(
+    path: str,
+    params: dict,
+    hosts=EM_HIS_HOSTS,
+    timeout: float = 15.0,
+    priority: str = NORMAL,
+    source: str | None = None,
+    *,
+    http_get_fn: Callable | None = None,
+    before_request_fn: Callable | None = None,
+    after_request_fn: Callable | None = None,
+    block_source_fn: Callable | None = None,
+    scheduler_instance=None,
+) -> dict:
+    """统一东财 HTTP 出口：请求调度、熔断、协议校验和同源镜像降级。
+
+    Optional callables preserve the legacy facade's dependency-injection seams;
+    the provider's normal path resolves the shared HTTP client and guard itself.
+    """
+    if http_get_fn is None:
+        from infrastructure.market_data.http_client import http_get as http_get_fn
+    before = before_request_fn or before_request
+    after = after_request_fn or after_request
+    block = block_source_fn or block_source
+    if scheduler_instance is None:
+        from infrastructure.scheduler.eastmoney import SCHEDULER
+        scheduler_instance = SCHEDULER
 
     source = source or _source_for_hosts(hosts)
     last = None
     for host in hosts:
-        before_request(source, priority)
+        before(source, priority)
         try:
-            with SCHEDULER.request(source, priority):
-                response = http_get(f"https://{host}{path}", params=params,
+            with scheduler_instance.request(source, priority):
+                response = http_get_fn(f"https://{host}{path}", params=params,
                                     headers=_EM_HEADERS, timeout=timeout)
             status = int(getattr(response, "status_code", 200))
             if status in (403, 418, 429):
                 retry_after = _retry_after_seconds(response)
                 error = EastmoneyResponseError(
                     f"东财返回HTTP {status}，停止同源镜像重试", status)
-                after_request(source, error)
-                block_source(source, retry_after or 90.0, str(error))
+                after(source, error)
+                block(source, retry_after or 90.0, str(error))
                 raise error
             if 400 <= status < 500:
                 error = EastmoneyResponseError(
@@ -118,11 +142,11 @@ def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15
         except EastmoneyResponseError:
             raise
         except Exception as exc:
-            after_request(source, exc)
+            after(source, exc)
             last = exc
             log.debug("东财 %s%s 网络请求失败，尝试下一个镜像：%s", host, path, exc)
             continue
-        after_request(source)
+        after(source)
         return payload
     if last is not None:
         raise last
