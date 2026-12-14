@@ -343,6 +343,17 @@ class V2NativeReviewCalculationService:
                     "truth": item.get("native_decision", {}).get("truth"),
                     "reasons": item.get("native_decision", {}).get("reasons"),
                     "strategy_bindings": item.get("native_decision", {}).get("strategy_bindings"),
+                    "market_bar": {
+                        "ohlcv": (item.get("market_bar") or {}).get("ohlcv"),
+                        "source": (item.get("market_bar") or {}).get("source"),
+                        "source_revision": (item.get("market_bar") or {}).get("source_revision"),
+                        "price_basis": (item.get("market_bar") or {}).get("price_basis"),
+                        "complete": (item.get("market_bar") or {}).get("complete"),
+                        "indicator_implementation": (item.get("market_bar") or {}).get("indicator_implementation"),
+                        "indicator_snapshot_hash": _hash(
+                            (item.get("market_bar") or {}).get("indicator_snapshot", {})
+                        ),
+                    },
                 }
                 for item in context.decisions
             ],
