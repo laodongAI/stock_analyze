@@ -745,3 +745,74 @@ def test_reconciliation_detects_missing_immutable_fill_event(tmp_path):
     audit = repo.reconcile_account(account["account_id"])
     assert audit["balanced"] is False
     assert f"FILL_EVENT_COUNT_MISMATCH:{fill['fill_id']}" in audit["differences"]
+
+
+@pytest.mark.parametrize("corruption,expected_code", [
+    ("invalid_json", "LEDGER_EVENT_PAYLOAD_INVALID"),
+    ("opening_amount", "ACCOUNT_OPEN_EVENT_PAYLOAD_MISMATCH"),
+    ("fill_payload", "FILL_EVENT_PAYLOAD_MISMATCH"),
+    ("order_payload", "ORDER_SUBMITTED_EVENT_PAYLOAD_MISMATCH"),
+])
+def test_reconciliation_detects_ledger_event_payload_corruption(
+    tmp_path, corruption, expected_code,
+):
+    database = str(tmp_path / f"ledger-payload-{corruption}.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("payload-audit", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="audit-run", snapshot_id="audit-snapshot",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="audit-order", signal_timestamp=_time(0), strategy_version="buy@v1",
+    )
+    fill = repo.record_fill(
+        order_id=order["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=0, idempotency_key="audit-fill",
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER paper_ledger_no_update")
+        if corruption == "invalid_json":
+            db.execute(
+                "UPDATE paper_ledger_events SET payload_json='not-json' WHERE event_type='FILL_RECORDED'"
+            )
+        elif corruption == "opening_amount":
+            db.execute(
+                "UPDATE paper_ledger_events SET amount=9999 WHERE event_type='ACCOUNT_OPENED'"
+            )
+        elif corruption == "fill_payload":
+            db.execute(
+                "UPDATE paper_ledger_events SET payload_json=? WHERE event_type='FILL_RECORDED'",
+                ('{"fill_id":"wrong","order_id":"wrong"}',),
+            )
+        else:
+            db.execute(
+                "UPDATE paper_ledger_events SET payload_json=? WHERE event_type='ORDER_SUBMITTED'",
+                ('{"order_id":"wrong"}',),
+            )
+    audit = repo.reconcile_account(account["account_id"])
+    assert audit["balanced"] is False
+    assert any(code in item for item in audit["differences"])
+
+
+def test_reconciliation_detects_negative_fee_in_event_amount(tmp_path):
+    database = str(tmp_path / "ledger-event-amount.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("amount-audit", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="audit-run", snapshot_id="audit-snapshot",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="audit-order-amount", signal_timestamp=_time(0),
+        strategy_version="buy@v1",
+    )
+    fill = repo.record_fill(
+        order_id=order["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=0, idempotency_key="audit-fill-amount",
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER paper_ledger_no_update")
+        db.execute(
+            "UPDATE paper_ledger_events SET amount=1 WHERE event_type='FILL_RECORDED' AND reference_id=?",
+            (fill["fill_id"],),
+        )
+    audit = repo.reconcile_account(account["account_id"])
+    assert audit["balanced"] is False
+    assert f"FILL_EVENT_PAYLOAD_MISMATCH:{fill['fill_id']}" in audit["differences"]
