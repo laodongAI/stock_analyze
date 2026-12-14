@@ -11,7 +11,7 @@ The repository is in the middle of a source-root migration:
 - `backend/strategy_v2/` already has domain/application/infrastructure/API subpackages. It is a migration source, not a permanent parallel architecture root; its code will be absorbed into the matching top-level layers while preserving public contracts.
 - Root `main_fastapi.py` and `main.py` remain thin launchers/CLI entrypoints. Runtime state (`data_cache/`, `logs/`, `results/`) remains at repository root.
 
-The immediate target is to establish `backend/app` as the only process composition layer and `backend/api` as the only transport layer. Compatibility imports may temporarily remain, but must contain no business logic and must have an explicit removal condition.
+The application-composition extraction has started: `backend/app/` now owns the ASGI factory, middleware registration, router registration, filesystem settings and lifespan adapter. `backend/server/app.py` is a compatibility re-export, and `backend/server/state.py` remains the temporary service-supervisor boundary. `backend/api/` has not yet been extracted. This first P1 slice is committed but is **not verified** because GitHub Actions jobs are still failing before runner allocation (`runner_id=0`, no steps). Do not remove the compatibility package or claim lifecycle parity until a real test run passes.
 
 ## Development rules
 
