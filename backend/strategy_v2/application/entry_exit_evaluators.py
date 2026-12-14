@@ -7,6 +7,7 @@ but are not declared behaviorally equivalent until parity reports prove it.
 from __future__ import annotations
 
 import math
+from datetime import datetime
 from typing import Any, Mapping
 
 
@@ -42,6 +43,16 @@ def _quality(features: Mapping[str, Any]) -> None:
         raise EvaluationInputError("completed_bar_proof_missing")
     if meta.get("fresh") is not True or meta.get("validity") != "valid" or meta.get("warmup_complete") is not True:
         raise EvaluationInputError("feature_quality_blocked")
+    for key in ("source", "source_revision", "price_basis", "timeframe", "bar_timestamp", "as_of"):
+        if not isinstance(meta.get(key), str) or not meta[key]:
+            raise EvaluationInputError(f"feature_provenance_missing:{key}")
+    try:
+        bar_stamp = datetime.fromisoformat(meta["bar_timestamp"].replace("Z", "+00:00"))
+        as_of_stamp = datetime.fromisoformat(meta["as_of"].replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise EvaluationInputError("feature_timestamp_invalid") from exc
+    if bar_stamp.tzinfo is None or as_of_stamp.tzinfo is None or bar_stamp > as_of_stamp:
+        raise EvaluationInputError("feature_point_in_time_invalid")
     validity = meta.get("feature_validity")
     if not isinstance(validity, Mapping):
         raise EvaluationInputError("feature_validity_missing")
