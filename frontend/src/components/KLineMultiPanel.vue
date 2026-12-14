@@ -30,6 +30,8 @@ const MARK_STYLE: Record<string, { color: string; symbol: string; position: stri
   missed_buy_blocked: { color: "#e67e22", symbol: "diamond", position: "bottom" },
   missed_buy_uncovered: { color: "#d4a017", symbol: "diamond", position: "bottom" },
   missed_sell_peak: { color: "#8e44ad", symbol: "circle", position: "top" },
+  mfe_peak: { color: "#16a085", symbol: "pin", position: "top" },
+  mae_trough: { color: "#c0392b", symbol: "pin", position: "bottom" },
 };
 
 function render() {
