@@ -336,3 +336,37 @@ Backend and frontend jobs both completed before any step ran: `runner_id=0`, emp
 - **Step 5 — decision boundary only:** multi-asset snapshots can be passed to the pure native decision pipeline. They are not yet wired into `BacktestRunService`, the live paper monitor, or the order/fill/ledger state machine. No production paper orders are enabled by this work.
 - The new read-only `GET /api/v2/strategy/migrations/v1-audit` reports the V1 source inventory. It deliberately returns overall migration acceptance false while typed strategy versions, arbitrary fusion configurations and combination-selection history remain outside the preset importer. The importer now includes all saved versions in `strategy_set_store`, not only the six built-in v1 presets.
 - Latest source commit checked: `48036a7e6f9cd2add1a879b3acbbff349c18d6d2` was followed by additional source commits including selection and API changes; no push workflow run was returned for the latest head during this check. No pytest/typecheck/build execution evidence is available. Status remains **SOURCE_COMMITTED / TEST_NOT_RUN / NOT_PRODUCTION_INTEGRATED**.
+
+
+## Migration-first delivery freeze — 2026-12-14
+
+The next delivery gate is **V1 strategy migration completion**. New feature work (including further market-feature expansion, backtest/paper runtime integration and UI enhancement) is paused until this gate passes.
+
+### V1 source families that must be migrated or explicitly classified
+
+1. `rs_strategy_version`: every immutable StrategySet version, not only six built-in presets.
+2. `fusion_strategy_version`: every user-authored fusion strategy version, preserving config, execution parameters and exact source digest.
+3. `paper_strategy_presets.PRESETS`: all built-in fusion research presets, including presets not yet materialized in the database.
+4. `strategy_lab.STRATEGIES`: every static research strategy, preserving trade/event kind, timeframe, builder identity, parameters, evidence and execution semantics.
+5. `strategy_set_rules`, `paper_intraday_rules`, `strategy_sell_policy`, `strategy_fusion`, `paper_strategy_runtime`, `strategy_set_engine`, and `strategy_set_backtest`: executable rule engines must be mapped rule-by-rule to V2 contracts/evaluators, not merely copied as metadata.
+6. `selection_snapshot`, `rs_event/rs_trade/rs_fill/rs_iteration`, and combination-selection history: preserve source run IDs, strategy/version references, snapshots and historical evidence where they belong to a migrated strategy.
+
+### Audit correction
+
+- `stock_analysis.strategy_repository` is the legacy typed-domain repository used by the V2 domain model; it is **not** a V1 source repository. The prior audit incorrectly counted it as V1 inventory.
+- `stock_analysis.store.fusion_strategy_version` is a distinct V1 immutable strategy source and must be imported independently.
+- `strategy_lab.STRATEGIES` is a static V1 research catalog and is not represented by either the StrategySet version store or the fusion version table.
+- The corrected read-only audit now enumerates these source families and the relevant legacy history tables. It still returns migration acceptance false by design.
+- Native contract validation now accepts any positive exact V1 source version, fixing a blocker for saved StrategySet versions above v1.
+
+### Migration completion criteria (hard gate)
+
+- Every source family has an exhaustive count and stable source identity/version/digest.
+- Every V1 strategy version maps to V2-native immutable assets and a four-part suite where semantically applicable; event-only or legacy-engine strategies receive an explicit non-trading/research representation rather than fabricated trading behavior.
+- Every rule and parameter has a source path, target contract/evaluator path, and one of `exact`, `different`, or `unsupported`, with rationale.
+- Every historical combination, run, selection snapshot and execution record retains its original source reference and can be traced to the imported V2 source version.
+- Re-import is idempotent; source or target hash conflicts stop migration instead of overwriting.
+- V1/V2 golden vectors and same-input parity explain all differences. Unsupported behavior remains blocked from execution.
+- A final migration reconciliation report proves source count = imported count + explicitly excluded count, with zero unexplained records.
+
+**Until all criteria pass, do not mark V1 migration complete, do not retire V1 paths, and do not start subsequent feature development.**
