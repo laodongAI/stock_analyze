@@ -95,7 +95,7 @@ def test_builder_creates_asof_context_and_provenance(tmp_path):
         Bar(end, 100, 102, 99, 101, 1200, True),
     ]
     builder = V1BacktestContextBuilder(
-        str(path),
+        str(path), index_code="399001",
         risk_state_resolver=lambda code, stamp, features: {
             "estimated_loss_pct": 1.0, "single_bond_position_pct": 0.0,
             "total_position_pct": 0.0, "portfolio_drawdown_pct": 0.0,
@@ -115,7 +115,7 @@ def test_builder_creates_asof_context_and_provenance(tmp_path):
     assert built.provenance["stock_code"] == "000001"
     assert built.provenance["read_only"] is True
     assert built.provenance["point_in_time"] is True
-    assert built.provenance["index_code"] == "399006"
+    assert built.provenance["index_code"] == "399001"
     assert built.provenance["index_source_revision_count"] == 1
     assert built.provenance["index_source_revisions"] == ["index-rev"]
     assert built.provenance["index_bar_timestamps"] == [start.isoformat()]
