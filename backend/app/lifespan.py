@@ -13,7 +13,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     worker implementations will be extracted in a later phase after lifecycle
     and failure-rollback behavior has dedicated parity coverage.
     """
-    from server.state import start_background_services, stop_background_services
+    from app.worker_supervisor import start_background_services, stop_background_services
 
     start_background_services()
     try:
