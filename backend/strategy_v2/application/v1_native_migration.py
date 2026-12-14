@@ -181,13 +181,19 @@ def import_v1_presets_native(
                 "source_exact_snapshot": preset.to_definition(),
             }
             existing = None
-            for asset in strategies.list_assets(limit=500):
-                latest = int(asset.get("latest_version") or 0)
-                if latest:
-                    candidate = strategies.get_version(asset["asset_id"], latest)
-                    if candidate["metadata"].get("migration_key") == migration_key:
-                        existing = candidate
-                        break
+            offset = 0
+            while existing is None:
+                page = strategies.list_assets(limit=500, offset=offset)
+                for asset in page:
+                    latest = int(asset.get("latest_version") or 0)
+                    if latest:
+                        candidate = strategies.get_version(asset["asset_id"], latest)
+                        if candidate["metadata"].get("migration_key") == migration_key:
+                            existing = candidate
+                            break
+                if len(page) < 500:
+                    break
+                offset += 500
             if existing:
                 if existing["expression"] != expression or existing["metadata"] != metadata:
                     raise ValueError(f"native migration source conflict: {migration_key}")
