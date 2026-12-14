@@ -241,7 +241,10 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
     frame["code"] = frame["code"].astype(str).str.strip()
     for field in ("price", "amount", "premium", "chg_pct", "stock_chg"):
         frame[field] = pd.to_numeric(frame[field], errors="coerce")
-    frame = frame.sort_values("amount", ascending=False).head(60)
+    # The combination selection pipeline needs the complete active-bond candidate
+    # universe (normally 300+ bonds), not a liquidity-ranked top-60 prefilter.
+    # Keep a defensive ceiling for corrupt/oversized upstream snapshots.
+    frame = frame.sort_values("amount", ascending=False).head(1000)
     codes = frame["code"].tolist()
     profiles = {}
     try:
@@ -496,8 +499,8 @@ def rank_watchlist_candidates(spot, limit: int = 30) -> dict:
     selected = ranked[:10]
     return {
         "selected": [item["code"] for item in selected],
-        "candidates": ranked[:max(10, min(int(limit), 100))],
-        "excluded": excluded[:100],
+        "candidates": ranked[:max(10, min(int(limit), 1000))],
+        "excluded": excluded[:1000],
         "candidate_count": len(ranked),
         "excluded_count": len(excluded),
         "as_of": datetime.now(timezone.utc).isoformat(),
