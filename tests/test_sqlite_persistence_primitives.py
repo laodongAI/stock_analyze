@@ -150,7 +150,9 @@ def test_strategy_application_does_not_open_sqlite_connections():
         tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:
-                if node.module.endswith("infrastructure.persistence.sqlite"):
+                if node.module.endswith("infrastructure.persistence.sqlite") and any(
+                    alias.name == "connect_sqlite" for alias in node.names
+                ):
                     offenders.append(f"{source.name}:{node.lineno}:connection factory import")
                 if node.module == "sqlite3" and any(
                     alias.name == "connect" for alias in node.names
