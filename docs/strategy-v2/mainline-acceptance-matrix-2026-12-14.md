@@ -356,4 +356,6 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Added `timeframe` to every reconstructed closed FIFO trade lot; the native review builder now rejects closed lots whose timeframe differs from the decision evidence timeframe.
 - Native review validates MFE/MAE values are finite numeric values, validates `excursion_bar_count` against the run-scoped market-bar count, and requires per-trade excursion coverage to agree with run-level market coverage. A trade cannot claim excursion metrics without corresponding bars.
 - Added tests for timeframe drift, NaN excursion values, coverage-claim drift, and run/snapshot/timeframe persistence in FIFO output. These are test definitions only and remain TEST_DEFINED_NOT_RUN.
-- Latest implementation commit: `2d6641a476455710df7267c08a90b87bd3cf8e23`.
+- Latest implementation commit: `09c2f30e84cbc8eef3b81b3bbbf2ab0f9e6d1f05`.
+
+- Further M-07 checks reconcile `summary.closed_trade_lots`, `summary.open_lots`, `summary.closed_quantity`, and `summary.open_quantity` against the actual FIFO closed/open lots; trade quantities must be positive integers. Per-trade MFE/MAE values must be finite and excursion bar counts cannot exceed run coverage. M-03 fill/cancel process race is now parameterized for five independent eight-worker rounds. Latest implementation commit: `09c2f30e84cbc8eef3b81b3bbbf2ab0f9e6d1f05`. Tests remain TEST_DEFINED_NOT_RUN.
