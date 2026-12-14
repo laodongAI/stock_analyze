@@ -43,7 +43,7 @@ def evaluate_risk_policy(
     )
     blockers: list[dict[str, Any]] = []
     evidence: dict[str, Any] = {}
-    force_exit = state.get("stop_triggered") is True
+    force_exit = has_position and state.get("stop_triggered") is True
     for observed_key, limit_key in checks:
         limit = limits.get(limit_key)
         if limit is None:
@@ -63,7 +63,7 @@ def evaluate_risk_policy(
         if breached:
             blockers.append({"field": observed_key, "observed": float(observed),
                              "limit": float(limit), "reason": "limit_exceeded"})
-            if observed_key == "estimated_loss_pct":
+            if observed_key == "estimated_loss_pct" and has_position:
                 force_exit = True
     daily_limit = limits.get("max_daily_loss_pct")
     if daily_limit is not None:
