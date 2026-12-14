@@ -29,3 +29,10 @@ def test_strategy_v2_legacy_router_import_reexports_canonical_api_router():
     canonical = import_module("api.v1.routers.strategy_v2")
     compatibility = import_module("backend.strategy_v2.api.router")
     assert compatibility.bp is canonical.bp
+
+
+
+def test_legacy_response_helper_reexports_canonical_api_response():
+    canonical = import_module("api.responses")
+    compatibility = import_module("server.responses")
+    assert compatibility.err is canonical.err
