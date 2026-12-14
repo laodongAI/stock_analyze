@@ -519,3 +519,133 @@ def test_multiprocess_fill_expire_race_keeps_one_terminal_outcome_and_balanced_l
         report = audit_run(db, "race-run")
     assert report["ready"] is True, report["blockers"]
 
+class _CrashAfterSqliteOperation:
+    def __init__(self, connection, *, action, stage):
+        self.connection = connection
+        self.action = action
+        self.stage = stage
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return self.connection.__exit__(exc_type, exc, traceback)
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+    def execute(self, sql, parameters=()):
+        result = self.connection.execute(sql, parameters)
+        normalized = " ".join(str(sql).lower().split())
+        terminal = "cancelled" if self.action == "cancel" else "expired"
+        if self.stage == "after_terminal_update" and (
+            f"set status='{terminal}'" in normalized
+        ):
+            import os
+            os._exit(81)
+        if self.stage == "after_terminal_event" and (
+            "insert into strategy_run_ledger_event" in normalized
+            and ("order_cancelled" in normalized or "order_expired" in normalized)
+        ):
+            import os
+            os._exit(82)
+        return result
+
+    def commit(self):
+        self.connection.commit()
+        if self.stage == "after_commit":
+            import os
+            os._exit(83)
+
+
+def _terminal_transition_crash_worker(db_path, action, stage):
+    import sqlite3
+    from datetime import datetime
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+    from stock_analysis import store as child_store
+    from stock_analysis import strategy_run_execution as child_execution
+
+    def connect():
+        connection = sqlite3.connect(db_path, timeout=10, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=10000")
+        return _CrashAfterSqliteOperation(connection, action=action, stage=stage)
+
+    child_store.connect = connect
+    if action == "expire":
+        compiled = SimpleNamespace(
+            strategy_set=SimpleNamespace(account=SimpleNamespace(order_valid_minutes=10))
+        )
+        child_execution._compiled = lambda _run: ({"state": "prepared"}, compiled)
+        child_execution._risk_policy = lambda *_args: {}
+        child_execution.process_pending_orders(
+            "crash-run",
+            now=datetime(2026, 12, 9, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai")),
+        )
+    else:
+        child_execution.cancel_order("crash-run", "crash-order", "crash-test")
+
+
+@pytest.mark.parametrize("action", ["cancel", "expire"])
+@pytest.mark.parametrize("stage", [
+    "after_terminal_update", "after_terminal_event", "after_commit",
+])
+def test_cancel_expire_process_crash_recovery_matrix(tmp_path, monkeypatch, action, stage):
+    db_path = str(tmp_path / f"{action}-{stage}.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "_local", threading.local())
+    strategy_run_ledger.ensure_schema()
+    strategy_run_ledger.initialize_account("crash-run", 100000, 8)
+    with store.connect() as db:
+        db.execute(
+            "UPDATE strategy_run_ledger_account SET available_cash=90000,frozen_cash=10000 "
+            "WHERE run_id='crash-run'"
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('crash-run','crash-order','110001','BUY','pending',100,0,
+                      '2026-12-08T10:00:00+08:00','t0',
+                      '{"reserved_cash":10000,"target_notional":10000}')"""
+        )
+        db.commit()
+
+    process = multiprocessing.get_context("spawn").Process(
+        target=_terminal_transition_crash_worker,
+        args=(db_path, action, stage),
+    )
+    process.start()
+    process.join(30)
+    assert not process.is_alive(), "cancel/expire crash worker timed out"
+    expected_exit = 83 if stage == "after_commit" else 81 if stage == "after_terminal_update" else 82
+    assert process.exitcode == expected_exit
+
+    with sqlite3.connect(db_path) as db:
+        status, payload = db.execute(
+            "SELECT status,payload_json FROM strategy_run_ledger_order "
+            "WHERE run_id='crash-run' AND order_id='crash-order'"
+        ).fetchone()
+        events = db.execute(
+            "SELECT event_type FROM strategy_run_ledger_event WHERE run_id='crash-run'"
+        ).fetchall()
+        account = db.execute(
+            "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account "
+            "WHERE run_id='crash-run'"
+        ).fetchone()
+    if stage == "after_commit":
+        assert status == ("cancelled" if action == "cancel" else "expired")
+        assert [row[0] for row in events] == [
+            "ORDER_CANCELLED" if action == "cancel" else "ORDER_EXPIRED"
+        ]
+        assert account == (100000.0, 0.0)
+        assert json.loads(payload)["released_cash"] == 10000.0
+    else:
+        assert status == "pending"
+        assert events == []
+        assert account == (90000.0, 10000.0)
+        assert "released_cash" not in json.loads(payload)
+    with store.connect() as db:
+        report = audit_run(db, "crash-run")
+    assert report["ready"] is True, report["blockers"]
+
