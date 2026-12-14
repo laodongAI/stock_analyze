@@ -114,10 +114,7 @@ are injected as callbacks; the domain policy has no SQLite or FastAPI dependency
 `stock_analysis.data` retains compatibility wrappers and supplies the existing
 store-backed trading-calendar callbacks. This preserves the current cache,
 gap-cooldown and fetch orchestration behavior while establishing a domain-owned
-policy boundary. The remaining `accumulate_minute` workflow still belongs to
-the legacy orchestration module until repository ports and transaction ownership
-are finalized in P2-3; it must not be moved into Application while it still
-imports the concrete store adapter.
+policy boundary. At this extraction stage `accumulate_minute` still belonged to the legacy module. It was subsequently moved to Application after the V1 minute-bar adapter and repository port were established.
 
 ## Application-owned minute-bar synchronization
 
@@ -131,13 +128,9 @@ The use case retains the existing semantics: TTL caching, page-limited reads,
 off-hours complete-snapshot short-circuit, gap counting, overlap fetch windows,
 large-gap handling, source-busy short retry, source-unavailable local fallback,
 gap cooldown, volume provenance propagation, and merge/readback behavior.
-The store module is injected structurally and the Application service contains no
-SQLite, Redis, FastAPI, or provider-specific imports.
+The Application service contains no SQLite, Redis, FastAPI, or provider-specific imports. The later `V1MinuteBarRepositoryAdapter` replaced the transitional structural injection of the whole Store module.
 
-This is an intermediate boundary: the concrete store module still supplies the
-Repository Protocol. P2-3 will replace that transitional binding with a named
-Infrastructure repository adapter and complete the split of the remaining
-`stock_analysis.store` persistence/cache responsibilities.
+This was an intermediate boundary. P2-3 subsequently introduced the named Infrastructure adapter, leaving the Store module as a compatibility facade.
 
 ## Stock-minute provider orchestration extraction
 
