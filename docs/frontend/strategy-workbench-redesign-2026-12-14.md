@@ -209,3 +209,16 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 ### CI runner check after FIFO mismatch UI changes
 - Run #3218 (`49244187851`) for `7dd64bb85025d7e0327a2a6e80141dc5eaeb460d`: backend and frontend jobs both failed before execution (`runner_id=0`, empty runner name, zero steps).
 - No typecheck/build or pytest was executed. The review and mismatch UI remains TEST_NOT_RUN.
+
+
+### V2 run-scoped K-line replay — implemented, acceptance pending
+- Added `GET /api/v2/strategy/backtests/runs/{run_id}/replay-kline?code=&start_at=&end_at=`. It reads the exact run's persisted decision-evidence records and formal backtest report; requires completed/blocked run, matching report/run/snapshot, complete market-bar manifest and valid closed OHLCV bars. It never falls back to current/live market data.
+- The API returns the persisted OHLCV sequence, timeframe, exact run/snapshot provenance, FIFO entry/exit markers and MFE/MAE extrema markers. MA5/10/20, MACD, KDJ and RSI are calculated from the returned run-scoped close-bar sequence, not from a second live data request.
+- Added a replay endpoint test file covering persisted-bar provenance, OHLC ordering, trade and MFE/MAE markers, indicator array lengths, incomplete manifest fail-closed behavior, invalid symbol and invalid time range. Tests are committed but not run.
+- The native review FIFO trade table now opens a new chart tab with the exact run ID, symbol and trade holding interval. DetailView routes this to the V2 replay endpoint; the chart identifies it as V2 persisted evidence and shows timeframe/run identity. KLineMultiPanel renders dedicated MFE peak and MAE trough markers.
+- Commits: replay API `6c0ab212fbdf9ede6bd7026b349a79ca5956fff7`; API validation/fill count `509b469b9b8c37325e06c994e3a8f8b72a2e7059`; endpoint tests `c7186e47d959da8a28f61709452908771d64a918`; DetailView API integration `7d444a0a92e13b2c8d31001bd84558d1900026d0`; FIFO row link `82736dc57bb16615bf9264c3e58befe9b37e696f`; MFE/MAE marker styles `9204de20027211c8c5d4d865d4f540887b51567c`; chart identity/provenance `319fd5462ab8026d4536841bb40523986984f3ad`; replay range watcher `f329871c4e36484e453bee2af6e335c2b3d964dd`; finite-number import `e326891472759dae031a8f30335e692468232259`.
+- Source inspection found and fixed a missing `math` import used by the new finite-OHLCV validator before stopping. Acceptance remains TEST_NOT_RUN; no real V2 run replay has yet been exercised in browser.
+
+### CI runner allocation remains a hard blocker
+- Run #3230 (`49245178551`) for `e326891472759dae031a8f30335e692468232259` again failed before execution. Backend and frontend jobs both report `runner_id=0`, empty runner name and zero steps.
+- This is runner allocation/provisioning failure, not a failing test suite. No pytest, typecheck or build ran.
