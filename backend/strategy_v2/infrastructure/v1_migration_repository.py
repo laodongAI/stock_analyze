@@ -1,0 +1,285 @@
+"""SQLite persistence adapters for V1-to-V2 migration evidence.
+
+These repositories own schema creation, immutable archive writes and migration
+manifest persistence. Application migration workflows depend on these adapters
+through explicit repository interfaces; this module does not import application
+services.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from contextlib import closing
+from typing import Any, Mapping
+
+from infrastructure.persistence.sqlite import connect_sqlite
+from backend.strategy_v2.infrastructure.strategy_repository import canonical_json
+
+class V1FusionMigrationError(RuntimeError):
+    pass
+
+class HistoricalMigrationError(RuntimeError):
+    pass
+
+class StrategyLabMigrationError(RuntimeError):
+    pass
+
+
+class V1FusionMigrationError(RuntimeError):
+    pass
+
+
+class MigrationManifest:
+    """Append/update status ledger stored in the V2 strategy database."""
+
+    def __init__(self, database_path: str):
+        self.database_path = database_path
+        with closing(connect_sqlite(database_path, row_factory=None)) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS v1_migration_manifest(
+                source_family TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                source_version INTEGER NOT NULL CHECK(source_version>0),
+                source_digest TEXT NOT NULL,
+                target_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                detail_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(source_family,source_id,source_version)
+            )""")
+            db.commit()
+
+    def get(self, family: str, source_id: str, version: int) -> dict[str, Any] | None:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+            row = db.execute("""SELECT source_digest,target_json,status,detail_json
+                FROM v1_migration_manifest
+                WHERE source_family=? AND source_id=? AND source_version=?""",
+                (family, source_id, version)).fetchone()
+        if row is None:
+            return None
+        return {"source_digest": row[0], "targets": json.loads(row[1]),
+                "status": row[2], "detail": json.loads(row[3])}
+
+    def put(self, family: str, source_id: str, version: int, digest: str,
+            targets: Mapping[str, Any], status: str, detail: Mapping[str, Any]) -> None:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("""SELECT source_digest,target_json FROM v1_migration_manifest
+                WHERE source_family=? AND source_id=? AND source_version=?""",
+                (family, source_id, version)).fetchone()
+            if current and current[0] != digest:
+                raise V1FusionMigrationError(
+                    f"source digest changed for {family}:{source_id}@v{version}; "
+                    "immutable migration mapping requires manual reconciliation"
+                )
+            db.execute("""INSERT INTO v1_migration_manifest
+                (source_family,source_id,source_version,source_digest,target_json,status,detail_json)
+                VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(source_family,source_id,source_version) DO UPDATE SET
+                  target_json=excluded.target_json,status=excluded.status,
+                  detail_json=excluded.detail_json,updated_at=CURRENT_TIMESTAMP""",
+                (family, source_id, version, digest,
+                 json.dumps(dict(targets), ensure_ascii=False, sort_keys=True),
+                 status, json.dumps(dict(detail), ensure_ascii=False, sort_keys=True)))
+            db.commit()
+
+
+class HistoricalMigrationError(RuntimeError):
+    pass
+
+
+class HistoricalArchiveRepository:
+    """Append-only raw history archive plus explicit version and ledger edges."""
+
+    def __init__(self, database_path: str):
+        self.database_path = database_path
+        with closing(connect_sqlite(database_path, row_factory=None)) as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS v1_history_records(
+                    source_table TEXT NOT NULL,
+                    source_key TEXT NOT NULL,
+                    source_digest TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY(source_table,source_key)
+                );
+                CREATE TABLE IF NOT EXISTS v1_history_links(
+                    source_table TEXT NOT NULL,
+                    source_key TEXT NOT NULL,
+                    link_role TEXT NOT NULL,
+                    source_strategy_id TEXT,
+                    source_version INTEGER,
+                    source_family TEXT,
+                    source_digest TEXT,
+                    target_suite_id TEXT,
+                    target_suite_version INTEGER,
+                    target_assets_json TEXT NOT NULL DEFAULT '{}',
+                    status TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY(source_table,source_key,link_role)
+                );
+                CREATE TABLE IF NOT EXISTS v1_history_edges(
+                    source_table TEXT NOT NULL,
+                    source_key TEXT NOT NULL,
+                    target_table TEXT NOT NULL,
+                    target_key TEXT NOT NULL,
+                    relation_type TEXT NOT NULL,
+                    PRIMARY KEY(source_table,source_key,target_table,target_key,relation_type)
+                );
+                CREATE TRIGGER IF NOT EXISTS v1_history_records_no_update
+                    BEFORE UPDATE ON v1_history_records
+                    BEGIN SELECT RAISE(ABORT,'V1 history archive is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS v1_history_records_no_delete
+                    BEFORE DELETE ON v1_history_records
+                    BEGIN SELECT RAISE(ABORT,'V1 history archive is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS v1_history_links_no_update
+                    BEFORE UPDATE ON v1_history_links
+                    BEGIN SELECT RAISE(ABORT,'V1 history links are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS v1_history_links_no_delete
+                    BEFORE DELETE ON v1_history_links
+                    BEGIN SELECT RAISE(ABORT,'V1 history links are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS v1_history_edges_no_update
+                    BEFORE UPDATE ON v1_history_edges
+                    BEGIN SELECT RAISE(ABORT,'V1 history edges are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS v1_history_edges_no_delete
+                    BEFORE DELETE ON v1_history_edges
+                    BEGIN SELECT RAISE(ABORT,'V1 history edges are immutable'); END;
+            """)
+            columns = {str(row[1]) for row in db.execute("PRAGMA table_info(v1_history_links)")}
+            if "source_family" not in columns:
+                db.execute("ALTER TABLE v1_history_links ADD COLUMN source_family TEXT")
+            if "source_digest" not in columns:
+                db.execute("ALTER TABLE v1_history_links ADD COLUMN source_digest TEXT")
+            db.commit()
+
+    def put_record(self, table: str, key: str, payload: dict[str, Any], digest: str) -> None:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute(
+                "SELECT source_digest,payload_json FROM v1_history_records WHERE source_table=? AND source_key=?",
+                (table, key),
+            ).fetchone()
+            payload_json = canonical_json(payload)
+            if current and (current[0] != digest or current[1] != payload_json):
+                raise HistoricalMigrationError(f"immutable history conflict: {table}:{key}")
+            if current is None:
+                db.execute(
+                    "INSERT INTO v1_history_records(source_table,source_key,source_digest,payload_json) VALUES(?,?,?,?)",
+                    (table, key, digest, payload_json),
+                )
+            db.commit()
+
+    def put_link(self, table: str, key: str, role: str, strategy_id: str | None,
+                 version: int | None, targets: dict[str, Any] | None,
+                 status: str, reason: str = "", source_family: str | None = None,
+                 source_digest: str | None = None) -> None:
+        targets = targets or {}
+        values = (
+            table, key, role, strategy_id, version, source_family, source_digest,
+            targets.get("suite_id"), targets.get("suite_version"),
+            canonical_json(targets.get("assets", {})), status, reason,
+        )
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("""SELECT source_strategy_id,source_version,source_family,source_digest,
+                target_suite_id,target_suite_version,target_assets_json,status,reason
+                FROM v1_history_links WHERE source_table=? AND source_key=? AND link_role=?""",
+                (table, key, role)).fetchone()
+            expected = values[3:]
+            if current and tuple(current) != expected:
+                raise HistoricalMigrationError(f"immutable history link conflict: {table}:{key}:{role}")
+            if current is None:
+                db.execute("""INSERT INTO v1_history_links(
+                    source_table,source_key,link_role,source_strategy_id,source_version,
+                    source_family,source_digest,target_suite_id,target_suite_version,
+                    target_assets_json,status,reason
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", values)
+            db.commit()
+
+    def put_edge(self, source_table: str, source_key: str, target_table: str,
+                 target_key: str, relation_type: str) -> None:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+            db.execute("""INSERT OR IGNORE INTO v1_history_edges(
+                source_table,source_key,target_table,target_key,relation_type
+            ) VALUES(?,?,?,?,?)""",
+            (source_table, source_key, target_table, target_key, relation_type))
+            db.commit()
+
+
+class StrategyLabMigrationError(RuntimeError):
+    pass
+
+
+class ResearchDefinitionRepository:
+    """Append-only catalog for V1 research definitions; never an executable strategy asset."""
+
+    def __init__(self, database_path: str):
+        self.database_path = database_path
+        with closing(connect_sqlite(database_path, row_factory=None)) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS v1_research_definitions(
+                research_id TEXT PRIMARY KEY,
+                source_family TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                source_version INTEGER NOT NULL CHECK(source_version>0),
+                source_digest TEXT NOT NULL,
+                research_kind TEXT NOT NULL CHECK(research_kind IN ('trade','event')),
+                definition_json TEXT NOT NULL,
+                builder_id TEXT,
+                builder_sha256 TEXT,
+                execution_status TEXT NOT NULL CHECK(execution_status='research_only'),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(source_family,source_id,source_version)
+            )""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS v1_research_definitions_no_update
+                BEFORE UPDATE ON v1_research_definitions
+                BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS v1_research_definitions_no_delete
+                BEFORE DELETE ON v1_research_definitions
+                BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END""")
+            db.commit()
+
+    def get(self, source_id: str, version: int = 1) -> dict[str, Any] | None:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+            row = db.execute("""SELECT research_id,source_digest,research_kind,
+                definition_json,builder_id,builder_sha256,execution_status
+                FROM v1_research_definitions
+                WHERE source_family='strategy_lab' AND source_id=? AND source_version=?""",
+                (source_id, version)).fetchone()
+        if row is None:
+            return None
+        return {
+            "research_id": row[0], "source_digest": row[1], "research_kind": row[2],
+            "definition": json.loads(row[3]), "builder_id": row[4],
+            "builder_sha256": row[5], "execution_status": row[6],
+        }
+
+    def put(self, record: dict[str, Any]) -> dict[str, Any]:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("""SELECT research_id,source_digest,definition_json,
+                builder_id,builder_sha256,research_kind FROM v1_research_definitions
+                WHERE source_family='strategy_lab' AND source_id=? AND source_version=?""",
+                (record["source_id"], record["source_version"])).fetchone()
+            definition_json = json.dumps(record["definition"], ensure_ascii=False,
+                                          sort_keys=True, separators=(",", ":"), allow_nan=False)
+            if current:
+                if (current[1] != record["source_digest"] or current[2] != definition_json
+                        or current[3] != record["builder_id"]
+                        or current[4] != record["builder_sha256"]
+                        or current[5] != record["research_kind"]):
+                    raise StrategyLabMigrationError(
+                        f"immutable research definition conflict: {record['source_id']}@v{record['source_version']}"
+                    )
+                research_id = current[0]
+            else:
+                research_id = str(uuid.uuid4())
+                db.execute("""INSERT INTO v1_research_definitions(
+                    research_id,source_family,source_id,source_version,source_digest,
+                    research_kind,definition_json,builder_id,builder_sha256,
+                    execution_status
+                ) VALUES(?,'strategy_lab',?,?,?,?,?,?,?,'research_only')""",
+                    (research_id, record["source_id"], record["source_version"],
+                     record["source_digest"], record["research_kind"], definition_json,
+                     record["builder_id"], record["builder_sha256"]))
+            db.commit()
+        return self.get(record["source_id"], record["source_version"])
