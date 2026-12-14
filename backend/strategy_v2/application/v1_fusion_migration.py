@@ -108,10 +108,10 @@ def _flatten(value: Any, prefix: str = "") -> list[dict[str, Any]]:
     return result
 
 
-def _common(source: Mapping[str, Any], digest: str, mappings: list[dict[str, Any]]) -> dict[str, Any]:
+def _common(source: Mapping[str, Any], digest: str, mappings: list[dict[str, Any]],\n            source_family: str = "fusion_strategy_version") -> dict[str, Any]:
     return {
         "schema_version": 1,
-        "source": {"system": "stock_analysis.fusion_strategy_version",
+        "source": {"system": f"stock_analysis.{source_family}",
                    "strategy_id": source["strategy_id"], "version": int(source["version"]),
                    "source_digest": digest},
         "rule_mappings": mappings,
@@ -124,7 +124,7 @@ def _common(source: Mapping[str, Any], digest: str, mappings: list[dict[str, Any
     }
 
 
-def _contracts(source: Mapping[str, Any], digest: str) -> dict[str, dict[str, Any]]:
+def _contracts(source: Mapping[str, Any], digest: str,\n               source_family: str = "fusion_strategy_version") -> dict[str, dict[str, Any]]:
     config = source.get("config") if isinstance(source.get("config"), Mapping) else {}
     execution = source.get("execution") if isinstance(source.get("execution"), Mapping) else {}
     snapshot = {"name": source.get("name"), "description": source.get("description"),
@@ -140,7 +140,7 @@ def _contracts(source: Mapping[str, Any], digest: str) -> dict[str, dict[str, An
         "rationale": "V1融合策略只定义单债信号维度与评分，不定义候选债券池及选债规则；禁止伪造选债语义。",
     }]
     result["selection"] = {
-        **_common(source, digest, selection_map),
+        **_common(source, digest, selection_map, source_family),
         "contract_type": "selection_scoring", "target_count": 10,
         "legacy_pool_size": 0, "filters": {},
         "score_factors": [{"factor": "unsupported_no_legacy_selector", "weight": 1.0}],
@@ -160,7 +160,7 @@ def _contracts(source: Mapping[str, Any], digest: str) -> dict[str, dict[str, An
                     "status": "unsupported", "target": None,
                     "rationale": "未提供可识别的融合入场配置。"}]
     result["buy"] = {
-        **_common(source, digest, buy_map),
+        **_common(source, digest, buy_map, source_family),
         "contract_type": "entry_state_machine", "timeframes": ["5m", "15m"],
         "phases": ["PRE", "AT", "POST"], "parameters": dict(config),
         "tranches": [[1.0, "legacy_execution_sizing_unverified"]],
@@ -184,7 +184,7 @@ def _contracts(source: Mapping[str, Any], digest: str) -> dict[str, dict[str, An
         "target": None, "rationale": "该版本未定义独立退出条件。"
     }]
     result["sell"] = {
-        **_common(source, digest, sell_map),
+        **_common(source, digest, sell_map, source_family),
         "contract_type": "exit_state_machine", "timeframes": TIMEFRAMES,
         "parameters": {"exit": exit_config, "legacy_execution": execution},
         "priority": ["legacy_exit_conditions", "risk_reduction"],
@@ -227,7 +227,7 @@ def _contracts(source: Mapping[str, Any], digest: str) -> dict[str, dict[str, An
                      "status": "unsupported", "target": None,
                      "rationale": "缺少执行参数。"}]
     result["risk"] = {
-        **_common(source, digest, risk_map),
+        **_common(source, digest, risk_map, source_family),
         "contract_type": "risk_policy",
         "limits": {"max_trade_loss_pct": min(2.0, max(0.01, stop_pct)),
                    "max_single_position_pct": 100.0, "max_total_exposure_pct": 100.0,
