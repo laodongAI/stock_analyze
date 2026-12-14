@@ -47,6 +47,7 @@ def start_background_services() -> None:
             return
         _services_started = True
     setup_logging()
+    from stock_analysis import em_sync
     try:
         ops.start_supervisor()
         ops.ensure_services()
@@ -67,7 +68,6 @@ def start_background_services() -> None:
         # 数据范围维护独立线程执行，不阻塞行情同步循环。
         data_scope.start_data_scope_sync()
         # 需求3（2026-12-01）：持仓/资金每 1 分钟自动同步（交易时段内，零点击快速路径）
-        from stock_analysis import em_sync
         em_sync.start_position_auto_sync()
         engine.start()
         # 传入平仓清理回调：已卖出转债的历史止损预警自动从预警流移除（2026-12-01）
