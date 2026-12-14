@@ -113,3 +113,29 @@ def test_volume_ratio_fails_closed_without_trusted_volume_metadata():
     assert result["c15_vr"] is None
     assert result["vr5"] is None
     assert result["__meta__"]["feature_validity"]["c15_vr"] is False
+
+
+def test_aggregates_completed_15m_bars_with_v1_bucket_end_convention():
+    from zoneinfo import ZoneInfo
+    from backend.strategy_v2.application.native_price_features import aggregate_completed_15m_from_5m
+
+    tz = ZoneInfo("Asia/Shanghai")
+    rows = []
+    for index, stamp in enumerate((
+        datetime(2026, 12, 14, 9, 35, tzinfo=tz),
+        datetime(2026, 12, 14, 9, 40, tzinfo=tz),
+        datetime(2026, 12, 14, 9, 45, tzinfo=tz),
+        datetime(2026, 12, 14, 9, 50, tzinfo=tz),
+        datetime(2026, 12, 14, 9, 55, tzinfo=tz),
+        datetime(2026, 12, 14, 10, 0, tzinfo=tz),
+    )):
+        close = 100.0 + index
+        rows.append(Bar(stamp, close - 0.5, close + 1, close - 1,
+                        close, 100.0, True))
+    result = aggregate_completed_15m_from_5m(rows, as_of=rows[-1].timestamp)
+    assert len(result) == 2
+    assert result[0].timestamp == datetime(2026, 12, 14, 9, 45, tzinfo=tz)
+    assert result[0].open == 99.5
+    assert result[0].close == 102.0
+    assert result[0].volume == 300.0
+    assert result[1].timestamp == datetime(2026, 12, 14, 10, 0, tzinfo=tz)
