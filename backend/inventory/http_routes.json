@@ -1147,7 +1147,7 @@
       ]
     },
     {
-      "file": "backend/strategy_v2/api/router.py",
+      "file": "backend/api/v1/routers/strategy_v2.py",
       "route_count": 56,
       "routes": [
         {
