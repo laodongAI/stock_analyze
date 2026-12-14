@@ -257,3 +257,11 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 - Main head: `190d04ea48c6aa94a1546d88e1dd7836179cba27`.
 - Actions run #2973 ([run](https://github.com/laodongAI/stock_analyze/actions/runs/49219394226)) failed before runner allocation. Both backend and frontend jobs have `runner_id=0`, empty `runner_name`, and `steps=[]`. No pytest, typecheck or build command ran. This is runner provisioning failure, not a test result.
 - No test in this follow-up is marked passed or accepted. M-14 remains BLOCKED.
+
+### M-03 supplemental race and reserved-cash coverage (2026-12-14)
+
+- A further source audit found a stale-snapshot reporting race in `process_pending_orders`: it re-read the order under `BEGIN IMMEDIATE` and correctly avoided changing a terminal order, but unconditionally appended an `expired` outcome even when a concurrent worker had already filled or cancelled it. The transaction now uses a compare-state UPDATE and reports the persisted terminal status when expiry did not win.
+- Added a deterministic race test in which a second worker fully fills the order after the first worker has loaded its pending snapshot; the expiry worker must report `filled` and must not append `ORDER_EXPIRED`.
+- Added partial BUY fill then cancel/expire tests proving only the remaining reservation is released, the 40-unit partial fill/position remains, account cash reconciles, and repeated same-intent cancellation does not release funds twice.
+- Commits: race fix `341bbcab32988a01b9c6dd1a88f2b56a76e9ee15`; race test `52862d3b200a019e901c2f78d51c90d6806c9c32`; partial BUY reservation tests `68187fc9db9c5cc80a83e93e81d1bca0e5d1432d`.
+- These tests remain TEST_DEFINED_NOT_RUN. Process-kill recovery and multi-process stress remain outstanding.
