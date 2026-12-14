@@ -282,7 +282,7 @@ _market_bar_repository: SQLiteV1MarketBarRepository | None = None
 def _get_market_bar_repository() -> SQLiteV1MarketBarRepository:
     global _market_bar_repository
     if _market_bar_repository is None:
-        _market_bar_repository = SQLiteV1MarketBarRepository(lambda: _conn())
+        _market_bar_repository = SQLiteV1MarketBarRepository(lambda: connect())
     return _market_bar_repository
 
 
