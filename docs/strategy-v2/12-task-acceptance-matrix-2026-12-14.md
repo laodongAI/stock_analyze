@@ -94,3 +94,13 @@ No production trading execution, V1 retirement, risk-gate relaxation or destruct
 - Added an API regression test covering decision → order submission → fill → cancellation ordering and the separate signal, market, and ledger timestamps.
 - Commits: `9e7cebb3e0e220d95dd2d0f0636bc5d4b7181fe5`, `3c171301231c641d1c2544702859e812905e7a7b`, `aa499f211dc217d275e517221f9ec6a3fda5ab7d`, `91320040ec551d6297c6a047dc4e904e6c7a1cfe`.
 - Acceptance remains **SOURCE_COMMITTED / TEST_NOT_RUN** until backend tests and an actual persisted run are executed and inspected.
+
+
+## 2026-12-14 follow-up — crash recovery and fill-boundary validation
+
+- Added a subprocess crash test that exits after the fill row and immutable fill event have been inserted but before SQLite COMMIT. Reopening must show the entire fill transaction rolled back (cash, frozen cash, positions, order state, fills, events), then the same idempotency key can be retried successfully and the account reconciles.
+- Corrected a missed field mapping: `FILL_RECORDED.payload.fill_timestamp` is now persisted from the execution Bar timestamp. The earlier test already asserted this field; the source implementation now satisfies that contract.
+- Tightened the ledger boundary to reject boolean, fractional, zero, and negative fill quantities before opening the transaction.
+- Added parameterized regression coverage for invalid fill quantities.
+- Commits: `625ddb1cf277b033749b4d959780147b9d07f6e7`, `562561b3f0b2ec303b9e32fc163de6aca5164c16`, `83d0daaf1920dcbc2ad096fdf227652254600711`, `0c851f8b3017c4a1b4e429fc547b7be032c4710e`.
+- Status: **SOURCE_COMMITTED / TEST_NOT_RUN**. No crash recovery behavior is accepted until the subprocess test is actually run.
