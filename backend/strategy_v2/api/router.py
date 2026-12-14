@@ -678,6 +678,19 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
         if backtest.get("run_id") != run_id or backtest.get("snapshot_id") != run.get("snapshot_id"):
             raise HTTPException(409, "回测报告与运行快照绑定不一致")
         evidence = _backtest_runs().list_decision_evidence(run_id)
+        report_evidence_manifest = backtest.get("decision_evidence_manifest")
+        actual_evidence_manifest = [
+            {
+                "evidence_id": item.get("evidence_id"),
+                "symbol": item.get("symbol"),
+                "timeframe": item.get("timeframe"),
+                "bar_timestamp": item.get("bar_timestamp"),
+                "payload_hash": item.get("payload_hash"),
+            }
+            for item in evidence
+        ]
+        if report_evidence_manifest != actual_evidence_manifest:
+            raise NativeReviewUnavailable("原始回测报告决策证据 manifest 与持久化逐 Bar 证据不一致")
         # Cross-check the immutable report fill stream against the account ledger
         # and the fills embedded in each persisted decision record.
         report_fills = backtest.get("fills")
@@ -687,6 +700,12 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
             _paper_accounts().list_account_fills(run["account_id"], run_id=run_id)
             if run.get("account_id") else []
         )
+        persisted_orders = (
+            _paper_accounts().list_account_orders(run["account_id"], run_id=run_id)
+            if run.get("account_id") else []
+        )
+        if backtest.get("orders") != persisted_orders:
+            raise NativeReviewUnavailable("回测报告委托明细与持久化账户委托账本不一致")
 
         def fill_projection(item: Mapping[str, Any]) -> dict[str, Any]:
             return {
@@ -763,6 +782,10 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
         market_complete = market_manifest.get("complete") is True
         if len(market_bars) != market_manifest.get("bar_count"):
             raise NativeReviewUnavailable("回测报告行情 manifest 与逐 Bar 决策证据数量不一致")
+        if market_manifest.get("expected_bar_count") != len(evidence):
+            raise NativeReviewUnavailable("回测报告预期行情 Bar 数量与逐 Bar 决策证据数量不一致")
+        if market_complete and len(market_bars) != len(evidence):
+            raise NativeReviewUnavailable("回测报告声明行情完整，但逐 Bar 决策证据存在缺口")
         try:
             rebuilt = rebuild_round_trips(
                 persisted_fills, run_id=run_id, snapshot_id=run["snapshot_id"],
