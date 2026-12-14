@@ -18,6 +18,8 @@ from datetime import date, datetime, time as dtime, timedelta
 import pandas as pd
 
 from infrastructure.persistence.sqlite import connect_sqlite
+from infrastructure.persistence.sqlite import v1_database as _v1_database
+
 
 from infrastructure.cache import local_ttl as _local_ttl
 
@@ -36,7 +38,8 @@ from .performance import timed
 
 CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data_cache")
 DB_PATH = os.path.join(CACHE_DIR, "store.db")
-_local = threading.local()
+_local = _v1_database._local
+_schema_migration_lock = _v1_database._schema_migration_lock
 _status_cache = None
 # 模块日志器
 log = get_logger("store")
@@ -85,143 +88,8 @@ def last_trading_day(now: datetime | None = None) -> date:
 
 
 def _conn() -> sqlite3.Connection:
-    conn = getattr(_local, "conn", None)
-    if conn is None:
-        conn = connect_sqlite(DB_PATH, timeout=30, busy_timeout_ms=30000, row_factory=None)
-        # 首次连接的 WAL 模式设置和基础建表也属于初始化临界区；
-        # 仅锁 ALTER TABLE 不够，否则多个线程仍可能在 PRAGMA journal_mode 处相撞。
-        with _schema_migration_lock:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.executescript("""
-        CREATE TABLE IF NOT EXISTS universe(
-          code TEXT PRIMARY KEY, name TEXT, stock_code TEXT, stock_name TEXT,
-          industry TEXT, convert_price REAL, updated_at TEXT);
-        CREATE TABLE IF NOT EXISTS bond_profile(
-          code TEXT PRIMARY KEY,
-          name TEXT,
-          status TEXT DEFAULT 'active',     -- active 在市 / delisted 已退市
-          listing_date TEXT, delist_date TEXT, expire_date TEXT,
-          rating TEXT, issue_scale REAL, coupon_ir REAL, convert_price REAL,
-          stock_code TEXT, stock_name TEXT, industry TEXT,
-          updated_at TEXT);
-        -- 只记录系统实际观测到的档案版本，不把当前字段回填成历史事实。
-        CREATE TABLE IF NOT EXISTS bond_profile_history(
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          code TEXT NOT NULL, observed_at TEXT NOT NULL,
-          source TEXT NOT NULL DEFAULT 'eastmoney_profile_sync',
-          profile_json TEXT NOT NULL, change_fields_json TEXT NOT NULL DEFAULT '[]',
-          fingerprint TEXT NOT NULL,
-          UNIQUE(code, observed_at, fingerprint));
-        CREATE INDEX IF NOT EXISTS idx_bond_profile_history_asof
-          ON bond_profile_history(code, observed_at);
-        -- 强赎/赎回/回售事件的公告版本；公告日和生效日分开保存。
-        CREATE TABLE IF NOT EXISTS bond_profile_event_history(
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          code TEXT NOT NULL, event_type TEXT NOT NULL,
-          event_status TEXT, announced_date TEXT, effective_date TEXT,
-          last_trade_date TEXT, redemption_date TEXT,
-          observed_at TEXT NOT NULL, source TEXT NOT NULL,
-          raw_json TEXT NOT NULL DEFAULT '{}',
-          UNIQUE(code,event_type,observed_at,source,raw_json));
-        CREATE INDEX IF NOT EXISTS idx_bond_event_history_asof
-          ON bond_profile_event_history(code, observed_at, event_type);
-        CREATE TABLE IF NOT EXISTS universe_snapshot(date TEXT PRIMARY KEY, count INTEGER);
-        CREATE TABLE IF NOT EXISTS backtest_universe_pool(
-          id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
-          pool_type TEXT NOT NULL DEFAULT 'static',
-          codes_json TEXT NOT NULL, filters_json TEXT NOT NULL DEFAULT '{}',
-          created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS backtest_universe_pool_snapshot(
-          pool_id TEXT NOT NULL, snapshot_date TEXT NOT NULL,
-          captured_at TEXT NOT NULL, codes_json TEXT NOT NULL,
-          source TEXT NOT NULL DEFAULT 'manual',
-          filters_json TEXT NOT NULL DEFAULT '{}',
-          metrics_json TEXT NOT NULL DEFAULT '{}',
-          PRIMARY KEY(pool_id,snapshot_date));
-        CREATE TABLE IF NOT EXISTS daily_bar(
-          asset TEXT, code TEXT, date TEXT, open REAL, high REAL, low REAL,
-          close REAL, volume REAL, PRIMARY KEY(asset, code, date));
-        CREATE TABLE IF NOT EXISTS minute_bar(
-          asset TEXT, code TEXT, period TEXT, dt TEXT, open REAL, high REAL,
-          low REAL, close REAL, volume REAL,
-          volume_source TEXT, volume_unit TEXT, volume_mode TEXT, volume_period TEXT,
-          PRIMARY KEY(asset, code, period, dt));
-        CREATE TABLE IF NOT EXISTS fetch_log(key TEXT PRIMARY KEY, last_date TEXT);
-        CREATE TABLE IF NOT EXISTS snapshot(
-          name TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS selection_snapshot(
-          snapshot_date TEXT NOT NULL,
-          profile TEXT NOT NULL,
-          capture_phase TEXT NOT NULL,
-          captured_at TEXT NOT NULL,
-          source_as_of TEXT,
-          macro_json TEXT NOT NULL,
-          weights_json TEXT NOT NULL,
-          rows_json TEXT NOT NULL,
-          PRIMARY KEY(snapshot_date, profile, capture_phase));
-        -- 全市场行情逐次追加（用户 2026-11-17）：交易时段每 10 秒一轮全量快照，
-        -- 带同步时间戳只增不改（追加模式）；(ts,code) 主键保证同秒幂等。
-        CREATE TABLE IF NOT EXISTS market_tick(
-          ts TEXT NOT NULL, code TEXT NOT NULL, name TEXT,
-          price REAL, chg_pct REAL, open REAL, high REAL, low REAL,
-          volume REAL, amount REAL, premium REAL, convert_value REAL,
-          convert_price REAL, stock_code TEXT, stock_price REAL, stock_chg REAL,
-          trading_status TEXT, market_phase TEXT, best_bid REAL, best_ask REAL,
-          PRIMARY KEY(ts, code));
-        CREATE INDEX IF NOT EXISTS idx_tick_ts ON market_tick(ts);
-        CREATE INDEX IF NOT EXISTS idx_tick_code_ts ON market_tick(code, ts);
-        -- 同步线程状态（行情 tick 统计等）：毫秒级读，避免对大表 COUNT(*)
-        CREATE TABLE IF NOT EXISTS sync_state(
-          name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS fusion_strategy_version(
-          strategy_id TEXT NOT NULL,
-          version INTEGER NOT NULL,
-          name TEXT NOT NULL,
-          description TEXT NOT NULL DEFAULT '',
-          config_json TEXT NOT NULL,
-          execution_json TEXT NOT NULL,
-          created_at TEXT NOT NULL,
-          PRIMARY KEY(strategy_id, version));
-        CREATE INDEX IF NOT EXISTS idx_fusion_strategy_created
-          ON fusion_strategy_version(created_at);
-            """)
-        # 向后兼容迁移必须串行执行。不能在事务外先检查再 ALTER：
-        # 多个首次连接线程可能同时看到列不存在，后执行者会报 duplicate column。
-        # BEGIN IMMEDIATE 在检查前取得 SQLite 写锁；其他进程也必须等待本事务提交，
-        # 等待结束后重新读取 table_info，因此不会依赖进程内锁覆盖跨进程场景。
-        with _schema_migration_lock:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                tick_columns = {row[1] for row in conn.execute("PRAGMA table_info(market_tick)")}
-                for column, column_type in (
-                    ("trading_status", "TEXT"), ("market_phase", "TEXT"),
-                    ("best_bid", "REAL"), ("best_ask", "REAL"),
-                ):
-                    if column not in tick_columns:
-                        conn.execute(f"ALTER TABLE market_tick ADD COLUMN {column} {column_type}")
-                        tick_columns.add(column)
-                for column in ("volume_source", "volume_unit", "volume_mode", "volume_period"):
-                    columns = {
-                        row[1] for row in conn.execute("PRAGMA table_info(minute_bar)")
-                    }
-                    if column not in columns:
-                        conn.execute(f"ALTER TABLE minute_bar ADD COLUMN {column} TEXT")
-                snapshot_columns = {
-                    row[1] for row in conn.execute(
-                        "PRAGMA table_info(backtest_universe_pool_snapshot)")
-                }
-                for column in ("filters_json", "metrics_json"):
-                    if column not in snapshot_columns:
-                        conn.execute(
-                            f"ALTER TABLE backtest_universe_pool_snapshot "
-                            f"ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'")
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                conn.close()
-                raise
-        _local.conn = conn
-    return conn
+    """Compatibility entry point to the Infrastructure-owned V1 store connection."""
+    return _v1_database.get_connection(DB_PATH)
 
 
 def connect() -> sqlite3.Connection:
