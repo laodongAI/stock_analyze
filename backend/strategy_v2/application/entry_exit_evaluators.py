@@ -82,7 +82,9 @@ def evaluate_entry_state(
         _quality(features)
         phase = _text(features, "phase")
         if phase == "PRE":
-            raise EvaluationInputError("pre_forming_15m_not_supported")
+            meta = features.get("__meta__", {})
+            if not isinstance(meta, Mapping) or meta.get("forming_15m") is not True:
+                raise EvaluationInputError("pre_forming_15m_proof_missing")
         params = contract.get("parameters")
         if not isinstance(params, Mapping):
             raise EvaluationInputError("entry_parameters_missing")
