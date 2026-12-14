@@ -1,8 +1,9 @@
-"""Tests for the new application composition boundary."""
+"""Lifecycle ownership and compatibility tests for the app composition layer."""
 from pathlib import Path
 
 from app.main import app, create_app
 from app.settings import BACKEND_ROOT, DIST_DIR, PROJECT_ROOT
+from server import state
 from server.app import BASE_DIR, DIST_DIR as LEGACY_DIST_DIR, app as legacy_app
 
 
@@ -30,3 +31,16 @@ def test_application_factory_registers_existing_api_routes():
     assert ("GET", "/api/auth/bootstrap") in routes
     assert ("GET", "/api/v2/strategy/nodes") in routes
     assert ("POST", "/api/v2/strategy/expressions/validate") in routes
+
+
+def test_asgi_lifespan_owns_worker_start_and_stop_once(monkeypatch):
+    calls = []
+    monkeypatch.setattr(state, "start_background_services", lambda: calls.append("start"))
+    monkeypatch.setattr(state, "stop_background_services", lambda: calls.append("stop"))
+    async def exercise():
+        async with app.router.lifespan_context(app):
+            assert calls == ["start"]
+        assert calls == ["start", "stop"]
+
+    import asyncio
+    asyncio.run(exercise())
