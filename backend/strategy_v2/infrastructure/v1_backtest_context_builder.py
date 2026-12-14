@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import sqlite3
 import json
+import math
 from typing import Callable, Mapping
 from zoneinfo import ZoneInfo
 
@@ -276,7 +277,7 @@ class V1BacktestContextBuilder:
                         f"{bar.timestamp.isoformat()} 风险状态字段 {key} 必须是数值"
                     )
                 numeric_value = float(value)
-                if not __import__("math").isfinite(numeric_value):
+                if not math.isfinite(numeric_value):
                     raise V1ContextRiskStateError(
                         f"{bar.timestamp.isoformat()} 风险状态字段 {key} 必须是有限数值"
                     )
