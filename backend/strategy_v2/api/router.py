@@ -623,6 +623,33 @@ def get_strategy_backtest_run(run_id: str) -> dict[str, Any]:
         raise HTTPException(404, str(exc)) from exc
 
 
+@bp.get("/backtests/runs/{run_id}/decision-evidence")
+def list_strategy_backtest_decision_evidence(
+    run_id: str,
+    include_payload: bool = Query(default=False),
+    limit: int = Query(default=2000, ge=1, le=10000),
+) -> dict[str, Any]:
+    """Inspect hash-verified per-Bar evidence; payload inclusion is explicit."""
+    try:
+        repository = _backtest_runs()
+        repository.get_run(run_id)
+        evidence = repository.list_decision_evidence(run_id)
+        selected = evidence[-limit:]
+        if not include_payload:
+            selected = [
+                {key: value for key, value in item.items()
+                 if key not in {"payload", "payload_json"}}
+                for item in selected
+            ]
+        return {
+            "ok": True, "run_id": run_id,
+            "total": len(evidence), "returned": len(selected),
+            "include_payload": include_payload, "evidence": selected,
+        }
+    except BacktestRunError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @bp.get("/backtests/runs/{run_id}/events")
 def list_strategy_backtest_run_events(run_id: str) -> dict[str, Any]:
     try:
