@@ -7,6 +7,7 @@ or share a connection with the Strategy V2 database.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import threading
 
@@ -18,9 +19,19 @@ _schema_migration_lock = threading.Lock()
 
 
 def get_connection(database_path: str) -> sqlite3.Connection:
+    requested_path = os.path.abspath(os.fspath(database_path))
     conn = getattr(_local, "conn", None)
+    cached_path = getattr(_local, "database_path", None)
+    if conn is not None and cached_path != requested_path:
+        conn.close()
+        conn = None
+    elif conn is not None:
+        try:
+            conn.execute("SELECT 1")
+        except sqlite3.ProgrammingError:
+            conn = None
     if conn is None:
-        conn = connect_sqlite(database_path, timeout=30, busy_timeout_ms=30000, row_factory=None)
+        conn = connect_sqlite(requested_path, timeout=30, busy_timeout_ms=30000, row_factory=None)
         try:
             # 首次连接的 WAL 模式设置和基础建表也属于初始化临界区；
             # 仅锁 ALTER TABLE 不够，否则多个线程仍可能在 PRAGMA journal_mode 处相撞。
@@ -158,6 +169,7 @@ def get_connection(database_path: str) -> sqlite3.Connection:
             conn.close()
             raise
         _local.conn = conn
+        _local.database_path = requested_path
     return conn
 
 
