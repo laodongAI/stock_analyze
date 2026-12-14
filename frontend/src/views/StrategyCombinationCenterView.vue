@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import WorkflowStageNav from "@/components/strategy-workbench/WorkflowStageNav.vue";
+import StrategyBindingCard from "@/components/strategy-workbench/StrategyBindingCard.vue";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
@@ -549,12 +550,14 @@ onMounted(() => { void loadAll(); });
             <el-button size="small" @click="openPartEditor('risk')">编辑风控规则</el-button>
           </div>
           <div class="binding-grid">
-            <div v-for="kind in kinds" :key="kind" class="binding-card">
-              <div class="binding-label">{{ kindMeta[kind].label }}</div>
-              <b>{{ selectedRefs[kind]?.strategy_id || "未绑定" }}</b>
-              <span>{{ selectedRefs[kind] ? 'v'+selectedRefs[kind].version : '缺少固定版本' }}</span>
-              <small>{{ kindMeta[kind].help }}</small>
-            </div>
+            <StrategyBindingCard
+              v-for="kind in kinds"
+              :key="kind"
+              :label="kindMeta[kind].label"
+              :strategy-id="selectedRefs[kind]?.strategy_id"
+              :version="selectedRefs[kind]?.version"
+              :help="kindMeta[kind].help"
+            />
           </div>
             </el-tab-pane>
             <el-tab-pane label="选债结果" name="selection">
