@@ -181,3 +181,74 @@ def test_repository_initializer_rolls_back_its_own_schema_on_late_ddl_failure(
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()
     assert {row[0] for row in tables} == baseline_tables
+
+
+from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
+    ExternalBrokerEvidenceRepository,
+)
+from backend.strategy_v2.infrastructure.review_parity_repository import (
+    ReviewParityRepository,
+)
+
+
+@pytest.mark.parametrize(
+    "repository,view_name,rollback_table",
+    [
+        (
+            ReviewParityRepository,
+            "strategy_review_parity_reports",
+            "strategy_review_parity_assessments",
+        ),
+        (
+            ExternalBrokerEvidenceRepository,
+            "external_broker_order_mappings",
+            "external_broker_fills",
+        ),
+    ],
+)
+def test_additional_schema_ddl_rolls_back_on_immutable_trigger_failure(
+    tmp_path, repository, view_name, rollback_table
+):
+    database = tmp_path / f"{repository.__name__}.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute(f"CREATE VIEW {view_name} AS SELECT 1 AS value")
+        connection.commit()
+
+    with pytest.raises(sqlite3.OperationalError):
+        repository(str(database))
+
+    with sqlite3.connect(database) as connection:
+        remaining = connection.execute(
+            "SELECT type FROM sqlite_master WHERE name=?", (rollback_table,)
+        ).fetchone()
+    assert remaining is None
+
+
+@pytest.mark.parametrize(
+    "repository",
+    [ReviewParityRepository, ExternalBrokerEvidenceRepository],
+)
+def test_additional_schema_initialization_is_safe_under_concurrent_startup(
+    tmp_path, repository
+):
+    database = str(tmp_path / f"{repository.__name__}-concurrent.db")
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        list(executor.map(lambda _: repository(database), range(6)))
+
+    with sqlite3.connect(database) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+    if repository is ReviewParityRepository:
+        assert {
+            "strategy_review_parity_reports",
+            "strategy_review_parity_assessments",
+        } <= tables
+    else:
+        assert {
+            "external_broker_order_mappings",
+            "external_broker_fills",
+        } <= tables
