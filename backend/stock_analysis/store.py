@@ -19,7 +19,7 @@ import pandas as pd
 
 from infrastructure.persistence.sqlite import connect_sqlite
 
-from . import cache as _cache
+from infrastructure.cache import redis_cache as _cache
 from .log import get_logger
 from .performance import timed
 
