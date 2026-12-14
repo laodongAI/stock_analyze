@@ -194,3 +194,22 @@ def test_review_calculator_helpers_are_importable():
     assert MissedBuySettings(
         last_entry_minute=14 * 60 + 30, order_valid_minutes=10, required_keys=(),
     ).order_valid_minutes == 10
+
+
+def test_review_parity_runner_executes_all_three_metrics_on_identical_history(review_world):
+    from backend.strategy_v2.application.review_parity import ReviewParityRunner
+
+    legacy_data, replay_result, events = review_world
+    strategy_set = presets.preset("rs_node_kdj")
+    report = ReviewParityRunner().run(
+        legacy_data=legacy_data,
+        strategy_set=strategy_set,
+        trades=replay_result["trades"],
+        events=events,
+    )
+    assert report["same_input"] is True
+    assert report["status"] == "parity"
+    assert report["summary"]["equal_metrics"] == 3
+    assert report["execution"]["native_v2_truth_used_as_legacy_signal"] is False
+    assert report["execution"]["signal_adapter"]["adapter_version"] == "1.0.0"
+    assert set(report["metrics"]) == {"losses", "missed_buys", "missed_sells"}
