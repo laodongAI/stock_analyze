@@ -219,7 +219,10 @@ def import_v1_fusion_versions_native(
         raise V1FusionMigrationError("reserved migration feature is unavailable")
 
     conn = store.connect()
-    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fusion_strategy_version'").fetchone()
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master "
+        "WHERE type='table' AND name='fusion_strategy_version'"
+    ).fetchone()
     if not exists:
         return {"source_count": 0, "migrated_count": 0, "status": "source_table_absent",
                 "execution_enabled": False}
