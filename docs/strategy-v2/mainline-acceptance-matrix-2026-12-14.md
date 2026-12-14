@@ -549,3 +549,8 @@ This section records source changes and test definitions only. No tests in this 
 - Pre-COMMIT interruption must leave the order partially_filled, preserve exactly 6,000 frozen cash and create no terminal event. Post-COMMIT interruption must retain the terminal status, release exactly 6,000 once, and preserve filled quantity 40. Restart retry then must be idempotent; the final audit checks zero frozen cash, one terminal event, released_cash=6,000 and balanced ledger.
 - Test: tests/test_strategy_run_ledger_audit.py::test_partial_fill_terminal_crash_recovery_releases_remaining_reservation_once (six parameter combinations). Commit: 36d9faa7d0c48a59bc2ca7962cdd8e408712c2d2.
 - Combined with the earlier six-case matrix that crashes inside the partial fill transaction and then recovers through cancel/expiry, this now defines 12 partial-fill crash/recovery combinations. All remain TEST_DEFINED_NOT_RUN until executed.
+
+
+### M-03 CI evidence for the expanded partial-fill terminal matrix
+- Push run #3167 (49239240502) for commit 36d9faa7d0c48a59bc2ca7962cdd8e408712c2d2 concluded failure. Both backend and frontend jobs returned steps=null and logs_url=null; no pytest/build command ran.
+- The 12 partial-fill crash/recovery combinations remain TEST_DEFINED_NOT_RUN. M-14 remains BLOCKED.
