@@ -39,8 +39,11 @@ def validate_native_contract(strategy_type: str, contract: Mapping[str, Any]) ->
     if contract.get("contract_type") != CONTRACT_TYPES[strategy_type]:
         raise StrategyContractError("strategy contract 类型与资产类型不一致")
     source = contract.get("source")
-    if not isinstance(source, Mapping) or not source.get("strategy_id") or source.get("version") != 1:
-        raise StrategyContractError("缺少精确的 V1 来源身份")
+    source_version = source.get("version") if isinstance(source, Mapping) else None
+    if (not isinstance(source, Mapping) or not source.get("strategy_id")
+            or not isinstance(source_version, int) or isinstance(source_version, bool)
+            or source_version < 1):
+        raise StrategyContractError("缺少精确的 V1 来源身份或正整数版本")
     mappings = contract.get("rule_mappings")
     if not isinstance(mappings, list):
         raise StrategyContractError("rule_mappings 必须是数组")
