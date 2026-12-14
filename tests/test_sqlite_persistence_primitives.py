@@ -97,6 +97,7 @@ def test_legacy_and_v2_persistence_modules_use_the_shared_connection_factory():
     source_roots = (
         PROJECT_ROOT / "backend" / "stock_analysis",
         PROJECT_ROOT / "backend" / "strategy_v2" / "infrastructure",
+        PROJECT_ROOT / "backend" / "strategy_v2" / "application",
     )
     offenders = []
     for source in (path for root in source_roots for path in root.glob("*.py")):
