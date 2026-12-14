@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import sqlite3
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo
@@ -22,8 +23,32 @@ class V1BondFeatureProvider:
 
     def __init__(self, database_path: str = "data_cache/store.db",
                  *, max_tick_age_seconds: int = 120) -> None:
+        if (
+            not isinstance(max_tick_age_seconds, (int, float))
+            or isinstance(max_tick_age_seconds, bool)
+            or not math.isfinite(float(max_tick_age_seconds))
+            or max_tick_age_seconds < 0
+        ):
+            raise ValueError("max_tick_age_seconds must be a finite non-negative number")
         self.database_path = database_path
-        self.max_tick_age_seconds = max_tick_age_seconds
+        self.max_tick_age_seconds = float(max_tick_age_seconds)
+
+    @staticmethod
+    def _tick_number(value: Any, field: str, *, positive: bool = False,
+                     non_negative: bool = False) -> float | None:
+        if value is None:
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"历史行情 Tick 字段 {field} 不是数值") from exc
+        if not math.isfinite(number):
+            raise ValueError(f"历史行情 Tick 字段 {field} 不是有限数值")
+        if positive and number <= 0:
+            raise ValueError(f"历史行情 Tick 字段 {field} 必须为正数")
+        if non_negative and number < 0:
+            raise ValueError(f"历史行情 Tick 字段 {field} 不能为负数")
+        return number
 
     def _connect(self) -> sqlite3.Connection:
         from pathlib import Path
@@ -149,15 +174,19 @@ class V1BondFeatureProvider:
             else:
                 features["is_suspended"] = None
                 feature_validity["is_suspended"] = False
-            amount = tick["amount"]
-            features["bond_amount"] = float(amount) if amount is not None else None
-            feature_validity["bond_amount"] = amount is not None and float(amount) >= 0
+            amount = self._tick_number(tick["amount"], "amount", non_negative=True)
+            bond_price = self._tick_number(tick["price"], "price", positive=True)
+            premium = self._tick_number(tick["premium"], "premium")
+            stock_price = self._tick_number(tick["stock_price"], "stock_price", positive=True)
+            stock_chg = self._tick_number(tick["stock_chg"], "stock_chg")
+            features["bond_amount"] = amount
+            feature_validity["bond_amount"] = amount is not None
             feature_units["bond_amount"] = "CNY"
-            features["bond_price"] = float(tick["price"]) if tick["price"] is not None else None
-            features["premium_rate"] = float(tick["premium"]) if tick["premium"] is not None else None
+            features["bond_price"] = bond_price
+            features["premium_rate"] = premium
             features["stock_code"] = tick["stock_code"]
-            features["stock_price"] = float(tick["stock_price"]) if tick["stock_price"] is not None else None
-            features["stock_chg"] = float(tick["stock_chg"]) if tick["stock_chg"] is not None else None
+            features["stock_price"] = stock_price
+            features["stock_chg"] = stock_chg
         else:
             for key in ("is_suspended", "bond_amount"):
                 features[key] = None
