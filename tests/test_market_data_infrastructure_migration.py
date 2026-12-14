@@ -166,3 +166,12 @@ def test_legacy_store_connection_delegates_to_v1_infrastructure(monkeypatch):
     assert store._schema_migration_lock is v1_database._schema_migration_lock
     assert store._conn() is sentinel
     assert captured["path"] == "temporary-store.db"
+
+def test_legacy_store_market_bar_functions_delegate_to_infrastructure_repository():
+    from stock_analysis import store
+    from infrastructure.persistence.repositories.v1_market_bars import (
+        SQLiteV1MarketBarRepository,
+    )
+
+    repository = store._get_market_bar_repository()
+    assert isinstance(repository, SQLiteV1MarketBarRepository)
