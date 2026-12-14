@@ -313,16 +313,30 @@ def import_v1_fusion_versions_native(
                           "version": version_record["version"],
                           "content_hash": version_record["content_hash"]}
         suite_name = f"V1融合迁移 · {raw['strategy_id']} · v{raw['version']}"
-        suite = next((x for x in suites.list_suites(limit=500)
-                      if x["name"] == suite_name), None)
-        if suite:
-            suite_version = suites.get_version(suite["suite_id"], int(suite["latest_version"]))
+        suite_version = None
+        suite_created = False
+        # Prefer the durable manifest reference. list_suites is intentionally capped
+        # at 500 and therefore cannot be the sole idempotency lookup for large imports.
+        prior_suite_id = (prior or {}).get("targets", {}).get("suite_id")
+        prior_suite_version = (prior or {}).get("targets", {}).get("suite_version")
+        if prior_suite_id and prior_suite_version:
+            try:
+                suite_version = suites.get_version(prior_suite_id, int(prior_suite_version))
+            except Exception:
+                suite_version = None
+        if suite_version is not None:
             if suite_version["bindings"] != refs:
                 raise V1FusionMigrationError(f"suite binding conflict: {suite_name}")
-            suite_created = False
         else:
-            suite_version = suites.create_suite(suite_name, refs)
-            suite_created = True
+            suite = next((x for x in suites.list_suites(limit=500)
+                          if x["name"] == suite_name), None)
+            if suite:
+                suite_version = suites.get_version(suite["suite_id"], int(suite["latest_version"]))
+                if suite_version["bindings"] != refs:
+                    raise V1FusionMigrationError(f"suite binding conflict: {suite_name}")
+            else:
+                suite_version = suites.create_suite(suite_name, refs)
+                suite_created = True
         research_snapshot = suites.create_research_snapshot(
             suite_version["suite_id"], int(suite_version["version"])
         )
