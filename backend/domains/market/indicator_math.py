@@ -92,19 +92,8 @@ def rsi_values(
         raise ValueError("RSI period must be >= 1")
     if not closes:
         return ()
+    # The first close has no prior observation and therefore no delta.
     deltas: list[float | None] = [None]
-    previous: float | None = None
-    for raw in closes:
-        current = _number(raw)
-        if current is None or previous is None:
-            deltas.append(None if previous is not None else None)
-        else:
-            deltas.append(current - previous)
-        previous = current
-
-    # The first delta slot corresponds to the first close; the loop above
-    # produces one delta for each subsequent close.
-    deltas = [None]
     normalized = [_number(value) for value in closes]
     for previous_close, current_close in zip(normalized, normalized[1:]):
         deltas.append(
