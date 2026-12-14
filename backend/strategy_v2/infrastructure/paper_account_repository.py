@@ -516,10 +516,13 @@ class SQLitePaperAccountRepository:
         differences: list[str] = []
 
         def numeric_matches(actual: Any, expected: float, tolerance: float = 1e-6) -> bool:
-            if isinstance(actual, bool) or not isinstance(actual, (int, float)):
+            if (
+                isinstance(actual, bool) or not isinstance(actual, (int, float))
+                or isinstance(expected, bool) or not isinstance(expected, (int, float))
+            ):
                 return False
-            value = float(actual)
-            return math.isfinite(value) and abs(value - expected) <= tolerance
+            value, target = float(actual), float(expected)
+            return math.isfinite(value) and math.isfinite(target) and abs(value - target) <= tolerance
 
         event_rows = []
         for row in ledger_events:
