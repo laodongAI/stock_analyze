@@ -22,10 +22,42 @@ def _diff(left: Any, right: Any, path: str = "$", output: list[dict[str, Any]] |
             else:
                 _diff(left[key], right[key], child, changes)
     elif isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
-        if len(left) != len(right):
-            changes.append({"path": f"{path}.length", "kind": "length", "v1": len(left), "v2": len(right)})
-        for index, (before, after) in enumerate(zip(left, right)):
-            _diff(before, after, f"{path}[{index}]", changes)
+        def identity(item: Any) -> str | None:
+            if not isinstance(item, Mapping):
+                return None
+            for key in ("trade_id", "episode_id", "finding_id"):
+                if item.get(key) is not None:
+                    return f"{key}={item[key]}"
+            composite = tuple(item.get(key) for key in (
+                "code", "day", "at", "entry_at", "exit_at", "status_key",
+            ))
+            if item.get("code") is not None and any(value is not None for value in composite[1:]):
+                return "key=" + "|".join("" if value is None else str(value) for value in composite)
+            return None
+
+        left_keys = [identity(item) for item in left]
+        right_keys = [identity(item) for item in right]
+        keyed = (
+            all(key is not None for key in left_keys + right_keys)
+            and len(set(left_keys)) == len(left_keys)
+            and len(set(right_keys)) == len(right_keys)
+        )
+        if keyed:
+            left_map = dict(zip(left_keys, left))
+            right_map = dict(zip(right_keys, right))
+            for key in sorted(set(left_map) | set(right_map)):
+                child = f"{path}[{key}]"
+                if key not in left_map:
+                    changes.append({"path": child, "kind": "v2_only", "v1": None, "v2": right_map[key]})
+                elif key not in right_map:
+                    changes.append({"path": child, "kind": "v1_only", "v1": left_map[key], "v2": None})
+                else:
+                    _diff(left_map[key], right_map[key], child, changes)
+        else:
+            if len(left) != len(right):
+                changes.append({"path": f"{path}.length", "kind": "length", "v1": len(left), "v2": len(right)})
+            for index, (before, after) in enumerate(zip(left, right)):
+                _diff(before, after, f"{path}[{index}]", changes)
     elif left != right:
         changes.append({"path": path, "kind": "value", "v1": left, "v2": right})
     return changes
@@ -105,7 +137,7 @@ class ReviewParityRunner:
         from stock_analysis import strategy_set_review as v1_review
         from stock_analysis import strategy_set_rules as v1_rules
 
-        if not legacy_data or not isinstance(strategy_set, object):
+        if not legacy_data or strategy_set is None:
             raise ValueError("legacy history and a frozen V1 strategy set are required")
         params = strategy_set.rules
         adapted: dict[str, ReviewCodeData] = {}
@@ -153,6 +185,8 @@ class ReviewParityRunner:
         def normalize(value: Any) -> Any:
             if value is None or isinstance(value, (str, int, float, bool)):
                 return value
+            if hasattr(value, "tolist"):
+                return normalize(value.tolist())
             if hasattr(value, "item"):
                 return normalize(value.item())
             if hasattr(value, "isoformat"):
@@ -161,8 +195,6 @@ class ReviewParityRunner:
                 return {str(key): normalize(item) for key, item in value.items()}
             if isinstance(value, (list, tuple)):
                 return [normalize(item) for item in value]
-            if hasattr(value, "tolist"):
-                return normalize(value.tolist())
             raise TypeError(f"unsupported parity input value: {type(value).__name__}")
 
         market_payload = {
