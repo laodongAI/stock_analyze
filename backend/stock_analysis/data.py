@@ -367,7 +367,7 @@ def fetch_stock_kline_initial_page(symbol: str, period: str, limit: int = 500) -
         factor = int(period) // 5
         fetch_minute(
             symbol, "5",
-            page_limit=min(5000, (limit + 3) * factor),
+            page_limit=min(20000, (limit + 3) * factor),
         )
     elif period in ("daily", "weekly"):
         _stock_daily_page(symbol, 1)
