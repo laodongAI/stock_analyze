@@ -62,3 +62,8 @@ These are source changes only; they remain unverified until tests execute on a r
 ## 5. Canonical application ownership
 
 The process-level supervisor implementation has moved to `backend/app/worker_supervisor.py`. The legacy `backend/server/state.py` module now delegates all attributes to it. `backend/app/lifespan.py` calls the canonical supervisor directly, and the CLI launcher compatibility path resolves to `app.worker_supervisor.main()`, which imports the canonical ASGI app from `app.main`. Tests cover the legacy state facade and root `main_fastapi.py` entrypoint mapping.
+
+
+## 6. Lifespan ownership guard
+
+`start_background_services()` now returns a boolean ownership result: `True` only when this invocation transitioned the process supervisor from stopped to started; `False` when the worker set was already active. `app.lifespan` calls shutdown only when it received ownership. This prevents an ASGI lifespan that did not start a pre-existing worker set from shutting that set down. The behavior has a focused test, pending execution on a real runner.
