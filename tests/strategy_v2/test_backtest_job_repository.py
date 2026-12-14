@@ -134,3 +134,21 @@ def test_job_events_are_append_only(tmp_path):
 def test_durable_queue_rejects_in_memory_database():
     with pytest.raises(ValueError, match="文件型 SQLite"):
         BacktestJobRepository(":memory:")
+
+
+def test_lease_assertion_fences_expired_or_reclaimed_worker(tmp_path):
+    path = str(tmp_path / "jobs.db")
+    repository = BacktestJobRepository(path)
+    job = repository.create_job(
+        payload={"snapshot_id": "snapshot-lease"}, idempotency_key="lease-assertion",
+    )
+    repository.claim_next(worker_id="worker-a", lease_seconds=30)
+    repository.assert_lease(job["job_id"], worker_id="worker-a")
+
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE strategy_backtest_jobs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE job_id=?",
+            (job["job_id"],),
+        )
+    with pytest.raises(BacktestJobConflict, match="租约已失效"):
+        repository.assert_lease(job["job_id"], worker_id="worker-a")
