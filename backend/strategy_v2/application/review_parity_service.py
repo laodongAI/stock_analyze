@@ -31,7 +31,11 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
             or record.get("snapshot_id") != payload.get("snapshot_id")
         ):
             raise ReviewParityUnavailable("逐 Bar 证据记录与 payload 的 run/snapshot 不一致")
-        if not record.get("payload_hash") or content_hash(dict(payload)) != record.get("payload_hash"):
+        try:
+            verified_hash = content_hash(dict(payload))
+        except (TypeError, ValueError):
+            verified_hash = None
+        if not record.get("payload_hash") or verified_hash != record.get("payload_hash"):
             raise ReviewParityUnavailable("逐 Bar 证据 payload_hash 缺失或校验失败")
         record_symbol = str(record.get("symbol") or "")
         payload_symbol = str(payload.get("symbol") or "")
