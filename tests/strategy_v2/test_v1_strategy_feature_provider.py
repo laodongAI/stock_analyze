@@ -75,4 +75,15 @@ def test_composed_v1_feature_provider_builds_fresh_point_in_time_context(tmp_pat
     assert features["is_redeem_risk"] is False
     assert features["volume_ratio"] is not None
     assert metadata["feature_validity"]["volume_ratio"] is True
+    market_bar = features["__market_bar__"]
+    assert market_bar["schema_version"] == 1
+    assert market_bar["is_closed"] is True
+    assert market_bar["timestamp"] == metadata["bar_timestamp"]
+    assert market_bar["source_revision"] == metadata["source_revision"]
+    assert market_bar["timeframe"] == "5m"
+    assert market_bar["open"] == rows[-1][4]
+    assert market_bar["close"] == rows[-1][7]
+    assert market_bar["volume"] == rows[-1][8]
+    assert market_bar["volume_trusted"] is True
+    assert market_bar["indicator_implementation"] == "v2-indicators-1"
     assert metadata["source_revision"]
