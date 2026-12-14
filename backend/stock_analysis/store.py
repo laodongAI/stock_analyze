@@ -532,203 +532,49 @@ def tick_status() -> dict:
 
 
 
-_DYNAMIC_POOL_FIELDS = {
-    "price": "收盘价",
-    "premium": "转股溢价率",
-    "amount": "成交额",
-    "remaining_days": "剩余期限天数",
-    "issue_scale": "发行规模",
-}
-_DYNAMIC_POOL_FILTER_KEYS = set(_DYNAMIC_POOL_FIELDS) | {"ratings"}
+from application.services.dynamic_backtest_pools import (
+    DYNAMIC_POOL_FIELDS as _DYNAMIC_POOL_FIELDS,
+    DYNAMIC_POOL_FILTER_KEYS as _DYNAMIC_POOL_FILTER_KEYS,
+    DynamicBacktestPoolService,
+    validate_dynamic_pool_filters,
+)
+from infrastructure.persistence.repositories.v1_dynamic_backtest_pools import (
+    SQLiteV1DynamicBacktestPoolRepository,
+)
+
+_dynamic_backtest_pool_service: DynamicBacktestPoolService | None = None
+
+
+def _get_dynamic_backtest_pool_service() -> DynamicBacktestPoolService:
+    global _dynamic_backtest_pool_service
+    if _dynamic_backtest_pool_service is None:
+        _dynamic_backtest_pool_service = DynamicBacktestPoolService(
+            SQLiteV1DynamicBacktestPoolRepository(lambda: _conn()),
+            logger=log,
+        )
+    return _dynamic_backtest_pool_service
 
 
 def _validate_dynamic_pool_filters(filters: dict) -> dict:
-    """校验动态池条件；未知字段拒绝，防止前端误传后静默忽略。"""
-    if not isinstance(filters, dict) or not filters:
-        raise ValueError("动态池至少需要设置一项筛选条件")
-    unknown = set(filters) - _DYNAMIC_POOL_FILTER_KEYS
-    if unknown:
-        raise ValueError("不支持的动态池条件：" + "、".join(sorted(unknown)))
-    clean = {}
-    for field in _DYNAMIC_POOL_FIELDS:
-        if field not in filters:
-            continue
-        spec = filters[field]
-        if not isinstance(spec, dict) or not ({"min", "max"} & set(spec)):
-            raise ValueError(f"{_DYNAMIC_POOL_FIELDS[field]}需设置最小值或最大值")
-        item = {}
-        for bound in ("min", "max"):
-            if bound in spec and spec[bound] is not None:
-                try:
-                    value = float(spec[bound])
-                except (TypeError, ValueError) as exc:
-                    raise ValueError(f"{_DYNAMIC_POOL_FIELDS[field]}范围必须为数字") from exc
-                if not math.isfinite(value):
-                    raise ValueError(f"{_DYNAMIC_POOL_FIELDS[field]}范围必须为有限数字")
-                item[bound] = value
-        if "min" in item and "max" in item and item["min"] > item["max"]:
-            raise ValueError(f"{_DYNAMIC_POOL_FIELDS[field]}最小值不能大于最大值")
-        clean[field] = item
-    if "ratings" in filters:
-        ratings = filters["ratings"]
-        if not isinstance(ratings, list) or not ratings:
-            raise ValueError("评级筛选必须是非空数组")
-        clean["ratings"] = list(dict.fromkeys(str(x).strip().upper() for x in ratings if str(x).strip()))
-        if not clean["ratings"]:
-            raise ValueError("评级筛选必须至少包含一个评级")
-    return clean
+    return validate_dynamic_pool_filters(filters)
 
 
-def save_dynamic_backtest_universe_pool(name: str, filters: dict,
-                                        pool_id: str | None = None) -> dict:
-    """保存动态标的池规则；规则变更不覆盖已有历史快照。"""
-    name = (name or "").strip()
-    if not name or len(name) > 80:
-        raise ValueError("标的池名称不能为空且不能超过80个字符")
-    clean_filters = _validate_dynamic_pool_filters(filters)
-    now = datetime.now().isoformat(timespec="seconds")
-    pool_id = pool_id or uuid.uuid4().hex
-    with _conn() as conn:
-        exists = conn.execute(
-            "SELECT created_at FROM backtest_universe_pool WHERE id=?", (pool_id,)
-        ).fetchone()
-        created_at = exists[0] if exists else now
-        try:
-            conn.execute(
-                """INSERT INTO backtest_universe_pool
-                   (id,name,pool_type,codes_json,filters_json,created_at,updated_at)
-                   VALUES(?,?,'dynamic','[]',?,?,?)
-                   ON CONFLICT(id) DO UPDATE SET name=excluded.name,
-                     pool_type='dynamic',filters_json=excluded.filters_json,
-                     updated_at=excluded.updated_at""",
-                (pool_id, name, json.dumps(clean_filters, ensure_ascii=False), created_at, now),
-            )
-        except sqlite3.IntegrityError as exc:
-            raise ValueError("标的池名称已存在，请更换名称") from exc
-    return get_backtest_universe_pool(pool_id)
+def save_dynamic_backtest_universe_pool(
+    name: str, filters: dict, pool_id: str | None = None,
+) -> dict:
+    return _get_dynamic_backtest_pool_service().save_rule(name, filters, pool_id)
 
 
-def evaluate_dynamic_backtest_universe(pool_id: str, snapshot_date: str,
-                                       persist: bool = False) -> dict:
-    """按指定交易日的当日行情和当前档案快照条件评估动态池。
-
-    历史查询只允许读已保存快照；本函数只供当天预览/收盘捕获调用。
-    缺少当日行情的指标按 unknown 处理，不回退到今天或其他日期。
-    """
-    try:
-        day = date.fromisoformat(snapshot_date)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("动态池日期必须使用 YYYY-MM-DD") from exc
-    pool = _conn().execute(
-        "SELECT id,name,pool_type,filters_json FROM backtest_universe_pool WHERE id=?",
-        (pool_id,),
-    ).fetchone()
-    if not pool:
-        return None
-    if pool[2] != "dynamic":
-        raise ValueError("该标的池不是动态池")
-    filters = _validate_dynamic_pool_filters(json.loads(pool[3] or "{}"))
-    day_start = day.isoformat() + " 00:00:00"
-    day_end = (day + timedelta(days=1)).isoformat() + " 00:00:00"
-    rows = _conn().execute(
-        """SELECT p.code,p.name,p.status,p.listing_date,p.delist_date,p.expire_date,
-                  p.rating,p.issue_scale,
-                  COALESCE(db.close,mt.price) AS price,mt.amount,mt.premium,
-                  mt.ts AS market_as_of,db.date AS bar_date
-           FROM bond_profile p
-           LEFT JOIN daily_bar db ON db.asset='bond' AND db.code=p.code AND db.date=?
-           LEFT JOIN market_tick mt ON mt.code=p.code AND mt.ts=(
-             SELECT MAX(mt2.ts) FROM market_tick mt2
-             WHERE mt2.code=p.code AND mt2.ts>=? AND mt2.ts<?)
-           WHERE (p.status!='delisted' OR p.delist_date IS NOT NULL)
-             AND (p.listing_date IS NULL OR p.listing_date<=?)
-             AND (p.delist_date IS NULL OR p.delist_date>?)
-             AND (p.expire_date IS NULL OR p.expire_date>=?)
-           ORDER BY p.code""",
-        (day.isoformat(), day_start, day_end, day.isoformat(), day.isoformat(), day.isoformat()),
-    ).fetchall()
-    selected, metrics, unknown = [], {}, {}
-    for row in rows:
-        code,name,status,listing,delist,expire,rating,scale,price,amount,premium,market_as_of,bar_date = row
-        try:
-            remaining = (date.fromisoformat(expire) - day).days if expire else None
-        except ValueError:
-            remaining = None
-        values = {"price": price, "amount": amount, "premium": premium,
-                  "remaining_days": remaining, "issue_scale": scale}
-        reasons = []
-        matched = True
-        for field, spec in filters.items():
-            if field == "ratings":
-                if not rating:
-                    reasons.append(field)
-                    matched = False
-                elif str(rating).strip().upper() not in spec:
-                    matched = False
-                continue
-            value = values.get(field)
-            if value is None:
-                reasons.append(field)
-                matched = False
-                continue
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                reasons.append(field)
-                matched = False
-                continue
-            if ("min" in spec and number < spec["min"]) or ("max" in spec and number > spec["max"]):
-                matched = False
-        if reasons:
-            for field in reasons:
-                unknown[field] = unknown.get(field, 0) + 1
-        if matched:
-            selected.append(code)
-            metrics[code] = {
-                "name": name, "rating": rating, **values,
-                "market_as_of": market_as_of, "bar_date": bar_date,
-            }
-    complete = bool(rows) and not unknown
-    result = {
-        "id": pool[0], "name": pool[1], "pool_type": "dynamic",
-        "snapshot_date": day.isoformat(), "codes": selected,
-        "count": len(selected), "candidate_count": len(rows),
-        "unknown_metrics": unknown, "filters": filters,
-        "metrics": metrics, "snapshot_available": complete,
-        "snapshot_complete": complete,
-    }
-    if persist and complete:
-        now = datetime.now().isoformat(timespec="seconds")
-        with _conn() as conn:
-            conn.execute(
-                """INSERT OR REPLACE INTO backtest_universe_pool_snapshot
-                   (pool_id,snapshot_date,captured_at,codes_json,source,filters_json,metrics_json)
-                   VALUES(?,?,?,?,?,?,?)""",
-                (pool_id, day.isoformat(), now,
-                 json.dumps(selected, ensure_ascii=False), "dynamic_eod",
-                 json.dumps(filters, ensure_ascii=False),
-                 json.dumps(metrics, ensure_ascii=False)),
-            )
-        result.update({"captured_at": now, "snapshot_source": "dynamic_eod"})
-    return result
+def evaluate_dynamic_backtest_universe(
+    pool_id: str, snapshot_date: str, persist: bool = False,
+) -> dict | None:
+    return _get_dynamic_backtest_pool_service().evaluate(
+        pool_id, snapshot_date, persist,
+    )
 
 
 def capture_dynamic_backtest_universe_pools(snapshot_date: str) -> dict:
-    """为所有动态池捕获指定交易日收盘快照；无当日候选行情时跳过。"""
-    pool_ids = [row[0] for row in _conn().execute(
-        "SELECT id FROM backtest_universe_pool WHERE pool_type='dynamic' ORDER BY id"
-    ).fetchall()]
-    captured, skipped, errors = [], [], []
-    for pool_id in pool_ids:
-        try:
-            result = evaluate_dynamic_backtest_universe(pool_id, snapshot_date, persist=True)
-            if result and result["snapshot_available"]:
-                captured.append({"id": pool_id, "count": result["count"]})
-            else:
-                skipped.append(pool_id)
-        except Exception as exc:
-            errors.append({"id": pool_id, "error": str(exc)[:200]})
-    return {"date": snapshot_date, "captured": captured, "skipped": skipped, "errors": errors}
+    return _get_dynamic_backtest_pool_service().capture_all(snapshot_date)
 
 
 from infrastructure.persistence.repositories.v1_backtest_pools import (
