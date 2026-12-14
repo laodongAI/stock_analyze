@@ -397,80 +397,44 @@ def set_industry(stock_code: str, industry: str):
         c.execute("UPDATE universe SET industry=? WHERE stock_code=?", (industry, stock_code))
 
 
+from infrastructure.persistence.repositories.v1_market_bars import (
+    SQLiteV1MarketBarRepository,
+)
+
+_market_bar_repository: SQLiteV1MarketBarRepository | None = None
+
+
+def _get_market_bar_repository() -> SQLiteV1MarketBarRepository:
+    global _market_bar_repository
+    if _market_bar_repository is None:
+        _market_bar_repository = SQLiteV1MarketBarRepository(lambda: _conn())
+    return _market_bar_repository
+
+
 @timed("db.merge_daily")
 def merge_daily(asset: str, code: str, df: pd.DataFrame):
-    if df.empty:
-        return
-    rows = [(asset, code, d.strftime("%Y-%m-%d"), float(r["open"]), float(r["high"]),
-             float(r["low"]), float(r["close"]), float(r["volume"]))
-            for _, r in df.iterrows() for d in [pd.Timestamp(r["date"])]]
-    with _conn() as c:
-        c.executemany("INSERT OR REPLACE INTO daily_bar VALUES (?,?,?,?,?,?,?,?)", rows)
+    return _get_market_bar_repository().merge_daily(asset, code, df)
 
 
 @timed("db.load_daily")
 def load_daily(asset: str, code: str) -> pd.DataFrame:
-    df = pd.read_sql_query(
-        "SELECT date,open,close,high,low,volume FROM daily_bar WHERE asset=? AND code=? ORDER BY date",
-        _conn(), params=(asset, code))
-    if df.empty:
-        return df
-    df["date"] = pd.to_datetime(df["date"])
-    return df
-
-
+    return _get_market_bar_repository().load_daily(asset, code)
 
 
 @timed("db.load_minute_page")
 def load_minute_page(asset: str, code: str, period: str, before: str | None = None,
                      limit: int = 501, inclusive: bool = False) -> pd.DataFrame:
-    """按复合主键索引倒序 keyset 读取分钟线窗口，不扫描/物化全历史。
-
-    返回按时间正序排列的数据；limit 建议传 page_size + 1，用多出的一根判断 has_more。
-    before 为本地交易所时间字符串，inclusive=True 仅用于重采样基础周期边界。
-    """
-    limit = max(1, min(int(limit), 5000))
-    clauses = ["asset=?", "code=?", "period=?"]
-    params: list = [str(asset), str(code), str(period)]
-    if before:
-        clauses.append("dt<=?" if inclusive else "dt<?")
-        params.append(str(before))
-    params.append(limit)
-    sql = (
-        "SELECT dt,open,high,low,close,volume,volume_source,volume_unit,"
-        "volume_mode,volume_period FROM minute_bar WHERE "
-        + " AND ".join(clauses) + " ORDER BY dt DESC LIMIT ?"
+    return _get_market_bar_repository().load_minute_page(
+        asset, code, period, before, limit, inclusive
     )
-    df = pd.read_sql_query(sql, _conn(), params=tuple(params))
-    if df.empty:
-        return df
-    df = df.iloc[::-1].reset_index(drop=True).rename(columns={"dt": "datetime"})
-    df["datetime"] = pd.to_datetime(df["datetime"])
-    df["date"] = df["datetime"].dt.normalize()
-    return df
 
 
 @timed("db.load_daily_page")
 def load_daily_page(asset: str, code: str, before: str | None = None,
                     limit: int = 501, inclusive: bool = False) -> pd.DataFrame:
-    """按 (asset,code,date) 主键倒序 keyset 读取日线窗口。"""
-    limit = max(1, min(int(limit), 5000))
-    clauses = ["asset=?", "code=?"]
-    params: list = [str(asset), str(code)]
-    if before:
-        clauses.append("date<=?" if inclusive else "date<?")
-        params.append(str(before)[:10])
-    params.append(limit)
-    sql = (
-        "SELECT date,open,high,low,close,volume FROM daily_bar WHERE "
-        + " AND ".join(clauses) + " ORDER BY date DESC LIMIT ?"
+    return _get_market_bar_repository().load_daily_page(
+        asset, code, before, limit, inclusive
     )
-    df = pd.read_sql_query(sql, _conn(), params=tuple(params))
-    if df.empty:
-        return df
-    df = df.iloc[::-1].reset_index(drop=True)
-    df["date"] = pd.to_datetime(df["date"])
-    return df
 
 
 def validate_minute_volume_metadata(metadata, expected_period: str | None = None) -> dict:
@@ -501,37 +465,14 @@ def validate_minute_volume_metadata(metadata, expected_period: str | None = None
 @timed("db.merge_minute")
 def merge_minute(asset: str, code: str, period: str, df: pd.DataFrame,
                  volume_metadata: dict | None = None):
-    """合并分钟线；成交量来源/单位/累计属性必须显式提供，否则标记 unknown。"""
-    if df.empty:
-        return
-    meta = volume_metadata or {}
-    source = meta.get("source")
-    unit = meta.get("unit")
-    mode = meta.get("mode")
-    metadata_period = meta.get("period")
-    rows = [(asset, code, period, t.strftime("%Y-%m-%d %H:%M:%S"), float(r["open"]),
-             float(r["high"]), float(r["low"]), float(r["close"]), float(r["volume"]),
-             source, unit, mode, metadata_period)
-            for _, r in df.iterrows() for t in [pd.Timestamp(r["datetime"])]]
-    with _conn() as c:
-        c.executemany(
-            """INSERT OR REPLACE INTO minute_bar
-               (asset,code,period,dt,open,high,low,close,volume,
-                volume_source,volume_unit,volume_mode,volume_period)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+    return _get_market_bar_repository().merge_minute(
+        asset, code, period, df, volume_metadata
+    )
 
 
 @timed("db.load_minute")
 def load_minute(asset: str, code: str, period: str) -> pd.DataFrame:
-    df = pd.read_sql_query(
-        "SELECT dt,open,close,high,low,volume,volume_source,volume_unit,volume_mode,volume_period FROM minute_bar WHERE asset=? AND code=? AND period=? ORDER BY dt",
-        _conn(), params=(asset, code, period))
-    if df.empty:
-        return df
-    df = df.rename(columns={"dt": "datetime"})
-    df["datetime"] = pd.to_datetime(df["datetime"])
-    df["date"] = df["datetime"].dt.normalize()
-    return df
+    return _get_market_bar_repository().load_minute(asset, code, period)
 
 
 def save_snapshot(name: str, df: pd.DataFrame):
