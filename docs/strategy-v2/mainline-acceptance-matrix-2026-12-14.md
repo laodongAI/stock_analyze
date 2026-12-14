@@ -387,3 +387,31 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Latest implementation commit: `224c4eca70bd8b2d0cc051157cf8d7d863e6cb40`.
 
 - CI run #3072 (`49229879672`) for the crash-hook correction also failed before execution: both jobs have `runner_id=0`, blank runner name and no steps. The corrected subprocess test has not run.
+
+## Ordered continuation — M-03 / M-01 follow-up (2026-12-14, latest)
+
+### M-03 — cancel/expire race result assertions
+
+- Tightened the five-round, four-worker cancel/expire race test. It now checks each worker outcome against the winning terminal state, allows ValueError only for a cancel worker that loses to an already-expired order, verifies expiry workers observe a concurrent cancellation instead of claiming expiry, and checks the terminal event type matches the persisted order state.
+- Implementation/test definition commit: 5ef0c326099bd05f25e905d00c6016f49502e901.
+- Status remains TEST_DEFINED_NOT_RUN; the test is not considered accepted until executed.
+
+### M-01 — provider and preflight anomaly-source classification
+
+- Found that V1BondFeatureProvider.build caught SQLite OperationalError and JSON decode errors for profile/event/tick reads, then substituted empty data. That could turn database/schema failures or malformed history into an ordinary degraded feature result.
+- Removed those silent fallbacks. SQLite errors now propagate to the service's database-error classifier; malformed profile JSON/object structure and malformed history timestamps propagate as data-quality errors, which the context builder classifies fail-closed.
+- Added provider test definitions for malformed profile JSON, profile/event/tick timestamps and a missing market_tick table. Commits: 042500733666bdbc52e4cdee850fe2ee15e15d78, 145d9b1b56fdd54b9a16376326e663aef14793f7, 71cef452714a03f75d373299c77bb1952428d1ef.
+- Found preflight _history_count_as_of silently skipped invalid historical timestamps. It now emits an explicit INVALID_HISTORY_TIMESTAMP:<table> blocker instead of treating corrupt history as absent; added profile/event timestamp tests. Commits: 91ae42a20fab9b37d17616ea8244a3fac5ebe653, 5d235ef58750a19547a621ecf3b98105a7797a33.
+- Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN. Real historical database validation remains outstanding.
+
+### Local test evidence supplied in the project conversation
+
+- The uploaded PowerShell transcript records a selected pytest run at local commit fc78a67b with 8 failures. They included: composed V1 feature validity degraded; a backtest event-order assertion; two OOS approval fixtures rejected by stricter provenance checks; an invalid negative-minute fixture; missing HORIZON_BARS in review calculations (three failures).
+- Subsequent mainline source/test revisions include an event-order assertion aligned with the persisted event order, valid timedelta-based negative-time construction, OOS fixture provenance, and the HORIZON_BARS = 12 constant. This does not establish that the earlier suite now passes; no rerun against current main has been recorded. The composed V1 feature-provider validity failure remains specifically unverified and must be included in the next executable test pass.
+- The transcript's later pull reached commit d811936c; do not treat the earlier fc78a67b failure list as a test result for current main.
+
+### CI allocation evidence
+
+- Push run #3107 (49234383357) for commit 5d235ef58750a19547a621ecf3b98105a7797a33 ended before job execution. Both backend and frontend jobs have runner_id=0, empty runner_name, and steps=[]. No pytest, typecheck or build command ran.
+- M-14 remains BLOCKED. All newly added tests remain TEST_DEFINED_NOT_RUN; no migration or parity item is accepted.
+
