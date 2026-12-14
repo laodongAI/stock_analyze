@@ -1,4 +1,8 @@
 from backend.strategy_v2.application.legacy_review_adapter import adapt_legacy_review
+import json
+
+import pytest
+
 from backend.strategy_v2.domain.review import EvidenceScope
 
 
@@ -45,6 +49,15 @@ def test_legacy_review_import_preserves_post_hoc_boundary_and_no_fake_node_attri
     assert missed_sell.post_hoc is True
     assert missed_sell.evidence[0].scope is EvidenceScope.POST_HOC
     assert all(metric.uses_future_data for metric in report.metric_definitions)
+    assert report.metric_definitions[0].parameters["merge_contiguous_episodes"] is True
+    assert "same trading day" in report.metric_definitions[0].observation_window
+    assert report.metric_definitions[1].parameters["too_fast"].startswith("no subsequent bar")
+    assert report.metric_definitions[2].parameters["multi_cause"] is True
+    assert json.loads(report.metadata_json)["legacy_rules_digest"] is None
+    raw_missed_buy = json.loads(missed_buy.evidence[0].payload_json)
+    assert raw_missed_buy["gain"] == 0.012
+    assert missed_buy.evidence[0].payload_hash
+    assert len(missed_buy.evidence[0].payload_hash) == 64
 
 
 def test_legacy_review_import_requires_explicit_v2_run_and_snapshot_mapping():
@@ -57,3 +70,25 @@ def test_legacy_review_import_requires_explicit_v2_run_and_snapshot_mapping():
         assert "run_id and snapshot_id" in str(exc)
     else:
         raise AssertionError("missing V2 provenance must be rejected")
+
+
+
+def test_legacy_review_adapter_rejects_malformed_parameters_and_items():
+    with pytest.raises(ValueError, match="horizon_bars"):
+        adapt_legacy_review(
+            {"params": {"horizon_bars": 0}},
+            run_id="run-1", snapshot_id="snap-1",
+            strategy_version_refs={}, generated_at="2026-12-14T12:00:00+08:00",
+        )
+    with pytest.raises(ValueError, match="missed_buys.items"):
+        adapt_legacy_review(
+            {"missed_buys": {"items": ["not-an-object"]}},
+            run_id="run-1", snapshot_id="snap-1",
+            strategy_version_refs={}, generated_at="2026-12-14T12:00:00+08:00",
+        )
+    with pytest.raises(ValueError, match="params must be an object"):
+        adapt_legacy_review(
+            {"params": []},
+            run_id="run-1", snapshot_id="snap-1",
+            strategy_version_refs={}, generated_at="2026-12-14T12:00:00+08:00",
+        )
