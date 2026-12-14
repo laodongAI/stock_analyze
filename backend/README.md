@@ -31,5 +31,7 @@ The existing `strategy_v2` package currently provides versioned strategy nodes/f
 
 - [HTTP route inventory](inventory/http_routes.json) — 322 statically declared routes across 14 router modules; a pytest check detects drift and duplicates.
 - [Persistence inventory](inventory/persistence.md) — current SQLite/MongoDB/Redis ownership and table groups.
+- `scripts/audit_backend_imports.py` — static AST import graph and transitional dependency report.
+- `scripts/audit_backend_persistence.py` — read-only live SQLite schema inventory.
 - [Worker inventory](inventory/workers.md) — background workers, shutdown ownership and known lifecycle risks.
 - [Migration inventory](MIGRATION_INVENTORY.md) — phased status and acceptance gates.
