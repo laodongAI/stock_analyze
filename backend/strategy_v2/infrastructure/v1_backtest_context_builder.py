@@ -39,6 +39,10 @@ class V1ContextContractError(RuntimeError):
     """Point-in-time timestamps, mappings, or context invariants are inconsistent."""
 
 
+class V1ContextRiskStateError(RuntimeError):
+    """An optional historical risk-state resolver failed or returned unusable data."""
+
+
 class V1BacktestContextBuilder:
     """Construct one context per completed bond bar using only information available then."""
 
@@ -229,12 +233,21 @@ class V1BacktestContextBuilder:
             # which derives it from the sequential paper ledger and as-of market marks.
             # An optional resolver may add independently sourced historical controls,
             # but it cannot replace the ledger-derived position and loss measurements.
-            risk_state = (
-                self.risk_state_resolver(bond_code, bar.timestamp, features)
-                if self.risk_state_resolver is not None else {}
-            )
+            try:
+                risk_state = (
+                    self.risk_state_resolver(bond_code, bar.timestamp, features)
+                    if self.risk_state_resolver is not None else {}
+                )
+            except (sqlite3.Error, OSError):
+                raise
+            except Exception as exc:
+                raise V1ContextRiskStateError(
+                    f"{bar.timestamp.isoformat()} 历史风险状态解析失败"
+                ) from exc
             if not isinstance(risk_state, Mapping):
-                raise V1ContextContractError(f"{bar.timestamp.isoformat()} 风险状态解析结果必须是对象")
+                raise V1ContextRiskStateError(
+                    f"{bar.timestamp.isoformat()} 风险状态解析结果必须是对象"
+                )
             contexts.append(DecisionContext(
                 run_id=run_id, snapshot_id=snapshot_id, symbol=str(bond_code),
                 timeframe=timeframe, as_of=bar.timestamp, bar_timestamp=bar.timestamp,
