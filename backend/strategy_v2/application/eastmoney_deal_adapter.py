@@ -115,8 +115,12 @@ def normalize_eastmoney_deals(
         gross = row.get("amount")
         if gross is not None:
             gross = _finite_number(gross, "amount")
+            if gross < 0:
+                raise EastMoneyDealMappingError("amount must be non-negative")
         fee_value = row.get("fee")
         fee = _finite_number(fee_value, "fee") if fee_value is not None else None
+        if fee is not None and fee < 0:
+            raise EastMoneyDealMappingError("fee must be non-negative")
         blockers = []
         if not order_no:
             blockers.append("MISSING_BROKER_ORDER_NO")
