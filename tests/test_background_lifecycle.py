@@ -2,6 +2,7 @@ from stock_analysis import alerts
 from stock_analysis import store, t0
 from stock_analysis.trading import manager
 
+
 def test_terms_and_selfopt_threads_stop_and_restart(monkeypatch):
     import contextlib
     from stock_analysis import selfopt, terms
@@ -28,6 +29,7 @@ def test_terms_and_selfopt_threads_stop_and_restart(monkeypatch):
     assert selfopt.start_review_thread() is True
     assert selfopt.stop_review_thread(timeout=2) is True
 
+
 def test_t0_alert_and_trade_monitors_stop_and_restart(monkeypatch):
     monkeypatch.setattr(store, "is_trading_time", lambda: False)
     assert t0.start_monitor(lambda *args, **kwargs: None) is True
@@ -53,6 +55,7 @@ def test_t0_alert_and_trade_monitors_stop_and_restart(monkeypatch):
     assert manager_instance.start_monitor(lambda *args, **kwargs: None) is True
     assert manager_instance.stop_monitor(timeout=2) is True
 
+
 def test_cb_events_thread_stops_and_restarts(monkeypatch):
     from stock_analysis import cb_events
 
@@ -62,6 +65,7 @@ def test_cb_events_thread_stops_and_restarts(monkeypatch):
     assert cb_events.stop_sync_thread(timeout=2) is True
     assert cb_events.start_sync_thread() is True
     assert cb_events.stop_sync_thread(timeout=2) is True
+
 
 def test_ops_supervisor_stops_and_restarts(monkeypatch):
     import threading
