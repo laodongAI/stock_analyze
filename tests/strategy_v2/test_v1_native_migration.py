@@ -15,6 +15,7 @@ from backend.strategy_v2.domain.strategy_contracts import StrategyContractError,
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from stock_analysis.strategy_set_presets import PRESETS
+from stock_analysis import strategy_set_store
 
 
 def test_native_contracts_preserve_v1_rules_and_classify_unproven_semantics():
@@ -106,3 +107,22 @@ def test_native_import_creates_24_assets_six_exactly_bound_research_suites_and_i
     assert [item["research_snapshot_id"] for item in first["suites"]] == [
         item["research_snapshot_id"] for item in second["suites"]
     ]
+
+
+def test_native_import_includes_every_saved_strategy_set_version(tmp_path, monkeypatch):
+    database = str(tmp_path / "strategy_v2_versions.db")
+    strategies = SQLiteStrategyRepository(database)
+    suites = SQLiteSuiteRepository(database)
+    preset = PRESETS[0]
+    monkeypatch.setattr(strategy_set_store, "list_versions", lambda: [{
+        "strategy_id": preset.strategy_id, "version": 2,
+        "definition": preset.to_definition(),
+    }])
+    result = import_v1_presets_native(strategies, suites)
+    assert result["source_version_count"] == 7
+    assert result["asset_count"] == 28
+    assert result["suite_count"] == 7
+    assert any(item["legacy_strategy_id"] == preset.strategy_id and item["legacy_version"] == 2
+               for item in result["suites"])
+    assert any(item["legacy_version"] == 2 and item["migration_key"].endswith(":buy")
+               for item in result["assets"])
