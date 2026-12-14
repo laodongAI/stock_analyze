@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
@@ -826,3 +828,78 @@ def test_reconciliation_detects_negative_fee_in_event_amount(tmp_path):
     audit = repo.reconcile_account(account["account_id"])
     assert audit["balanced"] is False
     assert f"FILL_EVENT_PAYLOAD_MISMATCH:{fill['fill_id']}" in audit["differences"]
+
+
+@pytest.mark.parametrize("corruption,expected_code", [
+    ("payload", "ORDER_CANCELLED_EVENT_PAYLOAD_MISMATCH"),
+    ("quantity", "ORDER_CANCELLED_EVENT_PAYLOAD_MISMATCH"),
+    ("amount", "ORDER_CANCELLED_EVENT_PAYLOAD_MISMATCH"),
+])
+def test_reconciliation_audits_cancel_terminal_event_payload(tmp_path, corruption, expected_code):
+    database = str(tmp_path / f"terminal-audit-{corruption}.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("terminal-audit", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="terminal-run", snapshot_id="terminal-snapshot",
+        symbol="123001", side="BUY", quantity=20, limit_price=100, fee_rate=0,
+        idempotency_key="terminal-order", signal_timestamp=_time(0), strategy_version="buy@v1",
+    )
+    repo.record_fill(
+        order_id=order["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=0, idempotency_key="terminal-partial-fill",
+    )
+    repo.cancel_order(order["order_id"], idempotency_key="terminal-cancel")
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER paper_ledger_no_update")
+        if corruption == "payload":
+            db.execute(
+                "UPDATE paper_ledger_events SET payload_json=? WHERE event_type='ORDER_CANCELLED'",
+                ('{"order_id":"wrong","terminal_status":"cancelled"}',),
+            )
+        elif corruption == "quantity":
+            db.execute(
+                "UPDATE paper_ledger_events SET quantity=999 WHERE event_type='ORDER_CANCELLED'"
+            )
+        else:
+            db.execute(
+                "UPDATE paper_ledger_events SET amount=1 WHERE event_type='ORDER_CANCELLED'"
+            )
+    audit = repo.reconcile_account(account["account_id"])
+    assert audit["balanced"] is False
+    assert any(expected_code in item for item in audit["differences"])
+
+
+def test_successful_fill_idempotency_replays_across_process_restart(tmp_path):
+    database = str(tmp_path / "cross-process-replay.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("cross-process", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="process-run", snapshot_id="process-snapshot",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="process-order", signal_timestamp=_time(0), strategy_version="buy@v1",
+    )
+    child = """
+import json, sys
+from datetime import datetime, timezone
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+repo = SQLitePaperAccountRepository(sys.argv[1])
+fill = repo.record_fill(
+    order_id=sys.argv[2],
+    timestamp=datetime(2026, 2, 3, 10, 1, tzinfo=timezone.utc),
+    quantity=10, price=100, fee=0, idempotency_key="durable-process-fill",
+)
+print(json.dumps(fill, sort_keys=True))
+"""
+    first = subprocess.run(
+        [sys.executable, "-c", child, database, order["order_id"]],
+        capture_output=True, text=True, timeout=20, check=True,
+    )
+    second = subprocess.run(
+        [sys.executable, "-c", child, database, order["order_id"]],
+        capture_output=True, text=True, timeout=20, check=True,
+    )
+    first_fill = json.loads(first.stdout)
+    second_fill = json.loads(second.stdout)
+    assert first_fill["fill_id"] == second_fill["fill_id"]
+    assert len(repo.list_fills(order["order_id"])) == 1
+    assert repo.reconcile_account(account["account_id"])["balanced"] is True
