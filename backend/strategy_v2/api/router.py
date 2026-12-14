@@ -753,12 +753,15 @@ def create_strategy_backtest_review_parity(
             ).get_report(report_id)
             if report_id else None
         )
+        run_result = run.get("result") if isinstance(run.get("result"), Mapping) else {}
         if (
             not isinstance(backtest_report, Mapping)
             or backtest_report.get("run_id") != run.get("run_id")
             or backtest_report.get("snapshot_id") != run.get("snapshot_id")
+            or not run_result.get("report_hash")
+            or run_result.get("report_hash") != backtest_report.get("report_hash")
         ):
-            raise ReviewParityUnavailable("回测原始报告缺失或与当前 snapshot 不一致")
+            raise ReviewParityUnavailable("回测原始报告缺失或与当前 run/snapshot/report_hash 不一致")
         trade_reconstruction = backtest_report.get("trade_reconstruction")
         result = ReviewParityService().run_for_backtest(
             run=run, evidence_records=evidence,
