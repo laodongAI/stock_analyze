@@ -12,7 +12,11 @@ import uuid
 from contextlib import closing
 from typing import Any, Mapping
 
-from infrastructure.persistence.sqlite import connect_sqlite, execute_schema_transaction
+from infrastructure.persistence.sqlite import (
+    SQLiteUnitOfWork,
+    connect_sqlite,
+    execute_schema_transaction,
+)
 from backend.strategy_v2.infrastructure.strategy_repository import canonical_json
 
 class V1FusionMigrationError(RuntimeError):
@@ -51,8 +55,8 @@ class MigrationManifest:
 
     def put(self, family: str, source_id: str, version: int, digest: str,
             targets: Mapping[str, Any], status: str, detail: Mapping[str, Any]) -> None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            db.execute("BEGIN IMMEDIATE")
+        with SQLiteUnitOfWork(self.database_path, foreign_keys=False) as uow:
+            db = uow.connection
             current = db.execute("""SELECT source_digest,target_json FROM v1_migration_manifest
                 WHERE source_family=? AND source_id=? AND source_version=?""",
                 (family, source_id, version)).fetchone()
@@ -143,8 +147,8 @@ class HistoricalArchiveRepository:
             db.commit()
 
     def put_record(self, table: str, key: str, payload: dict[str, Any], digest: str) -> None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            db.execute("BEGIN IMMEDIATE")
+        with SQLiteUnitOfWork(self.database_path, foreign_keys=False) as uow:
+            db = uow.connection
             current = db.execute(
                 "SELECT source_digest,payload_json FROM v1_history_records WHERE source_table=? AND source_key=?",
                 (table, key),
@@ -169,8 +173,8 @@ class HistoricalArchiveRepository:
             targets.get("suite_id"), targets.get("suite_version"),
             canonical_json(targets.get("assets", {})), status, reason,
         )
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            db.execute("BEGIN IMMEDIATE")
+        with SQLiteUnitOfWork(self.database_path, foreign_keys=False) as uow:
+            db = uow.connection
             current = db.execute("""SELECT source_strategy_id,source_version,source_family,source_digest,
                 target_suite_id,target_suite_version,target_assets_json,status,reason
                 FROM v1_history_links WHERE source_table=? AND source_key=? AND link_role=?""",
@@ -188,7 +192,8 @@ class HistoricalArchiveRepository:
 
     def put_edge(self, source_table: str, source_key: str, target_table: str,
                  target_key: str, relation_type: str) -> None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+        with SQLiteUnitOfWork(self.database_path, foreign_keys=False) as uow:
+            db = uow.connection
             db.execute("""INSERT OR IGNORE INTO v1_history_edges(
                 source_table,source_key,target_table,target_key,relation_type
             ) VALUES(?,?,?,?,?)""",
@@ -245,8 +250,8 @@ class ResearchDefinitionRepository:
         }
 
     def put(self, record: dict[str, Any]) -> dict[str, Any]:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            db.execute("BEGIN IMMEDIATE")
+        with SQLiteUnitOfWork(self.database_path, foreign_keys=False) as uow:
+            db = uow.connection
             current = db.execute("""SELECT research_id,source_digest,definition_json,
                 builder_id,builder_sha256,research_kind FROM v1_research_definitions
                 WHERE source_family='strategy_lab' AND source_id=? AND source_version=?""",
@@ -272,7 +277,6 @@ class ResearchDefinitionRepository:
                     (research_id, record["source_id"], record["source_version"],
                      record["source_digest"], record["research_kind"], definition_json,
                      record["builder_id"], record["builder_sha256"]))
-            db.commit()
         return self.get(record["source_id"], record["source_version"])
 
 
