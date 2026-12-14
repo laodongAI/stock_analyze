@@ -448,3 +448,41 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Latest push run #3128 (`49235606546`) for `5ca46f7f34fe8c67d85b3c80200237043d42d119`: backend and frontend jobs both failed before execution with `runner_id=0`, empty runner name, and zero steps. No test/typecheck/build command ran. M-14 remains BLOCKED.
 - All newly added tests remain TEST_DEFINED_NOT_RUN. No migration, parity, or real-run review item is marked complete.
 
+
+
+## Ordered continuation — crash recovery, native MFE/MAE, anomaly and schema audit (2026-12-14)
+
+This section records source changes and test definitions only. No tests in this continuation have been executed in the current environment. Do not upgrade any item to ACCEPTED based on these commits.
+
+### M-03 — partial BUY fill interrupted at transaction boundaries, then cancel/expire
+
+- Extended the SQLite process-death injection worker to exercise a partially filled BUY with an initial 10,000 cash reservation and a 40/100 fill. The new matrix terminates the worker (a) immediately after inserting the fill row, (b) after inserting the `FILL_APPLIED` event but before COMMIT, and (c) immediately after COMMIT; each boundary is followed by both cancel and expiry recovery paths.
+- Expected post-restart invariants are explicit: pre-COMMIT deaths roll back fill, position, order, account and event together; post-COMMIT death retains exactly one fill and one fill event, leaves 6,000 reserved for the unfilled 60 units, and a same-ID replay is a no-op. Subsequent cancel/expiry releases only the remaining 6,000, emits one terminal event, leaves frozen cash at zero, and must pass the read-only ledger audit.
+- Test definition: `tests/test_strategy_run_ledger_audit.py::test_partial_buy_fill_crash_recovery_preserves_remaining_reservation_and_idempotency` (six parameter combinations). Commit: `af81b1a3bcf92c13ec50d740ac50d639230b0503`.
+- Status: TEST_DEFINED_NOT_RUN. In particular, the subprocess SQL hooks, expiry worker behavior after partial fill, exact cash assertions and audit outcome still require execution.
+
+### M-07 — recompute excursion metrics from persisted OHLC, not timestamps alone
+
+- Native review now builds a same-run/symbol OHLC extrema index from the immutable decision evidence. For every closed lot with complete excursion coverage, it independently recomputes MFE/MAE from the high/low values strictly between entry and exit, using the lot's fee-inclusive entry price. It also checks that `mfe_at` and `mae_at` identify the actual first Bar attaining those extrema.
+- Added a negative test proving a fabricated MFE percentage is rejected even when its timestamp exists in the correct run and holding interval; the valid fixture now uses hand-calculated OHLC-consistent values.
+- Implementation: `65ba2b2d2f1e466542f1adf08ca698fd95f06b11`; tests: `4a8071299c1401afeb9a360b7ce4302e22213259`.
+- Existing production review route already checks fill_id sets across report fills, persisted account fills and per-Bar evidence; it rebuilds FIFO lots from persisted fills and compares the full reconstruction payload with the immutable report. The new OHLC recomputation strengthens this path, but does not yet produce the requested human-readable per-lot difference explanation report. No real historical run was reviewed; status remains TEST_DEFINED_NOT_RUN and RUNTIME_NOT_DEMONSTRATED.
+
+### M-01 — reject malformed risk-state values
+
+- The context builder previously required the optional risk resolver result to be a Mapping but passed through arbitrary values. It now rejects empty/non-string keys, booleans, strings, NaN and infinity; accepted numeric values are normalized to finite floats. Resolver exceptions and database errors retain their distinct fail-closed paths.
+- Added parameterized negative tests and a valid integer-to-float normalization test in `tests/strategy_v2/test_v1_backtest_context_builder.py`.
+- Commits: `8dae5bfb457d47d35b2f4446ff0020db3f8d0db3`, `7eb5ae4ca0c001bae84cb1f8d4689d490be5f811`, `d5b8a6bfea5e9300c058e3721943775998565873`.
+- Source audit note: IndicatorService validates completed-bar ordering, timezone, finite OHLCV and price ranges; the V1 SQLite adapter converts source rows without silently replacing malformed values; the feature provider aligns stock/bond relative-strength observations by exact bar timestamp. Remaining work includes broader adapter malformed-row/overflow fixtures and end-to-end confirmation that feature-level missing stock observations remain invalid for any strategy that requires stock linkage. Status: PARTIAL; tests TEST_DEFINED_NOT_RUN.
+
+### M-06 — atomic initialization for remaining V2 repositories
+
+- Added `backend/strategy_v2/infrastructure/sqlite_schema.py` with a DDL executor that acquires `BEGIN IMMEDIATE`, executes complete statements (including trigger bodies) individually, commits once, and rolls back the entire schema script on any failure. This avoids sqlite3 `executescript()`'s implicit transaction boundary.
+- Migrated suite, backtest-run, backtest-job, monitor-pool, backtest-report and review-report repository initialization to the shared transaction helper. Their current initializers do not define ALTER migrations, but their base tables/indexes/triggers are now serialized and atomic. This does not establish compatibility with undocumented legacy columns; historical schema comparison remains open.
+- Added rollback coverage (base table creation is undone when a later unique-index creation fails) and six-worker spawn initialization plus repeated initialization for all six repositories.
+- Commits: helper `215e515e14f589338e61a38f1827aebe391bb469`; repository changes `a17572f84a04b3764c799bff84405743f68588c6`, `5492e4a3ed665965928e576bf4abd0a6735e49b1`, `1c44148115d75c4c2887fccfd33603f236afe85f`, `f6931e25335f78056a782732bfb63280987d4f08`, `9fa0fb05f82d8ea8768159184f76cfa8dfa9c0b0`, `d3ce703062d5ba0e01ee49c8dc3af686b398eff1`; tests `a0da863b524e16ab06b5106ca888e4edbcc91a43`.
+- Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN. The actual deployed `store.db` and `strategy_v2.db` copies are still required for historical compatibility/rollback acceptance.
+
+### Execution evidence boundary
+
+- All commits above are source changes or test definitions. No local pytest result, Windows spawn result, historical DB migration result, or real-run review artifact was produced by this continuation. The previously observed GitHub Actions runner-allocation failure remains an external blocker; do not report tests as passed until jobs have real runner identities, non-empty steps, logs and exit codes.
