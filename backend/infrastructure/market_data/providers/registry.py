@@ -1,7 +1,7 @@
 """Registry for normalized market-data provider adapters."""
 from __future__ import annotations
 
-from backend.application.ports.market_data import MarketDataProvider
+from application.ports.market_data import MarketDataProvider
 
 from . import sina, tencent
 
