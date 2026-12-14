@@ -79,8 +79,8 @@ class ReviewContextBuilder:
         if (
             not isinstance(signal_adapter_metadata, Mapping)
             or signal_adapter_metadata.get("semantics") != "v1_indicator_rule_signals"
-            or not signal_adapter_metadata.get("adapter_id")
-            or not signal_adapter_metadata.get("adapter_version")
+            or signal_adapter_metadata.get("adapter_id") != "v1-strategy-set-indicator-rules"
+            or signal_adapter_metadata.get("adapter_version") != "1.0.0"
             or signal_adapter_metadata.get("future_data") is not False
         ):
             raise ReviewContextUnavailable(
