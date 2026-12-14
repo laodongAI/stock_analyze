@@ -159,23 +159,55 @@ def _rows(conn, table: str) -> tuple[list[str], list[dict[str, Any]], list[str]]
 
 
 def _source_refs(table: str, record: dict[str, Any]) -> list[tuple[str, int, str]]:
+    """Resolve only explicit strategy_id/version pairs, including structured JSON payloads.
+
+    Several V1 history tables (notably rs_backtest and selection_snapshot) store
+    their provenance inside JSON columns rather than top-level SQL columns. A
+    profile name alone is not a strategy identity and is deliberately ignored.
+    """
+    refs: list[tuple[str, int, str]] = []
+    strategy_id = record.get("strategy_id")
     if table == "rs_iteration":
-        refs = []
-        strategy_id = record.get("strategy_id")
         if strategy_id:
             for field, role in (("from_version", "iteration_from_version"),
                                 ("to_version", "iteration_to_version")):
                 value = record.get(field)
                 if value is not None:
-                    refs.append((str(strategy_id), int(value), role))
-        return refs
-    strategy_id, version = record.get("strategy_id"), record.get("version")
-    if strategy_id is not None and version is not None:
+                    try:
+                        refs.append((str(strategy_id), int(value), role))
+                    except (TypeError, ValueError):
+                        continue
+    elif strategy_id is not None and record.get("version") is not None:
         try:
-            return [(str(strategy_id), int(version), "strategy_version")]
+            refs.append((str(strategy_id), int(record["version"]), "strategy_version"))
         except (TypeError, ValueError):
-            return []
-    return []
+            pass
+
+    def visit(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            nested_id, nested_version = value.get("strategy_id"), value.get("version")
+            if nested_id is not None and nested_version is not None:
+                try:
+                    ref = (str(nested_id), int(nested_version), f"payload:{path or 'root'}")
+                    if ref not in refs:
+                        refs.append(ref)
+                except (TypeError, ValueError):
+                    pass
+            for key, child in value.items():
+                visit(child, f"{path}.{key}" if path else str(key))
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                visit(child, f"{path}[{index}]")
+
+    for column, raw in record.items():
+        if not (str(column).endswith("_json") and isinstance(raw, (str, bytes))):
+            continue
+        try:
+            decoded = json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            continue
+        visit(decoded, str(column))
+    return refs
 
 
 def _resolve_strategy_targets(ledger: MigrationManifest, strategy_id: str,
