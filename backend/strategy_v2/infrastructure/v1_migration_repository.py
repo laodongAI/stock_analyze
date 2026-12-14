@@ -13,6 +13,7 @@ from contextlib import closing
 from typing import Any, Mapping
 
 from infrastructure.persistence.sqlite import (
+    SQLiteDatabaseTarget,
     SQLiteUnitOfWork,
     connect_sqlite,
     execute_schema_transaction,
@@ -27,8 +28,9 @@ class MigrationManifest:
     """Append/update status ledger stored in the V2 strategy database."""
 
     def __init__(self, database_path: str):
-        self.database_path = database_path
-        with closing(connect_sqlite(database_path, row_factory=None)) as db:
+        self._database_target = SQLiteDatabaseTarget(database_path)
+        self.database_path = self._database_target.database
+        with closing(self._database_target.connect(row_factory=None)) as db:
             execute_schema_transaction(db, """CREATE TABLE IF NOT EXISTS v1_migration_manifest(
                 source_family TEXT NOT NULL,
                 source_id TEXT NOT NULL,
@@ -43,7 +45,7 @@ class MigrationManifest:
             )""")
 
     def get(self, family: str, source_id: str, version: int) -> dict[str, Any] | None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+        with closing(self._database_target.connect(row_factory=None)) as db:
             row = db.execute("""SELECT source_digest,target_json,status,detail_json
                 FROM v1_migration_manifest
                 WHERE source_family=? AND source_id=? AND source_version=?""",
@@ -85,8 +87,9 @@ class HistoricalArchiveRepository:
     """Append-only raw history archive plus explicit version and ledger edges."""
 
     def __init__(self, database_path: str):
-        self.database_path = database_path
-        with closing(connect_sqlite(database_path, row_factory=None)) as db:
+        self._database_target = SQLiteDatabaseTarget(database_path)
+        self.database_path = self._database_target.database
+        with closing(self._database_target.connect(row_factory=None)) as db:
             def migrate(connection) -> None:
                 columns = {
                     str(row[1])
@@ -224,8 +227,9 @@ class ResearchDefinitionRepository:
     """Append-only catalog for V1 research definitions; never an executable strategy asset."""
 
     def __init__(self, database_path: str):
-        self.database_path = database_path
-        with closing(connect_sqlite(database_path, row_factory=None)) as db:
+        self._database_target = SQLiteDatabaseTarget(database_path)
+        self.database_path = self._database_target.database
+        with closing(self._database_target.connect(row_factory=None)) as db:
             execute_schema_transaction(db, """
                 CREATE TABLE IF NOT EXISTS v1_research_definitions(
                     research_id TEXT PRIMARY KEY,
@@ -250,7 +254,7 @@ class ResearchDefinitionRepository:
             """)
 
     def get(self, source_id: str, version: int = 1) -> dict[str, Any] | None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
+        with closing(self._database_target.connect(row_factory=None)) as db:
             row = db.execute("""SELECT research_id,source_digest,research_kind,
                 definition_json,builder_id,builder_sha256,execution_status
                 FROM v1_research_definitions
