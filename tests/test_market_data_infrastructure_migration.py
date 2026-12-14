@@ -30,3 +30,33 @@ def test_indicator_cache_uses_the_single_market_domain_indicator_implementation(
 def test_market_domain_and_cache_packages_are_real_source_packages():
     assert (PROJECT_ROOT / "backend" / "domains" / "market" / "indicators.py").is_file()
     assert (PROJECT_ROOT / "backend" / "infrastructure" / "cache" / "indicator_cache.py").is_file()
+
+
+
+def test_legacy_cache_and_http_modules_keep_canonical_module_identity():
+    from stock_analysis import cache as legacy_cache
+    from stock_analysis import http as legacy_http
+    from infrastructure.cache import redis_cache
+    from infrastructure.market_data import http_client
+
+    assert legacy_cache is redis_cache
+    assert legacy_http is http_client
+    assert legacy_cache.cache_get is redis_cache.cache_get
+    assert legacy_http.http_get is http_client.http_get
+
+
+def test_legacy_market_provider_modules_keep_canonical_module_identity():
+    from stock_analysis import sina_source as legacy_sina
+    from stock_analysis import tencent_source as legacy_tencent
+    from infrastructure.market_data.providers import sina, tencent
+
+    assert legacy_sina is sina
+    assert legacy_tencent is tencent
+    assert legacy_sina.bond_quotes is sina.bond_quotes
+    assert legacy_tencent.kline is tencent.kline
+
+
+def test_redis_cache_mac_key_path_stays_at_repository_data_cache():
+    from infrastructure.cache import redis_cache
+
+    assert Path(redis_cache._MAC_KEY_FILE) == PROJECT_ROOT / "data_cache" / "cache_mac.key"
