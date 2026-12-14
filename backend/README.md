@@ -6,7 +6,7 @@
 
 The repository is in the middle of a source-root migration:
 
-- `backend/app/` now owns FastAPI composition, middleware, router registration, settings and ASGI lifespan. `backend/api/auth/` owns the canonical local authentication adapter. The 13 legacy HTTP router modules have been moved to `backend/api/v1/routers/`; `backend/server/` and `backend/server/routers/` retain compatibility re-exports while old imports are retired.
+- `backend/app/` now owns FastAPI composition, middleware, router registration, settings and ASGI lifespan. `backend/api/auth/` owns the canonical local authentication adapter. All 14 HTTP router implementations, including Strategy V2, have been moved to `backend/api/v1/routers/`; `backend/server/routers/` and `backend/strategy_v2/api/router.py` retain compatibility facades while old imports are retired.
 - `backend/stock_analysis/` contains legacy mixed-responsibility modules. It must be classified module-by-module into `domains/`, `application/` and `infrastructure/`; it must not be moved wholesale into one layer.
 - `backend/strategy_v2/` already has domain/application/infrastructure/API subpackages. It is a migration source, not a permanent parallel architecture root; its code will be absorbed into the matching top-level layers while preserving public contracts.
 - Root `main_fastapi.py` and `main.py` remain thin launchers/CLI entrypoints. Runtime state (`data_cache/`, `logs/`, `results/`) remains at repository root.
