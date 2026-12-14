@@ -150,3 +150,10 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 - Structural source check: script/template/style top-level blocks and tab/pane open-close counts were checked against GitHub source; this is not a Vue compiler or browser test.
 - Remaining page work: split selection result tables, risk evidence, lifecycle timeline and run instance table into independent presentational components; replace raw JSON rule detail with readable field groups; add a side-by-side version comparison; add row-level K-line drill-through where API supports it.
 - Acceptance status: SOURCE_COMMITTED; typecheck/build/browser interaction NOT_RUN.
+
+
+### Combination Center — selection result component extraction
+- Extracted selected, excluded and all-candidate tables into `SelectionResultTabs.vue`. The component receives the actual API-backed item list and the existing score-parts formatter; it does not compute or invent selection decisions.
+- Empty results have a dedicated empty state. Selected rows retain score breakdown and selection reasons; excluded rows retain explicit exclusion reasons; all candidates retain the selected/excluded decision.
+- Commit: `378edf4c4f1b3d4c3c6e542fed7f743dda0db1d7`; integration: `dbf6152883106cfe5f144ac05e9b36bee60ffc53`.
+- This reduces template complexity while preserving the existing data contract. Vue typecheck/build and browser table interactions remain NOT_RUN.
