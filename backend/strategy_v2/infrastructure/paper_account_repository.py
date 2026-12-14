@@ -514,6 +514,13 @@ class SQLitePaperAccountRepository:
                 )
         actual_by_symbol = {row["symbol"]: row for row in actual_positions}
         differences: list[str] = []
+
+        def numeric_matches(actual: Any, expected: float, tolerance: float = 1e-6) -> bool:
+            if isinstance(actual, bool) or not isinstance(actual, (int, float)):
+                return False
+            value = float(actual)
+            return math.isfinite(value) and abs(value - expected) <= tolerance
+
         event_rows = []
         for row in ledger_events:
             event = dict(row)
@@ -531,11 +538,16 @@ class SQLitePaperAccountRepository:
             differences.append("ACCOUNT_OPEN_EVENT_COUNT_MISMATCH")
         elif (
             opening_events[0]["reference_id"] != account_id
-            or not isinstance(opening_events[0]["payload"].get("starting_cash"), (int, float))
-            or isinstance(opening_events[0]["payload"].get("starting_cash"), bool)
-            or not math.isfinite(float(opening_events[0]["payload"].get("starting_cash", 0)))
-            or abs(float(opening_events[0]["amount"]) -
-                   float(opening_events[0]["payload"].get("starting_cash", 0))) > 1e-6
+            or not numeric_matches(
+                opening_events[0]["payload"].get("starting_cash"), opening_events[0]["amount"]
+            )
+            or not numeric_matches(
+                opening_events[0]["amount"],
+                float(opening_events[0]["payload"].get("starting_cash", 0))
+                if isinstance(opening_events[0]["payload"].get("starting_cash"), (int, float))
+                and not isinstance(opening_events[0]["payload"].get("starting_cash"), bool)
+                else float("nan"),
+            )
         ):
             differences.append("ACCOUNT_OPEN_EVENT_PAYLOAD_MISMATCH")
         fill_rows_by_id = {row["fill_id"]: row for row in fills}
@@ -565,7 +577,7 @@ class SQLitePaperAccountRepository:
                 or payload.get("fee") != fill["fee"]
                 or payload.get("fill_timestamp") != fill["timestamp"]
                 or linked[0]["quantity"] != expected_event_quantity
-                or abs(float(linked[0]["amount"]) - expected_amount) > 1e-6
+                or not numeric_matches(linked[0]["amount"], expected_amount)
             ):
                 differences.append(f"FILL_EVENT_PAYLOAD_MISMATCH:{fill_id}")
         for fill_id in set(fill_events_by_id) - set(fill_rows_by_id):
