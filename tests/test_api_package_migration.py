@@ -1,4 +1,5 @@
 """Compatibility and ownership tests for the canonical versioned API routers."""
+import ast
 from importlib import import_module
 from pathlib import Path
 
@@ -51,3 +52,15 @@ def test_legacy_request_helpers_reexport_canonical_v1_helpers():
 def test_auth_secret_default_path_remains_at_repository_root():
     canonical = import_module("api.auth.auth")
     assert Path(canonical.__file__).resolve().parents[3] == PROJECT_ROOT
+
+
+def test_backend_server_package_contains_only_compatibility_facades():
+    server_root = PROJECT_ROOT / "backend" / "server"
+    source_files = list(server_root.glob("*.py")) + list((server_root / "routers").glob("*.py"))
+    for source in source_files:
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        business_definitions = [
+            node for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        ]
+        assert not business_definitions, f"legacy module still owns implementation: {source}"
