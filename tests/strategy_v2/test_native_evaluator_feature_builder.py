@@ -6,8 +6,28 @@ from backend.strategy_v2.application.native_evaluator_feature_builder import (
     build_direct_evaluator_feature_view,
 )
 from backend.strategy_v2.application.native_market_feature_provider import NativeMarketFeatureProvider
-from backend.strategy_v2.application.multi_timeframe_features import FeatureAssemblyError
-from tests.strategy_v2.test_native_market_feature_provider import AS_OF, FakeMarketData
+from backend.strategy_v2.indicators import Bar, IndicatorRequest
+
+
+AS_OF = datetime(2026, 12, 14, 10, 30, tzinfo=timezone.utc)
+
+
+class FakeMarketData:
+    def indicator_request(self, *, asset, code, timeframe, as_of, limit):
+        minutes = {"5m": 5, "15m": 15, "30m": 30, "1d": 1440}[timeframe]
+        bars = []
+        for index in range(40):
+            stamp = as_of - timedelta(minutes=(39 - index) * minutes + 2)
+            close = 100.0 + index
+            bars.append(Bar(stamp, close - 0.2, close + 0.5, close - 0.5,
+                            close, 1000.0 + index, True))
+        return IndicatorRequest(
+            symbol=code, market="CB" if asset == "bond" else "CN",
+            timeframe=timeframe, bars=tuple(bars), as_of=as_of,
+            source="fake-v1-read-only",
+            source_revision=f"{asset}-{code}-{timeframe}-rev1",
+            price_basis="raw",
+        )
 
 
 def test_builds_direct_multi_asset_evaluator_view_with_provenance():
