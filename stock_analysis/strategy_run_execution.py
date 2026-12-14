@@ -49,88 +49,11 @@ def ensure_schema() -> None:
 
 
 def audit_run_execution_state(run_id: str) -> dict[str, Any]:
-    """Read-only restart audit; never silently repairs cash or position discrepancies."""
+    """Read-only full reconciliation of cash, reservations, orders, fills, positions and events."""
     ensure_schema()
-    blockers: list[str] = []
+    from .strategy_run_ledger_audit import audit_run
     with store.connect() as conn:
-        account = conn.execute(
-            """SELECT initial_cash,available_cash,frozen_cash FROM strategy_run_ledger_account
-               WHERE run_id=?""", (run_id,)
-        ).fetchone()
-        if not account:
-            return {"run_id": run_id, "ready": False, "blockers": ["独立模拟账户不存在"]}
-        initial_cash, available, frozen = float(account[0]), float(account[1]), float(account[2])
-        if not math.isfinite(available) or not math.isfinite(frozen) or available < -1e-6 or frozen < -1e-6:
-            blockers.append("账户可用资金或冻结资金出现负数/非有限值")
-        active = conn.execute(
-            """SELECT order_id,quantity,filled,side,payload_json FROM strategy_run_ledger_order
-               WHERE run_id=? AND status IN ('pending','partially_filled')""", (run_id,)
-        ).fetchall()
-        expected_frozen = 0.0
-        for order_id, quantity, filled, side, raw in active:
-            if side != "BUY":
-                continue
-            try:
-                payload = json.loads(raw or "{}")
-                total = float(payload.get("reserved_cash") or 0)
-                remaining = float(payload.get("reserved_cash_remaining",
-                    total * max(0, int(quantity) - int(filled)) / int(quantity)))
-                if total <= 0 or not math.isfinite(remaining) or remaining < 0:
-                    raise ValueError("missing reservation")
-                expected_frozen += remaining
-            except (TypeError, ValueError, json.JSONDecodeError, ZeroDivisionError):
-                blockers.append(f"买入委托{order_id}缺少有效冻结资金快照")
-        if abs(expected_frozen - frozen) > max(0.02, frozen * 1e-6):
-            blockers.append(
-                f"冻结资金与未完成买单预留不一致（账面{frozen:.2f}，委托应有{expected_frozen:.2f}）")
-        rows = conn.execute(
-            """SELECT o.order_id,o.quantity,o.filled,
-                      COALESCE(SUM(f.quantity),0)
-               FROM strategy_run_ledger_order o
-               LEFT JOIN strategy_run_ledger_fill f
-                 ON f.run_id=o.run_id AND f.order_id=o.order_id
-               WHERE o.run_id=? GROUP BY o.order_id,o.quantity,o.filled""", (run_id,)
-        ).fetchall()
-        for order_id, quantity, filled, fill_sum in rows:
-            if int(filled) != int(fill_sum):
-                blockers.append(f"委托{order_id}已成交数量与成交明细不一致")
-            if int(filled) < 0 or int(filled) > int(quantity):
-                blockers.append(f"委托{order_id}成交数量超出委托范围")
-        cash_flow = conn.execute(
-            """SELECT COALESCE(SUM(CASE WHEN side='BUY'
-                       THEN -(price*quantity+fee)
-                       ELSE price*quantity-fee END),0)
-               FROM strategy_run_ledger_fill WHERE run_id=?""", (run_id,)
-        ).fetchone()[0]
-        expected_cash = initial_cash + float(cash_flow)
-        if abs((available + frozen) - expected_cash) > max(0.02, abs(expected_cash) * 1e-6):
-            blockers.append(
-                f"现金余额与初始资金/成交现金流不一致（账面{available+frozen:.2f}，应为{expected_cash:.2f}）")
-        position_rows = conn.execute(
-            """SELECT p.code,p.quantity,
-                      COALESCE(SUM(CASE WHEN f.side='BUY' THEN f.quantity
-                                        WHEN f.side='SELL' THEN -f.quantity ELSE 0 END),0)
-               FROM strategy_run_ledger_position p
-               LEFT JOIN strategy_run_ledger_fill f
-                 ON f.run_id=p.run_id AND f.code=p.code
-               WHERE p.run_id=? GROUP BY p.code,p.quantity""", (run_id,)
-        ).fetchall()
-        for position_code, actual_quantity, net_quantity in position_rows:
-            if int(actual_quantity) != int(net_quantity or 0):
-                blockers.append(
-                    f"{position_code}持仓数量与累计买卖成交明细不一致（账面{int(actual_quantity)}，应为{int(net_quantity or 0)}）")
-        net_codes = conn.execute(
-            """SELECT DISTINCT code FROM strategy_run_ledger_fill WHERE run_id=?
-               AND code NOT IN (SELECT code FROM strategy_run_ledger_position WHERE run_id=?)""",
-            (run_id, run_id)
-        ).fetchall()
-        for (position_code,) in net_codes:
-            blockers.append(f"{position_code}存在成交明细但缺少持仓账本记录")
-    return {"run_id": run_id, "ready": not blockers, "blockers": blockers,
-            "available_cash": available, "frozen_cash": frozen,
-            "expected_frozen_cash": round(expected_frozen, 2),
-            "active_order_count": len(active), "paper_only": True}
-
+        return audit_run(conn, str(run_id))
 
 def _require_recovery_ready(run_id: str) -> None:
     audit = audit_run_execution_state(run_id)
