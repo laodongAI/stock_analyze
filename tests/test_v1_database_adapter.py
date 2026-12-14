@@ -115,6 +115,7 @@ def test_v1_database_closes_connection_when_base_schema_initialization_fails(
 
 def _v1_bootstrap_process(database_path, barrier, result_queue):
     connection = None
+    child_database = None
     try:
         from infrastructure.persistence.sqlite import v1_database as child_database
         barrier.wait(timeout=15)
@@ -129,7 +130,7 @@ def _v1_bootstrap_process(database_path, barrier, result_queue):
     finally:
         if connection is not None:
             connection.close()
-            if hasattr(child_database._local, "conn"):
+            if child_database is not None and hasattr(child_database._local, "conn"):
                 del child_database._local.conn
 
 
