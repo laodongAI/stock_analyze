@@ -48,6 +48,15 @@ function openSymbolChart(value: unknown): void {
   window.open(href, "_blank", "noopener,noreferrer");
 }
 
+function displayDifferenceValue(value: unknown): string {
+  if (value === undefined) return "—";
+  if (value === null) return "null";
+  if (typeof value === "object") {
+    try { return JSON.stringify(value); } catch { return "[不可序列化]"; }
+  }
+  return String(value);
+}
+
 function percent(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   const number = Number(value);
@@ -139,8 +148,8 @@ watch(() => props.initialRunId, (value) => {
       <el-table-column prop="entry_fill_id" label="买入成交 ID" min-width="170" />
       <el-table-column prop="exit_fill_id" label="卖出成交 ID" min-width="170" />
       <el-table-column prop="field" label="差异字段" width="180" />
-      <el-table-column prop="expected" label="报告值" min-width="170" show-overflow-tooltip />
-      <el-table-column prop="actual" label="账户重建值" min-width="170" show-overflow-tooltip />
+      <el-table-column label="报告值" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ displayDifferenceValue(row.expected) }}</template></el-table-column>
+      <el-table-column label="账户重建值" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ displayDifferenceValue(row.actual) }}</template></el-table-column>
     </el-table>
     <el-alert v-if="fifoDifferencesTruncated" type="warning" :closable="false"
       title="差异超过接口返回上限，当前仅展示前200项；不能据此判断剩余差异已解决。" />
