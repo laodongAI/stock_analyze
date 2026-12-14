@@ -4,8 +4,6 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
-import uuid
-from contextlib import closing
 from typing import Any
 
 from stock_analysis import strategy_lab
@@ -25,6 +23,10 @@ BUILDER_IDS = {
 }
 
 
+from backend.strategy_v2.application.ports.migration_repositories import (
+    MigrationManifestPort,
+    ResearchDefinitionRepositoryPort,
+)
 from backend.strategy_v2.infrastructure.v1_migration_repository import (
     ResearchDefinitionRepository,
     StrategyLabMigrationError,
@@ -43,13 +45,15 @@ def _builder_hash(strategy_id: str, expected_builder_id: str | None) -> str | No
 
 
 def import_strategy_lab_research_native(
-    database_path: str | None = None, *, manifest: MigrationManifest | None = None,
+    database_path: str | None = None, *,
+    manifest: MigrationManifestPort | None = None,
+    repository: ResearchDefinitionRepositoryPort | None = None,
 ) -> dict[str, Any]:
     from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 
     target_path = database_path or SQLiteStrategyRepository().database_path
     ledger = manifest or MigrationManifest(target_path)
-    repository = ResearchDefinitionRepository(target_path)
+    repository = repository or ResearchDefinitionRepository(target_path)
     catalog = _research_catalog()
     results = []
     for item in catalog:
