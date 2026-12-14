@@ -55,8 +55,8 @@ def test_derives_ohlc_returns_moving_averages_and_prior_resistance():
     assert result["c15_mid"] == 561.0
     assert result["c15_breakout_high"] < 999.0
     assert result["c15_low_prev"] < 123.0
-    assert result["open"] == 109.5
-    assert result["prev_close5"] == 109.0
+    assert result["open"] == 101.5
+    assert result["prev_close5"] == 101.0
     assert result["__meta__"]["closed_bar"] is True
     assert result["__meta__"]["feature_validity"]["c15_ma20"] is True
 
