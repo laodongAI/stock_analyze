@@ -548,3 +548,10 @@ file-size observation and tolerant decoding of the `market_tick` sync-state
 document. The 30-second in-process status cache remains in the legacy facade
 to preserve response freshness and existing API behavior. Tests cover count
 projections, tick state and corrupt-state fallback.
+
+
+A further cold-start failure-path fix now closes the newly opened V1 connection
+if WAL setup, base DDL, or additive migration fails before the thread-local
+connection is published. A regression test injects a base-DDL failure and
+asserts that the connection is closed and no thread-local connection is left
+behind.
