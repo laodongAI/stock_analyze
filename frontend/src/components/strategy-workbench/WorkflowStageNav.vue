@@ -10,7 +10,7 @@ const stages: Array<{ id: Stage; label: string; path: string; hint: string }> = 
   { id: "configure", label: "组合配置", path: "/strategy-combinations", hint: "固定四类策略版本" },
   { id: "validate", label: "回测验证", path: "/backtest", hint: "历史数据与风险验证" },
   { id: "execute", label: "模拟执行", path: "/paper-live", hint: "运行、委托与持仓" },
-  { id: "review", label: "研究报告", path: "/strategy-research", hint: "历史实验与结果对比" },
+  { id: "review", label: "交易复盘", path: "/strategy-v2?tab=reviews", hint: "FIFO、MFE/MAE 与决策证据" },
 ];
 const activeIndex = computed(() => stages.findIndex(stage => stage.id === props.active));
 function stateOf(index: number): "done" | "active" | "upcoming" {
