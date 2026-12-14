@@ -343,3 +343,11 @@ legacy `daily_{symbol}_{start}_{end}.csv` and
 `index_sh000001_{start}_{end}.csv` filenames and parsed-date behavior. The
 Application daily-history service no longer imports `os` or performs direct
 CSV reads/writes.
+
+
+The daily universe sync use case no longer opens or parses
+`stock_industry.json` itself. It depends on an
+`IndustryMappingRepository` port, implemented by
+`JsonIndustryMappingRepository` in Infrastructure. The market-data
+architecture test now forbids the Application services from importing SQLite,
+AkShare, FastAPI, Redis, or direct JSON/OS/path file-I/O modules.
