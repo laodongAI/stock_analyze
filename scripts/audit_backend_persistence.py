@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -131,9 +132,7 @@ def main() -> int:
     args = parser.parse_args()
 
     report = {
-        "generated_at_utc": __import__("datetime").datetime.now(
-            __import__("datetime").timezone.utc
-        ).isoformat(),
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "read_only": True,
         "include_row_counts": not args.no_row_counts,
         "databases": {
