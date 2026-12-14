@@ -550,10 +550,27 @@ def test_fill_races_with_cancel_or_expiry_without_double_booking(tmp_path, termi
 
     account_state = repo.get_account(account["account_id"])
     assert account_state["frozen_cash"] == pytest.approx(0)
-    assert account_state["positions"] == ([] if not fills else account_state["positions"])
+    if fills:
+        assert account_state["positions"][0]["quantity"] == 10
+    else:
+        assert account_state["positions"] == []
     assert repo.reconcile_account(account["account_id"])["balanced"] is True
     run_events = repo.list_account_events(account["account_id"], run_id="race-run")
     event_types = [event["event_type"] for event in run_events]
     assert event_types.count("FILL_RECORDED") == len(fills)
     assert event_types.count("ORDER_CANCELLED") == (1 if final_order["status"] == "cancelled" else 0)
     assert event_types.count("ORDER_EXPIRED") == (1 if final_order["status"] == "expired" else 0)
+
+    # Replaying either side of the race cannot append a second event or fill.
+    if final_order["status"] == "filled":
+        replayed = repo.record_fill(
+            order_id=order["order_id"], timestamp=_time(1), quantity=10,
+            price=100, fee=0, idempotency_key="race-fill",
+        )
+        assert replayed["fill_id"] == fills[0]["fill_id"]
+    elif terminal_action == "cancel":
+        assert repo.cancel_order(order["order_id"], idempotency_key="race-cancel")["status"] == "cancelled"
+    else:
+        assert repo.expire_order(order["order_id"], idempotency_key="race-expire")["status"] == "expired"
+    assert len(repo.list_fills(order["order_id"])) == len(fills)
+    assert len(repo.list_account_events(account["account_id"], run_id="race-run")) == len(run_events)
