@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from infrastructure.persistence.sqlite import (
     SQLiteDatabaseTarget,
-    connect_sqlite,
     execute_schema_transaction,
     strategy_v2_database_path,
 )
