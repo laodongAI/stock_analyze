@@ -270,3 +270,13 @@ Backend and frontend jobs both completed before any step ran: `runner_id=0`, emp
 - Tests updated to assert the strict mapping boundary, V1 close/open return, V1 midpoint, prior-8-bar breakout, immediately previous low, same-slot median volume ratio, fail-closed untrusted volume and 5m-to-15m bucket aggregation.
 - Commits: `a8271bc2a30adb2e2804649d96ee8a62fe01637e`, `54ef939038e8e9bacf8187b55b2b19de9063d05c`, `eea27ead427cb5ff41577a1bcb3e04d810b0a9d0`, `85bdc8a4a515db3b703f5ed8c956be34a11d7064`, `632a3946efa48d00bae1537153391ca9c28b9abe`, `23f0c7fc9aebb1ae5a3ddf05df29ad8f1f66f207`, `cc2f0f83f1f89bc41308300f52c17cfdccc3d136`, `52d74cbdc821dc04ddc6f26c27c5a89a24015da9`.
 - CI run #3480: https://github.com/laodongAI/stock_analyze/actions/runs/49279280436. Both jobs completed failure with `steps=null`, no logs and no executed commands evidenced. Status remains **SOURCE_COMMITTED / TEST_NOT_RUN / NOT_INTEGRATED**.
+
+
+## 2026-12-14 follow-up — continuous-session parity and V1 mapping guardrails
+
+- Native 5m market snapshots now apply the same continuous-session window filter as V1 `strategy_set_rules._to_bars`: morning bars whose interval begins before 09:30 or ends after 11:30 are excluded; afternoon bars must begin at/after 13:00 and end by 15:00. The source revision is re-hashed over the exact filtered OHLCV set so replay evidence reflects the consumed data.
+- Native 15m aggregation uses the V1 bucket-end convention `(dt - 1 second).floor(15m) + 15m`, preserving the 09:45/10:00/... and 13:15/... session boundaries. This is an aggregation utility; full forming-bar KDJ is still pending.
+- The mapping catalog was corrected to prevent false equivalence: `j15l/k15l/d15l` are forming-15m KDJ fields, `c15_*` KDJ/volume features are built from V1 5m-to-15m aggregation, `vr5/c15_vr/idx_vr15` use V1 same-clock-slot median volume, and `stk_hist15` is derived from stock 5m aggregation. They are blocked from direct indicator aliases.
+- Test fixtures now use actual A-share session timestamps. No test execution has been evidenced because CI #3484 still reports completed failure with `steps=null` and no logs. Source-only status remains unchanged.
+- Commits: `246b539ddb067db09eb4f12f7239bec4c414e383`, `c7d67141697e12e662aa938accd382f9f51d845b`, `81183010720a9d286f5381f076d94d2b958d463f`.
+- CI run #3484: https://github.com/laodongAI/stock_analyze/actions/runs/49279493752 — backend and frontend jobs both have no step records/logs; no pytest/typecheck/build result is available.
