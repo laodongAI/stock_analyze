@@ -627,7 +627,7 @@ def get_strategy_backtest_run(run_id: str) -> dict[str, Any]:
 def list_strategy_backtest_decision_evidence(
     run_id: str,
     include_payload: Annotated[bool, Query()] = False,
-    limit: int = Query(default=2000, ge=1, le=10000),
+    limit: Annotated[int, Query(ge=1, le=10000)] = 2000,
 ) -> dict[str, Any]:
     """Inspect hash-verified per-Bar evidence; payload inclusion is explicit."""
     try:
