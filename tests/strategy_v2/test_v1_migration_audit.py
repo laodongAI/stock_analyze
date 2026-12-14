@@ -46,8 +46,13 @@ def test_audit_enumerates_all_source_families_and_separates_v2_tables(isolated_l
     )
 
     conn = store.connect()
-    conn.execute("CREATE TABLE selection_snapshot (snapshot_date TEXT, profile TEXT, capture_phase TEXT)")
-    conn.execute("INSERT INTO selection_snapshot VALUES ('2026-12-01','legacy','close')")
+    conn.execute("""INSERT INTO selection_snapshot(
+        snapshot_date,profile,capture_phase,captured_at,source_as_of,
+        macro_json,weights_json,rows_json
+    ) VALUES (?,?,?,?,?,?,?,?)""", (
+        "2026-12-01", "legacy", "close", "2026-12-01 15:00:00",
+        "2026-12-01 15:00:00", "{}", "{}", "[]",
+    ))
     conn.commit()
 
     result = audit_v1_strategy_inventory()
@@ -62,10 +67,10 @@ def test_audit_enumerates_all_source_families_and_separates_v2_tables(isolated_l
     assert all(item["source_digest"] and item["builder_id"] for item in sources["strategy_lab"]["records"])
     assert sources["history_and_references"]["table_counts"]["selection_snapshot"] == 1
     assert sources["history_and_references"]["table_schema"]["selection_snapshot"]["present"] is True
-    assert sources["history_and_references"]["table_schema"]["selection_snapshot"]["columns"] == [
+    assert sources["history_and_references"]["table_schema"]["selection_snapshot"]["primary_key"] == [
         "snapshot_date", "profile", "capture_phase"
     ]
-    assert sources["history_and_references"]["record_digests"]["selection_snapshot"] == []
+    assert len(sources["history_and_references"]["record_digests"]["selection_snapshot"]) == 1
     assert sources["v2_selection_tables_not_v1_sources"]["strategy_combo_selection_run"] == 0
     assert result["v2_target_inventory"]["by_kind"]["buy"] == 1
     assert result["acceptance"]["all_v1_sources_migrated"] is False
