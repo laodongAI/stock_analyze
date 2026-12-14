@@ -3,6 +3,10 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from pathlib import Path
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 from domains.market.indicator_math import (
     atr_values,
@@ -103,3 +107,13 @@ def test_shared_kdj_rsi_and_atr_match_pandas_formulas():
     ).max(axis=1)
     expected_atr = true_range.rolling(14, min_periods=1).mean()
     assert np.allclose(atr, expected_atr.to_numpy(), atol=1e-12)
+
+
+def test_strategy_v2_indicator_service_has_no_parallel_macd_kdj_rsi_atr_formula():
+    source = (
+        PROJECT_ROOT / "backend" / "strategy_v2" / "indicators" / "service.py"
+    ).read_text(encoding="utf-8")
+    assert "domains.market.indicator_math" in source
+    assert "ewm(" not in source
+    assert "def _ema(" not in source
+    assert "def _rsi(" not in source
