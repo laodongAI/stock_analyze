@@ -524,3 +524,14 @@ This section records source changes and test definitions only. No tests in this 
 
 ### Latest CI runner evidence
 - Push run #3158 (49238856160) for 09ca78ace3b30c1c1ae5a66cd60cf068c9c949bf failed; both backend and frontend job payloads returned steps=null and logs_url=null. No test/build command ran. M-14 remains BLOCKED.
+
+
+### M-01 follow-up — historical Tick value classification
+- V1BondFeatureProvider now rejects malformed numeric Tick values instead of allowing NaN/Infinity or non-positive prices into downstream feature payloads. Bond price and mapped stock price must be positive; amount must be non-negative; premium and stock change must be finite when present. Missing optional stock/premium values remain missing rather than being fabricated.
+- max_tick_age_seconds configuration now must be a finite, non-negative numeric value.
+- Added a minimal SQLite-backed provider test matrix for zero bond price, negative amount, infinite premium, negative stock price, infinite stock change and invalid tick-age configuration.
+- Commits: provider 618fba960b2315959b3ed3993f9e674d99626173; tests afce534d600bcbda70736a89dbc0312dc5985ac6, import fix cc129dd02de30b74ce95dd1956ee3feecfae626a and SQLite infinity fixture correction ecc6e2dd72761fa4c96dea33339b10085f50aca5.
+- Status: SOURCE_CHANGED / TEST_DEFINED_NOT_RUN. This is not a substitute for full event-status parsing, historical tick freshness and real database replay acceptance.
+
+### CI evidence
+- Push run #3163 (49239062060) for ecc6e2dd72761fa4c96dea33339b10085f50aca5 returned backend and frontend jobs completed as failure with steps=null and logs_url=null. No test/build command ran; M-14 remains BLOCKED.
