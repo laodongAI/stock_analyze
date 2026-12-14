@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from pathlib import Path
 from collections import Counter
 from typing import Any
 
@@ -214,7 +215,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
         "manifest_by_family_status": {},
     }
     if native_target["database_present"]:
-        native_conn = sqlite3.connect(f"file:{os.path.abspath(native_db_path)}?mode=ro", uri=True)
+        native_conn = sqlite3.connect(Path(native_db_path).resolve().as_uri() + "?mode=ro", uri=True)
         try:
             native_tables = _table_names(native_conn)
             if "strategy_assets" in native_tables:
