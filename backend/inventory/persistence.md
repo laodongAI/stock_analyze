@@ -705,3 +705,14 @@ executed: the GitHub Actions Runner allocation issue still blocks test evidence.
 
 This correction does not alter either configured production database path,
 schema contents, journal mode, timeouts, or the separation between V1 and V2.
+
+
+## V1 thread-local connection identity
+
+The V1 connection owner now keys its thread-local connection by the requested
+absolute database path instead of treating one thread as having one universal
+connection. Switching a thread from one V1 database path to another closes the
+old connection and opens the requested file; a previously closed cached
+connection is also detected and reopened. This prevents test/runtime path
+overrides from silently continuing to read or write the previous database.
+Regression coverage exercises path switching and closed-connection recovery.
