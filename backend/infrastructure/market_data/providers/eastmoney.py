@@ -180,13 +180,6 @@ def em_trends(secid: str, ndays: int = 5, priority: str = NORMAL,
     return normalize_ohlc(frame, "datetime")
 
 
-def _market_prefix(symbol: str) -> str:
-    text = str(symbol).lower()
-    if text.startswith(("sh", "sz", "bj")):
-        return text[:2]
-    return "sh" if text.startswith(("6", "9", "5", "11")) else "sz"
-
-
 def _secid(symbol: str) -> str:
     text = str(symbol).lower()
     if text.startswith(("sh", "sz", "bj")):
@@ -211,10 +204,13 @@ def kline(symbol: str, scale: int = 5, count: int = 800,
           priority: str = NORMAL) -> pd.DataFrame:
     scale = int(scale)
     if scale == 1:
-        return em_trends(_secid(symbol), priority=priority)
-    klt = "101" if scale == 240 else str(scale)
-    return em_kline(_secid(symbol), klt, beg="0", end="20500000", priority=priority).tail(
-        max(1, min(int(count), MAX_BARS))).reset_index(drop=True)
+        frame = em_trends(_secid(symbol), priority=priority)
+    else:
+        klt = "101" if scale == 240 else str(scale)
+        frame = em_kline(_secid(symbol), klt, beg="0", end="20500000", priority=priority)
+        if scale == 240:
+            frame = frame.rename(columns={"date": "datetime"})
+    return frame.tail(max(1, min(int(count), MAX_BARS))).reset_index(drop=True)
 
 
 def minute_window(asset: str, symbol: str, period_min: int, beg: str,
@@ -251,7 +247,8 @@ def quotes(symbols, priority: str = NORMAL) -> dict:
         for row in rows:
             try:
                 code = str(row["f12"])
-                market = "sh" if str(row.get("f13")) == "1" else "sz"
+                market = ("bj" if code.startswith(("4", "8")) else
+                          "sh" if str(row.get("f13")) == "1" else "sz")
                 price = float(row["f2"])
                 previous = float(row.get("f18") or 0)
                 if price <= 0:
