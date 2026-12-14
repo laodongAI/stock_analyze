@@ -554,3 +554,32 @@ This section records source changes and test definitions only. No tests in this 
 ### M-03 CI evidence for the expanded partial-fill terminal matrix
 - Push run #3167 (49239240502) for commit 36d9faa7d0c48a59bc2ca7962cdd8e408712c2d2 concluded failure. Both backend and frontend jobs returned steps=null and logs_url=null; no pytest/build command ran.
 - The 12 partial-fill crash/recovery combinations remain TEST_DEFINED_NOT_RUN. M-14 remains BLOCKED.
+
+
+## Continued audit — SQL-bound crash hooks, FIFO variance response and provider fail-closed rules (2026-12-14)
+
+### M-03 — correct the partial-fill event crash injection point
+- Source inspection found that `record_fill()` binds `FILL_APPLIED` as the fourth SQL parameter; the SQL text contains only placeholders. The prior `after_fill_event` test hook searched the SQL text for the literal token and therefore could never trigger at the intended boundary.
+- Corrected the hook to inspect `parameters[3]` and require the actual bound event type to equal `FILL_APPLIED`. The fill-row hook still matches the actual `INSERT OR IGNORE INTO strategy_run_ledger_fill` statement.
+- Commit: `cf8a13010caf3bea538d85e4a863a0f1a57b3fd1`.
+- Direct source check confirms cancel and expiry event types are SQL literals (`ORDER_CANCELLED` / `ORDER_EXPIRED`), so those event hooks do match the current statements.
+- Status: SOURCE_FIX_COMMITTED; crash matrix still TEST_DEFINED_NOT_RUN until executed. Further partial-fill fill-vs-cancel/expiry concurrent stress remains open.
+
+### M-07 — machine-readable per-lot variance detail
+- The production review path compares report fills with the same run's persisted paper-account fills by fill_id and full projection (order, symbol, side, timestamp, quantity, price, fee, run/snapshot and execution sequence). It also compares decision-evidence fills and rebuilds FIFO lots from persisted account fills; each closed lot carries entry_fill_id and exit_fill_id.
+- Changed FIFO mismatch response from a flattened exception string to HTTP 409 structured detail containing message, returned difference count, truncation flag and field-level differences. The report is still returned as a conflict response; a separately persisted variance artifact and real historical-run demonstration remain open.
+- Commit: `e7455ef2d5e1efde28ceb17fd9733a2fb304213e`.
+- Status: SOURCE_CHANGED; route/API tests and real account-run mapping still TEST_DEFINED_NOT_RUN / RUNTIME_NOT_DEMONSTRATED.
+
+### M-01 — strict event-status categories and tick-age configuration
+- Redemption status classification now uses exact normalized categorical matches rather than substring matching. This prevents a value such as `not_triggered` from being misclassified as risk merely because it contains `triggered`; unknown/blank values remain invalid and degrade feature validity.
+- Execution-constraint provider now rejects boolean, string, negative, NaN and infinite `max_tick_age_seconds` configuration. Previously NaN could bypass the stale-tick comparison because comparisons against NaN are false.
+- Commits: provider validation `46e8a97b88a58ff721775805787eff0d98300586`; tests `3b5844b2fca507baf888ffee84fa2372c7b3a5eb`; exact event status `2dd069f05622287bba6bebef83147c4e3ea46c4a`; tests `351934914b94e9c43ea8aaaf14ee253aa9e2e9d9`.
+- Status: SOURCE_CHANGED; tests TEST_DEFINED_NOT_RUN. Event raw_json provenance, unknown event schemas, missing stock-bar alignment and full risk-provider error taxonomy remain open.
+
+### M-06 — historical database copy prerequisite
+- Current-schema preservation, atomic rollback and concurrent initialization tests do not substitute for the user's actual historical database schema. No production copy of `data_cache/store.db` or `data_cache/strategy_v2.db` is available in this execution context.
+- Required input: SQLite Backup API copies of both databases, preserving schema/indexes/FKs and migration-related rows. Until those copies are supplied, old-schema compatibility, rollback against real legacy DDL, repeated initialization and multi-worker migration acceptance remain NOT_DEMONSTRATED.
+
+### Execution boundary
+- Commits in this section are source changes/test definitions only. No pytest execution, local Windows spawn test, historical database migration, or real persisted run review was performed here. Do not mark any of these checks ACCEPTED.
