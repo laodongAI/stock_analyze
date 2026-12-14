@@ -137,36 +137,94 @@ def _paper_preset_inventory() -> list[dict]:
 
 def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
     legacy_tables = (
-        "rs_strategy_version", "rs_event", "rs_trade", "rs_fill", "rs_iteration",
-        "rs_backtest", "rs_review", "rs_order", "rs_position", "rs_account",
-        "rs_run_config", "selection_snapshot",
+        "rs_strategy_version", "rs_run_config", "rs_event", "rs_trade", "rs_fill",
+        "rs_position", "rs_order", "rs_account", "rs_backtest", "rs_review",
+        "rs_iteration", "selection_snapshot",
     )
     counts = {name: _table_count(conn, tables, name) for name in legacy_tables}
-    strategy_versions = []
-    if counts["rs_strategy_version"]:
-        rows = conn.execute(
-            """SELECT strategy_id,version,name,rules_digest,created_at
-               FROM rs_strategy_version ORDER BY strategy_id,version"""
-        ).fetchall()
-        strategy_versions = [{
-            "strategy_id": str(row[0]), "version": int(row[1]),
-            "name": str(row[2] or ""), "source_digest": str(row[3] or ""),
-            "created_at": str(row[4] or ""),
-        } for row in rows]
+    schema: dict[str, Any] = {}
     references: dict[str, dict[str, int]] = {}
-    for table in ("rs_event", "rs_trade", "rs_fill", "rs_iteration"):
+    record_keys: dict[str, list[dict[str, Any]]] = {}
+    record_digests: dict[str, list[dict[str, Any]]] = {}
+
+    for table in legacy_tables:
         if table not in tables:
+            schema[table] = {"present": False, "columns": [], "primary_key": [], "foreign_keys": []}
             continue
-        columns = {str(row[1]) for row in conn.execute(f'PRAGMA table_info("{table}")')}
-        if {"strategy_id", "version"}.issubset(columns):
+        info = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+        columns = [str(row[1]) for row in info]
+        primary_key = [str(row[1]) for row in sorted(
+            (row for row in info if int(row[5] or 0) > 0), key=lambda row: int(row[5])
+        )]
+        foreign_keys = [
+            {"id": int(row[0]), "seq": int(row[1]), "table": str(row[2]),
+             "from": str(row[3]), "to": str(row[4]), "on_update": str(row[5]),
+             "on_delete": str(row[6])}
+            for row in conn.execute(f'PRAGMA foreign_key_list("{table}")').fetchall()
+        ]
+        schema[table] = {
+            "present": True, "columns": columns, "primary_key": primary_key,
+            "foreign_keys": foreign_keys, "row_count": counts[table],
+        }
+        if {"strategy_id", "version"}.issubset(set(columns)):
             rows = conn.execute(
                 f'SELECT strategy_id,version,COUNT(*) FROM "{table}" GROUP BY strategy_id,version'
             ).fetchall()
             references[table] = {
                 f"{row[0]}@v{int(row[1])}": int(row[2]) for row in rows
             }
-    return {"table_counts": counts, "strategy_versions": strategy_versions,
-            "historical_references_by_strategy_version": references}
+        if primary_key:
+            order_by = ",".join(f'"{column}"' for column in primary_key)
+            rows = conn.execute(f'SELECT * FROM "{table}" ORDER BY {order_by}').fetchall()
+            names = [str(item[0]) for item in conn.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
+            keys, digests = [], []
+            for row in rows:
+                record = dict(zip(names, tuple(row), strict=True))
+                keys.append({key: record.get(key) for key in primary_key})
+                digests.append({
+                    "primary_key": {key: record.get(key) for key in primary_key},
+                    "source_digest": _canonical_digest(record),
+                })
+            record_keys[table] = keys
+            record_digests[table] = digests
+
+    strategy_versions = []
+    if counts["rs_strategy_version"]:
+        rows = conn.execute(
+            """SELECT strategy_id,version,name,description,definition_json,parent_version,
+                      origin,actor,reason,change_summary_json,attribution_json,rules_digest,created_at
+               FROM rs_strategy_version ORDER BY strategy_id,version"""
+        ).fetchall()
+        for row in rows:
+            try:
+                definition = json.loads(row[4] or "{}")
+                change_summary = json.loads(row[9] or "[]")
+                attribution = json.loads(row[10] or "{}")
+                parse_status = "valid"
+            except (TypeError, ValueError):
+                definition, change_summary, attribution = None, None, None
+                parse_status = "invalid_json"
+            snapshot = {
+                "strategy_id": str(row[0]), "version": int(row[1]),
+                "name": str(row[2] or ""), "description": str(row[3] or ""),
+                "definition": definition, "parent_version": row[5],
+                "origin": row[6], "actor": row[7], "reason": row[8],
+                "change_summary": change_summary, "attribution": attribution,
+                "rules_digest": str(row[11] or ""), "created_at": row[12],
+            }
+            strategy_versions.append({
+                **snapshot, "source_digest": _canonical_digest(snapshot),
+                "stored_rules_digest": str(row[11] or ""), "parse_status": parse_status,
+            })
+
+    return {
+        "table_counts": counts,
+        "table_schema": schema,
+        "record_primary_keys": record_keys,
+        "record_digests": record_digests,
+        "strategy_versions": strategy_versions,
+        "historical_references_by_strategy_version": references,
+    }
 
 
 def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
