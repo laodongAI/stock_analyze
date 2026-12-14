@@ -138,6 +138,16 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 - Existing tests cover same-key same-payload retry, conflicting retry, partial fills, replay of the same signal/Bar, engine restart recovery, expiry recovery, and ledger reconciliation. This disproves a blanket claim that V2 lacks idempotency or restart recovery.
 - Remaining M-03 work: audit the V1 execution/event path against this contract; test reordered cancel/expire/fill events and crash points across every transaction boundary; verify persisted strategy-version and timeframe identity end-to-end. Keep the status PARTIAL until those are complete and executed.
 
+
+
+### M-03 V1 cancellation retry correction (2026-12-14)
+
+- V1 `cancel_order` previously rejected every retry after the first cancellation because it only accepted pending/partially-filled orders. A caller retry after a lost response therefore received an error despite the cancellation having committed.
+- It now treats a repeated cancellation with the same stored reason as an idempotent replay and returns the existing cancelled state without releasing cash again or inserting another event. Reusing the completed cancellation with a different reason raises an explicit idempotency conflict.
+- Added `test_cancel_order_same_intent_is_idempotent_and_conflicting_retry_is_rejected`, covering replay, one cancellation event, unchanged cash/frozen-cash, and conflicting intent.
+- Commits: implementation `a10b7ba9f93add2637ae9354c0acd65e90494a00`; test `c773acbfeed14a7c8d5ce1fa7a5ab8218c323942`.
+- This fixes cancellation-command retry behavior only. Full reordered fill/cancel/expire event tests and CI execution remain outstanding; status remains PARTIAL.
+
 ## Execution order
 
 1. M-14: obtain executable CI evidence; diagnose runner initialization if retry remains empty.
