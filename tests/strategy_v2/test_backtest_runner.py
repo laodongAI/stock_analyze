@@ -12,6 +12,7 @@ from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrateg
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from backend.strategy_v2.application.decision_runtime import DecisionContext, StrategyRuntime
 from backend.strategy_v2.application.execution_model import ExecutionBar
+from backend.strategy_v2.application.native_review import V2NativeReviewContextBuilder
 
 
 def _comparison(key, operator, value):
@@ -149,6 +150,47 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     assert first_evidence["feature_snapshot"]["macd_hist"] == 1.0
     assert first_evidence["decision"]["signal"] == "BUY"
     assert first_evidence["strategy_bindings"]["buy"]["version"] == 1
+    binding_kinds = {"selection", "buy", "sell", "risk"}
+    canonical_bindings = {
+        tuple(sorted((kind, item["asset_id"], item["version"], item["content_hash"])
+                     for kind, item in record["payload"]["strategy_bindings"].items()))
+        for record in stored_evidence
+    }
+    assert len(canonical_bindings) == 1
+    assert set(first_evidence["strategy_bindings"]) == binding_kinds
+    assert all(
+        record["payload"]["run_id"] == "backtest-1"
+        and record["payload"]["snapshot_id"] == snapshot["snapshot_id"]
+        for record in stored_evidence
+    )
+    assert all(fill["execution_sequence"] is not None for fill in result.report["fills"])
+    assert len({fill["execution_sequence"] for fill in result.report["fills"]}) == len(result.report["fills"])
+    native_events = [
+        {**event, "snapshot_id": snapshot["snapshot_id"],
+         "occurred_at": event["created_at"]}
+        for event in runner.runs.list_events("backtest-1")
+    ]
+    native_context = V2NativeReviewContextBuilder().build(
+        evidence_records=stored_evidence,
+        trade_reconstruction=result.report["trade_reconstruction"],
+        events=native_events,
+        run_id="backtest-1", snapshot_id=snapshot["snapshot_id"],
+    )
+    assert native_context.run_id == "backtest-1"
+    assert native_context.snapshot_id == snapshot["snapshot_id"]
+    assert set(native_context.strategy_version_refs) == binding_kinds
+    assert native_context.market_bar_complete is True
+    assert native_context.market_bar_count == 100
+    assert all(
+        trade["run_id"] == "backtest-1"
+        and trade["snapshot_id"] == snapshot["snapshot_id"]
+        for trade in native_context.trades
+    )
+    assert all(
+        lot["run_id"] == "backtest-1"
+        and lot["snapshot_id"] == snapshot["snapshot_id"]
+        for lot in native_context.open_lots
+    )
     persisted = reports.get_report(result.report["report_id"])
     assert persisted is not None
     assert persisted["report_hash"] == result.report["report_hash"]
