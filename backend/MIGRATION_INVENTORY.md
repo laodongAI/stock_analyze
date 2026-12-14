@@ -287,3 +287,11 @@ Unit-of-Work scope is deliberately one physical SQLite database. The legacy `sto
 - Added tests for old/new module identity, provider contract conformance, canonical package ownership and preservation of both runtime state paths.
 
 The EastMoney provider and the large `stock_analysis.data` / `stock_analysis.bonds` orchestration modules have not yet been split. The provider fallback order and volume-unit conversions are unchanged. This is a source relocation and contract extraction, not a claim of live market-data parity; runtime tests and real-source comparisons remain pending.
+
+
+### P2/P3 slice 5: cross-cutting infrastructure and market-data inventory
+
+- Moved logging, performance sampling and local secret protection into `infrastructure/observability` and `infrastructure/security`, preserving legacy module identities.
+- Preserved the repository-root logging path `data_cache/logs`.
+- Added `backend/inventory/market_data.md` with canonical module ownership, runtime path invariants and remaining legacy responsibilities.
+- `stock_analysis.data` and `stock_analysis.bonds` remain transitional orchestration modules. Their full split is deferred until EastMoney is represented by the same provider contract and the existing source fallback, retry, volume-unit and trading-session semantics have regression coverage.
