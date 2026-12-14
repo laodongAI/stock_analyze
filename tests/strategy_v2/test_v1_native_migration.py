@@ -26,6 +26,7 @@ def test_native_contracts_preserve_v1_rules_and_classify_unproven_semantics():
     risk = build_contract(preset, "risk")
     buy_v2 = build_contract(preset, "buy", source_version=2)
     assert buy_v2["source"]["version"] == 2
+    assert validate_native_contract("buy", buy_v2)["valid"] is True
 
     assert selection["target_count"] == 10
     assert selection["legacy_pool_size"] == preset.selection.pool_size
