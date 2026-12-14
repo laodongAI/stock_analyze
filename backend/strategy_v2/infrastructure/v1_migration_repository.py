@@ -12,7 +12,7 @@ import uuid
 from contextlib import closing
 from typing import Any, Mapping
 
-from infrastructure.persistence.sqlite import connect_sqlite
+from infrastructure.persistence.sqlite import connect_sqlite, execute_schema_transaction
 from backend.strategy_v2.infrastructure.strategy_repository import canonical_json
 
 class V1FusionMigrationError(RuntimeError):
@@ -25,7 +25,7 @@ class MigrationManifest:
     def __init__(self, database_path: str):
         self.database_path = database_path
         with closing(connect_sqlite(database_path, row_factory=None)) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS v1_migration_manifest(
+            execute_schema_transaction(db, """CREATE TABLE IF NOT EXISTS v1_migration_manifest(
                 source_family TEXT NOT NULL,
                 source_id TEXT NOT NULL,
                 source_version INTEGER NOT NULL CHECK(source_version>0),
@@ -37,7 +37,6 @@ class MigrationManifest:
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(source_family,source_id,source_version)
             )""")
-            db.commit()
 
     def get(self, family: str, source_id: str, version: int) -> dict[str, Any] | None:
         with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
@@ -84,7 +83,7 @@ class HistoricalArchiveRepository:
     def __init__(self, database_path: str):
         self.database_path = database_path
         with closing(connect_sqlite(database_path, row_factory=None)) as db:
-            db.executescript("""
+            execute_schema_transaction(db, """
                 CREATE TABLE IF NOT EXISTS v1_history_records(
                     source_table TEXT NOT NULL,
                     source_key TEXT NOT NULL,
@@ -135,6 +134,7 @@ class HistoricalArchiveRepository:
                     BEFORE DELETE ON v1_history_edges
                     BEGIN SELECT RAISE(ABORT,'V1 history edges are immutable'); END;
             """)
+            db.execute("BEGIN IMMEDIATE")
             columns = {str(row[1]) for row in db.execute("PRAGMA table_info(v1_history_links)")}
             if "source_family" not in columns:
                 db.execute("ALTER TABLE v1_history_links ADD COLUMN source_family TEXT")
@@ -206,7 +206,7 @@ class ResearchDefinitionRepository:
     def __init__(self, database_path: str):
         self.database_path = database_path
         with closing(connect_sqlite(database_path, row_factory=None)) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS v1_research_definitions(
+            execute_schema_transaction(db, """CREATE TABLE IF NOT EXISTS v1_research_definitions(
                 research_id TEXT PRIMARY KEY,
                 source_family TEXT NOT NULL,
                 source_id TEXT NOT NULL,
@@ -225,8 +225,8 @@ class ResearchDefinitionRepository:
                 BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS v1_research_definitions_no_delete
                 BEFORE DELETE ON v1_research_definitions
-                BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END""")
-            db.commit()
+                BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END;
+            """)
 
     def get(self, source_id: str, version: int = 1) -> dict[str, Any] | None:
         with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
