@@ -4,6 +4,7 @@ import multiprocessing
 import threading
 
 from infrastructure.persistence.sqlite import v1_database
+from infrastructure.persistence.sqlite.schema_audit import capture_database_snapshot
 
 
 def test_v1_database_adapter_initializes_existing_schema_and_additive_columns(
@@ -36,12 +37,16 @@ def test_v1_database_adapter_initializes_existing_schema_and_additive_columns(
 
     connection.close()
     local.conn = None
+    first_snapshot = capture_database_snapshot(database, include_row_counts=True)
 
     # A second cold bootstrap must be idempotent after the first connection closes.
     reopened = v1_database.get_connection(str(database))
     assert reopened.execute("SELECT COUNT(*) FROM universe").fetchone()[0] == 0
     reopened.close()
     local.conn = None
+    second_snapshot = capture_database_snapshot(database, include_row_counts=True)
+    assert first_snapshot["schema_fingerprint"] == second_snapshot["schema_fingerprint"]
+    assert first_snapshot["row_counts"] == second_snapshot["row_counts"]
 
 
 
