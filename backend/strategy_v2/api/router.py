@@ -1011,9 +1011,9 @@ def reconcile_paper_account(account_id: str) -> dict[str, Any]:
 @bp.get("/backtests/data-preflight")
 def preflight_v1_backtest_data(
     code: Annotated[str, Query(min_length=1, max_length=16)],
-    timeframe: Annotated[str, Query(max_length=8)] = "5m",
     start: Annotated[datetime, Query()],
     end: Annotated[datetime, Query()],
+    timeframe: Annotated[str, Query(max_length=8)] = "5m",
 ) -> dict[str, Any]:
     """Read-only diagnostics; a green result is necessary but not sufficient to run a backtest."""
     try:
