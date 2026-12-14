@@ -31,8 +31,8 @@ def test_direct_aliases_are_explicit_and_asset_scoped():
         required_keys=["j15l", "hist", "idx_hist5", "stk_hist15"],
     )
     assert [(a.output_key, a.asset_type, a.symbol, a.timeframe, a.source_key) for a in aliases] == [
-        ("j15l", "bond", "123001", "15m", "kdj_j"),
         ("hist", "bond", "123001", "5m", "macd_hist"),
+        ("hist_prev5", "bond", "123001", "5m", "prev_macd_hist"),
         ("idx_hist5", "index", "399006", "5m", "macd_hist"),
         ("stk_hist15", "stock", "300001", "15m", "macd_hist"),
     ]
@@ -58,8 +58,17 @@ def test_unknown_evaluator_key_is_not_silently_ignored():
 
 
 def test_coverage_report_counts_direct_and_pending_features():
-    report = mapping_coverage(["j15l", "c15_ma20", "phase"])
+    report = mapping_coverage(["hist", "c15_ma20", "phase"])
     assert report["total"] == 3
     assert report["direct"] == 1
     assert report["derived_pending"] == 1
     assert report["context_pending"] == 1
+
+
+def test_forming_kdj_and_v1_volume_ratios_are_not_misrepresented_as_indicator_aliases():
+    for key in ("j15l", "k15l", "d15l", "c15_j", "c15_vr", "vr5", "idx_vr15"):
+        with pytest.raises(ValueError, match=f"native_feature_mapping_not_ready:{key}"):
+            build_direct_feature_aliases(
+                symbols={"bond": "123001", "index": "399006"},
+                required_keys=[key],
+            )
