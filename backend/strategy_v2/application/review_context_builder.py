@@ -49,6 +49,7 @@ class ReviewRunContext:
     missed_buy_settings: MissedBuySettings
     missed_sell_settings: MissedSellSettings
     strategy_version_refs: Mapping[str, Mapping[str, Any]]
+    signal_adapter_metadata: Mapping[str, Any]
     source_bar_count: int
 
 
@@ -70,10 +71,22 @@ class ReviewContextBuilder:
         missed_buy_settings: MissedBuySettings,
         missed_sell_settings: MissedSellSettings,
         strategy_version_refs: Mapping[str, Mapping[str, Any]],
+        signal_adapter_metadata: Mapping[str, Any] | None = None,
         symbol_names: Mapping[str, str] | None = None,
     ) -> ReviewRunContext:
         if not contexts:
             raise ReviewContextUnavailable("回测没有可复盘的决策 Bar")
+        if (
+            not isinstance(signal_adapter_metadata, Mapping)
+            or signal_adapter_metadata.get("semantics") != "v1_indicator_rule_signals"
+            or not signal_adapter_metadata.get("adapter_id")
+            or not signal_adapter_metadata.get("adapter_version")
+            or signal_adapter_metadata.get("future_data") is not False
+        ):
+            raise ReviewContextUnavailable(
+                "V1 指标信号必须通过显式版本化 V1IndicatorReviewSignalAdapter 提供；"
+                "V2 原生策略 truth 不得转换为 V1 指标布尔信号"
+            )
         run_ids = {item.run_id for item in contexts}
         snapshot_ids = {item.snapshot_id for item in contexts}
         symbols = {item.symbol for item in contexts}
@@ -182,5 +195,6 @@ class ReviewContextBuilder:
             missed_buy_settings=missed_buy_settings,
             missed_sell_settings=missed_sell_settings,
             strategy_version_refs={key: dict(value) for key, value in strategy_version_refs.items()},
+            signal_adapter_metadata=dict(signal_adapter_metadata),
             source_bar_count=len(ordered),
         )
