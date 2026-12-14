@@ -19,6 +19,7 @@ import pandas as pd
 
 from infrastructure.persistence.sqlite import connect_sqlite
 
+from infrastructure.cache import redis_cache as _cache  # legacy compatibility alias
 from infrastructure.cache.local_ttl import (
     GATE_TIMEOUT, _inflight, _ttl_cache, _ttl_lock, ttl, ttl_age, ttl_get, ttl_put,
 )
