@@ -23,8 +23,11 @@ python -m backend.strategy_v2.application.backtest_worker --worker-id "worker-sm
 
 The worker polls the durable SQLite queue, atomically claims one job, renews its
 lease while the server-owned backtest service runs, and writes a terminal job
-state. If a worker process exits unexpectedly, the job becomes claimable after
-its lease expires. The maximum attempt count is bounded in the job row.
+state. The service and bar-by-bar runner also check the lease at execution
+checkpoints; a worker that loses its lease must stop before proceeding to the
+next bar or committing the terminal run state. If a worker process exits
+unexpectedly, the job becomes claimable after its lease expires. The maximum
+attempt count is bounded in the job row.
 
 ## API contract
 
