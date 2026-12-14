@@ -40,7 +40,7 @@ class StockKlineHistoryService:
             )
         elif period == "weekly":
             daily = self.repository.load_daily_page(
-                "stock", symbol, before_text, min(5000, (limit + 3) * 7 + 10),
+                "stock", symbol, before_text, min(10000, (limit + 3) * 7 + 10),
             )
             rows = self.resample_weekly(daily) if not daily.empty else daily
             if before_text and not rows.empty:
@@ -54,7 +54,7 @@ class StockKlineHistoryService:
             factor = int(period) // 5
             base = self.repository.load_minute_page(
                 "stock", symbol, "5", before_text,
-                min(5000, (limit + 3) * factor), inclusive=bool(before_text),
+                min(20000, (limit + 3) * factor), inclusive=bool(before_text),
             )
             rows = self.resample_minute(base, int(period)) if not base.empty else base
             if before_text and not rows.empty:
