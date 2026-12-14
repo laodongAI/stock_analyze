@@ -281,6 +281,8 @@ class ReviewParityService:
                 or not isinstance(value[kind].get("version"), int)
                 or isinstance(value[kind].get("version"), bool)
                 or value[kind]["version"] < 1
+                or not isinstance(value[kind].get("content_hash"), str)
+                or not value[kind].get("content_hash", "").strip()
                 for kind in expected_binding_kinds
             )
             for value in bindings
