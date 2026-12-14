@@ -16,6 +16,7 @@ from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrateg
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from backend.strategy_v2.infrastructure.v1_backtest_context_builder import (
     BuiltBacktestInputs, V1ContextContractError, V1ContextMarketDataError,
+    V1ContextRiskStateError,
 )
 from backend.strategy_v2.application.decision_runtime import DecisionContext
 from backend.strategy_v2.application.execution_model import ExecutionBar
@@ -300,6 +301,8 @@ def test_service_persists_preflight_database_error_as_environment_failure(tmp_pa
      "V1_CONTEXT_MARKET_DATA_ERROR", None),
     (V1ContextContractError("特征 as_of 与当前 Bar 时间不一致"),
      "V1_CONTEXT_CONTRACT_ERROR", None),
+    (V1ContextRiskStateError("历史风险状态解析失败"),
+     "V1_CONTEXT_RISK_STATE_ERROR", None),
     (RuntimeError("internal diagnostic secret"),
      "V1_CONTEXT_UNEXPECTED_ERROR", "internal diagnostic secret"),
 ])
@@ -334,6 +337,14 @@ def test_service_persists_actionable_context_build_failure_categories(
     assert result["run"]["error_code"] == expected_code
     assert result["run"]["result"]["reason"] == expected_code
     assert result["run"]["result"]["diagnostic_error_type"] == type(error).__name__
+    assert result["run"]["result"]["diagnostic_phase"] == "V1BacktestContextBuilder.build"
+    assert result["run"]["result"]["diagnostic_source"].endswith(type(error).__name__)
     assert builder.calls == 1
+    if expected_code == "V1_CONTEXT_UNEXPECTED_ERROR":
+        diagnostic = result["run"]["result"]
+        assert diagnostic["diagnostic_id"]
+        assert diagnostic["diagnostic_stack"]
+        assert diagnostic["diagnostic_traceback_sha256"]
+        assert "internal diagnostic secret" not in str(diagnostic)
     if must_not_persist:
         assert must_not_persist not in result["run"].get("error_message", "")
