@@ -69,8 +69,9 @@ def _candidate(code: str, amount: float):
     }
 
 
-def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store, monkeypatch):
+def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store, monkeypatch, tmp_path):
     _build_assets()
+    monkeypatch.setenv("STRATEGY_V2_DB_PATH", str(tmp_path / "strategy-v2.db"))
     candidates = [_candidate(f"{i:06d}", 10 if i == 1 else 30) for i in range(1, 13)]
     monkeypatch.setattr(strategy_selection, "_fetch_spot", lambda: object())
     monkeypatch.setattr(strategy_selection.paper_watchlist, "rank_watchlist_candidates",
@@ -83,6 +84,14 @@ def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store,
     second = strategy_selection.run_combination_selection("pool.combo.b", 1)
     assert first["selected_count"] == 10
     assert first["excluded_count"] == 2
+    assert first["monitor_pool_snapshot_id"]
+    from backend.strategy_v2.infrastructure.monitor_pool_repository import MonitorPoolRepository
+    monitor = MonitorPoolRepository(str(tmp_path / "strategy-v2.db")).get_snapshot(
+        first["monitor_pool_snapshot_id"]
+    )
+    assert monitor["member_count"] == 12
+    assert sum(item["membership"] == "selected" for item in monitor["members"]) == 10
+    assert sum(item["membership"] == "excluded" for item in monitor["members"]) == 2
     assert first["state"] == "ready"
     assert first["run_id"] != second["run_id"]
 
@@ -109,6 +118,13 @@ def test_combination_pools_are_isolated_and_keep_exclusion_reasons(memory_store,
     third = strategy_selection.run_combination_selection("pool.combo.a", 1)
     pool_a = strategy_selection.get_combination_selection_pool("pool.combo.a", 1)
     assert pool_a["current"]["run_id"] == third["run_id"]
+    third_monitor = MonitorPoolRepository(str(tmp_path / "strategy-v2.db")).get_snapshot(
+        third["monitor_pool_snapshot_id"]
+    )
+    assert third_monitor["transitions"]
+    assert {item["transition_type"] for item in third_monitor["transitions"]} >= {
+        "membership_changed", "attributes_changed",
+    }
     # 2026-12-12 适配（根因）：commit 6a5c5183 起新契约把「未进入前10名」的落选候选
     # 也计入 excluded_count（run_combination_selection: excluded_count =
     # len(persisted_items) - len(selected)）。首轮断言已同步改为 2，但此处遗留了
@@ -264,8 +280,9 @@ def test_forward_performance_batch_reads_all_bonds_from_daily_store(memory_store
     assert result["111111"]["horizons"]["3d"]["state"] == "pending"
 
 
-def test_market_regime_filter_fails_closed_and_persists_detected_state(memory_store, monkeypatch):
+def test_market_regime_filter_fails_closed_and_persists_detected_state(memory_store, monkeypatch, tmp_path):
     refs = _build_assets()
+    monkeypatch.setenv("STRATEGY_V2_DB_PATH", str(tmp_path / "strategy-v2.db"))
     repo.create_version(StrategyVersion(
         strategy_id="pool.selection.regime", version=1, kind=StrategyKind.SELECTION,
         lifecycle=StrategyLifecycle.RESEARCH,
