@@ -181,12 +181,26 @@ class ReviewParityService:
             record.get("payload", {}).get("strategy_bindings")
             for record in evidence_records
         ]
+        expected_binding_kinds = {"selection", "buy", "sell", "risk"}
+        if any(
+            not isinstance(value, Mapping) or set(value) != expected_binding_kinds
+            or any(
+                not isinstance(value[kind], Mapping)
+                or not value[kind].get("asset_id")
+                or not isinstance(value[kind].get("version"), int)
+                or isinstance(value[kind].get("version"), bool)
+                or value[kind]["version"] < 1
+                for kind in expected_binding_kinds
+            )
+            for value in bindings
+        ):
+            raise ReviewParityUnavailable("V2 回测逐 Bar 四类策略版本绑定不完整")
         canonical_bindings = {
             json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-            for value in bindings if isinstance(value, Mapping)
+            for value in bindings
         }
         if len(canonical_bindings) != 1 or len(bindings) != len(evidence_records):
-            raise ReviewParityUnavailable("V2 回测逐 Bar 策略版本绑定缺失或发生漂移")
+            raise ReviewParityUnavailable("V2 回测逐 Bar 策略版本绑定发生漂移")
         report["execution"]["v2_strategy_bindings"] = json.loads(next(iter(canonical_bindings)))
         report["execution"]["comparison_scope"] = (
             "V1 and V2 review calculators consume the same V1 replay trade/event "
