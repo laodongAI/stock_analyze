@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 from contextlib import closing
 import json
-import sqlite3
 from os import PathLike
 from pathlib import Path
 from typing import Any
