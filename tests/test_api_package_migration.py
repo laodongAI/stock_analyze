@@ -1,0 +1,20 @@
+"""Compatibility and ownership tests for the canonical versioned API routers."""
+from importlib import import_module
+
+
+ROUTER_MODULES = ["backtest","client","em","favorites_backtest","manual_paper","ops","paper_methods","paper_reports","paper_watchlist","quotes","strategy_sets","strength_scan","trade"]
+
+
+def test_legacy_router_imports_reexport_the_canonical_api_routers():
+    for name in ROUTER_MODULES:
+        canonical = import_module(f"api.v1.routers.{name}")
+        compatibility = import_module(f"server.routers.{name}")
+        assert compatibility.bp is canonical.bp, name
+
+
+def test_legacy_auth_import_reexports_the_canonical_auth_adapter():
+    canonical = import_module("api.auth.auth")
+    compatibility = import_module("server.auth")
+    assert compatibility.current_token is canonical.current_token
+    assert compatibility.set_auth_cookie is canonical.set_auth_cookie
+    assert compatibility._auth_token == canonical._auth_token
