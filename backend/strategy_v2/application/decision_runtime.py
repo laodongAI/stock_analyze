@@ -152,8 +152,12 @@ class StrategyRuntime:
         if not isinstance(feature_validity, Mapping):
             return result(SignalType.BLOCKED, "FEATURE_VALIDITY_MISSING", "缺少逐特征质量元数据", bindings)
         required_features = {
-            key for kind in ("selection", "buy", "sell", "risk")
-            for key in versions[kind]["dependencies"].get("feature_dependencies", [])
+            key
+            for kind in ("selection", "buy", "sell", "risk")
+            for key in (
+                list(versions[kind]["dependencies"].get("feature_dependencies", []))
+                + list(versions[kind]["dependencies"].get("contract_dependencies", {}).get("required_features", []))
+            )
         }
         invalid_features = sorted(key for key in required_features if feature_validity.get(key) is not True)
         if invalid_features:
