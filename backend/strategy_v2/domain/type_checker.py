@@ -40,12 +40,18 @@ ANY = StaticType("any")
 NULL = StaticType("null")
 
 DEFAULT_FEATURE_TYPES: dict[str, StaticType] = {
-    "macd_hist": NUMBER, "kdj_j": NUMBER, "volume_ratio": NUMBER,
+    # V2 indicator snapshot (calculated from the selected bond and timeframe).
+    "macd_dif": NUMBER, "macd_dea": NUMBER, "macd_hist": NUMBER,
+    "kdj_k": NUMBER, "kdj_d": NUMBER, "kdj_j": NUMBER, "rsi": NUMBER,
+    "atr": NUMBER, "volume_sma": NUMBER, "volume_ratio": NUMBER,
+    "change_pct": NUMBER, "ma5": NUMBER, "ma10": NUMBER, "ma20": NUMBER,
+    "ema12": NUMBER, "ema26": NUMBER,
+    # V1 point-in-time bond profile / market tick adapter.
     "stock_bond_relative_strength": NUMBER, "bar_timestamp": STRING,
     "timeframe": STRING, "bond_price": NUMBER, "bond_amount": NUMBER,
-    "premium_rate": NUMBER, "stock_change_pct": NUMBER,
-    "bond_change_pct": NUMBER, "market_regime": STRING,
-    "bond_rating": STRING, "remaining_years": NUMBER,
+    "premium_rate": NUMBER, "stock_code": STRING, "stock_price": NUMBER,
+    "stock_chg": NUMBER, "stock_change_pct": NUMBER, "bond_change_pct": NUMBER,
+    "market_regime": STRING, "bond_rating": STRING, "remaining_years": NUMBER,
     "is_suspended": BOOL, "is_redeem_risk": BOOL,
 }
 
