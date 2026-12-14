@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
 import math
-from typing import Sequence
+from typing import Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.indicators import Bar
@@ -65,8 +65,8 @@ def derive_session_features(
     low_bar = min(previous, key=lambda item: item.low)
     high_bar = max(previous, key=lambda item: item.high)
     previous_morning = [bar for bar in previous if 630 <= _minute_of_day(bar.timestamp) <= 1100]
-    previous_afternoon = [bar for bar in previous if 1300 <= _hhmm(bar.timestamp) <= 1345]
-    late = [bar for bar in previous if _hhmm(bar.timestamp) >= 1400]
+    previous_afternoon = [bar for bar in previous if 1300 <= _minute_of_day(bar.timestamp) <= 1345]
+    late = [bar for bar in previous if _minute_of_day(bar.timestamp) >= 1400]
     afternoon_rebound_streak = 0
     for bar in reversed(previous_afternoon):
         if bar.close > bar.open:
@@ -85,8 +85,8 @@ def derive_session_features(
 
     values: dict[str, float] = {
         "day_ret": _day_return(current, previous),
-        "pd_low_mod": float(_hhmm(low_bar.timestamp)),
-        "pd_high_mod": float(_hhmm(high_bar.timestamp)),
+        "pd_low_mod": float(_minute_of_day(low_bar.timestamp)),
+        "pd_high_mod": float(_minute_of_day(high_bar.timestamp)),
         "pd_pm_rebound_streak": float(afternoon_rebound_streak),
         "pd_morning_high": float(1 if morning_high else 0),
         "pd_late_selloff_streak": float(late_selloff_streak),
