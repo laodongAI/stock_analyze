@@ -98,166 +98,37 @@ def normalize_ohlc(df: pd.DataFrame, time_col: str) -> pd.DataFrame:
     return df
 
 
-# 东财行情接口的 ut token：来自东财网页版公开参数（非鉴权凭据，全部页面共用）。
-# 按"实时列表 / 分时 / K线"三类收敛为常量，避免多处硬编码漂移（审计 C7）。
-UT_LIST = "bd1d9ddb04089700cf9c27f6f7426281"      # clist/ulist 实时行情列表
-UT_TRENDS = "fa5fd1943c7b386f172d6893dbfba10b"    # trends2 分时
-UT_KLINE = "7eea3edcaed734bea9cbfc24409ed989"     # stock/kline 历史K线
+# EastMoney wire protocol and Provider implementation are owned by Infrastructure.
+from infrastructure.market_data.providers import eastmoney as _eastmoney
+from infrastructure.market_data.providers.eastmoney import (
+    EM_HIS_HOSTS, EM_LIST_HOSTS, UT_KLINE, UT_LIST, UT_TRENDS,
+    EastmoneyResponseError, _retry_after_seconds,
+)
 
-# 主站会偶发直接重置连接（RemoteDisconnected），编号镜像与主站同源同数据。
-# 逐镜像回退，而不是在同一台死主机上重试三次（审计 C8）。
-EM_HIS_HOSTS = ("push2his.eastmoney.com", "1.push2his.eastmoney.com",
-                "7.push2his.eastmoney.com", "61.push2his.eastmoney.com")
-EM_LIST_HOSTS = ("80.push2.eastmoney.com", "push2.eastmoney.com", "16.push2.eastmoney.com")
-_EM_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-               "Referer": "https://quote.eastmoney.com/"}
+_EM_HEADERS = _eastmoney._EM_HEADERS
 
 
 def _eastmoney_source_for_hosts(hosts) -> str:
-    """按接口镜像组区分列表与历史K线熔断器。"""
-    return EAST_LIST if tuple(hosts) == tuple(EM_LIST_HOSTS) else EAST_HIS
-
-
-class EastmoneyResponseError(RuntimeError):
-    """东财HTTP/JSON业务响应异常；不等同于网络超时或IP封禁。"""
-
-    def __init__(self, message: str, status_code: int | None = None):
-        self.status_code = status_code
-        super().__init__(message)
-
-
-def _retry_after_seconds(response) -> float | None:
-    """解析 Retry-After 秒数；不支持的日期格式返回 None。"""
-    value = (getattr(response, "headers", {}) or {}).get("Retry-After")
-    if not value:
-        return None
-    try:
-        seconds = float(value)
-        return max(0.0, seconds) if math.isfinite(seconds) else None
-    except (TypeError, ValueError):
-        try:
-            from email.utils import parsedate_to_datetime
-            from datetime import datetime, timezone
-            target = parsedate_to_datetime(value)
-            if target.tzinfo is None:
-                target = target.replace(tzinfo=timezone.utc)
-            return max(0.0, (target - datetime.now(timezone.utc)).total_seconds())
-        except Exception:
-            return None
+    return _eastmoney._source_for_hosts(hosts)
 
 
 def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0,
                 priority: str = NORMAL, source: str | None = None) -> dict:
-    """东财接口公共出口：统一调度、熔断、协议校验与镜像降级。
-
-    403/418/429 是明确拒绝，立即暂停对应源，不再轮询同源镜像；普通网络错误
-    可以尝试下一个镜像。JSON业务 rc 非0视为本次数据请求失败，但不武断认定为封禁。
-    """
-    from infrastructure.market_data.http_client import http_get
-    from infrastructure.scheduler.eastmoney import SCHEDULER
-
-    source = source or _eastmoney_source_for_hosts(hosts)
-    last = None
-    for host in hosts:
-        before_request(source, priority)
-        try:
-            with SCHEDULER.request(source, priority):
-                r = http_get(f"https://{host}{path}", params=params,
-                             headers=_EM_HEADERS, timeout=timeout)
-            status = int(getattr(r, "status_code", 200))
-            if status in (403, 418, 429):
-                retry_after = _retry_after_seconds(r)
-                error = EastmoneyResponseError(
-                    f"东财返回HTTP {status}，停止同源镜像重试", status)
-                after_request(source, error)
-                block_source(source, retry_after or 90.0, str(error))
-                raise error
-            if 400 <= status < 500:
-                error = EastmoneyResponseError(
-                    f"东财返回HTTP {status}，检查接口路径/参数，不再尝试同源镜像", status)
-                after_request(source, error)
-                raise error
-            r.raise_for_status()
-            try:
-                payload = r.json()
-            except Exception as exc:
-                error = EastmoneyResponseError(f"东财响应不是有效JSON：{exc}")
-                after_request(source, error)
-                raise error from exc
-            if not isinstance(payload, dict):
-                error = EastmoneyResponseError(
-                    f"东财响应结构异常：期望JSON对象，实际 {type(payload).__name__}")
-                after_request(source, error)
-                raise error
-            data_node = payload.get("data")
-            if data_node is not None and not isinstance(data_node, dict):
-                error = EastmoneyResponseError(
-                    f"东财响应data字段结构异常：期望对象，实际 {type(data_node).__name__}")
-                after_request(source, error)
-                raise error
-            rc = payload.get("rc")
-            if rc not in (None, 0, "0"):
-                error = EastmoneyResponseError(
-                    f"东财业务响应失败 rc={rc}, rt={payload.get('rt')}, "
-                    f"message={payload.get('message') or payload.get('msg') or payload.get('dsc')}")
-                after_request(source, error)
-                raise error
-        except SourceUnavailableError:
-            raise
-        except EastmoneyResponseError:
-            # 明确拒绝或业务协议错误不通过同源镜像重试，避免放大无效请求。
-            raise
-        except Exception as exc:
-            after_request(source, exc)
-            last = exc
-            log.debug("东财 %s%s 网络请求失败，尝试下一个镜像：%s", host, path, exc)
-            continue
-        after_request(source)
-        return payload
-    if last is not None:
-        raise last
-    raise EastmoneyResponseError("东财没有可用镜像节点")
+    return _eastmoney.em_get_json(path, params, hosts, timeout, priority, source)
 
 
-def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0", end: str = "20500000",
-             priority: str = NORMAL) -> pd.DataFrame:
-    """东财 push2his K线直连。klt: 1/5/15/30/60=分钟 101=日 102=周；fq: 1=前复权 0=不复权。
-
-    beg/end 为 YYYYMMDD 日期窗口（默认 "0"/"20500000" 取数据源全部可得历史）。
-    增量取数只用 beg/end：lmt 单独传会被忽略，smplmt 是"等距抽样"会把K线打散，两者都不可用。
-    """
-    j = em_get_json("/api/qt/stock/kline/get", priority=priority, params={
-        "secid": secid, "ut": UT_KLINE,
-        "fields1": "f1,f2,f3,f4,f5,f6",
-        "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
-        "klt": klt, "fqt": fq, "beg": beg, "end": end})
-    klines = (j.get("data") or {}).get("klines") or []
-    if not klines:
-        raise ValueError(f"东财K线无数据：secid={secid} klt={klt} beg={beg} end={end}")
-    time_col = "date" if klt in ("101", "102", "103") else "datetime"
-    df = pd.DataFrame([k.split(",")[:6] for k in klines],
-                      columns=[time_col, "open", "close", "high", "low", "volume"])
-    return normalize_ohlc(df, time_col)
+def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0",
+             end: str = "20500000", priority: str = NORMAL) -> pd.DataFrame:
+    # Inject the compatibility function so legacy monkeypatches and test doubles remain effective.
+    return _eastmoney.em_kline(secid, klt, fq, beg, end, priority, get_json=em_get_json)
 
 
 def em_trends(secid: str, ndays: int = 5, priority: str = NORMAL) -> pd.DataFrame:
-    """东财 1 分钟分时（trends2 只支持 ndays，不支持日期窗口，调用方自行裁剪）。"""
-    j = em_get_json("/api/qt/stock/trends2/get", priority=priority, params={
-        "fields1": "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13",
-        "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
-        "ut": UT_TRENDS, "iscr": "0", "ndays": str(ndays), "secid": secid})
-    trends = (j.get("data") or {}).get("trends") or []
-    if not trends:
-        raise ValueError(f"东财分时无数据：secid={secid}")
-    df = pd.DataFrame([t.split(",")[:6] for t in trends],
-                      columns=["datetime", "open", "close", "high", "low", "volume"])
-    return normalize_ohlc(df, "datetime")
+    return _eastmoney.em_trends(secid, ndays, priority, get_json=em_get_json)
 
 
 def stock_secid(symbol: str) -> str:
-    """正股 secid：沪/科创/沪市ETF 为 1.，深/创业板/北交所为 0.（不依赖 akshare 私有代码表）。"""
-    return ("1." if symbol.startswith(("6", "9", "5")) else "0.") + symbol
+    return _eastmoney._secid(symbol)
 
 
 def _call_bounded(fn, timeout: float = FETCH_TIMEOUT):
