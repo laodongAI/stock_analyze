@@ -65,7 +65,8 @@ def _fusion_versions(conn, tables: set[str], page_size: int = 500) -> tuple[list
                 parse_status = "valid"
             except (TypeError, ValueError):
                 config, execution, parse_status = None, None, "invalid_json"
-            snapshot = {**raw, "config": config, "execution": execution}
+            snapshot = ({**raw, "config": config, "execution": execution}
+                        if parse_status == "valid" else raw)
             records.append({
                 "strategy_id": raw["strategy_id"], "version": raw["version"],
                 "name": raw["name"], "description": raw["description"],
