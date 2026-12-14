@@ -458,7 +458,9 @@ async function startHistoricalBacktest(): Promise<void> {
       participation_rate: 0.05,
       slippage_bps: 5,
       fee_rate: 0.0005,
-      index_code: backtestIndexCode.value.trim() || undefined,
+      ...(backtestIndexCode.value.trim()
+        ? { index_code: backtestIndexCode.value.trim() }
+        : {}),
     } as const;
     const job = await enqueueStrategyBacktest({
       ...request,
