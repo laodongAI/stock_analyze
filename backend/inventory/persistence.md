@@ -578,3 +578,10 @@ database, then verify the shared schema and additive minute-bar columns. This
 extends the thread-level race test to process-local locks plus SQLite's
 cross-process `BEGIN IMMEDIATE` serialization. It is committed but remains
 unexecuted while Actions has no allocated runner.
+
+
+The V1 WAL checkpoint operation has also moved into
+`infrastructure.persistence.sqlite.v1_database`; the legacy
+`store.checkpoint()` delegates to it. This removes the last direct PRAGMA
+write from the Store facade. The database adapter owns the warning/debug
+logging and retains the existing `wal_checkpoint(TRUNCATE)` behavior.
