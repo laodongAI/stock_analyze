@@ -93,3 +93,19 @@ def test_v1_market_bar_repository_prunes_only_configured_period_windows():
         ).fetchone()[0] == 1
     finally:
         connection.close()
+
+
+
+def test_v1_market_bar_repository_keeps_large_history_reads_bounded(monkeypatch):
+    captured = []
+    def fake_read_sql_query(sql, connection, params):
+        captured.append(int(params[-1]))
+        return pd.DataFrame()
+    monkeypatch.setattr(
+        "infrastructure.persistence.repositories.v1_market_bars.pd.read_sql_query",
+        fake_read_sql_query,
+    )
+    repository = SQLiteV1MarketBarRepository(lambda: object())
+    repository.load_minute_page("stock", "600001", "5", limit=50000)
+    repository.load_daily_page("stock", "600001", limit=50000)
+    assert captured == [20000, 10000]
