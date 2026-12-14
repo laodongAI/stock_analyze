@@ -1,9 +1,10 @@
 """Immutable archive and reference migration for V1 strategy-set ledgers and selection snapshots."""
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 import hashlib
 import json
-import sqlite3
 from contextlib import closing
 from typing import Any
 
@@ -30,7 +31,7 @@ class HistoricalArchiveRepository:
 
     def __init__(self, database_path: str):
         self.database_path = database_path
-        with closing(sqlite3.connect(database_path)) as db:
+        with closing(connect_sqlite(database_path, row_factory=None)) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS v1_history_records(
                     source_table TEXT NOT NULL,
@@ -90,7 +91,7 @@ class HistoricalArchiveRepository:
             db.commit()
 
     def put_record(self, table: str, key: str, payload: dict[str, Any], digest: str) -> None:
-        with closing(sqlite3.connect(self.database_path)) as db:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute(
                 "SELECT source_digest,payload_json FROM v1_history_records WHERE source_table=? AND source_key=?",
@@ -116,7 +117,7 @@ class HistoricalArchiveRepository:
             targets.get("suite_id"), targets.get("suite_version"),
             canonical_json(targets.get("assets", {})), status, reason,
         )
-        with closing(sqlite3.connect(self.database_path)) as db:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("""SELECT source_strategy_id,source_version,source_family,source_digest,
                 target_suite_id,target_suite_version,target_assets_json,status,reason
@@ -135,7 +136,7 @@ class HistoricalArchiveRepository:
 
     def put_edge(self, source_table: str, source_key: str, target_table: str,
                  target_key: str, relation_type: str) -> None:
-        with closing(sqlite3.connect(self.database_path)) as db:
+        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
             db.execute("""INSERT OR IGNORE INTO v1_history_edges(
                 source_table,source_key,target_table,target_key,relation_type
             ) VALUES(?,?,?,?,?)""",
