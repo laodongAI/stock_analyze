@@ -249,3 +249,16 @@ P2 slice 1 is source-complete for the inspected modules but not accepted: tests 
 - The legacy store and trading backup now use the shared connection factory. The legacy store's thread-local ownership and tuple row behavior remain unchanged.
 
 Latest CI run for this slice: `49305512379`, commit `d233aec72388897a0e4bdada2541b36925e963f2`. Backend and frontend jobs both terminated with `runner_id=0` and `steps=[]`; no test or build command started. The source changes are committed but remain unverified.
+
+
+### P2 slice 2: migration repositories and application ports
+
+- Extracted `MigrationManifest`, `HistoricalArchiveRepository` and `ResearchDefinitionRepository` from V1 migration workflow modules into `backend/strategy_v2/infrastructure/v1_migration_repository.py`.
+- Moved the native V2 migration-inventory read into the same read-only infrastructure adapter; the application audit use case no longer opens SQLite connections.
+- Added application-owned Protocols for migration manifest, historical archive and research-definition persistence. Fusion, history and Strategy Lab migration workflows accept injected port implementations while retaining default SQLite adapters for backwards-compatible invocation.
+- Existing application import names continue to re-export the extracted repository classes and exceptions, preserving callers/tests that import the former paths.
+- Converted migration repository schema initialization to the shared atomic DDL transaction helper. Historical archive additive columns are checked and altered under a separate `BEGIN IMMEDIATE` lock after base schema creation.
+- Added focused tests for manifest digest conflicts, immutable archive records/links, idempotent history edges, research-only definition invariants, runtime Protocol conformance, concurrent schema initialization and DDL rollback on initialization failure.
+- Added a static architecture regression test preventing Strategy V2 application modules from importing/calling SQLite connection creation directly.
+
+This slice is committed but not runtime-verified. It does not merge the V1 legacy `store.db` and V2 `strategy_v2.db`, change their path semantics, or modify trading ledger schemas and execution behavior.
