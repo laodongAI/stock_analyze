@@ -288,7 +288,8 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
         "manifest_by_family_status": {},
     }
     if native_target["database_present"]:
-        native_conn = connect_sqlite(Path(native_db_path).resolve().as_uri() + "?mode=ro", uri=True, row_factory=None)
+        native_uri = Path(native_db_path).resolve().as_uri() + "?mode=ro"
+        native_conn = connect_sqlite(native_uri, uri=True, row_factory=None)
         try:
             native_tables = _table_names(native_conn)
             if "strategy_assets" in native_tables:
