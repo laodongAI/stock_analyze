@@ -1,9 +1,12 @@
 """Immutable strategy suite versions, risk reports, approvals and run snapshots."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
 
-from infrastructure.persistence.sqlite import execute_schema_transaction
+from infrastructure.persistence.sqlite import (
+    connect_sqlite,
+    execute_schema_transaction,
+    strategy_v2_database_path,
+)
 import hashlib
 import json
 import sqlite3
