@@ -53,6 +53,9 @@ def test_builder_combines_bond_stock_index_and_daily_at_one_as_of():
     }
     aliases = [
         FeatureAlias("close", "bond", "123001", "5m", "close"),
+        FeatureAlias("phase", "bond", "123001", "5m", "phase"),
+        FeatureAlias("j15l", "bond", "123001", "5m", "j15l"),
+        FeatureAlias("c15_j", "bond", "123001", "15m", "c15_j"),
         FeatureAlias("stk_hist15", "stock", "600001", "15m", "stk_hist15"),
         FeatureAlias("idx_regime15", "index", "000001", "15m", "idx_regime15"),
         FeatureAlias("hist30", "bond", "123001", "30m", "hist30"),
@@ -69,6 +72,9 @@ def test_builder_combines_bond_stock_index_and_daily_at_one_as_of():
         policy=AssemblyPolicy(required_timeframes=("5m", "15m", "30m", "1d")),
     )
     assert result["close"] == current[-1].close
+    assert result["phase"] == "AT"
+    assert isinstance(result["j15l"], float)
+    assert isinstance(result["c15_j"], float)
     assert result["__meta__"]["as_of"] == AS_OF.astimezone(__import__("datetime").timezone.utc).isoformat()
     assert result["__meta__"]["feature_provenance"]["hist30"]["source_revision"] == "b1"
     assert result["__meta__"]["feature_provenance"]["stk_hist15"]["source_revision"] == "s1"
