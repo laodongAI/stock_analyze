@@ -5,7 +5,7 @@
 
 ## 1. Current application supervisor
 
-`server.state.start_background_services()` is the existing process-level orchestration boundary. It starts the following work:
+`app.worker_supervisor.start_background_services()` is the canonical process-level orchestration boundary. `server.state` is now a compatibility facade. It starts the following work:
 
 | Worker/service | Start operation | Stop operation | Lifecycle notes |
 |---|---|---|---|
@@ -57,3 +57,8 @@ These are source changes only; they remain unverified until tests execute on a r
 - Shutdown timeout is surfaced and prevents `all_stopped=true`.
 - Repeated start/stop and start-failure/retry cycles leave no duplicate threads.
 - Process lock is released after normal shutdown and startup exception.
+
+
+## 5. Canonical application ownership
+
+The process-level supervisor implementation has moved to `backend/app/worker_supervisor.py`. The legacy `backend/server/state.py` module now delegates all attributes to it. `backend/app/lifespan.py` calls the canonical supervisor directly, and the CLI launcher compatibility path resolves to `app.worker_supervisor.main()`, which imports the canonical ASGI app from `app.main`. Tests cover the legacy state facade and root `main_fastapi.py` entrypoint mapping.
