@@ -55,15 +55,21 @@ DEFAULT_FEATURE_TYPES: dict[str, StaticType] = {
     "is_suspended": BOOL, "is_redeem_risk": BOOL,
 }
 
+# Prior-bar values are explicit features for causal crossover/slope nodes.
+_BASE_INDICATOR_KEYS = (
+    "macd_dif", "macd_dea", "macd_hist", "kdj_k", "kdj_d", "kdj_j",
+    "rsi", "atr", "volume_ratio", "change_pct", "ma5", "ma10",
+    "ma20", "ema12", "ema26",
+)
+for _indicator_key in _BASE_INDICATOR_KEYS:
+    DEFAULT_FEATURE_TYPES[f"prev_{_indicator_key}"] = NUMBER
+
 # Namespaced indicator features are populated only when the corresponding
 # stock/index/sector series has been loaded and passed its own quality gates.
 for _asset_prefix in ("stock", "index", "sector"):
-    for _indicator_key in (
-        "macd_dif", "macd_dea", "macd_hist", "kdj_k", "kdj_d", "kdj_j",
-        "rsi", "atr", "volume_ratio", "change_pct", "ma5", "ma10",
-        "ma20", "ema12", "ema26",
-    ):
+    for _indicator_key in _BASE_INDICATOR_KEYS:
         DEFAULT_FEATURE_TYPES[f"{_asset_prefix}_{_indicator_key}"] = NUMBER
+        DEFAULT_FEATURE_TYPES[f"prev_{_asset_prefix}_{_indicator_key}"] = NUMBER
 
 
 @dataclass(frozen=True, slots=True)
