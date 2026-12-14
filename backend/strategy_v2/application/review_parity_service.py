@@ -34,14 +34,12 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         if timestamp.tzinfo is None:
             raise ReviewParityUnavailable("逐 Bar 时间戳必须包含时区")
         timestamp = timestamp.tz_convert("Asia/Shanghai").tz_localize(None)
-        row = {
-            key: value for key, value in features.items()
-            if not str(key).startswith("__")
-            and value is None or (
-                not str(key).startswith("__")
-                and isinstance(value, (str, int, float, bool))
-            )
-        }
+        row = {}
+        for key, value in features.items():
+            if str(key).startswith("__"):
+                continue
+            if value is None or isinstance(value, (str, int, float, bool)):
+                row[key] = value
         market = payload.get("market_bar")
         if isinstance(market, Mapping):
             ohlcv = market.get("ohlcv")
@@ -58,6 +56,14 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         frame = pd.DataFrame(rows).sort_values("dt").drop_duplicates("dt").reset_index(drop=True)
         if frame.empty:
             raise ReviewParityUnavailable(f"{symbol} 没有可用历史决策帧")
+        timeframes = {
+            str(record.get("timeframe") or record.get("payload", {}).get("timeframe") or "")
+            for record in records if str(record.get("symbol") or record.get("payload", {}).get("symbol") or "") == symbol
+        }
+        if timeframes != {"5m"}:
+            raise ReviewParityUnavailable(
+                f"{symbol} 的 V1 复盘基准要求统一 5m 历史 Bar，当前周期为 {sorted(timeframes)}"
+            )
         output[symbol] = CodeData(
             code=symbol, name=symbol, frame=frame,
             bar_minutes=5,
