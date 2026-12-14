@@ -66,7 +66,7 @@ class SQLiteV1FusionStrategyRepository:
                     "execution": _json.loads(row[5]), "updated_at": row[6],
                 })
             except (TypeError, ValueError):
-                self.self.log.warning("融合策略定义JSON损坏 strategy_id=%s version=%s", row[0], row[1])
+                self.log.warning("融合策略定义JSON损坏 strategy_id=%s version=%s", row[0], row[1])
         return result
     
     
@@ -88,7 +88,7 @@ class SQLiteV1FusionStrategyRepository:
                     "execution": _json.loads(row[5]), "updated_at": row[6],
                 })
             except (TypeError, ValueError):
-                log.warning("融合策略版本JSON损坏 strategy_id=%s version=%s", row[0], row[1])
+                self.log.warning("融合策略版本JSON损坏 strategy_id=%s version=%s", row[0], row[1])
         return result
     
     
