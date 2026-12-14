@@ -5,6 +5,10 @@ from datetime import datetime, timedelta, timezone
 import math
 from typing import Sequence
 
+import pandas as pd
+
+from domains.market.indicators import macd as calculate_macd
+
 from backend.strategy_v2.indicators import Bar
 from .native_price_features import NativePriceFeatureError, _validate_bars, EXCHANGE_TZ
 
@@ -51,37 +55,27 @@ def aggregate_completed_30m_from_5m(
 
 
 def _macd_min_periods(close: Sequence[float], fast: int, slow: int, signal: int):
-    """Match strategy_sell_policy._macd including EMA min_periods warm-up."""
+    """Compatibility adapter over the canonical MACD formula and warm-up policy."""
     if len(close) < slow + signal:
         return None
-    fast_alpha, slow_alpha, signal_alpha = 2 / (fast + 1), 2 / (slow + 1), 2 / (signal + 1)
-    fast_values: list[float] = []
-    slow_values: list[float] = []
-    dif: list[float | None] = []
-    dea: list[float | None] = []
-    hist: list[float | None] = []
-    for i, value in enumerate(close):
-        fast_values.append(value if i == 0 else fast_values[-1] + fast_alpha * (value - fast_values[-1]))
-        slow_values.append(value if i == 0 else slow_values[-1] + slow_alpha * (value - slow_values[-1]))
-        d = fast_values[-1] - slow_values[-1] if i >= fast - 1 and i >= slow - 1 else None
-        dif.append(d)
-        if d is None:
-            dea.append(None)
-            hist.append(None)
-            continue
-        previous_dea = next((x for x in reversed(dea) if x is not None), None)
-        # pandas ewm(span=signal, adjust=False, min_periods=signal) seeds at first valid DIF.
-        dea_value = d if previous_dea is None else previous_dea + signal_alpha * (d - previous_dea)
-        valid_signal_count = sum(x is not None for x in dif[:i + 1])
-        if valid_signal_count < signal:
-            dea.append(None)
-            hist.append(None)
-        else:
-            dea.append(dea_value)
-            hist.append(2.0 * (d - dea_value))
-    return dif, dea, hist
+    result = calculate_macd(
+        pd.Series(close, dtype="float64"),
+        fast=fast,
+        slow=slow,
+        signal=signal,
+        fast_min_periods=fast,
+        slow_min_periods=slow,
+        signal_min_periods=signal,
+    )
 
+    def optional_values(values):
+        return [None if pd.isna(value) else float(value) for value in values]
 
+    return (
+        optional_values(result["dif"]),
+        optional_values(result["dea"]),
+        optional_values(result["hist"]),
+    )
 def derive_30m_macd_exit_features(
     *, bond_5m_bars: Sequence[Bar], as_of: datetime,
     source: str, source_revision: str, price_basis: str,
