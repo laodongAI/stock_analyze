@@ -22,6 +22,7 @@ def evaluate_selection_candidate(
     item: Mapping[str, Any],
     filters: Mapping[str, Any],
     enabled_rules: Mapping[str, Any],
+    weights: Mapping[str, Any],
     daily: pd.DataFrame | None,
     market_block_reason: str | None = None,
 ) -> tuple[bool, dict[str, Any]]:
@@ -114,7 +115,7 @@ def evaluate_selection_candidate(
     score_parts["higher_high_higher_low"] = structure_score
     score_parts["second_bottom_15m"] = second_bottom_score
     score_item["score_parts"] = score_parts
-    score = weighted_score(score_item, filters.get("weights", {}) or {}, enabled_rules)
+    score = weighted_score(score_item, weights, enabled_rules)
     return True, {**score_item, "score": score, "reasons": reasons}
 
 
