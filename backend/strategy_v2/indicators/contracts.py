@@ -20,7 +20,7 @@ class Bar:
     is_closed: bool = True
 
     def __post_init__(self) -> None:
-        if not isinstance(self.timestamp, datetime) or self.timestamp.tzinfo is None:
+        if not isinstance(self.timestamp, datetime) or self.timestamp.tzinfo is None or self.timestamp.utcoffset() is None:
             raise ValueError("Bar timestamp must be timezone-aware")
         if not isinstance(self.is_closed, bool):
             raise ValueError("Bar is_closed must be boolean")
@@ -59,7 +59,7 @@ class IndicatorRequest:
             raise ValueError("indicator request market is required")
         if not isinstance(self.timeframe, str) or (self.timeframe != "daily" and not re.fullmatch(r"[1-9][0-9]*[mhd]", self.timeframe)):
             raise ValueError("indicator request timeframe must be daily or a positive m/h/d interval")
-        if not isinstance(self.as_of, datetime) or self.as_of.tzinfo is None:
+        if not isinstance(self.as_of, datetime) or self.as_of.tzinfo is None or self.as_of.utcoffset() is None:
             raise ValueError("indicator request as_of must be timezone-aware")
         if not all(isinstance(value, str) and value.strip() for value in (
             self.source, self.source_revision, self.price_basis,
