@@ -1,7 +1,7 @@
 """Durable, separate storage for externally sourced broker order/fill evidence."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite
+from infrastructure.persistence.sqlite import connect_sqlite, execute_schema_transaction
 
 from contextlib import closing
 import json
@@ -24,7 +24,7 @@ class ExternalBrokerEvidenceRepository:
     def _initialize(self) -> None:
         with closing(self._connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
-            db.executescript("""
+            execute_schema_transaction(db, """
                 CREATE TABLE IF NOT EXISTS external_broker_order_mappings (
                     source TEXT NOT NULL,
                     external_account_id TEXT NOT NULL,
@@ -79,9 +79,7 @@ class ExternalBrokerEvidenceRepository:
                     BEFORE DELETE ON external_broker_fills
                     BEGIN SELECT RAISE(ABORT,'external broker fill evidence is immutable'); END;
             """)
-            db.commit()
-
-    def create_order_mapping(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
+\n    def create_order_mapping(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
         required = (
             "source", "external_account_id", "external_order_id", "v2_account_id",
             "v2_order_id", "run_id", "snapshot_id", "timeframe", "strategy_version",
