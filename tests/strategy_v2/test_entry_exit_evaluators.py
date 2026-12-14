@@ -6,7 +6,7 @@ from backend.strategy_v2.application.v1_native_migration import build_contract
 from stock_analysis.strategy_set_presets import PRESETS
 
 
-def test_entry_evaluator_rejects_pre_phase_until_forming_bar_contract_exists():
+def test_entry_evaluator_rejects_pre_phase_without_forming_bar_proof():
     contract = build_contract(PRESETS[0], "buy")
     features = {
         "phase": "PRE",
@@ -16,13 +16,14 @@ def test_entry_evaluator_rejects_pre_phase_until_forming_bar_contract_exists():
             "price_basis": "raw", "timeframe": "5m",
             "bar_timestamp": "2026-12-14T10:00:00+08:00",
             "as_of": "2026-12-14T10:00:00+08:00",
+            "forming_15m": False,
             "feature_validity": {"phase": True}, "feature_fresh": {"phase": True},
             "feature_warmup_complete": {"phase": True},
         },
     }
     result = evaluate_entry_state(contract, features, {"filled_stage": 0})
     assert result["action"] == "BLOCKED"
-    assert result["reason"] == "pre_forming_15m_not_supported"
+    assert result["reason"] == "pre_forming_15m_proof_missing"
 
 
 def test_exit_evaluator_hard_stop_precedes_discretionary_features_and_allows_reduction():
@@ -110,3 +111,23 @@ def test_staged_macd_exit_does_not_advance_state_before_fill():
     )
     assert result["action"] == "REDUCE"
     assert "first_exit_done" not in result["state"]
+
+
+def test_entry_evaluator_passes_pre_gate_when_forming_bar_proof_exists():
+    contract = build_contract(PRESETS[0], "buy")
+    features = {
+        "phase": "PRE",
+        "__meta__": {
+            "closed_bar": True, "fresh": True, "validity": "valid",
+            "warmup_complete": True, "source": "fixture", "source_revision": "r1",
+            "price_basis": "raw", "timeframe": "5m",
+            "bar_timestamp": "2026-12-14T10:10:00+08:00",
+            "as_of": "2026-12-14T10:10:00+08:00",
+            "forming_15m": True,
+            "feature_validity": {"phase": True}, "feature_fresh": {"phase": True},
+            "feature_warmup_complete": {"phase": True},
+        },
+    }
+    result = evaluate_entry_state(contract, features, {"filled_stage": 0})
+    assert result["action"] == "BLOCKED"
+    assert result["reason"] != "pre_forming_15m_proof_missing"
