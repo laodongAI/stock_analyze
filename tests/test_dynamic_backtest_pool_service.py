@@ -121,3 +121,93 @@ def test_capture_all_isolates_pool_failures_and_records_success():
         assert result["errors"] == []
     finally:
         connection.close()
+
+
+
+def _file_backtest_pool_database(path):
+    connection = sqlite3.connect(path)
+    connection.executescript("""
+        CREATE TABLE backtest_universe_pool(
+            id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,pool_type TEXT NOT NULL,
+            codes_json TEXT NOT NULL,filters_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,updated_at TEXT NOT NULL
+        );
+        CREATE TABLE backtest_universe_pool_snapshot(
+            pool_id TEXT NOT NULL,snapshot_date TEXT NOT NULL,captured_at TEXT NOT NULL,
+            codes_json TEXT NOT NULL,source TEXT NOT NULL,
+            filters_json TEXT NOT NULL DEFAULT '{}',metrics_json TEXT NOT NULL DEFAULT '{}',
+            UNIQUE(pool_id,snapshot_date)
+        );
+        CREATE TABLE bond_profile(
+            code TEXT PRIMARY KEY,name TEXT,status TEXT,listing_date TEXT,
+            delist_date TEXT,expire_date TEXT,rating TEXT,issue_scale REAL
+        );
+        CREATE TABLE daily_bar(asset TEXT,code TEXT,date TEXT,close REAL);
+        CREATE TABLE market_tick(code TEXT,ts TEXT,price REAL,amount REAL,premium REAL);
+        INSERT INTO backtest_universe_pool VALUES(
+            'uow-pool','UOW池','dynamic','[]','{"price":{"min":100}}','t0','t0'
+        );
+        INSERT INTO bond_profile(code,name,status,listing_date,expire_date,issue_scale)
+            VALUES('123001','甲转债','active','2020-01-01','2030-01-01',5);
+        INSERT INTO market_tick(code,ts,price,amount,premium)
+            VALUES('123001','2026-12-14 14:55:00',105,2000000,12);
+    """)
+    connection.commit()
+    connection.close()
+
+
+def test_dynamic_pool_snapshot_read_and_write_share_one_unit_of_work(tmp_path):
+    from infrastructure.persistence.sqlite import SQLiteUnitOfWork
+
+    database = tmp_path / "dynamic-pool-uow.db"
+    _file_backtest_pool_database(database)
+    repository = SQLiteV1DynamicBacktestPoolRepository(
+        lambda: sqlite3.connect(database),
+    )
+    service = DynamicBacktestPoolService(
+        repository,
+        unit_of_work_factory=lambda: SQLiteUnitOfWork(
+            database, timeout=10, foreign_keys=False,
+        ),
+    )
+    result = service.evaluate("uow-pool", "2026-12-14", persist=True)
+    assert result["snapshot_available"] is True
+    connection = sqlite3.connect(database)
+    try:
+        snapshot = connection.execute(
+            "SELECT codes_json,source FROM backtest_universe_pool_snapshot"
+        ).fetchone()
+        assert snapshot == ('["123001"]', "dynamic_eod")
+    finally:
+        connection.close()
+
+
+def test_dynamic_pool_unit_of_work_rolls_back_snapshot_when_persistence_fails(tmp_path):
+    from infrastructure.persistence.sqlite import SQLiteUnitOfWork
+
+    database = tmp_path / "dynamic-pool-uow-rollback.db"
+    _file_backtest_pool_database(database)
+
+    class FailingSnapshotRepository(SQLiteV1DynamicBacktestPoolRepository):
+        def save_snapshot(self, pool_id, day, codes, filters, metrics, connection=None):
+            super().save_snapshot(
+                pool_id, day, codes, filters, metrics, connection,
+            )
+            raise RuntimeError("injected snapshot failure")
+
+    repository = FailingSnapshotRepository(lambda: sqlite3.connect(database))
+    service = DynamicBacktestPoolService(
+        repository,
+        unit_of_work_factory=lambda: SQLiteUnitOfWork(
+            database, timeout=10, foreign_keys=False,
+        ),
+    )
+    with pytest.raises(RuntimeError, match="injected snapshot failure"):
+        service.evaluate("uow-pool", "2026-12-14", persist=True)
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM backtest_universe_pool_snapshot"
+        ).fetchone()[0] == 0
+    finally:
+        connection.close()
