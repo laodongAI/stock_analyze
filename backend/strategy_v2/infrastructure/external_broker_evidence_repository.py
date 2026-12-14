@@ -15,11 +15,12 @@ class ExternalBrokerEvidenceError(ValueError):
 
 class ExternalBrokerEvidenceRepository:
     def __init__(self, database_path: str):
-        self.database_path = database_path
+        self._database_target = SQLiteDatabaseTarget(database_path)
+        self.database_path = self._database_target.database
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        return connect_sqlite(self.database_path, timeout=30, busy_timeout_ms=30000, foreign_keys=True)
+        return self._database_target.connect(timeout=30, busy_timeout_ms=30000, foreign_keys=True)
 
     def _initialize(self) -> None:
         with closing(self._connect()) as db:
