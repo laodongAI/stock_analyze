@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from domains.bonds.minute_validation import validate_minute_source_frame
+from domains.bonds.market_features import calculate_price_velocity
 from domains.bonds.sector_matching import (
     longest_common_substring_length,
     match_sector,
@@ -89,3 +90,20 @@ def test_minute_source_validation_rejects_data_outside_requested_window():
             _bars().iloc[[3]], "fixture", "20261214", "20261214",
             _normalizer,
         )
+
+
+
+def test_price_velocity_uses_last_snapshot_at_or_before_target_time():
+    history = [
+        (100.0, {"123001": 100.0}),
+        (130.0, {"123001": 101.0}),
+        (160.0, {"123001": 102.0}),
+        (220.0, {"123001": 103.5}),
+    ]
+    assert calculate_price_velocity(history, "123001", minutes=1) == 1.471
+    assert calculate_price_velocity(history[:1], "123001") is None
+    assert calculate_price_velocity(history, "missing") is None
+    assert calculate_price_velocity(
+        [(100.0, {"123001": 0.0}), (220.0, {"123001": 103.5})],
+        "123001",
+    ) is None
