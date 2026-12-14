@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from backend.strategy_v2.application.v1_native_migration import (
     MIGRATION_FEATURE,
     build_contract,
@@ -25,7 +26,7 @@ def test_native_contracts_preserve_v1_rules_and_classify_unproven_semantics():
     assert buy["parameters"] == preset.rules.to_dict()
     assert buy["phases"] == list(preset.rules.entry_phases)
     assert sell["parameters"] == preset.rules.to_dict()
-    assert risk["account"] == preset.account.__dict__ if hasattr(preset.account, "__dict__") else True
+    assert risk["account"] == asdict(preset.account)
     assert all(item["status"] != "exact" for item in buy["rule_mappings"])
     assert buy["parity"]["status"] == "not_proven"
     assert buy["execution_gate"]["status"] == "blocked_until_native_evaluator"
