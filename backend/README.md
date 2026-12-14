@@ -6,7 +6,7 @@
 
 The repository is in the middle of a source-root migration:
 
-- `backend/server/` currently contains FastAPI composition, lifecycle, authentication and HTTP routers. These responsibilities are assigned to `backend/app/` and `backend/api/` respectively; `server` is not an approved permanent architecture layer.
+- `backend/app/` now owns FastAPI composition, middleware, router registration, settings and ASGI lifespan. `backend/api/auth/` owns the canonical local authentication adapter. The 13 legacy HTTP router modules have been moved to `backend/api/v1/routers/`; `backend/server/` and `backend/server/routers/` retain compatibility re-exports while old imports are retired.
 - `backend/stock_analysis/` contains legacy mixed-responsibility modules. It must be classified module-by-module into `domains/`, `application/` and `infrastructure/`; it must not be moved wholesale into one layer.
 - `backend/strategy_v2/` already has domain/application/infrastructure/API subpackages. It is a migration source, not a permanent parallel architecture root; its code will be absorbed into the matching top-level layers while preserving public contracts.
 - Root `main_fastapi.py` and `main.py` remain thin launchers/CLI entrypoints. Runtime state (`data_cache/`, `logs/`, `results/`) remains at repository root.
@@ -25,3 +25,11 @@ The application-composition extraction has started: `backend/app/` now owns the 
 ## Existing V2 strategy capabilities
 
 The existing `strategy_v2` package currently provides versioned strategy nodes/features/operators, AST validation, immutable asset versions and SQLite persistence. Its detailed current API and constraints are documented in its package README. The target is to preserve those contracts while relocating code by architectural layer.
+
+
+## Inventories
+
+- [HTTP route inventory](inventory/http_routes.json) — 322 statically declared routes across 14 router modules; a pytest check detects drift and duplicates.
+- [Persistence inventory](inventory/persistence.md) — current SQLite/MongoDB/Redis ownership and table groups.
+- [Worker inventory](inventory/workers.md) — background workers, shutdown ownership and known lifecycle risks.
+- [Migration inventory](MIGRATION_INVENTORY.md) — phased status and acceptance gates.
