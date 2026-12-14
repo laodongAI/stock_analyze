@@ -6,6 +6,15 @@ import time
 import akshare as ak
 import pandas as pd
 
+from domains.market import bar_aggregation as _bar_aggregation
+from domains.market import bar_schedule as _bar_schedule
+from application.services.market_data_sync import MarketDataSyncService
+from application.services.stock_market_data import StockMarketDataService
+from application.services.daily_market_data import DailyMarketDataService
+from infrastructure.market_data.providers.akshare_compat import (
+    _CodeIdMap,
+    patch_code_id_map as _patch_akshare_code_id_map,
+)
 from .log import get_logger
 from .performance import timed
 from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_LIST, SINA, NORMAL, CRITICAL,
@@ -23,11 +32,6 @@ UT_LIST = _eastmoney.UT_LIST
 UT_TRENDS = _eastmoney.UT_TRENDS
 EastmoneyResponseError = _eastmoney.EastmoneyResponseError
 _retry_after_seconds = _eastmoney._retry_after_seconds
-from domains.market import bar_aggregation as _bar_aggregation
-from domains.market import bar_schedule as _bar_schedule
-from application.services.market_data_sync import MarketDataSyncService
-from application.services.stock_market_data import StockMarketDataService
-from application.services.daily_market_data import DailyMarketDataService
 
 _eastmoney_provider = get_market_data_provider("eastmoney")
 _sina = get_market_data_provider("sina")
@@ -41,11 +45,6 @@ CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path
 # TCP 半死会长期挂住调用线程；超时后调用方立即失败，卡死的子线程为 daemon 随进程消亡
 FETCH_TIMEOUT = 30.0
 
-
-from infrastructure.market_data.providers.akshare_compat import (
-    _CodeIdMap,
-    patch_code_id_map as _patch_akshare_code_id_map,
-)
 
 
 def _patch_code_id_map():
