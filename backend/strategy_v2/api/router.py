@@ -37,6 +37,9 @@ from backend.strategy_v2.infrastructure.review_parity_repository import (
 from backend.strategy_v2.application.review_parity_service import (
     ReviewParityService, ReviewParityUnavailable,
 )
+from backend.strategy_v2.application.trade_reconstructor import (
+    TradeReconstructionError, rebuild_round_trips,
+)
 from backend.strategy_v2.infrastructure.monitor_pool_repository import (
     MonitorPoolError, MonitorPoolRepository,
 )
@@ -675,6 +678,101 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
         if backtest.get("run_id") != run_id or backtest.get("snapshot_id") != run.get("snapshot_id"):
             raise HTTPException(409, "回测报告与运行快照绑定不一致")
         evidence = _backtest_runs().list_decision_evidence(run_id)
+        # Cross-check the immutable report fill stream against the account ledger
+        # and the fills embedded in each persisted decision record.
+        report_fills = backtest.get("fills")
+        if not isinstance(report_fills, list):
+            raise NativeReviewUnavailable("原始回测报告缺少逐笔成交明细")
+        persisted_fills = (
+            _paper_accounts().list_account_fills(run["account_id"], run_id=run_id)
+            if run.get("account_id") else []
+        )
+
+        def fill_projection(item: Mapping[str, Any]) -> dict[str, Any]:
+            return {
+                key: item.get(key) for key in (
+                    "fill_id", "order_id", "symbol", "side", "timestamp",
+                    "quantity", "price", "fee", "run_id", "snapshot_id",
+                    "execution_sequence",
+                )
+            }
+
+        report_fill_map = {str(item.get("fill_id")): fill_projection(item)
+                           for item in report_fills if isinstance(item, Mapping)}
+        persisted_fill_map = {str(item.get("fill_id")): fill_projection(item)
+                              for item in persisted_fills}
+        if len(report_fill_map) != len(report_fills) or report_fill_map != persisted_fill_map:
+            raise NativeReviewUnavailable("回测报告成交明细与持久化账户成交账本不一致")
+        evidence_fill_map: dict[str, dict[str, Any]] = {}
+        for record in evidence:
+            payload = record.get("payload") if isinstance(record.get("payload"), Mapping) else {}
+            order = payload.get("order") if isinstance(payload.get("order"), Mapping) else {}
+            fills = payload.get("fills", [])
+            if not isinstance(fills, list):
+                raise NativeReviewUnavailable("逐 Bar 决策证据 fills 必须是列表")
+            for item in fills:
+                if not isinstance(item, Mapping):
+                    raise NativeReviewUnavailable("逐 Bar 决策证据包含非法成交对象")
+                fill_id = str(item.get("fill_id") or "")
+                if not fill_id or fill_id in evidence_fill_map:
+                    raise NativeReviewUnavailable("逐 Bar 决策证据成交 fill_id 缺失或重复")
+                evidence_fill_map[fill_id] = {
+                    "fill_id": fill_id,
+                    "order_id": item.get("order_id"),
+                    "symbol": record.get("symbol"),
+                    "side": order.get("side"),
+                    "timestamp": item.get("timestamp"),
+                    "quantity": item.get("quantity"),
+                    "price": item.get("price"),
+                    "fee": item.get("fee"),
+                    "run_id": run_id,
+                    "snapshot_id": run["snapshot_id"],
+                    "execution_sequence": None,
+                }
+        if set(evidence_fill_map) != set(report_fill_map):
+            raise NativeReviewUnavailable("决策证据成交集合与原始回测报告成交集合不一致")
+        for fill_id, projected in evidence_fill_map.items():
+            expected = report_fill_map[fill_id]
+            for key in ("fill_id", "order_id", "symbol", "side", "timestamp", "quantity", "price", "fee"):
+                if projected.get(key) != expected.get(key):
+                    raise NativeReviewUnavailable(
+                        f"成交 {fill_id} 的决策证据字段 {key} 与回测报告不一致"
+                    )
+
+        trade_reconstruction = backtest.get("trade_reconstruction")
+        if not isinstance(trade_reconstruction, Mapping):
+            raise NativeReviewUnavailable("原始回测报告缺少 FIFO 交易回合")
+        market_bars = []
+        for record in evidence:
+            payload = record.get("payload") if isinstance(record.get("payload"), Mapping) else {}
+            market = payload.get("market_bar")
+            if isinstance(market, Mapping) and market.get("complete") is True:
+                market_bars.append({
+                    "run_id": run_id, "snapshot_id": run["snapshot_id"],
+                    "symbol": record.get("symbol"), **dict(market),
+                })
+        market_manifest = backtest.get("market_bar_manifest", {})
+        if not isinstance(market_manifest, Mapping):
+            raise NativeReviewUnavailable("回测报告缺少行情 Bar manifest")
+        market_complete = market_manifest.get("complete") is True
+        if len(market_bars) != market_manifest.get("bar_count"):
+            raise NativeReviewUnavailable("回测报告行情 manifest 与逐 Bar 决策证据数量不一致")
+        try:
+            rebuilt = rebuild_round_trips(
+                persisted_fills, run_id=run_id, snapshot_id=run["snapshot_id"],
+                timeframe=str(trade_reconstruction.get("timeframe") or ""),
+                market_bars=market_bars if market_complete else (),
+                market_bars_complete=market_complete,
+                as_of_timestamp=datetime.fromisoformat(
+                    str(backtest["window_end"]).replace("Z", "+00:00")
+                ),
+            )
+        except (TradeReconstructionError, KeyError, TypeError, ValueError) as exc:
+            raise NativeReviewUnavailable("无法从当前运行的持久化成交和行情证据重建 FIFO 交易回合") from exc
+        if json.dumps(rebuilt, sort_keys=True, separators=(",", ":"), allow_nan=False) != json.dumps(
+            trade_reconstruction, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ):
+            raise NativeReviewUnavailable("原始回测报告 FIFO 交易回合与持久化成交/行情重建结果不一致")
         events = []
         for item in _backtest_runs().list_events(run_id):
             payload = item.get("payload") if isinstance(item.get("payload"), Mapping) else {}
