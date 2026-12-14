@@ -266,3 +266,72 @@ def test_indicator_service_rejects_non_positive_aligned_stock_prices() -> None:
     )
     with pytest.raises(ValueError, match="stock OHLC prices must be positive"):
         IndicatorService().calculate(_request(bond), stock_bars=tuple(stock))
+
+
+def test_indicator_contract_rejects_invalid_bar_values_at_construction():
+    stamp = datetime(2026, 1, 1, 9, 30, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="finite numbers"):
+        Bar(stamp, 100, float("nan"), 99, 100, 1000)
+    with pytest.raises(ValueError, match="OHLC range"):
+        Bar(stamp, 100, 99, 98, 101, 1000)
+    with pytest.raises(ValueError, match="volume cannot be negative"):
+        Bar(stamp, 100, 101, 99, 100, -1)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        Bar(datetime(2026, 1, 1, 9, 30), 100, 101, 99, 100, 1000)
+
+
+def test_indicator_request_freezes_volume_provenance_and_rejects_partial_metadata():
+    bars = _sample(3)
+    metadata = {"source": "eastmoney_push2his", "unit": "手", "mode": "per_bar", "period": "5"}
+    request = IndicatorRequest(
+        "123001", "CB", "5m", bars, bars[-1].timestamp,
+        "test-fixture", "fixture-v1", volume_metadata=metadata,
+    )
+    metadata["source"] = "tampered"
+    assert request.volume_metadata["source"] == "eastmoney_push2his"
+    with pytest.raises(TypeError):
+        request.volume_metadata["source"] = "tampered"
+    with pytest.raises(ValueError, match="requires source, unit, mode and period"):
+        IndicatorRequest(
+            "123001", "CB", "5m", bars, bars[-1].timestamp,
+            "test-fixture", "fixture-v1", volume_metadata={"unit": "手"},
+        )
+
+
+def test_indicator_request_allows_only_a_single_unclosed_final_tail():
+    bars = _sample(3)
+    open_tail = Bar(
+        bars[-1].timestamp + timedelta(minutes=5),
+        bars[-1].open, bars[-1].high, bars[-1].low, bars[-1].close,
+        bars[-1].volume, False,
+    )
+    with pytest.raises(ValueError, match="optional final tail"):
+        IndicatorRequest(
+            "123001", "CB", "5m", (bars[0], open_tail, bars[1]),
+            open_tail.timestamp, "test-fixture", "fixture-v1",
+            include_unclosed_tail=True,
+        )
+    request = IndicatorRequest(
+        "123001", "CB", "5m", bars + (open_tail,), open_tail.timestamp,
+        "test-fixture", "fixture-v1", include_unclosed_tail=True,
+    )
+    assert request.bars[-1].is_closed is False
+
+
+def test_indicator_request_rejects_invalid_timeframe_and_unclosed_tail_by_default():
+    bars = _sample(3)
+    with pytest.raises(ValueError, match="timeframe"):
+        IndicatorRequest(
+            "123001", "CB", "0m", bars, bars[-1].timestamp,
+            "test-fixture", "fixture-v1",
+        )
+    open_tail = Bar(
+        bars[-1].timestamp + timedelta(minutes=5),
+        bars[-1].open, bars[-1].high, bars[-1].low, bars[-1].close,
+        bars[-1].volume, False,
+    )
+    with pytest.raises(ValueError, match="optional final tail"):
+        IndicatorRequest(
+            "123001", "CB", "5m", bars + (open_tail,), open_tail.timestamp,
+            "test-fixture", "fixture-v1",
+        )
