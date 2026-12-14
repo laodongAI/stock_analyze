@@ -487,101 +487,37 @@ def prune_market_tick(keep_days: int = TICK_RETAIN_DAYS) -> int:
     return _get_market_tick_repository().prune_market_tick(keep_days)
 
 
+from infrastructure.persistence.repositories.v1_fusion_strategies import (
+    SQLiteV1FusionStrategyRepository,
+)
+
+_fusion_strategy_repository: SQLiteV1FusionStrategyRepository | None = None
+
+
+def _get_fusion_strategy_repository() -> SQLiteV1FusionStrategyRepository:
+    global _fusion_strategy_repository
+    if _fusion_strategy_repository is None:
+        _fusion_strategy_repository = SQLiteV1FusionStrategyRepository(lambda: _conn())
+    return _fusion_strategy_repository
+
+
 def save_fusion_strategy(strategy_id: str, name: str, description: str,
                          config: dict, execution: dict) -> dict:
-    """以不可变版本方式保存融合策略定义，返回新版本号。"""
-    import json as _json
-    now = datetime.now().isoformat(timespec="seconds")
-    with _conn() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT COALESCE(MAX(version), 0) FROM fusion_strategy_version WHERE strategy_id=?",
-            (strategy_id,),
-        ).fetchone()
-        version = int(row[0]) + 1
-        conn.execute(
-            """INSERT INTO fusion_strategy_version
-               (strategy_id,version,name,description,config_json,execution_json,created_at)
-               VALUES (?,?,?,?,?,?,?)""",
-            (strategy_id, version, name.strip(), description.strip(),
-             _json.dumps(config, ensure_ascii=False, allow_nan=False),
-             _json.dumps(execution, ensure_ascii=False, allow_nan=False), now),
-        )
-    return {"strategy_id": strategy_id, "version": version, "name": name.strip(),
-            "description": description.strip(), "created_at": now}
+    return _get_fusion_strategy_repository().save_fusion_strategy(
+        strategy_id, name, description, config, execution,
+    )
 
 
 def list_fusion_strategies(limit: int = 100) -> list[dict]:
-    """每个策略只返回最新版本，按最近更新时间倒序。"""
-    import json as _json
-    rows = _conn().execute(
-        """SELECT v.strategy_id,v.version,v.name,v.description,v.config_json,
-                  v.execution_json,v.created_at
-           FROM fusion_strategy_version v
-           JOIN (SELECT strategy_id,MAX(version) AS version
-                 FROM fusion_strategy_version GROUP BY strategy_id) latest
-             ON latest.strategy_id=v.strategy_id AND latest.version=v.version
-           ORDER BY v.created_at DESC LIMIT ?""",
-        (max(1, min(int(limit), 200)),),
-    ).fetchall()
-    result = []
-    for row in rows:
-        try:
-            result.append({
-                "strategy_id": row[0], "version": row[1], "name": row[2],
-                "description": row[3], "config": _json.loads(row[4]),
-                "execution": _json.loads(row[5]), "updated_at": row[6],
-            })
-        except (TypeError, ValueError):
-            log.warning("融合策略定义JSON损坏 strategy_id=%s version=%s", row[0], row[1])
-    return result
+    return _get_fusion_strategy_repository().list_fusion_strategies(limit)
 
 
 def list_fusion_strategy_versions(limit: int = 500) -> list[dict]:
-    """列出策略的全部不可变版本，供历史回归明确选择历史版本。"""
-    import json as _json
-    rows = _conn().execute(
-        """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
-           FROM fusion_strategy_version ORDER BY created_at DESC,strategy_id,version DESC
-           LIMIT ?""",
-        (max(1, min(int(limit), 2000)),),
-    ).fetchall()
-    result = []
-    for row in rows:
-        try:
-            result.append({
-                "strategy_id": row[0], "version": row[1], "name": row[2],
-                "description": row[3], "config": _json.loads(row[4]),
-                "execution": _json.loads(row[5]), "updated_at": row[6],
-            })
-        except (TypeError, ValueError):
-            log.warning("融合策略版本JSON损坏 strategy_id=%s version=%s", row[0], row[1])
-    return result
+    return _get_fusion_strategy_repository().list_fusion_strategy_versions(limit)
 
 
 def get_fusion_strategy(strategy_id: str, version: int | None = None) -> dict | None:
-    """读取指定版本；version为空时读取最新版本。"""
-    import json as _json
-    if version is None:
-        row = _conn().execute(
-            """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
-               FROM fusion_strategy_version WHERE strategy_id=?
-               ORDER BY version DESC LIMIT 1""", (strategy_id,),
-        ).fetchone()
-    else:
-        row = _conn().execute(
-            """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
-               FROM fusion_strategy_version WHERE strategy_id=? AND version=?""",
-            (strategy_id, int(version)),
-        ).fetchone()
-    if not row:
-        return None
-    try:
-        return {"strategy_id": row[0], "version": row[1], "name": row[2],
-                "description": row[3], "config": _json.loads(row[4]),
-                "execution": _json.loads(row[5]), "created_at": row[6]}
-    except (TypeError, ValueError):
-        raise ValueError("保存的融合策略配置JSON损坏")
+    return _get_fusion_strategy_repository().get_fusion_strategy(strategy_id, version)
 
 
 from infrastructure.persistence.repositories.v1_sync_state import (
