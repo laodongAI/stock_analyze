@@ -213,7 +213,7 @@ when a Unit-of-Work scope raises.
 
 **Verification status:** source and regression tests are committed but have
 not been executed in this environment. The latest observed GitHub Actions run
-`49339128486` for commit `5e655ce74e45babe840e4606dc06b51f692f4ae8`
+`49339645652` for commit `a8eeb183efcfeb0eaf28a593534ccbd40b9e6875`
 completed before runner allocation: both jobs reported `runner_id=0` and
 zero steps. This static audit does not substitute for running the tests or
 capturing schema fingerprints from safe copies of both configured databases.
@@ -357,8 +357,8 @@ market-tick, dynamic-pool or legacy-fusion repositories.
   process tests, interrupted migration recovery against legacy copies, and final
   V1/V2 ledger balance/row-count evidence are still required.
 
-Latest CI evidence checked: run `49339128486` for commit
-`5e655ce74e45babe840e4606dc06b51f692f4ae8` completed before runner
+Latest CI evidence checked: run `49339645652` for commit
+`a8eeb183efcfeb0eaf28a593534ccbd40b9e6875` completed before runner
 allocation; both jobs had `runner_id=0` and zero steps. Later commits are not
 covered by that run. No pytest, Ruff/mypy, Windows startup, typecheck or
 frontend build success is claimed.
