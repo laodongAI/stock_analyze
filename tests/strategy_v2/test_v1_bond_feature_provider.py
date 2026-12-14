@@ -101,15 +101,15 @@ def test_bond_provider_fails_closed_on_malformed_history_rows(tmp_path, mutation
             )
         elif mutation == "profile_timestamp":
             db.execute(
-                "UPDATE bond_profile_history SET observed_at='not-a-time' WHERE code='123001'"
+                "UPDATE bond_profile_history SET observed_at='2026-04-01Tbad' WHERE code='123001'"
             )
         elif mutation == "event_timestamp":
             db.execute(
-                "UPDATE bond_profile_event_history SET observed_at='not-a-time' WHERE code='123001'"
+                "UPDATE bond_profile_event_history SET observed_at='2026-04-01Tbad' WHERE code='123001'"
             )
         else:
             db.execute(
-                "UPDATE market_tick SET ts='not-a-time' WHERE code='123001'"
+                "UPDATE market_tick SET ts='2026-04-01Tbad' WHERE code='123001'"
             )
     provider = V1BondFeatureProvider(str(path))
     as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
