@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from application.ports.market_data import MarketDataProvider
 
-from . import sina, tencent
+from . import eastmoney, sina, tencent
 
 _PROVIDERS: dict[str, MarketDataProvider] = {
+    eastmoney.provider.PROVIDER_NAME: eastmoney.provider,
     sina.PROVIDER_NAME: sina,
     tencent.PROVIDER_NAME: tencent,
 }
