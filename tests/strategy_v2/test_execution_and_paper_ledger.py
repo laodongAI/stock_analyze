@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -498,3 +500,60 @@ def test_account_ledger_events_are_queryable_by_run_and_include_order_fill_links
     assert [item["order_id"] for item in repo.list_account_orders(
         account["account_id"], run_id="run-2",
     )] == [other["order_id"]]
+
+
+
+@pytest.mark.parametrize("terminal_action", ["cancel", "expire"])
+def test_fill_races_with_cancel_or_expiry_without_double_booking(tmp_path, terminal_action):
+    repo = SQLitePaperAccountRepository(str(tmp_path / f"race-{terminal_action}.db"))
+    account = repo.create_account("race", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="race-run", snapshot_id="race-snapshot",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="race-order", signal_timestamp=_time(0), strategy_version="buy@v1",
+    )
+    barrier = Barrier(2)
+
+    def apply_fill():
+        barrier.wait()
+        try:
+            return repo.record_fill(
+                order_id=order["order_id"], timestamp=_time(1), quantity=10,
+                price=100, fee=0, idempotency_key="race-fill",
+            )
+        except AccountError as exc:
+            return exc
+
+    def terminate_order():
+        barrier.wait()
+        if terminal_action == "cancel":
+            return repo.cancel_order(order["order_id"], idempotency_key="race-cancel")
+        return repo.expire_order(order["order_id"], idempotency_key="race-expire")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fill_future = pool.submit(apply_fill)
+        terminal_future = pool.submit(terminate_order)
+        fill_result = fill_future.result(timeout=15)
+        terminal_result = terminal_future.result(timeout=15)
+
+    final_order = repo.get_order(order["order_id"])
+    fills = repo.list_fills(order["order_id"])
+    assert final_order["status"] in {"filled", "cancelled", "expired"}
+    assert final_order["remaining_quantity"] == (0 if final_order["status"] == "filled" else 10)
+    assert len(fills) == (1 if final_order["status"] == "filled" else 0)
+    if final_order["status"] == "filled":
+        assert not isinstance(fill_result, AccountError)
+        assert terminal_result["status"] == "filled"
+    else:
+        assert isinstance(fill_result, AccountError)
+        assert final_order["status"] == ("cancelled" if terminal_action == "cancel" else "expired")
+
+    account_state = repo.get_account(account["account_id"])
+    assert account_state["frozen_cash"] == pytest.approx(0)
+    assert account_state["positions"] == ([] if not fills else account_state["positions"])
+    assert repo.reconcile_account(account["account_id"])["balanced"] is True
+    run_events = repo.list_account_events(account["account_id"], run_id="race-run")
+    event_types = [event["event_type"] for event in run_events]
+    assert event_types.count("FILL_RECORDED") == len(fills)
+    assert event_types.count("ORDER_CANCELLED") == (1 if final_order["status"] == "cancelled" else 0)
+    assert event_types.count("ORDER_EXPIRED") == (1 if final_order["status"] == "expired" else 0)
