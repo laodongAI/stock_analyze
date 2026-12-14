@@ -177,3 +177,48 @@ def test_fifo_reconstruction_rejects_duplicate_fill_ids_instead_of_double_counti
         rebuild_round_trips(
             [buy, dict(buy)], run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
         )
+
+
+def test_fifo_reconstruction_rejects_same_symbol_same_timestamp_without_persisted_sequence():
+    fills = [
+        _fill("z-buy", "BUY", "2026-04-01T10:00:00+00:00", 10, 100),
+        _fill("a-sell", "SELL", "2026-04-01T10:00:00+00:00", 10, 101),
+    ]
+    with pytest.raises(TradeReconstructionError, match="execution_sequence"):
+        rebuild_round_trips(
+            fills, run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+        )
+
+
+def test_fifo_reconstruction_uses_persisted_execution_sequence_for_timestamp_ties():
+    fills = [
+        {**_fill("later-sell", "SELL", "2026-04-01T10:00:00+00:00", 10, 101),
+         "execution_sequence": 2},
+        {**_fill("earlier-buy", "BUY", "2026-04-01T10:00:00+00:00", 10, 100),
+         "execution_sequence": 1},
+    ]
+    result = rebuild_round_trips(
+        fills, run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+    )
+    assert len(result["closed_trade_lots"]) == 1
+    assert result["closed_trade_lots"][0]["entry_fill_id"] == "earlier-buy"
+    assert result["closed_trade_lots"][0]["exit_fill_id"] == "later-sell"
+
+
+def test_fifo_reconstruction_rejects_empty_market_bars_claimed_complete():
+    with pytest.raises(TradeReconstructionError, match="empty"):
+        rebuild_round_trips(
+            [_fill("buy", "BUY", "2026-04-01T10:00:00+00:00", 10, 100)],
+            run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+            market_bars=[], market_bars_complete=True,
+        )
+
+
+def test_open_lots_carry_exact_run_snapshot_and_timeframe_identity():
+    result = rebuild_round_trips(
+        [_fill("buy", "BUY", "2026-04-01T10:00:00+00:00", 10, 100)],
+        run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+    )
+    assert result["open_lots"][0]["run_id"] == "run-1"
+    assert result["open_lots"][0]["snapshot_id"] == "snapshot-1"
+    assert result["open_lots"][0]["timeframe"] == "5m"
