@@ -3,6 +3,7 @@ from __future__ import annotations
 
 
 from infrastructure.persistence.sqlite import (
+    SQLiteDatabaseTarget,
     connect_sqlite,
     execute_schema_transaction,
     strategy_v2_database_path,
@@ -35,15 +36,17 @@ class SuiteApprovalError(SuiteRepositoryError):
 
 class SQLiteSuiteRepository:
     def __init__(self, database_path: str | None = None) -> None:
-        self.database_path = strategy_v2_database_path(database_path)
-        if self.database_path != ":memory:":
+        self._database_target = SQLiteDatabaseTarget(
+            strategy_v2_database_path(database_path)
+        )
+        self.database_path = self._database_target.database
+        if not self._database_target.is_memory:
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         SQLiteStrategyRepository(self.database_path)
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        return connect_sqlite(
-            self.database_path,
+        return self._database_target.connect(
             timeout=10,
             isolation_level=None,
             busy_timeout_ms=10000,
