@@ -9,6 +9,7 @@ from server.app import (
     BASE_DIR, DIST_DIR as LEGACY_DIST_DIR, app as legacy_app, engine as legacy_engine,
 )
 
+
 def test_legacy_app_import_is_the_canonical_application():
     assert legacy_app is app
     assert legacy_engine is state.engine
@@ -18,10 +19,12 @@ def test_legacy_app_import_is_the_canonical_application():
     assert Path(BASE_DIR).resolve() == PROJECT_ROOT.resolve()
     assert Path(LEGACY_DIST_DIR).resolve() == DIST_DIR.resolve()
 
+
 def test_application_paths_keep_runtime_data_outside_backend():
     assert BACKEND_ROOT == PROJECT_ROOT / "backend"
     assert DIST_DIR == BACKEND_ROOT / "server" / "dist"
     assert (PROJECT_ROOT / "data_cache").parent == PROJECT_ROOT
+
 
 def test_application_factory_registers_existing_api_routes():
     created = create_app()
@@ -36,10 +39,12 @@ def test_application_factory_registers_existing_api_routes():
     assert ("GET", "/api/v2/strategy/nodes") in routes
     assert ("POST", "/api/v2/strategy/expressions/validate") in routes
 
+
 def test_asgi_lifespan_owns_worker_start_and_stop_once(monkeypatch):
     calls = []
     monkeypatch.setattr(state, "start_background_services", lambda: (calls.append("start"), True)[1])
     monkeypatch.setattr(state, "stop_background_services", lambda: calls.append("stop"))
+
     async def exercise():
         async with app.router.lifespan_context(app):
             assert calls == ["start"]
@@ -48,10 +53,12 @@ def test_asgi_lifespan_owns_worker_start_and_stop_once(monkeypatch):
     import asyncio
     asyncio.run(exercise())
 
+
 def test_cli_entrypoint_resolves_canonical_worker_supervisor():
     import main_fastapi
 
     assert main_fastapi.main is state.main
+
 
 
 def test_asgi_lifespan_does_not_stop_workers_owned_elsewhere(monkeypatch):
