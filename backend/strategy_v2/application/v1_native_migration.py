@@ -117,6 +117,8 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
             "max_trade_loss_pct": min(2.0, float(account.get("max_trade_risk_ratio", 0.02)) * 100),
             "max_single_position_pct": float(account.get("max_single_position_ratio", 0.2)) * 100,
             "max_total_exposure_pct": float(account.get("max_total_exposure", 0.8)) * 100,
+            **({"max_daily_loss_pct": float(account["max_daily_loss_ratio"]) * 100}
+               if account.get("max_daily_loss_ratio") is not None else {}),
             "max_participation": float(account.get("max_participation", 0.1)),
             "order_valid_minutes": int(account.get("order_valid_minutes", 10)),
             "lot_size": int(account.get("lot_size", 10)),
