@@ -1,7 +1,9 @@
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from backend.strategy_v2.api.router import (
+    bp,
     list_features, list_nodes, list_operators, validate_expression,
     start_strategy_backtest,
 )
@@ -19,6 +21,16 @@ def test_node_catalog_direct_call_uses_python_defaults() -> None:
     response = list_nodes()
     assert response["ok"] is True
     assert response["nodes"]
+
+
+def test_node_catalog_http_route_resolves_query_defaults() -> None:
+    app = FastAPI()
+    app.include_router(bp)
+    response = TestClient(app).get("/api/v2/strategy/nodes")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["nodes"]
 
 
 def test_operator_catalog_api_exposes_logic_and_comparison_groups() -> None:
