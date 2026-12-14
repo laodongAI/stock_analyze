@@ -14,6 +14,7 @@ from infrastructure.persistence.sqlite import connect_sqlite
 _local = threading.local()
 _schema_migration_lock = threading.Lock()
 
+
 def get_connection(database_path: str) -> sqlite3.Connection:
     conn = getattr(_local, "conn", None)
     if conn is None:
