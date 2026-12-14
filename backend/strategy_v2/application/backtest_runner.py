@@ -243,11 +243,44 @@ class BacktestRunner:
                     if execution_bar is not None:
                         last_prices[context.symbol] = float(execution_bar.close)
                         last_price_timestamps[context.symbol] = execution_bar.timestamp
+                decision_payload = {
+                    "evidence_schema_version": 1,
+                    "run_id": run_id,
+                    "snapshot_id": snapshot_id,
+                    "symbol": context.symbol,
+                    "timeframe": context.timeframe,
+                    "bar_timestamp": context.bar_timestamp.isoformat(),
+                    "as_of": context.as_of.isoformat(),
+                    "closed_bar": context.closed_bar,
+                    "execution_mode": context.execution_mode,
+                    "feature_snapshot": dict(context.features),
+                    "strategy_bindings": {
+                        kind: dict(binding)
+                        for kind, binding in outcome.decision.strategy_bindings.items()
+                    },
+                    "decision": {
+                        "signal": outcome.decision.signal.value,
+                        "reason_code": outcome.decision.reason_code,
+                        "reason": outcome.decision.reason,
+                        "evidence": dict(outcome.decision.evidence),
+                    },
+                    "risk_state": dict(risk_state),
+                    "order": dict(outcome.order) if outcome.order else None,
+                    "fills": [dict(fill) for fill in outcome.fills],
+                    "pending_orders": [dict(order) for order in outcome.pending_orders],
+                }
+                persisted_evidence = self.runs.append_decision_evidence(
+                    run_id=run_id, snapshot_id=snapshot_id, symbol=context.symbol,
+                    timeframe=context.timeframe, bar_timestamp=context.bar_timestamp.isoformat(),
+                    payload=decision_payload,
+                )
                 decisions.append({
                     "symbol": context.symbol, "bar_timestamp": context.bar_timestamp.isoformat(),
                     "signal": outcome.decision.signal.value, "reason_code": outcome.decision.reason_code,
                     "order_id": outcome.order.get("order_id") if outcome.order else None,
                     "fill_count": len(outcome.fills),
+                    "decision_evidence_id": persisted_evidence["evidence_id"],
+                    "decision_evidence_hash": persisted_evidence["payload_hash"],
                     "risk_state": {
                         key: risk_state.get(key) for key in (
                             "estimated_loss_pct", "stop_triggered",
@@ -282,6 +315,18 @@ class BacktestRunner:
             final_account = self.accounts.get_account(account["account_id"])
             reconciliation = self.accounts.reconcile_account(account["account_id"])
             fills = self.accounts.list_account_fills(account["account_id"])
+            orders = self.accounts.list_account_orders(account["account_id"], run_id=run_id)
+            execution_events = self.accounts.list_account_events(account["account_id"], run_id=run_id)
+            decision_evidence_manifest = [
+                {
+                    "evidence_id": item["evidence_id"],
+                    "symbol": item["symbol"],
+                    "timeframe": item["timeframe"],
+                    "bar_timestamp": item["bar_timestamp"],
+                    "payload_hash": item["payload_hash"],
+                }
+                for item in self.runs.list_decision_evidence(run_id)
+            ]
             fees = sum(float(fill["fee"]) for fill in fills)
             max_trade_loss = self._max_realized_trade_loss(fills, last_prices)
             missing_marks = [
@@ -331,6 +376,9 @@ class BacktestRunner:
                 "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
                 "decisions": decisions,
                 "fills": fills,
+                "orders": orders,
+                "execution_events": execution_events,
+                "decision_evidence_manifest": decision_evidence_manifest,
                 "equity_curve": equity_curve,
                 "ledger_reconciliation": reconciliation,
                 "metrics": {
