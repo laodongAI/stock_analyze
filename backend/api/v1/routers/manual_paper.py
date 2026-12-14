@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """手动模拟交易委托API。"""
 from fastapi import APIRouter, Body, Query
-from server.responses import err
+from api.responses import err
 from server.helpers import code_error
 from stock_analysis import manual_paper
 from stock_analysis.log import get_logger
