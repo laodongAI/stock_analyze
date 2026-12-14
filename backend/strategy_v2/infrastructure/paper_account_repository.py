@@ -188,8 +188,11 @@ class SQLitePaperAccountRepository:
                  max_wait_bars, 0, None))
             self._event(db, account_id, "ORDER_SUBMITTED", order_id, 0,
                         quantity if side == "SELL" else 0, f"order:{idempotency_key}",
-                        {"symbol": symbol, "side": side, "quantity": quantity, "snapshot_id": snapshot_id,
-                         "reserved_cash": reserve})
+                        {"order_id": order_id, "symbol": symbol, "side": side,
+                         "quantity": quantity, "remaining_quantity": quantity,
+                         "snapshot_id": snapshot_id, "strategy_version": strategy_version,
+                         "signal_timestamp": signal_timestamp.isoformat(),
+                         "reserved_cash": reserve, "status": "open"})
             db.execute("COMMIT")
         return self.get_order(order_id)
 
@@ -263,7 +266,10 @@ class SQLitePaperAccountRepository:
             self._event(db, account_id, "FILL_RECORDED", fill_id,
                         -gross - fee if side == "BUY" else gross - fee,
                         quantity if side == "BUY" else -quantity, f"fill-event:{idempotency_key}",
-                        {"order_id": order_id, "symbol": symbol, "side": side, "price": price, "fee": fee})
+                        {"order_id": order_id, "fill_id": fill_id, "symbol": symbol,
+                         "side": side, "price": price, "fee": fee,
+                         "fill_quantity": quantity, "remaining_quantity": remaining,
+                         "order_status": status})
             db.execute("COMMIT")
         with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM paper_fills WHERE fill_id=?", (fill_id,)).fetchone()
@@ -292,7 +298,11 @@ class SQLitePaperAccountRepository:
                            (remaining, order["account_id"], order["symbol"]))
             db.execute("UPDATE paper_orders SET status='cancelled' WHERE order_id=?", (order_id,))
             self._event(db, order["account_id"], "ORDER_CANCELLED", order_id, 0, remaining,
-                        f"cancel:{idempotency_key}", {"order_id": order_id, "released_cash": release})
+                        f"cancel:{idempotency_key}", {
+                            "order_id": order_id, "symbol": order["symbol"], "side": order["side"],
+                            "remaining_quantity": remaining, "released_cash": release,
+                            "terminal_status": "cancelled",
+                        })
             db.execute("COMMIT")
         return self.get_order(order_id)
 
@@ -319,7 +329,11 @@ class SQLitePaperAccountRepository:
                            (remaining, order["account_id"], order["symbol"]))
             db.execute("UPDATE paper_orders SET status='expired' WHERE order_id=?", (order_id,))
             self._event(db, order["account_id"], "ORDER_EXPIRED", order_id, 0, remaining,
-                        f"expire:{idempotency_key}", {"order_id": order_id, "released_cash": release})
+                        f"expire:{idempotency_key}", {
+                            "order_id": order_id, "symbol": order["symbol"], "side": order["side"],
+                            "remaining_quantity": remaining, "released_cash": release,
+                            "terminal_status": "expired",
+                        })
             db.execute("COMMIT")
         return self.get_order(order_id)
 
