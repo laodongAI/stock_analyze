@@ -205,6 +205,7 @@ class V2NativeReviewContextBuilder:
         # Build the exact run-scoped market-bar timestamp index from immutable
         # decision evidence. MFE/MAE must resolve to real bars for this symbol.
         market_bar_times: dict[str, set[datetime]] = {}
+        market_bar_extrema: dict[str, list[tuple[datetime, float, float]]] = {}
         for decision in decisions:
             market = decision.get("market_bar")
             if not isinstance(market, Mapping) or market.get("complete") is not True:
@@ -217,9 +218,15 @@ class V2NativeReviewContextBuilder:
                 raise NativeReviewUnavailable("决策行情 Bar 时间戳不是有效 ISO-8601") from exc
             if market_stamp.tzinfo is None:
                 raise NativeReviewUnavailable("决策行情 Bar 时间戳缺少时区")
-            market_bar_times.setdefault(str(decision["symbol"]), set()).add(
-                market_stamp.astimezone(timezone.utc)
-            )
+            symbol = str(decision["symbol"])
+            stamp_utc = market_stamp.astimezone(timezone.utc)
+            market_bar_times.setdefault(symbol, set()).add(stamp_utc)
+            ohlcv = market.get("ohlcv")
+            if not isinstance(ohlcv, Mapping):
+                raise NativeReviewUnavailable("完整决策行情 Bar 缺少 OHLCV")
+            market_bar_extrema.setdefault(symbol, []).append((
+                stamp_utc, float(ohlcv["high"]), float(ohlcv["low"]),
+            ))
         if trade_reconstruction.get("timeframe") != run_timeframe:
             raise NativeReviewUnavailable("交易回合 timeframe 与决策证据不一致")
         raw_trades = trade_reconstruction.get("closed_trade_lots", ())
@@ -390,6 +397,48 @@ class V2NativeReviewContextBuilder:
                     raise NativeReviewUnavailable(
                         "交易回合 excursion_bar_count 与 entry/exit 区间内真实行情 Bar 数量不一致"
                     )
+                excursion_bars = [
+                    (stamp, high, low)
+                    for stamp, high, low in market_bar_extrema.get(symbol, ())
+                    if entry_bound_utc < stamp < exit_bound_utc
+                ]
+                if expected_excursion_count:
+                    entry_price = trade.get("entry_price")
+                    if (
+                        not isinstance(entry_price, (int, float))
+                        or isinstance(entry_price, bool)
+                        or not math.isfinite(float(entry_price))
+                        or float(entry_price) <= 0
+                    ):
+                        raise NativeReviewUnavailable("交易回合 entry_price 无效，无法复算 MFE/MAE")
+                    highest = max(item[1] for item in excursion_bars)
+                    lowest = min(item[2] for item in excursion_bars)
+                    expected_mfe = round(highest / float(entry_price) - 1.0, 8)
+                    expected_mae = round(1.0 - lowest / float(entry_price), 8)
+                    if (
+                        not math.isclose(float(trade["max_favorable_excursion_pct"]),
+                                         expected_mfe, rel_tol=0, abs_tol=1e-8)
+                        or not math.isclose(float(trade["max_adverse_excursion_pct"]),
+                                            expected_mae, rel_tol=0, abs_tol=1e-8)
+                    ):
+                        raise NativeReviewUnavailable(
+                            "交易回合 MFE/MAE 数值与 entry/exit 区间真实 OHLC 极值重算结果不一致"
+                        )
+                    expected_mfe_at = next(
+                        stamp for stamp, high, _low in excursion_bars if high == highest
+                    )
+                    expected_mae_at = next(
+                        stamp for stamp, _high, low in excursion_bars if low == lowest
+                    )
+                    if (
+                        datetime.fromisoformat(str(trade["mfe_at"]).replace("Z", "+00:00"))
+                            .astimezone(timezone.utc) != expected_mfe_at
+                        or datetime.fromisoformat(str(trade["mae_at"]).replace("Z", "+00:00"))
+                            .astimezone(timezone.utc) != expected_mae_at
+                    ):
+                        raise NativeReviewUnavailable(
+                            "交易回合 MFE/MAE 时间戳与真实 OHLC 极值发生时间不一致"
+                        )
         normalized_events = []
         for event in events:
             item = dict(event)
