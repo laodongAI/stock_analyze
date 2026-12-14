@@ -75,3 +75,11 @@ No production trading execution, V1 retirement, risk-gate relaxation or destruct
 - Added regression coverage for mixed-offset chronological ordering, impossible OHLC relationships, and duplicate instants represented by different offsets.
 - Commits: `c79780f4dc9d58b3c5fe05f3360e7393c3fc0180`, `45078607faa8cc1bd79b8d286d3648089c9d2d82`, `78ab000e0e0614707061d9060d08a2d98cbc1cf7`.
 - Evidence status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. GitHub source edits do not constitute execution. Browser replay and real-run evidence remain pending; no task is marked accepted by this change.
+
+
+## 2026-12-14 follow-up — paper lifecycle and concurrency evidence source
+
+- Paper ledger `FILL_RECORDED` events now retain the market execution Bar timestamp separately from the ledger event's wall-clock `created_at`; `ORDER_BAR_PROCESSED` events also retain the processed Bar timestamp. This prevents the UI/review layer from conflating market time with event persistence time.
+- Added concurrent full-fill versus cancel and full-fill versus expiry race tests. The tests assert exactly one terminal outcome, no duplicate fill/event on replay, correct frozen-cash release, position projection, and full account reconciliation.
+- Commits: `cd53daa6dc70c17ba62e310e5dd1b93bf24f1bed`, `27628eb8bf0ad4c96e3645629f4aa05f72ebaed2`, `6b09d41372a6e2addfbaea2de5a9d5320ffe8d5f`, `37b30b69c27777d21d399cae817de27466427af0`.
+- Tests remain **TEST_NOT_RUN**. The latest observed GitHub jobs still report `runner_id=0`, empty runner name, and zero steps; local execution is unavailable in this session because the repository cannot be cloned from the network. These are source/test additions, not runtime acceptance.
