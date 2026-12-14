@@ -514,6 +514,10 @@ def enqueue_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, 
             "participation_rate": payload.get("participation_rate", 0.05),
             "slippage_bps": payload.get("slippage_bps", 5.0),
             "fee_rate": payload.get("fee_rate", 0.0005),
+            "index_code": (
+                str(payload["index_code"]).strip()
+                if payload.get("index_code") is not None else None
+            ),
         }
         if not normalized["code"] or not normalized["account_name"]:
             raise ValueError("code 和 account_name 不能为空")
@@ -611,6 +615,10 @@ def start_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, An
             participation_rate=payload.get("participation_rate", 0.05),
             slippage_bps=payload.get("slippage_bps", 5.0),
             fee_rate=payload.get("fee_rate", 0.0005),
+            index_code=(
+                str(payload["index_code"]).strip()
+                if payload.get("index_code") is not None else None
+            ),
         )
         return {"ok": True, **result}
     except BacktestRunConflict as exc:
