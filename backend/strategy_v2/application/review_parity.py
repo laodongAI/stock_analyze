@@ -105,6 +105,15 @@ def build_parity_report(
         "input_fingerprint": dict(input_fingerprint),
         "input_fingerprint_sha256": hashlib.sha256(fingerprint_json.encode("utf-8")).hexdigest(),
         "metrics": metrics,
+        # Preserve both complete oracle outputs so reviewers can compare the
+        # legacy report and V2 port, not merely inspect hashes/difference snippets.
+        "outputs": {
+            metric: {
+                "v1": v1_outputs[metric],
+                "v2": v2_outputs[metric],
+            }
+            for metric in ("losses", "missed_buys", "missed_sells")
+        },
         "summary": {
             "equal_metrics": sum(item["equal"] for item in metrics.values()),
             "total_metrics": len(metrics),
