@@ -264,8 +264,8 @@ def test_native_review_rejects_per_trade_excursion_coverage_claim_drift():
         "closed_trade_lots": [{
             "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
             "timeframe": "5m", "excursion_coverage": "complete_over_run_market_bars",
-            "excursion_bar_count": 1,
-            "max_favorable_excursion_pct": 0.01, "max_adverse_excursion_pct": 0.02,
+            "excursion_bar_count": 0,
+            "max_favorable_excursion_pct": None, "max_adverse_excursion_pct": None,
         }],
     }
     with __import__("pytest").raises(NativeReviewUnavailable, match="覆盖声明"):
