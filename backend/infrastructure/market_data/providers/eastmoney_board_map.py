@@ -45,8 +45,8 @@ class EastMoneyBoardMapProvider:
             payload = self.cache.load()
             if payload:
                 codes = payload.get("codes")
-                if payload.get("date") == self.now().strftime("%Y-%m-%d") and codes:
-                    return codes
+                if payload.get("date") == self.now().strftime("%Y-%m-%d"):
+                    return codes or {}
                 stale = codes
         except Exception:
             stale = None
