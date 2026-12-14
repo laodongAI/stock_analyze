@@ -42,7 +42,8 @@ class FakeMarket:
 
 
 class FakeFeatures:
-    def build(self, *, bond_code, stock_code, timeframe, as_of, history_limit):
+    def build(self, *, bond_code, stock_code, timeframe, as_of, history_limit,
+              index_code=None, sector_code=None):
         return {
             "bond_price": 100.0,
             "__meta__": {
@@ -51,6 +52,8 @@ class FakeFeatures:
                 "validity": "valid", "warmup_complete": True,
                 "source": "test", "source_revision": "feature-revision",
                 "price_basis": "raw", "feature_validity": {},
+                "asset_source_revisions": {"bond": "bond-rev", "index": "index-rev"},
+                "index_bar_timestamp": as_of.isoformat() if index_code else None,
             },
         }
 
@@ -112,6 +115,10 @@ def test_builder_creates_asof_context_and_provenance(tmp_path):
     assert built.provenance["stock_code"] == "000001"
     assert built.provenance["read_only"] is True
     assert built.provenance["point_in_time"] is True
+    assert built.provenance["index_code"] == "399006"
+    assert built.provenance["index_source_revision_count"] == 1
+    assert built.provenance["index_source_revisions"] == ["index-rev"]
+    assert built.provenance["index_bar_timestamps"] == [start.isoformat()]
     assert built.contexts[0].execution_mode == "backtest"
 
 
