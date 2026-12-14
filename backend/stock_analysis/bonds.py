@@ -1,7 +1,6 @@
 """可转债 + 正股 + 双指数数据层（akshare：新浪转债行情 / 东财指数与正股）。
 历史数据经 store 本地沉淀：清单/映射/日线每日只抓一次，分钟线逐日累积。
 """
-import json
 import os
 import time
 from collections import deque
