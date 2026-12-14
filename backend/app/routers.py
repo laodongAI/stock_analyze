@@ -9,7 +9,7 @@ def include_routers(app: FastAPI) -> None:
         paper_methods, paper_reports, paper_watchlist, quotes, strength_scan,
         strategy_sets, trade,
     )
-    from backend.strategy_v2.api.router import bp as strategy_v2_bp
+    from api.v1.routers.strategy_v2 import bp as strategy_v2_bp
 
     for router in (
         quotes.bp, backtest.bp, favorites_backtest.bp, manual_paper.bp,
