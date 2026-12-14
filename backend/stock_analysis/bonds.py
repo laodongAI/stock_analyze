@@ -18,8 +18,10 @@ from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
                    retry_call)
 from .log import get_logger
 from .performance import timed
-from infrastructure.market_data.providers import sina as _sina
-from infrastructure.market_data.providers import tencent as _tencent
+from infrastructure.market_data.providers.registry import get_market_data_provider
+
+_sina = get_market_data_provider("sina")
+_tencent = get_market_data_provider("tencent")
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
 
