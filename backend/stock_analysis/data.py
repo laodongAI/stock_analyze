@@ -13,6 +13,7 @@ from application.services.stock_market_data import StockMarketDataService
 from application.services.daily_market_data import DailyMarketDataService
 from application.services.stock_kline_history import StockKlineHistoryService
 from application.services.stock_daily_sync import StockDailySyncService
+from infrastructure.persistence.repositories.v1_minute_bar_port_adapter import V1MinuteBarRepositoryAdapter
 from infrastructure.market_data.providers.akshare_compat import (
     _CodeIdMap,
     patch_code_id_map as _patch_akshare_code_id_map,
@@ -235,8 +236,15 @@ def _get_market_sync_service() -> MarketDataSyncService:
         from . import store
         from .config import FETCH_PARAMS
 
+        minute_repository = V1MinuteBarRepositoryAdapter(
+            market_bars=store._get_market_bar_repository(),
+            ttl=store.ttl,
+            is_trading_time=store.is_trading_time,
+            is_trading_day=store.is_trading_day,
+            last_trading_day=store.last_trading_day,
+        )
         _market_sync_service = MarketDataSyncService(
-            repository=store,
+            repository=minute_repository,
             fetch_params=FETCH_PARAMS,
             normalizer=normalize_ohlc,
             source_unavailable_types=(SourceUnavailableError,),
