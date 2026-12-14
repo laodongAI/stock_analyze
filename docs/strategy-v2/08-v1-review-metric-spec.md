@@ -1,0 +1,126 @@
+# V1 复盘指标迁移基准（Review Metric Baseline）
+
+- 状态：STATIC_AUDIT_COMPLETE / RUNTIME_PARITY_PENDING
+- 基准源码：`stock_analysis/strategy_set_review.py`、`stock_analysis/strategy_set_rules.py`
+- 基准测试：`tests/test_strategy_set_review.py`
+- 目标契约：`backend/strategy_v2/domain/review.py`
+- 只读适配器：`backend/strategy_v2/application/legacy_review_adapter.py`
+- 本文记录的是当前源码行为，不代表这些算法已被证明在所有市场情形下都合理。
+
+## 1. 常量与版本口径
+
+| 常量 | 当前值 | 语义 |
+|---|---:|---|
+| `SWING_PCT` | 0.008 | 事后机会/可落袋最低涨幅 0.8% |
+| `HORIZON_BARS` | 12 | 应买未买向后观察 12 根 5 分钟 Bar，即最多 60 分钟 |
+| `SELL_GAP_PCT` | 0.005 | 最高收益与实际收益至少差 0.5% |
+| `NEAR_PCT` | 0.005 | 最高点后允许回落 0.5% 的顶部区域 |
+| `NEAR_BARS` | 6 | 最高点后最多检查 6 根 Bar |
+| `MAX_ITEMS` | 60 | 每类明细最多保留 60 条 |
+| `MAX_MARKS` | 1500 | K 线复盘标点上限 |
+
+参数来自 V1 模块级常量，不是每个策略版本独立配置。V2 应在迁移时把这些参数固化到指标定义版本中，不得只保存“当前默认值”。
+
+## 2. 亏损归因：classify_losses
+
+### 样本范围
+- 仅处理 `trade.pnl < 0` 的回合。
+- 缺少该债券决策帧时，原因直接为 `other`。
+- 有决策帧时使用策略规则参数、入场决策行、持有期数据和离场类型。
+
+### 归因顺序
+1. `index_green`：离场类型是指数转绿，或持有期任一决策行 `idx_regime15 == green`。
+2. `force_exit`：离场类型是尾盘强平。
+3. `kdj_not_bottom`：entry_style 为 `kdj_node/intraday_habit`、入场行未满足 `kdj_at_bottom`，且持有期 J 值低于入场 J。
+4. `no_volume`：持有期最高 `vr5` 未达到 `vol_ratio_min`。
+5. `stock_weak`：正股近 3 根/当日收益条件走弱，且 `stk_hist15` 未转正；数据缺失只写 note，不直接归因。
+6. `fake_breakout`：`ma_breakout` 入场后，持有期 low 跌破入场行 `c15_breakout_high`。
+7. `support_failed`：`relative_strength` 入场后，持有期 low 跌破入场行 `c15_low_prev`。
+8. `growth_sync`：如果前面没有 `index_green/stock_weak`，补充 `stock_weak`。
+9. `missed_sell`：trade.max_gain 非空且至少 0.8%，同时 `max_gain - ret >= 0.5%`。
+10. 若没有任何原因，按 stop_loss/max_hold 回退到 `no_rebound/range_exit`，否则 `other`。
+
+同一笔亏损可命中多个原因，第一条为 primary。各原因 trades 数之和可以大于亏损回合数。汇总 pnl 是每个命中原因都计入整笔交易 pnl，因此跨原因求和也会重复计入；不能把原因汇总 pnl 相加当作总亏损。
+
+### 时间语义与待核实点
+- 持有期决策行从成交 entry_at 起，至 exit_at 前一根 Bar（减去 `rules.BAR_MINUTES`）止。
+- 入场决策行优先使用首阶段 `signal_at`，否则回退到 entry_at 前一根 Bar。
+- 本算法观察了持有期数据，属于复盘归因，绝不能作为在线决策输入。
+- `trade.max_gain` 的产生口径由执行/回放引擎决定；迁移前须追溯其计算源码和费用口径。
+- 对缺失值、持有期为空和 NaN 量比等情况，需以 V1 fixture 固定实际行为，不得擅自改变。
+
+## 3. 应买未买：detect_missed_buys
+
+### 波段识别
+- 对每只债券按 `day` 分组；未来窗口不跨交易日。
+- 对每个候选收盘价 close[t]，计算其后最多 12 根 Bar 的最高 close；不包含当前 t。
+- `forward_max_close / close[t] - 1 >= 0.8%` 且 `mod[t] <= last_entry` 才进入候选。
+- 连续满足条件的候选 t 合并成一个 episode，使用该连续区间的第一根作为代表点。
+- 当天少于 3 根 Bar 的数据被跳过。
+
+### 排除和分类顺序
+1. 在候选时点已持仓，或仍在 BUY signal 的 `order_valid_minutes` 有效期内：计入 captured，不计错失。
+2. 不在当天 pool event 监控池：计入 pool/outside，不归因于买入规则。
+3. 在监控池内且 t1 信号触发：分类 blocked，优先识别 time/gate，否则回溯仍有效的 blocked event 类别。
+4. 在监控池内但 t1 未触发：分类 uncovered，记录未满足必要条件和特征值。
+
+### 统计口径
+- `episodes = captured + in_pool + pool.count`。
+- `in_pool = blocked.count + uncovered.count`。
+- avg_gain 只对 in_pool 机会计算；pool 外机会单独计算。
+- 标点只取监控池内的机会；明细最多 60 条、标点最多 1500 条。
+- `missed` 是人类可读条件说明，`_failed` 特征值在汇总后不会进入单条 items；条件统计保留中位数/phase 分布。
+
+### 待核实点
+- `last_entry` 通过 `rules._hhmm_to_minutes` 转换，必须沿用 V1 时区和交易时段约定。
+- pool event 的 day/code 格式必须与 DataFrame day/code 一致。
+- held 区间采用 entry_at 和 exit_at 均包含的比较；不得在迁移时擅自改成半开区间。
+- BUY signal 的有效期是分钟数，边界为 `at <= t <= at + valid_minutes`。
+
+## 4. 应卖未卖：detect_missed_sells
+
+### 两阶段筛选
+1. 初筛：`trade.max_gain >= 0.8%` 且 `trade.max_gain - trade.ret >= 0.5%`。
+2. 持有期决策行中找最高 close；重新计算 `close_gain = peak_close / entry_price - 1`。若 close_gain 小于 0.8%，剔除（盘中高点不等于收盘可落袋）。
+
+### 顶部区域
+- 从最高 close 后的 Bar 开始，最多检查后续 6 根。
+- 若 close 低于 `peak_close * (1 - 0.5%)`，立即终止区域。
+- 没有任何区域 Bar：计入 too_fast，不算规则漏掉顶部卖点。
+- 区域非空时检查 SELL_REQUIREMENTS：
+  - `require_break_prev_low=True`：KDJ top turn、MACD green、break previous 5m low 三项。
+  - 否则只检查前两项。
+- 某条件在整个区域都未满足，才作为 blocking 条件。
+- 所有条件都满足则计入 late_fill，含义是规则卖点已出现但实际离场更晚/更差或委托未成交。
+- `tp_price/tp_ret` 是最高点当根收盘触发、下一根同交易日 Bar 的 open 作为估算成交价；如果下一根已跨日或不存在则为空。
+
+### 汇总指标
+- count：通过上述筛选的回合数。
+- avg_gap：close_gain - trade.ret 的平均值。
+- gain_left：gap × entry_price × quantity 的求和（名义潜在差额估算，不等于可实现利润）。
+- avg_tp_ret/tp_gain：用次根 open 的止盈估算；tp_gain 仅累加高于实际 ret 的正差额。
+- too_fast、late_fill 独立计数。
+
+## 5. V2 迁移规则
+
+- 原始 V1 item 必须可逐条回溯：V2 evidence payload 保存 canonical JSON 和 SHA-256。
+- 原始 report 的 window/summary/params/notes/rules_digest/version/day 必须保存在 V2 metadata。
+- 旧版报告没有 NodeEvaluation ID/AST path，不得映射成某个 V2 node。
+- `post_hoc` finding 只可进入 review/experiment，不可进入在线 runtime feature context。
+- 每个公式的版本、窗口、价格基准、阈值和排除条件必须随报告固化。
+- V1/V2 对照必须同一数据快照、同一策略参数、同一 trade/event 输入；比较逐条 findings、计数、均值、潜在差额和标点。
+- 先做只读导入和对照，不迁移数据库写入，不切换用户页面，不删除 V1 源码。
+
+## 6. 当前迁移状态
+
+| 项目 | 状态 |
+|---|---|
+| V1 三类算法源码静态审计 | 完成首轮 |
+| V1 现有合成行情回归测试 | 已存在于 `tests/test_strategy_set_review.py`，本轮未运行 |
+| V2 Review Evidence 契约 | 已提交 |
+| V1 旧报告只读适配器 | 已提交；本轮增强了 raw payload/metadata 保留和参数校验 |
+| V1/V2 同输入逐条 parity fixture | 待建立 |
+| V2 持久化、API、前端复盘工作流 | 待开发 |
+| 在线决策隔离集成测试 | 待开发 |
+
+GitHub Actions runner 当前未实际分配，不能将未执行测试标记为通过。
