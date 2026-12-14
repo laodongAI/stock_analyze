@@ -13,6 +13,7 @@ from application.services.daily_market_data import DailyMarketDataService
 from application.services.stock_kline_history import StockKlineHistoryService
 from application.services.stock_daily_sync import StockDailySyncService
 from infrastructure.persistence.repositories.v1_minute_bar_port_adapter import V1MinuteBarRepositoryAdapter
+from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import V1DailyBarRepositoryAdapter
 from infrastructure.market_data.providers.akshare_compat import (
     _CodeIdMap,
     patch_code_id_map as _patch_akshare_code_id_map,
@@ -336,8 +337,13 @@ def _get_stock_daily_sync_service() -> StockDailySyncService:
     global _stock_daily_sync_service
     if _stock_daily_sync_service is None:
         from . import store
+        daily_repository = V1DailyBarRepositoryAdapter(
+            market_bars=store._get_market_bar_repository(),
+            universe=store._get_universe_repository(),
+            last_trading_day=store.last_trading_day,
+        )
         _stock_daily_sync_service = StockDailySyncService(
-            repository=store,
+            repository=daily_repository,
             fetch_eastmoney=_fetch_stock_daily_eastmoney,
             fetch_fallback=_stock_daily,
             normalizer=normalize_ohlc,
