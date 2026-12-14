@@ -44,22 +44,23 @@ backend/
 │   ├── queries/                 # e.g. bond lifecycle evidence query
 │   └── services/
 ├── domains/                     # business capabilities (modular monolith)
-│   ├── market/
-│   ├── bonds/
+│   ├── market/                  # canonical indicators and market semantics
+│   ├── bonds/                   # lifecycle, credit and exchange trading rules
 │   ├── selection/
-│   ├── strategy/
+│   ├── strategy/                # strategy models and decision policies
 │   ├── trading/
 │   ├── backtest/
 │   ├── simulation/
 │   └── review/
 ├── infrastructure/              # implementations of application ports
 │   ├── persistence/
-│   ├── market_data/
-│   ├── cache/
+│   ├── market_data/              # HTTP transport, source guard and providers
+│   ├── cache/                    # Redis and indicator-result caches
+│   ├── security/                 # DPAPI/local secret protection
 │   ├── messaging/
 │   ├── scheduler/
 │   ├── external/
-│   └── observability/
+│   └── observability/             # logging and performance metrics
 ├── strategy_v2/                 # temporary bounded subsystem; migrate by layer
 ├── workers/                     # independent worker entrypoints
 ├── shared/                      # small, stable cross-cutting primitives
