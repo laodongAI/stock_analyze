@@ -28,6 +28,7 @@ from infrastructure.market_data.providers.registry import get_market_data_provid
 from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 from infrastructure.market_data.providers import eastmoney as _eastmoney
 from infrastructure.market_data.providers.akshare_daily import AkShareDailyProvider
+from infrastructure.market_data.cache.csv_daily_history import CsvDailyHistoryCache
 from infrastructure.market_data.retry import call_bounded as _infra_call_bounded, MarketDataRetryExecutor
 
 # Legacy names remain aliases to the canonical EastMoney adapter.
@@ -255,7 +256,7 @@ def _get_daily_market_data_service() -> DailyMarketDataService:
     global _daily_market_data_service
     if _daily_market_data_service is None:
         _daily_market_data_service = DailyMarketDataService(
-            cache_dir=CACHE_DIR,
+            cache=CsvDailyHistoryCache(CACHE_DIR),
             eastmoney_daily=_akshare_daily,
             sina_daily=_akshare_sina_daily,
             index_daily=_akshare_index_daily,
