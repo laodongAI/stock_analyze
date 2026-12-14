@@ -4,8 +4,8 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
-from datetime import date, datetime
+from contextlib import AbstractContextManager
+from datetime import date
 from typing import Any
 
 
@@ -64,12 +64,10 @@ class DynamicBacktestPoolService:
         self,
         repository: Any,
         logger: logging.Logger | None = None,
-        now: Callable[[], datetime] | None = None,
         unit_of_work_factory: Callable[[], AbstractContextManager] | None = None,
     ):
         self.repository = repository
         self.logger = logger or logging.getLogger(__name__)
-        self.now = now or datetime.now
         self.unit_of_work_factory = unit_of_work_factory
 
     def save_rule(
