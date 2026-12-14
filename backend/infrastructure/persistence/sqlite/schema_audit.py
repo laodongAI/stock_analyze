@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         if output_path in database_paths:
             parser.error("report output path must not overwrite an audited database")
-        output_path.write_text(rendered + "\\n", encoding="utf-8")
+        output_path.write_text(rendered + "\n", encoding="utf-8")
     else:
         sys.stdout.write(rendered + "\\n")
     return 0
