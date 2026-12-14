@@ -164,12 +164,25 @@ def record_event(run_id: str, event_type: str, payload: dict[str, Any] | None = 
         raise ValueError("run_id和event_type不能为空")
     ensure_schema()
     eid = str(event_id or uuid.uuid4().hex)
+    event_at = occurred_at or _now()
+    event_payload = _json(payload)
     with store.connect() as conn:
+        existing = conn.execute(
+            """SELECT occurred_at,event_type,code,payload_json
+               FROM strategy_run_ledger_event WHERE run_id=? AND event_id=?""",
+            (str(run_id), eid),
+        ).fetchone()
+        if existing:
+            expected = (event_at, str(event_type), code, event_payload)
+            actual = (str(existing[0]), str(existing[1]), existing[2], str(existing[3]))
+            if actual != expected:
+                raise ValueError("事件幂等冲突：相同event_id对应不同事件内容")
+            return eid
         conn.execute(
-            """INSERT OR IGNORE INTO strategy_run_ledger_event
+            """INSERT INTO strategy_run_ledger_event
                (event_id,run_id,occurred_at,event_type,code,payload_json)
                VALUES(?,?,?,?,?,?)""",
-            (eid, str(run_id), occurred_at or _now(), str(event_type), code, _json(payload)),
+            (eid, str(run_id), event_at, str(event_type), code, event_payload),
         )
     return eid
 
