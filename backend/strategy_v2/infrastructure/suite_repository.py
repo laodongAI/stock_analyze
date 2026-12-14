@@ -1,6 +1,8 @@
 """Immutable strategy suite versions, risk reports, approvals and run snapshots."""
 from __future__ import annotations
 
+from infrastructure.persistence.sqlite import connect_sqlite
+
 from .sqlite_schema import execute_schema_transaction
 import hashlib
 import json
@@ -38,11 +40,7 @@ class SQLiteSuiteRepository:
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA busy_timeout=10000")
-        return db
+        return connect_sqlite(self.database_path, timeout=10, isolation_level=None, busy_timeout_ms=10000, foreign_keys=True)
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
