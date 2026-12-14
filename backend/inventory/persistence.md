@@ -552,3 +552,13 @@ if WAL setup, base DDL, or additive migration fails before the thread-local
 connection is published. A regression test injects a base-DDL failure and
 asserts that the connection is closed and no thread-local connection is left
 behind.
+
+
+### Explicit V1/V2 file-isolation regression
+
+A new test creates independent V1 and Strategy V2 database files, commits
+writes through separate `SQLiteUnitOfWork` instances with each store's
+connection policy, and verifies that neither schema nor row set appears in the
+other file. This protects the no-merge/no-cross-file-atomicity invariant. It is
+a temporary-file test only; final validation still needs schema fingerprints
+and data/ledger audits against copies of the actual runtime databases.
