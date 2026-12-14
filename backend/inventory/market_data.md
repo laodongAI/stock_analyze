@@ -221,3 +221,27 @@ New application-service tests cover source fallback, requested date windows,
 cache reuse, index filtering and volume conversion. These tests are committed
 but still await a CI runner. Historical stock-Kline pagination and incremental
 daily-bar persistence remain in `stock_analysis.data`; P2-2 is still open.
+
+
+## Follow-up: bounded stock-history reads and daily synchronization
+
+The remaining stock-history read/write orchestration has been separated from
+the legacy facade:
+
+- `application/services/stock_kline_history.py` owns cursor-based local
+  pagination for daily, weekly, 1m, 5m, 15m, 30m and 60m bars. It reads only
+  bounded pages and explicitly keeps historical pagination network-free.
+- `application/ports/stock_bars.py` defines the read contract.
+- `application/services/stock_daily_sync.py` owns the daily-bar incremental
+  synchronization and bulk stock-universe sync workflow.
+- `application/ports/daily_bars.py` defines the persistence contract.
+- `stock_analysis.data` keeps the old callable names and injects the V1 Store
+  facade as the repository adapter.
+
+Regression tests cover cursor exclusivity, bounded page sizes, resampling
+warm-up reads, EastMoney-to-fallback daily synchronization, local persistence,
+bulk symbol deduplication and per-symbol failure isolation. These tests are
+committed but are not yet executed because the GitHub Actions jobs still lack
+runners. The legacy full-history `fetch_stock_kline` entry point remains for
+compatibility; UI/replay code should prefer the bounded initial-page, tail and
+cursor-page entry points.
