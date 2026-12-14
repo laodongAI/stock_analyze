@@ -49,6 +49,7 @@ class ReviewCodeData:
     name: str
     frame: pd.DataFrame
     signals: Mapping[str, np.ndarray]
+    requirement_notes: Mapping[str, Mapping[int, tuple[list[str], list[str]]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -479,17 +480,11 @@ def detect_missed_buys(
         for row in by_condition.values()
     ]
     conditions.sort(key=lambda row: (-row["only_missing"], -row["count"]))
-    marks = [
-        {"code": item["code"], "day": item["day"], "at": item["at"], "price": item["price"],
-         "kind": f"missed_buy_{item['status']}",
-         "text": f"应买未买·{('不在当日监控池' if item['status'] == 'pool' else item.get('reason', item['status']))} +{item['gain']:.2%}"}
-        for item in in_pool[:0]
-    ]
     # Only in-pool opportunities are chart marks, matching the V1 contract.
     marks = [
         {"code": item["code"], "day": item["day"], "at": item["at"], "price": item["price"],
          "kind": f"missed_buy_{item['status']}",
-         "text": f"应买未买·{('创业板指门禁未放行' if item['status'] == 'blocked' and item.get('category') == 'gate' else item.get('reason', '规则未覆盖'))} +{item['gain']:.2%}"}
+         "text": f"应买未买·{(BLOCK_LABELS.get(item.get('category') or 'unknown', item.get('category') or '未成交') if item['status'] == 'blocked' else '规则未覆盖')} +{item['gain']:.2%}"}
         for item in in_pool[:1500]
     ]
     return _clean({
