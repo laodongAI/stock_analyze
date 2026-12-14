@@ -116,3 +116,64 @@ def test_trade_reconstruction_rejects_partial_market_bar_coverage():
                 "ohlcv": {"open": 100, "high": 101, "low": 99, "close": 100, "volume": 100},
             }],
         )
+
+def test_multi_symbol_market_bars_allow_same_timestamp_across_symbols():
+    fills = [
+        {**_fill("buy-a", "BUY", "2026-04-01T10:00:00+00:00", 10, 100), "symbol": "123001"},
+        {**_fill("sell-a", "SELL", "2026-04-01T10:10:00+00:00", 10, 101), "symbol": "123001"},
+        {**_fill("buy-b", "BUY", "2026-04-01T10:00:00+00:00", 10, 200), "symbol": "123002"},
+        {**_fill("sell-b", "SELL", "2026-04-01T10:10:00+00:00", 10, 202), "symbol": "123002"},
+    ]
+    bars = []
+    for symbol, high, low, close in (
+        ("123001", 105.0, 98.0, 103.0),
+        ("123002", 210.0, 195.0, 205.0),
+    ):
+        bars.append({
+            "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "symbol": symbol, "timeframe": "5m",
+            "timestamp": "2026-04-01T10:05:00+00:00", "complete": True,
+            "ohlcv": {
+                "open": 100.0 if symbol == "123001" else 200.0,
+                "high": high, "low": low, "close": close, "volume": 1000,
+            },
+        })
+
+    result = rebuild_round_trips(
+        fills, run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+        market_bars=bars, market_bars_complete=True,
+    )
+
+    by_symbol = {item["code"]: item for item in result["closed_trade_lots"]}
+    assert set(by_symbol) == {"123001", "123002"}
+    assert by_symbol["123001"]["max_favorable_excursion_pct"] == pytest.approx(0.05)
+    assert by_symbol["123001"]["max_adverse_excursion_pct"] == pytest.approx(0.02)
+    assert by_symbol["123002"]["max_favorable_excursion_pct"] == pytest.approx(0.05)
+    assert by_symbol["123002"]["max_adverse_excursion_pct"] == pytest.approx(0.025)
+
+
+def test_multi_symbol_market_bars_reject_duplicate_timestamp_within_same_symbol():
+    bars = []
+    for close in (100.0, 101.0):
+        bars.append({
+            "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "symbol": "123001", "timeframe": "5m",
+            "timestamp": "2026-04-01T10:05:00+00:00", "complete": True,
+            "ohlcv": {
+                "open": 100.0, "high": 102.0, "low": 99.0,
+                "close": close, "volume": 1000,
+            },
+        })
+    with pytest.raises(TradeReconstructionError, match="123001.*strictly increasing"):
+        rebuild_round_trips(
+            [], run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+            market_bars=bars, market_bars_complete=True,
+        )
+
+
+def test_fifo_reconstruction_rejects_duplicate_fill_ids_instead_of_double_counting():
+    buy = _fill("same-fill", "BUY", "2026-04-01T10:00:00+00:00", 10, 100)
+    with pytest.raises(TradeReconstructionError, match="duplicate fill_id"):
+        rebuild_round_trips(
+            [buy, dict(buy)], run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+        )
