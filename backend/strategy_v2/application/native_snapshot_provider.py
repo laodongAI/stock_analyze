@@ -1,7 +1,7 @@
 """Build and assemble multi-asset V2 feature snapshots from point-in-time bars."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Mapping, Sequence, Any
 
 from backend.strategy_v2.indicators import Bar
@@ -13,7 +13,6 @@ from .native_price_features import derive_price_structure_features_from_5m
 from .native_context_features import derive_stock_context_features, derive_index_context_features
 from .native_30m_macd import derive_30m_macd_exit_features
 from .native_session_features import derive_session_features
-from .native_time_context import derive_time_context_features
 from .native_forming_kdj import derive_v1_forming_15m_kdj
 
 
