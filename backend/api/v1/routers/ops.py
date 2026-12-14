@@ -2,7 +2,7 @@
 """系统运维路由（自 ops_api.py 平移）：/api/ops/* 7 端点。仅本机使用。"""
 from fastapi import APIRouter, Body, Query, Request
 
-from server.responses import err
+from api.responses import err
 from stock_analysis import docstore, ops, store, indicator_cache, incremental_indicators, market_sync, performance
 from stock_analysis import data_audit, http as http_client, bond_announcements
 from stock_analysis import cb_events, data, bonds
