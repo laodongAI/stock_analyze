@@ -53,11 +53,14 @@ class V1BacktestContextBuilder:
         *,
         risk_state_resolver: RiskStateResolver | None = None,
         history_limit: int = 5000,
-        index_code: str | None = "399006",
+        index_code: str | None = None,
     ) -> None:
         self.database_path = str(Path(database_path).expanduser().resolve())
-        self.index_code = str(index_code).strip() if index_code else None
-        if self.index_code == "":
+        configured_index = index_code if index_code is not None else os.getenv(
+            "STRATEGY_V2_MARKET_INDEX_CODE", "399006"
+        )
+        self.index_code = str(configured_index).strip() if configured_index else None
+        if configured_index is not None and not self.index_code:
             raise ValueError("index_code 不能为空字符串")
         self.market = V1SQLiteMarketDataAdapter(self.database_path)
         self.features = V1StrategyFeatureProvider(self.database_path)
