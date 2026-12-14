@@ -190,7 +190,7 @@ def test_v2_run_replay_rejects_impossible_ohlc_relationship(monkeypatch):
 
 def test_v2_run_replay_rejects_duplicate_instants_with_different_offsets(monkeypatch):
     evidence, report = _fixture()
-    duplicate = "2026-04-01T12:05:00+02:00"
+    duplicate = "2026-04-01T12:00:00+02:00"
     evidence[1]["bar_timestamp"] = duplicate
     evidence[1]["payload"]["bar_timestamp"] = duplicate
     evidence[1]["payload"]["as_of"] = duplicate
