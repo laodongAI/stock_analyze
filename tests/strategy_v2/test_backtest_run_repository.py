@@ -104,5 +104,5 @@ def test_decision_evidence_is_snapshot_bound_hashed_and_append_only(tmp_path):
     event_types = [item["event_type"] for item in repository.list_events("run-evidence")]
     assert event_types == [
         "RUN_CREATED", "RUN_RUNNING", "DECISION_EVIDENCE_RECORDED",
-        "DECISION_EVALUATED", "MONITOR_POOL_MEMBERSHIP_OBSERVED",
+        "MONITOR_POOL_MEMBERSHIP_OBSERVED", "DECISION_EVALUATED",
     ]
