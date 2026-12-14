@@ -119,3 +119,10 @@ The shared factory is also used by the V1 migration manifest, historical archive
 No database file path, schema, transaction boundary, connection lifetime, row shape or trading ledger behavior was intentionally changed by this extraction. The V2 default path remains working-directory-relative and is deliberately not normalized yet because that could select a different existing database when launched from a different directory.
 
 These changes are **source committed but not runtime-verified** until the new SQLite tests, complete pytest suite, Windows startup and copied-database schema/ledger checks run successfully.
+
+
+### Strategy V2 database path policy
+
+`backend/infrastructure/persistence/sqlite/paths.py` now owns the default V2 path selection for the nine repositories that share the strategy database. It preserves the exact existing selection rule: explicit constructor path first, otherwise `STRATEGY_V2_DB_PATH`, otherwise the literal relative path `data_cache/strategy_v2.db`. It deliberately does not call `resolve()`, anchor the path to the repository root, or create directories. Each repository retains its own existing directory-creation and `:memory:` support/restriction behavior. The explicit-path external broker evidence repository remains separately configured.
+
+A regression test covers explicit path precedence, environment override, the unchanged relative default and `:memory:`. This centralizes duplicated configuration without silently redirecting an existing user's database.
