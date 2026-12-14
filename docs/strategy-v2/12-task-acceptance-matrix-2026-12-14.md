@@ -1,0 +1,68 @@
+# Strategy V2 — 12-task implementation and acceptance ledger
+
+Date: 2026-12-14  
+Branch: `main`  
+Authority: Issue #19, “2026-12-14 实施审计与验收任务”
+
+This ledger separates source implementation from executable acceptance. A committed test is not a passing test; a route or component is not an end-to-end workflow; a code-level parity harness is not evidence of parity on real historical data.
+
+## Status vocabulary
+
+- `SOURCE_COMMITTED`: implementation or test source exists on main.
+- `TEST_NOT_RUN`: no valid test execution record is available.
+- `BLOCKED_ENVIRONMENT`: an external execution dependency currently prevents verification.
+- `BLOCKED_EVIDENCE`: required real historical data, account records or run evidence is unavailable.
+- `IN_PROGRESS`: source audit/implementation is incomplete.
+- `NOT_ACCEPTED`: acceptance criteria have not been met.
+
+## Task matrix
+
+| ID | Acceptance target | Current evidence / source map | Status | What remains before acceptance |
+|---|---|---|---|---|
+| T01 | Full backend pytest and frontend typecheck/build with auditable logs | `.github/workflows/ci.yml`; latest run #3236 `49245458430` | BLOCKED_ENVIRONMENT | Restore runner provisioning; require nonzero runner ID, executed steps, logs and test/build summaries. |
+| T02 | Same-input V1/V2 review parity with explained per-item differences | `backend/strategy_v2/application/review_parity.py`, `review_parity_service.py`, `tests/strategy_v2/test_review_parity*.py` | SOURCE_COMMITTED / BLOCKED_EVIDENCE | Execute against one real historical run's same market, trade and event inputs; explain every divergence; retain original V1 report. |
+| T03 | Risk pre-review → OOS → backtest/paper run end-to-end using a valid sample | `api/router.py` suite risk-review/approve/snapshot and backtest routes; `backtest_run_service.py` | BLOCKED_EVIDENCE | Need a real valid suite/version and market sample; prove immutable binding, risk evidence, OOS result, run ledger and account reconciliation. |
+| T04 | Unified signal/decision/order-submit/fill/cancel timestamps | Run decision evidence, backtest run events, paper account order/fill/event repositories; `DetailView.vue` and `PaperLiveView.vue` | IN_PROGRESS | Define timestamp semantics and timezone; preserve all distinct event times; add one run timeline and test delayed/partial/cancel paths. |
+| T05 | Capital/equity and drawdown curves with fee and calculation definitions | Backtest report contract/repository and `StrategyV2WorkbenchView.vue` | IN_PROGRESS | Audit stored report fields and formulas; add peak-to-trough drawdown series and explicit initial cash, realized/unrealized, fees, slippage and mark-price basis; add golden tests. |
+| T06 | Requirement → code → API → page → test → runtime evidence traceability | This matrix; `docs/frontend/strategy-workbench-redesign-2026-12-14.md`; Issue #19 | IN_PROGRESS | Extend each row with exact line-level/API/test references and real run IDs/logs after acceptance. |
+| T07 | Shared indicator contract and V1/V2 golden vectors | `review_calculators.py`, `review_signal_adapters.py`, indicator/node contracts and related tests | IN_PROGRESS | Catalogue formula, warm-up, timeframe, closed-bar, timezone, missing-value and price-adjustment semantics; add shared golden vectors without erasing historical semantic differences. |
+| T08 | Six work-centre and legacy-route dependency audit | `docs/frontend/strategy-workbench-redesign-2026-12-14.md`; `App.vue`, router, Combination Center, Paper Live, V2 Workbench | IN_PROGRESS | Finish route-to-component/API dependency graph and user-flow acceptance; retain compatibility routes until usage and migration evidence supports retirement. |
+| T09 | Node effectiveness statistics and market-regime segmentation | Strategy node catalog, evaluation evidence and review findings | NOT_ACCEPTED | Persist denominator/trigger count, hit/miss, filter lift, marginal return/drawdown and bull/range/bear/high-risk strata; prevent unsupported attribution. |
+| T10 | Decision/order/fill/ledger idempotency and partial-fill state machine | `stock_analysis/strategy_run_ledger.py`, `strategy_run_ledger_audit.py`, `backend/strategy_v2/infrastructure/paper_account_repository.py`, M-03 tests | SOURCE_COMMITTED / TEST_NOT_RUN | Run concurrent fill/cancel/expiry stress and crash-boundary recovery; prove remaining reservation, event completeness and whole-ledger balance. |
+| T11 | Runtime observability for data freshness, indicator delay, decision latency, queue, heartbeat/lease, fill ratio, DB lock and API latency | Existing health/metrics/operations code requires full audit | IN_PROGRESS | Define metrics and labels, add instrumentation and dashboards/alerts, then validate with controlled fault/load scenarios. |
+| T12 | Schema ownership, duplicate implementation and migration/rollback governance | V1/V2 repository initialization tests; M-06 migration tests | BLOCKED_EVIDENCE / TEST_NOT_RUN | Use SQLite Backup API copies of actual `store.db` and `strategy_v2.db`; run legacy upgrade, rollback, repeated initialization and multiworker tests. No schema retirement before this passes. |
+
+## Related audit streams
+
+| Stream | Source state | Acceptance gap |
+|---|---|---|
+| M-03 execution ledger | SQL-bound `FILL_APPLIED` crash hook corrected to inspect bound parameters; concurrency/recovery tests are committed. | Execute the full suite; add/verify all fill-vs-cancel/expiry interleavings, partial reservation release, idempotent replay and complete event ledger balance. |
+| M-07 trade review | V2 persisted account fills are compared by fill ID and projection; FIFO entry/exit fill IDs and structured HTTP 409 differences exist; V2 native review panel and exact-run replay are committed. | Reconcile against real external broker/EastMoney fills if available; run a real historical instance; verify MFE/MAE coverage and V1/V2 parity report. |
+| M-01 data/risk providers | Exact redemption status parsing and finite nonnegative tick-age validation are committed with tests. | Audit raw JSON provenance, unknown statuses, stock mapping/bar alignment, null/invalid risk state and Provider failure taxonomy; execute tests. |
+| M-06 migration | Initialization/rollback/repeat/multiworker tests exist for multiple repositories. | Actual historical database copies and execution evidence are missing. |
+
+## Recent V2 native review and replay slice
+
+- `POST/GET /api/v2/strategy/backtests/runs/{run_id}/review` are wired to the V2 workbench review panel.
+- Structured FIFO HTTP 409 details are preserved by the shared HTTP client and rendered field-by-field.
+- `GET /api/v2/strategy/backtests/runs/{run_id}/replay-kline` returns run/snapshot-bound persisted OHLCV, FIFO trade markers, MFE/MAE extrema and same-run indicator warm-up bars. It fails closed on incomplete manifests or identity mismatch and never falls back to live market data.
+- API tests are committed in `tests/strategy_v2/test_backtest_run_replay_api.py`.
+- All of this remains `TEST_NOT_RUN` until runner recovery and real run/browser acceptance.
+
+## Latest CI evidence
+
+Run #3236: https://github.com/laodongAI/stock_analyze/actions/runs/49245458430
+
+Both backend and frontend jobs failed before executing steps: `runner_id=0`, empty runner name, `steps=0`. This is an environment/provisioning blocker, not a pytest or frontend build result.
+
+## Acceptance rule
+
+No task is marked complete from source inspection alone. Each accepted row must carry:
+1. immutable code commit and relevant API/schema version;
+2. test command, environment, complete test summary and logs;
+3. real run/snapshot/account IDs where applicable;
+4. ledger/data reconciliation and failure-path evidence;
+5. UI operation record or browser evidence for user-facing flows;
+6. explicit unresolved limitations and rollback path.
+
+No production trading execution, V1 retirement, risk-gate relaxation or destructive schema migration is authorized by this ledger.
