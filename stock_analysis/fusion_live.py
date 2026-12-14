@@ -171,7 +171,7 @@ def ensure_schema() -> None:
         # executescript commits any transaction already open on the connection.
         # Put BEGIN IMMEDIATE inside the script so the complete DDL + forward
         # migrations below stay in one SQLite transaction and serialize workers.
-        conn.executescript("BEGIN IMMEDIATE;\\n" + SCHEMA)
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         # 兼容既有委托表：新增持仓关联与幂等键；旧委托保留空键，不因历史重复而迁移失败。
         columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_order)")}
         if "position_id" not in columns:
