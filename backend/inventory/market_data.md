@@ -63,3 +63,15 @@ The logging directory remains repository-root `data_cache/logs`. All three old i
 
 
 The formula core is now `domains/market/indicator_math.py`, a pure sequence-based implementation of EMA, MACD, RSI, KDJ, SMA and ATR. The pandas facade `domains/market/indicators.py` and Strategy V2 `IndicatorService` both delegate to it. This removes the parallel V2 implementations of MACD/KDJ/RSI/ATR while retaining a separate incremental update algorithm for streaming cache performance. Strategy V2's indicator implementation version was advanced to `v2-indicators-2` so new snapshots identify the shared-core implementation; historical snapshots keep their recorded version.
+
+
+## EastMoney scheduler ownership
+
+The process-wide EastMoney request scheduler now lives in
+`infrastructure/scheduler/eastmoney.py`. The legacy
+`stock_analysis.eastmoney_scheduler` path is a module-identity alias, and
+market-data orchestration imports the canonical infrastructure module directly.
+Concurrency limits, per-source pacing, priority ordering and environment-variable
+names are unchanged. This moves only the scheduler mechanism; EastMoney HTTP
+protocol parsing and retry/fallback orchestration remain transitional in
+`stock_analysis.data` pending dedicated provider parity tests.
