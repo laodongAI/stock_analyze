@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { ApiError } from "@/api/http";
+import ExternalBrokerReconciliationPanel from "@/modules/strategy-v2/components/ExternalBrokerReconciliationPanel.vue";
 import {
   createStrategyBacktestReview, fetchStrategyBacktestReview,
   type StrategyNativeReviewRecord,
@@ -252,6 +253,12 @@ watch(() => props.initialRunId, (value) => {
             <el-table-column label="使用未来数据" width="120"><template #default="{ row }">{{ row.uses_future_data ? "是（事后）" : "否" }}</template></el-table-column>
             <el-table-column label="包含成本" width="100"><template #default="{ row }">{{ row.includes_costs ? "是" : "否" }}</template></el-table-column>
           </el-table>
+        </el-tab-pane>
+        <el-tab-pane label="券商成交对账" name="broker">
+          <ExternalBrokerReconciliationPanel
+            :run-id="review.run_id"
+            :timeframe="metadata.timeframe || metadata.trade_reconstruction?.timeframe || '5m'"
+          />
         </el-tab-pane>
         <el-tab-pane label="策略版本与决策证据" name="evidence">
           <h4>固定策略版本</h4>
