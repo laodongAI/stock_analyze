@@ -274,3 +274,16 @@ This slice is committed but not runtime-verified. It does not merge the V1 legac
 - Added tests for Unit-of-Work success, rollback, explicit rollback, misuse, repository Protocol conformance, immutable migration writes, concurrent repository initialization and DDL failure rollback.
 
 Unit-of-Work scope is deliberately one physical SQLite database. The legacy `store.db` and V2 `strategy_v2.db` remain separate, and no cross-file transaction is claimed. Multi-repository transaction composition is not yet enabled in the existing order/ledger repositories; it requires dedicated failure-injection and balance-invariant coverage before adoption.
+
+
+### P2 slice 4: market-data, provider and cache ownership
+
+- Moved the canonical MACD/KDJ/RSI/ATR implementation to `backend/domains/market/indicators.py`; the old `stock_analysis.indicators` import is a module alias.
+- Moved the content-addressed indicator LRU cache and optional Redis L2 cache to `backend/infrastructure/cache/`; the Redis HMAC key path remains repository-root `data_cache/cache_mac.key`.
+- Moved the shared HTTP session/connection-pool/host-serialization transport to `backend/infrastructure/market_data/http_client.py`.
+- Moved the source circuit breaker/token-bucket/recovery state to `backend/infrastructure/market_data/source_guard.py`; persisted state remains repository-root `data_cache/source_guard.json`.
+- Moved Sina and Tencent implementations to `backend/infrastructure/market_data/providers/`, added an application-owned `MarketDataProvider` Protocol and a stable provider registry.
+- Updated legacy `stock_analysis.data`, `stock_analysis.bonds` and `stock_analysis.store` to use canonical provider/cache infrastructure directly. Old module import paths remain aliases for compatibility.
+- Added tests for old/new module identity, provider contract conformance, canonical package ownership and preservation of both runtime state paths.
+
+The EastMoney provider and the large `stock_analysis.data` / `stock_analysis.bonds` orchestration modules have not yet been split. The provider fallback order and volume-unit conversions are unchanged. This is a source relocation and contract extraction, not a claim of live market-data parity; runtime tests and real-source comparisons remain pending.
