@@ -118,6 +118,11 @@ class IndicatorSnapshot:
     def as_features(self, *, fresh: bool = False) -> dict:
         """Build a strategy feature payload with explicit provenance and quality metadata."""
         features = {key: item.value for key, item in self.values.items()}
+        previous_values = {
+            f"prev_{key}": series[-2]
+            for key, series in self.history.items() if len(series) >= 2
+        }
+        features.update({key: item.value for key, item in previous_values.items()})
         features.update({
             "bar_timestamp": self.bar_timestamp.isoformat() if self.bar_timestamp else None,
             "timeframe": self.timeframe,
@@ -131,10 +136,18 @@ class IndicatorSnapshot:
                 "warmup_complete": self.warmup_complete,
                 "closed_bar": True,
                 "fresh": bool(fresh),
-                "feature_units": {key: item.unit for key, item in self.values.items()},
-                "feature_validity": {key: item.valid for key, item in self.values.items()},
-                "feature_fresh": {key: bool(fresh) for key in self.values},
-                "feature_warmup_complete": {key: self.warmup_complete for key in self.values},
+                "feature_units": {
+                    **{key: item.unit for key, item in self.values.items()},
+                    **{key: item.unit for key, item in previous_values.items()},
+                },
+                "feature_validity": {
+                    **{key: item.valid for key, item in self.values.items()},
+                    **{key: item.valid for key, item in previous_values.items()},
+                },
+                "feature_fresh": {key: bool(fresh) for key in (*self.values, *previous_values)},
+                "feature_warmup_complete": {
+                    key: self.warmup_complete for key in (*self.values, *previous_values)
+                },
             },
         })
         return features
