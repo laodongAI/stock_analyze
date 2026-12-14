@@ -5,6 +5,7 @@ import argparse
 import hashlib
 from contextlib import closing
 import json
+import sqlite3
 import sys
 from os import PathLike
 from pathlib import Path
