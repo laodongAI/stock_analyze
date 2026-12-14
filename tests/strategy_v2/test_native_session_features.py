@@ -47,3 +47,15 @@ def test_session_features_reject_overlapping_previous_day_and_current_day():
             as_of=datetime(2026, 12, 14, 15, 0, tzinfo=TZ),
             source="fixture", source_revision="r1", price_basis="raw",
         )
+
+
+def test_prior_day_time_features_use_v1_minute_of_day_not_hhmm():
+    previous = day(datetime(2026, 12, 11).date())
+    current = day(datetime(2026, 12, 14).date(), offset=1)
+    result = derive_session_features(
+        bond_current_5m=current, bond_previous_5m=previous,
+        as_of=datetime(2026, 12, 14, 15, 0, tzinfo=TZ),
+        source="fixture", source_revision="r1", price_basis="raw",
+    )
+    assert result["pd_low_mod"] < 1440
+    assert result["pd_high_mod"] < 1440
