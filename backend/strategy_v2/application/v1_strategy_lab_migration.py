@@ -1,8 +1,6 @@
 """Preserve V1 Strategy Lab trade/event research definitions without inventing trade assets."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite
-
 import hashlib
 import inspect
 import json
@@ -27,84 +25,7 @@ BUILDER_IDS = {
 }
 
 
-class StrategyLabMigrationError(RuntimeError):
-    pass
-
-
-class ResearchDefinitionRepository:
-    """Append-only catalog for V1 research definitions; never an executable strategy asset."""
-
-    def __init__(self, database_path: str):
-        self.database_path = database_path
-        with closing(connect_sqlite(database_path, row_factory=None)) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS v1_research_definitions(
-                research_id TEXT PRIMARY KEY,
-                source_family TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                source_version INTEGER NOT NULL CHECK(source_version>0),
-                source_digest TEXT NOT NULL,
-                research_kind TEXT NOT NULL CHECK(research_kind IN ('trade','event')),
-                definition_json TEXT NOT NULL,
-                builder_id TEXT,
-                builder_sha256 TEXT,
-                execution_status TEXT NOT NULL CHECK(execution_status='research_only'),
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(source_family,source_id,source_version)
-            )""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS v1_research_definitions_no_update
-                BEFORE UPDATE ON v1_research_definitions
-                BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS v1_research_definitions_no_delete
-                BEFORE DELETE ON v1_research_definitions
-                BEGIN SELECT RAISE(ABORT,'research definitions are immutable'); END""")
-            db.commit()
-
-    def get(self, source_id: str, version: int = 1) -> dict[str, Any] | None:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            row = db.execute("""SELECT research_id,source_digest,research_kind,
-                definition_json,builder_id,builder_sha256,execution_status
-                FROM v1_research_definitions
-                WHERE source_family='strategy_lab' AND source_id=? AND source_version=?""",
-                (source_id, version)).fetchone()
-        if row is None:
-            return None
-        return {
-            "research_id": row[0], "source_digest": row[1], "research_kind": row[2],
-            "definition": json.loads(row[3]), "builder_id": row[4],
-            "builder_sha256": row[5], "execution_status": row[6],
-        }
-
-    def put(self, record: dict[str, Any]) -> dict[str, Any]:
-        with closing(connect_sqlite(self.database_path, row_factory=None)) as db:
-            db.execute("BEGIN IMMEDIATE")
-            current = db.execute("""SELECT research_id,source_digest,definition_json,
-                builder_id,builder_sha256,research_kind FROM v1_research_definitions
-                WHERE source_family='strategy_lab' AND source_id=? AND source_version=?""",
-                (record["source_id"], record["source_version"])).fetchone()
-            definition_json = json.dumps(record["definition"], ensure_ascii=False,
-                                          sort_keys=True, separators=(",", ":"), allow_nan=False)
-            if current:
-                if (current[1] != record["source_digest"] or current[2] != definition_json
-                        or current[3] != record["builder_id"]
-                        or current[4] != record["builder_sha256"]
-                        or current[5] != record["research_kind"]):
-                    raise StrategyLabMigrationError(
-                        f"immutable research definition conflict: {record['source_id']}@v{record['source_version']}"
-                    )
-                research_id = current[0]
-            else:
-                research_id = str(uuid.uuid4())
-                db.execute("""INSERT INTO v1_research_definitions(
-                    research_id,source_family,source_id,source_version,source_digest,
-                    research_kind,definition_json,builder_id,builder_sha256,
-                    execution_status
-                ) VALUES(?,'strategy_lab',?,?,?,?,?,?,?,'research_only')""",
-                    (research_id, record["source_id"], record["source_version"],
-                     record["source_digest"], record["research_kind"], definition_json,
-                     record["builder_id"], record["builder_sha256"]))
-            db.commit()
-        return self.get(record["source_id"], record["source_version"])
-
+undefined
 
 def _builder_hash(strategy_id: str, expected_builder_id: str | None) -> str | None:
     if not expected_builder_id:
