@@ -15,7 +15,7 @@ from typing import Any
 
 from backend.strategy_v2.domain.review import ReviewReport
 from backend.strategy_v2.infrastructure.strategy_repository import canonical_json, content_hash
-from .sqlite_schema import execute_schema_transaction
+from infrastructure.persistence.sqlite import execute_schema_transaction
 
 
 class ReviewReportRepository:
