@@ -18,22 +18,23 @@ def test_legacy_strategy_domain_models_are_canonical_domain_aliases():
 
 
 def test_legacy_strategy_domain_models_do_not_depend_on_infrastructure():
-    source = PROJECT_ROOT / "backend" / "domains" / "strategy" / "legacy_models.py"
-    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    domain_root = PROJECT_ROOT / "backend" / "domains" / "strategy"
     forbidden = ("stock_analysis", "infrastructure", "fastapi", "sqlite3", "redis", "requests")
     offenders = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            modules = [node.module]
-        else:
-            continue
-        offenders.extend(
-            f"{source.name}:{node.lineno}:{module}"
-            for module in modules
-            if any(module == root or module.startswith(root + ".") for root in forbidden)
-        )
+    for source in domain_root.glob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                modules = [node.module]
+            else:
+                continue
+            offenders.extend(
+                f"{source.name}:{node.lineno}:{module}"
+                for module in modules
+                if any(module == root or module.startswith(root + ".") for root in forbidden)
+            )
     assert offenders == []
 
 
