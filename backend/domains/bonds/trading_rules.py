@@ -81,7 +81,11 @@ def validate_quantity(
     if side == "sell" and venue == "SZSE":
         try:
             raw_available = _decimal(available_quantity, "可用数量") if available_quantity is not None else None
-            available = int(raw_available) if raw_available is not None and raw_available == raw_available.to_integral_value() else None
+            available = (
+                int(raw_available)
+                if raw_available is not None and raw_available == raw_available.to_integral_value()
+                else None
+            )
         except (TypeError, ValueError):
             available = None
         if available is not None and available == qty and available > 0:
