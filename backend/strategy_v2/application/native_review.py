@@ -231,6 +231,13 @@ class V2NativeReviewContextBuilder:
             raise NativeReviewUnavailable("交易回合 market_bar_count 无效")
         if reconstruction_market_complete != market_complete:
             raise NativeReviewUnavailable("决策证据与交易回合的市场 Bar 完整性标记不一致")
+        for trade in trades:
+            expected_coverage = (
+                "complete_over_run_market_bars"
+                if reconstruction_market_complete else "unavailable"
+            )
+            if trade.get("excursion_coverage") != expected_coverage:
+                raise NativeReviewUnavailable("交易回合 MFE/MAE 覆盖声明与 run 行情完整性不一致")
         expected_reconstruction_count = market_count if market_complete else 0
         if reconstruction_market_count != expected_reconstruction_count:
             raise NativeReviewUnavailable("决策证据与交易回合的市场 Bar 数量不一致")
