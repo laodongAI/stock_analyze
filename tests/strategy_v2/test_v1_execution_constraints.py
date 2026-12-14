@@ -105,3 +105,28 @@ def test_ex_interest_day_blocks_unadjusted_previous_close_limits(tmp_path):
     assert constraints.status_trusted is True
     assert constraints.limits_trusted is False
     assert "除息/付息" in constraints.reason
+
+
+
+def test_malformed_historical_profile_json_is_not_downgraded_to_missing_listing_data(tmp_path):
+    path = tmp_path / "store.db"
+    _make_db(path)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE bond_profile_history SET profile_json='{' WHERE code='123001'")
+    timestamp = datetime(2026, 4, 2, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    import pytest
+    with pytest.raises(ValueError, match="profile_json"):
+        V1ExecutionConstraintProvider(str(path)).for_timestamp(
+            code="123001", timestamp=timestamp)
+
+
+def test_execution_constraint_database_schema_error_is_not_reported_as_missing_event_history(tmp_path):
+    path = tmp_path / "store.db"
+    _make_db(path)
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE daily_bar")
+    timestamp = datetime(2026, 4, 2, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    import pytest
+    with pytest.raises(sqlite3.OperationalError, match="daily_bar"):
+        V1ExecutionConstraintProvider(str(path)).for_timestamp(
+            code="123001", timestamp=timestamp)
