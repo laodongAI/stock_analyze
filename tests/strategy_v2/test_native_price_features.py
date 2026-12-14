@@ -51,10 +51,10 @@ def test_derives_ohlc_returns_moving_averages_and_prior_resistance():
     result = derive(fifteen=rows15)
     assert result["c15_close"] == 125.0
     assert result["c15_close_prev"] == 123.0
-    assert result["c15_ret"] == pytest.approx(125 / 123 - 1)
-    assert result["c15_mid"] == 561.0
+    assert result["c15_ret"] == pytest.approx(125 / 124 - 1)
+    assert result["c15_mid"] == 124.5
     assert result["c15_breakout_high"] < 999.0
-    assert result["c15_low_prev"] < 123.0
+    assert result["c15_low_prev"] == 122.0
     assert result["open"] == 101.5
     assert result["prev_close5"] == 101.0
     assert result["__meta__"]["closed_bar"] is True
@@ -91,3 +91,25 @@ def test_rejects_timezone_naive_as_of():
             as_of=datetime(2026, 12, 14, 10, 30),
             source="test", source_revision="rev", price_basis="raw",
         )
+
+
+def test_uses_v1_same_clock_slot_median_volume_ratio_and_quality():
+    rows15 = list(make_bars(25, 15))
+    rows15[-1] = Bar(
+        timestamp=rows15[-1].timestamp,
+        open=123.5, high=126.0, low=123.0, close=125.0,
+        volume=2000.0, is_closed=True,
+    )
+    result = derive(fifteen=rows15, volume_trusted=True)
+    assert result["c15_vr"] == pytest.approx(2.0)
+    assert result["c15_vr_prev"] == pytest.approx(1.0)
+    assert result["__meta__"]["feature_validity"]["c15_vr"] is True
+    assert result["vr5"] is None
+    assert result["__meta__"]["feature_validity"]["vr5"] is False
+
+
+def test_volume_ratio_fails_closed_without_trusted_volume_metadata():
+    result = derive()
+    assert result["c15_vr"] is None
+    assert result["vr5"] is None
+    assert result["__meta__"]["feature_validity"]["c15_vr"] is False
