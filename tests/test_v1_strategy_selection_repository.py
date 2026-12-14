@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from application.ports.selection_runs import SelectionRunRepository
 from infrastructure.persistence.repositories.v1_strategy_selection import (
     SQLiteV1StrategySelectionRepository,
 )
@@ -34,6 +35,7 @@ def _items(codes):
 def test_v1_selection_repository_persists_run_items_history_and_rank_changes():
     connection = sqlite3.connect(":memory:")
     repository = SQLiteV1StrategySelectionRepository(lambda: connection)
+    assert isinstance(repository, SelectionRunRepository)
     try:
         repository.ensure_schema()
         repository.ensure_schema()
