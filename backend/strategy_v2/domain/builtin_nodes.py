@@ -30,11 +30,11 @@ _NUMERIC_FEATURES = (
     ("ema12", "EMA12", "trend", "price", 0.0, 12),
     ("ema26", "EMA26", "trend", "price", 0.0, 26),
     ("stock_bond_relative_strength", "正股相对转债强度", "stock_linkage", "ratio", 0.0, 2),
-    ("bond_price", "可转债价格", "bond_fundamental", "price", 100.0, 0),
-    ("bond_amount", "可转债成交额", "liquidity", "currency", 20000000.0, 0),
-    ("premium_rate", "转股溢价率", "bond_valuation", "ratio", 0.30, 0),
-    ("stock_price", "正股价格", "stock_linkage", "price", 0.0, 0),
-    ("stock_chg", "正股涨跌幅", "stock_linkage", "ratio", 0.0, 0),
+    ("bond_price", "可转债价格", "bond_fundamental", "", 100.0, 0),
+    ("bond_amount", "可转债成交额", "liquidity", "CNY", 20000000.0, 0),
+    ("premium_rate", "转股溢价率", "bond_valuation", "", 0.30, 0),
+    ("stock_price", "正股价格", "stock_linkage", "", 0.0, 0),
+    ("stock_chg", "正股涨跌幅", "stock_linkage", "", 0.0, 0),
     ("remaining_years", "剩余期限", "bond_lifecycle", "year", 1.0, 0),
 )
 
@@ -66,7 +66,7 @@ def _threshold_node(*, feature_key: str, title: str, category: str,
             observed_at=str(features.get("bar_timestamp") or "") or None,
             timeframe=str(features.get("timeframe") or "") or None,
             evidence={"feature": feature_key, "actual": actual, "threshold": expected,
-                      "unit": unit, "comparison": comparison},
+                      "unit": unit or None, "comparison": comparison},
         )
 
     return NodeDefinition(
@@ -81,7 +81,7 @@ def _threshold_node(*, feature_key: str, title: str, category: str,
         required_timeframes=SUPPORTED_TIMEFRAMES,
         required_features=(feature_key,),
         feature_input_types={feature_key: "number"},
-        warmup_bars=warmup_bars, input_units={feature_key: unit},
+        warmup_bars=warmup_bars, input_units=({feature_key: unit} if unit else {}),
         output_unit="boolean", missing_policy="unknown",
         quality_requirements=("completed_bar", "fresh_feature", "warmup_complete")
             if warmup_bars else ("completed_bar", "fresh_feature"),
