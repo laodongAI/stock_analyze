@@ -595,8 +595,8 @@ class SQLitePaperAccountRepository:
             differences.append(f"ORPHAN_FILL_EVENT:{fill_id}")
         order_ids = {row["order_id"] for row in all_orders}
         for event in event_rows:
-            if event["event_type"] in {"ORDER_CANCELLED", "ORDER_EXPIRED"} and event["reference_id"] not in order_ids:
-                differences.append(f"ORPHAN_TERMINAL_EVENT:{event['event_id']}")
+            if event["event_type"] in {"ORDER_SUBMITTED", "ORDER_CANCELLED", "ORDER_EXPIRED"} and event["reference_id"] not in order_ids:
+                differences.append(f"ORPHAN_ORDER_EVENT:{event['event_id']}")
         for order in all_orders:
             order_id = order["order_id"]
             submitted = [
