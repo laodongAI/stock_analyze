@@ -677,3 +677,31 @@ The WAL backup test now snapshots the source main-file and WAL bytes before
 backup and asserts both remain unchanged afterward, in addition to verifying
 the committed WAL row appears in the safe copy and the destination integrity
 check succeeds.
+
+
+## P2-4 SQLite database-target audit: shared in-memory lifetime
+
+The audit found a concrete lifecycle defect in V2 repository constructors:
+several repositories accepted `:memory:`, initialized schema on one connection,
+closed it, and then opened a fresh connection for each operation. Plain SQLite
+in-memory databases are connection-local, so the constructor's schema vanished
+and later repository calls saw an empty database. This was not a V1/V2
+cross-database issue; it was a repository connection-lifetime contract defect.
+
+A shared `SQLiteDatabaseTarget` now converts each requested in-memory database
+to a unique `file:...mode=memory&cache=shared` URI and retains an anchor
+connection for the target lifetime. Each target gets an isolated database.
+V2 strategy, suite, paper-account, monitor-pool, backtest-run, backtest-report,
+review-report, review-parity and external-broker-evidence repositories, plus
+the V1-to-V2 migration manifest/archive/research repositories, now use this
+target. The durable backtest-job repository continues to reject `:memory:`
+explicitly because a persistent worker queue must be file-backed. The SQLite
+Unit of Work now recognizes shared-memory SQLite URIs as URI connections.
+
+Regression tests cover schema survival across short-lived connections,
+database isolation between targets, repository constructor bootstrap, and
+Unit-of-Work commit visibility. These are committed test cases, not yet
+executed: the GitHub Actions Runner allocation issue still blocks test evidence.
+
+This correction does not alter either configured production database path,
+schema contents, journal mode, timeouts, or the separation between V1 and V2.
