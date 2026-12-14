@@ -270,3 +270,25 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 
 - Latest main head: `fcc2a1f22b91c876acef0b54e7ca99da6001aa11`.
 - Actions run #2978 ([run](https://github.com/laodongAI/stock_analyze/actions/runs/49219639694)) again failed before runner allocation. Backend and frontend jobs both show `runner_id=0`, empty `runner_name`, and `steps=[]`. No pytest, typecheck or build command executed. M-14 remains BLOCKED.
+
+## Further continuation — FIFO MFE/MAE and process recovery (2026-12-14)
+
+### M-07 — multi-symbol market-bar chronology
+
+- Source audit found that the FIFO reconstruction sorted all run-scoped market bars and required globally unique timestamps. That is invalid for a multi-bond run because different symbols naturally have a Bar at the same market time.
+- Changed the invariant to require a non-empty symbol and strictly increasing timestamps per symbol. Equal timestamps across different symbols are valid; duplicate timestamps for the same symbol remain rejected.
+- Also reject duplicate `fill_id` values in the immutable input stream instead of counting the same fill twice.
+- Commits: implementation `c45ac891e0623ca92c5bf5a5d4cd9f484dc30c76`; tests `207fe3ee59f3bbaaa60652ec8c9a8e2fc7a8baeb`.
+- Tests cover two symbols sharing timestamps and calculating independent MFE/MAE, duplicate timestamps within one symbol, and duplicate fill IDs. TEST_DEFINED_NOT_RUN.
+
+### M-03 — subprocess termination before fill commit
+
+- Added a file-backed SQLite subprocess regression. A child process performs a SELL fill transaction and is terminated immediately before inserting the `FILL_APPLIED` event/commit boundary. A fresh parent connection verifies SQLite recovery leaves no fill row, position/order/account mutation, or fill event.
+- This supplements the injected SQL failure rollback test. It is a process-recovery test definition only; it has not executed in CI or a local runtime.
+- Commit: `6067ddbe9bd5235248ffea0a7b6fa1b6d624ba7f`.
+- Multi-process stress and termination during/after commit remain outstanding. M-03 remains PARTIAL / TEST_DEFINED_NOT_RUN.
+
+### CI evidence after this continuation
+
+- Main head: `6067ddbe9bd5235248ffea0a7b6fa1b6d624ba7f`.
+- Actions run #2982 ([run](https://github.com/laodongAI/stock_analyze/actions/runs/49220109013)) failed before runner allocation. Both backend and frontend jobs have `runner_id=0`, empty `runner_name`, and `steps=[]`; no test/build step executed. M-14 remains BLOCKED.
