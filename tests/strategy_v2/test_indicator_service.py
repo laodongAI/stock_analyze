@@ -106,6 +106,70 @@ def test_zero_volume_ratio_is_invalid_not_infinite() -> None:
     assert snapshot.values["volume_ratio"].value is None
 
 
+def test_indicator_warmup_boundary_is_explicit_at_macd_signal_window() -> None:
+    service = IndicatorService()
+    short = service.calculate(_request(_sample(34)))
+    complete = service.calculate(_request(_sample(35)))
+    assert short.validity == "warmup"
+    assert short.warmup_complete is False
+    assert complete.validity == "valid"
+    assert complete.warmup_complete is True
+
+
+def test_trusted_volume_ratio_distinguishes_zero_current_volume_from_zero_baseline() -> None:
+    bars = _sample(40)
+    metadata = {"source": "eastmoney_push2his", "unit": "手",
+                "mode": "per_bar", "period": "5"}
+
+    # A zero current bar with a positive rolling baseline is a valid ratio of 0.
+    mixed = tuple(
+        Bar(b.timestamp, b.open, b.high, b.low, b.close,
+            0.0 if i == len(bars) - 1 else b.volume)
+        for i, b in enumerate(bars)
+    )
+    base = _request(mixed)
+    trusted = IndicatorRequest(
+        base.symbol, base.market, base.timeframe, base.bars, base.as_of,
+        base.source, base.source_revision, base.price_basis,
+        volume_metadata=metadata,
+    )
+    result = IndicatorService().calculate(trusted)
+    assert result.values["volume_ratio"].valid
+    assert result.values["volume_ratio"].value == pytest.approx(0.0)
+
+    # An all-zero rolling baseline has no denominator and must remain invalid.
+    zero_bars = tuple(
+        Bar(b.timestamp, b.open, b.high, b.low, b.close, 0.0) for b in bars
+    )
+    zero_base = _request(zero_bars)
+    zero_request = IndicatorRequest(
+        zero_base.symbol, zero_base.market, zero_base.timeframe, zero_base.bars,
+        zero_base.as_of, zero_base.source, zero_base.source_revision,
+        zero_base.price_basis, volume_metadata=metadata,
+    )
+    zero_result = IndicatorService().calculate(zero_request)
+    assert zero_result.values["volume_ratio"].valid is False
+    assert zero_result.values["volume_ratio"].value is None
+
+
+def test_untrusted_volume_metadata_never_produces_a_volume_ratio() -> None:
+    base = _request(_sample(40))
+    for metadata in (
+        {"source": "unknown", "unit": "手", "mode": "per_bar", "period": "5"},
+        {"source": "eastmoney_push2his", "unit": "股", "mode": "per_bar", "period": "5"},
+        {"source": "eastmoney_push2his", "unit": "手", "mode": "cumulative", "period": "5"},
+        {"source": "eastmoney_push2his", "unit": "手", "mode": "per_bar", "period": "15"},
+    ):
+        request = IndicatorRequest(
+            base.symbol, base.market, base.timeframe, base.bars, base.as_of,
+            base.source, base.source_revision, base.price_basis,
+            volume_metadata=metadata,
+        )
+        result = IndicatorService().calculate(request)
+        assert result.values["volume_ratio"].valid is False
+        assert result.values["volume_ratio"].value is None
+
+
 def test_feature_payload_carries_point_in_time_provenance() -> None:
     snapshot = IndicatorService().calculate(_request(_sample()))
     features = snapshot.as_features(fresh=True)
