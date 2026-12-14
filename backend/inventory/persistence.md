@@ -111,7 +111,7 @@ The following source changes are now committed:
 - Ten Strategy V2 repositories use the shared factory while preserving their existing connection policy: strategy assets, suites, backtest jobs/runs/reports, paper accounts, review reports/parity, monitor pools and external broker evidence.
 - Six V1 read-only Strategy V2 adapters use the same factory with `mode=ro` and `query_only=ON`: backtest preflight/context, bond features, EastMoney deals, execution constraints and market data.
 
-The shared factory is also used by the V1 migration manifest, historical archive, Strategy Lab research-definition store and native migration-audit read path. These migration orchestration modules currently live under `strategy_v2/application`; their concrete repository ownership and application ports still need a follow-up extraction. They no longer create SQLite connections themselves, but the remaining direct dependency on the infrastructure connection factory is transitional and is not considered a clean application boundary.
+The V1 migration manifest, immutable historical archive, Strategy Lab research-definition store and native migration inventory reader now live in `backend/strategy_v2/infrastructure/v1_migration_repository.py`. Application-owned Protocols are defined in `backend/strategy_v2/application/ports/migration_repositories.py`; the migration use cases accept injected manifest/archive/research repository implementations. The old application module import names remain available as compatibility re-exports for existing callers.
 
 - The legacy `stock_analysis.store` thread-local connection now uses the shared factory with its original 30-second timeout, 30-second busy timeout, tuple row behavior and WAL initialization. The trading backup connection also uses the shared factory.
 - A static regression test checks that legacy `stock_analysis` and Strategy V2 infrastructure modules do not open independent SQLite connections directly.
@@ -143,7 +143,27 @@ The connection factory consolidation intentionally did not normalize transaction
 | V2 review parity | `isolation_level=None` | `executescript` without the shared explicit schema transaction | Explicit `BEGIN IMMEDIATE` for immutable report/assessment writes |
 | V2 monitor pools | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
 | External broker evidence | SQLite default implicit transaction mode | `executescript` followed by commit | Explicit `BEGIN IMMEDIATE` for evidence writes |
-| V1 migration manifest/history/research stores | SQLite default implicit transaction mode | Mixed `execute`/`executescript` initialization followed by commit | Explicit `BEGIN IMMEDIATE` for idempotent/immutable mappings |
+| V1 migration manifest | SQLite default implicit transaction mode | Shared atomic DDL transaction helper | Explicit `BEGIN IMMEDIATE` for digest-guarded idempotent upsert |
+| V1 historical archive | SQLite default implicit transaction mode | Shared atomic DDL transaction plus separately guarded additive-column migration | Explicit `BEGIN IMMEDIATE` for immutable record/link writes; single-statement idempotent edge writes |
+| V1 research definitions | SQLite default implicit transaction mode | Shared atomic DDL transaction including immutable triggers | Explicit `BEGIN IMMEDIATE` for immutable upsert |
 | V1 data/preflight adapters | Read-only URI plus `query_only` | No schema initialization | Read-only queries only |
 
 The differences are not automatically defects: some are deliberate (e.g. per-operation autocommit for V2 state machines, thread-local legacy store, immutable migration evidence). However, the schema initialization paths that still use `executescript` without an explicit transaction deserve a focused failure-injection review before any conversion to `execute_schema_transaction`. The next transaction refactor must test process interruption, DDL rollback, concurrent initialization, trigger creation, busy timeout and ledger invariants against disposable copies. Do not bulk-replace `executescript` based on style alone.
+
+
+## 9. V1 migration persistence extraction and transaction hardening
+
+The following migration persistence classes have been extracted from application workflow modules into `backend/strategy_v2/infrastructure/v1_migration_repository.py`:
+
+- `MigrationManifest`: digest-guarded source-to-target migration ledger.
+- `HistoricalArchiveRepository`: append-only V1 raw history, strategy-version links and relational edges.
+- `ResearchDefinitionRepository`: immutable research-only definitions; no executable strategy asset or order permission is created.
+- `audit_native_migration_database`: read-only native V2/migration inventory query adapter.
+
+Application-owned contracts live in `backend/strategy_v2/application/ports/migration_repositories.py`. Migration workflows now accept the relevant Protocol implementations for manifest, archive and research-definition persistence. Existing application import paths continue to expose the repository classes/exceptions for compatibility.
+
+Schema initialization for these three repositories now uses `execute_schema_transaction`, including the historical archive's immutability triggers and research-definition triggers. The historical archive's additive `source_family` / `source_digest` column migration is separately protected by `BEGIN IMMEDIATE` after the base DDL transaction. This keeps concurrent initializers from racing the PRAGMA-check/ALTER sequence. Existing immutable triggers and table names are unchanged.
+
+New tests cover digest conflicts, idempotent writes, immutable trigger behavior, archive edges, research-only status, Protocol conformance, concurrent initialization and DDL rollback when an incompatible pre-existing object makes schema creation fail.
+
+These are source-level changes only until pytest executes on a real runner and the same checks are run against disposable copies of the user's two SQLite databases.
