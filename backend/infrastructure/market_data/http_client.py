@@ -26,7 +26,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import requests
 from requests.adapters import HTTPAdapter
 
-from stock_analysis.log import get_logger
+from infrastructure.observability.logging import get_logger
 
 log = get_logger("http")
 
