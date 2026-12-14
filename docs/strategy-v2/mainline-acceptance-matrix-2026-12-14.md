@@ -145,6 +145,16 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 
 
 
+
+
+### M-03 stale fill replay payload conflict and terminal cursor guard (2026-12-14)
+
+- The V1 fill replay path previously treated any existing `(run_id, fill_id)` as a harmless duplicate without comparing the retried fill's order, code, side, quantity, price, fee, or Bar timestamp. Reusing a fill ID with altered economic content could therefore be silently accepted as a duplicate.
+- `record_fill` now compares the persisted economic identity fields. An exact retry remains a no-op; a changed payload raises `成交幂等冲突` before touching cash, position, or order state.
+- Added `test_record_fill_replay_requires_identical_payload_for_same_fill_id`, covering both exact replay and changed quantity conflict.
+- Together with the preceding terminal cursor guard, the implementation commits are `22ab2ad12014d33d1f2c86bb29845c0dc9458051` and `77ac72c4e66d954db810ff3d61a99c3bd261e401`; tests are `e25690117417237881093623733c17940eb4b43a` and `cd9c5b7dcff8819f60ee9f313d4fc967155f8573`.
+- These are deterministic regression tests and remain unexecuted. Full concurrency stress, reordered fill/cancel/expire sequences, and crash recovery at each transaction boundary remain open.
+
 ### M-03 stale execution worker versus terminal order race (2026-12-14)
 
 - A further concurrency audit found that `_mark_bar_attempt` updated an order payload by `run_id + order_id` only. A worker that had read a pending order before cancellation could later persist its stale payload after cancellation committed, overwriting `cancel_reason`, released-reservation details, and terminal audit metadata.
