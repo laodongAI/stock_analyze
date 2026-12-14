@@ -1,0 +1,203 @@
+"""Point-in-time multi-timeframe feature assembly for native V2 evaluators.
+
+The assembler accepts already-computed, source-backed feature snapshots. It does
+not calculate indicators or fetch market data; its job is to enforce temporal
+alignment, provenance, quality and explicit aliases without look-ahead leakage.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from types import MappingProxyType
+from typing import Any, Mapping, Sequence
+
+
+SUPPORTED_TIMEFRAMES = ("5m", "15m", "30m", "1d")
+
+
+class FeatureAssemblyError(ValueError):
+    """Raised when a multi-timeframe snapshot cannot be proven point-in-time safe."""
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureSnapshot:
+    asset_type: str
+    symbol: str
+    timeframe: str
+    as_of: datetime
+    bar_timestamp: datetime
+    source: str
+    source_revision: str
+    price_basis: str
+    closed_bar: bool
+    values: Mapping[str, Any]
+    feature_validity: Mapping[str, bool]
+    feature_fresh: Mapping[str, bool]
+    feature_warmup_complete: Mapping[str, bool]
+
+    def __post_init__(self) -> None:
+        if self.timeframe not in SUPPORTED_TIMEFRAMES:
+            raise FeatureAssemblyError(f"unsupported_timeframe:{self.timeframe}")
+        if not self.asset_type or not self.symbol:
+            raise FeatureAssemblyError("asset_identity_missing")
+        for name, stamp in (("as_of", self.as_of), ("bar_timestamp", self.bar_timestamp)):
+            if not isinstance(stamp, datetime) or stamp.tzinfo is None or stamp.utcoffset() is None:
+                raise FeatureAssemblyError(f"timezone_missing:{name}")
+        if self.bar_timestamp > self.as_of:
+            raise FeatureAssemblyError("future_bar")
+        if not self.source or not self.source_revision or not self.price_basis:
+            raise FeatureAssemblyError("provenance_missing")
+        if not isinstance(self.values, Mapping):
+            raise FeatureAssemblyError("values_must_be_mapping")
+        for quality_name in ("feature_validity", "feature_fresh", "feature_warmup_complete"):
+            quality = getattr(self, quality_name)
+            if not isinstance(quality, Mapping):
+                raise FeatureAssemblyError(f"{quality_name}_missing")
+            if any(key not in self.values for key in quality):
+                raise FeatureAssemblyError(f"{quality_name}_references_unknown_feature")
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureAlias:
+    """Map one evaluator-facing feature to one source snapshot feature."""
+
+    output_key: str
+    asset_type: str
+    timeframe: str
+    source_key: str
+
+    def __post_init__(self) -> None:
+        if not all((self.output_key, self.asset_type, self.source_key)):
+            raise FeatureAssemblyError("alias_identity_missing")
+        if self.timeframe not in SUPPORTED_TIMEFRAMES:
+            raise FeatureAssemblyError(f"unsupported_alias_timeframe:{self.timeframe}")
+
+
+@dataclass(frozen=True, slots=True)
+class AssemblyPolicy:
+    required_timeframes: tuple[str, ...] = ("5m", "15m", "30m", "1d")
+    max_age: Mapping[str, timedelta] | None = None
+    require_closed_bars: bool = True
+    require_same_as_of: bool = True
+
+    def __post_init__(self) -> None:
+        if not self.required_timeframes or any(x not in SUPPORTED_TIMEFRAMES for x in self.required_timeframes):
+            raise FeatureAssemblyError("invalid_required_timeframes")
+        if self.max_age is not None:
+            for timeframe, age in self.max_age.items():
+                if timeframe not in SUPPORTED_TIMEFRAMES or age.total_seconds() < 0:
+                    raise FeatureAssemblyError("invalid_max_age_policy")
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def assemble_multi_timeframe_features(
+    snapshots: Sequence[FeatureSnapshot],
+    aliases: Sequence[FeatureAlias],
+    *,
+    as_of: datetime,
+    policy: AssemblyPolicy | None = None,
+    primary_timeframe: str = "5m",
+) -> dict[str, Any]:
+    """Assemble one immutable-in-meaning feature view for a single decision time.
+
+    A snapshot is accepted only when its as_of exactly matches the requested
+    decision time (unless policy disables that check), its bar is not in the
+    future, and its age is within the configured timeframe limit. Alias quality
+    is copied from the originating feature, never inferred from sibling fields.
+    """
+    policy = policy or AssemblyPolicy()
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise FeatureAssemblyError("decision_as_of_timezone_missing")
+    if primary_timeframe not in SUPPORTED_TIMEFRAMES:
+        raise FeatureAssemblyError("invalid_primary_timeframe")
+
+    by_key: dict[tuple[str, str, str], FeatureSnapshot] = {}
+    by_timeframe: dict[str, list[FeatureSnapshot]] = {}
+    for snapshot in snapshots:
+        key = (snapshot.asset_type, snapshot.symbol, snapshot.timeframe)
+        if key in by_key:
+            raise FeatureAssemblyError(f"duplicate_snapshot:{key}")
+        if policy.require_same_as_of and snapshot.as_of != as_of:
+            raise FeatureAssemblyError(f"snapshot_as_of_mismatch:{snapshot.asset_type}:{snapshot.timeframe}")
+        if snapshot.bar_timestamp > as_of:
+            raise FeatureAssemblyError(f"future_bar:{snapshot.asset_type}:{snapshot.timeframe}")
+        if policy.require_closed_bars and not snapshot.closed_bar:
+            raise FeatureAssemblyError(f"bar_not_closed:{snapshot.asset_type}:{snapshot.timeframe}")
+        max_age = (policy.max_age or {}).get(snapshot.timeframe)
+        if max_age is not None and as_of - snapshot.bar_timestamp > max_age:
+            raise FeatureAssemblyError(f"snapshot_stale:{snapshot.asset_type}:{snapshot.timeframe}")
+        by_key[key] = snapshot
+        by_timeframe.setdefault(snapshot.timeframe, []).append(snapshot)
+
+    missing = [tf for tf in policy.required_timeframes if tf not in by_timeframe]
+    if missing:
+        raise FeatureAssemblyError("required_timeframes_missing:" + ",".join(missing))
+
+    output: dict[str, Any] = {}
+    validity: dict[str, bool] = {}
+    freshness: dict[str, bool] = {}
+    warmup: dict[str, bool] = {}
+    provenance: dict[str, dict[str, Any]] = {}
+
+    for alias in aliases:
+        snapshot = by_key.get((alias.asset_type, next(
+            (s.symbol for s in snapshots if s.asset_type == alias.asset_type and s.timeframe == alias.timeframe),
+            ""
+        ), alias.timeframe))
+        if snapshot is None:
+            raise FeatureAssemblyError(
+                f"alias_snapshot_missing:{alias.asset_type}:{alias.timeframe}:{alias.output_key}"
+            )
+        if alias.source_key not in snapshot.values:
+            raise FeatureAssemblyError(f"alias_source_missing:{alias.output_key}:{alias.source_key}")
+        if alias.output_key in output:
+            raise FeatureAssemblyError(f"duplicate_alias_output:{alias.output_key}")
+        output[alias.output_key] = snapshot.values[alias.source_key]
+        validity[alias.output_key] = snapshot.feature_validity.get(alias.source_key) is True
+        freshness[alias.output_key] = snapshot.feature_fresh.get(alias.source_key) is True
+        warmup[alias.output_key] = snapshot.feature_warmup_complete.get(alias.source_key) is True
+        provenance[alias.output_key] = {
+            "asset_type": snapshot.asset_type,
+            "symbol": snapshot.symbol,
+            "timeframe": snapshot.timeframe,
+            "bar_timestamp": _iso(snapshot.bar_timestamp),
+            "source": snapshot.source,
+            "source_revision": snapshot.source_revision,
+            "price_basis": snapshot.price_basis,
+        }
+
+    primary = by_timeframe.get(primary_timeframe, [])
+    if not primary:
+        raise FeatureAssemblyError(f"primary_timeframe_missing:{primary_timeframe}")
+    primary_latest = max(primary, key=lambda item: item.bar_timestamp)
+    all_sources = sorted({
+        f"{s.asset_type}:{s.symbol}:{s.timeframe}:{s.source_revision}" for s in snapshots
+    })
+    output["__meta__"] = {
+        "source": "multi_timeframe_feature_assembler",
+        "source_revision": "|".join(all_sources),
+        "price_basis": primary_latest.price_basis,
+        "timeframe": primary_timeframe,
+        "bar_timestamp": _iso(primary_latest.bar_timestamp),
+        "as_of": _iso(as_of),
+        "closed_bar": all(s.closed_bar for s in snapshots),
+        "fresh": all(all(freshness.get(k, False) for k in freshness) for _ in (0,)),
+        "validity": "valid" if all(validity.values()) else "invalid",
+        "warmup_complete": all(warmup.values()),
+        "feature_validity": validity,
+        "feature_fresh": freshness,
+        "feature_warmup_complete": warmup,
+        "feature_provenance": provenance,
+        "timeframes": {
+            timeframe: {
+                "bar_timestamp": _iso(max(rows, key=lambda item: item.bar_timestamp).bar_timestamp),
+                "snapshot_count": len(rows),
+                "sources": sorted({f"{row.asset_type}:{row.symbol}:{row.source_revision}" for row in rows}),
+            }
+            for timeframe, rows in sorted(by_timeframe.items())
+        },
+    }
+    return output
