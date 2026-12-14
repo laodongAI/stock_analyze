@@ -230,3 +230,12 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 - The replay tests now assert warm-up inclusion and that every indicator array aligns with the returned bar sequence.
 - Commits: same-run warm-up `1d51b3e3f815a2f3dd53200f4536855e376d8094`; warm-up test fixture `e10d4b20f2a09343c638d3415b759182971ce8f0`; aligned array assertion `d45d03eaaafb89d8abb5e250f58437b823acbe3c`; run/snapshot/closed-bar identity checks `65da6fd41de318290abbc6e3a2ffe84900235ef0`; identity test fixture `3cb6a47026628c0a4349ee5bf5103a1d212c55c0`.
 - These checks are source-reviewed but remain TEST_NOT_RUN pending runner recovery.
+
+
+## Follow-up implementation slice — combination workflow readiness
+
+- Added a version-bound five-stage readiness strip to the Combination Center: four exact strategy bindings, ready 10-bond selection snapshot, valid server risk-review evidence, lifecycle approval, and prepared run bound to the same combination version and selection snapshot.
+- The strip reads the currently selected immutable version and its loaded evidence; it does not infer missing state as success. A prepared run is explicitly described as not started and not authorized for real brokerage execution.
+- Responsive layout collapses from five columns to two and then one column on narrower viewports.
+- Commit: `3c1618184b067b878d060d2f74f4b43ba9e639aa`.
+- Status: **SOURCE_COMMITTED / TEST_NOT_RUN**. Typecheck, production build, browser operation and real API evidence remain pending.
