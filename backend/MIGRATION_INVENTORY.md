@@ -157,18 +157,18 @@ The implementation deliberately leaves worker implementations, business routers 
 
 ### Static inventories added
 
-- `backend/inventory/http_routes.json`: 322 declared HTTP routes across 13 legacy router modules now canonical under `backend/api/v1/routers/`, plus the still-temporary Strategy V2 API router. The static inventory contains 322 unique method/path pairs with no duplicate pair detected.
+- `backend/inventory/http_routes.json`: 322 declared HTTP routes across all 14 router implementations (including Strategy V2) now canonical under `backend/api/v1/routers/`. The static inventory contains 322 unique method/path pairs with no duplicate pair detected.
 - `backend/inventory/persistence.md`: records the observed legacy `store.db`, V2 `strategy_v2.db`, MongoDB and Redis ownership, core table groups and P2 consolidation risks.
 - `backend/inventory/workers.md`: records process workers, start/stop ownership, rollback gaps and P1 lifecycle corrections.
 - `scripts/audit_backend_persistence.py`: read-only SQLite schema introspection tool. It reports tables, columns, indexes, foreign keys, triggers, schema hash, journal mode and optional row counts for both DB files. It does not migrate or write to source databases.
 
 ### P1 API transport changes committed
 
-- Moved the 13 HTTP router implementations from `backend/server/routers/` to `backend/api/v1/routers/`.
+- Moved all 13 legacy HTTP router implementations from `backend/server/routers/` and the Strategy V2 router from `backend/strategy_v2/api/router.py` into `backend/api/v1/routers/`.
 - Kept each old `server.routers.*` module as a compatibility facade that re-exports the canonical router and delegates missing attributes, preserving the legacy import surface.
 - Updated `backend/app/routers.py` to register the canonical versioned API modules.
 - Moved stable local authentication implementation to `backend/api/auth/auth.py`; `server.auth` remains a compatibility facade. The default secret path is adjusted to continue resolving to repository-root `data_cache/auth.secret`.
-- Strategy V2's 56 routes remain in `backend/strategy_v2/api/router.py` for a later layer-by-layer absorption; no V2 endpoint was removed.
+- Strategy V2's 56 routes were also moved into `backend/api/v1/routers/strategy_v2.py`; `backend/strategy_v2/api/router.py` remains a compatibility facade. No V2 endpoint was removed.
 
 ### P1 lifecycle corrections committed
 
