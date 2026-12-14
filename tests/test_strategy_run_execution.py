@@ -591,3 +591,187 @@ def test_run_ledger_repository_owns_repeatable_signal_id_migration(monkeypatch):
     }
     conn.close()
 
+def _seed_pending_sell_for_recovery(monkeypatch, run_id, sell_quantity=100):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    strategy_run_ledger.ensure_schema()
+    strategy_run_ledger.initialize_account(run_id, 100000, 8)
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES(?,?,'110001','BUY','filled',100,100,'2026-12-08 10:00:00','','{}')""",
+        (run_id, f"{run_id}-buy"),
+    )
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_fill
+           (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+           VALUES(?,?,?,'110001','BUY','2026-12-08 10:05:00',100,100,0,
+                  '2026-12-08 10:05:00','{}')""",
+        (run_id, f"{run_id}-buy-fill", f"{run_id}-buy"),
+    )
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_position
+           (run_id,code,trade_id,quantity,avg_price,amount,entry_fee,status,
+            opened_at,updated_at,payload_json)
+           VALUES(?,'110001',?,100,100,10000,0,'open','2026-12-08 10:05:00',
+                  '2026-12-08 10:05:00','{}')""",
+        (run_id, f"{run_id}-trade"),
+    )
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES(?,?,'110001','SELL','pending',?,0,'2026-12-08 10:10:00','','{}')""",
+        (run_id, f"{run_id}-sell", sell_quantity),
+    )
+    conn.commit()
+    return conn
+
+
+def _apply_sell_fill(run_id, quantity, fill_id="sell-fill"):
+    return strategy_run_ledger.record_fill(run_id, {
+        "fill_id": fill_id, "order_id": f"{run_id}-sell", "code": "110001",
+        "side": "SELL", "quantity": quantity, "price": 110, "fee": 2,
+        "bar_end": "2026-12-08 10:15:00",
+    })
+
+
+def test_fill_after_cancel_is_rejected_without_ledger_mutation(monkeypatch):
+    run_id = "run-fill-after-cancel"
+    conn = _seed_pending_sell_for_recovery(monkeypatch, run_id)
+    execution.cancel_order(run_id, f"{run_id}-sell", "operator_cancel")
+
+    with pytest.raises(ValueError, match="状态不匹配"):
+        _apply_sell_fill(run_id, 10)
+
+    order = conn.execute(
+        "SELECT status,filled FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?",
+        (run_id, f"{run_id}-sell"),
+    ).fetchone()
+    position = conn.execute(
+        "SELECT quantity FROM strategy_run_ledger_position WHERE run_id=? AND code='110001'",
+        (run_id,),
+    ).fetchone()
+    assert order == ("cancelled", 0)
+    assert position == (100,)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM strategy_run_ledger_fill WHERE run_id=? AND side='SELL'",
+        (run_id,),
+    ).fetchone()[0] == 0
+    assert execution.audit_run_execution_state(run_id)["ready"] is True
+    conn.close()
+
+
+def test_partial_fill_then_cancel_preserves_fill_and_remaining_position(monkeypatch):
+    run_id = "run-partial-then-cancel"
+    conn = _seed_pending_sell_for_recovery(monkeypatch, run_id)
+    _apply_sell_fill(run_id, 40)
+
+    result = execution.cancel_order(run_id, f"{run_id}-sell", "operator_cancel")
+    order = conn.execute(
+        "SELECT status,quantity,filled FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?",
+        (run_id, f"{run_id}-sell"),
+    ).fetchone()
+    position = conn.execute(
+        "SELECT quantity,status FROM strategy_run_ledger_position WHERE run_id=? AND code='110001'",
+        (run_id,),
+    ).fetchone()
+    account = conn.execute(
+        "SELECT available_cash,frozen_cash,realized_pnl FROM strategy_run_ledger_account WHERE run_id=?",
+        (run_id,),
+    ).fetchone()
+
+    assert result["status"] == "cancelled"
+    assert order == ("cancelled", 100, 40)
+    assert position == (60, "open")
+    assert account == (94398.0, 0.0, 398.0)
+    assert execution.audit_run_execution_state(run_id)["ready"] is True
+    conn.close()
+
+
+def test_partial_fill_then_expire_preserves_fill_and_ledger_balances(monkeypatch):
+    run_id = "run-partial-then-expire"
+    conn = _seed_pending_sell_for_recovery(monkeypatch, run_id)
+    _apply_sell_fill(run_id, 40)
+    compiled = SimpleNamespace(
+        strategy_set=SimpleNamespace(account=SimpleNamespace(order_valid_minutes=10)))
+    monkeypatch.setattr(execution, "_compiled", lambda _run: ({"state": "prepared"}, compiled))
+    monkeypatch.setattr(execution, "_risk_policy", lambda *_: {})
+    result = execution.process_pending_orders(
+        run_id, now=datetime(2026, 12, 8, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai")))
+
+    order = conn.execute(
+        "SELECT status,quantity,filled FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?",
+        (run_id, f"{run_id}-sell"),
+    ).fetchone()
+    position = conn.execute(
+        "SELECT quantity,status FROM strategy_run_ledger_position WHERE run_id=? AND code='110001'",
+        (run_id,),
+    ).fetchone()
+    assert result["outcomes"][0]["status"] == "expired"
+    assert order == ("expired", 100, 40)
+    assert position == (60, "open")
+    assert execution.audit_run_execution_state(run_id)["ready"] is True
+    event_types = [item["event_type"] for item in strategy_run_ledger.list_events(run_id)]
+    assert "FILL_APPLIED" in event_types and "ORDER_EXPIRED" in event_types
+    conn.close()
+
+
+def test_expiration_after_full_fill_does_not_override_filled_terminal_state(monkeypatch):
+    run_id = "run-expire-after-fill"
+    conn = _seed_pending_sell_for_recovery(monkeypatch, run_id, sell_quantity=40)
+    _apply_sell_fill(run_id, 40)
+    compiled = SimpleNamespace(
+        strategy_set=SimpleNamespace(account=SimpleNamespace(order_valid_minutes=10)))
+    monkeypatch.setattr(execution, "_compiled", lambda _run: ({"state": "prepared"}, compiled))
+    monkeypatch.setattr(execution, "_risk_policy", lambda *_: {})
+    result = execution.process_pending_orders(
+        run_id, now=datetime(2026, 12, 8, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai")))
+
+    order = conn.execute(
+        "SELECT status,filled FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?",
+        (run_id, f"{run_id}-sell"),
+    ).fetchone()
+    assert result["outcomes"] == []
+    assert order == ("filled", 40)
+    assert "ORDER_EXPIRED" not in [
+        item["event_type"] for item in strategy_run_ledger.list_events(run_id)
+    ]
+    assert execution.audit_run_execution_state(run_id)["ready"] is True
+    conn.close()
+
+
+def test_fill_transaction_failure_rolls_back_fill_position_order_account_and_event(monkeypatch):
+    run_id = "run-fill-crash-rollback"
+    conn = _seed_pending_sell_for_recovery(monkeypatch, run_id)
+    conn.execute(
+        """CREATE TRIGGER reject_fill_event BEFORE INSERT ON strategy_run_ledger_event
+           WHEN NEW.event_type='FILL_APPLIED'
+           BEGIN SELECT RAISE(ABORT,'simulated process failure at fill event'); END"""
+    )
+    conn.commit()
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated process failure"):
+        _apply_sell_fill(run_id, 40, fill_id="crash-fill")
+
+    assert conn.execute(
+        "SELECT COUNT(*) FROM strategy_run_ledger_fill WHERE run_id=? AND fill_id='crash-fill'",
+        (run_id,),
+    ).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT quantity,status FROM strategy_run_ledger_position WHERE run_id=? AND code='110001'",
+        (run_id,),
+    ).fetchone() == (100, "open")
+    assert conn.execute(
+        "SELECT status,filled FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?",
+        (run_id, f"{run_id}-sell"),
+    ).fetchone() == ("pending", 0)
+    assert conn.execute(
+        "SELECT available_cash,frozen_cash,realized_pnl FROM strategy_run_ledger_account WHERE run_id=?",
+        (run_id,),
+    ).fetchone() == (90000.0, 0.0, 0.0)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM strategy_run_ledger_event WHERE run_id=? AND event_type='FILL_APPLIED'",
+        (run_id,),
+    ).fetchone()[0] == 0
+    assert execution.audit_run_execution_state(run_id)["ready"] is True
+    conn.close()
