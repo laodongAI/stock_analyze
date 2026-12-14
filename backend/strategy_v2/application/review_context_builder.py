@@ -168,7 +168,9 @@ class ReviewContextBuilder:
         if set(strategy_version_refs) != {"selection", "buy", "sell", "risk"}:
             raise ReviewContextUnavailable("策略版本引用必须完整绑定 selection/buy/sell/risk 四类")
         for kind, ref in strategy_version_refs.items():
-            if not isinstance(ref, Mapping) or not ref.get("asset_id") or not isinstance(ref.get("version"), int):
+            if (not isinstance(ref, Mapping) or not ref.get("asset_id")
+                    or not isinstance(ref.get("version"), int) or isinstance(ref.get("version"), bool)
+                    or ref.get("version", 0) < 1):
                 raise ReviewContextUnavailable(f"{kind} 策略版本引用无效")
         return ReviewRunContext(
             run_id=run_id,
