@@ -308,7 +308,9 @@ def get_strategy_dependencies(asset_id: str, version: int) -> dict[str, Any]:
     dependencies = record["dependencies"]
     nodes = dependencies.get("node_dependencies", [])
     features = dependencies.get("feature_dependencies", [])
-    timeframes = dependencies.get("required_timeframes", [])
+    timeframes = sorted(set(dependencies.get("required_timeframes", []))
+                       | set(dependencies.get("contract_dependencies", {}).get("required_timeframes", [])))
+    contract_dependencies = dependencies.get("contract_dependencies", {})
     return {
         "ok": True,
         "asset_id": asset_id,
@@ -317,8 +319,9 @@ def get_strategy_dependencies(asset_id: str, version: int) -> dict[str, Any]:
         "graph": {
             "strategy": {"asset_id": asset_id, "version": version},
             "nodes": nodes,
-            "features": features,
+            "features": sorted(set(features) | set(contract_dependencies.get("required_features", []))),
             "timeframes": timeframes,
+            "required_state_fields": contract_dependencies.get("required_state_fields", []),
             "warmup_bars": dependencies.get("warmup_bars", 0),
         },
     }
