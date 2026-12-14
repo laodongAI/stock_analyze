@@ -49,14 +49,23 @@ def _crash_process_before_fill_event_commit(db_path, crash_stage="event"):
     def connect_with_crash_hook():
         connection = original_connect()
 
+        fill_insert_seen = False
+
         def crash_before_event(sql):
+            nonlocal fill_insert_seen
             normalized = sql.lstrip().upper()
+            if normalized.startswith("INSERT OR IGNORE INTO STRATEGY_RUN_LEDGER_FILL"):
+                fill_insert_seen = True
             event_boundary = (
                 crash_stage == "event"
                 and normalized.startswith("INSERT OR IGNORE INTO STRATEGY_RUN_LEDGER_EVENT")
                 and "'FILL_APPLIED'" in normalized
             )
-            commit_boundary = crash_stage == "commit" and normalized == "COMMIT"
+            # ensure_schema() also commits. Arm the COMMIT hook only after the
+            # target fill row has been inserted in record_fill's transaction.
+            commit_boundary = (
+                crash_stage == "commit" and fill_insert_seen and normalized == "COMMIT"
+            )
             if event_boundary or commit_boundary:
                 os._exit(73 if crash_stage == "event" else 75)
 
