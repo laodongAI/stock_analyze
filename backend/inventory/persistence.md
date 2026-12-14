@@ -351,3 +351,26 @@ Latest source commit at the time of this inventory update is
 `5df1409f371630fe2e2350a6d61ece0ab63018ad`. GitHub Actions runs still finish
 before job allocation (`runner_id=0`, `steps=[]`); no test suite, Ruff/mypy,
 Windows startup or frontend build is reported as passed.
+
+
+## P2-3 follow-up: V1 bond-profile repository extraction (2026-12-14)
+
+The V1 bond-profile persistence slice now has a canonical adapter at
+`backend/infrastructure/persistence/repositories/v1_bond_profiles.py`:
+`SQLiteV1BondProfileRepository`. It owns the existing SQL for current bond
+profiles, observed profile history, observed lifecycle-event history, industry
+mapping updates and profile statistics. The legacy
+`stock_analysis.store` functions remain as signature-preserving facades and
+share the original V1 connection factory; no table, key, column, source label,
+observation timestamp rule or as-of behavior was intentionally changed.
+
+Regression coverage was added in `tests/test_v1_bond_profile_repository.py`.
+Existing store-level profile-history and event-history tests continue to
+exercise the compatibility facade. These tests are committed but have not
+executed because the current Actions jobs still fail before runner allocation.
+
+Remaining V1 store responsibilities include universe/pool snapshots,
+selection snapshots, market ticks, sync state, legacy fusion strategy
+persistence and bond-universe reads. The V1 and V2 database identities remain
+separate. Repository extraction does not imply that the shared Unit of Work is
+already injected into all V1/V2 write workflows.
