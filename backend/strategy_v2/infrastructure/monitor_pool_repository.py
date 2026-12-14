@@ -11,6 +11,7 @@ import uuid
 from typing import Any, Mapping, Sequence
 
 from backend.strategy_v2.infrastructure.strategy_repository import canonical_json, content_hash
+from .sqlite_schema import execute_schema_transaction
 
 
 class MonitorPoolError(ValueError):
@@ -37,7 +38,7 @@ class MonitorPoolRepository:
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
-            db.executescript("""
+            execute_schema_transaction(db, """
             CREATE TABLE IF NOT EXISTS strategy_monitor_pool_snapshots(
               pool_snapshot_id TEXT PRIMARY KEY, pool_id TEXT NOT NULL,
               run_id TEXT, strategy_snapshot_id TEXT, as_of TEXT NOT NULL,
