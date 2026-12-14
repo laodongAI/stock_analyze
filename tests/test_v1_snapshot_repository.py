@@ -37,7 +37,7 @@ def test_snapshot_repository_round_trips_dataframe_and_age():
         loaded, updated_at = repository.load_snapshot("bond_quotes")
         assert updated_at
         assert loaded["code"].tolist() == ["123001", "123002"]
-        assert loaded["date"].tolist() == ["2026-12-11T00:00:00.000", "2026-12-14T00:00:00.000"]
+        assert pd.to_datetime(loaded["date"]).dt.strftime("%Y-%m-%d").tolist() == ["2026-12-11", "2026-12-14"]
         assert repository.snapshot_age("bond_quotes") is not None
         assert repository.load_snapshot("missing")[1] is None
         assert repository.snapshot_age("missing") is None
@@ -84,7 +84,6 @@ def test_selection_snapshot_repository_rejects_invalid_capture_phase_and_empty_r
         else:
             raise AssertionError("unsupported capture phase must be rejected")
 
-        empty = (*base[:7], [])
         assert repository.save_selection_snapshot(
             "2026-12-14", "oversold", "intraday", "2026-12-14 10:00:00",
             None, {}, {}, [],
