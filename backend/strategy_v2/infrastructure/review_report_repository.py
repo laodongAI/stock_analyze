@@ -1,7 +1,6 @@
 """Immutable, hash-addressed V2 review report repository."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
 
 from contextlib import closing
 from dataclasses import asdict
@@ -14,7 +13,11 @@ from typing import Any
 
 from backend.strategy_v2.domain.review import ReviewReport
 from backend.strategy_v2.infrastructure.strategy_repository import canonical_json, content_hash
-from infrastructure.persistence.sqlite import execute_schema_transaction
+from infrastructure.persistence.sqlite import (
+    connect_sqlite,
+    execute_schema_transaction,
+    strategy_v2_database_path,
+)
 
 
 class ReviewReportRepository:
