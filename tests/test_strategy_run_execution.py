@@ -114,20 +114,20 @@ def test_mark_bar_attempt_advances_order_cursor(monkeypatch):
     conn.close()
 
 
-def test_order_metadata_schema_adds_signal_id(monkeypatch):
-    conn = sqlite3.connect(":memory:")
-    conn.execute("""CREATE TABLE strategy_run_ledger_order(
-        run_id TEXT,order_id TEXT,code TEXT,side TEXT,status TEXT,quantity INTEGER,
-        filled INTEGER,signal_at TEXT,updated_at TEXT,payload_json TEXT,
-        PRIMARY KEY(run_id,order_id))""")
-    monkeypatch.setattr(execution.store, "connect", lambda: conn)
-    monkeypatch.setattr(execution.strategy_run_ledger, "ensure_schema", lambda: None)
-    execution.ensure_schema()
-    columns = {row[1] for row in conn.execute(
-        "PRAGMA table_info(strategy_run_ledger_order)").fetchall()}
-    assert "signal_id" in columns
-    conn.close()
+def test_execution_schema_delegates_ddl_ownership_to_ledger_and_signals(monkeypatch):
+    from stock_analysis import strategy_run_signals
 
+    calls = []
+    monkeypatch.setattr(
+        execution.strategy_run_ledger, "ensure_schema",
+        lambda: calls.append("ledger"),
+    )
+    monkeypatch.setattr(
+        strategy_run_signals, "ensure_schema",
+        lambda: calls.append("signals"),
+    )
+    execution.ensure_schema()
+    assert calls == ["ledger", "signals"]
 
 
 def test_volume_metadata_requires_trusted_source_unit_mode_and_5m_period():
