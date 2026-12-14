@@ -274,7 +274,7 @@ class BacktestRunService:
                 diagnostic.update({
                     "diagnostic_id": diagnostic_id,
                     "diagnostic_stack": safe_frames,
-                    "diagnostic_traceback_sha256": trace_digest,
+                    "diagnostic_stack_sha256": trace_digest,
                 })
                 logger.error(
                     "Unclassified V1 context builder failure diagnostic_id=%s run_id=%s "
