@@ -168,3 +168,20 @@ def test_v1_database_multiprocess_cold_initialization_serializes_schema(tmp_path
         assert {"volume_source", "volume_unit", "volume_mode", "volume_period"} <= columns
     finally:
         connection.close()
+
+
+
+def test_v1_database_checkpoint_is_owned_by_infrastructure_adapter(tmp_path, monkeypatch):
+    local = threading.local()
+    monkeypatch.setattr(v1_database, "_local", local)
+    database = str(tmp_path / "checkpoint.db")
+    connection = v1_database.get_connection(database)
+    connection.execute(
+        "INSERT INTO universe(code,name) VALUES(?,?)",
+        ("123001", "甲转债"),
+    )
+    connection.commit()
+    result = v1_database.checkpoint(database)
+    assert result is not None
+    connection.close()
+    local.conn = None
