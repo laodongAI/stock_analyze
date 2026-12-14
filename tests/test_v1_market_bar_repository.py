@@ -48,3 +48,48 @@ def test_v1_market_bar_repository_round_trips_daily_and_minute_rows():
     assert len(loaded) == 2
     assert loaded.iloc[0]["date"] == pd.Timestamp("2026-12-14")
     connection.close()
+
+
+
+def test_v1_market_bar_repository_prunes_only_configured_period_windows():
+    connection = sqlite3.connect(":memory:")
+    connection.executescript("""
+        CREATE TABLE daily_bar(
+          asset TEXT, code TEXT, date TEXT, open REAL, high REAL, low REAL,
+          close REAL, volume REAL, PRIMARY KEY(asset,code,date));
+        CREATE TABLE minute_bar(
+          asset TEXT, code TEXT, period TEXT, dt TEXT, open REAL, high REAL,
+          low REAL, close REAL, volume REAL, volume_source TEXT, volume_unit TEXT,
+          volume_mode TEXT, volume_period TEXT, PRIMARY KEY(asset,code,period,dt));
+    """)
+    repository = SQLiteV1MarketBarRepository(lambda: connection)
+    try:
+        rows = []
+        for day in range(1, 8):
+            rows.append((
+                "bond", "123001", "1", f"2026-12-{day:02d} 09:31:00",
+                100, 101, 99, 100, 1000, None, None, None, None,
+            ))
+        rows.append((
+            "bond", "123001", "2", "2026-12-01 09:31:00",
+            100, 101, 99, 100, 1000, None, None, None, None,
+        ))
+        connection.executemany(
+            """INSERT INTO minute_bar
+               (asset,code,period,dt,open,high,low,close,volume,
+                volume_source,volume_unit,volume_mode,volume_period)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            rows,
+        )
+        connection.commit()
+
+        deleted = repository.prune_minute_bars()
+        assert deleted["1"] == 2
+        assert connection.execute(
+            "SELECT COUNT(*) FROM minute_bar WHERE period='1'"
+        ).fetchone()[0] == 5
+        assert connection.execute(
+            "SELECT COUNT(*) FROM minute_bar WHERE period='2'"
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
