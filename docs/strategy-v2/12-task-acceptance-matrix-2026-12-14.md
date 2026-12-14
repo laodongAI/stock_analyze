@@ -104,3 +104,12 @@ No production trading execution, V1 retirement, risk-gate relaxation or destruct
 - Added parameterized regression coverage for invalid fill quantities.
 - Commits: `625ddb1cf277b033749b4d959780147b9d07f6e7`, `562561b3f0b2ec303b9e32fc163de6aca5164c16`, `83d0daaf1920dcbc2ad096fdf227652254600711`, `0c851f8b3017c4a1b4e429fc547b7be032c4710e`.
 - Status: **SOURCE_COMMITTED / TEST_NOT_RUN**. No crash recovery behavior is accepted until the subprocess test is actually run.
+
+
+## 2026-12-14 follow-up — full ledger event reconciliation
+
+- `reconcile_account` now checks not only cash/frozen cash/position projections, but also immutable event completeness: exactly one account-opening event; exactly one matching fill event per persisted fill; no orphan fill events; exactly one order-submission event per order; terminal cancel/expiry event count consistent with order state; and processed-Bar event count consistent with `bars_waited`.
+- Added a corruption test that removes a fill event after deliberately dropping the immutability trigger and verifies reconciliation reports `FILL_EVENT_COUNT_MISMATCH` despite balances otherwise matching.
+- Added subprocess crash rollback/retry coverage and strict integer fill-quantity validation as recorded above.
+- Commits: `89b19c9e7f8251cbdb2fd30d1542a9567462a33f`, `463237dc2808387841c325aeb10331971b8c8e97`.
+- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. The test suite has not executed; the event audit must be verified against actual ledger databases before acceptance.
