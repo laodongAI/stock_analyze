@@ -491,6 +491,7 @@ def test_account_ledger_events_are_queryable_by_run_and_include_order_fill_links
     assert all(item["run_id"] == "run-1" for item in events)
     assert events[1]["payload"]["order_id"] == order["order_id"]
     assert events[1]["reference_id"] == fill["fill_id"]
+    assert events[1]["occurred_at"] == events[1]["created_at"]
     assert [item["order_id"] for item in repo.list_account_orders(
         account["account_id"], run_id="run-2",
     )] == [other["order_id"]]
