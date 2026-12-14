@@ -45,6 +45,7 @@ class V1StrategyFeatureProvider:
             metadata = features["__meta__"]
             metadata.setdefault("feature_units", {})[feature_key] = item.unit
             metadata.setdefault("feature_validity", {})[feature_key] = bool(item.valid)
+            metadata.setdefault("feature_fresh", {})[feature_key] = bool(fresh)
             metadata.setdefault("feature_warmup_complete", {})[feature_key] = bool(snapshot.warmup_complete)
         metadata = features["__meta__"]
         metadata[f"{prefix}_bar_timestamp"] = (
