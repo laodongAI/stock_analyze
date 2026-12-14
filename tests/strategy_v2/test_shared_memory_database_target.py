@@ -79,5 +79,20 @@ def test_unit_of_work_accepts_database_target_shared_memory_uri():
             ).fetchone() == ("committed",)
         finally:
             connection.close()
+
+        with pytest.raises(RuntimeError, match="rollback shared memory"):
+            with SQLiteUnitOfWork(target.database) as unit_of_work:
+                unit_of_work.connection.execute(
+                    "INSERT INTO uow_rows VALUES('rolled-back')"
+                )
+                raise RuntimeError("rollback shared memory")
+
+        connection = target.connect(isolation_level=None, row_factory=None)
+        try:
+            assert connection.execute(
+                "SELECT value FROM uow_rows"
+            ).fetchall() == [("committed",)]
+        finally:
+            connection.close()
     finally:
         target.close()
