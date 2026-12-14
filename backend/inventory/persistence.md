@@ -570,3 +570,11 @@ single-database connection required by repository methods that join the same
 transaction. The dynamic-pool application service depends on the connection-
 aware contract rather than an untyped context manager. The concrete SQLite
 implementation is tested against both runtime-checkable protocols.
+
+
+A spawn-based multiprocess cold-start test has been added for V1 schema
+initialization. Independent processes synchronize before opening the same new
+database, then verify the shared schema and additive minute-bar columns. This
+extends the thread-level race test to process-local locks plus SQLite's
+cross-process `BEGIN IMMEDIATE` serialization. It is committed but remains
+unexecuted while Actions has no allocated runner.
