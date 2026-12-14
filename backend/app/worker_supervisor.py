@@ -39,7 +39,11 @@ def _checkpoint_loop():
 
 
 def start_background_services() -> bool:
-    """启动后台服务（幂等）；启动中途失败时回滚本轮可停止的服务。"""
+    """启动后台服务；返回 True 表示本次 lifespan 获得服务所有权。
+
+    已由其他调用方启动时返回 False，调用方不得在关闭时停止该组服务。
+    启动中途失败时回滚本轮可停止的服务并重新抛出异常。
+    """
     global _services_started, _checkpoint_thread
     from stock_analysis import em_sync
     with _services_lock:
