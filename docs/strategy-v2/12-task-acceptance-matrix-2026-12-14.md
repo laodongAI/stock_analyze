@@ -66,3 +66,12 @@ No task is marked complete from source inspection alone. Each accepted row must 
 6. explicit unresolved limitations and rollback path.
 
 No production trading execution, V1 retirement, risk-gate relaxation or destructive schema migration is authorized by this ledger.
+
+
+## 2026-12-14 follow-up — exact-run replay hardening
+
+- Hardened `GET /api/v2/strategy/backtests/runs/{run_id}/replay-kline` to normalize persisted Bar timestamps to UTC before ordering, duplicate-instant detection, range filtering, and FIFO marker matching.
+- Added fail-closed validation for positive OHLC prices, OHLC high/low relationships, non-negative volume, timezone-aware FIFO entry/exit timestamps, and finite positive FIFO prices/finite returns.
+- Added regression coverage for mixed-offset chronological ordering, impossible OHLC relationships, and duplicate instants represented by different offsets.
+- Commits: `c79780f4dc9d58b3c5fe05f3360e7393c3fc0180`, `45078607faa8cc1bd79b8d286d3648089c9d2d82`, `78ab000e0e0614707061d9060d08a2d98cbc1cf7`.
+- Evidence status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. GitHub source edits do not constitute execution. Browser replay and real-run evidence remain pending; no task is marked accepted by this change.
