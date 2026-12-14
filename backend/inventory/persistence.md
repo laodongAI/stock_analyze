@@ -322,30 +322,38 @@ Offline SQLite round-trip coverage exercises daily/minute writes, page reads and
 volume provenance. This does not yet split bond-profile, selection-snapshot,
 market-tick, dynamic-pool or legacy-fusion repositories.
 
-## 11. Current P2 execution status
+## 11. Current P2 execution status (updated 2026-12-14)
 
-- P2-1: EastMoney adapter source extraction and three-provider registry are
-  committed. Provider contract/parsing tests are added; live three-source parity
-  and test execution remain pending.
-- P2-2: provider wire logic, stock-minute fallback orchestration, pure bar
-  scheduling, OHLCV aggregation and shared normalization have been extracted.
-  `stock_analysis.data` remains a compatibility/orchestration facade with
-  AkShare daily fetches, history pagination and some source fallback logic still
-  to migrate.
-- P2-3: local TTL/single-flight cache, V1 thread-local connection/schema owner,
-  and V1 daily/minute bar Repository have been extracted. Bond-profile,
-  selection-snapshot, market-tick, universe-pool and legacy-fusion repositories
-  remain in `stock_analysis.store`. The generic SQLite Unit of Work contract
-  exists, but repository methods have not yet been converted to injected UoW
-  connections.
-- P2-4: not started. Both database files still require safe-copy schema
-  fingerprints, row-count baselines, concurrent initialization tests and
-  ledger-balance verification.
+- P2-1: EastMoney adapter and three-provider registry are committed. Contract
+  and parser tests exist; live EastMoney/Sina/Tencent parity, real network
+  fallback and latency/failure checks remain pending.
+- P2-2: provider wire adapters, AkShare daily/calendar adapters, bounded retry,
+  daily history fallback, stock daily synchronization, cursor-based stock
+  history pagination, minute synchronization, bar scheduling/aggregation and
+  OHLCV normalization are separated. `stock_analysis.data` is now primarily a
+  compatibility facade. Its legacy full-history K-line entry point remains for
+  callers that have not moved to bounded page/tail APIs.
+- P2-3: V1 SQL has been extracted from `stock_analysis.store` into dedicated
+  Infrastructure repositories; the facade no longer owns application SQL
+  queries. Application ports now cover minute bars, stock bars, daily bars,
+  universe persistence and dynamic backtest pools. Dynamic pool close capture
+  is the first V1 workflow using a real `SQLiteUnitOfWork` connection shared
+  by its read and snapshot write. Calendar policy is in Market Domain and
+  AkShare access in Infrastructure. `store.py` remains for compatibility,
+  calendar refresh state, WAL checkpointing and status-cache orchestration.
+- P2-4: in progress. V1 base DDL now uses atomic schema execution; additive
+  compatibility migrations remain serialized with `BEGIN IMMEDIATE`. Cold
+  initialization idempotency, concurrent threads and connection cleanup on
+  bootstrap failure have regression tests. Existing V2 schema/ledger suites
+  cover migration, concurrency, crash recovery and ledger balance. Real safe
+  copies of both user databases, schema fingerprints, process-level contention,
+  interrupted migration recovery and final V1/V2 balance/row-count evidence
+  are still required.
 
-Latest source commit at the time of this inventory update is
-`5df1409f371630fe2e2350a6d61ece0ab63018ad`. GitHub Actions runs still finish
-before job allocation (`runner_id=0`, `steps=[]`); no test suite, Ruff/mypy,
-Windows startup or frontend build is reported as passed.
+Latest checked source commit: `888725bd4ee3b7eb464409122518b5dd775776cb`.
+GitHub Actions run `49330264798` completed before runner allocation:
+both jobs had `runner_id=0` and zero steps. No pytest, Ruff/mypy, Windows
+startup, typecheck or frontend build success is claimed.
 
 
 ## P2-3 follow-up: V1 bond-profile repository extraction (2026-12-14)
@@ -364,11 +372,7 @@ Existing store-level profile-history and event-history tests continue to
 exercise the compatibility facade. These tests are committed but have not
 executed because the current Actions jobs still fail before runner allocation.
 
-Remaining V1 store responsibilities include universe/pool snapshots,
-selection snapshots, market ticks, sync state, legacy fusion strategy
-persistence and bond-universe reads. The V1 and V2 database identities remain
-separate. Repository extraction does not imply that the shared Unit of Work is
-already injected into all V1/V2 write workflows.
+At this point those responsibilities have dedicated adapters or application services. The V1 and V2 database identities remain separate. Repository extraction does not imply that the shared Unit of Work is injected into every V1/V2 write workflow.
 
 
 The same P2-3 slice also extracted append-only V1 market-tick persistence to
@@ -412,10 +416,7 @@ rule that preserves a previously known industry when the incoming snapshot
 has no industry remains intact. Direct repository tests cover upsert,
 industry preservation/update, snapshot counts and daily fetch markers.
 
-The remaining `store.py` work now includes dynamic backtest-pool snapshots,
-legacy fusion strategy versions, sync-state persistence, minute-bar pruning,
-trading-calendar/cache state and V1 schema lifecycle. These are still
-unmigrated; P2-3 remains open.
+Dynamic backtest-pool evaluation, fusion versions, sync state and minute-bar pruning have since been extracted. The remaining Store surface is a compatibility facade plus calendar refresh state, WAL checkpoint and status-cache orchestration; DDL ownership is in Infrastructure.
 
 
 Small operational synchronization documents are now persisted through
@@ -472,11 +473,7 @@ the configured window and conservative handling of unknown periods.
 | `v1_fusion_strategies` | Immutable legacy fusion strategy versions |
 | `v1_backtest_pools` | Static backtest pools, point-in-time snapshots, code projection and stored trading dates |
 
-The remaining Store responsibilities are not considered migrated merely because
-these repositories exist: dynamic-pool evaluation/capture, bond coverage
-queries, calendar state, cache facade cleanup and DDL/schema ownership still
-need explicit review and tests. All adapters use the same V1 database file and
-connection factory; no V1/V2 merge or cross-database transaction was introduced.
+All listed V1 repositories use the same V1 database file and connection factory; dynamic-pool capture uses a caller-owned UoW connection. The Store module is retained as a compatibility facade. No V1/V2 merge or cross-database transaction was introduced.
 
 
 ## Follow-up: dynamic pool and bond query ownership
