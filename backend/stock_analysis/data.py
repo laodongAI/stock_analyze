@@ -12,6 +12,16 @@ from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_L
                            SourceBusyError, SourceUnavailableError, after_request,
                            before_request, block_source, on_recover)
 from infrastructure.market_data.providers.registry import get_market_data_provider
+from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
+from infrastructure.market_data.providers import eastmoney as _eastmoney
+from infrastructure.market_data.providers.eastmoney import (
+    EM_HIS_HOSTS, EM_LIST_HOSTS, UT_KLINE, UT_LIST, UT_TRENDS,
+    EastmoneyResponseError, _retry_after_seconds,
+)
+from domains.market import bar_aggregation as _bar_aggregation
+from domains.market import bar_schedule as _bar_schedule
+from application.services.market_data_sync import MarketDataSyncService
+from application.services.stock_market_data import StockMarketDataService
 
 _eastmoney_provider = get_market_data_provider("eastmoney")
 _sina = get_market_data_provider("sina")
@@ -67,7 +77,6 @@ def ensure_akshare_patch():
     _patch_code_id_map()
 
 
-from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 
 
 def normalize_ohlc(df: pd.DataFrame, time_col: str) -> pd.DataFrame:
@@ -76,11 +85,6 @@ def normalize_ohlc(df: pd.DataFrame, time_col: str) -> pd.DataFrame:
 
 
 # EastMoney wire protocol and Provider implementation are owned by Infrastructure.
-from infrastructure.market_data.providers import eastmoney as _eastmoney
-from infrastructure.market_data.providers.eastmoney import (
-    EM_HIS_HOSTS, EM_LIST_HOSTS, UT_KLINE, UT_LIST, UT_TRENDS,
-    EastmoneyResponseError, _retry_after_seconds,
-)
 
 _EM_HEADERS = _eastmoney._EM_HEADERS
 
@@ -186,7 +190,6 @@ def retry_call(fn, tries=3, wait=2, source: str | None = None,
 
 
 # ---------------- 分钟线增量补缺（交易时段bar网格） ----------------
-from domains.market import bar_schedule as _bar_schedule
 
 
 def _now() -> pd.Timestamp:
@@ -227,7 +230,6 @@ GAP_COOLDOWN_SEC = 300.0
 BUSY_RETRY_SEC = 5.0
 on_recover(lambda: _gap_cooldown.clear())
 
-from application.services.market_data_sync import MarketDataSyncService
 
 _market_sync_service: MarketDataSyncService | None = None
 
@@ -290,7 +292,6 @@ def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFra
     return df
 
 
-from application.services.stock_market_data import StockMarketDataService
 
 
 def fetch_minute(symbol: str, period: str = "15",
@@ -504,7 +505,6 @@ def fetch_stock_kline(symbol: str, period: str) -> pd.DataFrame:
     return fetch_minute(symbol, period)
 
 
-from domains.market import bar_aggregation as _bar_aggregation
 
 
 def resample_minute_from5(df: pd.DataFrame, to_min: int) -> pd.DataFrame:
