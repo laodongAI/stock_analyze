@@ -14,6 +14,12 @@ class FakeBondProfileRepository:
         self.calls += 1
         self.rows.extend(rows)
 
+    def update_profile_industry(self, stock_code, industry):
+        return None
+
+    def upsert_industry_bulk(self, stock_industry):
+        return None
+
     def profile_stats(self):
         return {
             "total": len(self.rows), "active": sum(
