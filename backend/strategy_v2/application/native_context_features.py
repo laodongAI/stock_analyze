@@ -126,6 +126,7 @@ def derive_index_context_features(
             values, rows[-1], as_of, source, source_revision, price_basis,
             asset_type="index", timeframe="5m",
             dependencies={
+                "idx_available": "V1 index _index_frame idx_bar_no >= 35 completed 15m bars",
                 "idx_regime15": "index 5m aggregated to completed 15m; MACD histogram sign",
                 "idx_hist15": "MACD(12,26,9), hist=2*(DIF-DEA)",
                 "idx_hist15_prev": "previous completed 15m MACD histogram",
