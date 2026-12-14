@@ -31,6 +31,8 @@ def _mapping():
             "snapshot_id": "snapshot-1",
             "timeframe": "5m",
             "strategy_version": "buy-v3",
+            "v2_account_id": "paper-account-1",
+            "v2_order_id": "paper-order-1",
         }
     }
 
