@@ -357,10 +357,11 @@ market-tick, dynamic-pool or legacy-fusion repositories.
   process tests, interrupted migration recovery against legacy copies, and final
   V1/V2 ledger balance/row-count evidence are still required.
 
-Latest checked source commit: `3df5ba66014442b93b4c9c89aa1bdd8bb54db9fe`.
-GitHub Actions run `49332205149` completed before runner allocation:
-both jobs had `runner_id=0` and zero steps. No pytest, Ruff/mypy, Windows
-startup, typecheck or frontend build success is claimed.
+Latest CI evidence checked: run `49339128486` for commit
+`5e655ce74e45babe840e4606dc06b51f692f4ae8` completed before runner
+allocation; both jobs had `runner_id=0` and zero steps. Later commits are not
+covered by that run. No pytest, Ruff/mypy, Windows startup, typecheck or
+frontend build success is claimed.
 
 
 ## P2-3 follow-up: V1 bond-profile repository extraction (2026-12-14)
