@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from contextlib import closing
 import json
 import sqlite3
 import sys
+from contextlib import closing
 from os import PathLike
 from pathlib import Path
 from typing import Any
