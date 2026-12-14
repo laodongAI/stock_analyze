@@ -53,8 +53,12 @@ class V1BacktestContextBuilder:
         *,
         risk_state_resolver: RiskStateResolver | None = None,
         history_limit: int = 5000,
+        index_code: str | None = "399006",
     ) -> None:
         self.database_path = str(Path(database_path).expanduser().resolve())
+        self.index_code = str(index_code).strip() if index_code else None
+        if self.index_code == "":
+            raise ValueError("index_code 不能为空字符串")
         self.market = V1SQLiteMarketDataAdapter(self.database_path)
         self.features = V1StrategyFeatureProvider(self.database_path)
         self.risk_state_resolver = risk_state_resolver
@@ -218,6 +222,8 @@ class V1BacktestContextBuilder:
         stock_codes: set[str] = set()
         mapping_sources: set[str] = set()
         feature_revisions: set[str] = set()
+        index_revisions: set[str] = set()
+        index_timestamps: set[str] = set()
 
         for bar in window_bars:
             stock_code, mapping_source = self._stock_code_as_of(bond_code, bar.timestamp)
@@ -227,6 +233,7 @@ class V1BacktestContextBuilder:
                 features = self.features.build(
                     bond_code=bond_code, stock_code=stock_code, timeframe=timeframe,
                     as_of=bar.timestamp, history_limit=self.history_limit,
+                    index_code=self.index_code,
                 )
             except (sqlite3.Error, OSError):
                 raise
@@ -289,6 +296,12 @@ class V1BacktestContextBuilder:
                 execution_mode="backtest",
             ))
             feature_revisions.add(str(meta["source_revision"]))
+            asset_revisions = meta.get("asset_source_revisions", {})
+            if isinstance(asset_revisions, Mapping) and asset_revisions.get("index"):
+                index_revisions.add(str(asset_revisions["index"]))
+            index_stamp = meta.get("index_bar_timestamp")
+            if isinstance(index_stamp, str) and index_stamp:
+                index_timestamps.add(index_stamp)
             future[bar.timestamp] = tuple(
                 candidate for stamp, candidate in sorted(by_timestamp.items())
                 if bar.timestamp < stamp <= end_local
@@ -306,6 +319,10 @@ class V1BacktestContextBuilder:
             "database": "configured V1 market database",
             "bond_code": str(bond_code),
             "stock_code": next(iter(stock_codes)),
+            "index_code": self.index_code,
+            "index_source_revision_count": len(index_revisions),
+            "index_source_revisions": sorted(index_revisions),
+            "index_bar_timestamps": sorted(index_timestamps),
             "stock_mapping_source": (next(iter(mapping_sources)) if len(mapping_sources) == 1 else ",".join(sorted(mapping_sources))),
             "timeframe": timeframe,
             "start": start_local.isoformat(),
