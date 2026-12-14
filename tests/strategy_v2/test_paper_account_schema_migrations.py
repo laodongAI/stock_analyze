@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import multiprocessing
+import sqlite3
+
+from backend.strategy_v2.application.trade_reconstructor import rebuild_round_trips
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+
+
+def _paper_account_schema_worker(db_path, result_queue):
+    try:
+        repository = SQLitePaperAccountRepository(db_path)
+        with repository._connect() as db:
+            fill_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(paper_fills)").fetchall()
+            }
+            order_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(paper_orders)").fetchall()
+            }
+        result_queue.put((
+            "ok", "execution_sequence" in fill_columns,
+            {"participation_rate", "slippage_bps", "max_wait_bars",
+             "bars_waited", "last_processed_bar_timestamp"} <= order_columns,
+        ))
+    except Exception as exc:
+        result_queue.put(("error", type(exc).__name__, str(exc)[:300]))
+
+
+def test_paper_account_upgrades_legacy_fill_and_order_tables_without_rewriting_history(tmp_path):
+    path = str(tmp_path / "legacy-paper-account.sqlite")
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE paper_accounts(
+                account_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                cash REAL NOT NULL, frozen_cash REAL NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE paper_positions(
+                account_id TEXT NOT NULL, symbol TEXT NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 0, frozen_quantity INTEGER NOT NULL DEFAULT 0,
+                average_price REAL NOT NULL DEFAULT 0, PRIMARY KEY(account_id,symbol)
+            );
+            CREATE TABLE paper_orders(
+                order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
+                run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL,
+                quantity INTEGER NOT NULL, remaining_quantity INTEGER NOT NULL,
+                status TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
+                signal_timestamp TEXT NOT NULL, strategy_version TEXT NOT NULL,
+                limit_price REAL NOT NULL, fee_rate REAL NOT NULL,
+                reserved_cash REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+            );
+            CREATE TABLE paper_fills(
+                fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL,
+                timestamp TEXT NOT NULL, quantity INTEGER NOT NULL, price REAL NOT NULL,
+                fee REAL NOT NULL, idempotency_key TEXT NOT NULL UNIQUE
+            );
+            CREATE TABLE paper_ledger_events(
+                event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, event_type TEXT NOT NULL,
+                reference_id TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0,
+                quantity INTEGER NOT NULL DEFAULT 0, idempotency_key TEXT NOT NULL UNIQUE,
+                payload_json TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            INSERT INTO paper_accounts VALUES('legacy-account','legacy',10000,0,'t0');
+            INSERT INTO paper_orders
+                (order_id,account_id,run_id,snapshot_id,symbol,side,quantity,remaining_quantity,
+                 status,idempotency_key,signal_timestamp,strategy_version,limit_price,fee_rate,
+                 reserved_cash,created_at)
+                VALUES('legacy-order','legacy-account','legacy-run','legacy-snapshot',
+                       '123001','BUY',10,0,'filled','legacy-order-key','2026-01-01T09:30:00+00:00',
+                       'suite-v1',100,0,0,'2026-01-01T09:30:00+00:00');
+            INSERT INTO paper_fills VALUES(
+                'legacy-fill','legacy-order','2026-01-01T09:35:00+00:00',10,100,0,'legacy-fill-key'
+            );
+        """)
+
+    repository = SQLitePaperAccountRepository(path)
+    with repository._connect() as db:
+        fill_columns = {row["name"] for row in db.execute("PRAGMA table_info(paper_fills)")}
+        order_columns = {row["name"] for row in db.execute("PRAGMA table_info(paper_orders)")}
+        legacy = db.execute(
+            "SELECT fill_id,quantity,price,execution_sequence FROM paper_fills WHERE fill_id='legacy-fill'"
+        ).fetchone()
+    assert "execution_sequence" in fill_columns
+    assert {"participation_rate", "slippage_bps", "max_wait_bars",
+            "bars_waited", "last_processed_bar_timestamp"} <= order_columns
+    assert tuple(legacy) == ("legacy-fill", 10, 100.0, None)
+
+
+def test_persisted_paper_fills_map_to_fifo_with_durable_same_timestamp_sequence(tmp_path):
+    repository = SQLitePaperAccountRepository(str(tmp_path / "fifo-paper.sqlite"))
+    account = repository.create_account("fifo", 10000)
+    t0 = datetime(2026, 4, 1, 9, 30, tzinfo=timezone.utc)
+    t1 = datetime(2026, 4, 1, 9, 35, tzinfo=timezone.utc)
+    t2 = datetime(2026, 4, 1, 9, 40, tzinfo=timezone.utc)
+    t3 = datetime(2026, 4, 1, 9, 45, tzinfo=timezone.utc)
+
+    buy = repository.submit_order(
+        account_id=account["account_id"], run_id="fifo-run", snapshot_id="fifo-snapshot",
+        symbol="123001", side="BUY", quantity=20, limit_price=100, fee_rate=0,
+        idempotency_key="fifo-buy-order", signal_timestamp=t0, strategy_version="suite-v1",
+    )
+    repository.record_fill(
+        order_id=buy["order_id"], timestamp=t1, quantity=20, price=100, fee=0,
+        idempotency_key="fifo-buy-fill",
+    )
+    sell = repository.submit_order(
+        account_id=account["account_id"], run_id="fifo-run", snapshot_id="fifo-snapshot",
+        symbol="123001", side="SELL", quantity=20, limit_price=100, fee_rate=0,
+        idempotency_key="fifo-sell-order", signal_timestamp=t2, strategy_version="suite-v1",
+    )
+    repository.record_fill(
+        order_id=sell["order_id"], timestamp=t3, quantity=10, price=110, fee=0,
+        idempotency_key="fifo-sell-fill-1",
+    )
+    repository.record_fill(
+        order_id=sell["order_id"], timestamp=t3, quantity=10, price=111, fee=0,
+        idempotency_key="fifo-sell-fill-2",
+    )
+
+    persisted_fills = repository.list_account_fills(account["account_id"])
+    assert [item["execution_sequence"] for item in persisted_fills] == [1, 2, 3]
+    result = rebuild_round_trips(
+        persisted_fills, run_id="fifo-run", snapshot_id="fifo-snapshot", timeframe="5m",
+    )
+    assert result["summary"]["closed_quantity"] == 20
+    assert len(result["closed_trade_lots"]) == 1
+    assert result["closed_trade_lots"][0]["entry_fill_id"] == persisted_fills[0]["fill_id"]
+    assert result["closed_trade_lots"][0]["exit_fill_id"] == persisted_fills[-1]["fill_id"]
+
+
+def test_paper_account_schema_initialization_is_safe_across_workers(tmp_path):
+    path = str(tmp_path / "paper-account-workers.sqlite")
+    context = multiprocessing.get_context("spawn")
+    result_queue = context.Queue()
+    workers = [
+        context.Process(target=_paper_account_schema_worker, args=(path, result_queue))
+        for _ in range(6)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(60)
+        assert not worker.is_alive(), "paper account schema worker timed out"
+        assert worker.exitcode == 0
+    results = [result_queue.get(timeout=5) for _ in workers]
+    assert all(result == ("ok", True, True) for result in results), results
