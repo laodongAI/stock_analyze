@@ -68,3 +68,23 @@ def test_legacy_source_guard_is_the_canonical_market_data_guard():
 
     assert legacy_guard is source_guard
     assert Path(source_guard.STATE_FILE) == PROJECT_ROOT / "data_cache" / "source_guard.json"
+
+
+def test_sina_and_tencent_adapters_implement_one_market_data_provider_contract():
+    from backend.application.ports.market_data import MarketDataProvider
+    from infrastructure.market_data.providers.registry import (
+        get_market_data_provider,
+        list_market_data_providers,
+    )
+
+    assert list_market_data_providers() == ("sina", "tencent")
+    for name in list_market_data_providers():
+        provider = get_market_data_provider(name)
+        assert isinstance(provider, MarketDataProvider)
+        assert provider.provider_name == name
+        assert callable(provider.minute_window)
+        assert callable(provider.daily)
+        assert callable(provider.quotes)
+        assert callable(provider.stock_quotes)
+        assert callable(provider.bond_quotes)
+        assert callable(provider.index_quotes)
