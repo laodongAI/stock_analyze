@@ -48,3 +48,15 @@ def test_migration_evidence_repositories_retain_memory_schema_and_uow_writes():
 
     research = ResearchDefinitionRepository(":memory:")
     _assert_initialized(research)
+    record = {
+        "source_id": "legacy-research-a",
+        "source_version": 1,
+        "source_digest": "research-digest",
+        "research_kind": "trade",
+        "definition": {"entry": "MACD_RED", "exit": "KDJ_TOP"},
+        "builder_id": "legacy-builder",
+        "builder_sha256": "builder-sha256",
+    }
+    saved = research.put(record)
+    assert saved["definition"] == record["definition"]
+    assert research.get("legacy-research-a", 1)["source_digest"] == "research-digest"
