@@ -4,6 +4,7 @@ import sqlite3
 
 import pytest
 
+from application.ports.dynamic_backtest_pools import DynamicBacktestPoolRepository
 from application.services.dynamic_backtest_pools import (
     DynamicBacktestPoolService,
     validate_dynamic_pool_filters,
@@ -56,6 +57,7 @@ def _service():
     )
     connection.commit()
     repository = SQLiteV1DynamicBacktestPoolRepository(lambda: connection)
+    assert isinstance(repository, DynamicBacktestPoolRepository)
     service = DynamicBacktestPoolService(repository)
     return connection, service
 
