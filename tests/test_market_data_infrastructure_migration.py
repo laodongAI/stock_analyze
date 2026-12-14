@@ -157,11 +157,12 @@ def test_legacy_store_connection_delegates_to_v1_infrastructure(monkeypatch):
     sentinel = object()
     captured = {}
     monkeypatch.setattr(store, "DB_PATH", "temporary-store.db")
-    monkeypatch.setattr(
-        v1_database, "get_connection",
-        lambda path: captured.setdefault("path", path) or sentinel,
-    )
+    def fake_get_connection(path):
+        captured["path"] = path
+        return sentinel
+
+    monkeypatch.setattr(v1_database, "get_connection", fake_get_connection)
     assert store._local is v1_database._local
     assert store._schema_migration_lock is v1_database._schema_migration_lock
-    assert store._conn() == "temporary-store.db"
+    assert store._conn() is sentinel
     assert captured["path"] == "temporary-store.db"
