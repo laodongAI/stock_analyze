@@ -1,7 +1,11 @@
 """SQLite repository for immutable strategy assets and versions."""
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
+from infrastructure.persistence.sqlite import (
+    connect_sqlite,
+    execute_schema_transaction,
+    strategy_v2_database_path,
+)
 import hashlib, json, sqlite3, uuid
 from contextlib import closing
 from datetime import datetime, timezone
@@ -36,33 +40,40 @@ class SQLiteStrategyRepository:
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
-            db.executescript("""BEGIN IMMEDIATE;
-            CREATE TABLE IF NOT EXISTS strategy_assets(
-              asset_id TEXT PRIMARY KEY,name TEXT NOT NULL,strategy_type TEXT NOT NULL,
-              description TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'active',
-              created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS strategy_versions(
-              asset_id TEXT NOT NULL REFERENCES strategy_assets(asset_id),
-              version INTEGER NOT NULL CHECK(version>0),parent_version INTEGER,expression_json TEXT NOT NULL,
-              metadata_json TEXT NOT NULL,dependency_json TEXT NOT NULL,
-              content_hash TEXT NOT NULL,created_at TEXT NOT NULL,
-              PRIMARY KEY(asset_id,version),UNIQUE(asset_id,content_hash));
-            CREATE TRIGGER IF NOT EXISTS strategy_versions_no_update BEFORE UPDATE ON strategy_versions
-              BEGIN SELECT RAISE(ABORT,'strategy versions are immutable'); END;
-            CREATE TRIGGER IF NOT EXISTS strategy_versions_no_delete BEFORE DELETE ON strategy_versions
-              BEGIN SELECT RAISE(ABORT,'strategy versions are immutable'); END;
-            CREATE INDEX IF NOT EXISTS idx_strategy_versions_created
-              ON strategy_versions(asset_id,created_at DESC);
-            """)
-            try:
-                columns = {row["name"] for row in db.execute("PRAGMA table_info(strategy_versions)")}
+            def migrate(connection: sqlite3.Connection) -> None:
+                columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA table_info(strategy_versions)"
+                    )
+                }
                 if "parent_version" not in columns:
-                    db.execute("ALTER TABLE strategy_versions ADD COLUMN parent_version INTEGER")
-                db.commit()
-            except Exception:
-                if db.in_transaction:
-                    db.rollback()
-                raise
+                    connection.execute(
+                        "ALTER TABLE strategy_versions ADD COLUMN parent_version INTEGER"
+                    )
+
+            execute_schema_transaction(
+                db,
+                """
+                CREATE TABLE IF NOT EXISTS strategy_assets(
+                  asset_id TEXT PRIMARY KEY,name TEXT NOT NULL,strategy_type TEXT NOT NULL,
+                  description TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'active',
+                  created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS strategy_versions(
+                  asset_id TEXT NOT NULL REFERENCES strategy_assets(asset_id),
+                  version INTEGER NOT NULL CHECK(version>0),parent_version INTEGER,expression_json TEXT NOT NULL,
+                  metadata_json TEXT NOT NULL,dependency_json TEXT NOT NULL,
+                  content_hash TEXT NOT NULL,created_at TEXT NOT NULL,
+                  PRIMARY KEY(asset_id,version),UNIQUE(asset_id,content_hash));
+                CREATE TRIGGER IF NOT EXISTS strategy_versions_no_update BEFORE UPDATE ON strategy_versions
+                  BEGIN SELECT RAISE(ABORT,'strategy versions are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS strategy_versions_no_delete BEFORE DELETE ON strategy_versions
+                  BEGIN SELECT RAISE(ABORT,'strategy versions are immutable'); END;
+                CREATE INDEX IF NOT EXISTS idx_strategy_versions_created
+                  ON strategy_versions(asset_id,created_at DESC);
+                """,
+                migration=migrate,
+            )
 
     @staticmethod
     def _now() -> str: return datetime.now(timezone.utc).isoformat()
