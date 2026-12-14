@@ -19,6 +19,8 @@ from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
 from .log import get_logger
 from .performance import timed
 from infrastructure.market_data.providers.registry import get_market_data_provider
+from domains.bonds.sector_matching import match_sector as _domain_match_sector
+from domains.bonds.minute_validation import validate_minute_source_frame as _domain_validate_minute_source_frame
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
 
@@ -629,31 +631,12 @@ def _board_map() -> dict:
 
 _board_fail_until = 0.0
 
-_SECTOR_ALIAS = {"货币金融服务": "银行", "资本市场服务": "证券", "保险业": "保险",
-                 "其他金融业": "多元金融", "软件和信息技术服务业": "软件开发"}
+_board_fail_until = 0.0
 
 
 def match_sector(industry: str) -> str | None:
-    """F10证监会行业（如 制造业-专用设备制造业）-> 东财行业板块名（专用设备）。"""
-    if not industry or industry == "未知":
-        return None
-    part = industry.split("-")[-1]
-    names = list(_board_map())
-    if part in _SECTOR_ALIAS:
-        return _SECTOR_ALIAS[part] if _SECTOR_ALIAS[part] in names else None
-    cands = [n for n in names if n in industry or n in part]
-    if cands:
-        return max(cands, key=len)
-
-    def lcs_len(a, b):
-        return max((j - i for i in range(len(a)) for j in range(i + 2, len(a) + 1)
-                    if a[i:j] in b), default=0)
-    score, best = 0, None
-    for n in names:
-        s = lcs_len(n, part)
-        if s > score:
-            score, best = s, n
-    return best if score >= 2 else None
+    """兼容入口：将 F10 行业映射到当前可用的东财行业板块。"""
+    return _domain_match_sector(industry, _board_map())
 
 
 def fetch_sector_daily(industry: str) -> pd.DataFrame:
@@ -684,32 +667,13 @@ def fetch_sector_daily(industry: str) -> pd.DataFrame:
     return store.load_daily("sector", sector)
 
 
-def _validate_minute_source_frame(raw, source: str, beg: str, end: str) -> pd.DataFrame:
-    """在数据源切换前完成统一校验，防止HTTP成功/空DataFrame阻断备用源。"""
-    if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:
-        raise ValueError(f"{source} 返回空分钟线")
-    df = normalize_ohlc(raw, "datetime")
-    if df.empty:
-        raise ValueError(f"{source} 标准化后无有效分钟线")
-    required = ["datetime", "open", "high", "low", "close", "volume"]
-    if any(name not in df.columns for name in required):
-        raise ValueError(f"{source} 分钟线字段不完整")
-    invalid = (
-        (df["high"] < df["low"])
-        | (df["open"] < df["low"]) | (df["open"] > df["high"])
-        | (df["close"] < df["low"]) | (df["close"] > df["high"])
-        | (df["volume"] < 0)
+def _validate_minute_source_frame(
+    raw, source: str, beg: str, end: str,
+) -> pd.DataFrame:
+    """兼容入口：委托 Bonds Domain 校验 provider 分钟线。"""
+    return _domain_validate_minute_source_frame(
+        raw, source, beg, end, normalize_ohlc,
     )
-    if invalid.any():
-        raise ValueError(f"{source} 分钟线存在 {int(invalid.sum())} 根OHLC/成交量异常bar")
-    if beg != "0":
-        begin = pd.to_datetime(beg).normalize()
-        finish = pd.to_datetime(end).normalize() + pd.Timedelta(days=1)
-        df = df[(df["datetime"] >= begin) & (df["datetime"] < finish)]
-    df = df.drop_duplicates("datetime").sort_values("datetime").reset_index(drop=True)
-    if df.empty:
-        raise ValueError(f"{source} 在请求日期窗口内无分钟线")
-    return df
 
 
 def fetch_bond_minute(code: str, period: str = "15", page_limit: int | None = None) -> pd.DataFrame:
