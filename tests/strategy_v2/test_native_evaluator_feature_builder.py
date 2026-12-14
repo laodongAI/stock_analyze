@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -9,15 +10,25 @@ from backend.strategy_v2.application.native_market_feature_provider import Nativ
 from backend.strategy_v2.indicators import Bar, IndicatorRequest
 
 
-AS_OF = datetime(2026, 12, 14, 10, 30, tzinfo=timezone.utc)
+TZ = ZoneInfo("Asia/Shanghai")
+AS_OF = datetime(2026, 12, 14, 14, 20, tzinfo=TZ)
 
 
 class FakeMarketData:
     def indicator_request(self, *, asset, code, timeframe, as_of, limit):
         minutes = {"5m": 5, "15m": 15, "30m": 30, "1d": 1440}[timeframe]
+        if timeframe == "5m":
+            stamps = [
+                datetime.combine(as_of.date(), datetime.min.time(), TZ).replace(hour=9, minute=35)
+                + timedelta(minutes=5 * i) for i in range(24)
+            ] + [
+                datetime.combine(as_of.date(), datetime.min.time(), TZ).replace(hour=13, minute=5)
+                + timedelta(minutes=5 * i) for i in range(16)
+            ]
+        else:
+            stamps = [as_of - timedelta(minutes=(39 - i) * minutes) for i in range(40)]
         bars = []
-        for index in range(40):
-            stamp = as_of - timedelta(minutes=(39 - index) * minutes + 2)
+        for index, stamp in enumerate(stamps):
             close = 100.0 + index
             bars.append(Bar(stamp, close - 0.2, close + 0.5, close - 0.5,
                             close, 1000.0 + index, True))
