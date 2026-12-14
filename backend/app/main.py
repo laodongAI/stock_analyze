@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.auth.auth import set_auth_cookie
-from server.state import STARTED_AT
+from app.worker_supervisor import STARTED_AT
 from stock_analysis import cache as _cache, docstore, singleton, store
 from .lifespan import lifespan
 from .middleware import install_middleware
