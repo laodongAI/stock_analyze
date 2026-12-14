@@ -18,7 +18,11 @@ class EvaluationInputError(ValueError):
 def _number(features: Mapping[str, Any], key: str) -> float:
     meta = features.get("__meta__", {})
     validity = meta.get("feature_validity", {}) if isinstance(meta, Mapping) else {}
-    if not isinstance(validity, Mapping) or validity.get(key) is not True:
+    freshness = meta.get("feature_fresh", {}) if isinstance(meta, Mapping) else {}
+    warmup = meta.get("feature_warmup_complete", {}) if isinstance(meta, Mapping) else {}
+    if (not isinstance(validity, Mapping) or validity.get(key) is not True
+            or not isinstance(freshness, Mapping) or freshness.get(key) is not True
+            or not isinstance(warmup, Mapping) or warmup.get(key) is not True):
         raise EvaluationInputError(f"feature_quality_not_valid:{key}")
     value = features.get(key)
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
@@ -29,7 +33,11 @@ def _number(features: Mapping[str, Any], key: str) -> float:
 def _text(features: Mapping[str, Any], key: str) -> str:
     meta = features.get("__meta__", {})
     validity = meta.get("feature_validity", {}) if isinstance(meta, Mapping) else {}
-    if not isinstance(validity, Mapping) or validity.get(key) is not True:
+    freshness = meta.get("feature_fresh", {}) if isinstance(meta, Mapping) else {}
+    warmup = meta.get("feature_warmup_complete", {}) if isinstance(meta, Mapping) else {}
+    if (not isinstance(validity, Mapping) or validity.get(key) is not True
+            or not isinstance(freshness, Mapping) or freshness.get(key) is not True
+            or not isinstance(warmup, Mapping) or warmup.get(key) is not True):
         raise EvaluationInputError(f"feature_quality_not_valid:{key}")
     value = features.get(key)
     if not isinstance(value, str) or not value:
