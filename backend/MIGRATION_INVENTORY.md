@@ -311,3 +311,15 @@ These are initial bounded-context extractions. Strategy V1/V2 contracts, full se
 
 
 - Extended the canonical market MACD function with explicit EMA warm-up controls. The V1 staged sell policy and Strategy V2 completed-30m MACD adapter now share that implementation; the V2 native feature path retains an independent pandas golden-vector parity test. Incremental indicator caching keeps its optimized recurrence rather than introducing another public formula.
+
+
+### P3 slice 2: one shared market indicator formula core
+
+- Added pure sequence-based `domains/market/indicator_math.py` for EMA, MACD, RSI, KDJ, SMA and ATR, including pandas-compatible `adjust=False` EMA missing-value and warm-up semantics.
+- Converted the pandas-facing `domains/market/indicators.py` into a thin DataFrame/Series adapter over that core.
+- Refactored Strategy V2 `IndicatorService` to use the same core for MACD, KDJ, RSI, ATR, SMA and EMA, removing its parallel formula helpers.
+- Kept the V1 staged-sell warm-up contract explicit through per-EMA `min_periods` arguments. The native 30-minute MACD feature adapter also uses the same formula.
+- Advanced the V2 indicator implementation identifier to `v2-indicators-2` so new evidence snapshots distinguish the shared-core implementation; historical snapshot versions are unchanged.
+- Added pandas-oracle tests covering EMA gaps/warm-up, MACD default and V1 warm-up, KDJ, RSI and ATR including partial OHLC gaps. Existing V2 indicator parity and 30-minute golden-vector tests remain in place.
+
+This is a formula consolidation, not a strategy policy redesign. The incremental indicator cache retains its specialized append-only recurrence and still delegates full refreshes to the canonical market formula.
