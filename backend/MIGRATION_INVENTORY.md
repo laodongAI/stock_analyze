@@ -200,3 +200,15 @@ The routers still contain some orchestration/business logic and call `stock_anal
 - `scripts/audit_backend_persistence.py` captures a read-only schema fingerprint and table/index/foreign-key/trigger metadata from the two SQLite stores.
 
 These tools are committed but have not yet been executed against the user's local checkout or database files. The full import graph and live DB schema snapshots remain evidence gates, not completed inventory results.
+
+
+### P1 process-lifecycle ownership moved into `app`
+
+- Moved the process-level worker supervisor implementation to `backend/app/worker_supervisor.py`.
+- `backend/app/lifespan.py` now calls the canonical app-layer supervisor directly.
+- `backend/app/main.py` reads process uptime from the canonical supervisor.
+- `backend/server/state.py` is now a compatibility facade for legacy imports.
+- The root `main_fastapi.py` remains unchanged and continues to resolve `main` through that facade; the canonical supervisor now imports `app.main` rather than the old `server.app` relative path.
+- Compatibility tests cover `server.state`, `server.app` and the root CLI entrypoint.
+
+This completes the P1 ownership move for app assembly, authentication, shared HTTP response/request helpers, router registration and process-level lifecycle orchestration. Business use cases still need extraction from API routers and `stock_analysis`; P1 is not yet fully accepted until tests and API parity evidence pass.
