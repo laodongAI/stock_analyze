@@ -620,3 +620,16 @@ The V1 cold-reopen test now also captures the schema fingerprint and table
 row-count baseline before and after the second initialization and asserts exact
 parity. Together with the V2 reopen test, this gives isolated schema-idempotency
 coverage for both database identities.
+
+
+The audit module also exposes a read-only CLI (run with the backend package
+root on `PYTHONPATH`):
+
+```powershell
+python -m infrastructure.persistence.sqlite.schema_audit E:\\audit\\store.db
+python -m infrastructure.persistence.sqlite.schema_audit E:\\audit\\store.db E:\\audit\\strategy_v2.db --row-counts --output E:\\audit\\comparison.json
+```
+
+It accepts one database for a schema snapshot or two for a schema comparison;
+`--row-counts` is opt-in, and the report output is rejected if it resolves to
+either audited database path.
