@@ -116,3 +116,41 @@ def test_index_node_uses_its_own_freshness_and_warmup_contract() -> None:
         },
     }
     assert evaluator.evaluate(expression, EvaluationContext(features=stale)).truth is TruthValue.UNKNOWN
+
+def test_macd_cross_and_indicator_slope_nodes_use_only_current_and_previous_bars() -> None:
+    evaluator = ExpressionEvaluator(build_builtin_registry())
+    cross = {
+        "type": "node", "node_id": "series.macd_dif.cross_up.macd_dea",
+        "version": 1, "params": {},
+    }
+    keys = ("prev_macd_dif", "prev_macd_dea", "macd_dif", "macd_dea")
+    units = {key: "price" for key in keys}
+    metadata = {
+        "closed_bar": True, "fresh": True, "warmup_complete": True,
+        "feature_units": units,
+        "feature_validity": {key: True for key in keys},
+        "feature_fresh": {key: True for key in keys},
+        "feature_warmup_complete": {key: True for key in keys},
+    }
+    features = {
+        "prev_macd_dif": -0.2, "prev_macd_dea": -0.1,
+        "macd_dif": 0.1, "macd_dea": 0.0, "__meta__": metadata,
+    }
+    assert evaluator.evaluate(cross, EvaluationContext(features=features)).truth is TruthValue.TRUE
+
+    rising = {
+        "type": "node", "node_id": "series.index_macd_hist.rising",
+        "version": 1, "params": {},
+    }
+    index_keys = ("prev_index_macd_hist", "index_macd_hist")
+    index_features = {
+        "prev_index_macd_hist": -0.1, "index_macd_hist": 0.2,
+        "__meta__": {
+            "closed_bar": True, "fresh": False, "warmup_complete": False,
+            "feature_units": {key: "price" for key in index_keys},
+            "feature_validity": {key: True for key in index_keys},
+            "feature_fresh": {key: True for key in index_keys},
+            "feature_warmup_complete": {key: True for key in index_keys},
+        },
+    }
+    assert evaluator.evaluate(rising, EvaluationContext(features=index_features)).truth is TruthValue.TRUE
