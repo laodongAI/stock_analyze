@@ -10,10 +10,10 @@ from typing import Any, Mapping
 import pandas as pd
 
 from application.ports.selection_runs import SelectionRunRepository
+from domains.selection.candidate_rules import evaluate_selection_candidate
 from domains.selection.performance import (
     forward_performance_from_frame as _domain_forward_performance,
 )
-from domains.selection.candidate_rules import evaluate_selection_candidate
 from domains.selection.scoring import weighted_score as _domain_weighted_score
 from infrastructure.persistence.repositories.v1_strategy_selection import (
     SQLiteV1StrategySelectionRepository,
