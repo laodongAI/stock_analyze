@@ -344,7 +344,7 @@ def test_service_persists_actionable_context_build_failure_categories(
         diagnostic = result["run"]["result"]
         assert diagnostic["diagnostic_id"]
         assert diagnostic["diagnostic_stack"]
-        assert diagnostic["diagnostic_traceback_sha256"]
+        assert diagnostic["diagnostic_stack_sha256"]
         assert "internal diagnostic secret" not in str(diagnostic)
     if must_not_persist:
         assert must_not_persist not in result["run"].get("error_message", "")
