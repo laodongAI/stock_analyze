@@ -124,9 +124,14 @@ def test_persisted_paper_fills_map_to_fifo_with_durable_same_timestamp_sequence(
         persisted_fills, run_id="fifo-run", snapshot_id="fifo-snapshot", timeframe="5m",
     )
     assert result["summary"]["closed_quantity"] == 20
-    assert len(result["closed_trade_lots"]) == 1
-    assert result["closed_trade_lots"][0]["entry_fill_id"] == persisted_fills[0]["fill_id"]
-    assert result["closed_trade_lots"][0]["exit_fill_id"] == persisted_fills[-1]["fill_id"]
+    assert len(result["closed_trade_lots"]) == 2
+    assert all(
+        item["entry_fill_id"] == persisted_fills[0]["fill_id"]
+        for item in result["closed_trade_lots"]
+    )
+    assert [item["exit_fill_id"] for item in result["closed_trade_lots"]] == [
+        persisted_fills[1]["fill_id"], persisted_fills[2]["fill_id"],
+    ]
 
 
 def test_paper_account_schema_initialization_is_safe_across_workers(tmp_path):
