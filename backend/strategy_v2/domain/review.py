@@ -28,6 +28,7 @@ class EvidenceReference:
     symbol: str | None = None
     timeframe: str | None = None
     payload_hash: str | None = None
+    payload_json: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("evidence_id", "source_kind", "source_id"):
@@ -113,6 +114,7 @@ class ReviewReport:
     findings: tuple[ReviewFinding, ...]
     generated_at: str
     source: str = "automatic"
+    metadata_json: str = "{}"
 
     def __post_init__(self) -> None:
         if not self.report_id.strip() or not self.run_id.strip() or not self.snapshot_id.strip():
@@ -121,3 +123,5 @@ class ReviewReport:
             raise ValueError("generated_at is required")
         if self.source not in {"automatic", "manual", "legacy_import"}:
             raise ValueError("unsupported review report source")
+        if not isinstance(self.metadata_json, str):
+            raise ValueError("metadata_json must be a string")
