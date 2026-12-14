@@ -84,7 +84,7 @@ def derive_stock_context_features(
 def derive_index_context_features(
     *, index_5m_bars: Sequence[Bar], as_of: datetime,
     source: str, source_revision: str, price_basis: str,
-    volume_trusted: bool, red_volume_threshold: float = 1.25,
+    volume_trusted: bool, red_volume_threshold: float = 1.15,
     max_age_minutes: int = 8,
 ) -> dict:
     """V1 index 15m MACD regime, prior-only volume ratio and red-zone entry event."""
@@ -111,6 +111,7 @@ def derive_index_context_features(
         and current_ratio >= red_volume_threshold
     )
     values = {
+        "idx_available": 1.0,
         "idx_regime15": regime,
         "idx_hist15": float(hist[-1]),
         "idx_hist15_prev": float(hist[-2]),
