@@ -440,12 +440,28 @@ npm ci
 npm run build
 ```
 
+### 后端目录迁移验证
+
+迁移后的 `backend/server` 和 `backend/stock_analysis` 由统一的 `backend/` Python 源码根加载。运行完整验证：
+
+```powershell
+.\scripts\verify_backend_layout.ps1
+```
+
+验证通过后，再执行带清理开关的命令，删除根目录的旧 `server/` 和 `stock_analysis/`：
+
+```powershell
+.\scripts\verify_backend_layout.ps1 -CleanupLegacy
+```
+
+清理脚本会先验证模块实际从 `backend/` 导入、执行完整 pytest 和前端构建；任何一步失败或旧目录存在本地修改，都会中止清理。
+
 ### CI
 
 GitHub Actions 在推送到 `main` 或针对 `main` 的 Pull Request 时运行：
 
-- Windows 后端测试：安装依赖并执行 `python -m pytest`。
-- Windows 前端检查：执行 `npm ci` 和 `npm run build`。
+- Ubuntu 后端测试：安装依赖并执行 `python -m pytest`。
+- Ubuntu 前端检查：执行 `pnpm install --frozen-lockfile` 和 `pnpm run build`。
 
 以 GitHub Actions 页面显示的最新提交运行结果为准；本地通过不代表远端 CI 已通过。
 
