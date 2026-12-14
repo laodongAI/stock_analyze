@@ -1,6 +1,5 @@
-"""Deterministic pure-Python indicator calculations.
+"""Deterministic indicator snapshot orchestration over shared market formulas.
 
-Formula compatibility target: stock_analysis.indicators on main.
 No market-data I/O, wall-clock reads, mutable global cache or future-bar access.
 """
 from __future__ import annotations
@@ -8,7 +7,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 import math
-from typing import Callable
+from domains.market.indicator_math import (
+    atr_values,
+    ema_values,
+    kdj_values,
+    macd_values,
+    rsi_values,
+    sma_values,
+)
 
 from .contracts import Bar, IndicatorRequest, IndicatorSnapshot, IndicatorValue
 
@@ -26,53 +32,6 @@ class IndicatorSpec:
 
 def _finite(value: float) -> bool:
     return math.isfinite(value)
-
-
-def _ema(values: tuple[float, ...], span: int) -> tuple[float, ...]:
-    if span < 1:
-        raise ValueError("EMA span must be >= 1")
-    if not values:
-        return ()
-    alpha = 2.0 / (span + 1.0)
-    out = [values[0]]
-    for value in values[1:]:
-        out.append(out[-1] + alpha * (value - out[-1]))
-    return tuple(out)
-
-
-def _rolling_extreme(values: tuple[float, ...], period: int, fn: Callable) -> tuple[float, ...]:
-    if period < 1:
-        raise ValueError("period must be >= 1")
-    return tuple(fn(values[max(0, i - period + 1):i + 1]) for i in range(len(values)))
-
-
-def _rsi(closes: tuple[float, ...], period: int) -> tuple[float, ...]:
-    if period < 1:
-        raise ValueError("RSI period must be >= 1")
-    if not closes:
-        return ()
-    gains = [math.nan]
-    losses = [math.nan]
-    for previous, current in zip(closes, closes[1:]):
-        delta = current - previous
-        gains.append(max(delta, 0.0))
-        losses.append(max(-delta, 0.0))
-    avg_gain = avg_loss = math.nan
-    out = [50.0]
-    alpha = 1.0 / period
-    for i in range(1, len(closes)):
-        gain, loss = gains[i], losses[i]
-        if i == 1:
-            avg_gain, avg_loss = gain, loss
-        else:
-            avg_gain += alpha * (gain - avg_gain)
-            avg_loss += alpha * (loss - avg_loss)
-        if avg_loss == 0:
-            out.append(50.0)
-        else:
-            rs = avg_gain / avg_loss
-            out.append(100.0 - 100.0 / (1.0 + rs))
-    return tuple(out)
 
 
 class IndicatorService:
@@ -148,34 +107,18 @@ class IndicatorService:
         highs = tuple(float(b.high) for b in bars)
         lows = tuple(float(b.low) for b in bars)
         volumes = tuple(float(b.volume) for b in bars)
-        fast = _ema(closes, self.macd_fast)
-        slow = _ema(closes, self.macd_slow)
-        dif = tuple(a - b for a, b in zip(fast, slow))
-        dea = _ema(dif, self.macd_signal)
-        hist = tuple(2.0 * (a - b) for a, b in zip(dif, dea))
-
-        rsv = []
-        for i, close in enumerate(closes):
-            low_n = min(lows[max(0, i - self.kdj_period + 1):i + 1])
-            high_n = max(highs[max(0, i - self.kdj_period + 1):i + 1])
-            rsv.append((close - low_n) / (high_n - low_n) * 100.0 if high_n != low_n else 50.0)
-        # V1 K/D smoothing uses EMA(alpha=1/3), equivalent to span=5.
-        k_values = _ema(tuple(rsv), 5)
-        d_values = _ema(k_values, 5)
-        j_values = tuple(3.0 * k - 2.0 * d for k, d in zip(k_values, d_values))
-        rsi_values = _rsi(closes, self.rsi_period)
-
-        tr = []
-        for i, bar in enumerate(bars):
-            if i == 0:
-                tr.append(bar.high - bar.low)
-            else:
-                prev = closes[i - 1]
-                tr.append(max(bar.high - bar.low, abs(bar.high - prev), abs(bar.low - prev)))
-        atr_values = tuple(sum(tr[max(0, i - self.atr_period + 1):i + 1]) /
-                            len(tr[max(0, i - self.atr_period + 1):i + 1]) for i in range(len(tr)))
-        volume_mean = tuple(sum(volumes[max(0, i - self.volume_period + 1):i + 1]) /
-                             len(volumes[max(0, i - self.volume_period + 1):i + 1]) for i in range(len(volumes)))
+        dif, dea, hist = macd_values(
+            closes, self.macd_fast, self.macd_slow, self.macd_signal
+        )
+        k_values, d_values, j_values = kdj_values(
+            highs, lows, closes, self.kdj_period
+        )
+        rsi_series = rsi_values(closes, self.rsi_period)
+        atr_series = atr_values(highs, lows, closes, self.atr_period)
+        volume_mean = tuple(
+            value if value is not None else math.nan
+            for value in sma_values(volumes, self.volume_period)
+        )
         volume_meta = dict(request.volume_metadata)
         expected_volume_period = request.timeframe.removesuffix("m")
         volume_trusted = (
@@ -191,11 +134,15 @@ class IndicatorService:
         )
         change_pct = tuple(math.nan if i == 0 or closes[i - 1] == 0 else closes[i] / closes[i - 1] - 1.0
                            for i in range(len(closes)))
-        def sma(series: tuple[float, ...], period: int) -> tuple[float, ...]:
-            return tuple(sum(series[max(0, i - period + 1):i + 1]) /
-                         len(series[max(0, i - period + 1):i + 1]) for i in range(len(series)))
-        ma5, ma10, ma20 = sma(closes, 5), sma(closes, 10), sma(closes, 20)
-        ema12, ema26 = _ema(closes, 12), _ema(closes, 26)
+        def as_float_series(values):
+            return tuple(math.nan if value is None else float(value) for value in values)
+
+        ma5, ma10, ma20 = (
+            as_float_series(sma_values(closes, period))
+            for period in (5, 10, 20)
+        )
+        ema12 = as_float_series(ema_values(closes, 12))
+        ema26 = as_float_series(ema_values(closes, 26))
 
         latest = len(bars) - 1
         warmup = max(self.macd_slow + self.macd_signal, self.kdj_period,
@@ -209,7 +156,7 @@ class IndicatorService:
             "macd_dif": (dif, "price"), "macd_dea": (dea, "price"),
             "macd_hist": (hist, "price"), "kdj_k": (k_values, "index"),
             "kdj_d": (d_values, "index"), "kdj_j": (j_values, "index"),
-            "rsi": (rsi_values, "index"), "atr": (atr_values, "price"),
+            "rsi": (rsi_series, "index"), "atr": (atr_series, "price"),
             "volume_sma": (volume_sma, "volume"), "volume_ratio": (volume_ratio, "ratio"),
             "change_pct": (change_pct, "ratio"), "ma5": (ma5, "price"),
             "ma10": (ma10, "price"), "ma20": (ma20, "price"),
