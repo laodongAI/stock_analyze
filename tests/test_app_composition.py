@@ -3,7 +3,7 @@ from pathlib import Path
 
 from app.main import app, create_app
 from app.settings import BACKEND_ROOT, DIST_DIR, PROJECT_ROOT
-from server import state
+from app import worker_supervisor as state
 from server.app import (
     BASE_DIR, DIST_DIR as LEGACY_DIST_DIR, app as legacy_app, engine as legacy_engine,
 )
