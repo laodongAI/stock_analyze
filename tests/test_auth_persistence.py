@@ -47,3 +47,8 @@ def test_auth_cookie_is_http_only_and_root_scoped(tmp_path, monkeypatch):
     assert response.headers["httponly"] is True
     assert response.headers["path"] == "/"
     assert response.headers["max_age"] == 7 * 86400
+
+def test_strategy_v2_api_prefix_is_protected():
+    auth_path = Path(__file__).resolve().parents[1] / "server" / "auth.py"
+    auth = _load_auth_module(auth_path, "auth_strategy_v2_test")
+    assert "/api/v2/strategy" in auth._SENSITIVE_PREFIXES

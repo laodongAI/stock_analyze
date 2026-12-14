@@ -1,0 +1,236 @@
+"""Server-owned backtest orchestration; clients submit parameters, never contexts."""
+from __future__ import annotations
+
+from datetime import datetime
+import math
+import uuid
+from typing import Any, Mapping
+
+from backend.strategy_v2.application.backtest_runner import BacktestRunner
+from backend.strategy_v2.application.decision_runtime import StrategyRuntime
+from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
+from backend.strategy_v2.infrastructure.backtest_run_repository import (
+    BacktestRunConflict, BacktestRunError, BacktestRunRepository,
+)
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from backend.strategy_v2.infrastructure.v1_backtest_context_builder import V1BacktestContextBuilder
+from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
+
+
+class BacktestRunService:
+    """Validate an approved snapshot, preflight V1 data, build PIT inputs and execute."""
+
+    def __init__(
+        self,
+        strategy_database_path: str = "data_cache/strategy_v2.db",
+        market_database_path: str = "data_cache/store.db",
+        *,
+        preflight: V1BacktestDataPreflight | None = None,
+        context_builder: V1BacktestContextBuilder | None = None,
+    ) -> None:
+        self.strategy_database_path = strategy_database_path
+        self.market_database_path = market_database_path
+        self.suites = SQLiteSuiteRepository(strategy_database_path)
+        self.strategies = SQLiteStrategyRepository(strategy_database_path)
+        self.accounts = SQLitePaperAccountRepository(strategy_database_path)
+        self.reports = BacktestReportRepository(strategy_database_path)
+        self.runs = BacktestRunRepository(strategy_database_path)
+        self.preflight = preflight or V1BacktestDataPreflight(market_database_path)
+        self.context_builder = context_builder or V1BacktestContextBuilder(market_database_path)
+
+    @staticmethod
+    def _validate_snapshot(snapshot: Mapping[str, Any]) -> None:
+        snapshot_type = snapshot.get("snapshot_type", "approved")
+        if snapshot_type == "research":
+            if snapshot.get("approval_id") is not None or snapshot.get("risk_report") is not None:
+                raise ValueError("研究快照不得伪装成已审批快照")
+        else:
+            approval_id = snapshot.get("approval_id")
+            risk_report = snapshot.get("risk_report")
+            if not isinstance(approval_id, str) or not approval_id.strip():
+                raise ValueError("生产回测必须绑定经过审批的套装快照")
+            if not isinstance(risk_report, Mapping) or risk_report.get("status") != "passed":
+                raise ValueError("套装快照缺少已通过的服务端风险预审报告")
+            checks = risk_report.get("checks", [])
+            holdout_check = next(
+                (item for item in checks if isinstance(item, Mapping) and item.get("code") == "BACKTEST_OOS_AFTER_FREEZE"),
+                None,
+            ) if isinstance(checks, list) else None
+            if not isinstance(holdout_check, Mapping) or holdout_check.get("passed") is not True:
+                raise ValueError("生产快照缺少版本冻结后的样本外证据")
+        if not snapshot.get("suite_hash") or not snapshot.get("snapshot_hash"):
+            raise ValueError("套装快照缺少哈希证据")
+
+    def run(
+        self,
+        *,
+        snapshot_id: str | None = None,
+        suite_id: str | None = None,
+        suite_version: int | None = None,
+        code: str,
+        timeframe: str,
+        start: datetime,
+        end: datetime,
+        account_name: str,
+        starting_cash: float,
+        window_type: str = "in_sample",
+        out_of_sample_start: datetime | None = None,
+        participation_rate: float = 0.05,
+        slippage_bps: float = 5.0,
+        fee_rate: float = 0.0005,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
+        if run_id is not None and not isinstance(run_id, str):
+            raise ValueError("run_id 必须是字符串")
+        if run_id is not None and not run_id.strip():
+            raise ValueError("run_id 不能为空字符串")
+        run_id = run_id or str(uuid.uuid4())
+        try:
+            self.runs.get_run(run_id)
+        except BacktestRunError:
+            pass
+        else:
+            raise BacktestRunConflict(f"run_id 已存在: {run_id}")
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError("可转债代码不能为空")
+        if not isinstance(account_name, str) or not account_name.strip():
+            raise ValueError("模拟账户名称不能为空")
+        if (not isinstance(starting_cash, (int, float)) or isinstance(starting_cash, bool)
+                or not math.isfinite(float(starting_cash)) or starting_cash <= 0):
+            raise ValueError("初始资金必须是有限正数")
+        for field, value in (
+            ("participation_rate", participation_rate),
+            ("slippage_bps", slippage_bps), ("fee_rate", fee_rate),
+        ):
+            if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                    or not math.isfinite(float(value))):
+                raise ValueError(f"{field} 必须是有限数值")
+        if (not 0 < participation_rate <= 1 or slippage_bps < 0
+                or slippage_bps >= 10000 or fee_rate < 0 or fee_rate >= 1):
+            raise ValueError("成交参与率必须在 (0,1]，滑点必须在 [0,10000)，手续费率必须在 [0,1)")
+        if snapshot_id is not None and (not isinstance(snapshot_id, str) or not snapshot_id.strip()):
+            raise ValueError("snapshot_id 不能为空字符串")
+        if snapshot_id is None:
+            if not isinstance(suite_id, str) or not suite_id.strip():
+                raise ValueError("必须提供 snapshot_id 或 suite_id/suite_version")
+            if not isinstance(suite_version, int) or isinstance(suite_version, bool) or suite_version < 1:
+                raise ValueError("研究回测必须提供正整数 suite_version")
+        elif suite_id is not None or suite_version is not None:
+            raise ValueError("snapshot_id 与 suite_id/suite_version 不能同时提供")
+        if start.tzinfo is None or end.tzinfo is None or start >= end:
+            raise ValueError("回测开始/结束时间必须有时区且开始早于结束")
+        if window_type not in {"in_sample", "out_of_sample"}:
+            raise ValueError("window_type 必须是 in_sample 或 out_of_sample")
+        if window_type == "out_of_sample":
+            if out_of_sample_start is None or out_of_sample_start.tzinfo is None:
+                raise ValueError("样本外回测必须提供带时区的 out_of_sample_start")
+            if start < out_of_sample_start:
+                raise ValueError("样本外回测 start 不得早于 out_of_sample_start")
+        elif out_of_sample_start is not None:
+            raise ValueError("样本内回测不能设置 out_of_sample_start")
+
+        if snapshot_id is None:
+            snapshot = self.suites.create_research_snapshot(suite_id, suite_version)
+            snapshot_id = snapshot["snapshot_id"]
+        else:
+            snapshot = self.suites.get_snapshot(snapshot_id)
+        self._validate_snapshot(snapshot)
+        suite_version_record = self.suites.get_version(snapshot["suite_id"], snapshot["suite_version"])
+        suite_frozen_at = datetime.fromisoformat(
+            str(suite_version_record["created_at"]).replace("Z", "+00:00")
+        )
+        if window_type == "out_of_sample" and out_of_sample_start <= suite_frozen_at:
+            raise ValueError("样本外起始时间必须晚于不可变套装版本冻结时间")
+        preflight = self.preflight.inspect(
+            code=code.strip(), timeframe=timeframe, start=start, end=end,
+        )
+        # Do not disclose host filesystem paths in the API result or persisted evidence.
+        preflight["database"] = "configured V1 market database"
+        request_base = {
+            "code": code.strip(), "timeframe": timeframe,
+            "start": start.isoformat(), "end": end.isoformat(),
+            "account_name": account_name, "starting_cash": starting_cash,
+            "window_type": window_type,
+            "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
+            "participation_rate": participation_rate, "slippage_bps": slippage_bps,
+            "fee_rate": fee_rate, "preflight_ready": bool(preflight.get("ready")),
+            "preflight_blockers": preflight.get("blockers", []),
+            "preflight_summary": preflight,
+        }
+        if not preflight.get("ready"):
+            self.runs.create_run(
+                run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
+                request=request_base,
+            )
+            blocked = self.runs.transition(
+                run_id, "blocked",
+                result={"reason": "V1_DATA_PREFLIGHT_BLOCKED", "preflight": preflight},
+            )
+            return {"run": blocked, "preflight": preflight, "status": "blocked"}
+
+        try:
+            built = self.context_builder.build(
+                bond_code=code.strip(), timeframe=timeframe, start=start, end=end,
+                run_id=run_id, snapshot_id=snapshot_id,
+            )
+        except Exception as exc:
+            self.runs.create_run(
+                run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
+                request=request_base,
+            )
+            failed = self.runs.transition(
+                run_id, "failed", error_code=type(exc).__name__,
+                error_message=str(exc)[:1000],
+                result={"reason": "POINT_IN_TIME_CONTEXT_BUILD_FAILED"},
+            )
+            return {"run": failed, "preflight": preflight, "status": "failed"}
+
+        feature_revisions = sorted({
+            str(context.features.get("__meta__", {}).get("source_revision", ""))
+            for context in built.contexts
+        })
+        run_request = {
+            **request_base,
+            "context_count": len(built.contexts),
+            "first_bar": min(item.bar_timestamp for item in built.contexts).isoformat(),
+            "last_bar": max(item.bar_timestamp for item in built.contexts).isoformat(),
+            "feature_revisions": feature_revisions,
+            "provenance": dict(built.provenance),
+        }
+        self.runs.create_run(
+            run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
+            request=run_request,
+        )
+        runner = BacktestRunner(
+            self.suites, self.accounts, self.reports,
+            StrategyRuntime(self.strategies, self.suites),
+        )
+        try:
+            result = runner.run(
+                run_id=run_id, snapshot_id=snapshot_id, account_name=account_name,
+                starting_cash=starting_cash, contexts=built.contexts,
+                future_bars_by_timestamp=built.future_bars_by_timestamp,
+                window_type=window_type, out_of_sample_start=out_of_sample_start,
+                participation_rate=participation_rate, slippage_bps=slippage_bps,
+                fee_rate=fee_rate, run_already_created=True,
+                data_provenance={**dict(built.provenance), "preflight": preflight},
+            )
+        except Exception as exc:
+            current = self.runs.get_run(run_id)
+            if current["status"] in {"created", "running"}:
+                self.runs.transition(
+                    run_id, "failed", error_code=type(exc).__name__,
+                    error_message=str(exc)[:1000],
+                )
+            raise
+        return {
+            "status": result.report["status"],
+            "run": self.runs.get_run(run_id),
+            "report": result.report,
+            "account": result.account,
+            "decisions": list(result.decisions),
+            "preflight": preflight,
+            "provenance": dict(built.provenance),
+        }

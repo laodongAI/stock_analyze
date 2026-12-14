@@ -1,0 +1,547 @@
+"""Strategy V2 catalog, static validation and immutable asset APIs."""
+from __future__ import annotations
+import json
+import os
+from datetime import datetime
+from typing import Any, Mapping
+from fastapi import APIRouter, Body, HTTPException, Query
+from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
+from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES, ExpressionTypeChecker
+from backend.strategy_v2.infrastructure.strategy_repository import (
+    SQLiteStrategyRepository, StrategyConflictError, StrategyNotFoundError,
+)
+from backend.strategy_v2.infrastructure.suite_repository import (
+    SQLiteSuiteRepository, SuiteApprovalError, SuiteRepositoryError,
+)
+from backend.strategy_v2.application.risk_review import RiskReviewService
+from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
+from backend.strategy_v2.infrastructure.backtest_run_repository import (
+    BacktestRunConflict, BacktestRunError, BacktestRunRepository,
+)
+from backend.strategy_v2.infrastructure.paper_account_repository import (
+    AccountError, SQLitePaperAccountRepository,
+)
+from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
+from backend.strategy_v2.application.backtest_run_service import BacktestRunService
+
+bp=APIRouter(prefix="/api/v2/strategy",tags=["strategy-v2"])
+_OPERATORS=(
+ {"value":"AND","label":"并且 AND","min_args":2,"max_args":16,"group":"logic"},
+ {"value":"OR","label":"或者 OR","min_args":2,"max_args":16,"group":"logic"},
+ {"value":"NOT","label":"取反 NOT","min_args":1,"max_args":1,"group":"logic"},
+ {"value":"IN","label":"属于 IN","min_args":2,"max_args":2,"group":"set"},
+ {"value":"NOT_IN","label":"不属于 NOT IN","min_args":2,"max_args":2,"group":"set"},
+ {"value":"EQ","label":"等于","min_args":2,"max_args":2,"group":"compare"},
+ {"value":"NE","label":"不等于","min_args":2,"max_args":2,"group":"compare"},
+ {"value":"GT","label":"大于","min_args":2,"max_args":2,"group":"compare"},
+ {"value":"GTE","label":"大于等于","min_args":2,"max_args":2,"group":"compare"},
+ {"value":"LT","label":"小于","min_args":2,"max_args":2,"group":"compare"},
+ {"value":"LTE","label":"小于等于","min_args":2,"max_args":2,"group":"compare"},
+ {"value":"BETWEEN","label":"区间 BETWEEN","min_args":3,"max_args":3,"group":"compare"},
+)
+def _repository() -> SQLiteStrategyRepository:
+    return SQLiteStrategyRepository(os.getenv("STRATEGY_V2_DB_PATH","data_cache/strategy_v2.db"))
+def _suite_repository() -> SQLiteSuiteRepository:
+    return SQLiteSuiteRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+def _validate(expression: Mapping[str,Any]) -> dict[str,Any]:
+    return ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression).as_dict()
+
+@bp.get("/nodes")
+def list_nodes(
+    category: str | None = Query(default=None, max_length=64),
+    q: str | None = Query(default=None, max_length=128),
+    timeframe: str | None = Query(default=None, max_length=16),
+    output_type: str | None = Query(default=None, max_length=16),
+    status: str | None = Query(default="published", max_length=16),
+) -> dict[str, Any]:
+    if output_type is not None and output_type not in {"boolean", "number", "integer", "string", "array", "object"}:
+        raise HTTPException(422, "output_type 无效")
+    if status is not None and status not in {"draft", "published", "deprecated"}:
+        raise HTTPException(422, "status 无效")
+    nodes = BUILTIN_NODE_REGISTRY.list_definitions(category)
+    if q:
+        needle = q.casefold()
+        nodes = tuple(n for n in nodes if needle in n.node_id.casefold()
+                      or needle in n.title.casefold() or needle in n.description.casefold()
+                      or any(needle in tag.casefold() for tag in n.tags))
+    if timeframe:
+        nodes = tuple(n for n in nodes if timeframe in n.required_timeframes)
+    if output_type:
+        nodes = tuple(n for n in nodes if n.output_type == output_type)
+    if status:
+        nodes = tuple(n for n in nodes if n.status == status)
+    return {"ok": True, "nodes": [
+        {"node_id": n.node_id, "version": n.version, "title": n.title, "category": n.category,
+         "description": n.description, "formula": n.formula, "tags": list(n.tags),
+         "examples": list(n.examples), "status": n.status, "test_status": n.test_status,
+         "parameter_schema": n.parameter_schema, "output_type": n.output_type,
+         "required_timeframes": list(n.required_timeframes), "required_features": list(n.required_features),
+         "feature_input_types": dict(n.feature_input_types), "input_units": dict(n.input_units),
+         "output_unit": n.output_unit, "output_minimum": n.output_minimum,
+         "output_maximum": n.output_maximum, "missing_policy": n.missing_policy,
+         "quality_requirements": list(n.quality_requirements), "pure": n.pure,
+         "warmup_bars": n.warmup_bars}
+        for n in nodes]}
+@bp.get("/features")
+def list_features()->dict[str,Any]:
+    return {"ok":True,"features":[{"key":key,"value_type":value.kind} for key,value in sorted(DEFAULT_FEATURE_TYPES.items())]}
+
+@bp.get("/operators")
+def list_operators()->dict[str,Any]: return {"ok":True,"operators":list(_OPERATORS)}
+@bp.post("/expressions/validate")
+def validate_expression(payload:dict[str,Any]=Body(...))->dict[str,Any]:
+    expression=payload.get("expression")
+    if not isinstance(expression,Mapping): raise HTTPException(422,"expression 必须是对象")
+    return {"ok":True,"validation":_validate(expression)}
+@bp.post("/assets",status_code=201)
+def create_strategy_asset(payload:dict[str,Any]=Body(...))->dict[str,Any]:
+    expression=payload.get("expression")
+    if not isinstance(expression,Mapping): raise HTTPException(422,"expression 必须是对象")
+    validation=_validate(expression)
+    if not validation["valid"]: raise HTTPException(422,detail={"code":"EXPRESSION_INVALID","validation":validation})
+    metadata=payload.get("metadata") or {}
+    if not isinstance(metadata,Mapping):
+      raise HTTPException(422,"metadata 必须是对象")
+    if not isinstance(payload.get("name"),str) or not isinstance(payload.get("strategy_type"),str):
+      raise HTTPException(422,"name 和 strategy_type 必须是字符串")
+    try:
+      repo=_repository()
+      version=repo.create_asset(name=payload["name"],strategy_type=payload["strategy_type"],
+        description=str(payload.get("description","")),expression=expression,validation=validation,
+        metadata=metadata)
+      return {"ok":True,"asset":repo.get_asset(version["asset_id"]),"version":version}
+    except ValueError as exc: raise HTTPException(422,str(exc)) from exc
+@bp.post("/assets/{asset_id}/versions",status_code=201)
+def create_strategy_version(asset_id:str,payload:dict[str,Any]=Body(...))->dict[str,Any]:
+    expression=payload.get("expression")
+    if not isinstance(expression,Mapping): raise HTTPException(422,"expression 必须是对象")
+    validation=_validate(expression)
+    if not validation["valid"]: raise HTTPException(422,detail={"code":"EXPRESSION_INVALID","validation":validation})
+    metadata=payload.get("metadata") or {}
+    if not isinstance(metadata,Mapping):
+        raise HTTPException(422,"metadata 必须是对象")
+    try: return {"ok":True,"version":_repository().create_version(asset_id,expression=expression,
+        validation=validation,metadata=metadata)}
+    except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
+    except StrategyConflictError as exc: raise HTTPException(409,str(exc)) from exc
+@bp.get("/assets")
+def list_strategy_assets(strategy_type:str|None=Query(default=None),limit:int=Query(default=100,ge=1,le=500),offset:int=Query(default=0,ge=0))->dict[str,Any]:
+    if strategy_type is not None and strategy_type not in {"selection","buy","sell","risk"}:
+        raise HTTPException(422,"strategy_type 必须是 selection/buy/sell/risk")
+    return {"ok":True,"assets":_repository().list_assets(strategy_type=strategy_type,limit=limit,offset=offset)}
+
+@bp.get("/assets/{asset_id}")
+def get_strategy_asset(asset_id:str)->dict[str,Any]:
+    try: return {"ok":True,"asset":_repository().get_asset(asset_id)}
+    except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
+@bp.get("/assets/{asset_id}/versions")
+def list_strategy_versions(asset_id:str)->dict[str,Any]:
+    try: return {"ok":True,"versions":_repository().list_versions(asset_id)}
+    except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
+def _dependency_difference(before: list[Any], after: list[Any]) -> list[Any]:
+    before_map = {json.dumps(item, sort_keys=True, ensure_ascii=False): item for item in before}
+    after_map = {json.dumps(item, sort_keys=True, ensure_ascii=False): item for item in after}
+    return [before_map[key] for key in sorted(set(before_map) - set(after_map))]
+
+
+def _diff_values(before: Any, after: Any, path: str = "$") -> list[dict[str, Any]]:
+    if isinstance(before, Mapping) and isinstance(after, Mapping):
+        changes = []
+        for key in sorted(set(before) | set(after)):
+            child = f"{path}.{key}"
+            if key not in before:
+                changes.append({"path": child, "change": "added", "before": None, "after": after[key]})
+            elif key not in after:
+                changes.append({"path": child, "change": "removed", "before": before[key], "after": None})
+            else:
+                changes.extend(_diff_values(before[key], after[key], child))
+        return changes
+    if isinstance(before, list) and isinstance(after, list):
+        return [] if before == after else [{"path": path, "change": "changed", "before": before, "after": after}]
+    return [] if before == after else [{"path": path, "change": "changed", "before": before, "after": after}]
+
+
+@bp.get("/assets/{asset_id}/versions/{version}/diff")
+def diff_strategy_versions(asset_id: str, version: int,
+                           compare_to: int = Query(..., ge=1)) -> dict[str, Any]:
+    try:
+        repo = _repository()
+        newer = repo.get_version(asset_id, version)
+        older = repo.get_version(asset_id, compare_to)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if version <= compare_to:
+        raise HTTPException(422, "version 必须大于 compare_to")
+    return {
+        "ok": True, "asset_id": asset_id, "from_version": compare_to, "to_version": version,
+        "from_hash": older["content_hash"], "to_hash": newer["content_hash"],
+        "changes": _diff_values(older["expression"], newer["expression"]),
+        "metadata_changes": _diff_values(older["metadata"], newer["metadata"]),
+        "dependencies": {
+            "added": {key: _dependency_difference(newer["dependencies"].get(key, []),
+                                                  older["dependencies"].get(key, []))
+                      for key in ("node_dependencies", "feature_dependencies", "required_timeframes")},
+            "removed": {key: _dependency_difference(older["dependencies"].get(key, []),
+                                                    newer["dependencies"].get(key, []))
+                        for key in ("node_dependencies", "feature_dependencies", "required_timeframes")},
+        },
+    }
+
+
+@bp.get("/assets/{asset_id}/dependency-graph")
+def get_strategy_dependency_graph(asset_id: str, version: int = Query(..., ge=1)) -> dict[str, Any]:
+    try:
+        record = _repository().get_version(asset_id, version)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    root = f"strategy:{asset_id}@v{version}"
+    nodes = [{"id": root, "kind": "strategy", "label": f"{asset_id} v{version}"}]
+    edges = []
+    dependencies = record["dependencies"]
+    for field, kind in (("node_dependencies", "node"), ("feature_dependencies", "feature"),
+                        ("required_timeframes", "timeframe")):
+        for dependency in dependencies.get(field, []):
+            if kind == "node" and isinstance(dependency, Mapping):
+                label = f"{dependency.get('node_id')}@v{dependency.get('version')}"
+            else:
+                label = str(dependency)
+            node_id = f"{kind}:{label}"
+            nodes.append({"id": node_id, "kind": kind, "label": label})
+            edges.append({"from": root, "to": node_id, "relation": "requires"})
+    return {"ok": True, "asset_id": asset_id, "version": version,
+            "content_hash": record["content_hash"], "nodes": nodes, "edges": edges}
+
+
+@bp.get("/assets/{asset_id}/versions/{version}")
+def get_strategy_version(asset_id:str,version:int)->dict[str,Any]:
+    try: return {"ok":True,"version":_repository().get_version(asset_id,version)}
+    except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
+
+
+def _expression_diff(left: Any, right: Any, path: str = "$") -> list[dict[str, Any]]:
+    changes: list[dict[str, Any]] = []
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        for key in sorted(set(left) | set(right)):
+            child = f"{path}.{key}"
+            if key not in left:
+                changes.append({"path": child, "kind": "added", "after": right[key]})
+            elif key not in right:
+                changes.append({"path": child, "kind": "removed", "before": left[key]})
+            else:
+                changes.extend(_expression_diff(left[key], right[key], child))
+        return changes
+    if isinstance(left, list) and isinstance(right, list):
+        for index in range(max(len(left), len(right))):
+            child = f"{path}[{index}]"
+            if index >= len(left):
+                changes.append({"path": child, "kind": "added", "after": right[index]})
+            elif index >= len(right):
+                changes.append({"path": child, "kind": "removed", "before": left[index]})
+            else:
+                changes.extend(_expression_diff(left[index], right[index], child))
+        return changes
+    if left != right:
+        changes.append({"path": path, "kind": "changed", "before": left, "after": right})
+    return changes
+
+
+@bp.get("/assets/{asset_id}/versions/{left_version}/diff/{right_version}")
+def compare_strategy_versions(asset_id: str, left_version: int, right_version: int) -> dict[str, Any]:
+    try:
+        left = _repository().get_version(asset_id, left_version)
+        right = _repository().get_version(asset_id, right_version)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {
+        "ok": True,
+        "asset_id": asset_id,
+        "left_version": left_version,
+        "right_version": right_version,
+        "same_content": left["content_hash"] == right["content_hash"],
+        "changes": _expression_diff(
+            {"expression": left["expression"], "metadata": left["metadata"], "dependencies": left["dependencies"]},
+            {"expression": right["expression"], "metadata": right["metadata"], "dependencies": right["dependencies"]},
+        ),
+    }
+
+
+@bp.get("/assets/{asset_id}/versions/{version}/dependencies")
+def get_strategy_dependencies(asset_id: str, version: int) -> dict[str, Any]:
+    try:
+        record = _repository().get_version(asset_id, version)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    dependencies = record["dependencies"]
+    nodes = dependencies.get("node_dependencies", [])
+    features = dependencies.get("feature_dependencies", [])
+    timeframes = dependencies.get("required_timeframes", [])
+    return {
+        "ok": True,
+        "asset_id": asset_id,
+        "version": version,
+        "content_hash": record["content_hash"],
+        "graph": {
+            "strategy": {"asset_id": asset_id, "version": version},
+            "nodes": nodes,
+            "features": features,
+            "timeframes": timeframes,
+            "warmup_bars": dependencies.get("warmup_bars", 0),
+        },
+    }
+
+
+@bp.get("/suites")
+def list_strategy_suites(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+    return {"ok": True, "suites": _suite_repository().list_suites(limit)}
+
+
+@bp.post("/suites", status_code=201)
+def create_strategy_suite(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    bindings = payload.get("bindings")
+    if not isinstance(bindings, Mapping):
+        raise HTTPException(422, "bindings 必须是包含四类精确版本的对象")
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise HTTPException(422, "套装名称不能为空")
+    try:
+        suite = _suite_repository().create_suite(name, bindings)
+        return {"ok": True, "suite": suite}
+    except (ValueError, StrategyNotFoundError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.post("/suites/{suite_id}/versions", status_code=201)
+def create_strategy_suite_version(suite_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    bindings = payload.get("bindings")
+    if not isinstance(bindings, Mapping):
+        raise HTTPException(422, "bindings 必须是对象")
+    try:
+        return {"ok": True, "suite": _suite_repository().create_version(suite_id, bindings)}
+    except StrategyConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, SuiteRepositoryError, StrategyNotFoundError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.get("/suites/{suite_id}/versions/{version}")
+def get_strategy_suite_version(suite_id: str, version: int) -> dict[str, Any]:
+    try:
+        return {"ok": True, "suite": _suite_repository().get_version(suite_id, version)}
+    except SuiteRepositoryError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.post("/suites/{suite_id}/versions/{version}/risk-review")
+def review_strategy_suite(suite_id: str, version: int,
+                          payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    report_repository = BacktestReportRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+    service = RiskReviewService(_suite_repository(), report_repository.get_report)
+    try:
+        report = service.review(suite_id, version,
+                                backtest_report_id=payload.get("backtest_report_id"))
+        return {"ok": True, "report": report}
+    except SuiteRepositoryError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.post("/suites/{suite_id}/versions/{version}/approve")
+def approve_strategy_suite(suite_id: str, version: int,
+                           payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    report_id, actor = payload.get("report_id"), payload.get("actor")
+    if not isinstance(report_id, str) or not report_id.strip():
+        raise HTTPException(422, "report_id 必填")
+    if not isinstance(actor, str) or not actor.strip():
+        raise HTTPException(422, "actor 必须是实际审批人标识")
+    try:
+        approval = _suite_repository().approve(suite_id, version, report_id, actor)
+        return {"ok": True, "approval": approval}
+    except SuiteApprovalError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@bp.post("/suites/{suite_id}/versions/{version}/snapshots")
+def create_strategy_suite_snapshot(suite_id: str, version: int,
+                                   payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        snapshot = _suite_repository().create_snapshot(
+            suite_id, version, str(payload.get("approval_id", "")))
+        return {"ok": True, "snapshot": snapshot}
+    except SuiteApprovalError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@bp.get("/suite-snapshots/{snapshot_id}")
+def get_strategy_suite_snapshot(snapshot_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "snapshot": _suite_repository().get_snapshot(snapshot_id)}
+    except SuiteRepositoryError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.get("/suites/{suite_id}/events")
+def list_strategy_suite_events(suite_id: str) -> dict[str, Any]:
+    return {"ok": True, "events": _suite_repository().list_events(suite_id)}
+
+
+def _backtest_runs() -> BacktestRunRepository:
+    return BacktestRunRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+
+
+@bp.post("/backtests/runs")
+def start_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Start a server-built historical run; callers cannot inject contexts or features."""
+    required = ("code", "timeframe", "start", "end", "account_name", "starting_cash")
+    missing = [key for key in required if payload.get(key) is None]
+    has_snapshot = payload.get("snapshot_id") is not None
+    has_suite = payload.get("suite_id") is not None or payload.get("suite_version") is not None
+    if not has_snapshot and not (payload.get("suite_id") is not None and payload.get("suite_version") is not None):
+        missing.append("snapshot_id or suite_id+suite_version")
+    if has_snapshot and has_suite:
+        raise HTTPException(422, detail={
+            "code": "BACKTEST_SNAPSHOT_AMBIGUOUS",
+            "message": "snapshot_id 与 suite_id/suite_version 只能选择一种方式",
+        })
+    if missing:
+        raise HTTPException(422, detail={"code": "BACKTEST_REQUEST_INCOMPLETE", "missing": missing})
+    forbidden = sorted(set(payload) & {"contexts", "features", "future_bars", "future_bars_by_timestamp"})
+    if forbidden:
+        raise HTTPException(422, detail={
+            "code": "CLIENT_MARKET_DATA_FORBIDDEN",
+            "message": "历史行情、特征和未来成交 Bar 必须由服务端只读数据适配器生成",
+            "fields": forbidden,
+        })
+
+    def parse_datetime(value: Any, field: str) -> datetime:
+        if isinstance(value, datetime):
+            parsed = value
+        elif isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError(f"{field} 时间格式无效") from exc
+        else:
+            raise ValueError(f"{field} 必须是 ISO-8601 时间")
+        if parsed.tzinfo is None:
+            raise ValueError(f"{field} 必须包含时区")
+        return parsed
+
+    try:
+        service = BacktestRunService(
+            strategy_database_path=os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"),
+            market_database_path=os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db"),
+        )
+        result = service.run(
+            run_id=payload.get("run_id"),
+            snapshot_id=str(payload["snapshot_id"]) if payload.get("snapshot_id") is not None else None,
+            suite_id=str(payload["suite_id"]) if payload.get("suite_id") is not None else None,
+            suite_version=payload.get("suite_version"),
+            code=str(payload["code"]),
+            timeframe=str(payload["timeframe"]),
+            start=parse_datetime(payload["start"], "start"),
+            end=parse_datetime(payload["end"], "end"),
+            account_name=str(payload["account_name"]),
+            starting_cash=payload["starting_cash"],
+            window_type=str(payload.get("window_type", "in_sample")),
+            out_of_sample_start=(
+                parse_datetime(payload["out_of_sample_start"], "out_of_sample_start")
+                if payload.get("out_of_sample_start") is not None else None
+            ),
+            participation_rate=payload.get("participation_rate", 0.05),
+            slippage_bps=payload.get("slippage_bps", 5.0),
+            fee_rate=payload.get("fee_rate", 0.0005),
+        )
+        return {"ok": True, **result}
+    except BacktestRunConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except AccountError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError, SuiteRepositoryError, FileNotFoundError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.get("/backtests/runs")
+def list_strategy_backtest_runs(
+    snapshot_id: str = Query(..., min_length=1, max_length=128),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    return {"ok": True, "runs": _backtest_runs().list_runs(snapshot_id, limit)}
+
+
+@bp.get("/backtests/runs/{run_id}")
+def get_strategy_backtest_run(run_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "run": _backtest_runs().get_run(run_id)}
+    except BacktestRunError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.get("/backtests/runs/{run_id}/events")
+def list_strategy_backtest_run_events(run_id: str) -> dict[str, Any]:
+    try:
+        repository = _backtest_runs()
+        repository.get_run(run_id)
+        return {"ok": True, "events": repository.list_events(run_id)}
+    except BacktestRunError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.get("/backtests/reports/{report_id}")
+def get_strategy_backtest_report(report_id: str) -> dict[str, Any]:
+    try:
+        report = BacktestReportRepository(
+            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        ).get_report(report_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if report is None:
+        raise HTTPException(404, "回测报告不存在")
+    return {"ok": True, "report": report}
+
+
+def _paper_accounts() -> SQLitePaperAccountRepository:
+    return SQLitePaperAccountRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+
+
+@bp.post("/paper/accounts", status_code=201)
+def create_paper_account(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        account = _paper_accounts().create_account(
+            str(payload.get("name", "")), payload.get("starting_cash", 0))
+        return {"ok": True, "account": account}
+    except (ValueError, AccountError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.get("/paper/accounts/{account_id}")
+def get_paper_account(account_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "account": _paper_accounts().get_account(account_id)}
+    except AccountError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@bp.get("/paper/accounts/{account_id}/reconciliation")
+def reconcile_paper_account(account_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "reconciliation": _paper_accounts().reconcile_account(account_id)}
+    except AccountError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+@bp.get("/backtests/data-preflight")
+def preflight_v1_backtest_data(
+    code: str = Query(..., min_length=1, max_length=16),
+    timeframe: str = Query(default="5m", max_length=8),
+    start: datetime = Query(...),
+    end: datetime = Query(...),
+) -> dict[str, Any]:
+    """Read-only diagnostics; a green result is necessary but not sufficient to run a backtest."""
+    try:
+        result = V1BacktestDataPreflight(
+            os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db")
+        ).inspect(code=code, timeframe=timeframe, start=start, end=end)
+        # Do not expose server filesystem paths through the public API.
+        result["database"] = "configured V1 market database"
+        return {"ok": True, "preflight": result}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+

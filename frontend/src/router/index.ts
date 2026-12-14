@@ -12,6 +12,7 @@ export const router = createRouter({
     { path: "/em", name: "em", component: () => import("@/views/EmView.vue"), meta: { title: "持仓同步" } },
     { path: "/backtest", name: "backtest", component: () => import("@/views/BacktestView.vue"), meta: { title: "策略回测" } },
     { path: "/strategy-center", name: "strategy_center", component: () => import("@/views/StrategyCatalogView.vue"), meta: { title: "策略中心" } },
+    { path: "/strategy-v2", name: "strategy_v2", component: () => import("@/views/StrategyV2WorkbenchView.vue"), meta: { title: "策略工作台 V2" } },
     { path: "/strategy-combinations", name: "strategy_combinations", component: () => import("@/views/StrategyCombinationCenterView.vue"), meta: { title: "策略组合中心" } },
     { path: "/strategy-selection", redirect: "/strategy-combinations", meta: { title: "智能选债已并入策略组合中心" } },
     { path: "/strategy-research", name: "strategy_research", component: () => import("@/views/StrategyResearchCenterView.vue"), meta: { title: "策略研究中心" } },

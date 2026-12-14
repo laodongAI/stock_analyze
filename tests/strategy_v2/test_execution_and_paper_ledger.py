@@ -1,0 +1,467 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend.strategy_v2.application.execution_model import (
+    ExecutionBar, ExecutionRequest, FillStatus, NextBarExecutionModel, OrderSide,
+)
+from backend.strategy_v2.application.decision_runtime import DecisionContext, DecisionResult, SignalType
+from backend.strategy_v2.application.unified_engine import (
+    HistoricalBacktestAdapter, RealtimePaperAdapter, UnifiedExecutionEngine,
+)
+from backend.strategy_v2.infrastructure.paper_account_repository import (
+    AccountError, IdempotencyConflict, SQLitePaperAccountRepository,
+)
+
+
+def _time(minute: int) -> datetime:
+    return datetime(2026, 2, 3, 10, minute, tzinfo=timezone.utc)
+
+
+def _bar(minute: int, *, volume: float = 1000, suspended: bool = False,
+         limit_up=120, limit_down=80, open_price: float = 100) -> ExecutionBar:
+    return ExecutionBar(_time(minute), open_price, open_price + 1, open_price - 1,
+                        open_price, volume, True, suspended, limit_up, limit_down, True, True, True)
+
+
+def test_execution_uses_next_bar_and_supports_partial_fill() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 80, participation_rate=0.05,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=1)
+    result = NextBarExecutionModel().execute(request, [_bar(0), _bar(1)])
+    assert result.status is FillStatus.PARTIAL
+    assert result.filled_quantity == 50
+    assert result.remaining_quantity == 30
+    assert result.fills[0].timestamp == _time(1)
+    assert result.fills[0].source_bar_timestamp > request.signal_timestamp
+
+
+def test_execution_skips_suspension_and_locked_limit_then_fills_next_executable_bar() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 20, participation_rate=0.5,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=3)
+    result = NextBarExecutionModel().execute(request, [
+        _bar(1, suspended=True), _bar(2, limit_up=100, open_price=100), _bar(3),
+    ])
+    assert result.status is FillStatus.FILLED
+    assert result.fills[0].timestamp == _time(3)
+
+
+def test_execution_never_fills_on_signal_bar() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.SELL, 10)
+    result = NextBarExecutionModel().execute(request, [_bar(0)])
+    assert result.status is FillStatus.EXPIRED
+    assert result.filled_quantity == 0
+
+
+def test_paper_account_partial_fills_idempotency_and_reconciliation(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = repo.create_account("paper", 100000)
+    account_id = account["account_id"]
+    order = repo.submit_order(
+        account_id=account_id, run_id="run-1", snapshot_id="snapshot-1",
+        symbol="123001", side="BUY", quantity=20, limit_price=100,
+        fee_rate=0.0005, idempotency_key="buy:run-1:bar-0",
+        signal_timestamp=_time(0), strategy_version="buy-asset@v1",
+    )
+    assert repo.submit_order(
+        account_id=account_id, run_id="run-1", snapshot_id="snapshot-1",
+        symbol="123001", side="BUY", quantity=20, limit_price=100,
+        fee_rate=0.0005, idempotency_key="buy:run-1:bar-0",
+        signal_timestamp=_time(0), strategy_version="buy-asset@v1",
+    )["order_id"] == order["order_id"]
+    with pytest.raises(IdempotencyConflict):
+        repo.submit_order(
+            account_id=account_id, run_id="run-1", snapshot_id="snapshot-1",
+            symbol="123001", side="BUY", quantity=30, limit_price=100,
+            fee_rate=0.0005, idempotency_key="buy:run-1:bar-0",
+            signal_timestamp=_time(0), strategy_version="buy-asset@v1",
+        )
+
+    first = repo.record_fill(order_id=order["order_id"], timestamp=_time(1),
+                             quantity=10, price=99, fee=0.5, idempotency_key="fill-1")
+    assert repo.record_fill(order_id=order["order_id"], timestamp=_time(1),
+                            quantity=10, price=99, fee=0.5, idempotency_key="fill-1")["fill_id"] == first["fill_id"]
+    with pytest.raises(IdempotencyConflict):
+        repo.record_fill(order_id=order["order_id"], timestamp=_time(1),
+                         quantity=9, price=99, fee=0.5, idempotency_key="fill-1")
+    repo.record_fill(order_id=order["order_id"], timestamp=_time(2),
+                     quantity=10, price=100, fee=0.5, idempotency_key="fill-2")
+    state = repo.get_account(account_id)
+    assert state["cash"] == pytest.approx(98009.0)
+    assert state["frozen_cash"] == pytest.approx(0)
+    assert state["positions"][0]["quantity"] == 20
+    assert repo.reconcile_account(account_id)["balanced"] is True
+
+
+def test_sell_order_freezes_position_and_cancel_releases_it(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = repo.create_account("paper", 100000)
+    account_id = account["account_id"]
+    buy = repo.submit_order(account_id=account_id, run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=20, limit_price=100, fee_rate=0,
+        idempotency_key="buy", signal_timestamp=_time(0), strategy_version="buy@1")
+    repo.record_fill(order_id=buy["order_id"], timestamp=_time(1), quantity=20,
+                     price=100, fee=0, idempotency_key="fill-buy")
+    sell = repo.submit_order(account_id=account_id, run_id="r", snapshot_id="s",
+        symbol="123001", side="SELL", quantity=10, limit_price=110, fee_rate=0,
+        idempotency_key="sell", signal_timestamp=_time(2), strategy_version="sell@1")
+    assert repo.get_account(account_id)["positions"][0]["frozen_quantity"] == 10
+    repo.cancel_order(sell["order_id"], idempotency_key="cancel-sell")
+    assert repo.get_account(account_id)["positions"][0]["frozen_quantity"] == 0
+    assert repo.reconcile_account(account_id)["balanced"] is True
+
+
+def test_fill_must_occur_after_signal_bar_and_cash_shortage_blocks_order(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = repo.create_account("small", 100)
+    with pytest.raises(AccountError, match="资金不足"):
+        repo.submit_order(account_id=account["account_id"], run_id="r", snapshot_id="s",
+            symbol="123001", side="BUY", quantity=20, limit_price=100, fee_rate=0,
+            idempotency_key="too-large", signal_timestamp=_time(0), strategy_version="buy@1")
+    order = repo.submit_order(account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=1, limit_price=10, fee_rate=0,
+        idempotency_key="small-order", signal_timestamp=_time(0), strategy_version="buy@1")
+    with pytest.raises(AccountError, match="晚于信号"):
+        repo.record_fill(order_id=order["order_id"], timestamp=_time(0), quantity=1,
+                         price=10, fee=0, idempotency_key="same-bar")
+
+
+def test_expired_order_releases_frozen_cash_and_is_audited(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = repo.create_account("expiry", 10000)
+    order = repo.submit_order(account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=20, limit_price=100, fee_rate=0.001,
+        idempotency_key="expire-order", signal_timestamp=_time(0), strategy_version="buy@1")
+    assert repo.get_account(account["account_id"])["frozen_cash"] > 0
+    expired = repo.expire_order(order["order_id"], idempotency_key="expired-window")
+    assert expired["status"] == "expired"
+    state = repo.get_account(account["account_id"])
+    assert state["frozen_cash"] == 0
+    assert repo.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_execution_fails_closed_when_volume_status_or_price_limits_are_unverified() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10, participation_rate=1,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=1)
+    unverified = ExecutionBar(_time(1), 100, 101, 99, 100, 1000, volume_trusted=True)
+    result = NextBarExecutionModel().execute(request, [unverified])
+    assert result.status is FillStatus.BLOCKED
+    assert result.filled_quantity == 0
+
+
+def test_next_bar_fill_uses_completed_bar_close_not_lookahead_open_price() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10, participation_rate=1,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=1)
+    bar = ExecutionBar(_time(1), 100, 103, 99, 102, 1000,
+        volume_trusted=True, status_trusted=True, limits_trusted=True,
+        limit_up=120, limit_down=80, bar_open_timestamp=_time(0))
+    result = NextBarExecutionModel().execute(request, [bar])
+    assert result.status is FillStatus.FILLED
+    assert result.fills[0].price == 102
+    assert result.fills[0].timestamp == _time(1)
+
+
+def test_execution_skips_bar_that_opened_before_signal_timestamp() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10, participation_rate=1,
+                               slippage_bps=0, fee_rate=0, max_wait_bars=2)
+    overlapping = replace(_bar(1), bar_open_timestamp=_time(-1))
+    next_bar = replace(_bar(2), bar_open_timestamp=_time(0))
+    result = NextBarExecutionModel().execute(request, [overlapping, next_bar])
+    assert result.status is FillStatus.FILLED
+    assert result.fills[0].source_bar_timestamp == _time(2)
+
+
+def test_unified_engine_keeps_partial_order_across_bars_and_recovers_after_restart(tmp_path) -> None:
+    database = str(tmp_path / "engine.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("engine", 100000)
+
+    class BuyRuntime:
+        def evaluate(self, context):
+            return DecisionResult(
+                SignalType.BUY, "BUY_RULE_MATCH", "test buy", context.run_id,
+                context.snapshot_id, context.symbol, context.timeframe,
+                context.bar_timestamp, {"buy": {"asset_id": "buy-asset", "version": 1}}, {},
+            )
+
+    engine = UnifiedExecutionEngine(BuyRuntime(), NextBarExecutionModel(), repo)
+    context = DecisionContext(
+        run_id="run-partial", snapshot_id="snapshot-1", symbol="123001",
+        timeframe="5m", as_of=_time(0), bar_timestamp=_time(0), closed_bar=True,
+        features={"bond_price": 100.0}, available_cash=100000,
+    )
+    outcome = engine.process_bar(
+        context, account_id=account["account_id"], future_bars=[_bar(1)],
+        order_quantity=80, participation_rate=0.05, slippage_bps=0, fee_rate=0,
+        max_wait_bars=2,
+    )
+    assert outcome.execution is not None
+    assert outcome.execution.status is FillStatus.PARTIAL
+    assert outcome.execution.filled_quantity == 50
+    assert outcome.order is not None and outcome.order["status"] == "partial"
+    assert outcome.order["remaining_quantity"] == 30
+    assert outcome.order["bars_waited"] == 1
+
+    # Replaying the same signal/Bar is idempotent and cannot change the partial fill.
+    replay = engine.process_bar(
+        context, account_id=account["account_id"], future_bars=[_bar(1)],
+        order_quantity=80, participation_rate=0.05, slippage_bps=0, fee_rate=0,
+        max_wait_bars=2,
+    )
+    assert replay.order is not None and replay.order["remaining_quantity"] == 30
+    assert replay.execution is None
+    assert repo.get_account(account["account_id"])["positions"][0]["quantity"] == 50
+
+    # Simulate process restart: a new repository/engine instance reads the open
+    # order, remaining quantity, reservation and wait counter from SQLite.
+    recovered_repo = SQLitePaperAccountRepository(database)
+    assert recovered_repo.list_open_orders(account["account_id"])[0]["order_id"] == outcome.order["order_id"]
+    recovered_engine = UnifiedExecutionEngine(BuyRuntime(), NextBarExecutionModel(), recovered_repo)
+    progressed = recovered_engine.advance_pending_orders(
+        account_id=account["account_id"], symbol="123001", completed_bar=_bar(2),
+    )
+    assert len(progressed) == 1
+    assert progressed[0]["execution"].status is FillStatus.FILLED
+    assert progressed[0]["order"]["status"] == "filled"
+    assert progressed[0]["order"]["remaining_quantity"] == 0
+
+    # Re-delivery of the same Bar after reconnect must not advance/fill twice.
+    assert recovered_engine.advance_pending_orders(
+        account_id=account["account_id"], symbol="123001", completed_bar=_bar(2),
+    ) == []
+    state = recovered_repo.get_account(account["account_id"])
+    assert state["frozen_cash"] == pytest.approx(0)
+    assert state["positions"][0]["quantity"] == 80
+    assert recovered_repo.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_pending_order_wait_counter_is_idempotent_and_persisted(tmp_path):
+    database = str(tmp_path / "pending.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("pending", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="pending-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=3,
+    )
+    first = repo.mark_order_bar_processed(order["order_id"], _time(1))
+    duplicate = repo.mark_order_bar_processed(order["order_id"], _time(1))
+    assert first["bars_waited"] == duplicate["bars_waited"] == 1
+    assert duplicate["last_processed_bar_timestamp"] == _time(1).isoformat()
+    with pytest.raises(AccountError, match="不能倒退"):
+        repo.mark_order_bar_processed(order["order_id"], _time(0) + timedelta(seconds=30))
+    recovered = SQLitePaperAccountRepository(database).list_open_orders(account["account_id"])
+    assert recovered[0]["max_wait_bars"] == 3
+    assert recovered[0]["bars_waited"] == 1
+
+
+def test_forced_risk_exit_order_binds_risk_strategy_version(tmp_path) -> None:
+    repo = SQLitePaperAccountRepository(str(tmp_path / "risk-exit.db"))
+    account = repo.create_account("risk-exit", 100000)
+    opening = repo.submit_order(
+        account_id=account["account_id"], run_id="run-risk", snapshot_id="snapshot-1",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="opening-buy", signal_timestamp=_time(0), strategy_version="buy@v1",
+    )
+    repo.record_fill(
+        order_id=opening["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=0, idempotency_key="opening-fill",
+    )
+
+    class ForcedRiskRuntime:
+        def evaluate(self, context):
+            return DecisionResult(
+                SignalType.SELL, "MAX_TRADE_LOSS_EXIT", "hard loss limit",
+                context.run_id, context.snapshot_id, context.symbol, context.timeframe,
+                context.bar_timestamp,
+                {"sell": {"asset_id": "sell-asset", "version": 3},
+                 "risk": {"asset_id": "risk-asset", "version": 2}}, {},
+            )
+
+    engine = UnifiedExecutionEngine(ForcedRiskRuntime(), NextBarExecutionModel(), repo)
+    context = DecisionContext(
+        run_id="run-risk", snapshot_id="snapshot-1", symbol="123001", timeframe="5m",
+        as_of=_time(2), bar_timestamp=_time(2), closed_bar=True,
+        features={"bond_price": 100.0}, position_quantity=10, available_cash=99000,
+    )
+    result = engine.process_bar(
+        context, account_id=account["account_id"], future_bars=[_bar(3)],
+        participation_rate=1, slippage_bps=0, fee_rate=0, max_wait_bars=1,
+    )
+    assert result.order is not None
+    assert result.order["strategy_version"] == "risk-asset@v2"
+    assert result.order["status"] == "filled"
+
+
+def test_execution_rejects_unknown_side_instead_of_treating_it_as_sell() -> None:
+    request = ExecutionRequest(_time(0), "BUY", 10)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="side must be an OrderSide"):
+        NextBarExecutionModel().execute(request, [_bar(1)])
+
+
+def test_execution_rejects_boolean_max_wait_bars() -> None:
+    request = ExecutionRequest(_time(0), OrderSide.BUY, 10, max_wait_bars=True)
+    with pytest.raises(ValueError, match="max_wait_bars invalid"):
+        NextBarExecutionModel().execute(request, [_bar(1)])
+
+
+def test_execution_skips_fill_when_slippage_price_is_outside_observed_bar_range() -> None:
+    request = ExecutionRequest(
+        _time(0), OrderSide.BUY, 10, participation_rate=1,
+        slippage_bps=200, fee_rate=0, max_wait_bars=1,
+    )
+    result = NextBarExecutionModel().execute(request, [_bar(1)])
+    assert result.status is FillStatus.BLOCKED
+    assert result.filled_quantity == 0
+    assert result.reason_code == "NO_EXECUTABLE_LIQUIDITY"
+
+
+def test_execution_rejects_boolean_volume_multiplier_even_when_equal_to_one() -> None:
+    request = ExecutionRequest(
+        _time(0), OrderSide.BUY, 10, participation_rate=1,
+        slippage_bps=0, fee_rate=0, max_wait_bars=1,
+    )
+    malformed = replace(_bar(1), volume_multiplier=True)
+    result = NextBarExecutionModel().execute(request, [malformed])
+    assert result.status is FillStatus.BLOCKED
+    assert result.filled_quantity == 0
+
+
+def test_pending_order_advancement_is_scoped_to_requested_symbol(tmp_path):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "symbol-scope.db"))
+    account = repo.create_account("symbol-scope", 100000)
+    first = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="order-123001", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=3,
+    )
+    second = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123002", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="order-123002", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=3,
+    )
+
+    class UnusedRuntime:
+        def evaluate(self, context):
+            raise AssertionError("pending order advancement must not evaluate a new signal")
+
+    engine = UnifiedExecutionEngine(UnusedRuntime(), NextBarExecutionModel(), repo)
+    outcomes = engine.advance_pending_orders(
+        account_id=account["account_id"], symbol="123001",
+        completed_bar=_bar(1, suspended=True),
+    )
+    assert len(outcomes) == 1
+    assert outcomes[0]["order"]["order_id"] == first["order_id"]
+    assert repo.get_order(first["order_id"])["bars_waited"] == 1
+    assert repo.get_order(second["order_id"])["bars_waited"] == 0
+
+
+def test_recovery_expires_order_when_wait_limit_was_committed_before_restart(tmp_path):
+    database = str(tmp_path / "expire-recovery.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("expire-recovery", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="expire-recovery-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=1,
+    )
+    # Simulate a process crash after persisting the last allowed Bar count but
+    # before it can release the remaining reservation via expire_order().
+    repo.mark_order_bar_processed(order["order_id"], _time(1))
+    recovered = SQLitePaperAccountRepository(database)
+    class UnusedRuntime:
+        def evaluate(self, context):
+            raise AssertionError("recovery must not evaluate a signal")
+    engine = UnifiedExecutionEngine(UnusedRuntime(), NextBarExecutionModel(), recovered)
+    result = engine.advance_pending_orders(
+        account_id=account["account_id"], symbol="123001", completed_bar=_bar(1),
+    )
+    assert len(result) == 1
+    assert result[0]["order"]["status"] == "expired"
+    state = recovered.get_account(account["account_id"])
+    assert state["frozen_cash"] == pytest.approx(0)
+    assert recovered.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_pending_order_does_not_advance_on_unclosed_bar(tmp_path):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "unclosed.db"))
+    account = repo.create_account("unclosed", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="unclosed-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1", max_wait_bars=2,
+    )
+    class UnusedRuntime:
+        def evaluate(self, context):
+            raise AssertionError("pending order advancement must not evaluate a signal")
+    engine = UnifiedExecutionEngine(UnusedRuntime(), NextBarExecutionModel(), repo)
+    with pytest.raises(ValueError, match="completed Bar"):
+        engine.advance_pending_orders(
+            account_id=account["account_id"], symbol="123001",
+            completed_bar=replace(_bar(1), is_closed=False),
+        )
+    assert repo.get_order(order["order_id"])["bars_waited"] == 0
+
+
+def test_realtime_adapter_advances_pending_orders_on_matching_completed_bar(tmp_path):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "adapter.db"))
+    account = repo.create_account("adapter", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="paper-run", snapshot_id="snapshot",
+        symbol="123001", side="BUY", quantity=10, limit_price=100,
+        fee_rate=0, idempotency_key="adapter-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1", participation_rate=1, slippage_bps=0, max_wait_bars=2,
+    )
+
+    class HoldRuntime:
+        def evaluate(self, context):
+            return DecisionResult(
+                SignalType.HOLD, "NO_SIGNAL", "no new signal", context.run_id,
+                context.snapshot_id, context.symbol, context.timeframe,
+                context.bar_timestamp, {}, {},
+            )
+
+    engine = UnifiedExecutionEngine(HoldRuntime(), NextBarExecutionModel(), repo)
+    adapter = RealtimePaperAdapter(engine)
+    context = DecisionContext(
+        run_id="paper-run", snapshot_id="snapshot", symbol="123001", timeframe="5m",
+        as_of=_time(1), bar_timestamp=_time(1), closed_bar=True,
+        features={"bond_price": 100.0}, execution_mode="paper",
+    )
+    result = adapter.process_completed_bar(
+        context, account_id=account["account_id"], completed_bar=_bar(1),
+    )
+    assert len(result.pending_orders) == 1
+    assert result.pending_orders[0]["order"]["order_id"] == order["order_id"]
+    assert result.pending_orders[0]["order"]["status"] == "filled"
+    assert repo.get_order(order["order_id"])["remaining_quantity"] == 0
+
+
+def test_historical_adapter_rejects_mismatched_or_unclosed_bar(tmp_path):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "historical-adapter.db"))
+    class HoldRuntime:
+        def evaluate(self, context):
+            return DecisionResult(
+                SignalType.HOLD, "NO_SIGNAL", "no new signal", context.run_id,
+                context.snapshot_id, context.symbol, context.timeframe,
+                context.bar_timestamp, {}, {},
+            )
+    adapter = HistoricalBacktestAdapter(
+        UnifiedExecutionEngine(HoldRuntime(), NextBarExecutionModel(), repo)
+    )
+    context = DecisionContext(
+        run_id="backtest-run", snapshot_id="snapshot", symbol="123001", timeframe="5m",
+        as_of=_time(1), bar_timestamp=_time(1), closed_bar=True,
+        features={"bond_price": 100.0}, execution_mode="backtest",
+    )
+    with pytest.raises(ValueError, match="matching completed signal Bar"):
+        adapter.process_bar(
+            context, account_id="missing-account", completed_bar=_bar(2),
+        )

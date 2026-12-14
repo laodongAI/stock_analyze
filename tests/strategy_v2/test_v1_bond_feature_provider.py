@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+import sqlite3
+
+from backend.strategy_v2.infrastructure.v1_bond_feature_provider import V1BondFeatureProvider
+
+
+def _database(path, *, tick_time="2026-04-01T10:00:00+08:00", include_event=True):
+    db = sqlite3.connect(path)
+    db.executescript("""
+    CREATE TABLE bond_profile_history(
+      id INTEGER PRIMARY KEY, code TEXT, observed_at TEXT, source TEXT,
+      profile_json TEXT, change_fields_json TEXT, fingerprint TEXT);
+    CREATE TABLE bond_profile_event_history(
+      id INTEGER PRIMARY KEY, code TEXT, event_type TEXT, event_status TEXT,
+      announced_date TEXT, effective_date TEXT, last_trade_date TEXT,
+      redemption_date TEXT, observed_at TEXT, source TEXT, raw_json TEXT);
+    CREATE TABLE market_tick(
+      ts TEXT, code TEXT, name TEXT, price REAL, chg_pct REAL, open REAL, high REAL,
+      low REAL, volume REAL, amount REAL, premium REAL, convert_value REAL,
+      convert_price REAL, stock_code TEXT, stock_price REAL, stock_chg REAL,
+      trading_status TEXT, market_phase TEXT, best_bid REAL, best_ask REAL,
+      PRIMARY KEY(ts,code));
+    """)
+    db.execute("INSERT INTO bond_profile_history VALUES(1,?,?,?,?,?,?)", (
+        "123001", "2026-04-01T09:00:00+08:00", "test",
+        json.dumps({"rating": "AA", "expire_date": "2028-04-01"}),
+        "[]", "profile-hash",
+    ))
+    if include_event:
+        db.execute("INSERT INTO bond_profile_event_history VALUES(1,?,?,?,?,?,?,?,?,?,?)", (
+            "123001", "redemption", "未触发", "2026-03-01", None, None, None,
+            "2026-04-01T09:00:00+08:00", "test", "{}",
+        ))
+    db.execute("INSERT INTO market_tick VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        tick_time, "123001", "测试转债", 100, 1, 99, 101, 98, 1000, 2_000_000,
+        5, 100, 10, "000001", 10, 1, "交易中", "连续竞价", 99.9, 100.1,
+    ))
+    db.commit()
+    db.close()
+
+
+def _indicator_metadata():
+    return {
+        "as_of": "2026-04-01T10:00:00+08:00",
+        "bar_timestamp": "2026-04-01T10:00:00+08:00",
+        "validity": "valid", "warmup_complete": True, "fresh": True,
+        "source": "v1_sqlite_read_only", "source_revision": "bars-v1",
+        "price_basis": "raw", "feature_units": {"macd_hist": "price"},
+        "feature_validity": {"macd_hist": True},
+    }
+
+
+def test_bond_provider_builds_asof_features_and_explicit_quality(tmp_path):
+    path = tmp_path / "store.db"
+    _database(path)
+    provider = V1BondFeatureProvider(str(path))
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = provider.build(code="123001", as_of=as_of, bar_timestamp=as_of,
+        timeframe="5m", indicator_features={"macd_hist": 0.2},
+        indicator_metadata=_indicator_metadata())
+    assert features["bond_rating"] == "AA"
+    assert features["is_redeem_risk"] is False
+    assert features["is_suspended"] is False
+    assert features["bond_amount"] == 2_000_000
+    assert features["remaining_years"] > 1
+    assert features["__meta__"]["validity"] == "valid"
+    assert features["__meta__"]["fresh"] is True
+    assert all(features["__meta__"]["feature_validity"][key] for key in (
+        "bond_rating", "remaining_years", "is_redeem_risk", "is_suspended", "bond_amount",
+    ))
+
+
+def test_bond_provider_blocks_stale_tick_and_missing_event_evidence(tmp_path):
+    path = tmp_path / "store.db"
+    _database(path, tick_time="2026-04-01T09:00:00+08:00", include_event=False)
+    provider = V1BondFeatureProvider(str(path))
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    features = provider.build(code="123001", as_of=as_of, bar_timestamp=as_of,
+        timeframe="5m", indicator_features={"macd_hist": 0.2},
+        indicator_metadata=_indicator_metadata())
+    assert features["__meta__"]["fresh"] is False
+    assert features["is_redeem_risk"] is None
+    assert features["__meta__"]["feature_validity"]["is_redeem_risk"] is False
+    assert features["__meta__"]["validity"] == "degraded"

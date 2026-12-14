@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/strategy-v2.0"]
   pull_request:
-    branches: [main]
+    branches: [main, "feat/strategy-v2.0"]
   workflow_dispatch:
 
 concurrency:
@@ -31,16 +31,30 @@ jobs:
       - name: Install dependencies
         shell: bash
         run: |
-          python -m pip install --upgrade pip
+          set -o pipefail
+          python -m pip install --upgrade pip 2>&1 | tee backend-install.log
           # The project lock references an AkShare release no longer published
           # on the configured index. Keep requirements.txt unchanged in CI.
           grep -Eiv '^\s*(akshare|pywin32|pywinauto|pyautogui)\s*==' requirements.txt > .ci-requirements.txt
-          python -m pip install -r .ci-requirements.txt
-          python -m pip install "akshare>=1.16.72,<2" httpx2
+          python -m pip install -r .ci-requirements.txt 2>&1 | tee -a backend-install.log
+          python -m pip install "akshare>=1.16.72,<2" httpx2 2>&1 | tee -a backend-install.log
       - name: Run tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python -m pytest -q -p no:cacheprovider
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -q -p no:cacheprovider 2>&1 | tee backend-test.log
+      - name: Upload backend diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-diagnostics
+          path: |
+            backend-install.log
+            backend-test.log
+          if-no-files-found: warn
+          retention-days: 14
 
   frontend:
     name: Frontend typecheck and build (Ubuntu)
@@ -63,6 +77,22 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm install --frozen-lockfile 2>&1 | tee frontend-install.log
       - name: Typecheck and build
-        run: pnpm run build
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm run build 2>&1 | tee frontend-build.log
+      - name: Upload frontend diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-diagnostics
+          path: |
+            frontend/frontend-install.log
+            frontend/frontend-build.log
+          if-no-files-found: warn
+          retention-days: 14

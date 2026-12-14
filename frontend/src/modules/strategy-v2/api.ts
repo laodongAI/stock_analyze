@@ -1,0 +1,450 @@
+import { apiGet, apiPost } from "@/api/http";
+import type { StrategyNodeSummary } from "./types";
+
+interface NodeDto {
+  node_id: string;
+  version: number;
+  title: string;
+  category: string;
+  description: string;
+  output_type: StrategyNodeSummary["outputType"];
+  required_timeframes: string[];
+  warmup_bars: number;
+  parameter_schema: StrategyNodeSummary["parameterSchema"];
+  input_units: Record<string, string>;
+  output_unit: string;
+  quality_requirements: string[];
+  formula: string;
+  tags: string[];
+  status: "draft" | "published" | "deprecated";
+  test_status: "not_run" | "passed" | "failed";
+}
+interface NodeListResponse { ok: boolean; nodes: NodeDto[] }
+
+export async function fetchStrategyNodes(filters: {
+  category?: string; q?: string; timeframe?: string; outputType?: string; status?: string;
+} = {}): Promise<StrategyNodeSummary[]> {
+  const params = new URLSearchParams();
+  if (filters.category) params.set("category", filters.category);
+  if (filters.q) params.set("q", filters.q);
+  if (filters.timeframe) params.set("timeframe", filters.timeframe);
+  if (filters.outputType) params.set("output_type", filters.outputType);
+  if (filters.status) params.set("status", filters.status);
+  const query = params.size ? `?${params.toString()}` : "";
+  const response = await apiGet<NodeListResponse>(`/api/v2/strategy/nodes${query}`);
+  if (!response.ok) throw new Error("策略节点目录加载失败");
+  return response.nodes.map((node) => ({
+    nodeId: node.node_id,
+    version: node.version,
+    title: node.title,
+    category: node.category,
+    description: node.description,
+    outputType: node.output_type,
+    requiredTimeframes: node.required_timeframes,
+    warmupBars: node.warmup_bars,
+    parameterSchema: node.parameter_schema,
+    inputUnits: node.input_units,
+    outputUnit: node.output_unit,
+    qualityRequirements: node.quality_requirements,
+    formula: node.formula,
+    tags: node.tags,
+    status: node.status,
+    testStatus: node.test_status,
+  }));
+}
+
+import type { StrategyExpression, StrategyKind } from "./types";
+
+export interface StrategyAssetSummary {
+  asset_id: string;
+  name: string;
+  strategy_type: StrategyKind;
+  description: string;
+  status: string;
+  latest_version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StrategyVersionRecord {
+  asset_id: string;
+  version: number;
+  parent_version: number | null;
+  expression: StrategyExpression;
+  metadata: Record<string, unknown>;
+  dependencies: Record<string, unknown>;
+  content_hash: string;
+  created_at: string;
+}
+
+export interface ExpressionValidation {
+  valid: boolean;
+  output_type: string | null;
+  issues: Array<{ code: string; message: string; path: string }>;
+  node_dependencies: Array<{ node_id: string; version: number }>;
+  feature_dependencies: string[];
+  required_timeframes: string[];
+  warmup_bars: number;
+}
+
+export async function validateStrategyExpression(expression: StrategyExpression): Promise<ExpressionValidation> {
+  const response = await apiPost<{ ok: boolean; validation: ExpressionValidation }>(
+    "/api/v2/strategy/expressions/validate", { expression },
+  );
+  if (!response.ok) throw new Error("策略表达式校验失败");
+  return response.validation;
+}
+
+export async function fetchStrategyAssets(strategyType?: StrategyKind): Promise<StrategyAssetSummary[]> {
+  const query = strategyType ? `?strategy_type=${encodeURIComponent(strategyType)}` : "";
+  const response = await apiGet<{ ok: boolean; assets: StrategyAssetSummary[] }>(
+    `/api/v2/strategy/assets${query}`,
+  );
+  if (!response.ok) throw new Error("策略资产加载失败");
+  return response.assets;
+}
+
+export async function createStrategyAsset(input: {
+  name: string;
+  strategy_type: StrategyKind;
+  description?: string;
+  expression: StrategyExpression;
+  metadata?: Record<string, unknown>;
+}): Promise<{ asset: StrategyAssetSummary; version: StrategyVersionRecord }> {
+  const response = await apiPost<{
+    ok: boolean; asset: StrategyAssetSummary; version: StrategyVersionRecord;
+  }>("/api/v2/strategy/assets", input);
+  if (!response.ok) throw new Error("策略资产创建失败");
+  return response;
+}
+
+export async function createStrategyVersion(assetId: string, input: {
+  expression: StrategyExpression;
+  metadata?: Record<string, unknown>;
+}): Promise<StrategyVersionRecord> {
+  const response = await apiPost<{ ok: boolean; version: StrategyVersionRecord }>(
+    `/api/v2/strategy/assets/${encodeURIComponent(assetId)}/versions`, input,
+  );
+  if (!response.ok) throw new Error("策略版本创建失败");
+  return response.version;
+}
+
+export async function fetchStrategyVersions(assetId: string): Promise<StrategyVersionRecord[]> {
+  const response = await apiGet<{ ok: boolean; versions: StrategyVersionRecord[] }>(
+    `/api/v2/strategy/assets/${encodeURIComponent(assetId)}/versions`,
+  );
+  if (!response.ok) throw new Error("策略版本历史加载失败");
+  return response.versions;
+}
+
+export interface StrategyFeatureSummary {
+  key: string;
+  valueType: "boolean" | "number" | "integer" | "string" | "array" | "object";
+}
+
+export async function fetchStrategyFeatures(): Promise<StrategyFeatureSummary[]> {
+  const response = await apiGet<{ ok: boolean; features: StrategyFeatureSummary[] }>(
+    "/api/v2/strategy/features",
+  );
+  if (!response.ok) throw new Error("策略特征目录加载失败");
+  return response.features;
+}
+
+export interface StrategySuiteRecord {
+  suite_id: string;
+  name?: string;
+  version?: number;
+  parent_version?: number | null;
+  bindings?: Record<StrategyKind, { asset_id: string; version: number; content_hash: string }>;
+  dependencies?: Record<string, unknown>;
+  content_hash?: string;
+  latest_version?: number;
+  status?: string;
+}
+
+export interface SuiteRiskReport {
+  report_id: string;
+  report_hash: string;
+  status: "passed" | "blocked";
+  blockers: string[];
+  warnings: string[];
+  checks: Array<{ code: string; passed: boolean; detail: string; severity: string }>;
+}
+
+export async function fetchStrategySuites(): Promise<StrategySuiteRecord[]> {
+  const response = await apiGet<{ ok: boolean; suites: StrategySuiteRecord[] }>("/api/v2/strategy/suites");
+  if (!response.ok) throw new Error("策略套装列表加载失败");
+  return response.suites;
+}
+
+export async function createStrategySuite(input: {
+  name: string;
+  bindings: Record<StrategyKind, { asset_id: string; version: number; content_hash: string }>;
+}): Promise<StrategySuiteRecord> {
+  const response = await apiPost<{ ok: boolean; suite: StrategySuiteRecord }>("/api/v2/strategy/suites", input);
+  if (!response.ok) throw new Error("策略套装创建失败");
+  return response.suite;
+}
+
+export async function reviewStrategySuite(
+  suiteId: string, version: number, backtestReportId?: string,
+): Promise<SuiteRiskReport> {
+  const response = await apiPost<{ ok: boolean; report: SuiteRiskReport }>(
+    `/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/versions/${version}/risk-review`,
+    backtestReportId ? { backtest_report_id: backtestReportId } : {},
+  );
+  if (!response.ok) throw new Error("策略套装风险预审失败");
+  return response.report;
+}
+
+export interface SuiteApprovalRecord {
+  approval_id: string;
+  suite_id: string;
+  suite_version: number;
+  report_id: string;
+  report_hash: string;
+  actor: string;
+  status: "approved";
+  created_at: string;
+}
+
+export interface SuiteSnapshotRecord {
+  snapshot_id: string;
+  snapshot_hash: string;
+  suite_id: string;
+  suite_version: number;
+  suite_hash: string;
+  approval_id: string;
+  created_at: string;
+}
+
+export async function approveStrategySuite(
+  suiteId: string, version: number, reportId: string, actor: string,
+): Promise<SuiteApprovalRecord> {
+  const response = await apiPost<{ ok: boolean; approval: SuiteApprovalRecord }>(
+    `/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/versions/${version}/approve`,
+    { report_id: reportId, actor },
+  );
+  if (!response.ok) throw new Error("策略套装审批失败");
+  return response.approval;
+}
+
+export async function createStrategySuiteSnapshot(
+  suiteId: string, version: number, approvalId: string,
+): Promise<SuiteSnapshotRecord> {
+  const response = await apiPost<{ ok: boolean; snapshot: SuiteSnapshotRecord }>(
+    `/api/v2/strategy/suites/${encodeURIComponent(suiteId)}/versions/${version}/snapshots`,
+    { approval_id: approvalId },
+  );
+  if (!response.ok) throw new Error("策略套装快照创建失败");
+  return response.snapshot;
+}
+
+export interface StrategyVersionChange {
+  path: string;
+  change: "added" | "removed" | "changed";
+  before: unknown;
+  after: unknown;
+}
+
+export interface StrategyVersionDiff {
+  asset_id: string;
+  from_version: number;
+  to_version: number;
+  from_hash: string;
+  to_hash: string;
+  changes: StrategyVersionChange[];
+  metadata_changes: StrategyVersionChange[];
+  dependencies: {
+    added: Record<string, unknown[]>;
+    removed: Record<string, unknown[]>;
+  };
+}
+
+export interface StrategyDependencyGraph {
+  asset_id: string;
+  version: number;
+  content_hash: string;
+  nodes: Array<{ id: string; kind: string; label: string }>;
+  edges: Array<{ from: string; to: string; relation: string }>;
+}
+
+export async function fetchStrategyVersionDiff(
+  assetId: string, version: number, compareTo: number,
+): Promise<StrategyVersionDiff> {
+  return apiGet<StrategyVersionDiff>(
+    `/api/v2/strategy/assets/${encodeURIComponent(assetId)}/versions/${version}/diff?compare_to=${compareTo}`,
+  );
+}
+
+export async function fetchStrategyDependencyGraph(
+  assetId: string, version: number,
+): Promise<StrategyDependencyGraph> {
+  return apiGet<StrategyDependencyGraph>(
+    `/api/v2/strategy/assets/${encodeURIComponent(assetId)}/dependency-graph?version=${version}`,
+  );
+}
+
+export interface BacktestDataPreflight {
+  ready: boolean;
+  database: string;
+  code: string;
+  timeframe: string;
+  start: string;
+  end: string;
+  tables: Record<string, {
+    exists: boolean;
+    missing_columns: string[];
+    rows_in_window: number;
+    unique_stock_codes?: string[];
+    missing_observations?: number;
+  }>;
+  blockers: Array<{ code: string; message: string }>;
+  policy: {
+    read_only: boolean;
+    no_current_state_backfill: boolean;
+    note: string;
+  };
+}
+
+export async function fetchBacktestDataPreflight(input: {
+  code: string;
+  timeframe: string;
+  start: string;
+  end: string;
+}): Promise<BacktestDataPreflight> {
+  const params = new URLSearchParams({
+    code: input.code,
+    timeframe: input.timeframe,
+    start: input.start,
+    end: input.end,
+  });
+  const response = await apiGet<{ ok: boolean; preflight: BacktestDataPreflight }>(
+    `/api/v2/strategy/backtests/data-preflight?${params.toString()}`,
+  );
+  if (!response.ok) throw new Error("V1 历史数据预检失败");
+  return response.preflight;
+}
+
+
+export interface BacktestRunRecord {
+  run_id: string;
+  snapshot_id: string;
+  suite_hash: string;
+  status: "created" | "running" | "completed" | "blocked" | "failed";
+  account_id?: string | null;
+  report_id?: string | null;
+  request?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error_code?: string | null;
+  error_message?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface BacktestRunStartResponse {
+  status: "passed" | "blocked" | "failed";
+  run: BacktestRunRecord;
+  report?: {
+    report_id: string;
+    report_hash: string;
+    status: string;
+    sample_count: number;
+    metrics: Record<string, number | boolean>;
+    blockers: string[];
+    decisions?: BacktestRunStartResponse["decisions"];
+    fills?: Array<{
+      fill_id: string; order_id: string; timestamp: string; symbol: string;
+      side: "BUY" | "SELL"; quantity: number; price: number; fee: number;
+    }>;
+    equity_curve?: Array<{ timestamp: string; equity: number; drawdown_pct: number }>;
+  };
+  account?: {
+    account_id: string;
+    cash: number;
+    frozen_cash: number;
+    positions: Array<Record<string, unknown>>;
+  };
+  decisions?: Array<{
+    symbol: string;
+    bar_timestamp: string;
+    signal: string;
+    reason_code: string;
+    order_id: string | null;
+    fill_count: number;
+  }>;
+  preflight?: BacktestDataPreflight;
+  provenance?: Record<string, unknown>;
+}
+
+export async function startStrategyBacktest(input: {
+  snapshot_id?: string;
+  suite_id?: string;
+  suite_version?: number;
+  code: string;
+  timeframe: string;
+  start: string;
+  end: string;
+  account_name: string;
+  starting_cash: number;
+  window_type: "in_sample" | "out_of_sample";
+  out_of_sample_start?: string;
+  participation_rate?: number;
+  slippage_bps?: number;
+  fee_rate?: number;
+}): Promise<BacktestRunStartResponse> {
+  const response = await apiPost<{ ok: boolean } & BacktestRunStartResponse>(
+    "/api/v2/strategy/backtests/runs", input,
+  );
+  if (!response.ok) throw new Error("服务端回测启动失败");
+  return response;
+}
+
+export interface BacktestReportRecord {
+  report_id: string;
+  report_hash: string;
+  run_id: string;
+  snapshot_id: string;
+  suite_hash: string;
+  status: string;
+  sample_count: number;
+  metrics: Record<string, number | boolean>;
+  blockers: string[];
+  decisions: BacktestRunStartResponse["decisions"];
+  fills: NonNullable<BacktestRunStartResponse["report"]>["fills"];
+  equity_curve: NonNullable<BacktestRunStartResponse["report"]>["equity_curve"];
+  data_provenance: Record<string, unknown>;
+}
+
+export async function fetchStrategyBacktestRun(runId: string): Promise<BacktestRunRecord> {
+  const response = await apiGet<{ ok: boolean; run: BacktestRunRecord }>(
+    `/api/v2/strategy/backtests/runs/${encodeURIComponent(runId)}`,
+  );
+  if (!response.ok) throw new Error("回测运行实例读取失败");
+  return response.run;
+}
+
+export async function fetchStrategyBacktestReport(reportId: string): Promise<BacktestReportRecord> {
+  const response = await apiGet<{ ok: boolean; report: BacktestReportRecord }>(
+    `/api/v2/strategy/backtests/reports/${encodeURIComponent(reportId)}`,
+  );
+  if (!response.ok) throw new Error("回测报告读取失败");
+  return response.report;
+}
+
+export async function fetchStrategyBacktestRunEvents(runId: string): Promise<Array<Record<string, unknown>>> {
+  const response = await apiGet<{ ok: boolean; events: Array<Record<string, unknown>> }>(
+    `/api/v2/strategy/backtests/runs/${encodeURIComponent(runId)}/events`,
+  );
+  if (!response.ok) throw new Error("回测事件读取失败");
+  return response.events;
+}
+
+export async function fetchStrategyBacktestRuns(snapshotId: string): Promise<BacktestRunRecord[]> {
+  const response = await apiGet<{ ok: boolean; runs: BacktestRunRecord[] }>(
+    `/api/v2/strategy/backtests/runs?snapshot_id=${encodeURIComponent(snapshotId)}`,
+  );
+  if (!response.ok) throw new Error("回测运行历史加载失败");
+  return response.runs;
+}

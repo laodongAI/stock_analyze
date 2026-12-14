@@ -1,0 +1,219 @@
+"""Shared signal-to-paper-fill orchestration for backtests and live paper runs."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Sequence
+
+from backend.strategy_v2.application.decision_runtime import (
+    DecisionContext, DecisionResult, SignalType, StrategyRuntime,
+)
+from backend.strategy_v2.application.execution_model import (
+    ExecutionBar, ExecutionRequest, ExecutionResult, FillStatus, NextBarExecutionModel, OrderSide,
+)
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+
+
+@dataclass(frozen=True, slots=True)
+class EngineResult:
+    decision: DecisionResult
+    execution: ExecutionResult | None
+    order: dict | None
+    fills: tuple[dict, ...]
+    pending_orders: tuple[dict, ...] = ()
+
+
+class UnifiedExecutionEngine:
+    """The same signal and per-Bar order progression is shared by backtest and paper adapters."""
+
+    def __init__(self, runtime: StrategyRuntime, execution_model: NextBarExecutionModel,
+                 accounts: SQLitePaperAccountRepository) -> None:
+        self.runtime = runtime
+        self.execution_model = execution_model
+        self.accounts = accounts
+
+    @staticmethod
+    def _execution_request(order: dict) -> ExecutionRequest:
+        return ExecutionRequest(
+            signal_timestamp=datetime.fromisoformat(order["signal_timestamp"]),
+            side=OrderSide(order["side"]),
+            quantity=int(order["remaining_quantity"]),
+            participation_rate=float(order["participation_rate"]),
+            slippage_bps=float(order["slippage_bps"]),
+            fee_rate=float(order["fee_rate"]),
+            max_wait_bars=1,
+        )
+
+    def _process_order_bar(self, order: dict, bar: ExecutionBar) -> dict:
+        if bar.is_closed is not True:
+            raise ValueError("pending orders can only advance on a completed Bar")
+        signal_time = datetime.fromisoformat(order["signal_timestamp"])
+        if bar.timestamp <= signal_time:
+            raise ValueError("pending order can only advance on a Bar after its signal")
+        if int(order["bars_waited"]) >= int(order["max_wait_bars"]):
+            expired = self.accounts.expire_order(
+                order["order_id"],
+                idempotency_key=f'{order["idempotency_key"]}|expire-after-{order["bars_waited"]}',
+            )
+            return {"order": expired, "execution": None, "fills": ()}
+        last_processed = order.get("last_processed_bar_timestamp")
+        if last_processed is not None and bar.timestamp <= datetime.fromisoformat(last_processed):
+            return {"order": self.accounts.get_order(order["order_id"]), "execution": None, "fills": ()}
+
+        # A crash may happen after the fill transaction commits but before the
+        # wait-counter transaction. Complete progression without replaying a fill
+        # with a different remaining quantity on the same Bar.
+        prior_bar_fills = [
+            fill for fill in self.accounts.list_fills(order["order_id"])
+            if fill["timestamp"] == bar.timestamp.isoformat()
+        ]
+        if prior_bar_fills:
+            progressed = self.accounts.mark_order_bar_processed(order["order_id"], bar.timestamp)
+            if progressed["status"] in {"open", "partial"} and progressed["bars_waited"] >= progressed["max_wait_bars"]:
+                progressed = self.accounts.expire_order(
+                    order["order_id"],
+                    idempotency_key=f'{order["idempotency_key"]}|expire-after-{progressed["bars_waited"]}',
+                )
+            return {"order": progressed, "execution": None, "fills": tuple(prior_bar_fills)}
+
+        execution = self.execution_model.execute(self._execution_request(order), [bar])
+        recorded = []
+        for fill in execution.fills:
+            recorded.append(self.accounts.record_fill(
+                order_id=order["order_id"], timestamp=fill.timestamp, quantity=fill.quantity,
+                price=fill.price, fee=fill.fee,
+                idempotency_key=f'{order["idempotency_key"]}|fill|{fill.timestamp.isoformat()}',
+            ))
+        progressed = self.accounts.mark_order_bar_processed(order["order_id"], bar.timestamp)
+        if progressed["status"] in {"open", "partial"} and progressed["bars_waited"] >= progressed["max_wait_bars"]:
+            progressed = self.accounts.expire_order(
+                order["order_id"],
+                idempotency_key=f'{order["idempotency_key"]}|expire-after-{progressed["bars_waited"]}',
+            )
+        else:
+            progressed = self.accounts.get_order(order["order_id"])
+        return {"order": progressed, "execution": execution, "fills": tuple(recorded)}
+
+    def advance_pending_orders(self, *, account_id: str, symbol: str, completed_bar: ExecutionBar,
+                               run_id: str | None = None) -> list[dict]:
+        """Advance persisted orders by one completed Bar, scoped to its symbol.
+
+        The wait counter and last processed timestamp live in SQLite, so a new
+        engine instance can recover open orders after process restart.
+        """
+        if completed_bar.is_closed is not True:
+            raise ValueError("pending orders can only advance on a completed Bar")
+        outcomes = []
+        for order in self.accounts.list_open_orders(account_id, run_id=run_id, symbol=symbol):
+            signal_time = datetime.fromisoformat(order["signal_timestamp"])
+            if completed_bar.timestamp <= signal_time:
+                continue
+            if int(order["bars_waited"]) >= int(order["max_wait_bars"]):
+                outcomes.append(self._process_order_bar(order, completed_bar))
+                continue
+            last = order.get("last_processed_bar_timestamp")
+            if last is not None and completed_bar.timestamp <= datetime.fromisoformat(last):
+                continue
+            outcomes.append(self._process_order_bar(order, completed_bar))
+        return outcomes
+
+    def process_bar(self, context: DecisionContext, *, account_id: str,
+                    future_bars: Sequence[ExecutionBar], order_quantity: int | None = None,
+                    participation_rate: float = 0.05, slippage_bps: float = 5.0,
+                    fee_rate: float = 0.0005, max_wait_bars: int = 3) -> EngineResult:
+        decision = self.runtime.evaluate(context)
+        if decision.signal not in {SignalType.BUY, SignalType.SELL, SignalType.REDUCE}:
+            return EngineResult(decision, None, None, ())
+        side = OrderSide.BUY if decision.signal is SignalType.BUY else OrderSide.SELL
+        quantity = order_quantity if side is OrderSide.BUY else context.position_quantity
+        if quantity is None or quantity <= 0:
+            return EngineResult(decision, None, None, ())
+        if not isinstance(max_wait_bars, int) or isinstance(max_wait_bars, bool) or max_wait_bars < 1:
+            raise ValueError("max_wait_bars must be a positive integer")
+        mark = context.features.get("bond_price")
+        if not isinstance(mark, (int, float)) or isinstance(mark, bool) or mark <= 0:
+            return EngineResult(decision, None, None, ())
+        # Reserve against the signal-time mark only; never size an order using
+        # prices from future Bars that have not happened at signal time.
+        slip = slippage_bps / 10000.0
+        reserve_price = float(mark) * (1.0 + slip) if side is OrderSide.BUY else 0.01
+        buy_binding = decision.strategy_bindings.get("buy", {})
+        sell_binding = decision.strategy_bindings.get("sell", {})
+        risk_binding = decision.strategy_bindings.get("risk", {})
+        strategy_binding = (
+            risk_binding if decision.reason_code == "MAX_TRADE_LOSS_EXIT"
+            else buy_binding if side is OrderSide.BUY else sell_binding
+        )
+        strategy_version = f'{strategy_binding.get("asset_id", "unknown")}@v{strategy_binding.get("version", 0)}'
+        idempotency = "|".join((
+            context.run_id, context.symbol, context.timeframe,
+            context.bar_timestamp.isoformat(), strategy_version, decision.signal.value,
+        ))
+        order = self.accounts.submit_order(
+            account_id=account_id, run_id=context.run_id, snapshot_id=context.snapshot_id,
+            symbol=context.symbol, side=side.value, quantity=quantity,
+            limit_price=reserve_price, fee_rate=fee_rate, idempotency_key=idempotency,
+            signal_timestamp=context.bar_timestamp, strategy_version=strategy_version,
+            participation_rate=participation_rate, slippage_bps=slippage_bps,
+            max_wait_bars=max_wait_bars,
+        )
+        fills = []
+        execution = None
+        # Process only the first subsequent completed Bar. Partial/unfilled
+        # quantity remains open and can be advanced by later completed Bars.
+        first_bar = next((
+            bar for bar in future_bars
+            if bar.timestamp > context.bar_timestamp and bar.is_closed
+        ), None)
+        if first_bar is not None:
+            outcome = self._process_order_bar(order, first_bar)
+            order = outcome["order"]
+            execution = outcome["execution"]
+            fills.extend(outcome["fills"])
+        else:
+            order = self.accounts.get_order(order["order_id"])
+        return EngineResult(decision, execution, order, tuple(fills))
+
+
+class HistoricalBacktestAdapter:
+    def __init__(self, engine: UnifiedExecutionEngine) -> None:
+        self.engine = engine
+
+    def process_bar(self, context: DecisionContext, *, account_id: str,
+                    completed_bar: ExecutionBar, **kwargs) -> EngineResult:
+        if context.execution_mode != "backtest":
+            raise ValueError("HistoricalBacktestAdapter requires backtest-mode context")
+        if not context.closed_bar or completed_bar.timestamp != context.bar_timestamp:
+            raise ValueError("adapter requires the matching completed signal Bar")
+        pending = self.engine.advance_pending_orders(
+            account_id=account_id, symbol=context.symbol,
+            completed_bar=completed_bar, run_id=context.run_id,
+        )
+        result = self.engine.process_bar(
+            context, account_id=account_id, future_bars=(), **kwargs,
+        )
+        return EngineResult(
+            result.decision, result.execution, result.order, result.fills, tuple(pending),
+        )
+
+
+class RealtimePaperAdapter:
+    def __init__(self, engine: UnifiedExecutionEngine) -> None:
+        self.engine = engine
+
+    def process_completed_bar(self, context: DecisionContext, *, account_id: str,
+                              completed_bar: ExecutionBar, **kwargs) -> EngineResult:
+        if context.execution_mode != "paper":
+            raise ValueError("RealtimePaperAdapter only accepts paper-mode context")
+        if not context.closed_bar or completed_bar.timestamp != context.bar_timestamp:
+            raise ValueError("adapter requires the matching completed signal Bar")
+        pending = self.engine.advance_pending_orders(
+            account_id=account_id, symbol=context.symbol,
+            completed_bar=completed_bar, run_id=context.run_id,
+        )
+        result = self.engine.process_bar(
+            context, account_id=account_id, future_bars=(), **kwargs,
+        )
+        return EngineResult(
+            result.decision, result.execution, result.order, result.fills, tuple(pending),
+        )
