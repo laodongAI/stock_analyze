@@ -20,7 +20,7 @@ class FakeStockBars:
 
     def load_minute_page(self, asset, code, period, before=None, limit=501, inclusive=False):
         self.calls.append(("minute", asset, code, period, before, limit, inclusive))
-        dates = pd.date_range("2026-12-01 09:30", periods=limit, freq="5min")
+        dates = pd.date_range("2026-12-01 09:30", periods=1000, freq="5min")
         frame = pd.DataFrame({
             "datetime": dates, "date": dates.normalize(),
             "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5,
@@ -50,7 +50,7 @@ def test_daily_history_page_is_bounded_and_reports_has_more():
 
 def test_minute_cursor_is_exclusive_and_period_is_not_fetched_from_network():
     repository = FakeStockBars()
-    cursor = pd.Timestamp("2026-12-01 10:00:00")
+    cursor = pd.Timestamp("2026-12-01 15:00:00")
     rows, has_more = _service(repository).fetch_page(
         "600001", "5", before=cursor, limit=10,
     )
