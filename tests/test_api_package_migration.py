@@ -22,3 +22,10 @@ def test_legacy_auth_import_reexports_the_canonical_auth_adapter():
     assert compatibility.current_token is canonical.current_token
     assert compatibility.set_auth_cookie is canonical.set_auth_cookie
     assert compatibility._auth_token == canonical._auth_token
+
+
+
+def test_strategy_v2_legacy_router_import_reexports_canonical_api_router():
+    canonical = import_module("api.v1.routers.strategy_v2")
+    compatibility = import_module("backend.strategy_v2.api.router")
+    assert compatibility.bp is canonical.bp
