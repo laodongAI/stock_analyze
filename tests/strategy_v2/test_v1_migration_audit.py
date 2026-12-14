@@ -61,6 +61,11 @@ def test_audit_enumerates_all_source_families_and_separates_v2_tables(isolated_l
     assert sources["strategy_lab"]["event_count"] > 0
     assert all(item["source_digest"] and item["builder_id"] for item in sources["strategy_lab"]["records"])
     assert sources["history_and_references"]["table_counts"]["selection_snapshot"] == 1
+    assert sources["history_and_references"]["table_schema"]["selection_snapshot"]["present"] is True
+    assert sources["history_and_references"]["table_schema"]["selection_snapshot"]["columns"] == [
+        "snapshot_date", "profile", "capture_phase"
+    ]
+    assert sources["history_and_references"]["record_digests"]["selection_snapshot"] == []
     assert sources["v2_selection_tables_not_v1_sources"]["strategy_combo_selection_run"] == 0
     assert result["v2_target_inventory"]["by_kind"]["buy"] == 1
     assert result["acceptance"]["all_v1_sources_migrated"] is False
