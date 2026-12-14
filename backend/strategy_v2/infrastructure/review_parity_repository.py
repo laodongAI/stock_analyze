@@ -29,7 +29,13 @@ class ReviewParityRepository:
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        return connect_sqlite(self.database_path, timeout=10, isolation_level=None, busy_timeout_ms=10000, foreign_keys=True)
+        return connect_sqlite(
+            self.database_path,
+            timeout=10,
+            isolation_level=None,
+            busy_timeout_ms=10000,
+            foreign_keys=True,
+        )
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
