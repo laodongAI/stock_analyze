@@ -95,6 +95,8 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
     assert report.strategy_version_refs["buy"]["version"] == 2
     assert "V1 indicator booleans are not derived" in report.metadata_json
     assert '"monitor_pool_transition_count":1' in report.metadata_json
+    assert '"mfe_mae_available":true' in report.metadata_json
+    assert '"mfe_mae_covered_trade_count":1' in report.metadata_json
     assert all(item.attributed is False for item in report.findings)
 
 
