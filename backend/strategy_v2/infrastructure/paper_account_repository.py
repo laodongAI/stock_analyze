@@ -501,7 +501,11 @@ class SQLitePaperAccountRepository:
         with closing(self._connect()) as db:
             rows = db.execute(query, params).fetchall()
         return [
-            {**dict(row), "payload": json.loads(row["payload_json"])}
+            {
+                **dict(row),
+                "occurred_at": row["created_at"],
+                "payload": json.loads(row["payload_json"]),
+            }
             for row in rows
         ]
 
