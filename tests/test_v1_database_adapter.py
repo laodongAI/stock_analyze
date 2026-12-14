@@ -231,3 +231,78 @@ def test_v1_database_reopens_a_closed_thread_local_connection(tmp_path, monkeypa
     assert reopened is not first
     assert reopened.execute("SELECT COUNT(*) FROM universe").fetchone()[0] == 0
     reopened.close()
+
+
+
+def test_v1_additive_migration_rolls_back_and_recovers_on_next_bootstrap(
+    tmp_path, monkeypatch,
+):
+    local = threading.local()
+    monkeypatch.setattr(v1_database, "_local", local)
+    database = str(tmp_path / "additive-recovery.db")
+    with sqlite3.connect(database) as legacy:
+        legacy.executescript("""
+            CREATE TABLE market_tick(ts TEXT NOT NULL,code TEXT NOT NULL,
+                PRIMARY KEY(ts,code));
+            CREATE TABLE minute_bar(asset TEXT,code TEXT,period TEXT,dt TEXT,
+                open REAL,high REAL,low REAL,close REAL,volume REAL,
+                PRIMARY KEY(asset,code,period,dt));
+            CREATE TABLE backtest_universe_pool_snapshot(
+                pool_id TEXT NOT NULL,snapshot_date TEXT NOT NULL,
+                captured_at TEXT NOT NULL,codes_json TEXT NOT NULL,source TEXT NOT NULL,
+                PRIMARY KEY(pool_id,snapshot_date));
+        """)
+
+    original = v1_database._apply_additive_migrations
+
+    def fail_after_first_alter(connection):
+        connection.execute(
+            "ALTER TABLE market_tick ADD COLUMN trading_status TEXT"
+        )
+        raise RuntimeError("injected additive migration interruption")
+
+    monkeypatch.setattr(v1_database, "_apply_additive_migrations", fail_after_first_alter)
+    try:
+        v1_database.get_connection(database)
+    except RuntimeError as exc:
+        assert "injected additive migration interruption" in str(exc)
+    else:
+        raise AssertionError("injected migration interruption must propagate")
+
+    with sqlite3.connect(database) as legacy:
+        tick_columns = {
+            row[1] for row in legacy.execute("PRAGMA table_info(market_tick)")
+        }
+        minute_columns = {
+            row[1] for row in legacy.execute("PRAGMA table_info(minute_bar)")
+        }
+        snapshot_columns = {
+            row[1] for row in legacy.execute(
+                "PRAGMA table_info(backtest_universe_pool_snapshot)"
+            )
+        }
+    assert "trading_status" not in tick_columns
+    assert "volume_source" not in minute_columns
+    assert "filters_json" not in snapshot_columns
+    assert not hasattr(local, "conn")
+
+    monkeypatch.setattr(v1_database, "_apply_additive_migrations", original)
+    recovered = v1_database.get_connection(database)
+    try:
+        assert {
+            "trading_status", "market_phase", "best_bid", "best_ask",
+        } <= {
+            row[1] for row in recovered.execute("PRAGMA table_info(market_tick)")
+        }
+        assert {
+            "volume_source", "volume_unit", "volume_mode", "volume_period",
+        } <= {
+            row[1] for row in recovered.execute("PRAGMA table_info(minute_bar)")
+        }
+        assert {"filters_json", "metrics_json"} <= {
+            row[1] for row in recovered.execute(
+                "PRAGMA table_info(backtest_universe_pool_snapshot)"
+            )
+        }
+    finally:
+        recovered.close()
