@@ -1,4 +1,4 @@
-from backend.strategy_v2.application.selection_scoring import rank_candidates
+from backend.strategy_v2.application.selection_scoring import _percentile_ranks, rank_candidates
 from stock_analysis.strategy_set_presets import PRESETS
 from backend.strategy_v2.application.v1_native_migration import build_contract
 
@@ -43,3 +43,8 @@ def test_selection_scoring_never_publishes_partial_top_ten():
     assert result["status"] == "insufficient_candidates"
     assert result["selected_count"] == 0
     assert result["blockers"] == ["eligible_candidates_below_target:9/10"]
+
+
+def test_percentile_rank_matches_average_ties_and_missing_zero():
+    ranks = _percentile_ranks({"a": 10.0, "b": 10.0, "c": 20.0, "missing": None})
+    assert ranks == {"a": 0.5, "b": 0.5, "c": 1.0, "missing": 0.0}
