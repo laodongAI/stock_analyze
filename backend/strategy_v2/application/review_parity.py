@@ -79,3 +79,122 @@ def build_parity_report(
             "difference_count": sum(item["difference_count"] for item in metrics.values()),
         },
     }
+
+
+class ReviewParityRunner:
+    """Execute V1 oracle and V2 port on exactly the same legacy history inputs.
+
+    This is a migration-validation harness, not the V2-native review path. The
+    V1 indicator adapter is explicit and versioned; native V2 truth is never
+    converted into legacy indicator booleans.
+    """
+
+    def run(
+        self,
+        *,
+        legacy_data: Mapping[str, Any],
+        strategy_set: Any,
+        trades: list[dict[str, Any]],
+        events: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        from backend.strategy_v2.application.review_calculators import (
+            LossReviewSettings, MissedBuySettings, MissedSellSettings,
+            ReviewCodeData, classify_losses, detect_missed_buys, detect_missed_sells,
+        )
+        from backend.strategy_v2.application.review_signal_adapters import V1IndicatorReviewSignalAdapter
+        from stock_analysis import strategy_set_review as v1_review
+        from stock_analysis import strategy_set_rules as v1_rules
+
+        if not legacy_data or not isinstance(strategy_set, object):
+            raise ValueError("legacy history and a frozen V1 strategy set are required")
+        params = strategy_set.rules
+        adapted: dict[str, ReviewCodeData] = {}
+        for code, legacy_item in sorted(legacy_data.items()):
+            frame = legacy_item.frame.reset_index(drop=True)
+            bundle = V1IndicatorReviewSignalAdapter().adapt(frame, rule_params=params.to_dict())
+            notes_by_stage: dict[str, dict[int, tuple[list[str], list[str]]]] = {}
+            for index, notes in bundle.requirement_notes.items():
+                for stage, pair in notes.items():
+                    notes_by_stage.setdefault(stage, {})[index] = pair
+            adapted[str(code)] = ReviewCodeData(
+                code=str(code), name=str(legacy_item.name), frame=frame,
+                signals=bundle.signals, requirement_notes=notes_by_stage,
+            )
+
+        buy_settings = MissedBuySettings(
+            last_entry_minute=v1_rules._hhmm_to_minutes(params.last_entry),
+            order_valid_minutes=int(strategy_set.account.order_valid_minutes),
+            required_keys=v1_rules._required_keys(params, "t1"),
+            condition_labels=v1_rules._LABELS,
+        )
+        sell_settings = MissedSellSettings(
+            require_break_prev_low=params.require_break_prev_low,
+            condition_labels=v1_rules._LABELS,
+        )
+        v1_outputs = {
+            "losses": v1_review.classify_losses(legacy_data, strategy_set, trades),
+            "missed_buys": v1_review.detect_missed_buys(legacy_data, strategy_set, trades, events),
+            "missed_sells": v1_review.detect_missed_sells(legacy_data, strategy_set, trades),
+        }
+        v2_outputs = {
+            "losses": classify_losses(
+                adapted, LossReviewSettings(
+                    entry_style=params.entry_style, vol_ratio_min=params.vol_ratio_min,
+                ), trades,
+            ),
+            "missed_buys": detect_missed_buys(
+                adapted, buy_settings, trades, events,
+            ),
+            "missed_sells": detect_missed_sells(
+                adapted, sell_settings, trades,
+            ),
+        }
+
+        def normalize(value: Any) -> Any:
+            if value is None or isinstance(value, (str, int, float, bool)):
+                return value
+            if hasattr(value, "item"):
+                return normalize(value.item())
+            if hasattr(value, "isoformat"):
+                return value.isoformat()
+            if isinstance(value, Mapping):
+                return {str(key): normalize(item) for key, item in value.items()}
+            if isinstance(value, (list, tuple)):
+                return [normalize(item) for item in value]
+            if hasattr(value, "tolist"):
+                return normalize(value.tolist())
+            raise TypeError(f"unsupported parity input value: {type(value).__name__}")
+
+        market_payload = {
+            str(code): item.frame.to_json(
+                orient="records", date_format="iso", double_precision=15,
+            )
+            for code, item in sorted(legacy_data.items())
+        }
+        params_payload = params.to_dict()
+        fingerprints = {
+            "market_snapshot_hash": hashlib.sha256(_canonical(market_payload).encode()).hexdigest(),
+            "strategy_parameters_hash": hashlib.sha256(_canonical(params_payload).encode()).hexdigest(),
+            "trade_input_hash": hashlib.sha256(_canonical(normalize(trades)).encode()).hexdigest(),
+            "event_input_hash": hashlib.sha256(_canonical(normalize(events)).encode()).hexdigest(),
+        }
+        report = build_parity_report(
+            v1_outputs={key: normalize(value) for key, value in v1_outputs.items()},
+            v2_outputs={key: normalize(value) for key, value in v2_outputs.items()},
+            input_fingerprint=fingerprints,
+        )
+        report["execution"] = {
+            "runner": "ReviewParityRunner",
+            "v1_oracle": "stock_analysis.strategy_set_review",
+            "v2_calculators": "backend.strategy_v2.application.review_calculators",
+            "signal_adapter": {
+                "adapter_id": V1IndicatorReviewSignalAdapter.adapter_id,
+                "adapter_version": V1IndicatorReviewSignalAdapter.version,
+                "semantics": V1IndicatorReviewSignalAdapter.semantics,
+            },
+            "native_v2_truth_used_as_legacy_signal": False,
+            "code_count": len(legacy_data),
+            "trade_count": len(trades),
+            "event_count": len(events),
+        }
+        return report
