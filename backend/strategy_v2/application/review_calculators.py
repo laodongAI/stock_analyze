@@ -8,7 +8,7 @@ the attribution algorithm remains owned by V2.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 import numpy as np
@@ -118,6 +118,10 @@ def _entry_index(data: ReviewCodeData, trade: Mapping[str, Any]) -> int | None:
     if position < len(timestamps) and timestamps[position] == target:
         return position
     return None
+
+
+def _mean(values: list[float]) -> float:
+    return round(float(np.mean(values)), 6) if values else 0.0
 
 
 def _clean(value: Any) -> Any:
