@@ -66,6 +66,8 @@ _specs = [
     _derived("k15l_prev", "V1 forming-15m previous K value", "completed 15m KDJ state and current bucket phase"),
     _derived("d15l", "V1 forming-15m KDJ D value", "previous completed 15m KDJ state + current 5m bucket OHLC"),
     _derived("d15l_prev", "V1 forming-15m previous D value", "completed 15m KDJ state and current bucket phase"),
+    _direct("dif5", "bond", "5m", "macd_dif"),
+    _direct("dea5", "bond", "5m", "macd_dea"),
     _direct("hist", "bond", "5m", "macd_hist"),
     _direct("hist_prev5", "bond", "5m", "prev_macd_hist"),
     _derived_ready("vr5", "V1 same-clock-slot volume ratio with rolling-median fallback", "bond 5m volume history grouped by exchange HHMM"),
