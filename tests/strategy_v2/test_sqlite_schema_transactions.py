@@ -48,6 +48,39 @@ def _initialize_repository_worker(repository_key: str, database_path: str) -> No
         raise AssertionError(repository_key)
 
 
+def _seed_legacy_repository_row(repository_key: str, database_path: str) -> str:
+    statements = {
+        "suite": (
+            "strategy_suites",
+            "INSERT INTO strategy_suites(suite_id,name,created_at,updated_at) VALUES('legacy-suite','legacy','t0','t0')",
+        ),
+        "run": (
+            "strategy_backtest_runs",
+            "INSERT INTO strategy_backtest_runs(run_id,snapshot_id,suite_hash,request_json,request_hash,status,created_at) VALUES('legacy-run','legacy-snapshot','legacy-hash','{}','legacy-request-hash','queued','t0')",
+        ),
+        "job": (
+            "strategy_backtest_jobs",
+            "INSERT INTO strategy_backtest_jobs(job_id,run_id,idempotency_key,request_hash,payload_json,status,created_at,updated_at) VALUES('legacy-job','legacy-run','legacy-idem','legacy-hash','{}','queued','t0','t0')",
+        ),
+        "monitor": (
+            "strategy_monitor_pool_snapshots",
+            "INSERT INTO strategy_monitor_pool_snapshots(pool_snapshot_id,pool_id,as_of,source,universe_revision,member_count,snapshot_hash,created_at) VALUES('legacy-pool-snapshot','legacy-pool','2026-01-01T00:00:00Z','legacy','legacy-universe',0,'legacy-hash','t0')",
+        ),
+        "backtest_report": (
+            "strategy_backtest_reports",
+            "INSERT INTO strategy_backtest_reports(report_id,run_id,snapshot_id,suite_hash,status,out_of_sample,sample_count,metrics_json,report_json,report_hash,created_at) VALUES('legacy-report','legacy-run','legacy-snapshot','legacy-suite-hash','completed',1,100,'{}','{}','legacy-report-hash','t0')",
+        ),
+        "review_report": (
+            "strategy_v2_review_reports",
+            "INSERT INTO strategy_v2_review_reports(report_id,run_id,snapshot_id,source,report_json,report_hash,created_at) VALUES('legacy-review','legacy-run','legacy-snapshot','automatic','{}','legacy-review-hash','t0')",
+        ),
+    }
+    table, statement = statements[repository_key]
+    with sqlite3.connect(database_path) as db:
+        db.execute(statement)
+    return table
+
+
 @pytest.mark.parametrize(
     "repository_key",
     ["suite", "run", "job", "monitor", "backtest_report", "review_report"],
@@ -56,6 +89,10 @@ def test_repository_schema_initialization_is_repeatable_and_multiworker_safe(
     tmp_path, repository_key,
 ):
     database_path = str(tmp_path / f"{repository_key}.sqlite")
+    # Seed an existing populated database before concurrent initialization.
+    # This preservation fixture does not replace the historical production DB.
+    _initialize_repository_worker(repository_key, database_path)
+    table = _seed_legacy_repository_row(repository_key, database_path)
     context = multiprocessing.get_context("spawn")
     workers = [
         context.Process(
@@ -79,4 +116,5 @@ def test_repository_schema_initialization_is_repeatable_and_multiworker_safe(
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )
         }
+        assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 1
     assert tables
