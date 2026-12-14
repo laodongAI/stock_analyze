@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import closing
 import json
 import sqlite3
 from os import PathLike
@@ -26,10 +27,10 @@ def capture_database_snapshot(
     if not path.is_file():
         raise FileNotFoundError(path)
     uri = path.as_uri() + "?mode=ro"
-    with connect_sqlite(
+    with closing(connect_sqlite(
         uri, uri=True, timeout=timeout, isolation_level=None,
         row_factory=None, query_only=True,
-    ) as connection:
+    )) as connection:
         objects = connection.execute(
             """SELECT type,name,tbl_name,sql FROM sqlite_master
                WHERE name NOT LIKE 'sqlite_%'
