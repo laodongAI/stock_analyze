@@ -232,6 +232,7 @@ def adapt_legacy_review(
         "legacy_params": params,
         "legacy_notes": legacy_report.get("notes") or [],
         "legacy_report_hash": _digest(legacy_report),
+        "legacy_report_json": _canonical(legacy_report),
     }
     return ReviewReport(
         report_id=f"legacy-review:{metadata['legacy_report_hash'][:24]}",
