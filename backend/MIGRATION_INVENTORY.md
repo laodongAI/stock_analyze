@@ -238,7 +238,7 @@ Latest CI checkpoint: run `49301420509`, commit `dbdfe7d66974e7d54b3463549dc1a12
 - Added `tests/test_sqlite_persistence_primitives.py` for connection policy, implicit versus autocommit transaction behavior, read-only enforcement, trigger-safe DDL parsing, rollback, path selection, and static prohibition of direct `sqlite3.connect()` calls anywhere under `backend/` outside the shared factory.
 - Did not normalize the V2 relative DB path, merge database files, alter schemas, change connection lifetimes, or modify ledger behavior.
 
-P2 slice 1 is source-complete for the inspected modules but not accepted: tests have not executed because GitHub Actions jobs still fail before runner allocation. Next work is to finish the full persistence call-site inventory, inspect repository transaction scopes and migration ownership, then add Repository/Unit-of-Work contracts without changing runtime semantics.
+P2 slice 1 is source-complete for the inspected modules but not accepted: tests have not executed because GitHub Actions jobs still fail before runner allocation. Next work is to finish the full persistence call-site inventory, inspect repository transaction scopes and extend Unit-of-Work composition only where business operations require shared atomicity.
 
 
 ### P2 slice 1 verification checkpoint
@@ -262,3 +262,15 @@ Latest CI run for this slice: `49305512379`, commit `d233aec72388897a0e4bdada254
 - Added a static architecture regression test preventing Strategy V2 application modules from importing/calling SQLite connection creation directly.
 
 This slice is committed but not runtime-verified. It does not merge the V1 legacy `store.db` and V2 `strategy_v2.db`, change their path semantics, or modify trading ledger schemas and execution behavior.
+
+
+### P2 slice 3: migration Repository Protocols and SQLite Unit of Work
+
+- Added application-owned Protocols for migration manifest, historical archive and research-definition repositories, plus a generic Unit of Work contract.
+- Extracted the three V1 migration persistence repositories and the native migration inventory reader into infrastructure; old application import paths continue to re-export classes and exceptions for compatibility.
+- Migration use cases accept injected repository ports. A static test now prevents application-layer SQLite connection creation.
+- Added `SQLiteUnitOfWork` with validated DEFERRED/IMMEDIATE/EXCLUSIVE modes, one owned connection, commit-on-success and rollback-on-exception. Migration manifest, archive record/link/edge and research-definition writes now use this transaction boundary.
+- Kept the historical archive additive-column migration under its own `BEGIN IMMEDIATE` lock and the DDL helper transaction, so concurrent schema initialization does not race the PRAGMA/ALTER check.
+- Added tests for Unit-of-Work success, rollback, explicit rollback, misuse, repository Protocol conformance, immutable migration writes, concurrent repository initialization and DDL failure rollback.
+
+Unit-of-Work scope is deliberately one physical SQLite database. The legacy `store.db` and V2 `strategy_v2.db` remain separate, and no cross-file transaction is claimed. Multi-repository transaction composition is not yet enabled in the existing order/ledger repositories; it requires dedicated failure-injection and balance-invariant coverage before adoption.
