@@ -79,9 +79,11 @@ def normalize_eastmoney_deals(
         deal_no = str(row.get("deal_no") or "").strip()
         if not deal_no:
             raise EastMoneyDealMappingError(f"deal row {index} is missing broker deal_no")
-        if deal_no in seen_deals:
-            raise EastMoneyDealMappingError(f"duplicate broker deal_no: {deal_no}")
-        seen_deals.add(deal_no)
+        trade_date = str(row.get("trade_date") or "").strip()
+        deal_identity = f"{trade_date}|{deal_no}"
+        if deal_identity in seen_deals:
+            raise EastMoneyDealMappingError(f"duplicate broker deal_no: {deal_identity}")
+        seen_deals.add(deal_identity)
 
         order_no = str(row.get("order_no") or "").strip()
         code = str(row.get("code") or "").strip()
@@ -94,7 +96,6 @@ def normalize_eastmoney_deals(
         quantity = _quantity(row.get("num"))
         price = _finite_number(row.get("price"), "price", positive=True)
 
-        trade_date = str(row.get("trade_date") or "").strip()
         clock = str(row.get("ts") or "").strip()
         try:
             naive = datetime.fromisoformat(f"{trade_date}T{clock}")
@@ -128,7 +129,7 @@ def normalize_eastmoney_deals(
             blockers.append("UNMAPPED_V2_ORDER")
         if fee is None:
             blockers.append("MISSING_VERIFIED_FEE")
-        identity = sha256(f"{account_id}|{deal_no}".encode("utf-8")).hexdigest()
+        identity = sha256(f"{account_id}|{trade_date}|{deal_no}".encode("utf-8")).hexdigest()
         candidates.append({
             "external_source": "eastmoney",
             "external_account_id": account_id,
