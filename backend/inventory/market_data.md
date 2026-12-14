@@ -245,3 +245,16 @@ committed but are not yet executed because the GitHub Actions jobs still lack
 runners. The legacy full-history `fetch_stock_kline` entry point remains for
 compatibility; UI/replay code should prefer the bounded initial-page, tail and
 cursor-page entry points.
+
+
+## Trading calendar ownership
+
+Exchange timezone conversion, weekday/holiday evaluation, trading-session
+boundaries, opening-window detection, last-closed-trading-day calculation and
+holiday-set construction now live in `domains/market/trading_calendar.py`.
+The AkShare version-sensitive trade-date call lives in
+`infrastructure/market_data/providers/akshare_calendar.py`. The legacy
+`stock_analysis.store` facade keeps the existing calendar state names and
+function signatures so fixed-calendar tests and existing consumers can still
+inject holiday fixtures. Refresh orchestration remains behind that facade for
+now; domain policy is independently tested.
