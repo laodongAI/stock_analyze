@@ -12,13 +12,13 @@ def test_selection_scoring_returns_exactly_ten_with_full_evidence():
             "symbol": f"123{i:03d}",
             "amount": 30_000_000 + i,
             "history_days": 10,
-            "factor_scores": {factor: float((i * 7 + j * 11) % 101) for j, factor in enumerate(factors)},
+            "factor_values": {factor: float((i * 7 + j * 11) % 101) for j, factor in enumerate(factors)},
         }
         for i in range(12)
     ]
     rows.append({
         "symbol": "bad001", "amount": 1, "history_days": 1,
-        "factor_scores": {factor: 50.0 for factor in factors},
+        "factor_values": {factor: 50.0 for factor in factors},
     })
     result = rank_candidates(contract, rows, snapshot_id="snapshot-1").as_dict()
     assert result["status"] == "ready"
