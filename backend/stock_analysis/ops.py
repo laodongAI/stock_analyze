@@ -82,6 +82,7 @@ _auto_state = {
 _auto_lock = threading.Lock()
 # 后台巡检线程句柄
 _supervisor_thread = None
+_supervisor_stop = threading.Event()
 
 
 def _port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.6) -> bool:
@@ -558,12 +559,13 @@ def _supervisor_loop(interval: int) -> None:
     参数:
         interval: 巡检间隔秒数。
     """
-    while True:
+    while not _supervisor_stop.is_set():
         try:
             ensure_services()
         except Exception as exc:  # 巡检线程必须长期存活，任何异常都只记录
             log.error("服务巡检异常：%s", exc, exc_info=True)
-        time.sleep(interval)
+        if _supervisor_stop.wait(max(0.1, float(interval))):
+            break
 
 
 def start_supervisor(interval: int = None) -> bool:
@@ -581,12 +583,31 @@ def start_supervisor(interval: int = None) -> bool:
     with _auto_lock:
         if _supervisor_thread is not None and _supervisor_thread.is_alive():
             return False
+        _supervisor_stop.clear()
         iv = interval or SUPERVISOR_INTERVAL
         _supervisor_thread = threading.Thread(target=_supervisor_loop, args=(iv,),
                                              daemon=True, name="svc-supervisor")
     _supervisor_thread.start()
     log.info("服务巡检线程已启动，间隔 %s 秒", iv)
     return True
+
+
+def stop_supervisor(timeout: float = 5.0) -> bool:
+    """停止服务巡检线程；线程超时未退出时返回 False，不伪报停止完成。"""
+    global _supervisor_thread
+    with _auto_lock:
+        thread = _supervisor_thread
+        if thread is None or not thread.is_alive():
+            _supervisor_thread = None
+            return True
+        _supervisor_stop.set()
+    thread.join(max(0.0, float(timeout)))
+    stopped = not thread.is_alive()
+    if stopped:
+        with _auto_lock:
+            if _supervisor_thread is thread:
+                _supervisor_thread = None
+    return stopped
 
 
 def autostart_state() -> dict:
