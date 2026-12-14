@@ -70,9 +70,10 @@ class NodeDefinition:
             return "指标预热尚未完成"
         feature_units = metadata.get("feature_units", {})
         feature_validity = metadata.get("feature_validity", {})
+        feature_fresh = metadata.get("feature_fresh", {})
         feature_warmup = metadata.get("feature_warmup_complete", {})
         if (not isinstance(feature_units, Mapping) or not isinstance(feature_validity, Mapping)
-                or not isinstance(feature_warmup, Mapping)):
+                or not isinstance(feature_fresh, Mapping) or not isinstance(feature_warmup, Mapping)):
             return "特征单位/质量元数据格式无效"
         for key in self.required_features:
             if key not in features or features[key] is None:
@@ -87,8 +88,11 @@ class NodeDefinition:
                 return f"特征 {key} 不是字符串"
             if expected == "boolean" and not isinstance(value, bool):
                 return f"特征 {key} 不是布尔值"
-            if "fresh_feature" in self.quality_requirements and feature_validity.get(key) is not True:
-                return f"特征 {key} 数据质量未被明确验证"
+            if "fresh_feature" in self.quality_requirements:
+                if feature_validity.get(key) is not True:
+                    return f"特征 {key} 数据质量未被明确验证"
+                if feature_fresh.get(key, metadata.get("fresh")) is not True:
+                    return f"特征 {key} 新鲜度未被确认"
             if ("warmup_complete" in self.quality_requirements
                     and feature_warmup.get(key, metadata.get("warmup_complete")) is not True):
                 return f"特征 {key} 指标预热尚未完成"
