@@ -2,6 +2,8 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.indicators import Bar
+import pytest
+
 from backend.strategy_v2.application.native_forming_kdj import derive_v1_forming_15m_kdj
 
 
@@ -84,3 +86,24 @@ def test_rejects_insufficient_5m_history_for_v1_decision_frame():
         assert False, "expected insufficient history"
     except ValueError as exc:
         assert "requires_30_completed_5m_bars" in str(exc)
+
+
+def test_forming_kdj_matches_v1_decision_frame_golden_vector():
+    import pandas as pd
+    from stock_analysis.strategy_set_rules import build_decision_frame
+
+    stamp = datetime(2026, 12, 14, 10, 10, tzinfo=TZ)
+    bars = bars_for_decision(stamp)
+    frame = pd.DataFrame([{
+        "datetime": item.timestamp, "open": item.open, "high": item.high,
+        "low": item.low, "close": item.close, "volume": item.volume,
+    } for item in bars])
+    expected = build_decision_frame(frame)
+    expected_row = expected.loc[expected["dt"] == pd.Timestamp(stamp)].iloc[-1]
+    actual = derive_v1_forming_15m_kdj(
+        bond_5m_bars=bars, as_of=stamp, source="unit-test",
+        source_revision="revision-1", price_basis="raw",
+    )
+    for key in ("j15l", "k15l", "d15l", "j15l_prev", "k15l_prev", "d15l_prev",
+                "c15_j", "c15_k", "c15_d", "c15_j_prev", "c15_k_prev", "c15_d_prev"):
+        assert actual[key] == pytest.approx(float(expected_row[key]), rel=1e-10, abs=1e-10)
