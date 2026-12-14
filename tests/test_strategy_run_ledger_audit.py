@@ -175,3 +175,84 @@ def test_multiprocess_fill_cancel_race_keeps_one_terminal_outcome_and_balanced_l
     with store.connect() as db:
         report = audit_run(db, "race-run")
     assert report["ready"] is True, report["blockers"]
+
+
+def _committed_fill_then_exit(db_path):
+    import os
+    from stock_analysis import store as child_store
+    from stock_analysis import strategy_run_ledger as child_ledger
+    child_store.DB_PATH = db_path
+    child_store._local = threading.local()
+    child_ledger.record_fill("after-commit-run", {
+        "fill_id": "after-commit-fill", "order_id": "after-commit-sell",
+        "code": "110001", "side": "SELL", "quantity": 100,
+        "price": 110, "fee": 2, "bar_end": "2026-12-08 10:15:00",
+    })
+    # The ledger function has returned only after SQLite COMMIT completed.
+    os._exit(74)
+
+
+def test_process_death_immediately_after_fill_commit_preserves_complete_ledger(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "after-commit.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "_local", threading.local())
+    strategy_run_ledger.ensure_schema()
+    strategy_run_ledger.initialize_account("after-commit-run", 100000, 8)
+    with store.connect() as db:
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('after-commit-run','after-commit-buy','110001','BUY','filled',100,100,'t0','t0','{}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_fill
+               (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+               VALUES('after-commit-run','after-commit-buy-fill','after-commit-buy','110001',
+                      'BUY','t1',100,100,0,'t1','{"fill_id":"after-commit-buy-fill"}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_event
+               (event_id,run_id,occurred_at,event_type,code,payload_json)
+               VALUES('after-commit-buy-event','after-commit-run','t1','FILL_APPLIED','110001',
+                      '{"fill_id":"after-commit-buy-fill"}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_position
+               (run_id,code,trade_id,quantity,avg_price,amount,entry_fee,status,
+                opened_at,updated_at,payload_json)
+               VALUES('after-commit-run','110001','after-commit-trade',100,100,10000,0,
+                      'open','t1','t1','{}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('after-commit-run','after-commit-sell','110001','SELL','pending',100,0,'t2','t2','{}')"""
+        )
+        db.commit()
+
+    ctx = multiprocessing.get_context("spawn")
+    process = ctx.Process(target=_committed_fill_then_exit, args=(db_path,))
+    process.start()
+    process.join(30)
+    assert not process.is_alive(), "post-commit crash worker timed out"
+    assert process.exitcode == 74
+    with sqlite3.connect(db_path) as db:
+        assert db.execute(
+            "SELECT status,filled FROM strategy_run_ledger_order "
+            "WHERE run_id='after-commit-run' AND order_id='after-commit-sell'"
+        ).fetchone() == ("filled", 100)
+        assert db.execute(
+            "SELECT quantity,status FROM strategy_run_ledger_position "
+            "WHERE run_id='after-commit-run' AND code='110001'"
+        ).fetchone() == (0, "closed")
+        assert db.execute(
+            "SELECT COUNT(*) FROM strategy_run_ledger_fill "
+            "WHERE run_id='after-commit-run' AND fill_id='after-commit-fill'"
+        ).fetchone()[0] == 1
+        assert db.execute(
+            "SELECT available_cash,frozen_cash,realized_pnl FROM strategy_run_ledger_account "
+            "WHERE run_id='after-commit-run'"
+        ).fetchone() == (100998.0, 0.0, 998.0)
+    with store.connect() as db:
+        report = audit_run(db, "after-commit-run")
+    assert report["ready"] is True, report["blockers"]
