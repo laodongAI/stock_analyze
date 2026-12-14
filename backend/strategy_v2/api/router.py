@@ -15,6 +15,7 @@ from backend.strategy_v2.infrastructure.suite_repository import (
     SQLiteSuiteRepository, SuiteApprovalError, SuiteRepositoryError,
 )
 from backend.strategy_v2.application.risk_review import RiskReviewService
+from backend.strategy_v2.application.v1_native_migration import import_v1_presets_native
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
 from backend.strategy_v2.infrastructure.backtest_job_repository import (
     BacktestJobConflict, BacktestJobError, BacktestJobRepository,
@@ -1697,3 +1698,13 @@ def preflight_v1_backtest_data(
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
+
+
+@bp.post("/migrations/v1-presets/import-native")
+def import_v1_presets_into_native_v2() -> dict[str, Any]:
+    """Import V1 presets into immutable V2 assets and research-only suites."""
+    try:
+        result = import_v1_presets_native(_repository(), _suite_repository())
+        return {"ok": True, "migration": result}
+    except (ValueError, RuntimeError, StrategyConflictError) as exc:
+        raise HTTPException(409, str(exc)) from exc
