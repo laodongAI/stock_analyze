@@ -505,3 +505,31 @@ def test_stale_bar_cursor_cannot_overwrite_cancelled_order_terminal_payload(monk
     assert json.loads(terminal_after[1])["reserved_cash_remaining"] == 0.0
     conn.close()
 
+def test_record_fill_replay_requires_identical_payload_for_same_fill_id(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    strategy_run_ledger.initialize_account("run-fill-replay", 100000, 8)
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_fill
+           (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        ("run-fill-replay", "fill-stable", "order-stable", "110001", "BUY",
+         "2026-12-08 10:10:00", 100.0, 50, 25.0, "2026-12-08 10:10:00", "{}"))
+    conn.commit()
+    original = {
+        "fill_id": "fill-stable", "order_id": "order-stable", "code": "110001",
+        "side": "BUY", "quantity": 50, "price": 100.0, "fee": 25.0,
+        "bar_end": "2026-12-08 10:10:00",
+    }
+    replay = strategy_run_ledger.record_fill("run-fill-replay", original)
+    assert replay["duplicate"] is True
+    assert replay["applied"] is False
+
+    conflicting = {**original, "quantity": 100}
+    with pytest.raises(ValueError, match="成交幂等冲突"):
+        strategy_run_ledger.record_fill("run-fill-replay", conflicting)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM strategy_run_ledger_fill WHERE run_id=? AND fill_id=?",
+        ("run-fill-replay", "fill-stable")).fetchone()[0] == 1
+    conn.close()
+
