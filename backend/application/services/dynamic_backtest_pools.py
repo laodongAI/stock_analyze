@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import date, datetime
 from typing import Any
 
@@ -64,10 +65,12 @@ class DynamicBacktestPoolService:
         repository: Any,
         logger: logging.Logger | None = None,
         now: Callable[[], datetime] | None = None,
+        unit_of_work_factory: Callable[[], AbstractContextManager] | None = None,
     ):
         self.repository = repository
         self.logger = logger or logging.getLogger(__name__)
         self.now = now or datetime.now
+        self.unit_of_work_factory = unit_of_work_factory
 
     def save_rule(
         self, name: str, filters: dict, pool_id: str | None = None,
@@ -82,17 +85,28 @@ class DynamicBacktestPoolService:
     def evaluate(
         self, pool_id: str, snapshot_date: str, persist: bool = False,
     ) -> dict | None:
+        if persist and self.unit_of_work_factory is not None:
+            with self.unit_of_work_factory() as unit_of_work:
+                return self._evaluate(
+                    pool_id, snapshot_date, True, unit_of_work.connection,
+                )
+        return self._evaluate(pool_id, snapshot_date, persist, None)
+
+    def _evaluate(
+        self, pool_id: str, snapshot_date: str, persist: bool,
+        connection: Any = None,
+    ) -> dict | None:
         try:
             day = date.fromisoformat(snapshot_date)
         except (TypeError, ValueError) as exc:
             raise ValueError("动态池日期必须使用 YYYY-MM-DD") from exc
-        pool = self.repository.get_rule(pool_id)
+        pool = self.repository.get_rule(pool_id, connection)
         if not pool:
             return None
         if pool["pool_type"] != "dynamic":
             raise ValueError("该标的池不是动态池")
         filters = validate_dynamic_pool_filters(pool["filters"])
-        rows = self.repository.load_candidates(day)
+        rows = self.repository.load_candidates(day, connection)
         selected, metrics, unknown = [], {}, {}
         for row in rows:
             (
