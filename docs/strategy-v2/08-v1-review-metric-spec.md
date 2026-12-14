@@ -182,8 +182,16 @@ GitHub Actions runner 当前未实际分配，不能将未执行测试标记为�
 
 ### 10.3 当前集成限制（重要）
 
-当前 `BacktestRunner` 持久化的是 decisions/fills/equity curve；V2 决策 evidence 记录四类策略 truth/reasons，但尚未持久化复盘所需的逐 Bar canonical review signal map、完整 monitor-pool membership、委托/阻断事件和 round-trip trade records。现有回测 runner 仍限制单一可转债标的。
-因此本轮先完成严格 Builder、计算服务和 parity 工具，不把 V1 回放事件或 V1 rule signals 偷偷当成 V2 生产上下文。Builder 目前尚未接入 `BacktestRunService` 自动生成报告；在上述证据由 V2 执行链真实产出前，不应对真实 V2 run 生成三类复盘结论。
+本轮新增了真实 V2 回测证据采集，但尚未完成全部复盘输入：
+- `BacktestRunner` 每个已完成决策 Bar 现在会把完整 feature snapshot、as_of、数据质量元数据、四类策略版本绑定、V2 truth/reasons、risk state、订单、成交和 pending-order 结果写入 append-only `strategy_backtest_decision_evidence` 表；每条记录有 payload hash，并绑定 run/snapshot/symbol/timeframe/bar。
+- 回测报告现在包含 run-scoped orders、paper ledger execution events 和逐 Bar evidence manifest；决策证据可通过 `BacktestRunRepository.list_decision_evidence` 查询并校验 hash。
+- `SQLitePaperAccountRepository` 新增 run-scoped 订单、账本事件查询；订单事件与成交事件通过 order reference 关联回当前 run。
+- 新增 FIFO `trade_reconstructor.py`，从不可变 fills 重建 closed trade lots 和 open lots，按成交费用比例分摊手续费。Runner 将重建结果写入回测报告。
+- 现有 runner 仍限制单一债券、单一 timeframe；尚未采集完整的监控池 membership 和 V2 节点级 evaluation trace。
+- FIFO trade record 不虚构 `max_gain`。应卖未卖算法需要持有期间完整 high/low/close Bar 序列，目前 V2 feature snapshot 未保证这些数据全部存在，故 missed-sell 不能据此直接生成真实结论。
+- V2 Runtime 的四类策略 truth/reasons 与 V1 的 KDJ/MACD review signal 是不同语义；本轮只持久化 V2 原生证据，没有将其映射成 V1 signals。
+
+因此，当前已经打通“真实 V2 决策 → 不可变逐 Bar 证据 → 订单/账本事件 → FIFO 交易回合”的采集链，但尚未打通完整的“真实 V2 市场 Bar → 三类 V2 复盘计算”。ReviewContextBuilder 仍要求显式版本化适配器提供指标信号、条件说明和完整市场 Bar。不得把 V1 回放事件或 V1 rule signals 偷偷当成 V2 生产上下文。
 
 ### 10.4 本轮新增测试
 
@@ -193,3 +201,13 @@ GitHub Actions runner 当前未实际分配，不能将未执行测试标记为�
 - 发现并修复 `review_calculators.py` 缺失 `dataclasses.field` 导入和 `_mean` helper 的导入期/运行期错误。
 
 状态：代码与测试已提交，未运行。当前完成严格复盘上下文契约、计算编排与 parity 工具；真实回测数据生产与自动持久化仍是下一道集成门槛。
+
+
+### 10.5 V2 执行证据采集与 FIFO 交易回合（2026-12-14）
+
+- `strategy_backtest_decision_evidence` 是独立 append-only 表，唯一键为 run/symbol/timeframe/bar timestamp；重复写入同 hash 视为幂等重放，内容不同则冲突。
+- 决策证据 payload hash 在读取时重新校验；表有 UPDATE/DELETE 防篡改触发器。
+- 账本事件通过订单引用回连 run；不把账户开户事件混入某个回测运行。
+- FIFO 交易重建按买入批次分摊开仓手续费、按卖出成交分摊平仓手续费；一笔卖出跨越多个买入批次时拆为多个 closed trade lot。
+- 尚未平仓的买入批次作为 open_lots 保留，不伪造退出时间或收益。
+- 未实现持仓的最大有利波动、完整 K 线持有区间和 V2 节点执行 trace 尚未补齐；这些数据未齐前不得声称 missed-sell 和节点归因已经迁移完成。
