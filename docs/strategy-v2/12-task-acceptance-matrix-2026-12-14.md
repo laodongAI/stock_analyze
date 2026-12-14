@@ -199,8 +199,8 @@ Backend and frontend jobs both completed before any step ran: `runner_id=0`, emp
 ## 2026-12-14 follow-up — index feature runtime wiring
 
 - `V1StrategyFeatureProvider` already computed namespaced bond/stock/index/sector indicators, but the V2 historical context builder did not pass an index code. The V2 backtest path therefore could not consume those index features even though the provider supported them.
-- `V1BacktestContextBuilder` now passes a configurable index code to the feature provider. Configuration is explicit constructor argument first, then `STRATEGY_V2_MARKET_INDEX_CODE`, defaulting to the legacy rule engine's `399006` (创业板指).
+- `V1BacktestContextBuilder` now passes a configurable index code to the feature provider. Configuration precedence is per-run API argument, explicit constructor argument, then `STRATEGY_V2_MARKET_INDEX_CODE`, defaulting to the legacy rule engine's `399006` (创业板指).
 - Feature snapshots now retain per-asset codes and source revisions; backtest provenance records the configured index code, index source revisions and observed index Bar timestamps. This allows later review to identify missing/stale index evidence rather than infer it from the bond feature hash.
 - Added regression assertions to the feature-provider and context-builder test sources.
-- Commits: `1577bf8a9105abf5904134e7e23c9b20f6864175`, `d544ab48a95de2fc33b6a28aaa645a600994dbb8`, `d0cbf9cf92b290645c79c2c94e08c53be164ae4b`, `2e2a3d0476624b84a9f7155002d4310a20ed8d6e`, `800d4a13b52e3c28b1d9acd5acccad4279f8d637`.
-- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. This does not yet provide a configurable per-suite index selection UI/API, sector-code historical mapping, live-paper runtime wiring, or real market-data proof.
+- The V2 backtest API now accepts `index_code` for both direct run and queued-job payloads; the run request persists that choice and the builder uses it for every point-in-time context. Regression coverage asserts service-to-builder propagation and persisted request evidence.
+- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. This does not yet provide a persisted per-suite index binding/UI, sector-code historical mapping, live-paper runtime wiring, or real market-data proof.
