@@ -470,6 +470,41 @@ class SQLitePaperAccountRepository:
                            for key, row in actual_by_symbol.items()}},
         }
 
+    def list_account_orders(self, account_id: str, *, run_id: str | None = None) -> list[dict[str, Any]]:
+        clauses = ["account_id=?"]
+        params: list[Any] = [account_id]
+        if run_id is not None:
+            clauses.append("run_id=?")
+            params.append(run_id)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM paper_orders WHERE " + " AND ".join(clauses)
+                + " ORDER BY signal_timestamp,order_id", params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_account_events(
+        self, account_id: str, *, run_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return immutable ledger events, optionally scoped to a backtest run."""
+        query = """SELECT e.*,o.run_id,o.snapshot_id,o.symbol,o.side
+                   FROM paper_ledger_events e
+                   LEFT JOIN paper_orders o
+                     ON o.order_id=e.reference_id
+                     OR o.order_id=json_extract(e.payload_json,'$.order_id')
+                   WHERE e.account_id=?"""
+        params: list[Any] = [account_id]
+        if run_id is not None:
+            query += " AND o.run_id=?"
+            params.append(run_id)
+        query += " ORDER BY e.created_at,e.event_id"
+        with closing(self._connect()) as db:
+            rows = db.execute(query, params).fetchall()
+        return [
+            {**dict(row), "payload": json.loads(row["payload_json"])}
+            for row in rows
+        ]
+
     def list_account_fills(self, account_id: str) -> list[dict[str, Any]]:
         with closing(self._connect()) as db:
             rows = db.execute("""SELECT f.*,o.symbol,o.side,o.run_id,o.snapshot_id
