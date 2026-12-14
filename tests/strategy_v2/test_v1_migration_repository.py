@@ -5,6 +5,11 @@ import sqlite3
 
 import pytest
 
+from backend.strategy_v2.application.ports.migration_repositories import (
+    HistoricalArchiveRepositoryPort,
+    MigrationManifestPort,
+    ResearchDefinitionRepositoryPort,
+)
 from backend.strategy_v2.infrastructure.v1_migration_repository import (
     HistoricalArchiveRepository,
     HistoricalMigrationError,
@@ -161,3 +166,10 @@ def test_native_migration_audit_uses_read_only_database_access(tmp_path):
     # The audit adapter opens the database with mode=ro. This check ensures the
     # reported inventory operation itself never mutates the source database.
     assert audit_native_migration_database(str(database))["manifest_count"] == 1
+
+
+def test_sqlite_adapters_implement_application_owned_repository_ports(tmp_path):
+    database = str(tmp_path / "ports.db")
+    assert isinstance(MigrationManifest(database), MigrationManifestPort)
+    assert isinstance(HistoricalArchiveRepository(database), HistoricalArchiveRepositoryPort)
+    assert isinstance(ResearchDefinitionRepository(database), ResearchDefinitionRepositoryPort)
