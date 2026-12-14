@@ -43,3 +43,33 @@ def test_bond_domain_rules_do_not_depend_on_infrastructure_or_transport():
                 if any(module == root or module.startswith(root + ".") for root in forbidden_roots):
                     offenders.append(f"{source.name}:{node.lineno}:{module}")
     assert offenders == []
+
+
+def test_bond_lifecycle_rules_are_domain_owned_and_legacy_query_is_preserved():
+    from stock_analysis import bond_lifecycle as legacy
+    from application.queries import bond_lifecycle as canonical_query
+    from domains.bonds import lifecycle
+
+    assert legacy is canonical_query
+    assert legacy.evaluate_bond_lifecycle is lifecycle.evaluate_bond_lifecycle
+    assert callable(legacy.load_bond_lifecycle)
+
+
+def test_bond_lifecycle_domain_has_no_database_or_provider_dependencies():
+    source = PROJECT_ROOT / "backend" / "domains" / "bonds" / "lifecycle.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    forbidden = ("stock_analysis", "infrastructure", "sqlite3", "fastapi", "requests")
+    offenders = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules = [node.module]
+        else:
+            continue
+        offenders.extend(
+            f"{source.name}:{node.lineno}:{module}"
+            for module in modules
+            if any(module == root or module.startswith(root + ".") for root in forbidden)
+        )
+    assert offenders == []
