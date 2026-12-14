@@ -103,7 +103,7 @@ This is a responsibility map, not permission to move whole files mechanically. L
 ## 6. Required P0 completion before structural moves
 
 - [ ] Generate a complete import/reference graph for all three backend areas and root-level compatibility paths.
-- [ ] Reconcile all 11 divergent root/backend Python files and record the canonical version for each.
+- [x] Reconcile all 11 divergent root/backend Python files and record the canonical version for each.
 - [ ] Enumerate all FastAPI routes, methods, prefixes, response contracts and auth requirements.
 - [ ] Enumerate background workers, schedulers, threads, start/stop order and failure rollback.
 - [ ] Enumerate SQLite files, tables, columns, indexes, triggers, schema versions, migrations and connection owners.
