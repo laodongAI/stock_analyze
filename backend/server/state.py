@@ -94,6 +94,8 @@ def start_background_services() -> None:
             t0.stop_monitor(),
             engine.stop(),
             trade_manager.stop_monitor(),
+            em_sync.stop_position_auto_sync(),
+            ops.stop_supervisor(),
         )
         _checkpoint_stop.set()
         checkpoint_stopped = True
@@ -122,6 +124,7 @@ def stop_background_services(timeout: float = 10.0) -> dict:
     scope_stopped = bool(scope_status.get("stopped"))
     terms_stopped = terms.stop_sync_thread(timeout)
     announcements_stopped = bond_announcements.stop_sync_thread(timeout)
+    cb_events_stopped = cb_events.stop_sync_thread(timeout)
     selfopt_stopped = selfopt.stop_review_thread(timeout)
     t0_stopped = t0.stop_monitor(timeout)
     alert_stopped = engine.stop(timeout)
@@ -129,6 +132,7 @@ def stop_background_services(timeout: float = 10.0) -> dict:
     # 需求3：持仓自动同步线程（daemon，join 超时不阻塞退出流程）
     from stock_analysis import em_sync
     em_sync_stopped = em_sync.stop_position_auto_sync(min(timeout, 5.0))
+    supervisor_stopped = ops.stop_supervisor(timeout)
     _checkpoint_stop.set()
     checkpoint_stopped = True
     if _checkpoint_thread is not None:
@@ -136,8 +140,10 @@ def stop_background_services(timeout: float = 10.0) -> dict:
         checkpoint_stopped = not _checkpoint_thread.is_alive()
         if checkpoint_stopped:
             _checkpoint_thread = None
-    all_stopped = all((evolution_stopped, sets_stopped, paper_stopped,market_stopped,scope_stopped,terms_stopped,announcements_stopped,selfopt_stopped,
-                       t0_stopped,alert_stopped,trade_stopped,em_sync_stopped,checkpoint_stopped))
+    all_stopped = all((evolution_stopped, sets_stopped, paper_stopped, market_stopped,
+                       scope_stopped, terms_stopped, announcements_stopped, cb_events_stopped,
+                       selfopt_stopped, t0_stopped, alert_stopped, trade_stopped,
+                       em_sync_stopped, supervisor_stopped, checkpoint_stopped))
     with _services_lock:
         _services_started = not all_stopped
     result = {"paper_engine_stopped": paper_stopped,
@@ -148,7 +154,9 @@ def stop_background_services(timeout: float = 10.0) -> dict:
               "data_scope_sync_stopped": scope_stopped,
               "terms_stopped": terms_stopped,
               "announcements_stopped": announcements_stopped,
+              "cb_events_stopped": cb_events_stopped,
               "selfopt_stopped": selfopt_stopped,
+              "supervisor_stopped": supervisor_stopped,
               "t0_stopped": t0_stopped,
               "alert_engine_stopped": alert_stopped,
               "trade_stoploss_monitor_stopped": trade_stopped,
