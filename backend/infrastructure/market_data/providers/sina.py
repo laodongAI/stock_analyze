@@ -33,7 +33,6 @@ from infrastructure.market_data.source_guard import NORMAL, SINA, after_request,
 log = get_logger("sina")
 
 PROVIDER_NAME = "sina"
-MAX_BARS = MAX_DATALEN
 
 _HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                           "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -43,6 +42,7 @@ _KLINE_URL = ("https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_x=/"
 _HQ_URL = "https://hq.sinajs.cn/list="
 
 MAX_DATALEN = 1970        # 新浪单次返回根数上限（2000 起返回 null）
+MAX_BARS = MAX_DATALEN
 QUOTE_CHUNK = 100         # 批量报价每请求代码数
 _HQ_LINE = re.compile(r'var hq_str_(?P<sym>[a-z]{2}\d{6})="(?P<body>[^"]*)"')
 _IDX_LINE = re.compile(r'var hq_str_s_(?P<sym>[a-z]{2}\d{6})="(?P<body>[^"]*)"')
