@@ -1,12 +1,5 @@
-"""Compatibility facade; lifecycle implementation lives in :mod:`app.worker_supervisor`."""
+"""Compatibility module alias for the canonical :mod:`app.worker_supervisor` implementation."""
+import sys
 from app import worker_supervisor as _implementation
 
-__all__ = [name for name in dir(_implementation) if not name.startswith("__")]
-
-
-def __getattr__(name: str):
-    return getattr(_implementation, name)
-
-
-def __dir__():
-    return sorted(set(globals()) | set(dir(_implementation)))
+sys.modules[__name__] = _implementation
