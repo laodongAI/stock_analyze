@@ -472,6 +472,10 @@ the configured window and conservative handling of unknown periods.
 | `v1_sync_state` | JSON synchronization state |
 | `v1_fusion_strategies` | Immutable legacy fusion strategy versions |
 | `v1_backtest_pools` | Static backtest pools, point-in-time snapshots, code projection and stored trading dates |
+| `v1_dynamic_backtest_pools` | Dynamic pool rules, point-in-time candidate reads and snapshot writes |
+| `v1_bond_queries` | Bond search and overall/per-day daily-bar coverage |
+| `v1_store_status` | Overview counts, DB file size and tick sync-state projection |
+| `v1_minute_bar_port_adapter` | Compose market-bar persistence with TTL/calendar policies for the Application minute-sync port |
 
 All listed V1 repositories use the same V1 database file and connection factory; dynamic-pool capture uses a caller-owned UoW connection. The Store module is retained as a compatibility facade. No V1/V2 merge or cross-database transaction was introduced.
 
