@@ -39,6 +39,7 @@ backend/
 │   └── errors.py                # domain/application -> HTTP mapping
 ├── application/                 # use cases and orchestration
 │   ├── ports/                   # repository/provider/execution protocols
+│   │   └── market_data.py       # normalized market-data provider contract
 │   ├── commands/
 │   ├── queries/
 │   └── services/
