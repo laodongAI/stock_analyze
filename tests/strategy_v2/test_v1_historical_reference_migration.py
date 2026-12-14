@@ -53,8 +53,15 @@ def test_history_archive_preserves_primary_keys_payloads_and_strategy_trade_edge
         snapshot_date,profile,capture_phase,captured_at,source_as_of,
         macro_json,weights_json,rows_json
     ) VALUES(?,?,?,?,?,?,?,?)""",
-    ("2026-12-01","legacy-profile","close","2026-12-01 15:00:00",
-     "2026-12-01 15:00:00","{}","{}","[]"))
+    ("2026-12-01","legacy-profile","post_close","2026-12-01 15:00:00",
+     "2026-12-01 15:00:00","{}","{}",
+     json.dumps([{"code":"123001","strategy_ref":{"strategy_id":preset.strategy_id,"version":1}}])))
+    conn.execute("""INSERT INTO rs_backtest(run_id,created_at,bar_minutes,window_start,
+        window_end,days,universe,results_json,note)
+        VALUES(?,?,?,?,?,?,?,?,?)""",
+    ("backtest-1","2026-12-01 16:00:00",5,"2026-11-01","2026-12-01",20,300,
+     json.dumps({"experiments":[{"strategy_id":preset.strategy_id,"version":1}]}),
+     "history provenance fixture"))
     conn.commit()
 
     first = import_v1_historical_records(target, manifest=manifest)
@@ -62,7 +69,8 @@ def test_history_archive_preserves_primary_keys_payloads_and_strategy_trade_edge
     assert first["table_counts"]["rs_trade"] == 1
     assert first["table_counts"]["rs_fill"] == 1
     assert first["table_counts"]["selection_snapshot"] == 1
-    assert first["linked_reference_count"] >= 3
+    assert first["table_counts"]["rs_backtest"] == 1
+    assert first["linked_reference_count"] >= 5
     assert first["unbound_record_count"] >= 1
 
     archive = HistoricalArchiveRepository(target)
@@ -76,6 +84,12 @@ def test_history_archive_preserves_primary_keys_payloads_and_strategy_trade_edge
     link = db.execute("SELECT status,target_suite_id,source_family,source_digest FROM v1_history_links WHERE source_table='rs_event'").fetchone()
     assert link[0] == "linked" and link[1]
     assert link[2] == "strategy_set_store" and link[3]
+    payload_links = db.execute("""SELECT source_table,status,source_strategy_id,source_version
+        FROM v1_history_links WHERE source_table IN ('rs_backtest','selection_snapshot')
+        AND link_role LIKE 'payload:%' ORDER BY source_table""").fetchall()
+    assert len(payload_links) == 2
+    assert all(row[1] == "linked" and row[2] == preset.strategy_id and row[3] == 1
+               for row in payload_links)
     db.close()
 
     second = import_v1_historical_records(target, manifest=manifest)
