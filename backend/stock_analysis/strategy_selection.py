@@ -13,76 +13,24 @@ from . import bonds, paper_watchlist, store, strategy_repository
 from .strategy_domain import StrategyKind
 from domains.selection.scoring import weighted_score as _domain_weighted_score
 from domains.selection.performance import forward_performance_from_frame as _domain_forward_performance
+from infrastructure.persistence.repositories.v1_strategy_selection import SQLiteV1StrategySelectionRepository
+
+
+_selection_repository: SQLiteV1StrategySelectionRepository | None = None
+
+
+def _get_selection_repository() -> SQLiteV1StrategySelectionRepository:
+    global _selection_repository
+    if _selection_repository is None:
+        _selection_repository = SQLiteV1StrategySelectionRepository(
+            lambda: store._conn(),
+        )
+    return _selection_repository
 
 
 def ensure_schema() -> None:
-    conn = store.connect()
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS strategy_combo_selection_run (
-            run_id TEXT PRIMARY KEY,
-            combination_id TEXT NOT NULL,
-            combination_version INTEGER NOT NULL,
-            selection_strategy_id TEXT NOT NULL,
-            selection_version INTEGER NOT NULL,
-            as_of TEXT NOT NULL,
-            rule_version TEXT NOT NULL,
-            market_state TEXT NOT NULL DEFAULT 'unknown',
-            candidate_count INTEGER NOT NULL DEFAULT 0,
-            excluded_count INTEGER NOT NULL DEFAULT 0,
-            selected_count INTEGER NOT NULL DEFAULT 0,
-            state TEXT NOT NULL,
-            reason TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL
-        )
-    """)
-    conn.execute("""
-        CREATE INDEX IF NOT EXISTS idx_combo_selection_run_latest
-        ON strategy_combo_selection_run(combination_id, combination_version, created_at DESC)
-    """)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS strategy_combo_selection_item (
-            run_id TEXT NOT NULL,
-            code TEXT NOT NULL,
-            name TEXT NOT NULL DEFAULT '',
-            rank_order INTEGER NOT NULL,
-            selected INTEGER NOT NULL DEFAULT 0,
-            score REAL NOT NULL DEFAULT 0,
-            score_parts_json TEXT NOT NULL DEFAULT '{}',
-            reasons_json TEXT NOT NULL DEFAULT '[]',
-            snapshot_json TEXT NOT NULL DEFAULT '{}',
-            PRIMARY KEY(run_id, code)
-        )
-    """)
-    conn.execute("""
-        CREATE INDEX IF NOT EXISTS idx_combo_selection_item_run_rank
-        ON strategy_combo_selection_item(run_id, selected DESC, rank_order)
-    """)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS strategy_combo_selection_change (
-            change_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            combination_id TEXT NOT NULL,
-            combination_version INTEGER NOT NULL,
-            from_run_id TEXT,
-            to_run_id TEXT NOT NULL,
-            code TEXT NOT NULL,
-            change_type TEXT NOT NULL,
-            previous_rank INTEGER,
-            new_rank INTEGER,
-            reason TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL
-        )
-    """)
-    conn.execute("""
-        CREATE INDEX IF NOT EXISTS idx_combo_selection_change_scope
-        ON strategy_combo_selection_change(combination_id, combination_version, created_at DESC)
-    """)
-    # Upgrade databases created before excluded_count was introduced.
-    run_columns = {row[1] for row in conn.execute("PRAGMA table_info(strategy_combo_selection_run)")}
-    if "excluded_count" not in run_columns:
-        conn.execute("ALTER TABLE strategy_combo_selection_run ADD COLUMN excluded_count INTEGER NOT NULL DEFAULT 0")
-    if "market_state" not in run_columns:
-        conn.execute("ALTER TABLE strategy_combo_selection_run ADD COLUMN market_state TEXT NOT NULL DEFAULT 'unknown'")
-    conn.commit()
+    """兼容入口：委托 Infrastructure 初始化选债快照表。"""
+    return _get_selection_repository().ensure_schema()
 
 
 def _fetch_spot():
@@ -235,74 +183,29 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     state = "ready" if len(selected) == 10 else "insufficient_candidates"
     reason = "" if len(selected) == 10 else f"符合条件的候选仅{len(selected)}只，未达到10只；不应自动启动该组合"
     excluded_count = max(0, len(persisted_items) - len(selected))
-    ensure_schema()
-    conn = store.connect()
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        previous_run = conn.execute(
-            """SELECT run_id FROM strategy_combo_selection_run
-               WHERE combination_id=? AND combination_version=?
-               ORDER BY created_at DESC LIMIT 1""",
-            (combination_id, int(version)),
-        ).fetchone()
-        previous_rows = conn.execute(
-            """SELECT code,rank_order FROM strategy_combo_selection_item
-               WHERE run_id=? AND selected=1 ORDER BY rank_order""",
-            (previous_run[0],),
-        ).fetchall() if previous_run else []
-        previous_ranks = {str(row[0]): int(row[1]) for row in previous_rows}
-        current_ranks = {str(item.get("code") or ""): rank
-                         for rank, item in enumerate(accepted[:10], start=1)}
-        current_reasons = {str(item.get("code") or ""): "；".join(item.get("reasons") or [])
-                           for item in persisted_items}
-        conn.execute(
-            """INSERT INTO strategy_combo_selection_run
-               (run_id,combination_id,combination_version,selection_strategy_id,selection_version,
-                as_of,rule_version,market_state,candidate_count,excluded_count,selected_count,state,reason,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (run_id, combination_id, int(version), selection_id, selection_version, as_of,
-             rule_version, market_state, source_candidate_count, excluded_count, len(selected), state, reason,
-             datetime.now(timezone.utc).isoformat()),
-        )
-        for rank, item in enumerate(persisted_items, start=1):
-            is_selected = rank <= 10 and not bool(item.get("excluded"))
-            conn.execute(
-                """INSERT INTO strategy_combo_selection_item
-                   (run_id,code,name,rank_order,selected,score,score_parts_json,reasons_json,snapshot_json)
-                   VALUES(?,?,?,?,?,?,?,?,?)""",
-                (run_id, str(item.get("code") or ""), str(item.get("name") or ""), rank,
-                 1 if is_selected else 0, float(item["score"]),
-                 json.dumps(item.get("score_parts") or {}, ensure_ascii=False, sort_keys=True),
-                 json.dumps(item.get("reasons") or [], ensure_ascii=False),
-                 json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)),
-            )
-        now_created = datetime.now(timezone.utc).isoformat()
-        for code in sorted(set(previous_ranks) | set(current_ranks)):
-            old_rank = previous_ranks.get(code)
-            new_rank = current_ranks.get(code)
-            if old_rank is None:
-                change_type = "entered"
-                reason_text = "新进入组合前10名；" + current_reasons.get(code, "")
-            elif new_rank is None:
-                change_type = "removed"
-                reason_text = current_reasons.get(code) or "本次未进入候选范围或未达到前10名"
-            elif old_rank != new_rank:
-                change_type = "rank_changed"
-                reason_text = f"排名由第{old_rank}名调整为第{new_rank}名"
-            else:
-                continue
-            conn.execute(
-                """INSERT INTO strategy_combo_selection_change
-                   (combination_id,combination_version,from_run_id,to_run_id,code,change_type,
-                    previous_rank,new_rank,reason,created_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (combination_id, int(version), previous_run[0] if previous_run else None,
-                 run_id, code, change_type, old_rank, new_rank, reason_text, now_created),
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    created_at = datetime.now(timezone.utc).isoformat()
+    run_record = {
+        "run_id": run_id,
+        "combination_id": combination_id,
+        "combination_version": int(version),
+        "selection_strategy_id": selection_id,
+        "selection_version": selection_version,
+        "as_of": as_of,
+        "rule_version": rule_version,
+        "market_state": market_state,
+        "candidate_count": source_candidate_count,
+        "excluded_count": excluded_count,
+        "selected_count": len(selected),
+        "state": state,
+        "reason": reason,
+        "created_at": created_at,
+    }
+    persistence_result = _get_selection_repository().persist_run(
+        run_record, persisted_items, selected,
+    )
+    previous_ranks = persistence_result["previous_ranks"]
+    current_ranks = persistence_result["current_ranks"]
+    change_count = persistence_result["change_count"]
 
     # Mirror the complete server-generated selection result into V2's immutable
     # monitor-pool evidence store. This includes selected, rank-excluded and
@@ -383,10 +286,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         "candidate_count": source_candidate_count, "excluded_count": excluded_count, "selected_count": len(selected), "state": state, "reason": reason,
         "monitor_pool_snapshot_id": monitor_snapshot_id,
         "monitor_pool_snapshot_error": monitor_snapshot_error,
-        "change_count": len(set(previous_ranks) | set(current_ranks)) - sum(
-            1 for code in set(previous_ranks) & set(current_ranks)
-            if previous_ranks[code] == current_ranks[code]
-        ),
+        "change_count": change_count,
         "items": [{
             "code": str(item.get("code") or ""), "name": str(item.get("name") or ""),
             "rank": rank, "score": float(item["score"]),
@@ -397,66 +297,8 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
 
 
 def get_combination_selection_pool(combination_id: str, version: int | None = None) -> dict[str, Any]:
-    ensure_schema()
-    conn = store.connect()
-    runs = conn.execute(
-        """SELECT run_id,combination_id,combination_version,selection_strategy_id,selection_version,
-                  as_of,rule_version,market_state,candidate_count,excluded_count,selected_count,state,reason,created_at
-           FROM strategy_combo_selection_run WHERE combination_id=?
-             AND (? IS NULL OR combination_version=?)
-           ORDER BY created_at DESC LIMIT 30""", (combination_id, version, version),
-    ).fetchall()
-    history = [{
-        "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
-        "selection_strategy_id": row[3], "selection_version": int(row[4]), "as_of": row[5],
-        "rule_version": row[6], "market_state": row[7],
-        "candidate_count": int(row[8]), "excluded_count": int(row[9]), "selected_count": int(row[10]),
-        "state": row[11], "reason": row[12], "created_at": row[13],
-    } for row in runs]
-    current = None
-    if runs:
-        row = runs[0]
-        items = conn.execute(
-            """SELECT code,name,rank_order,selected,score,score_parts_json,reasons_json,snapshot_json
-               FROM strategy_combo_selection_item WHERE run_id=?
-               ORDER BY selected DESC,rank_order""", (row[0],),
-        ).fetchall()
-        current = {
-            "run_id": row[0], "combination_id": row[1], "combination_version": int(row[2]),
-            "selection_strategy_id": row[3], "selection_version": int(row[4]),
-            "as_of": row[5], "rule_version": row[6], "market_state": row[7],
-            "candidate_count": int(row[8]), "excluded_count": int(row[9]),
-            "selected_count": int(row[10]), "state": row[11], "reason": row[12], "created_at": row[13],
-            "items": [{
-                "code": item[0], "name": item[1], "rank": int(item[2]),
-                "selected": bool(item[3]), "status": "selected" if bool(item[3]) else "excluded",
-                "score": float(item[4]), "score_parts": json.loads(item[5] or "{}"),
-                "reasons": json.loads(item[6] or "[]"), "snapshot": json.loads(item[7] or "{}"),
-            } for item in items],
-            "selected_items": [{
-                "code": item[0], "name": item[1], "rank": int(item[2]), "score": float(item[4]),
-                "score_parts": json.loads(item[5] or "{}"), "reasons": json.loads(item[6] or "[]"),
-                "snapshot": json.loads(item[7] or "{}"),
-            } for item in items if bool(item[3])],
-            "excluded_items": [{
-                "code": item[0], "name": item[1], "rank": int(item[2]), "score": float(item[4]),
-                "score_parts": json.loads(item[5] or "{}"), "reasons": json.loads(item[6] or "[]"),
-                "snapshot": json.loads(item[7] or "{}"),
-            } for item in items if not bool(item[3])],
-        }
-    change_rows = conn.execute(
-        """SELECT change_id,from_run_id,to_run_id,code,change_type,previous_rank,new_rank,reason,created_at
-           FROM strategy_combo_selection_change
-           WHERE combination_id=? AND (? IS NULL OR combination_version=?)
-           ORDER BY created_at DESC,change_id DESC LIMIT 200""",
-        (combination_id, version, version),
-    ).fetchall()
-    changes = [{
-        "change_id": int(row[0]), "from_run_id": row[1], "to_run_id": row[2],
-        "code": row[3], "change_type": row[4], "previous_rank": row[5],
-        "new_rank": row[6], "reason": row[7], "created_at": row[8],
-    } for row in change_rows]
-    return {"current": current, "history": history, "changes": changes}
+    """兼容入口：读取选债快照、历史运行和排名变更。"""
+    return _get_selection_repository().get_pool(combination_id, version)
 
 
 def _forward_performance_from_frame(daily, base_price: float, as_of: str) -> dict[str, Any]:
@@ -495,27 +337,11 @@ def _forward_performance_batch(candidates: list[dict[str, Any]], as_of: str) -> 
     return output
 
 def review_combination_selection_run(combination_id: str, run_id: str) -> dict[str, Any]:
-    ensure_schema()
-    conn = store.connect()
-    run = conn.execute(
-        """SELECT combination_version,as_of,selected_count,state,market_state
-           FROM strategy_combo_selection_run WHERE run_id=? AND combination_id=?""",
-        (run_id, combination_id),
-    ).fetchone()
+    run, candidates = _get_selection_repository().get_run_for_review(
+        combination_id, run_id,
+    )
     if not run:
         raise ValueError("该组合的选债快照不存在")
-    rows = conn.execute(
-        """SELECT code,selected,rank_order,score,snapshot_json
-           FROM strategy_combo_selection_item WHERE run_id=? ORDER BY rank_order""",
-        (run_id,),
-    ).fetchall()
-    candidates = []
-    for row in rows:
-        snapshot = json.loads(row[4] or "{}")
-        candidates.append({
-            "code": row[0], "selected": bool(row[1]), "rank": int(row[2]),
-            "score": float(row[3]), "snapshot": snapshot,
-        })
     forward_map = _forward_performance_batch(candidates, run[1])
     for item in candidates:
         item["forward_performance"] = forward_map.get(item["code"], {"state": "no_daily_data", "horizons": {}})
