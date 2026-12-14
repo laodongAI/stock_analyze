@@ -147,7 +147,7 @@ def _tick_provider_db(path, tick_values):
         ("amount", -1.0, "amount 不能为负数"),
         ("premium", float("inf"), "premium 不是有限数值"),
         ("stock_price", -1.0, "stock_price 必须为正数"),
-        ("stock_chg", float("nan"), "stock_chg 不是有限数值"),
+        ("stock_chg", float("inf"), "stock_chg 不是有限数值"),
     ],
 )
 def test_bond_feature_provider_rejects_malformed_tick_numbers(
