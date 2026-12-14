@@ -1,0 +1,80 @@
+from datetime import datetime, timedelta, timezone
+
+from backend.strategy_v2.application.native_market_feature_provider import (
+    NativeMarketFeatureProvider,
+)
+from backend.strategy_v2.indicators import Bar, IndicatorRequest
+
+
+AS_OF = datetime(2026, 12, 14, 10, 30, tzinfo=timezone.utc)
+
+
+class FakeMarketData:
+    def indicator_request(self, *, asset, code, timeframe, as_of, limit):
+        minutes = {"5m": 5, "15m": 15, "30m": 30, "1d": 1440}[timeframe]
+        bars = []
+        for index in range(40):
+            stamp = as_of - timedelta(minutes=(39 - index) * minutes)
+            close = 100.0 + index
+            bars.append(Bar(
+                timestamp=stamp,
+                open=close - 0.2,
+                high=close + 0.5,
+                low=close - 0.5,
+                close=close,
+                volume=1000.0 + index,
+                is_closed=True,
+            ))
+        return IndicatorRequest(
+            symbol=code,
+            market="CB" if asset == "bond" else "CN",
+            timeframe=timeframe,
+            bars=tuple(bars),
+            as_of=as_of,
+            source="fake-v1-read-only",
+            source_revision=f"{asset}-{code}-{timeframe}-rev1",
+            price_basis="raw",
+        )
+
+
+def test_provider_builds_per_asset_and_timeframe_snapshots():
+    provider = NativeMarketFeatureProvider(FakeMarketData())
+    snapshots = provider.build(
+        symbols={"bond": "123001", "stock": "300001", "index": "399006"},
+        as_of=AS_OF,
+    )
+    assert len(snapshots) == 12
+    bond15 = next(x for x in snapshots if x.asset_type == "bond" and x.timeframe == "15m")
+    index5 = next(x for x in snapshots if x.asset_type == "index" and x.timeframe == "5m")
+    assert bond15.values["kdj_j"] is not None
+    assert bond15.values["prev_kdj_j"] is not None
+    assert bond15.values["close"] == 139.0
+    assert bond15.feature_validity["kdj_j"] is True
+    assert bond15.feature_fresh["kdj_j"] is True
+    assert bond15.feature_warmup_complete["kdj_j"] is True
+    assert index5.source_revision == "index-399006-5m-rev1"
+
+
+def test_provider_preserves_indicator_warmup_and_staleness_flags():
+    provider = NativeMarketFeatureProvider(
+        FakeMarketData(),
+        max_age={"5m": timedelta(minutes=1), "15m": timedelta(minutes=20),
+                 "30m": timedelta(minutes=40), "1d": timedelta(days=4)},
+    )
+    snapshots = provider.build(symbols={"bond": "123001"}, as_of=AS_OF)
+    five = next(x for x in snapshots if x.timeframe == "5m")
+    assert five.feature_fresh["macd_hist"] is False
+
+
+def test_provider_rejects_missing_symbol_and_invalid_timeframe():
+    provider = NativeMarketFeatureProvider(FakeMarketData())
+    try:
+        provider.build(symbols={}, as_of=AS_OF)
+        assert False, "expected missing symbol failure"
+    except ValueError as exc:
+        assert "symbols_missing" in str(exc)
+    try:
+        provider.build(symbols={"bond": "123001"}, as_of=AS_OF, timeframes=("2m",))
+        assert False, "expected unsupported timeframe failure"
+    except ValueError as exc:
+        assert "timeframes_invalid" in str(exc)
