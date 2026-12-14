@@ -12,9 +12,9 @@ from .native_price_features import NativePriceFeatureError, _validate_bars
 TZ = ZoneInfo("Asia/Shanghai")
 
 
-def _hhmm(stamp: datetime) -> int:
+def _minute_of_day(stamp: datetime) -> int:
     local = stamp.astimezone(TZ)
-    return local.hour * 100 + local.minute
+    return local.hour * 60 + local.minute
 
 
 def _session_rows(rows: Sequence[Bar]) -> tuple[Bar, ...]:
@@ -64,7 +64,7 @@ def derive_session_features(
 
     low_bar = min(previous, key=lambda item: item.low)
     high_bar = max(previous, key=lambda item: item.high)
-    previous_morning = [bar for bar in previous if 630 <= _hhmm(bar.timestamp) <= 1100]
+    previous_morning = [bar for bar in previous if 630 <= _minute_of_day(bar.timestamp) <= 1100]
     previous_afternoon = [bar for bar in previous if 1300 <= _hhmm(bar.timestamp) <= 1345]
     late = [bar for bar in previous if _hhmm(bar.timestamp) >= 1400]
     afternoon_rebound_streak = 0
@@ -131,7 +131,7 @@ def derive_session_features(
             "warmup_complete": True,
             "feature_validity": {key: True for key in keys},
             "feature_fresh": {key: True for key in keys},
-            "feature_warmup_complete": {key: True for key in keys},
+            "feature_warmup_complete": {key: validity[key] for key in keys},
             "feature_provenance": {
                 key: {"asset_type": asset_for[key], "timeframe": "5m",
                       "bar_timestamp": stamp, **info_for[asset_for[key]]}
