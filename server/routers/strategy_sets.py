@@ -31,6 +31,20 @@ def _strategy_ids(body: dict) -> list[str] | None:
     return ids
 
 
+@bp.post("/api/strategy/sets/migrate-v1")
+def strategy_sets_migrate_v1(body: dict = Body(default=None)):
+    """只读迁移V1六套预设为24项类型化资产和6套研究草稿，不启用交易。"""
+    try:
+        from stock_analysis.strategy_migration import migrate_strategy_sets_and_build_combinations
+        result = migrate_strategy_sets_and_build_combinations()
+        return {"ok": True, **result}
+    except (KeyError, TypeError, ValueError) as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("V1策略资产迁移失败")
+        return err("V1策略资产迁移失败，详情见服务端日志", 500)
+
+
 @bp.get("/api/strategy/sets/overview")
 def strategy_sets_overview():
     """监控总览：节点时钟 + 创业板门禁 + 各策略集版本/模拟/回测摘要 + 引擎状态。"""
