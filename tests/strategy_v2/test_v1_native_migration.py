@@ -13,7 +13,7 @@ from backend.strategy_v2.application.v1_native_migration import (
     import_v1_presets_native,
 )
 from backend.strategy_v2.domain.strategy_contracts import StrategyContractError, validate_native_contract
-from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository, content_hash
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from stock_analysis.strategy_set_presets import PRESETS
 from stock_analysis import strategy_set_store
@@ -149,7 +149,7 @@ def test_strategy_set_store_versions_and_builtin_presets_are_manifested_or_alias
     )
     saved = manifest.get("strategy_set_store", preset.strategy_id, 1)
     builtin = manifest.get("strategy_set_presets", preset.strategy_id, 1)
-    assert saved is not None and saved["status"] == "imported_blocked"
+    assert saved is not None and saved["status"] == "imported_blocked"\n    assert saved["source_digest"] == content_hash(preset.to_definition())
     assert builtin is not None and builtin["status"] == "deduplicated_alias"
     assert builtin["targets"]["alias_of"]["source_family"] == "strategy_set_store"
     assert saved["targets"]["suite_id"] == builtin["targets"]["suite_id"]
