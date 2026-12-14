@@ -42,10 +42,10 @@ def test_parity_report_is_immutable_and_unexplained_differences_cannot_be_accept
             "explanation": "V1 与 V2 对该 episode 的原因编码不同，按原始阻断事件逐条核验后确认",
             "evidence_ref": "local-evidence://run-1/episode-x",
         }],
-        accept=False,
+        accept=True,
     )
-    assert assessment["accepted"] is False
-    assert repository.get_report(report_id)["migration_accepted"] is False
+    assert assessment["accepted"] is True
+    assert repository.get_report(report_id)["migration_accepted"] is True
     with sqlite3.connect(path) as db:
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
             db.execute("UPDATE strategy_review_parity_reports SET report_hash='bad'")
