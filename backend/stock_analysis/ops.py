@@ -587,7 +587,9 @@ def start_supervisor(interval: int = None) -> bool:
         iv = interval or SUPERVISOR_INTERVAL
         _supervisor_thread = threading.Thread(target=_supervisor_loop, args=(iv,),
                                              daemon=True, name="svc-supervisor")
-    _supervisor_thread.start()
+        # Start while holding the lock so stop_supervisor cannot observe a
+        # created-but-not-started thread and accidentally miss the shutdown.
+        _supervisor_thread.start()
     log.info("服务巡检线程已启动，间隔 %s 秒", iv)
     return True
 
