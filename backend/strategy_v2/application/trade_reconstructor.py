@@ -24,7 +24,9 @@ def rebuild_round_trips(
     remaining BUY lots. Intrabar maximum gain is deliberately not inferred here;
     it requires a separate, complete point-in-time market-bar stream.
     """
-    if not run_id or not snapshot_id or not timeframe:
+    if (not isinstance(run_id, str) or not run_id.strip()
+            or not isinstance(snapshot_id, str) or not snapshot_id.strip()
+            or not isinstance(timeframe, str) or not timeframe.strip()):
         raise TradeReconstructionError("run_id, snapshot_id and timeframe are required")
     try:
         minutes = int(timeframe[:-1]) * (1 if timeframe.endswith("m") else 60 if timeframe.endswith("h") else 0)
