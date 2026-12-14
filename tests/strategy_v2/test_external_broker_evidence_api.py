@@ -133,8 +133,12 @@ def test_external_reconciliation_fails_closed_for_blocked_evidence(monkeypatch, 
     normalized = normalize_eastmoney_deals(
         [{"trade_date": "2026-12-14", "ts": "09:31:00", "code": "123255",
           "side": "买入", "price": 118.25, "num": 10, "deal_no": "D-1",
-          "order_no": "unmapped"}],
-        account_id="broker-1", timezone_name="Asia/Shanghai", order_mapping={},
+          "order_no": "O-001", "fee": None}],
+        account_id="broker-1", timezone_name="Asia/Shanghai", order_mapping={"O-001": {
+            "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+            "strategy_version": "buy-v3", "v2_account_id": "paper-1",
+            "v2_order_id": "paper-order-1",
+        }},
     )
     evidence.persist_candidates(
         source="eastmoney", external_account_id="broker-1",
@@ -150,7 +154,7 @@ def test_external_reconciliation_fails_closed_for_blocked_evidence(monkeypatch, 
     )
     assert result["status"] == "blocked"
     assert result["blocked_count"] == 1
-    assert "UNMAPPED_V2_ORDER" in result["blockers"][0]["blockers"]
+    assert "MISSING_VERIFIED_FEE" in result["blockers"][0]["blockers"]
 
 
 def test_ocr_sync_endpoint_reads_v1_deal_table_and_persists_mapped_fill(monkeypatch, tmp_path):
