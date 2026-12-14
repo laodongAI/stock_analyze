@@ -32,6 +32,7 @@ class _ReportRepository:
 
 def _fixture():
     stamps = [
+        "2026-04-01T10:00:00+00:00",
         "2026-04-01T10:05:00+00:00",
         "2026-04-01T10:10:00+00:00",
         "2026-04-01T10:15:00+00:00",
@@ -55,7 +56,7 @@ def _fixture():
     report = {
         "run_id": "run-1", "snapshot_id": "snapshot-1",
         "market_bar_manifest": {
-            "complete": True, "bar_count": 3, "expected_bar_count": 3,
+            "complete": True, "bar_count": 4, "expected_bar_count": 4,
             "sha256": "market-bars-hash",
         },
         "fills": [
@@ -92,10 +93,12 @@ def test_v2_run_replay_uses_only_persisted_bars_and_fifo_markers(monkeypatch):
     assert result["provenance"]["source"] == "v2_persisted_run_decision_evidence"
     assert result["provenance"]["snapshot_id"] == "snapshot-1"
     assert result["times"] == [
+        "2026-04-01T10:00:00+00:00",
         "2026-04-01T10:05:00+00:00",
         "2026-04-01T10:10:00+00:00",
         "2026-04-01T10:15:00+00:00",
     ]
+    assert result["provenance"]["warmup_bar_count"] == 1
     assert result["ohlc"][0] == [100.0, 101.0, 99.0, 102.0]
     assert result["fill_count"] == 2
     assert len(result["trades"]) == 1
