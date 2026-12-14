@@ -69,26 +69,27 @@ class SQLiteV1StrategySelectionRepository:
         return self._connection_factory()
 
     def ensure_schema(self) -> None:
-        with _schema_migration_lock:
-            connection = self._conn()
-            execute_schema_transaction(connection, _SCHEMA)
+        def migrate(connection: sqlite3.Connection) -> None:
             columns = {
                 row[1] for row in connection.execute(
                     "PRAGMA table_info(strategy_combo_selection_run)"
                 ).fetchall()
             }
             if "excluded_count" not in columns:
-                execute_schema_transaction(
-                    connection,
+                connection.execute(
                     "ALTER TABLE strategy_combo_selection_run "
-                    "ADD COLUMN excluded_count INTEGER NOT NULL DEFAULT 0",
+                    "ADD COLUMN excluded_count INTEGER NOT NULL DEFAULT 0"
                 )
             if "market_state" not in columns:
-                execute_schema_transaction(
-                    connection,
+                connection.execute(
                     "ALTER TABLE strategy_combo_selection_run "
-                    "ADD COLUMN market_state TEXT NOT NULL DEFAULT 'unknown'",
+                    "ADD COLUMN market_state TEXT NOT NULL DEFAULT 'unknown'"
                 )
+
+        with _schema_migration_lock:
+            execute_schema_transaction(
+                self._conn(), _SCHEMA, migration=migrate,
+            )
 
     def persist_run(
         self,
