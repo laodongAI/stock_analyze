@@ -636,6 +636,8 @@ _board_fail_until = 0.0
 
 def match_sector(industry: str) -> str | None:
     """兼容入口：将 F10 行业映射到当前可用的东财行业板块。"""
+    if not industry or industry == "未知":
+        return None
     return _domain_match_sector(industry, _board_map())
 
 
