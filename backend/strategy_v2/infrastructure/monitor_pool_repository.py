@@ -13,7 +13,7 @@ import uuid
 from typing import Any, Mapping, Sequence
 
 from backend.strategy_v2.infrastructure.strategy_repository import canonical_json, content_hash
-from .sqlite_schema import execute_schema_transaction
+from infrastructure.persistence.sqlite import execute_schema_transaction
 
 
 class MonitorPoolError(ValueError):
