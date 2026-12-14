@@ -15,6 +15,7 @@ from datetime import date, datetime, time as dtime, timedelta
 import pandas as pd
 
 from infrastructure.cache import local_ttl as _local_ttl
+from infrastructure.persistence.sqlite import SQLiteUnitOfWork
 from infrastructure.persistence.sqlite import v1_database as _v1_database
 from .log import get_logger
 from .performance import timed
@@ -554,6 +555,10 @@ def _get_dynamic_backtest_pool_service() -> DynamicBacktestPoolService:
         _dynamic_backtest_pool_service = DynamicBacktestPoolService(
             SQLiteV1DynamicBacktestPoolRepository(lambda: _conn()),
             logger=log,
+            unit_of_work_factory=lambda: SQLiteUnitOfWork(
+                DB_PATH, timeout=30, busy_timeout_ms=30000,
+                foreign_keys=False,
+            ),
         )
     return _dynamic_backtest_pool_service
 
