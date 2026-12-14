@@ -124,3 +124,15 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 - K-line replay works from selection, signal, order, fill and review views.
 - No unapproved strategy can open positions; no prepared run is presented as executing.
 - Existing compatibility routes remain reachable until replacement acceptance is complete.
+
+
+## First implementation slice (2026-12-14)
+
+- Application navigation now presents four high-frequency trading workspaces, then a single Strategy Workbench grouped by assets/building, experiments/validation and paper execution. Account/data and operations are separate.
+- Strategy-related route count has not been reduced by deleting pages. Compatibility views remain reachable and are explicitly labeled as compatibility/legacy entries.
+- Numeric shortcuts are now a stable seven-workspace mapping: alerts, market chart, trading, positions, combination center, paper execution and backtest. They are not derived from the total route count and still yield to text inputs, modifiers and modal overlays.
+- Added a shared four-stage workflow navigation component and integrated it into Combination Center, Backtest, Paper Execution and Strategy Research: combination → validation → execution → review.
+- Added compact sidebar group labels, hierarchy spacing and shortcut hint styling.
+- Implementation commits: navigation `f55e39ad0c0f0f23f15aa899823cd79c47113898`; shortcut cleanup `7519983ee0b162c3421afa372d8c14e4df5aeacb`; sidebar styling `1e7278424f7410ca0591fa83611173f3943ba9d9`; workflow nav component `4e496df74de78108c67f1ad59c07bfef082e8e3c`; combination integration `d21c133f0e14bc5eb0fe3c5274aaf855a74a5e8c`; paper integration `423304638fee9a159e7bd35523c85eceaeeb1def`; backtest integration `553135af185b3f35ecd8d4c565c03bde4ecb35b9`; research integration `1d1530324813866f265af470026c0e8dd59910f0`.
+- Not yet implemented: detailed page decomposition, evidence-first review panels, unified order/fill/ledger tabs, K-line replay unification, responsive interaction testing and actual frontend build/typecheck.
+- Acceptance status: UI navigation/workflow shell source committed; visual/browser acceptance NOT_RUN; typecheck/build NOT_RUN. CI runner provisioning remains a blocker and must not be represented as a frontend pass.
