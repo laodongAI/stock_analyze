@@ -93,6 +93,35 @@ const selectionSelectedItems = computed(() => selectionPoolItems.value.filter(it
 const selectionExcludedItems = computed(() => selectionPoolItems.value.filter(item => !item.selected));
 const selectedSelectionReviewRows = computed(() => selectionReview.value?.candidates?.filter((item: any) => item.selected) || []);
 const failedRiskChecks = computed(() => (riskReviewReport.value?.checks || []).filter((check: { passed: boolean }) => !check.passed));
+const workflowReadiness = computed(() => {
+  const boundKinds = kinds.filter(kind => {
+    const binding = selectedRefs.value[kind];
+    return Boolean(binding?.strategy_id && Number.isInteger(binding.version) && binding.version > 0);
+  });
+  const snapshot = selectionPool.value.current;
+  const exactTen = snapshot?.selected_count === 10 && snapshot?.state === "ready";
+  const riskEvidenceReady = validationEvidence.value.some(
+    item => item.evidence_kind === "risk_review" && item.status === "valid",
+  );
+  const approved = ["approved", "paper_validating"].includes(String(selectedVersion.value?.lifecycle || ""));
+  const preparedRun = paperRuns.value.some(run =>
+    run.combination_id === selectedId.value
+    && Number(run.combination_version) === Number(selectedVersion.value?.version)
+    && Boolean(snapshot?.run_id && run.selection_run_id === snapshot.run_id),
+  );
+  return [
+    { key: "bindings", label: "四类策略绑定", ready: boundKinds.length === 4,
+      detail: `${boundKinds.length}/4 类策略已固定精确版本` },
+    { key: "selection", label: "选债快照", ready: Boolean(exactTen),
+      detail: snapshot ? `${snapshot.selected_count}/10 只 · ${snapshot.state || "状态未知"}` : "尚未生成当前版本快照" },
+    { key: "risk", label: "风险预审证据", ready: riskEvidenceReady,
+      detail: riskEvidenceReady ? "当前版本存在有效服务端预审证据" : "缺少当前版本有效风险预审证据" },
+    { key: "approval", label: "版本审批", ready: approved,
+      detail: approved ? lifecycleLabel(String(selectedVersion.value?.lifecycle)) : "当前版本尚未完成审批" },
+    { key: "run", label: "运行实例", ready: preparedRun,
+      detail: preparedRun ? "已创建绑定当前版本与选债快照的准备实例" : "尚无匹配当前版本和快照的准备实例" },
+  ];
+});
 const form = reactive({
   strategy_id: "", name: "", description: "", reason: "创建策略组合",
   selection: "", buy: "", sell: "", risk: "",
@@ -543,6 +572,25 @@ onMounted(() => { void loadAll(); });
       </div>
     </header>
     <WorkflowStageNav active="configure" />
+    <el-card v-if="selectedVersion" shadow="never" class="workflow-readiness-card">
+      <div class="readiness-head">
+        <div><b>当前版本工作流状态</b><span>组合 {{ selectedId }} · v{{ selectedVersion.version }} · 不满足前置条件时不会放行下一阶段</span></div>
+        <el-tag :type="workflowReadiness.every(item => item.ready) ? 'success' : 'warning'">
+          {{ workflowReadiness.filter(item => item.ready).length }}/{{ workflowReadiness.length }} 阶段就绪
+        </el-tag>
+      </div>
+      <div class="readiness-grid">
+        <div v-for="(item,index) in workflowReadiness" :key="item.key" class="readiness-step">
+          <div class="readiness-step-top">
+            <span class="readiness-index">{{ index + 1 }}</span>
+            <b>{{ item.label }}</b>
+            <el-tag size="small" effect="plain" :type="item.ready ? 'success' : 'warning'">{{ item.ready ? "已满足" : "待完成" }}</el-tag>
+          </div>
+          <small>{{ item.detail }}</small>
+        </div>
+      </div>
+      <p class="readiness-foot">“运行实例”仅表示已准备并绑定固定快照，不代表后台执行器已启动或允许真实交易。</p>
+    </el-card>
     <el-alert v-if="loadError" type="error" :closable="false" :title="'加载失败：' + loadError" show-icon />
     <section class="metric-grid">
       <div class="metric"><span>策略资产</span><b>{{ assets.length }}</b></div>
@@ -891,6 +939,19 @@ onMounted(() => { void loadAll(); });
 </template>
 
 <style scoped>
+.workflow-readiness-card { margin-bottom: 14px; }
+.readiness-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.readiness-head > div { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.readiness-head span,.readiness-step small,.readiness-foot { color:var(--el-text-color-secondary); font-size:12px; }
+.readiness-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
+.readiness-step { min-width:0; padding:11px; border:1px solid var(--el-border-color-lighter); border-radius:8px; background:var(--el-fill-color-lighter); }
+.readiness-step-top { display:flex; align-items:center; gap:7px; margin-bottom:7px; }
+.readiness-step-top b { flex:1; min-width:0; font-size:13px; }
+.readiness-index { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; flex:0 0 20px; border-radius:50%; background:var(--el-color-primary-light-9); color:var(--el-color-primary); font-size:11px; }
+.readiness-step small { display:block; line-height:1.5; }
+.readiness-foot { margin:10px 0 0; }
+@media (max-width: 1100px) { .readiness-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width: 640px) { .readiness-head { align-items:flex-start; flex-direction:column; } .readiness-grid { grid-template-columns:1fr; } }
 .combination-detail-tabs{min-width:0}
 .combination-detail-tabs :deep(.el-tabs__content){padding:16px;min-width:0}
 .combination-detail-tabs :deep(.el-tab-pane){min-width:0}
