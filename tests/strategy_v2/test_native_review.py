@@ -187,3 +187,30 @@ def test_native_review_rejects_invalid_ohlcv_marked_complete():
         assert "OHLCV 区间关系无效" in str(exc)
     else:
         raise AssertionError("invalid complete market bar must be rejected")
+
+
+def test_native_review_rejects_open_lot_without_exact_run_snapshot_binding():
+    with __import__("pytest").raises(NativeReviewUnavailable, match="精确的 run/snapshot"):
+        V2NativeReviewContextBuilder().build(
+            evidence_records=_evidence(),
+            trade_reconstruction={
+                "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+                "market_bars_complete": True, "market_bar_count": 1,
+                "closed_trade_lots": [],
+                "open_lots": [{"symbol": "123001", "remaining_quantity": 10}],
+            },
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
+
+
+def test_native_review_rejects_trade_reconstruction_market_coverage_drift():
+    with __import__("pytest").raises(NativeReviewUnavailable, match="完整性标记不一致"):
+        V2NativeReviewContextBuilder().build(
+            evidence_records=_evidence(),
+            trade_reconstruction={
+                "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+                "market_bars_complete": False, "market_bar_count": 0,
+                "closed_trade_lots": [], "open_lots": [],
+            },
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
