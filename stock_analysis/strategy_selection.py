@@ -198,7 +198,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
         if market_state not in allowed_states:
             market_block_reason = f"当前市场状态为{market_state}，不在策略允许范围"
     spot = _fetch_spot()
-    ranked = paper_watchlist.rank_watchlist_candidates(spot, limit=100)
+    ranked = paper_watchlist.rank_watchlist_candidates(spot, limit=1000)
     candidates = list(ranked.get("candidates") or [])
     accepted, excluded = [], list(ranked.get("excluded") or [])
     source_candidate_count = len(candidates) + len(excluded)
@@ -347,11 +347,75 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     except Exception:
         conn.rollback()
         raise
+
+    # Mirror the complete server-generated selection result into V2's immutable
+    # monitor-pool evidence store. This includes selected, rank-excluded and
+    # hard-filtered candidates; the older selection tables remain the source
+    # for the existing V1 UI/history during migration.
+    monitor_snapshot_id = None
+    monitor_snapshot_error = None
+    try:
+        import os
+        from backend.strategy_v2.infrastructure.monitor_pool_repository import MonitorPoolRepository
+        members = []
+        for rank, item in enumerate(persisted_items, start=1):
+            code = str(item.get("code") or "").strip()
+            if not code:
+                continue
+            reasons = list(item.get("reasons") or [])
+            selected_flag = rank <= 10 and not bool(item.get("excluded"))
+            blocked = any(
+                ("风控" in str(reason)) or ("市场状态" in str(reason))
+                or ("赎回" in str(reason)) or ("到期" in str(reason))
+                for reason in reasons
+            )
+            members.append({
+                "symbol": code,
+                "membership": "selected" if selected_flag else "blocked" if blocked else "excluded",
+                "score": float(item.get("score") or 0.0),
+                "rank": rank,
+                "reason_code": (
+                    "SELECTED_TOP10" if selected_flag else
+                    "SELECTION_BLOCKED" if blocked else "SELECTION_FILTERED"
+                ),
+                "reasons": reasons,
+                "evidence": {
+                    "name": str(item.get("name") or ""),
+                    "score_parts": item.get("score_parts") or {},
+                    "selection_snapshot": item,
+                    "combination_id": combination_id,
+                    "combination_version": int(version),
+                    "selection_strategy_id": selection_id,
+                    "selection_strategy_version": selection_version,
+                    "selection_rule_hash": rule_version,
+                    "market_state": market_state,
+                },
+            })
+        if members:
+            monitor_snapshot = MonitorPoolRepository(
+                os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+            ).record_snapshot(
+                pool_id=f"combination:{combination_id}:v{int(version)}",
+                as_of=as_of,
+                source="stock_analysis.strategy_selection.run_combination_selection",
+                universe_revision=rule_version,
+                members=members,
+                run_id=run_id,
+            )
+            monitor_snapshot_id = monitor_snapshot["pool_snapshot_id"]
+        else:
+            monitor_snapshot_error = "selection result contained no auditable candidate members"
+    except Exception as exc:
+        # Never hide a split-brain result: selection is already committed in
+        # the legacy store, so expose the failed V2 mirror explicitly.
+        monitor_snapshot_error = f"{type(exc).__name__}: {exc}"
     return {
         "run_id": run_id, "combination_id": combination_id, "combination_version": int(version),
         "selection_strategy_id": selection_id, "selection_version": selection_version,
         "as_of": as_of, "rule_version": rule_version, "market_state": market_state,
         "candidate_count": source_candidate_count, "excluded_count": excluded_count, "selected_count": len(selected), "state": state, "reason": reason,
+        "monitor_pool_snapshot_id": monitor_snapshot_id,
+        "monitor_pool_snapshot_error": monitor_snapshot_error,
         "change_count": len(set(previous_ranks) | set(current_ranks)) - sum(
             1 for code in set(previous_ranks) & set(current_ranks)
             if previous_ranks[code] == current_ranks[code]
