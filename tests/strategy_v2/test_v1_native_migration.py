@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import datetime, timezone
+
+from backend.strategy_v2.application.decision_runtime import DecisionContext, SignalType, StrategyRuntime
 from backend.strategy_v2.application.v1_native_migration import (
     MIGRATION_FEATURE,
     build_contract,
@@ -69,6 +72,24 @@ def test_native_import_creates_24_assets_six_exactly_bound_research_suites_and_i
         snapshot = suites.get_snapshot(item["research_snapshot_id"])
         assert snapshot["snapshot_type"] == "research"
         assert snapshot["approval_id"] is None
+
+    first_suite = first["suites"][0]
+    stamp = datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc)
+    runtime = StrategyRuntime(strategies, suites)
+    decision = runtime.evaluate(DecisionContext(
+        run_id="migration-safety-test", snapshot_id=first_suite["research_snapshot_id"],
+        symbol="123001", timeframe="5m", as_of=stamp, bar_timestamp=stamp,
+        closed_bar=True,
+        features={"__meta__": {
+            "closed_bar": True, "fresh": True, "validity": "valid",
+            "warmup_complete": True, "source": "fixture", "source_revision": "fixture-r1",
+            "price_basis": "raw", "timeframe": "5m", "bar_timestamp": stamp.isoformat(),
+            "as_of": stamp.isoformat(), "feature_validity": {},
+        }},
+        position_quantity=0, available_cash=100000, execution_mode="backtest",
+    ))
+    assert decision.signal is SignalType.BLOCKED
+    assert decision.reason_code == "NATIVE_CONTRACT_EXECUTOR_UNAVAILABLE"
 
     second = import_v1_presets_native(strategies, suites)
     assert second["asset_count"] == 24
