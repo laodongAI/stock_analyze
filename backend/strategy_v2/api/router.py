@@ -1500,7 +1500,7 @@ def sync_external_broker_deals_from_ocr(payload: dict[str, Any] = Body(...)) -> 
             "persistence": persisted, "candidates": normalized["candidates"]}
     except HTTPException:
         raise
-    except (V1EastMoneyDealReadError, EastMoneyDealMappingError, ExternalBrokerEvidenceError, ValueError) as exc:
+    except (FileNotFoundError, V1EastMoneyDealReadError, EastMoneyDealMappingError, ExternalBrokerEvidenceError, ValueError) as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
