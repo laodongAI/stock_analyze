@@ -262,3 +262,34 @@ GitHub Actions runner 当前未实际分配，不能将未执行测试标记为�
 - finding/episode 优先按 trade_id 或稳定业务键对齐，差异输出 JSON path、差异类型、V1/V2 值及各自输出 Hash。
 - 此 runner 验证的是 V1 指标语义迁移 parity，不是 V2 原生表达式策略的收益等价。两类信号不能混淆。
 - 当前自动化测试只覆盖确定性 fixture。真实历史生产样本的 parity 报告仍需在本地数据库上运行并留档；未取得该报告前，不能宣称三类复盘算法已完成全量迁移验收。
+
+
+## 12. 真实回测样本 parity 执行与多债券监控池（2026-12-14）
+
+### 12.1 从 V2 run 执行 V1/V2 复盘指标对照
+
+- `POST /api/v2/strategy/backtests/runs/{run_id}/review-parity` 要求 V2 run 已完成，并显式提供冻结的 `v1_strategy_id` 与正整数 `v1_strategy_version`。
+- 服务端从不可变逐 Bar evidence 重建历史 DataFrame；仅接受 5m、closed Bar、as_of 与 Bar 时间一致、有效且新鲜的 feature snapshot、完整 OHLCV、来源 revision 和稳定的四类 V2 strategy binding。
+- 服务端以该 V2 run 的历史 feature snapshot 构建 V1 `CodeData`，调用指定版本的 V1 strategy set replay 生成一组冻结的 V1 trades/events；随后 V1 oracle 与 V2 migrated calculators 使用完全相同的行情帧、交易输入和事件输入。
+- parity 报告记录 V2 run/snapshot、V1 strategy id/version/rules digest、V2 四类策略版本、四个输入指纹、三类指标 Hash、逐字段 JSON path 差异，以及 V1/V2 完整原始输出。
+- 该报告验证的是三类复盘计算器的迁移一致性，不代表 V1/V2 交易策略决策等价，也不将 V1 replay 的交易结果冒充 V2 回测成交。
+
+### 12.2 差异解释与迁移验收
+
+- parity 报告和人工评估分表、append-only、Hash 校验。
+- 每条差异必须提供 metric、path、解释和可追溯 evidence_ref。
+- 差异明细被截断时禁止接受迁移；存在未解释差异时禁止接受迁移。
+- 已解释差异可以由指定 reviewer 留存证据后评估接受，但报告仍保留原始 `diverged` 状态；`migration_accepted` 仅表示差异已被审阅并接受，不会把算法输出改写成 parity。
+- 报告与评估均不可 UPDATE/DELETE。
+
+### 12.3 完整多债券候选池快照
+
+- 组合选债入口 `stock_analysis.strategy_selection.run_combination_selection` 现在请求最多 1000 个候选，底层 `rank_watchlist_candidates` 不再先截断为成交额前 60 只；以本地可转债行情快照为输入，当前正常活跃池约 300+ 标的。
+- 选债完成后，把本轮所有进入评分的候选、策略硬过滤排除项、综合排名未进入前 10 的标的，镜像写入 V2 `strategy_monitor_pool_snapshots` / `strategy_monitor_pool_members`。
+- 每个成员保存 selected/excluded/blocked、score、rank、reason_code、完整原因、评分分项、债券快照和组合/选债策略版本。
+- 每次新快照与同 pool 的上一时点快照比较，生成 added、removed、membership_changed、attributes_changed 转换记录。
+- 快照、成员、转换记录均不可 UPDATE/DELETE；记录包含 as_of、universe revision、来源和内容 Hash。
+- 新增查询 API：
+  - `GET /api/v2/strategy/monitor-pools/{pool_id}/snapshots`
+  - `GET /api/v2/strategy/monitor-pools/snapshots/{pool_snapshot_id}`
+- 当前 universe 的输入仍来自现有本地 spot/profile/分钟线扫描链；如果上游 spot 接口本身漏券、停牌状态或数据源不完整，快照会忠实记录已观测输入而不能凭空补全。全市场覆盖率必须结合当次 universe revision、输入代码数和源数据完整性另行验收。
