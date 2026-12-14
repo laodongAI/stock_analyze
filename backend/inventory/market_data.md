@@ -169,3 +169,12 @@ at the last trading date.
 Offline golden examples cover intraday boundaries, OHLCV aggregation and week
 labels. This completes another pure-rule boundary; it does not yet remove the
 remaining legacy history pagination and AkShare daily-data orchestration.
+
+## Shared OHLCV normalization
+
+`infrastructure/market_data/normalization.py` now owns the common DataFrame
+normalizer used by the EastMoney adapter and legacy V1 data facade. It retains
+the existing Chinese-to-English field mapping, numeric conversion, selected
+OHLCV columns, timestamp sort and duplicate-timestamp keep-last behavior.
+`stock_analysis.data.normalize_ohlc` is now a compatibility wrapper. Provider-
+specific raw parsing remains inside each provider adapter.
