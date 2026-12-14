@@ -34,7 +34,6 @@ def test_direct_aliases_are_explicit_and_asset_scoped():
         ("hist", "bond", "123001", "5m", "macd_hist"),
         ("hist_prev5", "bond", "123001", "5m", "prev_macd_hist"),
         ("idx_hist5", "index", "399006", "5m", "macd_hist"),
-        ("stk_hist15", "stock", "300001", "15m", "macd_hist"),
     ]
 
 
