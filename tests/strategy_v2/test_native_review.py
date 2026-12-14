@@ -103,6 +103,7 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
     assert '"mfe_mae_available":true' in report.metadata_json
     assert '"mfe_mae_covered_trade_count":1' in report.metadata_json
     assert '"evidence_id":"evidence-1"' in report.metadata_json
+    assert '"indicator_snapshot_hash":' in report.metadata_json
     assert '"trade_id":"trade-1"' in report.metadata_json
     assert '"entry_fill_id":"entry-open"' in report.metadata_json
     assert '"open_lot_count":1' in report.metadata_json
