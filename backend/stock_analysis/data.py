@@ -312,7 +312,7 @@ def retry_call(fn, tries=3, wait=2, source: str | None = None,
             if source in (EAST_HIS, EAST_LIST):
                 # 调度槽在工作线程内获取：_call_bounded超时后若底层请求仍未结束，
                 # 槽位继续被占用，避免遗留daemon线程与新请求叠加突破并发上限。
-                from .eastmoney_scheduler import SCHEDULER
+                from infrastructure.scheduler.eastmoney import SCHEDULER
 
                 def _scheduled_call():
                     with SCHEDULER.request(source, priority):
