@@ -385,3 +385,5 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - A source-level reinspection found the subprocess crash hook matched `INSERT INTO strategy_run_ledger_event`, while the actual ledger statement is `INSERT OR IGNORE INTO ...`. The old hook therefore did not prove the intended pre-event transaction boundary. Corrected the hook to match the actual parameter-expanded `INSERT OR IGNORE` statement and the `FILL_APPLIED` value; the test also asserts the child exit code is the injected crash code and that all fill/position/order/account/event rows roll back after reopening.
 - This is a correction to the earlier test claim, not runtime evidence. The subprocess test remains TEST_DEFINED_NOT_RUN.
 - Latest implementation commit: `224c4eca70bd8b2d0cc051157cf8d7d863e6cb40`.
+
+- CI run #3072 (`49229879672`) for the crash-hook correction also failed before execution: both jobs have `runner_id=0`, blank runner name and no steps. The corrected subprocess test has not run.
