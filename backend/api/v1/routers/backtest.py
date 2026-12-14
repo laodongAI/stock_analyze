@@ -9,7 +9,7 @@ from dataclasses import replace
 import pandas as pd  # RSI 空值判定需要（迁移时曾丢失，导致 /api/backtest 必抛 NameError）
 from fastapi import APIRouter, Body, Query
 
-from server.helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
+from api.v1.helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
                        QUAD_PERIODS, _CODE_RE)
 from api.responses import err
 from stock_analysis import behavior, macro, selfopt, strategy_lab, store
