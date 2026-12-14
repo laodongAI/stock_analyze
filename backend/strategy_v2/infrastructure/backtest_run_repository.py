@@ -65,6 +65,20 @@ class BacktestRunRepository:
               FOREIGN KEY(run_id) REFERENCES strategy_backtest_runs(run_id));
             CREATE INDEX IF NOT EXISTS idx_backtest_run_events
               ON strategy_backtest_run_events(run_id,created_at);
+            CREATE TABLE IF NOT EXISTS strategy_backtest_decision_evidence(
+              evidence_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL,
+              symbol TEXT NOT NULL, timeframe TEXT NOT NULL, bar_timestamp TEXT NOT NULL,
+              payload_json TEXT NOT NULL, payload_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+              UNIQUE(run_id,symbol,timeframe,bar_timestamp),
+              FOREIGN KEY(run_id) REFERENCES strategy_backtest_runs(run_id));
+            CREATE TRIGGER IF NOT EXISTS backtest_decision_evidence_no_update
+              BEFORE UPDATE ON strategy_backtest_decision_evidence
+              BEGIN SELECT RAISE(ABORT,'backtest decision evidence is immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS backtest_decision_evidence_no_delete
+              BEFORE DELETE ON strategy_backtest_decision_evidence
+              BEGIN SELECT RAISE(ABORT,'backtest decision evidence is immutable'); END;
+            CREATE INDEX IF NOT EXISTS idx_backtest_decision_evidence_run
+              ON strategy_backtest_decision_evidence(run_id,bar_timestamp);
             CREATE TRIGGER IF NOT EXISTS backtest_run_events_no_update
               BEFORE UPDATE ON strategy_backtest_run_events
               BEGIN SELECT RAISE(ABORT,'backtest run events are append-only'); END;
@@ -158,6 +172,82 @@ class BacktestRunRepository:
             })
             db.execute("COMMIT")
         return self.get_run(run_id)
+
+    def append_decision_evidence(
+        self, *, run_id: str, snapshot_id: str, symbol: str, timeframe: str,
+        bar_timestamp: str, payload: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Persist one immutable, point-in-time V2 decision and feature snapshot."""
+        required = (run_id, snapshot_id, symbol, timeframe, bar_timestamp)
+        if any(not isinstance(value, str) or not value.strip() for value in required):
+            raise ValueError("decision evidence identity fields are required")
+        if not isinstance(payload, Mapping) or not payload:
+            raise ValueError("decision evidence payload must be a non-empty mapping")
+        try:
+            stamp = datetime.fromisoformat(bar_timestamp.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("decision evidence bar_timestamp must be ISO-8601") from exc
+        if stamp.tzinfo is None:
+            raise ValueError("decision evidence bar_timestamp must include timezone")
+        canonical = canonical_json(dict(payload))
+        digest = content_hash(dict(payload))
+        evidence_id = str(uuid.uuid4())
+        created_at = self._now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            run = db.execute(
+                "SELECT snapshot_id,status FROM strategy_backtest_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if run is None or run["snapshot_id"] != snapshot_id:
+                raise BacktestRunError("decision evidence run/snapshot binding mismatch")
+            if run["status"] != "running":
+                raise BacktestRunConflict("decision evidence can only be appended while run is running")
+            existing = db.execute(
+                """SELECT * FROM strategy_backtest_decision_evidence
+                   WHERE run_id=? AND symbol=? AND timeframe=? AND bar_timestamp=?""",
+                (run_id, symbol, timeframe, bar_timestamp),
+            ).fetchone()
+            if existing is not None:
+                if existing["payload_hash"] != digest:
+                    raise BacktestRunConflict("同一决策 Bar 已存在不同内容的不可变证据")
+                db.execute("COMMIT")
+                return {**dict(existing), "payload": json.loads(existing["payload_json"])}
+            db.execute(
+                """INSERT INTO strategy_backtest_decision_evidence
+                   (evidence_id,run_id,snapshot_id,symbol,timeframe,bar_timestamp,
+                    payload_json,payload_hash,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (evidence_id, run_id, snapshot_id, symbol, timeframe, bar_timestamp,
+                 canonical, digest, created_at),
+            )
+            self._event(db, run_id, "DECISION_EVIDENCE_RECORDED", {
+                "evidence_id": evidence_id, "snapshot_id": snapshot_id,
+                "symbol": symbol, "timeframe": timeframe,
+                "bar_timestamp": bar_timestamp, "payload_hash": digest,
+            })
+            db.execute("COMMIT")
+        return {
+            "evidence_id": evidence_id, "run_id": run_id, "snapshot_id": snapshot_id,
+            "symbol": symbol, "timeframe": timeframe, "bar_timestamp": bar_timestamp,
+            "payload_json": canonical, "payload_hash": digest,
+            "created_at": created_at, "payload": dict(payload),
+        }
+
+    def list_decision_evidence(self, run_id: str) -> list[dict[str, Any]]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT * FROM strategy_backtest_decision_evidence
+                   WHERE run_id=? ORDER BY bar_timestamp,symbol,timeframe""",
+                (run_id,),
+            ).fetchall()
+        output = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            if content_hash(payload) != row["payload_hash"]:
+                raise BacktestRunError("backtest decision evidence hash verification failed")
+            output.append({**dict(row), "payload": payload})
+        return output
 
     def get_run(self, run_id: str) -> dict[str, Any]:
         with closing(self._connect()) as db:
