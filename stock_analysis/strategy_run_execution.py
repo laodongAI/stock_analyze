@@ -673,9 +673,12 @@ def _next_bar(conn, code: str, signal_at: str):
 def _mark_bar_attempt(run_id: str, order_id: str, payload: dict[str, Any], bar_end: str) -> None:
     payload["last_processed_bar"] = bar_end
     with store.connect() as conn:
+        # A stale matching worker must never overwrite a concurrently cancelled,
+        # expired, or filled order (including its terminal audit payload).
         conn.execute(
             """UPDATE strategy_run_ledger_order SET payload_json=?,updated_at=?
-               WHERE run_id=? AND order_id=?""",
+               WHERE run_id=? AND order_id=?
+                 AND status IN ('pending','partially_filled')""",
             (_json(payload), _now().isoformat(), run_id, order_id))
 
 
