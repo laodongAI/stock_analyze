@@ -35,6 +35,70 @@ def _json_safe(value):
     raise TypeError(f"unsupported value in backtest evidence: {type(value).__name__}")
 
 
+def _normalized_market_snapshot(context: DecisionContext) -> dict:
+    """Return canonical OHLCV + indicator evidence without conflating V2 decisions."""
+    raw = context.features.get("__market_bar__")
+    meta = context.features.get("__meta__", {})
+    raw = raw if isinstance(raw, Mapping) else {}
+    meta = meta if isinstance(meta, Mapping) else {}
+    numeric = {}
+    for key in ("open", "high", "low", "close", "volume"):
+        value = raw.get(key)
+        valid = (
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        )
+        numeric[key] = float(value) if valid else None
+    o, h, low, close, volume = (numeric[key] for key in ("open", "high", "low", "close", "volume"))
+    ohlc_valid = (
+        all(value is not None for value in (o, h, low, close, volume))
+        and h >= max(o, close, low) and low <= min(o, close, h) and volume >= 0
+    )
+    timestamp = raw.get("timestamp")
+    source_revision = raw.get("source_revision") or meta.get("source_revision")
+    timeframe = raw.get("timeframe") or context.timeframe
+    timestamp_valid = timestamp == context.bar_timestamp.isoformat()
+    indicator_values = {
+        str(key): value for key, value in context.features.items()
+        if not str(key).startswith("__") and key not in {"bar_timestamp", "timeframe"}
+    }
+    return {
+        "schema_version": 1,
+        "timestamp": timestamp,
+        "as_of": raw.get("as_of") or meta.get("as_of"),
+        "timeframe": timeframe,
+        "ohlcv": numeric,
+        "ohlcv_valid": bool(ohlc_valid),
+        "closed_bar": raw.get("is_closed") is True and context.closed_bar is True,
+        "timestamp_valid": timestamp_valid,
+        "source": raw.get("source") or meta.get("source"),
+        "source_revision": source_revision,
+        "price_basis": raw.get("price_basis") or meta.get("price_basis"),
+        "volume": {
+            "unit": raw.get("volume_unit", "unknown"),
+            "source": raw.get("volume_source"),
+            "mode": raw.get("volume_mode"),
+            "period": raw.get("volume_period"),
+            "trusted": raw.get("volume_trusted") is True,
+        },
+        "data_quality": {
+            "fresh": meta.get("fresh") is True,
+            "validity": meta.get("validity"),
+            "warmup_complete": meta.get("warmup_complete") is True,
+            "feature_validity": dict(meta.get("feature_validity", {}))
+                if isinstance(meta.get("feature_validity"), Mapping) else {},
+        },
+        "indicator_snapshot": indicator_values,
+        "indicator_implementation": raw.get("indicator_implementation"),
+        "complete": bool(
+            ohlc_valid and timestamp_valid and context.as_of == context.bar_timestamp
+            and context.closed_bar and raw.get("is_closed") is True
+            and isinstance(source_revision, str) and bool(source_revision)
+            and meta.get("fresh") is True and meta.get("validity") == "valid"
+        ),
+    }
+
+
 OrderSizer = Callable[[DecisionContext], int | None]
 
 
@@ -274,6 +338,16 @@ class BacktestRunner:
                     "closed_bar": context.closed_bar,
                     "execution_mode": context.execution_mode,
                     "feature_snapshot": dict(context.features),
+                    "market_bar": _normalized_market_snapshot(context),
+                    "v2_native_decision": {
+                        "signal": outcome.decision.signal.value,
+                        "reason_code": outcome.decision.reason_code,
+                        "reason": outcome.decision.reason,
+                        "truth": dict(outcome.decision.evidence.get("truth", {})),
+                        "reasons": dict(outcome.decision.evidence.get("reasons", {})),
+                        "semantics": "v2_expression_truth",
+                        "schema_version": 1,
+                    },
                     "strategy_bindings": {
                         kind: dict(binding)
                         for kind, binding in outcome.decision.strategy_bindings.items()
