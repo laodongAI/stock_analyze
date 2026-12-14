@@ -87,7 +87,7 @@ class V1StrategyFeatureProvider:
 
         # Add separate, explicitly namespaced technical features. Each asset keeps
         # its own as-of timestamp, freshness, validity, warmup and source revision.
-        auxiliary_revisions: dict[str, str] = {}
+        auxiliary_revisions: dict[str, str] = {"bond": bond_request.source_revision}
         if stock_code:
             auxiliary_revisions["stock"] = self._merge_asset_snapshot(
                 features, asset="stock", code=stock_code, timeframe=timeframe,
@@ -103,6 +103,14 @@ class V1StrategyFeatureProvider:
                 features, asset="sector", code=sector_code, timeframe=timeframe,
                 as_of=as_of, history_limit=history_limit,
             )
+
+        metadata["asset_source_revisions"] = dict(auxiliary_revisions)
+        metadata["asset_codes"] = {
+            "bond": str(bond_code),
+            **({"stock": str(stock_code)} if stock_code else {}),
+            **({"index": str(index_code)} if index_code else {}),
+            **({"sector": str(sector_code)} if sector_code else {}),
+        }
 
         # Preserve the exact completed source Bar separately from derived indicators.
         source_bar = next(
