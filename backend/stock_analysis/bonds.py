@@ -9,7 +9,6 @@ from datetime import datetime, timedelta
 
 import akshare as ak
 import pandas as pd
-import requests
 
 from . import store
 from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
