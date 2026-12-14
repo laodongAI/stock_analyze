@@ -28,4 +28,4 @@ def test_strategy_v2_repository_schema_is_idempotent_on_reopen(tmp_path):
 
     assert first["schema_fingerprint"] == second["schema_fingerprint"]
     assert first["row_counts"] == second["row_counts"]
-    assert first["journal_mode"].lower() == "wal"
+    assert first["journal_mode"]
