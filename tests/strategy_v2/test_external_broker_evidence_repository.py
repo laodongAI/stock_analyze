@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import multiprocessing
+import sqlite3
+
 import pytest
 
 from backend.strategy_v2.application.eastmoney_deal_adapter import normalize_eastmoney_deals
@@ -7,6 +10,21 @@ from backend.strategy_v2.infrastructure.external_broker_evidence_repository impo
     ExternalBrokerEvidenceError,
     ExternalBrokerEvidenceRepository,
 )
+
+
+def _external_evidence_schema_worker(database_path, result_queue):
+    try:
+        repository = ExternalBrokerEvidenceRepository(database_path)
+        with repository._connect() as db:
+            tables = {
+                row["name"] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            row_count = db.execute("SELECT COUNT(*) FROM external_broker_fills").fetchone()[0]
+        result_queue.put(("ok", "external_broker_fills" in tables, row_count))
+    except Exception as exc:
+        result_queue.put(("error", type(exc).__name__, str(exc)[:300]))
 
 
 def _mapping():
@@ -117,3 +135,41 @@ def test_duplicate_deal_identity_with_changed_payload_is_rejected(tmp_path):
     repo.persist_candidates(source="eastmoney", external_account_id="broker-account", candidates=first)
     with pytest.raises(ExternalBrokerEvidenceError, match="different payload"):
         repo.persist_candidates(source="eastmoney", external_account_id="broker-account", candidates=changed)
+
+
+def test_external_evidence_schema_is_multiworker_safe_and_preserves_imported_rows(tmp_path):
+    database = str(tmp_path / "external-workers.db")
+    repository = ExternalBrokerEvidenceRepository(database)
+    normalized = normalize_eastmoney_deals(
+        [_row()], account_id="broker-account", timezone_name="Asia/Shanghai",
+        order_mapping={"broker-order-1": _mapping()},
+    )
+    repository.persist_candidates(
+        source="eastmoney", external_account_id="broker-account",
+        candidates=normalized["candidates"],
+    )
+    with sqlite3.connect(database) as db:
+        schema_before = db.execute(
+            "SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
+        ).fetchall()
+    context = multiprocessing.get_context("spawn")
+    result_queue = context.Queue()
+    workers = [
+        context.Process(target=_external_evidence_schema_worker, args=(database, result_queue))
+        for _ in range(6)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(60)
+        assert not worker.is_alive(), "external evidence schema worker timed out"
+        assert worker.exitcode == 0
+    results = [result_queue.get(timeout=5) for _ in workers]
+    assert all(result == ("ok", True, 1) for result in results), results
+    ExternalBrokerEvidenceRepository(database)
+    with sqlite3.connect(database) as db:
+        schema_after = db.execute(
+            "SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
+        ).fetchall()
+        assert db.execute("SELECT COUNT(*) FROM external_broker_fills").fetchone()[0] == 1
+    assert schema_after == schema_before
