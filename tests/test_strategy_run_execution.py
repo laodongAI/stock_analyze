@@ -51,8 +51,10 @@ def _crash_process_before_fill_event_commit(db_path):
 
         def crash_before_event(sql):
             normalized = sql.lstrip().upper()
-            if (normalized.startswith("INSERT INTO STRATEGY_RUN_LEDGER_EVENT")
-                    and "FILL_APPLIED" in normalized):
+            if (
+                normalized.startswith("INSERT OR IGNORE INTO STRATEGY_RUN_LEDGER_EVENT")
+                and "'FILL_APPLIED'" in normalized
+            ):
                 os._exit(73)
 
         connection.set_trace_callback(crash_before_event)
