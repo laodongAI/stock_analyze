@@ -210,3 +210,34 @@ def test_volume_ratio_requires_matching_source_unit_mode_and_period() -> None:
     )
     invalid = IndicatorService().calculate(invalid_metadata)
     assert not invalid.values["volume_ratio"].valid
+
+def test_equivalent_timezone_timestamps_are_treated_as_duplicate_bars() -> None:
+    bars = _sample(3)
+    same_instant_different_offset = bars[0].timestamp.astimezone(
+        timezone(timedelta(hours=8))
+    )
+    duplicate = Bar(
+        same_instant_different_offset, bars[1].open, bars[1].high,
+        bars[1].low, bars[1].close, bars[1].volume,
+    )
+    with pytest.raises(ValueError, match="strictly time ordered"):
+        IndicatorService().calculate(_request((bars[0], duplicate, bars[2])))
+
+
+def test_stock_relative_strength_does_not_stretch_across_missing_stock_bar() -> None:
+    bond = _sample(4)
+    stock = tuple(
+        Bar(b.timestamp, b.open, b.high, b.low, b.close * (1.0 + i * 0.01),
+            b.volume, b.is_closed)
+        for i, b in enumerate(bond) if i != 2
+    )
+    snapshot = IndicatorService(relative_period=1).calculate(
+        _request(bond), stock_bars=stock
+    )
+    # The latest stock Bar is two bond intervals after the prior aligned stock
+    # Bar. A one-bar relative-strength value must not silently span that gap.
+    value = snapshot.values["stock_bond_relative_strength"]
+    assert value.valid is False
+    assert value.value is None
+    assert snapshot.history["stock_bond_relative_strength"][-1].valid is False
+
