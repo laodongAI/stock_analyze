@@ -150,6 +150,16 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 
 
 
+
+
+### M-03 event ID replay conflict guard (2026-12-14)
+
+- V1 `record_event` previously used `INSERT OR IGNORE` for a duplicate `(run_id,event_id)` and returned the ID without checking whether event type, code, timestamp, or payload matched. A reused event ID with altered audit meaning could be silently swallowed.
+- It now serializes the check/insert with `BEGIN IMMEDIATE`; an exact replay is a no-op, while a different event type/code/payload (or a different explicitly supplied timestamp) raises `事件幂等冲突`. If timestamp is omitted, an otherwise identical retry remains idempotent despite the generated timestamp.
+- Added `test_record_event_replay_rejects_conflicting_payload_for_same_event_id`.
+- Commits: implementation `cdb5cc75a453794895c274d17328f674d1b3c2d3`, serialization `1afac0ff3af84585fe6723d996e91e50deddfbeb`, implicit-timestamp compatibility `961971b9b47fba040171447d75f2a9018040c9b3`; test `bbc9eb6647d908fd55412f045e308f88665e305a`.
+- Test is defined but not executed. Cross-event ordering and transaction-boundary crash tests remain open.
+
 ### M-03 stale fill replay payload conflict and terminal cursor guard (2026-12-14)
 
 - The V1 fill replay path previously treated any existing `(run_id, fill_id)` as a harmless duplicate without comparing the retried fill's order, code, side, quantity, price, fee, or Bar timestamp. Reusing a fill ID with altered economic content could therefore be silently accepted as a duplicate.
