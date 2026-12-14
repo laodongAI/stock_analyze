@@ -173,3 +173,42 @@ def test_external_evidence_schema_is_multiworker_safe_and_preserves_imported_row
         ).fetchall()
         assert db.execute("SELECT COUNT(*) FROM external_broker_fills").fetchone()[0] == 1
     assert schema_after == schema_before
+
+
+def test_late_order_mapping_unblocks_existing_ocr_deal_without_mutating_raw_evidence(tmp_path):
+    repo = ExternalBrokerEvidenceRepository(str(tmp_path / "late-mapping.db"))
+    rows = [_row(fee=0.12)]
+    first_normalized = normalize_eastmoney_deals(
+        rows, account_id="broker-account", timezone_name="Asia/Shanghai",
+        order_mapping={},
+    )
+    first = repo.persist_candidates(
+        source="eastmoney", external_account_id="broker-account",
+        candidates=first_normalized["candidates"],
+    )
+    assert first == {"inserted": 1, "replayed": 0}
+    assert repo.list_fills(run_id="run-1", source="eastmoney") == []
+
+    repo.create_order_mapping({
+        "source": "eastmoney", "external_account_id": "broker-account",
+        "external_order_id": "O-001", "v2_account_id": "paper-account-1",
+        "v2_order_id": "paper-order-1", "run_id": "run-1",
+        "snapshot_id": "snapshot-1", "timeframe": "5m",
+        "strategy_version": "buy-v3",
+    })
+    linked = repo.list_fills(run_id="run-1", source="eastmoney")
+    assert len(linked) == 1
+    assert linked[0]["accounting_eligible"] is True
+    assert linked[0]["v2_order_id"] == "paper-order-1"
+    assert linked[0]["payload"]["timeframe"] == "5m"
+
+    mapped_normalized = normalize_eastmoney_deals(
+        rows, account_id="broker-account", timezone_name="Asia/Shanghai",
+        order_mapping={"O-001": _mapping()},
+    )
+    replay = repo.persist_candidates(
+        source="eastmoney", external_account_id="broker-account",
+        candidates=mapped_normalized["candidates"],
+    )
+    assert replay == {"inserted": 0, "replayed": 1}
+    assert len(repo.list_fills(run_id="run-1", source="eastmoney")) == 1
