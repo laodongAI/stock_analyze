@@ -15,6 +15,7 @@ from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_L
                            before_request, block_source, on_recover)
 from infrastructure.market_data.providers.registry import get_market_data_provider
 
+_eastmoney_provider = get_market_data_provider("eastmoney")
 _sina = get_market_data_provider("sina")
 _tencent = get_market_data_provider("tencent")
 
@@ -313,31 +314,26 @@ def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFra
     return df
 
 
-def fetch_minute(symbol: str, period: str = "15", page_limit: int | None = None) -> pd.DataFrame:
-    """正股分钟线：按所选周期取数，本地沉淀 + 缺口精确回补（见 accumulate_minute）。
+from application.services.stock_market_data import StockMarketDataService
 
-    不再走 akshare 分钟接口——它固定 beg=0 拉全量再本地切片，既无法增量也依赖私有代码表补丁。
-    主源东财；东财不可用（熔断/限流/接口失败）时回退新浪，成交量在 sina_source 出口已换算为手。
-    """
-    secid = stock_secid(symbol)
+_stock_market_data_service: StockMarketDataService | None = None
 
-    def _window(beg: str, end: str) -> pd.DataFrame:
-        try:
-            if period == "1":
-                df = em_trends(secid)
-                return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
-            return em_kline(secid, str(period), fq="1", beg=beg, end=end)
-        except Exception as exc:
-            log.info("stock %s %s分钟 东财不可用，改用新浪：%s", symbol, period, exc)
-            try:
-                return _sina.minute_window("stock", _sina.stock_symbol(symbol), int(period), beg, end)
-            except Exception as sina_exc:
-                # 新浪也失败 → 腾讯分钟线（成交量已是手口径，2026-12-14 实测校准）
-                log.info("stock %s %s分钟 新浪失败（%s），改用腾讯", symbol, period, sina_exc)
-                return _tencent.minute_window("stock", _tencent.stock_symbol(symbol),
-                                              int(period), beg, end)
 
-    return accumulate_minute("stock", symbol, period, _window, page_limit=page_limit)
+def fetch_minute(symbol: str, period: str = "15",
+                 page_limit: int | None = None) -> pd.DataFrame:
+    """正股分钟线兼容入口：Application 统一编排东财/新浪/腾讯降级链。"""
+    global _stock_market_data_service
+    if _stock_market_data_service is None:
+        _stock_market_data_service = StockMarketDataService(
+            providers={
+                "eastmoney": _eastmoney_provider,
+                "sina": _sina,
+                "tencent": _tencent,
+            },
+            accumulate_minute=accumulate_minute,
+            logger=log,
+        )
+    return _stock_market_data_service.fetch_minute(symbol, period, page_limit)
 
 
 def _stock_daily_sina(symbol: str) -> pd.DataFrame:
