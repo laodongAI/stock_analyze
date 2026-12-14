@@ -288,3 +288,26 @@ functions and state objects; it no longer contains a second TTL implementation.
 **Verification status:** source and offline regression tests are committed;
 GitHub Actions still terminates both jobs with `runner_id=0` and zero steps.
 No pytest, Ruff, Windows startup or live/copy database migration pass is claimed.
+
+### Second P2-3 source extraction: V1 database connection owner
+
+The thread-local V1 `store.db` connection and its existing base-schema /
+additive-migration bootstrap now live in
+`infrastructure/persistence/sqlite/v1_database.py`. The legacy
+`stock_analysis.store._conn()` and `connect()` remain compatibility entry
+points and pass the unchanged `store.DB_PATH` into the Infrastructure adapter.
+The thread-local object and schema lock are shared by identity, not duplicated.
+
+Preserved source-level settings:
+- same repository-root `data_cache/store.db` path derivation in the legacy facade;
+- 30-second SQLite timeout and 30-second busy timeout;
+- tuple row behavior (`row_factory=None`);
+- WAL initialization;
+- same base DDL and same additive ALTER migration sequence;
+- same thread-local connection lifetime and explicit close-on-migration-error.
+
+The base DDL still uses the original `executescript` behavior and additive
+migrations remain in their own `BEGIN IMMEDIATE` transaction. This extraction
+does not claim to make base DDL atomic or change migration semantics. Regression
+coverage asserts the legacy facade delegates to the single Infrastructure
+connection owner and retains the shared thread-local and lock identities.
