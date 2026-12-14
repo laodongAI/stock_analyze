@@ -38,13 +38,13 @@ def _checkpoint_loop():
         store.checkpoint()
 
 
-def start_background_services() -> None:
+def start_background_services() -> bool:
     """启动后台服务（幂等）；启动中途失败时回滚本轮可停止的服务。"""
     global _services_started, _checkpoint_thread
     from stock_analysis import em_sync
     with _services_lock:
         if _services_started:
-            return
+            return False
         _services_started = True
     try:
         setup_logging()
@@ -78,6 +78,7 @@ def start_background_services() -> None:
         # 策略集自动迭代：交易日 15:20 复盘 → 候选 → 护栏 → 版本 → 实测晋升（只写 rs_*）
         strategy_set_evolution.start_thread()
         log.info("后台服务已启动：含融合策略模拟信号扫描引擎、策略集实时模拟引擎、策略集自动迭代线程")
+        return True
     except Exception:
         log.exception("后台服务启动失败，回滚本轮可停止的后台服务")
         rollback = (
