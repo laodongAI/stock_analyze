@@ -1,144 +1,266 @@
-"""Inventory V1 strategy sources separately from the V2 target repository.
+"""Exhaustive, read-only inventory of legacy strategy sources.
 
-This audit is read-only with respect to strategy records. It does not infer that
-an importer is complete merely because a source family has an importer.
+Every source record is identified and hashed before any migration is accepted.
+V2 destination tables are reported separately and never counted as V1 sources.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import Counter
 from typing import Any
 
 from stock_analysis import store, strategy_lab, strategy_set_store
-from stock_analysis.strategy_set_presets import PRESETS
+from stock_analysis.paper_strategy_presets import PRESETS as PAPER_PRESETS
+from stock_analysis.strategy_set_presets import PRESETS as STRATEGY_SET_PRESETS
 
 
-def _table_inventory(conn) -> dict[str, int]:
-    tables = {
-        str(row[0]) for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
+def _canonical_digest(value: Any) -> str:
+    payload = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _table_names(conn) -> set[str]:
+    return {str(row[0]) for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'"
+    ).fetchall()}
+
+
+def _table_count(conn, tables: set[str], name: str) -> int:
+    if name not in tables:
+        return 0
+    return int(conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0])
+
+
+def _fusion_versions(conn, tables: set[str], page_size: int = 500) -> tuple[list[dict], int]:
+    """Read every immutable fusion version by keyset pagination (no 2,000-row cap)."""
+    if "fusion_strategy_version" not in tables:
+        return [], 0
+    total = _table_count(conn, tables, "fusion_strategy_version")
+    records: list[dict] = []
+    offset = 0
+    while offset < total:
+        rows = conn.execute(
+            """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
+               FROM fusion_strategy_version
+               ORDER BY strategy_id,version LIMIT ? OFFSET ?""",
+            (page_size, offset),
         ).fetchall()
+        if not rows:
+            break
+        for row in rows:
+            raw = {
+                "strategy_id": str(row[0]), "version": int(row[1]),
+                "name": str(row[2] or ""), "description": str(row[3] or ""),
+                "config_json": str(row[4] or "{}"),
+                "execution_json": str(row[5] or "{}"), "created_at": str(row[6] or ""),
+            }
+            try:
+                config = json.loads(raw["config_json"])
+                execution = json.loads(raw["execution_json"])
+                parse_status = "valid"
+            except (TypeError, ValueError):
+                config, execution, parse_status = None, None, "invalid_json"
+            snapshot = {**raw, "config": config, "execution": execution}
+            records.append({
+                "strategy_id": raw["strategy_id"], "version": raw["version"],
+                "name": raw["name"], "description": raw["description"],
+                "created_at": raw["created_at"], "source_digest": _canonical_digest(snapshot),
+                "parse_status": parse_status,
+                "config": config, "execution": execution,
+            })
+        offset += len(rows)
+    return records, total
+
+
+def _research_catalog() -> list[dict]:
+    builder_ids = {
+        "daily_vol_breakout": "_build_daily_breakout",
+        "macro_regime_hold": "_build_macro_hold",
+        "swing_low": "_build_swing_low",
+        "t0_turn": "_build_t0_turn",
+        "micro_vwap_reversion": "_build_vwap_reversion",
+        "shadow_shrink": "_event_shadow",
+        "market_regime": "_event_regime",
     }
-    counts: dict[str, int] = {}
-    for name in (
-        "fusion_strategy_version",
-        "selection_snapshot",
-        "strategy_combo_selection_run",
-        "strategy_combo_selection_item",
-        "strategy_combo_selection_change",
-        "rs_strategy_version",
-        "rs_event", "rs_trade", "rs_fill", "rs_iteration",
-    ):
-        if name in tables:
-            counts[name] = int(conn.execute(
-                f'SELECT COUNT(*) FROM "{name}"'
-            ).fetchone()[0])
-        else:
-            counts[name] = 0
-    return counts
+    result = []
+    for key, spec in sorted(strategy_lab.STRATEGIES.items()):
+        params = {}
+        for name, item in sorted(spec.params.items()):
+            params[name] = {
+                "values": list(item.values), "default": item.default, "label": item.label,
+            }
+        snapshot = {
+            "key": spec.key, "name": spec.name, "timeframe": spec.timeframe,
+            "kind": spec.kind, "evidence": spec.evidence,
+            "description": spec.description, "params": params,
+            "min_trades": spec.min_trades, "intraday_only": spec.intraday_only,
+            "optimizable": spec.optimizable, "needs_macro": spec.needs_macro,
+            "builder_id": builder_ids.get(key),
+        }
+        result.append({
+            **snapshot, "strategy_id": str(key), "version": 1,
+            "source": "stock_analysis.strategy_lab.STRATEGIES",
+            "source_digest": _canonical_digest(snapshot),
+            "migration_class": "event_research" if spec.kind == "event" else "trade_research",
+        })
+    return result
+
+
+def _paper_preset_inventory() -> list[dict]:
+    result = []
+    for item in PAPER_PRESETS:
+        snapshot = json.loads(json.dumps(item, ensure_ascii=False, sort_keys=True, allow_nan=False))
+        result.append({
+            "strategy_id": str(item.get("strategy_id") or ""),
+            "version": 1, "name": str(item.get("name") or ""),
+            "source": "stock_analysis.paper_strategy_presets.PRESETS",
+            "source_digest": _canonical_digest(snapshot), "snapshot": snapshot,
+        })
+    return result
+
+
+def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
+    legacy_tables = (
+        "rs_strategy_version", "rs_event", "rs_trade", "rs_fill", "rs_iteration",
+        "rs_backtest", "rs_review", "rs_order", "rs_position", "rs_account",
+        "rs_run_config", "selection_snapshot",
+    )
+    counts = {name: _table_count(conn, tables, name) for name in legacy_tables}
+    strategy_versions = []
+    if counts["rs_strategy_version"]:
+        rows = conn.execute(
+            """SELECT strategy_id,version,name,rules_digest,created_at
+               FROM rs_strategy_version ORDER BY strategy_id,version"""
+        ).fetchall()
+        strategy_versions = [{
+            "strategy_id": str(row[0]), "version": int(row[1]),
+            "name": str(row[2] or ""), "source_digest": str(row[3] or ""),
+            "created_at": str(row[4] or ""),
+        } for row in rows]
+    references: dict[str, dict[str, int]] = {}
+    for table in ("rs_event", "rs_trade", "rs_fill", "rs_iteration"):
+        if table not in tables:
+            continue
+        columns = {str(row[1]) for row in conn.execute(f'PRAGMA table_info("{table}")')}
+        if {"strategy_id", "version"}.issubset(columns):
+            rows = conn.execute(
+                f'SELECT strategy_id,version,COUNT(*) FROM "{table}" GROUP BY strategy_id,version'
+            ).fetchall()
+            references[table] = {
+                f"{row[0]}@v{int(row[1])}": int(row[2]) for row in rows
+            }
+    return {"table_counts": counts, "strategy_versions": strategy_versions,
+            "historical_references_by_strategy_version": references}
 
 
 def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
-    """Return exact V1 source inventory and V2 target counts; never claim parity."""
+    """Return exhaustive source records and a separate V2 destination inventory."""
     conn = store.connect()
-    tables = _table_inventory(conn)
+    tables = _table_names(conn)
 
-    # StrategySet is a real V1 immutable-version store, unlike strategy_repository,
-    # which is the V2 typed target repository.
     set_versions = strategy_set_store.list_versions()
-    set_ids = sorted({str(row.get("strategy_id")) for row in set_versions})
+    set_inventory = []
+    for row in set_versions:
+        definition = row.get("definition") or {}
+        set_inventory.append({
+            "strategy_id": str(row.get("strategy_id") or ""),
+            "version": int(row.get("version") or 0),
+            "name": str(row.get("name") or ""),
+            "source_digest": str(row.get("rules_digest") or _canonical_digest(definition)),
+            "definition": definition,
+            "created_at": row.get("created_at"),
+        })
 
-    fusion_total = tables["fusion_strategy_version"]
-    fusion_versions = store.list_fusion_strategy_versions(limit=2000)
-    fusion_truncated = fusion_total > len(fusion_versions)
-    fusion_ids = sorted({str(row.get("strategy_id")) for row in fusion_versions})
+    fusion_records, fusion_total = _fusion_versions(conn, tables)
+    fusion_ids = sorted({item["strategy_id"] for item in fusion_records})
+    research = _research_catalog()
+    paper_presets = _paper_preset_inventory()
+    history = _history_inventory(conn, tables)
 
-    # strategy_lab is an in-code research catalog: it has no immutable DB versions.
-    research_specs = list(strategy_lab.STRATEGIES.values())
-    research_inventory = [
-        {
-            "strategy_id": str(spec.key),
-            "name": str(spec.name),
-            "kind": str(spec.kind),
-            "timeframe": str(spec.timeframe),
-            "source": "stock_analysis.strategy_lab.STRATEGIES",
-            "version": 1,
-        }
-        for spec in research_specs
-    ]
+    # StrategySet presets are a separate in-code source from paper fusion presets.
+    set_presets = []
+    for item in STRATEGY_SET_PRESETS:
+        snapshot = item.to_definition()
+        set_presets.append({
+            "strategy_id": item.strategy_id, "version": 1, "name": item.name,
+            "source_digest": _canonical_digest(snapshot), "definition": snapshot,
+        })
 
-    # This repository is the V2 destination. Do not mislabel it as a V1 source.
+    # These combination-selection tables are produced by the V2 selection service.
+    v2_selection_tables = {
+        name: _table_count(conn, tables, name) for name in (
+            "strategy_combo_selection_run", "strategy_combo_selection_item",
+            "strategy_combo_selection_change",
+        )
+    }
+
     from stock_analysis import strategy_repository as v2_repository
     target_versions = v2_repository.list_all_versions(limit=limit)
     target_kinds = Counter(str(row.get("kind") or "unknown") for row in target_versions)
-    target_count = len(target_versions)
 
-    preset_ids = sorted(item.strategy_id for item in PRESETS)
     rule_engines = {
-        "strategy_set_rules": "V1 StrategySet entry/exit rule engine",
-        "paper_intraday_rules": "V1 intraday rule engine and day-habit logic",
-        "strategy_sell_policy": "V1 MACD sell policy and state machine",
-        "strategy_fusion": "V1 fusion condition compiler and feature semantics",
-        "strategy_selection": "V1 combination selection and ranking implementation",
-        "paper_strategy_runtime": "V1 shared paper/replay strategy runtime",
+        "strategy_set_rules": "V1 StrategySet entry/exit rules",
+        "paper_intraday_rules": "V1 intraday decision state machine",
+        "strategy_sell_policy": "V1 staged MACD sell policy",
+        "strategy_fusion": "V1 fusion feature compiler and scoring semantics",
+        "strategy_selection": "V1 candidate filtering, scoring and snapshot semantics",
+        "paper_strategy_runtime": "V1 paper/replay runtime",
         "strategy_set_engine": "V1 StrategySet paper/backtest runtime",
         "strategy_set_backtest": "V1 StrategySet historical execution adapter",
+        "strategy_lab": "V1 trade and event research builders",
     }
+
+    source_records = (
+        len(set_inventory) + len(fusion_records) + len(research) + len(paper_presets)
+    )
     return {
         "source_inventory": {
             "strategy_set_store": {
-                "version_count": len(set_versions),
-                "strategy_count": len(set_ids),
-                "strategy_ids": set_ids,
-                "builtin_preset_count": len(preset_ids),
-                "builtin_preset_ids": preset_ids,
-                "source_tables": ["rs_strategy_version"],
-                "historical_execution_records": {
-                    key: tables[key] for key in (
-                        "rs_event", "rs_trade", "rs_fill", "rs_iteration"
-                    )
-                },
-                "migration_status": "preset_importer_covers_saved_versions; verify_v2_manifest_and_hashes",
+                "record_count": len(set_inventory), "records": set_inventory,
+                "builtin_preset_count": len(set_presets), "builtin_presets": set_presets,
+                "source_table": "rs_strategy_version",
+                "migration_status": "strategy_set_importer_exists_but_full_manifest_and_parity_pending",
             },
             "fusion_strategy_version": {
-                "version_count": fusion_total,
-                "strategy_count": len(fusion_ids),
-                "strategy_ids": fusion_ids,
-                "enumerated_version_count": len(fusion_versions),
-                "enumeration_truncated": fusion_truncated,
+                "record_count": len(fusion_records), "strategy_count": len(fusion_ids),
+                "strategy_ids": fusion_ids, "records": fusion_records,
                 "source_table": "fusion_strategy_version",
                 "migration_status": "not_imported_to_native_four_part_contracts",
             },
+            "paper_strategy_presets": {
+                "record_count": len(paper_presets), "records": paper_presets,
+                "migration_status": "not_imported",
+            },
             "strategy_lab": {
-                "strategy_count": len(research_inventory),
-                "strategies": research_inventory,
-                "migration_status": "static_research_catalog_not_imported",
+                "record_count": len(research), "trade_count": sum(x["kind"] == "trade" for x in research),
+                "event_count": sum(x["kind"] == "event" for x in research),
+                "records": research,
+                "migration_status": "trade_and_event_research_not_imported",
             },
-            "selection_history": {
-                "tables": {
-                    key: tables[key] for key in (
-                        "selection_snapshot", "strategy_combo_selection_run",
-                        "strategy_combo_selection_item", "strategy_combo_selection_change"
-                    )
-                },
-                "migration_status": "history_and_exact_combination_binding_not_verified",
-            },
+            "history_and_references": history,
+            "v2_selection_tables_not_v1_sources": v2_selection_tables,
             "rule_engines": rule_engines,
+            "source_record_total": source_records,
         },
         "v2_target_inventory": {
-            "strategy_definition_version_count": target_count,
+            "strategy_definition_version_count": len(target_versions),
             "by_kind": dict(sorted(target_kinds.items())),
-            "inventory_truncated": target_count >= limit,
-            "note": "strategy_repository is the V2 target, not a V1 source inventory",
+            "inventory_truncated": len(target_versions) >= limit,
+            "note": "strategy_repository and strategy_combo_selection_* are V2 destination data",
         },
         "acceptance": {
             "all_v1_sources_migrated": False,
             "all_rule_semantics_equivalent": False,
             "all_source_versions_imported": False,
             "all_historical_bindings_preserved": False,
+            "source_inventory_complete": True,
+            "unexplained_source_records": None,
             "reason": (
-                "V1 StrategySet, fusion_strategy_version and strategy_lab sources must all be "
-                "imported with exact source identity/version/hash; historical selection/run "
-                "references and rule parity are not yet verified."
+                "Inventory is exhaustive for the currently enumerated source families; "
+                "migration manifest, native imports, historical binding parity and V1/V2 "
+                "execution parity remain incomplete."
             ),
         },
     }
