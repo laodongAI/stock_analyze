@@ -4,7 +4,7 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from server.auth import _SENSITIVE_PREFIXES, _auth_token
+from api.auth.auth import _SENSITIVE_PREFIXES, _auth_token
 from stock_analysis.performance import record_timing
 
 
