@@ -17,8 +17,12 @@ AS_OF = datetime(2026, 12, 14, 15, 0, tzinfo=TZ)
 
 def sessions(start, days=12, offset=0):
     output = []
+    trading_date = start.date()
     for day_index in range(days):
-        date = (start + timedelta(days=day_index + (day_index // 5) * 2)).date()
+        while trading_date.weekday() >= 5:
+            trading_date += timedelta(days=1)
+        date = trading_date
+        trading_date += timedelta(days=1)
         for hour, minute, count in ((9, 35, 24), (13, 5, 24)):
             begin = datetime(date.year, date.month, date.day, hour, minute, tzinfo=TZ)
             for i in range(count):
