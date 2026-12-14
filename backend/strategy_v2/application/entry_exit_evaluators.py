@@ -15,6 +15,10 @@ class EvaluationInputError(ValueError):
 
 
 def _number(features: Mapping[str, Any], key: str) -> float:
+    meta = features.get("__meta__", {})
+    validity = meta.get("feature_validity", {}) if isinstance(meta, Mapping) else {}
+    if not isinstance(validity, Mapping) or validity.get(key) is not True:
+        raise EvaluationInputError(f"feature_quality_not_valid:{key}")
     value = features.get(key)
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
         raise EvaluationInputError(f"missing_or_invalid:{key}")
@@ -22,6 +26,10 @@ def _number(features: Mapping[str, Any], key: str) -> float:
 
 
 def _text(features: Mapping[str, Any], key: str) -> str:
+    meta = features.get("__meta__", {})
+    validity = meta.get("feature_validity", {}) if isinstance(meta, Mapping) else {}
+    if not isinstance(validity, Mapping) or validity.get(key) is not True:
+        raise EvaluationInputError(f"feature_quality_not_valid:{key}")
     value = features.get(key)
     if not isinstance(value, str) or not value:
         raise EvaluationInputError(f"missing_or_invalid:{key}")
@@ -117,15 +125,18 @@ def evaluate_entry_state(
                          and close >= _number(features, "c15_ma5") and ck >= cd)
 
         style = contract.get("entry_style")
-        if style == "kdj_node":
-            t1 = in_window and kdj_near_bottom
-        elif style == "panic_rebound":
+        panic_now = False
+        panic_prev = False
+        if style == "panic_rebound":
             panic_drop = float(params.get("panic_drop_pct", 1.2)) / 100.0
             panic_now = (_number(features, "c15_ret") <= -panic_drop
                          and _number(features, "c15_vr") >= float(params.get("panic_vol_ratio", 2.0)))
             panic_prev = (_number(features, "c15_ret_prev") <= -panic_drop
                           and _number(features, "c15_vr_prev") >= float(params.get("panic_vol_ratio", 2.0))
                           and c15_age <= 10)
+        if style == "kdj_node":
+            t1 = in_window and kdj_near_bottom
+        elif style == "panic_rebound":
             t1 = in_window and (panic_now or panic_prev) and j <= float(params.get("j_bottom", 25.0)) and j >= j_prev
         elif style == "ma_breakout":
             t1 = in_window and (breakout15 or pullback_hold)
@@ -159,8 +170,11 @@ def evaluate_entry_state(
         if style in {"kdj_node", "intraday_habit"}:
             t2 = fresh15 and turn_up and rebound and vol_ok and bar_up
         elif style == "panic_rebound":
-            panic_mid = _number(features, "c15_mid")
-            t2 = bar_up and vr5 >= float(params.get("panic_confirm_vol_ratio", 1.5)) and close >= panic_mid
+            panic_mid = (_number(features, "c15_mid") if panic_now else
+                         _number(features, "c15_mid_prev") if panic_prev else prev_close)
+            t2 = bar_up and vr5 >= float(params.get("panic_confirm_vol_ratio", 1.5)) and (
+                close >= panic_mid if (panic_now or panic_prev) else close > prev_close
+            )
         else:
             t2 = momentum_up
         t3 = (stock_strong if params.get("require_stock_strong", True) else True) and (
@@ -218,7 +232,8 @@ def evaluate_exit_state(
             return {"action": "EXIT", "reason_code": "HARD_STOP", "exit_ratio": 1.0}
         if mod >= _hhmm_minutes(int(params.get("force_exit", 1455))):
             return {"action": "EXIT", "reason_code": "FORCE_EXIT_TIME", "exit_ratio": 1.0}
-        index_green = _text(features, "idx_regime15") == "green"
+        index_green = (_number(features, "idx_available") >= 1
+                       and _text(features, "idx_regime15") == "green")
         index_policy = params.get("exit_on_index_green", "all")
         if index_green and index_policy == "all":
             return {"action": "EXIT", "reason_code": "INDEX_GREEN_EXIT", "exit_ratio": 1.0}
