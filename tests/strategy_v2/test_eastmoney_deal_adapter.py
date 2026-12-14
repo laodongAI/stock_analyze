@@ -145,3 +145,17 @@ def test_fill_identity_is_stable_and_scoped_to_broker_account():
     )["candidates"][0]["fill_id"]
     assert first == repeated
     assert first != other_account
+
+
+def test_deal_identity_includes_trade_date_when_broker_reuses_deal_number():
+    rows = [
+        _row(trade_date="2026-12-14", fee=0.1),
+        _row(trade_date="2026-12-15", fee=0.1),
+    ]
+    result = normalize_eastmoney_deals(
+        rows,
+        account_id="broker-account-1",
+        timezone_name="Asia/Shanghai",
+        order_mapping=_mapping(),
+    )
+    assert result["candidates"][0]["fill_id"] != result["candidates"][1]["fill_id"]
