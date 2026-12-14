@@ -6,7 +6,7 @@ import re
 from fastapi import APIRouter, Body, Query
 from fastapi.responses import FileResponse
 
-from server.responses import err
+from api.responses import err
 from stock_analysis import em_client, em_sync
 from stock_analysis.log import get_logger
 
