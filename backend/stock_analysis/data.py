@@ -94,7 +94,13 @@ def _eastmoney_source_for_hosts(hosts) -> str:
 
 def em_get_json(path: str, params: dict, hosts=EM_HIS_HOSTS, timeout: float = 15.0,
                 priority: str = NORMAL, source: str | None = None) -> dict:
-    return _eastmoney.em_get_json(path, params, hosts, timeout, priority, source)
+    # Pass legacy monkeypatch seams into the canonical provider during migration.
+    return _eastmoney.em_get_json(
+        path, params, hosts, timeout, priority, source,
+        before_request_fn=before_request,
+        after_request_fn=after_request,
+        block_source_fn=block_source,
+    )
 
 
 def em_kline(secid: str, klt: str, fq: str = "1", beg: str = "0",
