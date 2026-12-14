@@ -448,3 +448,61 @@ export async function fetchStrategyBacktestRuns(snapshotId: string): Promise<Bac
   if (!response.ok) throw new Error("回测运行历史加载失败");
   return response.runs;
 }
+
+
+export interface BacktestJobRecord {
+  job_id: string;
+  run_id: string;
+  idempotency_key: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "blocked";
+  lease_owner?: string | null;
+  lease_expires_at?: string | null;
+  attempt_count: number;
+  max_attempts: number;
+  payload?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error_code?: string | null;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export async function enqueueStrategyBacktest(input: {
+  snapshot_id: string;
+  code: string;
+  timeframe: string;
+  start: string;
+  end: string;
+  account_name: string;
+  starting_cash: number;
+  window_type: "in_sample" | "out_of_sample";
+  out_of_sample_start?: string;
+  participation_rate?: number;
+  slippage_bps?: number;
+  fee_rate?: number;
+  idempotency_key: string;
+}): Promise<BacktestJobRecord> {
+  const response = await apiPost<{
+    ok: boolean; job: BacktestJobRecord; job_id: string; run_id: string; status: string;
+  }>("/api/v2/strategy/backtests/jobs", input);
+  if (!response.ok) throw new Error("回测任务提交失败");
+  return response.job;
+}
+
+export async function fetchStrategyBacktestJob(jobId: string): Promise<BacktestJobRecord> {
+  const response = await apiGet<{ ok: boolean; job: BacktestJobRecord }>(
+    `/api/v2/strategy/backtests/jobs/${encodeURIComponent(jobId)}`,
+  );
+  if (!response.ok) throw new Error("回测任务状态读取失败");
+  return response.job;
+}
+
+export async function fetchStrategyBacktestJobEvents(jobId: string): Promise<Array<Record<string, unknown>>> {
+  const response = await apiGet<{ ok: boolean; events: Array<Record<string, unknown>> }>(
+    `/api/v2/strategy/backtests/jobs/${encodeURIComponent(jobId)}/events`,
+  );
+  if (!response.ok) throw new Error("回测任务事件读取失败");
+  return response.events;
+}
