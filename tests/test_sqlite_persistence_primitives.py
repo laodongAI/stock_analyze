@@ -93,7 +93,7 @@ def test_schema_transaction_rolls_back_partial_ddl(tmp_path):
         assert connection.in_transaction is False
 
 
-def test_legacy_and_v2_persistence_modules_use_the_shared_connection_factory():
+def test_backend_uses_one_sqlite_connection_factory():
     backend_root = PROJECT_ROOT / "backend"
     connection_factory = (
         backend_root / "infrastructure" / "persistence" / "sqlite" / "connection.py"
