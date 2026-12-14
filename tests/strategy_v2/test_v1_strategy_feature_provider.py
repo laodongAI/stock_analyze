@@ -88,3 +88,88 @@ def test_composed_v1_feature_provider_builds_fresh_point_in_time_context(tmp_pat
     assert market_bar["volume_trusted"] is True
     assert market_bar["indicator_implementation"] == "v2-indicators-1"
     assert metadata["source_revision"]
+
+
+def _tick_provider_db(path, tick_values):
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE bond_profile_history(
+            id INTEGER PRIMARY KEY, code TEXT, observed_at TEXT, source TEXT,
+            profile_json TEXT, change_fields_json TEXT, fingerprint TEXT
+        );
+        CREATE TABLE bond_profile_event_history(
+            id INTEGER PRIMARY KEY, code TEXT, event_type TEXT, event_status TEXT,
+            announced_date TEXT, effective_date TEXT, last_trade_date TEXT,
+            redemption_date TEXT, observed_at TEXT, source TEXT, raw_json TEXT
+        );
+        CREATE TABLE market_tick(
+            ts TEXT, code TEXT, name TEXT, price REAL, chg_pct REAL, open REAL,
+            high REAL, low REAL, volume REAL, amount REAL, premium REAL,
+            convert_value REAL, convert_price REAL, stock_code TEXT,
+            stock_price REAL, stock_chg REAL, trading_status TEXT,
+            market_phase TEXT, best_bid REAL, best_ask REAL
+        );
+    """)
+    db.execute(
+        "INSERT INTO bond_profile_history VALUES(1,?,?,?,?,?,?)",
+        ("123001", "2026-12-14T09:00:00+08:00", "test",
+         json.dumps({"rating": "AA", "expire_date": "2028-04-01"}),
+         "[]", "profile-v1"),
+    )
+    values = {
+        "price": 100.0, "amount": 100000.0, "premium": 5.0,
+        "stock_code": "000001", "stock_price": 10.0, "stock_chg": 1.0,
+        "trading_status": "交易中", "market_phase": "连续竞价",
+    }
+    values.update(tick_values)
+    db.execute(
+        """INSERT INTO market_tick(
+            ts,code,name,price,chg_pct,open,high,low,volume,amount,premium,
+            convert_value,convert_price,stock_code,stock_price,stock_chg,
+            trading_status,market_phase,best_bid,best_ask
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        ("2026-12-14T10:00:00+08:00", "123001", "test",
+         values["price"], 1.0, 100.0, 101.0, 99.0, 1000.0,
+         values["amount"], values["premium"], 100.0, 10.0,
+         values["stock_code"], values["stock_price"], values["stock_chg"],
+         values["trading_status"], values["market_phase"], 99.9, 100.1),
+    )
+    db.commit()
+    db.close()
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value", "message"),
+    [
+        ("price", 0.0, "price 必须为正数"),
+        ("amount", -1.0, "amount 不能为负数"),
+        ("premium", float("inf"), "premium 不是有限数值"),
+        ("stock_price", -1.0, "stock_price 必须为正数"),
+        ("stock_chg", float("nan"), "stock_chg 不是有限数值"),
+    ],
+)
+def test_bond_feature_provider_rejects_malformed_tick_numbers(
+    tmp_path, field, bad_value, message,
+):
+    path = tmp_path / f"tick-{field}.sqlite"
+    _tick_provider_db(path, {field: bad_value})
+    provider = V1StrategyFeatureProvider(str(path)).bond
+    as_of = datetime(2026, 12, 14, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    try:
+        provider.build(
+            code="123001", as_of=as_of, bar_timestamp=as_of,
+            timeframe="5m", indicator_features={},
+            indicator_metadata={"feature_validity": {}, "feature_units": {}},
+        )
+    except ValueError as exc:
+        assert message in str(exc)
+    else:
+        raise AssertionError(f"malformed tick field {field} must be rejected")
+
+
+def test_bond_feature_provider_rejects_invalid_tick_age_configuration():
+    import pytest
+    for value in (-1, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="max_tick_age_seconds"):
+            from backend.strategy_v2.infrastructure.v1_bond_feature_provider import V1BondFeatureProvider
+            V1BondFeatureProvider("unused.sqlite", max_tick_age_seconds=value)
