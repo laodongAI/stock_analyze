@@ -384,8 +384,23 @@ def test_multiprocess_cancel_expire_race_releases_reservation_once(tmp_path, mon
             "WHERE run_id='race-run' AND order_id='race-sell'"
         ).fetchone()[0]
         assert json.loads(payload)["released_cash"] == 10000.0
-    assert sum(1 for action, applied, _ in outcomes if action in ("cancel", "expire") and applied) >= 1
+    # The terminal winner must agree with every worker's observed result.
+    # A cancel that loses to expiry is expected to raise ValueError; expiry
+    # workers that lose to cancellation must report the already-terminal state.
+    assert len(outcomes) == 4, outcomes
     assert all(action in {"cancel", "expire"} for action, _, _ in outcomes), outcomes
+    if status == "cancelled":
+        assert all(error == "" for _, _, error in outcomes), outcomes
+        assert sum(1 for action, applied, _ in outcomes if action == "cancel" and applied) >= 1
+        assert all(not applied for action, applied, _ in outcomes if action == "expire"), outcomes
+    else:
+        assert sum(1 for action, applied, _ in outcomes if action == "expire" and applied) >= 1
+        assert all(not applied for action, applied, _ in outcomes if action == "cancel"), outcomes
+        assert all(
+            error in ({"", "ValueError"} if action == "cancel" else {""})
+            for action, _, error in outcomes
+        ), outcomes
+    assert event_types[0] == ("ORDER_CANCELLED" if status == "cancelled" else "ORDER_EXPIRED")
     with store.connect() as db:
         report = audit_run(db, "race-run")
     assert report["ready"] is True, report["blockers"]
