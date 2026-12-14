@@ -369,7 +369,7 @@ class V2NativeReviewCalculationService:
                 parameters={"terminal_events": ["ORDER_EXPIRED", "ORDER_CANCELLED"]},
             ),
         )
-        mfe_mae_complete = context.market_bar_complete and all(
+        mfe_mae_complete = bool(context.trades) and context.market_bar_complete and all(
             item.get("excursion_coverage") == "complete_over_run_market_bars"
             and item.get("max_favorable_excursion_pct") is not None
             and item.get("max_adverse_excursion_pct") is not None
