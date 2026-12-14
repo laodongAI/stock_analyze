@@ -45,7 +45,9 @@ def ema_values(
         if weighted is not None:
             old_weight *= old_weight_factor
         if value is None:
-            output.append(None)
+            output.append(
+                weighted if weighted is not None and valid_count >= min_periods else None
+            )
             continue
         if weighted is None:
             weighted = value
@@ -135,7 +137,7 @@ def kdj_values(
         low_values = [value for value in window_lows if value is not None]
         current = _number(close)
         if current is None or not high_values or not low_values:
-            rsv.append(None)
+            rsv.append(50.0)
             continue
         high_value, low_value = max(high_values), min(low_values)
         span = high_value - low_value
