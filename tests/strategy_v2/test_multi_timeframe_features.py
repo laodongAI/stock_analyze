@@ -145,3 +145,46 @@ def test_rejects_non_boolean_closed_bar_contract():
             values={"x": 1}, feature_validity={"x": True},
             feature_fresh={"x": True}, feature_warmup_complete={"x": True},
         )
+
+
+def test_merges_same_asset_timeframe_snapshots_without_losing_feature_timestamps():
+    rows = valid_snapshots()
+    extra = FeatureSnapshot(
+        asset_type="bond", symbol="123001", timeframe="5m",
+        as_of=AS_OF, bar_timestamp=AS_OF - timedelta(minutes=2),
+        source="secondary-feed", source_revision="r2", price_basis="raw",
+        closed_bar=True, values={"other": 9.0},
+        feature_validity={"other": True}, feature_fresh={"other": True},
+        feature_warmup_complete={"other": True},
+        feature_provenance={"other": {
+            "asset_type": "bond", "symbol": "123001", "timeframe": "5m",
+            "bar_timestamp": (AS_OF - timedelta(minutes=2)).isoformat(),
+            "source": "secondary-feed", "source_revision": "r2", "price_basis": "raw",
+        }},
+    )
+    result = assemble_multi_timeframe_features(
+        [*rows, extra],
+        [*aliases(), FeatureAlias("other", "bond", "123001", "5m", "other")],
+        as_of=AS_OF,
+    )
+    assert result["other"] == 9.0
+    assert result["__meta__"]["feature_provenance"]["other"]["source_revision"] == "r2"
+    assert result["__meta__"]["feature_provenance"]["hist5"]["source_revision"] == "rev-bond-123001-5m"
+
+
+def test_feature_level_freshness_is_checked_after_snapshot_merge():
+    rows = valid_snapshots()
+    extra = FeatureSnapshot(
+        asset_type="bond", symbol="123001", timeframe="5m",
+        as_of=AS_OF, bar_timestamp=AS_OF - timedelta(minutes=20),
+        source="old-feed", source_revision="old", price_basis="raw",
+        closed_bar=True, values={"old_feature": 1.0},
+        feature_validity={"old_feature": True}, feature_fresh={"old_feature": True},
+        feature_warmup_complete={"old_feature": True},
+    )
+    with pytest.raises(FeatureAssemblyError, match="feature_stale:old_feature"):
+        assemble_multi_timeframe_features(
+            [*rows, extra],
+            [*aliases(), FeatureAlias("old_feature", "bond", "123001", "5m", "old_feature")],
+            as_of=AS_OF, policy=AssemblyPolicy(max_age={"5m": timedelta(minutes=5)}),
+        )
