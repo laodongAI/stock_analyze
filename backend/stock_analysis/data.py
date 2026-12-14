@@ -1,12 +1,10 @@
 """akshare（东方财富接口）数据抓取 + 本地 CSV 缓存。"""
-import math
 import os
 import threading
 import time
 
 import akshare as ak
 import pandas as pd
-import requests
 
 from .log import get_logger
 from .performance import timed
