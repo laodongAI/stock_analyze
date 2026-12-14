@@ -24,7 +24,10 @@ KINDS = ("selection", "buy", "sell", "risk")
 TIMEFRAMES = ["5m", "15m", "30m"]
 
 
-undefined
+from backend.strategy_v2.infrastructure.v1_migration_repository import (
+    MigrationManifest,
+    V1FusionMigrationError,
+)
 
 def _flatten(value: Any, prefix: str = "") -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
