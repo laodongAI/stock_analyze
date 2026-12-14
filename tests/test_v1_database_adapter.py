@@ -79,3 +79,33 @@ def test_v1_database_concurrent_cold_initialization_is_serialized(tmp_path, monk
     assert all(not thread.is_alive() for thread in threads)
     assert errors == []
     assert observed == [1] * workers
+
+
+
+def test_v1_database_closes_connection_when_base_schema_initialization_fails(
+    tmp_path, monkeypatch,
+):
+    local = threading.local()
+    monkeypatch.setattr(v1_database, "_local", local)
+    captured = []
+
+    def fail_schema(connection, script, *, migration=None):
+        captured.append(connection)
+        raise RuntimeError("injected base DDL failure")
+
+    monkeypatch.setattr(v1_database, "execute_schema_transaction", fail_schema)
+    try:
+        v1_database.get_connection(str(tmp_path / "broken.db"))
+    except RuntimeError as exc:
+        assert "injected base DDL failure" in str(exc)
+    else:
+        raise AssertionError("schema initialization failure must propagate")
+
+    assert len(captured) == 1
+    try:
+        captured[0].execute("SELECT 1")
+    except Exception as exc:
+        assert "closed" in str(exc).lower()
+    else:
+        raise AssertionError("failed bootstrap connection must be closed")
+    assert not hasattr(local, "conn")
