@@ -58,6 +58,12 @@ def _inputs():
             kind: {"asset_id": f"{kind}-asset", "version": 1}
             for kind in ("selection", "buy", "sell", "risk")
         },
+        "signal_adapter_metadata": {
+            "adapter_id": "v1-strategy-set-indicator-rules",
+            "adapter_version": "1.0.0",
+            "semantics": "v1_indicator_rule_signals",
+            "future_data": False,
+        },
         "symbol_names": {"123001": "测试转债"},
     }
 
