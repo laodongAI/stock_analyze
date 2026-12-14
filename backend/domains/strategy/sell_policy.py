@@ -90,7 +90,12 @@ def _macd(values):
     """Compatibility-shaped view over the canonical market MACD calculation."""
     import pandas as pd
 
-    result = calculate_macd(pd.Series(values, dtype="float64"))
+    result = calculate_macd(
+        pd.Series(values, dtype="float64"),
+        fast_min_periods=12,
+        slow_min_periods=26,
+        signal_min_periods=9,
+    )
     return result["dif"], result["dea"], result["hist"]
 
 
