@@ -498,6 +498,7 @@ watch(selectedSuiteId, () => {
   suiteApproval.value = null;
   suiteSnapshot.value = null;
   backtestRunResult.value = null;
+  backtestJob.value = null;
   backtestRunEvents.value = [];
 });
 </script>
