@@ -39,12 +39,18 @@ class StockKlineHistoryService:
                 "stock", symbol, before_text, limit + 1,
             )
         elif period == "weekly":
+            weekly_before = None
+            if before_text:
+                cursor_day = pd.Timestamp(before_text)
+                week_start = (
+                    cursor_day - pd.Timedelta(days=cursor_day.dayofweek)
+                ).normalize()
+                weekly_before = week_start.strftime("%Y-%m-%d")
             daily = self.repository.load_daily_page(
-                "stock", symbol, before_text, min(10000, (limit + 3) * 7 + 10),
+                "stock", symbol, weekly_before,
+                min(10000, (limit + 3) * 7 + 10),
             )
             rows = self.resample_weekly(daily) if not daily.empty else daily
-            if before_text and not rows.empty:
-                rows = rows[rows["date"] < pd.Timestamp(before_text)]
             rows = rows.tail(limit + 1).reset_index(drop=True)
         elif period in ("1", "5"):
             rows = self.repository.load_minute_page(
