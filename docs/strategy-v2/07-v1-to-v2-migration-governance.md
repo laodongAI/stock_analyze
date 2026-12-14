@@ -178,7 +178,11 @@ V1 `strategy_set_review.py` 文件头已明确：应买/应卖判断会使用事
 - 旧版应买未买、应卖未卖和亏损归因被标记为使用事后观察数据；适配器不重跑算法、不写数据库、不接在线决策。
 - 新增 `tests/strategy_v2/test_review_contracts.py` 和 `tests/strategy_v2/test_legacy_review_adapter.py`。
 
-状态：代码和测试文件已提交；**pytest 尚未实际运行**。最近 GitHub Actions run `49209035072` 的后端/前端 jobs 均 `runner_id=0` 且 `steps=[]`，不能作为通过或代码失败证据。仍需 Windows 本地执行测试。
+- 新增 `docs/strategy-v2/08-v1-review-metric-spec.md`：固定三类 V1 复盘算法的源码口径、过滤顺序、观察窗口、排除条件、汇总公式和待核实点。
+- 适配器现保留每条旧 finding 的 canonical JSON + SHA-256，并在报告 metadata 中保留完整旧报告 JSON、策略版本摘要、window、summary、params、notes，避免仅迁移截断后的展示条目。
+- 对应测试增加原始条目完整性、完整报告 round-trip、参数类型和非法条目校验。
+
+状态：代码、测试和静态口径文档已提交；**pytest 尚未实际运行**。最近 GitHub Actions run `49209035072` 的后端/前端 jobs 均 `runner_id=0` 且 `steps=[]`，不能作为通过或代码失败证据。仍需 Windows 本地执行测试。
 
 
 1. 完成 V1 复盘模块逐函数审计，固定卖飞率、应买未买、应卖未卖、亏损归因的公式、输入字段、时间窗口和输出 schema。
