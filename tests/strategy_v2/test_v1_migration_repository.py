@@ -173,3 +173,23 @@ def test_sqlite_adapters_implement_application_owned_repository_ports(tmp_path):
     assert isinstance(MigrationManifest(database), MigrationManifestPort)
     assert isinstance(HistoricalArchiveRepository(database), HistoricalArchiveRepositoryPort)
     assert isinstance(ResearchDefinitionRepository(database), ResearchDefinitionRepositoryPort)
+
+
+def test_historical_archive_schema_initialization_rolls_back_partial_ddl(tmp_path):
+    database = tmp_path / "broken-schema.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE VIEW v1_history_records AS SELECT 1 AS value")
+        connection.commit()
+
+    with pytest.raises(sqlite3.OperationalError):
+        HistoricalArchiveRepository(str(database))
+
+    with sqlite3.connect(database) as connection:
+        objects = {
+            (row[0], row[1])
+            for row in connection.execute(
+                "SELECT type,name FROM sqlite_master "
+                "WHERE name IN ('v1_history_links','v1_history_edges')"
+            )
+        }
+    assert objects == set()
