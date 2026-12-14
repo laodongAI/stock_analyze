@@ -50,3 +50,27 @@ This is a first-pass ownership map, not permission to mechanically move every li
 7. Keep all compatibility aliases until import graph, pytest, API parity and Windows runtime checks pass.
 
 No old module is deleted as part of this inventory. Runtime behavior, API contracts, persisted data paths, database schemas and strategy-version semantics remain compatibility constraints.
+
+
+## Follow-up domain extraction status (2026-12-14)
+
+The following additional pure bond policies are now canonical in Bonds Domain:
+
+| Legacy entry point | Canonical owner | Compatibility behavior |
+|---|---|---|
+| `bonds.match_sector` | `domains/bonds/sector_matching.py` | Facade supplies the currently available board-name set; empty/unknown industry still short-circuits without a board lookup |
+| `bonds._validate_minute_source_frame` | `domains/bonds/minute_validation.py` | Facade injects the canonical OHLCV normalizer; the domain owns required-field, OHLC, volume, date-window and duplicate-bar rules |
+
+The lifecycle, risk and exchange trading-rule aliases listed above remain
+canonical and covered by existing migration tests. The 1,473-line
+`stock_analysis.bonds` module is still primarily a data-source/orchestration
+facade: Sina/EastMoney/Tencent acquisition, bond profile/industry synchronization,
+spot/comparison snapshots, board-map caching, daily/minute persistence and K-line
+paging have not been mechanically moved into Domain. Those responsibilities
+must be split into Application use cases and Infrastructure providers/adapters
+while preserving current fallback order, cache freshness and point-in-time
+semantics.
+
+P2 market-data/persistence source extraction is structurally in place, but its
+pytest and live provider parity gates remain unverified while GitHub Actions
+jobs fail before runner allocation. No P2 phase is marked runtime-verified.
