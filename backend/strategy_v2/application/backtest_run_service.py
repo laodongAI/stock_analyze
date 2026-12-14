@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
+import json
+import logging
 import math
 import sqlite3
+import traceback
 import uuid
 from typing import Any, Callable, Mapping
 
@@ -18,8 +22,12 @@ from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepos
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.v1_backtest_context_builder import (
     V1BacktestContextBuilder, V1ContextContractError, V1ContextMarketDataError,
+    V1ContextRiskStateError,
 )
 from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
+
+
+logger = logging.getLogger(__name__)
 
 
 class BacktestRunService:
@@ -239,9 +247,41 @@ class BacktestRunService:
             elif isinstance(exc, V1ContextContractError):
                 failure_code = "V1_CONTEXT_CONTRACT_ERROR"
                 safe_message = str(exc)[:500]
+            elif isinstance(exc, V1ContextRiskStateError):
+                failure_code = "V1_CONTEXT_RISK_STATE_ERROR"
+                safe_message = str(exc)[:500]
             else:
                 failure_code = "V1_CONTEXT_UNEXPECTED_ERROR"
                 safe_message = "构建时点上下文时发生未分类异常，请检查服务端诊断日志"
+            diagnostic = {
+                "diagnostic_phase": "V1BacktestContextBuilder.build",
+                "diagnostic_source": type(exc).__module__ + "." + type(exc).__name__,
+            }
+            if failure_code == "V1_CONTEXT_UNEXPECTED_ERROR":
+                diagnostic_id = uuid.uuid4().hex
+                frames = traceback.extract_tb(exc.__traceback__)
+                safe_frames = [
+                    {
+                        "file": frame.filename.replace("\\", "/").rsplit("/", 1)[-1],
+                        "line": int(frame.lineno),
+                        "function": frame.name,
+                    }
+                    for frame in frames[-12:]
+                ]
+                trace_digest = hashlib.sha256(
+                    json.dumps(safe_frames, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                ).hexdigest()
+                diagnostic.update({
+                    "diagnostic_id": diagnostic_id,
+                    "diagnostic_stack": safe_frames,
+                    "diagnostic_traceback_sha256": trace_digest,
+                })
+                logger.error(
+                    "Unclassified V1 context builder failure diagnostic_id=%s run_id=%s "
+                    "snapshot_id=%s error_type=%s traceback_sha256=%s stack=%s",
+                    diagnostic_id, run_id, snapshot_id, type(exc).__name__,
+                    trace_digest, safe_frames,
+                )
             self.runs.create_run(
                 run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
                 request=request_base,
@@ -252,6 +292,7 @@ class BacktestRunService:
                 result={
                     "reason": failure_code,
                     "diagnostic_error_type": type(exc).__name__,
+                    **diagnostic,
                 },
             )
             return {"run": failed, "preflight": preflight, "status": "failed"}
