@@ -1,7 +1,7 @@
 """Point-in-time stock/index context features required by V1 intraday rules."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 from typing import Sequence
 
@@ -58,7 +58,7 @@ def derive_stock_context_features(
         stock_5m_bars, as_of=as_of, source=source, source_revision=source_revision,
         price_basis=price_basis, asset_type="stock", timeframe="5m",
     )
-    if as_of - rows[-1].timestamp > __import__("datetime").timedelta(minutes=max_age_minutes):
+    if as_of - rows[-1].timestamp > timedelta(minutes=max_age_minutes):
         raise NativePriceFeatureError("stock_5m_latest_bar_stale")
     if rows[-4].close <= 0:
         raise NativePriceFeatureError("stock_return_denominator_invalid")
@@ -152,7 +152,7 @@ def _metadata(values, latest, as_of, source, source_revision, price_basis, *,
         "validity": "valid" if all(validity.values()) else "partial",
         "warmup_complete": True, "feature_validity": validity,
         "feature_fresh": {key: True for key in values},
-        "feature_warmup_complete": {key: True for key in values},
+        "feature_warmup_complete": {key: validity[key] for key in values},
         "feature_provenance": {
             key: {"asset_type": asset_type, "timeframe": timeframe,
                   "bar_timestamp": stamp, "source": source,
