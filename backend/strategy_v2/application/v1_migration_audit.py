@@ -213,7 +213,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
     }
 
     source_records = (
-        len(set_inventory) + len(fusion_records) + len(research) + len(paper_presets)
+        len(set_inventory) + len(set_presets) + len(fusion_records) + len(research) + len(paper_presets)
     )
     return {
         "source_inventory": {
