@@ -115,3 +115,13 @@ provider ports. AkShare's basic-info endpoint is in
 `JsonBondStockMappingRepository`. The old `bond_stock_mapping(code)`
 function remains a compatibility wrapper and preserves the cache-first
 behavior.
+
+
+## Selection Domain extraction
+
+The combination-selection weighted score is now canonical in
+`domains/selection/scoring.py`. It owns the seven normalized factors, the
+factor-disable switches, weight clamping, fallback weights and four-decimal
+score rounding. `stock_analysis.strategy_selection._weighted_score` remains
+a compatibility facade. Domain tests cover the full-score fixture, factor
+switches, invalid/out-of-range weights and non-mutation of the input item.
