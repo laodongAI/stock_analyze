@@ -104,9 +104,11 @@ class FakeBuilder:
     def __init__(self, built=None):
         self.built = built
         self.calls = 0
+        self.last_kwargs = {}
 
     def build(self, **kwargs):
         self.calls += 1
+        self.last_kwargs = dict(kwargs)
         return self.built(**kwargs) if callable(self.built) else self.built
 
 
@@ -163,9 +165,11 @@ def test_service_runs_server_built_contexts_and_persists_full_evidence(tmp_path)
         timeframe="5m", start=start, end=start + timedelta(minutes=5 * 99),
         account_name="service-account", starting_cash=100000,
         window_type="out_of_sample", out_of_sample_start=start,
-        participation_rate=1, slippage_bps=0, fee_rate=0,
+        participation_rate=1, slippage_bps=0, fee_rate=0, index_code="399001",
     )
     assert preflight.calls == 1 and builder.calls == 1
+    assert builder.last_kwargs["index_code"] == "399001"
+    assert result["run"]["request"]["index_code"] == "399001"
     assert result["run"]["status"] == "completed"
     assert result["run"]["snapshot_id"] == snapshot["snapshot_id"]
     assert result["report"]["suite_hash"] == snapshot["suite_hash"]
