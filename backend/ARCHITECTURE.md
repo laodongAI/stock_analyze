@@ -109,3 +109,11 @@ Do not create empty layers just to satisfy the template. A domain should contain
 - No microservice split until independent deployment, scaling or failure isolation is demonstrated as necessary.
 - Every move preserves data paths, database schemas, API contracts and strategy-version semantics unless a separately reviewed change explicitly alters them.
 - A directory migration is not complete until static import checks and runtime tests pass on the actual supported Windows environment.
+
+
+## Persistence transaction ownership
+
+- Application use cases depend on Repository and Unit of Work Protocols; SQLite connection objects remain infrastructure details.
+- Each SQLite Unit of Work owns one connection and one transaction, committing on successful exit and rolling back on exceptions.
+- A Unit of Work is scoped to one physical database. The legacy `store.db` and V2 `strategy_v2.db` remain separate; no cross-file atomicity is assumed.
+- Existing repositories retain their current transaction boundaries until a use case proves it needs a multi-repository atomic transaction. Do not retrofit a shared Unit of Work across ledger/order flows without failure-injection, concurrency and balance-invariant tests.
