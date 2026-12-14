@@ -44,7 +44,13 @@ class BacktestJobRepository:
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        return connect_sqlite(self.database_path, timeout=15, isolation_level=None, busy_timeout_ms=15000, foreign_keys=True)
+        return connect_sqlite(
+            self.database_path,
+            timeout=15,
+            isolation_level=None,
+            busy_timeout_ms=15000,
+            foreign_keys=True,
+        )
 
     @staticmethod
     def _now() -> datetime:
