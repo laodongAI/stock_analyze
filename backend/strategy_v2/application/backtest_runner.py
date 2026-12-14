@@ -27,10 +27,10 @@ def _json_safe(value):
         return {str(key): _json_safe(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_json_safe(item) for item in value]
-    if hasattr(value, "item"):
-        return _json_safe(value.item())
     if hasattr(value, "tolist"):
         return _json_safe(value.tolist())
+    if hasattr(value, "item"):
+        return _json_safe(value.item())
     raise TypeError(f"unsupported value in backtest evidence: {type(value).__name__}")
 
 
