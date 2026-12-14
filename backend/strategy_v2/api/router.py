@@ -746,8 +746,22 @@ def create_strategy_backtest_review_parity(
     try:
         run = _backtest_runs().get_run(run_id)
         evidence = _backtest_runs().list_decision_evidence(run_id)
+        report_id = run.get("report_id")
+        backtest_report = (
+            BacktestReportRepository(
+                os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+            ).get_report(report_id)
+            if report_id else None
+        )
+        if (
+            not isinstance(backtest_report, Mapping)
+            or backtest_report.get("snapshot_id") != run.get("snapshot_id")
+        ):
+            raise ReviewParityUnavailable("回测原始报告缺失或与当前 snapshot 不一致")
+        trade_reconstruction = backtest_report.get("trade_reconstruction")
         result = ReviewParityService().run_for_backtest(
             run=run, evidence_records=evidence,
+            v2_trade_reconstruction=trade_reconstruction,
             v1_strategy_id=str(payload.get("v1_strategy_id") or ""),
             v1_strategy_version=payload.get("v1_strategy_version"),
             repository=ReviewParityRepository(
