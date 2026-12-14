@@ -356,6 +356,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
     monitor_snapshot_error = None
     try:
         import os
+        import hashlib
         from backend.strategy_v2.infrastructure.monitor_pool_repository import MonitorPoolRepository
         members = []
         for rank, item in enumerate(persisted_items, start=1):
@@ -388,9 +389,16 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
                     "selection_strategy_id": selection_id,
                     "selection_strategy_version": selection_version,
                     "selection_rule_hash": rule_version,
+                    "universe_revision": universe_revision,
                     "market_state": market_state,
                 },
             })
+        universe_revision = hashlib.sha256(json.dumps({
+            "as_of": as_of,
+            "candidate_symbols": sorted(item["symbol"] for item in members),
+            "selection_rule_hash": rule_version,
+            "source": "paper_watchlist.rank_watchlist_candidates",
+        }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
         if members:
             monitor_snapshot = MonitorPoolRepository(
                 os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
@@ -398,7 +406,7 @@ def run_combination_selection(combination_id: str, version: int) -> dict[str, An
                 pool_id=f"combination:{combination_id}:v{int(version)}",
                 as_of=as_of,
                 source="stock_analysis.strategy_selection.run_combination_selection",
-                universe_revision=rule_version,
+                universe_revision=universe_revision,
                 members=members,
                 run_id=run_id,
             )
