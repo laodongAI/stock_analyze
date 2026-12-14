@@ -126,3 +126,15 @@ def test_legacy_data_bar_schedule_delegates_to_market_domain():
     assert data.bar_grid is not bar_schedule.bar_grid
     assert data.bar_grid("2026-12-14", 5) == bar_schedule.bar_grid("2026-12-14", 5)
     assert data.bars_per_day(15) == bar_schedule.bars_per_day(15)
+
+def test_legacy_data_bar_aggregation_delegates_to_market_domain():
+    from stock_analysis import data
+    from domains.market import bar_aggregation
+
+    frame = __import__("pandas").DataFrame({
+        "datetime": __import__("pandas").to_datetime(["2026-12-14 09:35"]),
+        "open": [1], "high": [2], "low": [1], "close": [2], "volume": [10],
+    })
+    assert data.resample_minute_from5(frame, 15).equals(
+        bar_aggregation.resample_minute_from5(frame, 15)
+    )
