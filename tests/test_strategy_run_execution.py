@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
+import os
 import sqlite3
+import threading
 import pytest
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -9,6 +12,33 @@ from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
 from stock_analysis import store, strategy_run_execution as execution, strategy_run_ledger
+
+
+def _crash_process_before_fill_event_commit(db_path):
+    from stock_analysis import store as child_store, strategy_run_ledger as child_ledger
+
+    child_store.DB_PATH = db_path
+    child_store._local = threading.local()
+    original_connect = child_store.connect
+
+    def connect_with_crash_hook():
+        connection = original_connect()
+
+        def crash_before_event(sql):
+            normalized = sql.lstrip().upper()
+            if (normalized.startswith("INSERT INTO STRATEGY_RUN_LEDGER_EVENT")
+                    and "FILL_APPLIED" in normalized):
+                os._exit(73)
+
+        connection.set_trace_callback(crash_before_event)
+        return connection
+
+    child_store.connect = connect_with_crash_hook
+    child_ledger.record_fill("run-process-crash", {
+        "fill_id": "process-crash-fill", "order_id": "run-process-crash-sell",
+        "code": "110001", "side": "SELL", "quantity": 40, "price": 110,
+        "fee": 2, "bar_end": "2026-12-08 10:15:00",
+    })
 
 
 def test_next_bar_is_strictly_after_signal_and_normalizes_timestamps():
@@ -906,3 +936,72 @@ def test_partial_buy_then_expire_releases_only_remaining_reservation(monkeypatch
     ).fetchone() == (40, "open")
     assert execution.audit_run_execution_state(run_id)["ready"] is True
     conn.close()
+
+def test_process_death_before_fill_commit_recovers_all_ledger_rows_atomically(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "process-crash-ledger.db")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "_local", threading.local())
+    strategy_run_ledger.ensure_schema()
+    strategy_run_ledger.initialize_account("run-process-crash", 100000, 8)
+    with store.connect() as conn:
+        conn.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('run-process-crash','run-process-crash-buy','110001','BUY','filled',
+                      100,100,'2026-12-08 10:00:00','','{}')"""
+        )
+        conn.execute(
+            """INSERT INTO strategy_run_ledger_fill
+               (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+               VALUES('run-process-crash','seed-buy-fill','run-process-crash-buy','110001','BUY',
+                      '2026-12-08 10:05:00',100,100,0,'2026-12-08 10:05:00','{}')"""
+        )
+        conn.execute(
+            """INSERT INTO strategy_run_ledger_position
+               (run_id,code,trade_id,quantity,avg_price,amount,entry_fee,status,
+                opened_at,updated_at,payload_json)
+               VALUES('run-process-crash','110001','seed-trade',100,100,10000,0,'open',
+                      '2026-12-08 10:05:00','2026-12-08 10:05:00','{}')"""
+        )
+        conn.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('run-process-crash','run-process-crash-sell','110001','SELL','pending',
+                      100,0,'2026-12-08 10:10:00','','{}')"""
+        )
+        conn.commit()
+
+    context = multiprocessing.get_context("spawn")
+    process = context.Process(
+        target=_crash_process_before_fill_event_commit, args=(db_path,),
+    )
+    process.start()
+    process.join(timeout=20)
+    if process.is_alive():
+        process.terminate()
+        process.join()
+        pytest.fail("crash worker did not reach the injected transaction boundary")
+    assert process.exitcode == 73
+
+    # Reopen from a fresh connection after SQLite performs hot-journal/WAL recovery.
+    with sqlite3.connect(db_path) as recovered:
+        assert recovered.execute(
+            "SELECT COUNT(*) FROM strategy_run_ledger_fill "
+            "WHERE run_id='run-process-crash' AND fill_id='process-crash-fill'"
+        ).fetchone()[0] == 0
+        assert recovered.execute(
+            "SELECT quantity,status FROM strategy_run_ledger_position "
+            "WHERE run_id='run-process-crash' AND code='110001'"
+        ).fetchone() == (100, "open")
+        assert recovered.execute(
+            "SELECT status,filled FROM strategy_run_ledger_order "
+            "WHERE run_id='run-process-crash' AND order_id='run-process-crash-sell'"
+        ).fetchone() == ("pending", 0)
+        assert recovered.execute(
+            "SELECT available_cash,frozen_cash,realized_pnl "
+            "FROM strategy_run_ledger_account WHERE run_id='run-process-crash'"
+        ).fetchone() == (100000.0, 0.0, 0.0)
+        assert recovered.execute(
+            "SELECT COUNT(*) FROM strategy_run_ledger_event "
+            "WHERE run_id='run-process-crash' AND event_type='FILL_APPLIED'"
+        ).fetchone()[0] == 0
