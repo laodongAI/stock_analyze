@@ -75,3 +75,29 @@ Concurrency limits, per-source pacing, priority ordering and environment-variabl
 names are unchanged. This moves only the scheduler mechanism; EastMoney HTTP
 protocol parsing and retry/fallback orchestration remain transitional in
 `stock_analysis.data` pending dedicated provider parity tests.
+
+## Three-provider contract: EastMoney extraction
+
+EastMoney now has a dedicated adapter at
+`backend/infrastructure/market_data/providers/eastmoney.py` and is registered
+alongside Sina and Tencent. It owns the EastMoney wire protocol, mirror selection,
+HTTP/JSON validation, source-guard interaction, K-line/trends parsing, symbol
+mapping, quote parsing and volume/amount fields. The legacy
+`stock_analysis.data` module delegates its public `em_get_json`, `em_kline`
+and `em_trends` entry points to the adapter; its wrappers preserve the existing
+monkeypatch seam for tests and external callers.
+
+The registry order is EastMoney, Sina, Tencent. This is provider registration
+order, not a change to fallback policy: existing orchestration continues to
+select EastMoney first, then Sina, then Tencent where its current code specifies.
+
+EastMoney's quote adapter uses the same normalized quote keys as the other
+providers, maps exchange-prefixed symbols to EastMoney secids, and preserves
+EastMoney's convertible-bond volume unit (lots/"手"). Historical K-line
+normalization retains the source's bar-end timestamps and the established
+open/close/high/low field ordering.
+
+Added offline tests cover Protocol conformance, registry lookup, exchange-symbol
+mapping, K-line normalization, quote normalization and minute-window parameters.
+These tests do not establish live provider availability or cross-source market
+data parity; those still require fixture comparisons and controlled runtime checks.
