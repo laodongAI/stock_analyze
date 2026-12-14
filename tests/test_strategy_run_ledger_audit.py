@@ -561,8 +561,11 @@ class _CrashAfterSqliteOperation:
         if self.action == "fill" and self.stage == "after_fill_event" and (
             ("insert into strategy_run_ledger_event" in normalized
              or "insert or ignore into strategy_run_ledger_event" in normalized)
-            and "fill_applied" in normalized
+            and len(parameters) > 3
+            and str(parameters[3]).upper() == "FILL_APPLIED"
         ):
+            # event_type is a bound SQL parameter in record_fill(); matching
+            # only the SQL text silently misses this real transaction boundary.
             import os
             os._exit(85)
         return result
