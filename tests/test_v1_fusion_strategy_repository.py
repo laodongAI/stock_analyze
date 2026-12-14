@@ -61,3 +61,25 @@ def test_fusion_strategy_repository_rejects_non_finite_json_values():
         ).fetchone()[0] == 0
     finally:
         connection.close()
+
+
+
+def test_fusion_strategy_repository_degrades_corrupt_json_versions():
+    connection, repository = _repository()
+    try:
+        connection.execute(
+            """INSERT INTO fusion_strategy_version
+               VALUES(?,?,?,?,?,?,?)""",
+            ("broken", 1, "损坏配置", "", "{invalid", "{}", "t0"),
+        )
+        connection.commit()
+        assert repository.list_fusion_strategies() == []
+        assert repository.list_fusion_strategy_versions() == []
+        try:
+            repository.get_fusion_strategy("broken")
+        except ValueError as exc:
+            assert "JSON损坏" in str(exc)
+        else:
+            raise AssertionError("explicit corrupt version read must fail clearly")
+    finally:
+        connection.close()
