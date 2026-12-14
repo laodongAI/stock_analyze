@@ -6,6 +6,7 @@ from backend.strategy_v2.application.v1_native_migration import (
     build_contract,
     import_v1_presets_native,
 )
+from backend.strategy_v2.domain.strategy_contracts import StrategyContractError, validate_native_contract
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from stock_analysis.strategy_set_presets import PRESETS
@@ -31,6 +32,15 @@ def test_native_contracts_preserve_v1_rules_and_classify_unproven_semantics():
     assert buy["parity"]["status"] == "not_proven"
     assert buy["execution_gate"]["status"] == "blocked_until_native_evaluator"
     assert any(item["status"] == "unsupported" for item in buy["rule_mappings"])
+    assert validate_native_contract("selection", selection)["valid"] is True
+    assert validate_native_contract("buy", buy)["parity_status"] == "not_proven"
+    invalid_selection = {**selection, "target_count": 8}
+    try:
+        validate_native_contract("selection", invalid_selection)
+    except StrategyContractError as exc:
+        assert "10" in str(exc)
+    else:
+        raise AssertionError("non-top-10 native selection contract must be rejected")
 
 
 def test_native_import_creates_24_assets_six_exactly_bound_research_suites_and_is_idempotent(tmp_path):
