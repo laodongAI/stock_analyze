@@ -5,7 +5,7 @@ V2 destination tables are reported separately and never counted as V1 sources.
 """
 from __future__ import annotations
 
-from infrastructure.persistence.sqlite import connect_sqlite
+from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
 
 import hashlib
 import json
@@ -277,7 +277,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
 
     # The backend.strategy_v2 repository is a distinct native target from the
     # older stock_analysis.strategy_repository inventory above.
-    native_db_path = target_database_path or os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+    native_db_path = strategy_v2_database_path(target_database_path)
     native_target = {
         "database_path": native_db_path,
         "database_present": os.path.exists(native_db_path),
