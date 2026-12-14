@@ -144,10 +144,14 @@ class V1BondFeatureProvider:
             latest_event = event_rows[0]
             status = str(latest_event["event_status"] or "").strip()
             normalized = status.casefold()
-            if any(token in normalized for token in _REDEEM_SAFE_STATUS):
+            # Status values are categorical, not free-text fragments. Substring
+            # matching misclassified values such as "not_triggered" as risk
+            # because they contain the token "triggered". Unknown aliases stay
+            # invalid so callers cannot treat an unrecognized state as safe.
+            if normalized in _REDEEM_SAFE_STATUS:
                 features["is_redeem_risk"] = False
                 feature_validity["is_redeem_risk"] = True
-            elif any(token in normalized for token in _REDEEM_RISK_STATUS):
+            elif normalized in _REDEEM_RISK_STATUS:
                 features["is_redeem_risk"] = True
                 feature_validity["is_redeem_risk"] = True
             else:
