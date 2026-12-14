@@ -46,6 +46,7 @@ function openSymbolChart(value: unknown): void {
 }
 
 function percent(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
   const number = Number(value);
   return Number.isFinite(number) ? `${(number * 100).toFixed(2)}%` : "—";
 }
