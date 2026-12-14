@@ -219,6 +219,27 @@ class V2NativeReviewContextBuilder:
         reconstruction_summary = trade_reconstruction.get("summary", {})
         if not isinstance(reconstruction_summary, Mapping):
             raise NativeReviewUnavailable("交易回合 summary 必须是对象")
+        expected_summary_counts = {
+            "closed_trade_lots": len(trades),
+            "open_lots": len(open_lots),
+            "closed_quantity": sum(
+                int(item.get("quantity") or 0) for item in trades
+            ),
+            "open_quantity": sum(
+                int(item.get("remaining_quantity") or 0) for item in open_lots
+            ),
+        }
+        for key, expected_value in expected_summary_counts.items():
+            actual_value = reconstruction_summary.get(key)
+            if (
+                not isinstance(actual_value, int)
+                or isinstance(actual_value, bool)
+                or actual_value < 0
+                or actual_value != expected_value
+            ):
+                raise NativeReviewUnavailable(
+                    f"交易回合 summary.{key} 与逐笔交易/未平仓批次不一致"
+                )
         reconstruction_market_complete = trade_reconstruction.get("market_bars_complete")
         reconstruction_market_count = trade_reconstruction.get("market_bar_count")
         if not isinstance(reconstruction_market_complete, bool):
