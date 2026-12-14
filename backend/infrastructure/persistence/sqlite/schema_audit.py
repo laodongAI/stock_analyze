@@ -224,5 +224,6 @@ if __name__ == "__main__":
 
 
 __all__ = [
-    "backup_database_safely", "capture_database_snapshot",\n    "compare_database_snapshots", "main",
+    "backup_database_safely", "capture_database_snapshot",
+    "compare_database_snapshots", "main",
 ]
