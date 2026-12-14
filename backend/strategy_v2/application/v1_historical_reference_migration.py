@@ -20,7 +20,10 @@ HISTORY_TABLES = (
 )
 
 
-undefined
+from backend.strategy_v2.infrastructure.v1_migration_repository import (
+    HistoricalArchiveRepository,
+    HistoricalMigrationError,
+)
 
 def _rows(conn, table: str) -> tuple[list[str], list[dict[str, Any]], list[str]]:
     info = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
