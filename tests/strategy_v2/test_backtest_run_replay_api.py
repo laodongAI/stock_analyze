@@ -142,3 +142,66 @@ def test_v2_run_replay_rejects_invalid_code_and_time_range():
             datetime(2026, 4, 1, 10, 5, tzinfo=timezone.utc),
         )
     assert invalid_range.value.status_code == 422
+
+
+
+def test_v2_run_replay_normalizes_offsets_before_chronological_sort(monkeypatch):
+    evidence, report = _fixture()
+    # The first record is later in UTC despite its lexically earlier local time.
+    evidence[0]["bar_timestamp"] = "2026-04-01T10:05:00+02:00"
+    evidence[0]["payload"]["bar_timestamp"] = "2026-04-01T10:05:00+02:00"
+    evidence[0]["payload"]["as_of"] = "2026-04-01T10:05:00+02:00"
+    evidence[0]["payload"]["market_bar"]["timestamp"] = "2026-04-01T10:05:00+02:00"
+    evidence[1]["bar_timestamp"] = "2026-04-01T10:00:00+00:00"
+    evidence[1]["payload"]["bar_timestamp"] = "2026-04-01T10:00:00+00:00"
+    evidence[1]["payload"]["as_of"] = "2026-04-01T10:00:00+00:00"
+    evidence[1]["payload"]["market_bar"]["timestamp"] = "2026-04-01T10:00:00+00:00"
+    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository(evidence))
+    monkeypatch.setattr(router, "BacktestReportRepository", lambda _path: _ReportRepository(report))
+
+    result = router.get_strategy_backtest_run_replay_kline(
+        "run-1", "123001",
+        datetime(2026, 4, 1, 8, 0, tzinfo=timezone.utc),
+        datetime(2026, 4, 1, 10, 15, tzinfo=timezone.utc),
+    )
+
+    assert result["times"] == [
+        "2026-04-01T08:05:00+00:00",
+        "2026-04-01T10:00:00+00:00",
+        "2026-04-01T10:10:00+00:00",
+        "2026-04-01T10:15:00+00:00",
+    ]
+
+
+def test_v2_run_replay_rejects_impossible_ohlc_relationship(monkeypatch):
+    evidence, report = _fixture()
+    evidence[1]["payload"]["market_bar"]["ohlcv"]["high"] = 90
+    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository(evidence))
+    monkeypatch.setattr(router, "BacktestReportRepository", lambda _path: _ReportRepository(report))
+
+    with pytest.raises(HTTPException) as error:
+        router.get_strategy_backtest_run_replay_kline(
+            "run-1", "123001",
+            datetime(2026, 4, 1, 10, 5, tzinfo=timezone.utc),
+            datetime(2026, 4, 1, 10, 15, tzinfo=timezone.utc),
+        )
+    assert error.value.status_code == 409
+
+
+def test_v2_run_replay_rejects_duplicate_instants_with_different_offsets(monkeypatch):
+    evidence, report = _fixture()
+    duplicate = "2026-04-01T12:05:00+02:00"
+    evidence[1]["bar_timestamp"] = duplicate
+    evidence[1]["payload"]["bar_timestamp"] = duplicate
+    evidence[1]["payload"]["as_of"] = duplicate
+    evidence[1]["payload"]["market_bar"]["timestamp"] = duplicate
+    monkeypatch.setattr(router, "_backtest_runs", lambda: _RunRepository(evidence))
+    monkeypatch.setattr(router, "BacktestReportRepository", lambda _path: _ReportRepository(report))
+
+    with pytest.raises(HTTPException) as error:
+        router.get_strategy_backtest_run_replay_kline(
+            "run-1", "123001",
+            datetime(2026, 4, 1, 10, 5, tzinfo=timezone.utc),
+            datetime(2026, 4, 1, 10, 15, tzinfo=timezone.utc),
+        )
+    assert error.value.status_code == 409
