@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import {
   createStrategyBacktestReview, fetchStrategyBacktestReview,
@@ -7,6 +8,7 @@ import {
 } from "@/modules/strategy-v2/api";
 
 const props = defineProps<{ initialRunId?: string }>();
+const router = useRouter();
 const runId = ref(props.initialRunId || "");
 const review = ref<StrategyNativeReviewRecord | null>(null);
 const loading = ref(false);
@@ -32,6 +34,16 @@ const decisionManifest = computed(() => Array.isArray(metadata.value.decision_ev
   ? metadata.value.decision_evidence_manifest : []);
 const strategyBindings = computed(() => Object.entries(review.value?.strategy_version_refs || {})
   .map(([kind, binding]) => ({ kind, ...binding })));
+
+function openSymbolChart(value: unknown): void {
+  const code = String(value ?? "").trim().replace(/\.(SH|SZ|BJ)$/i, "");
+  if (!/^\d{6}$/.test(code)) {
+    ElMessage.warning("标的代码无效，无法打开行情图");
+    return;
+  }
+  const href = router.resolve({ name: "detail", query: { code, period: "15" } }).href;
+  window.open(href, "_blank", "noopener,noreferrer");
+}
 
 function percent(value: unknown): string {
   const number = Number(value);
@@ -120,7 +132,11 @@ watch(() => props.initialRunId, (value) => {
       <el-tabs v-model="detailTab" class="review-detail-tabs">
         <el-tab-pane label="逐笔 FIFO 交易" name="trades">
           <el-table :data="trades" size="small" stripe max-height="420">
-            <el-table-column prop="code" label="转债" width="100" />
+            <el-table-column label="转债" width="130">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openSymbolChart(row.code)">{{ row.code }}</el-button>
+              </template>
+            </el-table-column>
             <el-table-column prop="entry_at" label="开仓时间" min-width="165" />
             <el-table-column prop="exit_at" label="平仓时间" min-width="165" />
             <el-table-column prop="quantity" label="数量" width="75" />
