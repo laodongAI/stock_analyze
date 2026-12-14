@@ -333,7 +333,10 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
             "legacy_repository_by_kind": dict(sorted(target_kinds.items())),
             "legacy_repository_inventory_truncated": len(target_versions) >= limit,
             "native_strategy_v2": native_target,
-            "note": "legacy stock_analysis.strategy_repository, native backend.strategy_v2 repositories, and V2 selection tables are distinct target inventories",
+            "note": (
+                "legacy stock_analysis.strategy_repository, native backend.strategy_v2 "
+                "repositories, and V2 selection tables are distinct target inventories"
+            ),
         },
         "acceptance": {
             "all_v1_sources_migrated": False,
