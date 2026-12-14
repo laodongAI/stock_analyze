@@ -110,6 +110,9 @@ The following source changes are now committed:
 - `backend/infrastructure/persistence/sqlite/transactions.py` owns the atomic DDL-script transaction helper. The old `backend/strategy_v2/infrastructure/sqlite_schema.py` path is a compatibility alias.
 - Ten Strategy V2 repositories use the shared factory while preserving their existing connection policy: strategy assets, suites, backtest jobs/runs/reports, paper accounts, review reports/parity, monitor pools and external broker evidence.
 - Six V1 read-only Strategy V2 adapters use the same factory with `mode=ro` and `query_only=ON`: backtest preflight/context, bond features, EastMoney deals, execution constraints and market data.
+
+The shared factory is also used by the V1 migration manifest, historical archive, Strategy Lab research-definition store and native migration-audit read path. These migration orchestration modules currently live under `strategy_v2/application`; their concrete repository ownership and application ports still need a follow-up extraction. They no longer create SQLite connections themselves, but the remaining direct dependency on the infrastructure connection factory is transitional and is not considered a clean application boundary.
+
 - The legacy `stock_analysis.store` thread-local connection now uses the shared factory with its original 30-second timeout, 30-second busy timeout, tuple row behavior and WAL initialization. The trading backup connection also uses the shared factory.
 - A static regression test checks that legacy `stock_analysis` and Strategy V2 infrastructure modules do not open independent SQLite connections directly.
 
