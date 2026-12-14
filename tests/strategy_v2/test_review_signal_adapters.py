@@ -46,7 +46,7 @@ def test_v2_native_adapter_rejects_missing_or_booleanized_legacy_semantics():
         adapter.adapt({"decision": {"signal": "BUY"}})
     evidence = {
         "strategy_bindings": {
-            kind: {"asset_id": f"{kind}-asset", "version": 1}
+            kind: {"asset_id": f"{kind}-asset", "version": 1, "content_hash": f"{kind}-hash"}
             for kind in ("selection", "buy", "sell", "risk")
         },
         "v2_native_decision": {
@@ -62,3 +62,19 @@ def test_v2_native_adapter_rejects_missing_or_booleanized_legacy_semantics():
 def test_v1_indicator_adapter_requires_explicit_legacy_feature_frame():
     with pytest.raises(ReviewSignalAdapterError, match="非空"):
         V1IndicatorReviewSignalAdapter().adapt(pd.DataFrame())
+
+
+def test_v2_native_adapter_rejects_missing_immutable_strategy_content_hash():
+    evidence = {
+        "strategy_bindings": {
+            kind: {"asset_id": f"{kind}-asset", "version": 1}
+            for kind in ("selection", "buy", "sell", "risk")
+        },
+        "v2_native_decision": {
+            "semantics": "v2_expression_truth",
+            "truth": {"selection": "true", "buy": "true", "sell": "false", "risk": "true"},
+            "reasons": {},
+        },
+    }
+    with pytest.raises(ReviewSignalAdapterError, match="content_hash"):
+        V2NativeReviewSignalAdapter().adapt(evidence)
