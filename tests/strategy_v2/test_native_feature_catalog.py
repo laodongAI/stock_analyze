@@ -28,7 +28,7 @@ def test_catalog_contains_all_entry_exit_evaluator_inputs():
 def test_direct_aliases_are_explicit_and_asset_scoped():
     aliases = build_direct_feature_aliases(
         symbols={"bond": "123001", "stock": "300001", "index": "399006"},
-        required_keys=["j15l", "hist", "idx_hist5", "stk_hist15"],
+        required_keys=["hist", "hist_prev5", "idx_hist5"],
     )
     assert [(a.output_key, a.asset_type, a.symbol, a.timeframe, a.source_key) for a in aliases] == [
         ("hist", "bond", "123001", "5m", "macd_hist"),
