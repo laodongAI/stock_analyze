@@ -14,6 +14,31 @@ from types import SimpleNamespace
 from stock_analysis import store, strategy_run_execution as execution, strategy_run_ledger
 
 
+def _run_ledger_schema_init_worker(db_path, result_queue):
+    from stock_analysis import store as child_store, strategy_run_ledger as child_ledger
+
+    child_store.DB_PATH = db_path
+    child_store._local = threading.local()
+    try:
+        child_ledger.ensure_schema()
+        connection = child_store.connect()
+        columns = {
+            row[1] for row in connection.execute(
+                "PRAGMA table_info(strategy_run_ledger_order)"
+            ).fetchall()
+        }
+        indexes = {
+            row[1] for row in connection.execute(
+                "PRAGMA index_list(strategy_run_ledger_order)"
+            ).fetchall()
+        }
+        result_queue.put(("ok", "signal_id" in columns,
+                          "uq_run_order_signal" in indexes,
+                          "idx_run_order_queue" in indexes))
+    except Exception as exc:
+        result_queue.put(("error", type(exc).__name__, str(exc)[:300]))
+
+
 def _crash_process_before_fill_event_commit(db_path):
     from stock_analysis import store as child_store, strategy_run_ledger as child_ledger
 
@@ -1005,3 +1030,46 @@ def test_process_death_before_fill_commit_recovers_all_ledger_rows_atomically(tm
             "SELECT COUNT(*) FROM strategy_run_ledger_event "
             "WHERE run_id='run-process-crash' AND event_type='FILL_APPLIED'"
         ).fetchone()[0] == 0
+
+
+def test_run_ledger_legacy_signal_migration_is_safe_across_workers(tmp_path):
+    db_path = str(tmp_path / "run-ledger-workers.sqlite")
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """CREATE TABLE strategy_run_ledger_order(
+                 run_id TEXT NOT NULL, order_id TEXT NOT NULL, code TEXT NOT NULL,
+                 side TEXT NOT NULL, status TEXT NOT NULL, quantity INTEGER NOT NULL,
+                 filled INTEGER NOT NULL DEFAULT 0, signal_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL, payload_json TEXT NOT NULL DEFAULT '{}',
+                 PRIMARY KEY(run_id,order_id))"""
+        )
+        connection.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('legacy-run','legacy-order','110001','BUY','pending',10,0,'t0','t0','{}')"""
+        )
+
+    context = multiprocessing.get_context("spawn")
+    result_queue = context.Queue()
+    workers = [
+        context.Process(target=_run_ledger_schema_init_worker, args=(db_path, result_queue))
+        for _ in range(6)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(60)
+        assert not worker.is_alive(), "run ledger schema worker timed out"
+        assert worker.exitcode == 0
+    results = [result_queue.get(timeout=5) for _ in workers]
+    assert all(result == ("ok", True, True, True) for result in results), results
+    with sqlite3.connect(db_path) as connection:
+        row = connection.execute(
+            "SELECT run_id,order_id,quantity,filled FROM strategy_run_ledger_order"
+        ).fetchone()
+        assert row == ("legacy-run", "legacy-order", 10, 0)
+        assert "signal_id" in {
+            item[1] for item in connection.execute(
+                "PRAGMA table_info(strategy_run_ledger_order)"
+            ).fetchall()
+        }
