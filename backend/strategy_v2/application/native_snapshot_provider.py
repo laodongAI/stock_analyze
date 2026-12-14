@@ -59,6 +59,7 @@ def _feature_snapshots(
             source_revision=revision, price_basis=basis, closed_bar=meta.get("closed_bar") is True,
             values=group["values"], feature_validity=group["valid"],
             feature_fresh=group["fresh"], feature_warmup_complete=group["warm"],
+            feature_provenance={key: dict(provenance[key]) for key in group["values"]},
         ))
     return snapshots
 
@@ -142,9 +143,8 @@ def build_native_multi_asset_decision_snapshot(
         if existing is None:
             merged[key] = item
             continue
-        if (existing.as_of != item.as_of or existing.bar_timestamp != item.bar_timestamp
-                or existing.source != item.source or existing.source_revision != item.source_revision
-                or existing.price_basis != item.price_basis):
+        if (existing.as_of != item.as_of or existing.source != item.source
+                or existing.source_revision != item.source_revision or existing.price_basis != item.price_basis):
             raise FeatureAssemblyError(f"native_snapshot_provenance_conflict:{key}")
         overlap = set(existing.values) & set(item.values)
         if overlap:
@@ -158,6 +158,7 @@ def build_native_multi_asset_decision_snapshot(
             feature_validity={**existing.feature_validity, **item.feature_validity},
             feature_fresh={**existing.feature_fresh, **item.feature_fresh},
             feature_warmup_complete={**existing.feature_warmup_complete, **item.feature_warmup_complete},
+            feature_provenance={**existing.feature_provenance, **item.feature_provenance},
         )
     snapshots = list(merged.values())
     snapshots.extend(daily_snapshots)
