@@ -280,7 +280,8 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
         "database_present": os.path.exists(native_db_path),
         "asset_count": 0, "version_count": 0, "by_strategy_type": {},
         "suite_count": 0, "suite_version_count": 0,
-        "research_snapshot_count": 0, "research_definition_count": 0, "research_by_kind": {}, "history_record_count": 0,\n        "history_link_count": 0, "history_edge_count": 0, "manifest_count": 0,
+        "research_snapshot_count": 0, "research_definition_count": 0, "research_by_kind": {}, "history_record_count": 0,
+        "history_link_count": 0, "history_edge_count": 0, "manifest_count": 0,
         "manifest_by_family_status": {},
     }
     if native_target["database_present"]:
