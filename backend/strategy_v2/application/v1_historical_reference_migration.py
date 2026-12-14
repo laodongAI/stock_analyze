@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from contextlib import closing
 from typing import Any
 
 from stock_analysis import store, strategy_set_store
@@ -20,6 +19,10 @@ HISTORY_TABLES = (
 )
 
 
+from backend.strategy_v2.application.ports.migration_repositories import (
+    HistoricalArchiveRepositoryPort,
+    MigrationManifestPort,
+)
 from backend.strategy_v2.infrastructure.v1_migration_repository import (
     HistoricalArchiveRepository,
     HistoricalMigrationError,
@@ -104,12 +107,14 @@ def _resolve_strategy_targets(ledger: MigrationManifest, strategy_id: str,
 
 def import_v1_historical_records(
     database_path: str | None = None,
-    *, manifest: MigrationManifest | None = None,
+    *,
+    manifest: MigrationManifestPort | None = None,
+    archive_repository: HistoricalArchiveRepositoryPort | None = None,
 ) -> dict[str, Any]:
     strategies = SQLiteStrategyRepository(database_path)
     target_path = strategies.database_path
     ledger = manifest or MigrationManifest(target_path)
-    archive = HistoricalArchiveRepository(target_path)
+    archive = archive_repository or HistoricalArchiveRepository(target_path)
 
     # Ensure the legacy rs_* tables exist without changing any existing row.
     strategy_set_store.ensure_schema()
