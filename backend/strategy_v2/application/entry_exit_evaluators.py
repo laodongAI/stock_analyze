@@ -239,6 +239,9 @@ def evaluate_exit_state(
         return {"action": "HOLD", "reason_code": "NO_POSITION"}
     try:
         _quality(features)
+        staged_policy = contract.get("macd_exit_policy")
+        if isinstance(staged_policy, Mapping):
+            return _evaluate_staged_macd_exit(staged_policy, features, state)
         params = contract.get("parameters")
         if not isinstance(params, Mapping):
             raise EvaluationInputError("exit_parameters_missing")
@@ -287,3 +290,85 @@ def evaluate_exit_state(
         return {"action": "HOLD", "reason_code": "EXIT_RULES_NOT_TRIGGERED"}
     except (EvaluationInputError, TypeError, ValueError, OverflowError) as exc:
         return {"action": "BLOCKED", "reason_code": "EXIT_INPUT_BLOCKED", "reason": str(exc)}
+
+
+
+def _evaluate_staged_macd_exit(
+    policy: Mapping[str, Any],
+    features: Mapping[str, Any],
+    state: Mapping[str, Any],
+) -> dict[str, Any]:
+    """V1 strategy_sell_policy-compatible staged 5m/30m MACD exit.
+
+    The first 5m bearish state arms a partial exit. The remaining position waits
+    for the configured 30m dead-cross/histogram-weakening confirmation. State
+    transitions such as first_exit_done must be written only after confirmed fills.
+    """
+    fast = int(policy.get("macd_fast", 12))
+    slow = int(policy.get("macd_slow", 26))
+    signal = int(policy.get("macd_signal", 9))
+    if (fast, slow, signal) != (12, 26, 9):
+        raise EvaluationInputError("unsupported_v1_macd_parameters")
+    mode = policy.get("first_exit_on_dead_cross", "half")
+    ratio = float(policy.get("first_exit_ratio", 0.5))
+    if mode not in {"half", "all"} or not 0 < ratio <= 1 or (mode == "all" and ratio != 1):
+        raise EvaluationInputError("invalid_first_exit_policy")
+    confirm = policy.get("remaining_exit_confirmation", "higher_tf_dead_cross")
+    if confirm not in {"higher_tf_dead_cross", "higher_tf_hist_weakening", "either"}:
+        raise EvaluationInputError("invalid_higher_timeframe_confirmation")
+    protection = policy.get("profit_protection", "break_even_after_first_exit")
+    if protection not in {"none", "break_even_after_first_exit", "trailing_after_first_exit"}:
+        raise EvaluationInputError("invalid_profit_protection")
+    current = dict(state)
+    dif5, dea5 = _number(features, "dif5"), _number(features, "dea5")
+    first_exit_armed = dif5 < dea5
+    dead_cross30 = (
+        _number(features, "prev_dif30") >= _number(features, "prev_dea30")
+        and _number(features, "dif30") < _number(features, "dea30")
+    )
+    hist_weakening30 = (
+        _number(features, "hist30") < _number(features, "prev_hist30")
+        and _number(features, "hist30") < 0
+    )
+    if current.get("first_exit_done") is True:
+        close = _number(features, "close")
+        avg_entry = state.get("avg_entry_price")
+        if not isinstance(avg_entry, (int, float)) or isinstance(avg_entry, bool) or float(avg_entry) <= 0:
+            raise EvaluationInputError("average_entry_price_missing")
+        if protection == "break_even_after_first_exit" and close <= float(avg_entry):
+            return {"action": "EXIT", "reason_code": "MACD_BREAK_EVEN_PROTECTION",
+                    "exit_ratio": 1.0, "state": current}
+        if protection == "trailing_after_first_exit":
+            peak = state.get("peak_after_first_exit")
+            drawdown = float(policy.get("trailing_drawdown_pct", 1.0))
+            if not isinstance(peak, (int, float)) or float(peak) <= 0 or not 0 < drawdown <= 5:
+                raise EvaluationInputError("trailing_peak_or_drawdown_invalid")
+            if close <= float(peak) * (1 - drawdown / 100):
+                return {"action": "EXIT", "reason_code": "MACD_TRAILING_PROTECTION",
+                        "exit_ratio": 1.0, "state": current}
+        confirmed = {
+            "higher_tf_dead_cross": dead_cross30,
+            "higher_tf_hist_weakening": hist_weakening30,
+            "either": dead_cross30 or hist_weakening30,
+        }[confirm]
+        if confirmed:
+            return {"action": "EXIT", "reason_code": "MACD_30M_TREND_CONFIRMED",
+                    "exit_ratio": 1.0, "state": current,
+                    "evidence": {"dead_cross30": dead_cross30, "hist_weakening30": hist_weakening30}}
+        return {"action": "HOLD", "reason_code": "WAIT_30M_TREND_CONFIRMATION",
+                "state": current, "evidence": {"dead_cross30": dead_cross30,
+                                                 "hist_weakening30": hist_weakening30}}
+    if first_exit_armed:
+        use_kdj = policy.get("use_kdj_confirmation", False)
+        if not isinstance(use_kdj, bool):
+            raise EvaluationInputError("use_kdj_confirmation_must_be_boolean")
+        if use_kdj and _number(features, "j15l") < float(policy.get("kdj_overbought_j", 80.0)):
+            return {"action": "HOLD", "reason_code": "MACD_FIRST_EXIT_KDJ_NOT_CONFIRMED",
+                    "state": current}
+        if mode == "all" or ratio >= 1:
+            return {"action": "EXIT", "reason_code": "MACD_FIRST_EXIT_ALL",
+                    "exit_ratio": 1.0, "state": current}
+        return {"action": "REDUCE", "reason_code": "MACD_FIRST_EXIT_PARTIAL",
+                "exit_ratio": ratio, "state": current,
+                "note": "first_exit_done must be set only after the partial fill is confirmed"}
+    return {"action": "HOLD", "reason_code": "MACD_FIRST_EXIT_NOT_ARMED", "state": current}
