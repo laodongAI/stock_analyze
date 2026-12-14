@@ -4,9 +4,10 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
-from contextlib import AbstractContextManager
 from datetime import date
 from typing import Any
+
+from application.ports.unit_of_work import ConnectionUnitOfWork
 
 from application.ports.dynamic_backtest_pools import DynamicBacktestPoolRepository
 
@@ -66,7 +67,7 @@ class DynamicBacktestPoolService:
         self,
         repository: DynamicBacktestPoolRepository,
         logger: logging.Logger | None = None,
-        unit_of_work_factory: Callable[[], AbstractContextManager] | None = None,
+        unit_of_work_factory: Callable[[], ConnectionUnitOfWork] | None = None,
     ):
         self.repository = repository
         self.logger = logger or logging.getLogger(__name__)
