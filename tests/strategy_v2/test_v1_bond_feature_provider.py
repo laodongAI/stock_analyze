@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 import json
 import sqlite3
 
+import pytest
+
 from backend.strategy_v2.infrastructure.v1_bond_feature_provider import V1BondFeatureProvider
 
 
@@ -85,3 +87,51 @@ def test_bond_provider_blocks_stale_tick_and_missing_event_evidence(tmp_path):
     assert features["is_redeem_risk"] is None
     assert features["__meta__"]["feature_validity"]["is_redeem_risk"] is False
     assert features["__meta__"]["validity"] == "degraded"
+
+@pytest.mark.parametrize("mutation", [
+    "profile_json", "profile_timestamp", "event_timestamp", "tick_timestamp",
+])
+def test_bond_provider_fails_closed_on_malformed_history_rows(tmp_path, mutation):
+    path = tmp_path / "store.db"
+    _database(path)
+    with sqlite3.connect(path) as db:
+        if mutation == "profile_json":
+            db.execute(
+                "UPDATE bond_profile_history SET profile_json='{' WHERE code='123001'"
+            )
+        elif mutation == "profile_timestamp":
+            db.execute(
+                "UPDATE bond_profile_history SET observed_at='not-a-time' WHERE code='123001'"
+            )
+        elif mutation == "event_timestamp":
+            db.execute(
+                "UPDATE bond_profile_event_history SET observed_at='not-a-time' WHERE code='123001'"
+            )
+        else:
+            db.execute(
+                "UPDATE market_tick SET ts='not-a-time' WHERE code='123001'"
+            )
+    provider = V1BondFeatureProvider(str(path))
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    with pytest.raises((ValueError, json.JSONDecodeError)):
+        provider.build(
+            code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+            indicator_features={"macd_hist": 0.2},
+            indicator_metadata=_indicator_metadata(),
+        )
+
+
+def test_bond_provider_does_not_treat_sqlite_read_error_as_missing_history(tmp_path):
+    path = tmp_path / "store.db"
+    _database(path)
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE market_tick")
+    provider = V1BondFeatureProvider(str(path))
+    as_of = datetime(2026, 4, 1, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+    with pytest.raises(sqlite3.OperationalError):
+        provider.build(
+            code="123001", as_of=as_of, bar_timestamp=as_of, timeframe="5m",
+            indicator_features={"macd_hist": 0.2},
+            indicator_metadata=_indicator_metadata(),
+        )
+
