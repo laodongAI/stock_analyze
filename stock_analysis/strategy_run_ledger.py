@@ -167,6 +167,7 @@ def record_event(run_id: str, event_type: str, payload: dict[str, Any] | None = 
     event_at = occurred_at or _now()
     event_payload = _json(payload)
     with store.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
             """SELECT occurred_at,event_type,code,payload_json
                FROM strategy_run_ledger_event WHERE run_id=? AND event_id=?""",
