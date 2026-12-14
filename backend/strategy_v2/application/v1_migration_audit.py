@@ -227,7 +227,7 @@ def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
     }
 
 
-def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
+def audit_v1_strategy_inventory(*, limit: int = 20000,\n                               target_database_path: str | None = None) -> dict[str, Any]:
     """Return exhaustive source records and a separate V2 destination inventory."""
     conn = store.connect()
     tables = _table_names(conn)
@@ -274,7 +274,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
 
     # The backend.strategy_v2 repository is a distinct native target from the
     # older stock_analysis.strategy_repository inventory above.
-    native_db_path = os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+    native_db_path = target_database_path or os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
     native_target = {
         "database_path": native_db_path,
         "database_present": os.path.exists(native_db_path),
