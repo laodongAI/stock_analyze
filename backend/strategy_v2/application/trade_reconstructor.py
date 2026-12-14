@@ -223,6 +223,7 @@ def rebuild_round_trips(
                 "trade_id": trade_id,
                 "run_id": run_id,
                 "snapshot_id": snapshot_id,
+                "timeframe": timeframe,
                 "code": symbol,
                 "day": entry_at.date().isoformat(),
                 "entry_at": entry_at.isoformat(),
