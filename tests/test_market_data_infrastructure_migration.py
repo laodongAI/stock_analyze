@@ -88,3 +88,24 @@ def test_sina_and_tencent_adapters_implement_one_market_data_provider_contract()
         assert callable(provider.stock_quotes)
         assert callable(provider.bond_quotes)
         assert callable(provider.index_quotes)
+
+
+def test_legacy_observability_and_security_modules_keep_canonical_identity():
+    from stock_analysis import log as legacy_log
+    from stock_analysis import performance as legacy_performance
+    from stock_analysis import secrets as legacy_secrets
+    from infrastructure.observability import logging, performance
+    from infrastructure.security import secrets
+
+    assert legacy_log is logging
+    assert legacy_performance is performance
+    assert legacy_secrets is secrets
+    assert legacy_log.get_logger is logging.get_logger
+    assert legacy_performance.timed is performance.timed
+    assert legacy_secrets.encrypt is secrets.encrypt
+
+
+def test_logging_path_stays_at_repository_data_cache():
+    from infrastructure.observability import logging
+
+    assert Path(logging.LOG_DIR) == PROJECT_ROOT / "data_cache" / "logs"
