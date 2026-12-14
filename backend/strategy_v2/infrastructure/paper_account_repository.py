@@ -531,8 +531,11 @@ class SQLitePaperAccountRepository:
             differences.append("ACCOUNT_OPEN_EVENT_COUNT_MISMATCH")
         elif (
             opening_events[0]["reference_id"] != account_id
+            or not isinstance(opening_events[0]["payload"].get("starting_cash"), (int, float))
+            or isinstance(opening_events[0]["payload"].get("starting_cash"), bool)
+            or not math.isfinite(float(opening_events[0]["payload"].get("starting_cash", 0)))
             or abs(float(opening_events[0]["amount"]) -
-                   float(opening_events[0]["payload"].get("starting_cash", float("nan")))) > 1e-6
+                   float(opening_events[0]["payload"].get("starting_cash", 0))) > 1e-6
         ):
             differences.append("ACCOUNT_OPEN_EVENT_PAYLOAD_MISMATCH")
         fill_rows_by_id = {row["fill_id"]: row for row in fills}
