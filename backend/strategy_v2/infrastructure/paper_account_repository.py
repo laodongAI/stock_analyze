@@ -627,6 +627,10 @@ class SQLitePaperAccountRepository:
                     terminal_event = terminal[0]
                     payload = terminal_event["payload"]
                     released_cash = payload.get("released_cash")
+                    expected_released_cash = (
+                        order["remaining_quantity"] * order["limit_price"] * (1.0 + order["fee_rate"])
+                        if order["side"] == "BUY" else 0.0
+                    )
                     if (
                         payload.get("order_id") != order_id
                         or payload.get("symbol") != order["symbol"]
@@ -639,7 +643,7 @@ class SQLitePaperAccountRepository:
                         or not isinstance(released_cash, (int, float))
                         or not math.isfinite(float(released_cash))
                         or released_cash < 0
-                        or (order["side"] == "SELL" and released_cash != 0)
+                        or not numeric_matches(released_cash, expected_released_cash)
                     ):
                         differences.append(f"{event_type}_EVENT_PAYLOAD_MISMATCH:{order_id}")
             processed = [
