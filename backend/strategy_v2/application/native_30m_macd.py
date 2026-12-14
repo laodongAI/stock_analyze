@@ -76,6 +76,8 @@ def _macd_min_periods(close: Sequence[float], fast: int, slow: int, signal: int)
         optional_values(result["dea"]),
         optional_values(result["hist"]),
     )
+
+
 def derive_30m_macd_exit_features(
     *, bond_5m_bars: Sequence[Bar], as_of: datetime,
     source: str, source_revision: str, price_basis: str,
