@@ -1,5 +1,7 @@
 """SQLite repository for immutable strategy assets and versions."""
 from __future__ import annotations
+
+from infrastructure.persistence.sqlite import connect_sqlite
 import hashlib, json, os, sqlite3, uuid
 from contextlib import closing
 from datetime import datetime, timezone
@@ -24,11 +26,7 @@ class SQLiteStrategyRepository:
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        db=sqlite3.connect(self.database_path,timeout=10,isolation_level=None)
-        db.row_factory=sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA busy_timeout=10000")
-        return db
+        return connect_sqlite(self.database_path, timeout=10, isolation_level=None, busy_timeout_ms=10000, foreign_keys=True)
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
