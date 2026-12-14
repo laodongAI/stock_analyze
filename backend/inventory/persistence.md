@@ -211,10 +211,12 @@ Added regression coverage for the shared Protocol's canonical import identity,
 runtime conformance of `SQLiteUnitOfWork`, and rollback of DDL plus data writes
 when a Unit-of-Work scope raises.
 
-**Verification status:** source and tests are committed; the CI run for commit
-`69ed7c4d68f9411940c52d40b8bdb8b6711677bc` is pending. This static audit does
-not substitute for running the tests or capturing schema fingerprints from
-safe copies of both configured databases.
+**Verification status:** source and regression tests are committed but have
+not been executed in this environment. The latest observed GitHub Actions run
+`49339128486` for commit `5e655ce74e45babe840e4606dc06b51f692f4ae8`
+completed before runner allocation: both jobs reported `runner_id=0` and
+zero steps. This static audit does not substitute for running the tests or
+capturing schema fingerprints from safe copies of both configured databases.
 
 
 ## 10. P2-3 repository/cache split: current static audit and first extraction
