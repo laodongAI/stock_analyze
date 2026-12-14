@@ -10,6 +10,7 @@ import sqlite3
 import threading
 
 from infrastructure.persistence.sqlite import connect_sqlite
+from infrastructure.persistence.sqlite import execute_schema_transaction
 
 _local = threading.local()
 _schema_migration_lock = threading.Lock()
@@ -23,7 +24,7 @@ def get_connection(database_path: str) -> sqlite3.Connection:
         # 仅锁 ALTER TABLE 不够，否则多个线程仍可能在 PRAGMA journal_mode 处相撞。
         with _schema_migration_lock:
             conn.execute("PRAGMA journal_mode=WAL")
-            conn.executescript("""
+            execute_schema_transaction(conn, """
         CREATE TABLE IF NOT EXISTS universe(
           code TEXT PRIMARY KEY, name TEXT, stock_code TEXT, stock_name TEXT,
           industry TEXT, convert_price REAL, updated_at TEXT);
