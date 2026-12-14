@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 from stock_analysis import store, strategy_set_store
-from stock_analysis.strategy_set_presets import PRESETS
+from stock_analysis.paper_strategy_presets import PRESETS as PAPER_PRESETS
+from stock_analysis.strategy_set_presets import PRESETS as STRATEGY_SET_PRESETS
 from stock_analysis.strategy_domain import StrategyKind, StrategyLifecycle, StrategyVersion
 from stock_analysis import strategy_repository
 from backend.strategy_v2.application.v1_migration_audit import audit_v1_strategy_inventory
@@ -23,8 +24,8 @@ def isolated_legacy_store(tmp_path, monkeypatch):
         delattr(store._local, "conn")
 
 
-def test_audit_enumerates_real_v1_sources_and_does_not_mislabel_v2_repository(isolated_legacy_store):
-    preset = PRESETS[0]
+def test_audit_enumerates_all_source_families_and_separates_v2_tables(isolated_legacy_store):
+    preset = STRATEGY_SET_PRESETS[0]
     strategy_set_store.save_version(preset, actor="test", reason="fixture")
     store.save_fusion_strategy(
         "fusion_fixture", "融合样本", "版本一",
@@ -36,7 +37,6 @@ def test_audit_enumerates_real_v1_sources_and_does_not_mislabel_v2_repository(is
         {"dimensions": {"trend": ["ma20_above", "ma20_rising"]}},
         {"cash": 100000, "stop_loss": 0.02},
     )
-    # The typed strategy repository is the V2 destination, not a V1 source.
     strategy_repository.create_version(
         StrategyVersion(
             strategy_id="v2_fixture", version=1, kind=StrategyKind.BUY,
@@ -44,6 +44,7 @@ def test_audit_enumerates_real_v1_sources_and_does_not_mislabel_v2_repository(is
         ),
         "V2样本",
     )
+
     conn = store.connect()
     conn.execute("CREATE TABLE selection_snapshot (snapshot_date TEXT, profile TEXT, capture_phase TEXT)")
     conn.execute("INSERT INTO selection_snapshot VALUES ('2026-12-01','legacy','close')")
@@ -51,10 +52,15 @@ def test_audit_enumerates_real_v1_sources_and_does_not_mislabel_v2_repository(is
 
     result = audit_v1_strategy_inventory()
     sources = result["source_inventory"]
-    assert sources["strategy_set_store"]["version_count"] == 1
-    assert sources["fusion_strategy_version"]["version_count"] == 2
+    assert sources["strategy_set_store"]["record_count"] == 1
+    assert sources["fusion_strategy_version"]["record_count"] == 2
     assert sources["fusion_strategy_version"]["strategy_ids"] == ["fusion_fixture"]
-    assert sources["strategy_lab"]["strategy_count"] > 0
-    assert sources["selection_history"]["tables"]["selection_snapshot"] == 1
+    assert all(item["source_digest"] for item in sources["fusion_strategy_version"]["records"])
+    assert sources["paper_strategy_presets"]["record_count"] == len(PAPER_PRESETS)
+    assert sources["strategy_lab"]["trade_count"] > 0
+    assert sources["strategy_lab"]["event_count"] > 0
+    assert all(item["source_digest"] and item["builder_id"] for item in sources["strategy_lab"]["records"])
+    assert sources["history_and_references"]["table_counts"]["selection_snapshot"] == 1
+    assert sources["v2_selection_tables_not_v1_sources"]["strategy_combo_selection_run"] == 0
     assert result["v2_target_inventory"]["by_kind"]["buy"] == 1
     assert result["acceptance"]["all_v1_sources_migrated"] is False
