@@ -1,11 +1,16 @@
-"""Point-in-time price-structure features derived from completed OHLCV bars."""
+"""Point-in-time V1-compatible price and volume features from completed OHLCV bars."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import math
+from statistics import median
 from typing import Sequence
+from zoneinfo import ZoneInfo
 
 from backend.strategy_v2.indicators import Bar
+
+
+EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
 
 
 class NativePriceFeatureError(ValueError):
@@ -29,6 +34,28 @@ def _validate_bars(bars: Sequence[Bar], *, as_of: datetime, timeframe: str) -> t
     return rows
 
 
+def _v1_volume_ratios(bars: Sequence[Bar], *, trusted: bool) -> tuple[float | None, ...]:
+    """V1 _slot_vol_ratio then _roll_vol_ratio fallback, using prior bars only."""
+    if not trusted:
+        return tuple(None for _ in bars)
+    by_slot: dict[int, list[float]] = {}
+    volumes: list[float] = []
+    ratios: list[float | None] = []
+    for bar in bars:
+        local = bar.timestamp.astimezone(EXCHANGE_TZ)
+        slot = local.hour * 60 + local.minute
+        same_slot = by_slot.get(slot, [])[-5:]
+        base = median(same_slot) if len(same_slot) >= 2 else None
+        if base is None:
+            prior = volumes[-20:]
+            base = median(prior) if len(prior) >= 8 else None
+        ratio = (float(bar.volume) / base) if base is not None and base > 0 else None
+        ratios.append(ratio if ratio is not None and math.isfinite(ratio) else None)
+        by_slot.setdefault(slot, []).append(float(bar.volume))
+        volumes.append(float(bar.volume))
+    return tuple(ratios)
+
+
 def derive_price_structure_features(
     *,
     bond_5m_bars: Sequence[Bar],
@@ -37,24 +64,30 @@ def derive_price_structure_features(
     source: str,
     source_revision: str,
     price_basis: str,
+    volume_trusted: bool = False,
     max_age_5m: timedelta = timedelta(minutes=8),
     max_age_15m: timedelta = timedelta(minutes=20),
-    breakout_lookback: int = 20,
-    support_lookback: int = 5,
+    breakout_lookback: int = 8,
+    support_lookback: int = 1,
 ) -> dict:
-    """Derive evaluator price fields; all windows exclude future bars.
+    """Derive completed-bar price structure with V1 window/denominator semantics.
 
-    Current-bar values are allowed only for completed bars. Breakout resistance
-    and prior support are calculated from bars strictly before the current 15m
-    bar. This function deliberately does not infer index regime, PRE phase,
-    prior-session habits, or position PnL.
+    V1 c15_ret is close/open-1; c15_mid is (open+close)/2; breakout_high is
+    max(high.shift(1).rolling(8)); c15_low_prev is the immediately prior 15m low.
+    Volume ratios use the prior five same-clock-slot bars' median (minimum two),
+    falling back to the prior 20-bar rolling median (minimum eight). No current
+    bar volume enters its own denominator.
     """
     if not all(isinstance(value, str) and value.strip() for value in (
         source, source_revision, price_basis,
     )):
         raise NativePriceFeatureError("price_feature_provenance_missing")
-    if breakout_lookback < 2 or support_lookback < 1:
-        raise NativePriceFeatureError("invalid_price_feature_window")
+    if not isinstance(volume_trusted, bool):
+        raise NativePriceFeatureError("volume_trusted_must_be_boolean")
+    if breakout_lookback != 8 or support_lookback != 1:
+        raise NativePriceFeatureError("v1_price_window_policy_is_fixed")
+    if max_age_5m.total_seconds() < 0 or max_age_15m.total_seconds() < 0:
+        raise NativePriceFeatureError("max_age_must_be_non_negative")
     five = _validate_bars(bond_5m_bars, as_of=as_of, timeframe="5m")
     fifteen = _validate_bars(bond_15m_bars, as_of=as_of, timeframe="15m")
     latest5, latest15 = five[-1], fifteen[-1]
@@ -64,41 +97,45 @@ def derive_price_structure_features(
         raise NativePriceFeatureError("15m_latest_bar_stale")
     if len(five) < 2:
         raise NativePriceFeatureError("5m_previous_bar_required")
-    if len(fifteen) < max(21, breakout_lookback + 1, support_lookback + 1):
+    if len(fifteen) < 21:
         raise NativePriceFeatureError("15m_price_structure_warmup_incomplete")
-    if len(fifteen) < 3:
-        raise NativePriceFeatureError("15m_return_history_incomplete")
 
     previous15 = fifteen[-2]
     before_previous15 = fifteen[-3]
-    prior_breakout = fifteen[-(breakout_lookback + 1):-1]
-    prior_support = fifteen[-(support_lookback + 1):-1]
+    prior_breakout = fifteen[-9:-1]
     ma5_window = fifteen[-5:]
     ma20_window = fifteen[-20:]
-    if latest15.close <= 0 or previous15.close <= 0 or before_previous15.close <= 0:
-        raise NativePriceFeatureError("invalid_close_for_return")
+    if min(latest15.open, previous15.open, before_previous15.open) <= 0:
+        raise NativePriceFeatureError("invalid_open_for_return")
+    ratio5 = _v1_volume_ratios(five, trusted=volume_trusted)
+    ratio15 = _v1_volume_ratios(fifteen, trusted=volume_trusted)
+
     values = {
         "c15_close": float(latest15.close),
         "c15_open": float(latest15.open),
         "c15_close_prev": float(previous15.close),
-        "c15_ret": float(latest15.close / previous15.close - 1.0),
-        "c15_ret_prev": float(previous15.close / before_previous15.close - 1.0),
-        "c15_mid": float((latest15.high + latest15.low) / 2.0),
-        "c15_mid_prev": float((previous15.high + previous15.low) / 2.0),
+        "c15_ret": float(latest15.close / latest15.open - 1.0),
+        "c15_ret_prev": float(previous15.close / previous15.open - 1.0),
+        "c15_mid": float((latest15.open + latest15.close) / 2.0),
+        "c15_mid_prev": float((previous15.open + previous15.close) / 2.0),
         "c15_ma5": float(sum(bar.close for bar in ma5_window) / len(ma5_window)),
         "c15_ma20": float(sum(bar.close for bar in ma20_window) / len(ma20_window)),
         "c15_breakout_high": float(max(bar.high for bar in prior_breakout)),
-        "c15_low_prev": float(min(bar.low for bar in prior_support)),
+        "c15_low_prev": float(previous15.low),
         "c15_age": float((as_of - latest15.timestamp).total_seconds() / 60.0),
+        "c15_vr": ratio15[-1],
+        "c15_vr_prev": ratio15[-2],
         "open": float(latest5.open),
         "close": float(latest5.close),
         "low": float(latest5.low),
         "prev_close5": float(five[-2].close),
         "prev_low5": float(five[-2].low),
+        "vr5": ratio5[-1],
     }
-    if not all(math.isfinite(value) for value in values.values()):
+    if not all(value is None or math.isfinite(value) for value in values.values()):
         raise NativePriceFeatureError("derived_price_feature_non_finite")
     feature_keys = tuple(values)
+    validity = {key: value is not None for key, value in values.items()}
     return {
         **values,
         "__meta__": {
@@ -110,11 +147,13 @@ def derive_price_structure_features(
             "as_of": as_of.astimezone(timezone.utc).isoformat(),
             "closed_bar": True,
             "fresh": True,
-            "validity": "valid",
-            "warmup_complete": True,
-            "feature_validity": {key: True for key in feature_keys},
+            "validity": "valid" if all(validity.values()) else "partial",
+            "warmup_complete": len(fifteen) >= 21 and len(five) >= 2,
+            "feature_validity": validity,
             "feature_fresh": {key: True for key in feature_keys},
-            "feature_warmup_complete": {key: True for key in feature_keys},
+            "feature_warmup_complete": {
+                key: validity[key] for key in feature_keys
+            },
             "feature_provenance": {
                 key: {
                     "asset_type": "bond",
