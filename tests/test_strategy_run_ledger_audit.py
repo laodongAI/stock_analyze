@@ -544,7 +544,8 @@ class _CrashAfterSqliteOperation:
             import os
             os._exit(81)
         if self.stage == "after_terminal_event" and (
-            ("insert into strategy_run_ledger_event" in normalized\n             or "insert or ignore into strategy_run_ledger_event" in normalized)
+            ("insert into strategy_run_ledger_event" in normalized
+             or "insert or ignore into strategy_run_ledger_event" in normalized)
             and ("order_cancelled" in normalized or "order_expired" in normalized)
         ):
             import os
