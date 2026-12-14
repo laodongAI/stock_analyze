@@ -274,3 +274,93 @@ class ResearchDefinitionRepository:
                      record["builder_id"], record["builder_sha256"]))
             db.commit()
         return self.get(record["source_id"], record["source_version"])
+
+
+def audit_native_migration_database(database_path: str) -> dict[str, Any]:
+    """Read-only inventory of V2 strategy and V1 migration evidence tables."""
+    from pathlib import Path
+
+    from infrastructure.persistence.sqlite import connect_sqlite
+
+    target: dict[str, Any] = {
+        "database_path": database_path,
+        "database_present": Path(database_path).exists(),
+        "asset_count": 0,
+        "version_count": 0,
+        "by_strategy_type": {},
+        "suite_count": 0,
+        "suite_version_count": 0,
+        "research_snapshot_count": 0,
+        "research_definition_count": 0,
+        "research_by_kind": {},
+        "history_record_count": 0,
+        "history_link_count": 0,
+        "history_edge_count": 0,
+        "manifest_count": 0,
+        "manifest_by_family_status": {},
+    }
+    if not target["database_present"]:
+        return target
+
+    native_uri = Path(database_path).resolve().as_uri() + "?mode=ro"
+    with closing(connect_sqlite(native_uri, uri=True, row_factory=None)) as db:
+        tables = {
+            str(row[0])
+            for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+
+        def count(table: str) -> int:
+            if table not in tables:
+                return 0
+            return int(db.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
+
+        if "strategy_assets" in tables:
+            target["asset_count"] = count("strategy_assets")
+            target["version_count"] = count("strategy_versions")
+            target["by_strategy_type"] = {
+                str(row[0]): int(row[1])
+                for row in db.execute(
+                    "SELECT strategy_type,COUNT(*) FROM strategy_assets GROUP BY strategy_type"
+                ).fetchall()
+            }
+        if "strategy_suites" in tables:
+            target["suite_count"] = count("strategy_suites")
+            target["suite_version_count"] = count("strategy_suite_versions")
+            target["research_snapshot_count"] = count("suite_research_snapshots")
+        if "v1_research_definitions" in tables:
+            target["research_definition_count"] = count("v1_research_definitions")
+            target["research_by_kind"] = {
+                str(row[0]): int(row[1])
+                for row in db.execute(
+                    "SELECT research_kind,COUNT(*) FROM v1_research_definitions GROUP BY research_kind"
+                ).fetchall()
+            }
+        for table, field in (
+            ("v1_history_records", "history_record_count"),
+            ("v1_history_links", "history_link_count"),
+            ("v1_history_edges", "history_edge_count"),
+        ):
+            target[field] = count(table)
+        if "v1_migration_manifest" in tables:
+            target["manifest_count"] = count("v1_migration_manifest")
+            target["manifest_by_family_status"] = {
+                f"{row[0]}::{row[1]}": int(row[2])
+                for row in db.execute(
+                    "SELECT source_family,status,COUNT(*) "
+                    "FROM v1_migration_manifest GROUP BY source_family,status"
+                ).fetchall()
+            }
+    return target
+
+
+__all__ = [
+    "MigrationManifest",
+    "HistoricalArchiveRepository",
+    "ResearchDefinitionRepository",
+    "V1FusionMigrationError",
+    "HistoricalMigrationError",
+    "StrategyLabMigrationError",
+    "audit_native_migration_database",
+]
