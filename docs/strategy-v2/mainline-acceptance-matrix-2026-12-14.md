@@ -86,6 +86,9 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 
 - Latest CI run #2953 ([run](https://github.com/laodongAI/stock_analyze/actions/runs/49218061518), event replay regression test commit `bbc9eb6647d908fd55412f045e308f88665e305a`) again has both jobs fail before runner allocation: `runner_id=0`, empty `runner_name`, and `steps=[]`. No backend tests or frontend build ran.
 
+
+- CI run #2958 ([run](https://github.com/laodongAI/stock_analyze/actions/runs/49218183877), triggered by migration regression test commit `3a0c5c98680ebb77c32eb82bb7396b79606623bc`) also failed before runner allocation: both jobs have `runner_id=0`, empty `runner_name`, and `steps=[]`; no tests/build executed.
+
 ### M-02 Indicator semantics
 
 - V2 KDJ matches the V1 formula: rolling high/low with `min_periods=1`, flat-range RSV fallback 50, K/D exponential smoothing `alpha=1/3`, and J=`3K-2D`. The V2 indicator test compares the full history against V1 KDJ. MACD, RSI and ATR also have formula-compatibility assertions. These are source/test definitions, not executed test results.
