@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import math
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from backend.strategy_v2.indicators import Bar
 from .native_price_features import (
@@ -77,6 +77,8 @@ def derive_stock_context_features(
             asset_type="stock", timeframe="5m",
             dependencies={"stk_ret3": "stock 5m close[-1]/close[-4]-1",
                           "stk_hist15": "stock 5m aggregated to completed 15m; MACD(12,26,9)"},
+            feature_timeframes={"stk_ret3": "5m", "stk_hist15": "15m"},
+            feature_timestamps={"stk_ret3": rows[-1].timestamp, "stk_hist15": stock15[-1].timestamp},
         ),
     }
 
@@ -130,12 +132,16 @@ def derive_index_context_features(
                 "idx_vr15": "prior same-clock-slot median volume ratio; unavailable unless trusted",
                 "idx_enter_red_vol": "hist crosses <=0 to >0 and trusted volume ratio meets threshold",
             },
+            feature_timeframes={key: "15m" for key in values},
+            feature_timestamps={key: fifteen[-1].timestamp for key in values},
         ),
     }
 
 
 def _metadata(values, latest, as_of, source, source_revision, price_basis, *,
-              asset_type: str, timeframe: str, dependencies: dict) -> dict:
+              asset_type: str, timeframe: str, dependencies: dict,
+              feature_timeframes: Mapping[str, str] | None = None,
+              feature_timestamps: Mapping[str, datetime] | None = None) -> dict:
     validity = {
         key: value is not None and (
             not isinstance(value, float) or math.isfinite(value)
@@ -143,6 +149,8 @@ def _metadata(values, latest, as_of, source, source_revision, price_basis, *,
         for key, value in values.items()
     }
     stamp = latest.timestamp.astimezone(timezone.utc).isoformat()
+    feature_timeframes = dict(feature_timeframes or {})
+    feature_timestamps = dict(feature_timestamps or {})
     return {
         "source": source, "source_revision": source_revision,
         "price_basis": price_basis, "asset_type": asset_type,
@@ -154,8 +162,8 @@ def _metadata(values, latest, as_of, source, source_revision, price_basis, *,
         "feature_fresh": {key: True for key in values},
         "feature_warmup_complete": {key: validity[key] for key in values},
         "feature_provenance": {
-            key: {"asset_type": asset_type, "timeframe": timeframe,
-                  "bar_timestamp": stamp, "source": source,
+            key: {"asset_type": asset_type, "timeframe": feature_timeframes.get(key, timeframe),
+                  "bar_timestamp": feature_timestamps.get(key, latest.timestamp).astimezone(timezone.utc).isoformat(), "source": source,
                   "source_revision": source_revision, "price_basis": price_basis,
                   "dependency": dependencies[key]}
             for key in values
