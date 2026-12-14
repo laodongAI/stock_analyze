@@ -100,9 +100,13 @@ def test_bulk_sync_deduplicates_codes_and_isolates_symbol_failures():
     calls = []
     def fetch(symbol, beg, end):
         calls.append(symbol)
-        if symbol == "600001":
-            raise RuntimeError("source unavailable")
         return _frame(["2026-12-14"])
+    original_load = repository.load_daily_page
+    def load_with_one_failure(asset, code, before=None, limit=501, inclusive=False):
+        if code == "600001":
+            raise RuntimeError("injected repository read failure")
+        return original_load(asset, code, before, limit, inclusive)
+    repository.load_daily_page = load_with_one_failure
     service = _service(repository, fetch_eastmoney=fetch)
     result = service.sync_all(sleep_sec=0)
     assert result["total"] == 2
