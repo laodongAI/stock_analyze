@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from infrastructure.persistence.sqlite import connect_sqlite, strategy_v2_database_path
-import hashlib, json, os, sqlite3, uuid
+import hashlib, json, sqlite3, uuid
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
