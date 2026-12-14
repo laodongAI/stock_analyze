@@ -49,6 +49,35 @@ class V1StrategyFeatureProvider:
         fresh = bar_age is not None and 0 <= bar_age <= max_age
         features = snapshot.as_features(fresh=fresh)
         metadata = features["__meta__"]
+        # Preserve the exact completed source Bar separately from derived indicators.
+        # The review path must never try to reconstruct OHLCV from indicator values.
+        source_bar = next(
+            (item for item in bond_request.bars if item.timestamp == snapshot.bar_timestamp),
+            None,
+        )
+        if source_bar is None or source_bar.is_closed is not True:
+            raise ValueError("indicator snapshot has no matching completed source OHLCV Bar")
+        features["__market_bar__"] = {
+            "schema_version": 1,
+            "timestamp": source_bar.timestamp.isoformat(),
+            "open": float(source_bar.open),
+            "high": float(source_bar.high),
+            "low": float(source_bar.low),
+            "close": float(source_bar.close),
+            "volume": float(source_bar.volume),
+            "volume_unit": bond_request.volume_metadata.get("unit", "unknown"),
+            "volume_source": bond_request.volume_metadata.get("source"),
+            "volume_mode": bond_request.volume_metadata.get("mode"),
+            "volume_period": bond_request.volume_metadata.get("period"),
+            "volume_trusted": bool(bond_request.volume_metadata),
+            "is_closed": True,
+            "source": bond_request.source,
+            "source_revision": bond_request.source_revision,
+            "price_basis": bond_request.price_basis,
+            "timeframe": timeframe,
+            "as_of": as_of.isoformat(),
+            "indicator_implementation": snapshot.implementation_version,
+        }
         metadata["source_revision"] = sha256(json.dumps({
             "bond": metadata.get("source_revision"), "stock": stock_revision,
         }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
