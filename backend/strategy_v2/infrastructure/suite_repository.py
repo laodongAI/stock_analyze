@@ -1,6 +1,7 @@
 """Immutable strategy suite versions, risk reports, approvals and run snapshots."""
 from __future__ import annotations
 
+from .sqlite_schema import execute_schema_transaction
 import hashlib
 import json
 import os
@@ -45,7 +46,7 @@ class SQLiteSuiteRepository:
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
-            db.executescript("""
+            execute_schema_transaction(db, """
             CREATE TABLE IF NOT EXISTS strategy_suites(
               suite_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
