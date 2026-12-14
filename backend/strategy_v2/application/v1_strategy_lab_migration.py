@@ -10,6 +10,14 @@ from stock_analysis import strategy_lab
 from backend.strategy_v2.infrastructure.v1_migration_repository import MigrationManifest
 from backend.strategy_v2.application.v1_migration_audit import _research_catalog
 from backend.strategy_v2.infrastructure.strategy_repository import content_hash
+from backend.strategy_v2.application.ports.migration_repositories import (
+    MigrationManifestPort,
+    ResearchDefinitionRepositoryPort,
+)
+from backend.strategy_v2.infrastructure.v1_migration_repository import (
+    ResearchDefinitionRepository,
+    StrategyLabMigrationError,
+)
 
 
 BUILDER_IDS = {
@@ -21,16 +29,6 @@ BUILDER_IDS = {
     "shadow_shrink": "_event_shadow",
     "market_regime": "_event_regime",
 }
-
-
-from backend.strategy_v2.application.ports.migration_repositories import (
-    MigrationManifestPort,
-    ResearchDefinitionRepositoryPort,
-)
-from backend.strategy_v2.infrastructure.v1_migration_repository import (
-    ResearchDefinitionRepository,
-    StrategyLabMigrationError,
-)
 
 def _builder_hash(strategy_id: str, expected_builder_id: str | None) -> str | None:
     if not expected_builder_id:
