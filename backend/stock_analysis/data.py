@@ -528,36 +528,14 @@ def fetch_stock_kline(symbol: str, period: str) -> pd.DataFrame:
     return fetch_minute(symbol, period)
 
 
-def resample_minute_from5(df: pd.DataFrame, to_min: int) -> pd.DataFrame:
-    """累计的5分钟K线 -> 15/30/60分钟（由基础周期推导，保证各周期同源同口径）。
+from domains.market import bar_aggregation as _bar_aggregation
 
-    归属规则：按bar结束时间向上取整到目标周期边界分组（9:45/10:00/.../11:30、
-    13:15/.../15:00），天然避开午休边界；个别缺根只影响该组聚合值，不错位。
-    盘中最后一组不完整时仍输出（与实时行情"进行中的bar"语义一致）。
-    """
-    if df is None or df.empty:
-        return df
-    tmp = df[["open", "high", "low", "close", "volume"]].copy()
-    tmp["datetime"] = ((df["datetime"] - pd.Timedelta(seconds=1)).dt.floor(f"{to_min}min")
-                       + pd.Timedelta(minutes=to_min))
-    out = (tmp.groupby("datetime", as_index=False)
-              .agg(open=("open", "first"), high=("high", "max"),
-                   low=("low", "min"), close=("close", "last"),
-                   volume=("volume", "sum"))
-              .sort_values("datetime").reset_index(drop=True))
-    out["date"] = out["datetime"].dt.normalize()
-    return out
+
+def resample_minute_from5(df: pd.DataFrame, to_min: int) -> pd.DataFrame:
+    """兼容入口：委托 Market Domain 聚合5分钟K线。"""
+    return _bar_aggregation.resample_minute_from5(df, to_min)
 
 
 def resample_weekly(df: pd.DataFrame) -> pd.DataFrame:
-    """累计的日线 -> 周线（自然周聚合，标签取周内最后交易日）。"""
-    if df is None or df.empty:
-        return df
-    tmp = df[["date", "open", "high", "low", "close", "volume"]].copy()
-    tmp["_wk"] = df["date"] - pd.to_timedelta(df["date"].dt.dayofweek, unit="D")
-    out = (tmp.groupby("_wk", as_index=False)
-              .agg(date=("date", "max"), open=("open", "first"), high=("high", "max"),
-                   low=("low", "min"), close=("close", "last"), volume=("volume", "sum"))
-              .drop(columns="_wk")
-              .sort_values("date").reset_index(drop=True))
-    return out[["date", "open", "close", "high", "low", "volume"]]
+    """兼容入口：委托 Market Domain 聚合周线。"""
+    return _bar_aggregation.resample_weekly(df)
