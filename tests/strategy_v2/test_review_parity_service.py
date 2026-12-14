@@ -10,7 +10,9 @@ def _evidence():
     payload = {
         "symbol": "123001", "timeframe": "5m",
         "bar_timestamp": "2026-04-01T10:00:00+08:00",
+        "as_of": "2026-04-01T10:00:00+08:00", "closed_bar": True,
         "feature_snapshot": {
+            "__meta__": {"fresh": True, "validity": "valid"},
             "idx_regime15": "red", "j15l": 20.0, "k15l": 30.0,
             "d15l": 35.0, "vr5": 1.5, "stk_ret3": 0.01,
             "stk_day_ret": 0.02, "stk_hist15": 0.01,
@@ -18,10 +20,14 @@ def _evidence():
             "phase": "AT", "f15_bars": 1, "hist": 0.2,
             "hist_prev5": 0.1, "prev_low5": 99.0, "node_mod": 600,
         },
-        "market_bar": {"ohlcv": {
-            "open": 100.0, "high": 102.0, "low": 99.0,
-            "close": 101.0, "volume": 1000.0,
-        }},
+        "market_bar": {
+            "complete": True, "timestamp": "2026-04-01T10:00:00+08:00",
+            "source_revision": "market-r1",
+            "ohlcv": {
+                "open": 100.0, "high": 102.0, "low": 99.0,
+                "close": 101.0, "volume": 1000.0,
+            },
+        },
     }
     return [{
         "run_id": "run-1", "snapshot_id": "snapshot-1",
@@ -77,7 +83,8 @@ def test_parity_service_replays_pinned_v1_on_persisted_v2_market_frames(
     monkeypatch.setattr(service_module, "ReviewParityRunner", FakeParityRunner)
     repository = ReviewParityRepository(str(tmp_path / "parity.db"))
     result = service_module.ReviewParityService().run_for_backtest(
-        run={"run_id": "run-1", "snapshot_id": "snapshot-1", "status": "completed"},
+        run={"run_id": "run-1", "snapshot_id": "snapshot-1", "status": "completed",
+             "request": {"timeframe": "5m", "context_count": 1}},
         evidence_records=_evidence(),
         v1_strategy_id="legacy-v1", v1_strategy_version=3,
         repository=repository,
