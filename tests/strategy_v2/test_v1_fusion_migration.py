@@ -79,3 +79,39 @@ def test_manifest_rejects_changed_immutable_source_digest(migration_env):
     with pytest.raises(RuntimeError, match="source digest changed"):
         manifest.put("fusion_strategy_version", "fusion_test", 1, "digest-b",
                      {"assets": {}}, "imported_blocked", {})
+
+
+
+def test_migrated_selection_placeholder_satisfies_native_schema_but_stays_unsupported():
+    from backend.strategy_v2.application.v1_fusion_migration import _contracts
+    from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
+
+    source = {
+        "strategy_id": "fusion_schema", "version": 1, "name": "schema",
+        "description": "", "config": {}, "execution": {},
+    }
+    contract = _contracts(source, "digest")["selection"]
+    validated = validate_native_contract("selection", contract)
+    assert validated["valid"] is True
+    assert contract["migration_class"] == "unsupported_placeholder"
+    assert contract["rule_mappings"][0]["status"] == "unsupported"
+    assert contract["execution_gate"]["status"] == "blocked_until_native_evaluator"
+
+
+def test_risk_stop_loss_clamp_is_explicit_and_source_value_is_preserved():
+    from backend.strategy_v2.application.v1_fusion_migration import _contracts
+    from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
+
+    source = {
+        "strategy_id": "fusion_risk", "version": 1, "name": "risk",
+        "description": "", "config": {},
+        "execution": {"stop_loss_pct": 0.05},
+    }
+    contract = _contracts(source, "digest")["risk"]
+    validate_native_contract("risk", contract)
+    mapping = next(x for x in contract["rule_mappings"]
+                   if x["source_path"] == "execution.stop_loss_pct")
+    assert contract["limits"]["max_trade_loss_pct"] == 2.0
+    assert mapping["status"] == "different"
+    assert "钳制为 2%" in mapping["rationale"]
+    assert contract["legacy_snapshot"]["execution"]["stop_loss_pct"] == 0.05
