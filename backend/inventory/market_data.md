@@ -101,3 +101,19 @@ Added offline tests cover Protocol conformance, registry lookup, exchange-symbol
 mapping, K-line normalization, quote normalization and minute-window parameters.
 These tests do not establish live provider availability or cross-source market
 data parity; those still require fixture comparisons and controlled runtime checks.
+
+## Market-data orchestration split: pure bar schedule extracted
+
+The pure A-share session bar schedule now belongs to
+`domains/market/bar_schedule.py`: bar-end grids, per-day bar counts, expected
+last fully closed bar, missing-bar counting (including the currently forming
+bar), and initial whole-day fetch-window calculation. Trading-calendar lookups
+are injected as callbacks; the domain policy has no SQLite or FastAPI dependency.
+
+`stock_analysis.data` retains compatibility wrappers and supplies the existing
+store-backed trading-calendar callbacks. This preserves the current cache,
+gap-cooldown and fetch orchestration behavior while establishing a domain-owned
+policy boundary. The remaining `accumulate_minute` workflow still belongs to
+the legacy orchestration module until repository ports and transaction ownership
+are finalized in P2-3; it must not be moved into Application while it still
+imports the concrete store adapter.
