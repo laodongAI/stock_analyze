@@ -519,3 +519,22 @@ The V1 UoW keeps the legacy database's 30-second busy timeout and does not
 enable foreign keys or alter journal mode. The V2 database remains a separate
 file with its own repository and transaction ownership. Cross-database atomic
 transactions are explicitly out of scope.
+
+
+### V1 DDL initialization audit update
+
+The V1 base schema bootstrap no longer uses `sqlite3.Connection.executescript`,
+whose implicit pre-script commit can leave a partially applied schema outside
+the migration transaction. It now routes the base DDL through the shared
+`execute_schema_transaction` helper under the existing initialization lock.
+The additive compatibility migration remains a separate `BEGIN IMMEDIATE`
+transaction under the same lock and rechecks table columns while holding the
+SQLite write lock. Reopening an initialized file and concurrent cold-start
+threads now have dedicated regression tests.
+
+The two transactions are intentionally kept separate because
+`PRAGMA journal_mode=WAL` must be set outside a transaction. A later P2-4
+pass must still validate real legacy database copies, process-level contention,
+interruption between base DDL and additive migration, and schema drift against
+the actual runtime files. No user database was migrated or modified by this
+source change.
