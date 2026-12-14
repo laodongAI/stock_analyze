@@ -221,6 +221,20 @@ class BacktestJobRepository:
                 db.execute("COMMIT")
                 return self._decode(claimed)
 
+    def assert_lease(self, job_id: str, *, worker_id: str) -> None:
+        """Read-only fencing check for long-running execution checkpoints."""
+        now = self._stamp(self._now())
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT status,lease_owner,lease_expires_at FROM strategy_backtest_jobs WHERE job_id=?",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            raise BacktestJobError(f"回测任务不存在: {job_id}")
+        if (row["status"] != "running" or row["lease_owner"] != worker_id
+                or row["lease_expires_at"] is None or row["lease_expires_at"] <= now):
+            raise BacktestJobConflict("任务租约已失效，当前 Worker 必须停止执行")
+
     def heartbeat(self, job_id: str, *, worker_id: str,
                   lease_seconds: int = 120) -> dict[str, Any]:
         if not isinstance(lease_seconds, int) or isinstance(lease_seconds, bool) or not 5 <= lease_seconds <= 3600:
