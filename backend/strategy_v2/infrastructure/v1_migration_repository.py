@@ -74,7 +74,7 @@ class MigrationManifest:
                 (family, source_id, version, digest,
                  json.dumps(dict(targets), ensure_ascii=False, sort_keys=True),
                  status, json.dumps(dict(detail), ensure_ascii=False, sort_keys=True)))
-            db.commit()
+
 
 
 class HistoricalMigrationError(RuntimeError):
@@ -161,7 +161,7 @@ class HistoricalArchiveRepository:
                     "INSERT INTO v1_history_records(source_table,source_key,source_digest,payload_json) VALUES(?,?,?,?)",
                     (table, key, digest, payload_json),
                 )
-            db.commit()
+
 
     def put_link(self, table: str, key: str, role: str, strategy_id: str | None,
                  version: int | None, targets: dict[str, Any] | None,
@@ -188,7 +188,7 @@ class HistoricalArchiveRepository:
                     source_family,source_digest,target_suite_id,target_suite_version,
                     target_assets_json,status,reason
                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", values)
-            db.commit()
+
 
     def put_edge(self, source_table: str, source_key: str, target_table: str,
                  target_key: str, relation_type: str) -> None:
@@ -198,7 +198,7 @@ class HistoricalArchiveRepository:
                 source_table,source_key,target_table,target_key,relation_type
             ) VALUES(?,?,?,?,?)""",
             (source_table, source_key, target_table, target_key, relation_type))
-            db.commit()
+
 
 
 class StrategyLabMigrationError(RuntimeError):
