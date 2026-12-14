@@ -1,0 +1,97 @@
+# Persistence and database ownership inventory
+
+> Snapshot: 2026-12-14, branch `main`
+> Scope: static source inspection of the primary legacy and Strategy V2 persistence modules.
+> This is an ownership inventory, not a generated live-database schema dump. Exact column/index/trigger parity still requires a copy of the user's runtime databases.
+
+## 1. Database files and connection ownership
+
+| Logical store | Default path / service | Current owners | Transaction / connection notes |
+|---|---|---|---|
+| Legacy operational and market store | Repository-root `data_cache/store.db` | `stock_analysis.store` | Thread-local SQLite connection, WAL, 30s connect timeout, migration lock plus `BEGIN IMMEDIATE`; broad legacy module access through `store.connect()`. |
+| Strategy V2 store | `STRATEGY_V2_DB_PATH`, default relative path `data_cache/strategy_v2.db` | V2 strategy, suite, backtest job/run/report, paper account, review, parity, monitor-pool and external broker repositories | Each repository currently owns its own `sqlite3.connect` and schema initialization; most use autocommit mode plus explicit `BEGIN IMMEDIATE`; busy timeout and foreign-key PRAGMA vary. |
+| MongoDB archive | `SA_MONGO_HOST` / `SA_MONGO_PORT`, DB `stock_analysis` | `stock_analysis.docstore` | Optional best-effort archive for alerts, scan snapshots and audit logs. Mongo failure is designed not to block the main workflow. |
+| Redis cache | `127.0.0.1:6379` defaults, configurable through cache settings | `stock_analysis.cache` and ops health/supervisor | Optional cache layer; connection lifecycle and fallback currently live in the legacy cache module. |
+
+Important path distinction:
+- `store.DB_PATH` is derived from the source file location and resolves to repository-root `data_cache/store.db`.
+- V2 repositories default to a relative path. Their effective location therefore depends on process working directory unless `STRATEGY_V2_DB_PATH` is explicitly set.
+- Do not change either path, merge the files, or move either database as part of package migration.
+
+## 2. Legacy `store.db` table ownership observed
+
+### Core market, universe and selection tables (`stock_analysis.store`)
+
+`universe`, `bond_profile`, `bond_profile_history`, `bond_profile_event_history`, `universe_snapshot`, `backtest_universe_pool`, `backtest_universe_pool_snapshot`, `daily_bar`, `minute_bar`, `fetch_log`, `snapshot`, `selection_snapshot`, `market_tick`, `sync_state`, `fusion_strategy_version`.
+
+The store performs in-place additive migrations for:
+- `market_tick`: `trading_status`, `market_phase`, `best_bid`, `best_ask`.
+- `minute_bar`: `volume_source`, `volume_unit`, `volume_mode`, `volume_period`.
+- `backtest_universe_pool_snapshot`: `filters_json`, `metrics_json`.
+
+### Legacy strategy/run tables
+
+`stock_analysis.strategy_repository`:
+- `strategy_definition`
+- `strategy_definition_version`
+- `strategy_lifecycle_event`
+- `strategy_validation_evidence`
+- `strategy_run_instance`
+- `strategy_run_account`
+
+`stock_analysis.strategy_set_store`:
+- `rs_strategy_version`
+- `rs_run_config`
+- `rs_event`
+- `rs_trade`
+- `rs_fill`
+- `rs_position`
+- `rs_order`
+- `rs_account`
+- `rs_backtest`
+- `rs_review`
+- `rs_iteration`
+
+### Additional operational tables observed in modules using the legacy store
+
+- EastMoney OCR/sync: `em_position`, `em_account`, `em_order`, `em_deal`, `em_sync_log`, `gui_audit`.
+- Announcement evidence: `bond_announcements`, `bond_announcement_sync_state`.
+- Operations audit: `ops_audit`.
+- CB event collection writes point-in-time evidence to `bond_profile_event_history`.
+
+The list above is not yet a complete dump of every lazily-created table in every legacy module. P0 still requires a runtime schema snapshot from a copy of `store.db`.
+
+## 3. Strategy V2 `strategy_v2.db` table ownership observed
+
+| Repository | Tables |
+|---|---|
+| `strategy_repository.py` | `strategy_assets`, `strategy_versions` |
+| `suite_repository.py` | `strategy_suites`, `strategy_suite_versions`, `suite_risk_reports`, `suite_approvals`, `suite_snapshots`, `suite_research_snapshots`, `suite_audit_events` |
+| `backtest_job_repository.py` | `strategy_backtest_jobs`, `strategy_backtest_job_events` |
+| `backtest_run_repository.py` | `strategy_backtest_runs`, `strategy_backtest_run_events`, `strategy_backtest_decision_evidence` |
+| `backtest_report_repository.py` | `strategy_backtest_reports` |
+| `paper_account_repository.py` | `paper_accounts`, `paper_positions`, `paper_orders`, `paper_fills`, `paper_ledger_events` |
+| `review_report_repository.py` | `strategy_v2_review_reports` |
+| `review_parity_repository.py` | `strategy_review_parity_reports`, `strategy_review_parity_assessments` |
+| `monitor_pool_repository.py` | `strategy_monitor_pool_snapshots`, `strategy_monitor_pool_members`, `strategy_monitor_pool_transitions` |
+| `external_broker_evidence_repository.py` | `external_broker_order_mappings`, `external_broker_fills` |
+
+The V2 repositories use a mix of `executescript` and `execute_schema_transaction`. The latter exists specifically to avoid sqlite3 `executescript()` implicit-commit behavior. This transaction helper should become the shared schema/transaction boundary, but only after tests prove no schema or commit-order changes.
+
+## 4. P2 risks to resolve before unifying persistence
+
+1. **Multiple connection factories:** legacy storage has a central thread-local connection, but V2 repositories independently open SQLite connections and set different timeouts/PRAGMAs.
+2. **Relative V2 database path:** default path is cwd-dependent, unlike the absolute legacy path.
+3. **Split logical records:** legacy strategy definitions/runs, strategy-set `rs_*` records, V2 immutable assets/suites/runs and V2 paper accounts coexist. They must not be collapsed based on similar names; version binding and ledger semantics differ.
+4. **Migration ownership is distributed:** DDL and additive ALTER statements are executed from repository/module initialization. A migration registry/version table and single migration runner are needed before schema evolution is centralized.
+5. **Read-only direct connections:** V1 preflight opens a direct read-only SQLite connection. It should depend on an explicit read-only database port after persistence extraction.
+6. **Mongo/Redis are optional:** preserve current best-effort semantics; neither may become a mandatory dependency for core market, order, ledger or strategy workflows.
+
+## 5. Required evidence before P2 completion
+
+- Capture `sqlite_master` plus `PRAGMA table_info`, `index_list`, `foreign_key_list` and trigger definitions from a safe copy of both DB files.
+- Record schema fingerprints and row counts for all business-critical tables before/after migration.
+- Verify WAL mode, foreign-key behavior, busy timeout, concurrent writes and rollback semantics.
+- Verify that all old and new repository adapters address the same intended DB file.
+- Run ledger invariants, strategy version/snapshot binding checks and V1/V2 parity checks against copied production-like data.
+- Keep a reversible backup and never auto-migrate a user's live database during package relocation.
