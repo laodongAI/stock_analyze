@@ -64,9 +64,13 @@ class NodeDefinition:
             return "输入缺少有效的 __meta__ 数据质量元数据"
         if "completed_bar" in self.quality_requirements and metadata.get("closed_bar") is not True:
             return "输入不是已完成 Bar"
-        if "fresh_feature" in self.quality_requirements and metadata.get("fresh") is not True:
+        if ("fresh_feature" in self.quality_requirements
+                and not isinstance(metadata.get("feature_fresh"), Mapping)
+                and metadata.get("fresh") is not True):
             return "输入特征新鲜度未确认"
-        if "warmup_complete" in self.quality_requirements and metadata.get("warmup_complete") is not True:
+        if ("warmup_complete" in self.quality_requirements
+                and not isinstance(metadata.get("feature_warmup_complete"), Mapping)
+                and metadata.get("warmup_complete") is not True):
             return "指标预热尚未完成"
         feature_units = metadata.get("feature_units", {})
         feature_validity = metadata.get("feature_validity", {})
