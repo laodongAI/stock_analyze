@@ -328,3 +328,10 @@ Cursor-based stock-history reads now receive
 the Infrastructure implementation of the `StockBarRepository` port used by
 `StockKlineHistoryService`; the legacy data facade only composes adapters and
 keeps the public function signatures.
+
+
+The architecture migration suite now asserts that the three Application market
+data services are composed with named V1 Infrastructure adapters
+(`V1MinuteBarRepositoryAdapter`, `V1DailyBarRepositoryAdapter` and
+`V1StockBarRepositoryAdapter`) rather than receiving the Store module. These
+composition checks do not open the database or issue network requests.
