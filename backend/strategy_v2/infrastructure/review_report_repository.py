@@ -13,6 +13,7 @@ from typing import Any
 
 from backend.strategy_v2.domain.review import ReviewReport
 from backend.strategy_v2.infrastructure.strategy_repository import canonical_json, content_hash
+from .sqlite_schema import execute_schema_transaction
 
 
 class ReviewReportRepository:
@@ -33,7 +34,7 @@ class ReviewReportRepository:
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
-            db.executescript("""
+            execute_schema_transaction(db, """
             CREATE TABLE IF NOT EXISTS strategy_v2_review_reports(
               report_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL,
               source TEXT NOT NULL, report_json TEXT NOT NULL, report_hash TEXT NOT NULL,
