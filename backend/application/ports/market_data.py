@@ -13,7 +13,7 @@ class MarketDataProvider(Protocol):
     market-data shape.
     """
 
-    provider_name: str
+    PROVIDER_NAME: str
     MAX_BARS: int
 
     def stock_symbol(self, code: str) -> str: ...
