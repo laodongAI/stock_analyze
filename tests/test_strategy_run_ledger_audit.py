@@ -130,7 +130,7 @@ def _race_worker(db_path, action, result_queue):
                         ("race-run", "race-sell"),
                     ).fetchone()
                 applied = bool(row and row[0] == "expired")
-                if not row or row[0] not in {"expired", "cancelled"}:
+                if not row or row[0] not in {"expired", "cancelled", "filled"}:
                     raise AssertionError(f"unexpected expiry observation: {statuses}, {row}")
             result_queue.put(("expire", applied, ""))
         else:
@@ -422,3 +422,100 @@ def test_multiprocess_cancel_expire_race_releases_reservation_once(tmp_path, mon
     with store.connect() as db:
         report = audit_run(db, "race-run")
     assert report["ready"] is True, report["blockers"]
+
+@pytest.mark.parametrize("iteration", range(5))
+def test_multiprocess_fill_expire_race_keeps_one_terminal_outcome_and_balanced_ledger(
+    tmp_path, monkeypatch, iteration
+):
+    db_path = str(tmp_path / f"fill-expire-race-{iteration}.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "_local", threading.local())
+    strategy_run_ledger.ensure_schema()
+    strategy_run_ledger.initialize_account("race-run", 100000, 8)
+    with store.connect() as db:
+        db.execute(
+            "UPDATE strategy_run_ledger_account SET available_cash=90000 WHERE run_id='race-run'"
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('race-run','race-buy','110001','BUY','filled',100,100,'t0','t0','{}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_fill
+               (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+               VALUES('race-run','seed-buy','race-buy','110001','BUY','t1',100,100,0,'t1',
+                      '{"fill_id":"seed-buy"}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_event
+               (event_id,run_id,occurred_at,event_type,code,payload_json)
+               VALUES('seed-event','race-run','t1','FILL_APPLIED','110001',
+                      '{"fill_id":"seed-buy"}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_position
+               (run_id,code,trade_id,quantity,avg_price,amount,entry_fee,status,
+                opened_at,updated_at,payload_json)
+               VALUES('race-run','110001','trade-1',100,100,10000,0,'open','t1','t1','{}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('race-run','race-sell','110001','SELL','pending',100,0,
+                      '2026-12-08T10:00:00+08:00','t2','{}')"""
+        )
+        db.commit()
+
+    ctx = multiprocessing.get_context("spawn")
+    queue = ctx.Queue()
+    actions = ["fill"] * 4 + ["expire"] * 4
+    workers = [
+        ctx.Process(target=_race_worker, args=(db_path, action, queue))
+        for action in actions
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+        assert not worker.is_alive(), "fill/expire worker timed out"
+        assert worker.exitcode == 0
+    outcomes = [queue.get(timeout=5) for _ in workers]
+
+    with sqlite3.connect(db_path) as db:
+        status, filled = db.execute(
+            "SELECT status,filled FROM strategy_run_ledger_order "
+            "WHERE run_id='race-run' AND order_id='race-sell'"
+        ).fetchone()
+        assert status in {"filled", "expired"}
+        assert filled == (100 if status == "filled" else 0)
+        sell_fills = db.execute(
+            "SELECT COUNT(*) FROM strategy_run_ledger_fill "
+            "WHERE run_id='race-run' AND side='SELL'"
+        ).fetchone()[0]
+        assert sell_fills == (1 if status == "filled" else 0)
+        terminal_events = db.execute(
+            "SELECT event_type FROM strategy_run_ledger_event "
+            "WHERE run_id='race-run' AND event_type IN ('FILL_APPLIED','ORDER_EXPIRED') "
+            "AND (event_type='ORDER_EXPIRED' OR payload_json LIKE '%race-sell%')"
+        ).fetchall()
+        assert len(terminal_events) == (2 if status == "filled" else 2)
+
+    fill_winners = sum(1 for action, applied, error in outcomes
+                       if action == "fill" and applied and not error)
+    fill_errors = [error for action, _applied, error in outcomes if action == "fill" and error]
+    expire_winners = sum(1 for action, applied, error in outcomes
+                         if action == "expire" and applied and not error)
+    expire_errors = [error for action, _applied, error in outcomes if action == "expire" and error]
+    if status == "filled":
+        assert fill_winners == 1, outcomes
+        assert all(error == "ValueError" for error in fill_errors), outcomes
+        assert expire_winners == 0 and not expire_errors, outcomes
+    else:
+        assert fill_winners == 0 and all(error == "ValueError" for error in fill_errors), outcomes
+        assert expire_winners == 1 and not expire_errors, outcomes
+
+    with store.connect() as db:
+        report = audit_run(db, "race-run")
+    assert report["ready"] is True, report["blockers"]
+
