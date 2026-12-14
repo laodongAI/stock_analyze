@@ -247,7 +247,7 @@ def test_market_data_application_services_do_not_import_infrastructure_details()
             "universe_sync.py",
         ]
     ]
-    forbidden_roots = {"sqlite3", "akshare", "fastapi", "redis"}
+    forbidden_roots = {"sqlite3", "akshare", "fastapi", "redis", "os", "json", "pathlib"}
     for path in service_paths:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         imported = set()
