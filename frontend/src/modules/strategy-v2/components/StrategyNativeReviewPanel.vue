@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import { ApiError } from "@/api/http";
 import {
   createStrategyBacktestReview, fetchStrategyBacktestReview,
   type StrategyNativeReviewRecord,
@@ -14,6 +15,8 @@ const review = ref<StrategyNativeReviewRecord | null>(null);
 const loading = ref(false);
 const generating = ref(false);
 const error = ref("");
+const fifoDifferences = ref<Array<Record<string, any>>>([]);
+const fifoDifferencesTruncated = ref(false);
 const detailTab = ref("trades");
 
 const metadata = computed<Record<string, any>>(() => {
@@ -51,6 +54,20 @@ function percent(value: unknown): string {
   return Number.isFinite(number) ? `${(number * 100).toFixed(2)}%` : "—";
 }
 
+function captureReviewError(cause: unknown): void {
+  if (cause instanceof ApiError && cause.status === 409
+      && cause.detail && typeof cause.detail === "object" && !Array.isArray(cause.detail)) {
+    const detail = cause.detail as Record<string, unknown>;
+    if (Array.isArray(detail.differences)) {
+      fifoDifferences.value = detail.differences as Array<Record<string, any>>;
+      fifoDifferencesTruncated.value = detail.truncated === true;
+      error.value = typeof detail.message === "string" ? detail.message : cause.message;
+      return;
+    }
+  }
+  error.value = cause instanceof Error ? cause.message : String(cause);
+}
+
 async function loadReview(): Promise<void> {
   const id = runId.value.trim();
   if (!id) {
@@ -59,11 +76,13 @@ async function loadReview(): Promise<void> {
   }
   loading.value = true;
   error.value = "";
+  fifoDifferences.value = [];
+  fifoDifferencesTruncated.value = false;
   review.value = null;
   try {
     review.value = await fetchStrategyBacktestReview(id);
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause);
+    captureReviewError(cause);
   } finally {
     loading.value = false;
   }
@@ -77,11 +96,13 @@ async function generateReview(): Promise<void> {
   }
   generating.value = true;
   error.value = "";
+  fifoDifferences.value = [];
+  fifoDifferencesTruncated.value = false;
   try {
     review.value = await createStrategyBacktestReview(id);
     ElMessage.success("V2 原生复盘报告已生成并持久化");
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause);
+    captureReviewError(cause);
   } finally {
     generating.value = false;
   }
@@ -109,7 +130,21 @@ watch(() => props.initialRunId, (value) => {
     </div>
     <el-alert type="info" :closable="false" show-icon
       title="仅接受已完成或已阻断且具有正式报告的运行。成交 ID、账户账本、逐 Bar 决策证据或 FIFO 重建不一致时，服务端会阻断并返回差异，不会生成虚假报告。" />
-    <el-alert v-if="error" type="warning" :closable="false" show-icon :title="error" />
+    <el-alert v-if="error && fifoDifferences.length" type="error" :closable="false" show-icon
+      title="FIFO 重建未通过：复盘报告未生成。请先核对以下账户成交、FIFO lot 与行情字段差异。" />
+    <el-table v-if="fifoDifferences.length" :data="fifoDifferences" size="small" stripe max-height="420">
+      <el-table-column prop="scope" label="差异范围" width="150" />
+      <el-table-column prop="code" label="标的" width="100" />
+      <el-table-column prop="trade_id" label="交易回合 ID" min-width="160" />
+      <el-table-column prop="entry_fill_id" label="买入成交 ID" min-width="170" />
+      <el-table-column prop="exit_fill_id" label="卖出成交 ID" min-width="170" />
+      <el-table-column prop="field" label="差异字段" width="180" />
+      <el-table-column prop="expected" label="报告值" min-width="170" show-overflow-tooltip />
+      <el-table-column prop="actual" label="账户重建值" min-width="170" show-overflow-tooltip />
+    </el-table>
+    <el-alert v-if="fifoDifferencesTruncated" type="warning" :closable="false"
+      title="差异超过接口返回上限，当前仅展示前200项；不能据此判断剩余差异已解决。" />
+    <el-alert v-else-if="error && !fifoDifferences.length" type="warning" :closable="false" show-icon :title="error" />
     <el-skeleton v-if="loading || generating" :rows="5" animated />
     <template v-else-if="review">
       <el-descriptions :column="3" border size="small">
