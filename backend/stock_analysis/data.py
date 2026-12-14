@@ -42,27 +42,15 @@ CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path
 FETCH_TIMEOUT = 30.0
 
 
-class _CodeIdMap(dict):
-    """东财 clist 接口分页上限收紧后 akshare 拿不全代码表，按代码前缀推断市场。"""
-    def __missing__(self, symbol):
-        return 1 if symbol.startswith(("6", "9", "5")) else 0
+from infrastructure.market_data.providers.akshare_compat import (
+    _CodeIdMap,
+    patch_code_id_map as _patch_akshare_code_id_map,
+)
 
 
 def _patch_code_id_map():
-    """给 akshare 的私有 code_id_map 打补丁（clist 分页上限收紧后的兜底）。
-
-    akshare 版本升级可能改名/移位：失败只告警降级，不让服务起不来（审计 C4）。
-    """
-    try:
-        import akshare.stock_feature.stock_hist_em as em
-        em.code_id_map_em = lambda: _CodeIdMap()
-        import akshare.stock.stock_ask_bid_em as ab
-        ab.__dict__["__code_id_map_em"] = lambda: _CodeIdMap()
-        import akshare.stock.stock_info_em as info
-        info.code_id_map_em = lambda: _CodeIdMap()
-        log.debug("akshare code_id_map 补丁已生效")
-    except Exception as exc:
-        log.warning("akshare code_id_map 补丁失败（版本不匹配时个股名称可能缺失，功能不受影响）：%s", exc)
+    """Compatibility entry point to the Infrastructure-owned AkShare patch."""
+    _patch_akshare_code_id_map(log)
 
 
 # 补丁是否已应用（幂等标记）：审计 C14 要求 import 期不得有副作用，
