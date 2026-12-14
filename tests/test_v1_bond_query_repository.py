@@ -68,7 +68,12 @@ def test_bond_profile_search_filters_status_and_stock_fields():
         assert {row["code"] for row in all_rows["rows"]} == {
             "123001", "123002", "123003",
         }
-        assert repository.search_bond_profiles("", "invalid")["total"] if False else True
+        try:
+            repository.search_bond_profiles("", "invalid")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid status must be rejected")
     finally:
         connection.close()
 
