@@ -365,6 +365,17 @@ async function reviewSelectionPool(runId?: string) {
   catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
   finally { selectionReviewBusy.value = false; }
 }
+function marketStateLabel(state: string) {
+  return ({ bull: "上涨", range: "震荡", bear: "下跌", high_risk: "高风险" } as Record<string, string>)[state] || state;
+}
+function exclusionRuleLabel(rule: string) {
+  return ({
+    stock_rebound_bond_lag: "正股反弹但转债滞涨",
+    stale_quote: "行情过期",
+    insufficient_liquidity: "流动性不足",
+    abnormal_premium: "溢价率异常",
+  } as Record<string, string>)[rule] || rule;
+}
 function selectionScoreParts(parts?: Record<string, number>) {
   const labels: Record<string, string> = { liquidity:"流动性", opening_15m_strength:"开盘15分", stock_strength:"正股强度",
     stock_linkage_15m:"股债联动", bond_momentum:"债券动量", kdj_15m:"KDJ", second_bottom_15m:"二次探底",
@@ -600,7 +611,7 @@ onMounted(() => { void loadAll(); });
                     <el-descriptions-item label="计算周期">{{ selectedSelectionDefinition.timeframe || "—" }}</el-descriptions-item>
                     <el-descriptions-item label="允许市场状态" :span="2">
                       <el-tag v-for="state in (selectedSelectionDefinition.market_states || [])" :key="state" size="small" effect="plain" class="rule-tag">
-                        {{ ({bull:"上涨",range:"震荡",bear:"下跌",high_risk:"高风险"} as Record<string,string>)[state] || state }}
+                        {{ marketStateLabel(state) }}
                       </el-tag>
                     </el-descriptions-item>
                     <el-descriptions-item label="启用因子" :span="2">
@@ -610,7 +621,7 @@ onMounted(() => { void loadAll(); });
                       <span v-for="(weight,key) in (selectedSelectionDefinition.ranking?.weights || {})" :key="key" class="weight-item">{{ key }} {{ (Number(weight)*100).toFixed(0) }}%</span>
                     </el-descriptions-item>
                     <el-descriptions-item label="硬过滤/排除条件" :span="2">
-                      <el-tag v-for="rule in (selectedSelectionDefinition.exclusions || [])" :key="rule" size="small" type="warning" effect="plain" class="rule-tag">{{ ({stock_rebound_bond_lag:"正股反弹但转债滞涨",stale_quote:"行情过期",insufficient_liquidity:"流动性不足",abnormal_premium:"溢价率异常"} as Record<string,string>)[rule] || rule }}</el-tag>
+                      <el-tag v-for="rule in (selectedSelectionDefinition.exclusions || [])" :key="rule" size="small" type="warning" effect="plain" class="rule-tag">{{ exclusionRuleLabel(rule) }}</el-tag>
                     </el-descriptions-item>
                   </el-descriptions>
                 </el-collapse-item>
