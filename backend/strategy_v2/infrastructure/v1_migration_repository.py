@@ -87,7 +87,25 @@ class HistoricalArchiveRepository:
     def __init__(self, database_path: str):
         self.database_path = database_path
         with closing(connect_sqlite(database_path, row_factory=None)) as db:
-            execute_schema_transaction(db, """
+            def migrate(connection) -> None:
+                columns = {
+                    str(row[1])
+                    for row in connection.execute(
+                        "PRAGMA table_info(v1_history_links)"
+                    )
+                }
+                if "source_family" not in columns:
+                    connection.execute(
+                        "ALTER TABLE v1_history_links ADD COLUMN source_family TEXT"
+                    )
+                if "source_digest" not in columns:
+                    connection.execute(
+                        "ALTER TABLE v1_history_links ADD COLUMN source_digest TEXT"
+                    )
+
+            execute_schema_transaction(
+                db,
+                """
                 CREATE TABLE IF NOT EXISTS v1_history_records(
                     source_table TEXT NOT NULL,
                     source_key TEXT NOT NULL,
@@ -137,14 +155,9 @@ class HistoricalArchiveRepository:
                 CREATE TRIGGER IF NOT EXISTS v1_history_edges_no_delete
                     BEFORE DELETE ON v1_history_edges
                     BEGIN SELECT RAISE(ABORT,'V1 history edges are immutable'); END;
-            """)
-            db.execute("BEGIN IMMEDIATE")
-            columns = {str(row[1]) for row in db.execute("PRAGMA table_info(v1_history_links)")}
-            if "source_family" not in columns:
-                db.execute("ALTER TABLE v1_history_links ADD COLUMN source_family TEXT")
-            if "source_digest" not in columns:
-                db.execute("ALTER TABLE v1_history_links ADD COLUMN source_digest TEXT")
-            db.commit()
+                """,
+                migration=migrate,
+            )
 
     def put_record(self, table: str, key: str, payload: dict[str, Any], digest: str) -> None:
         with SQLiteUnitOfWork(self.database_path, foreign_keys=False) as uow:
