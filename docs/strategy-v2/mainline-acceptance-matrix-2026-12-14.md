@@ -370,3 +370,5 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Parity API now additionally requires the immutable backtest report hash to equal the `report_hash` persisted in the same backtest run's terminal result, in addition to matching run_id and snapshot_id. This closes the final report-to-run content binding. Implementation commit: `58082afb1502328802822cb3483ffb07bf7720ff`. Test status remains TEST_DEFINED_NOT_RUN.
 
 - The subsequent push run #3061 (`49229404228`) for `58082afb1502328802822cb3483ffb07bf7720ff` has the same provisioning failure: both jobs have `runner_id=0`, empty runner name and no steps. No backend or frontend test process started. The report-hash binding change is source-only until executable evidence is available.
+
+- M-03 audit now also fails closed rather than raising on malformed persisted account/order/position numeric values; added a regression test for corrupt filled quantity and position average price. This is test-defined only. Latest implementation commit: `4c84c96f1888a4f456cdfcd91b4034c080e38d59`.
