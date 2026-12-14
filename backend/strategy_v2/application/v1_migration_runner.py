@@ -30,7 +30,7 @@ def run_v1_migration_batch(
     suites = SQLiteSuiteRepository(strategies.database_path)
     manifest = MigrationManifest(strategies.database_path)
 
-    before = audit_v1_strategy_inventory()
+    before = audit_v1_strategy_inventory(target_database_path=strategies.database_path)
     source = before["source_inventory"]
 
     # Ordering is intentional: paper presets may alias fusion versions; history
@@ -44,7 +44,7 @@ def run_v1_migration_batch(
         strategies.database_path, manifest=manifest,
     )
     history = import_v1_historical_records(strategies.database_path, manifest=manifest)
-    after = audit_v1_strategy_inventory()
+    after = audit_v1_strategy_inventory(target_database_path=strategies.database_path)
 
     expected: list[tuple[str, str, int]] = []
     for item in source["fusion_strategy_version"]["records"]:
