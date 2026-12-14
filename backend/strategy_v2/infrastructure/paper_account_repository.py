@@ -316,6 +316,7 @@ class SQLitePaperAccountRepository:
                         quantity if side == "BUY" else -quantity, f"fill-event:{idempotency_key}",
                         {"order_id": order_id, "fill_id": fill_id, "symbol": symbol,
                          "side": side, "price": price, "fee": fee,
+                         "fill_timestamp": timestamp.isoformat(),
                          "fill_quantity": quantity, "remaining_quantity": remaining,
                          "order_status": status})
             db.execute("COMMIT")
