@@ -97,6 +97,61 @@ def test_schema_transaction_rolls_back_partial_ddl(tmp_path):
         assert connection.in_transaction is False
 
 
+
+def test_schema_transaction_runs_compatibility_migration_atomically(tmp_path):
+    database = tmp_path / "migration.db"
+    with closing(connect_sqlite(database, isolation_level=None)) as connection:
+        def migrate(db):
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(sample)")
+            }
+            if "legacy_value" not in columns:
+                db.execute("ALTER TABLE sample ADD COLUMN legacy_value TEXT")
+
+        execute_schema_transaction(
+            connection,
+            "CREATE TABLE sample (value TEXT NOT NULL);",
+            migration=migrate,
+        )
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(sample)")
+        }
+        assert columns == {"value", "legacy_value"}
+        assert connection.in_transaction is False
+
+
+def test_schema_transaction_rolls_back_when_compatibility_migration_fails(tmp_path):
+    database = tmp_path / "migration-rollback.db"
+    with closing(connect_sqlite(database, isolation_level=None)) as connection:
+        def fail_migration(_db):
+            raise RuntimeError("injected migration failure")
+
+        with pytest.raises(RuntimeError, match="injected migration failure"):
+            execute_schema_transaction(
+                connection,
+                "CREATE TABLE must_rollback (value TEXT);",
+                migration=fail_migration,
+            )
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='must_rollback'"
+        ).fetchone()
+        assert exists is None
+        assert connection.in_transaction is False
+
+
+def test_schema_transaction_rejects_nested_transaction(tmp_path):
+    database = tmp_path / "nested.db"
+    with closing(connect_sqlite(database, isolation_level=None)) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.ProgrammingError, match="no active transaction"):
+            execute_schema_transaction(connection, "CREATE TABLE ignored (value TEXT);")
+        connection.rollback()
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ignored'"
+        ).fetchone() is None
+
+
 def test_backend_uses_one_sqlite_connection_factory():
     backend_root = PROJECT_ROOT / "backend"
     connection_factory = (
