@@ -322,32 +322,6 @@ class V2NativeReviewContextBuilder:
                 or excursion_count > reconstruction_market_count
             ):
                 raise NativeReviewUnavailable("交易回合 excursion_bar_count 超出同一 run 的行情覆盖")
-            if reconstruction_market_complete:
-                symbol = str(trade.get("code") or trade.get("symbol") or "")
-                if not symbol or symbol not in market_bar_times:
-                    raise NativeReviewUnavailable("完整行情复盘缺少交易标的的逐 Bar 时间索引")
-                try:
-                    entry_bound = datetime.fromisoformat(
-                        str(trade.get("entry_at", "")).replace("Z", "+00:00")
-                    )
-                    exit_bound = datetime.fromisoformat(
-                        str(trade.get("exit_at", "")).replace("Z", "+00:00")
-                    )
-                except (TypeError, ValueError) as exc:
-                    raise NativeReviewUnavailable("完整行情复盘缺少有效 entry_at/exit_at") from exc
-                if (entry_bound.tzinfo is None or exit_bound.tzinfo is None
-                        or entry_bound.astimezone(timezone.utc) >= exit_bound.astimezone(timezone.utc)):
-                    raise NativeReviewUnavailable("交易回合 entry_at/exit_at 必须是递增的带时区时间")
-                entry_bound_utc = entry_bound.astimezone(timezone.utc)
-                exit_bound_utc = exit_bound.astimezone(timezone.utc)
-                expected_excursion_count = sum(
-                    entry_bound_utc < stamp < exit_bound_utc
-                    for stamp in market_bar_times[symbol]
-                )
-                if excursion_count != expected_excursion_count:
-                    raise NativeReviewUnavailable(
-                        "交易回合 excursion_bar_count 与 entry/exit 区间内真实行情 Bar 数量不一致"
-                    )
             mfe_value = trade.get("max_favorable_excursion_pct")
             mae_value = trade.get("max_adverse_excursion_pct")
             if (mfe_value is None) != (mae_value is None):
@@ -389,6 +363,33 @@ class V2NativeReviewContextBuilder:
                     raise NativeReviewUnavailable("MFE 时间戳不属于同一标的、同一 run 且位于 entry/exit 之间的行情 Bar")
                 if not (entry_utc < mae_utc < exit_utc and mae_utc in known_times):
                     raise NativeReviewUnavailable("MAE 时间戳不属于同一标的、同一 run 且位于 entry/exit 之间的行情 Bar")
+        if reconstruction_market_complete:
+            for trade in trades:
+                symbol = str(trade.get("code") or trade.get("symbol") or "")
+                if not symbol or symbol not in market_bar_times:
+                    raise NativeReviewUnavailable("完整行情复盘缺少交易标的的逐 Bar 时间索引")
+                try:
+                    entry_bound = datetime.fromisoformat(
+                        str(trade.get("entry_at", "")).replace("Z", "+00:00")
+                    )
+                    exit_bound = datetime.fromisoformat(
+                        str(trade.get("exit_at", "")).replace("Z", "+00:00")
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise NativeReviewUnavailable("完整行情复盘缺少有效 entry_at/exit_at") from exc
+                if (entry_bound.tzinfo is None or exit_bound.tzinfo is None
+                        or entry_bound.astimezone(timezone.utc) >= exit_bound.astimezone(timezone.utc)):
+                    raise NativeReviewUnavailable("交易回合 entry_at/exit_at 必须是递增的带时区时间")
+                entry_bound_utc = entry_bound.astimezone(timezone.utc)
+                exit_bound_utc = exit_bound.astimezone(timezone.utc)
+                expected_excursion_count = sum(
+                    entry_bound_utc < stamp < exit_bound_utc
+                    for stamp in market_bar_times[symbol]
+                )
+                if trade.get("excursion_bar_count") != expected_excursion_count:
+                    raise NativeReviewUnavailable(
+                        "交易回合 excursion_bar_count 与 entry/exit 区间内真实行情 Bar 数量不一致"
+                    )
         normalized_events = []
         for event in events:
             item = dict(event)
