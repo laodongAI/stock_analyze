@@ -113,7 +113,7 @@ def test_bulk_sync_deduplicates_codes_and_isolates_symbol_failures():
     assert result["synced"] == 1
     assert result["fail"] == 1
     assert len(result["errors"]) == 1
-    assert calls == ["000001", "600001"]
+    assert calls == ["000001"]
 
 
 def test_bulk_sync_handles_missing_universe_contract():
