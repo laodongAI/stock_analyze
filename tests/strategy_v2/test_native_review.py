@@ -8,6 +8,7 @@ from backend.strategy_v2.application.native_review import (
     NativeReviewUnavailable, V2NativeReviewCalculationService, V2NativeReviewContextBuilder,
 )
 from backend.strategy_v2.infrastructure.review_report_repository import ReviewReportRepository
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 
 
 def _canonical(value):
@@ -330,4 +331,49 @@ def test_native_review_rejects_mfe_timestamp_not_present_in_same_run_market_bars
         V2NativeReviewContextBuilder().build(
             evidence_records=_evidence(), trade_reconstruction=trades,
             events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
+
+
+
+def test_native_review_resolves_four_bindings_to_real_immutable_strategy_versions(tmp_path):
+    repository = SQLiteStrategyRepository(str(tmp_path / "strategies.sqlite"))
+    evidence = _evidence()
+    bindings = {}
+    for kind in ("selection", "buy", "sell", "risk"):
+        version = repository.create_asset(
+            name=f"{kind} strategy", strategy_type=kind,
+            expression={"node_id": "constant", "value": True},
+            validation={}, metadata={"test_asset": True},
+        )
+        bindings[kind] = {
+            "asset_id": version["asset_id"],
+            "version": version["version"],
+            "content_hash": version["content_hash"],
+        }
+    evidence[0]["payload"]["strategy_bindings"] = bindings
+    evidence[0]["payload_hash"] = hashlib.sha256(
+        _canonical(evidence[0]["payload"]).encode()
+    ).hexdigest()
+    trades = {
+        "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+        "market_bars_complete": True, "market_bar_count": 1,
+        "summary": {"closed_trade_lots": 0, "open_lots": 0, "closed_quantity": 0, "open_quantity": 0},
+        "closed_trade_lots": [], "open_lots": [],
+    }
+    context = V2NativeReviewContextBuilder().build(
+        evidence_records=evidence, trade_reconstruction=trades,
+        events=[], run_id="run-1", snapshot_id="snapshot-1",
+        strategy_repository=repository,
+    )
+    assert context.strategy_version_refs == bindings
+
+    evidence[0]["payload"]["strategy_bindings"]["buy"]["content_hash"] = "0" * 64
+    evidence[0]["payload_hash"] = hashlib.sha256(
+        _canonical(evidence[0]["payload"]).encode()
+    ).hexdigest()
+    with __import__("pytest").raises(NativeReviewUnavailable, match="Hash"):
+        V2NativeReviewContextBuilder().build(
+            evidence_records=evidence, trade_reconstruction=trades,
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+            strategy_repository=repository,
         )
