@@ -47,7 +47,12 @@ def test_sell_policy_is_domain_owned_and_reuses_canonical_market_macd():
     assert legacy.MacdSellPolicy is sell_policy.MacdSellPolicy
     values = [float(index) for index in range(1, 80)]
     dif, dea, hist = sell_policy._macd(values)
-    expected = macd(__import__("pandas").Series(values, dtype="float64"))
+    expected = macd(
+        __import__("pandas").Series(values, dtype="float64"),
+        fast_min_periods=12,
+        slow_min_periods=26,
+        signal_min_periods=9,
+    )
     assert dif.equals(expected["dif"])
     assert dea.equals(expected["dea"])
     assert hist.equals(expected["hist"])
