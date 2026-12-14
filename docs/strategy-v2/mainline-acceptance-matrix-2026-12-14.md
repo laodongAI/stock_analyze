@@ -513,3 +513,14 @@ This section records source changes and test definitions only. No tests in this 
 - Push runs #3148 (49238442397), #3150 (49238510077), #3152 (49238567187) and #3154 (49238643157) all concluded failure.
 - The returned backend/frontend job payloads have steps=null and logs_url=null; no command was started and no test output exists. Treat these as runner/provisioning failures, not code-test results.
 - No tests in this section are accepted as passing. The local Windows test execution and historical V1/V2 DB-copy migration test remain outstanding.
+
+
+### M-06 follow-up — populated-database preservation and repository-level rollback
+- Expanded the six-repository initialization test to seed a pre-existing row in each repository's principal table before six concurrent spawn workers and a final repeated initialization. It asserts the sentinel row survives.
+- Added a repository-level rollback test for each of the six actual initialize() paths. The test appends a deliberate duplicate-value unique-index failure after the repository DDL and asserts that the repository's own schema transaction leaves no partial tables. SuiteRepository's dependent StrategyRepository schema is initialized first and explicitly treated as the baseline.
+- Test file: tests/strategy_v2/test_sqlite_schema_transactions.py. Commits: populated-database preservation e243548ad4b98b32e9afe1012ce294bb8cec3cc9; actual repository rollback 987ac13a7df1e091de7c3f046fd48a795d97a5e0; SuiteRepository dependency correction 09ca78ace3b30c1c1ae5a66cd60cf068c9c949bf.
+- Scope boundary: these tests use the current schema with pre-existing rows, not an independently sourced historical schema dump. They verify preservation and transactional rollback of the current repository DDL, but do not prove that an undocumented older schema missing columns is migrated. Real store.db/strategy_v2.db copies and schema fingerprints are still required.
+- Status: TEST_DEFINED_NOT_RUN / HISTORICAL_SCHEMA_COMPATIBILITY_NOT_DEMONSTRATED.
+
+### Latest CI runner evidence
+- Push run #3158 (49238856160) for 09ca78ace3b30c1c1ae5a66cd60cf068c9c949bf failed; both backend and frontend job payloads returned steps=null and logs_url=null. No test/build command ran. M-14 remains BLOCKED.
