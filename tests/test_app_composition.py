@@ -13,6 +13,7 @@ from server.app import (
 def test_legacy_app_import_is_the_canonical_application():
     assert legacy_app is app
     assert legacy_engine is state.engine
+    assert legacy_state is state
     assert legacy_state.engine is state.engine
     assert legacy_state.start_background_services is state.start_background_services
     assert Path(BASE_DIR).resolve() == PROJECT_ROOT.resolve()
