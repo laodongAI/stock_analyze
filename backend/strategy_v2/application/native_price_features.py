@@ -170,3 +170,60 @@ def derive_price_structure_features(
             },
         },
     }
+
+
+def aggregate_completed_15m_from_5m(
+    bars_5m: Sequence[Bar],
+    *,
+    as_of: datetime,
+) -> tuple[Bar, ...]:
+    """Reproduce V1 _bucket_end/_aggregate_15m grouping from completed 5m bars."""
+    rows = _validate_bars(bars_5m, as_of=as_of, timeframe="5m")
+    groups: dict[datetime, list[Bar]] = {}
+    for bar in rows:
+        local = bar.timestamp.astimezone(EXCHANGE_TZ)
+        adjusted = local - timedelta(seconds=1)
+        bucket_start = adjusted.replace(
+            minute=(adjusted.minute // 15) * 15, second=0, microsecond=0
+        )
+        bucket_end = bucket_start + timedelta(minutes=15)
+        if bucket_end <= as_of.astimezone(EXCHANGE_TZ):
+            groups.setdefault(bucket_end, []).append(bar)
+    result = []
+    for bucket_end, group in sorted(groups.items()):
+        result.append(Bar(
+            timestamp=bucket_end,
+            open=float(group[0].open),
+            high=float(max(item.high for item in group)),
+            low=float(min(item.low for item in group)),
+            close=float(group[-1].close),
+            volume=float(sum(item.volume for item in group)),
+            is_closed=True,
+        ))
+    return tuple(result)
+
+
+def derive_price_structure_features_from_5m(
+    *,
+    bond_5m_bars: Sequence[Bar],
+    as_of: datetime,
+    source: str,
+    source_revision: str,
+    price_basis: str,
+    volume_trusted: bool = False,
+    max_age_5m: timedelta = timedelta(minutes=8),
+    max_age_15m: timedelta = timedelta(minutes=20),
+) -> dict:
+    """V1-compatible wrapper: aggregate 15m bars from the same 5m point-in-time set."""
+    completed_15m = aggregate_completed_15m_from_5m(bond_5m_bars, as_of=as_of)
+    return derive_price_structure_features(
+        bond_5m_bars=bond_5m_bars,
+        bond_15m_bars=completed_15m,
+        as_of=as_of,
+        source=source,
+        source_revision=source_revision,
+        price_basis=price_basis,
+        volume_trusted=volume_trusted,
+        max_age_5m=max_age_5m,
+        max_age_15m=max_age_15m,
+    )
