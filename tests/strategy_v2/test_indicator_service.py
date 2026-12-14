@@ -339,3 +339,49 @@ def test_indicator_request_rejects_invalid_timeframe_and_unclosed_tail_by_defaul
             "123001", "CB", "5m", bars + (open_tail,), open_tail.timestamp,
             "test-fixture", "fixture-v1",
         )
+
+
+def test_indicator_golden_vector_v1_compatibility_is_stable():
+    start = datetime(2026, 6, 1, 9, 30, tzinfo=timezone.utc)
+    bars = tuple(
+        Bar(
+            timestamp=start + timedelta(minutes=5 * index),
+            open=100.0 + index * 0.5,
+            high=101.0 + index * 0.5,
+            low=99.0 + index * 0.5,
+            close=100.0 + index * 0.5,
+            volume=1000.0 + index * 10.0,
+        )
+        for index in range(35)
+    )
+    request = IndicatorRequest(
+        "123255", "CB", "5m", bars, bars[-1].timestamp,
+        "golden-vector", "golden-2026-06-01-v1", volume_metadata={
+            "source": "eastmoney_push2his", "unit": "手",
+            "mode": "per_bar", "period": "5",
+        },
+    )
+    snapshot = IndicatorService().calculate(request)
+    expected = {
+        "macd_dif": 3.0528556351131755,
+        "macd_dea": 2.8608262069244854,
+        "macd_hist": 0.38405885637738013,
+        "kdj_k": 83.33320940375276,
+        "kdj_d": 83.33198125980796,
+        "kdj_j": 83.33566569164236,
+        "rsi": 50.0,
+        "atr": 2.0,
+        "volume_sma": 1245.0,
+        "volume_ratio": 1.0763052208835342,
+        "change_pct": 0.0042918454935623185,
+        "ma5": 116.0,
+        "ma10": 114.75,
+        "ma20": 112.25,
+        "ema12": 114.25938879833431,
+        "ema26": 111.20653316322114,
+    }
+    assert snapshot.validity == "valid"
+    assert snapshot.bars_used == 35
+    for key, value in expected.items():
+        assert snapshot.values[key].valid is True
+        assert snapshot.values[key].value == pytest.approx(value, abs=1e-11)
