@@ -470,30 +470,27 @@ def _forward_performance(code: str, base_price: float, as_of: str) -> dict[str, 
 
 
 def _forward_performance_batch(candidates: list[dict[str, Any]], as_of: str) -> dict[str, dict[str, Any]]:
-    """Load all forward daily bars in one indexed query instead of one query per candidate."""
-    codes = sorted({str(item.get("code") or "") for item in candidates if item.get("code")})
+    """兼容入口：通过 V1 MarketBar Repository 一次读取候选债券前瞻日线。"""
+    codes = sorted({
+        str(item.get("code") or "")
+        for item in candidates if item.get("code")
+    })
     if not codes:
         return {}
     selection_date = pd.Timestamp(as_of).date().isoformat()
-    placeholders = ",".join("?" for _ in codes)
-    conn = store.connect()
-    rows = conn.execute(
-        f"""SELECT code,date,close,high,low FROM daily_bar
-            WHERE asset=? AND code IN ({placeholders}) AND date>?
-            ORDER BY code,date""",
-        ("bond", *codes, selection_date),
-    ).fetchall()
-    grouped: dict[str, list[dict[str, Any]]] = {code: [] for code in codes}
-    for row in rows:
-        grouped.setdefault(str(row[0]), []).append({
-            "date": row[1], "close": row[2], "high": row[3], "low": row[4],
-        })
+    daily = store._get_market_bar_repository().load_daily_history_for_codes(
+        "bond", codes, selection_date,
+    )
+    grouped = {
+        str(code): frame.drop(columns=["code"]).reset_index(drop=True)
+        for code, frame in daily.groupby("code")
+    } if not daily.empty else {}
     output = {}
     for item in candidates:
         code = str(item.get("code") or "")
         base_price = float(item.get("snapshot", {}).get("price") or 0)
         output[code] = _forward_performance_from_frame(
-            pd.DataFrame(grouped.get(code) or []), base_price, as_of
+            grouped.get(code, pd.DataFrame()), base_price, as_of,
         )
     return output
 
