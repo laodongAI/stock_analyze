@@ -14,7 +14,7 @@ import threading
 import pandas as pd
 
 from domains.market.indicators import kdj, macd, rsi
-from stock_analysis.performance import timed
+from infrastructure.observability.performance import timed
 
 _MAX_ENTRIES = 128
 _CACHE: OrderedDict[tuple, tuple[pd.DataFrame, pd.DataFrame, pd.Series]] = OrderedDict()
