@@ -307,3 +307,9 @@ page cap), and weekly pages can read up to 10,000 daily bars. The previous
 5,000-row cap could silently return fewer than 500 60-minute bars while
 reporting no further history. Regression tests cover the 1,000-bar 60m and
 weekly request budgets.
+
+
+Weekly cursor pagination was also tightened: a weekly cursor now moves the
+daily-history query boundary to the Monday of the cursor week before resampling.
+This prevents Monday-through-Thursday fragments from being emitted as a
+duplicate partial week when the cursor is a Friday weekly-bar label.
