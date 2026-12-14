@@ -13,13 +13,14 @@ from . import bonds, paper_watchlist, store, strategy_repository
 from .strategy_domain import StrategyKind
 from domains.selection.scoring import weighted_score as _domain_weighted_score
 from domains.selection.performance import forward_performance_from_frame as _domain_forward_performance
+from application.ports.selection_runs import SelectionRunRepository
 from infrastructure.persistence.repositories.v1_strategy_selection import SQLiteV1StrategySelectionRepository
 
 
-_selection_repository: SQLiteV1StrategySelectionRepository | None = None
+_selection_repository: SelectionRunRepository | None = None
 
 
-def _get_selection_repository() -> SQLiteV1StrategySelectionRepository:
+def _get_selection_repository() -> SelectionRunRepository:
     global _selection_repository
     if _selection_repository is None:
         _selection_repository = SQLiteV1StrategySelectionRepository(
