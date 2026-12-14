@@ -199,9 +199,9 @@ class ReviewParityRepository:
             {"metric": metric, "path": path}
             for metric,path in differences if (metric,path) not in explained
         ]
-        if accept and (unexplained or report["report"]["status"] != "parity"):
+        if accept and unexplained:
             raise ReviewParityError(
-                "存在未解释差异或三类指标未完全一致，不允许接受迁移"
+                "存在未解释差异，不允许接受迁移"
             )
         body = {
             "parity_report_id": parity_report_id, "reviewer": reviewer.strip(),
