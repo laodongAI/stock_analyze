@@ -26,6 +26,13 @@ from backend.strategy_v2.infrastructure.paper_account_repository import (
 )
 from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
 from backend.strategy_v2.application.backtest_run_service import BacktestRunService
+from backend.strategy_v2.application.native_review import (
+    NativeReviewUnavailable, V2NativeReviewCalculationService,
+    V2NativeReviewContextBuilder,
+)
+from backend.strategy_v2.infrastructure.review_report_repository import ReviewReportRepository
+import hashlib
+from datetime import timezone
 
 bp=APIRouter(prefix="/api/v2/strategy",tags=["strategy-v2"])
 _OPERATORS=(
@@ -615,6 +622,84 @@ def list_strategy_backtest_run_events(run_id: str) -> dict[str, Any]:
         return {"ok": True, "events": repository.list_events(run_id)}
     except BacktestRunError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@bp.post("/backtests/runs/{run_id}/review")
+def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
+    """Generate a V2-native review from immutable decision, trade and ledger evidence."""
+    try:
+        run = _backtest_runs().get_run(run_id)
+        if run.get("status") not in {"completed", "blocked"} or not run.get("report_id"):
+            raise HTTPException(409, "回测尚未完成或没有可复盘的正式回测报告")
+        backtest = BacktestReportRepository(
+            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        ).get_report(run["report_id"])
+        if backtest is None:
+            raise HTTPException(409, "回测运行引用的报告不存在")
+        if backtest.get("run_id") != run_id or backtest.get("snapshot_id") != run.get("snapshot_id"):
+            raise HTTPException(409, "回测报告与运行快照绑定不一致")
+        evidence = _backtest_runs().list_decision_evidence(run_id)
+        events = []
+        for item in _backtest_runs().list_events(run_id):
+            payload = item.get("payload") if isinstance(item.get("payload"), Mapping) else {}
+            events.append({
+                **item, "run_id": run_id, "snapshot_id": run["snapshot_id"],
+                "occurred_at": payload.get("bar_timestamp") or item.get("created_at"),
+            })
+        if run.get("account_id"):
+            events.extend(_paper_accounts().list_account_events(
+                run["account_id"], run_id=run_id,
+            ))
+        context = V2NativeReviewContextBuilder().build(
+            evidence_records=evidence,
+            trade_reconstruction=backtest.get("trade_reconstruction") or {},
+            events=events,
+            run_id=run_id,
+            snapshot_id=run["snapshot_id"],
+        )
+        report_id = "v2-review-" + hashlib.sha256(
+            f"{run_id}:{context.evidence_manifest_hash}".encode("utf-8")
+        ).hexdigest()[:24]
+        report = V2NativeReviewCalculationService().calculate(
+            context, report_id=report_id,
+            generated_at=datetime.now(timezone.utc).isoformat(),
+        )
+        saved = ReviewReportRepository(
+            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+        ).save_report(report)
+        return {"ok": True, "review": saved}
+    except HTTPException:
+        raise
+    except (BacktestRunError, AccountError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (NativeReviewUnavailable, ValueError, TypeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@bp.get("/backtests/runs/{run_id}/review")
+def get_strategy_backtest_review(run_id: str) -> dict[str, Any]:
+    try:
+        run = _backtest_runs().get_run(run_id)
+    except BacktestRunError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    review = ReviewReportRepository(
+        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+    ).get_latest_for_run(run_id)
+    if review is None:
+        raise HTTPException(404, "该回测尚未生成 V2 复盘报告")
+    if review.get("snapshot_id") != run.get("snapshot_id"):
+        raise HTTPException(409, "复盘报告与回测快照绑定不一致")
+    return {"ok": True, "review": review}
+
+
+@bp.get("/reviews/{report_id}")
+def get_strategy_review_report(report_id: str) -> dict[str, Any]:
+    report = ReviewReportRepository(
+        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+    ).get_report(report_id)
+    if report is None:
+        raise HTTPException(404, "V2 复盘报告不存在")
+    return {"ok": True, "review": report}
 
 
 @bp.get("/backtests/reports/{report_id}")
