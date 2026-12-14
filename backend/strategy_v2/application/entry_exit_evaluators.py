@@ -333,8 +333,9 @@ def _evaluate_staged_macd_exit(
     if current.get("first_exit_done") is True:
         close = _number(features, "close")
         avg_entry = state.get("avg_entry_price")
-        if not isinstance(avg_entry, (int, float)) or isinstance(avg_entry, bool) or float(avg_entry) <= 0:
-            raise EvaluationInputError("average_entry_price_missing")
+        if protection == "break_even_after_first_exit":
+            if not isinstance(avg_entry, (int, float)) or isinstance(avg_entry, bool) or float(avg_entry) <= 0:
+                raise EvaluationInputError("average_entry_price_missing")
         if protection == "break_even_after_first_exit" and close <= float(avg_entry):
             return {"action": "EXIT", "reason_code": "MACD_BREAK_EVEN_PROTECTION",
                     "exit_ratio": 1.0, "state": current}
