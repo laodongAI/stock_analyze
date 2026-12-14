@@ -697,3 +697,24 @@ repo.record_fill(
     assert replay["quantity"] == 10
     assert recovered.get_order(order["order_id"])["status"] == "filled"
     assert recovered.reconcile_account(account["account_id"])["balanced"] is True
+
+
+
+@pytest.mark.parametrize("invalid_quantity", [True, 1.5, 0, -1])
+def test_fill_rejects_non_integer_or_non_positive_quantity(tmp_path, invalid_quantity):
+    repo = SQLitePaperAccountRepository(str(tmp_path / "invalid-fill-quantity.db"))
+    account = repo.create_account("invalid-fill", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="invalid-fill-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1",
+    )
+    with pytest.raises(ValueError, match="成交参数无效"):
+        repo.record_fill(
+            order_id=order["order_id"], timestamp=_time(1), quantity=invalid_quantity,
+            price=100, fee=0, idempotency_key="invalid-fill-key",
+        )
+    assert repo.get_order(order["order_id"])["remaining_quantity"] == 10
+    assert repo.list_fills(order["order_id"]) == []
+    assert repo.reconcile_account(account["account_id"])["balanced"] is True
