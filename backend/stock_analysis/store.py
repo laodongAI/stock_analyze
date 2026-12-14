@@ -460,7 +460,6 @@ def status() -> dict:
 TICK_RETAIN_DAYS = 100
 
 
-@timed("db.append_market_tick")
 from infrastructure.persistence.repositories.v1_market_ticks import (
     SQLiteV1MarketTickRepository,
 )
@@ -475,6 +474,7 @@ def _get_market_tick_repository() -> SQLiteV1MarketTickRepository:
     return _market_tick_repository
 
 
+@timed("db.append_market_tick")
 def append_market_tick(comp: pd.DataFrame) -> int:
     return _get_market_tick_repository().append_market_tick(comp)
 
