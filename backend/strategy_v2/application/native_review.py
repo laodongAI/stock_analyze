@@ -175,6 +175,12 @@ class V2NativeReviewContextBuilder:
 
         if version_refs is None:
             raise NativeReviewUnavailable("没有可用的策略版本绑定")
+        decision_timeframes = {item["timeframe"] for item in decisions}
+        if len(decision_timeframes) != 1:
+            raise NativeReviewUnavailable("同一复盘 run 必须使用唯一 Bar timeframe")
+        run_timeframe = next(iter(decision_timeframes))
+        if trade_reconstruction.get("timeframe") != run_timeframe:
+            raise NativeReviewUnavailable("交易回合 timeframe 与决策证据不一致")
         trades = tuple(dict(item) for item in trade_reconstruction.get("closed_trade_lots", ()))
         for trade in trades:
             if trade.get("run_id") != run_id or trade.get("snapshot_id") != snapshot_id:
@@ -183,7 +189,7 @@ class V2NativeReviewContextBuilder:
         for lot in open_lots:
             if lot.get("run_id") != run_id or lot.get("snapshot_id") != snapshot_id:
                 raise NativeReviewUnavailable("未平仓批次缺少精确的 run/snapshot 绑定")
-            if lot.get("timeframe") not in {None, next(iter({item["timeframe"] for item in decisions}), None)}:
+            if lot.get("timeframe") != run_timeframe:
                 raise NativeReviewUnavailable("未平仓批次 timeframe 与决策证据不一致")
         reconstruction_summary = trade_reconstruction.get("summary", {})
         if not isinstance(reconstruction_summary, Mapping):
