@@ -89,3 +89,19 @@ def test_context_builder_rejects_cross_run_trade_evidence():
     }]
     with pytest.raises(ReviewContextUnavailable, match="交易记录"):
         ReviewContextBuilder().build(**args)
+
+
+def test_review_calculation_service_runs_all_three_metrics_and_builds_report():
+    from backend.strategy_v2.application.review_calculation_service import ReviewCalculationService
+
+    context = ReviewContextBuilder().build(**_inputs())
+    result = ReviewCalculationService().calculate(
+        context, report_id="review-1", generated_at="2026-12-14T12:00:00+08:00",
+    )
+    report = result["report"]
+    assert report.run_id == context.run_id
+    assert report.snapshot_id == context.snapshot_id
+    assert len(report.metric_definitions) == 3
+    assert result["calculations"]["losses"]["trades"] == 0
+    assert result["calculations"]["missed_buys"]["episodes"] == 0
+    assert result["calculations"]["missed_sells"]["count"] == 0
