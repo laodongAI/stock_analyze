@@ -14,15 +14,16 @@ select = ["E", "W", "F", "B"]   # E501 受 line-length 约束；B 专项检查�
 
 [tool.ruff.lint.per-file-ignores]
 # B008 是 FastAPI 官方惯用法：Body(...)/Query(...) 作为参数默认值（2026-11-12 重构后路由层）
-"server/routers/*.py" = ["B008"]
+"backend/server/routers/*.py" = ["B008"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+pythonpath = ["backend", "."]
 
 [tool.mypy]
 python_version = "3.10"
 ignore_missing_imports = true
 # 渐进式采纳：先放开全量检查，只对新增关键模块收紧
 # static/ 已随旧前端退役删除（2026-11-12），保留排除项避免误伤历史路径
-exclude = ["data_cache", "results", "static", "frontend"]
+exclude = ["data_cache", "results", "static", "frontend", "backend/server/dist"]

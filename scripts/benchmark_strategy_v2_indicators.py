@@ -10,6 +10,13 @@ from datetime import datetime, timedelta, timezone
 import json
 import statistics
 import time
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+for import_root in (PROJECT_ROOT / "backend", PROJECT_ROOT):
+    if str(import_root) not in sys.path:
+        sys.path.insert(0, str(import_root))
 
 from backend.strategy_v2.indicators import Bar, IndicatorCache, IndicatorRequest, IndicatorService
 

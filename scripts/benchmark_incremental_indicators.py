@@ -11,7 +11,13 @@ from __future__ import annotations
 import argparse
 import json
 import statistics
+import sys
 import time
+from pathlib import Path
+
+BACKEND_ROOT = str(Path(__file__).resolve().parents[1] / "backend")
+if BACKEND_ROOT not in sys.path:
+    sys.path.insert(0, BACKEND_ROOT)
 
 import numpy as np
 import pandas as pd

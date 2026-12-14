@@ -2,7 +2,7 @@
 # 升级任何一项前先在本地跑通 tests/ 与一轮实盘只读验证。
 
 # Web 服务（2026-11-12 重构：Flask/waitress 已退役，FastAPI + uvicorn 单进程）
-# 严禁 workers>1：预警引擎/去重表是进程内单例（server/state.py），多 worker = 双引擎
+# 严禁 workers>1：预警引擎/去重表是进程内单例（backend/server/state.py），多 worker = 双引擎
 fastapi==0.135.3
 uvicorn==0.38.0
 

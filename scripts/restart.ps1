@@ -108,7 +108,12 @@ try {
     Stop-PortProcess -Port $BackendPort
     Stop-PortProcess -Port $FrontendPort
 
-    # Start backend.
+    # Start backend with backend/ as the Python source root.
+    $backendPythonRoot = Join-Path $ProjectRoot "backend"
+    $previousPythonPath = $env:PYTHONPATH
+    if ($previousPythonPath) { $env:PYTHONPATH = "$backendPythonRoot;$previousPythonPath" }
+    else { $env:PYTHONPATH = $backendPythonRoot }
+
     Write-Host ""
     Write-Host "Starting backend..." -ForegroundColor Cyan
 
@@ -131,6 +136,9 @@ try {
         -RedirectStandardError $backendErr `
         -WindowStyle Hidden `
         -PassThru
+
+    # Restore the caller environment; the child process already inherited PYTHONPATH.
+    $env:PYTHONPATH = $previousPythonPath
 
     if (-not (Wait-TcpPort -Port $BackendPort -TimeoutSeconds $WaitSeconds)) {
         throw "Backend did not start. Check logs/backend.err.log"

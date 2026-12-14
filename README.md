@@ -98,7 +98,7 @@
 
 - FastAPI 默认监听 `127.0.0.1:8000`。
 - Vite 开发服务器默认监听 `127.0.0.1:5173`，将 `/api` 请求代理到 FastAPI。
-- 生产构建输出到 `server/dist/`，由 FastAPI 根路径提供前端页面。
+- 生产构建输出到 `backend/server/dist/`，由 FastAPI 根路径提供前端页面。
 
 ## 运行环境
 
@@ -122,10 +122,10 @@
 | 目录/文件 | 作用 | 是否在这里安装环境 |
 |---|---|---|
 | 仓库根目录（例如 `E:\stock-analyze`） | 项目入口；存放 `main_fastapi.py`、`requirements.txt`、`pyproject.toml` | **Python 虚拟环境建在这里**，Python 依赖也在这里安装 |
-| `stock_analysis/` | Python 核心业务包：行情、指标、策略、回测、数据存储等 | 不单独创建虚拟环境，不在这里执行 pip 安装 |
-| `server/` | FastAPI 服务端：API 路由、鉴权、应用状态和后台服务 | 不单独创建虚拟环境；使用根目录的 Python 环境 |
+| `backend/stock_analysis/` | Python 核心业务包：行情、指标、策略、回测、数据存储等 | 不单独创建虚拟环境，不在这里执行 pip 安装 |
+| `backend/server/` | FastAPI 服务端：API 路由、鉴权、应用状态和后台服务 | 不单独创建虚拟环境；使用根目录的 Python 环境 |
 | `frontend/` | Vue 3 + TypeScript + Vite 前端工程 | **Node.js/npm 依赖安装在这里**，执行 `npm ci` |
-| `server/dist/` | 前端生产构建输出目录，由 FastAPI 托管 | 不手动安装依赖；由前端构建命令生成 |
+| `backend/server/dist/` | 前端生产构建输出目录，由 FastAPI 托管 | 不手动安装依赖；由前端构建命令生成 |
 
 ### 1. 安装基础软件
 
@@ -174,7 +174,7 @@ Test-Path .\main_fastapi.py
 
 ### 3. 在项目根目录创建 Python 虚拟环境
 
-**这一步不要进入 `frontend/`、`server/` 或 `stock_analysis/`。** 保持当前目录为仓库根目录，执行：
+**这一步不要进入 `frontend/`、`backend/server/` 或 `backend/stock_analysis/`。** 保持当前目录为仓库根目录，执行：
 
 ```powershell
 # 当前目录：stock_analyze 项目根目录
@@ -280,8 +280,8 @@ stock_analyze/                 # 仓库根目录；Python 环境和后端启动�
 ├─ main_fastapi.py             # 从根目录启动后端
 ├─ requirements.txt            # Python 依赖清单（根目录安装）
 ├─ pyproject.toml
-├─ stock_analysis/             # Python 核心业务代码，不单独安装环境
-├─ server/                     # FastAPI 服务端代码
+├─ backend/stock_analysis/             # Python 核心业务代码，不单独安装环境
+├─ backend/server/                     # FastAPI 服务端代码
 │  └─ dist/                    # 前端生产构建输出
 └─ frontend/                   # Vue 前端工程
    ├─ node_modules/            # npm ci 在此目录安装
@@ -305,7 +305,7 @@ npm run build:fast
 npm run preview
 ```
 
-`npm run build` 会将产物输出到项目根目录的 `server/dist/`，供 FastAPI 提供页面。该目录在仓库中已有构建产物；重新构建会清空并重新生成它。请确认目标工作区和发布流程允许后再执行，不要用构建结果覆盖需要保留的部署产物。
+`npm run build` 会将产物输出到项目根目录的 `backend/server/dist/`，供 FastAPI 提供页面。该目录在仓库中已有构建产物；重新构建会清空并重新生成它。请确认目标工作区和发布流程允许后再执行，不要用构建结果覆盖需要保留的部署产物。
 
 ## 使用说明
 
@@ -457,7 +457,7 @@ stock_analyze/
 ├─ main_fastapi.py               # Web 服务入口（推荐）
 ├─ pyproject.toml                # Python 项目与工具配置
 ├─ requirements.txt              # Python 依赖锁定
-├─ stock_analysis/               # 行情、指标、策略、回测、存储等核心逻辑
+├─ backend/stock_analysis/               # 行情、指标、策略、回测、存储等核心逻辑
 │  ├─ data.py                    # 行情数据源与抓取
 │  ├─ bonds.py                   # 可转债数据与档案
 │  ├─ store.py                   # SQLite 本地沉淀
@@ -465,7 +465,7 @@ stock_analyze/
 │  ├─ portfolio.py               # 多标的共享资金组合引擎
 │  ├─ oversold_rebound.py        # 超跌反弹策略
 │  └─ strategy_fusion.py         # 策略融合相关逻辑
-├─ server/                       # FastAPI 应用、鉴权、路由和服务生命周期
+├─ backend/server/                       # FastAPI 应用、鉴权、路由和服务生命周期
 │  ├─ app.py
 │  ├─ state.py
 │  ├─ routers/
@@ -498,7 +498,7 @@ stock_analyze/
 - 交易客户端自动化可能产生真实下单或持仓变更影响；请先使用模拟环境验证，确认每一步操作和风控限制。
 - 后台服务采用单实例设计。不要通过多个进程或多个 worker 重复启动同一套服务。
 - 停止服务请使用启动终端的正常中断流程；避免强制结束进程导致 SQLite WAL 或运行锁状态需要人工排查。
-- 升级前先检查 Git 工作区状态，并独立备份重要本地数据；不要删除 `data_cache/`、`results/` 或覆盖已有 `server/dist/`，除非已确认这些内容可以重建或已有备份。
+- 升级前先检查 Git 工作区状态，并独立备份重要本地数据；不要删除 `data_cache/`、`results/` 或覆盖已有 `backend/server/dist/`，除非已确认这些内容可以重建或已有备份。
 
 ## 许可证
 

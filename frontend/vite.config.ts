@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { fileURLToPath, URL } from "node:url";
 
-// 构建产物输出到 server/dist，FastAPI GET / 直接 serve（未构建时回退旧前端）
+// 构建产物输出到 backend/server/dist，FastAPI GET / 直接 serve（未构建时回退旧前端）
 export default defineConfig({
   plugins: [vue()],
   resolve: {
@@ -13,7 +13,7 @@ export default defineConfig({
     proxy: { "/api": { target: "http://127.0.0.1:8000", changeOrigin: true } },
   },
   build: {
-    outDir: "../server/dist", emptyOutDir: true, chunkSizeWarningLimit: 1500,
+    outDir: "../backend/server/dist", emptyOutDir: true, chunkSizeWarningLimit: 1500,
     // vendor 分包（性能优化）：echarts/element-plus 独立 chunk，业务代码改动
     // 不再使千KB级 vendor 失效——回访用户命中浏览器缓存
     rollupOptions: {

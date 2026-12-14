@@ -12,8 +12,11 @@ from pathlib import Path
 
 # 保证从项目根导入（pytest 任意工作目录都可用）
 ROOT = Path(__file__).resolve().parent.parent
+BACKEND_ROOT = ROOT / "backend"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
 
 import pytest  # noqa: E402  必须在 sys.path 注入之后导入（见模块 docstring）
 from stock_analysis import store  # noqa: E402  同上：切库动作依赖导入顺序，不能提前

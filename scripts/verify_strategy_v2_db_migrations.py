@@ -23,6 +23,7 @@ def _project_root() -> Path:
 
 def _repositories(database_path: str) -> dict[str, Any]:
     sys.path.insert(0, str(_project_root()))
+    sys.path.insert(0, str(_project_root() / "backend"))
     from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
     from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
     from backend.strategy_v2.infrastructure.backtest_job_repository import BacktestJobRepository

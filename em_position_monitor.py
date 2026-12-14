@@ -17,6 +17,7 @@ import sys
 import time
 
 sys.path.insert(0, ".")
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent / "backend"))
 
 import pyautogui
 

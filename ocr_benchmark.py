@@ -37,6 +37,7 @@ import sys
 import time
 
 sys.path.insert(0, ".")
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent / "backend"))
 
 import numpy as np
 from PIL import Image
