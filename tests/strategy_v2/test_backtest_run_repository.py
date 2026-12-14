@@ -58,3 +58,48 @@ def test_run_id_cannot_be_reused_or_transitioned_after_terminal_state(tmp_path):
     repository.transition("run-1", "failed", error_code="TEST", error_message="failed")
     with pytest.raises(BacktestRunConflict, match="非法状态迁移"):
         repository.transition("run-1", "running")
+
+
+def test_decision_evidence_is_snapshot_bound_hashed_and_append_only(tmp_path):
+    path = str(tmp_path / "runs-evidence.db")
+    repository = BacktestRunRepository(path)
+    repository.create_run(
+        run_id="run-evidence", snapshot_id="snapshot-1", suite_hash="suite-hash",
+        request={"symbol": "123001", "timeframe": "5m"},
+    )
+    repository.transition("run-evidence", "running")
+    payload = {
+        "feature_snapshot": {"macd_hist": 0.12, "__meta__": {"source_revision": "rev-1"}},
+        "decision": {"signal": "BUY", "reason_code": "BUY_RULE_MATCH"},
+    }
+    saved = repository.append_decision_evidence(
+        run_id="run-evidence", snapshot_id="snapshot-1", symbol="123001",
+        timeframe="5m", bar_timestamp="2026-04-01T10:00:00+00:00", payload=payload,
+    )
+    assert saved["payload_hash"]
+    listed = repository.list_decision_evidence("run-evidence")
+    assert len(listed) == 1
+    assert listed[0]["payload"] == payload
+    same = repository.append_decision_evidence(
+        run_id="run-evidence", snapshot_id="snapshot-1", symbol="123001",
+        timeframe="5m", bar_timestamp="2026-04-01T10:00:00+00:00", payload=payload,
+    )
+    assert same["evidence_id"] == saved["evidence_id"]
+    with pytest.raises(BacktestRunConflict, match="不可变证据"):
+        repository.append_decision_evidence(
+            run_id="run-evidence", snapshot_id="snapshot-1", symbol="123001",
+            timeframe="5m", bar_timestamp="2026-04-01T10:00:00+00:00",
+            payload={"decision": {"signal": "SELL"}},
+        )
+    with pytest.raises(Exception, match="snapshot"):
+        repository.append_decision_evidence(
+            run_id="run-evidence", snapshot_id="wrong-snapshot", symbol="123001",
+            timeframe="5m", bar_timestamp="2026-04-01T10:05:00+00:00", payload=payload,
+        )
+    with sqlite3.connect(path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute("DELETE FROM strategy_backtest_decision_evidence")
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute("UPDATE strategy_backtest_decision_evidence SET payload_json='{}'")
+    event_types = [item["event_type"] for item in repository.list_events("run-evidence")]
+    assert event_types == ["RUN_CREATED", "RUN_RUNNING", "DECISION_EVIDENCE_RECORDED"]
