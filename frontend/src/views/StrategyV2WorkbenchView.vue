@@ -75,6 +75,7 @@ const preflightLoading = ref(false);
 const preflightResult = ref<BacktestDataPreflight | null>(null);
 const backtestAccountName = ref("strategy-v2-backtest");
 const backtestStartingCash = ref(100000);
+const backtestIndexCode = ref("399006");
 const backtestWindowType = ref<"in_sample" | "out_of_sample">("in_sample");
 const backtestLoading = ref(false);
 const backtestRunResult = ref<BacktestRunStartResponse | null>(null);
@@ -457,6 +458,7 @@ async function startHistoricalBacktest(): Promise<void> {
       participation_rate: 0.05,
       slippage_bps: 5,
       fee_rate: 0.0005,
+      index_code: backtestIndexCode.value.trim() || undefined,
     } as const;
     const job = await enqueueStrategyBacktest({
       ...request,
@@ -845,6 +847,7 @@ watch(selectedSuiteId, () => {
             <div class="preflight-form backtest-run-form">
               <el-input v-model="backtestAccountName" placeholder="模拟账户名称" />
               <el-input-number v-model="backtestStartingCash" :min="1000" :step="10000" />
+              <el-input v-model="backtestIndexCode" placeholder="市场指数代码（默认 399006 创业板指）" clearable />
               <el-select v-model="backtestWindowType">
                 <el-option label="样本内研究" value="in_sample" />
                 <el-option label="样本外验证（必须晚于版本冻结时间）" value="out_of_sample" />
