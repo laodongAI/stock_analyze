@@ -124,3 +124,16 @@
 | 在线决策隔离集成测试 | 待开发 |
 
 GitHub Actions runner 当前未实际分配，不能将未执行测试标记为通过。
+
+
+## 7. V2 纯计算迁移进度（2026-12-14）
+
+### 7.1 亏损归因第一批端口
+
+- 新增 `backend/strategy_v2/application/review_calculators.py`。
+- 新增 `ReviewCodeData` 和 `LossReviewSettings` 输入契约：计算器接收只读 DataFrame 与已经计算好的信号数组，不导入 V1 的 `CodeData`、`StrategySet`、规则求值器或数据库。
+- `classify_losses` 的有序多原因算法、首要原因、持有期范围、离场类型回退、缺数据 fallback、汇总和明细结构已移植。
+- 新增 `tests/strategy_v2/test_review_calculators.py`：使用同一份 V1 合成行情帧和同一批 trades，V1 作为 oracle，要求 V2 输出完全相等；另有多原因与主因顺序测试。
+- 测试文件中的 V1 import 只作为 parity oracle；生产 V2 计算模块不得反向依赖 V1。
+
+状态：代码已提交；测试尚未运行。V2 当前尚未提供 review context builder 把正式回测 run 的决策帧/信号数组构造成该契约，因此这仍是算法端口，不是已经接入回测报告的完整功能。
