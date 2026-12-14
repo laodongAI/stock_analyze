@@ -122,3 +122,14 @@ This is a responsibility map, not permission to move whole files mechanically. L
 6. **P5 — Legacy retirement:** remove old packages and compatibility shims only after all import references are gone and the complete acceptance suite passes.
 
 A phase is not complete because files have moved. Completion requires tests and runtime evidence for the behavior affected by that phase.
+
+
+## 8. Divergent-file reconciliation (completed static comparison)
+
+The 11 differing root/backend Python pairs were compared line-by-line:
+
+- `store.py`, `data.py`, `cache.py`, `intraday_combo_job.py`, `log.py`, `singleton.py`, `source_guard.py`, `strength_scan.py` and `server/auth.py`: the only observed difference in each pair is the filesystem-root calculation adjusted for the extra `backend/` directory level. The backend copy is the correct path form for the new package location; runtime path assertions in `tests/test_backend_package_layout.py` cover the key data/log paths.
+- `server/app.py`: backend copy adjusts `BASE_DIR` and `DIST_DIR` to resolve the repository root and `backend/server/dist/` correctly.
+- `stock_analysis/ops.py`: this is a substantive divergence, not a path-only change. The backend copy includes additional supervisor/autostart coordination and related state/locking behavior; the root copy is materially older. The backend copy is canonical for continued work. Do not copy the root version over it.
+
+This comparison supports treating the backend copies as the current canonical runtime implementation, while retaining root packages only as temporary compatibility/source-history material until references are proven absent. It does not by itself prove that deleting root packages is safe: CLI scripts, developer tools, external launchers and imports outside the inspected package tree still need checking.
