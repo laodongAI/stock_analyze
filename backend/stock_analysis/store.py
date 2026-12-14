@@ -86,6 +86,7 @@ DB_PATH = os.path.join(CACHE_DIR, "store.db")
 _local = _v1_database._local
 _schema_migration_lock = _v1_database._schema_migration_lock
 _status_cache = None
+_status_cache_path: str | None = None
 # 模块日志器
 log = get_logger("store")
 
@@ -392,12 +393,16 @@ def list_selection_snapshots(start_date: str | None = None,
 
 
 def status() -> dict:
-    global _status_cache
+    global _status_cache, _status_cache_path
     now = time.time()
-    if _status_cache and now - _status_cache[0] < 30:
+    if (
+        _status_cache and _status_cache_path == DB_PATH
+        and now - _status_cache[0] < 30
+    ):
         return _status_cache[1]
     out = _get_store_status_repository().status()
     _status_cache = (now, out)
+    _status_cache_path = DB_PATH
     return out
 
 
