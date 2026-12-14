@@ -285,6 +285,8 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
             "source_record_total": source_records,
         },
         "v2_target_inventory": {
+            "strategy_definition_version_count": len(target_versions),
+            "by_kind": dict(sorted(target_kinds.items())),
             "legacy_repository_strategy_definition_version_count": len(target_versions),
             "legacy_repository_by_kind": dict(sorted(target_kinds.items())),
             "legacy_repository_inventory_truncated": len(target_versions) >= limit,
