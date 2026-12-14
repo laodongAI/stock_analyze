@@ -204,6 +204,17 @@ class SQLiteSuiteRepository:
             """, (max(1, min(limit, 500)),)).fetchall()
         return [dict(row) for row in rows]
 
+    def find_suite_by_name(self, name: str) -> dict[str, Any] | None:
+        """Exact-name lookup for migration recovery; unlike list_suites it is not capped."""
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT s.*, MAX(v.version) AS latest_version
+                FROM strategy_suites s LEFT JOIN strategy_suite_versions v ON v.suite_id=s.suite_id
+                WHERE s.name=?
+                GROUP BY s.suite_id ORDER BY s.updated_at DESC LIMIT 1
+            """, (name,)).fetchone()
+        return dict(row) if row is not None else None
+
     def save_risk_report(self, suite_id: str, version: int, report: Mapping[str, Any]) -> dict[str, Any]:
         suite = self.get_version(suite_id, version)
         report_payload = {**dict(report), "suite_id": suite_id, "suite_version": version,
