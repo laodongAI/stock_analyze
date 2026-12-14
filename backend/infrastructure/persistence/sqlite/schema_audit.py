@@ -166,7 +166,13 @@ def main(argv: list[str] | None = None) -> int:
         )
     rendered = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
     if args.output:
-        Path(args.output).write_text(rendered + "\\n", encoding="utf-8")
+        output_path = Path(args.output).expanduser().resolve()
+        database_paths = {
+            Path(value).expanduser().resolve() for value in args.databases
+        }
+        if output_path in database_paths:
+            parser.error("report output path must not overwrite an audited database")
+        output_path.write_text(rendered + "\\n", encoding="utf-8")
     else:
         sys.stdout.write(rendered + "\\n")
     return 0
