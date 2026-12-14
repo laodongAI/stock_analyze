@@ -62,13 +62,19 @@ def test_history_archive_preserves_primary_keys_payloads_and_strategy_trade_edge
     ("backtest-1","2026-12-01 16:00:00",5,"2026-11-01","2026-12-01",20,300,
      json.dumps({"experiments":[{"strategy_id":preset.strategy_id,"version":1}]}),
      "history provenance fixture"))
+    conn.execute("""INSERT INTO selection_snapshot(
+        snapshot_date,profile,capture_phase,captured_at,source_as_of,
+        macro_json,weights_json,rows_json
+    ) VALUES(?,?,?,?,?,?,?,?)""",
+    ("2026-12-02","legacy-profile-without-ref","post_close","2026-12-02 15:00:00",
+     "2026-12-02 15:00:00","{}","{}","[]"))
     conn.commit()
 
     first = import_v1_historical_records(target, manifest=manifest)
     assert first["table_counts"]["rs_event"] == 1
     assert first["table_counts"]["rs_trade"] == 1
     assert first["table_counts"]["rs_fill"] == 1
-    assert first["table_counts"]["selection_snapshot"] == 1
+    assert first["table_counts"]["selection_snapshot"] == 2
     assert first["table_counts"]["rs_backtest"] == 1
     assert first["linked_reference_count"] >= 5
     assert first["unbound_record_count"] >= 1
