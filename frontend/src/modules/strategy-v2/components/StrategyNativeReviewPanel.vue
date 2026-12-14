@@ -38,13 +38,25 @@ const decisionManifest = computed(() => Array.isArray(metadata.value.decision_ev
 const strategyBindings = computed(() => Object.entries(review.value?.strategy_version_refs || {})
   .map(([kind, binding]) => ({ kind, ...binding })));
 
-function openSymbolChart(value: unknown): void {
-  const code = String(value ?? "").trim().replace(/\.(SH|SZ|BJ)$/i, "");
-  if (!/^\d{6}$/.test(code)) {
-    ElMessage.warning("标的代码无效，无法打开行情图");
+function openSymbolChart(row: Record<string, any>): void {
+  const code = String(row.code ?? "").trim().replace(/\.(SH|SZ|BJ)$/i, "");
+  const runId = review.value?.run_id || "";
+  const startAt = String(row.entry_at || "");
+  const endAt = String(row.exit_at || "");
+  if (!/^\d{6}$/.test(code) || !runId || !startAt || !endAt
+      || !Number.isFinite(Date.parse(startAt)) || !Number.isFinite(Date.parse(endAt))
+      || Date.parse(startAt) >= Date.parse(endAt)) {
+    ElMessage.warning("该交易缺少有效的运行实例、标的或持仓时间，无法打开同运行 K 线回放");
     return;
   }
-  const href = router.resolve({ name: "detail", query: { code, period: "15" } }).href;
+  const href = router.resolve({
+    name: "detail",
+    query: {
+      code, source: "v2-backtest-replay", run_id: runId,
+      start_day: startAt.slice(0, 10), start_at: startAt, end_at: endAt,
+      period: "5",
+    },
+  }).href;
   window.open(href, "_blank", "noopener,noreferrer");
 }
 
@@ -129,7 +141,7 @@ watch(() => props.initialRunId, (value) => {
     <div class="review-toolbar">
       <div>
         <h3>V2 原生交易复盘</h3>
-        <p>按回测运行 ID 读取或生成持久化复盘；服务端重新核对成交账本、FIFO lot 和同一运行实例的行情证据。</p>
+        <p>按回测运行 ID 读取或生成持久化复盘；逐笔交易可打开同一 run/snapshot 的持久化 K 线回放，不回退到实时行情。</p>
       </div>
       <div class="review-run-actions">
         <el-input v-model="runId" clearable placeholder="输入回测运行 ID" />
@@ -179,7 +191,7 @@ watch(() => props.initialRunId, (value) => {
           <el-table :data="trades" size="small" stripe max-height="420">
             <el-table-column label="转债" width="130">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openSymbolChart(row.code)">{{ row.code }}</el-button>
+                <el-button link type="primary" @click="openSymbolChart(row)">{{ row.code }}</el-button>
               </template>
             </el-table-column>
             <el-table-column prop="entry_at" label="开仓时间" min-width="165" />
