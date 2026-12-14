@@ -133,3 +133,48 @@ No production trading execution, V1 retirement, risk-gate relaxation or destruct
 - Added test cases for nonnumeric ACCOUNT_OPENED and FILL_RECORDED event amounts.
 - Commits: `d7ebb1ffac5f2626eb004eded2de7310e255436c`, `25a813159fc06920c8d0bab17e436abbc466c900`, `e6c42c5a9a327cdc3c5e510c1f71fded16abb082`, `d606449512264e58b4f38f6d410bae913d4bbe53`.
 - Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. Full ledger replay, corruption suite and existing-account compatibility still require execution.
+
+
+## 2026-12-14 follow-up — durable EastMoney mapping, OCR sync and run-scoped FIFO parity
+
+- Added `external_broker_order_mappings` and `external_broker_fills` as separate append-only evidence tables in the V2 database. Both mapping and raw OCR fill rows reject UPDATE/DELETE.
+- Added a read-only V1 `em_deal` reader. It opens `store.db` in SQLite `mode=ro`, validates the existing OCR table contract, reads stable broker deal/order IDs and explicit fee evidence from the raw OCR payload when present, and never invokes V1 schema initialization or GUI automation.
+- Added APIs to register an exact broker `order_no` → V2 `order_id` mapping, list V2 orders for a specific run, import OCR deals from the V1 database, list imported broker evidence (including unassigned/blocked rows), and produce a same-run external reconciliation report.
+- Late mapping is supported without rewriting raw OCR evidence: the immutable mapping registry is joined at read time. A previously imported blocked deal can become accounting-eligible after its exact V2 order mapping is registered; replaying the same source deal remains idempotent. Conflicting source fields for the same broker deal identity are rejected.
+- The reconciliation API compares per-V2-order fill count/quantity/weighted price/fees and reconstructs both broker and paper FIFO lots. It refuses FIFO if same-symbol broker fills share a second-level timestamp because no trustworthy intra-second execution order is available. Missing fees remain a hard blocker. Broker evidence is never inserted into `paper_fills`.
+- Added a Trade Review tab for broker account identity, OCR sync, exact order mapping, evidence inbox, and field-level fill/FIFO differences.
+- Commits: `b78dda3ae46901666154e4bec169d53c906c771a`, `a164fa54aeab18debfddb1d342948c2b0adff2a6`, `b6e96072ea624d4daf5d9c47a68f9760a03c23c4`, `863ea35c4d334f51a2dd2378a3aa1f629e2a069b`, `a8710225287675a86a5fd6c8f99f7672e63ed943`, `d109381b1b0476b92f47122fc84e32be6243703f`, `f38a0a49a674936b6cd982e2c8e7c2618426e34e`, `47f5603dc8bc39fe3b3b5ff0d9f65d9265732eae`, `2337e4e1ae83d8c4e162b71f1a323a25fb1e384e`, `55720606b21a33ac65d369aaa8cf5ae2626475be`.
+- Tests added for mapping immutability, raw evidence idempotency, late binding, multi-process schema initialization, V1 read-only OCR import, API mapping/sync/reconciliation, and missing-fee blocking. Key test commits: `435b4cd99e45`, `3e2fc9f40d81`, `b6e96072ea62`, `dfbf997c2696`, `4dd284ec87dd`, `6f0ffa75ba86`, `7ea20ee87aaf`, `7efc81392140`.
+- Limitations: the existing `em_deal` table does not guarantee fee data. Rows without explicit verified fees stay blocked until a fee source is added; no estimated or default fee is substituted. The new API and frontend are source-committed but not yet runtime-tested against the user's live `store.db` or broker account.
+
+## 2026-12-14 follow-up — M-03 terminal audit, multi-partial FIFO and cross-process replay
+
+- `reconcile_account` now verifies cancellation/expiry event payloads against the persisted order: order ID, symbol, side, terminal state, remaining quantity, event quantity, zero ledger amount and finite non-negative released cash (SELL must release zero cash). Orphan terminal events are reported.
+- Added cancellation and expiry payload corruption tests, plus a successful idempotency replay from two independent Python processes after the first process commits a fill.
+- Added a FIFO regression with two partial entry fills and two partial exit fills; it asserts the exact three entry-fill/exit-fill lot allocations and final ledger reconciliation.
+- Commits: `1aa9a46f093c`, `400f43c021a4`, `a8dc1ce2f692`, `302925fbda65`.
+- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**.
+
+## 2026-12-14 follow-up — frontend workbench separation
+
+- Extracted the manual simulation account/order/fill workflow into `ManualPaperTradingPanel.vue` and the automatic strategy order/event evidence area into `PaperOrderLedgerPanel.vue`.
+- Manual account/order/fill endpoints now load only when the manual workspace is selected and refresh on its own 10-second cadence. Automatic strategy polling no longer requests manual-account endpoints; manual actions refresh only manual data.
+- Trade Review now embeds the broker reconciliation workspace; automatic strategy orders and manual simulation orders remain distinct.
+- Commits: `dd3c2ceba61e`, `cdbeee1dc0aa`, `8e15819fbbd7`, `02c26abfe74e`, `c513e19687f1`, `31d283a9d1f7`.
+- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**; Vue typecheck, production build and browser operation are still pending.
+
+## 2026-12-14 follow-up — M-01 indicator contracts and M-06 real-copy migration verifier
+
+- `Bar` now rejects naive timestamps, non-finite/bool OHLCV values, non-positive OHLC, impossible high/low ranges and negative volume at construction.
+- `IndicatorRequest` now freezes the bars tuple and volume provenance mapping, requires timezone-aware `as_of`, strict timestamp order/no duplicates, no future bars, a single optional unclosed final tail, and complete volume provenance metadata when supplied. The `daily` timeframe alias remains supported.
+- Added a fixed 35-Bar MACD/KDJ/RSI/ATR/volume/MA/EMA golden vector with explicit expected values.
+- Added `scripts/verify_strategy_v2_db_migrations.py`: uses SQLite Backup API to copy the real V2 DB, runs all V2 repository initializers concurrently against the copy, repeats initialization serially, and verifies integrity, foreign keys, original-table row counts and schema fingerprint stability. The source DB is never passed to a repository constructor. Added a PowerShell runbook.
+- Added six-worker, repeat-init and row-preservation coverage for the new external broker evidence schema.
+- Commits: `72b75721fb65`, `5586136194bf`, `53a539b86044`, `0195d606d762`, `c14b95b6118e`, `cbdc434de16b`, `41aa20aceac3`, `3e2fc9f40d81`.
+- Status remains **SOURCE_COMMITTED / TEST_NOT_RUN**. The real `data_cache/strategy_v2.db` backup-copy verifier has not been run because the database is available only in the user's local Windows workspace.
+
+## Latest CI environment evidence
+
+Run #3329: https://github.com/laodongAI/stock_analyze/actions/runs/49264832361
+
+Both backend and frontend jobs completed as failures before executing any step: `runner_id=0`, empty runner name, `steps=0`. This remains a runner provisioning failure, not a pytest, typecheck or build result.
