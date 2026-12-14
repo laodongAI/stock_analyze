@@ -1,0 +1,47 @@
+from __future__ import annotations
+
+from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
+    ExternalBrokerEvidenceRepository,
+)
+from backend.strategy_v2.infrastructure.v1_migration_repository import (
+    HistoricalArchiveRepository,
+    MigrationManifest,
+    ResearchDefinitionRepository,
+)
+
+
+def _assert_initialized(repository):
+    connection = repository._connect()
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+        ).fetchone()[0] > 0
+    finally:
+        connection.close()
+
+
+def test_external_broker_repository_retains_memory_schema():
+    repository = ExternalBrokerEvidenceRepository(":memory:")
+    _assert_initialized(repository)
+
+
+def test_migration_evidence_repositories_retain_memory_schema_and_uow_writes():
+    manifest = MigrationManifest(":memory:")
+    _assert_initialized(manifest)
+    manifest.put(
+        "fusion", "legacy-a", 1, "source-digest",
+        {"suite_id": "suite-a"}, "verified", {"parity": "equal"},
+    )
+    assert manifest.get("fusion", "legacy-a", 1)["status"] == "verified"
+
+    archive = HistoricalArchiveRepository(":memory:")
+    _assert_initialized(archive)
+    archive.put_record("legacy_table", "row-1", {"value": 7}, "digest-1")
+    archive.put_link(
+        "legacy_table", "row-1", "strategy", "legacy-a", 1,
+        {"suite_id": "suite-a"}, "mapped",
+    )
+    archive.put_edge("legacy_table", "row-1", "suite", "suite-a", "migrated_to")
+
+    research = ResearchDefinitionRepository(":memory:")
+    _assert_initialized(research)
