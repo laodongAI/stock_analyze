@@ -218,3 +218,42 @@ Stop blind retries and do not change workflow YAML to disguise the infrastructur
 - A monitor-pool snapshot is not a multi-bond execution engine.
 - Review-metric parity is not strategy-decision or return parity.
 - Source/test existence is not test execution; mocked tests are not real-market acceptance.
+
+## Follow-up execution — M-03 / M-06 / M-01 / M-07 (2026-12-14)
+
+### M-03 — V1 reordered lifecycle and transaction rollback coverage
+
+- Added deterministic regression tests for: fill after cancellation (must reject without ledger mutation); partial SELL fill followed by cancellation (preserve the completed fill, remaining position and realized PnL); partial SELL fill followed by expiry (preserve the fill and reconcile the ledger); expiry processing after a fully filled order (must not replace the filled terminal state); and an injected failure while appending the `FILL_APPLIED` event (the fill row, position, order, account cash/PnL and event must all roll back together).
+- Test commit: `d3c7ea9839e76e8c689c5cb22583987617424b75`.
+- These are SQLite transaction-boundary and event-order regression definitions. They do not simulate an OS process kill or multi-process contention, and have not run. M-03 remains PARTIAL / TEST_DEFINED_NOT_RUN.
+
+### M-06 — fusion_live historical schema migration
+
+- Source-confirmed: `fusion_live.ensure_schema` previously ran `executescript(SCHEMA)` and then performed several ALTER/backfill/index operations without one encompassing explicit transaction. The version-scoped open-position index upgrade used DROP then CREATE; a failure between those operations could leave the old index absent.
+- Changed initialization to start `BEGIN IMMEDIATE` inside the executescript itself (because Python sqlite3 executescript commits any transaction already open before running the script), then perform schema creation, introspection, ALTERs, backfill and index replacement in that same transaction. Any exception rolls the migration back. BEGIN IMMEDIATE also serializes concurrent startup migrations.
+- Added tests for upgrading the legacy index, repeat initialization, and forced failure of index recreation proving the previous index survives rollback.
+- Commits: implementation `c94963ac2bd21a22de74e5430eaae2946de08ff0`; newline correction `ac8c4770465a2e7ecd186ab9e548cde2728d52b9`; tests `e771ff275d7983011c0ab71bd3cf0c33c7c3f18b`.
+- The migration remains introspection-driven; no dedicated schema-version ledger is currently present in this module. Do not infer that every deployed historical database shape has been exercised. Tests are defined, not run. M-06 remains PARTIAL / TEST_DEFINED_NOT_RUN.
+
+### M-01 — point-in-time context failure taxonomy
+
+- Added typed builder errors for unavailable/stale historical market inputs and point-in-time contract violations.
+- The builder now treats only a genuinely absent legacy `market_tick` or `bond_profile_history` table as an optional-source fallback. Other SQLite OperationalErrors (including schema mismatch, lock and I/O errors) propagate to the service instead of being silently treated as missing tables.
+- The run service persists distinct codes: `V1_CONTEXT_DATABASE_ERROR`, `V1_CONTEXT_ENVIRONMENT_ERROR`, `V1_CONTEXT_MARKET_DATA_ERROR`, `V1_CONTEXT_CONTRACT_ERROR`, and `V1_CONTEXT_UNEXPECTED_ERROR`. Raw SQLite/OS exception strings are not persisted; bounded domain messages are retained for market-data/contract failures. All categories remain failed/closed and do not continue to the runner.
+- Tests cover each category, sensitive path/message redaction, absent historical mapping, malformed existing market_tick schema and naive timestamps.
+- Commits: builder taxonomy `288b9ca9691d367dfa9746627c7906f5f918cda5`; service taxonomy `b97608ce5deaac905ed9146154c8efac450c2fe8`; service tests `1f8363259a4e73aec4410332300382daf4feac70`; builder timestamp classification `15ee69e845f3783f47c80d1003ed82c7a88b21f2`; builder tests `104aa65421cad0c77857c0cb4d8e2265018d4d70`.
+- Existing synthetic service tests still do not prove a successful run against the actual V1 market database. M-01 remains PARTIAL / TEST_DEFINED_NOT_RUN.
+
+### M-07 — strict parity evidence validation and scope boundary
+
+- The parity frame adapter previously sorted and silently dropped duplicate Bar timestamps. It now rejects duplicate timestamps rather than choosing one potentially conflicting row. It also rejects record/payload symbol, timestamp or timeframe disagreement, non-finite OHLCV and invalid OHLC ranges.
+- Added regression definitions for duplicate timestamps, symbol identity mismatch and non-finite OHLCV.
+- Commits: implementation `7f5f69e4fc246977c6701e80d2febdcb7074a8b7`; tests `190d04ea48c6aa94a1546d88e1dd7836179cba27`.
+- The current `ReviewParityRunner` compares V1 review calculators with V2 migrated review calculators using the same V1 replay trades/events and persisted V2 market frames. Its own report explicitly labels this metric migration parity, not V2-native decision/return parity. The separate V2-native ReviewReport carries FIFO lots and MFE/MAE only when complete run-scoped bars exist. These are distinct acceptance dimensions and must not be conflated.
+- Current parity service tests use a fake runner for service wiring; the direct calculator parity tests and native review tests use synthetic fixtures. Real persisted run parity and real market-data MFE/MAE remain unproven. M-07 remains PARTIAL / TEST_DEFINED_NOT_RUN.
+
+### CI evidence after this follow-up
+
+- Main head: `190d04ea48c6aa94a1546d88e1dd7836179cba27`.
+- Actions run #2973 ([run](https://github.com/laodongAI/stock_analyze/actions/runs/49219394226)) failed before runner allocation. Both backend and frontend jobs have `runner_id=0`, empty `runner_name`, and `steps=[]`. No pytest, typecheck or build command ran. This is runner provisioning failure, not a test result.
+- No test in this follow-up is marked passed or accepted. M-14 remains BLOCKED.
