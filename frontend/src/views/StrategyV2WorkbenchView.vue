@@ -447,33 +447,21 @@ async function startHistoricalBacktest(): Promise<void> {
       slippage_bps: 5,
       fee_rate: 0.0005,
     } as const;
-    if (suiteSnapshot.value) {
-      const job = await enqueueStrategyBacktest({
-        ...request,
-        snapshot_id: suiteSnapshot.value.snapshot_id,
-        idempotency_key: crypto.randomUUID(),
-      });
-      backtestJob.value = job;
-      backtestLookupRunId.value = job.run_id;
-      ElMessage.info("回测任务已持久化入队；Worker 将异步执行，可刷新页面后通过运行 ID 恢复");
-      void pollBacktestJob(job.job_id);
-    } else {
-      const result = await startStrategyBacktest({
-        ...request,
-        suite_id: selectedSuiteId.value,
-        suite_version: selectedSuite!.latest_version,
-      });
-      backtestRunResult.value = result;
-      backtestLookupRunId.value = result.run.run_id;
-      try {
-        backtestRunEvents.value = await fetchStrategyBacktestRunEvents(result.run.run_id);
-      } catch {
-        backtestRunEvents.value = [];
-      }
-      if (result.status === "passed") ElMessage.success("研究回测完成，服务端报告已保存");
-      else if (result.status === "blocked") ElMessage.warning("研究回测已被数据或风险门禁阻断");
-      else ElMessage.error("研究回测失败，运行记录已保存");
-    }
+    const job = await enqueueStrategyBacktest({
+      ...request,
+      ...(suiteSnapshot.value
+        ? { snapshot_id: suiteSnapshot.value.snapshot_id }
+        : { suite_id: selectedSuiteId.value, suite_version: selectedSuite!.latest_version }),
+      idempotency_key: crypto.randomUUID(),
+    });
+    backtestJob.value = job;
+    backtestLookupRunId.value = job.run_id;
+    ElMessage.info(
+      suiteSnapshot.value
+        ? "已审批快照回测已持久化入队；Worker 将异步执行"
+        : "研究回测已冻结为不可变研究快照并持久化入队；Worker 将异步执行",
+    );
+    void pollBacktestJob(job.job_id);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "历史回测提交失败");
   } finally {
