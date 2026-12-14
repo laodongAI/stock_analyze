@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from infrastructure.persistence.sqlite import connect_sqlite, execute_schema_transaction
+from infrastructure.persistence.sqlite import (
+    connect_sqlite,
+    execute_schema_transaction,
+    strategy_v2_database_path,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -115,6 +119,18 @@ def test_backend_uses_one_sqlite_connection_factory():
             ):
                 offenders.append(f"{source.name}:{node.lineno}")
     assert offenders == []
+
+
+def test_strategy_v2_path_policy_preserves_existing_selection_semantics(
+    monkeypatch, tmp_path
+):
+    monkeypatch.delenv("STRATEGY_V2_DB_PATH", raising=False)
+    assert strategy_v2_database_path() == "data_cache/strategy_v2.db"
+
+    monkeypatch.setenv("STRATEGY_V2_DB_PATH", "custom/location.db")
+    assert strategy_v2_database_path() == "custom/location.db"
+    assert strategy_v2_database_path(tmp_path / "explicit.db") == str(tmp_path / "explicit.db")
+    assert strategy_v2_database_path(":memory:") == ":memory:"
 
 
 def test_legacy_schema_helper_is_a_canonical_module_alias():
