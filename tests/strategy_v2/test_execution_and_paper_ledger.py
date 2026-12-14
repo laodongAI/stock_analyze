@@ -750,6 +750,8 @@ def test_reconciliation_detects_missing_immutable_fill_event(tmp_path):
 @pytest.mark.parametrize("corruption,expected_code", [
     ("invalid_json", "LEDGER_EVENT_PAYLOAD_INVALID"),
     ("opening_amount", "ACCOUNT_OPEN_EVENT_PAYLOAD_MISMATCH"),
+    ("opening_amount_text", "ACCOUNT_OPEN_EVENT_PAYLOAD_MISMATCH"),
+    ("fill_amount_text", "FILL_EVENT_PAYLOAD_MISMATCH"),
     ("fill_payload", "FILL_EVENT_PAYLOAD_MISMATCH"),
     ("order_payload", "ORDER_SUBMITTED_EVENT_PAYLOAD_MISMATCH"),
 ])
@@ -777,6 +779,14 @@ def test_reconciliation_detects_ledger_event_payload_corruption(
         elif corruption == "opening_amount":
             db.execute(
                 "UPDATE paper_ledger_events SET amount=9999 WHERE event_type='ACCOUNT_OPENED'"
+            )
+        elif corruption == "opening_amount_text":
+            db.execute(
+                "UPDATE paper_ledger_events SET amount='corrupt' WHERE event_type='ACCOUNT_OPENED'"
+            )
+        elif corruption == "fill_amount_text":
+            db.execute(
+                "UPDATE paper_ledger_events SET amount='corrupt' WHERE event_type='FILL_RECORDED'"
             )
         elif corruption == "fill_payload":
             db.execute(
