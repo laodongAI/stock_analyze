@@ -215,3 +215,76 @@ when a Unit-of-Work scope raises.
 `69ed7c4d68f9411940c52d40b8bdb8b6711677bc` is pending. This static audit does
 not substitute for running the tests or capturing schema fingerprints from
 safe copies of both configured databases.
+
+
+## 10. P2-3 repository/cache split: current static audit and first extraction
+
+### Legacy V1 store ownership
+
+Static inspection of `stock_analysis.store` confirms it currently combines four distinct responsibilities:
+
+1. SQLite connection/schema lifecycle for `data_cache/store.db`.
+2. L1 TTL/single-flight cache plus Redis L2 fallback.
+3. Market persistence: universe, bond profiles/history/events, daily/minute bars, snapshots, ticks and sync state.
+4. Selection/backtest-pool/legacy fusion-strategy query and persistence operations.
+
+The core V1 schema created by its `_conn()` currently includes:
+`universe`, `bond_profile`, `bond_profile_history`,
+`bond_profile_event_history`, `universe_snapshot`,
+`backtest_universe_pool`, `backtest_universe_pool_snapshot`,
+`daily_bar`, `minute_bar`, `fetch_log`, `snapshot`,
+`selection_snapshot`, `market_tick`, `sync_state`, and
+`fusion_strategy_version`. Additive migrations currently cover market-tick
+status/phase/bid/ask fields, minute-bar volume provenance fields, and dynamic
+backtest-pool snapshot filter/metrics JSON.
+
+### V2 repository transaction ownership
+
+The current Strategy V2 repository set owns 29 tables across strategy assets,
+suite/risk/approval/snapshot, backtest job/run/event/evidence/report, paper
+account/order/fill/ledger, review/parity, monitor-pool and external-broker
+evidence. All repositories resolve the same configured V2 database path through
+`strategy_v2_database_path`, but each repository still owns its connection
+lifecycle and local write transaction.
+
+The inspected write boundaries use `BEGIN IMMEDIATE` for paper account
+order/fill/ledger invariants, backtest run state/event writes, suite version and
+approval writes, strategy version writes, job claim/state transitions, review
+reports, parity assessments, monitor-pool snapshots/transitions, and external
+broker evidence. These boundaries are intentionally retained. No evidence from
+this static review justifies combining separate repository operations into one
+larger transaction.
+
+### First P2-3 source extraction
+
+The process-local TTL/single-flight implementation has moved to
+`infrastructure/cache/local_ttl.py`. It continues to use the existing Redis
+adapter as L2 and preserves the L1 key/value timestamp structure, lock behavior,
+single-flight gate, wait timeout, force-refresh semantics and TTL write-through.
+`stock_analysis.store` now exposes compatibility aliases to the exact same
+functions and state objects; it no longer contains a second TTL implementation.
+
+### Remaining P2-3 work and explicit risks
+
+- Move the V1 connection/schema owner out of `stock_analysis.store` while
+  preserving thread-local lifetime, WAL mode, tuple row behavior, timeout,
+  busy timeout, path derivation and test injection seams.
+- Split market, selection, universe-pool and legacy-fusion operations into
+  named Repository implementations; keep `store.py` as a temporary facade.
+- Decide which V1 and V2 repository methods need injected UoW connections only
+  after concrete same-file multi-repository use cases are identified.
+- The V1 base DDL still uses `executescript` under a process-local lock, then
+  runs additive ALTER checks in a separate `BEGIN IMMEDIATE` transaction.
+  Because `executescript` has implicit-commit behavior, base DDL is restart-
+  idempotent but not one atomic schema transaction. Do not convert it blindly:
+  capture schema fingerprints and add concurrent-initialization plus injected-
+  DDL-failure tests first.
+- The Strategy V2 repositories have shared atomic schema helpers for most
+  modules, but the paper-account custom migration and strategy-repository
+  initialization need focused parity checks before standardization.
+- No live database schema fingerprint or row-count evidence has been captured
+  in this turn. The two configured DB files must remain separate.
+
+**Verification status:** source and offline regression tests are committed;
+GitHub Actions still terminates both jobs with `runner_id=0` and zero steps.
+No pytest, Ruff, Windows startup or live/copy database migration pass is claimed.
