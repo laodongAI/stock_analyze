@@ -137,6 +137,12 @@ def derive_v1_forming_15m_kdj(
     validity = {key: value is not None and (
         not isinstance(value, float) or math.isfinite(value)
     ) for key, value in result.items()}
+    feature_timeframes = {key: ("15m" if key.startswith("c15_") else "5m") for key in result}
+    feature_stamps = {
+        key: (current_completed.timestamp if key.startswith("c15_") else latest.timestamp)
+        .astimezone(timezone.utc).isoformat()
+        for key in result
+    }
     return {
         **result,
         "__meta__": {
@@ -156,5 +162,12 @@ def derive_v1_forming_15m_kdj(
             "forming_15m": not at_node,
             "forming_15m_bucket_end": current_bucket_end.astimezone(timezone.utc).isoformat(),
             "completed_15m_bar_timestamp": current_completed.timestamp.astimezone(timezone.utc).isoformat(),
+            "asset_type": "bond",
+            "feature_provenance": {
+                key: {"asset_type": "bond", "timeframe": feature_timeframes[key],
+                      "bar_timestamp": feature_stamps[key], "source": source,
+                      "source_revision": source_revision, "price_basis": price_basis}
+                for key in result
+            },
         },
     }
