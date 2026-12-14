@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 import json
 import sqlite3
 
+import pytest
+
 from backend.strategy_v2.infrastructure.v1_strategy_feature_provider import V1StrategyFeatureProvider
 
 
