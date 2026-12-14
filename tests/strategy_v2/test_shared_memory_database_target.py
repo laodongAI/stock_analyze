@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from infrastructure.persistence.sqlite import SQLiteDatabaseTarget, SQLiteUnitOfWork
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
 from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestRunRepository
