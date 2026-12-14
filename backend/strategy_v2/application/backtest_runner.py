@@ -347,6 +347,7 @@ class BacktestRunner:
                         "reasons": dict(outcome.decision.evidence.get("reasons", {})),
                         "semantics": "v2_expression_truth",
                         "schema_version": 1,
+                        "position_quantity_before_decision": position_quantity,
                     },
                     "strategy_bindings": {
                         kind: dict(binding)
