@@ -5,7 +5,6 @@
   - 分钟线：交易时段实时抓取并逐日沉淀（数据源只给约4~5天，靠本地累积深度）；
   - 非交易时段分钟线也直接读本地，不再重复抓历史。
 """
-import json
 import os
 import sqlite3
 import threading
