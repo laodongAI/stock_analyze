@@ -181,10 +181,35 @@ class V2NativeReviewContextBuilder:
         run_timeframe = next(iter(decision_timeframes))
         if trade_reconstruction.get("timeframe") != run_timeframe:
             raise NativeReviewUnavailable("交易回合 timeframe 与决策证据不一致")
-        trades = tuple(dict(item) for item in trade_reconstruction.get("closed_trade_lots", ()))
+        raw_trades = trade_reconstruction.get("closed_trade_lots", ())
+        if not isinstance(raw_trades, (list, tuple)) or any(
+            not isinstance(item, Mapping) for item in raw_trades
+        ):
+            raise NativeReviewUnavailable("已平仓交易回合必须是对象列表")
+        trades = tuple(dict(item) for item in raw_trades)
         for trade in trades:
             if trade.get("run_id") != run_id or trade.get("snapshot_id") != snapshot_id:
                 raise NativeReviewUnavailable("交易回合跨越 run/snapshot")
+            if trade.get("timeframe") != run_timeframe:
+                raise NativeReviewUnavailable("已平仓交易回合 timeframe 与决策证据不一致")
+            coverage = trade.get("excursion_coverage")
+            if coverage not in {"complete_over_run_market_bars", "unavailable"}:
+                raise NativeReviewUnavailable("交易回合 MFE/MAE 覆盖状态无效")
+            for metric_name in ("max_favorable_excursion_pct", "max_adverse_excursion_pct"):
+                metric_value = trade.get(metric_name)
+                if metric_value is not None and (
+                    not isinstance(metric_value, (int, float))
+                    or isinstance(metric_value, bool)
+                    or not math.isfinite(float(metric_value))
+                ):
+                    raise NativeReviewUnavailable(f"交易回合 {metric_name} 不是有限数值")
+            excursion_count = trade.get("excursion_bar_count")
+            if excursion_count is not None and (
+                not isinstance(excursion_count, int)
+                or isinstance(excursion_count, bool)
+                or excursion_count < 0
+            ):
+                raise NativeReviewUnavailable("交易回合 excursion_bar_count 无效")
         open_lots = tuple(dict(item) for item in trade_reconstruction.get("open_lots", ()))
         for lot in open_lots:
             if lot.get("run_id") != run_id or lot.get("snapshot_id") != snapshot_id:
