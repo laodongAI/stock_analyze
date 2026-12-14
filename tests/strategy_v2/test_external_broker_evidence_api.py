@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import sqlite3
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -150,3 +151,41 @@ def test_external_reconciliation_fails_closed_for_blocked_evidence(monkeypatch, 
     assert result["status"] == "blocked"
     assert result["blocked_count"] == 1
     assert "UNMAPPED_V2_ORDER" in result["blockers"][0]["blockers"]
+
+
+def test_ocr_sync_endpoint_reads_v1_deal_table_and_persists_mapped_fill(monkeypatch, tmp_path):
+    v1_database = str(tmp_path / "v1-store.db")
+    with sqlite3.connect(v1_database) as db:
+        db.execute("""
+            CREATE TABLE em_deal(
+                id INTEGER PRIMARY KEY, trade_date TEXT, ts TEXT, code TEXT, name TEXT,
+                side TEXT, price REAL, num INTEGER, amount REAL, deal_no TEXT,
+                order_no TEXT, market TEXT, shareholder TEXT, raw TEXT
+            )
+        """)
+        db.execute(
+            """INSERT INTO em_deal
+               (trade_date,ts,code,name,side,price,num,amount,deal_no,order_no,market,shareholder,raw)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            ("2026-12-14", "09:31:00", "123255", "CB", "买入", 118.25, 10,
+             1182.5, "D-001", "EM-O-1", "SH", "A", '{"fee":0.12}'),
+        )
+    evidence = ExternalBrokerEvidenceRepository(str(tmp_path / "external-sync.db"))
+    evidence.create_order_mapping({
+        "source": "eastmoney", "external_account_id": "broker-1",
+        "external_order_id": "EM-O-1", "v2_account_id": "paper-1",
+        "v2_order_id": "paper-order-1", "run_id": "run-1",
+        "snapshot_id": "snapshot-1", "timeframe": "5m",
+        "strategy_version": "buy-v1",
+    })
+    monkeypatch.setenv("V1_MARKET_DB_PATH", v1_database)
+    monkeypatch.setattr(router, "_external_broker_evidence", lambda: evidence)
+    result = router.sync_external_broker_deals_from_ocr({
+        "external_account_id": "broker-1", "timezone": "Asia/Shanghai", "limit": 100,
+    })
+    assert result["ocr_rows"] == 1
+    assert result["normalization"]["accounting_eligible_count"] == 1
+    assert result["persistence"] == {"inserted": 1, "replayed": 0}
+    stored = evidence.list_fills(run_id="run-1", source="eastmoney")
+    assert stored[0]["external_deal_id"] == "D-001"
+    assert stored[0]["v2_order_id"] == "paper-order-1"
