@@ -593,6 +593,10 @@ class SQLitePaperAccountRepository:
                 differences.append(f"FILL_EVENT_PAYLOAD_MISMATCH:{fill_id}")
         for fill_id in set(fill_events_by_id) - set(fill_rows_by_id):
             differences.append(f"ORPHAN_FILL_EVENT:{fill_id}")
+        order_ids = {row["order_id"] for row in all_orders}
+        for event in event_rows:
+            if event["event_type"] in {"ORDER_CANCELLED", "ORDER_EXPIRED"} and event["reference_id"] not in order_ids:
+                differences.append(f"ORPHAN_TERMINAL_EVENT:{event['event_id']}")
         for order in all_orders:
             order_id = order["order_id"]
             submitted = [
@@ -619,6 +623,25 @@ class SQLitePaperAccountRepository:
                 expected_count = 1 if order["status"] == status else 0
                 if len(terminal) != expected_count:
                     differences.append(f"{event_type}_EVENT_COUNT_MISMATCH:{order_id}")
+                elif expected_count == 1:
+                    terminal_event = terminal[0]
+                    payload = terminal_event["payload"]
+                    released_cash = payload.get("released_cash")
+                    if (
+                        payload.get("order_id") != order_id
+                        or payload.get("symbol") != order["symbol"]
+                        or payload.get("side") != order["side"]
+                        or payload.get("terminal_status") != status
+                        or payload.get("remaining_quantity") != order["remaining_quantity"]
+                        or terminal_event["quantity"] != order["remaining_quantity"]
+                        or not numeric_matches(terminal_event["amount"], 0.0)
+                        or isinstance(released_cash, bool)
+                        or not isinstance(released_cash, (int, float))
+                        or not math.isfinite(float(released_cash))
+                        or released_cash < 0
+                        or (order["side"] == "SELL" and released_cash != 0)
+                    ):
+                        differences.append(f"{event_type}_EVENT_PAYLOAD_MISMATCH:{order_id}")
             processed = [
                 row for row in event_rows
                 if row["event_type"] == "ORDER_BAR_PROCESSED" and row["reference_id"] == order_id
