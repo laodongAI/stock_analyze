@@ -17,12 +17,12 @@ from datetime import date, datetime, time as dtime, timedelta
 
 import pandas as pd
 
-from infrastructure.persistence.sqlite import v1_database as _v1_database
-
-
 from infrastructure.cache import local_ttl as _local_ttl
+from infrastructure.persistence.sqlite import v1_database as _v1_database
+from .log import get_logger
+from .performance import timed
 
-# Preserve legacy module attributes while the cache implementation lives in Infrastructure.
+# Preserve legacy module attributes while the implementations live in Infrastructure.
 _cache = _local_ttl._cache
 GATE_TIMEOUT = _local_ttl.GATE_TIMEOUT
 _inflight = _local_ttl._inflight
@@ -32,8 +32,6 @@ ttl = _local_ttl.ttl
 ttl_age = _local_ttl.ttl_age
 ttl_get = _local_ttl.ttl_get
 ttl_put = _local_ttl.ttl_put
-from .log import get_logger
-from .performance import timed
 
 CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data_cache")
 DB_PATH = os.path.join(CACHE_DIR, "store.db")
