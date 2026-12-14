@@ -390,7 +390,7 @@ _snapshot_repository: SQLiteV1SnapshotRepository | None = None
 def _get_snapshot_repository() -> SQLiteV1SnapshotRepository:
     global _snapshot_repository
     if _snapshot_repository is None:
-        _snapshot_repository = SQLiteV1SnapshotRepository(lambda: _conn())
+        _snapshot_repository = SQLiteV1SnapshotRepository(lambda: _conn(), logger=log)
     return _snapshot_repository
 
 
@@ -489,7 +489,7 @@ _fusion_strategy_repository: SQLiteV1FusionStrategyRepository | None = None
 def _get_fusion_strategy_repository() -> SQLiteV1FusionStrategyRepository:
     global _fusion_strategy_repository
     if _fusion_strategy_repository is None:
-        _fusion_strategy_repository = SQLiteV1FusionStrategyRepository(lambda: _conn())
+        _fusion_strategy_repository = SQLiteV1FusionStrategyRepository(lambda: _conn(), logger=log)
     return _fusion_strategy_repository
 
 
