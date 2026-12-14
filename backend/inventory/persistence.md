@@ -95,3 +95,8 @@ The V2 repositories use a mix of `executescript` and `execute_schema_transaction
 - Verify that all old and new repository adapters address the same intended DB file.
 - Run ledger invariants, strategy version/snapshot binding checks and V1/V2 parity checks against copied production-like data.
 - Keep a reversible backup and never auto-migrate a user's live database during package relocation.
+
+
+## 6. Read-only runtime audit utility
+
+Use `python scripts/audit_backend_persistence.py` from the repository root to capture the current schema of both configured database files. The script opens source DBs in SQLite read-only/query-only mode and writes only the report JSON under `data_cache/reports/`. Use `--no-row-counts` when a fast schema-only snapshot is preferred. Keep the resulting report with the migration evidence; do not attach a live DB or run migrations as part of this audit.
