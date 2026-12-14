@@ -119,6 +119,8 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     assert result.report["decisions"]
     assert result.report["equity_curve"]
     assert result.report["fills"]
+    assert result.report["trade_reconstruction"]["method"] == "FIFO"
+    assert result.report["trade_reconstruction"]["summary"]["closed_trade_lots"] >= 1
     assert result.report["orders"]
     assert result.report["execution_events"]
     assert len(result.report["decision_evidence_manifest"]) == 100
