@@ -15,6 +15,7 @@ from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePa
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.application.decision_runtime import StrategyRuntime
+from backend.strategy_v2.application.trade_reconstructor import rebuild_round_trips
 
 
 def _json_safe(value):
@@ -76,6 +77,8 @@ class BacktestRunner:
         ordered = tuple(sorted(contexts, key=lambda item: (item.bar_timestamp, item.symbol)))
         if len({item.symbol for item in ordered}) != 1:
             raise ValueError("当前历史 Runner 仅支持单一可转债标的；多标的组合账本尚未验收")
+        if len({item.timeframe for item in ordered}) != 1:
+            raise ValueError("单次历史 Runner 必须使用同一 Bar 周期，不能混合周期重建交易回合")
         seen: set[tuple[str, datetime]] = set()
         for context in ordered:
             key = (context.symbol, context.bar_timestamp)
@@ -332,6 +335,10 @@ class BacktestRunner:
             final_account = self.accounts.get_account(account["account_id"])
             reconciliation = self.accounts.reconcile_account(account["account_id"])
             fills = self.accounts.list_account_fills(account["account_id"])
+            trade_reconstruction = rebuild_round_trips(
+                fills, run_id=run_id, snapshot_id=snapshot_id,
+                timeframe=ordered[0].timeframe,
+            )
             orders = self.accounts.list_account_orders(account["account_id"], run_id=run_id)
             execution_events = self.accounts.list_account_events(account["account_id"], run_id=run_id)
             decision_evidence_manifest = [
@@ -393,6 +400,7 @@ class BacktestRunner:
                 "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
                 "decisions": decisions,
                 "fills": fills,
+                "trade_reconstruction": trade_reconstruction,
                 "orders": orders,
                 "execution_events": execution_events,
                 "decision_evidence_manifest": decision_evidence_manifest,
