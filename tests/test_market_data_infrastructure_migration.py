@@ -175,3 +175,34 @@ def test_legacy_store_market_bar_functions_delegate_to_infrastructure_repository
 
     repository = store._get_market_bar_repository()
     assert isinstance(repository, SQLiteV1MarketBarRepository)
+
+
+
+def test_legacy_store_facades_use_the_extracted_v1_repositories():
+    from stock_analysis import store
+    from infrastructure.persistence.repositories.v1_bond_profiles import SQLiteV1BondProfileRepository
+    from infrastructure.persistence.repositories.v1_backtest_pools import SQLiteV1BacktestPoolRepository
+    from infrastructure.persistence.repositories.v1_fusion_strategies import SQLiteV1FusionStrategyRepository
+    from infrastructure.persistence.repositories.v1_market_ticks import SQLiteV1MarketTickRepository
+    from infrastructure.persistence.repositories.v1_snapshots import SQLiteV1SnapshotRepository
+    from infrastructure.persistence.repositories.v1_sync_state import SQLiteV1SyncStateRepository
+    from infrastructure.persistence.repositories.v1_universe import SQLiteV1UniverseRepository
+
+    assert isinstance(store._get_bond_profile_repository(), SQLiteV1BondProfileRepository)
+    assert isinstance(store._get_backtest_pool_repository(), SQLiteV1BacktestPoolRepository)
+    assert isinstance(store._get_fusion_strategy_repository(), SQLiteV1FusionStrategyRepository)
+    assert isinstance(store._get_market_tick_repository(), SQLiteV1MarketTickRepository)
+    assert isinstance(store._get_snapshot_repository(), SQLiteV1SnapshotRepository)
+    assert isinstance(store._get_sync_state_repository(), SQLiteV1SyncStateRepository)
+    assert isinstance(store._get_universe_repository(), SQLiteV1UniverseRepository)
+
+
+def test_akshare_code_map_compatibility_is_infrastructure_owned():
+    from stock_analysis import data
+    from infrastructure.market_data.providers.akshare_compat import _CodeIdMap
+
+    mapping = _CodeIdMap()
+    assert data._CodeIdMap is _CodeIdMap
+    assert mapping["600001"] == 1
+    assert mapping["000001"] == 0
+    assert mapping["430047"] == 0
