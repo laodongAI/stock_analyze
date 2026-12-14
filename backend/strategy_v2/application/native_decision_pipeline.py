@@ -70,3 +70,44 @@ def evaluate_native_strategy_decision(
         "reason_code": entry.get("reason_code", "ENTRY_EVALUATION_UNKNOWN"),
         "selection": selection, "risk": risk, "exit": None, "entry": entry,
     }
+
+
+def evaluate_native_strategy_decision_from_market_data(
+    contracts: Mapping[str, Mapping[str, Any]],
+    candidates: Sequence[Mapping[str, Any]],
+    *,
+    symbol: str,
+    snapshot_id: str,
+    state: Mapping[str, Any],
+    risk_state: Mapping[str, Any],
+    market_data: Mapping[str, Any],
+    aliases: Sequence[Any],
+    feature_policy: Any = None,
+) -> dict[str, Any]:
+    """Build point-in-time multi-asset features then run the pure native pipeline.
+
+    This is a research/decision integration boundary only: it does not fetch
+    market data, approve strategies, submit orders, or mutate paper/backtest ledgers.
+    Any unsupported or missing feature alias is rejected by the snapshot assembler
+    or the downstream evaluator's fail-closed feature checks.
+    """
+    from .native_snapshot_provider import build_native_multi_asset_decision_snapshot
+
+    if not isinstance(market_data, Mapping):
+        return {"action": "BLOCKED", "reason_code": "MARKET_DATA_INPUT_INVALID"}
+    try:
+        features = build_native_multi_asset_decision_snapshot(
+            **dict(market_data), aliases=aliases, policy=feature_policy,
+        )
+    except (TypeError, ValueError) as exc:
+        return {
+            "action": "BLOCKED", "reason_code": "NATIVE_FEATURE_SNAPSHOT_BLOCKED",
+            "reason": str(exc), "selection": None, "risk": None,
+            "exit": None, "entry": None,
+        }
+    result = evaluate_native_strategy_decision(
+        contracts, candidates, symbol=symbol, snapshot_id=snapshot_id,
+        features=features, state=state, risk_state=risk_state,
+    )
+    result["feature_snapshot"] = features.get("__meta__")
+    return result
