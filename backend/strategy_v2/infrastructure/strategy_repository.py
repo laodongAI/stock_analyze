@@ -31,8 +31,8 @@ class SQLiteStrategyRepository:
         return db
 
     def initialize(self) -> None:
-        with closing(self._connect()) as connection, connection as db:
-            db.executescript("""
+        with closing(self._connect()) as db:
+            db.executescript("""BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS strategy_assets(
               asset_id TEXT PRIMARY KEY,name TEXT NOT NULL,strategy_type TEXT NOT NULL,
               description TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'active',
@@ -50,9 +50,15 @@ class SQLiteStrategyRepository:
             CREATE INDEX IF NOT EXISTS idx_strategy_versions_created
               ON strategy_versions(asset_id,created_at DESC);
             """)
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(strategy_versions)")}
-            if "parent_version" not in columns:
-                db.execute("ALTER TABLE strategy_versions ADD COLUMN parent_version INTEGER")
+            try:
+                columns = {row["name"] for row in db.execute("PRAGMA table_info(strategy_versions)")}
+                if "parent_version" not in columns:
+                    db.execute("ALTER TABLE strategy_versions ADD COLUMN parent_version INTEGER")
+                db.commit()
+            except Exception:
+                if db.in_transaction:
+                    db.rollback()
+                raise
 
     @staticmethod
     def _now() -> str: return datetime.now(timezone.utc).isoformat()

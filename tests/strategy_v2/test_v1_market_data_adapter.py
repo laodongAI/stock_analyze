@@ -67,3 +67,41 @@ def test_adapter_does_not_claim_trusted_volume_for_unknown_source(tmp_path):
     assert loaded.volume_metadata == {}
     assert not any(bar.volume_trusted for bar in adapter.execution_bars(
         asset="bond", code="123001", timeframe="5m", as_of=as_of))
+
+
+def test_adapter_rejects_malformed_daily_ohlcv_before_revision_hashing(tmp_path):
+    path = tmp_path / "malformed-store.db"
+    _db(path)
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM daily_bar")
+        db.execute(
+            "INSERT INTO daily_bar VALUES(?,?,?,?,?,?,?,?)",
+            ("bond", "123001", "2026-04-01", 100, 99, 98, 100, 1000),
+        )
+    adapter = V1SQLiteMarketDataAdapter(str(path))
+    as_of = datetime(2026, 4, 1, 16, 0, tzinfo=timezone(timedelta(hours=8)))
+    try:
+        adapter.load(asset="bond", code="123001", timeframe="1d", as_of=as_of)
+    except ValueError as exc:
+        assert "inconsistent OHLC range" in str(exc)
+    else:
+        raise AssertionError("malformed OHLC row must be rejected")
+
+
+def test_adapter_rejects_non_finite_daily_values(tmp_path):
+    path = tmp_path / "non-finite-store.db"
+    _db(path)
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM daily_bar")
+        db.execute(
+            "INSERT INTO daily_bar VALUES(?,?,?,?,?,?,?,?)",
+            ("bond", "123001", "2026-04-01", 100, float("inf"), 98, 100, 1000),
+        )
+    adapter = V1SQLiteMarketDataAdapter(str(path))
+    as_of = datetime(2026, 4, 1, 16, 0, tzinfo=timezone(timedelta(hours=8)))
+    try:
+        adapter.load(asset="bond", code="123001", timeframe="1d", as_of=as_of)
+    except ValueError as exc:
+        assert "non-finite OHLCV values" in str(exc)
+    else:
+        raise AssertionError("non-finite OHLC row must be rejected")

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import sqlite3
 import json
+import math
 from typing import Callable, Mapping
 from zoneinfo import ZoneInfo
 
@@ -98,8 +99,10 @@ class V1BacktestContextBuilder:
             for row in tick_rows:
                 try:
                     stamp = datetime.fromisoformat(str(row["ts"]))
-                except ValueError:
-                    continue
+                except (TypeError, ValueError) as exc:
+                    raise V1ContextMarketDataError(
+                        f"{bond_code} 历史行情正股映射包含无效时间戳"
+                    ) from exc
                 if stamp.tzinfo is None:
                     stamp = stamp.replace(tzinfo=EXCHANGE_TZ)
                 stamp = stamp.astimezone(EXCHANGE_TZ)
@@ -114,6 +117,9 @@ class V1BacktestContextBuilder:
                     raise V1ContextContractError(
                         f"{bond_code} 在 {latest_stamp.isoformat()} 的行情正股映射冲突"
                     )
+                raise V1ContextMarketDataError(
+                    f"{bond_code} 在 {latest_stamp.isoformat()} 的最新行情正股映射为空"
+                )
 
             # Profile history records the stock_code observed by the profile
             # sync job and is also point-in-time. Never fall back to bond_profile
@@ -134,12 +140,18 @@ class V1BacktestContextBuilder:
             try:
                 stamp = datetime.fromisoformat(str(row["observed_at"]))
                 profile = json.loads(row["profile_json"])
-            except (ValueError, TypeError, json.JSONDecodeError):
-                continue
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                raise V1ContextMarketDataError(
+                    f"{bond_code} 历史债券档案包含无效时间戳或 JSON"
+                ) from exc
+            if not isinstance(profile, Mapping):
+                raise V1ContextMarketDataError(
+                    f"{bond_code} 历史债券档案结构不是对象"
+                )
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=EXCHANGE_TZ)
             stamp = stamp.astimezone(EXCHANGE_TZ)
-            if stamp <= as_of and isinstance(profile, Mapping):
+            if stamp <= as_of:
                 profile_observed.append((stamp, str(profile.get("stock_code") or "").strip()))
         if profile_observed:
             latest_stamp = max(item[0] for item in profile_observed)
@@ -150,6 +162,9 @@ class V1BacktestContextBuilder:
                 raise V1ContextContractError(
                     f"{bond_code} 在 {latest_stamp.isoformat()} 的历史档案正股映射冲突"
                 )
+            raise V1ContextMarketDataError(
+                f"{bond_code} 在 {latest_stamp.isoformat()} 的最新历史档案正股映射为空"
+            )
         raise V1ContextMarketDataError(
             f"{bond_code} 在 {as_of.isoformat()} 之前没有可用的历史正股映射"
         )
@@ -248,10 +263,29 @@ class V1BacktestContextBuilder:
                 raise V1ContextRiskStateError(
                     f"{bar.timestamp.isoformat()} 风险状态解析结果必须是对象"
                 )
+            normalized_risk_state: dict[str, float] = {}
+            for key, value in risk_state.items():
+                if not isinstance(key, str) or not key.strip():
+                    raise V1ContextRiskStateError(
+                        f"{bar.timestamp.isoformat()} 风险状态字段名必须是非空字符串"
+                    )
+                if (
+                    not isinstance(value, (int, float))
+                    or isinstance(value, bool)
+                ):
+                    raise V1ContextRiskStateError(
+                        f"{bar.timestamp.isoformat()} 风险状态字段 {key} 必须是数值"
+                    )
+                numeric_value = float(value)
+                if not math.isfinite(numeric_value):
+                    raise V1ContextRiskStateError(
+                        f"{bar.timestamp.isoformat()} 风险状态字段 {key} 必须是有限数值"
+                    )
+                normalized_risk_state[key] = numeric_value
             contexts.append(DecisionContext(
                 run_id=run_id, snapshot_id=snapshot_id, symbol=str(bond_code),
                 timeframe=timeframe, as_of=bar.timestamp, bar_timestamp=bar.timestamp,
-                closed_bar=True, features=features, risk_state=dict(risk_state),
+                closed_bar=True, features=features, risk_state=normalized_risk_state,
                 execution_mode="backtest",
             ))
             feature_revisions.add(str(meta["source_revision"]))

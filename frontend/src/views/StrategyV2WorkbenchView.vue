@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import {
   approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot, fetchBacktestDataPreflight,
@@ -11,12 +12,15 @@ import {
 } from "@/modules/strategy-v2/api";
 import type { StrategyExpression, StrategyNodeSummary } from "@/modules/strategy-v2/types";
 import ExpressionBuilder from "@/modules/strategy-v2/components/ExpressionBuilder.vue";
+import StrategyNativeReviewPanel from "@/modules/strategy-v2/components/StrategyNativeReviewPanel.vue";
 import { OPERATOR_CATALOG } from "@/modules/strategy-v2/operatorCatalog";
 import type { StrategyKind } from "@/modules/strategy-v2/types";
 import type { BacktestDataPreflight, BacktestJobRecord, BacktestRunStartResponse, StrategyAssetSummary, StrategyDependencyGraph, StrategyFeatureSummary, StrategySuiteRecord, StrategyVersionDiff, StrategyVersionRecord, SuiteApprovalRecord, SuiteRiskReport, SuiteSnapshotRecord } from "@/modules/strategy-v2/api";
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
+const route = useRoute();
+watch(() => route.query.tab, (value) => { if (value === "reviews") activeTab.value = "reviews"; }, { immediate: true });
 const activeKind = ref<StrategyKind>("buy");
 const nodes = ref<StrategyNodeSummary[]>([]);
 const features = ref<StrategyFeatureSummary[]>([]);
@@ -78,7 +82,7 @@ const backtestJob = ref<BacktestJobRecord | null>(null);
 const backtestLookupRunId = ref("");
 const backtestLookupLoading = ref(false);
 const backtestRunEvents = ref<Array<Record<string, unknown>>>([]);
-
+const reviewRunId = ref("");
 
 const tabs: Array<{ key: WorkspaceTab; label: string; description: string }> = [
   { key: "nodes", label: "节点库", description: "管理可复用、可版本化的策略逻辑节点。" },
@@ -97,6 +101,13 @@ const kinds: Array<{ value: StrategyKind; label: string }> = [
 
 const operators = computed(() => OPERATOR_CATALOG);
 const activeDescription = computed(() => tabs.find((tab) => tab.key === activeTab.value)?.description ?? "");
+
+function openNativeReviewForCurrentRun(): void {
+  const runId = backtestRunResult.value?.run?.run_id || backtestLookupRunId.value.trim();
+  if (!runId) return;
+  reviewRunId.value = runId;
+  activeTab.value = "reviews";
+}
 
 async function loadSuites(): Promise<void> {
   suiteLoading.value = true;
@@ -891,12 +902,15 @@ watch(selectedSuiteId, () => {
                 <el-table-column prop="created_at" label="事件时间" min-width="180" />
                 <el-table-column prop="event_type" label="生命周期事件" min-width="160" />
               </el-table>
+              <el-button v-if="backtestRunResult.run.report_id" type="primary" plain @click="openNativeReviewForCurrentRun">
+                生成 / 查看逐笔复盘
+              </el-button>
             </template>
           </section>
         </section>
       </template>
       <template v-else>
-        <el-empty description="自动报告与人工结论共同形成可追溯的策略优化任务，正在建设中。" />
+        <StrategyNativeReviewPanel :initial-run-id="reviewRunId" :key="reviewRunId || 'manual-review-entry'" />
       </template>
     </section>
   </main>

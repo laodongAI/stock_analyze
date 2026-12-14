@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkflowStageNav from "@/components/strategy-workbench/WorkflowStageNav.vue";
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { fetchResearchExperiments, fetchResearchReport, runResearchComparison, type ResearchExperiment, type ResearchReport, type ResearchComparison } from "@/api/strategyResearch";
@@ -78,6 +79,7 @@ onMounted(() => { void loadExperiments(); });
       </div>
       <el-button @click="loadExperiments" :loading="loading">刷新实验记录</el-button>
     </header>
+    <WorkflowStageNav active="validate" />
     <el-alert v-if="error" type="error" :closable="false" :title="error" />
     <el-tabs v-model="activeTab" type="border-card">
       <el-tab-pane label="策略定义" name="definitions">

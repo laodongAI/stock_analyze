@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkflowStageNav from "@/components/strategy-workbench/WorkflowStageNav.vue";
 /** 策略回测工作台：单只/组合/T+0日内回放/策略库/多规律融合。
     T+0 回放复用 KLineMultiPanel（K线+买卖点+五指标面板+每轮收益）。 */
 import { computed, onMounted, ref } from "vue";
@@ -1083,6 +1084,7 @@ onMounted(async () => {
       <el-button type="primary" @click="router.push('/paper-live')">实时模拟</el-button>
     </div>
   </div>
+  <WorkflowStageNav active="validate" />
   <el-alert type="info" :closable="false" style="margin-bottom:8px"
             title="兼容旧版单券、T+0和组合回测仍使用历史回测引擎，成交模型与实时模拟存在差异。要验证已批准融合策略，请使用“历史策略回归”，它与实时模拟共用策略决策器和Bar成交约束。" />
   <el-tabs v-model="mode" type="card">

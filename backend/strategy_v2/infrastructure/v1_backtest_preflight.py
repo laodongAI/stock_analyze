@@ -55,8 +55,8 @@ class V1BacktestDataPreflight:
         for row in rows:
             try:
                 observed = datetime.fromisoformat(str(row["observed_at"]))
-            except ValueError:
-                continue
+            except ValueError as exc:
+                raise ValueError(f"{table} contains an invalid observed_at timestamp") from exc
             if observed.tzinfo is None:
                 observed = observed.replace(tzinfo=EXCHANGE_TZ)
             if observed.astimezone(EXCHANGE_TZ) <= as_of:
@@ -142,14 +142,18 @@ class V1BacktestDataPreflight:
                             "SELECT COUNT(*) FROM market_tick WHERE code=? AND substr(ts,1,10)>=? AND substr(ts,1,10)<=?",
                             (str(code), start_local.date().isoformat(), end_local.date().isoformat()),
                         ).fetchone()[0]
-                    elif table == "bond_profile_history":
+                    elif table in {"bond_profile_history", "bond_profile_event_history"}:
                         # Require an observation available at the beginning of the window.
-                        row_count = self._history_count_as_of(
-                            db, "bond_profile_history", str(code), start_local)
-                    elif table == "bond_profile_event_history":
-                        # A later observation must never imply an earlier event state.
-                        row_count = self._history_count_as_of(
-                            db, "bond_profile_event_history", str(code), start_local)
+                        # A malformed timestamp is not equivalent to absent history.
+                        try:
+                            row_count = self._history_count_as_of(
+                                db, table, str(code), start_local)
+                        except ValueError:
+                            blockers.append({
+                                "code": f"INVALID_HISTORY_TIMESTAMP:{table}",
+                                "message": f"{table} 存在无法解析的历史观测时间戳",
+                            })
+                            row_count = 0
                 tables[table] = {
                     "exists": True, "missing_columns": missing, "rows_in_window": int(row_count),
                 }

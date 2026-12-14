@@ -95,6 +95,13 @@ def rebuild_round_trips(
         not isinstance(as_of_timestamp, datetime) or as_of_timestamp.tzinfo is None
     ):
         raise TradeReconstructionError("as_of_timestamp must be timezone-aware")
+    as_of_utc = as_of_timestamp.astimezone(timezone.utc) if as_of_timestamp else None
+    for fill in ordered:
+        fill_stamp = datetime.fromisoformat(
+            str(fill.get("timestamp", "")).replace("Z", "+00:00")
+        )
+        if as_of_utc is not None and fill_stamp.astimezone(timezone.utc) > as_of_utc:
+            raise TradeReconstructionError("fill timestamp exceeds the run as_of_timestamp")
     if market_bars and market_bars_complete is not True:
         raise TradeReconstructionError("MFE/MAE requires an explicitly complete run-scoped market-bar set")
     if market_bars_complete is True and not market_bars:
@@ -115,6 +122,8 @@ def rebuild_round_trips(
             raise TradeReconstructionError("market bar timestamp must be ISO-8601") from exc
         if stamp.tzinfo is None:
             raise TradeReconstructionError("market bar timestamp must include timezone")
+        if as_of_utc is not None and stamp.astimezone(timezone.utc) > as_of_utc:
+            raise TradeReconstructionError("market bar timestamp exceeds the run as_of_timestamp")
         ohlcv = item.get("ohlcv")
         if not isinstance(ohlcv, Mapping):
             raise TradeReconstructionError("market bar is missing normalized OHLCV")
@@ -326,3 +335,63 @@ def rebuild_round_trips(
             "FIFO lots are separate review units when one sell fill closes multiple entry fills",
         ],
     }
+
+
+def compare_round_trip_reconstructions(
+    expected: Mapping[str, Any], actual: Mapping[str, Any], *, limit: int = 200,
+) -> list[dict[str, Any]]:
+    """Return stable, field-level FIFO differences keyed by fill lineage."""
+    if not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
+        raise TradeReconstructionError("FIFO reconstruction comparison requires two objects")
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise TradeReconstructionError("difference limit must be a positive integer")
+    differences: list[dict[str, Any]] = []
+
+    def add(scope: str, identity: Mapping[str, Any], field: str,
+            expected_value: Any, actual_value: Any) -> None:
+        if expected_value != actual_value:
+            differences.append({
+                "scope": scope, **dict(identity), "field": field,
+                "expected": expected_value, "actual": actual_value,
+            })
+
+    for field in ("run_id", "snapshot_id", "timeframe", "method", "market_bar_count",
+                  "market_bars_complete", "excursion_method"):
+        add("reconstruction", {}, field, expected.get(field), actual.get(field))
+
+    for field in ("buy_quantity", "sell_quantity", "closed_quantity", "open_quantity",
+                  "closed_trade_lots", "open_lots"):
+        left_summary = expected.get("summary") if isinstance(expected.get("summary"), Mapping) else {}
+        right_summary = actual.get("summary") if isinstance(actual.get("summary"), Mapping) else {}
+        add("summary", {}, field, left_summary.get(field), right_summary.get(field))
+
+    def compare_lots(scope: str, field: str, identity_key: str,
+                     identity_fields: tuple[str, ...]) -> None:
+        left, right = expected.get(field), actual.get(field)
+        if not isinstance(left, list) or not isinstance(right, list):
+            add(scope, {}, "collection_type", type(left).__name__, type(right).__name__)
+            return
+        left_map = {str(item.get(identity_key) or ""): item for item in left if isinstance(item, Mapping)}
+        right_map = {str(item.get(identity_key) or ""): item for item in right if isinstance(item, Mapping)}
+        if len(left_map) != len(left) or len(right_map) != len(right):
+            add(scope, {}, "identity_missing_or_duplicate", len(left), len(right))
+        for key in sorted(set(left_map) | set(right_map)):
+            l_item, r_item = left_map.get(key), right_map.get(key)
+            identity_source = l_item or r_item
+            identity = {name: identity_source.get(name) for name in identity_fields}
+            if l_item is None:
+                add(scope, identity, "record_presence", "present", "missing")
+                continue
+            if r_item is None:
+                add(scope, identity, "record_presence", "missing", "present")
+                continue
+            for name in sorted(set(l_item) | set(r_item)):
+                add(scope, identity, name, l_item.get(name), r_item.get(name))
+
+    compare_lots("closed_trade_lot", "closed_trade_lots", "trade_id",
+                 ("trade_id", "entry_fill_id", "exit_fill_id", "code", "quantity"))
+    compare_lots("open_fifo_lot", "open_lots", "entry_fill_id",
+                 ("entry_fill_id", "symbol", "remaining_quantity"))
+    add("reconstruction", {}, "limitations", expected.get("limitations"), actual.get("limitations"))
+    return differences[:limit]
+

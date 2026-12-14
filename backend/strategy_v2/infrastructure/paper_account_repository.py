@@ -38,48 +38,49 @@ class SQLitePaperAccountRepository:
 
     def initialize(self) -> None:
         with closing(self._connect()) as db:
-            db.executescript("""
-            CREATE TABLE IF NOT EXISTS paper_accounts(
-              account_id TEXT PRIMARY KEY, name TEXT NOT NULL,
-              cash REAL NOT NULL CHECK(cash>=0), frozen_cash REAL NOT NULL DEFAULT 0 CHECK(frozen_cash>=0),
-              created_at TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS paper_positions(
-              account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
-              symbol TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0 CHECK(quantity>=0),
-              frozen_quantity INTEGER NOT NULL DEFAULT 0 CHECK(frozen_quantity>=0),
-              average_price REAL NOT NULL DEFAULT 0,
-              PRIMARY KEY(account_id,symbol));
-            CREATE TABLE IF NOT EXISTS paper_orders(
-              order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
-              run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL,
-              quantity INTEGER NOT NULL, remaining_quantity INTEGER NOT NULL,
-              status TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
-              signal_timestamp TEXT NOT NULL, strategy_version TEXT NOT NULL,
-              limit_price REAL NOT NULL, fee_rate REAL NOT NULL, reserved_cash REAL NOT NULL DEFAULT 0,
-              created_at TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS paper_fills(
-              fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES paper_orders(order_id),
-              timestamp TEXT NOT NULL, quantity INTEGER NOT NULL, price REAL NOT NULL, fee REAL NOT NULL,
-              idempotency_key TEXT NOT NULL UNIQUE, execution_sequence INTEGER);
-            CREATE TABLE IF NOT EXISTS paper_ledger_events(
-              event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, event_type TEXT NOT NULL,
-              reference_id TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, quantity INTEGER NOT NULL DEFAULT 0,
-              idempotency_key TEXT NOT NULL UNIQUE, payload_json TEXT NOT NULL, created_at TEXT NOT NULL);
-            CREATE TRIGGER IF NOT EXISTS paper_fills_no_update BEFORE UPDATE ON paper_fills
-              BEGIN SELECT RAISE(ABORT,'paper fills are immutable'); END;
-            CREATE TRIGGER IF NOT EXISTS paper_fills_no_delete BEFORE DELETE ON paper_fills
-              BEGIN SELECT RAISE(ABORT,'paper fills are immutable'); END;
-            CREATE TRIGGER IF NOT EXISTS paper_ledger_no_update BEFORE UPDATE ON paper_ledger_events
-              BEGIN SELECT RAISE(ABORT,'paper ledger is append-only'); END;
-            CREATE TRIGGER IF NOT EXISTS paper_ledger_no_delete BEFORE DELETE ON paper_ledger_events
-              BEGIN SELECT RAISE(ABORT,'paper ledger is append-only'); END;
-            CREATE INDEX IF NOT EXISTS idx_paper_orders_run ON paper_orders(run_id,created_at);
-            CREATE INDEX IF NOT EXISTS idx_paper_fills_order ON paper_fills(order_id,timestamp);
-            """)
-            # Serialize schema inspection + ALTERs so concurrent API workers cannot
-            # both observe an old schema and race to add the same column.
+            # Keep base DDL, legacy ALTERs, indexes and immutability triggers in
+            # one transaction. executescript() implicitly commits in sqlite3,
+            # so use individual execute() calls instead.
             db.execute("BEGIN IMMEDIATE")
             try:
+                statements = (
+                    """CREATE TABLE IF NOT EXISTS paper_accounts(
+                      account_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                      cash REAL NOT NULL CHECK(cash>=0),
+                      frozen_cash REAL NOT NULL DEFAULT 0 CHECK(frozen_cash>=0),
+                      created_at TEXT NOT NULL)""",
+                    """CREATE TABLE IF NOT EXISTS paper_positions(
+                      account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
+                      symbol TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0 CHECK(quantity>=0),
+                      frozen_quantity INTEGER NOT NULL DEFAULT 0 CHECK(frozen_quantity>=0),
+                      average_price REAL NOT NULL DEFAULT 0,
+                      PRIMARY KEY(account_id,symbol))""",
+                    """CREATE TABLE IF NOT EXISTS paper_orders(
+                      order_id TEXT PRIMARY KEY,
+                      account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
+                      run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, symbol TEXT NOT NULL,
+                      side TEXT NOT NULL, quantity INTEGER NOT NULL,
+                      remaining_quantity INTEGER NOT NULL, status TEXT NOT NULL,
+                      idempotency_key TEXT NOT NULL UNIQUE, signal_timestamp TEXT NOT NULL,
+                      strategy_version TEXT NOT NULL, limit_price REAL NOT NULL,
+                      fee_rate REAL NOT NULL, reserved_cash REAL NOT NULL DEFAULT 0,
+                      created_at TEXT NOT NULL)""",
+                    """CREATE TABLE IF NOT EXISTS paper_fills(
+                      fill_id TEXT PRIMARY KEY,
+                      order_id TEXT NOT NULL REFERENCES paper_orders(order_id),
+                      timestamp TEXT NOT NULL, quantity INTEGER NOT NULL, price REAL NOT NULL,
+                      fee REAL NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
+                      execution_sequence INTEGER)""",
+                    """CREATE TABLE IF NOT EXISTS paper_ledger_events(
+                      event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
+                      event_type TEXT NOT NULL, reference_id TEXT NOT NULL,
+                      amount REAL NOT NULL DEFAULT 0, quantity INTEGER NOT NULL DEFAULT 0,
+                      idempotency_key TEXT NOT NULL UNIQUE, payload_json TEXT NOT NULL,
+                      created_at TEXT NOT NULL)""",
+                )
+                for statement in statements:
+                    db.execute(statement)
+
                 order_columns = {
                     row["name"] for row in db.execute(
                         "PRAGMA table_info(paper_orders)"
@@ -97,6 +98,7 @@ class SQLitePaperAccountRepository:
                         db.execute(
                             f"ALTER TABLE paper_orders ADD COLUMN {column} {definition}"
                         )
+
                 fill_columns = {
                     row["name"] for row in db.execute(
                         "PRAGMA table_info(paper_fills)"
@@ -106,13 +108,35 @@ class SQLitePaperAccountRepository:
                     db.execute(
                         "ALTER TABLE paper_fills ADD COLUMN execution_sequence INTEGER"
                     )
+
+                db.execute("""CREATE TRIGGER IF NOT EXISTS paper_fills_no_update
+                    BEFORE UPDATE ON paper_fills
+                    BEGIN SELECT RAISE(ABORT,'paper fills are immutable'); END""")
+                db.execute("""CREATE TRIGGER IF NOT EXISTS paper_fills_no_delete
+                    BEFORE DELETE ON paper_fills
+                    BEGIN SELECT RAISE(ABORT,'paper fills are immutable'); END""")
+                db.execute("""CREATE TRIGGER IF NOT EXISTS paper_ledger_no_update
+                    BEFORE UPDATE ON paper_ledger_events
+                    BEGIN SELECT RAISE(ABORT,'paper ledger is append-only'); END""")
+                db.execute("""CREATE TRIGGER IF NOT EXISTS paper_ledger_no_delete
+                    BEFORE DELETE ON paper_ledger_events
+                    BEGIN SELECT RAISE(ABORT,'paper ledger is append-only'); END""")
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_paper_orders_run "
+                    "ON paper_orders(run_id,created_at)"
+                )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_paper_fills_order "
+                    "ON paper_fills(order_id,timestamp)"
+                )
                 db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_paper_fill_execution_sequence
                     ON paper_fills(execution_sequence) WHERE execution_sequence IS NOT NULL""")
                 db.execute("""CREATE INDEX IF NOT EXISTS idx_paper_orders_pending
                     ON paper_orders(account_id,symbol,status,created_at)""")
                 db.execute("COMMIT")
             except Exception:
-                db.execute("ROLLBACK")
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
                 raise
 
     @staticmethod
@@ -215,9 +239,14 @@ class SQLitePaperAccountRepository:
     def record_fill(self, *, order_id: str, timestamp: datetime, quantity: int,
                     price: float, fee: float, idempotency_key: str) -> dict[str, Any]:
         numeric = (price, fee)
-        if (timestamp.tzinfo is None or quantity <= 0 or not idempotency_key
-                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in numeric)
-                or price <= 0 or fee < 0):
+        if (
+            not isinstance(timestamp, datetime) or timestamp.tzinfo is None
+            or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0
+            or not isinstance(idempotency_key, str) or not idempotency_key.strip()
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                       and math.isfinite(float(v)) for v in numeric)
+            or price <= 0 or fee < 0
+        ):
             raise ValueError("成交参数无效")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -292,6 +321,7 @@ class SQLitePaperAccountRepository:
                         quantity if side == "BUY" else -quantity, f"fill-event:{idempotency_key}",
                         {"order_id": order_id, "fill_id": fill_id, "symbol": symbol,
                          "side": side, "price": price, "fee": fee,
+                         "fill_timestamp": timestamp.isoformat(),
                          "fill_quantity": quantity, "remaining_quantity": remaining,
                          "order_status": status})
             db.execute("COMMIT")
@@ -408,7 +438,8 @@ class SQLitePaperAccountRepository:
             self._event(
                 db, order["account_id"], "ORDER_BAR_PROCESSED", order_id, 0, waited,
                 f"order-bar:{order_id}:{timestamp.isoformat()}",
-                {"bars_waited": waited, "max_wait_bars": order["max_wait_bars"]},
+                {"bars_waited": waited, "max_wait_bars": order["max_wait_bars"],
+                 "bar_timestamp": timestamp.isoformat()},
             )
             db.execute("COMMIT")
         return self.get_order(order_id)
@@ -446,12 +477,28 @@ class SQLitePaperAccountRepository:
             fills = db.execute("""SELECT f.*,o.side,o.symbol FROM paper_fills f
                 JOIN paper_orders o ON o.order_id=f.order_id
                 WHERE o.account_id=? ORDER BY f.timestamp,f.execution_sequence,f.fill_id""", (account_id,)).fetchall()
-            open_orders = db.execute("""SELECT * FROM paper_orders
-                WHERE account_id=? AND status IN ('open','partial')""", (account_id,)).fetchall()
+            all_orders = db.execute(
+                "SELECT * FROM paper_orders WHERE account_id=?", (account_id,)
+            ).fetchall()
+            open_orders = [row for row in all_orders if row["status"] in {"open", "partial"}]
             actual_positions = db.execute("SELECT * FROM paper_positions WHERE account_id=?",
                                           (account_id,)).fetchall()
+            ledger_events = db.execute(
+                "SELECT * FROM paper_ledger_events WHERE account_id=? ORDER BY created_at,event_id",
+                (account_id,),
+            ).fetchall()
 
-        expected_cash = float(opening["amount"])
+        differences: list[str] = []
+        opening_amount = opening["amount"]
+        opening_amount_valid = (
+            isinstance(opening_amount, (int, float))
+            and not isinstance(opening_amount, bool)
+            and math.isfinite(float(opening_amount))
+            and float(opening_amount) > 0
+        )
+        if not opening_amount_valid:
+            differences.append("ACCOUNT_OPEN_AMOUNT_INVALID")
+        expected_cash = float(opening_amount) if opening_amount_valid else 0.0
         expected_positions: dict[str, dict[str, float]] = {}
         for fill in fills:
             gross = fill["quantity"] * fill["price"]
@@ -476,7 +523,135 @@ class SQLitePaperAccountRepository:
                     expected_frozen_positions.get(row["symbol"], 0) + row["remaining_quantity"]
                 )
         actual_by_symbol = {row["symbol"]: row for row in actual_positions}
-        differences: list[str] = []
+        def numeric_matches(actual: Any, expected: float, tolerance: float = 1e-6) -> bool:
+            if (
+                isinstance(actual, bool) or not isinstance(actual, (int, float))
+                or isinstance(expected, bool) or not isinstance(expected, (int, float))
+            ):
+                return False
+            value, target = float(actual), float(expected)
+            return math.isfinite(value) and math.isfinite(target) and abs(value - target) <= tolerance
+
+        event_rows = []
+        for row in ledger_events:
+            event = dict(row)
+            try:
+                payload = json.loads(event["payload_json"])
+                if not isinstance(payload, dict):
+                    raise ValueError("ledger payload must be a JSON object")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                payload = {}
+                differences.append(f"LEDGER_EVENT_PAYLOAD_INVALID:{event['event_id']}")
+            event["payload"] = payload
+            event_rows.append(event)
+        opening_events = [row for row in event_rows if row["event_type"] == "ACCOUNT_OPENED"]
+        if len(opening_events) != 1:
+            differences.append("ACCOUNT_OPEN_EVENT_COUNT_MISMATCH")
+        elif (
+            opening_events[0]["reference_id"] != account_id
+            or not numeric_matches(
+                opening_events[0]["payload"].get("starting_cash"), opening_events[0]["amount"]
+            )
+            or not numeric_matches(
+                opening_events[0]["amount"],
+                float(opening_events[0]["payload"].get("starting_cash", 0))
+                if isinstance(opening_events[0]["payload"].get("starting_cash"), (int, float))
+                and not isinstance(opening_events[0]["payload"].get("starting_cash"), bool)
+                else float("nan"),
+            )
+        ):
+            differences.append("ACCOUNT_OPEN_EVENT_PAYLOAD_MISMATCH")
+        fill_rows_by_id = {row["fill_id"]: row for row in fills}
+        fill_events_by_id: dict[str, list[dict[str, Any]]] = {}
+        for event in event_rows:
+            if event["event_type"] == "FILL_RECORDED":
+                fill_events_by_id.setdefault(event["reference_id"], []).append(event)
+        for fill_id, fill in fill_rows_by_id.items():
+            linked = fill_events_by_id.get(fill_id, [])
+            if len(linked) != 1:
+                differences.append(f"FILL_EVENT_COUNT_MISMATCH:{fill_id}")
+                continue
+            payload = linked[0]["payload"]
+            expected_amount = (
+                -(fill["quantity"] * fill["price"]) - fill["fee"]
+                if fill["side"] == "BUY"
+                else fill["quantity"] * fill["price"] - fill["fee"]
+            )
+            expected_event_quantity = fill["quantity"] if fill["side"] == "BUY" else -fill["quantity"]
+            if (
+                payload.get("fill_id") != fill_id
+                or payload.get("order_id") != fill["order_id"]
+                or payload.get("symbol") != fill["symbol"]
+                or payload.get("side") != fill["side"]
+                or payload.get("fill_quantity") != fill["quantity"]
+                or payload.get("price") != fill["price"]
+                or payload.get("fee") != fill["fee"]
+                or payload.get("fill_timestamp") != fill["timestamp"]
+                or linked[0]["quantity"] != expected_event_quantity
+                or not numeric_matches(linked[0]["amount"], expected_amount)
+            ):
+                differences.append(f"FILL_EVENT_PAYLOAD_MISMATCH:{fill_id}")
+        for fill_id in set(fill_events_by_id) - set(fill_rows_by_id):
+            differences.append(f"ORPHAN_FILL_EVENT:{fill_id}")
+        order_ids = {row["order_id"] for row in all_orders}
+        for event in event_rows:
+            if event["event_type"] in {"ORDER_SUBMITTED", "ORDER_CANCELLED", "ORDER_EXPIRED"} and event["reference_id"] not in order_ids:
+                differences.append(f"ORPHAN_ORDER_EVENT:{event['event_id']}")
+        for order in all_orders:
+            order_id = order["order_id"]
+            submitted = [
+                row for row in event_rows
+                if row["event_type"] == "ORDER_SUBMITTED" and row["reference_id"] == order_id
+            ]
+            if len(submitted) != 1:
+                differences.append(f"ORDER_SUBMITTED_EVENT_COUNT_MISMATCH:{order_id}")
+            elif (
+                submitted[0]["payload"].get("order_id") != order_id
+                or submitted[0]["payload"].get("symbol") != order["symbol"]
+                or submitted[0]["payload"].get("side") != order["side"]
+                or submitted[0]["payload"].get("quantity") != order["quantity"]
+                or submitted[0]["payload"].get("snapshot_id") != order["snapshot_id"]
+                or submitted[0]["payload"].get("strategy_version") != order["strategy_version"]
+                or submitted[0]["payload"].get("signal_timestamp") != order["signal_timestamp"]
+            ):
+                differences.append(f"ORDER_SUBMITTED_EVENT_PAYLOAD_MISMATCH:{order_id}")
+            for status, event_type in (("cancelled", "ORDER_CANCELLED"), ("expired", "ORDER_EXPIRED")):
+                terminal = [
+                    row for row in event_rows
+                    if row["event_type"] == event_type and row["reference_id"] == order_id
+                ]
+                expected_count = 1 if order["status"] == status else 0
+                if len(terminal) != expected_count:
+                    differences.append(f"{event_type}_EVENT_COUNT_MISMATCH:{order_id}")
+                elif expected_count == 1:
+                    terminal_event = terminal[0]
+                    payload = terminal_event["payload"]
+                    released_cash = payload.get("released_cash")
+                    expected_released_cash = (
+                        order["remaining_quantity"] * order["limit_price"] * (1.0 + order["fee_rate"])
+                        if order["side"] == "BUY" else 0.0
+                    )
+                    if (
+                        payload.get("order_id") != order_id
+                        or payload.get("symbol") != order["symbol"]
+                        or payload.get("side") != order["side"]
+                        or payload.get("terminal_status") != status
+                        or payload.get("remaining_quantity") != order["remaining_quantity"]
+                        or terminal_event["quantity"] != order["remaining_quantity"]
+                        or not numeric_matches(terminal_event["amount"], 0.0)
+                        or isinstance(released_cash, bool)
+                        or not isinstance(released_cash, (int, float))
+                        or not math.isfinite(float(released_cash))
+                        or released_cash < 0
+                        or not numeric_matches(released_cash, expected_released_cash)
+                    ):
+                        differences.append(f"{event_type}_EVENT_PAYLOAD_MISMATCH:{order_id}")
+            processed = [
+                row for row in event_rows
+                if row["event_type"] == "ORDER_BAR_PROCESSED" and row["reference_id"] == order_id
+            ]
+            if len(processed) != int(order["bars_waited"]):
+                differences.append(f"ORDER_BAR_EVENT_COUNT_MISMATCH:{order_id}")
         if abs(expected_cash - account["cash"]) > 1e-6:
             differences.append("CASH_MISMATCH")
         if abs(expected_frozen_cash - account["frozen_cash"]) > 1e-6:

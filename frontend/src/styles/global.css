@@ -46,3 +46,36 @@ html.dark .el-card { --el-card-bg-color: #171c24; }
 
 /* 盯盘密度：表格紧凑 */
 .el-table { --el-table-row-height: 34px; font-size: 13px; }
+
+/* Workflow-first navigation: compact hierarchy with readable group labels. */
+.app-sidebar { width: 196px; }
+.app-sidebar .sidebar-caption {
+  padding: 8px 16px 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  line-height: 1.4;
+}
+.app-sidebar .nav-divider {
+  margin: 6px 12px;
+  width: auto;
+  border-color: var(--el-border-color-lighter);
+}
+.app-sidebar .shortcut-hint {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.app-sidebar .el-menu-item,
+.app-sidebar .el-sub-menu__title {
+  height: 38px;
+  line-height: 38px;
+  font-size: 12px;
+}
+.app-sidebar .el-sub-menu .el-menu-item {
+  min-width: 0;
+  padding-left: 42px !important;
+}

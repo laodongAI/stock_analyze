@@ -225,3 +225,70 @@ def test_open_lots_carry_exact_run_snapshot_and_timeframe_identity():
     assert result["open_lots"][0]["run_id"] == "run-1"
     assert result["open_lots"][0]["snapshot_id"] == "snapshot-1"
     assert result["open_lots"][0]["timeframe"] == "5m"
+
+def test_fifo_reconstruction_rejects_fills_after_run_as_of_timestamp():
+    with pytest.raises(TradeReconstructionError, match="fill timestamp exceeds"):
+        rebuild_round_trips(
+            [_fill("buy", "BUY", "2026-04-01T10:05:00+00:00", 10, 100)],
+            run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+            as_of_timestamp=datetime.fromisoformat("2026-04-01T10:00:00+00:00"),
+        )
+
+
+def test_fifo_reconstruction_rejects_excursion_bars_after_run_as_of_timestamp():
+    bar = {
+        "run_id": "run-1", "snapshot_id": "snapshot-1",
+        "symbol": "123001", "timeframe": "5m",
+        "timestamp": "2026-04-01T10:10:00+00:00", "complete": True,
+        "ohlcv": {"open": 100, "high": 101, "low": 99, "close": 100, "volume": 100},
+    }
+    with pytest.raises(TradeReconstructionError, match="market bar timestamp exceeds"):
+        rebuild_round_trips(
+            [_fill("buy", "BUY", "2026-04-01T10:00:00+00:00", 10, 100)],
+            run_id="run-1", snapshot_id="snapshot-1", timeframe="5m",
+            market_bars=[bar], market_bars_complete=True,
+            as_of_timestamp=datetime.fromisoformat("2026-04-01T10:05:00+00:00"),
+        )
+
+
+
+def test_compare_round_trip_reconstructions_reports_fill_lineage_and_field_differences():
+    from copy import deepcopy
+    from backend.strategy_v2.application.trade_reconstructor import (
+        compare_round_trip_reconstructions,
+    )
+
+    expected = {
+        "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+        "method": "FIFO", "market_bar_count": 3, "market_bars_complete": True,
+        "excursion_method": "closed bars strictly after entry fill timestamp and strictly before exit fill timestamp",
+        "summary": {
+            "buy_quantity": 100, "sell_quantity": 60, "closed_quantity": 60,
+            "open_quantity": 40, "closed_trade_lots": 1, "open_lots": 1,
+        },
+        "closed_trade_lots": [{
+            "trade_id": "trade-1", "entry_fill_id": "fill-buy-1",
+            "exit_fill_id": "fill-sell-1", "code": "123001", "quantity": 60,
+            "pnl": 120.0, "max_favorable_excursion_pct": 0.03,
+        }],
+        "open_lots": [{
+            "entry_fill_id": "fill-buy-2", "symbol": "123001",
+            "remaining_quantity": 40, "remaining_cost": 4000.0,
+        }],
+        "limitations": ["entry and exit fill bars are excluded"],
+    }
+    actual = deepcopy(expected)
+    actual["closed_trade_lots"][0]["exit_fill_id"] = "fill-sell-2"
+    actual["closed_trade_lots"][0]["pnl"] = 100.0
+    actual["open_lots"][0]["remaining_quantity"] = 35
+    differences = compare_round_trip_reconstructions(expected, actual)
+
+    assert {
+        (item["scope"], item.get("trade_id"), item.get("entry_fill_id"),
+         item.get("exit_fill_id"), item["field"])
+        for item in differences
+    } >= {
+        ("closed_trade_lot", "trade-1", "fill-buy-1", "fill-sell-1", "exit_fill_id"),
+        ("closed_trade_lot", "trade-1", "fill-buy-1", "fill-sell-1", "pnl"),
+        ("open_fifo_lot", None, "fill-buy-2", None, "remaining_quantity"),
+    }

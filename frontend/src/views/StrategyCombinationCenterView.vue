@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import WorkflowStageNav from "@/components/strategy-workbench/WorkflowStageNav.vue";
+import StrategyBindingCard from "@/components/strategy-workbench/StrategyBindingCard.vue";
+import SelectionResultTabs from "@/components/strategy-workbench/SelectionResultTabs.vue";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
@@ -26,12 +29,20 @@ const kindMeta: Record<StrategyPartKind, KindMeta> = {
 };
 const assets = ref<DomainStrategyAsset[]>([]);
 const combinations = ref<ComboRow[]>([]);
+const comboQuery = ref("");
+const filteredCombinations = computed(() => {
+  const query = comboQuery.value.trim().toLocaleLowerCase();
+  if (!query) return combinations.value;
+  return combinations.value.filter(item => [item.name, item.strategy_id, item.lifecycle, String(item.version)]
+    .some(value => String(value || "").toLocaleLowerCase().includes(query)));
+});
 const versions = ref<StrategyCombinationVersion[]>([]);
 const paperRuns = ref<any[]>([]);
 const loading = ref(false);
 const saving = ref(false);
 const loadError = ref("");
 const selectedId = ref("");
+const detailTab = ref<"overview" | "selection" | "risk" | "lifecycle" | "runs">("overview");
 const activeVersion = ref(0);
 const editorVisible = ref(false);
 const lifecycleBusy = ref(false);
@@ -82,6 +93,35 @@ const selectionSelectedItems = computed(() => selectionPoolItems.value.filter(it
 const selectionExcludedItems = computed(() => selectionPoolItems.value.filter(item => !item.selected));
 const selectedSelectionReviewRows = computed(() => selectionReview.value?.candidates?.filter((item: any) => item.selected) || []);
 const failedRiskChecks = computed(() => (riskReviewReport.value?.checks || []).filter((check: { passed: boolean }) => !check.passed));
+const workflowReadiness = computed(() => {
+  const boundKinds = kinds.filter(kind => {
+    const binding = selectedRefs.value[kind];
+    return Boolean(binding?.strategy_id && Number.isInteger(binding.version) && binding.version > 0);
+  });
+  const snapshot = selectionPool.value.current;
+  const exactTen = snapshot?.selected_count === 10 && snapshot?.state === "ready";
+  const riskEvidenceReady = validationEvidence.value.some(
+    item => item.evidence_kind === "risk_review" && item.status === "valid",
+  );
+  const approved = ["approved", "paper_validating"].includes(String(selectedVersion.value?.lifecycle || ""));
+  const preparedRun = paperRuns.value.some(run =>
+    run.combination_id === selectedId.value
+    && Number(run.combination_version) === Number(selectedVersion.value?.version)
+    && Boolean(snapshot?.run_id && run.selection_run_id === snapshot.run_id),
+  );
+  return [
+    { key: "bindings", label: "四类策略绑定", ready: boundKinds.length === 4,
+      detail: `${boundKinds.length}/4 类策略已固定精确版本` },
+    { key: "selection", label: "选债快照", ready: Boolean(exactTen),
+      detail: snapshot ? `${snapshot.selected_count}/10 只 · ${snapshot.state || "状态未知"}` : "尚未生成当前版本快照" },
+    { key: "risk", label: "风险预审证据", ready: riskEvidenceReady,
+      detail: riskEvidenceReady ? "当前版本存在有效服务端预审证据" : "缺少当前版本有效风险预审证据" },
+    { key: "approval", label: "版本审批", ready: approved,
+      detail: approved ? lifecycleLabel(String(selectedVersion.value?.lifecycle)) : "当前版本尚未完成审批" },
+    { key: "run", label: "运行实例", ready: preparedRun,
+      detail: preparedRun ? "已创建绑定当前版本与选债快照的准备实例" : "尚无匹配当前版本和快照的准备实例" },
+  ];
+});
 const form = reactive({
   strategy_id: "", name: "", description: "", reason: "创建策略组合",
   selection: "", buy: "", sell: "", risk: "",
@@ -354,6 +394,23 @@ async function reviewSelectionPool(runId?: string) {
   catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
   finally { selectionReviewBusy.value = false; }
 }
+function marketStateLabel(state: string) {
+  return ({ bull: "上涨", range: "震荡", bear: "下跌", high_risk: "高风险" } as Record<string, string>)[state] || state;
+}
+function selectionWeightLabel(key: string) {
+  return ({
+    amount: "流动性", relative_strength: "相对强度", support: "支撑质量",
+    momentum: "动量", volume: "量能", prior_2day: "前两日量价", structure: "波段结构",
+  } as Record<string, string>)[key] || key;
+}
+function exclusionRuleLabel(rule: string) {
+  return ({
+    stock_rebound_bond_lag: "正股反弹但转债滞涨",
+    stale_quote: "行情过期",
+    insufficient_liquidity: "流动性不足",
+    abnormal_premium: "溢价率异常",
+  } as Record<string, string>)[rule] || rule;
+}
 function selectionScoreParts(parts?: Record<string, number>) {
   const labels: Record<string, string> = { liquidity:"流动性", opening_15m_strength:"开盘15分", stock_strength:"正股强度",
     stock_linkage_15m:"股债联动", bond_momentum:"债券动量", kdj_15m:"KDJ", second_bottom_15m:"二次探底",
@@ -382,7 +439,7 @@ async function loadVersions(id: string) {
   if (!versions.value.some(x => x.version === activeVersion.value)) activeVersion.value = latest;
 }
 function selectCombo(id: string) {
-  selectedId.value = id; activeVersion.value = 0; void loadVersions(id).catch(e => ElMessage.error(String(e)));
+  selectedId.value = id; activeVersion.value = 0; detailTab.value = "overview"; void loadVersions(id).catch(e => ElMessage.error(String(e)));
 }
 function openCreate() {
   Object.assign(form, {
@@ -500,7 +557,7 @@ async function createPaperRun() {
     ElMessage.success("模拟运行实例已创建并准备完成：" + result.run_id + "；交易执行器仍未启动");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
 }
-watch(() => [selectedId.value, activeVersion.value] as const, () => { riskReviewReport.value = null; void refreshLifecycleDetail(); void loadSelectionPool(); });
+watch(() => [selectedId.value, activeVersion.value] as const, () => { detailTab.value = "overview"; riskReviewReport.value = null; void refreshLifecycleDetail(); void loadSelectionPool(); });
 onMounted(() => { void loadAll(); });
 </script>
 
@@ -514,6 +571,26 @@ onMounted(() => { void loadAll(); });
         <el-button type="primary" @click="openCreate">新建组合</el-button>
       </div>
     </header>
+    <WorkflowStageNav active="configure" />
+    <el-card v-if="selectedVersion" shadow="never" class="workflow-readiness-card">
+      <div class="readiness-head">
+        <div><b>当前版本工作流状态</b><span>组合 {{ selectedId }} · v{{ selectedVersion.version }} · 不满足前置条件时不会放行下一阶段</span></div>
+        <el-tag :type="workflowReadiness.every(item => item.ready) ? 'success' : 'warning'">
+          {{ workflowReadiness.filter(item => item.ready).length }}/{{ workflowReadiness.length }} 阶段就绪
+        </el-tag>
+      </div>
+      <div class="readiness-grid">
+        <div v-for="(item,index) in workflowReadiness" :key="item.key" class="readiness-step">
+          <div class="readiness-step-top">
+            <span class="readiness-index">{{ index + 1 }}</span>
+            <b>{{ item.label }}</b>
+            <el-tag size="small" effect="plain" :type="item.ready ? 'success' : 'warning'">{{ item.ready ? "已满足" : "待完成" }}</el-tag>
+          </div>
+          <small>{{ item.detail }}</small>
+        </div>
+      </div>
+      <p class="readiness-foot">“运行实例”仅表示已准备并绑定固定快照，不代表后台执行器已启动或允许真实交易。</p>
+    </el-card>
     <el-alert v-if="loadError" type="error" :closable="false" :title="'加载失败：' + loadError" show-icon />
     <section class="metric-grid">
       <div class="metric"><span>策略资产</span><b>{{ assets.length }}</b></div>
@@ -523,8 +600,10 @@ onMounted(() => { void loadAll(); });
     <section class="content-grid">
       <el-card shadow="never" class="list-card">
         <template #header><div class="card-head"><b>组合列表</b><el-tag>{{ combinations.length }} 个组合</el-tag></div></template>
+        <el-input v-model="comboQuery" size="small" clearable placeholder="搜索组合名称、ID、版本或状态" class="combo-search" />
         <el-empty v-if="!combinations.length && !loading" description="暂无策略组合，请创建第一个组合" :image-size="80" />
-        <div v-for="item in combinations" :key="item.strategy_id" class="combo-row" :class="{active:item.strategy_id===selectedId}" @click="selectCombo(item.strategy_id)">
+        <el-empty v-if="combinations.length && !filteredCombinations.length" description="没有匹配的策略组合" :image-size="65" />
+        <div v-for="item in filteredCombinations" :key="item.strategy_id" class="combo-row" :class="{active:item.strategy_id===selectedId}" @click="selectCombo(item.strategy_id)">
           <div class="combo-row-top"><b>{{ item.name }}</b><el-tag size="small">v{{ item.version }}</el-tag></div>
           <div class="muted">{{ item.strategy_id }}</div>
           <div class="combo-row-bottom"><span>{{ lifecycleLabel(item.lifecycle) }}</span><span>{{ item.created_at }}</span></div>
@@ -536,6 +615,8 @@ onMounted(() => { void loadAll(); });
         </el-select></div></template>
         <el-empty v-if="!selectedVersion" description="选择或创建一个组合以查看版本详情" :image-size="80" />
         <template v-else>
+          <el-tabs v-model="detailTab" class="combination-detail-tabs" type="border-card">
+            <el-tab-pane label="组合概览" name="overview">
           <div class="detail-title"><div><h3>{{ selectedCombo?.name || selectedId }}</h3><span class="muted">{{ selectedId }} · v{{ selectedVersion.version }} · {{ lifecycleLabel(selectedVersion.lifecycle) }}</span></div>
             <el-button size="small" @click="openNewVersion">基于此版本创建新版本</el-button></div>
           <div class="lifecycle-actions" style="margin:10px 0">
@@ -544,13 +625,17 @@ onMounted(() => { void loadAll(); });
             <el-button size="small" @click="openPartEditor('risk')">编辑风控规则</el-button>
           </div>
           <div class="binding-grid">
-            <div v-for="kind in kinds" :key="kind" class="binding-card">
-              <div class="binding-label">{{ kindMeta[kind].label }}</div>
-              <b>{{ selectedRefs[kind]?.strategy_id || "未绑定" }}</b>
-              <span>{{ selectedRefs[kind] ? 'v'+selectedRefs[kind].version : '缺少固定版本' }}</span>
-              <small>{{ kindMeta[kind].help }}</small>
-            </div>
+            <StrategyBindingCard
+              v-for="kind in kinds"
+              :key="kind"
+              :label="kindMeta[kind].label"
+              :strategy-id="selectedRefs[kind]?.strategy_id"
+              :version="selectedRefs[kind]?.version"
+              :help="kindMeta[kind].help"
+            />
           </div>
+            </el-tab-pane>
+            <el-tab-pane label="选债结果" name="selection">
           <section class="selection-panel">
             <div class="selection-panel-head">
               <div><h4>组合选债池</h4><p class="muted">当前组合版本绑定的选债策略、规则和独立快照；结果只属于 {{ selectedId }} · v{{ selectedVersion.version }}</p></div>
@@ -571,11 +656,28 @@ onMounted(() => { void loadAll(); });
               </div>
               <el-collapse>
                 <el-collapse-item title="查看选债规则详情" name="rules">
-                  <p><b>过滤条件：</b>{{ JSON.stringify(selectedSelectionDefinition.filters || {}) }}</p>
-                  <p><b>市场状态：</b>{{ (selectedSelectionDefinition.market_states || []).join("、") || "未设置" }}</p>
-                  <p><b>启用因子：</b>{{ Object.entries(selectedSelectionDefinition.factors || {}).filter(([,enabled])=>enabled).map(([key])=>key).join("、") || "无" }}</p>
-                  <p><b>因子权重：</b>{{ JSON.stringify(selectedSelectionDefinition.ranking?.weights || {}) }}</p>
-                  <p><b>排除条件：</b>{{ (selectedSelectionDefinition.exclusions || []).join("、") || "未设置" }}</p>
+                  <el-descriptions :column="2" border size="small" class="selection-rule-descriptions">
+                    <el-descriptions-item label="最低成交额">{{ Number(selectedSelectionDefinition.filters?.min_amount ?? 0).toLocaleString() }}</el-descriptions-item>
+                    <el-descriptions-item label="价格区间">{{ selectedSelectionDefinition.filters?.min_price ?? "—" }} ～ {{ selectedSelectionDefinition.filters?.max_price ?? "—" }}</el-descriptions-item>
+                    <el-descriptions-item label="最高溢价率">{{ selectedSelectionDefinition.filters?.max_premium ?? "—" }}%</el-descriptions-item>
+                    <el-descriptions-item label="最少历史天数">{{ selectedSelectionDefinition.filters?.min_history_days ?? "—" }} 天</el-descriptions-item>
+                    <el-descriptions-item label="正股联动">{{ selectedSelectionDefinition.filters?.require_stock_linkage === false ? "不启用" : "启用" }}</el-descriptions-item>
+                    <el-descriptions-item label="计算周期">{{ selectedSelectionDefinition.timeframe || "—" }}</el-descriptions-item>
+                    <el-descriptions-item label="允许市场状态" :span="2">
+                      <el-tag v-for="state in (selectedSelectionDefinition.market_states || [])" :key="state" size="small" effect="plain" class="rule-tag">
+                        {{ marketStateLabel(state) }}
+                      </el-tag>
+                    </el-descriptions-item>
+                    <el-descriptions-item label="启用因子" :span="2">
+                      <el-tag v-for="rule in selectionRuleDefinitions.filter(item => selectedSelectionDefinition.factors?.[item.key])" :key="rule.key" size="small" type="success" effect="plain" class="rule-tag">{{ rule.label }}</el-tag>
+                    </el-descriptions-item>
+                    <el-descriptions-item label="因子权重" :span="2">
+                      <span v-for="(weight,key) in (selectedSelectionDefinition.ranking?.weights || {})" :key="key" class="weight-item">{{ selectionWeightLabel(String(key)) }} {{ (Number(weight)*100).toFixed(0) }}%</span>
+                    </el-descriptions-item>
+                    <el-descriptions-item label="硬过滤/排除条件" :span="2">
+                      <el-tag v-for="rule in (selectedSelectionDefinition.exclusions || [])" :key="rule" size="small" type="warning" effect="plain" class="rule-tag">{{ exclusionRuleLabel(rule) }}</el-tag>
+                    </el-descriptions-item>
+                  </el-descriptions>
                 </el-collapse-item>
               </el-collapse>
               <div v-if="selectionPool.current" class="selection-pool-summary">
@@ -586,36 +688,8 @@ onMounted(() => { void loadAll(); });
               </div>
               <el-alert v-if="selectionPool.current && selectionPool.current.selected_count!==10" type="warning" :closable="false"
                 :title="`当前只选出 ${selectionPool.current.selected_count}/10 只，不能创建有效运行池；请检查候选数量、过滤条件和市场状态限制。`" />
-              <el-tabs v-if="selectionPoolItems.length" class="selection-result-tabs">
-                <el-tab-pane :label="`入选名单（${selectionSelectedItems.length}）`" name="selected">
-                  <el-table :data="selectionSelectedItems" size="small" max-height="300">
-                    <el-table-column prop="rank" label="排名" width="65"/><el-table-column prop="code" label="债券代码" width="100"/>
-                    <el-table-column prop="name" label="名称" min-width="120"/><el-table-column prop="score" label="综合评分" width="95"/>
-                    <el-table-column label="因子评分" min-width="240"><template #default="{row}">{{ selectionScoreParts(row.score_parts) }}</template></el-table-column>
-                    <el-table-column label="入选依据/提示" min-width="240"><template #default="{row}">{{ row.reasons?.join("；") || "通过当前硬过滤，按综合评分排序入选" }}</template></el-table-column>
-                  </el-table>
-                </el-tab-pane>
-                <el-tab-pane :label="`排除名单（${selectionExcludedItems.length}）`" name="excluded">
-                  <el-table :data="selectionExcludedItems" size="small" max-height="340">
-                    <el-table-column prop="rank" label="候选序号" width="85"/><el-table-column prop="code" label="债券代码" width="100"/>
-                    <el-table-column prop="name" label="名称" min-width="120"/><el-table-column prop="score" label="参考评分" width="95"/>
-                    <el-table-column label="排除原因" min-width="300">
-                      <template #default="{row}">
-                        <el-tag v-for="reason in (row.reasons?.length ? row.reasons : ['未进入综合评分前10名'])" :key="reason" type="warning" size="small" class="reason-tag">{{ reason }}</el-tag>
-                      </template>
-                    </el-table-column>
-                  </el-table>
-                </el-tab-pane>
-                <el-tab-pane :label="`全部候选（${selectionPoolItems.length}）`" name="all">
-                  <el-table :data="selectionPoolItems" size="small" max-height="340">
-                    <el-table-column label="结果" width="85"><template #default="{row}"><el-tag :type="row.selected?'success':'warning'">{{ row.selected?'入选':'排除' }}</el-tag></template></el-table-column>
-                    <el-table-column prop="code" label="债券代码" width="100"/><el-table-column prop="name" label="名称" min-width="120"/>
-                    <el-table-column prop="score" label="评分" width="90"/>
-                    <el-table-column label="判定原因" min-width="300"><template #default="{row}">{{ row.reasons?.join("；") || (row.selected?'通过过滤并进入前10名':'未进入前10名') }}</template></el-table-column>
-                  </el-table>
-                </el-tab-pane>
-              </el-tabs>
-              <el-empty v-if="!selectionPoolItems.length" description="当前组合版本尚无选债快照。运行选债后将在这里显示入选与排除明细。"/>
+              <SelectionResultTabs :items="selectionPoolItems" :format-score-parts="selectionScoreParts" />
+
               <h5>历史选债快照</h5>
               <el-table :data="selectionPool.history" size="small" max-height="220">
                 <el-table-column prop="created_at" label="运行时间" min-width="155"/><el-table-column prop="as_of" label="行情时点" min-width="155"/>
@@ -646,6 +720,8 @@ onMounted(() => { void loadAll(); });
               </template>
             </template>
           </section>
+            </el-tab-pane>
+            <el-tab-pane label="风险与版本" name="risk">
           <h4>账户与风险约束</h4>
           <div class="risk-grid">
             <div><span>初始资金</span><b>{{ (selectedAccount.initial_cash || 0).toLocaleString() }}</b></div>
@@ -662,6 +738,8 @@ onMounted(() => { void loadAll(); });
             <el-table-column prop="after" label="当前版本值" min-width="180"/>
           </el-table>
           <el-empty v-else description="当前为初始版本或与父版本配置相同" :image-size="45"/>
+            </el-tab-pane>
+            <el-tab-pane label="审批与证据" name="lifecycle">
           <h4>生命周期管理</h4>
           <div class="version-meta">
             <el-tag :type="lifecycleAudit?.consistent ? 'success' : 'danger'" effect="plain">审计链{{ lifecycleAudit?.consistent ? '一致' : '待检查' }}</el-tag>
@@ -693,6 +771,8 @@ onMounted(() => { void loadAll(); });
             </el-timeline-item>
           </el-timeline>
           <el-empty v-else description="暂无生命周期事件" :image-size="55"/>
+            </el-tab-pane>
+            <el-tab-pane label="模拟运行实例" name="runs">
           <h4>模拟账户</h4>
           <div class="lifecycle-actions">
             <el-button size="small" type="primary" :disabled="!(['paper_validating','approved'].includes(selectedVersion.lifecycle) && validationEvidence.some(x=>x.evidence_kind==='risk_review' && x.status==='valid') && selectionPool.current?.selected_count===10 && selectionPool.current?.state==='ready')" @click="createPaperRun">风控通过后创建并准备运行实例</el-button>
@@ -724,6 +804,8 @@ onMounted(() => { void loadAll(); });
               </template>
             </el-table-column>
           </el-table>
+            </el-tab-pane>
+          </el-tabs>
         </template>
       </el-card>
     </section>
@@ -857,6 +939,22 @@ onMounted(() => { void loadAll(); });
 </template>
 
 <style scoped>
+.workflow-readiness-card { margin-bottom: 14px; }
+.readiness-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.readiness-head > div { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.readiness-head span,.readiness-step small,.readiness-foot { color:var(--el-text-color-secondary); font-size:12px; }
+.readiness-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
+.readiness-step { min-width:0; padding:11px; border:1px solid var(--el-border-color-lighter); border-radius:8px; background:var(--el-fill-color-lighter); }
+.readiness-step-top { display:flex; align-items:center; gap:7px; margin-bottom:7px; }
+.readiness-step-top b { flex:1; min-width:0; font-size:13px; }
+.readiness-index { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; flex:0 0 20px; border-radius:50%; background:var(--el-color-primary-light-9); color:var(--el-color-primary); font-size:11px; }
+.readiness-step small { display:block; line-height:1.5; }
+.readiness-foot { margin:10px 0 0; }
+@media (max-width: 1100px) { .readiness-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width: 640px) { .readiness-head { align-items:flex-start; flex-direction:column; } .readiness-grid { grid-template-columns:1fr; } }
+.combination-detail-tabs{min-width:0}
+.combination-detail-tabs :deep(.el-tabs__content){padding:16px;min-width:0}
+.combination-detail-tabs :deep(.el-tab-pane){min-width:0}
 .selection-factor-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .selection-factor{padding:10px;border:1px solid var(--el-border-color-lighter);border-radius:6px}
 .selection-factor p{margin:6px 0 0 24px;color:var(--el-text-color-secondary);font-size:12px}
@@ -864,7 +962,7 @@ onMounted(() => { void loadAll(); });
 .selection-weight-total.invalid{color:var(--el-color-danger)}
 .selection-editor-form .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .selection-editor-form .form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
-.reason-tag{margin:2px 4px 2px 0}.selection-result-tabs{margin-top:12px}
+.reason-tag{margin:2px 4px 2px 0}.selection-result-tabs{margin-top:12px}.selection-rule-descriptions{margin-top:10px}.rule-tag{margin:2px 5px 2px 0}.weight-item{display:inline-block;margin:2px 10px 2px 0;color:var(--el-text-color-secondary);font-size:12px}
 .selection-panel{margin:18px 0 24px;padding:16px;border:1px solid var(--el-border-color);border-radius:8px;background:var(--el-bg-color)}
 .selection-panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.selection-panel-head h4{margin:0 0 5px}
 .selection-panel-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -875,5 +973,5 @@ onMounted(() => { void loadAll(); });
 .selection-panel h5{margin:18px 0 8px}
 @media(max-width:900px){.selection-rule-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.selection-rule-summary{grid-template-columns:1fr}}
-.combination-page{display:flex;flex-direction:column;gap:14px;min-width:0}.page-head,.card-head,.detail-title,.combo-row-top,.combo-row-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px}.page-head h2{margin:0 0 5px;font-size:20px}.page-head p,.muted{margin:0;color:var(--el-text-color-secondary);font-size:12px}.head-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.metric-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}.metric,.binding-card,.risk-grid>div{min-width:0;padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;background:var(--el-bg-color)}.metric span,.risk-grid span{display:block;color:var(--el-text-color-secondary);font-size:12px}.metric b{display:block;margin-top:6px;font-size:22px}.content-grid{display:grid;grid-template-columns:minmax(240px,.8fr) minmax(0,2fr);gap:12px;align-items:start}.list-card,.detail-card{min-width:0}.combo-row{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:7px;margin-bottom:8px;cursor:pointer}.combo-row.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.combo-row-top{margin-bottom:5px}.combo-row-bottom{margin-top:10px;color:var(--el-text-color-secondary);font-size:11px}.detail-title{margin-bottom:14px}.detail-title h3{margin:0 0 5px;font-size:17px}.binding-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.binding-card{display:flex;flex-direction:column;gap:6px}.binding-label{color:var(--el-color-primary);font-size:12px;font-weight:600}.binding-card b{overflow-wrap:anywhere}.binding-card span,.binding-card small{color:var(--el-text-color-secondary);font-size:11px}.binding-card small{line-height:1.5}h4{margin:18px 0 9px;font-size:13px}.risk-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}.risk-grid b{display:block;margin-top:6px;font-size:14px}.version-meta{display:flex;flex-wrap:wrap;gap:14px;margin:12px 0;color:var(--el-text-color-secondary);font-size:11px}.lifecycle-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}.bind-form-card{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(240px,1.2fr);gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--el-border-color-lighter)}.bind-form-card p{margin:4px 0 0;color:var(--el-text-color-secondary);font-size:11px}.bind-form-card .el-alert{grid-column:1/-1}@media(max-width:1050px){.metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.content-grid{grid-template-columns:1fr}.risk-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.page-head{align-items:flex-start;flex-direction:column}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.binding-grid,.form-grid,.form-grid.three{grid-template-columns:1fr}.bind-form-card{grid-template-columns:1fr}.risk-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.combination-page{display:flex;flex-direction:column;gap:14px;min-width:0}.page-head,.card-head,.detail-title,.combo-row-top,.combo-row-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px}.page-head h2{margin:0 0 5px;font-size:20px}.page-head p,.muted{margin:0;color:var(--el-text-color-secondary);font-size:12px}.head-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.metric-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}.metric,.binding-card,.risk-grid>div{min-width:0;padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:8px;background:var(--el-bg-color)}.metric span,.risk-grid span{display:block;color:var(--el-text-color-secondary);font-size:12px}.metric b{display:block;margin-top:6px;font-size:22px}.content-grid{display:grid;grid-template-columns:minmax(240px,.8fr) minmax(0,2fr);gap:12px;align-items:start}.list-card,.detail-card{min-width:0}.combo-search{margin-bottom:12px}.list-card{position:sticky;top:12px;align-self:start}.combo-row{padding:12px;border:1px solid var(--el-border-color-lighter);border-radius:7px;margin-bottom:8px;cursor:pointer}.combo-row.active{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}.combo-row-top{margin-bottom:5px}.combo-row-bottom{margin-top:10px;color:var(--el-text-color-secondary);font-size:11px}.detail-title{margin-bottom:14px}.detail-title h3{margin:0 0 5px;font-size:17px}.binding-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.binding-card{display:flex;flex-direction:column;gap:6px}.binding-label{color:var(--el-color-primary);font-size:12px;font-weight:600}.binding-card b{overflow-wrap:anywhere}.binding-card span,.binding-card small{color:var(--el-text-color-secondary);font-size:11px}.binding-card small{line-height:1.5}h4{margin:18px 0 9px;font-size:13px}.risk-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}.risk-grid b{display:block;margin-top:6px;font-size:14px}.version-meta{display:flex;flex-wrap:wrap;gap:14px;margin:12px 0;color:var(--el-text-color-secondary);font-size:11px}.lifecycle-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}.bind-form-card{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(240px,1.2fr);gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--el-border-color-lighter)}.bind-form-card p{margin:4px 0 0;color:var(--el-text-color-secondary);font-size:11px}.bind-form-card .el-alert{grid-column:1/-1}@media(max-width:1050px){.metric-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.content-grid{grid-template-columns:1fr}.risk-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.page-head{align-items:flex-start;flex-direction:column}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.binding-grid,.form-grid,.form-grid.three{grid-template-columns:1fr}.bind-form-card{grid-template-columns:1fr}.risk-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>

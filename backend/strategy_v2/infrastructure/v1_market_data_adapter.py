@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import sqlite3
 from typing import Sequence
@@ -58,6 +59,23 @@ class V1SQLiteMarketDataAdapter:
         return result.astimezone(EXCHANGE_TZ)
 
     @staticmethod
+    def _to_bar(timestamp: datetime, row: sqlite3.Row) -> Bar:
+        try:
+            values = tuple(float(row[key]) for key in ("open", "high", "low", "close", "volume"))
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("V1 market row contains non-numeric OHLCV values") from exc
+        opn, high, low, close, volume = values
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError("V1 market row contains non-finite OHLCV values")
+        if any(value <= 0 for value in (opn, high, low, close)):
+            raise ValueError("V1 market row contains non-positive OHLC prices")
+        if high < max(opn, close, low) or low > min(opn, close, high):
+            raise ValueError("V1 market row contains inconsistent OHLC range")
+        if volume < 0:
+            raise ValueError("V1 market row contains negative volume")
+        return Bar(timestamp, opn, high, low, close, volume, True)
+
+    @staticmethod
     def _volume_metadata(rows: Sequence[sqlite3.Row], expected_period: str) -> dict[str, str]:
         values = {
             (
@@ -98,8 +116,7 @@ class V1SQLiteMarketDataAdapter:
                     hour=15, minute=0, second=0, tzinfo=EXCHANGE_TZ)
                 if day > as_of_local or (start_local and day < start_local):
                     continue
-                bars.append(Bar(day, float(row["open"]), float(row["high"]), float(row["low"]),
-                                float(row["close"]), float(row["volume"]), True))
+                bars.append(self._to_bar(day, row))
             metadata: dict[str, str] = {}
             revision_rows = [[str(r["date"]), r["open"], r["high"], r["low"], r["close"], r["volume"]]
                              for r in raw if datetime.fromisoformat(str(r["date"])[:10]).replace(
@@ -138,8 +155,7 @@ class V1SQLiteMarketDataAdapter:
                 parsed_rows.append((close_time, row))
             parsed_rows.sort(key=lambda item: item[0])
             for close_time, row in parsed_rows:
-                bars.append(Bar(close_time, float(row["open"]), float(row["high"]),
-                                float(row["low"]), float(row["close"]), float(row["volume"]), True))
+                bars.append(self._to_bar(close_time, row))
                 included_rows.append(row)
                 revision_rows.append([row["dt"], row["open"], row["high"], row["low"], row["close"],
                     row["volume"], row["volume_source"], row["volume_unit"],

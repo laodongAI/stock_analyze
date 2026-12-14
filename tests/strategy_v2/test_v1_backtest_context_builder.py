@@ -203,3 +203,79 @@ def test_builder_classifies_risk_resolver_exception_without_leaking_its_message(
         )
     assert isinstance(error.value.__cause__, RuntimeError)
     assert "private risk resolver diagnostic" in str(error.value.__cause__)
+
+
+def test_builder_rejects_malformed_latest_market_tick_mapping_instead_of_falling_back(tmp_path):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    path = tmp_path / "store.db"
+    _db(path, [start])
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO market_tick VALUES(?,?,?)",
+            ((start + timedelta(minutes=1)).isoformat(), "123001", ""),
+        )
+    builder = V1BacktestContextBuilder(str(path))
+    with pytest.raises(V1ContextMarketDataError, match="最新行情正股映射为空"):
+        builder._stock_code_as_of("123001", start + timedelta(minutes=5))
+
+
+def test_builder_rejects_malformed_profile_history_json_as_market_data_error(tmp_path):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    path = tmp_path / "store.db"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            """CREATE TABLE bond_profile_history(
+                id INTEGER PRIMARY KEY, code TEXT, observed_at TEXT, profile_json TEXT
+            )"""
+        )
+        db.execute(
+            "INSERT INTO bond_profile_history(code,observed_at,profile_json) VALUES(?,?,?)",
+            ("123001", start.isoformat(), "{invalid-json"),
+        )
+    builder = V1BacktestContextBuilder(str(path))
+    with pytest.raises(V1ContextMarketDataError, match="无效时间戳或 JSON"):
+        builder._stock_code_as_of("123001", start + timedelta(minutes=5))
+
+
+@pytest.mark.parametrize(
+    "risk_state",
+    [
+        {"estimated_loss_pct": float("nan")},
+        {"estimated_loss_pct": float("inf")},
+        {"estimated_loss_pct": "1.0"},
+        {"estimated_loss_pct": True},
+        {"": 1.0},
+    ],
+)
+def test_builder_rejects_malformed_risk_state_values(tmp_path, risk_state):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    path = tmp_path / "store.db"
+    _db(path, [start])
+    builder = V1BacktestContextBuilder(
+        str(path), risk_state_resolver=lambda *args: risk_state,
+    )
+    builder.market = FakeMarket([Bar(start, 100, 101, 99, 100, 1000, True)])
+    builder.features = FakeFeatures()
+    with pytest.raises(V1ContextRiskStateError, match="风险状态字段"):
+        builder.build(
+            bond_code="123001", timeframe="5m", start=start,
+            end=start + timedelta(minutes=5), run_id="run-risk-invalid",
+            snapshot_id="snapshot-risk-invalid",
+        )
+
+
+def test_builder_normalizes_valid_integer_risk_values_to_finite_floats(tmp_path):
+    start = datetime(2026, 4, 1, 10, 0, tzinfo=TZ)
+    path = tmp_path / "store.db"
+    _db(path, [start])
+    builder = V1BacktestContextBuilder(
+        str(path), risk_state_resolver=lambda *args: {"estimated_loss_pct": 1},
+    )
+    builder.market = FakeMarket([Bar(start, 100, 101, 99, 100, 1000, True)])
+    builder.features = FakeFeatures()
+    built = builder.build(
+        bond_code="123001", timeframe="5m", start=start,
+        end=start + timedelta(minutes=5), run_id="run-risk-normalized",
+        snapshot_id="snapshot-risk-normalized",
+    )
+    assert built.contexts[0].risk_state == {"estimated_loss_pct": 1.0}

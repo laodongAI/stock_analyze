@@ -67,9 +67,9 @@ def test_v2_latest_indicators_match_v1_formula_compatibility() -> None:
 def test_future_bar_is_rejected_and_unclosed_tail_is_excluded() -> None:
     bars = _sample(10)
     future = Bar(bars[-1].timestamp + timedelta(minutes=5), 1, 2, 0.5, 1, 10)
-    future_request = IndicatorRequest("123001", "CB", "5m", bars + (future,),
-        bars[-1].timestamp, "test-fixture", "fixture-v1", "raw")
     with pytest.raises(ValueError, match="future bar"):
+        future_request = IndicatorRequest("123001", "CB", "5m", bars + (future,),
+            bars[-1].timestamp, "test-fixture", "fixture-v1", "raw")
         IndicatorService().calculate(future_request)
 
     open_tail = Bar(**{**{k: getattr(bars[-1], k) for k in
@@ -241,3 +241,149 @@ def test_stock_relative_strength_does_not_stretch_across_missing_stock_bar() -> 
     assert value.value is None
     assert snapshot.history["stock_bond_relative_strength"][-1].valid is False
 
+
+
+@pytest.mark.parametrize("field", ["open", "high", "low", "close"])
+def test_indicator_bar_contract_rejects_non_positive_bond_prices(field: str) -> None:
+    first = _sample(1)[0]
+    values = {
+        "open": first.open, "high": first.high, "low": first.low,
+        "close": first.close, "volume": first.volume,
+    }
+    values[field] = 0.0
+    with pytest.raises(ValueError, match="OHLC prices must be positive"):
+        Bar(first.timestamp, **values)
+
+
+def test_indicator_bar_contract_rejects_non_positive_aligned_stock_prices() -> None:
+    first = _sample(1)[0]
+    with pytest.raises(ValueError, match="OHLC prices must be positive"):
+        Bar(first.timestamp, 0.0, first.high, first.low, first.close, first.volume)
+
+
+def test_indicator_contract_rejects_invalid_bar_values_at_construction():
+    stamp = datetime(2026, 1, 1, 9, 30, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="finite numbers"):
+        Bar(stamp, 100, float("nan"), 99, 100, 1000)
+    with pytest.raises(ValueError, match="OHLC range"):
+        Bar(stamp, 100, 99, 98, 101, 1000)
+    with pytest.raises(ValueError, match="volume cannot be negative"):
+        Bar(stamp, 100, 101, 99, 100, -1)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        Bar(datetime(2026, 1, 1, 9, 30), 100, 101, 99, 100, 1000)
+
+
+def test_indicator_request_freezes_volume_provenance_and_rejects_partial_metadata():
+    bars = _sample(3)
+    metadata = {"source": "eastmoney_push2his", "unit": "手", "mode": "per_bar", "period": "5"}
+    request = IndicatorRequest(
+        "123001", "CB", "5m", bars, bars[-1].timestamp,
+        "test-fixture", "fixture-v1", volume_metadata=metadata,
+    )
+    metadata["source"] = "tampered"
+    assert request.volume_metadata["source"] == "eastmoney_push2his"
+    with pytest.raises(TypeError):
+        request.volume_metadata["source"] = "tampered"
+    with pytest.raises(ValueError, match="requires source, unit, mode and period"):
+        IndicatorRequest(
+            "123001", "CB", "5m", bars, bars[-1].timestamp,
+            "test-fixture", "fixture-v1", volume_metadata={"unit": "手"},
+        )
+
+
+def test_indicator_request_allows_only_a_single_unclosed_final_tail():
+    bars = _sample(3)
+    open_tail = Bar(
+        bars[-1].timestamp + timedelta(minutes=5),
+        bars[-1].open, bars[-1].high, bars[-1].low, bars[-1].close,
+        bars[-1].volume, False,
+    )
+    open_first = Bar(
+        bars[0].timestamp, bars[0].open, bars[0].high, bars[0].low,
+        bars[0].close, bars[0].volume, False,
+    )
+    with pytest.raises(ValueError, match="optional final tail"):
+        IndicatorRequest(
+            "123001", "CB", "5m", (open_first, bars[1]),
+            bars[1].timestamp, "test-fixture", "fixture-v1",
+            include_unclosed_tail=True,
+        )
+    request = IndicatorRequest(
+        "123001", "CB", "5m", bars + (open_tail,), open_tail.timestamp,
+        "test-fixture", "fixture-v1", include_unclosed_tail=True,
+    )
+    assert request.bars[-1].is_closed is False
+
+
+def test_indicator_request_rejects_invalid_timeframe_and_unclosed_tail_by_default():
+    bars = _sample(3)
+    with pytest.raises(ValueError, match="timeframe"):
+        IndicatorRequest(
+            "123001", "CB", "0m", bars, bars[-1].timestamp,
+            "test-fixture", "fixture-v1",
+        )
+    open_tail = Bar(
+        bars[-1].timestamp + timedelta(minutes=5),
+        bars[-1].open, bars[-1].high, bars[-1].low, bars[-1].close,
+        bars[-1].volume, False,
+    )
+    with pytest.raises(ValueError, match="optional final tail"):
+        IndicatorRequest(
+            "123001", "CB", "5m", bars + (open_tail,), open_tail.timestamp,
+            "test-fixture", "fixture-v1",
+        )
+
+
+def test_indicator_golden_vector_v1_compatibility_is_stable():
+    start = datetime(2026, 6, 1, 9, 30, tzinfo=timezone.utc)
+    bars = tuple(
+        Bar(
+            timestamp=start + timedelta(minutes=5 * index),
+            open=100.0 + index * 0.5,
+            high=101.0 + index * 0.5,
+            low=99.0 + index * 0.5,
+            close=100.0 + index * 0.5,
+            volume=1000.0 + index * 10.0,
+        )
+        for index in range(35)
+    )
+    request = IndicatorRequest(
+        "123255", "CB", "5m", bars, bars[-1].timestamp,
+        "golden-vector", "golden-2026-06-01-v1", volume_metadata={
+            "source": "eastmoney_push2his", "unit": "手",
+            "mode": "per_bar", "period": "5",
+        },
+    )
+    snapshot = IndicatorService().calculate(request)
+    expected = {
+        "macd_dif": 3.0528556351131755,
+        "macd_dea": 2.8608262069244854,
+        "macd_hist": 0.38405885637738013,
+        "kdj_k": 83.33320940375276,
+        "kdj_d": 83.33198125980796,
+        "kdj_j": 83.33566569164236,
+        "rsi": 50.0,
+        "atr": 2.0,
+        "volume_sma": 1245.0,
+        "volume_ratio": 1.0763052208835342,
+        "change_pct": 0.0042918454935623185,
+        "ma5": 116.0,
+        "ma10": 114.75,
+        "ma20": 112.25,
+        "ema12": 114.25938879833431,
+        "ema26": 111.20653316322114,
+    }
+    assert snapshot.validity == "valid"
+    assert snapshot.bars_used == 35
+    for key, value in expected.items():
+        assert snapshot.values[key].valid is True
+        assert snapshot.values[key].value == pytest.approx(value, abs=1e-11)
+
+
+def test_indicator_request_preserves_daily_timeframe_alias():
+    bars = _sample(3)
+    request = IndicatorRequest(
+        "123001", "CB", "daily", bars, bars[-1].timestamp,
+        "test-fixture", "daily-v1",
+    )
+    assert request.timeframe == "daily"

@@ -127,6 +127,8 @@ class IndicatorService:
             values = (bar.open, bar.high, bar.low, bar.close, bar.volume)
             if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(float(v)) for v in values):
                 raise ValueError("OHLCV values must be finite numbers")
+            if any(value <= 0 for value in (bar.open, bar.high, bar.low, bar.close)):
+                raise ValueError("OHLC prices must be positive")
             if bar.high < max(bar.open, bar.close, bar.low) or bar.low > min(bar.open, bar.close, bar.high):
                 raise ValueError("invalid OHLC range")
             if bar.volume < 0:
@@ -224,6 +226,10 @@ class IndicatorService:
                 stock_values = (stock_bar.open, stock_bar.high, stock_bar.low, stock_bar.close, stock_bar.volume)
                 if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(float(v)) for v in stock_values):
                     raise ValueError("stock OHLCV values must be finite numbers")
+                if any(value <= 0 for value in (
+                    stock_bar.open, stock_bar.high, stock_bar.low, stock_bar.close
+                )):
+                    raise ValueError("stock OHLC prices must be positive")
                 if stock_bar.high < max(stock_bar.open, stock_bar.close, stock_bar.low) or stock_bar.low > min(stock_bar.open, stock_bar.close, stock_bar.high):
                     raise ValueError("invalid stock OHLC range")
                 if stock_bar.volume < 0:

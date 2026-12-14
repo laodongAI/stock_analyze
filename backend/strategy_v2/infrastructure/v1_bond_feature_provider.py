@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import sqlite3
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo
@@ -22,8 +23,32 @@ class V1BondFeatureProvider:
 
     def __init__(self, database_path: str = "data_cache/store.db",
                  *, max_tick_age_seconds: int = 120) -> None:
+        if (
+            not isinstance(max_tick_age_seconds, (int, float))
+            or isinstance(max_tick_age_seconds, bool)
+            or not math.isfinite(float(max_tick_age_seconds))
+            or max_tick_age_seconds < 0
+        ):
+            raise ValueError("max_tick_age_seconds must be a finite non-negative number")
         self.database_path = database_path
-        self.max_tick_age_seconds = max_tick_age_seconds
+        self.max_tick_age_seconds = float(max_tick_age_seconds)
+
+    @staticmethod
+    def _tick_number(value: Any, field: str, *, positive: bool = False,
+                     non_negative: bool = False) -> float | None:
+        if value is None:
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"历史行情 Tick 字段 {field} 不是数值") from exc
+        if not math.isfinite(number):
+            raise ValueError(f"历史行情 Tick 字段 {field} 不是有限数值")
+        if positive and number <= 0:
+            raise ValueError(f"历史行情 Tick 字段 {field} 必须为正数")
+        if non_negative and number < 0:
+            raise ValueError(f"历史行情 Tick 字段 {field} 不能为负数")
+        return number
 
     def _connect(self) -> sqlite3.Connection:
         from pathlib import Path
@@ -58,43 +83,36 @@ class V1BondFeatureProvider:
                 if parsed.tzinfo is None:
                     parsed = parsed.replace(tzinfo=EXCHANGE_TZ)
                 return parsed.astimezone(EXCHANGE_TZ)
-            try:
-                profile_rows = db.execute("""SELECT observed_at,profile_json,fingerprint
-                    FROM bond_profile_history WHERE code=? AND substr(observed_at,1,10)<=?
-                    ORDER BY observed_at DESC,id DESC LIMIT 1000""",
-                    (str(code), as_of_local.date().isoformat())).fetchall()
-                row = max((item for item in profile_rows
-                           if parse_local(item["observed_at"]) <= as_of_local),
-                          key=lambda item: parse_local(item["observed_at"]), default=None)
-                if row:
-                    decoded = json.loads(row["profile_json"])
-                    if isinstance(decoded, Mapping):
-                        profile = dict(decoded)
-                        profile_revision = str(row["fingerprint"])
-            except (sqlite3.OperationalError, json.JSONDecodeError):
-                profile = {}
-                profile_revision = ""
-            try:
-                all_events = db.execute("""SELECT id,event_type,event_status,announced_date,
-                    effective_date,last_trade_date,redemption_date,observed_at,source,raw_json
-                    FROM bond_profile_event_history WHERE code=? AND substr(observed_at,1,10)<=?
-                    AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redem%' OR LOWER(event_type) LIKE '%redeem%')
-                    ORDER BY observed_at DESC,id DESC LIMIT 1000""",
-                    (str(code), as_of_local.date().isoformat())).fetchall()
-                event_rows = [item for item in all_events
-                              if parse_local(item["observed_at"]) <= as_of_local]
-                event_rows.sort(key=lambda item: parse_local(item["observed_at"]), reverse=True)
-            except sqlite3.OperationalError:
-                event_rows = []
-            try:
-                tick_rows = db.execute("""SELECT ts,price,amount,premium,stock_code,stock_price,
-                    stock_chg,trading_status,market_phase,best_bid,best_ask
-                    FROM market_tick WHERE code=? AND substr(ts,1,10)<=? ORDER BY ts DESC LIMIT 10000""",
-                    (str(code), as_of_local.date().isoformat())).fetchall()
-                tick = max((item for item in tick_rows if parse_local(item["ts"]) <= as_of_local),
-                           key=lambda item: parse_local(item["ts"]), default=None)
-            except sqlite3.OperationalError:
-                tick = None
+            profile_rows = db.execute("""SELECT observed_at,profile_json,fingerprint
+                FROM bond_profile_history WHERE code=? AND substr(observed_at,1,10)<=?
+                ORDER BY observed_at DESC,id DESC LIMIT 1000""",
+                (str(code), as_of_local.date().isoformat())).fetchall()
+            row = max((item for item in profile_rows
+                       if parse_local(item["observed_at"]) <= as_of_local),
+                      key=lambda item: parse_local(item["observed_at"]), default=None)
+            if row:
+                decoded = json.loads(row["profile_json"])
+                if not isinstance(decoded, Mapping):
+                    raise ValueError("历史债券档案 JSON 结构必须是对象")
+                profile = dict(decoded)
+                profile_revision = str(row["fingerprint"])
+
+            all_events = db.execute("""SELECT id,event_type,event_status,announced_date,
+                effective_date,last_trade_date,redemption_date,observed_at,source,raw_json
+                FROM bond_profile_event_history WHERE code=? AND substr(observed_at,1,10)<=?
+                AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redem%' OR LOWER(event_type) LIKE '%redeem%')
+                ORDER BY observed_at DESC,id DESC LIMIT 1000""",
+                (str(code), as_of_local.date().isoformat())).fetchall()
+            event_rows = [item for item in all_events
+                          if parse_local(item["observed_at"]) <= as_of_local]
+            event_rows.sort(key=lambda item: parse_local(item["observed_at"]), reverse=True)
+
+            tick_rows = db.execute("""SELECT ts,price,amount,premium,stock_code,stock_price,
+                stock_chg,trading_status,market_phase,best_bid,best_ask
+                FROM market_tick WHERE code=? AND substr(ts,1,10)<=? ORDER BY ts DESC LIMIT 10000""",
+                (str(code), as_of_local.date().isoformat())).fetchall()
+            tick = max((item for item in tick_rows if parse_local(item["ts"]) <= as_of_local),
+                       key=lambda item: parse_local(item["ts"]), default=None)
 
         features = dict(indicator_features)
         feature_validity = dict(indicator_metadata.get("feature_validity", {}))
@@ -126,10 +144,14 @@ class V1BondFeatureProvider:
             latest_event = event_rows[0]
             status = str(latest_event["event_status"] or "").strip()
             normalized = status.casefold()
-            if any(token in normalized for token in _REDEEM_SAFE_STATUS):
+            # Status values are categorical, not free-text fragments. Substring
+            # matching misclassified values such as "not_triggered" as risk
+            # because they contain the token "triggered". Unknown aliases stay
+            # invalid so callers cannot treat an unrecognized state as safe.
+            if normalized in _REDEEM_SAFE_STATUS:
                 features["is_redeem_risk"] = False
                 feature_validity["is_redeem_risk"] = True
-            elif any(token in normalized for token in _REDEEM_RISK_STATUS):
+            elif normalized in _REDEEM_RISK_STATUS:
                 features["is_redeem_risk"] = True
                 feature_validity["is_redeem_risk"] = True
             else:
@@ -156,15 +178,19 @@ class V1BondFeatureProvider:
             else:
                 features["is_suspended"] = None
                 feature_validity["is_suspended"] = False
-            amount = tick["amount"]
-            features["bond_amount"] = float(amount) if amount is not None else None
-            feature_validity["bond_amount"] = amount is not None and float(amount) >= 0
+            amount = self._tick_number(tick["amount"], "amount", non_negative=True)
+            bond_price = self._tick_number(tick["price"], "price", positive=True)
+            premium = self._tick_number(tick["premium"], "premium")
+            stock_price = self._tick_number(tick["stock_price"], "stock_price", positive=True)
+            stock_chg = self._tick_number(tick["stock_chg"], "stock_chg")
+            features["bond_amount"] = amount
+            feature_validity["bond_amount"] = amount is not None
             feature_units["bond_amount"] = "CNY"
-            features["bond_price"] = float(tick["price"]) if tick["price"] is not None else None
-            features["premium_rate"] = float(tick["premium"]) if tick["premium"] is not None else None
+            features["bond_price"] = bond_price
+            features["premium_rate"] = premium
             features["stock_code"] = tick["stock_code"]
-            features["stock_price"] = float(tick["stock_price"]) if tick["stock_price"] is not None else None
-            features["stock_chg"] = float(tick["stock_chg"]) if tick["stock_chg"] is not None else None
+            features["stock_price"] = stock_price
+            features["stock_chg"] = stock_chg
         else:
             for key in ("is_suspended", "bond_amount"):
                 features[key] = None

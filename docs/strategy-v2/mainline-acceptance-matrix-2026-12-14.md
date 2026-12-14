@@ -41,13 +41,13 @@ Do not report “62 confirmed defects”. Use three separate counts in future re
 
 | ID | Review refs | Requirement / acceptance | Source anchor | Required evidence | Initial status |
 |---|---|---|---|---|---|
-| M-01 | A1,A8,C9,E4,E8 | Risk review distinguishes environment-not-ready, invalid/stale data, and strategy violation; remains fail-closed. A real legal OOS sample must pass without bypasses and bind report hash, suite version, snapshot, and run. | `backend/strategy_v2/application/risk_review.py`; `infrastructure/suite_repository.py`; risk/backtest services | Real historical OOS fixture, persisted report and hash verification, approval/snapshot/run DB consistency; negative tests for each error class | PARTIAL — preflight and context-builder DB/environment/market-data/contract/risk-state failures remain fail-closed. Every context-builder failure now persists a diagnostic ID, concrete source file/line/function, exception type, bounded stack and stack fingerprint; raw exception messages and host paths remain excluded. Real V1 DB/OOS acceptance remains RUNTIME_NOT_DEMONSTRATED; tests TEST_DEFINED_NOT_RUN |
+| M-01 | A1,A8,C9,E4,E8 | Risk review distinguishes environment-not-ready, invalid/stale data, and strategy violation; remains fail-closed. A real legal OOS sample must pass without bypasses and bind report hash, suite version, snapshot, and run. | `backend/strategy_v2/application/risk_review.py`; `infrastructure/suite_repository.py`; risk/backtest services | Real historical OOS fixture, persisted report and hash verification, approval/snapshot/run DB consistency; negative tests for each error class | PARTIAL — preflight and context-builder DB/environment/market-data/contract/risk-state failures remain fail-closed. Every context-builder failure persists diagnostic ID, source file/line/function, exception type, bounded stack and fingerprint. Malformed latest tick mappings, blank latest stock mappings and malformed profile-history JSON now fail closed as market-data errors rather than silently falling back to stale mappings. Real V1 DB/OOS acceptance remains RUNTIME_NOT_DEMONSTRATED; tests TEST_DEFINED_NOT_RUN |
 | M-02 | A5,A6,D2,G3,C11 | Each feature has a versioned formula, units, warm-up, missing-data policy, timeframe/alignment rules, and golden vectors. Preserve distinct volume-ratio definitions; do not silently replace one formula with another. Add BOLL only after its formula/API/node/UI contract is defined. | `backend/strategy_v2/indicators/service.py`; `stock_analysis/indicators.py`; `stock_analysis/strategy_set_rules.py`; `stock_analysis/strategy_selection.py` | Executed parity/golden-vector tests; warm-up, zero-volume, missing-volume, timezone and stock/bond alignment tests | PARTIAL — fixed relative-strength interval stretching across missing stock Bars; added equivalent-timezone duplicate and stock-alignment-gap tests; all new tests await CI execution |
-| M-03 | B5,E3,G2,G5 | Define canonical identity for decision/order/fill/cancel/ledger events; idempotent retries must not duplicate cash, position, or fills. Preserve partial-fill and restart-recovery semantics. | V1 strategy-set and V2 execution/paper repositories | Cross-path contract tests, duplicate/reordered event tests, restart/replay ledger reconciliation | PARTIAL — added read-only full reconciliation of cash, frozen reservations, order/fill quantities, weighted cost, entry fees, realized PnL, positions, equity arithmetic and FILL_APPLIED events; added orphan-fill detection and five-round multi-process fill/cancel races. Process-death recovery now injects termination at both the pre-event INSERT and pre-COMMIT SQLite trace boundaries, plus immediate post-COMMIT termination; tests assert child exit codes and fresh-connection ledger recovery. All remain TEST_DEFINED_NOT_RUN; broader fill/cancel/expire permutations and executed stress evidence remain open |
+| M-03 | B5,E3,G2,G5 | Define canonical identity for decision/order/fill/cancel/ledger events; idempotent retries must not duplicate cash, position, or fills. Preserve partial-fill and restart-recovery semantics. | V1 strategy-set and V2 execution/paper repositories | Cross-path contract tests, duplicate/reordered event tests, restart/replay ledger reconciliation | PARTIAL — added read-only full reconciliation of cash, frozen reservations, order/fill quantities, weighted cost, entry fees, realized PnL, positions, equity arithmetic and FILL_APPLIED events; added orphan-fill detection and five-round multi-process fill/cancel races. Process-death recovery injects termination before event INSERT, before the target fill transaction COMMIT (armed only after fill INSERT), and immediately after COMMIT. Added five-round, four-worker cancel/expire races with single terminal event, single reservation release and full ledger audit, alongside five-round eight-worker fill/cancel races. All remain TEST_DEFINED_NOT_RUN; executed stress evidence remains open |
 | M-04 | A9,B10,F7,G6 | Map routes, inbound links, components, APIs, permissions and tests before any removal. Consolidate user journeys only after replacement workflows pass. | `frontend/src/router/index.ts`; strategy center views | Route graph, component import graph, navigation usability acceptance; redirect/backlink tests | PARTIAL |
 | M-05 | B12,B13,H3,H5 | Every requirement maps to code, API, page, persistence, automated test, runtime evidence, owner and status. Keep source audit and implementation status synchronized. | `docs/strategy-v2/audit-2026-12-14.md`; Issue #19 | Complete traceability rows and evidence links; no status inferred from file existence | PARTIAL |
-| M-06 | A7,G8 | One authoritative schema owner per table; migrations are ordered, repeatable, and tested against existing databases. | `stock_analysis/strategy_run_ledger.py`; `stock_analysis/fusion_live.py`; `backend/strategy_v2/infrastructure/paper_account_repository.py` | DDL comparison, old-schema migrations preserving rows, schema fingerprint, rollback and multi-worker initialization tests | PARTIAL — legacy paper-order/fill and V1 signal_id migration fixtures are defined; paper-account migration now starts six workers against a pre-migration schema containing persisted legacy order/fill rows and verifies row preservation plus NULL legacy execution_sequence. These remain synthetic schema snapshots, not copies of historical production databases. Historical DB-copy migration, rollback, idempotency and deployed-schema multi-worker runs remain blocked pending actual database snapshots; all tests TEST_DEFINED_NOT_RUN |
-| M-07 | A2,B8,B9,G1,E6,E7 | Review-metric parity must run against the same persisted trade/event sample and pinned V1 version. Explain every delta. Then migrate evolution/regression capability; keep V1 read-only until accepted. Do not call review parity strategy/return parity. | `review_parity_service.py`; `native_review.py`; `trade_reconstructor.py`; `paper_account_repository.py`; V1 review/evolution modules | Completed real V2 run and original report, immutable evidence hashes, same run/snapshot trade reconstruction, pinned V1 version, persisted parity report, per-field diff explanation; same-condition regression report | PARTIAL — native review now verifies MFE/MAE timestamps against same-run/symbol market Bars and entry/exit interval; production review API resolves all four bindings against immutable asset/version/type/content_hash records. Review API cross-checks the report's decision-evidence manifest and order list against persisted records, compares report fills with persisted account fills and per-Bar decision-evidence fills, then independently rebuilds FIFO rounds from persisted fills and run-scoped market evidence and compares the complete reconstruction. Real production run/parity remains RUNTIME_NOT_DEMONSTRATED; tests TEST_DEFINED_NOT_RUN |
+| M-06 | A7,G8 | One authoritative schema owner per table; migrations are ordered, repeatable, and tested against existing databases. | `stock_analysis/strategy_run_ledger.py`; `stock_analysis/fusion_live.py`; `backend/strategy_v2/infrastructure/paper_account_repository.py` | DDL comparison, old-schema migrations preserving rows, schema fingerprint, rollback and multi-worker initialization tests | PARTIAL — legacy paper-order/fill and V1 signal_id fixtures plus six-worker legacy-schema migration are defined. Paper-account initialization now runs base DDL, ALTERs, triggers and indexes in one BEGIN IMMEDIATE transaction (replacing executescript autocommit behavior); a deliberately invalid duplicate execution_sequence index test verifies failed upgrades roll back added columns, triggers and indexes while preserving rows. These are synthetic fixtures, not historical production DB copies. Real DB-copy migration and multi-worker runs remain blocked pending database snapshots; tests TEST_DEFINED_NOT_RUN |
+| M-07 | A2,B8,B9,G1,E6,E7 | Review-metric parity must run against the same persisted trade/event sample and pinned V1 version. Explain every delta. Then migrate evolution/regression capability; keep V1 read-only until accepted. Do not call review parity strategy/return parity. | `review_parity_service.py`; `native_review.py`; `trade_reconstructor.py`; `paper_account_repository.py`; V1 review/evolution modules | Completed real V2 run and original report, immutable evidence hashes, same run/snapshot trade reconstruction, pinned V1 version, persisted parity report, per-field diff explanation; same-condition regression report | PARTIAL — native review now verifies MFE/MAE timestamps against same-run/symbol market Bars and entry/exit interval; production review API resolves all four bindings against immutable asset/version/type/content_hash records. Review API cross-checks decision-evidence manifest and order list, report fills, persisted account fills and per-Bar decision fills, then independently rebuilds FIFO rounds from persisted fills and run-scoped market evidence. Added an end-to-end test that creates a completed persisted BacktestRunner report and invokes the production native-review handler. Real production historical data and V1 parity remain RUNTIME_NOT_DEMONSTRATED; tests TEST_DEFINED_NOT_RUN |
 | M-08 | C4,F2 | Render existing equity and drawdown series with explicit fee/capital/time semantics. Do not claim single-symbol series proves multi-bond portfolio equity. | `application/backtest_runner.py`; report API and V2 frontend | API contract test plus browser evidence; separate multi-bond portfolio ledger acceptance | PARTIAL |
 | M-09 | B4,C5,F1 | Expose separate signal, decision-bar, order-submit, fill, cancel/expire timestamps and partial-fill sequence. Validate gap/limit/suspension/expiry/delisting behavior. | execution model; V1 order/fill store; ledger API/UI | Event-timeline fixture with multiple fills and nullable legacy fields; execution scenario tests | PARTIAL |
 | M-10 | B1,B2,B7,C1,F3,F4 | Expand bond-aware nodes and graph editor only with node schema/version, AST path, typed inputs/outputs, unknown-state behavior and node effectiveness attribution. | `domain/builtin_nodes.py`; `ExpressionBuilder.vue`; review evidence | Node contract tests, graph serialization round-trip, node-level OOS statistics with sample counts | SOURCE_CONFIRMED gap; analytics RUNTIME_NOT_DEMONSTRATED |
@@ -387,3 +387,205 @@ This follow-up records source changes and test definitions only. No pytest, Wind
 - Latest implementation commit: `224c4eca70bd8b2d0cc051157cf8d7d863e6cb40`.
 
 - CI run #3072 (`49229879672`) for the crash-hook correction also failed before execution: both jobs have `runner_id=0`, blank runner name and no steps. The corrected subprocess test has not run.
+
+## Ordered continuation — M-03 / M-01 follow-up (2026-12-14, latest)
+
+### M-03 — cancel/expire race result assertions
+
+- Tightened the five-round, four-worker cancel/expire race test. It now checks each worker outcome against the winning terminal state, allows ValueError only for a cancel worker that loses to an already-expired order, verifies expiry workers observe a concurrent cancellation instead of claiming expiry, and checks the terminal event type matches the persisted order state.
+- Implementation/test definition commit: 5ef0c326099bd05f25e905d00c6016f49502e901.
+- Status remains TEST_DEFINED_NOT_RUN; the test is not considered accepted until executed.
+
+### M-01 — provider and preflight anomaly-source classification
+
+- Found that V1BondFeatureProvider.build caught SQLite OperationalError and JSON decode errors for profile/event/tick reads, then substituted empty data. That could turn database/schema failures or malformed history into an ordinary degraded feature result.
+- Removed those silent fallbacks. SQLite errors now propagate to the service's database-error classifier; malformed profile JSON/object structure and malformed history timestamps propagate as data-quality errors, which the context builder classifies fail-closed.
+- Added provider test definitions for malformed profile JSON, profile/event/tick timestamps and a missing market_tick table. Commits: 042500733666bdbc52e4cdee850fe2ee15e15d78, 145d9b1b56fdd54b9a16376326e663aef14793f7, 71cef452714a03f75d373299c77bb1952428d1ef.
+- Found preflight _history_count_as_of silently skipped invalid historical timestamps. It now emits an explicit INVALID_HISTORY_TIMESTAMP:<table> blocker instead of treating corrupt history as absent; added profile/event timestamp tests. Commits: 91ae42a20fab9b37d17616ea8244a3fac5ebe653, 5d235ef58750a19547a621ecf3b98105a7797a33.
+- Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN. Real historical database validation remains outstanding.
+
+### Local test evidence supplied in the project conversation
+
+- The uploaded PowerShell transcript records a selected pytest run at local commit fc78a67b with 8 failures. They included: composed V1 feature validity degraded; a backtest event-order assertion; two OOS approval fixtures rejected by stricter provenance checks; an invalid negative-minute fixture; missing HORIZON_BARS in review calculations (three failures).
+- Subsequent mainline source/test revisions include an event-order assertion aligned with the persisted event order, valid timedelta-based negative-time construction, OOS fixture provenance, and the HORIZON_BARS = 12 constant. This does not establish that the earlier suite now passes; no rerun against current main has been recorded. The composed V1 feature-provider validity failure remains specifically unverified and must be included in the next executable test pass.
+- The transcript's later pull reached commit d811936c; do not treat the earlier fc78a67b failure list as a test result for current main.
+
+### CI allocation evidence
+
+- Push run #3107 (49234383357) for commit 5d235ef58750a19547a621ecf3b98105a7797a33 ended before job execution. Both backend and frontend jobs have runner_id=0, empty runner_name, and steps=[]. No pytest, typecheck or build command ran.
+- M-14 remains BLOCKED. All newly added tests remain TEST_DEFINED_NOT_RUN; no migration or parity item is accepted.
+
+## Ordered continuation — second audit pass (2026-12-14)
+
+### M-03 — fill/cancel/expire ordering and crash recovery
+
+- Fixed the expiry race worker: when production correctly skips an already-terminal order, the worker now reads persisted state rather than indexing an empty outcomes list. Commit: 473f9e86afb6306295cdb68150e13dd050a7410d.
+- Added five-round, eight-process fill/expire race coverage. It checks the terminal winner, duplicate/losing fill results, one terminal transition event, fill count, and full ledger audit. Commits: 36112ab5f0a351cb8d60a7d30c3b8a4bc9223c49, 8292294008da019bf0a9649211af6fa674b7d18c.
+- Added a six-cell process-death matrix for cancel/expire at three boundaries: after terminal order update, after terminal event insert but before COMMIT, and immediately after COMMIT. It checks order state, event count, reserved cash release, and post-restart audit. Commits: b377afb80f6afd1df2e50c86ee37959a1689d06f, f4473c429e88337c62a55277c039db0662e9d2d6, 2796e6a82bc700634d76c1e8d05b18633575f1bd, 5ca46f7f34fe8c67d85b3c80200237043d42d119.
+- These are test definitions only. Existing fill/cancel race and fill commit recovery tests also remain unexecuted on current main. Status: TEST_DEFINED_NOT_RUN.
+
+### M-07 — FIFO and excursion evidence mapping
+
+- FIFO reconstruction now rejects fills and market bars later than the run's explicit as_of_timestamp. Added both boundary tests. Commits: 17408bd1a652d3803e929aad3972a15476176ab1, 06d0a48c459f36be5dc81ae3774db1297053c005.
+- Native Review now compares each closed lot's excursion_bar_count with the exact number of same-symbol run market bars strictly between entry_at and exit_at. Added a regression test for a claimed zero-bar excursion when an actual in-window bar exists. Commits: 446cebe5b333e7c5e82a9640ba738d7c80eae7a1, 971d0a2bf86096437ccfc042aa6496d1a5ae22df, ff2762687fbf5e08ae3fbcb1b4f9f43a78c689cc.
+- Remaining M-07 gap: the production report still needs a real persisted run's full fill/order/FIFO reconciliation and human-readable per-lot variance explanations. The current endpoint e2e uses controlled historical inputs. Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN; REAL_RUN_REVIEW_NOT_DONE.
+
+### M-01 — execution constraint provider anomaly classification
+
+- V1ExecutionConstraintProvider no longer converts every SQLite OperationalError into a missing-table response. Only genuinely absent optional event history returns a fail-closed constraint; other SQLite errors propagate to the context builder's database classifier.
+- Malformed/non-object historical profile JSON now raises a data-quality error instead of becoming an empty profile. Added tests for malformed profile JSON and an unrelated missing daily_bar schema error. Commits: 5f80988d8acb9b400b7839189fea08fb3e1a6e32, 6fa73b84ce8ddf21e39113b399ffd4385093944e.
+- Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN. Feature Provider, market adapter, execution constraint and risk resolver tests still require a single executable full pass.
+
+### M-06 — schema owner and atomic migration boundary
+
+- V1 run ledger now starts BEGIN IMMEDIATE inside the schema script so base DDL, signal_id ALTER, and indexes are one transaction; failures roll back the base DDL as well. Added a duplicate legacy signal_id index failure rollback test. Commits: 4000cc303dd8c7184ed5ab6497ec96487b29a95b, 18165002ac025a9caf5fddc8825ec3b5c92e94e6, a25d5ac658fea024617d291c371c06657a5cae77.
+- Strategy asset/version repository now runs base DDL and legacy parent_version migration under one BEGIN IMMEDIATE transaction. Added six-worker legacy migration coverage. Commits: 851fb24ee14c009f61cd78f88f617341dba57400, 4ba66727a4c651c4805f8377bdd4cda7a82a319c.
+- Reviewed the other V2 repository initializers: suite, backtest run, backtest job, monitor pool, backtest report, and review report currently have idempotent base DDL but no corresponding ALTER migration in their initializer. They remain schema owners for their respective tables; no duplicated V2 paper-account DDL was found outside paper_account_repository.
+- Real historical DB copy remains unavailable. No migration/rollback/repeated-init/multi-worker claim against the user's actual historical store.db or strategy_v2.db is accepted.
+
+### CI evidence
+
+- Latest push run #3128 (`49235606546`) for `5ca46f7f34fe8c67d85b3c80200237043d42d119`: backend and frontend jobs both failed before execution with `runner_id=0`, empty runner name, and zero steps. No test/typecheck/build command ran. M-14 remains BLOCKED.
+- All newly added tests remain TEST_DEFINED_NOT_RUN. No migration, parity, or real-run review item is marked complete.
+
+
+
+## Ordered continuation — crash recovery, native MFE/MAE, anomaly and schema audit (2026-12-14)
+
+This section records source changes and test definitions only. No tests in this continuation have been executed in the current environment. Do not upgrade any item to ACCEPTED based on these commits.
+
+### M-03 — partial BUY fill interrupted at transaction boundaries, then cancel/expire
+
+- Extended the SQLite process-death injection worker to exercise a partially filled BUY with an initial 10,000 cash reservation and a 40/100 fill. The new matrix terminates the worker (a) immediately after inserting the fill row, (b) after inserting the `FILL_APPLIED` event but before COMMIT, and (c) immediately after COMMIT; each boundary is followed by both cancel and expiry recovery paths.
+- Expected post-restart invariants are explicit: pre-COMMIT deaths roll back fill, position, order, account and event together; post-COMMIT death retains exactly one fill and one fill event, leaves 6,000 reserved for the unfilled 60 units, and a same-ID replay is a no-op. Subsequent cancel/expiry releases only the remaining 6,000, emits one terminal event, leaves frozen cash at zero, and must pass the read-only ledger audit.
+- Test definition: `tests/test_strategy_run_ledger_audit.py::test_partial_buy_fill_crash_recovery_preserves_remaining_reservation_and_idempotency` (six parameter combinations). Commit: `af81b1a3bcf92c13ec50d740ac50d639230b0503`.
+- Status: TEST_DEFINED_NOT_RUN. In particular, the subprocess SQL hooks, expiry worker behavior after partial fill, exact cash assertions and audit outcome still require execution.
+
+### M-07 — recompute excursion metrics from persisted OHLC, not timestamps alone
+
+- Native review now builds a same-run/symbol OHLC extrema index from the immutable decision evidence. For every closed lot with complete excursion coverage, it independently recomputes MFE/MAE from the high/low values strictly between entry and exit, using the lot's fee-inclusive entry price. It also checks that `mfe_at` and `mae_at` identify the actual first Bar attaining those extrema.
+- Added a negative test proving a fabricated MFE percentage is rejected even when its timestamp exists in the correct run and holding interval; the valid fixture now uses hand-calculated OHLC-consistent values.
+- Implementation: `65ba2b2d2f1e466542f1adf08ca698fd95f06b11`; tests: `4a8071299c1401afeb9a360b7ce4302e22213259`.
+- Existing production review route already checks fill_id sets across report fills, persisted account fills and per-Bar evidence; it rebuilds FIFO lots from persisted fills and compares the full reconstruction payload with the immutable report. The new OHLC recomputation strengthens this path, but does not yet produce the requested human-readable per-lot difference explanation report. No real historical run was reviewed; status remains TEST_DEFINED_NOT_RUN and RUNTIME_NOT_DEMONSTRATED.
+
+### M-01 — reject malformed risk-state values
+
+- The context builder previously required the optional risk resolver result to be a Mapping but passed through arbitrary values. It now rejects empty/non-string keys, booleans, strings, NaN and infinity; accepted numeric values are normalized to finite floats. Resolver exceptions and database errors retain their distinct fail-closed paths.
+- Added parameterized negative tests and a valid integer-to-float normalization test in `tests/strategy_v2/test_v1_backtest_context_builder.py`.
+- Commits: `8dae5bfb457d47d35b2f4446ff0020db3f8d0db3`, `7eb5ae4ca0c001bae84cb1f8d4689d490be5f811`, `d5b8a6bfea5e9300c058e3721943775998565873`.
+- Source audit note: IndicatorService validates completed-bar ordering, timezone, finite OHLCV and price ranges; the V1 SQLite adapter converts source rows without silently replacing malformed values; the feature provider aligns stock/bond relative-strength observations by exact bar timestamp. Remaining work includes broader adapter malformed-row/overflow fixtures and end-to-end confirmation that feature-level missing stock observations remain invalid for any strategy that requires stock linkage. Status: PARTIAL; tests TEST_DEFINED_NOT_RUN.
+
+### M-06 — atomic initialization for remaining V2 repositories
+
+- Added `backend/strategy_v2/infrastructure/sqlite_schema.py` with a DDL executor that acquires `BEGIN IMMEDIATE`, executes complete statements (including trigger bodies) individually, commits once, and rolls back the entire schema script on any failure. This avoids sqlite3 `executescript()`'s implicit transaction boundary.
+- Migrated suite, backtest-run, backtest-job, monitor-pool, backtest-report and review-report repository initialization to the shared transaction helper. Their current initializers do not define ALTER migrations, but their base tables/indexes/triggers are now serialized and atomic. This does not establish compatibility with undocumented legacy columns; historical schema comparison remains open.
+- Added rollback coverage (base table creation is undone when a later unique-index creation fails) and six-worker spawn initialization plus repeated initialization for all six repositories.
+- Commits: helper `215e515e14f589338e61a38f1827aebe391bb469`; repository changes `a17572f84a04b3764c799bff84405743f68588c6`, `5492e4a3ed665965928e576bf4abd0a6735e49b1`, `1c44148115d75c4c2887fccfd33603f236afe85f`, `f6931e25335f78056a782732bfb63280987d4f08`, `9fa0fb05f82d8ea8768159184f76cfa8dfa9c0b0`, `d3ce703062d5ba0e01ee49c8dc3af686b398eff1`; tests `a0da863b524e16ab06b5106ca888e4edbcc91a43`.
+- Status: SOURCE_CHANGED; TEST_DEFINED_NOT_RUN. The actual deployed `store.db` and `strategy_v2.db` copies are still required for historical compatibility/rollback acceptance.
+
+### Execution evidence boundary
+
+- All commits above are source changes or test definitions. No local pytest result, Windows spawn result, historical DB migration result, or real-run review artifact was produced by this continuation. The previously observed GitHub Actions runner-allocation failure remains an external blocker; do not report tests as passed until jobs have real runner identities, non-empty steps, logs and exit codes.
+
+
+- CI follow-up for this continuation: push runs #3139 (49237282297), #3140 (49237416258), #3141 (49237529406) and #3143 (49237675120) all ended with failure. For the inspected jobs in #3141, GitHub returned `steps=[]` and `logs_url=null`; no backend/frontend command output is available. The other runs also returned failed jobs without step summaries in the inspected workflow-run payload. These are not pytest failures and not passes. M-14 remains BLOCKED; all newly added tests remain TEST_DEFINED_NOT_RUN.
+
+
+## Continued audit — per-lot diagnostics and market-input validation (2026-12-14)
+
+### M-07 — explain FIFO mismatches by fill lineage
+- Added compare_round_trip_reconstructions to compare immutable report reconstruction against reconstruction from persisted fills and same-run market bars.
+- Closed lots are keyed by trade_id and report entry_fill_id, exit_fill_id, code, quantity and every differing field; open lots are keyed by entry_fill_id. Summary and run/snapshot/timeframe/market-coverage fields are compared separately.
+- The production review endpoint now returns the first 200 field-level differences in its conflict detail rather than a single generic FIFO mismatch string.
+- Added a test covering changed exit fill ID, PnL, and remaining open-lot quantity.
+- Commits: implementation 69bca9098a664146a80ba4567afbec594fd23889; route b02fa5b6323414689c7d89180c734213e9297b00; test b36b441233af67c1f6c5a33aeb7b42d2c256341d.
+- The route already compares report fills, account-ledger fills, decision-evidence fills, orders, and a FIFO reconstruction rebuilt from persisted account fills. Real historical run evidence is still absent. Status: TEST_DEFINED_NOT_RUN / RUNTIME_NOT_DEMONSTRATED.
+
+### M-01 — positive price contract at indicator and adapter boundaries
+- IndicatorService now rejects zero or negative OHLC prices for both bond and aligned stock bars; zero volume remains allowed, preserving the valid zero-current-volume case when the trusted rolling baseline is positive.
+- V1SQLiteMarketDataAdapter now converts and validates every daily/minute OHLCV row before building Bars or computing source revision: numeric, finite, positive OHLC, internally consistent high/low, and non-negative volume.
+- Native Review independently rejects non-positive OHLC prices in immutable decision evidence, even if a forged record marks the Bar complete.
+- Added tests in test_indicator_service.py, test_v1_market_data_adapter.py and test_native_review.py for non-positive bond/stock prices, malformed OHLC range, non-finite daily values and forged review evidence.
+- Commits: IndicatorService 92e6bba0e2af5bdec0368e2c750f9c9b2a012110, tests 6dc54dde6113203a14b3ca19def55da9a97ce329; adapter 568e0aac1869cf54a6671395bfeceaad30c7bfcb, tests 9a723fba8b9c9d94721007b348a09ff42d58845d; Native Review cb6454b416ca7bc5b272d5b2b3e1312e21f2c58, tests c2e6ccc61799b72bf160352f4a37c96212054d14.
+- Status: SOURCE_CHANGED / TEST_DEFINED_NOT_RUN. Full indicator provider and adapter error taxonomy audit remains open.
+
+### CI evidence for this continuation
+- Push runs #3148 (49238442397), #3150 (49238510077), #3152 (49238567187) and #3154 (49238643157) all concluded failure.
+- The returned backend/frontend job payloads have steps=null and logs_url=null; no command was started and no test output exists. Treat these as runner/provisioning failures, not code-test results.
+- No tests in this section are accepted as passing. The local Windows test execution and historical V1/V2 DB-copy migration test remain outstanding.
+
+
+### M-06 follow-up — populated-database preservation and repository-level rollback
+- Expanded the six-repository initialization test to seed a pre-existing row in each repository's principal table before six concurrent spawn workers and a final repeated initialization. It asserts the sentinel row survives.
+- Added a repository-level rollback test for each of the six actual initialize() paths. The test appends a deliberate duplicate-value unique-index failure after the repository DDL and asserts that the repository's own schema transaction leaves no partial tables. SuiteRepository's dependent StrategyRepository schema is initialized first and explicitly treated as the baseline.
+- Test file: tests/strategy_v2/test_sqlite_schema_transactions.py. Commits: populated-database preservation e243548ad4b98b32e9afe1012ce294bb8cec3cc9; actual repository rollback 987ac13a7df1e091de7c3f046fd48a795d97a5e0; SuiteRepository dependency correction 09ca78ace3b30c1c1ae5a66cd60cf068c9c949bf.
+- Scope boundary: these tests use the current schema with pre-existing rows, not an independently sourced historical schema dump. They verify preservation and transactional rollback of the current repository DDL, but do not prove that an undocumented older schema missing columns is migrated. Real store.db/strategy_v2.db copies and schema fingerprints are still required.
+- Status: TEST_DEFINED_NOT_RUN / HISTORICAL_SCHEMA_COMPATIBILITY_NOT_DEMONSTRATED.
+
+### Latest CI runner evidence
+- Push run #3158 (49238856160) for 09ca78ace3b30c1c1ae5a66cd60cf068c9c949bf failed; both backend and frontend job payloads returned steps=null and logs_url=null. No test/build command ran. M-14 remains BLOCKED.
+
+
+### M-01 follow-up — historical Tick value classification
+- V1BondFeatureProvider now rejects malformed numeric Tick values instead of allowing NaN/Infinity or non-positive prices into downstream feature payloads. Bond price and mapped stock price must be positive; amount must be non-negative; premium and stock change must be finite when present. Missing optional stock/premium values remain missing rather than being fabricated.
+- max_tick_age_seconds configuration now must be a finite, non-negative numeric value.
+- Added a minimal SQLite-backed provider test matrix for zero bond price, negative amount, infinite premium, negative stock price, infinite stock change and invalid tick-age configuration.
+- Commits: provider 618fba960b2315959b3ed3993f9e674d99626173; tests afce534d600bcbda70736a89dbc0312dc5985ac6, import fix cc129dd02de30b74ce95dd1956ee3feecfae626a and SQLite infinity fixture correction ecc6e2dd72761fa4c96dea33339b10085f50aca5.
+- Status: SOURCE_CHANGED / TEST_DEFINED_NOT_RUN. This is not a substitute for full event-status parsing, historical tick freshness and real database replay acceptance.
+
+### CI evidence
+- Push run #3163 (49239062060) for ecc6e2dd72761fa4c96dea33339b10085f50aca5 returned backend and frontend jobs completed as failure with steps=null and logs_url=null. No test/build command ran; M-14 remains BLOCKED.
+
+
+### M-06 follow-up — compare current schema DDL with audit baseline
+- Compared the exact schema SQL bodies for all six remaining repositories on main against audit baseline commit 91606696c8e737b0e5d2cba4ee2ffa85c664dc1d. All six DDL bodies are byte-for-byte unchanged: suite_repository (4,759 chars), backtest_run_repository (2,566), backtest_job_repository (1,912), monitor_pool_repository (3,101), backtest_report_repository (786), review_report_repository (839).
+- This confirms this continuation changed transaction boundaries, not the declared table/column/index/trigger schema for those six repositories. It does not prove compatibility with a production DB created before that baseline or with manually drifted schemas.
+- Multi-worker test now also compares sqlite_master schema fingerprints before and after concurrent/repeated initialization, in addition to preserving the pre-existing sentinel row.
+- Test commit: ababf64ee55dd7dddb64b6b20e62385a246e5e23. Status remains TEST_DEFINED_NOT_RUN; historical production DB compatibility remains RUNTIME_NOT_DEMONSTRATED.
+
+
+### M-03 follow-up — terminal-transition crash after partial fill
+- Added a second six-case crash matrix starting from a durable 40/100 BUY partial fill and 6,000 remaining frozen cash. It terminates the cancel or expiry worker after terminal status update, after terminal event insertion, or immediately after COMMIT.
+- Pre-COMMIT interruption must leave the order partially_filled, preserve exactly 6,000 frozen cash and create no terminal event. Post-COMMIT interruption must retain the terminal status, release exactly 6,000 once, and preserve filled quantity 40. Restart retry then must be idempotent; the final audit checks zero frozen cash, one terminal event, released_cash=6,000 and balanced ledger.
+- Test: tests/test_strategy_run_ledger_audit.py::test_partial_fill_terminal_crash_recovery_releases_remaining_reservation_once (six parameter combinations). Commit: 36d9faa7d0c48a59bc2ca7962cdd8e408712c2d2.
+- Combined with the earlier six-case matrix that crashes inside the partial fill transaction and then recovers through cancel/expiry, this now defines 12 partial-fill crash/recovery combinations. All remain TEST_DEFINED_NOT_RUN until executed.
+
+
+### M-03 CI evidence for the expanded partial-fill terminal matrix
+- Push run #3167 (49239240502) for commit 36d9faa7d0c48a59bc2ca7962cdd8e408712c2d2 concluded failure. Both backend and frontend jobs returned steps=null and logs_url=null; no pytest/build command ran.
+- The 12 partial-fill crash/recovery combinations remain TEST_DEFINED_NOT_RUN. M-14 remains BLOCKED.
+
+
+## Continued audit — SQL-bound crash hooks, FIFO variance response and provider fail-closed rules (2026-12-14)
+
+### M-03 — correct the partial-fill event crash injection point
+- Source inspection found that `record_fill()` binds `FILL_APPLIED` as the fourth SQL parameter; the SQL text contains only placeholders. The prior `after_fill_event` test hook searched the SQL text for the literal token and therefore could never trigger at the intended boundary.
+- Corrected the hook to inspect `parameters[3]` and require the actual bound event type to equal `FILL_APPLIED`. The fill-row hook still matches the actual `INSERT OR IGNORE INTO strategy_run_ledger_fill` statement.
+- Commit: `cf8a13010caf3bea538d85e4a863a0f1a57b3fd1`.
+- Direct source check confirms cancel and expiry event types are SQL literals (`ORDER_CANCELLED` / `ORDER_EXPIRED`), so those event hooks do match the current statements.
+- Status: SOURCE_FIX_COMMITTED; crash matrix still TEST_DEFINED_NOT_RUN until executed. Further partial-fill fill-vs-cancel/expiry concurrent stress remains open.
+
+### M-07 — machine-readable per-lot variance detail
+- The production review path compares report fills with the same run's persisted paper-account fills by fill_id and full projection (order, symbol, side, timestamp, quantity, price, fee, run/snapshot and execution sequence). It also compares decision-evidence fills and rebuilds FIFO lots from persisted account fills; each closed lot carries entry_fill_id and exit_fill_id.
+- Changed FIFO mismatch response from a flattened exception string to HTTP 409 structured detail containing message, returned difference count, truncation flag and field-level differences. The report is still returned as a conflict response; a separately persisted variance artifact and real historical-run demonstration remain open.
+- Commit: `e7455ef2d5e1efde28ceb17fd9733a2fb304213e`.
+- Status: SOURCE_CHANGED; route/API tests and real account-run mapping still TEST_DEFINED_NOT_RUN / RUNTIME_NOT_DEMONSTRATED.
+
+### M-01 — strict event-status categories and tick-age configuration
+- Redemption status classification now uses exact normalized categorical matches rather than substring matching. This prevents a value such as `not_triggered` from being misclassified as risk merely because it contains `triggered`; unknown/blank values remain invalid and degrade feature validity.
+- Execution-constraint provider now rejects boolean, string, negative, NaN and infinite `max_tick_age_seconds` configuration. Previously NaN could bypass the stale-tick comparison because comparisons against NaN are false.
+- Commits: provider validation `46e8a97b88a58ff721775805787eff0d98300586`; tests `3b5844b2fca507baf888ffee84fa2372c7b3a5eb`; exact event status `2dd069f05622287bba6bebef83147c4e3ea46c4a`; tests `351934914b94e9c43ea8aaaf14ee253aa9e2e9d9`.
+- Status: SOURCE_CHANGED; tests TEST_DEFINED_NOT_RUN. Event raw_json provenance, unknown event schemas, missing stock-bar alignment and full risk-provider error taxonomy remain open.
+
+### M-06 — historical database copy prerequisite
+- Current-schema preservation, atomic rollback and concurrent initialization tests do not substitute for the user's actual historical database schema. No production copy of `data_cache/store.db` or `data_cache/strategy_v2.db` is available in this execution context.
+- Required input: SQLite Backup API copies of both databases, preserving schema/indexes/FKs and migration-related rows. Until those copies are supplied, old-schema compatibility, rollback against real legacy DDL, repeated initialization and multi-worker migration acceptance remain NOT_DEMONSTRATED.
+
+### Execution boundary
+- Commits in this section are source changes/test definitions only. No pytest execution, local Windows spawn test, historical database migration, or real persisted run review was performed here. Do not mark any of these checks ACCEPTED.
+
+
+### CI follow-up after the latest source changes
+- Push run #3176 (`49241474703`) for matrix commit `65d253d29f1df1bc2b081f9c75d0d60c979022ce` failed before execution. Backend and frontend jobs both returned `runner_id=0`, empty runner name, and `steps=[]`; no pytest/typecheck/build command ran.
+- Runs #3175 (`49241435116`), #3174 (`49241402712`), #3173 (`49241384909`) and #3172 (`49241369160`) for the preceding commits also failed. No code-test pass is inferred from these failures.
+- M-14 remains BLOCKED; every test added or changed in this continuation remains TEST_DEFINED_NOT_RUN.

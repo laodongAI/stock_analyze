@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 import json
+import math
 import sqlite3
 from pathlib import Path
 from typing import Any, Mapping
@@ -34,9 +35,16 @@ class V1ExecutionConstraintProvider:
     """Requires as-of profile, tick status and an unadjusted previous-close reference."""
 
     def __init__(self, database_path: str = "data_cache/store.db",
-                 *, max_tick_age_seconds: int = 120) -> None:
+                 *, max_tick_age_seconds: int | float = 120) -> None:
+        if (
+            not isinstance(max_tick_age_seconds, (int, float))
+            or isinstance(max_tick_age_seconds, bool)
+            or not math.isfinite(float(max_tick_age_seconds))
+            or max_tick_age_seconds < 0
+        ):
+            raise ValueError("max_tick_age_seconds must be a finite non-negative number")
         self.database_path = str(Path(database_path).expanduser().resolve())
-        self.max_tick_age_seconds = max_tick_age_seconds
+        self.max_tick_age_seconds = float(max_tick_age_seconds)
 
     def _connect(self) -> sqlite3.Connection:
         if not Path(self.database_path).is_file():
@@ -62,7 +70,9 @@ class V1ExecutionConstraintProvider:
                 profile_rows = db.execute("""SELECT profile_json,observed_at FROM bond_profile_history
                     WHERE code=? AND substr(observed_at,1,10)<=? ORDER BY observed_at DESC,id DESC LIMIT 1000""",
                     (str(code), local.date().isoformat())).fetchall()
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
+                if "no such table" not in str(exc).lower():
+                    raise
                 return ExecutionConstraints(False, False, None, None, False,
                                             "缺少市场状态或历史债券档案表")
             def parse_local(value: str) -> datetime:
@@ -94,10 +104,10 @@ class V1ExecutionConstraintProvider:
                                             f"交易状态或市场阶段未识别: {status}/{phase}")
             try:
                 profile = json.loads(profile_row["profile_json"])
-            except (TypeError, json.JSONDecodeError):
-                profile = {}
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise ValueError("历史债券档案 profile_json 无法解析") from exc
             if not isinstance(profile, Mapping):
-                profile = {}
+                raise ValueError("历史债券档案 profile_json 必须是对象")
             listing_date = str(profile.get("listing_date") or profile.get("list_date") or "")[:10]
             issue_price = profile.get("issue_price") or profile.get("issuePrice")
             if local.date().isoformat() < _RULE_EFFECTIVE_DATE or not listing_date:
@@ -122,7 +132,9 @@ class V1ExecutionConstraintProvider:
                         AND (event_type LIKE '%付息%' OR event_type LIKE '%除息%')
                         ORDER BY observed_at DESC,id DESC LIMIT 1000""",
                         (str(code), local.date().isoformat())).fetchall()
-                except sqlite3.OperationalError:
+                except sqlite3.OperationalError as exc:
+                    if "no such table" not in str(exc).lower():
+                        raise
                     return ExecutionConstraints(False, True, None, None, False,
                                                 "缺少付息/除息事件历史，无法确认价格参考价")
                 ex_event = any(
