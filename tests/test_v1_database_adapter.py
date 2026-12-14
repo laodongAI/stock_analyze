@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import multiprocessing
+import sqlite3
 import threading
 
 from infrastructure.persistence.sqlite import v1_database
