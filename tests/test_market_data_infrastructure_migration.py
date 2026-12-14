@@ -279,3 +279,19 @@ def test_legacy_store_facade_contains_no_sql_or_pragma_statements():
         r"\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\s+TABLE|ALTER\s+TABLE|PRAGMA)\b",
         source, flags=re.IGNORECASE,
     )
+
+
+
+def test_legacy_strategy_selection_facade_contains_no_sql_statements():
+    import re
+    from pathlib import Path
+
+    selection_path = (
+        Path(__file__).parents[1] / "backend" / "stock_analysis"
+        / "strategy_selection.py"
+    )
+    source = selection_path.read_text(encoding="utf-8")
+    assert not re.search(
+        r"\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\s+TABLE|ALTER\s+TABLE|PRAGMA)\b",
+        source, flags=re.IGNORECASE,
+    )
