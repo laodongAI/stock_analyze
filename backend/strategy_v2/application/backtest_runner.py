@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 import math
 from typing import Callable, Mapping, Sequence
 
@@ -15,6 +15,23 @@ from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePa
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
 from backend.strategy_v2.application.decision_runtime import StrategyRuntime
+
+
+def _json_safe(value):
+    """Normalize scalar/container values before hashing immutable evidence."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if hasattr(value, "item"):
+        return _json_safe(value.item())
+    if hasattr(value, "tolist"):
+        return _json_safe(value.tolist())
+    raise TypeError(f"unsupported value in backtest evidence: {type(value).__name__}")
 
 
 OrderSizer = Callable[[DecisionContext], int | None]
@@ -272,7 +289,7 @@ class BacktestRunner:
                 persisted_evidence = self.runs.append_decision_evidence(
                     run_id=run_id, snapshot_id=snapshot_id, symbol=context.symbol,
                     timeframe=context.timeframe, bar_timestamp=context.bar_timestamp.isoformat(),
-                    payload=decision_payload,
+                    payload=_json_safe(decision_payload),
                 )
                 decisions.append({
                     "symbol": context.symbol, "bar_timestamp": context.bar_timestamp.isoformat(),
