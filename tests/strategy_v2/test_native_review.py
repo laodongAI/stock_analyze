@@ -377,3 +377,29 @@ def test_native_review_resolves_four_bindings_to_real_immutable_strategy_version
             events=[], run_id="run-1", snapshot_id="snapshot-1",
             strategy_repository=repository,
         )
+
+def test_native_review_reconciles_each_trade_excursion_count_to_exact_entry_exit_bars():
+    trades = {
+        "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+        "market_bars_complete": True, "market_bar_count": 1,
+        "summary": {"closed_trade_lots": 1, "open_lots": 0, "closed_quantity": 20, "open_quantity": 0},
+        "open_lots": [],
+        "closed_trade_lots": [{
+            "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "timeframe": "5m", "code": "123001", "quantity": 20,
+            "entry_at": "2026-04-01T09:55:00+00:00",
+            "exit_at": "2026-04-01T10:05:00+00:00",
+            "excursion_coverage": "complete_over_run_market_bars",
+            "excursion_bar_count": 0,
+            "max_favorable_excursion_pct": None,
+            "max_adverse_excursion_pct": None,
+        }],
+    }
+    with __import__("pytest").raises(
+        NativeReviewUnavailable, match="entry/exit 区间内真实行情 Bar 数量"
+    ):
+        V2NativeReviewContextBuilder().build(
+            evidence_records=_evidence(), trade_reconstruction=trades,
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
+
