@@ -18,6 +18,56 @@ _local = threading.local()
 _schema_migration_lock = threading.Lock()
 
 
+def _apply_additive_migrations(conn: sqlite3.Connection) -> None:
+    """Apply idempotent V1 compatibility columns inside the caller's transaction."""
+    tick_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(market_tick)")
+    }
+    for column, column_type in (
+        ("trading_status", "TEXT"), ("market_phase", "TEXT"),
+        ("best_bid", "REAL"), ("best_ask", "REAL"),
+    ):
+        if column not in tick_columns:
+            conn.execute(
+                f"ALTER TABLE market_tick ADD COLUMN {column} {column_type}"
+            )
+            tick_columns.add(column)
+
+    minute_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(minute_bar)")
+    }
+    for column in ("volume_source", "volume_unit", "volume_mode", "volume_period"):
+        if column not in minute_columns:
+            conn.execute(f"ALTER TABLE minute_bar ADD COLUMN {column} TEXT")
+            minute_columns.add(column)
+
+    snapshot_columns = {
+        row[1] for row in conn.execute(
+            "PRAGMA table_info(backtest_universe_pool_snapshot)"
+        )
+    }
+    for column in ("filters_json", "metrics_json"):
+        if column not in snapshot_columns:
+            conn.execute(
+                "ALTER TABLE backtest_universe_pool_snapshot "
+                f"ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'"
+            )
+            snapshot_columns.add(column)
+
+
+def _migrate_additive_schema(conn: sqlite3.Connection) -> None:
+    """Serialize additive compatibility migrations across threads and processes."""
+    with _schema_migration_lock:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _apply_additive_migrations(conn)
+            conn.commit()
+        except BaseException:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+
+
 def get_connection(database_path: str) -> sqlite3.Connection:
     requested_path = os.path.abspath(os.fspath(database_path))
     conn = getattr(_local, "conn", None)
@@ -130,40 +180,9 @@ def get_connection(database_path: str) -> sqlite3.Connection:
             CREATE INDEX IF NOT EXISTS idx_fusion_strategy_created
               ON fusion_strategy_version(created_at);
                 """)
-            # 向后兼容迁移必须串行执行。不能在事务外先检查再 ALTER：
-            # 多个首次连接线程可能同时看到列不存在，后执行者会报 duplicate column。
-            # BEGIN IMMEDIATE 在检查前取得 SQLite 写锁；其他进程也必须等待本事务提交，
-            # 等待结束后重新读取 table_info，因此不会依赖进程内锁覆盖跨进程场景。
-            with _schema_migration_lock:
-                conn.execute("BEGIN IMMEDIATE")
-                try:
-                    tick_columns = {row[1] for row in conn.execute("PRAGMA table_info(market_tick)")}
-                    for column, column_type in (
-                        ("trading_status", "TEXT"), ("market_phase", "TEXT"),
-                        ("best_bid", "REAL"), ("best_ask", "REAL"),
-                    ):
-                        if column not in tick_columns:
-                            conn.execute(f"ALTER TABLE market_tick ADD COLUMN {column} {column_type}")
-                            tick_columns.add(column)
-                    for column in ("volume_source", "volume_unit", "volume_mode", "volume_period"):
-                        columns = {
-                            row[1] for row in conn.execute("PRAGMA table_info(minute_bar)")
-                        }
-                        if column not in columns:
-                            conn.execute(f"ALTER TABLE minute_bar ADD COLUMN {column} TEXT")
-                    snapshot_columns = {
-                        row[1] for row in conn.execute(
-                            "PRAGMA table_info(backtest_universe_pool_snapshot)")
-                    }
-                    for column in ("filters_json", "metrics_json"):
-                        if column not in snapshot_columns:
-                            conn.execute(
-                                f"ALTER TABLE backtest_universe_pool_snapshot "
-                                f"ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'")
-                    conn.commit()
-                except Exception:
-                    conn.rollback()
-                    raise
+            # BEGIN IMMEDIATE + re-read table_info serializes additive migrations
+            # across processes; the process lock also avoids same-process races.
+            _migrate_additive_schema(conn)
     
         except BaseException:
             conn.close()
