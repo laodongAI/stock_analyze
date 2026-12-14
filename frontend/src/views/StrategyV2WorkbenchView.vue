@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import {
   approveStrategySuite, createStrategyAsset, createStrategySuite, createStrategySuiteSnapshot, fetchBacktestDataPreflight,
@@ -18,6 +19,8 @@ import type { BacktestDataPreflight, BacktestJobRecord, BacktestRunStartResponse
 
 type WorkspaceTab = "nodes" | "strategies" | "suites" | "runs" | "reviews";
 const activeTab = ref<WorkspaceTab>("nodes");
+const route = useRoute();
+watch(() => route.query.tab, (value) => { if (value === "reviews") activeTab.value = "reviews"; }, { immediate: true });
 const activeKind = ref<StrategyKind>("buy");
 const nodes = ref<StrategyNodeSummary[]>([]);
 const features = ref<StrategyFeatureSummary[]>([]);
