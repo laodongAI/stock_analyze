@@ -389,3 +389,19 @@ This extraction does not move the separate `sync_state` row or its
 `tick_status()` projection, and it does not change V1 DDL initialization.
 The market-tick table's existence and additive migration remain owned by the
 V1 database initializer.
+
+
+A further V1 slice extracted `snapshot` and `selection_snapshot` SQL to
+`backend/infrastructure/persistence/repositories/v1_snapshots.py`.
+The adapter preserves DataFrame JSON serialization, updated-at timestamps,
+malformed-snapshot fallback, selection snapshot first-observation semantics,
+capture-phase validation, date/profile filters and existing result shapes.
+Legacy `store.py` functions delegate through a lazy repository using the same
+V1 thread-local connection factory. New direct repository tests cover snapshot
+round trips, selection snapshot idempotency and validation; existing
+`tests/test_selection_snapshots.py` remains the compatibility-facade suite.
+
+The V1 store now has dedicated adapters for market bars, bond profiles,
+market ticks and snapshots. Universe/pool persistence, sync-state, legacy
+fusion-strategy persistence, schema lifecycle and trading-calendar state are
+still transitional responsibilities and remain on the next extraction list.
