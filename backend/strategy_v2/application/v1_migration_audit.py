@@ -279,7 +279,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000) -> dict[str, Any]:
                 "record_count": len(set_inventory), "records": set_inventory,
                 "builtin_preset_count": len(set_presets), "builtin_presets": set_presets,
                 "source_table": "rs_strategy_version",
-                "migration_status": "strategy_set_importer_exists_but_full_manifest_and_parity_pending",
+                "migration_status": "native importer and per-source manifest implemented; parity pending",
             },
             "fusion_strategy_version": {
                 "record_count": len(fusion_records), "strategy_count": len(fusion_ids),
