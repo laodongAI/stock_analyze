@@ -19,10 +19,18 @@ import pandas as pd
 
 from infrastructure.persistence.sqlite import connect_sqlite
 
-from infrastructure.cache import redis_cache as _cache  # legacy compatibility alias
-from infrastructure.cache.local_ttl import (
-    GATE_TIMEOUT, _inflight, _ttl_cache, _ttl_lock, ttl, ttl_age, ttl_get, ttl_put,
-)
+from infrastructure.cache import local_ttl as _local_ttl
+
+# Preserve legacy module attributes while the cache implementation lives in Infrastructure.
+_cache = _local_ttl._cache
+GATE_TIMEOUT = _local_ttl.GATE_TIMEOUT
+_inflight = _local_ttl._inflight
+_ttl_cache = _local_ttl._ttl_cache
+_ttl_lock = _local_ttl._ttl_lock
+ttl = _local_ttl.ttl
+ttl_age = _local_ttl.ttl_age
+ttl_get = _local_ttl.ttl_get
+ttl_put = _local_ttl.ttl_put
 from .log import get_logger
 from .performance import timed
 
