@@ -98,8 +98,10 @@ class V1BacktestContextBuilder:
             for row in tick_rows:
                 try:
                     stamp = datetime.fromisoformat(str(row["ts"]))
-                except ValueError:
-                    continue
+                except (TypeError, ValueError) as exc:
+                    raise V1ContextMarketDataError(
+                        f"{bond_code} 历史行情正股映射包含无效时间戳"
+                    ) from exc
                 if stamp.tzinfo is None:
                     stamp = stamp.replace(tzinfo=EXCHANGE_TZ)
                 stamp = stamp.astimezone(EXCHANGE_TZ)
@@ -114,6 +116,9 @@ class V1BacktestContextBuilder:
                     raise V1ContextContractError(
                         f"{bond_code} 在 {latest_stamp.isoformat()} 的行情正股映射冲突"
                     )
+                raise V1ContextMarketDataError(
+                    f"{bond_code} 在 {latest_stamp.isoformat()} 的最新行情正股映射为空"
+                )
 
             # Profile history records the stock_code observed by the profile
             # sync job and is also point-in-time. Never fall back to bond_profile
@@ -134,12 +139,18 @@ class V1BacktestContextBuilder:
             try:
                 stamp = datetime.fromisoformat(str(row["observed_at"]))
                 profile = json.loads(row["profile_json"])
-            except (ValueError, TypeError, json.JSONDecodeError):
-                continue
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                raise V1ContextMarketDataError(
+                    f"{bond_code} 历史债券档案包含无效时间戳或 JSON"
+                ) from exc
+            if not isinstance(profile, Mapping):
+                raise V1ContextMarketDataError(
+                    f"{bond_code} 历史债券档案结构不是对象"
+                )
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=EXCHANGE_TZ)
             stamp = stamp.astimezone(EXCHANGE_TZ)
-            if stamp <= as_of and isinstance(profile, Mapping):
+            if stamp <= as_of:
                 profile_observed.append((stamp, str(profile.get("stock_code") or "").strip()))
         if profile_observed:
             latest_stamp = max(item[0] for item in profile_observed)
@@ -150,6 +161,9 @@ class V1BacktestContextBuilder:
                 raise V1ContextContractError(
                     f"{bond_code} 在 {latest_stamp.isoformat()} 的历史档案正股映射冲突"
                 )
+            raise V1ContextMarketDataError(
+                f"{bond_code} 在 {latest_stamp.isoformat()} 的最新历史档案正股映射为空"
+            )
         raise V1ContextMarketDataError(
             f"{bond_code} 在 {as_of.isoformat()} 之前没有可用的历史正股映射"
         )
