@@ -162,7 +162,7 @@ def test_v2_missed_buys_matches_v1_for_same_frames_events_and_trades(review_worl
     assert v2 == v1
 
 
-def test_v2_missed_sells_matches_v1_near_peak_and_tp_estimate(world):
+def test_v2_missed_sells_matches_v1_near_peak_and_tp_estimate(review_world):
     legacy_data, _replay_result, _events = review_world
     strategy_set = presets.preset("rs_node_kdj")
     frame = legacy_data["110001"].frame
