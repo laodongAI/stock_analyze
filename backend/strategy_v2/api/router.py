@@ -803,9 +803,17 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
             trade_reconstruction, rebuilt, limit=200,
         )
         if fifo_differences:
-            raise NativeReviewUnavailable(
-                "原始回测报告 FIFO 与持久化成交/行情重建存在逐笔差异："
-                + json.dumps(fifo_differences, ensure_ascii=False, sort_keys=True, allow_nan=False)
+            # Keep the variance report machine-readable for callers; flattening
+            # it into an exception string made individual lot/fill differences
+            # difficult to render, export, or compare between review attempts.
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "原始回测报告 FIFO 与持久化账户成交/行情重建存在逐笔差异",
+                    "difference_count_returned": len(fifo_differences),
+                    "truncated": len(fifo_differences) >= 200,
+                    "differences": fifo_differences,
+                },
             )
         events = []
         for item in _backtest_runs().list_events(run_id):
