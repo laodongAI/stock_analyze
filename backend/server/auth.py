@@ -1,10 +1,5 @@
-"""Compatibility exports for the canonical :mod:`api.auth.auth` adapter."""
-from api.auth.auth import (
-    _AUTH_COOKIE, _COOKIE_MAX_AGE, _SENSITIVE_PREFIXES, _auth_token,
-    _load_or_create_token, current_token, set_auth_cookie,
-)
+"""Compatibility module alias for the canonical :mod:`api.auth.auth` implementation."""
+import sys
+from api.auth import auth as _implementation
 
-__all__ = [
-    "_AUTH_COOKIE", "_COOKIE_MAX_AGE", "_SENSITIVE_PREFIXES", "_auth_token",
-    "_load_or_create_token", "current_token", "set_auth_cookie",
-]
+sys.modules[__name__] = _implementation
