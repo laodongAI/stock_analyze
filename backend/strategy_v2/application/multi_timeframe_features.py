@@ -155,6 +155,11 @@ def assemble_multi_timeframe_features(
                 raise FeatureAssemblyError(f"duplicate_snapshot_features:{key}:{sorted(overlap)}")
             if existing.as_of != snapshot.as_of:
                 raise FeatureAssemblyError(f"duplicate_snapshot_as_of_mismatch:{key}")
+            if policy.require_closed_bars and not snapshot.closed_bar:
+                raise FeatureAssemblyError(f"bar_not_closed:{snapshot.asset_type}:{snapshot.timeframe}")
+            duplicate_max_age = (policy.max_age or {}).get(snapshot.timeframe)
+            if duplicate_max_age is not None and as_of - snapshot.bar_timestamp > duplicate_max_age:
+                raise FeatureAssemblyError(f"snapshot_stale:{snapshot.asset_type}:{snapshot.timeframe}")
             by_key[key] = FeatureSnapshot(
                 asset_type=snapshot.asset_type, symbol=snapshot.symbol,
                 timeframe=snapshot.timeframe, as_of=snapshot.as_of,
