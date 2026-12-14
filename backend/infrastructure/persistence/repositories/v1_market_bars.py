@@ -1,0 +1,133 @@
+"""SQLite repositories for V1 daily and minute market bars."""
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+
+import pandas as pd
+
+
+class SQLiteV1MarketBarRepository:
+    """Persistence adapter for the existing V1 daily_bar and minute_bar tables."""
+
+    def __init__(self, connection_factory: Callable[[], sqlite3.Connection]):
+        self._connection_factory = connection_factory
+
+    def merge_daily(self, asset: str, code: str, frame: pd.DataFrame) -> None:
+        if frame.empty:
+            return
+        rows = [
+            (asset, code, day.strftime("%Y-%m-%d"), float(row["open"]),
+             float(row["high"]), float(row["low"]), float(row["close"]),
+             float(row["volume"]))
+            for _, row in frame.iterrows() for day in [pd.Timestamp(row["date"])]
+        ]
+        with self._connection_factory() as connection:
+            connection.executemany(
+                "INSERT OR REPLACE INTO daily_bar VALUES (?,?,?,?,?,?,?,?)", rows
+            )
+
+    def load_daily(self, asset: str, code: str) -> pd.DataFrame:
+        frame = pd.read_sql_query(
+            "SELECT date,open,close,high,low,volume FROM daily_bar "
+            "WHERE asset=? AND code=? ORDER BY date",
+            self._connection_factory(), params=(asset, code),
+        )
+        if frame.empty:
+            return frame
+        frame["date"] = pd.to_datetime(frame["date"])
+        return frame
+
+    def load_minute_page(
+        self, asset: str, code: str, period: str, before: str | None = None,
+        limit: int = 501, inclusive: bool = False,
+    ) -> pd.DataFrame:
+        limit = max(1, min(int(limit), 5000))
+        clauses = ["asset=?", "code=?", "period=?"]
+        params: list = [str(asset), str(code), str(period)]
+        if before:
+            clauses.append("dt<=?" if inclusive else "dt<?")
+            params.append(str(before))
+        params.append(limit)
+        sql = (
+            "SELECT dt,open,high,low,close,volume,volume_source,volume_unit,"
+            "volume_mode,volume_period FROM minute_bar WHERE "
+            + " AND ".join(clauses) + " ORDER BY dt DESC LIMIT ?"
+        )
+        frame = pd.read_sql_query(
+            sql, self._connection_factory(), params=tuple(params)
+        )
+        if frame.empty:
+            return frame
+        frame = frame.iloc[::-1].reset_index(drop=True).rename(columns={"dt": "datetime"})
+        frame["datetime"] = pd.to_datetime(frame["datetime"])
+        frame["date"] = frame["datetime"].dt.normalize()
+        return frame
+
+    def load_daily_page(
+        self, asset: str, code: str, before: str | None = None,
+        limit: int = 501, inclusive: bool = False,
+    ) -> pd.DataFrame:
+        limit = max(1, min(int(limit), 5000))
+        clauses = ["asset=?", "code=?"]
+        params: list = [str(asset), str(code)]
+        if before:
+            clauses.append("date<=?" if inclusive else "date<?")
+            params.append(str(before)[:10])
+        params.append(limit)
+        sql = (
+            "SELECT date,open,high,low,close,volume FROM daily_bar WHERE "
+            + " AND ".join(clauses) + " ORDER BY date DESC LIMIT ?"
+        )
+        frame = pd.read_sql_query(
+            sql, self._connection_factory(), params=tuple(params)
+        )
+        if frame.empty:
+            return frame
+        frame = frame.iloc[::-1].reset_index(drop=True)
+        frame["date"] = pd.to_datetime(frame["date"])
+        return frame
+
+    def merge_minute(
+        self, asset: str, code: str, period: str, frame: pd.DataFrame,
+        volume_metadata: dict | None = None,
+    ) -> None:
+        if frame.empty:
+            return
+        metadata = volume_metadata or {}
+        source = metadata.get("source")
+        unit = metadata.get("unit")
+        mode = metadata.get("mode")
+        metadata_period = metadata.get("period")
+        rows = [
+            (asset, code, period, stamp.strftime("%Y-%m-%d %H:%M:%S"),
+             float(row["open"]), float(row["high"]), float(row["low"]),
+             float(row["close"]), float(row["volume"]), source, unit, mode,
+             metadata_period)
+            for _, row in frame.iterrows() for stamp in [pd.Timestamp(row["datetime"])]
+        ]
+        with self._connection_factory() as connection:
+            connection.executemany(
+                """INSERT OR REPLACE INTO minute_bar
+                   (asset,code,period,dt,open,high,low,close,volume,
+                    volume_source,volume_unit,volume_mode,volume_period)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                rows,
+            )
+
+    def load_minute(self, asset: str, code: str, period: str) -> pd.DataFrame:
+        frame = pd.read_sql_query(
+            "SELECT dt,open,close,high,low,volume,volume_source,volume_unit,"
+            "volume_mode,volume_period FROM minute_bar "
+            "WHERE asset=? AND code=? AND period=? ORDER BY dt",
+            self._connection_factory(), params=(asset, code, period),
+        )
+        if frame.empty:
+            return frame
+        frame = frame.rename(columns={"dt": "datetime"})
+        frame["datetime"] = pd.to_datetime(frame["datetime"])
+        frame["date"] = frame["datetime"].dt.normalize()
+        return frame
+
+
+__all__ = ["SQLiteV1MarketBarRepository"]
