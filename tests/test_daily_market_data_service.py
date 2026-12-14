@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 
 from application.services.daily_market_data import DailyMarketDataService
+from infrastructure.market_data.cache.csv_daily_history import CsvDailyHistoryCache
 
 
 def _frame(dates, volumes=None):
@@ -21,7 +22,7 @@ def _service(tmp_path, **overrides):
         calls.append(kwargs.get("source"))
         return fn()
     defaults = {
-        "cache_dir": str(tmp_path),
+        "cache": CsvDailyHistoryCache(str(tmp_path)),
         "eastmoney_daily": lambda symbol, start, end: _frame(["2026-12-11"]),
         "sina_daily": lambda symbol: _frame(["2026-12-10", "2026-12-11", "2026-12-14"]),
         "index_daily": lambda: _frame(["2026-12-10", "2026-12-14"]),
