@@ -31,10 +31,10 @@ class ExternalBrokerEvidenceRepository:
                     source TEXT NOT NULL,
                     external_account_id TEXT NOT NULL,
                     external_order_id TEXT NOT NULL,
-                    v2_account_id TEXT NOT NULL,
-                    v2_order_id TEXT NOT NULL,
-                    run_id TEXT NOT NULL,
-                    snapshot_id TEXT NOT NULL,
+                    v2_account_id TEXT,
+                    v2_order_id TEXT,
+                    run_id TEXT,
+                    snapshot_id TEXT,
                     timeframe TEXT NOT NULL,
                     strategy_version TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -136,8 +136,7 @@ class ExternalBrokerEvidenceRepository:
             db.execute("BEGIN IMMEDIATE")
             for candidate in candidates:
                 required = (
-                    "external_deal_id", "trade_date", "external_order_id", "v2_account_id",
-                    "v2_order_id", "run_id", "snapshot_id", "symbol", "side", "timestamp",
+                    "external_deal_id", "trade_date", "symbol", "side", "timestamp",
                     "quantity", "price", "fill_id",
                 )
                 if any(candidate.get(key) is None for key in required):
@@ -167,8 +166,8 @@ class ExternalBrokerEvidenceRepository:
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         source, external_account_id, key[2], key[3],
-                        candidate["external_order_id"], candidate["v2_account_id"],
-                        candidate["v2_order_id"], candidate["run_id"], candidate["snapshot_id"],
+                        candidate.get("external_order_id"), candidate.get("v2_account_id"),
+                        candidate.get("v2_order_id"), candidate.get("run_id"), candidate.get("snapshot_id"),
                         candidate["symbol"], candidate["side"], candidate["timestamp"],
                         candidate["quantity"], candidate["price"], candidate.get("fee"),
                         candidate.get("gross_amount"), candidate["fill_id"],
