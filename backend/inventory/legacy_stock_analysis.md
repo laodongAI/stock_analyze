@@ -81,3 +81,14 @@ facade is now a pure `domains/bonds/market_features.py` function. The facade
 continues to own the in-memory 60-snapshot history and delegates the N-minute
 percentage-change calculation to Domain. Tests cover target-time selection,
 insufficient history, missing codes and missing/zero baseline prices.
+
+
+The paginated `bonds.sync_bond_profiles` workflow has also moved into
+`application/services/bond_profile_sync.py`, depending on a
+`BondProfileRepository` and `BondProfileSource` port. The EastMoney
+`RPT_BOND_CB_LIST` wire request is now in
+`infrastructure/market_data/providers/eastmoney_bond_profiles.py`; persistence
+uses the V1 bond-profile repository. The legacy function remains a composition
+wrapper. Missing security codes are now skipped instead of being accidentally
+zero-filled into the synthetic code `000000`, and missing underlying-stock
+codes remain `None`.
