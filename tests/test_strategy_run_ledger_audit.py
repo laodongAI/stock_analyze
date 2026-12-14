@@ -101,6 +101,19 @@ def _race_worker(db_path, action, result_queue):
                 "price": 110, "fee": 2, "bar_end": "2026-12-08 10:15:00",
             })
             result_queue.put(("fill", result.get("applied", False), ""))
+        elif action == "expire":
+            from types import SimpleNamespace
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            compiled = SimpleNamespace(
+                strategy_set=SimpleNamespace(account=SimpleNamespace(order_valid_minutes=10))
+            )
+            child_execution._compiled = lambda _run: ({"state": "prepared"}, compiled)
+            child_execution._risk_policy = lambda *_args: {}
+            result = child_execution.process_pending_orders(
+                "race-run", now=datetime(2026, 12, 9, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+            )
+            result_queue.put(("expire", result["outcomes"][0]["status"] == "expired", ""))
         else:
             result = child_execution.cancel_order("race-run", "race-sell", "same-intent")
             result_queue.put(("cancel", result.get("status") == "cancelled", ""))
@@ -311,3 +324,63 @@ def test_full_ledger_audit_fails_closed_on_malformed_persisted_numeric_fields():
     assert any("成交数量无法核算" in item for item in result["blockers"])
     assert any("avg_price无法核算" in item for item in result["blockers"])
     db.close()
+
+
+@pytest.mark.parametrize("iteration", range(5))
+def test_multiprocess_cancel_expire_race_releases_reservation_once(tmp_path, monkeypatch, iteration):
+    db_path = str(tmp_path / f"cancel-expire-race-{iteration}.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "_local", threading.local())
+    strategy_run_ledger.ensure_schema()
+    strategy_run_ledger.initialize_account("race-run", 100000, 8)
+    with store.connect() as db:
+        db.execute(
+            "UPDATE strategy_run_ledger_account SET available_cash=90000,frozen_cash=10000 "
+            "WHERE run_id='race-run'"
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('race-run','race-sell','110001','BUY','pending',100,0,
+                      '2026-12-08T10:00:00+08:00','t0',
+                      '{"reserved_cash":10000,"target_notional":10000}')"""
+        )
+        db.commit()
+    ctx = multiprocessing.get_context("spawn")
+    queue = ctx.Queue()
+    workers = [
+        ctx.Process(target=_race_worker, args=(db_path, action, queue))
+        for action in ["cancel", "expire", "cancel", "expire"]
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+        assert not worker.is_alive(), "cancel/expire worker timed out"
+        assert worker.exitcode == 0
+    outcomes = [queue.get(timeout=5) for _ in workers]
+    with sqlite3.connect(db_path) as db:
+        status, filled = db.execute(
+            "SELECT status,filled FROM strategy_run_ledger_order "
+            "WHERE run_id='race-run' AND order_id='race-sell'"
+        ).fetchone()
+        assert status in ("cancelled", "expired")
+        assert filled == 0
+        event_types = [
+            row[0] for row in db.execute(
+                "SELECT event_type FROM strategy_run_ledger_event WHERE run_id='race-run'"
+            )
+        ]
+        assert len(event_types) == 1
+        assert event_types[0] in ("ORDER_CANCELLED", "ORDER_EXPIRED")
+        account = db.execute(
+            "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account "
+            "WHERE run_id='race-run'"
+        ).fetchone()
+        assert account == (100000.0, 0.0)
+        payload = db.execute(
+            "SELECT payload_json FROM strategy_run_ledger_order "
+            "WHERE run_id='race-run' AND order_id='race-sell'"
+        ).fetchone()[0]
+        assert json.loads(payload)["released_cash"] == 10000.0
+    assert sum(1 for action, applied, _ in outcomes if action in ("cancel", "expire") and applied) >= 1
