@@ -311,3 +311,18 @@ migrations remain in their own `BEGIN IMMEDIATE` transaction. This extraction
 does not claim to make base DDL atomic or change migration semantics. Regression
 coverage asserts the legacy facade delegates to the single Infrastructure
 connection owner and retains the shared thread-local and lock identities.
+
+### Third P2-3 source extraction: V1 market-bar repository
+
+Daily and minute bar persistence has moved to
+`infrastructure/persistence/repositories/v1_market_bars.py`. The repository
+owns SQL for `daily_bar` and `minute_bar`: daily/minute upserts, full reads,
+keyset page reads, volume provenance columns and date normalization.
+`stock_analysis.store` keeps its existing timed public functions as a facade
+and lazily binds the repository to the single V1 connection owner.
+
+No table, primary key, SQL ordering, page boundary, row shape, volume metadata
+field, connection lifetime or transaction scope was intentionally changed.
+Offline SQLite round-trip coverage exercises daily/minute writes, page reads and
+volume provenance. This does not yet split bond-profile, selection-snapshot,
+market-tick, dynamic-pool or legacy-fusion repositories.
