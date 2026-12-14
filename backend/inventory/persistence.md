@@ -430,3 +430,13 @@ The adapter retains the existing `sync_state` table, JSON encoding,
 `save_sync_state` / `load_sync_state` functions delegate to it, and
 `tick_status()` remains a read-side compatibility projection. Direct tests
 cover JSON round trips and corrupt/missing state.
+
+
+Legacy V1 fusion-strategy version persistence has been moved to
+`backend/infrastructure/persistence/repositories/v1_fusion_strategies.py`.
+The adapter retains the existing append-only version table, per-strategy
+`MAX(version)+1` allocation under `BEGIN IMMEDIATE`, JSON encoding with
+`allow_nan=False`, latest-version ordering and explicit historical-version
+reads. The old `store.py` functions remain facades. Direct tests cover
+version immutability, latest/historical reads and rejection of non-finite JSON;
+the existing fusion strategy store suite remains the compatibility test.
