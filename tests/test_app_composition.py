@@ -4,6 +4,7 @@ from pathlib import Path
 from app.main import app, create_app
 from app.settings import BACKEND_ROOT, DIST_DIR, PROJECT_ROOT
 from app import worker_supervisor as state
+from server import state as legacy_state
 from server.app import (
     BASE_DIR, DIST_DIR as LEGACY_DIST_DIR, app as legacy_app, engine as legacy_engine,
 )
@@ -12,6 +13,8 @@ from server.app import (
 def test_legacy_app_import_is_the_canonical_application():
     assert legacy_app is app
     assert legacy_engine is state.engine
+    assert legacy_state.engine is state.engine
+    assert legacy_state.start_background_services is state.start_background_services
     assert Path(BASE_DIR).resolve() == PROJECT_ROOT.resolve()
     assert Path(LEGACY_DIST_DIR).resolve() == DIST_DIR.resolve()
 
@@ -47,3 +50,9 @@ def test_asgi_lifespan_owns_worker_start_and_stop_once(monkeypatch):
 
     import asyncio
     asyncio.run(exercise())
+
+
+def test_cli_entrypoint_resolves_canonical_worker_supervisor():
+    import main_fastapi
+
+    assert main_fastapi.main is state.main
