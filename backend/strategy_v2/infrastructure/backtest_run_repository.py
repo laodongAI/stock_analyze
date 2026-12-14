@@ -230,8 +230,12 @@ class BacktestRunRepository:
             native = native if isinstance(native, Mapping) else {}
             truth = native.get("truth", {})
             truth = truth if isinstance(truth, Mapping) else {}
-            signal = native.get("signal") or payload.get("decision", {}).get("signal")
-            reason_code = native.get("reason_code") or payload.get("decision", {}).get("reason_code")
+            decision = payload.get("decision", {})
+            decision = decision if isinstance(decision, Mapping) else {}
+            reasons = native.get("reasons", {})
+            reasons = reasons if isinstance(reasons, Mapping) else {}
+            signal = native.get("signal") or decision.get("signal")
+            reason_code = native.get("reason_code") or decision.get("reason_code")
             position_before = native.get("position_quantity_before_decision", 0)
             self._event(db, run_id, "DECISION_EVALUATED", {
                 "evidence_id": evidence_id, "symbol": symbol,
@@ -249,13 +253,13 @@ class BacktestRunRepository:
                     else "unknown"
                 ),
                 "selection_truth": selection_truth,
-                "reason": (native.get("reasons", {}) or {}).get("selection"),
+                "reason": reasons.get("selection"),
             })
             if signal == "BLOCKED" and position_before == 0:
                 self._event(db, run_id, "BUY_BLOCKED", {
                     "evidence_id": evidence_id, "symbol": symbol,
                     "bar_timestamp": bar_timestamp, "reason_code": reason_code,
-                    "reason": native.get("reason") or payload.get("decision", {}).get("reason"),
+                    "reason": native.get("reason") or decision.get("reason"),
                     "buy_truth": truth.get("buy"),
                     "risk_truth": truth.get("risk"),
                 })
