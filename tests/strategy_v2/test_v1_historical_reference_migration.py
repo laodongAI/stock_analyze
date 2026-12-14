@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import json
+
+from stock_analysis import store, strategy_set_store
+from stock_analysis.strategy_set_presets import PRESETS
+from backend.strategy_v2.application.v1_fusion_migration import MigrationManifest
+from backend.strategy_v2.application.v1_native_migration import import_v1_presets_native
+from backend.strategy_v2.application.v1_historical_reference_migration import (
+    HistoricalArchiveRepository, import_v1_historical_records,
+)
+from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+
+
+def test_history_archive_preserves_primary_keys_payloads_and_strategy_trade_edges(tmp_path, monkeypatch):
+    old = getattr(store._local, "conn", None)
+    if old is not None:
+        old.close()
+        delattr(store._local, "conn")
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "legacy.db"))
+    target = str(tmp_path / "strategy-v2.db")
+    preset = PRESETS[0]
+    strategy_set_store.save_version(preset, actor="history-test", reason="fixture")
+    strategies = SQLiteStrategyRepository(target)
+    suites = SQLiteSuiteRepository(target)
+    manifest = MigrationManifest(target)
+    import_v1_presets_native(strategies, suites, manifest=manifest)
+
+    conn = store.connect()
+    conn.execute("""INSERT INTO rs_event(
+        event_id,day,source,strategy_id,version,code,event_type,side,stage,
+        occurred_at,price,quantity,reason,detail_json
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+    ("event-1","2026-12-01","paper",preset.strategy_id,1,"123001",
+     "BUY_SIGNAL","BUY","probe","2026-12-01 09:45:00",120.5,10,"fixture","{}"))
+    conn.execute("""INSERT INTO rs_trade(
+        trade_id,source,strategy_id,version,code,entry_at,exit_at,entry_price,exit_price,
+        quantity,pnl,ret,entry_fee,exit_fee,bars_held,peak_close,max_gain,
+        exit_reason,entry_reason,stages_json,day
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+    ("trade-1","paper",preset.strategy_id,1,"123001","2026-12-01 09:45:00",
+     "2026-12-01 10:15:00",120.5,121.0,10,5.0,0.004,0.1,0.1,6,121.2,0.006,
+     "take_profit","entry","[]","2026-12-01"))
+    conn.execute("""INSERT INTO rs_fill(
+        fill_id,source,strategy_id,version,trade_id,code,side,stage,signal_at,
+        bar_at,bar_end,price,reference_price,quantity,fee,reason,detail_json,day
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+    ("fill-1","paper",preset.strategy_id,1,"trade-1","123001","BUY","probe",
+     "2026-12-01 09:40:00","2026-12-01 09:45:00","2026-12-01 09:50:00",
+     120.5,120.4,10,0.1,"fixture","{}","2026-12-01"))
+    conn.execute("""INSERT INTO selection_snapshot(
+        snapshot_date,profile,capture_phase,captured_at,source_as_of,
+        macro_json,weights_json,rows_json
+    ) VALUES(?,?,?,?,?,?,?,?)""",
+    ("2026-12-01","legacy-profile","close","2026-12-01 15:00:00",
+     "2026-12-01 15:00:00","{}","{}","[]"))
+    conn.commit()
+
+    first = import_v1_historical_records(target, manifest=manifest)
+    assert first["table_counts"]["rs_event"] == 1
+    assert first["table_counts"]["rs_trade"] == 1
+    assert first["table_counts"]["rs_fill"] == 1
+    assert first["table_counts"]["selection_snapshot"] == 1
+    assert first["linked_reference_count"] >= 3
+    assert first["unbound_record_count"] >= 1
+
+    archive = HistoricalArchiveRepository(target)
+    event = archive.database_path
+    import sqlite3
+    db = sqlite3.connect(event)
+    row = db.execute("SELECT payload_json FROM v1_history_records WHERE source_table='rs_event'").fetchone()
+    assert json.loads(row[0])["event_id"] == "event-1"
+    edge = db.execute("SELECT COUNT(*) FROM v1_history_edges WHERE source_table='rs_fill' AND target_table='rs_trade'").fetchone()[0]
+    assert edge == 1
+    link = db.execute("SELECT status,target_suite_id FROM v1_history_links WHERE source_table='rs_event'").fetchone()
+    assert link[0] == "linked" and link[1]
+    db.close()
+
+    second = import_v1_historical_records(target, manifest=manifest)
+    assert second["source_record_count"] == first["source_record_count"]
+    db = sqlite3.connect(target)
+    count = db.execute("SELECT COUNT(*) FROM v1_history_records").fetchone()[0]
+    db.close()
+    assert count == first["source_record_count"]
+
+    conn = getattr(store._local, "conn", None)
+    if conn is not None:
+        conn.close()
+        delattr(store._local, "conn")
