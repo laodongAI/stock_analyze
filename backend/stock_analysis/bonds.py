@@ -23,6 +23,10 @@ from domains.bonds.sector_matching import match_sector as _domain_match_sector
 from domains.bonds.minute_validation import validate_minute_source_frame as _domain_validate_minute_source_frame
 from domains.bonds.market_features import calculate_price_velocity
 from application.services.bond_profile_sync import BondProfileSyncService
+from application.services.stock_industry_sync import StockIndustrySyncService
+from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
+from infrastructure.market_data.http_client import http_get_json
+from infrastructure.market_data.providers.eastmoney_stock_industry import EastMoneyStockIndustryProvider
 from infrastructure.market_data.providers.eastmoney_bond_profiles import EastMoneyBondProfileProvider
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
@@ -33,7 +37,6 @@ _tencent = get_market_data_provider("tencent")
 log = get_logger("bonds")
 
 _MAP_FILE = os.path.join(CACHE_DIR, "bond_stock_map.json")
-_INDUSTRY_FILE = os.path.join(CACHE_DIR, "stock_industry.json")
 _BOARD_FILE = os.path.join(CACHE_DIR, "board_names.json")
 _spot_history = deque(maxlen=60)  # (timestamp, {code: price})，用于算涨速
 
@@ -435,88 +438,37 @@ def sync_bond_profiles() -> dict:
     return _get_bond_profile_sync_service().sync()
 
 
+_stock_industry_sync_service: StockIndustrySyncService | None = None
+
+
+def _get_stock_industry_sync_service() -> StockIndustrySyncService:
+    global _stock_industry_sync_service
+    if _stock_industry_sync_service is None:
+        from .data_scope import effective_bond_stock_scope
+
+        provider = EastMoneyStockIndustryProvider(
+            lambda url, **kwargs: retry_call(
+                lambda: http_get_json(url, **kwargs)
+            )
+        )
+        _stock_industry_sync_service = StockIndustrySyncService(
+            scope_provider=effective_bond_stock_scope,
+            industry_provider=provider,
+            mapping_repository=JsonIndustryMappingRepository(CACHE_DIR),
+            profile_repository=store._get_bond_profile_repository(),
+            logger=log,
+        )
+    return _stock_industry_sync_service
+
+
 def sync_stock_industries() -> int:
-    """仅同步当前有效可转债关联正股的行业映射，不再遍历全市场板块成分股。
+    """兼容入口：仅同步当前有效可转债关联正股的行业映射。"""
+    return _get_stock_industry_sync_service().sync()
 
-    范围由 bond_profile 的有效状态计算；退市/到期档案只用于历史回溯，
-    不会扩张当前正股或板块采集范围。行业缺失时按目标正股逐只查询 F10。
-    """
-    from .data_scope import effective_bond_stock_scope
-    from . import store as _store
-
-    scope = effective_bond_stock_scope()
-    stock_codes = set(scope["stock_codes"])
-    if not stock_codes:
-        log.warning("正股行业同步跳过：当前有效可转债档案没有可用的关联正股代码")
-        return 0
-
-    # 档案已知行业优先，减少对同一正股的重复 F10 请求。
-    cache = {str(code).zfill(6): str(industry)
-             for code, industry in scope.get("stock_industries", {}).items()
-             if str(code).zfill(6) in stock_codes and industry and industry != "未知"}
-    if os.path.exists(_INDUSTRY_FILE):
-        try:
-            with open(_INDUSTRY_FILE, encoding="utf-8") as f:
-                old = json.load(f)
-            if isinstance(old, dict):
-                # 清理旧版本全市场扫描留下的非目标代码，避免其继续污染默认数据域。
-                for code, industry in old.items():
-                    normalized = str(code).zfill(6)
-                    if normalized in stock_codes and industry:
-                        cache.setdefault(normalized, str(industry))
-        except Exception as exc:
-            log.warning("正股行业缓存读取失败，将按当前有效正股范围重建：%s", exc)
-
-    before = dict(cache)
-    for stock_code in sorted(stock_codes):
-        if cache.get(stock_code) and cache[stock_code] != "未知":
-            continue
-        try:
-            industry = fetch_stock_industry(stock_code)
-        except Exception as exc:
-            log.warning("正股 %s 行业信息获取失败：%s", stock_code, exc)
-            continue
-        if industry and industry != "未知":
-            cache[stock_code] = industry
-
-    # 只持久化当前有效正股集合；不把全市场板块成分重新下载进来。
-    cache = {code: value for code, value in cache.items()
-             if code in stock_codes and value and value != "未知"}
-    with open(_INDUSTRY_FILE, "w", encoding="utf-8") as f:
-        json.dump(cache, f, ensure_ascii=False, indent=1)
-
-    try:
-        _store.upsert_industry_bulk(cache)
-    except Exception as exc:
-        log.warning("正股行业映射写入转债档案失败：%s", exc)
-
-    changed = sum(1 for code, value in cache.items() if before.get(code) != value)
-    log.info("有效可转债关联正股行业同步完成：有效转债=%d，目标正股=%d，已映射=%d，新增/变更=%d",
-             scope["bond_count"], len(stock_codes), len(cache), changed)
-    return changed
 
 def fetch_stock_industry(stock_code: str) -> str:
-    """东财 F10 行业（akshare 该接口当前有列数 bug，直接调 F10），磁盘缓存。"""
-    cache = {}
-    if os.path.exists(_INDUSTRY_FILE):
-        with open(_INDUSTRY_FILE, encoding="utf-8") as f:
-            cache = json.load(f)
-    if stock_code in cache:
-        return cache[stock_code]
-    prefix = "SH" if stock_code.startswith("6") else ("BJ" if stock_code.startswith(("4", "8")) else "SZ")
-    try:
-        from infrastructure.market_data.http_client import http_get_json
-        j = retry_call(lambda: http_get_json(
-            "https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax",
-            params={"code": f"{prefix}{stock_code}"}, timeout=15))
-        industry = (j.get("jbzl") or [{}])[0].get("INDUSTRYCSRC1", "") or "未知"
-    except Exception:
-        industry = "未知"
-    cache[stock_code] = industry
-    with open(_INDUSTRY_FILE, "w", encoding="utf-8") as f:
-        json.dump(cache, f, ensure_ascii=False, indent=1)
-    store.set_industry(stock_code, industry)
-    return industry
+    """兼容入口：读取或抓取单只正股的 F10 行业分类。"""
+    return _get_stock_industry_sync_service().fetch_one(stock_code)
 
 
 def _board_map() -> dict:
@@ -571,8 +523,6 @@ def _board_map() -> dict:
                    "names": list(codes), "codes": codes}, f, ensure_ascii=False)
     return codes
 
-
-_board_fail_until = 0.0
 
 _board_fail_until = 0.0
 
