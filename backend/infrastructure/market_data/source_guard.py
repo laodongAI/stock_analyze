@@ -45,7 +45,7 @@ import threading
 import time
 from datetime import datetime
 
-from stock_analysis.log import get_logger
+from infrastructure.observability.logging import get_logger
 
 log = get_logger("source_guard")
 
