@@ -167,3 +167,6 @@ Schema initialization for these three repositories now uses `execute_schema_tran
 New tests cover digest conflicts, idempotent writes, immutable trigger behavior, archive edges, research-only status, Protocol conformance, concurrent initialization and DDL rollback when an incompatible pre-existing object makes schema creation fail.
 
 These are source-level changes only until pytest executes on a real runner and the same checks are run against disposable copies of the user's two SQLite databases.
+
+
+The V1 migration workflow reads the legacy `store.db` and writes the V2 `strategy_v2.db`. These are separate database identities. A SQLite Unit of Work cannot make a transaction atomic across both files; migration resumability therefore continues to rely on immutable source digests, idempotent target writes and the durable migration manifest. No ATTACH-based cross-database transaction or database merge is introduced.
