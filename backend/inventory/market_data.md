@@ -299,3 +299,11 @@ as subsequent history loads. It performs only the required bounded provider
 sync (minute warm-up or one daily-sync trigger), then delegates local reads and
 higher-period aggregation to `StockKlineHistoryService`; this removes a second
 copy of pagination/resampling logic from the compatibility facade.
+
+
+The maximum-page warm-up budget was corrected during review: 60-minute pages
+now request up to 20,000 underlying 5-minute bars (enough for the 1,000-bar
+page cap), and weekly pages can read up to 10,000 daily bars. The previous
+5,000-row cap could silently return fewer than 500 60-minute bars while
+reporting no further history. Regression tests cover the 1,000-bar 60m and
+weekly request budgets.
