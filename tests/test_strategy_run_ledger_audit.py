@@ -168,8 +168,12 @@ def test_multiprocess_fill_cancel_race_keeps_one_terminal_outcome_and_balanced_l
             "SELECT COUNT(*) FROM strategy_run_ledger_fill "
             "WHERE run_id='race-run' AND side='SELL'"
         ).fetchone()[0] == (1 if status == "filled" else 0)
-    assert sum(1 for item in outcomes if item[0] == "fill" and item[1]) <= 1
-    assert sum(1 for item in outcomes if item[0] == "cancel" and item[1]) >= 1
+    fill_winners = sum(1 for item in outcomes if item[0] == "fill" and item[1])
+    cancel_winners = sum(1 for item in outcomes if item[0] == "cancel" and item[1])
+    assert (
+        (fill_winners == 1 and cancel_winners == 0)
+        or (fill_winners == 0 and cancel_winners >= 1)
+    ), outcomes
 
     # Reopen through the canonical audit path; the winner's state must reconcile.
     with store.connect() as db:
