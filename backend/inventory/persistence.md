@@ -482,6 +482,10 @@ the configured window and conservative handling of unknown periods.
 | `v1_sync_state` | JSON synchronization state |
 | `v1_fusion_strategies` | Immutable legacy fusion strategy versions |
 | `v1_backtest_pools` | Static backtest pools, point-in-time snapshots, code projection and stored trading dates |
+| `v1_dynamic_backtest_pools` | Dynamic pool rule definitions, point-in-time evaluation snapshots and rule history |
+| `v1_bond_queries` | Bond profile search, active/universe code projection and coverage statistics |
+| `v1_store_status` | Overview status counts, market-tick status and health projections |
+| `v1_strategy_selection` | Combination selection run/item/change persistence, schema compatibility and transactional writes |
 | `v1_dynamic_backtest_pools` | Dynamic pool rules, point-in-time candidate reads and snapshot writes |
 | `v1_bond_queries` | Bond search and overall/per-day daily-bar coverage |
 | `v1_store_status` | Overview counts, DB file size and tick sync-state projection |
