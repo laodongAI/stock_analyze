@@ -22,6 +22,8 @@ from infrastructure.market_data.providers.registry import get_market_data_provid
 from domains.bonds.sector_matching import match_sector as _domain_match_sector
 from domains.bonds.minute_validation import validate_minute_source_frame as _domain_validate_minute_source_frame
 from domains.bonds.market_features import calculate_price_velocity
+from application.services.bond_profile_sync import BondProfileSyncService
+from infrastructure.market_data.providers.eastmoney_bond_profiles import EastMoneyBondProfileProvider
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
 
@@ -414,71 +416,23 @@ def fetch_sector_minute(industry: str, period: str = "1") -> pd.DataFrame:
     return accumulate_minute("sector", sector, period, _window)
 
 
-def sync_bond_profiles() -> dict:
-    """转债档案库批量同步（用户 2026-11-17）：静态层一次拉全+定期增量。
+_bond_profile_sync_service: BondProfileSyncService | None = None
 
-    东财 datacenter RPT_BOND_CB_LIST 全量历史（~1067 只，含已退市）：
-    - status 由 DELIST_DATE 判定（非空=已退市）——退市转债保留档案不删除
-      （历史回测/持仓溯源还要用）；
-    - 正股代码/名称直接来自档案接口；行业由 sync_stock_industries 单独补全；
-    - 动态数据（现价/涨幅/溢价率/双低/换手率）不落档案——走 spot/comparison
-      TTL 实时机制（用户规则：静态档案不变，只定期刷动态）。
-    返回统计 {total, delisted, upserted}。"""
-    from . import store as _store
-    from infrastructure.market_data.http_client import http_get_json
-    total, upserted = 0, 0
-    page = 1
-    while page <= 5:   # 1067 只 / 每页 500 → 3 页，5 页保险
-        try:
-            r = http_get_json(
-                "https://datacenter-web.eastmoney.com/api/data/v1/get",
-                params={"reportName": "RPT_BOND_CB_LIST", "columns": "ALL",
-                        # quoteColumns 拼接当期转股价（TRANSFER_PRICE）——ALL 列里为 None
-                        "quoteColumns": "f235~10~SECURITY_CODE~TRANSFER_PRICE,"
-                                        "f2~10~CONVERT_STOCK_CODE~CONVERT_STOCK_PRICE",
-                        "pageSize": "500", "pageNumber": str(page),
-                        "sortColumns": "SECURITY_CODE", "sortTypes": "1"},
-                timeout=20)
-        except Exception as exc:
-            log.warning("转债档案第 %s 页拉取失败：%s", page, exc)
-            break
-        data = ((r.get("result") or {}).get("data")) or []
-        if not data:
-            break
-        rows = []
-        for it in data:
-            code = str(it.get("SECURITY_CODE") or "").zfill(6)
-            if not code:
-                continue
-            delist = (it.get("DELIST_DATE") or "").split(" ")[0] or None
-            rows.append({
-                "code": code,
-                "name": str(it.get("SECURITY_NAME_ABBR") or ""),
-                "status": "delisted" if delist else "active",
-                "listing_date": (it.get("LISTING_DATE") or "").split(" ")[0] or None,
-                "delist_date": delist,
-                "expire_date": (it.get("EXPIRE_DATE") or "").split(" ")[0] or None,
-                "rating": it.get("RATING") or None,
-                "issue_scale": it.get("ACTUAL_ISSUE_SCALE"),
-                "coupon_ir": it.get("COUPON_IR"),
-                # 当期转股价（quote 列）优先，回退初始转股价
-                "convert_price": it.get("TRANSFER_PRICE") or it.get("INITIAL_TRANSFER_PRICE"),
-                "stock_code": str(it.get("CONVERT_STOCK_CODE") or "").zfill(6) or None,
-                "stock_name": it.get("SECURITY_SHORT_NAME") or None,
-            })
-        if rows:
-            _store.upsert_bond_profiles(rows)
-            upserted += len(rows)
-        total = int((r.get("result") or {}).get("count") or 0)
-        page += 1
-    stats = _store.profile_stats()
-    sync_complete = bool(total > 0 and upserted >= total)
-    log.info("转债档案同步完成：接口 total=%s upsert=%s complete=%s 库内=%s "
-             "(active=%s delisted=%s industry=%s)",
-             total, upserted, sync_complete, stats["total"], stats["active"],
-             stats["delisted"], stats["with_industry"])
-    return {**stats, "source_total": total, "upserted": upserted,
-            "sync_complete": sync_complete}
+
+def _get_bond_profile_sync_service() -> BondProfileSyncService:
+    global _bond_profile_sync_service
+    if _bond_profile_sync_service is None:
+        _bond_profile_sync_service = BondProfileSyncService(
+            repository=store._get_bond_profile_repository(),
+            provider=EastMoneyBondProfileProvider(),
+            logger=log,
+        )
+    return _bond_profile_sync_service
+
+
+def sync_bond_profiles() -> dict:
+    """兼容入口：委托 Application 用例同步转债静态档案。"""
+    return _get_bond_profile_sync_service().sync()
 
 
 def sync_stock_industries() -> int:
