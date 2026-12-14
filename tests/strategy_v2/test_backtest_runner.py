@@ -119,7 +119,16 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     assert result.report["decisions"]
     assert result.report["equity_curve"]
     assert result.report["fills"]
+    assert result.report["orders"]
+    assert result.report["execution_events"]
+    assert len(result.report["decision_evidence_manifest"]) == 100
     assert result.report["ledger_reconciliation"]["balanced"] is True
+    stored_evidence = runner.runs.list_decision_evidence("backtest-1")
+    assert len(stored_evidence) == 100
+    first_evidence = stored_evidence[0]["payload"]
+    assert first_evidence["feature_snapshot"]["macd_hist"] == 1.0
+    assert first_evidence["decision"]["signal"] == "BUY"
+    assert first_evidence["strategy_bindings"]["buy"]["version"] == 1
     persisted = reports.get_report(result.report["report_id"])
     assert persisted is not None
     assert persisted["report_hash"] == result.report["report_hash"]
@@ -128,7 +137,9 @@ def test_backtest_runner_produces_oos_hash_addressed_report(tmp_path):
     assert run_record["snapshot_id"] == snapshot["snapshot_id"]
     assert run_record["report_id"] == result.report["report_id"]
     assert [event["event_type"] for event in runner.runs.list_events("backtest-1")] == [
-        "RUN_CREATED", "RUN_RUNNING", "RUN_COMPLETED",
+        "RUN_CREATED", "RUN_RUNNING",
+        *["DECISION_EVIDENCE_RECORDED"] * 100,
+        "RUN_COMPLETED",
     ]
     reviewed = RiskReviewService(suites, reports.get_report).review(
         suite["suite_id"], 1, backtest_report_id=result.report["report_id"])
