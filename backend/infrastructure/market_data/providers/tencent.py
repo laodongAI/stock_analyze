@@ -33,6 +33,8 @@ from infrastructure.market_data.source_guard import NORMAL, TENCENT, after_reque
 
 log = get_logger("tencent")
 
+PROVIDER_NAME = "tencent"
+
 # 请求头：腾讯无强制校验，但统一带 UA 防止被 CDN 按空 UA 拒绝
 _HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                           "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
