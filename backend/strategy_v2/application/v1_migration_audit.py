@@ -14,14 +14,14 @@ from collections import Counter
 from typing import Any
 
 from stock_analysis import store, strategy_lab, strategy_set_store
+from backend.strategy_v2.infrastructure.strategy_repository import content_hash
 from stock_analysis.paper_strategy_presets import PRESETS as PAPER_PRESETS
 from stock_analysis.strategy_set_presets import PRESETS as STRATEGY_SET_PRESETS
 
 
 def _canonical_digest(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True,
-                         separators=(",", ":"), allow_nan=False, default=str)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    """Use the exact canonical serializer used by V2 migration manifests."""
+    return content_hash(value)
 
 
 def _table_names(conn) -> set[str]:
