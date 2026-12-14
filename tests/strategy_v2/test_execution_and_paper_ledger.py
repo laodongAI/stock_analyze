@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import subprocess
 import sys
+import sqlite3
 
 import pytest
 
@@ -718,3 +719,29 @@ def test_fill_rejects_non_integer_or_non_positive_quantity(tmp_path, invalid_qua
     assert repo.get_order(order["order_id"])["remaining_quantity"] == 10
     assert repo.list_fills(order["order_id"]) == []
     assert repo.reconcile_account(account["account_id"])["balanced"] is True
+
+
+
+def test_reconciliation_detects_missing_immutable_fill_event(tmp_path):
+    database = str(tmp_path / "missing-fill-event.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("missing-event", 10000)
+    order = repo.submit_order(
+        account_id=account["account_id"], run_id="r", snapshot_id="s",
+        symbol="123001", side="BUY", quantity=10, limit_price=100, fee_rate=0,
+        idempotency_key="missing-event-order", signal_timestamp=_time(0),
+        strategy_version="buy@v1",
+    )
+    fill = repo.record_fill(
+        order_id=order["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=0, idempotency_key="missing-event-fill",
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER paper_ledger_no_delete")
+        db.execute(
+            "DELETE FROM paper_ledger_events WHERE event_type='FILL_RECORDED' AND reference_id=?",
+            (fill["fill_id"],),
+        )
+    audit = repo.reconcile_account(account["account_id"])
+    assert audit["balanced"] is False
+    assert f"FILL_EVENT_COUNT_MISMATCH:{fill['fill_id']}" in audit["differences"]
