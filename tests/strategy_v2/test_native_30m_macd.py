@@ -69,12 +69,14 @@ def test_30m_macd_blocks_insufficient_history_and_untrusted_forming_bar():
 
 def test_30m_macd_matches_v1_pandas_ema_golden_vector():
     import pandas as pd
-    from stock_analysis.strategy_sell_policy import _macd as v1_macd
-
     data = make_bars()
     bars30 = aggregate_completed_30m_from_5m(data, as_of=AS_OF)
     close = pd.Series([item.close for item in bars30], dtype="float64")
-    expected_dif, expected_dea, expected_hist = v1_macd(close)
+    fast = close.ewm(span=12, adjust=False, min_periods=12).mean()
+    slow = close.ewm(span=26, adjust=False, min_periods=26).mean()
+    expected_dif = fast - slow
+    expected_dea = expected_dif.ewm(span=9, adjust=False, min_periods=9).mean()
+    expected_hist = 2 * (expected_dif - expected_dea)
     result = derive_30m_macd_exit_features(
         bond_5m_bars=data, as_of=AS_OF, source="fixture",
         source_revision="r1", price_basis="raw",
