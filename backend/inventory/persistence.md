@@ -350,8 +350,8 @@ market-tick, dynamic-pool or legacy-fusion repositories.
   interrupted migration recovery and final V1/V2 balance/row-count evidence
   are still required.
 
-Latest checked source commit: `888725bd4ee3b7eb464409122518b5dd775776cb`.
-GitHub Actions run `49330264798` completed before runner allocation:
+Latest checked source commit: `4f2933f17facb0b0a453a6ea5dbd9c6c70d3d991`.
+GitHub Actions run `49331549767` completed before runner allocation:
 both jobs had `runner_id=0` and zero steps. No pytest, Ruff/mypy, Windows
 startup, typecheck or frontend build success is claimed.
 
