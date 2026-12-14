@@ -175,6 +175,8 @@ class V2NativeReviewContextBuilder:
                 ):
                     raise NativeReviewUnavailable("已标记完整的决策行情 Bar 含非有限或非数值 OHLCV")
                 open_, high, low, close, volume = map(float, values)
+                if any(value <= 0 for value in (open_, high, low, close)):
+                    raise NativeReviewUnavailable("已标记完整的决策行情 Bar 含非正 OHLC 价格")
                 if high < max(open_, close, low) or low > min(open_, close, high) or volume < 0:
                     raise NativeReviewUnavailable("已标记完整的决策行情 Bar OHLCV 区间关系无效")
             market_count += int(bool(valid_market))
