@@ -281,3 +281,12 @@ Composite index history. The legacy facade retains its imported `data.ak`
 module object and wrapper names for compatibility/monkeypatching, but the
 provider owns the endpoint selection and market-prefix mapping. Provider tests
 cover EastMoney arguments, Shanghai/Shenzhen/Beijing prefixes and index lookup.
+
+
+The bounded daemon-thread timeout and shared retry loop have also moved to
+`infrastructure/market_data/retry.py`. Source-guard callbacks, EastMoney
+scheduler admission, retry backoff, and timeout execution are injected into the
+Infrastructure executor. `stock_analysis.data.retry_call` and
+`_call_bounded` remain compatibility wrappers and pass their current module
+callbacks at invocation time, preserving the existing source-guard monkeypatch
+tests and external imports.
