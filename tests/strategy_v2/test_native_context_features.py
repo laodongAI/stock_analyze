@@ -18,7 +18,7 @@ AS_OF = datetime(2026, 12, 14, 15, 0, tzinfo=TZ)
 def bars(days=3, *, forming=False):
     result = []
     for day in range(days):
-        date = datetime(2026, 12, 10 + day, 9, 35, tzinfo=TZ).date()
+        date = (datetime(2026, 12, 10, tzinfo=TZ) + timedelta(days=(0, 1, 4)[day])).date()
         stamps = []
         for hour, minute in ((9, 35), (13, 5)):
             start = datetime.combine(date, datetime.min.time(), tzinfo=TZ).replace(hour=hour, minute=minute)
@@ -50,8 +50,9 @@ def test_index_context_volume_dependent_event_is_unavailable_without_trusted_vol
         source_revision="r1", price_basis="raw", volume_trusted=False,
     )
     assert result["idx_vr15"] is None
-    assert result["idx_enter_red_vol"] is False
+    assert result["idx_enter_red_vol"] is None
     assert result["__meta__"]["feature_validity"]["idx_vr15"] is False
+    assert result["__meta__"]["feature_validity"]["idx_enter_red_vol"] is False
     assert result["__meta__"]["feature_warmup_complete"]["idx_vr15"] is False
 
 
