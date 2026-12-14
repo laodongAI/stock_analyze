@@ -130,7 +130,13 @@ def test_native_import_includes_every_saved_strategy_set_version(tmp_path, monke
                for item in result["assets"])
 
 
-def test_strategy_set_store_versions_and_builtin_presets_are_manifested_or_aliased(tmp_path):
+def test_strategy_set_store_versions_and_builtin_presets_are_manifested_or_aliased(tmp_path, monkeypatch):
+    from stock_analysis import store
+    old_conn = getattr(store._local, "conn", None)
+    if old_conn is not None:
+        old_conn.close()
+        delattr(store._local, "conn")
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "legacy_strategy_set.db"))
     database = str(tmp_path / "strategy_v2_manifest.db")
     strategies = SQLiteStrategyRepository(database)
     suites = SQLiteSuiteRepository(database)
