@@ -23,7 +23,7 @@ class NativeFeatureSpec:
     dependency: str = ""
 
     def __post_init__(self) -> None:
-        if self.status not in {"direct", "derived_pending", "context_pending"}:
+        if self.status not in {"direct", "derived", "derived_pending", "context", "context_pending"}:
             raise ValueError(f"invalid_feature_mapping_status:{self.status}")
         if self.status == "direct":
             if not all((self.asset_type, self.timeframe, self.source_key)):
@@ -44,52 +44,60 @@ def _derived(key: str, description: str, dependency: str) -> NativeFeatureSpec:
     return NativeFeatureSpec(key, "derived_pending", description=description, dependency=dependency)
 
 
+def _derived_ready(key: str, description: str, dependency: str) -> NativeFeatureSpec:
+    return NativeFeatureSpec(key, "derived", description=description, dependency=dependency)
+
+
 def _context(key: str, description: str, dependency: str) -> NativeFeatureSpec:
     return NativeFeatureSpec(key, "context_pending", description=description, dependency=dependency)
+
+
+def _context_ready(key: str, description: str, dependency: str) -> NativeFeatureSpec:
+    return NativeFeatureSpec(key, "context", description=description, dependency=dependency)
 
 
 # Direct aliases rely on IndicatorSnapshot.as_features() names, including prev_*
 # history fields. Raw OHLC aliases require the upstream feature snapshot to carry
 # raw bar fields under their canonical names; no indicator value is substituted.
 _specs = [
-    _derived("j15l", "V1 forming-15m KDJ value at each 5m decision point", "previous completed 15m KDJ state + current 5m bucket OHLC; PRE/AT/POST phase"),
-    _derived("j15l_prev", "V1 forming-15m KDJ previous-state value", "completed 15m KDJ state and current bucket phase"),
-    _derived("k15l", "V1 forming-15m KDJ K value", "previous completed 15m KDJ state + current 5m bucket OHLC"),
-    _derived("k15l_prev", "V1 forming-15m previous K value", "completed 15m KDJ state and current bucket phase"),
-    _derived("d15l", "V1 forming-15m KDJ D value", "previous completed 15m KDJ state + current 5m bucket OHLC"),
-    _derived("d15l_prev", "V1 forming-15m previous D value", "completed 15m KDJ state and current bucket phase"),
+    _derived_ready("j15l", "V1 forming-15m KDJ value at each 5m decision point", "previous completed 15m KDJ state + current 5m bucket OHLC; PRE/AT/POST phase"),
+    _derived_ready("j15l_prev", "V1 forming-15m KDJ previous-state value", "completed 15m KDJ state and current bucket phase"),
+    _derived_ready("k15l", "V1 forming-15m KDJ K value", "previous completed 15m KDJ state + current 5m bucket OHLC"),
+    _derived_ready("k15l_prev", "V1 forming-15m previous K value", "completed 15m KDJ state and current bucket phase"),
+    _derived_ready("d15l", "V1 forming-15m KDJ D value", "previous completed 15m KDJ state + current 5m bucket OHLC"),
+    _derived_ready("d15l_prev", "V1 forming-15m previous D value", "completed 15m KDJ state and current bucket phase"),
     _direct("hist", "bond", "5m", "macd_hist"),
     _direct("hist_prev5", "bond", "5m", "prev_macd_hist"),
-    _derived("vr5", "V1 same-clock-slot volume ratio with rolling-median fallback", "bond 5m volume history grouped by exchange HHMM"),
+    _derived_ready("vr5", "V1 same-clock-slot volume ratio with rolling-median fallback", "bond 5m volume history grouped by exchange HHMM"),
     _direct("idx_hist5", "index", "5m", "macd_hist"),
     _direct("idx_hist5_prev", "index", "5m", "prev_macd_hist"),
     _derived("idx_vr15", "V1 index 15m same-clock-slot volume ratio", "index 5m volume grouped by 15m bucket and exchange HHMM"),
     _derived("stk_hist15", "V1 underlying-stock 15m MACD histogram", "stock 5m bars aggregated into V1 15m buckets"),
-    _derived("c15_close", "V1 completed 15m close aggregated from 5m bars", "bond 5m OHLCV and V1 bucket-end convention"),
-    _derived("c15_open", "V1 completed 15m open aggregated from 5m bars", "bond 5m OHLCV and V1 bucket-end convention"),
+    _derived_ready("c15_close", "V1 completed 15m close aggregated from 5m bars", "bond 5m OHLCV and V1 bucket-end convention"),
+    _derived_ready("c15_open", "V1 completed 15m open aggregated from 5m bars", "bond 5m OHLCV and V1 bucket-end convention"),
     _derived("c15_close_prev", "previous completed 15m close", "bond 15m close history"),
-    _derived("c15_j", "V1 completed 15m KDJ J", "V1 aggregate_15m_from_5m + KDJ smoothing"),
-    _derived("c15_j_prev", "previous V1 completed 15m KDJ J", "V1 aggregate_15m_from_5m + KDJ history"),
-    _derived("c15_k", "V1 completed 15m KDJ K", "V1 aggregate_15m_from_5m + KDJ smoothing"),
-    _derived("c15_k_prev", "previous V1 completed 15m KDJ K", "V1 aggregate_15m_from_5m + KDJ history"),
-    _derived("c15_d", "V1 completed 15m KDJ D", "V1 aggregate_15m_from_5m + KDJ smoothing"),
-    _derived("c15_d_prev", "previous V1 completed 15m KDJ D", "V1 aggregate_15m_from_5m + KDJ history"),
-    _derived("c15_vr", "V1 15m same-clock-slot volume ratio with rolling-median fallback", "bond 5m volume aggregated into 15m buckets and prior-session slot history"),
-    _derived("c15_vr_prev", "previous V1 completed 15m volume ratio", "prior 15m slot/rolling median volume history"),
+    _derived_ready("c15_j", "V1 completed 15m KDJ J", "V1 aggregate_15m_from_5m + KDJ smoothing"),
+    _derived_ready("c15_j_prev", "previous V1 completed 15m KDJ J", "V1 aggregate_15m_from_5m + KDJ history"),
+    _derived_ready("c15_k", "V1 completed 15m KDJ K", "V1 aggregate_15m_from_5m + KDJ smoothing"),
+    _derived_ready("c15_k_prev", "previous V1 completed 15m KDJ K", "V1 aggregate_15m_from_5m + KDJ history"),
+    _derived_ready("c15_d", "V1 completed 15m KDJ D", "V1 aggregate_15m_from_5m + KDJ smoothing"),
+    _derived_ready("c15_d_prev", "previous V1 completed 15m KDJ D", "V1 aggregate_15m_from_5m + KDJ history"),
+    _derived_ready("c15_vr", "V1 15m same-clock-slot volume ratio with rolling-median fallback", "bond 5m volume aggregated into 15m buckets and prior-session slot history"),
+    _derived_ready("c15_vr_prev", "previous V1 completed 15m volume ratio", "prior 15m slot/rolling median volume history"),
     _direct("open", "bond", "5m", "open"),
     _direct("close", "bond", "5m", "close"),
     _direct("low", "bond", "5m", "low"),
-    _derived("prev_close5", "previous completed 5m close", "bond 5m close history"),
-    _derived("prev_low5", "previous completed 5m low", "bond 5m low history"),
-    _derived("c15_ma5", "15m MA5 from completed 15m close history", "bond 15m close series"),
-    _derived("c15_ma20", "15m MA20 from completed 15m close history", "bond 15m close series"),
-    _derived("c15_breakout_high", "V1 prior 8-bar high maximum excluding current 15m bar", "completed 15m high series"),
-    _derived("c15_low_prev", "immediately previous completed 15m low (V1 semantics)", "completed 15m low series"),
-    _derived("c15_mid", "V1 midpoint (15m open + 15m close) / 2", "bond 5m OHLCV aggregated into completed 15m bars"),
-    _derived("c15_mid_prev", "previous V1 midpoint (15m open + 15m close) / 2", "previous completed 15m OHLCV"),
-    _derived("c15_ret", "V1 15m close/open return", "bond 5m OHLCV aggregated into completed 15m bars"),
-    _derived("c15_ret_prev", "previous V1 15m close/open return", "previous completed 15m OHLCV"),
-    _derived("c15_age", "minutes elapsed since source 15m bar close", "market calendar and bar timestamp"),
+    _derived_ready("prev_close5", "previous completed 5m close", "bond 5m close history"),
+    _derived_ready("prev_low5", "previous completed 5m low", "bond 5m low history"),
+    _derived_ready("c15_ma5", "15m MA5 from completed 15m close history", "bond 15m close series"),
+    _derived_ready("c15_ma20", "15m MA20 from completed 15m close history", "bond 15m close series"),
+    _derived_ready("c15_breakout_high", "V1 prior 8-bar high maximum excluding current 15m bar", "completed 15m high series"),
+    _derived_ready("c15_low_prev", "immediately previous completed 15m low (V1 semantics)", "completed 15m low series"),
+    _derived_ready("c15_mid", "V1 midpoint (15m open + 15m close) / 2", "bond 5m OHLCV aggregated into completed 15m bars"),
+    _derived_ready("c15_mid_prev", "previous V1 midpoint (15m open + 15m close) / 2", "previous completed 15m OHLCV"),
+    _derived_ready("c15_ret", "V1 15m close/open return", "bond 5m OHLCV aggregated into completed 15m bars"),
+    _derived_ready("c15_ret_prev", "previous V1 15m close/open return", "previous completed 15m OHLCV"),
+    _derived_ready("c15_age", "minutes elapsed since source 15m bar close", "market calendar and bar timestamp"),
     _derived("day_ret", "bond session return from prior close", "bond daily/session bars"),
     _derived("stk_day_ret", "underlying stock session return from prior close", "stock daily/session bars"),
     _derived("stk_ret3", "underlying stock three-bar return on aligned timeframe", "stock 5m/15m close history"),
@@ -102,8 +110,8 @@ _specs = [
     _derived("pd_morning_high", "prior-day morning high state", "prior session intraday bars and V1 rule"),
     _derived("pd_pm_rebound_streak", "prior-day afternoon rebound streak", "prior session intraday bars and V1 rule"),
     _context("idx_available", "whether required index data is available and trusted", "index feature snapshot health"),
-    _context("phase", "PRE/AT/POST entry phase with exchange-session semantics", "market session clock and forming-15m contract"),
-    _context("mod", "local exchange HHMM decision time", "Asia/Shanghai decision timestamp"),
+    _context_ready("phase", "PRE/AT/POST entry phase with exchange-session semantics", "market session clock and forming-15m contract"),
+    _context_ready("mod", "local exchange HHMM decision time", "Asia/Shanghai decision timestamp"),
     _context("unrealized_pnl_pct", "position unrealized PnL percent", "paper position ledger mark"),
 ]
 
@@ -129,7 +137,7 @@ def build_direct_feature_aliases(
     for key in required_keys:
         spec = get_native_feature_spec(key)
         if spec.status != "direct":
-            raise ValueError(f"native_feature_mapping_not_ready:{key}:{spec.status}")
+            raise ValueError(f"native_feature_mapping_not_direct:{key}:{spec.status}")
         symbol = symbols.get(spec.asset_type or "")
         if not symbol:
             raise ValueError(f"native_feature_symbol_missing:{key}:{spec.asset_type}")
@@ -159,7 +167,9 @@ def mapping_coverage(required_keys: Iterable[str]) -> dict[str, object]:
     return {
         "total": len(rows),
         "direct": sum(row["status"] == "direct" for row in rows),
+        "derived": sum(row["status"] == "derived" for row in rows),
         "derived_pending": sum(row["status"] == "derived_pending" for row in rows),
+        "context": sum(row["status"] == "context" for row in rows),
         "context_pending": sum(row["status"] == "context_pending" for row in rows),
         "features": rows,
     }
