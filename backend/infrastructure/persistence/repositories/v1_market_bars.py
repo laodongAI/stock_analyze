@@ -45,7 +45,7 @@ class SQLiteV1MarketBarRepository:
         self, asset: str, code: str, period: str, before: str | None = None,
         limit: int = 501, inclusive: bool = False,
     ) -> pd.DataFrame:
-        limit = max(1, min(int(limit), 5000))
+        limit = max(1, min(int(limit), 20000))
         clauses = ["asset=?", "code=?", "period=?"]
         params: list = [str(asset), str(code), str(period)]
         if before:
@@ -71,7 +71,7 @@ class SQLiteV1MarketBarRepository:
         self, asset: str, code: str, before: str | None = None,
         limit: int = 501, inclusive: bool = False,
     ) -> pd.DataFrame:
-        limit = max(1, min(int(limit), 5000))
+        limit = max(1, min(int(limit), 10000))
         clauses = ["asset=?", "code=?"]
         params: list = [str(asset), str(code)]
         if before:
