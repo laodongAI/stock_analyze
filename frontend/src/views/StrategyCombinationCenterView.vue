@@ -510,7 +510,7 @@ async function createPaperRun() {
     ElMessage.success("模拟运行实例已创建并准备完成：" + result.run_id + "；交易执行器仍未启动");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
 }
-watch(() => [selectedId.value, activeVersion.value] as const, () => { riskReviewReport.value = null; void refreshLifecycleDetail(); void loadSelectionPool(); });
+watch(() => [selectedId.value, activeVersion.value] as const, () => { detailTab.value = "overview"; riskReviewReport.value = null; void refreshLifecycleDetail(); void loadSelectionPool(); });
 onMounted(() => { void loadAll(); });
 </script>
 
