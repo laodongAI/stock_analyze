@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 from typing import Any
@@ -34,7 +35,7 @@ class V1EastMoneyDealReader:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError("deal limit must be a positive integer")
         limit = min(limit, 10000)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             table = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='em_deal'"
             ).fetchone()
