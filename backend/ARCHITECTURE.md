@@ -41,7 +41,7 @@ backend/
 │   ├── ports/                   # repository/provider/execution protocols
 │   │   └── market_data.py       # normalized market-data provider contract
 │   ├── commands/
-│   ├── queries/
+│   ├── queries/                 # e.g. bond lifecycle evidence query
 │   └── services/
 ├── domains/                     # business capabilities (modular monolith)
 │   ├── market/
@@ -118,3 +118,8 @@ Do not create empty layers just to satisfy the template. A domain should contain
 - Each SQLite Unit of Work owns one connection and one transaction, committing on successful exit and rolling back on exceptions.
 - A Unit of Work is scoped to one physical database. The legacy `store.db` and V2 `strategy_v2.db` remain separate; no cross-file atomicity is assumed.
 - Existing repositories retain their current transaction boundaries until a use case proves it needs a multi-repository atomic transaction. Do not retrofit a shared Unit of Work across ledger/order flows without failure-injection, concurrency and balance-invariant tests.
+
+
+## Domain extraction status
+
+Pure market indicators, convertible-bond risk/lifecycle/trading rules, V1 legacy strategy value objects, staged sell policy and intraday decision rules have begun moving into `domains/`. SQLite-backed lifecycle evidence retrieval remains in `application/queries/`. Compatibility imports remain under `stock_analysis`; these moves do not imply V1/V2 strategy parity or migration acceptance.
