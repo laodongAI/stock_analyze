@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 import hashlib
+import math
 from typing import Any, Mapping, Sequence
 
 
@@ -17,6 +18,7 @@ def rebuild_round_trips(
     run_id: str,
     snapshot_id: str,
     timeframe: str,
+    market_bars: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Rebuild closed FIFO trade lots and remaining open lots without inventing prices.
 
@@ -45,6 +47,39 @@ def rebuild_round_trips(
         return stamp.astimezone(timezone.utc), str(item.get("fill_id", ""))
 
     ordered = sorted(fills, key=chronological_key)
+    normalized_market_bars: list[dict[str, Any]] = []
+    for item in market_bars:
+        if not isinstance(item, Mapping):
+            raise TradeReconstructionError("market bar evidence must be an object")
+        if item.get("run_id") != run_id or item.get("snapshot_id") != snapshot_id:
+            raise TradeReconstructionError("market bar run_id/snapshot_id does not match requested run")
+        if item.get("timeframe") != timeframe or item.get("complete") is not True:
+            raise TradeReconstructionError("market bar is incomplete or timeframe mismatched")
+        try:
+            stamp = datetime.fromisoformat(str(item.get("timestamp", "")).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise TradeReconstructionError("market bar timestamp must be ISO-8601") from exc
+        if stamp.tzinfo is None:
+            raise TradeReconstructionError("market bar timestamp must include timezone")
+        ohlcv = item.get("ohlcv")
+        if not isinstance(ohlcv, Mapping):
+            raise TradeReconstructionError("market bar is missing normalized OHLCV")
+        values = [ohlcv.get(key) for key in ("open", "high", "low", "close", "volume")]
+        if (not all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                    for value in values)
+                or not all(math.isfinite(float(value)) for value in values)):
+            raise TradeReconstructionError("market bar OHLCV must be finite numbers")
+        open_, high, low, close, volume = map(float, values)
+        if high < max(open_, close, low) or low > min(open_, close, high) or volume < 0:
+            raise TradeReconstructionError("market bar OHLCV range is invalid")
+        normalized_market_bars.append({
+            **dict(item), "_timestamp": stamp,
+            "ohlcv": {"open": open_, "high": high, "low": low, "close": close, "volume": volume},
+        })
+    normalized_market_bars.sort(key=lambda item: item["_timestamp"])
+    if any(normalized_market_bars[i]["_timestamp"] >= normalized_market_bars[i + 1]["_timestamp"]
+           for i in range(len(normalized_market_bars) - 1)):
+        raise TradeReconstructionError("market bars must be strictly time ordered")
     queues: dict[str, deque[dict[str, Any]]] = defaultdict(deque)
     trades: list[dict[str, Any]] = []
     total_buy_qty = total_sell_qty = 0
@@ -101,7 +136,19 @@ def rebuild_round_trips(
                 str(fill.get("fill_id") or ""), str(matched),
             ))
             trade_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
-            trades.append({
+            entry_price_with_fee = entry_cost / matched
+            exit_price_after_fee = net_proceeds / matched
+            holding_seconds = max(0.0, (timestamp - entry_at).total_seconds())
+            holding_bars = [
+                item for item in normalized_market_bars
+                if item.get("symbol") == symbol
+                and entry_at < item["_timestamp"] < timestamp
+            ]
+            excursions = [item["ohlcv"] for item in holding_bars]
+            highest = max((item["high"] for item in excursions), default=None)
+            lowest = min((item["low"] for item in excursions), default=None)
+            highest_close = max((item["close"] for item in excursions), default=None)
+            trade = {
                 "trade_id": trade_id,
                 "run_id": run_id,
                 "snapshot_id": snapshot_id,
@@ -109,18 +156,45 @@ def rebuild_round_trips(
                 "day": entry_at.date().isoformat(),
                 "entry_at": entry_at.isoformat(),
                 "exit_at": timestamp.isoformat(),
-                "entry_price": round(entry_cost / matched, 8),
-                "exit_price": round(net_proceeds / matched, 8),
+                "entry_price": round(entry_price_with_fee, 8),
+                "exit_price": round(exit_price_after_fee, 8),
                 "quantity": matched,
                 "pnl": round(pnl, 8),
                 "ret": round(ret, 10),
                 "entry_fee": round(float(lot["entry_fee_per_unit"]) * matched, 8),
                 "exit_fee": round(exit_fee_per_unit * matched, 8),
-                "bars_held": bars_held,
+                "bars_held": len(holding_bars) if market_bars else bars_held,
+                "holding_seconds": round(holding_seconds, 3),
+                "holding_minutes": round(holding_seconds / 60.0, 3),
+                "holding_bar_count": len(holding_bars),
+                "max_favorable_excursion_pct": (
+                    round(highest / entry_price_with_fee - 1.0, 8) if highest is not None else None
+                ),
+                "max_adverse_excursion_pct": (
+                    round(1.0 - lowest / entry_price_with_fee, 8) if lowest is not None else None
+                ),
+                "max_gain": (
+                    round(highest / entry_price_with_fee - 1.0, 8) if highest is not None else None
+                ),
+                "max_gain_close": (
+                    round(highest_close / entry_price_with_fee - 1.0, 8)
+                    if highest_close is not None else None
+                ),
+                "mfe_at": next((
+                    item["_timestamp"].isoformat() for item in holding_bars
+                    if item["ohlcv"]["high"] == highest
+                ), None),
+                "mae_at": next((
+                    item["_timestamp"].isoformat() for item in holding_bars
+                    if item["ohlcv"]["low"] == lowest
+                ), None),
+                "excursion_bar_count": len(holding_bars),
+                "excursion_coverage": "complete_over_supplied_closed_bars" if market_bars else "unavailable",
                 "stages": [],
                 "exit_fill_id": str(fill.get("fill_id") or ""),
                 "entry_fill_id": lot["fill_id"],
-            })
+            }
+            trades.append(trade)
             lot["remaining"] -= matched
             remaining_to_close -= matched
             if lot["remaining"] == 0:
@@ -152,8 +226,11 @@ def rebuild_round_trips(
             "closed_trade_lots": len(trades),
             "open_lots": len(open_lots),
         },
+        "market_bar_count": len(normalized_market_bars),
+        "excursion_method": "closed bars strictly after entry fill timestamp and strictly before exit fill timestamp",
         "limitations": [
-            "max_gain is not inferred; it requires complete high/low market bars over each holding interval",
+            "entry and exit fill bars are excluded from MFE/MAE because intrabar fill ordering is unknown",
+            "excursion coverage is limited to complete closed bars supplied by the same backtest snapshot",
             "FIFO lots are separate review units when one sell fill closes multiple entry fills",
         ],
     }
