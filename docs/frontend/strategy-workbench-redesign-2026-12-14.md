@@ -179,3 +179,15 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 ### CI runner check after Paper Execution changes
 - Run #3202 (`49243148187`) for documentation commit `6ebc3b891e6cfc23256a26359f7a9bbe23e2a872`: Frontend and Backend jobs both failed before execution with `runner_id=0`, empty runner name and zero steps. No frontend typecheck/build or backend tests ran.
 - This is still a runner-allocation failure, not a compiler/test result. Do not mark the frontend slice accepted.
+
+
+## Trade Review — connect the real V2 native review API
+
+- Audited the existing V2 API routes before building the UI. The server already exposes `POST /api/v2/strategy/backtests/runs/{run_id}/review` and `GET .../review`; the old Strategy Research Center report tab is a different legacy experiment/report API and must not be mislabeled as the V2 FIFO trade review.
+- Added typed frontend API client methods and `StrategyNativeReviewPanel.vue`, then connected the previously empty V2 Workbench “策略复盘” tab. The completed/blocked run result now exposes a “生成 / 查看逐笔复盘” action that carries the exact run ID into the review workspace.
+- The review panel displays report/run/snapshot/hash identity; FIFO closed lots with entry_fill_id and exit_fill_id; open lots; realized loss and blocked-buy/unfilled-sell findings with evidence references; metric formula/observation/price basis and future-data/cost flags; fixed strategy version refs; decision evidence manifest; MFE/MAE coverage counts.
+- MFE/MAE missing values remain displayed as unknown rather than zero. The panel warns when full coverage is not available. A run without a formal report cannot be silently promoted to review success; the server remains the gate.
+- Added a K-line drill-through from each closed trade to the symbol's chart page. This is a chart lookup, not yet a run-scoped replay: the exact same-run event/Bar replay overlay remains a separate task until a V2 run-scoped chart endpoint is wired.
+- Workflow navigation now routes the review stage directly to `/strategy-v2?tab=reviews`; StrategyV2Workbench reads the query and activates the review tab. The legacy StrategyResearchCenter is correctly marked as the validation/research stage rather than trade review.
+- Commits: review API client `0c40e6f73a2651045d42fb4a62795ae65e85f2f2`; review panel `e67be77c3fa33fdffcb189a18ddcf2e3f8bbad43`; workbench integration `bfac9f1f454562a417cff3a2b6cb4d976cadc8fb`; K-line drill-through `4e88c449ce7a217ea2bea66160d8dce701d794bd`; workflow route `2e5fd66f6cc3c30d955618e36e0f079dac654d56`; query activation `67efb134a0105fe560ce14e49039fab4ed15c2a3`; research stage correction `608ff144a25315ea417ed720066216e669bdb9af`.
+- Acceptance status: SOURCE_COMMITTED; Vue typecheck/build/browser/API integration NOT_RUN. No real V2 run has been loaded or reviewed in this turn.
