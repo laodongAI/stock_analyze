@@ -139,3 +139,30 @@ def test_legacy_schema_helper_is_a_canonical_module_alias():
 
     assert sqlite_schema is transactions
     assert sqlite_schema.execute_schema_transaction is execute_schema_transaction
+
+
+def test_strategy_application_does_not_open_sqlite_connections():
+    application_root = PROJECT_ROOT / "backend" / "strategy_v2" / "application"
+    offenders = []
+    for source in application_root.rglob("*.py"):
+        if "__pycache__" in source.parts:
+            continue
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                if node.module.endswith("infrastructure.persistence.sqlite"):
+                    offenders.append(f"{source.name}:{node.lineno}:connection factory import")
+                if node.module == "sqlite3" and any(
+                    alias.name == "connect" for alias in node.names
+                ):
+                    offenders.append(f"{source.name}:{node.lineno}:sqlite3.connect import")
+            if isinstance(node, ast.Call):
+                function = node.func
+                if (
+                    isinstance(function, ast.Attribute)
+                    and function.attr == "connect"
+                    and isinstance(function.value, ast.Name)
+                    and function.value.id == "sqlite3"
+                ):
+                    offenders.append(f"{source.name}:{node.lineno}:sqlite3.connect call")
+    assert offenders == []
