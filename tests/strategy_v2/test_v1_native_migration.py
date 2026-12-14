@@ -6,6 +6,7 @@ import pytest
 from datetime import datetime, timezone
 
 from backend.strategy_v2.application.decision_runtime import DecisionContext, SignalType, StrategyRuntime
+from backend.strategy_v2.application.v1_fusion_migration import MigrationManifest
 from backend.strategy_v2.application.v1_native_migration import (
     MIGRATION_FEATURE,
     build_contract,
@@ -127,3 +128,23 @@ def test_native_import_includes_every_saved_strategy_set_version(tmp_path, monke
                for item in result["suites"])
     assert any(item["legacy_version"] == 2 and item["migration_key"].endswith(":buy")
                for item in result["assets"])
+
+
+def test_strategy_set_store_versions_and_builtin_presets_are_manifested_or_aliased(tmp_path):
+    database = str(tmp_path / "strategy_v2_manifest.db")
+    strategies = SQLiteStrategyRepository(database)
+    suites = SQLiteSuiteRepository(database)
+    manifest = MigrationManifest(database)
+    preset = PRESETS[0]
+    strategy_set_store.save_version(preset, actor="migration-test", reason="source inventory fixture")
+
+    result = import_v1_presets_native(
+        strategies, suites, include_saved_versions=True, manifest=manifest,
+    )
+    saved = manifest.get("strategy_set_store", preset.strategy_id, 1)
+    builtin = manifest.get("strategy_set_presets", preset.strategy_id, 1)
+    assert saved is not None and saved["status"] == "imported_blocked"
+    assert builtin is not None and builtin["status"] == "deduplicated_alias"
+    assert builtin["targets"]["alias_of"]["source_family"] == "strategy_set_store"
+    assert saved["targets"]["suite_id"] == builtin["targets"]["suite_id"]
+    assert result["execution_status"] == "blocked_until_native_evaluator"
