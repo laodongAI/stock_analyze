@@ -622,13 +622,13 @@ def test_schema_upgrades_legacy_tables_with_missing_forward_columns(monkeypatch)
     assert connection.execute(
         "SELECT exit_quantity FROM fusion_paper_position WHERE position_id='legacy-position'"
     ).fetchone()[0] == 20
-    assert connection.execute(
+    assert tuple(connection.execute(
         "SELECT position_id,signal_key,side FROM fusion_paper_order WHERE order_id='legacy-paper-order'"
-    ).fetchone() == (None, None, "BUY")
-    assert connection.execute(
+    ).fetchone()) == (None, None, "BUY")
+    assert tuple(connection.execute(
         "SELECT reserved_quantity,stop_price,risk_amount,risk_pct "
         "FROM fusion_manual_order WHERE order_id='legacy-manual-order'"
-    ).fetchone() == (0, None, None, None)
+    ).fetchone()) == (0, None, None, None)
     index_sql = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_fusion_paper_open_position'"
     ).fetchone()[0]
