@@ -421,3 +421,12 @@ The remaining `store.py` work now includes dynamic backtest-pool snapshots,
 legacy fusion strategy versions, sync-state persistence, minute-bar pruning,
 trading-calendar/cache state and V1 schema lifecycle. These are still
 unmigrated; P2-3 remains open.
+
+
+Small operational synchronization documents are now persisted through
+`backend/infrastructure/persistence/repositories/v1_sync_state.py`.
+The adapter retains the existing `sync_state` table, JSON encoding,
+`INSERT OR REPLACE` semantics and corrupt/missing JSON fallback. The legacy
+`save_sync_state` / `load_sync_state` functions delegate to it, and
+`tick_status()` remains a read-side compatibility projection. Direct tests
+cover JSON round trips and corrupt/missing state.
