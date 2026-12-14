@@ -5,6 +5,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 AUDIT_SCRIPT = PROJECT_ROOT / "scripts" / "audit_backend_imports.py"
 
+
 def test_import_graph_audit_parses_project_sources_without_errors():
     spec = importlib.util.spec_from_file_location("audit_backend_imports", AUDIT_SCRIPT)
     assert spec is not None and spec.loader is not None
