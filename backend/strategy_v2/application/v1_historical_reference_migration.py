@@ -10,15 +10,6 @@ from backend.strategy_v2.infrastructure.v1_migration_repository import Migration
 from backend.strategy_v2.infrastructure.strategy_repository import (
     SQLiteStrategyRepository, canonical_json, content_hash,
 )
-
-
-HISTORY_TABLES = (
-    "rs_strategy_version", "rs_run_config", "rs_event", "rs_trade", "rs_fill",
-    "rs_position", "rs_order", "rs_account", "rs_backtest", "rs_review",
-    "rs_iteration", "selection_snapshot",
-)
-
-
 from backend.strategy_v2.application.ports.migration_repositories import (
     HistoricalArchiveRepositoryPort,
     MigrationManifestPort,
@@ -26,6 +17,13 @@ from backend.strategy_v2.application.ports.migration_repositories import (
 from backend.strategy_v2.infrastructure.v1_migration_repository import (
     HistoricalArchiveRepository,
     HistoricalMigrationError,
+)
+
+
+HISTORY_TABLES = (
+    "rs_strategy_version", "rs_run_config", "rs_event", "rs_trade", "rs_fill",
+    "rs_position", "rs_order", "rs_account", "rs_backtest", "rs_review",
+    "rs_iteration", "selection_snapshot",
 )
 
 def _rows(conn, table: str) -> tuple[list[str], list[dict[str, Any]], list[str]]:
