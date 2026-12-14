@@ -1,0 +1,120 @@
+"""Tests for shared SQLite connection and transaction primitives."""
+from __future__ import annotations
+
+import ast
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from infrastructure.persistence.sqlite import connect_sqlite, execute_schema_transaction
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_connection_factory_applies_explicit_v2_repository_policy(tmp_path):
+    database = tmp_path / "connection.db"
+    with closing(connect_sqlite(
+        database,
+        timeout=10,
+        isolation_level=None,
+        busy_timeout_ms=10000,
+        foreign_keys=True,
+    )) as connection:
+        assert connection.isolation_level is None
+        assert connection.row_factory is sqlite3.Row
+        assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 10000
+        assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        connection.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+        connection.execute("INSERT INTO sample(value) VALUES (?)", ("stable",))
+        assert connection.in_transaction is False
+        assert connection.execute("SELECT value FROM sample").fetchone()["value"] == "stable"
+
+
+def test_connection_factory_preserves_legacy_implicit_transaction_mode(tmp_path):
+    database = tmp_path / "implicit.db"
+    with closing(connect_sqlite(database)) as connection:
+        connection.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+        connection.commit()
+
+    with closing(connect_sqlite(database, timeout=30, busy_timeout_ms=30000)) as connection:
+        assert connection.isolation_level == ""
+        connection.execute("INSERT INTO sample(value) VALUES (?)", ("pending",))
+        assert connection.in_transaction is True
+        connection.rollback()
+
+    with closing(connect_sqlite(database)) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM sample").fetchone()[0] == 0
+
+
+def test_connection_factory_supports_read_only_query_connections(tmp_path):
+    database = tmp_path / "readonly.db"
+    with closing(connect_sqlite(database)) as connection:
+        connection.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+        connection.execute("INSERT INTO sample(value) VALUES (?)", ("visible",))
+        connection.commit()
+
+    uri = database.resolve().as_uri() + "?mode=ro"
+    with closing(connect_sqlite(uri, uri=True, timeout=10, query_only=True)) as connection:
+        assert connection.execute("SELECT value FROM sample").fetchone()["value"] == "visible"
+        with pytest.raises(sqlite3.OperationalError):
+            connection.execute("INSERT INTO sample(value) VALUES ('blocked')")
+
+
+def test_schema_transaction_executes_trigger_bodies_atomically(tmp_path):
+    database = tmp_path / "schema.db"
+    with closing(connect_sqlite(database, isolation_level=None)) as connection:
+        execute_schema_transaction(connection, """
+            CREATE TABLE audit (value TEXT NOT NULL);
+            CREATE TABLE source (value TEXT NOT NULL);
+            CREATE TRIGGER source_audit AFTER INSERT ON source
+            BEGIN
+                INSERT INTO audit(value) VALUES (NEW.value);
+            END;
+        """)
+        connection.execute("INSERT INTO source(value) VALUES ('ok')")
+        assert connection.execute("SELECT value FROM audit").fetchone()["value"] == "ok"
+
+
+def test_schema_transaction_rolls_back_partial_ddl(tmp_path):
+    database = tmp_path / "rollback.db"
+    with closing(connect_sqlite(database, isolation_level=None)) as connection:
+        with pytest.raises(sqlite3.OperationalError):
+            execute_schema_transaction(connection, """
+                CREATE TABLE should_rollback (value TEXT);
+                THIS IS NOT VALID SQL;
+            """)
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='should_rollback'"
+        ).fetchone()
+        assert exists is None
+        assert connection.in_transaction is False
+
+
+def test_strategy_v2_infrastructure_does_not_open_sqlite_connections_directly():
+    infrastructure = PROJECT_ROOT / "backend" / "strategy_v2" / "infrastructure"
+    offenders = []
+    for source in infrastructure.glob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            if (
+                isinstance(function, ast.Attribute)
+                and function.attr == "connect"
+                and isinstance(function.value, ast.Name)
+                and function.value.id == "sqlite3"
+            ):
+                offenders.append(f"{source.name}:{node.lineno}")
+    assert offenders == []
+
+
+def test_legacy_schema_helper_is_a_canonical_module_alias():
+    from backend.strategy_v2.infrastructure import sqlite_schema
+    from infrastructure.persistence.sqlite import transactions
+
+    assert sqlite_schema is transactions
+    assert sqlite_schema.execute_schema_transaction is execute_schema_transaction
