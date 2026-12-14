@@ -35,8 +35,9 @@ class BacktestJobRepository:
         self.database_path = database_path or os.getenv(
             "STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"
         )
-        if self.database_path != ":memory:":
-            Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        if self.database_path == ":memory:":
+            raise ValueError("持久化回测队列必须使用文件型 SQLite，不能使用 :memory:")
+        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
