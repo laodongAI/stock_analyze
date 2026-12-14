@@ -163,3 +163,14 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 - Latest run #3196 (`49242750789`) on commit `89154c6fb60b07843b4395f1270d0a6115a53407`: both Frontend and Backend jobs failed before runner allocation (`runner_id=0`, empty runner name, zero steps).
 - Run #3195 (`49242733456`) has the same pre-execution failure. No Vue typecheck, build, or pytest command ran.
 - Frontend acceptance remains SOURCE_COMMITTED / STRUCTURAL_SOURCE_CHECK_ONLY; compiler, build and browser acceptance NOT_RUN.
+
+
+## Paper Execution — automatic/manual separation and task tabs
+
+- Inspected the existing PaperLiveView data and template boundaries before changing layout. It already separated automatic and manual account contexts, but automatic strategy admission, current positions, order queue and event stream were visually presented as a long continuation below the manual-account area in the template.
+- Added a dedicated inner workspace navigation for automatic strategy monitoring: **Strategy Admission**, **Paper Positions**, and **Orders & Events**. The automatic engine/preflight/market-regime/metrics and fixed watchlist remain in the automatic workspace; the manual account and manual order form remain under the separate Manual Paper Trading workspace.
+- Preserved existing API calls, data sources, order tracing drawer, K-line replay handlers, manual account isolation and execution gates. No real brokerage operation was added.
+- Commit: `1011f405a9e6248555e309cc330fd4ccc0fbd6ef`.
+- Structural source check: PaperLiveView has one SFC script/template/style block, two tab groups with balanced tab panes. This is not compiler or browser acceptance.
+- Still required: verify tab visibility and preflight deep-links in a browser; ensure manual account operations remain isolated; later extract the event trace drawer and position/queue tables into components.
+- Acceptance status: SOURCE_COMMITTED; typecheck/build/browser interaction NOT_RUN.
