@@ -91,7 +91,10 @@ def _contracts(source: Mapping[str, Any], digest: str,
         "score_factors": [{"factor": "unsupported_no_legacy_selector", "weight": 1.0}],
         "ranking": {"method": "unsupported", "order": "score_desc", "tie_breakers": []},
         "required_features": [], "required_timeframes": [],
-        "required_evidence": ["candidate_universe", "factor_values", "factor_scores", "exclusion_reasons", "selected_top_10", "market_snapshot_id", "legacy_source_snapshot"],
+        "required_evidence": [
+            "candidate_universe", "factor_values", "factor_scores", "exclusion_reasons",
+            "selected_top_10", "market_snapshot_id", "legacy_source_snapshot",
+        ],
         "legacy_snapshot": snapshot,
         "migration_class": "unsupported_placeholder",
     }
