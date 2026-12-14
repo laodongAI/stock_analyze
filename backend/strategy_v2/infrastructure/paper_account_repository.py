@@ -75,6 +75,11 @@ class SQLitePaperAccountRepository:
                     connection.execute(
                         "ALTER TABLE paper_fills ADD COLUMN execution_sequence INTEGER"
                     )
+                connection.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_paper_fill_execution_sequence "
+                    "ON paper_fills(execution_sequence) "
+                    "WHERE execution_sequence IS NOT NULL"
+                )
 
             execute_schema_transaction(
                 db,
@@ -128,9 +133,6 @@ class SQLitePaperAccountRepository:
                   ON paper_orders(run_id,created_at);
                 CREATE INDEX IF NOT EXISTS idx_paper_fills_order
                   ON paper_fills(order_id,timestamp);
-                CREATE UNIQUE INDEX IF NOT EXISTS uq_paper_fill_execution_sequence
-                  ON paper_fills(execution_sequence)
-                  WHERE execution_sequence IS NOT NULL;
                 CREATE INDEX IF NOT EXISTS idx_paper_orders_pending
                   ON paper_orders(account_id,symbol,status,created_at);
                 """,
