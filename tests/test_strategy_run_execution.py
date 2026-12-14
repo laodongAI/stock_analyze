@@ -425,3 +425,44 @@ def test_expired_buy_order_releases_remaining_cash_reservation(monkeypatch):
     ).fetchone()
     assert account == (100000.0, 0.0)
     conn.close()
+
+def test_cancel_order_same_intent_is_idempotent_and_conflicting_retry_is_rejected(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    execution.ensure_schema()
+    strategy_run_ledger.initialize_account("run-cancel-idempotent", 100000, 8)
+    conn.execute(
+        """UPDATE strategy_run_ledger_account
+           SET available_cash=90000,frozen_cash=10000 WHERE run_id=?""",
+        ("run-cancel-idempotent",))
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES('run-cancel-idempotent','order-cancel-idempotent','110001',
+                  'BUY','pending',100,0,'2026-12-08 10:00:00','',
+                  '{"reserved_cash":10000,"target_notional":10000}')""")
+    conn.commit()
+
+    first = execution.cancel_order(
+        "run-cancel-idempotent", "order-cancel-idempotent", "operator_cancel")
+    events_after_first = conn.execute(
+        """SELECT COUNT(*) FROM strategy_run_ledger_event
+           WHERE run_id=? AND event_type='ORDER_CANCELLED'""",
+        ("run-cancel-idempotent",)).fetchone()[0]
+    second = execution.cancel_order(
+        "run-cancel-idempotent", "order-cancel-idempotent", "operator_cancel")
+    events_after_second = conn.execute(
+        """SELECT COUNT(*) FROM strategy_run_ledger_event
+           WHERE run_id=? AND event_type='ORDER_CANCELLED'""",
+        ("run-cancel-idempotent",)).fetchone()[0]
+
+    assert first["status"] == second["status"] == "cancelled"
+    assert events_after_first == events_after_second == 1
+    assert conn.execute(
+        """SELECT available_cash,frozen_cash FROM strategy_run_ledger_account
+           WHERE run_id='run-cancel-idempotent'""").fetchone() == (100000.0, 0.0)
+    with pytest.raises(ValueError, match="撤单幂等冲突"):
+        execution.cancel_order(
+            "run-cancel-idempotent", "order-cancel-idempotent", "different_reason")
+    conn.close()
+
