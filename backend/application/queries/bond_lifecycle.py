@@ -11,11 +11,14 @@ from domains.bonds.lifecycle import (
 )
 from stock_analysis import store
 
+__all__ = [
+    "ACTIVE_STATUSES", "EVENT_LABELS", "INACTIVE_STATUSES",
+    "_as_date", "_status", "evaluate_bond_lifecycle", "load_bond_lifecycle",
+]
+
 
 def load_bond_lifecycle(code, as_of=None):
     """从项目 SQLite 读取已观测档案、条款和事件，再执行纯规则分析。"""
-    from . import store
-
     conn = store.connect()
     profile = {}
     terms = {}
