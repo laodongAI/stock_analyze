@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-14
 > Branch: `main`
-> Inspected commit: `643d0232c1621e2b83350efc33d20c775abb8d69`
+> Inspected commit: `4146cf138ba3cbabbbe6d0a329cabf138cccc273`
 > Status: P1 API/application source relocation implemented; P2 shared SQLite primitives extracted; runtime, full test and database baselines remain unverified.
 
 ## 1. Executive findings
@@ -239,3 +239,13 @@ Latest CI checkpoint: run `49301420509`, commit `dbdfe7d66974e7d54b3463549dc1a12
 - Did not normalize the V2 relative DB path, merge database files, alter schemas, change connection lifetimes, or modify ledger behavior.
 
 P2 slice 1 is source-complete for the inspected modules but not accepted: tests have not executed because GitHub Actions jobs still fail before runner allocation. Next work is to finish the full persistence call-site inventory, inspect repository transaction scopes and migration ownership, then add Repository/Unit-of-Work contracts without changing runtime semantics.
+
+
+### P2 slice 1 verification checkpoint
+
+- The nine V2 repositories now use the shared path-selection function as well as the shared connection factory. The exact default remains the relative string `data_cache/strategy_v2.db`; no path resolution was introduced.
+- The V1 migration manifest, historical archive, Strategy Lab research-definition store and native migration-audit read path were also switched to the shared connection factory. Their persistence code still resides in application modules and is explicitly marked as transitional until repository ports/adapters are extracted.
+- The static connection audit test now scans every Python file under `backend/` and permits direct `sqlite3.connect()` only in the canonical connection factory.
+- The legacy store and trading backup now use the shared connection factory. The legacy store's thread-local ownership and tuple row behavior remain unchanged.
+
+Latest CI run for this slice: `49304993466`, commit `4146cf138ba3cbabbbe6d0a329cabf138cccc273`. Backend and frontend jobs both terminated with `runner_id=0` and `steps=[]`; no test or build command started. The source changes are committed but remain unverified.
