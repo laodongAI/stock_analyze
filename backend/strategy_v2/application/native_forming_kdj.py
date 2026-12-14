@@ -11,6 +11,7 @@ from .native_price_features import (
     EXCHANGE_TZ,
     NativePriceFeatureError,
     _validate_bars,
+    _is_v1_session_bar,
     aggregate_completed_15m_from_5m,
 )
 
@@ -61,7 +62,10 @@ def derive_v1_forming_15m_kdj(
     the current bucket's partial 5m OHLC. AT uses the just-completed 15m bar.
     The current forming bucket is never included in completed-history indicators.
     """
-    rows = _validate_bars(bond_5m_bars, as_of=as_of, timeframe="5m")
+    rows = tuple(
+        bar for bar in _validate_bars(bond_5m_bars, as_of=as_of, timeframe="5m")
+        if _is_v1_session_bar(bar)
+    )
     if len(rows) < 30:
         raise NativePriceFeatureError("v1_decision_frame_requires_30_completed_5m_bars")
     if not all(isinstance(item, str) and item.strip() for item in (
