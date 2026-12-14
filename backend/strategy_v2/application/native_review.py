@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import math
 from typing import Any, Mapping, Sequence
 
 from backend.strategy_v2.application.review_signal_adapters import (
@@ -89,14 +90,30 @@ class V2NativeReviewContextBuilder:
                 or payload.get("snapshot_id") != snapshot_id
             ):
                 raise NativeReviewUnavailable("逐 Bar 证据跨越 run/snapshot")
-            symbol = str(record.get("symbol") or payload.get("symbol") or "")
-            timeframe = str(record.get("timeframe") or payload.get("timeframe") or "")
-            stamp = str(record.get("bar_timestamp") or payload.get("bar_timestamp") or "")
+            record_symbol = str(record.get("symbol") or "")
+            payload_symbol = str(payload.get("symbol") or "")
+            if record_symbol and payload_symbol and record_symbol != payload_symbol:
+                raise NativeReviewUnavailable("逐 Bar 证据记录与 payload 的 symbol 不一致")
+            symbol = record_symbol or payload_symbol
+            record_timeframe = str(record.get("timeframe") or "")
+            payload_timeframe = str(payload.get("timeframe") or "")
+            if record_timeframe and payload_timeframe and record_timeframe != payload_timeframe:
+                raise NativeReviewUnavailable("逐 Bar 证据记录与 payload 的 timeframe 不一致")
+            timeframe = record_timeframe or payload_timeframe
+            record_stamp = str(record.get("bar_timestamp") or "")
+            payload_stamp = str(payload.get("bar_timestamp") or "")
+            if record_stamp and payload_stamp and record_stamp != payload_stamp:
+                raise NativeReviewUnavailable("逐 Bar 证据记录与 payload 的时间戳不一致")
+            stamp = record_stamp or payload_stamp
             identity = (symbol, timeframe, stamp)
             if not all(identity) or identity in seen:
                 raise NativeReviewUnavailable("逐 Bar 证据标识缺失或重复")
             seen.add(identity)
-            if payload.get("closed_bar") is not True or payload.get("as_of") != stamp:
+            if (
+                payload.get("closed_bar") is not True
+                or payload.get("as_of") != stamp
+                or payload_stamp != stamp
+            ):
                 raise NativeReviewUnavailable("逐 Bar 证据不是同一时点的已收盘 Bar")
             native = adapter.adapt(payload)
             bindings = native["strategy_bindings"]
@@ -125,10 +142,18 @@ class V2NativeReviewContextBuilder:
             )
             if valid_market:
                 ohlcv = market["ohlcv"]
-                valid_market = all(
-                    isinstance(ohlcv.get(key), (int, float)) and not isinstance(ohlcv.get(key), bool)
-                    for key in ("open", "high", "low", "close", "volume")
-                )
+                values = [ohlcv.get(key) for key in ("open", "high", "low", "close", "volume")]
+                if (
+                    not all(
+                        isinstance(value, (int, float)) and not isinstance(value, bool)
+                        and math.isfinite(float(value))
+                        for value in values
+                    )
+                ):
+                    raise NativeReviewUnavailable("已标记完整的决策行情 Bar 含非有限或非数值 OHLCV")
+                open_, high, low, close, volume = map(float, values)
+                if high < max(open_, close, low) or low > min(open_, close, high) or volume < 0:
+                    raise NativeReviewUnavailable("已标记完整的决策行情 Bar OHLCV 区间关系无效")
             market_count += int(bool(valid_market))
             market_complete = market_complete and bool(valid_market)
             decisions.append({
