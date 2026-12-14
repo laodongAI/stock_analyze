@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import math
 from typing import Any, Mapping, Sequence
 
 import pandas as pd
@@ -23,13 +24,30 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         payload = record.get("payload")
         if not isinstance(payload, Mapping):
             raise ReviewParityUnavailable("逐 Bar 决策证据 payload 缺失")
-        symbol = str(record.get("symbol") or payload.get("symbol") or "")
-        stamp = str(record.get("bar_timestamp") or payload.get("bar_timestamp") or "")
+        record_symbol = str(record.get("symbol") or "")
+        payload_symbol = str(payload.get("symbol") or "")
+        if record_symbol and payload_symbol and record_symbol != payload_symbol:
+            raise ReviewParityUnavailable("逐 Bar 证据记录与 payload 的 symbol 不一致")
+        symbol = record_symbol or payload_symbol
+        record_stamp = str(record.get("bar_timestamp") or "")
+        payload_stamp = str(payload.get("bar_timestamp") or "")
+        stamp = record_stamp or payload_stamp
+        if record_stamp and payload_stamp and record_stamp != payload_stamp:
+            raise ReviewParityUnavailable("逐 Bar 证据记录与 payload 的时间戳不一致")
         features = payload.get("feature_snapshot")
         if not symbol or not stamp or not isinstance(features, Mapping):
             raise ReviewParityUnavailable("逐 Bar 证据缺少 symbol/timestamp/feature_snapshot")
-        if payload.get("closed_bar") is not True or payload.get("as_of") != stamp:
+        if (
+            payload.get("closed_bar") is not True
+            or payload.get("as_of") != stamp
+            or payload_stamp != stamp
+        ):
             raise ReviewParityUnavailable("逐 Bar 样本不是同一时点的已收盘 Bar")
+        record_timeframe = str(record.get("timeframe") or "")
+        payload_timeframe = str(payload.get("timeframe") or "")
+        if record_timeframe and payload_timeframe and record_timeframe != payload_timeframe:
+            raise ReviewParityUnavailable("逐 Bar 证据记录与 payload 的 timeframe 不一致")
+        timeframe = record_timeframe or payload_timeframe
         metadata = features.get("__meta__")
         if not isinstance(metadata, Mapping) or metadata.get("fresh") is not True or metadata.get("validity") != "valid":
             raise ReviewParityUnavailable(f"{symbol} {stamp} 特征快照缺少有效性证明")
@@ -37,7 +55,7 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         if (
             not isinstance(market, Mapping) or market.get("complete") is not True
             or market.get("timestamp") != stamp
-            or market.get("timeframe") != str(record.get("timeframe") or payload.get("timeframe") or "")
+            or market.get("timeframe") != timeframe
             or not market.get("source_revision")
             or not isinstance(market.get("ohlcv"), Mapping)
         ):
@@ -45,9 +63,15 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
         ohlcv = market["ohlcv"]
         if any(
             not isinstance(ohlcv.get(key), (int, float)) or isinstance(ohlcv.get(key), bool)
+            or not math.isfinite(float(ohlcv.get(key)))
             for key in ("open", "high", "low", "close", "volume")
         ):
             raise ReviewParityUnavailable(f"{symbol} {stamp} OHLCV 字段无效")
+        open_, high, low, close, volume = (
+            float(ohlcv[key]) for key in ("open", "high", "low", "close", "volume")
+        )
+        if high < max(open_, close, low) or low > min(open_, close, high) or volume < 0:
+            raise ReviewParityUnavailable(f"{symbol} {stamp} OHLCV 区间关系无效")
         try:
             timestamp = pd.Timestamp(stamp)
         except (TypeError, ValueError) as exc:
@@ -69,9 +93,12 @@ def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]
 
     output = {}
     for symbol, rows in grouped.items():
-        frame = pd.DataFrame(rows).sort_values("dt").drop_duplicates("dt").reset_index(drop=True)
+        frame = pd.DataFrame(rows).sort_values("dt")
         if frame.empty:
             raise ReviewParityUnavailable(f"{symbol} 没有可用历史决策帧")
+        if frame["dt"].duplicated().any():
+            raise ReviewParityUnavailable(f"{symbol} 存在重复 Bar 时间戳，不能静默去重后进行 parity")
+        frame = frame.reset_index(drop=True)
         timeframes = {
             str(record.get("timeframe") or record.get("payload", {}).get("timeframe") or "")
             for record in records if str(record.get("symbol") or record.get("payload", {}).get("symbol") or "") == symbol
