@@ -25,6 +25,8 @@ def build_direct_evaluator_feature_view(
     computed derived/context features and merge their quality/provenance metadata
     before invoking entry/exit evaluators.
     """
+    if "5m" not in required_timeframes:
+        raise ValueError("native_evaluator_primary_5m_required")
     aliases = build_direct_feature_aliases(
         symbols=dict(symbols),
         required_keys=required_keys,
