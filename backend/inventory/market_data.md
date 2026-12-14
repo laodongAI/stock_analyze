@@ -258,3 +258,14 @@ The AkShare version-sensitive trade-date call lives in
 function signatures so fixed-calendar tests and existing consumers can still
 inject holiday fixtures. Refresh orchestration remains behind that facade for
 now; domain policy is independently tested.
+
+
+## Universe synchronization ownership
+
+The once-per-day V1 universe write workflow now lives in
+`application/services/universe_sync.py`, depending on the
+`UniverseRepository` port. It retains the existing fetch-marker guard,
+industry JSON enrichment, null convert-price handling, timestamp format and
+daily snapshot date. `stock_analysis.store.save_universe` remains the
+compatibility entry point. Tests cover mapping, one-time persistence and the
+already-fetched short circuit.
