@@ -191,3 +191,8 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 - Workflow navigation now routes the review stage directly to `/strategy-v2?tab=reviews`; StrategyV2Workbench reads the query and activates the review tab. The legacy StrategyResearchCenter is correctly marked as the validation/research stage rather than trade review.
 - Commits: review API client `0c40e6f73a2651045d42fb4a62795ae65e85f2f2`; review panel `e67be77c3fa33fdffcb189a18ddcf2e3f8bbad43`; workbench integration `bfac9f1f454562a417cff3a2b6cb4d976cadc8fb`; K-line drill-through `4e88c449ce7a217ea2bea66160d8dce701d794bd`; workflow route `2e5fd66f6cc3c30d955618e36e0f079dac654d56`; query activation `67efb134a0105fe560ce14e49039fab4ed15c2a3`; research stage correction `608ff144a25315ea417ed720066216e669bdb9af`.
 - Acceptance status: SOURCE_COMMITTED; Vue typecheck/build/browser/API integration NOT_RUN. No real V2 run has been loaded or reviewed in this turn.
+
+
+### CI status after native review integration
+- Run #3213 (`49243923400`) for design-log commit `f4dd036c22567190697a2f943404d2da88b55976`: Frontend and Backend jobs both failed before execution with `runner_id=0`, empty runner name and zero steps.
+- No typecheck, build or pytest command ran. Review UI remains SOURCE_COMMITTED / TEST_NOT_RUN.
