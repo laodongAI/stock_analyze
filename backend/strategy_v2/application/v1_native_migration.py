@@ -32,8 +32,14 @@ def build_contract(preset: Any, kind: str) -> dict[str, Any]:
     selection = dict(source.get("selection") or {})
     account = dict(source.get("account") or {})
     mappings = []
-    for key, value in sorted({**rules, **{f"account.{k}": v for k, v in account.items()}}.items()):
-        source_key = key.removeprefix("account.")
+    source_rules = {
+        **rules,
+        **{f"account.{k}": v for k, v in account.items()},
+        **{f"selection.{k}": v for k, v in selection.items() if k != "weights"},
+        **{f"selection.weights.{k}": v for k, v in (selection.get("weights") or {}).items()},
+    }
+    for key, value in sorted(source_rules.items()):
+        source_key = key.removeprefix("account.").removeprefix("selection.")
         status = "unsupported" if source_key in UNSUPPORTED else "different"
         mappings.append({
             "source_path": key, "source_value": value, "status": status,
