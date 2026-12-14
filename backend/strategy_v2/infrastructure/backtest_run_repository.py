@@ -242,6 +242,7 @@ class BacktestRunRepository:
             self._event(db, run_id, "MONITOR_POOL_MEMBERSHIP_OBSERVED", {
                 "evidence_id": evidence_id, "symbol": symbol,
                 "bar_timestamp": bar_timestamp,
+                "pool_scope": "single_symbol_backtest",
                 "membership": (
                     "selected" if selection_truth == "true"
                     else "excluded" if selection_truth == "false"
