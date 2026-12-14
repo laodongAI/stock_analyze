@@ -181,11 +181,28 @@ class V2NativeReviewContextBuilder:
                 raise NativeReviewUnavailable("交易回合跨越 run/snapshot")
         open_lots = tuple(dict(item) for item in trade_reconstruction.get("open_lots", ()))
         for lot in open_lots:
-            if lot.get("run_id") not in {None, run_id} or lot.get("snapshot_id") not in {None, snapshot_id}:
-                raise NativeReviewUnavailable("未平仓批次跨越 run/snapshot")
+            if lot.get("run_id") != run_id or lot.get("snapshot_id") != snapshot_id:
+                raise NativeReviewUnavailable("未平仓批次缺少精确的 run/snapshot 绑定")
+            if lot.get("timeframe") not in {None, next(iter({item["timeframe"] for item in decisions}), None)}:
+                raise NativeReviewUnavailable("未平仓批次 timeframe 与决策证据不一致")
         reconstruction_summary = trade_reconstruction.get("summary", {})
         if not isinstance(reconstruction_summary, Mapping):
             raise NativeReviewUnavailable("交易回合 summary 必须是对象")
+        reconstruction_market_complete = trade_reconstruction.get("market_bars_complete")
+        reconstruction_market_count = trade_reconstruction.get("market_bar_count")
+        if not isinstance(reconstruction_market_complete, bool):
+            raise NativeReviewUnavailable("交易回合缺少明确的 run-scoped market_bars_complete 证明")
+        if (
+            not isinstance(reconstruction_market_count, int)
+            or isinstance(reconstruction_market_count, bool)
+            or reconstruction_market_count < 0
+        ):
+            raise NativeReviewUnavailable("交易回合 market_bar_count 无效")
+        if reconstruction_market_complete != market_complete:
+            raise NativeReviewUnavailable("决策证据与交易回合的市场 Bar 完整性标记不一致")
+        expected_reconstruction_count = market_count if market_complete else 0
+        if reconstruction_market_count != expected_reconstruction_count:
+            raise NativeReviewUnavailable("决策证据与交易回合的市场 Bar 数量不一致")
         normalized_events = []
         for event in events:
             item = dict(event)
