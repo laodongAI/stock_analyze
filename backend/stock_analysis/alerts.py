@@ -493,7 +493,7 @@ class AlertEngine:
                 return
             if c < (h + o) / 2:   # 冲高回落：冲高部分回吐过半
                 return
-            from .indicators import macd
+            from domains.market.indicators import macd
             hist = macd(df["close"])["hist"]
             if hist.empty or not (float(hist.iloc[-1]) > 0):
                 return
