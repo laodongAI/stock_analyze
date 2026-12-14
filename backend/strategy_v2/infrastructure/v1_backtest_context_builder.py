@@ -185,7 +185,11 @@ class V1BacktestContextBuilder:
         end: datetime,
         run_id: str,
         snapshot_id: str,
+        index_code: str | None = None,
     ) -> BuiltBacktestInputs:
+        selected_index_code = self.index_code if index_code is None else str(index_code).strip()
+        if index_code is not None and not selected_index_code:
+            raise V1ContextContractError("index_code 不能为空字符串")
         start_local = self._local(start, "start")
         end_local = self._local(end, "end")
         if start_local >= end_local:
@@ -236,7 +240,7 @@ class V1BacktestContextBuilder:
                 features = self.features.build(
                     bond_code=bond_code, stock_code=stock_code, timeframe=timeframe,
                     as_of=bar.timestamp, history_limit=self.history_limit,
-                    index_code=self.index_code,
+                    index_code=selected_index_code,
                 )
             except (sqlite3.Error, OSError):
                 raise
@@ -322,7 +326,7 @@ class V1BacktestContextBuilder:
             "database": "configured V1 market database",
             "bond_code": str(bond_code),
             "stock_code": next(iter(stock_codes)),
-            "index_code": self.index_code,
+            "index_code": selected_index_code,
             "index_source_revision_count": len(index_revisions),
             "index_source_revisions": sorted(index_revisions),
             "index_bar_timestamps": sorted(index_timestamps),
