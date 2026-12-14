@@ -16,7 +16,8 @@ def test_entry_evaluator_rejects_pre_phase_until_forming_bar_contract_exists():
             "price_basis": "raw", "timeframe": "5m",
             "bar_timestamp": "2026-12-14T10:00:00+08:00",
             "as_of": "2026-12-14T10:00:00+08:00",
-            "feature_validity": {"phase": True},
+            "feature_validity": {"phase": True}, "feature_fresh": {"phase": True},
+            "feature_warmup_complete": {"phase": True},
         },
     }
     result = evaluate_entry_state(contract, features, {"filled_stage": 0})
@@ -34,7 +35,8 @@ def test_exit_evaluator_hard_stop_precedes_discretionary_features_and_allows_red
             "price_basis": "raw", "timeframe": "5m",
             "bar_timestamp": "2026-12-14T10:00:00+08:00",
             "as_of": "2026-12-14T10:00:00+08:00",
-            "feature_validity": {"mod": True},
+            "feature_validity": {"mod": True}, "feature_fresh": {"mod": True},
+            "feature_warmup_complete": {"mod": True},
         },
     }
     result = evaluate_exit_state(
