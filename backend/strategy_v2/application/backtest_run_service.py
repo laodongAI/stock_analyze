@@ -91,6 +91,7 @@ class BacktestRunService:
         participation_rate: float = 0.05,
         slippage_bps: float = 5.0,
         fee_rate: float = 0.0005,
+        index_code: str | None = None,
         run_id: str | None = None,
         lease_guard: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
@@ -209,7 +210,8 @@ class BacktestRunService:
             "window_type": window_type,
             "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
             "participation_rate": participation_rate, "slippage_bps": slippage_bps,
-            "fee_rate": fee_rate, "preflight_ready": bool(preflight.get("ready")),
+            "fee_rate": fee_rate, "index_code": index_code,
+            "preflight_ready": bool(preflight.get("ready")),
             "preflight_blockers": preflight.get("blockers", []),
             "preflight_summary": preflight,
         }
@@ -229,7 +231,7 @@ class BacktestRunService:
         try:
             built = self.context_builder.build(
                 bond_code=code.strip(), timeframe=timeframe, start=start, end=end,
-                run_id=run_id, snapshot_id=snapshot_id,
+                run_id=run_id, snapshot_id=snapshot_id, index_code=index_code,
             )
         except Exception as exc:
             # Keep context construction fail-closed, but persist an operator-usable
