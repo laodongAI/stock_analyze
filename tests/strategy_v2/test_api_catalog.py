@@ -64,7 +64,7 @@ def test_node_catalog_exposes_contract_and_lifecycle_metadata() -> None:
     assert node["status"] == "published"
     assert node["test_status"] == "not_run"
     assert node["input_units"] == {"macd_hist": "price"}
-    assert node["quality_requirements"] == ["completed_bar", "fresh_feature"]
+    assert node["quality_requirements"] == ["completed_bar", "fresh_feature", "warmup_complete"]
     assert node["formula"]
 
 
