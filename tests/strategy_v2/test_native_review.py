@@ -70,9 +70,10 @@ def test_native_review_builds_report_without_converting_v2_truth_to_v1_signals(t
             "code": "123001", "quantity": 20, "pnl": -120.0, "ret": -0.012,
             "entry_at": "2026-04-01T09:55:00+00:00",
             "exit_at": "2026-04-01T10:05:00+00:00",
+            "entry_price": 100.0,
             "excursion_bar_count": 1,
-            "max_favorable_excursion_pct": 0.025,
-            "max_adverse_excursion_pct": 0.03,
+            "max_favorable_excursion_pct": 0.02,
+            "max_adverse_excursion_pct": 0.01,
             "mfe_at": "2026-04-01T10:00:00Z",
             "mae_at": "2026-04-01T10:00:00+00:00",
             "holding_minutes": 35, "excursion_coverage": "complete_over_run_market_bars",
@@ -403,3 +404,33 @@ def test_native_review_reconciles_each_trade_excursion_count_to_exact_entry_exit
             events=[], run_id="run-1", snapshot_id="snapshot-1",
         )
 
+
+
+def test_native_review_rejects_mfe_mae_values_not_recomputed_from_real_ohlc():
+    import copy
+    trades = {
+        "run_id": "run-1", "snapshot_id": "snapshot-1", "timeframe": "5m",
+        "market_bars_complete": True, "market_bar_count": 1,
+        "summary": {"closed_trade_lots": 1, "open_lots": 0, "closed_quantity": 20, "open_quantity": 0},
+        "open_lots": [],
+        "closed_trade_lots": [{
+            "trade_id": "trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
+            "timeframe": "5m", "code": "123001", "quantity": 20,
+            "entry_at": "2026-04-01T09:55:00+00:00",
+            "exit_at": "2026-04-01T10:05:00+00:00",
+            "entry_price": 100.0,
+            "excursion_coverage": "complete_over_run_market_bars",
+            "excursion_bar_count": 1,
+            "max_favorable_excursion_pct": 0.025,
+            "max_adverse_excursion_pct": 0.01,
+            "mfe_at": "2026-04-01T10:00:00Z",
+            "mae_at": "2026-04-01T10:00:00+00:00",
+        }],
+    }
+    with __import__("pytest").raises(
+        NativeReviewUnavailable, match="MFE/MAE 数值与 entry/exit 区间真实 OHLC 极值重算结果不一致"
+    ):
+        V2NativeReviewContextBuilder().build(
+            evidence_records=_evidence(), trade_reconstruction=trades,
+            events=[], run_id="run-1", snapshot_id="snapshot-1",
+        )
