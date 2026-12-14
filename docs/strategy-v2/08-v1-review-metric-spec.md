@@ -119,7 +119,7 @@
 | V1 现有合成行情回归测试 | 已存在于 `tests/test_strategy_set_review.py`，本轮未运行 |
 | V2 Review Evidence 契约 | 已提交 |
 | V1 旧报告只读适配器 | 已提交；本轮增强了 raw payload/metadata 保留和参数校验 |
-| V1/V2 同输入逐条 parity fixture | 待建立 |
+| V1/V2 同输入逐条 parity fixture | 已新增三类算法 fixture，待运行 |
 | V2 持久化、API、前端复盘工作流 | 待开发 |
 | 在线决策隔离集成测试 | 待开发 |
 
@@ -137,3 +137,16 @@ GitHub Actions runner 当前未实际分配，不能将未执行测试标记为�
 - 测试文件中的 V1 import 只作为 parity oracle；生产 V2 计算模块不得反向依赖 V1。
 
 状态：代码已提交；测试尚未运行。V2 当前尚未提供 review context builder 把正式回测 run 的决策帧/信号数组构造成该契约，因此这仍是算法端口，不是已经接入回测报告的完整功能。
+
+
+## 8. 应买未买 / 应卖未卖 V2 算法端口（2026-12-14）
+
+- `ReviewCodeData` 新增 `requirement_notes` 输入：由上游按同一决策帧和信号版本提供逐行条件说明，计算器不导入 V1 rule engine。
+- 新增 `MissedBuySettings`：固化 last-entry minute、委托有效分钟数、必要条件键和条件标签。
+- 新增 `MissedSellSettings`：固化是否要求跌破前一根 5 分钟低点以及条件标签。
+- `detect_missed_buys` 已迁入 V2：保留同日向后 12 根 Bar、连续候选 episode 合并、持仓占用、BUY signal 委托有效期、监控池外分类、blocked event 回溯、uncovered 条件缺失统计和 K 线标点。
+- `detect_missed_sells` 已迁入 V2：保留 max_gain 初筛、持有期最高收盘二次筛选、最高点后 6 根/0.5% 顶部区域、卖出条件 blocking、too_fast、late_fill 和次根同日 open 止盈估算。
+- parity tests 以 V1 replay 的相同 frames、trades、events 为输入，要求完整 JSON 输出相等；测试辅助层从 V1 计算信号和条件说明，V2 生产计算模块不依赖 V1。
+- 这些纯计算器目前仍未连接真实 V2 backtest context builder。上游需要提供与当前策略版本绑定的信号数组、条件解释、监控池事件和执行成交记录，才可成为真实 V2 报告链路。
+
+状态：算法代码和 parity fixture 已提交；未运行测试，不能宣称等价已验证。
