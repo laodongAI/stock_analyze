@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkflowStageNav from "@/components/strategy-workbench/WorkflowStageNav.vue";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
@@ -514,6 +515,7 @@ onMounted(() => { void loadAll(); });
         <el-button type="primary" @click="openCreate">新建组合</el-button>
       </div>
     </header>
+    <WorkflowStageNav active="configure" />
     <el-alert v-if="loadError" type="error" :closable="false" :title="'加载失败：' + loadError" show-icon />
     <section class="metric-grid">
       <div class="metric"><span>策略资产</span><b>{{ assets.length }}</b></div>
