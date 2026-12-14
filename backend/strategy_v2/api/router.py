@@ -51,6 +51,9 @@ from backend.strategy_v2.application.eastmoney_deal_adapter import (
 from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
     ExternalBrokerEvidenceError, ExternalBrokerEvidenceRepository,
 )
+from backend.strategy_v2.infrastructure.v1_eastmoney_deal_reader import (
+    V1EastMoneyDealReadError, V1EastMoneyDealReader,
+)
 import hashlib
 from datetime import timezone
 
@@ -1430,6 +1433,51 @@ def ingest_external_broker_deals(payload: dict[str, Any] = Body(...)) -> dict[st
         }, "persistence": persisted, "candidates": normalized["candidates"]}
     except (EastMoneyDealMappingError, ExternalBrokerEvidenceError) as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@bp.post("/paper/external/deals/sync-from-ocr")
+def sync_external_broker_deals_from_ocr(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Read the existing V1 em_deal OCR table without invoking V1 migrations or GUI actions."""
+    external_account_id = str(payload.get("external_account_id") or "").strip()
+    timezone_name = str(payload.get("timezone") or "").strip()
+    if not external_account_id:
+        raise HTTPException(422, "external_account_id 必填")
+    try:
+        reader = V1EastMoneyDealReader(
+            os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db")
+        )
+        loaded = reader.load_deals(limit=payload.get("limit", 2000))
+        mappings = _external_broker_evidence().list_order_mappings(
+            source="eastmoney", external_account_id=external_account_id,
+        )
+        mapping_by_order = {
+            item["external_order_id"]: {
+                "run_id": item["run_id"], "snapshot_id": item["snapshot_id"],
+                "timeframe": item["timeframe"], "strategy_version": item["strategy_version"],
+                "v2_account_id": item["v2_account_id"], "v2_order_id": item["v2_order_id"],
+            } for item in mappings
+        }
+        normalized = normalize_eastmoney_deals(
+            loaded["rows"], account_id=external_account_id,
+            timezone_name=timezone_name, order_mapping=mapping_by_order,
+        )
+        persisted = _external_broker_evidence().persist_candidates(
+            source="eastmoney", external_account_id=external_account_id,
+            candidates=normalized["candidates"],
+        )
+        return {"ok": True, "source": loaded["source"], "database": loaded["database"],
+            "ocr_rows": loaded["row_count"],
+            "missing_deal_id_count": loaded["missing_deal_id_count"],
+            "normalization": {
+                key: normalized[key] for key in (
+                    "candidate_count", "accounting_eligible_count", "blocked_count", "limitations",
+                )
+            },
+            "persistence": persisted, "candidates": normalized["candidates"]}
+    except HTTPException:
+        raise
+    except (V1EastMoneyDealReadError, EastMoneyDealMappingError, ExternalBrokerEvidenceError, ValueError) as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @bp.get("/backtests/runs/{run_id}/external-reconciliation")
