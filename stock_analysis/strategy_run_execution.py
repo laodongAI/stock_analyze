@@ -906,9 +906,17 @@ def cancel_order(run_id: str, order_id: str, reason: str = "operator_cancel") ->
                WHERE run_id=? AND order_id=?""", (run_id, order_id)).fetchone()
         if not row:
             raise KeyError("委托不存在")
+        payload = json.loads(row[2] or "{}")
+        if row[0] == "cancelled":
+            # A retried cancellation with the same intent is a no-op. A different
+            # reason reusing the already-consumed cancellation is a conflict.
+            if payload.get("cancel_reason") != str(reason):
+                raise ValueError("撤单幂等冲突：委托已使用不同撤单原因结束")
+            conn.commit()
+            return {"run_id": run_id, "order_id": order_id,
+                    "status": "cancelled", "paper_only": True}
         if row[0] not in ACTIVE_ORDER_STATES:
             raise ValueError("只有未完成委托允许撤单")
-        payload = json.loads(row[2] or "{}")
         released = _release_reserved_cash(conn, run_id, int(row[3]), int(row[4]), payload) if row[1] and payload.get("reserved_cash") else 0.0
         payload["cancel_reason"] = str(reason)
         payload["released_cash"] = released
