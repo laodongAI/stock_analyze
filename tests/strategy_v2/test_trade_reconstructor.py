@@ -92,6 +92,9 @@ def test_trade_reconstruction_calculates_mfe_mae_and_real_holding_time_from_clos
         market_bars=bars, market_bars_complete=True,
     )
     trade = result["closed_trade_lots"][0]
+    assert trade["run_id"] == "run-1"
+    assert trade["snapshot_id"] == "snapshot-1"
+    assert trade["timeframe"] == "5m"
     assert trade["holding_seconds"] == 1200
     assert trade["holding_minutes"] == 20
     assert trade["holding_bar_count"] == 3
