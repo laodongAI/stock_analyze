@@ -385,3 +385,12 @@ def test_indicator_golden_vector_v1_compatibility_is_stable():
     for key, value in expected.items():
         assert snapshot.values[key].valid is True
         assert snapshot.values[key].value == pytest.approx(value, abs=1e-11)
+
+
+def test_indicator_request_preserves_daily_timeframe_alias():
+    bars = _sample(3)
+    request = IndicatorRequest(
+        "123001", "CB", "daily", bars, bars[-1].timestamp,
+        "test-fixture", "daily-v1",
+    )
+    assert request.timeframe == "daily"
