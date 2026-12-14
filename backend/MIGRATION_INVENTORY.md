@@ -308,3 +308,6 @@ The EastMoney provider and the large `stock_analysis.data` / `stock_analysis.bon
 - Added `backend/inventory/legacy_stock_analysis.md` to classify the remaining 94-module legacy package by responsibility and migration order.
 
 These are initial bounded-context extractions. Strategy V1/V2 contracts, full selection/runtime/backtest services and all old import shims remain in place pending parity and runtime evidence.
+
+
+- Extended the canonical market MACD function with explicit EMA warm-up controls. The V1 staged sell policy and Strategy V2 completed-30m MACD adapter now share that implementation; the V2 native feature path retains an independent pandas golden-vector parity test. Incremental indicator caching keeps its optimized recurrence rather than introducing another public formula.
