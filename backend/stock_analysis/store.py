@@ -68,6 +68,7 @@ from infrastructure.persistence.repositories.v1_store_status import (
     SQLiteV1StoreStatusRepository,
 )
 from domains.market import trading_calendar as _trading_calendar
+from domains.market.volume_provenance import validate_minute_volume_metadata as _validate_volume_metadata
 from infrastructure.market_data.providers.akshare_calendar import AkShareTradingCalendarProvider
 
 # Preserve legacy module attributes while the implementations live in Infrastructure.
@@ -315,28 +316,8 @@ def load_daily_page(asset: str, code: str, before: str | None = None,
 
 
 def validate_minute_volume_metadata(metadata, expected_period: str | None = None) -> dict:
-    """撮合前成交量口径闸门；缺少任一可信元数据时必须拒绝参与率计算。"""
-    if hasattr(metadata, "to_dict"):
-        metadata = metadata.to_dict()
-    if not isinstance(metadata, dict):
-        return {"trusted": False, "reason": "成交量元数据缺失"}
-    source = str(metadata.get("volume_source") or metadata.get("source") or "").strip()
-    unit = str(metadata.get("volume_unit") or metadata.get("unit") or "").strip()
-    mode = str(metadata.get("volume_mode") or metadata.get("mode") or "").strip()
-    period = str(metadata.get("volume_period") or metadata.get("period") or "").strip()
-    # sina_kline：新浪 K 线经 sina_source.to_em_volume 换算后与东财同为「手/单根Bar」
-    # （2026-11-25 逐根实测核对，见 tests/test_sina_source.py）
-    allowed_sources = {"eastmoney_push2his", "akshare_eastmoney_cov_min", "sina_kline"}
-    if source not in allowed_sources:
-        return {"trusted": False, "reason": "成交量来源未知或不在可信来源白名单"}
-    if unit != "手":
-        return {"trusted": False, "reason": "成交量单位未知或非手"}
-    if mode != "per_bar":
-        return {"trusted": False, "reason": "成交量不是已确认的单根Bar口径"}
-    if not period or (expected_period is not None and period != str(expected_period)):
-        return {"trusted": False, "reason": "成交量周期缺失或与撮合Bar周期不一致"}
-    return {"trusted": True, "reason": None, "source": source,
-            "unit": unit, "mode": mode, "period": period}
+    """兼容入口：校验分钟成交量来源、单位、模式和周期。"""
+    return _validate_volume_metadata(metadata, expected_period)
 
 
 @timed("db.merge_minute")
