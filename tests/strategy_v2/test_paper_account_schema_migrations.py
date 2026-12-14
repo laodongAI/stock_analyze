@@ -204,3 +204,45 @@ def test_paper_account_schema_initialization_is_safe_across_workers(tmp_path):
         assert db.execute(
             "SELECT order_id,quantity,remaining_quantity,status FROM paper_orders"
         ).fetchone() == ("legacy-order", 10, 0, "filled")
+
+
+def test_paper_account_migration_rolls_back_all_ddl_when_unique_sequence_upgrade_fails(tmp_path):
+    path = str(tmp_path / "legacy-paper-account-invalid-sequence.sqlite")
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE paper_accounts(
+              account_id TEXT PRIMARY KEY, name TEXT NOT NULL, cash REAL NOT NULL,
+              frozen_cash REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+            CREATE TABLE paper_positions(
+              account_id TEXT NOT NULL, symbol TEXT NOT NULL,
+              quantity INTEGER NOT NULL DEFAULT 0, frozen_quantity INTEGER NOT NULL DEFAULT 0,
+              average_price REAL NOT NULL DEFAULT 0, PRIMARY KEY(account_id,symbol));
+            CREATE TABLE paper_orders(
+              order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, run_id TEXT NOT NULL,
+              snapshot_id TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL,
+              quantity INTEGER NOT NULL, remaining_quantity INTEGER NOT NULL,
+              status TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
+              signal_timestamp TEXT NOT NULL, strategy_version TEXT NOT NULL,
+              limit_price REAL NOT NULL, fee_rate REAL NOT NULL,
+              reserved_cash REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+            CREATE TABLE paper_fills(
+              fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, timestamp TEXT NOT NULL,
+              quantity INTEGER NOT NULL, price REAL NOT NULL, fee REAL NOT NULL,
+              idempotency_key TEXT NOT NULL UNIQUE, execution_sequence INTEGER);
+            INSERT INTO paper_fills VALUES
+              ('f1','o1','t1',1,100,0,'k1',7),
+              ('f2','o2','t2',1,101,0,'k2',7);
+        """)
+    with pytest.raises(sqlite3.IntegrityError):
+        SQLitePaperAccountRepository(path)
+    with sqlite3.connect(path) as db:
+        order_columns = {row[1] for row in db.execute("PRAGMA table_info(paper_orders)")}
+        triggers = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger'"
+        )}
+        indexes = {row[1] for row in db.execute("PRAGMA index_list(paper_orders)")}
+        assert "participation_rate" not in order_columns
+        assert "paper_fills_no_update" not in triggers
+        assert "paper_fills_no_delete" not in triggers
+        assert "idx_paper_orders_pending" not in indexes
+        assert db.execute("SELECT COUNT(*) FROM paper_fills").fetchone()[0] == 2
