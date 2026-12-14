@@ -78,7 +78,7 @@ class V1BondFeatureProvider:
                 all_events = db.execute("""SELECT id,event_type,event_status,announced_date,
                     effective_date,last_trade_date,redemption_date,observed_at,source,raw_json
                     FROM bond_profile_event_history WHERE code=? AND substr(observed_at,1,10)<=?
-                    AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redeem%')
+                    AND (event_type LIKE '%赎%' OR LOWER(event_type) LIKE '%redem%' OR LOWER(event_type) LIKE '%redeem%')
                     ORDER BY observed_at DESC,id DESC LIMIT 1000""",
                     (str(code), as_of_local.date().isoformat())).fetchall()
                 event_rows = [item for item in all_events
