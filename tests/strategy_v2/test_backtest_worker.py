@@ -11,6 +11,7 @@ class _CompletedService:
         pass
 
     def run(self, **kwargs):
+        kwargs["lease_guard"]()
         return {
             "run": {
                 "run_id": kwargs["run_id"], "status": "completed",
