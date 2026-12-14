@@ -157,3 +157,9 @@ Keep API clients and domain types separate from presentation. Pages orchestrate 
 - Empty results have a dedicated empty state. Selected rows retain score breakdown and selection reasons; excluded rows retain explicit exclusion reasons; all candidates retain the selected/excluded decision.
 - Commit: `378edf4c4f1b3d4c3c6e542fed7f743dda0db1d7`; integration: `dbf6152883106cfe5f144ac05e9b36bee60ffc53`.
 - This reduces template complexity while preserving the existing data contract. Vue typecheck/build and browser table interactions remain NOT_RUN.
+
+
+### CI status for this continuation
+- Latest run #3196 (`49242750789`) on commit `89154c6fb60b07843b4395f1270d0a6115a53407`: both Frontend and Backend jobs failed before runner allocation (`runner_id=0`, empty runner name, zero steps).
+- Run #3195 (`49242733456`) has the same pre-execution failure. No Vue typecheck, build, or pytest command ran.
+- Frontend acceptance remains SOURCE_COMMITTED / STRUCTURAL_SOURCE_CHECK_ONLY; compiler, build and browser acceptance NOT_RUN.
