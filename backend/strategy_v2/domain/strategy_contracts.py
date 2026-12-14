@@ -54,6 +54,14 @@ def validate_native_contract(strategy_type: str, contract: Mapping[str, Any]) ->
         raise StrategyContractError("parity 状态无效")
     if parity.get("status") != "proven" and int(parity.get("exact", -1)) != 0:
         raise StrategyContractError("未完成逐项行为验证时 exact 必须为 0")
+    required_features = contract.get("required_features", [])
+    required_timeframes = contract.get("required_timeframes", [])
+    if (not isinstance(required_features, list)
+            or any(not isinstance(item, str) or not item for item in required_features)):
+        raise StrategyContractError("required_features 必须是非空字符串数组")
+    if (not isinstance(required_timeframes, list)
+            or any(not isinstance(item, str) or not item for item in required_timeframes)):
+        raise StrategyContractError("required_timeframes 必须是字符串数组")
 
     if strategy_type == "selection":
         if contract.get("target_count") != 10:
@@ -129,6 +137,10 @@ def validate_native_contract(strategy_type: str, contract: Mapping[str, Any]) ->
             _finite_number(limits.get("max_daily_loss_pct"), "max_daily_loss_pct", minimum=0.0, maximum=100.0)
         _finite_number(limits.get("order_valid_minutes"), "order_valid_minutes", minimum=1.0)
         _finite_number(limits.get("lot_size"), "lot_size", minimum=1.0)
+        state_fields = contract.get("required_state_fields")
+        if (not isinstance(state_fields, list)
+                or any(not isinstance(item, str) or not item for item in state_fields)):
+            raise StrategyContractError("required_state_fields 必须是字符串数组")
         if contract.get("missing_data_policy") != "block_new_entry_allow_risk_reduction":
             raise StrategyContractError("风控缺失数据策略必须阻断新开仓并允许风险退出")
 
