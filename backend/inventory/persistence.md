@@ -647,3 +647,10 @@ ledger event must remain durably observable across process interruption.
 A future V2 connection-aware UoW is appropriate only for a bounded operation
 that genuinely spans multiple V2 repositories and can be rolled back as one
 business unit; it must not encompass an entire backtest or live simulation.
+
+
+The V1 market-bar repository's own SQL page clamps were aligned with the
+Application warm-up budgets: minute history is bounded at 20,000 rows and
+daily history at 10,000 rows. This preserves a hard query/memory ceiling while
+allowing the largest supported 60-minute and weekly pages to receive enough
+source bars. Direct repository tests assert both caps.
