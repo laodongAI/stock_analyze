@@ -169,6 +169,26 @@ def audit_run(conn, run_id: str) -> dict[str, Any]:
             f"已实现盈亏不平（账面={realized:.2f}，成交重算={expected_realized:.2f}）"
         )
 
+    equity_rows = conn.execute(
+        """SELECT snapshot_at,cash,market_value,equity,drawdown_pct
+           FROM strategy_run_ledger_equity WHERE run_id=? ORDER BY snapshot_at""",
+        (run_id,),
+    ).fetchall()
+    for snapshot_at, cash_value, market_value, equity_value, drawdown_pct in equity_rows:
+        try:
+            cash_value, market_value = float(cash_value), float(market_value)
+            equity_value, drawdown_pct = float(equity_value), float(drawdown_pct)
+            if not all(math.isfinite(value) for value in (
+                cash_value, market_value, equity_value, drawdown_pct,
+            )):
+                raise ValueError("non-finite")
+            if cash_value < -0.02 or market_value < -0.02 or not 0 <= drawdown_pct <= 100:
+                blockers.append(f"权益快照{snapshot_at}包含负现金/负市值或非法回撤")
+            if not _close(equity_value, cash_value + market_value):
+                blockers.append(f"权益快照{snapshot_at}的 equity 与 cash+market_value 不平")
+        except (TypeError, ValueError):
+            blockers.append(f"权益快照{snapshot_at}包含不可核算字段")
+
     event_rows = conn.execute(
         """SELECT event_type,payload_json FROM strategy_run_ledger_event
            WHERE run_id=? AND event_type='FILL_APPLIED'""", (run_id,)
@@ -189,7 +209,8 @@ def audit_run(conn, run_id: str) -> dict[str, Any]:
         "expected_cash": round(expected_cash, 2),
         "expected_realized_pnl": round(expected_realized, 2),
         "fill_count": len(fills), "order_count": len(orders),
-        "position_count": len(position_rows), "active_order_count": sum(
+        "position_count": len(position_rows), "equity_snapshot_count": len(equity_rows),
+        "active_order_count": sum(
             1 for row in orders if row[3] in ("pending", "partially_filled")
         ),
         "paper_only": True,
