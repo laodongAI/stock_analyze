@@ -14,6 +14,7 @@ from .native_context_features import derive_stock_context_features, derive_index
 from .native_30m_macd import derive_30m_macd_exit_features
 from .native_session_features import derive_session_features
 from .native_time_context import derive_time_context_features
+from .native_forming_kdj import derive_v1_forming_15m_kdj
 
 
 def _feature_snapshots(
@@ -115,8 +116,8 @@ def build_native_multi_asset_decision_snapshot(
         source=bond_info["source"], source_revision=bond_info["source_revision"],
         price_basis=bond_info["price_basis"],
     )
-    time_context = derive_time_context_features(
-        as_of=as_of, latest_bar=bond_5m_bars[-1], source=bond_info["source"],
+    forming_kdj = derive_v1_forming_15m_kdj(
+        bond_5m_bars=bond_5m_bars, as_of=as_of, source=bond_info["source"],
         source_revision=bond_info["source_revision"], price_basis=bond_info["price_basis"],
     )
     session = derive_session_features(
@@ -132,7 +133,7 @@ def build_native_multi_asset_decision_snapshot(
     for result, symbol in (
         (bond_price, bond_symbol), (stock_context, stock_symbol),
         (index_context, index_symbol), (trend30, bond_symbol), (session, bond_symbol),
-        (time_context, bond_symbol),
+        (forming_kdj, bond_symbol),
     ):
         collected.extend(_feature_snapshots(result, symbol=symbol, as_of=as_of))
     merged: dict[tuple[str, str, str], FeatureSnapshot] = {}
