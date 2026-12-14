@@ -108,7 +108,8 @@ def _flatten(value: Any, prefix: str = "") -> list[dict[str, Any]]:
     return result
 
 
-def _common(source: Mapping[str, Any], digest: str, mappings: list[dict[str, Any]],\n            source_family: str = "fusion_strategy_version") -> dict[str, Any]:
+def _common(source: Mapping[str, Any], digest: str, mappings: list[dict[str, Any]],
+            source_family: str = "fusion_strategy_version") -> dict[str, Any]:
     return {
         "schema_version": 1,
         "source": {"system": f"stock_analysis.{source_family}",
@@ -124,7 +125,8 @@ def _common(source: Mapping[str, Any], digest: str, mappings: list[dict[str, Any
     }
 
 
-def _contracts(source: Mapping[str, Any], digest: str,\n               source_family: str = "fusion_strategy_version") -> dict[str, dict[str, Any]]:
+def _contracts(source: Mapping[str, Any], digest: str,
+               source_family: str = "fusion_strategy_version") -> dict[str, dict[str, Any]]:
     config = source.get("config") if isinstance(source.get("config"), Mapping) else {}
     execution = source.get("execution") if isinstance(source.get("execution"), Mapping) else {}
     snapshot = {"name": source.get("name"), "description": source.get("description"),
