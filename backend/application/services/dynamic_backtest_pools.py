@@ -162,7 +162,7 @@ class DynamicBacktestPoolService:
         }
         if persist and complete:
             captured_at = self.repository.save_snapshot(
-                pool_id, day.isoformat(), selected, filters, metrics,
+                pool_id, day.isoformat(), selected, filters, metrics, connection,
             )
             result.update({
                 "captured_at": captured_at, "snapshot_source": "dynamic_eod",
