@@ -132,6 +132,7 @@ class ReviewParityService:
 
     def run_for_backtest(
         self, *, run: Mapping[str, Any], evidence_records: Sequence[Mapping[str, Any]],
+        v2_trade_reconstruction: Mapping[str, Any],
         v1_strategy_id: str, v1_strategy_version: int,
         repository: ReviewParityRepository,
     ) -> dict[str, Any]:
@@ -160,6 +161,41 @@ class ReviewParityService:
         for record in evidence_records:
             if record.get("run_id") != run_id or record.get("snapshot_id") != snapshot_id:
                 raise ReviewParityUnavailable("逐 Bar 证据跨越回测 run/snapshot")
+        if (
+            not isinstance(v2_trade_reconstruction, Mapping)
+            or v2_trade_reconstruction.get("run_id") != run_id
+            or v2_trade_reconstruction.get("snapshot_id") != snapshot_id
+            or v2_trade_reconstruction.get("timeframe") != "5m"
+        ):
+            raise ReviewParityUnavailable("V2 原生交易回合没有绑定当前 run/snapshot/5m")
+        v2_closed_trades = v2_trade_reconstruction.get("closed_trade_lots")
+        v2_open_lots = v2_trade_reconstruction.get("open_lots")
+        v2_summary = v2_trade_reconstruction.get("summary")
+        if (
+            not isinstance(v2_closed_trades, (list, tuple))
+            or not isinstance(v2_open_lots, (list, tuple))
+            or not isinstance(v2_summary, Mapping)
+        ):
+            raise ReviewParityUnavailable("V2 原生交易回合结构不完整")
+        if any(
+            item.get("run_id") != run_id or item.get("snapshot_id") != snapshot_id
+            for item in list(v2_closed_trades) + list(v2_open_lots)
+        ):
+            raise ReviewParityUnavailable("V2 原生交易回合/未平仓批次跨越 run/snapshot")
+        market_complete = v2_trade_reconstruction.get("market_bars_complete")
+        market_count = v2_trade_reconstruction.get("market_bar_count")
+        if (
+            not isinstance(market_complete, bool)
+            or not isinstance(market_count, int) or isinstance(market_count, bool)
+            or market_count < 0
+            or (market_complete and market_count != len(evidence_records))
+            or (not market_complete and market_count != 0)
+        ):
+            raise ReviewParityUnavailable("V2 原生交易回合 MFE/MAE 行情覆盖与逐 Bar 证据不一致")
+        try:
+            v2_reconstruction_hash = content_hash(dict(v2_trade_reconstruction))
+        except (TypeError, ValueError):
+            raise ReviewParityUnavailable("V2 原生交易回合无法生成规范化内容 Hash")
 
         from stock_analysis import strategy_set_engine as engine_v1
         from stock_analysis import strategy_set_store
@@ -217,6 +253,21 @@ class ReviewParityService:
         }
         report["execution"]["v1_replay_trade_count"] = len(trades)
         report["execution"]["v1_replay_event_count"] = len(events)
+        report["execution"]["v2_native_trade_reconstruction"] = {
+            "run_id": run_id,
+            "snapshot_id": snapshot_id,
+            "timeframe": "5m",
+            "reconstruction_sha256": v2_reconstruction_hash,
+            "closed_trade_count": len(v2_closed_trades),
+            "open_lot_count": len(v2_open_lots),
+            "closed_quantity": v2_summary.get("closed_quantity"),
+            "open_quantity": v2_summary.get("open_quantity"),
+            "net_realized_pnl": round(
+                sum(float(item.get("pnl") or 0.0) for item in v2_closed_trades), 8,
+            ),
+            "market_bars_complete": market_complete,
+            "market_bar_count": market_count,
+        }
         bindings = [
             record.get("payload", {}).get("strategy_bindings")
             for record in evidence_records
