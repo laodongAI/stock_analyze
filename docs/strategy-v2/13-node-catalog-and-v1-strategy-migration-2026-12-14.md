@@ -8,9 +8,9 @@
 
 ### 1.1 节点目录
 
-将原先 4 个固定阈值节点扩展为 48 个版本化节点：
+将原先 4 个固定阈值节点扩展为 138 个版本化节点：
 
-- 指标/趋势：MACD DIF/DEA/HIST、KDJ K/D/J、RSI、ATR、MA5/10/20、EMA12/26。
+- 指标/趋势：可转债、正股、大盘指数、行业板块分别提供 MACD DIF/DEA/HIST、KDJ K/D/J、RSI、ATR、MA5/10/20、EMA12/26 的独立命名空间节点。
 - 量价/价格行为：成交量比、涨跌幅。
 - 正股联动：正股相对转债强度、正股价格、正股涨跌幅。
 - 可转债估值/流动性：债券价格、成交额、转股溢价率。
@@ -22,9 +22,9 @@
 
 ### 1.2 数据覆盖边界
 
-本批节点只发布当前 V2 feature provider 实际能够提供的字段。当前 V1 adapter 已覆盖 bond/stock K 线读取和可转债 profile/tick 特征；但指数/行业板块多周期特征的端到端 provider 尚未打通。因此本批没有发布虚假的 index/sector 指标节点。下一批必须扩展指数/板块数据源、as-of 对齐、数据质量和回测历史快照后再发布。
+本批扩展 V1 只读行情适配器支持 bond/stock/index/sector 四类资产，并在 V1StrategyFeatureProvider 增加 stock_code、index_code、sector_code 可选输入。四类资产指标特征使用独立前缀，分别记录时间戳、新鲜度、有效性、预热和 source revision；节点只会读取实际传入的资产特征。指数/板块代码需要由运行配置明确提供，当前没有自动推断板块归属或默认创业板指数的逻辑。
 
-本批的 MACD/KDJ/RSI/MA 等指标值由当前 feature provider 计算；不能把它们误解为已分别实现正股、指数、板块、可转债四种独立指标输入通道。
+本批的 MACD/KDJ/RSI/MA 等指标值由统一 IndicatorService 计算，按 bond/stock/index/sector 分别加载历史 Bar 和生成独立特征快照。没有传入对应资产代码时，该资产节点仍然返回 UNKNOWN，不会回退到可转债指标。
 
 ## 2. V1 策略来源与首批迁移
 
