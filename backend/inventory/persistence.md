@@ -126,3 +126,24 @@ These changes are **source committed but not runtime-verified** until the new SQ
 `backend/infrastructure/persistence/sqlite/paths.py` now owns the default V2 path selection for the nine repositories that share the strategy database. It preserves the exact existing selection rule: explicit constructor path first, otherwise `STRATEGY_V2_DB_PATH`, otherwise the literal relative path `data_cache/strategy_v2.db`. It deliberately does not call `resolve()`, anchor the path to the repository root, or create directories. Each repository retains its own existing directory-creation and `:memory:` support/restriction behavior. The explicit-path external broker evidence repository remains separately configured.
 
 A regression test covers explicit path precedence, environment override, the unchanged relative default and `:memory:`. This centralizes duplicated configuration without silently redirecting an existing user's database.
+
+
+## 8. Transaction and schema-initialization policy inventory
+
+The connection factory consolidation intentionally did not normalize transaction behavior. The inspected implementations currently differ:
+
+| Persistence component | Connection mode | Schema initialization / migration boundary | Write boundary |
+|---|---|---|---|
+| Legacy `stock_analysis.store` | SQLite default implicit transaction mode; thread-local; WAL | Large `executescript` under process schema lock; additive column migration guarded by `BEGIN IMMEDIATE` | Existing store methods own their current commit/transaction scopes |
+| V2 strategy assets/versions | `isolation_level=None` | Explicit `BEGIN IMMEDIATE` embedded in schema script, followed by guarded additive migration | Explicit `BEGIN IMMEDIATE` |
+| V2 suites | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
+| V2 backtest jobs/runs/reports | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` for state transitions/claims |
+| V2 paper accounts | `isolation_level=None` | Custom `BEGIN IMMEDIATE` migration sequence, including additive column checks | Explicit `BEGIN IMMEDIATE`; ledger and order invariants remain repository-owned |
+| V2 review reports | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
+| V2 review parity | `isolation_level=None` | `executescript` without the shared explicit schema transaction | Explicit `BEGIN IMMEDIATE` for immutable report/assessment writes |
+| V2 monitor pools | `isolation_level=None` | Shared `execute_schema_transaction` | Explicit `BEGIN IMMEDIATE` |
+| External broker evidence | SQLite default implicit transaction mode | `executescript` followed by commit | Explicit `BEGIN IMMEDIATE` for evidence writes |
+| V1 migration manifest/history/research stores | SQLite default implicit transaction mode | Mixed `execute`/`executescript` initialization followed by commit | Explicit `BEGIN IMMEDIATE` for idempotent/immutable mappings |
+| V1 data/preflight adapters | Read-only URI plus `query_only` | No schema initialization | Read-only queries only |
+
+The differences are not automatically defects: some are deliberate (e.g. per-operation autocommit for V2 state machines, thread-local legacy store, immutable migration evidence). However, the schema initialization paths that still use `executescript` without an explicit transaction deserve a focused failure-injection review before any conversion to `execute_schema_transaction`. The next transaction refactor must test process interruption, DDL rollback, concurrent initialization, trigger creation, busy timeout and ledger invariants against disposable copies. Do not bulk-replace `executescript` based on style alone.
