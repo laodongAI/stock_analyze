@@ -272,8 +272,8 @@ class ExternalBrokerEvidenceRepository:
                 "v2_order_id": item.get("v2_order_id"),
                 "run_id": item.get("run_id"),
                 "snapshot_id": item.get("snapshot_id"),
-                "timeframe": payload.get("timeframe") or item.get("mapped_timeframe"),
-                "strategy_version": payload.get("strategy_version") or item.get("mapped_strategy_version"),
+                "timeframe": payload.get("timeframe") or item.get("timeframe"),
+                "strategy_version": payload.get("strategy_version") or item.get("strategy_version"),
                 "blockers": blockers,
                 "accounting_eligible": not blockers,
             })
