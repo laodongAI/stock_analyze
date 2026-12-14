@@ -1,6 +1,5 @@
 """akshare（东方财富接口）数据抓取 + 本地 CSV 缓存。"""
 import os
-import threading
 import time
 
 import akshare as ak
@@ -27,6 +26,7 @@ from infrastructure.market_data.providers.registry import get_market_data_provid
 from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 from infrastructure.market_data.providers import eastmoney as _eastmoney
 from infrastructure.market_data.providers.akshare_daily import AkShareDailyProvider
+from infrastructure.market_data.retry import call_bounded as _infra_call_bounded, MarketDataRetryExecutor
 
 # Legacy names remain aliases to the canonical EastMoney adapter.
 EM_HIS_HOSTS = _eastmoney.EM_HIS_HOSTS
@@ -110,80 +110,24 @@ def stock_secid(symbol: str) -> str:
 
 
 def _call_bounded(fn, timeout: float = FETCH_TIMEOUT):
-    """带硬超时的同步调用：超时后调用方立刻拿到 TimeoutError。
-
-    实现：子线程执行 + join(timeout)。超时后子线程成为遗留 daemon 线程
-    （无法强杀），随进程退出回收——宁可泄漏一个卡死的读线程，也不挂死业务线程。
-    """
-    outcome = {}
-
-    def _run():
-        try:
-            outcome["value"] = fn()
-        except BaseException as exc:   # noqa: BLE001 - 原样转交调用方
-            outcome["error"] = exc
-
-    worker = threading.Thread(target=_run, daemon=True, name="fetch-bounded")
-    worker.start()
-    worker.join(timeout)
-    if worker.is_alive():
-        raise TimeoutError(f"数据源调用超过 {timeout:.0f}s 未返回，已放弃本次尝试")
-    if "error" in outcome:
-        raise outcome["error"]
-    return outcome["value"]
+    """兼容入口：带硬超时的同步 provider 调用。"""
+    return _infra_call_bounded(fn, timeout)
 
 
 def retry_call(fn, tries=3, wait=2, source: str | None = None,
                priority: str = NORMAL):
-    """带重试的数据源调用包装（所有外部抓取的唯一出口）。
-
-    审计 C14：在这里统一确保 akshare 补丁已生效——凡是走数据源的调用
-    都经过本函数，因此无需各业务函数逐个补调用。
-    审计 C12：原私有函数 _retry 改为公开 API，bonds.py 不再引用下划线成员。
-
-    参数:
-        fn: 无参可调用对象（通常是 lambda，内部完成一次数据源请求）。
-        tries: 最多尝试次数（含首次）。
-        wait: 线性退避基数（秒），第 i 次失败后等待 wait*i。
-        source: 数据源名（见 source_guard）。传入后本次调用纳入该数据源的熔断：
-            冷却中不发起请求直接上抛，结果计入全局连续失败计数。东财 push2/push2his
-            系的 akshare 接口必须传（它们与本模块直连打的是同一批服务器）；
-            新浪等其它数据源不传。
-        priority: 数据源受限时让位的优先级（见 source_guard），批量同步传 BULK。
-    返回:
-        fn 的返回值。
-    """
-    ensure_akshare_patch()
-    for i in range(tries):
-        try:
-            if source is not None:
-                before_request(source, priority)
-            if source in (EAST_HIS, EAST_LIST):
-                # 调度槽在工作线程内获取：_call_bounded超时后若底层请求仍未结束，
-                # 槽位继续被占用，避免遗留daemon线程与新请求叠加突破并发上限。
-                from infrastructure.scheduler.eastmoney import SCHEDULER
-
-                def _scheduled_call():
-                    with SCHEDULER.request(source, priority):
-                        return fn()
-
-                value = _call_bounded(_scheduled_call)
-            else:
-                value = _call_bounded(fn)
-        except SourceUnavailableError:
-            raise           # 熔断/让位：重试只会延长限流或挤占实时行情额度，立即上抛由调用方回退
-        except Exception as exc:
-            if source is not None:
-                after_request(source, exc)
-            if i == tries - 1:
-                log.warning("数据源调用连续 %d 次失败，放弃：%s", tries, exc)
-                raise
-            log.debug("数据源调用第 %d 次失败，%.0fs 后重试：%s", i + 1, wait * (i + 1), exc)
-            time.sleep(wait * (i + 1))
-        else:
-            if source is not None:
-                after_request(source)
-            return value
+    """兼容入口：通过 Infrastructure retry executor 统一执行外部请求。"""
+    executor = MarketDataRetryExecutor(
+        ensure_patch=ensure_akshare_patch,
+        before_request=before_request,
+        after_request=after_request,
+        source_unavailable_type=SourceUnavailableError,
+        scheduled_sources=(EAST_HIS, EAST_LIST),
+        bounded_call=_call_bounded,
+        sleep=time.sleep,
+        logger=log,
+    )
+    return executor.call(fn, tries, wait, source, priority)
 
 
 # ---------------- 分钟线增量补缺（交易时段bar网格） ----------------
