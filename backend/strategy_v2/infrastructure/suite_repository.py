@@ -293,9 +293,25 @@ class SQLiteSuiteRepository:
             "bindings": suite["bindings"], "dependencies": suite["dependencies"],
             "approval_id": None, "risk_report": None, "risk_report_hash": None,
         }
-        digest, snapshot_id, now = content_hash(payload), str(uuid.uuid4()), self._now()
+        digest, now = content_hash(payload), self._now()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                """SELECT snapshot_id,snapshot_hash,created_at FROM suite_research_snapshots
+                   WHERE suite_id=? AND suite_version=? ORDER BY created_at,snapshot_id LIMIT 1""",
+                (suite_id, version),
+            ).fetchone()
+            if existing is not None:
+                if existing["snapshot_hash"] != digest:
+                    raise SuiteRepositoryError("同一套装版本的研究快照哈希不一致，拒绝覆盖")
+                db.execute("COMMIT")
+                return {
+                    "snapshot_id": existing["snapshot_id"],
+                    "snapshot_hash": existing["snapshot_hash"],
+                    **payload,
+                    "created_at": existing["created_at"],
+                }
+            snapshot_id = str(uuid.uuid4())
             db.execute(
                 """INSERT INTO suite_research_snapshots
                    (snapshot_id,suite_id,suite_version,snapshot_json,snapshot_hash,created_at)
