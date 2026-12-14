@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import math
+import sqlite3
 import uuid
 from typing import Any, Callable, Mapping
 
@@ -146,9 +147,47 @@ class BacktestRunService:
             raise ValueError("样本外起始时间必须晚于不可变套装版本冻结时间")
         if lease_guard is not None:
             lease_guard()
-        preflight = self.preflight.inspect(
-            code=code.strip(), timeframe=timeframe, start=start, end=end,
-        )
+        try:
+            preflight = self.preflight.inspect(
+                code=code.strip(), timeframe=timeframe, start=start, end=end,
+            )
+        except (OSError, sqlite3.Error) as exc:
+            # A failed inspection is an environment/data-access failure, not a
+            # strategy rejection and not proof that the market data is ready.
+            # Persist a failed run so operators can distinguish this from a
+            # structured readiness blocker. Never expose the host DB path.
+            failure_code = (
+                "V1_PREFLIGHT_DATABASE_ERROR"
+                if isinstance(exc, sqlite3.Error)
+                else "V1_PREFLIGHT_ENVIRONMENT_ERROR"
+            )
+            diagnostic = {
+                "ready": False,
+                "database": "configured V1 market database",
+                "blockers": [{
+                    "code": failure_code,
+                    "message": "无法读取或检查配置的 V1 历史行情数据库",
+                }],
+            }
+            failure_request = {
+                "code": code.strip(), "timeframe": timeframe,
+                "start": start.isoformat(), "end": end.isoformat(),
+                "window_type": window_type,
+                "out_of_sample_start": out_of_sample_start.isoformat() if out_of_sample_start else None,
+                "preflight_ready": False,
+                "preflight_blockers": diagnostic["blockers"],
+                "preflight_summary": diagnostic,
+            }
+            self.runs.create_run(
+                run_id=run_id, snapshot_id=snapshot_id, suite_hash=snapshot["suite_hash"],
+                request=failure_request,
+            )
+            failed = self.runs.transition(
+                run_id, "failed", error_code=failure_code,
+                error_message="V1 preflight could not access or inspect the configured market database",
+                result={"reason": failure_code, "preflight": diagnostic},
+            )
+            return {"run": failed, "preflight": diagnostic, "status": "failed"}
         if lease_guard is not None:
             lease_guard()
         # Do not disclose host filesystem paths in the API result or persisted evidence.
