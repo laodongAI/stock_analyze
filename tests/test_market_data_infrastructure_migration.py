@@ -231,3 +231,35 @@ def test_application_market_data_services_use_named_v1_adapters(monkeypatch):
         data._get_stock_kline_history_service().repository,
         V1StockBarRepositoryAdapter,
     )
+
+
+
+def test_market_data_application_services_do_not_import_infrastructure_details():
+    import ast
+    from pathlib import Path
+
+    service_paths = [
+        Path(__file__).parents[1] / "backend" / "application" / "services" / name
+        for name in [
+            "daily_market_data.py", "market_data_sync.py",
+            "stock_market_data.py", "stock_daily_sync.py",
+            "stock_kline_history.py", "dynamic_backtest_pools.py",
+            "universe_sync.py",
+        ]
+    ]
+    forbidden_roots = {"sqlite3", "akshare", "fastapi", "redis"}
+    for path in service_paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        assert not (imported & forbidden_roots), (
+            f"{path.name} imports infrastructure/framework modules: "
+            f"{sorted(imported & forbidden_roots)}"
+        )
+        assert "stock_analysis" not in imported, (
+            f"{path.name} must not depend on the legacy Store facade"
+        )
