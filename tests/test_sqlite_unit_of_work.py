@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from backend.strategy_v2.application.ports.unit_of_work import UnitOfWork
+from infrastructure.persistence.sqlite import SQLiteUnitOfWork, connect_sqlite
+
+
+def test_sqlite_unit_of_work_commits_all_writes_on_success(tmp_path):
+    database = tmp_path / "unit-of-work.db"
+
+    with SQLiteUnitOfWork(database, busy_timeout_ms=3000) as unit_of_work:
+        assert isinstance(unit_of_work, UnitOfWork)
+        unit_of_work.connection.execute(
+            "CREATE TABLE ledger(value TEXT NOT NULL)"
+        )
+        unit_of_work.connection.execute(
+            "INSERT INTO ledger(value) VALUES ('committed')"
+        )
+
+    with connect_sqlite(database, row_factory=None) as connection:
+        assert connection.execute("SELECT value FROM ledger").fetchall() == [
+            ("committed",)
+        ]
+
+
+def test_sqlite_unit_of_work_rolls_back_every_write_on_error(tmp_path):
+    database = tmp_path / "rollback.db"
+    with connect_sqlite(database, row_factory=None) as connection:
+        connection.execute("CREATE TABLE ledger(value TEXT NOT NULL)")
+
+    with pytest.raises(RuntimeError, match="abort transaction"):
+        with SQLiteUnitOfWork(database, foreign_keys=False) as unit_of_work:
+            unit_of_work.connection.execute(
+                "INSERT INTO ledger(value) VALUES ('must-rollback')"
+            )
+            raise RuntimeError("abort transaction")
+
+    with connect_sqlite(database, row_factory=None) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+
+
+def test_sqlite_unit_of_work_rejects_invalid_begin_mode_and_double_entry(tmp_path):
+    with pytest.raises(ValueError):
+        SQLiteUnitOfWork(tmp_path / "invalid.db", begin_mode="DROP TABLE")
+
+    unit_of_work = SQLiteUnitOfWork(tmp_path / "valid.db")
+    with unit_of_work:
+        with pytest.raises(RuntimeError, match="cannot be entered twice"):
+            unit_of_work.__enter__()
+
+    with pytest.raises(RuntimeError, match="not active"):
+        _ = unit_of_work.connection
+
+
+def test_sqlite_unit_of_work_rollback_method_is_explicit_and_safe(tmp_path):
+    database = tmp_path / "explicit-rollback.db"
+    with connect_sqlite(database, row_factory=None) as connection:
+        connection.execute("CREATE TABLE ledger(value TEXT NOT NULL)")
+
+    with SQLiteUnitOfWork(database) as unit_of_work:
+        unit_of_work.connection.execute(
+            "INSERT INTO ledger(value) VALUES ('rolled-back')"
+        )
+        unit_of_work.rollback()
+
+    with connect_sqlite(database, row_factory=None) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
