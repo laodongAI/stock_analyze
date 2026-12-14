@@ -77,7 +77,7 @@ def test_sina_and_tencent_adapters_implement_one_market_data_provider_contract()
         list_market_data_providers,
     )
 
-    assert list_market_data_providers() == ("sina", "tencent")
+    assert list_market_data_providers() == ("eastmoney", "sina", "tencent")
     for name in list_market_data_providers():
         provider = get_market_data_provider(name)
         assert isinstance(provider, MarketDataProvider)
