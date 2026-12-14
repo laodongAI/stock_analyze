@@ -269,3 +269,11 @@ industry JSON enrichment, null convert-price handling, timestamp format and
 daily snapshot date. `stock_analysis.store.save_universe` remains the
 compatibility entry point. Tests cover mapping, one-time persistence and the
 already-fetched short circuit.
+
+
+The minute-sync port no longer receives the `stock_analysis.store` module
+directly. `V1MinuteBarRepositoryAdapter` composes the extracted market-bar
+repository with the existing TTL and exchange-calendar policies. The legacy
+data facade constructs this Infrastructure adapter; the Application service
+depends only on `MinuteBarRepository`. Protocol conformance and delegation
+have dedicated tests.
