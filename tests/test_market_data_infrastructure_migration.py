@@ -149,3 +149,19 @@ def test_legacy_store_ttl_cache_delegates_to_infrastructure():
     assert store.ttl_put is local_ttl.ttl_put
     assert store._ttl_cache is local_ttl._ttl_cache
     assert store._ttl_lock is local_ttl._ttl_lock
+
+def test_legacy_store_connection_delegates_to_v1_infrastructure(monkeypatch):
+    from stock_analysis import store
+    from infrastructure.persistence.sqlite import v1_database
+
+    sentinel = object()
+    captured = {}
+    monkeypatch.setattr(store, "DB_PATH", "temporary-store.db")
+    monkeypatch.setattr(
+        v1_database, "get_connection",
+        lambda path: captured.setdefault("path", path) or sentinel,
+    )
+    assert store._local is v1_database._local
+    assert store._schema_migration_lock is v1_database._schema_migration_lock
+    assert store._conn() == "temporary-store.db"
+    assert captured["path"] == "temporary-store.db"
