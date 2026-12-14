@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from infrastructure.persistence.sqlite import connect_sqlite
 
-from .sqlite_schema import execute_schema_transaction
+from infrastructure.persistence.sqlite import execute_schema_transaction
 import hashlib
 import json
 import os
