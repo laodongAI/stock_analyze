@@ -106,6 +106,11 @@ def test_composed_v1_feature_provider_builds_fresh_point_in_time_context(tmp_pat
         assert metadata["feature_validity"][key] is True
         assert metadata["feature_fresh"][key] is True
         assert metadata["feature_warmup_complete"][key] is True
+    for key in ("prev_stock_macd_hist", "prev_index_macd_hist", "prev_sector_macd_hist"):
+        assert features[key] is not None
+        assert metadata["feature_validity"][key] is True
+        assert metadata["feature_fresh"][key] is True
+        assert metadata["feature_warmup_complete"][key] is True
 
 
 def _tick_provider_db(path, tick_values):
