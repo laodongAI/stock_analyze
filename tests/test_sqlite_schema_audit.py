@@ -67,8 +67,14 @@ def test_safe_backup_includes_committed_wal_rows_and_refuses_overwrite(tmp_path)
         source_connection.execute("CREATE TABLE ledger(value TEXT)")
         source_connection.execute("INSERT INTO ledger VALUES('committed-in-wal')")
         source_connection.commit()
+        source_bytes = source.read_bytes()
+        wal_path = tmp_path / "live.db-wal"
+        wal_bytes = wal_path.read_bytes() if wal_path.exists() else None
 
         result = backup_database_safely(source, destination)
+        assert source.read_bytes() == source_bytes
+        if wal_bytes is not None:
+            assert wal_path.read_bytes() == wal_bytes
         assert result["integrity_check"] == "ok"
         with sqlite3.connect(destination) as copy:
             assert copy.execute("SELECT value FROM ledger").fetchone() == (
