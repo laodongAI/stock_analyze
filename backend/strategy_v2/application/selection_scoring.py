@@ -1,4 +1,4 @@
-"""Deterministic top-10 scoring engine for V2 selection contracts."""
+"""Deterministic top-10 scoring engine with V1 percentile-rank semantics."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -22,16 +22,36 @@ class SelectionResult:
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "status": self.status,
-            "snapshot_id": self.snapshot_id,
-            "target_count": self.target_count,
-            "candidate_count": len(self.candidates),
-            "selected_count": len(self.selected),
-            "candidates": list(self.candidates),
-            "selected": list(self.selected),
-            "excluded": list(self.excluded),
+            "status": self.status, "snapshot_id": self.snapshot_id,
+            "target_count": self.target_count, "candidate_count": len(self.candidates),
+            "selected_count": len(self.selected), "candidates": list(self.candidates),
+            "selected": list(self.selected), "excluded": list(self.excluded),
             "blockers": list(self.blockers),
         }
+
+
+def _finite(value: Any) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
+        return None
+    return float(value)
+
+
+def _percentile_ranks(values: Mapping[str, float | None]) -> dict[str, float]:
+    """Pandas Series.rank(pct=True, method='average').fillna(0) equivalent."""
+    ordered = sorted((value, symbol) for symbol, value in values.items() if value is not None)
+    result = {symbol: 0.0 for symbol in values}
+    count = len(ordered)
+    cursor = 0
+    while cursor < count:
+        end = cursor + 1
+        while end < count and ordered[end][0] == ordered[cursor][0]:
+            end += 1
+        average_rank = ((cursor + 1) + end) / 2.0
+        percentile = average_rank / count
+        for _, symbol in ordered[cursor:end]:
+            result[symbol] = percentile
+        cursor = end
+    return result
 
 
 def rank_candidates(
@@ -40,38 +60,31 @@ def rank_candidates(
     *,
     snapshot_id: str,
 ) -> SelectionResult:
-    """Rank a frozen candidate universe using pre-normalized 0..100 factor scores.
+    """Rank a frozen universe using cross-sectional percentile ranks per factor.
 
-    Missing factors are exclusions, never silently reweighted. If fewer than the
-    contract target remain eligible, no partial selection is published.
+    This mirrors V1's rank(pct=True, average ties, missing->0) weighted sum.
+    The V2 top-10 requirement intentionally refuses to publish a partial list.
     """
     if not isinstance(snapshot_id, str) or not snapshot_id.strip():
         raise SelectionScoringError("snapshot_id 必填")
     target = contract.get("target_count")
     if target != 10:
         raise SelectionScoringError("V2 选债目标必须固定为 10 只")
-    filters = contract.get("filters")
-    factors = contract.get("score_factors")
+    filters, factors = contract.get("filters"), contract.get("score_factors")
     if not isinstance(filters, Mapping) or not isinstance(factors, list) or not factors:
         raise SelectionScoringError("选债 contract 缺少 filters 或 score_factors")
     weights: dict[str, float] = {}
     for item in factors:
         if not isinstance(item, Mapping) or not isinstance(item.get("factor"), str):
             raise SelectionScoringError("评分因子定义无效")
-        factor = item["factor"]
-        weight = item.get("weight")
-        if factor in weights or not isinstance(weight, (int, float)) or isinstance(weight, bool):
+        factor, weight = item["factor"], item.get("weight")
+        if factor in weights or _finite(weight) is None or float(weight) < 0:
             raise SelectionScoringError("评分因子重复或权重无效")
-        weight = float(weight)
-        if not math.isfinite(weight) or weight < 0:
-            raise SelectionScoringError("评分因子权重必须是非负有限数")
-        weights[factor] = weight
-    total_weight = sum(weights.values())
-    if total_weight <= 0:
-        raise SelectionScoringError("评分因子权重合计必须大于 0")
+        weights[factor] = float(weight)
+    total_weight = sum(max(0.0, weight) for weight in weights.values()) or 1.0
 
     seen: set[str] = set()
-    scored: list[dict[str, Any]] = []
+    eligible: list[dict[str, Any]] = []
     excluded: list[dict[str, Any]] = []
     for row in candidates:
         symbol = str(row.get("symbol") or "").strip()
@@ -81,55 +94,52 @@ def rank_candidates(
             raise SelectionScoringError(f"候选代码重复: {symbol}")
         seen.add(symbol)
         reasons: list[str] = []
-        amount = row.get("amount")
-        history_days = row.get("history_days")
-        if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not math.isfinite(float(amount)):
+        amount, history_days = _finite(row.get("amount")), _finite(row.get("history_days"))
+        if amount is None:
             reasons.append("amount_missing_or_invalid")
-        elif filters.get("min_amount") is not None and float(amount) < float(filters["min_amount"]):
+        elif filters.get("min_amount") is not None and amount < float(filters["min_amount"]):
             reasons.append("amount_below_minimum")
-        if not isinstance(history_days, (int, float)) or isinstance(history_days, bool) or not math.isfinite(float(history_days)):
+        if history_days is None:
             reasons.append("history_days_missing_or_invalid")
-        elif filters.get("min_hist_days") is not None and float(history_days) < float(filters["min_hist_days"]):
+        elif filters.get("min_hist_days") is not None and history_days < float(filters["min_hist_days"]):
             reasons.append("history_below_minimum")
-        raw_scores = row.get("factor_scores")
-        if not isinstance(raw_scores, Mapping):
-            reasons.append("factor_scores_missing")
-            raw_scores = {}
-        factor_evidence: dict[str, float] = {}
-        weighted = 0.0
-        for factor, weight in weights.items():
-            value = raw_scores.get(factor)
-            if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
-                reasons.append(f"factor_missing:{factor}")
-                continue
-            numeric = float(value)
-            if not 0.0 <= numeric <= 100.0:
-                reasons.append(f"factor_out_of_range:{factor}")
-                continue
-            factor_evidence[factor] = numeric
-            weighted += numeric * weight
         if reasons:
-            excluded.append({"symbol": symbol, "reasons": sorted(set(reasons))})
+            excluded.append({"symbol": symbol, "reasons": reasons})
             continue
-        scored.append({
-            "symbol": symbol,
-            "score": round(weighted / total_weight, 8),
-            "amount": float(amount),
-            "history_days": float(history_days),
-            "factor_scores": factor_evidence,
-            "snapshot_id": snapshot_id,
+        raw = row.get("factor_values")
+        if not isinstance(raw, Mapping):
+            raw = {}
+        eligible.append({
+            "symbol": symbol, "amount": amount, "history_days": history_days,
+            "raw_factor_values": {factor: _finite(raw.get(factor)) for factor in weights},
         })
 
+    ranks_by_factor: dict[str, dict[str, float]] = {}
+    for factor in weights:
+        ranks_by_factor[factor] = _percentile_ranks({
+            item["symbol"]: item["raw_factor_values"][factor] for item in eligible
+        })
+
+    scored: list[dict[str, Any]] = []
+    for item in eligible:
+        symbol = item["symbol"]
+        normalized = {factor: round(ranks_by_factor[factor][symbol] * 100.0, 8)
+                      for factor in weights}
+        score = sum(normalized[factor] / 100.0 * weight for factor, weight in weights.items()) / total_weight
+        scored.append({
+            "symbol": symbol, "score": round(score, 8),
+            "amount": item["amount"], "history_days": item["history_days"],
+            "factor_values": item["raw_factor_values"],
+            "factor_scores": normalized, "snapshot_id": snapshot_id,
+        })
     scored.sort(key=lambda item: (-item["score"], -item["amount"], item["symbol"]))
     ready = len(scored) >= target
     selected = tuple(scored[:target]) if ready else ()
     blockers = () if ready else (f"eligible_candidates_below_target:{len(scored)}/{target}",)
     return SelectionResult(
         status="ready" if ready else "insufficient_candidates",
-        snapshot_id=snapshot_id,
-        target_count=target,
-        candidates=tuple(scored),
-        selected=selected,
+        snapshot_id=snapshot_id, target_count=target,
+        candidates=tuple(scored), selected=selected,
         excluded=tuple(sorted(excluded, key=lambda item: item["symbol"])),
         blockers=blockers,
     )
