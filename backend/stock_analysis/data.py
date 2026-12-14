@@ -14,6 +14,7 @@ from application.services.stock_kline_history import StockKlineHistoryService
 from application.services.stock_daily_sync import StockDailySyncService
 from infrastructure.persistence.repositories.v1_minute_bar_port_adapter import V1MinuteBarRepositoryAdapter
 from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import V1DailyBarRepositoryAdapter
+from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import V1StockBarRepositoryAdapter
 from infrastructure.market_data.providers.akshare_compat import (
     _CodeIdMap,
     patch_code_id_map as _patch_akshare_code_id_map,
@@ -310,8 +311,11 @@ def _get_stock_kline_history_service() -> StockKlineHistoryService:
     global _stock_kline_history_service
     if _stock_kline_history_service is None:
         from . import store
+        stock_bar_repository = V1StockBarRepositoryAdapter(
+            market_bars=store._get_market_bar_repository(),
+        )
         _stock_kline_history_service = StockKlineHistoryService(
-            repository=store,
+            repository=stock_bar_repository,
             resample_minute=resample_minute_from5,
             resample_weekly=resample_weekly,
         )
