@@ -226,6 +226,38 @@ class BacktestRunRepository:
                 "symbol": symbol, "timeframe": timeframe,
                 "bar_timestamp": bar_timestamp, "payload_hash": digest,
             })
+            native = payload.get("v2_native_decision", {})
+            native = native if isinstance(native, Mapping) else {}
+            truth = native.get("truth", {})
+            truth = truth if isinstance(truth, Mapping) else {}
+            signal = native.get("signal") or payload.get("decision", {}).get("signal")
+            reason_code = native.get("reason_code") or payload.get("decision", {}).get("reason_code")
+            position_before = native.get("position_quantity_before_decision", 0)
+            self._event(db, run_id, "DECISION_EVALUATED", {
+                "evidence_id": evidence_id, "symbol": symbol,
+                "bar_timestamp": bar_timestamp, "signal": signal,
+                "reason_code": reason_code, "truth": dict(truth),
+            })
+            selection_truth = truth.get("selection")
+            self._event(db, run_id, "MONITOR_POOL_MEMBERSHIP_OBSERVED", {
+                "evidence_id": evidence_id, "symbol": symbol,
+                "bar_timestamp": bar_timestamp,
+                "membership": (
+                    "selected" if selection_truth == "true"
+                    else "excluded" if selection_truth == "false"
+                    else "unknown"
+                ),
+                "selection_truth": selection_truth,
+                "reason": (native.get("reasons", {}) or {}).get("selection"),
+            })
+            if signal == "BLOCKED" and position_before == 0:
+                self._event(db, run_id, "BUY_BLOCKED", {
+                    "evidence_id": evidence_id, "symbol": symbol,
+                    "bar_timestamp": bar_timestamp, "reason_code": reason_code,
+                    "reason": native.get("reason") or payload.get("decision", {}).get("reason"),
+                    "buy_truth": truth.get("buy"),
+                    "risk_truth": truth.get("risk"),
+                })
             db.execute("COMMIT")
         return {
             "evidence_id": evidence_id, "run_id": run_id, "snapshot_id": snapshot_id,
