@@ -328,8 +328,10 @@ def import_v1_fusion_versions_native(
             if suite_version["bindings"] != refs:
                 raise V1FusionMigrationError(f"suite binding conflict: {suite_name}")
         else:
-            suite = next((x for x in suites.list_suites(limit=500)
-                          if x["name"] == suite_name), None)
+            suite = suites.find_suite_by_name(suite_name)
+            if suite is None:
+                suite = next((x for x in suites.list_suites(limit=500)
+                              if x["name"] == suite_name), None)
             if suite:
                 suite_version = suites.get_version(suite["suite_id"], int(suite["latest_version"]))
                 if suite_version["bindings"] != refs:
