@@ -109,3 +109,38 @@ def test_v1_market_bar_repository_keeps_large_history_reads_bounded(monkeypatch)
     repository.load_minute_page("stock", "600001", "5", limit=50000)
     repository.load_daily_page("stock", "600001", limit=50000)
     assert captured == [20000, 10000]
+
+
+
+def test_v1_market_bar_repository_batches_forward_daily_history_for_symbols():
+    connection = sqlite3.connect(":memory:")
+    connection.execute("""
+        CREATE TABLE daily_bar(
+            asset TEXT, code TEXT, date TEXT, open REAL, high REAL, low REAL,
+            close REAL, volume REAL, PRIMARY KEY(asset,code,date)
+        )
+    """)
+    connection.executemany(
+        "INSERT INTO daily_bar(asset,code,date,high,low,close) VALUES(?,?,?,?,?,?)",
+        [
+            ("bond", "123001", "2026-12-14", 101, 99, 100),
+            ("bond", "123001", "2026-12-15", 102, 100, 101),
+            ("bond", "123002", "2026-12-15", 103, 101, 102),
+            ("stock", "600001", "2026-12-15", 104, 102, 103),
+        ],
+    )
+    connection.commit()
+    repository = SQLiteV1MarketBarRepository(lambda: connection)
+    try:
+        frame = repository.load_daily_history_for_codes(
+            "bond", ["123001", "123002", "123001"], "2026-12-14",
+        )
+        assert frame[["code", "date"]].values.tolist() == [
+            ["123001", "2026-12-15"],
+            ["123002", "2026-12-15"],
+        ]
+        assert repository.load_daily_history_for_codes(
+            "bond", [], "2026-12-14",
+        ).empty
+    finally:
+        connection.close()
