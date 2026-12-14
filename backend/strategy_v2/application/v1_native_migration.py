@@ -216,7 +216,7 @@ def import_v1_presets_native(
             else:
                 version = strategies.create_asset(
                     name=f"{preset.name} · V2原生{kind}", strategy_type=kind,
-                    description=f"V1 {preset.strategy_id}@v1 导入；待专用执行器和逐笔对照。",
+                    description=f"V1 {preset.strategy_id}@v{source_version} 导入；待专用执行器和逐笔对照。",
                     expression=expression, validation=validation.as_dict(), metadata=metadata,
                 )
                 created = True
