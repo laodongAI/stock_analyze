@@ -57,8 +57,8 @@ class IndicatorRequest:
             raise ValueError("indicator request symbol is required")
         if not isinstance(self.market, str) or not self.market.strip():
             raise ValueError("indicator request market is required")
-        if not isinstance(self.timeframe, str) or not re.fullmatch(r"[1-9][0-9]*[mhd]", self.timeframe):
-            raise ValueError("indicator request timeframe must be a positive m/h/d interval")
+        if not isinstance(self.timeframe, str) or (self.timeframe != "daily" and not re.fullmatch(r"[1-9][0-9]*[mhd]", self.timeframe)):
+            raise ValueError("indicator request timeframe must be daily or a positive m/h/d interval")
         if not isinstance(self.as_of, datetime) or self.as_of.tzinfo is None:
             raise ValueError("indicator request as_of must be timezone-aware")
         if not all(isinstance(value, str) and value.strip() for value in (
