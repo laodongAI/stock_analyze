@@ -499,7 +499,7 @@ def test_multiprocess_fill_expire_race_keeps_one_terminal_outcome_and_balanced_l
             "WHERE run_id='race-run' AND event_type IN ('FILL_APPLIED','ORDER_EXPIRED') "
             "AND (event_type='ORDER_EXPIRED' OR payload_json LIKE '%race-sell%')"
         ).fetchall()
-        assert len(terminal_events) == (2 if status == "filled" else 2)
+        assert len(terminal_events) == 1
 
     fill_winners = sum(1 for action, applied, error in outcomes
                        if action == "fill" and applied and not error)
