@@ -133,3 +133,21 @@ The 11 differing root/backend Python pairs were compared line-by-line:
 - `stock_analysis/ops.py`: this is a substantive divergence, not a path-only change. The backend copy includes additional supervisor/autostart coordination and related state/locking behavior; the root copy is materially older. The backend copy is canonical for continued work. Do not copy the root version over it.
 
 This comparison supports treating the backend copies as the current canonical runtime implementation, while retaining root packages only as temporary compatibility/source-history material until references are proven absent. It does not by itself prove that deleting root packages is safe: CLI scripts, developer tools, external launchers and imports outside the inspected package tree still need checking.
+
+
+## 9. P1 application-composition extraction (in progress, unverified)
+
+Committed on `main` after the inventory snapshot:
+
+- Added `backend/app/settings.py` for repository/backend/runtime paths.
+- Added `backend/app/middleware.py` for performance timing and sensitive-route authentication middleware.
+- Added `backend/app/routers.py` for the existing router registration list.
+- Added `backend/app/lifespan.py` as the ASGI lifespan adapter around the existing idempotent service supervisor.
+- Added `backend/app/main.py` with `create_app()`, health/bootstrap/root endpoints, static asset mounting and the existing exception response.
+- Converted `backend/server/app.py` into a compatibility re-export. Legacy `BASE_DIR` and `DIST_DIR` exports remain available.
+- Changed `server.state.main()` to retain the process singleton lock while delegating service startup/shutdown to the ASGI lifespan.
+- Added `tests/test_app_composition.py` for import compatibility, path invariants and representative route registration.
+
+The implementation deliberately leaves worker implementations, business routers and the `stock_analysis` package in place. It is a boundary extraction, not a completed API/domain/infrastructure migration.
+
+**Verification status:** the CI run triggered by this change (`49297602434`, commit `0c3791367c66abbd81c6b3188d53650187c9879a`) again failed before any job step ran: both Ubuntu jobs report `runner_id=0` and `steps=[]`. No Python tests or frontend build results are available. Treat the new composition code as committed but unverified. The next gate is to obtain an actual runner/local execution and fix any failures before extending the migration.
