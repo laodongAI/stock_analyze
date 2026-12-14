@@ -10,7 +10,7 @@ from stock_analysis.strategy_run_ledger_audit import audit_run
 
 def _balanced_fixture():
     db = sqlite3.connect(":memory:")
-    strategy_run_ledger.ensure_schema()
+    db.executescript(strategy_run_ledger.SCHEMA)
     db.execute(
         """INSERT INTO strategy_run_ledger_account
            (run_id,initial_cash,available_cash,frozen_cash,realized_pnl,peak_equity,
@@ -114,6 +114,9 @@ def test_multiprocess_fill_cancel_race_keeps_one_terminal_outcome_and_balanced_l
     strategy_run_ledger.initialize_account("race-run", 100000, 8)
     with store.connect() as db:
         db.execute(
+            "UPDATE strategy_run_ledger_account SET available_cash=90000 WHERE run_id='race-run'"
+        )
+        db.execute(
             """INSERT INTO strategy_run_ledger_order
                (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
                VALUES('race-run','race-buy','110001','BUY','filled',100,100,'t0','t0','{}')"""
@@ -122,6 +125,11 @@ def test_multiprocess_fill_cancel_race_keeps_one_terminal_outcome_and_balanced_l
             """INSERT INTO strategy_run_ledger_fill
                (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
                VALUES('race-run','seed-buy','race-buy','110001','BUY','t1',100,100,0,'t1','{}')"""
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_event
+               (event_id,run_id,occurred_at,event_type,code,payload_json)
+               VALUES('seed-event','race-run','t1','FILL_APPLIED','110001','{\"fill_id\":\"seed-buy\"}')"""
         )
         db.execute(
             """INSERT INTO strategy_run_ledger_position
