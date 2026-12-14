@@ -261,3 +261,36 @@ def test_strategy_application_does_not_open_sqlite_connections():
                 ):
                     offenders.append(f"{source.name}:{node.lineno}:sqlite3.connect call")
     assert offenders == []
+
+
+
+def test_unit_of_work_contract_has_one_canonical_application_owner(tmp_path):
+    from application.ports.unit_of_work import UnitOfWork
+    from backend.strategy_v2.application.ports import unit_of_work as legacy_port
+    from infrastructure.persistence.sqlite import SQLiteUnitOfWork
+
+    assert legacy_port is __import__(
+        "application.ports.unit_of_work", fromlist=["unit_of_work"]
+    )
+    assert legacy_port.UnitOfWork is UnitOfWork
+    assert isinstance(SQLiteUnitOfWork(tmp_path / "uow.db"), UnitOfWork)
+
+
+def test_sqlite_unit_of_work_rolls_back_on_exception(tmp_path):
+    from infrastructure.persistence.sqlite import SQLiteUnitOfWork
+
+    database = tmp_path / "uow-rollback.db"
+    with pytest.raises(RuntimeError, match="injected failure"):
+        with SQLiteUnitOfWork(database) as unit:
+            unit.connection.execute(
+                "CREATE TABLE rollback_probe (value TEXT NOT NULL)"
+            )
+            unit.connection.execute(
+                "INSERT INTO rollback_probe(value) VALUES ('must-not-persist')"
+            )
+            raise RuntimeError("injected failure")
+
+    with closing(connect_sqlite(database)) as connection:
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rollback_probe'"
+        ).fetchone() is None
