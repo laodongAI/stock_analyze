@@ -488,7 +488,17 @@ class SQLitePaperAccountRepository:
                 (account_id,),
             ).fetchall()
 
-        expected_cash = float(opening["amount"])
+        differences: list[str] = []
+        opening_amount = opening["amount"]
+        opening_amount_valid = (
+            isinstance(opening_amount, (int, float))
+            and not isinstance(opening_amount, bool)
+            and math.isfinite(float(opening_amount))
+            and float(opening_amount) > 0
+        )
+        if not opening_amount_valid:
+            differences.append("ACCOUNT_OPEN_AMOUNT_INVALID")
+        expected_cash = float(opening_amount) if opening_amount_valid else 0.0
         expected_positions: dict[str, dict[str, float]] = {}
         for fill in fills:
             gross = fill["quantity"] * fill["price"]
@@ -513,8 +523,6 @@ class SQLitePaperAccountRepository:
                     expected_frozen_positions.get(row["symbol"], 0) + row["remaining_quantity"]
                 )
         actual_by_symbol = {row["symbol"]: row for row in actual_positions}
-        differences: list[str] = []
-
         def numeric_matches(actual: Any, expected: float, tolerance: float = 1e-6) -> bool:
             if (
                 isinstance(actual, bool) or not isinstance(actual, (int, float))
