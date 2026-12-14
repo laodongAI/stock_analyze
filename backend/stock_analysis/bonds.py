@@ -18,9 +18,9 @@ from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
                    retry_call)
 from .log import get_logger
 from .performance import timed
-from . import sina_source as _sina
-from . import tencent_source as _tencent
-from .source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
+from infrastructure.market_data.providers import sina as _sina
+from infrastructure.market_data.providers import tencent as _tencent
+from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from .store import is_trading_time, ttl as _ttl
 
 log = get_logger("bonds")
@@ -432,7 +432,7 @@ def sync_bond_profiles() -> dict:
       TTL 实时机制（用户规则：静态档案不变，只定期刷动态）。
     返回统计 {total, delisted, upserted}。"""
     from . import store as _store
-    from .http import http_get_json
+    from infrastructure.market_data.http_client import http_get_json
     total, upserted = 0, 0
     page = 1
     while page <= 5:   # 1067 只 / 每页 500 → 3 页，5 页保险
@@ -558,7 +558,7 @@ def fetch_stock_industry(stock_code: str) -> str:
         return cache[stock_code]
     prefix = "SH" if stock_code.startswith("6") else ("BJ" if stock_code.startswith(("4", "8")) else "SZ")
     try:
-        from .http import http_get_json
+        from infrastructure.market_data.http_client import http_get_json
         j = retry_call(lambda: http_get_json(
             "https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax",
             params={"code": f"{prefix}{stock_code}"}, timeout=15))
@@ -1217,7 +1217,7 @@ def diagnose_eastmoney_list_sources(timeout: float = 4.0) -> dict:
     使用有限并发，避免单个节点故障导致诊断接口串行等待过久。
     """
     from concurrent.futures import ThreadPoolExecutor
-    from .http import http_get
+    from infrastructure.market_data.http_client import http_get
 
     hosts = ("pushlogin.eastmoney.com", "push2.eastmoney.com",
              "80.push2.eastmoney.com", "16.push2.eastmoney.com")
@@ -1315,7 +1315,7 @@ def diagnose_eastmoney_ulist_fields(secids: list[str] | None = None,
     import math
     import re
     from concurrent.futures import ThreadPoolExecutor
-    from .http import http_get
+    from infrastructure.market_data.http_client import http_get
 
     if secids is None:
         profiles = store.search_bond_profiles(status="active", page=1, page_size=8)["rows"]
