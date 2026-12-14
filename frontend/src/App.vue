@@ -14,44 +14,54 @@ const prefs = usePrefsStore();
 const client = useClientStore();
 const status = useStatusStore();
 
-// 导航按用户任务分组；路由和页面能力暂不删除，先收敛入口避免误删仍在使用的业务。
+// 导航以交易任务和策略生命周期为主线；旧路由继续保留，只收敛入口。
 const primaryTabs = [
   { path: "/", label: "预警中心" },
-  { path: "/detail", label: "图表详情" },
-  { path: "/trade", label: "交易下单" },
-  { path: "/em", label: "持仓同步" },
+  { path: "/detail", label: "行情图表" },
+  { path: "/trade", label: "交易工作台" },
+  { path: "/positions", label: "资金持仓" },
 ];
-const strategyResearchTabs = [
-  { path: "/backtest", label: "回测与复盘" },
-  { path: "/strategy-research", label: "策略研究与实验" },
+const combinationTab = { path: "/strategy-combinations", label: "策略组合中心" };
+const assetTabs = [
+  { path: "/strategy-v2", label: "策略构建器与节点库" },
+  { path: "/strategy-center", label: "策略资产与版本" },
+];
+const researchTabs = [
+  { path: "/backtest", label: "回测与交易复盘" },
+  { path: "/strategy-research", label: "实验对比" },
+  { path: "/strategy-regression", label: "滚动回归验证" },
+  { path: "/behavior", label: "市场行为研究" },
   { path: "/strength-scan", label: "盘中强势扫描" },
 ];
-const strategyAdvancedResearchTabs = [
-  { path: "/strategy-regression", label: "历史策略回归" },
-  { path: "/behavior", label: "波动规律研究" },
+const executionTabs = [
+  { path: "/paper-live", label: "模拟运行监控" },
+  { path: "/strategy-loop", label: "运行闭环驾驶舱（兼容）" },
+  { path: "/strategy-monitor", label: "旧策略集监控（兼容）" },
 ];
-const strategyConfigTabs = [
-  { path: "/strategy-combinations", label: "策略组合与选债" },
-  { path: "/strategy-v2", label: "策略系统 V2（新）" },
-  { path: "/strategy-center", label: "策略目录" },
+const accountTabs = [
+  { path: "/em", label: "东方财富同步" },
+  { path: "/data-audit", label: "数据质量审查" },
 ];
-const strategyExecutionTabs = [
-  { path: "/strategy-loop", label: "策略运行闭环" },
-  { path: "/paper-live", label: "模拟交易" },
-  { path: "/strategy-monitor", label: "策略集模拟监控（兼容）" },
-];
-const strategyTabs = [...strategyResearchTabs, ...strategyAdvancedResearchTabs, ...strategyConfigTabs, ...strategyExecutionTabs];
 const systemTabs = [{ path: "/ops", label: "系统运维" }];
-const tabs = [...primaryTabs, ...strategyTabs, ...systemTabs];
+// 数字快捷键固定为七个高频工作区，不再随菜单项数量变化。
+const shortcutTabs = [
+  ...primaryTabs,
+  combinationTab,
+  executionTabs[0],
+  researchTabs[0],
+];
+const tabs = [...primaryTabs, combinationTab, ...assetTabs, ...researchTabs, ...executionTabs, ...accountTabs, ...systemTabs];
 const activePath = computed(() => route.path);
 const openMenus = computed(() => {
   const path = activePath.value;
   const opened: string[] = [];
-  if ([...strategyResearchTabs, ...strategyAdvancedResearchTabs].some(item => item.path === path)) opened.push("strategy-workbench", "strategy-research-group");
-  if (strategyAdvancedResearchTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-research-group", "strategy-advanced-research");
-  if (strategyConfigTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-config-group");
-  if (strategyExecutionTabs.some(item => item.path === path)) opened.push("strategy-workbench", "strategy-execution-group");
-  if (path === "/positions" || path === "/data-audit") opened.push("query");
+  if ([combinationTab, ...assetTabs, ...researchTabs, ...executionTabs].some(item => item.path === path)) {
+    opened.push("strategy-workbench");
+  }
+  if (assetTabs.some(item => item.path === path)) opened.push("strategy-assets");
+  if (researchTabs.some(item => item.path === path)) opened.push("strategy-research");
+  if (executionTabs.some(item => item.path === path)) opened.push("strategy-execution");
+  if (accountTabs.some(item => item.path === path)) opened.push("account-data");
   if (systemTabs.some(item => item.path === path)) opened.push("system");
   return opened;
 });
@@ -101,34 +111,35 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- 东财客户端同款动线（用户 2026-11-19）：左侧导航栏，查询分组下进资金持仓专页 -->
+  <!-- 固定高频交易入口 + 按策略生命周期分组；兼容页面保留但降级为次级入口。 -->
   <aside class="app-sidebar">
-    <div class="brand">可转债预警系统</div>
+    <div class="brand">可转债交易工作台</div>
+    <div class="sidebar-caption">交易</div>
     <el-menu :default-active="activePath" :default-openeds="openMenus" class="app-menu" @select="switchTab">
       <el-menu-item v-for="t in primaryTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+      <el-divider class="nav-divider" />
+      <div class="sidebar-caption">策略生命周期</div>
       <el-sub-menu index="strategy-workbench">
         <template #title>策略工作台</template>
-        <el-sub-menu index="strategy-research-group">
-          <template #title>研究与验证</template>
-          <el-menu-item v-for="t in strategyResearchTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
-          <el-sub-menu index="strategy-advanced-research">
-            <template #title>更多研究工具</template>
-            <el-menu-item v-for="t in strategyAdvancedResearchTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
-          </el-sub-menu>
+        <el-menu-item :index="combinationTab.path">{{ combinationTab.label }}</el-menu-item>
+        <el-sub-menu index="strategy-assets">
+          <template #title>资产与构建</template>
+          <el-menu-item v-for="t in assetTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
         </el-sub-menu>
-        <el-sub-menu index="strategy-config-group">
-          <template #title>策略配置</template>
-          <el-menu-item v-for="t in strategyConfigTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+        <el-sub-menu index="strategy-research">
+          <template #title>实验与验证</template>
+          <el-menu-item v-for="t in researchTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
         </el-sub-menu>
-        <el-sub-menu index="strategy-execution-group">
-          <template #title>运行与监控</template>
-          <el-menu-item v-for="t in strategyExecutionTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
+        <el-sub-menu index="strategy-execution">
+          <template #title>模拟执行</template>
+          <el-menu-item v-for="t in executionTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
         </el-sub-menu>
       </el-sub-menu>
-      <el-sub-menu index="query">
+      <el-divider class="nav-divider" />
+      <div class="sidebar-caption">账户与系统</div>
+      <el-sub-menu index="account-data">
         <template #title>账户与数据</template>
-        <el-menu-item index="/positions">资金持仓</el-menu-item>
-        <el-menu-item index="/data-audit">数据审查</el-menu-item>
+        <el-menu-item v-for="t in accountTabs" :key="t.path" :index="t.path">{{ t.label }}</el-menu-item>
       </el-sub-menu>
       <el-sub-menu index="system">
         <template #title>系统管理</template>
@@ -136,6 +147,9 @@ onUnmounted(() => {
       </el-sub-menu>
     </el-menu>
     <div class="sidebar-foot">
+      <el-tooltip content="快捷键 1–7：预警、行情、交易、持仓、策略组合、模拟运行、回测">
+        <span class="shortcut-hint">快捷导航 1–7</span>
+      </el-tooltip>
       <el-switch v-model="prefs.dark" inline-prompt active-text="深" inactive-text="浅"
                  @change="toggleDark" />
     </div>
