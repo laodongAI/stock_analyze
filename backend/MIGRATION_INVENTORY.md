@@ -1,0 +1,124 @@
+# Backend migration inventory and baseline
+
+> Snapshot: 2026-12-14
+> Branch: `main`
+> Inspected commit: `643d0232c1621e2b83350efc33d20c775abb8d69`
+> Status: P0 source-tree inventory started; runtime and full test baselines are not yet verified.
+
+## 1. Executive findings
+
+The repository currently contains three backend implementation areas under `backend/`:
+
+- `backend/server/`: FastAPI application assembly, authentication, lifecycle, HTTP routers and a committed frontend `dist/`.
+- `backend/stock_analysis/`: the legacy mixed-responsibility application package (market data, SQLite store, cache, indicators, bond lifecycle/risk, strategy, trading, backtest, EastMoney integration, reports and operations).
+- `backend/strategy_v2/`: a second, independently layered strategy subsystem with API, domain, application, indicators and infrastructure.
+
+The repository root also still contains `server/` and `stock_analysis/`. They are not merely historical references: the files are present in the current Git tree. The current test configuration places `backend/` before the repository root on `sys.path`, and `tests/test_backend_package_layout.py` explicitly asserts that imports resolve to `backend/server` and `backend/stock_analysis`.
+
+### Duplicate source audit
+
+At the inspected commit:
+
+- Root legacy packages contain 114 Python files: 20 under `server/`, 94 under `stock_analysis/`.
+- The matching backend copies contain 114 Python files.
+- 103 matching Python files have identical Git blob content.
+- 11 matching Python files differ and require explicit reconciliation before either copy is removed:
+  - `server/app.py`
+  - `server/auth.py`
+  - `stock_analysis/cache.py`
+  - `stock_analysis/data.py`
+  - `stock_analysis/intraday_combo_job.py`
+  - `stock_analysis/log.py`
+  - `stock_analysis/ops.py`
+  - `stock_analysis/singleton.py`
+  - `stock_analysis/source_guard.py`
+  - `stock_analysis/store.py`
+  - `stock_analysis/strength_scan.py`
+
+Do not resolve these differences by blindly copying either directory over the other. Compare behavior, imports, database paths, schema changes and recent fixes, then designate one canonical implementation per module.
+
+The built frontend assets are also duplicated under root `server/dist/` and `backend/server/dist/`. Their cleanup must follow the actual FastAPI static-file path and frontend build/deploy workflow, not a source-package cleanup assumption.
+
+## 2. Entrypoints and runtime assembly
+
+Current entrypoints observed:
+
+- `main_fastapi.py` inserts the repository's `backend/` directory into `sys.path` and imports `server.state.main`.
+- `backend/server/app.py` creates the FastAPI app, installs middleware, registers routers, serves `backend/server/dist/`, and owns startup/shutdown hooks.
+- `backend/server/state.py` owns process-level singleton state and starts/stops multiple background services and threads.
+- Root `main.py` is a separate CLI research/backtest entrypoint and imports `stock_analysis.*` after inserting `backend/` into `sys.path`. It must remain functional during the migration.
+
+The first application refactor must preserve:
+- The single-process constraint and singleton ownership.
+- Startup order, idempotency, partial-start rollback and shutdown behavior.
+- All existing HTTP routes, authentication behavior, response shapes and static asset URLs.
+- Existing runtime data locations under repository-root `data_cache/` and `results/`.
+
+The current app uses FastAPI `@app.on_event("startup"/"shutdown")`; moving to an application lifespan context must preserve equivalent semantics and be covered by lifecycle tests.
+
+## 3. Persistence and external infrastructure
+
+Observed persistence configuration:
+
+- Legacy application storage is centered on `stock_analysis.store` and the root runtime cache directory `data_cache/`.
+- The V2 strategy API currently constructs SQLite repositories using `STRATEGY_V2_DB_PATH`, defaulting to `data_cache/strategy_v2.db`.
+- Test fixtures deliberately redirect the legacy store and source-guard state to a temporary directory before importing trading modules.
+
+Before unifying persistence, inventory every SQLite database path, connection factory, schema initializer, migration, transaction boundary, WAL/checkpoint owner and repository. Do not merge the legacy `store.db` and V2 `strategy_v2.db` schemas or change database identity as a side effect of moving Python modules.
+
+## 4. Existing test and CI baseline
+
+- `pyproject.toml` configures Python >=3.10, Ruff, mypy and pytest.
+- Pytest uses `tests/`, with `pythonpath = ["backend", "."]`.
+- The current tree contains 173 Python test files under `tests/` (including the `strategy_v2` suite).
+- CI defines Ubuntu backend tests and frontend typecheck/build; Windows compatibility has a separate workflow.
+
+The latest two CI runs for the inspected main commits did not execute any workflow steps. Their jobs reported `runner_id=0`, empty `steps`, and immediate failure/cancellation. These are runner-allocation failures, not evidence that tests passed or failed.
+
+No full pytest, frontend build, Windows startup, API smoke, DB migration or representative business-flow test has been executed by this inventory operation. Treat all of them as pending until there is a real runner/local execution log.
+
+## 5. Domain and responsibility map (initial classification)
+
+| Existing area | Target ownership | Migration notes |
+|---|---|---|
+| `server/app.py` | `app/main.py`, `app/middleware.py`, `app/routers.py` | App composition only; keep HTTP contract stable. |
+| `server/state.py` | `app/lifespan.py`, `workers/` | Separate lifecycle orchestration from worker implementations. |
+| `server/auth.py` | `api/auth/` | Preserve cookie/token behavior and route exemptions. |
+| `server/routers/*` | `api/v1/routers/` | Keep routers thin; move business orchestration into application services. |
+| `stock_analysis/data.py`, `*_source.py`, EastMoney/Sina/Tencent clients | `infrastructure/market_data/`, `infrastructure/external/` | Provider adapters; preserve source fallback and data-quality semantics. |
+| `stock_analysis/store.py`, V2 repositories/schema | `infrastructure/persistence/` | Centralize connection/transaction policy incrementally; preserve DB files and schema. |
+| `stock_analysis/cache.py`, indicator caches | `infrastructure/cache/` and market indicator services | Avoid a second cache implementation. |
+| Bonds, events, lifecycle and risk | `domains/bonds/` plus application use cases | Separate pure rules from I/O and orchestration. |
+| Selection and strategy definitions | `domains/selection/`, `domains/strategy/` | Preserve V1/V2 compatibility and immutable version semantics. |
+| Trading, order, fill and ledger | `domains/trading/` plus application services | Preserve state transitions, idempotency, audit and accounting invariants. |
+| Backtest, simulation and review | `domains/*` plus shared application runtime | Share decision/execution logic where semantics are equivalent; adapters remain distinct. |
+| `strategy_v2/domain/` | `domains/strategy/` | Move only after import/dependency graph is understood. |
+| `strategy_v2/application/` | `application/` | Application use cases, not a parallel package root. |
+| `strategy_v2/infrastructure/` | `infrastructure/` | Keep repository implementations behind application ports. |
+| `strategy_v2/api/` | `api/v1/routers/` or versioned API router | Preserve current `/api/v2/strategy` routes and contracts. |
+| `strategy_v2/indicators/` | `domains/market/` + application indicator service | Consolidate with legacy indicator/cache implementations after parity tests. |
+
+This is a responsibility map, not permission to move whole files mechanically. Large mixed modules must be decomposed by behavior and dependency direction.
+
+## 6. Required P0 completion before structural moves
+
+- [ ] Generate a complete import/reference graph for all three backend areas and root-level compatibility paths.
+- [ ] Reconcile all 11 divergent root/backend Python files and record the canonical version for each.
+- [ ] Enumerate all FastAPI routes, methods, prefixes, response contracts and auth requirements.
+- [ ] Enumerate background workers, schedulers, threads, start/stop order and failure rollback.
+- [ ] Enumerate SQLite files, tables, columns, indexes, triggers, schema versions, migrations and connection owners.
+- [ ] Enumerate external data providers, fallback chains, network timeouts, rate limits and cache ownership.
+- [ ] Map the strategy V1/V2 assets, versions, combination references, run records, selection snapshots and migration adapters.
+- [ ] Capture a real baseline: full pytest, Ruff, frontend typecheck/build, Windows startup and API smoke.
+- [ ] Capture representative business-flow and database-integrity evidence.
+
+## 7. Migration gates
+
+1. **P0 — Inventory and baseline:** no destructive moves; complete the checklist above.
+2. **P1 — Application/API split:** introduce the new app assembly and API package while retaining compatibility imports. Route and lifecycle parity is mandatory.
+3. **P2 — Infrastructure consolidation:** centralize persistence, cache and provider adapters without changing database identity or provider semantics.
+4. **P3 — Domain extraction:** split mixed legacy modules into domain rules and application use cases, preserving public behavior.
+5. **P4 — Strategy/runtime unification:** consolidate V1/V2 strategy contracts and shared decision/execution flows only after parity evidence.
+6. **P5 — Legacy retirement:** remove old packages and compatibility shims only after all import references are gone and the complete acceptance suite passes.
+
+A phase is not complete because files have moved. Completion requires tests and runtime evidence for the behavior affected by that phase.
