@@ -15,7 +15,10 @@ from backend.strategy_v2.infrastructure.suite_repository import (
 )
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
-from backend.strategy_v2.infrastructure.backtest_job_repository import (\n    BacktestJobConflict, BacktestJobError, BacktestJobRepository,\n)\nfrom backend.strategy_v2.infrastructure.backtest_run_repository import (
+from backend.strategy_v2.infrastructure.backtest_job_repository import (
+    BacktestJobConflict, BacktestJobError, BacktestJobRepository,
+)
+from backend.strategy_v2.infrastructure.backtest_run_repository import (
     BacktestRunConflict, BacktestRunError, BacktestRunRepository,
 )
 from backend.strategy_v2.infrastructure.paper_account_repository import (
