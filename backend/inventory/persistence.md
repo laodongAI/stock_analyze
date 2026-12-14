@@ -326,3 +326,28 @@ field, connection lifetime or transaction scope was intentionally changed.
 Offline SQLite round-trip coverage exercises daily/minute writes, page reads and
 volume provenance. This does not yet split bond-profile, selection-snapshot,
 market-tick, dynamic-pool or legacy-fusion repositories.
+
+## 11. Current P2 execution status
+
+- P2-1: EastMoney adapter source extraction and three-provider registry are
+  committed. Provider contract/parsing tests are added; live three-source parity
+  and test execution remain pending.
+- P2-2: provider wire logic, stock-minute fallback orchestration, pure bar
+  scheduling, OHLCV aggregation and shared normalization have been extracted.
+  `stock_analysis.data` remains a compatibility/orchestration facade with
+  AkShare daily fetches, history pagination and some source fallback logic still
+  to migrate.
+- P2-3: local TTL/single-flight cache, V1 thread-local connection/schema owner,
+  and V1 daily/minute bar Repository have been extracted. Bond-profile,
+  selection-snapshot, market-tick, universe-pool and legacy-fusion repositories
+  remain in `stock_analysis.store`. The generic SQLite Unit of Work contract
+  exists, but repository methods have not yet been converted to injected UoW
+  connections.
+- P2-4: not started. Both database files still require safe-copy schema
+  fingerprints, row-count baselines, concurrent initialization tests and
+  ledger-balance verification.
+
+Latest source commit at the time of this inventory update is
+`5df1409f371630fe2e2350a6d61ece0ab63018ad`. GitHub Actions runs still finish
+before job allocation (`runner_id=0`, `steps=[]`); no test suite, Ruff/mypy,
+Windows startup or frontend build is reported as passed.
