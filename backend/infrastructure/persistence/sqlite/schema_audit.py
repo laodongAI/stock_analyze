@@ -17,6 +17,46 @@ def _quote_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
 
 
+def backup_database_safely(
+    source: str | PathLike[str],
+    destination: str | PathLike[str],
+    *,
+    timeout: float = 30.0,
+) -> dict[str, Any]:
+    """Create a consistent SQLite backup through the online backup API."""
+    source_path = Path(source).expanduser().resolve()
+    destination_path = Path(destination).expanduser().resolve()
+    if source_path == destination_path:
+        raise ValueError("backup destination must differ from source database")
+    if not source_path.is_file():
+        raise FileNotFoundError(source_path)
+    if destination_path.exists():
+        raise FileExistsError(destination_path)
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    source_uri = source_path.as_uri() + "?mode=ro"
+    with closing(connect_sqlite(
+        source_uri, uri=True, timeout=timeout, isolation_level=None,
+        row_factory=None, query_only=True,
+    )) as source_connection:
+        with closing(connect_sqlite(
+            destination_path, timeout=timeout, isolation_level=None,
+            row_factory=None,
+        )) as destination_connection:
+            source_connection.backup(destination_connection, pages=256, sleep=0.1)
+            result = destination_connection.execute(
+                "PRAGMA integrity_check"
+            ).fetchone()[0]
+            if result != "ok":
+                raise sqlite3.DatabaseError(
+                    f"SQLite backup integrity check failed: {result}"
+                )
+    return {
+        "source": str(source_path),
+        "destination": str(destination_path),
+        "integrity_check": "ok",
+    }
+
+
 def capture_database_snapshot(
     database: str | PathLike[str],
     *,
@@ -183,5 +223,5 @@ if __name__ == "__main__":
 
 
 __all__ = [
-    "capture_database_snapshot", "compare_database_snapshots", "main",
+    "backup_database_safely", "capture_database_snapshot",\n    "compare_database_snapshots", "main",
 ]
