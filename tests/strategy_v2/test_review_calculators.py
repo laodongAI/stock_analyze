@@ -160,3 +160,15 @@ def test_v2_missed_sells_matches_v1_near_peak_and_tp_estimate(world):
     v1 = review_v1.detect_missed_sells(legacy_data, strategy_set, [trade])
     v2 = detect_missed_sells_v2(v2_data, sell_settings, [trade])
     assert v2 == v1
+
+
+def test_review_calculator_helpers_are_importable():
+    from backend.strategy_v2.application.review_calculators import (
+        MissedBuySettings, MissedSellSettings, _mean,
+    )
+    assert _mean([]) == 0.0
+    assert _mean([0.01, 0.03]) == 0.02
+    assert MissedSellSettings().require_break_prev_low is True
+    assert MissedBuySettings(
+        last_entry_minute=14 * 60 + 30, order_valid_minutes=10, required_keys=(),
+    ).order_valid_minutes == 10
