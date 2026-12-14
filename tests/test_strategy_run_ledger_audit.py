@@ -539,25 +539,39 @@ class _CrashAfterSqliteOperation:
         result = self.connection.execute(sql, parameters)
         normalized = " ".join(str(sql).lower().split())
         terminal = "cancelled" if self.action == "cancel" else "expired"
-        if f"set status='{terminal}'" in normalized:
+        if self.action in {"cancel", "expire"} and f"set status='{terminal}'" in normalized:
             self.armed = True
             if self.stage == "after_terminal_update":
                 import os
                 os._exit(81)
-        if self.stage == "after_terminal_event" and (
+        if self.action in {"cancel", "expire"} and self.stage == "after_terminal_event" and (
             ("insert into strategy_run_ledger_event" in normalized
              or "insert or ignore into strategy_run_ledger_event" in normalized)
             and ("order_cancelled" in normalized or "order_expired" in normalized)
         ):
             import os
             os._exit(82)
+        if self.action == "fill" and (
+            "insert or ignore into strategy_run_ledger_fill" in normalized
+        ):
+            self.armed = True
+            if self.stage == "after_fill_insert":
+                import os
+                os._exit(84)
+        if self.action == "fill" and self.stage == "after_fill_event" and (
+            ("insert into strategy_run_ledger_event" in normalized
+             or "insert or ignore into strategy_run_ledger_event" in normalized)
+            and "fill_applied" in normalized
+        ):
+            import os
+            os._exit(85)
         return result
 
     def commit(self):
         self.connection.commit()
         if self.stage == "after_commit" and self.armed:
             import os
-            os._exit(83)
+            os._exit(86 if self.action == "fill" else 83)
 
 
 def _terminal_transition_crash_worker(db_path, action, stage):
@@ -651,3 +665,165 @@ def test_cancel_expire_process_crash_recovery_matrix(tmp_path, monkeypatch, acti
         report = audit_run(db, "crash-run")
     assert report["ready"] is True, report["blockers"]
 
+
+
+def _partial_buy_fill_crash_worker(db_path, stage):
+    import sqlite3
+    import threading as child_threading
+    from stock_analysis import store as child_store
+    from stock_analysis import strategy_run_ledger as child_ledger
+
+    def connect():
+        connection = sqlite3.connect(db_path, timeout=10, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=10000")
+        return _CrashAfterSqliteOperation(connection, action="fill", stage=stage)
+
+    child_store.connect = connect
+    child_store.DB_PATH = db_path
+    child_store._local = child_threading.local()
+    child_ledger.record_fill("partial-recovery-run", {
+        "fill_id": "partial-buy-fill", "order_id": "partial-buy-order",
+        "code": "110001", "side": "BUY", "quantity": 40,
+        "price": 90, "fee": 3.6, "bar_end": "2026-12-08T10:05:00+08:00",
+        "_risk_context": {
+            "policy": {
+                "max_single_position_pct": 100,
+                "max_total_exposure_pct": 100,
+                "max_trade_loss_pct": 2,
+                "max_drawdown_pct": 100,
+                "max_quote_age_seconds": 120,
+            },
+            "position_prices": {}, "stop_loss_pct": 2,
+            "quote_age_seconds": 0,
+        },
+    })
+
+
+@pytest.mark.parametrize("stage", ["after_fill_insert", "after_fill_event", "after_commit"])
+@pytest.mark.parametrize("terminal_action", ["cancel", "expire"])
+def test_partial_buy_fill_crash_recovery_preserves_remaining_reservation_and_idempotency(
+    tmp_path, monkeypatch, stage, terminal_action,
+):
+    db_path = str(tmp_path / f"partial-fill-{stage}-{terminal_action}.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "_local", threading.local())
+    strategy_run_ledger.ensure_schema()
+    strategy_run_ledger.initialize_account("partial-recovery-run", 100000, 8)
+    with store.connect() as db:
+        db.execute(
+            "UPDATE strategy_run_ledger_account SET available_cash=90000,frozen_cash=10000 "
+            "WHERE run_id='partial-recovery-run'"
+        )
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES('partial-recovery-run','partial-buy-order','110001','BUY','pending',100,0,
+                      '2026-12-08T10:00:00+08:00','t0',
+                      '{"reserved_cash":10000,"reserved_cash_remaining":10000,"target_notional":10000}')"""
+        )
+        db.commit()
+
+    process = multiprocessing.get_context("spawn").Process(
+        target=_partial_buy_fill_crash_worker, args=(db_path, stage),
+    )
+    process.start()
+    process.join(30)
+    assert not process.is_alive(), "partial-buy fill crash worker timed out"
+    assert process.exitcode == (86 if stage == "after_commit" else 84 if stage == "after_fill_insert" else 85)
+
+    with sqlite3.connect(db_path) as db:
+        order = db.execute(
+            "SELECT status,filled,payload_json FROM strategy_run_ledger_order "
+            "WHERE run_id='partial-recovery-run' AND order_id='partial-buy-order'"
+        ).fetchone()
+        fill_count = db.execute(
+            "SELECT COUNT(*) FROM strategy_run_ledger_fill WHERE run_id='partial-recovery-run'"
+        ).fetchone()[0]
+        event_count = db.execute(
+            "SELECT COUNT(*) FROM strategy_run_ledger_event "
+            "WHERE run_id='partial-recovery-run' AND event_type='FILL_APPLIED'"
+        ).fetchone()[0]
+        account = db.execute(
+            "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account "
+            "WHERE run_id='partial-recovery-run'"
+        ).fetchone()
+
+    if stage == "after_commit":
+        assert order[0:2] == ("partially_filled", 40)
+        assert fill_count == event_count == 1
+        assert account == (90396.4, 6000.0)
+        assert json.loads(order[2])["reserved_cash_remaining"] == 6000.0
+    else:
+        assert order[0:2] == ("pending", 0)
+        assert fill_count == event_count == 0
+        assert account == (90000.0, 10000.0)
+        assert json.loads(order[2])["reserved_cash_remaining"] == 10000.0
+
+    # Replaying the same fill after restart applies it once (or recognizes the
+    # already committed fill) before any terminal transition is attempted.
+    replay = strategy_run_ledger.record_fill("partial-recovery-run", {
+        "fill_id": "partial-buy-fill", "order_id": "partial-buy-order",
+        "code": "110001", "side": "BUY", "quantity": 40,
+        "price": 90, "fee": 3.6, "bar_end": "2026-12-08T10:05:00+08:00",
+        "_risk_context": {
+            "policy": {
+                "max_single_position_pct": 100,
+                "max_total_exposure_pct": 100,
+                "max_trade_loss_pct": 2,
+                "max_drawdown_pct": 100,
+                "max_quote_age_seconds": 120,
+            },
+            "position_prices": {}, "stop_loss_pct": 2,
+            "quote_age_seconds": 0,
+        },
+    })
+    assert replay["duplicate"] is (stage == "after_commit")
+
+    if terminal_action == "cancel":
+        from stock_analysis import strategy_run_execution
+        terminal = strategy_run_execution.cancel_order(
+            "partial-recovery-run", "partial-buy-order", "recovery-cancel",
+        )
+        # Same-intent retry must not release the remaining reservation twice.
+        strategy_run_execution.cancel_order(
+            "partial-recovery-run", "partial-buy-order", "recovery-cancel",
+        )
+    else:
+        from datetime import datetime
+        from types import SimpleNamespace
+        from zoneinfo import ZoneInfo
+        from stock_analysis import strategy_run_execution
+        compiled = SimpleNamespace(
+            strategy_set=SimpleNamespace(account=SimpleNamespace(order_valid_minutes=10))
+        )
+        strategy_run_execution._compiled = lambda _run: ({"state": "prepared"}, compiled)
+        strategy_run_execution._risk_policy = lambda *_args: {}
+        terminal = strategy_run_execution.process_pending_orders(
+            "partial-recovery-run",
+            now=datetime(2026, 12, 9, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai")),
+        )
+
+    with sqlite3.connect(db_path) as db:
+        status, filled, payload = db.execute(
+            "SELECT status,filled,payload_json FROM strategy_run_ledger_order "
+            "WHERE run_id='partial-recovery-run' AND order_id='partial-buy-order'"
+        ).fetchone()
+        account = db.execute(
+            "SELECT available_cash,frozen_cash FROM strategy_run_ledger_account "
+            "WHERE run_id='partial-recovery-run'"
+        ).fetchone()
+        terminal_events = db.execute(
+            "SELECT event_type FROM strategy_run_ledger_event "
+            "WHERE run_id='partial-recovery-run' AND event_type IN ('ORDER_CANCELLED','ORDER_EXPIRED')"
+        ).fetchall()
+    assert status == ("cancelled" if terminal_action == "cancel" else "expired")
+    assert filled == 40
+    assert account == (96396.4, 0.0)
+    assert json.loads(payload)["released_cash"] == 6000.0
+    assert [row[0] for row in terminal_events] == [
+        "ORDER_CANCELLED" if terminal_action == "cancel" else "ORDER_EXPIRED"
+    ]
+    with store.connect() as db:
+        audit = audit_run(db, "partial-recovery-run")
+    assert audit["ready"] is True, audit["blockers"]
