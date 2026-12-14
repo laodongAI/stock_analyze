@@ -27,6 +27,7 @@ from domains.market import bar_aggregation as _bar_aggregation
 from domains.market import bar_schedule as _bar_schedule
 from application.services.market_data_sync import MarketDataSyncService
 from application.services.stock_market_data import StockMarketDataService
+from application.services.daily_market_data import DailyMarketDataService
 
 _eastmoney_provider = get_market_data_provider("eastmoney")
 _sina = get_market_data_provider("sina")
@@ -271,32 +272,64 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window,
     )
 
 
-def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFrame:
-    path = os.path.join(CACHE_DIR, f"daily_{symbol}_{start}_{end}.csv")
-    if use_cache and os.path.exists(path):
-        df = pd.read_csv(path, parse_dates=["date"])
-        return df
-    # akshare 1.20.46 把 stock_zh_a_hist 更名为 stock_zh_a_hist_em（列名未变）：
-    # 兼容新旧命名，避免钉版升级后正股日线静默失败
+_daily_market_data_service: DailyMarketDataService | None = None
+
+
+def _akshare_daily(symbol: str, start: str, end: str) -> pd.DataFrame:
     fn = getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist")
-    try:
-        raw = retry_call(lambda: fn(symbol=symbol, period="daily",
-                                    start_date=start, end_date=end, adjust="qfq"),
-                         source=EASTMONEY)   # 东财熔断中直接上抛 → 立刻走下面的新浪源
-    except Exception:
-        # 东财 push2 限流回退新浪源（全量返回，本地切窗口）——批量场景必需；
-        # akshare 1.20.46 已把 stock_zh_a_daily 更名为 stock_zh_a_hist_sina
-        sina = getattr(ak, "stock_zh_a_hist_sina", None) or getattr(ak, "stock_zh_a_daily")
-        prefix = "sh" if symbol.startswith(("6", "9", "5")) else \
-                 ("bj" if symbol.startswith(("4", "8")) else "sz")
-        raw = retry_call(lambda: sina(symbol=f"{prefix}{symbol}", adjust="qfq"))
-        raw = raw[(pd.to_datetime(raw["date"]) >= pd.Timestamp(start))
-                  & (pd.to_datetime(raw["date"]) <= pd.Timestamp(end))]
-    df = normalize_ohlc(raw, "date")
-    df.to_csv(path, index=False)
-    return df
+    return fn(symbol=symbol, period="daily", start_date=start,
+              end_date=end, adjust="qfq")
 
 
+def _akshare_sina_daily(symbol: str) -> pd.DataFrame:
+    sina = getattr(ak, "stock_zh_a_hist_sina", None) or getattr(ak, "stock_zh_a_daily")
+    prefix = ("sh" if symbol.startswith(("6", "9", "5")) else
+              "bj" if symbol.startswith(("4", "8")) else "sz")
+    return sina(symbol=f"{prefix}{symbol}", adjust="qfq")
+
+
+def _akshare_sina_stock_daily(symbol: str) -> pd.DataFrame:
+    sina = getattr(ak, "stock_zh_a_hist_sina", None) or getattr(ak, "stock_zh_a_daily")
+    return sina(symbol=_sina.stock_symbol(symbol), adjust="qfq")
+
+
+def _akshare_index_daily() -> pd.DataFrame:
+    return ak.stock_zh_index_daily(symbol="sh000001")
+
+
+def _eastmoney_stock_daily(symbol: str) -> pd.DataFrame:
+    return em_kline(stock_secid(symbol), "101")
+
+
+def _tencent_stock_daily(symbol: str) -> pd.DataFrame:
+    frame = _tencent.kline(_tencent.stock_symbol(symbol), 240, _tencent.MAX_BARS)
+    frame = frame.rename(columns={"datetime": "date"})
+    frame["date"] = frame["date"].dt.normalize()
+    return frame[["date", "open", "high", "low", "close", "volume"]]
+
+
+def _get_daily_market_data_service() -> DailyMarketDataService:
+    global _daily_market_data_service
+    if _daily_market_data_service is None:
+        _daily_market_data_service = DailyMarketDataService(
+            cache_dir=CACHE_DIR,
+            eastmoney_daily=_akshare_daily,
+            sina_daily=_akshare_sina_daily,
+            index_daily=_akshare_index_daily,
+            eastmoney_stock_daily=_eastmoney_stock_daily,
+            sina_stock_daily=_akshare_sina_stock_daily,
+            tencent_stock_daily=_tencent_stock_daily,
+            retry_call=lambda fn, **kwargs: retry_call(fn, **kwargs),
+            normalizer=lambda frame, column: normalize_ohlc(frame, column),
+            eastmoney_source=EASTMONEY,
+            sina_source=SINA,
+            logger=log,
+        )
+    return _daily_market_data_service
+
+
+def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFrame:
+    return _get_daily_market_data_service().fetch_daily(symbol, start, end, use_cache)
 
 
 def fetch_minute(symbol: str, period: str = "15",
@@ -315,44 +348,19 @@ def fetch_minute(symbol: str, period: str = "15",
 
 
 def _stock_daily_sina(symbol: str) -> pd.DataFrame:
-    """正股全量日线的新浪兜底：前复权（与东财 fq=1 同口径），成交量换算为手。"""
-    sina = getattr(ak, "stock_zh_a_hist_sina", None) or getattr(ak, "stock_zh_a_daily")
-    raw = retry_call(lambda: sina(symbol=_sina.stock_symbol(symbol), adjust="qfq"), source=SINA)
-    df = normalize_ohlc(raw, "date")
-    df["volume"] = df["volume"] / 100.0      # 新浪日线成交量为股，东财为手
-    return df
+    """兼容入口：正股全量日线的新浪兜底，成交量统一换算为手。"""
+    return _get_daily_market_data_service().stock_daily_sina(symbol)
 
 
 def _stock_daily(symbol: str) -> pd.DataFrame:
-    """正股全量日线（前复权）：主源东财，不可用时回退新浪，再失败用腾讯（约3年深度）。"""
-    try:
-        return em_kline(stock_secid(symbol), "101")
-    except Exception as exc:
-        log.info("stock %s 日线 东财不可用，改用新浪：%s", symbol, exc)
-        try:
-            return _stock_daily_sina(symbol)
-        except Exception as sina_exc:
-            # 腾讯第三源：kline(240) 返回的成交量已是手口径（2026-12-14 实测校准）
-            log.info("stock %s 日线 新浪失败（%s），改用腾讯", symbol, sina_exc)
-            df = _tencent.kline(_tencent.stock_symbol(symbol), 240, _tencent.MAX_BARS)
-            df = df.rename(columns={"datetime": "date"})
-            df["date"] = df["date"].dt.normalize()
-            return df[["date", "open", "high", "low", "close", "volume"]]
+    """兼容入口：正股全量日线东财→新浪→腾讯三级降级。"""
+    return _get_daily_market_data_service().stock_daily(symbol)
 
 
 def fetch_index_daily(start: str, end: str, use_cache=True) -> pd.DataFrame:
-    path = os.path.join(CACHE_DIR, f"index_sh000001_{start}_{end}.csv")
-    if use_cache and os.path.exists(path):
-        return pd.read_csv(path, parse_dates=["date"])
-    raw = retry_call(lambda: ak.stock_zh_index_daily(symbol="sh000001"))
-    df = normalize_ohlc(raw, "date")
-    df = df[(df["date"] >= pd.to_datetime(start)) & (df["date"] <= pd.to_datetime(end))]
-    df = df.reset_index(drop=True)
-    df.to_csv(path, index=False)
-    return df
+    return _get_daily_market_data_service().fetch_index_daily(start, end, use_cache)
 
 
-@timed("market.fetch_stock_kline")
 def fetch_stock_kline_page(symbol: str, period: str, before: pd.Timestamp | None = None,
                             limit: int = 500) -> tuple[pd.DataFrame, bool]:
     """从本地沉淀按时间游标读取正股K线历史页；不在历史翻页请求中触发网络抓取。"""
