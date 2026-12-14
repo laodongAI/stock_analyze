@@ -76,34 +76,36 @@ class SQLitePaperAccountRepository:
             CREATE INDEX IF NOT EXISTS idx_paper_orders_run ON paper_orders(run_id,created_at);
             CREATE INDEX IF NOT EXISTS idx_paper_fills_order ON paper_fills(order_id,timestamp);
             """)
-            # Serialize forward-only schema inspection and ALTERs across API workers.
+            # Serialize schema inspection + ALTERs so concurrent API workers cannot
+            # both observe an old schema and race to add the same column.
             db.execute("BEGIN IMMEDIATE")
             try:
-                # Forward-only schema migration for durable pending-order progression.
                 order_columns = {
-                row["name"] for row in db.execute("PRAGMA table_info(paper_orders)").fetchall()
-            }
-            migrations = {
-                "participation_rate": "REAL NOT NULL DEFAULT 0.05",
-                "slippage_bps": "REAL NOT NULL DEFAULT 5.0",
-                "max_wait_bars": "INTEGER NOT NULL DEFAULT 3",
-                "bars_waited": "INTEGER NOT NULL DEFAULT 0",
-                "last_processed_bar_timestamp": "TEXT",
-            }
-            for column, definition in migrations.items():
-                if column not in order_columns:
-                    try:
-                        db.execute(f"ALTER TABLE paper_orders ADD COLUMN {column} {definition}")
-                    except sqlite3.OperationalError as exc:
-                        # Multiple API workers may initialize the same V2 DB at
-                        # startup. Another worker winning the ALTER is harmless.
-                        if "duplicate column name" not in str(exc).lower():
-                            raise
+                    row["name"] for row in db.execute(
+                        "PRAGMA table_info(paper_orders)"
+                    ).fetchall()
+                }
+                migrations = {
+                    "participation_rate": "REAL NOT NULL DEFAULT 0.05",
+                    "slippage_bps": "REAL NOT NULL DEFAULT 5.0",
+                    "max_wait_bars": "INTEGER NOT NULL DEFAULT 3",
+                    "bars_waited": "INTEGER NOT NULL DEFAULT 0",
+                    "last_processed_bar_timestamp": "TEXT",
+                }
+                for column, definition in migrations.items():
+                    if column not in order_columns:
+                        db.execute(
+                            f"ALTER TABLE paper_orders ADD COLUMN {column} {definition}"
+                        )
                 fill_columns = {
-                    row["name"] for row in db.execute("PRAGMA table_info(paper_fills)").fetchall()
+                    row["name"] for row in db.execute(
+                        "PRAGMA table_info(paper_fills)"
+                    ).fetchall()
                 }
                 if "execution_sequence" not in fill_columns:
-                    db.execute("ALTER TABLE paper_fills ADD COLUMN execution_sequence INTEGER")
+                    db.execute(
+                        "ALTER TABLE paper_fills ADD COLUMN execution_sequence INTEGER"
+                    )
                 db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_paper_fill_execution_sequence
                     ON paper_fills(execution_sequence) WHERE execution_sequence IS NOT NULL""")
                 db.execute("""CREATE INDEX IF NOT EXISTS idx_paper_orders_pending
