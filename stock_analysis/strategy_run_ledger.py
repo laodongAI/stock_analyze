@@ -113,7 +113,7 @@ def ensure_schema() -> None:
         # executescript implicitly commits any active transaction. Start the
         # transaction inside the script so base DDL, legacy ALTERs and indexes
         # share one atomic migration boundary across concurrent workers.
-        conn.executescript("BEGIN IMMEDIATE;\\n" + SCHEMA)
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         try:
             order_columns = {
                 row[1] for row in conn.execute(
