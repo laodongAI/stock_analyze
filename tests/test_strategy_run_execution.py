@@ -466,3 +466,42 @@ def test_cancel_order_same_intent_is_idempotent_and_conflicting_retry_is_rejecte
             "run-cancel-idempotent", "order-cancel-idempotent", "different_reason")
     conn.close()
 
+def test_stale_bar_cursor_cannot_overwrite_cancelled_order_terminal_payload(monkeypatch):
+    conn = sqlite3.connect(":memory:")
+    monkeypatch.setattr(store, "connect", lambda: conn)
+    execution.ensure_schema()
+    strategy_run_ledger.initialize_account("run-stale-cursor", 100000, 8)
+    conn.execute(
+        """UPDATE strategy_run_ledger_account
+           SET available_cash=90000,frozen_cash=10000 WHERE run_id=?""",
+        ("run-stale-cursor",))
+    original = {"reserved_cash": 10000, "target_notional": 10000,
+                "eligible_after_bar": "2026-12-08 10:00:00"}
+    conn.execute(
+        """INSERT INTO strategy_run_ledger_order
+           (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+           VALUES(?,?,'110001','BUY','pending',100,0,?,?,?)""",
+        ("run-stale-cursor", "order-stale-cursor", "2026-12-08 10:00:00",
+         "", execution._json(original)))
+    conn.commit()
+
+    execution.cancel_order("run-stale-cursor", "order-stale-cursor", "operator_cancel")
+    terminal_before = conn.execute(
+        """SELECT payload_json FROM strategy_run_ledger_order
+           WHERE run_id=? AND order_id=?""",
+        ("run-stale-cursor", "order-stale-cursor")).fetchone()[0]
+    stale_worker_payload = dict(original)
+    execution._mark_bar_attempt(
+        "run-stale-cursor", "order-stale-cursor", stale_worker_payload,
+        "2026-12-08 10:05:00")
+    terminal_after = conn.execute(
+        """SELECT status,payload_json FROM strategy_run_ledger_order
+           WHERE run_id=? AND order_id=?""",
+        ("run-stale-cursor", "order-stale-cursor")).fetchone()
+
+    assert terminal_after[0] == "cancelled"
+    assert terminal_after[1] == terminal_before
+    assert json.loads(terminal_after[1])["cancel_reason"] == "operator_cancel"
+    assert json.loads(terminal_after[1])["reserved_cash_remaining"] == 0.0
+    conn.close()
+
