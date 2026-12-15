@@ -1,6 +1,8 @@
 """Immutable strategy suite versions, risk reports, approvals and run snapshots."""
 from __future__ import annotations
 
+from backend.strategy_v2.application.errors import SuiteRepositoryError, SuiteApprovalError
+
 
 from infrastructure.persistence.sqlite import (
     SQLiteDatabaseTarget,
@@ -23,14 +25,6 @@ from .strategy_repository import (
 
 
 REQUIRED_STRATEGY_TYPES = ("selection", "buy", "sell", "risk")
-
-
-class SuiteRepositoryError(RuntimeError):
-    pass
-
-
-class SuiteApprovalError(SuiteRepositoryError):
-    pass
 
 
 class SQLiteSuiteRepository:
