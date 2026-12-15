@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 
 def test_strategy_v2_composition_keeps_v1_and_v2_databases_separate(monkeypatch, tmp_path):
     from app import strategy_v2_composition as composition
@@ -13,9 +15,9 @@ def test_strategy_v2_composition_keeps_v1_and_v2_databases_separate(monkeypatch,
     suite_repository = composition.suite_repository()
     preflight = composition.v1_backtest_preflight()
 
-    assert strategy_repository.database_path == strategy_path
-    assert suite_repository.database_path == strategy_path
-    assert preflight.database_path == market_path
+    assert strategy_repository.database_path == str(Path(strategy_path).resolve())
+    assert suite_repository.database_path == str(Path(strategy_path).resolve())
+    assert preflight.database_path == str(Path(market_path).resolve())
     assert strategy_repository.database_path != preflight.database_path
 
 
