@@ -21,7 +21,7 @@ from app.worker_supervisor import engine
 from app.dependencies import (
     get_alert_history_query_service, get_v1_bond_terms_repository,
     get_v1_bond_universe_query_service, get_quote_response_cache_service,
-    get_bond_profile_query_service,
+    get_bond_profile_query_service, get_backtest_universe_query_service,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -292,7 +292,7 @@ def backtest_universe(
 ):
     """回测标的档案检索：覆盖在市与历史退市转债，不依赖当前行情列表。"""
     try:
-        return {"ok": True, **store.search_bond_profiles(q, status, page, page_size)}
+        return {"ok": True, **get_backtest_universe_query_service().search_profiles(q, status, page, page_size)}
     except ValueError as exc:
         return err(str(exc))
     except Exception:
@@ -305,7 +305,7 @@ def backtest_universe(
 def backtest_universe_codes(status: str = Query(default="active")):
     """返回完整档案代码列表，用于全选当前筛选池；不触发行情请求。"""
     try:
-        return {"ok": True, **store.list_backtest_universe_codes(status)}
+        return {"ok": True, **get_backtest_universe_query_service().list_codes(status)}
     except ValueError as exc:
         return err(str(exc))
     except Exception:
@@ -318,7 +318,7 @@ def backtest_universe_codes(status: str = Query(default="active")):
 @bp.post("/api/backtest/universe/pools/dynamic")
 def backtest_dynamic_universe_pool_save(body: dict = Body(default={})):
     try:
-        pool = store.save_dynamic_backtest_universe_pool(
+        pool = get_backtest_universe_query_service().save_dynamic_pool(
             str(body.get("name") or ""), body.get("filters") or {},
             str(body.get("pool_id") or "") or None,
         )
@@ -335,9 +335,8 @@ def backtest_dynamic_universe_pool_preview(pool_id: str, body: dict = Body(defau
     try:
         snapshot_date = str(body.get("snapshot_date") or "").strip()
         if not snapshot_date:
-            from stock_analysis.store import last_trading_day
-            snapshot_date = last_trading_day().isoformat()
-        result = store.evaluate_dynamic_backtest_universe(pool_id, snapshot_date, persist=False)
+            snapshot_date = get_backtest_universe_query_service().last_trading_day().isoformat()
+        result = get_backtest_universe_query_service().evaluate_dynamic_pool(pool_id, snapshot_date, persist=False)
         if result is None:
             return err("标的池不存在", 404)
         return {"ok": True, "preview": result}
@@ -351,7 +350,7 @@ def backtest_dynamic_universe_pool_preview(pool_id: str, body: dict = Body(defau
 @bp.get("/api/backtest/universe/pools")
 def backtest_universe_pools():
     try:
-        return {"ok": True, "pools": store.list_backtest_universe_pools()}
+        return {"ok": True, "pools": get_backtest_universe_query_service().list_pools()}
     except Exception:
         log.exception("读取已保存回测标的池失败")
         return err("读取已保存回测标的池失败", 500)
@@ -360,7 +359,7 @@ def backtest_universe_pools():
 @bp.post("/api/backtest/universe/pools")
 def backtest_universe_pool_save(body: dict = Body(default={})):
     try:
-        result = store.save_backtest_universe_pool(
+        result = get_backtest_universe_query_service().save_pool(
             str(body.get("name") or ""), body.get("codes") or [],
             str(body.get("pool_id") or "") or None,
         )
@@ -375,7 +374,7 @@ def backtest_universe_pool_save(body: dict = Body(default={})):
 @bp.get("/api/backtest/universe/pools/{pool_id}")
 def backtest_universe_pool_get(pool_id: str, as_of_date: str = Query(default="")):
     try:
-        result = store.get_backtest_universe_pool(pool_id, as_of_date or None)
+        result = get_backtest_universe_query_service().get_pool(pool_id, as_of_date or None)
         if result is None:
             return err("标的池不存在", 404)
         return {"ok": True, "pool": result}
@@ -385,7 +384,7 @@ def backtest_universe_pool_get(pool_id: str, as_of_date: str = Query(default="")
 
 @bp.post("/api/backtest/universe/pools/{pool_id}/delete")
 def backtest_universe_pool_delete(pool_id: str):
-    if not store.delete_backtest_universe_pool(pool_id):
+    if not get_backtest_universe_query_service().delete_pool(pool_id):
         return err("标的池不存在", 404)
     return {"ok": True}
 
