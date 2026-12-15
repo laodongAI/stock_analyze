@@ -32,13 +32,17 @@ def test_root_legacy_packages_redirect_submodules_to_backend():
     code = """
 import importlib.util
 import json
+import sys
 import server
 import stock_analysis
+import server.app
+import stock_analysis.store
 print(json.dumps({
     "server_file": server.__file__,
     "server_path": list(server.__path__),
     "stock_file": stock_analysis.__file__,
     "stock_path": list(stock_analysis.__path__),
+    "backend_root_on_path": str((__import__("pathlib").Path.cwd() / "backend").resolve()) in [str(__import__("pathlib").Path(p).resolve()) for p in sys.path if p],
     "server_app": importlib.util.find_spec("server.app").origin,
     "stock_store": importlib.util.find_spec("stock_analysis.store").origin,
 }))
@@ -56,6 +60,7 @@ print(json.dumps({
     payload = json.loads(result.stdout)
     assert Path(payload["server_file"]).resolve() == BACKEND_ROOT / "server" / "__init__.py"
     assert Path(payload["stock_file"]).resolve() == BACKEND_ROOT / "stock_analysis" / "__init__.py"
+    assert payload["backend_root_on_path"] is True
     assert Path(payload["server_app"]).resolve() == BACKEND_ROOT / "server" / "app.py"
     assert Path(payload["stock_store"]).resolve() == BACKEND_ROOT / "stock_analysis" / "store.py"
     assert [Path(item).resolve() for item in payload["server_path"]] == [BACKEND_ROOT / "server"]

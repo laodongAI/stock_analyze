@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `PENDING_COMMIT_SHA`
+> Inspected commit: `1d923bc568f5b1ab5a14c6839ed7c47ee8cf1d17`
 > Status: P1 API/application source relocation and P2 source extraction are in progress; route/import preservation guards have been extended; runtime, full test and database baselines remain unverified.
 
 ## 1. Executive findings
