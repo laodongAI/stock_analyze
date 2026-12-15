@@ -8,11 +8,39 @@ class LegacyStrategySetReadRepository:
     def __init__(self, store_module: Any) -> None:
         self._store = store_module
 
-    def __getattr__(self, name: str) -> Any:
-        # All access remains behind this Infrastructure boundary. The adapter
-        # intentionally exposes the stable read/write repository contract to
-        # Application instead of importing stock_analysis from that layer.
-        return getattr(self._store, name)
+    def ensure_schema(self) -> None:
+        self._store.ensure_schema()
+
+    def list_trades(self, *, source: str, strategy_id: str | None,
+                    version: int | None, day: str | None, limit: int):
+        return self._store.list_trades(
+            source=source, strategy_id=strategy_id, version=version,
+            day=day, limit=limit,
+        )
+
+    def trade_metrics(self, source: str, strategy_id: str, version: int):
+        return self._store.trade_metrics(source, strategy_id, version)
+
+    def list_versions(self, strategy_id: str | None = None):
+        return self._store.list_versions(strategy_id)
+
+    def list_run_configs(self):
+        return self._store.list_run_configs()
+
+    def get_review(self, day: str, strategy_id: str, version: int):
+        return self._store.get_review(day, strategy_id, version)
+
+    def latest_review(self, strategy_id: str, version: int | None = None):
+        return self._store.latest_review(strategy_id, version)
+
+    def list_reviews(self):
+        return self._store.list_reviews()
+
+    def list_iterations(self, strategy_id: str | None = None, limit: int = 200):
+        return self._store.list_iterations(strategy_id, limit=limit)
+
+    def get_iteration(self, iteration_id: str):
+        return self._store.get_iteration(iteration_id)
 
 
 def legacy_strategy_set_evolution_status() -> dict[str, Any]:
