@@ -199,7 +199,7 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
                 **comp_fresh}
     df = fetch_bond_spot().copy()
     df["code"] = df["code"].astype(str).str.zfill(6)
-    spot_fresh = _freshness(store.ttl_age("bond_spot"))
+    spot_fresh = _freshness(get_quote_response_cache_service().age("bond_spot"))
     try:
         comp = fetch_comparison().copy()
         comp["code"] = comp["code"].astype(str).str.zfill(6)
@@ -603,7 +603,7 @@ def _build_quad(code: str, period: str) -> dict:
     log.info("[quad计时] %s %s 并行构建总计 %.0fms", code, period, (_pt.perf_counter() - _t0) * 1000)
     return {"info": info, "period": period, "charts": charts, "errors": errors,
             "market": market if market is not None else {},
-            "trading": store.is_trading_time()}
+            "trading": get_quote_response_cache_service().is_trading_time()}
 
 
 @bp.get("/api/quad")
