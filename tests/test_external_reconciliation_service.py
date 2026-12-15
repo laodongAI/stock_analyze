@@ -199,3 +199,16 @@ def test_external_reconciliation_uses_real_v2_fill_ids_and_exact_broker_deal_lin
     assert paper_lot["entry_v2_fill_id"] == buy_fill["fill_id"]
     assert paper_lot["exit_v2_fill_id"] == sell_fill["fill_id"]
     assert paper.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_external_reconciliation_reports_unmatched_broker_deal_to_v2_fill_lineage():
+    paper, external, order = _rows()
+    mismatched = {**external, "price": 100.25}
+    result = _service([mismatched], [paper], [order]).reconcile("run-1", "broker-1")
+
+    assert result["status"] == "variance"
+    assert result["fill_lineage_matched"] == 0
+    assert result["fill_lineage"][0]["status"] == "unmatched"
+    assert result["fill_lineage"][0]["external_deal_id"] is None
+    assert result["fill_lineage"][0]["v2_fill_id"] is None
+    assert any(item["scope"] == "fill_lineage" for item in result["differences"])
