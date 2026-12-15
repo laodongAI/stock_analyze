@@ -181,21 +181,33 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
     ]
 
     report = _source_manifest_reconciliation(families, manifest)
-    assert report["strategy_set_store"] == {
-        "source_total": 2, "imported_count": 1, "alias_count": 0,
-        "excluded_count": 0, "missing_count": 1, "digest_mismatch_count": 0,
-        "accounted_count": 1,
-        "records": [
-            {"source_id": "saved", "source_version": 1,
-             "expected_digest": "a", "status": "imported_blocked"},
-            {"source_id": "missing", "source_version": 2,
-             "expected_digest": "b", "status": "missing"},
-        ],
-    }
+    assert report["strategy_set_store"]["source_total"] == 2
+    assert report["strategy_set_store"]["imported_count"] == 1
+    assert report["strategy_set_store"]["missing_count"] == 1
+    assert report["strategy_set_store"]["unaccounted_count"] == 1
+    assert report["strategy_set_store"]["records"] == [
+        {"source_id": "saved", "source_version": 1,
+         "expected_digest": "a", "status": "imported_blocked",
+         "manifest_status": "imported_blocked"},
+        {"source_id": "missing", "source_version": 2,
+         "expected_digest": "b", "status": "missing", "manifest_status": None},
+    ]
     assert report["paper_strategy_presets"]["alias_count"] == 1
     assert report["paper_strategy_presets"]["excluded_count"] == 1
     assert report["paper_strategy_presets"]["digest_mismatch_count"] == 1
     assert report["paper_strategy_presets"]["missing_count"] == 0
+    assert report["paper_strategy_presets"]["unaccounted_count"] == 0
+    assert report["__manifest_audit__"]["unexpected_manifest_record_count"] == 0
+
+    with_extra = _source_manifest_reconciliation(
+        families,
+        manifest + [{
+            "source_family": "paper_strategy_presets", "source_id": "stale",
+            "source_version": 9, "source_digest": "old", "status": "imported_blocked",
+        }],
+    )
+    assert with_extra["__manifest_audit__"]["unexpected_manifest_record_count"] == 1
+    assert with_extra["__manifest_audit__"]["unexpected_manifest_records"][0]["source_id"] == "stale"
 
 
 def test_legacy_history_inventory_reports_invalid_json_fields():
