@@ -205,7 +205,9 @@ class ManualPaperMatchingService:
                     order["filled_quantity"] = int(order["filled_quantity"]) + int(result["quantity"])
                     if result.get("status") == "filled":
                         break
-                elif result.get("reason") not in ("duplicate_bar", "stale_bar", "order_not_pending"):
+                elif result.get("reason") == "order_not_pending":
+                    break
+                elif result.get("reason") not in ("duplicate_bar", "stale_bar"):
                     no_fill.append({
                         "order_id": order_id, "bar_at": bar_at.isoformat(),
                         "reason": result.get("reason", "成交未完成"),
