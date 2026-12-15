@@ -13,10 +13,9 @@ from app.strategy_v2_composition import (
     external_broker_evidence_repository, v1_eastmoney_deal_reader,
     v1_backtest_preflight, backtest_run_service, risk_review_service,
     native_review_calculation_service, native_review_context_builder,
-    review_parity_service,
+    review_parity_service, strategy_catalog_service,
 )
-from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
-from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES, ExpressionTypeChecker
+from backend.strategy_v2.application.catalog_service import StrategyExpressionValidationError
 from backend.strategy_v2.infrastructure.strategy_repository import (
     StrategyConflictError, StrategyNotFoundError,
 )
@@ -82,7 +81,7 @@ def _repository() -> Any:
 def _suite_repository() -> Any:
     return suite_repository()
 def _validate(expression: Mapping[str,Any]) -> dict[str,Any]:
-    return ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression).as_dict()
+    return strategy_catalog_service().validate_expression(expression)
 
 @bp.get("/nodes")
 def list_nodes(
@@ -92,90 +91,90 @@ def list_nodes(
     output_type: Annotated[str | None, Query(max_length=16)] = None,
     status: Annotated[str | None, Query(max_length=16)] = "published",
 ) -> dict[str, Any]:
-    if output_type is not None and output_type not in {"boolean", "number", "integer", "string", "array", "object"}:
-        raise HTTPException(422, "output_type 无效")
-    if status is not None and status not in {"draft", "published", "deprecated"}:
-        raise HTTPException(422, "status 无效")
-    nodes = BUILTIN_NODE_REGISTRY.list_definitions(category)
-    if q:
-        needle = q.casefold()
-        nodes = tuple(n for n in nodes if needle in n.node_id.casefold()
-                      or needle in n.title.casefold() or needle in n.description.casefold()
-                      or any(needle in tag.casefold() for tag in n.tags))
-    if timeframe:
-        nodes = tuple(n for n in nodes if timeframe in n.required_timeframes)
-    if output_type:
-        nodes = tuple(n for n in nodes if n.output_type == output_type)
-    if status:
-        nodes = tuple(n for n in nodes if n.status == status)
-    return {"ok": True, "nodes": [
-        {"node_id": n.node_id, "version": n.version, "title": n.title, "category": n.category,
-         "description": n.description, "formula": n.formula, "tags": list(n.tags),
-         "examples": list(n.examples), "status": n.status, "test_status": n.test_status,
-         "parameter_schema": n.parameter_schema, "output_type": n.output_type,
-         "required_timeframes": list(n.required_timeframes), "required_features": list(n.required_features),
-         "feature_input_types": dict(n.feature_input_types), "input_units": dict(n.input_units),
-         "output_unit": n.output_unit, "output_minimum": n.output_minimum,
-         "output_maximum": n.output_maximum, "missing_policy": n.missing_policy,
-         "quality_requirements": list(n.quality_requirements), "pure": n.pure,
-         "warmup_bars": n.warmup_bars}
-        for n in nodes]}
+    try:
+        return strategy_catalog_service().list_nodes(
+            category=category, q=q, timeframe=timeframe,
+            output_type=output_type, status=status,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @bp.get("/features")
-def list_features()->dict[str,Any]:
-    return {"ok":True,"features":[{"key":key,"value_type":value.kind} for key,value in sorted(DEFAULT_FEATURE_TYPES.items())]}
+def list_features() -> dict[str, Any]:
+    return strategy_catalog_service().list_features()
+
 
 @bp.get("/operators")
 def list_operators()->dict[str,Any]: return {"ok":True,"operators":list(_OPERATORS)}
 @bp.post("/expressions/validate")
-def validate_expression(payload:dict[str,Any]=Body(...))->dict[str,Any]:
-    expression=payload.get("expression")
-    if not isinstance(expression,Mapping): raise HTTPException(422,"expression 必须是对象")
-    return {"ok":True,"validation":_validate(expression)}
-@bp.post("/assets",status_code=201)
-def create_strategy_asset(payload:dict[str,Any]=Body(...))->dict[str,Any]:
-    expression=payload.get("expression")
-    if not isinstance(expression,Mapping): raise HTTPException(422,"expression 必须是对象")
-    validation=_validate(expression)
-    if not validation["valid"]: raise HTTPException(422,detail={"code":"EXPRESSION_INVALID","validation":validation})
-    metadata=payload.get("metadata") or {}
-    if not isinstance(metadata,Mapping):
-      raise HTTPException(422,"metadata 必须是对象")
-    if not isinstance(payload.get("name"),str) or not isinstance(payload.get("strategy_type"),str):
-      raise HTTPException(422,"name 和 strategy_type 必须是字符串")
+def validate_expression(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    expression = payload.get("expression")
+    if not isinstance(expression, Mapping):
+        raise HTTPException(422, "expression 必须是对象")
+    return {"ok": True, "validation": _validate(expression)}
+
+
+@bp.post("/assets", status_code=201)
+def create_strategy_asset(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     try:
-      repo=_repository()
-      version=repo.create_asset(name=payload["name"],strategy_type=payload["strategy_type"],
-        description=str(payload.get("description","")),expression=expression,validation=validation,
-        metadata=metadata)
-      return {"ok":True,"asset":repo.get_asset(version["asset_id"]),"version":version}
-    except ValueError as exc: raise HTTPException(422,str(exc)) from exc
-@bp.post("/assets/{asset_id}/versions",status_code=201)
-def create_strategy_version(asset_id:str,payload:dict[str,Any]=Body(...))->dict[str,Any]:
-    expression=payload.get("expression")
-    if not isinstance(expression,Mapping): raise HTTPException(422,"expression 必须是对象")
-    validation=_validate(expression)
-    if not validation["valid"]: raise HTTPException(422,detail={"code":"EXPRESSION_INVALID","validation":validation})
-    metadata=payload.get("metadata") or {}
-    if not isinstance(metadata,Mapping):
-        raise HTTPException(422,"metadata 必须是对象")
-    try: return {"ok":True,"version":_repository().create_version(asset_id,expression=expression,
-        validation=validation,metadata=metadata)}
-    except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
-    except StrategyConflictError as exc: raise HTTPException(409,str(exc)) from exc
+        return strategy_catalog_service().create_asset(payload)
+    except StrategyExpressionValidationError as exc:
+        raise HTTPException(422, detail={
+            "code": "EXPRESSION_INVALID", "validation": exc.validation,
+        }) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@bp.post("/assets/{asset_id}/versions", status_code=201)
+def create_strategy_version(asset_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return strategy_catalog_service().create_version(asset_id, payload)
+    except StrategyExpressionValidationError as exc:
+        raise HTTPException(422, detail={
+            "code": "EXPRESSION_INVALID", "validation": exc.validation,
+        }) from exc
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except StrategyConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @bp.get("/assets")
-def list_strategy_assets(strategy_type: Annotated[str | None, Query()] = None, limit: Annotated[int, Query(ge=1, le=500)] = 100, offset: Annotated[int, Query(ge=0)] = 0) -> dict[str, Any]:
-    if strategy_type is not None and strategy_type not in {"selection","buy","sell","risk"}:
-        raise HTTPException(422,"strategy_type 必须是 selection/buy/sell/risk")
-    return {"ok":True,"assets":_repository().list_assets(strategy_type=strategy_type,limit=limit,offset=offset)}
+def list_strategy_assets(
+    strategy_type: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict[str, Any]:
+    try:
+        return strategy_catalog_service().list_assets(
+            strategy_type=strategy_type, limit=limit, offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
 
 @bp.get("/assets/{asset_id}")
-def get_strategy_asset(asset_id:str)->dict[str,Any]:
-    try: return {"ok":True,"asset":_repository().get_asset(asset_id)}
-    except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
+def get_strategy_asset(asset_id: str) -> dict[str, Any]:
+    try:
+        return strategy_catalog_service().get_asset(asset_id)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @bp.get("/assets/{asset_id}/versions")
-def list_strategy_versions(asset_id:str)->dict[str,Any]:
-    try: return {"ok":True,"versions":_repository().list_versions(asset_id)}
-    except StrategyNotFoundError as exc: raise HTTPException(404,str(exc)) from exc
+def list_strategy_versions(asset_id: str) -> dict[str, Any]:
+    try:
+        return strategy_catalog_service().list_versions(asset_id)
+    except StrategyNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+
+
 def _dependency_difference(before: list[Any], after: list[Any]) -> list[Any]:
     before_map = {json.dumps(item, sort_keys=True, ensure_ascii=False): item for item in before}
     after_map = {json.dumps(item, sort_keys=True, ensure_ascii=False): item for item in after}
