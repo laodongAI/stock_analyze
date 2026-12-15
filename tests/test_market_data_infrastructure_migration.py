@@ -479,3 +479,44 @@ def test_strategy_set_rules_are_owned_by_strategy_domain():
             imported_roots.add(node.module.split(".")[0])
     assert "stock_analysis" not in imported_roots
     assert "infrastructure" not in imported_roots
+
+
+
+def test_strategy_set_engine_and_review_are_application_services():
+    from stock_analysis import strategy_set_engine as legacy_engine
+    from stock_analysis import strategy_set_review as legacy_review
+    from application.services import legacy_strategy_set_engine, legacy_strategy_set_review
+
+    assert legacy_engine is legacy_strategy_set_engine
+    assert legacy_review is legacy_strategy_set_review
+    assert legacy_engine.Session is legacy_strategy_set_engine.Session
+    assert legacy_review.build_review is legacy_strategy_set_review.build_review
+
+
+def test_paper_execution_rules_are_strategy_domain_owned():
+    from stock_analysis import paper_execution as compatibility
+    from domains.strategy import paper_execution as canonical
+
+    assert compatibility is canonical
+    assert compatibility.calculate_bar_fill is canonical.calculate_bar_fill
+
+
+def test_strategy_set_application_services_do_not_import_persistence_adapters():
+    import ast
+
+    paths = [
+        PROJECT_ROOT / "backend" / "application" / "services"
+        / "legacy_strategy_set_engine.py",
+        PROJECT_ROOT / "backend" / "application" / "services"
+        / "legacy_strategy_set_review.py",
+    ]
+    for path in paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module)
+        assert not any(name.startswith("infrastructure.persistence") for name in imported)
+        assert "stock_analysis.strategy_set_store" not in imported
