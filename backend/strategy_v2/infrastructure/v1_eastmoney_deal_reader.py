@@ -1,6 +1,8 @@
 """Read-only bridge from V1 EastMoney OCR deal table into V2 evidence candidates."""
 from __future__ import annotations
 
+from backend.strategy_v2.application.errors import V1EastMoneyDealReadError
+
 from infrastructure.persistence.sqlite import connect_sqlite
 
 import json
@@ -8,10 +10,6 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 from typing import Any
-
-
-class V1EastMoneyDealReadError(ValueError):
-    """The V1 OCR deal table cannot be safely read."""
 
 
 class V1EastMoneyDealReader:
