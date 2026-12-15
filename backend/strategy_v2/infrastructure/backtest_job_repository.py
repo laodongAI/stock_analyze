@@ -6,6 +6,8 @@ and protected by expiring leases so a crashed worker cannot hold a job forever.
 """
 from __future__ import annotations
 
+from backend.strategy_v2.application.errors import BacktestJobError, BacktestJobConflict
+
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -21,14 +23,6 @@ from infrastructure.persistence.sqlite import (
     execute_schema_transaction,
     strategy_v2_database_path,
 )
-
-
-class BacktestJobError(RuntimeError):
-    pass
-
-
-class BacktestJobConflict(BacktestJobError):
-    pass
 
 
 class BacktestJobRepository:
