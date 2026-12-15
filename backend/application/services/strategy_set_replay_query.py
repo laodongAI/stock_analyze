@@ -14,9 +14,19 @@ class StrategySetReplayQueryService:
     def __init__(
         self, market_bars: StrategySetReplayMarketBars,
         list_run_fills: Callable[..., list[dict[str, Any]]],
+        bond_profiles: Any = None,
     ) -> None:
         self._market_bars = market_bars
         self._list_run_fills = list_run_fills
+        self._bond_profiles = bond_profiles
+
+    def minute_bars(self, asset: str, code: str, period: str) -> pd.DataFrame:
+        return self._market_bars.load_minute(asset, code, period)
+
+    def bond_profile(self, code: str) -> dict[str, Any] | None:
+        if self._bond_profiles is None:
+            raise RuntimeError("V1 bond-profile repository is not configured")
+        return self._bond_profiles.get_current_bond_profile(code)
 
     def bond_five_minute_bars(self, code: str) -> pd.DataFrame:
         """Preserve the historical 5/5m fallback while reading via the V1 port."""
