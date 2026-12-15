@@ -97,7 +97,7 @@ class StrategyLabBacktestService:
 
     def history(self, limit: int = 20) -> dict[str, Any]:
         try:
-            bounded_limit = max(1, min(int(limit), 200))
+            bounded_limit = int(limit)
         except (TypeError, ValueError) as exc:
             raise StrategyLabRequestError("历史记录数量必须是有效整数") from exc
         return {"runs": self._registry.list_opt_runs(bounded_limit)}
