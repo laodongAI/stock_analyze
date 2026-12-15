@@ -107,6 +107,19 @@ def backtest_timeline_query_service() -> Any:
 
 
 
+def external_broker_run_reconciliation_service() -> Any:
+    from backend.strategy_v2.application.external_reconciliation import ExternalBrokerRunReconciliationService
+    from backend.strategy_v2.application.trade_reconstructor import rebuild_round_trips
+
+    return ExternalBrokerRunReconciliationService(
+        run_repository=backtest_run_repository(),
+        evidence_repository=external_broker_evidence_repository(),
+        paper_account_repository=paper_account_repository(),
+        rebuild_round_trips=rebuild_round_trips,
+    )
+
+
+
 def strategy_suite_service() -> Any:
     from backend.strategy_v2.application.suite_service import StrategySuiteService
     return StrategySuiteService(
@@ -190,7 +203,7 @@ __all__ = [
     "backtest_run_repository", "paper_account_repository", "review_report_repository",
     "review_parity_repository", "monitor_pool_repository",
     "external_broker_evidence_repository", "v1_eastmoney_deal_reader",
-    "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "strategy_suite_service", "risk_review_service",
+    "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "strategy_suite_service", "external_broker_run_reconciliation_service", "risk_review_service",
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
     "review_parity_service",
