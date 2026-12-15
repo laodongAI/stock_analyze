@@ -5,6 +5,8 @@ import pytest
 
 from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
 from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
+from application.services.manual_paper_matching import ManualPaperMatchingService
+from stock_analysis.config import BOND_COST
 from stock_analysis import store
 
 
@@ -133,7 +135,14 @@ def test_manual_repository_matching_expires_orders_and_releases_frozen_cash(monk
         (now - timedelta(minutes=1)).isoformat(),
         "expired-buy", stop_price=99,
     )
-    result = repo.match_pending(period="1")
+    service = ManualPaperMatchingService(
+        ledger_repository=repo,
+        market_bar_reader=lambda code, period: None,
+        volume_validator=lambda metadata, period: {"trusted": True},
+        cost_model=BOND_COST,
+        clock=lambda: now,
+    )
+    result = service.match_pending(period="1")
     assert result["expired"] == [order["order_id"]]
     state = conn.execute(
         "SELECT status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
