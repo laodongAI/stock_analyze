@@ -22,7 +22,7 @@ class FakeLedger:
 
     def list_active_manual_stops(self):
         self.events.append("stops")
-        return self.stops
+        return [stop for stop in self.stops if stop["status"] in ("active", "triggered")]
 
     def advance_manual_stop_cursor(self, stop_id, bar_at):
         self.events.append(("cursor", stop_id, bar_at))
@@ -48,6 +48,10 @@ class FakeLedger:
 
     def apply_manual_stop_fill(self, **kwargs):
         self.events.append(("stop_fill", kwargs["stop_id"], kwargs["bar_at"]))
+        for stop in self.stops:
+            if stop["stop_id"] == kwargs["stop_id"]:
+                stop["status"] = "filled"
+                stop["last_checked_at"] = kwargs["bar_at"]
         return {"filled": True, "status": "filled", "quantity": 10, **kwargs}
 
     def expire_order(self, order_id):
@@ -100,14 +104,21 @@ def test_matching_excludes_signal_bar_and_delegates_precomputed_fill():
 
 def test_stop_trigger_precedes_order_scan_and_invalid_volume_does_not_undo_trigger():
     at = "2026-12-15T09:31:00+08:00"
+    later = "2026-12-15T09:32:00+08:00"
     ledger = FakeLedger(stops=[{
         "stop_id": "s1", "parent_order_id": "o1", "account_id": "a1",
         "code": "123001", "stop_price": 98.0, "requested_quantity": 10,
         "filled_quantity": 0, "status": "active", "last_checked_at": None,
     }])
+    first_bar = _bar(at, low=97)
+    first_bar["volume_source"] = "untrusted"
+    second_bar = _bar(later, low=99)
     service = ManualPaperMatchingService(
-        ledger, lambda code, period: pd.DataFrame([_bar(at, low=97)]),
-        lambda metadata, period: {"trusted": False, "reason": "volume not trusted"},
+        ledger, lambda code, period: pd.DataFrame([first_bar, second_bar]),
+        lambda metadata, period: {
+            "trusted": metadata["volume_source"] != "untrusted",
+            "reason": "volume not trusted",
+        },
         _cost(),
         clock=lambda: datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc),
     )
@@ -115,7 +126,8 @@ def test_stop_trigger_precedes_order_scan_and_invalid_volume_does_not_undo_trigg
     result = service.match_pending(period="1")
 
     assert result["stop_loss"]["triggered_count"] == 1
-    assert result["stop_loss"]["filled_count"] == 0
+    assert result["stop_loss"]["filled_count"] == 1
     assert result["stop_loss"]["warnings"][0]["reason"] == "volume not trusted"
     assert any(isinstance(event, tuple) and event[0] == "trigger" for event in ledger.events)
     assert ("cursor", "s1", at) in ledger.events
+    assert ("stop_fill", "s1", later) in ledger.events
