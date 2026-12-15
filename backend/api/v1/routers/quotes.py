@@ -31,13 +31,10 @@ from stock_analysis import macro, opening, selfopt, t0, terms
 from stock_analysis.bond_risk import analyze_bond_risk
 # 注：fetch_bond_kline/fetch_stock_spot 由使用它们的函数内部延迟导入
 # （quad/quad_tail/bond_detail 三处），模块级不重复引入，避免 F401/F811
-from stock_analysis.bonds import (bond_stock_mapping, diagnose_eastmoney_list_sources, diagnose_eastmoney_ulist_fields, fetch_bond_spot,
-                                  fetch_comparison, fetch_index_kline,
-                                  fetch_indices_spot, velocity_pct)
-from stock_analysis.data import fetch_stock_kline
-from stock_analysis.indicators import kdj, macd
+from stock_analysis.bonds import (diagnose_eastmoney_list_sources, diagnose_eastmoney_ulist_fields, fetch_bond_spot,
+                                  fetch_comparison, fetch_indices_spot, velocity_pct)
+from stock_analysis.indicators import macd
 from stock_analysis.log import get_logger
-from stock_analysis.signals import build_signals
 
 log = get_logger("api.quotes")
 
