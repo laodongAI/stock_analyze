@@ -18,6 +18,100 @@ class ReviewParityUnavailable(ValueError):
     pass
 
 
+def _external_broker_review_lineage(
+    reconstruction: Mapping[str, Any],
+    *,
+    run_id: str,
+    snapshot_id: str,
+    closed_trades: Sequence[Mapping[str, Any]],
+    open_lots: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    evidence = reconstruction.get("external_broker_evidence")
+    if evidence is None:
+        return None
+    if not isinstance(evidence, Mapping):
+        raise ReviewParityUnavailable("外部券商成交证据摘要结构无效")
+    source = evidence.get("source")
+    account_id = evidence.get("external_account_id")
+    strategy_version = evidence.get("strategy_version")
+    fill_count = evidence.get("fill_count")
+    mapped_order_count = evidence.get("mapped_v2_order_count")
+    order_ids = evidence.get("v2_order_ids")
+    if (
+        not isinstance(source, str) or not source.strip()
+        or not isinstance(account_id, str) or not account_id.strip()
+        or not isinstance(strategy_version, str) or not strategy_version.strip()
+        or not isinstance(fill_count, int) or isinstance(fill_count, bool) or fill_count < 1
+        or not isinstance(mapped_order_count, int) or isinstance(mapped_order_count, bool)
+        or mapped_order_count < 1
+        or not isinstance(order_ids, list) or len(order_ids) != mapped_order_count
+        or len(set(order_ids)) != len(order_ids)
+        or evidence.get("paper_ledger_mutated") is not False
+    ):
+        raise ReviewParityUnavailable("外部券商成交证据缺少账户、版本、订单或账本隔离证明")
+    order_set = set(order_ids)
+    fill_ids: set[str] = set()
+    lineage = []
+    for kind, lots in (("closed", closed_trades), ("open", open_lots)):
+        for lot in lots:
+            entry_fill_id = lot.get("entry_fill_id")
+            entry_order_id = lot.get("entry_v2_order_id")
+            entry_external_order = lot.get("entry_external_order_id")
+            entry_account = lot.get("entry_v2_account_id")
+            if not all(isinstance(value, str) and value.strip() for value in (
+                entry_fill_id, entry_order_id, entry_external_order, entry_account,
+            )):
+                raise ReviewParityUnavailable("FIFO 入场批次丢失外部成交/V2 委托 ID 关联")
+            if entry_order_id not in order_set or lot.get("entry_strategy_version") != strategy_version:
+                raise ReviewParityUnavailable("FIFO 入场批次与外部券商/V2 策略版本映射不一致")
+            fill_ids.add(entry_fill_id)
+            item = {
+                "lot_kind": kind, "symbol": lot.get("code"),
+                "quantity": lot.get("quantity") if kind == "closed" else lot.get("remaining_quantity"),
+                "entry_fill_id": entry_fill_id,
+                "entry_external_order_id": entry_external_order,
+                "entry_external_deal_id": lot.get("entry_external_deal_id"),
+                "entry_v2_order_id": entry_order_id,
+                "entry_v2_account_id": entry_account,
+                "strategy_version": strategy_version,
+            }
+            if kind == "closed":
+                exit_fill_id = lot.get("exit_fill_id")
+                exit_order_id = lot.get("exit_v2_order_id")
+                exit_external_order = lot.get("exit_external_order_id")
+                exit_account = lot.get("exit_v2_account_id")
+                if not all(isinstance(value, str) and value.strip() for value in (
+                    exit_fill_id, exit_order_id, exit_external_order, exit_account,
+                )):
+                    raise ReviewParityUnavailable("FIFO 出场批次丢失外部成交/V2 委托 ID 关联")
+                if exit_order_id not in order_set or lot.get("exit_strategy_version") != strategy_version:
+                    raise ReviewParityUnavailable("FIFO 出场批次与外部券商/V2 策略版本映射不一致")
+                fill_ids.add(exit_fill_id)
+                item.update({
+                    "exit_fill_id": exit_fill_id,
+                    "exit_external_order_id": exit_external_order,
+                    "exit_external_deal_id": lot.get("exit_external_deal_id"),
+                    "exit_v2_order_id": exit_order_id,
+                    "exit_v2_account_id": exit_account,
+                })
+            lineage.append(item)
+    if len(fill_ids) != fill_count:
+        raise ReviewParityUnavailable(
+            f"外部券商成交到 FIFO 的 fill_id 链路不完整：expected={fill_count}, actual={len(fill_ids)}"
+        )
+    return {
+        "source": source,
+        "external_account_id": account_id,
+        "strategy_version": strategy_version,
+        "external_fill_count": fill_count,
+        "mapped_v2_order_count": mapped_order_count,
+        "v2_order_ids": sorted(order_set),
+        "fifo_unique_fill_count": len(fill_ids),
+        "paper_ledger_mutated": False,
+        "lots": lineage,
+    }
+
+
 def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     from stock_analysis.strategy_set_engine import CodeData
 
@@ -194,6 +288,10 @@ class ReviewParityService:
             or (not market_complete and market_count != 0)
         ):
             raise ReviewParityUnavailable("V2 原生交易回合 MFE/MAE 行情覆盖与逐 Bar 证据不一致")
+        external_lineage = _external_broker_review_lineage(
+            v2_trade_reconstruction, run_id=str(run_id), snapshot_id=str(snapshot_id),
+            closed_trades=v2_closed_trades, open_lots=v2_open_lots,
+        )
         try:
             v2_reconstruction_hash = content_hash(dict(v2_trade_reconstruction))
         except (TypeError, ValueError):
@@ -270,6 +368,9 @@ class ReviewParityService:
             "market_bars_complete": market_complete,
             "market_bar_count": market_count,
         }
+        if external_lineage is not None:
+            report["execution"]["external_broker_fifo_review_lineage"] = external_lineage
+
         bindings = [
             record.get("payload", {}).get("strategy_bindings")
             for record in evidence_records
