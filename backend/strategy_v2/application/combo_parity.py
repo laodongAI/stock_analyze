@@ -92,6 +92,8 @@ def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
     snapshot_id = str(snapshot.get("snapshot_id") or case.get("snapshot_id") or "")
     if not snapshot_id:
         raise ValueError("combo binding parity requires snapshot_id")
+    if snapshot.get("snapshot_type") is not None and snapshot.get("snapshot_type") != "approved":
+        raise ValueError("combo execution parity requires an approved frozen suite snapshot")
     bindings = snapshot.get("bindings")
     if not isinstance(bindings, Mapping) or set(bindings) != set(REQUIRED_BINDINGS):
         raise ValueError("V2 frozen snapshot must contain exactly selection/buy/sell/risk bindings")
