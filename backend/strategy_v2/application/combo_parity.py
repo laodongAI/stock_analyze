@@ -129,14 +129,37 @@ def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{kind} immutable version is missing native_contract")
         expected_contract = build_contract(preset, kind, source_version=source_version)
         expected_contract["source"]["source_digest"] = source_digest
-        if content_hash(dict(contract)) != content_hash(expected_contract):
+        actual_contract = json.loads(json.dumps(dict(contract), ensure_ascii=False))
+        expected_comparison = json.loads(json.dumps(expected_contract, ensure_ascii=False))
+        for normalized in (actual_contract, expected_comparison):
+            normalized["parity"] = {"status": "normalized"}
+            normalized["execution_gate"] = {"status": "normalized"}
+            for mapping in normalized.get("rule_mappings", []):
+                mapping["status"] = "normalized"
+        if content_hash(actual_contract) != content_hash(expected_comparison):
             raise ValueError(f"{kind} native contract differs from the exact V1 source definition")
+        parity = contract.get("parity", {})
+        gate = contract.get("execution_gate", {})
+        proven = (
+            isinstance(parity, Mapping)
+            and parity.get("status") == "proven"
+            and parity.get("exact") == len(contract.get("rule_mappings", []))
+            and parity.get("different") == 0
+            and parity.get("unsupported") == 0
+            and all(item.get("status") == "exact" for item in contract.get("rule_mappings", []))
+            and isinstance(gate, Mapping) and gate.get("status") == "approved"
+            and metadata.get("native_evaluator_ready") is True
+        )
+        if parity.get("status") == "proven" and not proven:
+            raise ValueError(f"{kind} claims proven parity without a complete approved execution gate")
         checks.append({
             "kind": kind, **expected,
             "source_strategy_id": preset.strategy_id,
             "source_version": source_version,
             "source_digest": source_digest,
             "contract_hash": content_hash(dict(contract)),
+            "parity_status": parity.get("status"),
+            "execution_ready": proven,
         })
     return {
         "status": "parity",
@@ -149,6 +172,7 @@ def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
         "source_version": source_version,
         "source_digest": source_digest,
         "binding_count": len(checks),
+        "execution_ready": all(item["execution_ready"] for item in checks),
         "bindings": checks,
     }
 
@@ -175,7 +199,9 @@ def run_combo_execution_parity(case: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{name} parity case must use the same market_snapshot_id")
         results[name] = runner(component_case)
     statuses = {item.get("status") for item in results.values()}
-    overall = "parity" if statuses == {"parity"} and binding["status"] == "parity" else (
+    overall = (
+        "parity" if statuses == {"parity"} and binding["status"] == "parity"
+        and binding["execution_ready"] else
         "execution_error" if "execution_error" in statuses else
         "diverged" if "diverged" in statuses else "not_proven"
     )
