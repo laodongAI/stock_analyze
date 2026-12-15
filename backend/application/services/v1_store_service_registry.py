@@ -26,6 +26,33 @@ class V1StoreServiceRegistry:
         self._unit_of_work_factory = unit_of_work_factory
         self._dynamic_backtest_pools = None
         self._dynamic_backtest_pools_path: str | None = None
+        self._repository_instances: dict[str, Any] = {}
+        self._repository_paths: dict[str, str] = {}
+
+    def repository(
+        self, key: str, factory: Callable[[], Any], *, path_scoped: bool = False,
+    ) -> Any:
+        """Cache repository adapters here, not in the legacy store facade.
+
+        Most repositories receive a connection factory that reads the active
+        DB_PATH on every operation. Repositories whose constructor captures a
+        concrete path (e.g. store status) opt into path-scoped recreation.
+        """
+        if not key or not isinstance(key, str):
+            raise ValueError("repository cache key must be a non-empty string")
+        current_path = self._database_path() if path_scoped else None
+        existing = self._repository_instances.get(key)
+        if existing is not None and (
+            not path_scoped or self._repository_paths.get(key) == current_path
+        ):
+            return existing
+        instance = factory()
+        self._repository_instances[key] = instance
+        if path_scoped and current_path is not None:
+            self._repository_paths[key] = current_path
+        else:
+            self._repository_paths.pop(key, None)
+        return instance
 
     def dynamic_backtest_pools(self):
         """Return the lazy dynamic-pool service using the current DB path."""
