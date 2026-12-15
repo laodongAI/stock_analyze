@@ -668,7 +668,7 @@ def bond_sr(code: str = "", period: str = "15"):
         return {"code": code, "period": period,
                 "ohlc": df[["open", "close", "low", "high"]].values.tolist()}
 
-    ttl_seconds = 10 if store.is_trading_time() else 600
+    ttl_seconds = 10 if get_quote_response_cache_service().is_trading_time() else 600
     return get_quote_response_cache_service().get_or_build(f"bond_sr_ohlc_{code}_{period}", ttl_seconds, _load)
 
 
@@ -902,7 +902,7 @@ def bond_detail(code: str, period: str = "15"):
             "marks": marks, "stock_line": stock_line,
             "market": index_states(period),
             "data_range": [times[0], times[-1]], "bars": len(df),
-            "stale_seconds": store.ttl_age(ttl_key)}
+            "stale_seconds": get_quote_response_cache_service().age(ttl_key)}
 
 
 @bp.get("/api/opening")
@@ -998,7 +998,7 @@ def macro_select(body: dict = Body(default={})):
         now = datetime.now()
         phase = "post_close" if now.hour * 100 + now.minute >= 1500 else "intraday"
         try:
-            source_age = store.snapshot_age("bond_comparison")
+            source_age = get_quote_response_cache_service().snapshot_age("bond_comparison")
             if source_age is None or source_age > 36 * 3600:
                 out["history_snapshot"] = {
                     "persisted": False,
