@@ -148,6 +148,7 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
         "paper_strategy_presets": [
             {"strategy_id": "alias", "version": 1, "source_digest": "c"},
             {"strategy_id": "bad-digest", "version": 1, "source_digest": "d"},
+            {"strategy_id": "excluded", "version": 1, "source_digest": "e"},
         ],
     }
     manifest = [
@@ -157,6 +158,8 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
          "source_version": 1, "source_digest": "c", "status": "deduplicated_alias"},
         {"source_family": "paper_strategy_presets", "source_id": "bad-digest",
          "source_version": 1, "source_digest": "old-digest", "status": "imported_blocked"},
+        {"source_family": "paper_strategy_presets", "source_id": "excluded",
+         "source_version": 1, "source_digest": "e", "status": "excluded_invalid_source"},
     ]
 
     report = _source_manifest_reconciliation(families, manifest)
@@ -172,5 +175,6 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
         ],
     }
     assert report["paper_strategy_presets"]["alias_count"] == 1
+    assert report["paper_strategy_presets"]["excluded_count"] == 1
     assert report["paper_strategy_presets"]["digest_mismatch_count"] == 1
     assert report["paper_strategy_presets"]["missing_count"] == 0
