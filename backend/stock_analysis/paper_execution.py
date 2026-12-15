@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import store
+from domains.market.volume_provenance import validate_minute_volume_metadata
 
 EXCHANGE_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -83,7 +83,7 @@ def calculate_bar_fill(bar: Any, remaining_quantity: int, *,
         "volume_mode": bar.get("volume_mode"),
         "volume_period": bar.get("volume_period"),
     }
-    volume_check = store.validate_minute_volume_metadata(metadata, expected_period)
+    volume_check = validate_minute_volume_metadata(metadata, expected_period)
     if not volume_check["trusted"]:
         return {"eligible": False, "reason": "成交量口径不可信：" + str(volume_check["reason"])}
     try:
