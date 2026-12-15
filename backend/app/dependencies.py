@@ -870,6 +870,7 @@ def get_bond_detail_query_service():
         logger=get_logger("application.bond_detail_query"),
     )
 
+@lru_cache(maxsize=3)
 def get_market_kline_history_service(asset: str):
     """Compose the shared cursor-based K-line history service for one asset."""
     from application.services.stock_kline_history import MarketKlineHistoryService
