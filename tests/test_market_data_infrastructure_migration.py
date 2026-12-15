@@ -371,3 +371,16 @@ def test_market_data_service_registry_is_composed_outside_legacy_data_module():
 
     assert callable(dependencies.create_market_data_services)
     assert hasattr(MarketDataServiceRegistry, "__slots__")
+
+
+def test_legacy_store_facade_does_not_import_concrete_repository_classes():
+    import ast
+
+    source_path = PROJECT_ROOT / "backend" / "stock_analysis" / "store.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    repository_imports = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.startswith("infrastructure.persistence.repositories."):
+                repository_imports.append(node.module)
+    assert repository_imports == []
