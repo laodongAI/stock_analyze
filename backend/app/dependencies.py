@@ -323,6 +323,7 @@ def create_bond_domain_service(service_name: str, **dependencies: Any) -> Any:
         "index_daily_history": ("application.services.index_daily_history", "IndexDailyHistoryService"),
         "market_kline_history": ("application.services.stock_kline_history", "MarketKlineHistoryService"),
         "sector_market_data": ("application.services.sector_market_data", "SectorMarketDataService"),
+        "bond_realtime_quotes": ("application.services.bond_realtime_quotes", "BondRealtimeQuoteService"),
     }
     try:
         module_name, class_name = services[service_name]
