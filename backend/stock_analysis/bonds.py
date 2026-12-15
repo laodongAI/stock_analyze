@@ -35,12 +35,10 @@ from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
 from application.services.sector_market_data import SectorMarketDataService
 from infrastructure.market_data.http_client import http_get_json
-from infrastructure.market_data.cache.json_board_map import JsonBoardMapCache
 from infrastructure.market_data.cache.json_bond_stock_mapping import JsonBondStockMappingRepository
-from infrastructure.market_data.providers.eastmoney_board_map import EastMoneyBoardMapProvider
 from infrastructure.market_data.providers.akshare_bond_stock_mapping import AkShareBondStockMappingProvider
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
-from app.dependencies import create_bond_profile_sync_service, create_stock_industry_sync_service
+from app.dependencies import (\n    create_bond_profile_sync_service, create_stock_industry_sync_service,\n    create_board_map_provider,\n)
 from .store import is_trading_time, ttl as _ttl
 
 _sina = get_market_data_provider("sina")
@@ -488,8 +486,8 @@ _board_map_provider: EastMoneyBoardMapProvider | None = None
 def _get_board_map_provider() -> EastMoneyBoardMapProvider:
     global _board_map_provider
     if _board_map_provider is None:
-        _board_map_provider = EastMoneyBoardMapProvider(
-            cache=JsonBoardMapCache(CACHE_DIR),
+        _board_map_provider = create_board_map_provider(
+            cache_dir=CACHE_DIR,
             fetch_json=em_get_json,
             hosts=EM_LIST_HOSTS,
             ut_list=UT_LIST,
