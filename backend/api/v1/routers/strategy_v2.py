@@ -6,6 +6,15 @@ import os
 from datetime import datetime
 from typing import Annotated, Any, Mapping
 from fastapi import APIRouter, Body, HTTPException, Query
+from app.strategy_v2_composition import (
+    strategy_repository, suite_repository, backtest_report_repository,
+    backtest_job_repository, backtest_run_repository, paper_account_repository,
+    review_report_repository, review_parity_repository, monitor_pool_repository,
+    external_broker_evidence_repository, v1_eastmoney_deal_reader,
+    v1_backtest_preflight, backtest_run_service, risk_review_service,
+    native_review_calculation_service, native_review_context_builder,
+    review_parity_service,
+)
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES, ExpressionTypeChecker
 from backend.strategy_v2.infrastructure.strategy_repository import (
@@ -75,9 +84,9 @@ _OPERATORS=(
  {"value":"BETWEEN","label":"区间 BETWEEN","min_args":3,"max_args":3,"group":"compare"},
 )
 def _repository() -> SQLiteStrategyRepository:
-    return SQLiteStrategyRepository(os.getenv("STRATEGY_V2_DB_PATH","data_cache/strategy_v2.db"))
+    return strategy_repository()
 def _suite_repository() -> SQLiteSuiteRepository:
-    return SQLiteSuiteRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+    return suite_repository()
 def _validate(expression: Mapping[str,Any]) -> dict[str,Any]:
     return ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression).as_dict()
 
@@ -372,7 +381,7 @@ def get_strategy_suite_version(suite_id: str, version: int) -> dict[str, Any]:
 @bp.post("/suites/{suite_id}/versions/{version}/risk-review")
 def review_strategy_suite(suite_id: str, version: int,
                           payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    report_repository = BacktestReportRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+    report_repository = backtest_report_repository()
     service = RiskReviewService(_suite_repository(), report_repository.get_report)
     try:
         report = service.review(suite_id, version,
@@ -422,11 +431,11 @@ def list_strategy_suite_events(suite_id: str) -> dict[str, Any]:
 
 
 def _backtest_runs() -> BacktestRunRepository:
-    return BacktestRunRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+    return backtest_run_repository()
 
 
 def _backtest_jobs() -> BacktestJobRepository:
-    return BacktestJobRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+    return backtest_job_repository()
 
 
 @bp.post("/backtests/jobs", status_code=202)
@@ -597,10 +606,7 @@ def start_strategy_backtest(payload: dict[str, Any] = Body(...)) -> dict[str, An
         return parsed
 
     try:
-        service = BacktestRunService(
-            strategy_database_path=os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"),
-            market_database_path=os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db"),
-        )
+        service = backtest_run_service()
         result = service.run(
             run_id=payload.get("run_id"),
             snapshot_id=str(payload["snapshot_id"]) if payload.get("snapshot_id") is not None else None,
@@ -844,9 +850,7 @@ def get_strategy_backtest_run_replay_kline(
         run = _backtest_runs().get_run(run_id)
         if run.get("status") not in {"completed", "blocked"} or not run.get("report_id"):
             raise HTTPException(409, "回测运行尚未完成或没有正式报告，不能回放")
-        report = BacktestReportRepository(
-            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-        ).get_report(run["report_id"])
+        report = backtest_report_repository().get_report(run["report_id"])
         if (
             report is None or report.get("run_id") != run_id
             or report.get("snapshot_id") != run.get("snapshot_id")
@@ -1169,7 +1173,7 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
             events.extend(_paper_accounts().list_account_events(
                 run["account_id"], run_id=run_id,
             ))
-        context = V2NativeReviewContextBuilder().build(
+        context = native_review_context_builder().build(
             evidence_records=evidence,
             trade_reconstruction=backtest.get("trade_reconstruction") or {},
             events=events,
@@ -1180,13 +1184,11 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
         report_id = "v2-review-" + hashlib.sha256(
             f"{run_id}:{context.evidence_manifest_hash}".encode("utf-8")
         ).hexdigest()[:24]
-        report = V2NativeReviewCalculationService().calculate(
+        report = native_review_calculation_service().calculate(
             context, report_id=report_id,
             generated_at=run.get("finished_at") or datetime.now(timezone.utc).isoformat(),
         )
-        saved = ReviewReportRepository(
-            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-        ).save_report(report)
+        saved = review_report_repository().save_report(report)
         return {"ok": True, "review": saved}
     except HTTPException:
         raise
@@ -1202,9 +1204,7 @@ def get_strategy_backtest_review(run_id: str) -> dict[str, Any]:
         run = _backtest_runs().get_run(run_id)
     except BacktestRunError as exc:
         raise HTTPException(404, str(exc)) from exc
-    review = ReviewReportRepository(
-        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-    ).get_latest_for_run(run_id)
+    review = review_report_repository().get_latest_for_run(run_id)
     if review is None:
         raise HTTPException(404, "该回测尚未生成 V2 复盘报告")
     if review.get("snapshot_id") != run.get("snapshot_id"):
@@ -1232,9 +1232,7 @@ def create_strategy_backtest_review_parity(
         evidence = _backtest_runs().list_decision_evidence(run_id)
         report_id = run.get("report_id")
         backtest_report = (
-            BacktestReportRepository(
-                os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-            ).get_report(report_id)
+            backtest_report_repository().get_report(report_id)
             if report_id else None
         )
         run_result = run.get("result") if isinstance(run.get("result"), Mapping) else {}
@@ -1247,14 +1245,12 @@ def create_strategy_backtest_review_parity(
         ):
             raise ReviewParityUnavailable("回测原始报告缺失或与当前 run/snapshot/report_hash 不一致")
         trade_reconstruction = backtest_report.get("trade_reconstruction")
-        result = ReviewParityService().run_for_backtest(
+        result = review_parity_service().run_for_backtest(
             run=run, evidence_records=evidence,
             v2_trade_reconstruction=trade_reconstruction,
             v1_strategy_id=str(payload.get("v1_strategy_id") or ""),
             v1_strategy_version=payload.get("v1_strategy_version"),
-            repository=ReviewParityRepository(
-                os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-            ),
+            repository=review_parity_repository(),
         )
         return {"ok": True, "parity": result}
     except BacktestRunError as exc:
@@ -1268,9 +1264,7 @@ def list_strategy_review_parity_reports(
     run_id: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
-    reports = ReviewParityRepository(
-        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-    ).list_reports(run_id=run_id, limit=limit)
+    reports = review_parity_repository().list_reports(run_id=run_id, limit=limit)
     return {"ok": True, "reports": reports}
 
 
@@ -1306,9 +1300,7 @@ def assess_strategy_review_parity(
 def list_strategy_monitor_pool_snapshots(
     pool_id: str, limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
-    snapshots = MonitorPoolRepository(
-        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-    ).list_snapshots(pool_id, limit)
+    snapshots = monitor_pool_repository().list_snapshots(pool_id, limit)
     return {"ok": True, "snapshots": snapshots}
 
 
@@ -1336,11 +1328,11 @@ def get_strategy_backtest_report(report_id: str) -> dict[str, Any]:
 
 
 def _paper_accounts() -> SQLitePaperAccountRepository:
-    return SQLitePaperAccountRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+    return paper_account_repository()
 
 
 def _external_broker_evidence() -> ExternalBrokerEvidenceRepository:
-    return ExternalBrokerEvidenceRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+    return external_broker_evidence_repository()
 
 
 @bp.post("/paper/external/order-mappings", status_code=201)
@@ -1480,9 +1472,7 @@ def sync_external_broker_deals_from_ocr(payload: dict[str, Any] = Body(...)) -> 
     if not external_account_id:
         raise HTTPException(422, "external_account_id 必填")
     try:
-        reader = V1EastMoneyDealReader(
-            os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db")
-        )
+        reader = v1_eastmoney_deal_reader()
         loaded = reader.load_deals(limit=payload.get("limit", 2000))
         mappings = _external_broker_evidence().list_order_mappings(
             source="eastmoney", external_account_id=external_account_id,
@@ -1693,9 +1683,7 @@ def preflight_v1_backtest_data(
 ) -> dict[str, Any]:
     """Read-only diagnostics; a green result is necessary but not sufficient to run a backtest."""
     try:
-        result = V1BacktestDataPreflight(
-            os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db")
-        ).inspect(code=code, timeframe=timeframe, start=start, end=end)
+        result = v1_backtest_preflight().inspect(code=code, timeframe=timeframe, start=start, end=end)
         # Do not expose server filesystem paths through the public API.
         result["database"] = "configured V1 market database"
         return {"ok": True, "preflight": result}
