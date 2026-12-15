@@ -25,7 +25,6 @@ class FusionPaperWorkerService:
         """扫描已完成分钟Bar；按上一已完成交易日市场状态与审批版本生成幂等委托。"""
         bonds = self._gateway.bonds
         fusion_live = self._gateway.fusion_live
-        store = self._gateway.store
         strategy_fusion = self._gateway.strategy_fusion
         paper_watchlist = self._gateway.paper_watchlist
         paper_methods = self._gateway.paper_methods
@@ -148,7 +147,7 @@ class FusionPaperWorkerService:
              max_total_exposure, max_daily_loss_ratio, max_trade_risk_ratio) in approvals:
             if approved_regime != current_regime:
                 continue
-            definition = store.get_fusion_strategy(strategy_id, int(version))
+            definition = self._gateway.get_fusion_strategy(strategy_id, int(version))
             if not definition:
                 stats["skipped"] += len(codes)
                 continue
@@ -472,7 +471,7 @@ class FusionPaperWorkerService:
                 stats["skipped"] += 1
                 continue
             try:
-                definition = store.get_fusion_strategy(strategy_id,int(version))
+                definition = self._gateway.get_fusion_strategy(strategy_id,int(version))
                 if not definition:
                     stats["skipped"] += 1
                     continue
