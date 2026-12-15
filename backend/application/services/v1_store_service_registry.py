@@ -63,6 +63,10 @@ class V1StoreServiceRegistry:
         self._repository_path_scoped[key] = path_scoped
         return instance
 
+    def backtest_history_repository(self):
+        """Return the V1 backtest-history repository through the application registry."""
+        return self.repository("backtest_history", "backtest_history")
+
     def bond_terms_repository(self):
         """Return the V1 bond-terms repository through the application registry."""
         return self.repository("bond_terms", "bond_terms")
