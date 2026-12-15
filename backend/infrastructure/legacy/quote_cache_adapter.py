@@ -20,6 +20,9 @@ class LegacyQuoteCacheAdapter:
     def get_or_build(self, key: str, ttl_seconds: float, builder: Callable[[], Any]) -> Any:
         return self._store.ttl(key, ttl_seconds, builder)
 
+    def snapshot_age(self, key: str) -> float | None:
+        return self._store.snapshot_age(key)
+
     def is_trading_time(self) -> bool:
         return bool(self._store.is_trading_time())
 
