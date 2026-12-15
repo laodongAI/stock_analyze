@@ -301,3 +301,39 @@ def test_multiprocess_fill_cancel_race_keeps_order_and_fill_ledger_consistent(mo
     assert fill_count in (0, 1)
     assert any(item[0] == "cancel" and item[1] == "ok" for item in outcomes)
     check.close()
+
+
+def test_v1_paper_ledger_recovers_partial_fill_and_lifecycle_after_connection_restart(monkeypatch, tmp_path):
+    db_path = str(tmp_path / "restart-recovery.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "validate_minute_volume_metadata",
+                        lambda metadata, period: {"trusted": True, "reason": ""})
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    order, signal, _ = _approved_order(
+        repo, strategy="restart-case", quantity=20,
+        signal=datetime.now(timezone.utc) - timedelta(minutes=2),
+    )
+    fill = repo.apply_paper_fill(
+        order["order_id"], (signal + timedelta(minutes=1)).isoformat(),
+        100, 10, fee=1, volume_metadata=_VOLUME, bar_volume=100,
+    )
+    assert fill["status"] == "pending"
+
+    current = getattr(store._local, "conn", None)
+    if current is not None:
+        current.close()
+    for attribute in ("conn", "database_path"):
+        if hasattr(store._local, attribute):
+            delattr(store._local, attribute)
+
+    recovered = FusionPaperLedgerRepository()
+    trace = recovered.get_paper_order_trace(order["order_id"])
+    assert trace["audit_complete"] is True
+    assert trace["order"]["filled_quantity"] == 10
+    assert trace["order"]["status"] == "pending"
+    assert trace["fills"][0]["fill_id"] == fill["fill_id"]
+    assert trace["position"]["quantity"] == 10
+    assert [event["event_type"] for event in trace["lifecycle_events"]] == [
+        "created", "partial_fill",
+    ]
