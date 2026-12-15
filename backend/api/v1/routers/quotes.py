@@ -20,6 +20,7 @@ from api.responses import err
 from app.worker_supervisor import engine
 from app.dependencies import (
     get_alert_history_query_service, get_v1_bond_terms_repository,
+    get_v1_bond_universe_query_service,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -167,7 +168,7 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
         return out
 
     if q:
-        uni = store.load_universe()
+        uni = get_v1_bond_universe_query_service().load()
         hit = uni[uni["code"].str.contains(q, na=False) | uni["name"].str.contains(q, na=False)]
         comp = store.ttl_get("bond_comparison")
         if comp is not None:
