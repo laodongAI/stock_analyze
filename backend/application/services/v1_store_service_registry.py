@@ -30,6 +30,7 @@ class V1StoreServiceRegistry:
         self._repository_paths: dict[str, str] = {}
         self._repository_path_scoped: dict[str, bool] = {}
         self._trading_calendar_loader = None
+        self._trading_calendar_loader_key = None
 
     def repository(
         self, key: str, factory: Callable[[], Any] | str, *, path_scoped: bool = False,
@@ -89,7 +90,8 @@ class V1StoreServiceRegistry:
 
     def trading_calendar_loader(self, *, provider: Any, build_holiday_dates: Callable):
         """Return the shared Application calendar loader."""
-        if self._trading_calendar_loader is None:
+        key = (id(provider), id(build_holiday_dates))
+        if self._trading_calendar_loader is None or self._trading_calendar_loader_key != key:
             from application.services.trading_calendar_loader import TradingCalendarLoader
 
             self._trading_calendar_loader = TradingCalendarLoader(
@@ -97,6 +99,7 @@ class V1StoreServiceRegistry:
                 build_holiday_dates=build_holiday_dates,
                 logger=self._logger,
             )
+            self._trading_calendar_loader_key = key
         return self._trading_calendar_loader
 
     def universe_sync(self, *, universe_repository: Any, mapping_repository: Any):
