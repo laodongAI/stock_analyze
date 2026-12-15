@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `05230ae4b989d0355be3717f15ad950809a5738d`
+> Inspected commit: `1757b72cb5cfbbb9382dbb45b10199f006e38031`
 > Status: P1 API/application relocation and P2 extraction are in progress. Root duplicate source trees have been retired to import shims; P2-1 runtime verification and P2-2 shared asset-history pagination are still open. Full pytest, frontend build, Windows startup and database-copy baselines remain unverified.
 
 ## 1. Executive findings
@@ -505,7 +505,7 @@ A shared harness now exists at `backend/strategy_v2/application/strategy_domain_
 
 | Domain | V1 oracle/source | V2 target | Current evidence |
 |---|---|---|---|
-| 选债 | `strategy_selection`, `strategy_fusion`, `strategy_set_rules.select_pool` | `native_selection_features`, `selection_scoring.rank_candidates` | Shared harness contract added; real same-input adapters not registered. |
+| 选债 | `strategy_selection`, `strategy_fusion`, `strategy_set_rules.select_pool` | `native_selection_features`, `selection_scoring.rank_candidates` | Same-input feature parity test added against `build_decision_frame`; runtime result pending. |
 | 买入 | `strategy_set_rules.rule_signals`, `paper_strategy_runtime`, `strategy_set_engine.Session` | `strategy_contracts`, shared decision/execution runtime | Real same-input comparison pending. |
 | 卖出 | `strategy_sell_policy`, `strategy_set_rules`, `strategy_set_engine.Session` | `strategy_contracts`, `execution_model` | Dedicated V2 sell-state parity still unproven. |
 | 风控 | `bond_risk`, `paper_execution.calculate_risk_limited_target_quantity`, V1 run lifecycle | `risk_policy.evaluate_risk_policy`, `RiskReviewService` | Real same-input comparison pending. |
@@ -514,3 +514,6 @@ A shared harness now exists at `backend/strategy_v2/application/strategy_domain_
 | 复盘 | `strategy_set_review`, V1 paper/replay parity | `review_calculators`, `ReviewParityRunner` | A dedicated review parity runner exists; representative same-data runs remain unexecuted. |
 
 The harness itself is infrastructure for parity tests, not evidence that the seven domains already match. The only domain with a dedicated V1/V2 runner is review; the other six still require explicit adapters and representative frozen datasets. Do not set any domain to parity until its runner produces a same-input report with no unexplained differences.
+
+
+Selection parity has progressed beyond a mapping-only inventory: `tests/strategy_v2/test_native_selection_features.py` now feeds the same frozen 5-minute bond history and point-in-time timestamp into the V1 decision-frame oracle and V2 native feature adapter through the shared harness. It compares `sel_amount5`, `sel_above_ratio` and `sel_hist_days`, and records the canonical input fingerprint. This is a focused feature-level comparison, not yet a full candidate-universe/top-10 ranking parity result.
