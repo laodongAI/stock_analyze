@@ -80,3 +80,16 @@ def test_score_neighbors_keys_and_formatting():
 def test_walk_forward_rejects_invalid_windows():
     with pytest.raises(ValueError):
         build_walk_forward_folds({"A": bars()}, n_splits=1)
+
+
+def test_full_parameter_grid_starts_with_defaults_and_keeps_all_candidates():
+    spec = Spec()
+    combos = iter_parameter_grid(spec, max_evals=10)
+
+    assert combos[0] == spec.defaults()
+    assert len(combos) == 6
+    assert {tuple(sorted(item.items())) for item in combos} == {
+        tuple(sorted({"window": window, "threshold": threshold}.items()))
+        for window in (3, 5, 7)
+        for threshold in (1, 2)
+    }
