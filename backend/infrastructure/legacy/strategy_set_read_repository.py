@@ -8,6 +8,30 @@ class LegacyStrategySetReadRepository:
     def __init__(self, store_module: Any) -> None:
         self._store = store_module
 
+    def list_recent_backtest_ids(self, limit: int = 30) -> list[str]:
+        from stock_analysis import store
+        with store.connect() as connection:
+            rows = connection.execute(
+                "SELECT run_id FROM rs_backtest ORDER BY created_at DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def get_backtest(self, run_id: str):
+        return self._store.get_backtest(run_id)
+
+    def paper_enabled_versions(self):
+        return self._store.paper_enabled_versions()
+
+    def list_positions(self, strategy_id: str, version: int, status: str | None = None):
+        return self._store.list_positions(strategy_id, version, status=status)
+
+    def list_orders(self, strategy_id: str, version: int, status: str | None = None):
+        return self._store.list_orders(strategy_id, version, status=status)
+
+    def trading_days_with_trades(self, source: str, strategy_id: str, version: int):
+        return self._store.trading_days_with_trades(source, strategy_id, version)
+
     def ensure_schema(self) -> None:
         self._store.ensure_schema()
 
