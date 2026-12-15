@@ -28,6 +28,7 @@ class V1StoreServiceRegistry:
         self._dynamic_backtest_pools_path: str | None = None
         self._repository_instances: dict[str, Any] = {}
         self._repository_paths: dict[str, str] = {}
+        self._repository_path_scoped: dict[str, bool] = {}
 
     def repository(
         self, key: str, factory: Callable[[], Any] | str, *, path_scoped: bool = False,
@@ -42,7 +43,7 @@ class V1StoreServiceRegistry:
             raise ValueError("repository cache key must be a non-empty string")
         current_path = self._database_path() if path_scoped else None
         existing = self._repository_instances.get(key)
-        if existing is not None and (
+        if existing is not None and self._repository_path_scoped.get(key) is path_scoped and (
             not path_scoped or self._repository_paths.get(key) == current_path
         ):
             return existing
@@ -53,6 +54,7 @@ class V1StoreServiceRegistry:
             self._repository_paths[key] = current_path
         else:
             self._repository_paths.pop(key, None)
+        self._repository_path_scoped[key] = path_scoped
         return instance
 
     def store_status(self, tick_retain_days: int):
