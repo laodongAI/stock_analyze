@@ -15,7 +15,7 @@ from api.responses import err
 from app.dependencies import (
     get_v1_backtest_history_service, get_v1_backtest_read_service,
     get_shared_strategy_regression_service, get_macd_exit_comparison_service,
-    get_backtest_universe_query_service,
+    get_backtest_universe_query_service, get_v1_fusion_strategy_catalog_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
@@ -1096,7 +1096,7 @@ def audit_strategy_combination_lifecycle(combination_id: str, version: int):
 @bp.get("/api/strategy/fusion/definitions")
 def strategy_fusion_definitions():
     """列出每个融合策略的最新版本。"""
-    return {"strategies": store.list_fusion_strategies()}
+    return {"strategies": get_v1_fusion_strategy_catalog_service().list_strategies()}
 
 
 @bp.post("/api/strategy/fusion/research-presets/ensure")
@@ -1115,13 +1115,13 @@ def strategy_fusion_research_presets_ensure():
 @bp.get("/api/strategy/fusion/definitions/versions")
 def strategy_fusion_definition_versions(limit: int = Query(default=500, ge=1, le=2000)):
     """列出所有不可变策略版本，历史回归必须显式绑定strategy_id+version。"""
-    return {"strategies": store.list_fusion_strategy_versions(limit)}
+    return {"strategies": get_v1_fusion_strategy_catalog_service().list_versions(limit)}
 
 
 @bp.get("/api/strategy/fusion/definitions/{strategy_id}")
 def strategy_fusion_definition(strategy_id: str, version: int | None = Query(default=None)):
     """读取指定融合策略版本；不传version时读取最新版本。"""
-    result = store.get_fusion_strategy(strategy_id, version)
+    result = get_v1_fusion_strategy_catalog_service().get(strategy_id, version)
     return result if result else err("未找到融合策略定义")
 
 
@@ -1159,7 +1159,7 @@ def strategy_fusion_save(body: dict = Body(default={})):
         strategy_id = str(body.get("strategy_id") or uuid.uuid4().hex)
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", strategy_id):
             return err("strategy_id格式不合法")
-        saved = store.save_fusion_strategy(
+        saved = get_v1_fusion_strategy_catalog_service().save(
             strategy_id, name, description, config, normalized_execution)
         return {**saved, "ok": True}
     except (TypeError, ValueError) as exc:
@@ -1177,7 +1177,7 @@ def strategy_fusion_portfolio_run(body: dict = Body(default={})):
     strategy_id = str(body.get("strategy_id", "")).strip()
     try:
         version = body.get("version")
-        definition = store.get_fusion_strategy(strategy_id, int(version) if version is not None else None)
+        definition = get_v1_fusion_strategy_catalog_service().get(strategy_id, int(version) if version is not None else None)
         if not definition:
             return err("未找到指定融合策略版本")
         codes, message = _parse_codes(body.get("codes", []), max_n=10)
@@ -1301,7 +1301,7 @@ def strategy_fusion_research_compare(body: dict = Body(default={})):
             if len(codes) < 2:
                 failures.append({"strategy_id": strategy_id, "reason": "独立选股候选不足2只"})
                 continue
-            version = store.get_fusion_strategy(strategy_id)
+            version = get_v1_fusion_strategy_catalog_service().get(strategy_id)
             if not version:
                 failures.append({"strategy_id": strategy_id, "reason": "内置策略版本尚未初始化"})
                 continue
@@ -1402,7 +1402,7 @@ def strategy_fusion_ablation(body: dict = Body(default={})):
     strategy_id = str(body.get("strategy_id", "")).strip()
     try:
         version = body.get("version")
-        definition = store.get_fusion_strategy(
+        definition = get_v1_fusion_strategy_catalog_service().get(
             strategy_id, int(version) if version is not None else None)
         if not definition:
             return err("未找到指定融合策略版本")
@@ -1447,7 +1447,7 @@ def strategy_fusion_market_regimes(body: dict = Body(default={})):
     strategy_id = str(body.get("strategy_id", "")).strip()
     try:
         version = body.get("version")
-        definition = store.get_fusion_strategy(
+        definition = get_v1_fusion_strategy_catalog_service().get(
             strategy_id, int(version) if version is not None else None)
         if not definition:
             return err("未找到指定融合策略版本")
@@ -1498,7 +1498,7 @@ def strategy_fusion_regime_matrix(body: dict = Body(default={})):
     strategy_id = str(body.get("strategy_id", "")).strip()
     try:
         version = body.get("version")
-        definition = store.get_fusion_strategy(
+        definition = get_v1_fusion_strategy_catalog_service().get(
             strategy_id, int(version) if version is not None else None)
         if not definition:
             return err("未找到指定融合策略版本")
@@ -1548,7 +1548,7 @@ def strategy_fusion_cost_stress(body: dict = Body(default={})):
     strategy_id = str(body.get("strategy_id", "")).strip()
     try:
         version = body.get("version")
-        definition = store.get_fusion_strategy(strategy_id, int(version) if version is not None else None)
+        definition = get_v1_fusion_strategy_catalog_service().get(strategy_id, int(version) if version is not None else None)
         if not definition:
             return err("未找到指定融合策略版本")
         codes, message = _parse_codes(body.get("codes", []), max_n=10)
@@ -1642,7 +1642,7 @@ def strategy_fusion_walk_forward(body: dict = Body(default={})):
     strategy_id = str(body.get("strategy_id", "")).strip()
     try:
         version = body.get("version")
-        definition = store.get_fusion_strategy(strategy_id, int(version) if version is not None else None)
+        definition = get_v1_fusion_strategy_catalog_service().get(strategy_id, int(version) if version is not None else None)
         if not definition:
             return err("未找到指定融合策略版本")
         codes, message = _parse_codes(body.get("codes", []), max_n=10)
