@@ -22,6 +22,7 @@ from app.dependencies import (
     get_alert_history_query_service, get_v1_bond_terms_repository,
     get_v1_bond_universe_query_service, get_quote_response_cache_service,
     get_bond_profile_query_service, get_backtest_universe_query_service,
+    get_selection_snapshot_history_service, get_v1_store_status,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -97,7 +98,7 @@ def overview():
     return {"trading": get_quote_response_cache_service().is_trading_time(), "indices": indices,
             "alerts": engine.list_alerts(), "last_scan": engine.last_scan,
             "scanning": engine.scanning, "error": engine.error,
-            "scan_interval": engine.scan_interval, "store": store.status()}
+            "scan_interval": engine.scan_interval, "store": get_v1_store_status()}
 
 
 @bp.get("/api/bonds")
@@ -1005,7 +1006,7 @@ def macro_select(body: dict = Body(default={})):
                     "note": "比价表历史沉淀不存在或超过36小时，本次结果不写入历史，避免陈旧行情污染回放",
                 }
             else:
-                saved = store.save_selection_snapshot(
+                saved = get_selection_snapshot_history_service().save(
                     snapshot_date=now.strftime("%Y-%m-%d"), profile=profile,
                     capture_phase=phase, captured_at=now.isoformat(timespec="seconds"),
                     source_as_of=out.get("as_of"), macro=out.get("macro") or {},
@@ -1044,7 +1045,7 @@ def macro_select_history(
             profile = profile.strip().lower()
             if profile not in ("adaptive", "value", "defensive", "momentum"):
                 return err("选券模式仅支持 adaptive/value/defensive/momentum")
-        rows = store.list_selection_snapshots(
+        rows = get_selection_snapshot_history_service().list(
             start_date=start_date, end_date=end_date, profile=profile, limit=limit)
         return {"count": len(rows), "items": rows,
                 "note": "历史快照只代表当时实际保存的观测结果；缺少快照的日期不会用当前行情补造。"}
