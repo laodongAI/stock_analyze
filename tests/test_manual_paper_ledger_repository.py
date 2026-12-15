@@ -232,3 +232,35 @@ def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_sta
         "SELECT status,filled_quantity FROM fusion_manual_stop WHERE stop_id=?",
         (stop[0],),
     ).fetchone()[:] == ("filled", 50)
+
+
+
+def test_manual_repository_rejects_stale_fill_quantity_without_partial_ledger_mutation(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "stale-snapshot", stop_price=95,
+    )
+    first = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=now.isoformat(),
+        price=99.0, quantity=60, fee=1.0, slippage=0.001,
+    )
+    assert first["filled"] is True
+
+    stale = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=(now + timedelta(minutes=1)).isoformat(),
+        price=99.0, quantity=60, fee=1.0, slippage=0.001,
+    )
+    assert stale == {"filled": False, "reason": "stale_order_snapshot"}
+    state = conn.execute(
+        "SELECT filled_quantity,status FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(state) == (60, "partial")
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()[0] == 1
