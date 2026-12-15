@@ -85,8 +85,6 @@ class ExternalBrokerEvidenceIngestionService:
             raise ExternalBrokerIngestionError(str(exc), 404) from exc
         except ExternalBrokerEvidenceError as exc:
             raise ExternalBrokerIngestionError(str(exc), 409) from exc
-        except Exception as exc:
-            raise ExternalBrokerIngestionError(str(exc), 409) from exc
 
     def ingest_deals(self, payload: Mapping[str, Any]) -> dict:
         account_id = str(payload.get("external_account_id") or "").strip()
