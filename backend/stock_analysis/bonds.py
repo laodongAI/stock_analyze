@@ -154,7 +154,8 @@ def _fetch_bond_spot_source() -> pd.DataFrame:
 
 def _get_bond_realtime_quote_service() -> BondRealtimeQuoteService:
     """Build with current module adapters to preserve legacy monkeypatch seams."""
-    return BondRealtimeQuoteService(
+    return create_bond_domain_service(
+        "bond_realtime_quotes",
         is_trading_time=is_trading_time,
         local_comparison=_local_comparison,
         spot_source=_fetch_bond_spot_source,
