@@ -8,7 +8,6 @@ import time
 from collections import deque
 from datetime import datetime, timedelta
 
-import akshare as ak
 import pandas as pd
 
 from . import store
@@ -44,6 +43,7 @@ from app.dependencies import (
     create_bond_stock_mapping_service,
     create_index_realtime_quote_service,
     create_bond_market_data_providers,
+    create_akshare_bond_provider,
     create_bond_domain_service,
     create_v1_daily_bar_repository_adapter,
     create_v1_stock_bar_repository_adapter,
@@ -51,6 +51,7 @@ from app.dependencies import (
 from .store import is_trading_time, ttl as _ttl
 
 _sina, _tencent = create_bond_market_data_providers()
+_ak_bond_provider = create_akshare_bond_provider()
 
 log = get_logger("bonds")
 
@@ -135,12 +136,8 @@ def _spot_from_comparison(comp: pd.DataFrame) -> pd.DataFrame:
 
 
 def _ak_bond_api(*names):
-    """兼容AKShare 1.20.41+接口统一命名；优先使用当前名称，旧名称仅作兼容。"""
-    for name in names:
-        func = getattr(ak, name, None)
-        if callable(func):
-            return func
-    raise AttributeError("AKShare缺少可转债接口：" + "/".join(names))
+    """兼容入口：AKShare API 名称适配由 Infrastructure Provider 负责。"""
+    return _ak_bond_provider.resolve(*names)
 
 
 def _fetch_bond_spot_source() -> pd.DataFrame:
@@ -834,7 +831,7 @@ def _get_bond_stock_mapping_service() -> BondStockMappingService:
     if _bond_stock_mapping_service is None:
         _bond_stock_mapping_service = create_bond_stock_mapping_service(
             cache_dir=CACHE_DIR,
-            akshare_client=ak,
+            akshare_client=_ak_bond_provider.client,
         )
     return _bond_stock_mapping_service
 
@@ -977,7 +974,7 @@ def fetch_stock_spot(code: str) -> dict:
     if fail is not None:
         return fail
     def _fetch():
-        df = retry_call(lambda: ak.stock_bid_ask_em(symbol=code), source=EASTMONEY)
+        df = retry_call(lambda: _ak_bond_provider.stock_bid_ask(symbol=code), source=EASTMONEY)
         kv = dict(zip(df["item"], df["value"], strict=False))
         return {"code": code, "price": float(kv.get("最新", 0) or 0),
                 "chg_pct": float(kv.get("涨幅", 0) or 0)}
