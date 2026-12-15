@@ -12,6 +12,8 @@ class _Repository:
                 return []
             if name == "paper_enabled_versions":
                 return []
+            if name == "trading_days_with_trades":
+                return []
             if name == "list_trades":
                 return [{"trade_id": "t1"}]
             if name == "trade_metrics":
@@ -50,3 +52,35 @@ def test_strategy_set_review_and_iteration_queries_keep_existing_shapes():
     assert service.review("s1", 1, "2026-01-01")["review"]["review_id"] == "r1"
     assert service.iterations("s1")["status"] == {"running": False}
     assert service.iteration("i1")["iteration_id"] == "i1"
+
+
+class _Calendar:
+    def exchange_local_datetime(self, value=None):
+        from datetime import datetime
+        return value or datetime(2026, 12, 15, 10, 0)
+
+    def is_trading_time(self, value=None):
+        return True
+
+    def is_trading_day(self, value):
+        return True
+
+
+def test_strategy_set_overview_uses_calendar_and_repository_ports():
+    repository = _Repository()
+    service = StrategySetReadService(
+        repository, lambda: {}, calendar=_Calendar(), presets=(),
+    )
+    result = service.overview({"sessions": []}, {"available": True})
+    assert result["ok"] is True
+    assert result["node_clock"]["market_open"] is True
+    assert result["as_of"] == "2026-12-15T10:00:00"
+
+
+def test_strategy_set_compare_uses_repository_reads_without_router_sql():
+    repository = _Repository()
+    service = StrategySetReadService(repository, lambda: {})
+    result = service.compare()
+    assert result["ok"] is True
+    assert result["rows"][0]["strategy_id"] == "s1"
+    assert result["rows"][0]["paper"]["days"] == 0
