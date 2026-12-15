@@ -156,3 +156,76 @@ def test_backtest_review_and_iteration_records():
     assert rs_store.get_iteration("it1")["to_version"] == 2
     assert [i["iteration_id"] for i in rs_store.list_iterations("rs_t_bt")] == ["it1"]
     assert rs_store.get_iteration("nope") is None
+
+
+
+def test_builtin_preset_initialization_is_an_application_use_case():
+    from application.services.strategy_set_preset_initializer import (
+        initialize_builtin_strategy_set_presets,
+    )
+
+    class FakeRepository:
+        def __init__(self):
+            self.versions = {}
+            self.configs = {}
+            self.saved = []
+
+        def get_version(self, strategy_id, version=None):
+            return self.versions.get((strategy_id, version))
+
+        def save_version(self, strategy_set, *, actor, reason, change_summary=None):
+            self.saved.append((strategy_set.strategy_id, actor, reason))
+            item = {"strategy_id": strategy_set.strategy_id, "version": 1}
+            self.versions[(strategy_set.strategy_id, 1)] = item
+            return item
+
+        def get_run_config(self, strategy_id, version):
+            return self.configs.get((strategy_id, version), {
+                "strategy_id": strategy_id, "version": version, "updated_at": None,
+            })
+
+        def set_run_config(self, strategy_id, version, *, paper_enabled=None,
+                           is_active=None, updated_by=""):
+            item = {
+                "strategy_id": strategy_id, "version": version,
+                "paper_enabled": bool(paper_enabled), "is_active": bool(is_active),
+                "updated_at": "2026-12-15T09:00:00", "updated_by": updated_by,
+            }
+            self.configs[(strategy_id, version)] = item
+            return item
+
+        def ensure_run_config(self, strategy_id, version):
+            self.configs.setdefault((strategy_id, version), {
+                "strategy_id": strategy_id, "version": version,
+                "paper_enabled": False, "is_active": False,
+                "updated_at": "2026-12-15T09:00:00", "updated_by": "",
+            })
+
+    repository = FakeRepository()
+    first = initialize_builtin_strategy_set_presets(repository, presets.PRESETS)
+    assert len(first["created"]) == len(presets.PRESETS)
+    assert len(repository.saved) == len(presets.PRESETS)
+    assert all(repository.configs[(item.strategy_id, 1)]["paper_enabled"]
+               for item in presets.PRESETS)
+
+    # Re-running is idempotent and does not reset an operator's disabled setting.
+    repository.configs[("rs_node_kdj", 1)]["paper_enabled"] = False
+    second = initialize_builtin_strategy_set_presets(repository, presets.PRESETS)
+    assert second["created"] == []
+    assert repository.configs[("rs_node_kdj", 1)]["paper_enabled"] is False
+
+
+def test_preset_catalogue_contains_no_storage_implementation():
+    import ast
+    from pathlib import Path
+
+    path = Path(__file__).parents[1] / "backend" / "stock_analysis" / "strategy_set_presets.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+    assert not any(name.endswith("strategy_set_store") for name in imported)
+    assert not any(name.startswith("infrastructure") for name in imported)
