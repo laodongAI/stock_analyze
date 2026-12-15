@@ -63,6 +63,21 @@ def get_shared_strategy_regression_service():
 
 
 
+def get_selection_snapshot_history_service():
+    from application.services.selection_snapshot_history import SelectionSnapshotHistoryService
+    from stock_analysis import store
+
+    return SelectionSnapshotHistoryService(
+        store._service_registry.repository("snapshots", "snapshots"),
+    )
+
+
+def get_v1_store_status():
+    """Read the active V1 store status through its path-scoped Application registry."""
+    from stock_analysis import store
+    return store._service_registry.cached_store_status(100)
+
+
 def get_v1_fusion_strategy_catalog_service():
     from application.services.v1_fusion_strategy_catalog import V1FusionStrategyCatalogService
     from stock_analysis import store
@@ -553,6 +568,7 @@ __all__ = [
     "get_quote_response_cache_service", "get_shared_strategy_regression_service",
     "get_strategy_set_read_service", "get_strategy_set_kline_review_service",
     "get_macd_exit_comparison_service", "get_bond_profile_query_service", "get_backtest_universe_query_service", "get_v1_fusion_strategy_catalog_service",
+    "get_selection_snapshot_history_service", "get_v1_store_status",
     "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository", "get_v1_backtest_history_service", "get_v1_bond_universe_query_service", "get_v1_backtest_read_service",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
