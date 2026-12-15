@@ -110,6 +110,8 @@ def get_fusion_portfolio_backtest_service():
         fetch_index_bars=fetch_index_kline, bond_stock_mapping=bond_stock_mapping,
         build_signals=strategy_fusion.build_fusion_signals,
         run_portfolio=run_portfolio, run_ablation=strategy_fusion.run_fusion_ablation,
+        run_market_regime=strategy_fusion.run_fusion_market_regime_analysis,
+        run_regime_matrix=strategy_fusion.run_fusion_regime_combination_matrix,
         minute_params=BOND_MINUTE_PARAMS, bond_cost=BOND_COST,
         logger=get_logger("application.fusion_portfolio_backtest"),
     )
