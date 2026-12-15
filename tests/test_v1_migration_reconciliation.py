@@ -134,3 +134,67 @@ def test_historical_reference_resolves_strategy_lab_research_definition():
         "research_kind": "trade",
         "builder_id": "_build_daily_breakout",
     }
+
+
+def test_historical_reference_resolves_strategy_lab_event_research_definition():
+    from backend.strategy_v2.application.v1_historical_reference_migration import (
+        _resolve_strategy_targets,
+    )
+
+    class Manifest:
+        def get(self, family, strategy_id, version):
+            if (family, strategy_id, version) == ("strategy_lab", "shadow_shrink", 1):
+                return {
+                    "status": "imported_blocked",
+                    "targets": {
+                        "research_id": "research-event-1",
+                        "research_kind": "event",
+                        "builder_id": "_event_shadow",
+                        "builder_sha256": "event-builder-digest",
+                    },
+                    "source_digest": "event-lab-digest",
+                }
+            return None
+
+    targets, family, digest = _resolve_strategy_targets(
+        Manifest(), "shadow_shrink", 1,
+    )
+    assert family == "strategy_lab"
+    assert digest == "event-lab-digest"
+    assert targets == {
+        "research_id": "research-event-1",
+        "research_kind": "event",
+        "builder_id": "_event_shadow",
+        "builder_sha256": "event-builder-digest",
+    }
+
+
+def test_historical_reference_extraction_preserves_nested_json_and_iteration_versions():
+    from backend.strategy_v2.application.v1_historical_reference_migration import (
+        _source_refs,
+    )
+
+    backtest_refs = _source_refs("rs_backtest", {
+        "run_id": "run-1",
+        "results_json": (
+            '{"strategies":[{"strategy_id":"daily_vol_breakout","version":1},'
+            '{"nested":{"strategy_id":"shadow_shrink","version":"1"}}]}'
+        ),
+    })
+    assert backtest_refs == [
+        ("daily_vol_breakout", 1, "payload:results_json.strategies[0]"),
+        ("shadow_shrink", 1, "payload:results_json.strategies[1].nested"),
+    ]
+
+    iteration_refs = _source_refs("rs_iteration", {
+        "iteration_id": "iteration-1",
+        "strategy_id": "daily_vol_breakout",
+        "from_version": 2,
+        "to_version": 3,
+        "attribution_json": '{"baseline":{"strategy_id":"shadow_shrink","version":1}}',
+    })
+    assert iteration_refs == [
+        ("daily_vol_breakout", 2, "iteration_from_version"),
+        ("daily_vol_breakout", 3, "iteration_to_version"),
+        ("shadow_shrink", 1, "payload:attribution_json.baseline"),
+    ]
