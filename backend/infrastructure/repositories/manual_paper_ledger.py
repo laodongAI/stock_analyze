@@ -540,6 +540,12 @@ class ManualPaperLedgerRepository:
             if duplicate:
                 conn.rollback()
                 return {"filled": False, "reason": "duplicate_bar"}
+            latest_bar = conn.execute(
+                "SELECT MAX(bar_at) FROM fusion_manual_fill WHERE order_id=?", (order_id,)
+            ).fetchone()[0]
+            if latest_bar and str(bar_at) <= str(latest_bar):
+                conn.rollback()
+                return {"filled": False, "reason": "stale_bar"}
             remaining = max(0,int(requested)-int(filled))
             permitted = remaining if side == "BUY" else min(remaining, int(reserved_qty or 0))
             qty = min(int(quantity),permitted)//10*10
@@ -663,13 +669,17 @@ class ManualPaperLedgerRepository:
         try:
             conn.execute("BEGIN IMMEDIATE")
             stop = conn.execute(
-                """SELECT parent_order_id,account_id,code,requested_quantity,filled_quantity,status
+                """SELECT parent_order_id,account_id,code,requested_quantity,filled_quantity,
+                          status,last_checked_at
                    FROM fusion_manual_stop WHERE stop_id=?""", (stop_id,)
             ).fetchone()
             if not stop or stop[5] != "triggered":
                 conn.rollback()
                 return {"filled": False,"reason": "stop_not_triggered"}
-            parent_id,aid,code,requested,filled,_ = stop
+            parent_id,aid,code,requested,filled,_,last_checked = stop
+            if last_checked and str(bar_at) <= str(last_checked):
+                conn.rollback()
+                return {"filled": False,"reason": "stale_bar"}
             if conn.execute(
                 "SELECT 1 FROM fusion_manual_stop_fill WHERE stop_id=? AND bar_at=?",
                 (stop_id,bar_at),
