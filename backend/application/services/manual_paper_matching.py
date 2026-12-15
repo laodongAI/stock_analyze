@@ -216,9 +216,14 @@ class ManualPaperMatchingService:
                     break
 
         stop_after = self._match_stops(period, participation)
+        # Trigger events are an at-least-once outbox stream. They remain pending
+        # until an explicit consumer acknowledgement; a lost HTTP response can
+        # therefore be recovered by the next matching request.
+        pending_trigger_events = self.repository.list_pending_manual_stop_events()
         stop_result = {
             "fills": stop_before["fills"] + stop_after["fills"],
             "triggered": stop_before["triggered"] + stop_after["triggered"],
+            "trigger_events": pending_trigger_events,
             "warnings": stop_before["warnings"] + stop_after["warnings"],
             "filled_count": stop_before["filled_count"] + stop_after["filled_count"],
             "triggered_count": stop_before["triggered_count"] + stop_after["triggered_count"],
