@@ -1,0 +1,159 @@
+"""Four-version suite binding and five-domain combo parity gate.
+
+A combo is accepted only when its immutable V2 snapshot binds the exact four V1
+source versions and every component's production V1/native V2 same-input adapter
+reports parity. This is decision-domain parity; paper-ledger lifecycle parity is
+reported separately and is not inferred from signal equality.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Mapping
+
+from backend.stock_analysis.strategy_set_presets import StrategySet
+from backend.strategy_v2.application.entry_exit_parity import (
+    run_buy_state_parity, run_sell_state_parity,
+)
+from backend.strategy_v2.application.execution_parity import run_execution_bar_parity
+from backend.strategy_v2.application.risk_policy_parity import run_risk_policy_parity
+from backend.strategy_v2.application.selection_top10_parity import run_selection_top10_parity
+from backend.strategy_v2.application.v1_native_migration import build_contract
+from backend.strategy_v2.infrastructure.strategy_repository import content_hash
+
+
+COMPONENT_RUNNERS = {
+    "selection": run_selection_top10_parity,
+    "buy": run_buy_state_parity,
+    "sell": run_sell_state_parity,
+    "risk": run_risk_policy_parity,
+    "execution": run_execution_bar_parity,
+}
+REQUIRED_BINDINGS = ("selection", "buy", "sell", "risk")
+
+
+def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
+    """Prove the frozen V2 suite points to the four exact native V1-derived versions."""
+    if not isinstance(case, Mapping):
+        raise TypeError("combo binding case must be a mapping")
+    v1 = case.get("v1")
+    v2 = case.get("v2")
+    if not isinstance(v1, Mapping) or not isinstance(v2, Mapping):
+        raise ValueError("combo binding parity requires V1 and V2 evidence")
+    definition = v1.get("strategy_definition")
+    snapshot = v2.get("snapshot")
+    bound_versions = v2.get("bound_versions")
+    if not isinstance(definition, Mapping) or not isinstance(snapshot, Mapping):
+        raise ValueError("combo binding parity requires the V1 definition and frozen V2 snapshot")
+    if not isinstance(bound_versions, Mapping):
+        raise ValueError("combo binding parity requires the four resolved immutable version records")
+    snapshot_id = str(snapshot.get("snapshot_id") or case.get("snapshot_id") or "")
+    if not snapshot_id:
+        raise ValueError("combo binding parity requires snapshot_id")
+    bindings = snapshot.get("bindings")
+    if not isinstance(bindings, Mapping) or set(bindings) != set(REQUIRED_BINDINGS):
+        raise ValueError("V2 frozen snapshot must contain exactly selection/buy/sell/risk bindings")
+    if set(bound_versions) != set(REQUIRED_BINDINGS):
+        raise ValueError("resolved V2 versions must contain exactly four strategy types")
+
+    preset = StrategySet.from_definition(dict(definition))
+    source_version = int(v1.get("version", 1))
+    source_digest = content_hash(dict(definition))
+    checks = []
+    for kind in REQUIRED_BINDINGS:
+        binding = bindings[kind]
+        version_record = bound_versions[kind]
+        if not isinstance(binding, Mapping) or not isinstance(version_record, Mapping):
+            raise ValueError(f"invalid {kind} version binding evidence")
+        expected = {
+            "asset_id": str(binding.get("asset_id") or ""),
+            "version": int(binding.get("version") or 0),
+            "content_hash": str(binding.get("content_hash") or ""),
+        }
+        actual = {
+            "asset_id": str(version_record.get("asset_id") or ""),
+            "version": int(version_record.get("version") or 0),
+            "content_hash": str(version_record.get("content_hash") or ""),
+        }
+        if expected != actual or not expected["asset_id"] or expected["version"] < 1 or not expected["content_hash"]:
+            raise ValueError(f"{kind} snapshot binding does not match its resolved immutable version")
+        if version_record.get("strategy_type") != kind:
+            raise ValueError(f"{kind} binding resolves to wrong strategy type")
+        metadata = version_record.get("metadata")
+        contract = metadata.get("native_contract") if isinstance(metadata, Mapping) else None
+        if not isinstance(contract, Mapping):
+            raise ValueError(f"{kind} immutable version is missing native_contract")
+        expected_contract = build_contract(preset, kind, source_version=source_version)
+        expected_contract["source"]["source_digest"] = source_digest
+        if content_hash(dict(contract)) != content_hash(expected_contract):
+            raise ValueError(f"{kind} native contract differs from the exact V1 source definition")
+        checks.append({
+            "kind": kind, **expected,
+            "source_strategy_id": preset.strategy_id,
+            "source_version": source_version,
+            "source_digest": source_digest,
+            "contract_hash": content_hash(dict(contract)),
+        })
+    return {
+        "status": "parity",
+        "same_source_identity": True,
+        "snapshot_id": snapshot_id,
+        "suite_id": snapshot.get("suite_id"),
+        "suite_version": snapshot.get("suite_version"),
+        "suite_hash": snapshot.get("suite_hash"),
+        "source_strategy_id": preset.strategy_id,
+        "source_version": source_version,
+        "source_digest": source_digest,
+        "binding_count": len(checks),
+        "bindings": checks,
+    }
+
+
+def run_combo_execution_parity(case: Mapping[str, Any]) -> dict[str, Any]:
+    """Run exact binding audit plus real same-snapshot V1/V2 component parity."""
+    binding = audit_combo_bindings(case.get("binding", {}))
+    components = case.get("components")
+    if not isinstance(components, Mapping) or set(components) != set(COMPONENT_RUNNERS):
+        raise ValueError(
+            "combo parity requires selection, buy, sell, risk and execution component cases"
+        )
+    results = {}
+    for name, runner in COMPONENT_RUNNERS.items():
+        results[name] = runner(components[name])
+    statuses = {item.get("status") for item in results.values()}
+    overall = "parity" if statuses == {"parity"} and binding["status"] == "parity" else (
+        "execution_error" if "execution_error" in statuses else
+        "diverged" if "diverged" in statuses else "not_proven"
+    )
+    fingerprint_payload = {
+        "snapshot_id": binding["snapshot_id"],
+        "source_digest": binding["source_digest"],
+        "component_input_hashes": {
+            name: result.get("input_sha256") for name, result in results.items()
+        },
+    }
+    fingerprint = hashlib.sha256(json.dumps(
+        fingerprint_payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+    return {
+        "domain": "combo",
+        "status": overall,
+        "accepted": overall == "parity",
+        "same_snapshot_binding": True,
+        "binding_audit": binding,
+        "components": results,
+        "summary": {
+            "total": len(COMPONENT_RUNNERS),
+            "parity": sum(item.get("status") == "parity" for item in results.values()),
+            "diverged": sum(item.get("status") == "diverged" for item in results.values()),
+            "execution_error": sum(item.get("status") == "execution_error" for item in results.values()),
+            "not_proven": sum(item.get("status") not in {"parity", "diverged", "execution_error"}
+                              for item in results.values()),
+        },
+        "input_fingerprint": fingerprint,
+        "acceptance_scope": "exact_four_version_binding_and_five_domain_decision_parity",
+        "paper_ledger_lifecycle_parity_claimed": False,
+    }
+
+
+__all__ = ["audit_combo_bindings", "run_combo_execution_parity"]
