@@ -388,6 +388,7 @@ class ManualPaperLedgerRepository:
         return [{
             "event_id": row[0], "stop_id": row[1], "event_type": row[2],
             "occurred_at": row[3], "payload": json.loads(row[4]), "created_at": row[5],
+            "account_id": row[6],
         } for row in rows]
 
     def acknowledge_manual_stop_event(
