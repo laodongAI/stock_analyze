@@ -182,7 +182,7 @@ def test_sell_parity_calls_v1_session_exit_and_native_v2_hard_stop():
     }
 
 
-def test_sell_parity_exposes_take_profit_vs_force_exit_priority_difference():
+def test_sell_parity_matches_v1_take_profit_priority_over_force_exit_and_max_hold():
     preset = PRESETS[0]
     definition = preset.to_definition()
     definition["rules"]["take_profit_pct"] = 0.01
@@ -207,9 +207,9 @@ def test_sell_parity_exposes_take_profit_vs_force_exit_priority_difference():
         },
     })
     assert result["same_input"] is True
-    assert result["status"] == "diverged"
+    assert result["status"] == "parity"
     assert result["outputs"]["v1"]["reason_code"] == "TAKE_PROFIT"
-    assert result["outputs"]["v2"]["reason_code"] == "FORCE_EXIT_TIME"
+    assert result["outputs"]["v2"]["reason_code"] == "TAKE_PROFIT"
 
 
 def test_buy_parity_rejects_parameters_not_bound_to_frozen_v1_definition():
