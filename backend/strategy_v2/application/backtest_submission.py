@@ -39,7 +39,8 @@ class BacktestSubmissionService:
         return parsed
 
     @staticmethod
-    def _validate_source(payload: Mapping[str, Any], *, require_idempotency: bool) -> tuple[bool, bool]:
+    def _validate_source(payload: Mapping[str, Any], *, require_idempotency: bool,
+                         forbidden_message: str = "行情、特征和未来成交 Bar 必须由服务端生成") -> tuple[bool, bool]:
         has_snapshot = payload.get("snapshot_id") is not None
         has_suite = payload.get("suite_id") is not None or payload.get("suite_version") is not None
         if has_snapshot and has_suite:
@@ -52,12 +53,12 @@ class BacktestSubmissionService:
             "contexts", "features", "future_bars", "future_bars_by_timestamp",
         })
         if forbidden:
-            raise BacktestSubmissionError("CLIENT_MARKET_DATA_FORBIDDEN", "行情、特征和未来成交 Bar 必须由服务端生成", {"code": "CLIENT_MARKET_DATA_FORBIDDEN", "message": "行情、特征和未来成交 Bar 必须由服务端生成", "fields": forbidden})
+            raise BacktestSubmissionError("CLIENT_MARKET_DATA_FORBIDDEN", forbidden_message, {"code": "CLIENT_MARKET_DATA_FORBIDDEN", "message": forbidden_message, "fields": forbidden})
         if require_idempotency and (
             not isinstance(payload.get("idempotency_key"), str)
             or not payload["idempotency_key"].strip()
         ):
-            raise BacktestSubmissionError("BACKTEST_IDEMPOTENCY_KEY_REQUIRED", "idempotency_key 必须是非空字符串")
+            raise BacktestSubmissionError("BACKTEST_IDEMPOTENCY_KEY_REQUIRED", "idempotency_key 必须是非空字符串", "idempotency_key 必须是非空字符串")
         return has_snapshot, has_suite
 
     def _snapshot(self, payload: Mapping[str, Any], has_snapshot: bool) -> dict[str, Any]:
@@ -81,10 +82,16 @@ class BacktestSubmissionService:
             payload.get("suite_id") is not None and payload.get("suite_version") is not None
         ):
             missing.append("snapshot_id or suite_id+suite_version")
-        if missing:
-            raise BacktestSubmissionError("BACKTEST_JOB_REQUEST_INCOMPLETE", "回测任务请求字段不完整", {"code": "BACKTEST_JOB_REQUEST_INCOMPLETE", "missing": missing})
         if has_snapshot and has_suite:
-            raise BacktestSubmissionError("BACKTEST_SNAPSHOT_AMBIGUOUS", "snapshot_id 与 suite_id/suite_version 只能选择一种方式", {"code": "BACKTEST_SNAPSHOT_AMBIGUOUS", "message": "snapshot_id 与 suite_id/suite_version 只能选择一种方式"})
+            raise BacktestSubmissionError(
+                "BACKTEST_SNAPSHOT_AMBIGUOUS", "snapshot_id 与 suite_id/suite_version 只能选择一种方式",
+                {"code": "BACKTEST_SNAPSHOT_AMBIGUOUS", "message": "snapshot_id 与 suite_id/suite_version 只能选择一种方式"},
+            )
+        if missing:
+            raise BacktestSubmissionError(
+                "BACKTEST_JOB_REQUEST_INCOMPLETE", "回测任务请求字段不完整",
+                {"code": "BACKTEST_JOB_REQUEST_INCOMPLETE", "missing": missing},
+            )
         self._validate_source(payload, require_idempotency=True)
         snapshot = self._snapshot(payload, has_snapshot)
         self._runs._validate_snapshot(snapshot)
@@ -130,9 +137,20 @@ class BacktestSubmissionService:
             payload.get("suite_id") is not None and payload.get("suite_version") is not None
         ):
             missing.append("snapshot_id or suite_id+suite_version")
+        if has_snapshot and has_suite:
+            raise BacktestSubmissionError(
+                "BACKTEST_SNAPSHOT_AMBIGUOUS", "snapshot_id 与 suite_id/suite_version 只能选择一种方式",
+                {"code": "BACKTEST_SNAPSHOT_AMBIGUOUS", "message": "snapshot_id 与 suite_id/suite_version 只能选择一种方式"},
+            )
         if missing:
-            raise BacktestSubmissionError("BACKTEST_REQUEST_INCOMPLETE", "回测请求字段不完整", {"code": "BACKTEST_REQUEST_INCOMPLETE", "missing": missing})
-        self._validate_source(payload, require_idempotency=False)
+            raise BacktestSubmissionError(
+                "BACKTEST_REQUEST_INCOMPLETE", "回测请求字段不完整",
+                {"code": "BACKTEST_REQUEST_INCOMPLETE", "missing": missing},
+            )
+        self._validate_source(
+            payload, require_idempotency=False,
+            forbidden_message="历史行情、特征和未来成交 Bar 必须由服务端只读数据适配器生成",
+        )
         return self._runs.run(
             run_id=payload.get("run_id"),
             snapshot_id=str(payload["snapshot_id"]) if has_snapshot else None,
