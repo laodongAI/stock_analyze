@@ -794,6 +794,21 @@ def create_v1_stock_bar_repository_adapter(**dependencies: Any) -> Any:
 
 
 
+def get_manual_paper_matching_service():
+    """Compose manual-paper matching from the V1 ledger and market-data adapters."""
+    from application.services.manual_paper_matching import ManualPaperMatchingService
+    from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
+    from stock_analysis import store
+    from stock_analysis.config import BOND_COST
+
+    return ManualPaperMatchingService(
+        ledger_repository=ManualPaperLedgerRepository(),
+        market_bar_reader=lambda code, period: store.load_minute("bond", str(code), str(period)),
+        volume_validator=store.validate_minute_volume_metadata,
+        cost_model=BOND_COST,
+    )
+
+
 def get_fusion_paper_worker_service():
     """Compose Application worker use cases over V1 market and ledger adapters."""
     from application.services.fusion_paper_workers import FusionPaperWorkerService
@@ -837,7 +852,7 @@ __all__ = [
     "create_board_map_provider", "create_bond_stock_mapping_service",
     "create_index_realtime_quote_service", "create_bond_market_data_providers",
     "create_bond_domain_service", "create_akshare_bond_provider",
-    "get_fusion_paper_execution_service", "get_fusion_paper_worker_service", "get_fusion_paper_degradation_service", "get_fusion_paper_ledger_repository",
+    "get_fusion_paper_execution_service", "get_fusion_paper_worker_service", "get_manual_paper_matching_service", "get_fusion_paper_degradation_service", "get_fusion_paper_ledger_repository",
     "market_data_source_policy",
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
