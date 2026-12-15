@@ -12,7 +12,9 @@ from fastapi import APIRouter, Body, Query
 from api.v1.helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
                        QUAD_PERIODS, _CODE_RE)
 from api.responses import err
-from app.dependencies import get_v1_backtest_history_service
+from app.dependencies import (
+    get_v1_backtest_history_service, get_v1_backtest_read_service,
+)
 from stock_analysis import behavior, macro, selfopt, strategy_lab, store
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
@@ -1888,12 +1890,7 @@ def strategy_fusion_paper_compare(body: dict = Body(...)):
         if not strategy_id:
             return err("缺少strategy_id")
         summary = fusion_live.paper_summary(strategy_id)
-        conn = store.connect()
-        exits = conn.execute(
-            "SELECT COUNT(*),COALESCE(SUM(pnl),0) FROM fusion_paper_event "
-            "WHERE strategy_id=? AND event_type='exit' AND pnl IS NOT NULL",
-            (strategy_id,),
-        ).fetchone()
+        exits = get_v1_backtest_read_service().paper_exit_summary(strategy_id)
         benchmark = body.get("oos_benchmark")
         if not isinstance(benchmark, dict) or benchmark.get("return") is None:
             return {"strategy_id": strategy_id, "paper_exit_count": exits[0],
@@ -2196,15 +2193,9 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
         if end_at.tzinfo is None:
             end_at = end_at.tz_localize("Asia/Shanghai")
         start_utc, end_utc = start_at.tz_convert("UTC").isoformat(), end_at.tz_convert("UTC").isoformat()
-        conn = store.connect()
-        live_rows = conn.execute(
-            """SELECT o.side,o.signal_at,f.bar_at,f.price,f.quantity,f.fee,f.slippage
-               FROM fusion_paper_fill f JOIN fusion_paper_order o ON o.order_id=f.order_id
-               WHERE o.strategy_id=? AND o.strategy_version=? AND o.code=?
-                 AND f.bar_at>=? AND f.bar_at<=?
-               ORDER BY f.bar_at""",
-            (strategy_id, version, code, start_utc, end_utc),
-        ).fetchall()
+        live_rows = get_v1_backtest_read_service().list_paper_fills(
+            strategy_id, version, code, start_utc, end_utc,
+        )
         live_fills = []
         for row in live_rows:
             side, signal_at, bar_at, price, quantity, fee, slip = row
@@ -2230,25 +2221,18 @@ def compare_historical_and_live_paper(body: dict = Body(...)):
         matched = fill_comparison.get("matched") or []
         unmatched_historical = fill_comparison.get("unmatched_historical") or []
         unmatched_live = fill_comparison.get("unmatched_live") or []
-        live_exit = conn.execute(
-            """SELECT COALESCE(SUM(pnl),0),COUNT(*) FROM fusion_paper_event
-               WHERE strategy_id=? AND strategy_version=? AND code=? AND event_type='exit'
-                 AND occurred_at>=? AND occurred_at<=?""",
-            (strategy_id, version, code, start_utc, end_utc),
-        ).fetchone()
+        live_exit = get_v1_backtest_read_service().paper_exit_summary_for_code(
+            strategy_id, version, code, start_utc, end_utc,
+        )
         live_realized = float(live_exit[0] or 0)
         historical_realized = sum(float(item.get("pnl") or 0) for item in result.get("trades") or [])
         historical_fees = sum(float(item.get("fee") or 0) for item in historical_fills)
         live_fees = sum(float(item.get("fee") or 0) for item in live_fills)
         historical_quantity = sum(int(item.get("quantity") or 0) for item in historical_fills)
         live_quantity = sum(int(item.get("quantity") or 0) for item in live_fills)
-        live_signal_rows = conn.execute(
-            """SELECT event_type,occurred_at,payload_json FROM fusion_paper_event
-               WHERE strategy_id=? AND strategy_version=? AND code=?
-                 AND event_type IN ('signal','risk_reject')
-                 AND occurred_at>=? AND occurred_at<=? ORDER BY occurred_at""",
-            (strategy_id, version, code, start_utc, end_utc),
-        ).fetchall()
+        live_signal_rows = get_v1_backtest_read_service().list_paper_signals(
+            strategy_id, version, code, start_utc, end_utc,
+        )
         live_signal_keys = set()
         for event_type, occurred_at, payload_json in live_signal_rows:
             try:
@@ -2365,11 +2349,9 @@ def strategy_loop_overview():
             out["degradation"] = []
         # 4) 审批与门禁
         try:
-            conn = store.connect()
-            rows = conn.execute(
-                "SELECT DISTINCT strategy_id FROM fusion_live_approval WHERE approved=1").fetchall()
+            approved_strategy_ids = get_v1_backtest_read_service().list_approved_strategy_ids()
             approvals = []
-            for (sid,) in rows:
+            for sid in approved_strategy_ids:
                 gate = fusion_live.approval_gate(sid)
                 approvals.append({"strategy_id": sid, "gate": gate})
             out["approvals"] = approvals
@@ -2526,9 +2508,7 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         except Exception:
             previous_day = None
         daily_bars = fetch_bond_daily(code)
-        profile = store.connect().execute(
-            "SELECT listing_date,status FROM bond_profile WHERE code=?", (code,)
-        ).fetchone()
+        profile = get_v1_backtest_read_service().get_bond_profile(code)
         listing_date, bond_status = (profile[0], profile[1]) if profile else (None, None)
         if not definition.get("config"):
             return err("策略配置为空，无法执行统一回归")
@@ -2540,13 +2520,9 @@ def run_shared_strategy_regression(body: dict = Body(...)):
         # 历史回归默认复用实时模拟操盘手法的资金、仓位和风险预算。
         from stock_analysis import paper_methods
         paper_methods.ensure_schema()
-        method_config = store.connect().execute(
-            """SELECT initial_cash,max_position_quantity,max_single_position_ratio,
-                      max_total_exposure,max_daily_loss_ratio,max_trade_risk_ratio
-               FROM fusion_paper_method_config
-               WHERE strategy_id=? AND strategy_version=?""",
-            (strategy_id, version),
-        ).fetchone()
+        method_config = get_v1_backtest_read_service().get_paper_method_config(
+            strategy_id, version,
+        )
         configured_quantity = int(method_config[1]) if method_config else strategy_max_quantity
         max_position_quantity = int(body.get("max_position_quantity", configured_quantity))
         if max_position_quantity < 50 or max_position_quantity > strategy_max_quantity:
@@ -2653,11 +2629,9 @@ def backtest_macd_crossover(body: dict = Body(...)):
         evaluation_bars = int((pd.to_datetime(primary["datetime"]) >= start_at).sum()) if start_at is not None else len(primary)
         if evaluation_bars < 40:
             return err(f"回测区间5分钟有效K线不足40根：{evaluation_bars}")
-        profile = store.connect().execute(
-            "SELECT name FROM bond_profile WHERE code=?", (code,)
-        ).fetchone()
+        bond_name = get_v1_backtest_read_service().get_bond_name(code)
         result = run_exit_comparison(
-            primary, higher, code=code, name=profile[0] if profile else "",
+            primary, higher, code=code, name=bond_name or "",
             initial_cash=float(body.get("initial_cash", 100000)),
             position_pct=float(body.get("position_pct", 100)),
             start_at=str(start_at) if start_at is not None else None,
