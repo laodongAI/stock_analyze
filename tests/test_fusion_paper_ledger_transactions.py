@@ -337,3 +337,76 @@ def test_v1_paper_ledger_recovers_partial_fill_and_lifecycle_after_connection_re
     assert [event["event_type"] for event in trace["lifecycle_events"]] == [
         "created", "partial_fill",
     ]
+
+
+def test_concurrent_partial_exit_fills_reallocate_cost_from_locked_position(monkeypatch, tmp_path):
+    db_path = str(tmp_path / "concurrent-exits.sqlite")
+    thread_local = threading.local()
+    barrier = threading.Barrier(2)
+    earlier_committed = threading.Event()
+
+    def connect():
+        if not hasattr(thread_local, "connection"):
+            raw = sqlite3.connect(db_path, timeout=20)
+            raw.row_factory = sqlite3.Row
+            thread_local.connection = raw
+            thread_local.proxy = _BarrierConnection(
+                raw, barrier, earlier_committed,
+                threading.current_thread().name.endswith("later"),
+            )
+        return thread_local.proxy
+
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "validate_minute_volume_metadata",
+                        lambda metadata, period: {"trusted": True, "reason": ""})
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    buy, signal, expiry = _approved_order(
+        repo, strategy="concurrent-exit-case", quantity=20,
+        signal=now - timedelta(minutes=10), expiry=now + timedelta(hours=1),
+    )
+    entry = repo.apply_paper_fill(
+        buy["order_id"], (signal + timedelta(minutes=1)).isoformat(),
+        100, 20, fee=2, volume_metadata=_VOLUME, bar_volume=100,
+    )
+    exit_order = repo.enqueue_paper_exit_order(
+        entry["position_id"], (signal + timedelta(minutes=2)).isoformat(),
+        expiry.isoformat(), 20, "concurrent-partial-exit",
+    )
+    monkeypatch.setattr(store, "connect", connect)
+
+    def apply(bar_offset):
+        threading.current_thread().name = (
+            "exit-earlier" if bar_offset == 3 else "exit-later"
+        )
+        stamp = signal + timedelta(minutes=bar_offset)
+        return repo.apply_paper_exit_fill(
+            exit_order["order_id"], stamp.isoformat(), 105, 10, fee=0.5,
+            volume_metadata=_VOLUME, bar_volume=100,
+        )
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="exit") as pool:
+        earlier = pool.submit(apply, 3)
+        later = pool.submit(apply, 4)
+        results = [earlier.result(timeout=20), later.result(timeout=20)]
+
+    order = repo.get_paper_order_trace(exit_order["order_id"])["order"]
+    conn = sqlite3.connect(db_path)
+    position = conn.execute(
+        "SELECT quantity,exit_quantity,realized_pnl,status FROM fusion_paper_position WHERE position_id=?",
+        (entry["position_id"],),
+    ).fetchone()
+    fill_total, fill_count = conn.execute(
+        "SELECT COALESCE(SUM(quantity),0),COUNT(*) FROM fusion_paper_fill WHERE order_id=?",
+        (exit_order["order_id"],),
+    ).fetchone()
+    assert order["filled_quantity"] == 20
+    assert order["status"] == "filled"
+    assert position[0] == 0
+    assert position[1] == 20
+    assert position[3] == "closed"
+    assert fill_total == 20
+    assert fill_count == 2
+    assert position[2] == pytest.approx(sum(item["realized_pnl"] for item in results))
+    conn.close()
