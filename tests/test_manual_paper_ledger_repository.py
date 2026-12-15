@@ -10,6 +10,51 @@ from stock_analysis.config import BOND_COST
 from stock_analysis import store
 
 
+
+
+def _buy_fill_plan(order, position, max_quantity=50, price=99.0, fee=1.0, slippage=0.001):
+    remaining = int(order["requested_quantity"]) - int(order["filled_quantity"])
+    quantity = min(int(max_quantity), remaining) // 10 * 10
+    if quantity < 10:
+        return {"filled": False, "reason": "no_remaining_quantity"}
+    reserve_part = float(order["reserved_cash"]) * quantity / max(remaining, 1)
+    cash_cost = price * quantity + fee
+    if cash_cost > reserve_part + 0.02:
+        return {"filled": False, "reason": "reserved_cash_insufficient"}
+    if position:
+        old_qty = int(position["quantity"])
+        new_qty = old_qty + quantity
+        average_cost = (float(position["average_cost"]) * old_qty + price * quantity) / new_qty
+        entry_fee = float(position["entry_fee"]) + fee
+    else:
+        new_qty, average_cost, entry_fee = quantity, price, fee
+    return {
+        "filled": True, "quantity": quantity, "price": price, "fee": fee,
+        "slippage": slippage, "reserve_part": reserve_part, "cash_cost": cash_cost,
+        "position_quantity": new_qty, "average_cost": average_cost, "entry_fee": entry_fee,
+    }
+
+
+def _stop_fill_plan(stop, position, cap=50, open_price=94.0, slippage=0.001):
+    quantity = min(
+        int(stop["requested_quantity"]) - int(stop["filled_quantity"]),
+        int(cap), int(position["quantity"]),
+    ) // 10 * 10
+    if quantity < 10:
+        return {"filled": False, "reason": "below_lot"}
+    price = max(0.001, min(open_price, float(stop["stop_price"])) * (1 - slippage))
+    gross = price * quantity
+    fee = max(gross * 0.0001, 1.0) + gross * 0.0005
+    allocated = float(position["entry_fee"]) * quantity / int(position["quantity"])
+    pnl = gross - fee - float(position["average_cost"]) * quantity - allocated
+    return {
+        "filled": True, "quantity": quantity, "price": price, "fee": fee,
+        "slippage": slippage, "position_quantity": int(position["quantity"]) - quantity,
+        "entry_fee": float(position["entry_fee"]) - allocated,
+        "realized_pnl": pnl, "cash_proceeds": gross - fee,
+    }
+
+
 def _manual_memory_db(monkeypatch):
     connection = sqlite3.connect(":memory:", check_same_thread=False)
     connection.row_factory = sqlite3.Row
@@ -198,7 +243,7 @@ def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_sta
 
     buy = repo.apply_manual_order_fill(
         order_id=order["order_id"], bar_at=now.isoformat(),
-        price=99.0, quantity=50, fee=1.0, slippage=0.001,
+        fill_calculator=lambda current, position: _buy_fill_plan(current, position, 50),
     )
     assert buy["filled"] is True
     assert buy["status"] == "partial"
@@ -221,9 +266,8 @@ def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_sta
         "SELECT last_checked_at FROM fusion_manual_stop WHERE stop_id=?", (stop[0],)
     ).fetchone()[0] == now.isoformat()
     stop_fill = repo.apply_manual_stop_fill(
-        stop_id=stop[0], bar_at=trigger_at, open_price=94.0,
-        stop_price=95.0, quantity_cap=50, slippage=0.001,
-        commission=0.0001, min_commission=1.0, stamp_tax_sell=0.0005,
+        stop_id=stop[0], bar_at=trigger_at,
+        fill_calculator=lambda current, position: _stop_fill_plan(current, position, 50),
     )
     assert stop_fill["filled"] is True
     assert stop_fill["quantity"] == 50
@@ -239,7 +283,7 @@ def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_sta
 
 
 
-def test_manual_repository_rejects_stale_fill_quantity_without_partial_ledger_mutation(monkeypatch):
+def test_manual_repository_calculator_uses_latest_locked_remaining_quantity(monkeypatch):
     repo, conn, account = _manual_memory_db(monkeypatch)
     now = datetime.now(timezone.utc)
     order = repo.create_order(
@@ -250,21 +294,25 @@ def test_manual_repository_rejects_stale_fill_quantity_without_partial_ledger_mu
     )
     first = repo.apply_manual_order_fill(
         order_id=order["order_id"], bar_at=now.isoformat(),
-        price=99.0, quantity=60, fee=1.0, slippage=0.001,
+        fill_calculator=lambda current, position: _buy_fill_plan(current, position, 60),
     )
     assert first["filled"] is True
+    assert first["quantity"] == 60
 
-    stale = repo.apply_manual_order_fill(
+    second = repo.apply_manual_order_fill(
         order_id=order["order_id"], bar_at=(now + timedelta(minutes=1)).isoformat(),
-        price=99.0, quantity=60, fee=1.0, slippage=0.001,
+        fill_calculator=lambda current, position: _buy_fill_plan(current, position, 60),
     )
-    assert stale == {"filled": False, "reason": "stale_order_snapshot"}
+    assert second["filled"] is True
+    # The Application calculator receives the current locked order snapshot,
+    # so a stale 60-lot candidate is correctly recalculated to the remaining 40.
+    assert second["quantity"] == 40
     state = conn.execute(
         "SELECT filled_quantity,status FROM fusion_manual_order WHERE order_id=?",
         (order["order_id"],),
     ).fetchone()
-    assert tuple(state) == (60, "partial")
+    assert tuple(state) == (100, "filled")
     assert conn.execute(
         "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?",
         (order["order_id"],),
-    ).fetchone()[0] == 1
+    ).fetchone()[0] == 2
