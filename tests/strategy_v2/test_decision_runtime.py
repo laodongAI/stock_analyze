@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from backend.strategy_v2.application.decision_runtime import (
     DecisionContext, SignalType, StrategyRuntime,
 )
+from backend.strategy_v2.application.v1_native_migration import MIGRATION_FEATURE, build_contract
+from backend.stock_analysis.strategy_set_presets import PRESETS
 from backend.strategy_v2.application.execution_model import ExecutionBar, NextBarExecutionModel
 from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.application.unified_engine import UnifiedExecutionEngine
@@ -189,3 +191,128 @@ def test_research_snapshot_is_historical_backtest_only(tmp_path):
     })
     allowed = runtime.evaluate(backtest_context)
     assert allowed.signal is SignalType.BUY
+
+
+
+def _native_runtime_fixture(snapshot_id="native-snapshot-1", *, ready=False):
+    preset = PRESETS[0]
+    bindings = {}
+    versions = {}
+    for kind in ("selection", "buy", "sell", "risk"):
+        contract = build_contract(preset, kind)
+        if ready:
+            contract["parity"] = {
+                "exact": len(contract.get("rule_mappings", [])),
+                "different": 0, "unsupported": 0, "status": "parity",
+            }
+            contract["execution_gate"] = {"status": "approved", "reason": "test gate"}
+        asset_id = f"native-{kind}"
+        version_hash = f"hash-{kind}"
+        bindings[kind] = {
+            "asset_id": asset_id, "version": 1, "content_hash": version_hash,
+        }
+        versions[asset_id] = {
+            "asset_id": asset_id, "version": 1, "content_hash": version_hash,
+            "expression": {"type": "feature", "key": MIGRATION_FEATURE},
+            "dependencies": {"feature_dependencies": [], "contract_dependencies": {}},
+            "metadata": {
+                "migration_status": "native_ready" if ready else "blocked_until_native_evaluator",
+                "native_contract": contract,
+                "native_evaluator_ready": ready,
+            },
+        }
+    snapshot = {
+        "snapshot_id": snapshot_id, "snapshot_type": "approved",
+        "bindings": bindings, "suite_hash": "suite-hash",
+        "risk_report_hash": "risk-hash", "approval_id": "approval-id",
+        "risk_report": {"checks": [{"code": "BACKTEST_OOS_AFTER_FREEZE", "passed": True}]},
+    }
+
+    class StrategyRepository:
+        def get_version(self, asset_id, version):
+            assert version == 1
+            return versions[asset_id]
+
+    class SuiteRepository:
+        def get_snapshot(self, requested_id):
+            assert requested_id == snapshot_id
+            return snapshot
+
+    return StrategyRepository(), SuiteRepository(), snapshot
+
+
+def test_runtime_keeps_native_contract_blocked_until_exact_version_parity_is_approved():
+    strategies, suites, snapshot = _native_runtime_fixture(ready=False)
+    result = StrategyRuntime(strategies, suites).evaluate(_context(snapshot))
+    assert result.signal is SignalType.BLOCKED
+    assert result.reason_code == "NATIVE_CONTRACT_PARITY_NOT_PROVEN"
+    assert result.evidence["parity"]["status"] == "not_proven"
+
+
+def test_runtime_routes_all_four_ready_native_contracts_through_native_pipeline(monkeypatch):
+    import backend.strategy_v2.application.decision_runtime as runtime_module
+
+    strategies, suites, snapshot = _native_runtime_fixture(ready=True)
+    context = _context(snapshot)
+    feature_meta = dict(context.features["__meta__"])
+    valid = dict(feature_meta["feature_validity"])
+    for kind in ("buy", "sell"):
+        contract = strategies.get_version(snapshot["bindings"][kind]["asset_id"], 1)["metadata"]["native_contract"]
+        for key in contract.get("required_features", []):
+            valid[key] = True
+    feature_meta["feature_validity"] = valid
+    features = {**context.features, "__meta__": feature_meta}
+    candidates = tuple({
+        "symbol": f"123{i:03d}", "amount": 30_000_000 + i,
+        "history_days": 20, "factor_values": {},
+    } for i in range(10))
+    context = DecisionContext(**{
+        **{field: getattr(context, field) for field in context.__dataclass_fields__},
+        "features": features,
+        "candidate_universe": candidates,
+        "candidate_universe_snapshot_id": snapshot["snapshot_id"],
+    })
+    calls = {}
+
+    def fake_native_pipeline(contracts, candidate_rows, **kwargs):
+        calls["contract_kinds"] = set(contracts)
+        calls["candidate_count"] = len(candidate_rows)
+        calls["snapshot_id"] = kwargs["snapshot_id"]
+        return {"action": "BUY", "reason_code": "NATIVE_BUY_READY"}
+
+    monkeypatch.setattr(runtime_module, "validate_native_contract", lambda *_args: None)
+    monkeypatch.setattr(runtime_module, "evaluate_native_strategy_decision", fake_native_pipeline)
+    result = StrategyRuntime(strategies, suites).evaluate(context)
+    assert result.signal is SignalType.BUY
+    assert result.reason_code == "NATIVE_BUY_READY"
+    assert calls == {
+        "contract_kinds": {"selection", "buy", "sell", "risk"},
+        "candidate_count": 10,
+        "snapshot_id": snapshot["snapshot_id"],
+    }
+    assert result.evidence["native_decision"]["action"] == "BUY"
+
+
+def test_runtime_blocks_native_combo_when_candidate_pool_snapshot_differs(monkeypatch):
+    import backend.strategy_v2.application.decision_runtime as runtime_module
+
+    strategies, suites, snapshot = _native_runtime_fixture(ready=True)
+    context = _context(snapshot)
+    valid = dict(context.features["__meta__"]["feature_validity"])
+    for kind in ("buy", "sell"):
+        contract = strategies.get_version(snapshot["bindings"][kind]["asset_id"], 1)["metadata"]["native_contract"]
+        valid.update({key: True for key in contract.get("required_features", [])})
+    features = {**context.features, "__meta__": {
+        **context.features["__meta__"], "feature_validity": valid,
+    }}
+    context = DecisionContext(**{
+        **{field: getattr(context, field) for field in context.__dataclass_fields__},
+        "features": features,
+        "candidate_universe": tuple({"symbol": f"123{i:03d}", "amount": 1, "history_days": 1,
+                                     "factor_values": {}} for i in range(10)),
+        "candidate_universe_snapshot_id": "different-snapshot",
+    })
+    monkeypatch.setattr(runtime_module, "validate_native_contract", lambda *_args: None)
+    result = StrategyRuntime(strategies, suites).evaluate(context)
+    assert result.signal is SignalType.BLOCKED
+    assert result.reason_code == "CANDIDATE_UNIVERSE_SNAPSHOT_MISMATCH"
