@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from types import SimpleNamespace
 import logging
 
@@ -16,6 +17,13 @@ def _bars():
         "datetime": stamps, "open": close, "high": close + 0.2,
         "low": close - 0.2, "close": close, "volume": [1000] * 65,
     })
+
+
+@dataclass(frozen=True)
+class _Cost:
+    commission: float = 0.0005
+    min_commission: float = 5.0
+    slippage: float = 0.001
 
 
 def _service(captured=None, *, missing=None):
@@ -44,7 +52,11 @@ def _service(captured=None, *, missing=None):
         if captured is not None:
             captured["portfolio_codes"] = set(frames)
             captured["overrides"] = kwargs["signal_overrides"]
-        return {"metrics": {"total_return": 0.02}, "trades": []}
+        return {
+            "metrics": {"total_return": 0.02}, "trades": [],
+            "significance": {"benchmark_buy_hold": {"return": 0.01}},
+            "account": {"max_exposure_seen": 0.8, "rejected_entries": 1},
+        }
 
     def run_ablation(frames, stock_frames, codes, config, **kwargs):
         if captured is not None:
@@ -61,6 +73,7 @@ def _service(captured=None, *, missing=None):
         build_signals=build_signals, run_portfolio=run_portfolio,
         run_ablation=run_ablation,
         minute_params=SimpleNamespace(stop_loss=0.02, take_profit=0.0),
+        bond_cost=_Cost(),
         logger=logging.getLogger("fusion-portfolio-test"),
     )
 
@@ -99,3 +112,14 @@ def test_fusion_portfolio_rejects_unknown_version_bad_codes_and_insufficient_dat
         _service(missing="123001").portfolio({
             "strategy_id": "fusion-001", "codes": ["123001", "123002"],
         })
+
+
+def test_fusion_cost_stress_keeps_same_signal_overrides_across_cost_multipliers():
+    result = _service().cost_stress({
+        "strategy_id": "fusion-001", "version": 3,
+        "codes": ["123001", "123002"],
+    })
+    assert [item["cost_multiplier"] for item in result["scenarios"]] == [1.0, 1.5, 2.0]
+    assert len(result["scenarios"]) == 3
+    assert result["scenarios"][2]["commission"] == pytest.approx(0.00075)
+    assert result["scenarios"][2]["slippage"] == pytest.approx(0.0015)
