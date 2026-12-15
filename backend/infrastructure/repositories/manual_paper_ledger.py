@@ -451,6 +451,7 @@ class ManualPaperLedgerRepository:
 
     def trigger_manual_stop(self, stop_id: str, bar_at: str) -> dict:
         """Atomically trigger protection, cancel conflicting sells and remaining parent buy."""
+        self.ensure_schema()
         conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         try:
@@ -714,6 +715,7 @@ class ManualPaperLedgerRepository:
     def apply_manual_stop_fill(self, *, stop_id: str, bar_at: str,
                                fill_calculator: Any) -> dict:
         """Apply an Application-owned stop fill plan atomically with its Bar cursor."""
+        self.ensure_schema()
         conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         fill_id = uuid.uuid4().hex
