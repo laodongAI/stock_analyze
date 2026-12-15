@@ -281,19 +281,31 @@ def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFra
     return _get_daily_market_data_service().fetch_daily(symbol, start, end, use_cache)
 
 
+_stock_market_data_service: StockMarketDataService | None = None
+
+
+def _get_stock_market_data_service() -> StockMarketDataService:
+    """Return the process-scoped Application service for stock minute data."""
+    global _stock_market_data_service
+    if _stock_market_data_service is None:
+        _stock_market_data_service = StockMarketDataService(
+            providers={
+                "eastmoney": _eastmoney_provider,
+                "sina": _sina,
+                "tencent": _tencent,
+            },
+            accumulate_minute=accumulate_minute,
+            logger=log,
+        )
+    return _stock_market_data_service
+
+
 def fetch_minute(symbol: str, period: str = "15",
                  page_limit: int | None = None) -> pd.DataFrame:
-    """正股分钟线兼容入口：Application 统一编排东财/新浪/腾讯降级链。"""
-    service = StockMarketDataService(
-        providers={
-            "eastmoney": _eastmoney_provider,
-            "sina": _sina,
-            "tencent": _tencent,
-        },
-        accumulate_minute=accumulate_minute,
-        logger=log,
+    """正股分钟线兼容入口：复用 Application 服务并执行东财/新浪/腾讯降级链。"""
+    return _get_stock_market_data_service().fetch_minute(
+        symbol, period, page_limit,
     )
-    return service.fetch_minute(symbol, period, page_limit)
 
 
 def _stock_daily_sina(symbol: str) -> pd.DataFrame:
