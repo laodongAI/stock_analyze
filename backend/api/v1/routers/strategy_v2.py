@@ -12,8 +12,7 @@ from app.strategy_v2_composition import (
     review_report_repository, review_parity_repository, monitor_pool_repository,
     external_broker_evidence_repository, v1_eastmoney_deal_reader,
     v1_backtest_preflight, backtest_run_service, backtest_submission_service, risk_review_service,
-    native_review_calculation_service, native_review_context_builder,
-    review_parity_service, strategy_catalog_service, strategy_catalog_read_service,
+    strategy_catalog_service, strategy_catalog_read_service,
     backtest_timeline_query_service, native_backtest_review_service, strategy_suite_service,
     external_broker_run_reconciliation_service, backtest_review_parity_service,
 )
@@ -38,14 +37,11 @@ from backend.strategy_v2.application.external_reconciliation import ExternalReco
 from backend.strategy_v2.application.review_parity_service import (
     ReviewParityUnavailable,
 )
-from backend.strategy_v2.application.trade_reconstructor import (
-    TradeReconstructionError, rebuild_round_trips,
-    compare_round_trip_reconstructions,
-)
+from backend.strategy_v2.application.trade_reconstructor import TradeReconstructionError
+
 from backend.strategy_v2.application.eastmoney_deal_adapter import (
     EastMoneyDealMappingError, normalize_eastmoney_deals,
 )
-import hashlib
 from datetime import timezone
 
 bp=APIRouter(prefix="/api/v2/strategy",tags=["strategy-v2"])
