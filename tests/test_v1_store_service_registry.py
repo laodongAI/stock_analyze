@@ -174,3 +174,34 @@ def test_real_dynamic_pool_repository_and_snapshot_follow_active_database_path(t
     assert first_connection.execute(
         "SELECT COUNT(*) FROM backtest_universe_pool_snapshot"
     ).fetchone()[0] == 1
+
+
+
+def test_store_compatibility_facade_rebuilds_dynamic_pool_service_on_db_path_change(
+    tmp_path, monkeypatch,
+):
+    from stock_analysis import store
+
+    class Registry:
+        def __init__(self):
+            self.created = []
+
+        def dynamic_backtest_pools(self):
+            service = object()
+            self.created.append(service)
+            return service
+
+    registry = Registry()
+    monkeypatch.setattr(store, "_service_registry", registry)
+    monkeypatch.setattr(store, "_dynamic_backtest_pool_service", None)
+    monkeypatch.setattr(store, "_dynamic_backtest_pool_service_path", None)
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "first.db"))
+
+    first = store._get_dynamic_backtest_pool_service()
+    assert first is store._get_dynamic_backtest_pool_service()
+
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "second.db"))
+    second = store._get_dynamic_backtest_pool_service()
+
+    assert second is not first
+    assert registry.created == [first, second]
