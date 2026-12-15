@@ -127,3 +127,78 @@ def test_malformed_history_json_is_reported_instead_of_silently_dropping_referen
         ("other", 2, "payload:detail_json"),
     ]
     assert _invalid_json_fields(record) == ["results_json"]
+
+
+def test_historical_import_recovers_after_interruption_between_archive_and_link(tmp_path, monkeypatch):
+    import sqlite3
+
+    old = getattr(store._local, "conn", None)
+    if old is not None:
+        old.close()
+        delattr(store._local, "conn")
+    source_path = str(tmp_path / "interrupted-v1.db")
+    target_path = str(tmp_path / "interrupted-v2.db")
+    monkeypatch.setattr(store, "DB_PATH", source_path)
+    strategy_set_store.ensure_schema()
+    source = store.connect()
+    source.execute(
+        """INSERT INTO rs_event(
+            event_id,day,source,strategy_id,version,event_type,occurred_at,reason
+        ) VALUES(?,?,?,?,?,?,?,?)""",
+        ("interrupted-event", "2026-12-01", "paper", "missing-source", 1,
+         "BUY_SIGNAL", "2026-12-01 09:35:00", "restart fixture"),
+    )
+    source.commit()
+
+    manifest = MigrationManifest(target_path)
+    archive = HistoricalArchiveRepository(target_path)
+
+    class InterruptOnce:
+        def __init__(self, delegate):
+            self.delegate = delegate
+            self.interrupted = False
+            self.database_path = delegate.database_path
+
+        def put_record(self, *args):
+            return self.delegate.put_record(*args)
+
+        def put_link(self, *args, **kwargs):
+            if not self.interrupted:
+                self.interrupted = True
+                raise RuntimeError("injected interruption after raw archive write")
+            return self.delegate.put_link(*args, **kwargs)
+
+        def put_edge(self, *args):
+            return self.delegate.put_edge(*args)
+
+    interrupted = InterruptOnce(archive)
+    try:
+        try:
+            import_v1_historical_records(
+                target_path, manifest=manifest, archive_repository=interrupted,
+            )
+        except RuntimeError as exc:
+            assert "injected interruption" in str(exc)
+        else:
+            raise AssertionError("injected interruption should propagate")
+
+        recovered = import_v1_historical_records(
+            target_path, manifest=manifest, archive_repository=archive,
+        )
+        assert recovered["source_record_count"] >= 1
+        assert recovered["unresolved_reference_count"] >= 1
+
+        with sqlite3.connect(target_path) as destination:
+            assert destination.execute(
+                "SELECT COUNT(*) FROM v1_history_records "
+                "WHERE source_table='rs_event' AND source_key LIKE '%interrupted-event%'"
+            ).fetchone()[0] == 1
+            assert destination.execute(
+                "SELECT COUNT(*) FROM v1_history_links "
+                "WHERE source_table='rs_event' AND source_key LIKE '%interrupted-event%'"
+            ).fetchone()[0] == 1
+    finally:
+        connection = getattr(store._local, "conn", None)
+        if connection is not None:
+            connection.close()
+            delattr(store._local, "conn")
