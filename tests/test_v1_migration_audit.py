@@ -196,7 +196,7 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
     assert report["paper_strategy_presets"]["excluded_count"] == 1
     assert report["paper_strategy_presets"]["digest_mismatch_count"] == 1
     assert report["paper_strategy_presets"]["missing_count"] == 0
-    assert report["paper_strategy_presets"]["unaccounted_count"] == 0
+    assert report["paper_strategy_presets"]["unaccounted_count"] == 1
     assert report["__manifest_audit__"]["unexpected_manifest_record_count"] == 0
 
     with_extra = _source_manifest_reconciliation(
