@@ -62,21 +62,11 @@ class FusionPaperWorkerService:
                 "reason": "；".join(preflight.get("blocking_reasons") or ["后端开仓准入未通过"]),
             }
         fusion_live.ensure_schema()
-        conn = store.connect()
         fusion_live.expire_pending_paper_orders(now_utc)
     
         # paper_methods is supplied by the infrastructure gateway
         paper_methods.ensure_schema()
-        approvals = conn.execute(
-            """SELECT a.strategy_id,a.strategy_version,a.regime,a.variant_key,a.risk_profile,
-                      m.max_position_quantity,m.initial_cash,m.max_single_position_ratio,
-                      m.max_total_exposure,m.max_daily_loss_ratio,m.max_trade_risk_ratio
-               FROM fusion_live_approval a
-               JOIN fusion_paper_method_config m
-                 ON m.strategy_id=a.strategy_id AND m.strategy_version=a.strategy_version
-               WHERE a.approved=1 AND m.enabled=1
-               ORDER BY a.strategy_id,a.strategy_version,a.regime"""
-        ).fetchall()
+        approvals = fusion_live.list_enabled_approvals_with_method_config()
         if not approvals:
             return {"scanned": 0, "signals": 0, "orders_created": 0,
                     "orders_reused": 0, "skipped": 0,
@@ -340,11 +330,7 @@ class FusionPaperWorkerService:
         fusion_live.ensure_schema()
         conn = store.connect()
         fusion_live.expire_pending_paper_orders(now_utc)
-        orders = conn.execute(
-            """SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,
-                      signal_at,expires_at,requested_quantity,filled_quantity,side,position_id
-               FROM fusion_paper_order WHERE status='pending' ORDER BY signal_at LIMIT 200"""
-        ).fetchall()
+        orders = fusion_live.list_pending_paper_orders(limit=200)
         stats = {"orders_checked": 0, "fills": 0, "no_fills": 0, "expired": 0,
                  "skipped": 0}
         for order in orders:
@@ -362,16 +348,10 @@ class FusionPaperWorkerService:
                     stats["skipped"] += 1
                     continue
                 work = bars.sort_values("datetime").reset_index(drop=True)
-                fill_row = conn.execute(
-                    "SELECT MAX(bar_at) FROM fusion_paper_fill WHERE order_id=?",
-                    (order_id,),
-                ).fetchone()[0]
+                fill_row = fusion_live.get_last_paper_fill_bar_at(order_id)
                 last_fill_ts = _paper_timestamp_utc(fill_row) if fill_row else signal_ts
-                no_fill_rows = conn.execute(
-                    "SELECT bar_at FROM fusion_paper_no_fill WHERE order_id=?",
-                    (order_id,),
-                ).fetchall()
-                seen_no_fill = {_paper_timestamp_utc(row[0]) for row in no_fill_rows}
+                no_fill_rows = fusion_live.list_paper_no_fill_bar_times(order_id)
+                seen_no_fill = {_paper_timestamp_utc(row) for row in no_fill_rows}
                 candidate = None
                 for _, row in work.iterrows():
                     bar_ts = _paper_timestamp_utc(row["datetime"])
@@ -399,9 +379,7 @@ class FusionPaperWorkerService:
                 }
     
                 # 缺少上市日期/前收盘价时不能判断首日特殊规则和常规20%价格边界。
-                profile = conn.execute(
-                    "SELECT listing_date,status FROM bond_profile WHERE code=?", (code,)
-                ).fetchone()
+                profile = fusion_live.get_bond_profile_for_fill(code)
                 if not profile or not profile[0] or profile[1] != "active":
                     fusion_live.record_paper_no_fill(
                         order_id, bar_ts.isoformat(), "转债上市日期或在市状态缺失")
@@ -488,11 +466,7 @@ class FusionPaperWorkerService:
         now_local_naive = now.replace(tzinfo=None)
         fusion_live.ensure_schema()
         conn = store.connect()
-        positions = conn.execute(
-            """SELECT position_id,strategy_id,strategy_version,code,market_regime,
-                      variant_key,entry_price,quantity,entry_at
-               FROM fusion_paper_position WHERE status='open' ORDER BY entry_at"""
-        ).fetchall()
+        positions = fusion_live.list_open_paper_positions()
         stats = {"positions_checked":0,"exit_signals":0,"orders_created":0,
                  "orders_reused":0,"risk_warnings":0,"skipped":0}
         for pos in positions:
@@ -606,10 +580,7 @@ class FusionPaperWorkerService:
                 if reason is None:
                     continue
                 # 若同一持仓已有未结束卖出委托，不重复创建；保留原委托完成部分成交。
-                pending = conn.execute(
-                    """SELECT 1 FROM fusion_paper_order WHERE position_id=? AND side='SELL'
-                       AND status='pending' LIMIT 1""",(position_id,)
-                ).fetchone()
+                pending = fusion_live.has_pending_paper_exit_order(position_id)
                 if pending:
                     continue
                 stats["exit_signals"] += 1
