@@ -26,11 +26,20 @@ class FakeLedger:
 
     def advance_manual_stop_cursor(self, stop_id, bar_at):
         self.events.append(("cursor", stop_id, bar_at))
+        for stop in self.stops:
+            if stop["stop_id"] == stop_id:
+                stop["last_checked_at"] = bar_at
         return True
 
     def trigger_manual_stop(self, stop_id, bar_at):
         self.events.append(("trigger", stop_id, bar_at))
-        return {"triggered": True, "stop_id": stop_id}
+        for stop in self.stops:
+            if stop["stop_id"] == stop_id:
+                newly = stop["status"] != "triggered"
+                stop["status"] = "triggered"
+                stop["last_checked_at"] = bar_at
+                return {"triggered": newly, "stop_id": stop_id}
+        return {"triggered": False, "reason": "inactive"}
 
     def apply_manual_order_fill(self, **kwargs):
         self.events.append(("order_fill", kwargs["order_id"], kwargs["bar_at"]))
