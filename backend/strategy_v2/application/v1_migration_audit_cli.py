@@ -23,8 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--strict", action="store_true",
-        help="Exit with status 2 when missing sources, digest mismatches, V2 orphans, "
-             "unresolved history links or malformed archived JSON are found.",
+        help="Exit with status 2 when source gaps, V2 orphans, unresolved history links, "
+             "or malformed source, manifest, metadata or archived JSON are found.",
     )
     return parser
 
@@ -53,6 +53,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     history_gaps = bool(
         target.get("unresolved_history_link_count", 0)
         or target.get("invalid_history_json_field_count", 0)
+        or target.get("invalid_manifest_json_count", 0)
+        or target.get("invalid_strategy_metadata_json_count", 0)
         or source_history.get("invalid_json_field_count", 0)
     )
     orphan_gaps = bool(
