@@ -11,7 +11,7 @@ class LegacyFusionPaperWorkerGateway:
     this adapter is the only place where the worker service resolves those modules.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, ledger_repository: Any | None = None) -> None:
         from stock_analysis import (
             bonds, paper_methods, paper_strategy_runtime,
             paper_watchlist, paper_execution, store, strategy_fusion,
@@ -22,7 +22,7 @@ class LegacyFusionPaperWorkerGateway:
         from stock_analysis.log import get_logger
 
         self.bonds = bonds
-        self.fusion_live = FusionPaperLedgerRepository()
+        self.fusion_live = ledger_repository or FusionPaperLedgerRepository()
         self.paper_methods = paper_methods
         self.paper_strategy_runtime = paper_strategy_runtime
         self.paper_watchlist = paper_watchlist
