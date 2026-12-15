@@ -25,6 +25,7 @@ from domains.bonds.sector_matching import (
 from domains.bonds.minute_validation import validate_minute_source_frame as _domain_validate_minute_source_frame
 from domains.bonds.market_features import calculate_price_velocity
 from application.services.bond_profile_sync import BondProfileSyncService
+from application.services.bond_daily_history import BondDailyHistoryService
 from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
@@ -731,44 +732,48 @@ def fetch_bond_daily(code: str) -> pd.DataFrame:
     return store.load_daily("bond", code)
 
 
+_bond_daily_history_service: BondDailyHistoryService | None = None
+
+
+def _get_bond_daily_history_service() -> BondDailyHistoryService:
+    global _bond_daily_history_service
+    if _bond_daily_history_service is None:
+        from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import (
+            V1DailyBarRepositoryAdapter,
+        )
+        repository = V1DailyBarRepositoryAdapter(
+            market_bars=store._get_market_bar_repository(),
+            universe=store._get_universe_repository(),
+            last_trading_day=store.last_trading_day,
+            load_daily_page=lambda *args, **kwargs: store.load_daily_page(*args, **kwargs),
+            merge_daily=lambda *args, **kwargs: store.merge_daily(*args, **kwargs),
+        )
+        _bond_daily_history_service = BondDailyHistoryService(
+            repository=repository,
+            fetch_eastmoney=lambda code, beg, end: em_kline(
+                _bond_secid(code), "101", fq="0", beg=beg, end=end,
+            ),
+            fetch_sina=lambda code: retry_call(
+                lambda: _ak_bond_api(
+                    "bond_cb_daily_sina", "bond_zh_hs_cov_daily",
+                )(symbol=_bond_symbol(code))
+            ),
+            fetch_tencent=lambda code: _tencent.daily(
+                _tencent.bond_symbol(code), "bond",
+            ),
+            normalizer=normalize_ohlc,
+            fetched_today=store.fetched_today,
+            mark_fetched=store.mark_fetched,
+            logger=log,
+            now=pd.Timestamp.now,
+        )
+    return _bond_daily_history_service
+
+
 @timed("market.fetch_bond_daily_page")
 def fetch_bond_daily_page(code: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:
-    """同步并返回最近一页日线；只读取最新游标窗口，不物化完整日线历史。"""
-    limit = max(100, min(int(limit), 5000))
-    latest = store.load_daily_page("bond", code, limit=1)
-    last = latest["date"].iloc[-1] if not latest.empty else None
-    today = datetime.now()
-    if last is not None and pd.Timestamp(last).date() >= store.last_trading_day():
-        page = store.load_daily_page("bond", code, limit=limit + 1)
-    elif last is not None and store.fetched_today(f"bond_daily_{code}"):
-        page = store.load_daily_page("bond", code, limit=limit + 1)
-    else:
-        # 首次建库按页大小推导有限回溯区间；已有数据只回看 10 天覆盖修订。
-        days = max(800, limit * 3) if last is None else 10
-        beg = ((pd.Timestamp(last) - pd.Timedelta(days=days)).strftime("%Y%m%d")
-               if last is not None else
-               (today - pd.Timedelta(days=days)).strftime("%Y%m%d"))
-        end = today.strftime("%Y%m%d")
-        try:
-            raw = em_kline(_bond_secid(code), "101", fq="0", beg=beg, end=end)
-        except Exception as exc:
-            log.info("转债 %s 日线东财窗口同步失败，尝试新浪：%s", code, exc)
-            try:
-                daily_api = _ak_bond_api("bond_cb_daily_sina", "bond_zh_hs_cov_daily")
-                raw = retry_call(lambda: normalize_ohlc(daily_api(symbol=_bond_symbol(code)), "date"))
-                raw = raw[(raw["date"] >= pd.to_datetime(beg)) &
-                          (raw["date"] <= pd.to_datetime(end))]
-            except Exception as sina_exc:
-                # 新浪也失败 → 腾讯窗口兜底（同样受约800根深度限制，缺口由下轮续补）
-                log.info("转债 %s 日线新浪失败（%s），改用腾讯窗口", code, sina_exc)
-                raw = _tencent.daily(_tencent.bond_symbol(code), "bond")
-                raw = raw[(raw["date"] >= pd.to_datetime(beg)) &
-                          (raw["date"] <= pd.to_datetime(end))]
-        store.merge_daily("bond", code, raw)
-        store.mark_fetched(f"bond_daily_{code}")
-        page = store.load_daily_page("bond", code, limit=limit + 1)
-    has_more = len(page) > limit
-    return page.tail(limit).reset_index(drop=True), has_more
+    """同步并返回转债最近一页日线；Application 负责有限同步与回退。"""
+    return _get_bond_daily_history_service().fetch_page(code, limit)
 
 
 @timed("market.fetch_bond_kline_initial_page")

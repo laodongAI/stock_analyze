@@ -20,21 +20,28 @@ class V1DailyBarRepositoryAdapter:
         market_bars: SQLiteV1MarketBarRepository,
         universe: SQLiteV1UniverseRepository,
         last_trading_day: Callable[[], date],
+        *,
+        load_daily_page: Callable | None = None,
+        merge_daily: Callable | None = None,
     ):
         self.market_bars = market_bars
         self.universe = universe
         self._last_trading_day = last_trading_day
+        self._load_daily_page = load_daily_page or market_bars.load_daily_page
+        self._merge_daily = merge_daily or market_bars.merge_daily
 
     def load_daily_page(
         self, asset: str, code: str, before: str | None = None,
         limit: int = 501, inclusive: bool = False,
     ) -> pd.DataFrame:
-        return self.market_bars.load_daily_page(
-            asset, code, before, limit, inclusive,
-        )
+        if inclusive:
+            return self._load_daily_page(
+                asset, code, before, limit, inclusive=True,
+            )
+        return self._load_daily_page(asset, code, before, limit)
 
     def merge_daily(self, asset: str, code: str, frame: pd.DataFrame) -> None:
-        return self.market_bars.merge_daily(asset, code, frame)
+        return self._merge_daily(asset, code, frame)
 
     def last_trading_day(self) -> date:
         return self._last_trading_day()
