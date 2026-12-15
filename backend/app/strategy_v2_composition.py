@@ -97,6 +97,15 @@ def backtest_submission_service() -> Any:
     )
 
 
+def backtest_timeline_query_service() -> Any:
+    from backend.strategy_v2.application.backtest_timeline import BacktestTimelineQueryService
+    return BacktestTimelineQueryService(
+        run_repository=backtest_run_repository(),
+        paper_account_repository=paper_account_repository(),
+    )
+
+
+
 def strategy_catalog_read_service() -> Any:
     from backend.strategy_v2.application.catalog_service import StrategyCatalogService
     from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
@@ -147,7 +156,7 @@ __all__ = [
     "backtest_run_repository", "paper_account_repository", "review_report_repository",
     "review_parity_repository", "monitor_pool_repository",
     "external_broker_evidence_repository", "v1_eastmoney_deal_reader",
-    "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "risk_review_service",
+    "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "risk_review_service",
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
     "review_parity_service",
