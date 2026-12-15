@@ -12,6 +12,7 @@ from fastapi import APIRouter, Body, Query
 from api.v1.helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
                        QUAD_PERIODS, _CODE_RE)
 from api.responses import err
+from app.dependencies import get_v1_backtest_history_service
 from stock_analysis import behavior, macro, selfopt, strategy_lab, store
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
@@ -2440,32 +2441,13 @@ def strategy_fusion_paper_engine_stop():
         return err(f"模拟引擎停止失败：{exc}", 500)
 
 
-_BT_RUN_SCHEMA = """
-CREATE TABLE IF NOT EXISTS backtest_run (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, kind TEXT NOT NULL,
-  strategy TEXT, codes TEXT, period TEXT,
-  total_ret REAL, max_dd REAL, win_rate REAL, trades INTEGER, sharpe REAL,
-  detail_json TEXT
-);
-"""
-
-
 def _record_backtest_run(kind: str, codes: str, period: str, metrics: dict,
                          strategy: str | None = None, detail: dict | None = None):
-    """回测任务结果入库（闭环第④步：每个回测任务可回看对比，表格呈现）。失败不影响回测返回。"""
+    """Application history write; failures never alter the backtest response."""
     try:
-        conn = store.connect()
-        conn.executescript(_BT_RUN_SCHEMA)
-        m = metrics or {}
-        conn.execute(
-            "INSERT INTO backtest_run(ts,kind,strategy,codes,period,total_ret,max_dd,win_rate,trades,sharpe,detail_json) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"), kind, strategy, codes[:200], period,
-             float(m.get("total_return") or 0), float(m.get("max_drawdown") or 0),
-             float(m.get("win_rate") or 0), int(m.get("trades") or 0),
-             float(m.get("sharpe") or 0),
-             json.dumps(detail or {}, ensure_ascii=False, default=str)[:4000]))
-        conn.commit()
+        get_v1_backtest_history_service().record(
+            kind, codes, period, metrics or {}, strategy=strategy, detail=detail,
+        )
     except Exception:
         log.exception("回测任务入库失败（不影响回测结果）")
 
@@ -2474,14 +2456,7 @@ def _record_backtest_run(kind: str, codes: str, period: str, metrics: dict,
 def backtest_runs(limit: int = Query(default=50, ge=1, le=200)):
     """最近回测任务结果（表格呈现：策略/标的/周期/收益/回撤/胜率/笔数/时间）。"""
     try:
-        conn = store.connect()
-        conn.executescript(_BT_RUN_SCHEMA)
-        rows = conn.execute(
-            "SELECT id,ts,kind,strategy,codes,period,total_ret,max_dd,win_rate,trades,sharpe "
-            "FROM backtest_run ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
-        cols = ("id", "ts", "kind", "strategy", "codes", "period",
-                "total_ret", "max_dd", "win_rate", "trades", "sharpe")
-        return {"runs": [dict(zip(cols, r)) for r in rows]}
+        return {"runs": get_v1_backtest_history_service().list_recent(limit)}
     except Exception as exc:
         log.exception("回测任务列表读取失败")
         return err(f"回测任务列表读取失败：{exc}", 500)
@@ -2491,23 +2466,9 @@ def backtest_runs(limit: int = Query(default=50, ge=1, le=200)):
 def backtest_run_detail(run_id: int):
     """读取单次历史实验的完整验证报告快照。"""
     try:
-        conn = store.connect()
-        conn.executescript(_BT_RUN_SCHEMA)
-        row = conn.execute(
-            """SELECT id,ts,kind,strategy,codes,period,total_ret,max_dd,win_rate,
-                      trades,sharpe,detail_json
-               FROM backtest_run WHERE id=?""", (int(run_id),)
-        ).fetchone()
-        if not row:
+        result = get_v1_backtest_history_service().get(run_id)
+        if result is None:
             return err("历史实验记录不存在")
-        keys = ("id", "ts", "kind", "strategy", "codes", "period",
-                "total_ret", "max_dd", "win_rate", "trades", "sharpe")
-        result = dict(zip(keys, row[:11]))
-        try:
-            result["report"] = json.loads(row[11] or "{}")
-        except (TypeError, ValueError):
-            result["report"] = {}
-            result["report_integrity"] = "invalid_json"
         return result
     except Exception as exc:
         log.exception("历史实验报告读取失败 id=%s", run_id)
