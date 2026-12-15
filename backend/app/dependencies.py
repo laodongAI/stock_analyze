@@ -794,20 +794,26 @@ def create_v1_stock_bar_repository_adapter(**dependencies: Any) -> Any:
 
 
 
-def get_manual_paper_matching_service():
-    """Compose manual-paper matching from the V1 ledger and market-data adapters."""
-    from application.services.manual_paper_matching import ManualPaperMatchingService
+def get_manual_paper_ledger_repository():
+    """Compose the V1 manual-paper ledger and its FIFO protection adapter."""
     from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
     from infrastructure.repositories.manual_paper_stop_protection import ManualPaperStopProtectionRepository
     from stock_analysis import store
+
+    return ManualPaperLedgerRepository(
+        connection_factory=lambda: store.connect(),
+        stop_protection_repository=ManualPaperStopProtectionRepository(),
+    )
+
+
+def get_manual_paper_matching_service():
+    """Compose manual-paper matching from the V1 ledger and market-data adapters."""
+    from application.services.manual_paper_matching import ManualPaperMatchingService
+    from stock_analysis import store
     from stock_analysis.config import BOND_COST
 
-    stop_protection_repository = ManualPaperStopProtectionRepository()
     return ManualPaperMatchingService(
-        ledger_repository=ManualPaperLedgerRepository(
-            connection_factory=lambda: store.connect(),
-            stop_protection_repository=stop_protection_repository,
-        ),
+        ledger_repository=get_manual_paper_ledger_repository(),
         market_bar_reader=lambda code, period: store.load_minute("bond", str(code), str(period)),
         volume_validator=store.validate_minute_volume_metadata,
         cost_model=BOND_COST,
