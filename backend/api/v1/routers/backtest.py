@@ -16,6 +16,7 @@ from app.dependencies import (
     get_v1_backtest_history_service, get_v1_backtest_read_service,
     get_shared_strategy_regression_service, get_macd_exit_comparison_service,
     get_backtest_universe_query_service, get_v1_fusion_strategy_catalog_service,
+    get_strategy_lab_backtest_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
@@ -450,76 +451,10 @@ def backtest_portfolio(body: dict = Body(...)):
 
 # ---------------- 策略库：验证 + 自动调参 ----------------
 
-def _parse_codes(raw, max_n: int = 10) -> tuple[list[str], str | None]:
-    """从请求体解析转债代码列表（支持数组或逗号串，中英文逗号均可）。"""
-    if isinstance(raw, (list, tuple)):
-        codes = [str(c).strip() for c in raw if str(c).strip()]
-    else:
-        codes = [c.strip() for c in str(raw).replace("，", ",").split(",") if c.strip()]
-    if not codes:
-        return [], "请至少提供 1 个转债代码"
-    if len(codes) > max_n:
-        return [], f"一次最多 {max_n} 只转债（当前 {len(codes)} 只）"
-    bad = [c for c in codes if not re.match(r"^\d{6}$", c)]
-    if bad:
-        return [], f"代码必须是6位数字：{'、'.join(bad)}"
-    return codes, None
-
-
-def _load_strategy_dfs(spec, codes: list[str]) -> tuple[dict, list]:
-    """按策略周期加载回测数据，返回 ({代码: K线}, 跳过列表)。"""
-    dfs, skipped = {}, []
-    for code in codes:
-        try:
-            if spec.timeframe == "daily":
-                df = fetch_bond_daily(code)
-            else:
-                df = fetch_bond_kline(code, spec.timeframe)
-        except Exception as exc:
-            log.warning("策略 %s：%s 数据获取失败，已跳过：%s", spec.key, code, exc)
-            skipped.append(code)
-            continue
-        if df is None or len(df) < 40:
-            skipped.append(code)
-            continue
-        dfs[code] = df
-    return dfs, skipped
-
-
-def _strategy_ctx_map(spec, codes: list[str], need_stock: bool) -> dict:
-    """构建策略所需的关联行情（大盘+正股+宏观，失败降级为 None）。"""
-    index_min = None
-    if spec.timeframe != "daily":
-        try:
-            index_min = fetch_index_kline("000001", spec.timeframe)
-        except Exception as exc:
-            log.warning("策略 %s：大盘 %s 线获取失败，关联确认降级：%s",
-                        spec.key, spec.timeframe, exc)
-    macro_df = None
-    if getattr(spec, "needs_macro", False):
-        try:
-            macro_df = macro.macro_history()
-            if macro_df is None or macro_df.empty:
-                macro_df = None
-        except Exception as exc:
-            log.warning("策略 %s：宏观状态计算失败，降级为不过滤：%s", spec.key, exc)
-    ctx = {}
-    for code in codes:
-        stock_min = None
-        if need_stock:
-            try:
-                sc = bond_stock_mapping(code).get("stock_code")
-                stock_min = fetch_stock_kline(sc, spec.timeframe) if sc else None
-            except Exception as exc:
-                log.debug("策略 %s：%s 正股分钟线获取失败：%s", spec.key, code, exc)
-        ctx[code] = {"index_min": index_min, "stock_min": stock_min, "macro": macro_df}
-    return ctx
-
-
 @bp.get("/api/strategies")
 def strategies():
     """策略库注册表：名称/证据/规则/参数候选值（前端策略库页面渲染用）。"""
-    return {"strategies": strategy_lab.registry_payload()}
+    return {"strategies": get_strategy_lab_backtest_service().registry_payload()}
 
 
 @bp.post("/api/strategy/run")
@@ -527,42 +462,17 @@ def strategy_run(body: dict = Body(default={})):
     """用当前参数验证某条策略（多标的，输出逐标的与组合绩效）。"""
     if not isinstance(body, dict):
         return err("请求体必须是对象")
-    key = ""
-    codes = []
+    key = str(body.get("strategy", "")).strip()
+    codes = body.get("codes", [])
     try:
-        key = str(body.get("strategy", "")).strip()
-        if key not in strategy_lab.STRATEGIES:
-            return err(f"未知策略：{key or '（空）'}")
-        spec = strategy_lab.STRATEGIES[key]
-        codes, e = _parse_codes(body.get("codes", ""))
-        if e:
-            return err(e)
-        try:
-            cash = float(body.get("cash", 100000))
-        except (TypeError, ValueError):
-            return err("回测资金必须是有效数字")
-        import math
-        if not math.isfinite(cash) or not 1000 <= cash <= 100_000_000:
-            return err("回测资金需在 1000~1亿元之间")
-        params = body.get("params") or {}
-        if not isinstance(params, dict):
-            return err("策略参数 params 必须是对象")
-        dfs, skipped = _load_strategy_dfs(spec, codes)
-        if not dfs:
-            return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
-        ctx_map = _strategy_ctx_map(
-            spec, list(dfs),
-            need_stock=(key in ("t0_turn", "daily_vol_breakout")),
-        )
-        out = strategy_lab.run_spec_multi(
-            key, dfs, params=params, ctx_map=ctx_map, cash=cash,
-        )
-        out["skipped"] = skipped
-        return out
-    except (TypeError, ValueError) as exc:
-        return err(f"参数不合法：{exc}")
-    except Exception:
-        log.exception("策略验证失败 strategy=%s codes=%s", key, ",".join(codes))
+        return get_strategy_lab_backtest_service().run(body)
+    except Exception as exc:
+        from application.services.strategy_lab_backtest import StrategyLabRequestError
+        if isinstance(exc, StrategyLabRequestError):
+            return err(str(exc))
+        if isinstance(exc, (TypeError, ValueError)):
+            return err(f"参数不合法：{exc}")
+        log.exception("策略验证失败 strategy=%s codes=%s", key, codes)
         return err("策略验证失败，请查看服务端日志中的 strategy/codes 与完整异常堆栈", 500)
 
 
