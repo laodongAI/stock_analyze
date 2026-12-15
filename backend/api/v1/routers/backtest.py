@@ -15,6 +15,7 @@ from api.responses import err
 from app.dependencies import (
     get_v1_backtest_history_service, get_v1_backtest_read_service,
     get_shared_strategy_regression_service, get_macd_exit_comparison_service,
+    get_backtest_universe_query_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
@@ -248,7 +249,7 @@ def backtest_daytrade(body: dict = Body(default={})):
 def backtest_universe_coverage(status: str = Query(default="active")):
     """只读检查本地日线覆盖与末端新鲜度，不触发任何外部行情请求。"""
     try:
-        return {"ok": True, **store.bond_daily_coverage(status)}
+        return {"ok": True, **get_backtest_universe_query_service().coverage(status)}
     except ValueError as exc:
         return err(str(exc))
     except Exception:
@@ -267,7 +268,7 @@ def backtest_universe_coverage_range(
     """检查指定日期区间的逐交易日日线完整性，不触发外部行情请求。"""
     try:
         selected = [item.strip() for item in codes.replace("，", ",").split(",") if item.strip()]
-        return {"ok": True, **store.bond_daily_coverage_range(
+        return {"ok": True, **get_backtest_universe_query_service().coverage_range(
             start_date, end_date, status, selected or None)}
     except ValueError as exc:
         return err(str(exc))
@@ -323,7 +324,7 @@ def backtest_portfolio(body: dict = Body(...)):
         universe_membership = None
         pool_id = str(body.get("pool_id") or "").strip()
         if pool_id:
-            pool = store.get_backtest_universe_pool(pool_id)
+            pool = get_backtest_universe_query_service().get_pool(pool_id)
             if pool is None:
                 return err("指定的回测标的池不存在")
             if pool["pool_type"] == "dynamic":
@@ -331,10 +332,10 @@ def backtest_portfolio(body: dict = Body(...)):
                     return err("动态标的池首期仅支持日线回测，周线/分钟线暂不支持")
                 if not start_date or not end_date:
                     return err("动态标的池回测必须明确开始和结束日期")
-                snapshots = store.list_backtest_universe_pool_snapshots(
+                snapshots = get_backtest_universe_query_service().list_pool_snapshots(
                     pool_id, start_date, end_date)
                 snapshot_map = {row["snapshot_date"]: set(row["codes"]) for row in snapshots}
-                trading_dates = store.list_bond_daily_trading_dates(start_date, end_date)
+                trading_dates = get_backtest_universe_query_service().trading_dates(start_date, end_date)
                 missing_dates = [day for day in trading_dates if day not in snapshot_map]
                 if not trading_dates:
                     return err("指定区间没有本地可转债日线交易日期")
@@ -348,8 +349,8 @@ def backtest_portfolio(body: dict = Body(...)):
                 if len(codes) < 2:
                     return err("该动态池区间内有效成员不足2只")
             else:
-                as_of = start_date or store.last_trading_day().isoformat()
-                pool_snapshot = store.get_backtest_universe_pool(pool_id, as_of)
+                as_of = start_date or get_backtest_universe_query_service().last_trading_day().isoformat()
+                pool_snapshot = get_backtest_universe_query_service().get_pool(pool_id, as_of)
                 if not pool_snapshot or not pool_snapshot.get("snapshot_available"):
                     return err(f"静态标的池在 {as_of} 之前没有可用成员快照，不能回填当前成员")
                 codes = list(pool_snapshot.get("codes") or [])
