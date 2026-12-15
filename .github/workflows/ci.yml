@@ -17,7 +17,7 @@ permissions:
 jobs:
   backend:
     name: Backend tests (Ubuntu)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -58,7 +58,7 @@ jobs:
 
   frontend:
     name: Frontend typecheck and build (Ubuntu)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
