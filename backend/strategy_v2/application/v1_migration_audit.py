@@ -147,48 +147,74 @@ def _paper_preset_inventory() -> list[dict]:
 
 def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
                                        manifest_records: list[dict]) -> dict[str, Any]:
-    """Reconcile each enumerated V1 source identity and digest with its own manifest."""
+    """Reconcile every source identity and also report stale/unexpected manifest rows."""
     manifest_index = {
         (str(row["source_family"]), str(row["source_id"]), int(row["source_version"])): row
         for row in manifest_records
     }
+    expected_keys: set[tuple[str, str, int]] = set()
     report = {}
     for family, records in source_families.items():
-        imported = aliases = excluded = missing = mismatched = 0
+        imported = aliases = excluded = missing = mismatched = unknown = 0
         details = []
         for source in records:
             source_id = str(source["strategy_id"])
             version = int(source["version"])
             expected_digest = str(source["source_digest"])
             identity = (family, source_id, version)
+            expected_keys.add(identity)
             entry = manifest_index.get(identity)
             status = "missing"
+            manifest_status = None
             if entry is None:
                 missing += 1
             elif str(entry.get("source_digest") or "") != expected_digest:
                 status = "digest_mismatch"
+                manifest_status = str(entry.get("status") or "")
                 mismatched += 1
             else:
-                status = str(entry.get("status") or "unknown")
+                manifest_status = str(entry.get("status") or "unknown")
+                status = manifest_status
                 if status == "imported_blocked":
                     imported += 1
                 elif status == "deduplicated_alias":
                     aliases += 1
                 elif status.startswith("excluded_"):
                     excluded += 1
+                else:
+                    unknown += 1
             details.append({
                 "source_id": source_id, "source_version": version,
                 "expected_digest": expected_digest, "status": status,
+                "manifest_status": manifest_status,
             })
+        accounted = imported + aliases + excluded
         report[family] = {
             "source_total": len(records), "imported_count": imported,
             "alias_count": aliases, "excluded_count": excluded,
             "missing_count": missing, "digest_mismatch_count": mismatched,
-            "accounted_count": imported + aliases + excluded,
+            "unknown_status_count": unknown,
+            "accounted_count": accounted,
+            "unaccounted_count": len(records) - accounted,
             "records": details,
         }
-    return report
 
+    unexpected = [
+        {
+            "source_family": family, "source_id": source_id,
+            "source_version": version, "status": str(row.get("status") or ""),
+            "source_digest": str(row.get("source_digest") or ""),
+        }
+        for (family, source_id, version), row in sorted(manifest_index.items())
+        if (family, source_id, version) not in expected_keys
+    ]
+    report["__manifest_audit__"] = {
+        "manifest_record_count": len(manifest_records),
+        "expected_source_record_count": len(expected_keys),
+        "unexpected_manifest_record_count": len(unexpected),
+        "unexpected_manifest_records": unexpected,
+    }
+    return report
 
 def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
     legacy_tables = (
