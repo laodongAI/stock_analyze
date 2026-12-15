@@ -169,19 +169,14 @@ class FusionPaperWorkerService:
                 stats["scanned"] += 1
                 try:
                     # 待成交委托期间不重复发单；已有持仓允许按策略阶段追加，但必须复用原持仓。
-                    pending = conn.execute(
-                        """SELECT 1 FROM fusion_paper_order
-                           WHERE strategy_id=? AND strategy_version=? AND code=? AND status='pending'
-                           LIMIT 1""",
-                        (strategy_id, int(version), code),
-                    ).fetchone()
+                    pending = fusion_live.has_pending_paper_order(
+                        strategy_id, int(version), code
+                    )
                     if pending:
                         continue
-                    open_position = conn.execute(
-                        """SELECT position_id,quantity,strategy_version FROM fusion_paper_position
-                           WHERE strategy_id=? AND strategy_version=? AND code=? AND status='open' LIMIT 1""",
-                        (strategy_id, int(version), code),
-                    ).fetchone()
+                    open_position = fusion_live.get_open_paper_position(
+                        strategy_id, int(version), code
+                    )
                     if open_position and int(open_position[2]) != int(version):
                         # 不同策略版本不能共用同一持仓，避免版本归属和绩效统计混淆。
                         continue
@@ -328,7 +323,6 @@ class FusionPaperWorkerService:
             now = now.replace(tzinfo=ZoneInfo('Asia/Shanghai'))
         now_utc = now.astimezone(timezone.utc)
         fusion_live.ensure_schema()
-        conn = store.connect()
         fusion_live.expire_pending_paper_orders(now_utc)
         orders = fusion_live.list_pending_paper_orders(limit=200)
         stats = {"orders_checked": 0, "fills": 0, "no_fills": 0, "expired": 0,
@@ -465,7 +459,6 @@ class FusionPaperWorkerService:
         now_utc = now.astimezone(timezone.utc)
         now_local_naive = now.replace(tzinfo=None)
         fusion_live.ensure_schema()
-        conn = store.connect()
         positions = fusion_live.list_open_paper_positions()
         stats = {"positions_checked":0,"exit_signals":0,"orders_created":0,
                  "orders_reused":0,"risk_warnings":0,"skipped":0}
