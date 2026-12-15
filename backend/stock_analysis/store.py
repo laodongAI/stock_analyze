@@ -21,7 +21,6 @@ from infrastructure.persistence.sqlite import v1_database as _v1_database
 from .log import get_logger
 from .performance import timed
 
-from infrastructure.persistence.v1_repository_factory import V1RepositoryFactory
 from infrastructure.persistence.repositories.v1_universe import SQLiteV1UniverseRepository
 from infrastructure.persistence.repositories.v1_bond_profiles import (
     SQLiteV1BondProfileRepository,
@@ -49,7 +48,6 @@ from infrastructure.persistence.repositories.v1_sync_state import (
 )
 from application.services.trading_calendar_loader import TradingCalendarLoader
 from application.services.universe_sync import UniverseSyncService
-from application.services.v1_store_service_registry import V1StoreServiceRegistry
 from application.services.dynamic_backtest_pools import (
     DYNAMIC_POOL_FIELDS as _DYNAMIC_POOL_FIELDS,
     DYNAMIC_POOL_FILTER_KEYS as _DYNAMIC_POOL_FILTER_KEYS,
@@ -74,6 +72,7 @@ from domains.market import trading_calendar as _trading_calendar
 from domains.market.volume_provenance import validate_minute_volume_metadata as _validate_volume_metadata
 from infrastructure.market_data.providers.akshare_calendar import AkShareTradingCalendarProvider
 from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
+from app.dependencies import create_v1_store_services
 
 # Preserve legacy module attributes while the implementations live in Infrastructure.
 _cache = _local_ttl._cache
@@ -177,7 +176,7 @@ def is_calendar_loaded() -> bool:
     return _calendar_loaded
 
 
-_repository_factory = V1RepositoryFactory(
+_repository_factory, _service_registry = create_v1_store_services(
     connection_factory=lambda: _conn(),
     database_path=lambda: DB_PATH,
     logger=log,
@@ -185,12 +184,6 @@ _repository_factory = V1RepositoryFactory(
     is_calendar_loaded=lambda: is_calendar_loaded(),
     last_trading_day=lambda now=None: last_trading_day(now),
     row_to_dict=lambda columns, row: row_to_dict(columns, row),
-)
-
-_service_registry = V1StoreServiceRegistry(
-    repository_factory=_repository_factory,
-    database_path=lambda: DB_PATH,
-    logger=log,
     unit_of_work_factory=lambda: SQLiteUnitOfWork(
         DB_PATH, timeout=30, busy_timeout_ms=30000, foreign_keys=False,
     ),
