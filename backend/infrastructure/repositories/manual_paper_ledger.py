@@ -55,7 +55,7 @@ class ManualPaperLedgerRepository:
         if account_id:
             sql += " WHERE account_id=?"
             args.append(account_id)
-        conn = _connect()
+        conn = self._connection_factory()
         rows = conn.execute(sql + " ORDER BY created_at DESC LIMIT ?", args + [limit]).fetchall()
         fields = (
             "order_id", "account_id", "code", "side", "order_type", "limit_price",
@@ -118,7 +118,7 @@ class ManualPaperLedgerRepository:
     def create_order(self, account_id: str, code: str, side: str, limit_price: float,
                      quantity: int, signal_at: str, expires_at: str, reason: str = "",
                      stop_price: float | None = None) -> dict:
-        ManualPaperLedgerRepository.ensure_schema()
+        self.ensure_schema()
         code, side = str(code).strip(), str(side).upper().strip()
         if not code.isdigit() or len(code) != 6:
             raise ValueError("转债代码必须是6位数字")
@@ -144,11 +144,11 @@ class ManualPaperLedgerRepository:
             if side == "BUY" else 0.0
         )
         stop = (
-            ManualPaperLedgerRepository._finite(stop_price, "止损价格", 0.01)
+            self._finite(stop_price, "止损价格", 0.01)
             if stop_price is not None else None
         )
         risk = None
-        conn = _connect()
+        conn = self._connection_factory()
         try:
             conn.execute("BEGIN IMMEDIATE")
             account = conn.execute(
@@ -229,8 +229,8 @@ class ManualPaperLedgerRepository:
         }
 
     def cancel_order(self, order_id: str) -> dict:
-        ManualPaperLedgerRepository.ensure_schema()
-        conn = _connect()
+        self.ensure_schema()
+        conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -267,8 +267,8 @@ class ManualPaperLedgerRepository:
 
     def expire_order(self, order_id: str) -> dict:
         """Atomically expire a pending manual order and release its reservations."""
-        ManualPaperLedgerRepository.ensure_schema()
-        conn = _connect()
+        self.ensure_schema()
+        conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -312,7 +312,7 @@ class ManualPaperLedgerRepository:
         }
 
     def list_fills(self, account_id: str | None = None, limit: int = 200) -> dict:
-        ManualPaperLedgerRepository.ensure_schema()
+        self.ensure_schema()
         limit = max(1, min(int(limit), 500))
         sql = """SELECT f.fill_id,f.order_id,o.account_id,o.code,o.side,f.bar_at,
                         f.price,f.quantity,f.fee,f.slippage,f.created_at
@@ -324,7 +324,7 @@ class ManualPaperLedgerRepository:
             args.append(account_id)
         sql += " ORDER BY f.bar_at DESC LIMIT ?"
         args.append(limit)
-        conn = _connect()
+        conn = self._connection_factory()
         rows = conn.execute(sql, args).fetchall()
         fields = (
             "fill_id", "order_id", "account_id", "code", "side", "bar_at",
@@ -349,7 +349,7 @@ class ManualPaperLedgerRepository:
 
     def list_pending_manual_orders(self, account_id: str | None = None) -> list[dict]:
         """Return matching candidates; no matching decisions are made here."""
-        ManualPaperLedgerRepository.ensure_schema()
+        self.ensure_schema()
         sql = """SELECT order_id,account_id,code,side,limit_price,requested_quantity,
                         filled_quantity,reserved_cash,reserved_quantity,signal_at,expires_at,stop_price
                  FROM fusion_manual_order WHERE status IN ('pending','partial')"""
@@ -358,20 +358,20 @@ class ManualPaperLedgerRepository:
             sql += " AND account_id=?"
             args.append(account_id)
         sql += " ORDER BY signal_at"
-        rows = _connect().execute(sql, args).fetchall()
+        rows = self._connection_factory().execute(sql, args).fetchall()
         fields = ("order_id","account_id","code","side","limit_price","requested_quantity",
                   "filled_quantity","reserved_cash","reserved_quantity","signal_at","expires_at","stop_price")
         return [dict(zip(fields, row)) for row in rows]
 
     def get_order_fill_cursor(self, order_id: str) -> str | None:
-        row = _connect().execute(
+        row = self._connection_factory().execute(
             "SELECT MAX(bar_at) FROM fusion_manual_fill WHERE order_id=?", (order_id,)
         ).fetchone()
         return row[0] if row else None
 
     def list_pending_manual_stop_events(self, limit: int = 200) -> list[dict]:
-        ManualPaperLedgerRepository.ensure_schema()
-        rows = _connect().execute(
+        self.ensure_schema()
+        rows = self._connection_factory().execute(
             """SELECT event_id,stop_id,event_type,occurred_at,payload_json,created_at
                FROM fusion_manual_stop_event WHERE acknowledged_at IS NULL
                ORDER BY created_at,event_id LIMIT ?""",
@@ -384,7 +384,7 @@ class ManualPaperLedgerRepository:
         } for row in rows]
 
     def acknowledge_manual_stop_event(self, event_id: str) -> bool:
-        conn = _connect()
+        conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         conn.execute(
             """UPDATE fusion_manual_stop_event SET acknowledged_at=?
@@ -395,7 +395,7 @@ class ManualPaperLedgerRepository:
         return conn.total_changes > 0
 
     def get_manual_stop_snapshot(self, stop_id: str) -> dict | None:
-        row = _connect().execute(
+        row = self._connection_factory().execute(
             """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
                       filled_quantity,status,last_checked_at,triggered_at
                FROM fusion_manual_stop WHERE stop_id=?""", (stop_id,)
@@ -407,8 +407,8 @@ class ManualPaperLedgerRepository:
         return dict(zip(fields, row))
 
     def list_active_manual_stops(self) -> list[dict]:
-        ManualPaperLedgerRepository.ensure_schema()
-        rows = _connect().execute(
+        self.ensure_schema()
+        rows = self._connection_factory().execute(
             """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
                       filled_quantity,status,last_checked_at
                FROM fusion_manual_stop WHERE status IN ('active','triggered') ORDER BY created_at"""
@@ -419,7 +419,7 @@ class ManualPaperLedgerRepository:
 
     def advance_manual_stop_cursor(self, stop_id: str, bar_at: str) -> bool:
         """Advance a stop cursor monotonically under a write lock."""
-        conn = _connect()
+        conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -444,7 +444,7 @@ class ManualPaperLedgerRepository:
 
     def trigger_manual_stop(self, stop_id: str, bar_at: str) -> dict:
         """Atomically trigger protection, cancel conflicting sells and remaining parent buy."""
-        conn = _connect()
+        conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -531,7 +531,7 @@ class ManualPaperLedgerRepository:
     def apply_manual_order_fill(self, *, order_id: str, bar_at: str,
                                 fill_calculator: Any) -> dict:
         """Run an Application-owned pure fill calculator against locked ledger state."""
-        conn = _connect()
+        conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         fill_id = uuid.uuid4().hex
         try:
@@ -706,7 +706,7 @@ class ManualPaperLedgerRepository:
     def apply_manual_stop_fill(self, *, stop_id: str, bar_at: str,
                                fill_calculator: Any) -> dict:
         """Apply an Application-owned stop fill plan atomically with its Bar cursor."""
-        conn = _connect()
+        conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         fill_id = uuid.uuid4().hex
         try:
