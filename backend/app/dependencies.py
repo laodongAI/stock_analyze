@@ -63,6 +63,20 @@ def get_shared_strategy_regression_service():
 
 
 
+def get_oversold_rebound_backtest_service():
+    from application.services.oversold_rebound_backtest import OversoldReboundBacktestService
+    from stock_analysis import oversold_rebound
+    from stock_analysis.bonds import fetch_bond_kline, fetch_index_daily
+    from api.v1.helpers import code_error
+    from stock_analysis.log import get_logger
+
+    return OversoldReboundBacktestService(
+        fetch_bond_bars=fetch_bond_kline, fetch_index_daily=fetch_index_daily,
+        strategy=oversold_rebound, validate_code=code_error,
+        logger=get_logger("application.oversold_rebound"),
+    )
+
+
 def get_fusion_strategy_backtest_service():
     from application.services.fusion_strategy_backtest import FusionStrategyBacktestService
     from stock_analysis import strategy_fusion
@@ -606,7 +620,7 @@ __all__ = [
     "get_strategy_set_read_service", "get_strategy_set_kline_review_service",
     "get_macd_exit_comparison_service", "get_bond_profile_query_service", "get_backtest_universe_query_service", "get_v1_fusion_strategy_catalog_service",
     "get_selection_snapshot_history_service", "get_v1_store_status",
-    "get_strategy_lab_backtest_service", "get_fusion_strategy_backtest_service",
+    "get_strategy_lab_backtest_service", "get_fusion_strategy_backtest_service", "get_oversold_rebound_backtest_service",
     "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository", "get_v1_backtest_history_service", "get_v1_bond_universe_query_service", "get_v1_backtest_read_service",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
