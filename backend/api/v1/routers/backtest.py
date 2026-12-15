@@ -2,7 +2,6 @@
 """回测与策略库路由（自 app.py 平移）：4 回测端点 + 策略库 4 端点。"""
 import json
 import re
-import uuid
 
 from dataclasses import replace
 
@@ -23,7 +22,6 @@ from app.dependencies import (
 from stock_analysis import behavior, macro, selfopt
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
-from stock_analysis.config import BOND_MINUTE_PARAMS
 from stock_analysis.log import get_logger
 
 log = get_logger("api.backtest")
