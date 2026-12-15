@@ -19,7 +19,7 @@ from app.dependencies import (
     get_oversold_rebound_backtest_service, get_daytrade_backtest_service,
     get_single_bond_backtest_service, get_portfolio_backtest_service,
 )
-from stock_analysis import behavior, macro, selfopt, strategy_lab
+from stock_analysis import behavior, macro, selfopt
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_kline,
@@ -1204,7 +1204,10 @@ def strategy_walk_forward(body: dict = Body(default={})):
 @bp.get("/api/strategy/history")
 def strategy_history(limit: int = Query(default=20)):
     """最近的自动优化记录（推荐参数 vs 当前参数 + 护栏结论）。"""
-    return {"runs": strategy_lab.list_opt_runs(limit)}
+    try:
+        return get_strategy_lab_backtest_service().history(limit)
+    except ValueError as exc:
+        return err(str(exc))
 
 
 # ---- 兼容工具（避免顶层多余 import） ----
