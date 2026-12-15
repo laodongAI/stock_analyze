@@ -97,7 +97,8 @@ def get_fusion_strategy_backtest_service():
 def get_fusion_portfolio_backtest_service():
     """Compose fusion portfolio and ablation use cases."""
     from application.services.fusion_portfolio_backtest import FusionPortfolioBacktestService
-    from stock_analysis import strategy_fusion
+    from stock_analysis import strategy_fusion, paper_watchlist, paper_strategy_presets
+    from stock_analysis.bonds import fetch_bond_spot
     from stock_analysis.bonds import bond_stock_mapping, fetch_bond_kline, fetch_index_kline
     from stock_analysis.data import fetch_stock_kline
     from stock_analysis.config import BOND_MINUTE_PARAMS, BOND_COST
@@ -113,6 +114,8 @@ def get_fusion_portfolio_backtest_service():
         run_market_regime=strategy_fusion.run_fusion_market_regime_analysis,
         run_regime_matrix=strategy_fusion.run_fusion_regime_combination_matrix,
         run_walk_forward=strategy_fusion.run_fusion_portfolio_walk_forward,
+        fetch_spot=fetch_bond_spot, rank_candidates=paper_watchlist.rank_watchlist_candidates,
+        presets=paper_strategy_presets.PRESETS,
         minute_params=BOND_MINUTE_PARAMS, bond_cost=BOND_COST,
         logger=get_logger("application.fusion_portfolio_backtest"),
     )
