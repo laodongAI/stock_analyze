@@ -386,13 +386,13 @@ class ManualPaperLedgerRepository:
     def acknowledge_manual_stop_event(self, event_id: str) -> bool:
         conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
-        conn.execute(
+        cursor = conn.execute(
             """UPDATE fusion_manual_stop_event SET acknowledged_at=?
                WHERE event_id=? AND acknowledged_at IS NULL""",
             (now, event_id),
         )
         conn.commit()
-        return conn.total_changes > 0
+        return cursor.rowcount == 1
 
     def get_manual_stop_snapshot(self, stop_id: str) -> dict | None:
         row = self._connection_factory().execute(
