@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `9155d6b46bd7d6a03243caec9176edc3e90bf625`
+> Inspected commit: `e21b67a630143549d23f7b01f12e67cbef4963cf`
 > Status: P1 API/application relocation and P2 extraction are in progress. Root duplicate source trees have been retired to import shims; P2-1 runtime verification and P2-2 shared asset-history pagination are still open. Full pytest, frontend build, Windows startup and database-copy baselines remain unverified.
 
 ## 1. Executive findings
@@ -467,3 +467,33 @@ The latest inspected Actions runs for commit `f39c76bc0f46c567d2ac2621a54b1e5983
 - Added service tests for primary success, full fallback order, circuit-breaker behavior, source metadata and unsupported periods.
 
 The latest Actions result before this extraction still had runner allocation failures; the new service and regression tests are not yet runtime-verified. No existing endpoint or public legacy entrypoint has been removed.
+
+
+## 20. Sector/industry archive and market history extraction
+
+- Added `application/services/sector_market_data.py` as the Application owner for industry-to-board history orchestration.
+- `fetch_sector_daily` and `fetch_sector_minute` remain compatibility entrypoints in `stock_analysis.bonds`; they delegate to the service.
+- Preserved sector normalization through the existing domain matcher and cached EastMoney board map, the `90.BKxxxx` secid convention, 1-minute trend endpoint, other-period K-line endpoint, SQLite asset key `sector`, daily incremental cursor, once-per-day fetch marker, and stale-local-data fallback on incremental daily failures.
+- Existing bond profile, stock-industry mapping and bond-to-stock mapping paths are already routed through Application services and Infrastructure repositories/providers. The legacy `bonds.py` functions remain wrappers; further cleanup is blocked on import and behavioral parity gates.
+
+## 21. V1 strategy-source and historical-link reconciliation
+
+The current read-only inventory enumerates these independent V1 definition sources:
+- Saved StrategySet versions from `rs_strategy_version` / `strategy_set_store`.
+- Built-in StrategySet presets from `strategy_set_presets.PRESETS`.
+- Immutable fusion versions from `fusion_strategy_version`.
+- Paper strategy presets from `paper_strategy_presets.PRESETS`.
+- Strategy Lab research definitions from `strategy_lab.STRATEGIES`, retaining the separate `trade` and `event` research kinds.
+
+The history inventory covers `rs_strategy_version`, `rs_run_config`, `rs_event`, `rs_trade`, `rs_fill`, `rs_position`, `rs_order`, `rs_account`, `rs_backtest`, `rs_review`, `rs_iteration` and `selection_snapshot`. It records schema, primary keys, source digests and explicit strategy/version references found in structured JSON fields. V2-generated selection tables are reported separately and are not counted as V1 source assets.
+
+The migration batch now reports explicit historical binding totals by source table: linked references, unresolved source-version references and intentionally unbound archived records. An unresolved version is not hidden by a successful raw-history archive write. Source digests are reconciled against each manifest row. This is still an inventory/reconciliation gate, not a migration-completion claim: excluded definitions, unresolved historical links and semantic differences must be reviewed before acceptance.
+
+## 22. V1 Store responsibility convergence
+
+- V1 SQLite connection ownership remains in `infrastructure.persistence.sqlite.v1_database`; `stock_analysis.store._conn/connect` are compatibility entrypoints and continue to resolve the current `DB_PATH` dynamically.
+- TTL cache implementation remains in `infrastructure.cache.local_ttl`; the legacy module re-exports its names for existing callers.
+- Concrete V1 Repository construction is now centralized in `infrastructure.persistence.v1_repository_factory.V1RepositoryFactory`. The facade retains lazy singleton getters and the path-sensitive store-status repository cache to preserve database-switching behavior and test injection seams.
+- Pure exchange-session policy remains in `domains.market.trading_calendar`; provider loading/fallback orchestration is delegated to `application.services.trading_calendar_loader`. Store-level state names and the public refresh entrypoint remain compatible.
+
+**Verification status for these latest slices:** new tests have been added for sector market history, historical strategy-version links and calendar loading. They have not run. The Actions runs for the latest push still terminate before any runner starts (`runner_id=0`, blank runner name, empty steps); therefore they provide no pytest, frontend build or Windows runtime evidence. No compatibility package or legacy facade has been deleted.
