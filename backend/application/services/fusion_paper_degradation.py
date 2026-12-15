@@ -27,7 +27,7 @@ class FusionPaperDegradationService:
         for row in rows:
             key = (row[0], int(row[1]), row[3], row[4], row[2])
             groups.setdefault(key, []).append(row)
-        created = []
+        pending_alerts: list[tuple[dict, tuple]] = []
         skipped = 0
         evaluated_at = datetime.now(timezone.utc).isoformat()
         z = 1.96
@@ -93,19 +93,24 @@ class FusionPaperDegradationService:
                     ))
             for metric, observed, base, lower, upper, reason in metrics:
                 alert_id = uuid.uuid4().hex
-                inserted = self._repository.insert_paper_degradation_alert((
+                pending_alerts.append(({
+                    "alert_id": alert_id, "strategy_id": strategy_id,
+                    "version": version, "regime": regime, "variant_key": variant_key,
+                    "code": code, "sample_count": n, "metric": metric,
+                    "observed": observed, "baseline": base,
+                    "confidence_interval": [lower, upper], "reason": reason,
+                }, (
                     alert_id, strategy_id, version, regime, variant_key, code,
                     window_start, window_end, n, metric, observed, base,
                     lower, upper, reason, evaluated_at,
-                ))
-                if inserted:
-                    created.append({
-                        "alert_id": alert_id, "strategy_id": strategy_id,
-                        "version": version, "regime": regime, "variant_key": variant_key,
-                        "code": code, "sample_count": n, "metric": metric,
-                        "observed": observed, "baseline": base,
-                        "confidence_interval": [lower, upper], "reason": reason,
-                    })
+                )))
+        inserted_flags = self._repository.insert_paper_degradation_alerts(
+            [values for _, values in pending_alerts]
+        )
+        created = [
+            alert for (alert, _), inserted in zip(pending_alerts, inserted_flags)
+            if inserted
+        ]
         return {
             "evaluated_groups": len(groups), "alerts_created": created,
             "alerts_count": len(created), "skipped": skipped,
