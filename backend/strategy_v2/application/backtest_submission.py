@@ -9,6 +9,13 @@ from datetime import datetime
 from typing import Any, Mapping
 
 
+class BacktestSubmissionError(ValueError):
+    def __init__(self, code: str, message: str, detail: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.code = code
+        self.detail = detail or {"code": code, "message": message}
+
+
 class BacktestSubmissionService:
     def __init__(self, *, suite_repository: Any, job_repository: Any,
                  run_service: Any) -> None:
@@ -36,21 +43,21 @@ class BacktestSubmissionService:
         has_snapshot = payload.get("snapshot_id") is not None
         has_suite = payload.get("suite_id") is not None or payload.get("suite_version") is not None
         if has_snapshot and has_suite:
-            raise ValueError("snapshot_id 与 suite_id/suite_version 只能选择一种方式")
+            raise BacktestSubmissionError("BACKTEST_SNAPSHOT_AMBIGUOUS", "snapshot_id 与 suite_id/suite_version 只能选择一种方式")
         if not has_snapshot and not (
             payload.get("suite_id") is not None and payload.get("suite_version") is not None
         ):
-            raise ValueError("必须提供 snapshot_id 或 suite_id+suite_version")
+            raise BacktestSubmissionError("BACKTEST_REQUEST_SOURCE_MISSING", "必须提供 snapshot_id 或 suite_id+suite_version")
         forbidden = sorted(set(payload) & {
             "contexts", "features", "future_bars", "future_bars_by_timestamp",
         })
         if forbidden:
-            raise ValueError("CLIENT_MARKET_DATA_FORBIDDEN:" + ",".join(forbidden))
+            raise BacktestSubmissionError("CLIENT_MARKET_DATA_FORBIDDEN", "行情、特征和未来成交 Bar 必须由服务端生成", {"code": "CLIENT_MARKET_DATA_FORBIDDEN", "message": "行情、特征和未来成交 Bar 必须由服务端生成", "fields": forbidden})
         if require_idempotency and (
             not isinstance(payload.get("idempotency_key"), str)
             or not payload["idempotency_key"].strip()
         ):
-            raise ValueError("idempotency_key 必须是非空字符串")
+            raise BacktestSubmissionError("BACKTEST_IDEMPOTENCY_KEY_REQUIRED", "idempotency_key 必须是非空字符串")
         return has_snapshot, has_suite
 
     def _snapshot(self, payload: Mapping[str, Any], has_snapshot: bool) -> dict[str, Any]:
@@ -75,9 +82,9 @@ class BacktestSubmissionService:
         ):
             missing.append("snapshot_id or suite_id+suite_version")
         if missing:
-            raise ValueError("BACKTEST_JOB_REQUEST_INCOMPLETE:" + ",".join(missing))
+            raise BacktestSubmissionError("BACKTEST_JOB_REQUEST_INCOMPLETE", "回测任务请求字段不完整", {"code": "BACKTEST_JOB_REQUEST_INCOMPLETE", "missing": missing})
         if has_snapshot and has_suite:
-            raise ValueError("BACKTEST_SNAPSHOT_AMBIGUOUS")
+            raise BacktestSubmissionError("BACKTEST_SNAPSHOT_AMBIGUOUS", "snapshot_id 与 suite_id/suite_version 只能选择一种方式", {"code": "BACKTEST_SNAPSHOT_AMBIGUOUS", "message": "snapshot_id 与 suite_id/suite_version 只能选择一种方式"})
         self._validate_source(payload, require_idempotency=True)
         snapshot = self._snapshot(payload, has_snapshot)
         self._runs._validate_snapshot(snapshot)
@@ -124,7 +131,7 @@ class BacktestSubmissionService:
         ):
             missing.append("snapshot_id or suite_id+suite_version")
         if missing:
-            raise ValueError("BACKTEST_REQUEST_INCOMPLETE:" + ",".join(missing))
+            raise BacktestSubmissionError("BACKTEST_REQUEST_INCOMPLETE", "回测请求字段不完整", {"code": "BACKTEST_REQUEST_INCOMPLETE", "missing": missing})
         self._validate_source(payload, require_idempotency=False)
         return self._runs.run(
             run_id=payload.get("run_id"),
