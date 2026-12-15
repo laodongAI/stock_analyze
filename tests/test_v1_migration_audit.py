@@ -169,11 +169,21 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
             {"strategy_id": "excluded", "version": 1, "source_digest": "e"},
         ],
     }
+    canonical_targets = {
+        "assets": {"buy": {"asset_id": "asset-1", "version": 1}},
+        "suite_id": "suite-1", "suite_version": 1,
+    }
     manifest = [
         {"source_family": "strategy_set_store", "source_id": "saved",
-         "source_version": 1, "source_digest": "a", "status": "imported_blocked"},
+         "source_version": 1, "source_digest": "a", "status": "imported_blocked",
+         "targets": canonical_targets},
         {"source_family": "paper_strategy_presets", "source_id": "alias",
-         "source_version": 1, "source_digest": "c", "status": "deduplicated_alias"},
+         "source_version": 1, "source_digest": "c", "status": "deduplicated_alias",
+         "targets": {
+             **canonical_targets,
+             "alias_of": {"source_family": "strategy_set_store", "source_id": "saved",
+                          "source_version": 1},
+         }},
         {"source_family": "paper_strategy_presets", "source_id": "bad-digest",
          "source_version": 1, "source_digest": "old-digest", "status": "imported_blocked"},
         {"source_family": "paper_strategy_presets", "source_id": "excluded",
@@ -188,11 +198,13 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
     assert report["strategy_set_store"]["records"] == [
         {"source_id": "saved", "source_version": 1,
          "expected_digest": "a", "status": "imported_blocked",
-         "manifest_status": "imported_blocked"},
+         "manifest_status": "imported_blocked", "alias_validated": False},
         {"source_id": "missing", "source_version": 2,
-         "expected_digest": "b", "status": "missing", "manifest_status": None},
+         "expected_digest": "b", "status": "missing", "manifest_status": None,
+         "alias_validated": False},
     ]
     assert report["paper_strategy_presets"]["alias_count"] == 1
+    assert report["paper_strategy_presets"]["invalid_alias_count"] == 0
     assert report["paper_strategy_presets"]["excluded_count"] == 1
     assert report["paper_strategy_presets"]["digest_mismatch_count"] == 1
     assert report["paper_strategy_presets"]["missing_count"] == 0
@@ -208,6 +220,16 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
     )
     assert with_extra["__manifest_audit__"]["unexpected_manifest_record_count"] == 1
     assert with_extra["__manifest_audit__"]["unexpected_manifest_records"][0]["source_id"] == "stale"
+
+    broken_alias = [dict(item) for item in manifest]
+    broken_alias[1] = {
+        **broken_alias[1],
+        "targets": {"alias_of": {"source_family": "strategy_set_store",
+                                 "source_id": "missing", "source_version": 1}},
+    }
+    broken = _source_manifest_reconciliation(families, broken_alias)
+    assert broken["paper_strategy_presets"]["invalid_alias_count"] == 1
+    assert broken["paper_strategy_presets"]["alias_count"] == 0
 
 
 def test_legacy_history_inventory_reports_invalid_json_fields():
