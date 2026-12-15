@@ -113,21 +113,21 @@ class RuleSetLiveEngine:
             if kind == "event":
                 self.ledger.record_events([record], PAPER_SOURCE)
             elif kind == "fill":
-                rs_store.record_fill(record, PAPER_SOURCE)
+                self.ledger.record_fill(record, PAPER_SOURCE)
             elif kind == "trade":
-                rs_store.record_trade(record, PAPER_SOURCE)
+                self.ledger.record_trade(record, PAPER_SOURCE)
             elif kind == "order":
-                rs_store.upsert_order(record)
+                self.ledger.upsert_order(record)
             elif kind == "position":
-                rs_store.upsert_position(record)
+                self.ledger.upsert_position(record)
             elif kind == "account":
-                rs_store.save_account(sid, version, PAPER_SOURCE, record["cash"], record["initial_cash"])
+                self.ledger.save_account(sid, version, PAPER_SOURCE, record["cash"], record["initial_cash"])
         except Exception as exc:
             log.error("策略集模拟账本落库失败 kind=%s: %s", kind, exc)
 
     def _load_sessions(self, now: pd.Timestamp) -> None:
         """同步"启用模拟的版本"到内存会话；新建的会话从账本恢复持仓、在途委托与现金。"""
-        wanted = {(c["strategy_id"], int(c["version"])) for c in rs_store.paper_enabled_versions()}
+        wanted = {(c["strategy_id"], int(c["version"])) for c in self.ledger.paper_enabled_versions()}
         for key in list(self.sessions):
             if key not in wanted:
                 self.sessions.pop(key, None)
@@ -139,28 +139,28 @@ class RuleSetLiveEngine:
         for key in sorted(wanted):
             if key in self.sessions:
                 continue
-            strategy_set = rs_store.load_strategy_set(*key)
+            strategy_set = self.ledger.load_strategy_set(*key)
             if strategy_set is None:
                 log.error("策略集版本不存在，跳过实时模拟 strategy=%s version=%s", *key)
                 continue
             sid, version = key
             session = Session(strategy_set, version, source=PAPER_SOURCE, sink=self._sink)
-            opened = rs_store.list_positions(sid, version, status=None)
+            opened = self.ledger.list_positions(sid, version, status=None)
             rounds: dict[str, int] = {}
             for row in opened:
                 if row.get("opened_day") == _iso(today)[:10]:
                     rounds[row["code"]] = rounds.get(row["code"], 0) + 1
-            account = rs_store.get_account(sid, version, PAPER_SOURCE)
-            orders = rs_store.list_orders(sid, version, status="pending")
+            account = self.ledger.get_account(sid, version, PAPER_SOURCE)
+            orders = self.ledger.list_orders(sid, version, status="pending")
             session.restore(
                 cash=account["cash"] if account else None,
                 positions=[r for r in opened if r["status"] == "open"],
                 orders=orders, rounds=rounds,
-                daily_realized=rs_store.trade_metrics(PAPER_SOURCE, sid, version, day=_iso(today)[:10])["pnl"],
+                daily_realized=self.ledger.trade_metrics(PAPER_SOURCE, sid, version, day=_iso(today)[:10])["pnl"],
                 at=now)
             for order in session.pending.values():
                 # 已落库的成交不再重复入账：把"已处理到的Bar"推进到最后一笔成交
-                done = [f for f in rs_store.list_fills(PAPER_SOURCE, sid, version, code=order.code, limit=2000)
+                done = [f for f in self.ledger.list_fills(PAPER_SOURCE, sid, version, code=order.code, limit=2000)
                         if (f.get("detail") or {}).get("order_id") == order.order_id]
                 if done:
                     session.last_bar[order.code] = max(pd.Timestamp(f["bar_end"]) for f in done)
@@ -367,7 +367,7 @@ class RuleSetLiveEngine:
                 "interval_seconds": self.interval_seconds,
                 "decision_delay_seconds": self.decision_delay_seconds,
                 "last_tick_at": self.last_tick_at, "last_error": self.last_error,
-                "last_result": self.last_result, "market_open": store.is_trading_time(),
+                "last_result": self.last_result, "market_open": self.calendar.is_trading_time(),
                 "sessions": sessions}
 
     def board_rows(self) -> list[dict[str, Any]]:
