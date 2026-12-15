@@ -80,9 +80,25 @@ class LegacyStrategySetReadRepository:
         return self._store.get_iteration(iteration_id)
 
 
+
+class LegacyStrategySetCalendar:
+    """Calendar adapter retaining V1 exchange-time and holiday semantics."""
+    def __init__(self, store_module: Any) -> None:
+        self._store = store_module
+
+    def exchange_local_datetime(self, value=None):
+        return self._store._exchange_local_datetime(value)
+
+    def is_trading_time(self, value=None) -> bool:
+        return bool(self._store.is_trading_time(value))
+
+    def is_trading_day(self, value) -> bool:
+        return bool(self._store.is_trading_day(value))
+
+
 def legacy_strategy_set_evolution_status() -> dict[str, Any]:
     from stock_analysis import strategy_set_evolution
     return strategy_set_evolution.status()
 
 
-__all__ = ["LegacyStrategySetReadRepository", "legacy_strategy_set_evolution_status"]
+__all__ = ["LegacyStrategySetReadRepository", "LegacyStrategySetCalendar", "legacy_strategy_set_evolution_status"]
