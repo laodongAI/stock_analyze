@@ -51,6 +51,16 @@ class BondRealtimeQuoteService:
         self._comparison_ttl = comparison_ttl
         self._stale_comparison_max_seconds = stale_comparison_max_seconds
 
+    @staticmethod
+    def _spot_from_comparison(comp: pd.DataFrame) -> pd.DataFrame:
+        """Default legacy conversion retained as a public compatibility seam."""
+        frame = comp.rename(columns={"price": "trade", "chg_pct": "changepercent"})
+        frame = frame[frame["trade"] > 0][
+            ["code", "name", "trade", "changepercent", "open", "high",
+             "low", "volume", "amount"]
+        ].copy()
+        return frame.sort_values("amount", ascending=False).reset_index(drop=True)
+
     def _convert_spot_from_comparison(self, comp: pd.DataFrame) -> pd.DataFrame:
         """Use the injected legacy adapter so monkeypatch seams remain effective."""
         return self._spot_from_comparison(comp)
