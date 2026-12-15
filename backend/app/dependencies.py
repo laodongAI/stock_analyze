@@ -131,7 +131,7 @@ def get_daytrade_backtest_service():
     from stock_analysis.config import BOND_COST
     from stock_analysis.data import fetch_stock_kline
     from stock_analysis.log import get_logger
-    from api.v1.routers.backtest import pd_timestamp, pd_isna
+    import pandas as pd
 
     return DaytradeBacktestService(
         validate_code=code_error, best_variant=selfopt.best_variant,
@@ -140,7 +140,7 @@ def get_daytrade_backtest_service():
         fetch_index_minute=fetch_index_minute,
         bond_stock_mapping=bond_stock_mapping, fetch_stock_kline=fetch_stock_kline,
         run_backtest=run_daytrade_backtest, bond_cost=BOND_COST,
-        timestamp=pd_timestamp, is_na=pd_isna,
+        timestamp=lambda value: pd.Timestamp(value).normalize(), is_na=pd.isna,
         logger=get_logger("application.daytrade_backtest"),
     )
 
