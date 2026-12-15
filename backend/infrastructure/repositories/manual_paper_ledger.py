@@ -495,17 +495,6 @@ class ManualPaperLedgerRepository:
                        updated_at=? WHERE stop_id=?""",
                     (bar_at,now,stop_id),
                 )
-                event_id = uuid.uuid5(uuid.NAMESPACE_URL, f"manual-stop-trigger:{stop_id}:{bar_at}").hex
-                conn.execute(
-                    """INSERT OR IGNORE INTO fusion_manual_stop_event
-                       (event_id,stop_id,event_type,occurred_at,payload_json,created_at)
-                       VALUES (?,?, 'triggered',?,?,?)""",
-                    (event_id, stop_id, bar_at,
-                     __import__("json").dumps({
-                         "stop_id": stop_id, "account_id": aid, "code": code,
-                         "parent_order_id": parent_id, "triggered_at": bar_at,
-                     }, ensure_ascii=False, sort_keys=True), now),
-                )
             # Preserve the legacy behavior: once triggered, an empty position
             # cancels protection instead of leaving a permanently pending stop.
             position = conn.execute(
@@ -519,6 +508,18 @@ class ManualPaperLedgerRepository:
                 )
                 conn.commit()
                 return {"triggered": False, "reason": "position_empty", "stop_id": stop_id}
+            if newly:
+                event_id = uuid.uuid5(uuid.NAMESPACE_URL, f"manual-stop-trigger:{stop_id}:{bar_at}").hex
+                conn.execute(
+                    """INSERT OR IGNORE INTO fusion_manual_stop_event
+                       (event_id,stop_id,event_type,occurred_at,payload_json,created_at)
+                       VALUES (?,?, 'triggered',?,?,?)""",
+                    (event_id, stop_id, bar_at,
+                     __import__("json").dumps({
+                         "stop_id": stop_id, "account_id": aid, "code": code,
+                         "parent_order_id": parent_id, "triggered_at": bar_at,
+                     }, ensure_ascii=False, sort_keys=True), now),
+                )
             # Existing triggered stops deliberately keep their prior cursor until
             # a fill (or an explicit no-fill decision) commits the current Bar.
             conn.commit()
