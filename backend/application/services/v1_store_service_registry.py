@@ -29,6 +29,7 @@ class V1StoreServiceRegistry:
         self._repository_instances: dict[str, Any] = {}
         self._repository_paths: dict[str, str] = {}
         self._repository_path_scoped: dict[str, bool] = {}
+        self._trading_calendar_loader = None
 
     def repository(
         self, key: str, factory: Callable[[], Any] | str, *, path_scoped: bool = False,
@@ -85,6 +86,18 @@ class V1StoreServiceRegistry:
             )
             self._dynamic_backtest_pools_path = current_path
         return self._dynamic_backtest_pools
+
+    def trading_calendar_loader(self, *, provider: Any, build_holiday_dates: Callable):
+        """Return the shared Application calendar loader."""
+        if self._trading_calendar_loader is None:
+            from application.services.trading_calendar_loader import TradingCalendarLoader
+
+            self._trading_calendar_loader = TradingCalendarLoader(
+                provider=provider,
+                build_holiday_dates=build_holiday_dates,
+                logger=self._logger,
+            )
+        return self._trading_calendar_loader
 
     def universe_sync(self, *, universe_repository: Any, mapping_repository: Any):
         """Build the universe sync application service from explicit adapters."""
