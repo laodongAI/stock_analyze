@@ -48,7 +48,9 @@ print(json.dumps({
 }))
 """
     env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
+    # A clean interpreter must receive the canonical backend package root explicitly;
+    # the repository root no longer contains compatibility package shims.
+    env["PYTHONPATH"] = str(BACKEND_ROOT)
     result = subprocess.run(
         [sys.executable, "-c", code],
         cwd=PROJECT_ROOT,
