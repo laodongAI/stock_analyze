@@ -1,4 +1,5 @@
 import pytest
+import pandas as pd
 
 from application.services.oversold_rebound_backtest import (
     OversoldReboundBacktestService,
@@ -23,7 +24,7 @@ class _Strategy:
 def _service(bars=None, index=None):
     return OversoldReboundBacktestService(
         fetch_bond_bars=lambda code, period: bars if bars is not None else [1] * 220,
-        fetch_index_daily=lambda code: index if index is not None else [1],
+        fetch_index_daily=lambda code: index if index is not None else pd.DataFrame({"close": [1.0]}),
         strategy=_Strategy(), validate_code=lambda code: None,
     )
 
