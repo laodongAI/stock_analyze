@@ -23,12 +23,8 @@ from app.dependencies import (
 from stock_analysis import behavior, macro, selfopt
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
-from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_kline,
-                                  fetch_index_kline)
-from stock_analysis.config import BOND_COST, BOND_MINUTE_PARAMS
-from stock_analysis.data import fetch_stock_kline
+from stock_analysis.config import BOND_MINUTE_PARAMS
 from stock_analysis.log import get_logger
-from stock_analysis.portfolio import run_portfolio
 
 log = get_logger("api.backtest")
 
@@ -773,30 +769,6 @@ def strategy_fusion_research_compare(body: dict = Body(default={})):
     except Exception:
         log.exception("多策略横向回归失败")
         return err("多策略横向回归失败，详情见服务端日志", 500)
-
-
-def _load_fusion_experiment_data(codes: list[str]):
-    """统一读取融合实验所需的转债与正股5分钟行情。"""
-    dfs, stock_dfs, skipped = {}, {}, []
-    for code in codes:
-        try:
-            df = fetch_bond_kline(code, "5")
-            if df is None or len(df) < 60:
-                skipped.append(f"{code}:5分钟数据不足60根")
-                continue
-            dfs[code] = df
-            stock_df = None
-            try:
-                stock_code = bond_stock_mapping(code).get("stock_code")
-                if stock_code:
-                    stock_df = fetch_stock_kline(stock_code, "5")
-            except Exception:
-                log.exception("读取融合实验正股行情失败 code=%s", code)
-            stock_dfs[code] = stock_df
-        except Exception:
-            log.exception("读取融合实验转债行情失败 code=%s", code)
-            skipped.append(f"{code}:行情读取失败")
-    return dfs, stock_dfs, skipped
 
 
 @bp.post("/api/strategy/fusion/ablation")
