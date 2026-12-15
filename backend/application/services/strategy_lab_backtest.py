@@ -132,7 +132,9 @@ class StrategyLabBacktestService:
         context = self._context_map(
             spec, list(data), need_stock=(key in ("t0_turn", "daily_vol_breakout")),
         )
-        result = self._registry.optimize_spec(
+        if self._optimization is None:
+            raise RuntimeError("Strategy Lab optimization service is not configured")
+        result = self._optimization.optimize(
             key, data, cash=cash, split=split, ctx_map=context, max_evals=max_evals,
         )
         result["skipped"] = skipped
