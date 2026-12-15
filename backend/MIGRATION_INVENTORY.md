@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `97f0b1dd0f62226430daca21c74e3cdbc1999c14`
+> Inspected commit: `24f9ffab096552e0f0c86d780627984cc01840ea`
 > Status: P1 API/application relocation and P2 extraction are in progress. Root duplicate source trees have been retired to import shims; P2-1 runtime verification and P2-2 shared asset-history pagination are still open. Full pytest, frontend build, Windows startup and database-copy baselines remain unverified.
 
 ## 1. Executive findings
@@ -64,7 +64,7 @@ Remaining P2 inventory: capture real `sqlite_master`, PRAGMA metadata, schema fi
 - The current tree contains 173 Python test files under `tests/` (including the `strategy_v2` suite).
 - CI defines Ubuntu backend tests and frontend typecheck/build; Windows compatibility has a separate workflow now configured to run on every push to `main`, as well as manual and scheduled triggers.
 
-The latest inspected runs (`49462706946` CI and `49462706981` Windows compatibility, commit `97f0b1dd0f62226430daca21c74e3cdbc1999c14`) did not execute any workflow steps. Ubuntu backend, Ubuntu frontend and Windows backend jobs all reported `runner_id=0`, empty `steps`, blank runner names and immediate failure. A Windows job retry on an earlier checkpoint also failed before a step ran. GitHub's public status page currently reports Actions operational, so a global outage is not confirmed; repository/account Actions permission, billing quota or runner provisioning configuration still needs owner-side inspection. This is a runner-allocation/startup failure, not evidence that tests passed or failed. The Windows compatibility workflow now triggers on pushes to `main`.
+The latest inspected runs (`49462876082` CI and `49462875912` Windows compatibility, commit `24f9ffab096552e0f0c86d780627984cc01840ea`) did not execute any workflow steps. Ubuntu backend, Ubuntu frontend and Windows backend jobs all reported `runner_id=0`, empty `steps`, blank runner names and immediate failure. A Windows job retry on an earlier checkpoint also failed before a step ran. GitHub's public status page currently reports Actions operational, so a global outage is not confirmed; repository/account Actions permission, billing quota or runner provisioning configuration still needs owner-side inspection. This is a runner-allocation/startup failure, not evidence that tests passed or failed. The Windows compatibility workflow now triggers on pushes to `main`.
 
 No full pytest, frontend build, Windows startup, API smoke, DB migration or representative business-flow test has been executed by this inventory operation. Treat all of them as pending until there is a real runner/local execution log.
 
