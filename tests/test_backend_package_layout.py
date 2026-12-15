@@ -20,3 +20,43 @@ def test_runtime_data_paths_remain_at_repository_root():
     assert Path(singleton.CACHE_DIR).resolve() == expected_cache
     assert Path(source_guard.CACHE_DIR).resolve() == expected_cache
     assert Path(log.LOG_DIR).resolve() == expected_cache / "logs"
+
+
+def test_root_legacy_packages_redirect_submodules_to_backend():
+    """A clean checkout-root import must resolve only canonical backend modules."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    code = """
+import importlib.util
+import json
+import server
+import stock_analysis
+print(json.dumps({
+    "server_file": server.__file__,
+    "server_path": list(server.__path__),
+    "stock_file": stock_analysis.__file__,
+    "stock_path": list(stock_analysis.__path__),
+    "server_app": importlib.util.find_spec("server.app").origin,
+    "stock_store": importlib.util.find_spec("stock_analysis.store").origin,
+}))
+"""
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=PROJECT_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(result.stdout)
+    assert Path(payload["server_file"]).resolve() == BACKEND_ROOT / "server" / "__init__.py"
+    assert Path(payload["stock_file"]).resolve() == BACKEND_ROOT / "stock_analysis" / "__init__.py"
+    assert Path(payload["server_app"]).resolve() == BACKEND_ROOT / "server" / "app.py"
+    assert Path(payload["stock_store"]).resolve() == BACKEND_ROOT / "stock_analysis" / "store.py"
+    assert [Path(item).resolve() for item in payload["server_path"]] == [BACKEND_ROOT / "server"]
+    assert [Path(item).resolve() for item in payload["stock_path"]] == [BACKEND_ROOT / "stock_analysis"]

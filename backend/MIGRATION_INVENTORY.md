@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `dd369d51a6b93c2e44ad8c4a2b1ffd4f78e5622b`
+> Inspected commit: `PENDING_COMMIT_SHA`
 > Status: P1 API/application source relocation and P2 source extraction are in progress; route/import preservation guards have been extended; runtime, full test and database baselines remain unverified.
 
 ## 1. Executive findings
@@ -350,3 +350,28 @@ Latest inspected main commit: `dd369d51a6b93c2e44ad8c4a2b1ffd4f78e5622b`.
 The workflow run for `dd369d51a6b93c2e44ad8c4a2b1ffd4f78e5622b` completed with failure, but the Backend tests and Frontend typecheck/build jobs expose no executed steps. The job-steps endpoint returns an empty step list. This is not test evidence and must not be described as a source-code test failure or a passing run.
 
 The new compatibility and transaction tests are committed but unexecuted. No runtime route/OpenAPI comparison, Windows startup, full pytest, frontend build, safe-copy database fingerprint comparison, or V1/V2 ledger reconciliation is claimed. P2-1 through P2-4 and later P3-P5 migration gates remain open until their respective evidence is collected.
+
+
+### Root duplicate package retirement (2026-12-15)
+
+The root-level `server/` and `stock_analysis/` trees were verified against
+their canonical `backend/server/` and `backend/stock_analysis/` counterparts:
+all 72 root `server/` files and all 94 root `stock_analysis/` files had
+matching canonical paths; none lacked a backend counterpart. The root copies
+had drifted substantially and were not safe to retain as parallel
+implementations.
+
+The duplicate source/assets have now been removed from the repository root.
+Two minimal root `__init__.py` compatibility packages remain. They redirect
+their package search paths and `__file__` to the canonical backend packages,
+so historical `import server.*` and `import stock_analysis.*` imports still
+resolve to backend code. The root launchers and their runtime data paths are
+unchanged.
+
+A subprocess regression test deliberately imports from the repository root
+with `PYTHONPATH` removed, then verifies that package files and representative
+submodule specifications resolve into `backend/`. Existing route inventory
+and legacy-router identity tests guard API behavior. This removes duplicate
+implementations, not functionality; the compatibility test still requires
+execution on the supported Windows and CI environments before this cleanup
+can be accepted as runtime-verified.
