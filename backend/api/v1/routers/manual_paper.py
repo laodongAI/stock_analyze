@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """手动模拟交易委托API。"""
-from fastapi import APIRouter, Body, Query
+from fastapi import APIRouter, Body, Query, Depends
 from api.responses import err
 from api.v1.helpers import code_error
 from stock_analysis import manual_paper
+from app.dependencies import get_manual_paper_matching_service
 from stock_analysis.log import get_logger
 
 bp=APIRouter()
@@ -54,10 +55,13 @@ def manual_order_cancel(order_id: str):
 
 
 @bp.post("/api/strategy/fusion/manual/orders/match")
-def manual_order_match(body: dict = Body(default={})):
-    """使用服务端本地分钟Bar撮合，不接受客户端伪造OHLC数据。"""
+def manual_order_match(
+    body: dict = Body(default={}),
+    matching_service = Depends(get_manual_paper_matching_service),
+):
+    """通过 Application 撮合用例使用服务端本地分钟Bar，不接受客户端伪造OHLC数据。"""
     try:
-        return manual_paper.match_pending(
+        return matching_service.match_pending(
             str(body.get("account_id") or "") or None,
             str(body.get("period","15")),
             float(body.get("max_participation",0.05)))
