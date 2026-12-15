@@ -963,86 +963,37 @@ def list_paper_degradation_alerts(strategy_id: str | None = None,
 
 
 class FusionPaperEngine:
-    """可停止、可重启、单实例的模拟信号扫描服务。"""
+    """V1 compatibility composition for the Application-owned paper runtime."""
 
     def __init__(self, scan_fn: Callable[[], dict] = scan_approved_signals_once,
                  interval_seconds: int = 15):
-        self._scan_fn = scan_fn
-        self.interval_seconds = max(5, int(interval_seconds))
-        self._lock = threading.Lock()
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
-        self.last_scan_at: str | None = None
-        self.last_result: dict | None = None
-        self.last_error: str | None = None
-        self.last_market_gate: dict | None = None
-        self.last_equity_snapshot_at: datetime | None = None
+        from application.services.fusion_paper_runtime import FusionPaperRuntime
+        from . import manual_paper, paper_reports
+
+        self._runtime = FusionPaperRuntime(
+            scan=scan_fn,
+            exits=monitor_paper_exits_once,
+            match_orders=match_pending_paper_orders_once,
+            match_manual_orders=lambda: manual_paper.match_pending(period="15"),
+            evaluate_degradation=evaluate_paper_degradation_once,
+            market_gate=growth_index_market_gate,
+            exchange_now=store._exchange_local_datetime,
+            is_trading_day=store.is_trading_day,
+            is_trading_time=store.is_trading_time,
+            generate_daily_report=paper_reports.generate_daily_report_if_missing,
+            record_equity_snapshots=paper_reports.record_equity_snapshots,
+            interval_seconds=interval_seconds,
+            logger=log,
+        )
 
     def start(self) -> bool:
-        with self._lock:
-            if self._thread is not None and self._thread.is_alive():
-                return False
-            self._stop_event = threading.Event()
-            self._thread = threading.Thread(
-                target=self._loop, daemon=True, name="fusion-paper-engine")
-            self._thread.start()
-            return True
-
-    def _loop(self) -> None:
-        while not self._stop_event.is_set():
-            try:
-                current_exchange = store._exchange_local_datetime()
-                if (store.is_trading_day(current_exchange.date())
-                        and (current_exchange.hour, current_exchange.minute) >= (15, 5)):
-                    from . import paper_reports
-                    paper_reports.generate_daily_report_if_missing(current_exchange.date())
-                if store.is_trading_time():
-                    scan_result = self._scan_fn()
-                    self.last_market_gate = (scan_result.get("growth_index_gate") or scan_result.get("market_gate") or growth_index_market_gate())
-                    exit_result = monitor_paper_exits_once()
-                    match_result = match_pending_paper_orders_once()
-                    # 手动模拟账户与策略模拟账户隔离，但共享本地Bar撮合周期和成交量闸门。
-                    from . import manual_paper
-                    manual_match_result = manual_paper.match_pending(period="15")
-                    degradation_result = evaluate_paper_degradation_once()
-                    equity_snapshot_result = None
-                    if (self.last_equity_snapshot_at is None
-                            or (current_exchange - self.last_equity_snapshot_at).total_seconds() >= 60):
-                        from . import paper_reports
-                        equity_snapshot_result = paper_reports.record_equity_snapshots()
-                        self.last_equity_snapshot_at = current_exchange
-                    self.last_result = {"scan": scan_result, "exits": exit_result,
-                                        "match": match_result,
-                                        "manual_match": manual_match_result,
-                                        "degradation": degradation_result,
-                                        "equity_snapshot": equity_snapshot_result}
-                    self.last_scan_at = datetime.now().isoformat(timespec="seconds")
-                    self.last_error = None
-            except Exception as exc:
-                self.last_error = str(exc)[:300]
-                log.exception("融合策略模拟扫描服务异常")
-            self._stop_event.wait(self.interval_seconds)
+        return self._runtime.start()
 
     def stop(self, timeout: float = 10.0) -> bool:
-        self._stop_event.set()
-        thread = self._thread
-        if thread is None:
-            return True
-        thread.join(max(0.0, float(timeout)))
-        stopped = not thread.is_alive()
-        if stopped:
-            with self._lock:
-                self._thread = None
-        return stopped
+        return self._runtime.stop(timeout)
 
     def status(self) -> dict:
-        thread = self._thread
-        return {"running": bool(thread and thread.is_alive()),
-                "last_scan_at": self.last_scan_at,
-                "last_result": self.last_result,
-                "last_error": self.last_error,
-                "growth_index_gate": self.last_market_gate,
-                "interval_seconds": self.interval_seconds}
+        return self._runtime.status()
 
 
 paper_engine = FusionPaperEngine()
