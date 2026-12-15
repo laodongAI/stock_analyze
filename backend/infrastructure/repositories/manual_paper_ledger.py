@@ -493,6 +493,19 @@ class ManualPaperLedgerRepository:
                        updated_at=? WHERE stop_id=?""",
                     (bar_at,now,stop_id),
                 )
+            # Preserve the legacy behavior: once triggered, an empty position
+            # cancels protection instead of leaving a permanently pending stop.
+            position = conn.execute(
+                "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code=?",
+                (aid,code),
+            ).fetchone()
+            if not position or int(position[0]) <= 0:
+                conn.execute(
+                    """UPDATE fusion_manual_stop SET status='cancelled',last_checked_at=?,
+                       updated_at=? WHERE stop_id=?""", (bar_at,now,stop_id)
+                )
+                conn.commit()
+                return {"triggered": newly, "reason": "position_empty", "stop_id": stop_id}
             # Existing triggered stops deliberately keep their prior cursor until
             # a fill (or an explicit no-fill decision) commits the current Bar.
             conn.commit()
