@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [switch]$CleanupLegacy
+    
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,25 +47,12 @@ try {
         throw "Frontend build did not produce backend/server/dist/index.html."
     }
 
-    if ($CleanupLegacy) {
-        $legacyChanges = & git -C $ProjectRoot status --porcelain -- server stock_analysis
-        if ($LASTEXITCODE -ne 0) { throw "Unable to inspect legacy directory worktree state." }
-        if ($legacyChanges) {
-            throw "Legacy server/ or stock_analysis/ contains local changes. Review or back them up before cleanup."
-        }
-
-        Write-Host "== Remove legacy root-level directories ==" -ForegroundColor Cyan
-        Remove-Item -LiteralPath (Join-Path $ProjectRoot "server") -Recurse -Force
-        Remove-Item -LiteralPath (Join-Path $ProjectRoot "stock_analysis") -Recurse -Force
-        if ((Test-Path (Join-Path $ProjectRoot "server")) -or
-            (Test-Path (Join-Path $ProjectRoot "stock_analysis"))) {
-            throw "Legacy directory cleanup did not complete."
-        }
-        Write-Host "Legacy root-level server/ and stock_analysis/ removed." -ForegroundColor Green
+    $legacyServer = Join-Path $ProjectRoot "server"
+    $legacyStockAnalysis = Join-Path $ProjectRoot "stock_analysis"
+    if ((Test-Path $legacyServer) -or (Test-Path $legacyStockAnalysis)) {
+        throw "Root-level compatibility packages remain. Canonical implementations must resolve from backend/."
     }
-    else {
-        Write-Host "Validation passed. Legacy directories are retained; rerun with -CleanupLegacy to remove them." -ForegroundColor Yellow
-    }
+    Write-Host "Root-level compatibility packages are absent; canonical packages resolve from backend/." -ForegroundColor Green
 }
 finally {
     $env:PYTHONPATH = $PreviousPythonPath
