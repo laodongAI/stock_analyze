@@ -88,14 +88,16 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
                 PRIMARY KEY(source_table,source_key,target_table,target_key,relation_type)
             );
         """)
-        connection.execute(
-            "INSERT INTO strategy_assets VALUES('asset-linked','buy')"
+        connection.executemany(
+            "INSERT INTO strategy_assets VALUES(?,?)",
+            [("asset-linked", "buy"), ("asset-wrong-target", "buy")],
         )
         connection.executemany(
             "INSERT INTO strategy_versions VALUES(?,?,?)",
             [
                 ("asset-linked", 1, '{"migration_key":"family:source@v1:buy"}'),
                 ("asset-orphan", 1, '{"migration_key":"family:orphan@v1:buy"}'),
+                ("asset-wrong-target", 1, '{"migration_key":"family:other@v1:buy"}'),
                 ("asset-bad-metadata", 1, '{bad-json'),
             ],
         )
@@ -104,6 +106,13 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
                 'family','source',1,'digest',
                 '{"assets":{"buy":{"asset_id":"asset-linked","version":1},'
                 '"sell":{"asset_id":"asset-missing","version":2}}}',
+                'imported_blocked','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+            )"""
+        )
+        connection.execute(
+            """INSERT INTO v1_migration_manifest VALUES(
+                'family','wrong',1,'digest',
+                '{"assets":{"buy":{"asset_id":"asset-wrong-target","version":1}}}',
                 'imported_blocked','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
             )"""
         )
@@ -131,7 +140,10 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
         )
 
     result = audit_native_migration_database(str(database))
-    assert result["native_migration_version_count"] == 2
+    assert result["native_migration_version_count"] == 3
+    assert result["manifest_target_metadata_mismatch_count"] == 1
+    assert result["manifest_target_metadata_mismatches"][0]["reason"] == "manifest_target_migration_key_mismatch"
+    assert result["duplicate_migration_key_count"] == 0
     assert result["invalid_manifest_json_count"] == 2
     assert {item["field"] for item in result["invalid_manifest_json"]} == {
         "target_json", "detail_json",
