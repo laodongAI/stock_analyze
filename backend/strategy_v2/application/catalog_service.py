@@ -102,7 +102,7 @@ class StrategyCatalogService:
             raise ValueError("expression 必须是对象")
         validation = self.validate_expression(expression)
         if not validation["valid"]:
-            raise ValueError("表达式校验失败：" + str(validation))
+            raise StrategyExpressionValidationError(validation)
         metadata = payload.get("metadata") or {}
         if not isinstance(metadata, Mapping):
             raise ValueError("metadata 必须是对象")
