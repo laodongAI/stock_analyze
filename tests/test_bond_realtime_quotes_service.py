@@ -211,18 +211,20 @@ def test_comparison_ttl_uses_60_seconds_and_force_bypasses_cache(monkeypatch):
     clock = [2000.0]
     _install_isolated_ttl(monkeypatch, local_ttl, clock)
     calls = []
-    service = _service(
-        ttl=local_ttl.ttl,
-        comparison_fetcher=lambda: calls.append(clock[0]) or _comparison().assign(price=100 + len(calls)),
-    )
 
-    first = service.fetch_comparison(lambda: _comparison())
-    cached = service.fetch_comparison(lambda: _comparison())
+    def fetch():
+        calls.append(clock[0])
+        return _comparison().assign(price=100 + len(calls))
+
+    service = _service(ttl=local_ttl.ttl)
+
+    first = service.fetch_comparison(fetch)
+    cached = service.fetch_comparison(fetch)
     clock[0] += 60.1
-    expired = service.fetch_comparison(lambda: _comparison())
-    forced = service.fetch_comparison(lambda: _comparison(), force=True)
+    expired = service.fetch_comparison(fetch)
+    forced = service.fetch_comparison(fetch, force=True)
 
-    assert len(calls) == 0
+    assert len(calls) == 3
     assert first.equals(cached)
     assert not expired.equals(first)
-    assert forced.equals(expired)
+    assert not forced.equals(expired)
