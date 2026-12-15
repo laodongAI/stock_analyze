@@ -493,11 +493,8 @@ class ManualPaperLedgerRepository:
                        updated_at=? WHERE stop_id=?""",
                     (bar_at,now,stop_id),
                 )
-            else:
-                conn.execute(
-                    "UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
-                    (bar_at,now,stop_id),
-                )
+            # Existing triggered stops deliberately keep their prior cursor until
+            # a fill (or an explicit no-fill decision) commits the current Bar.
             conn.commit()
             return {"triggered": newly, "stop_id": stop_id, "account_id": aid, "code": code,
                     "parent_order_id": parent_id, "triggered_at": bar_at}
