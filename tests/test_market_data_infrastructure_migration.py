@@ -400,6 +400,8 @@ def test_bond_compatibility_module_delegates_infrastructure_adapter_construction
         "infrastructure.market_data.providers.eastmoney_bond_profiles",
         "infrastructure.market_data.providers.akshare_bond_stock_mapping",
         "infrastructure.market_data.providers.akshare_bonds",
+        "infrastructure.market_data.http_client",
+        "infrastructure.market_data.source_guard",
         "infrastructure.persistence.repositories.v1_daily_bar_port_adapter",
         "infrastructure.persistence.repositories.v1_stock_bar_port_adapter",
     }
