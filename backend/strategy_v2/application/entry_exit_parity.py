@@ -18,6 +18,7 @@ from backend.strategy_v2.application.entry_exit_evaluators import (
 )
 from backend.strategy_v2.application.strategy_domain_parity import compare_strategy_domain
 from backend.strategy_v2.infrastructure.strategy_repository import content_hash
+from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
 from backend.domains.strategy.sell_policy import compile_sell_policy
 
 
@@ -174,6 +175,7 @@ def _validate_case(case: Mapping[str, Any], domain: str) -> None:
     contract = case["v2"].get("contract")
     if not isinstance(definition, Mapping) or not isinstance(contract, Mapping):
         raise ValueError(f"{domain} parity requires the frozen V1 definition and native V2 contract")
+    validate_native_contract(domain, contract)
     source = contract.get("source")
     expected_source_id = str(definition.get("strategy_id") or "")
     expected_source_version = int(case["v1"].get("version", 1))
@@ -191,8 +193,14 @@ def _validate_case(case: Mapping[str, Any], domain: str) -> None:
     meta = case["v2"]["features"].get("__meta__")
     if not isinstance(meta, Mapping):
         raise ValueError(f"{domain} V2 features require point-in-time metadata")
-    v1_timestamp = pd.Timestamp(v1_row["dt"]).isoformat()
-    v2_timestamp = pd.Timestamp(meta.get("bar_timestamp")).isoformat()
+    if not isinstance(meta.get("bar_timestamp"), str) or not meta["bar_timestamp"].strip():
+        raise ValueError(f"{domain} V2 features are missing bar_timestamp provenance")
+    v1_stamp = pd.Timestamp(v1_row["dt"])
+    v2_stamp = pd.Timestamp(meta["bar_timestamp"])
+    if v1_stamp.tzinfo is None or v2_stamp.tzinfo is None:
+        raise ValueError(f"{domain} parity timestamps must be timezone-aware")
+    v1_timestamp = v1_stamp.isoformat()
+    v2_timestamp = v2_stamp.isoformat()
     if v1_timestamp != v2_timestamp:
         raise ValueError(f"{domain} V1 and V2 bar timestamps differ")
     if meta.get("snapshot_id") is not None and meta.get("snapshot_id") != case["snapshot_id"]:
