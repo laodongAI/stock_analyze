@@ -1,6 +1,8 @@
 """Immutable parity reports plus separately audited human acceptance assessments."""
 from __future__ import annotations
 
+from backend.strategy_v2.application.errors import ReviewParityError
+
 from infrastructure.persistence.sqlite import (
     SQLiteDatabaseTarget,
     execute_schema_transaction,
@@ -16,10 +18,6 @@ import uuid
 from typing import Any, Mapping, Sequence
 
 from backend.strategy_v2.infrastructure.strategy_repository import canonical_json, content_hash
-
-
-class ReviewParityError(ValueError):
-    pass
 
 
 class ReviewParityRepository:
