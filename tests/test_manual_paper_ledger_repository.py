@@ -604,6 +604,7 @@ def test_stop_trigger_event_is_durable_stable_and_acknowledgeable(monkeypatch):
     assert len(pending) == 1
     event_id = pending[0]["event_id"]
     assert pending[0]["payload"]["triggered_at"] == trigger_at
+    assert pending[0]["account_id"] == account["account_id"]
 
     # Simulate a lost response/restart: the event remains queryable with the
     # same id and a repeated trigger cannot create another outbox row.
