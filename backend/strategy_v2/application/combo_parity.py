@@ -119,7 +119,12 @@ def run_combo_execution_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         )
     results = {}
     for name, runner in COMPONENT_RUNNERS.items():
-        results[name] = runner(components[name])
+        component_case = components[name]
+        if not isinstance(component_case, Mapping):
+            raise ValueError(f"{name} parity case must be an object")
+        if component_case.get("snapshot_id") != binding["snapshot_id"]:
+            raise ValueError(f"{name} parity case must use the exact frozen combo snapshot_id")
+        results[name] = runner(component_case)
     statuses = {item.get("status") for item in results.values()}
     overall = "parity" if statuses == {"parity"} and binding["status"] == "parity" else (
         "execution_error" if "execution_error" in statuses else
