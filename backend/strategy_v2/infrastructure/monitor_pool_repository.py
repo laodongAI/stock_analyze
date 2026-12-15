@@ -1,6 +1,8 @@
 """Append-only multi-symbol monitor-pool snapshots and membership transitions."""
 from __future__ import annotations
 
+from backend.strategy_v2.application.errors import MonitorPoolError
+
 
 from contextlib import closing
 from datetime import datetime, timezone
@@ -16,10 +18,6 @@ from infrastructure.persistence.sqlite import (
     execute_schema_transaction,
     strategy_v2_database_path,
 )
-
-
-class MonitorPoolError(ValueError):
-    pass
 
 
 class MonitorPoolRepository:
