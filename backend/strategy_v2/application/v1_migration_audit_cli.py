@@ -68,6 +68,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         or target.get("invalid_history_json_field_count", 0)
         or target.get("invalid_manifest_json_count", 0)
         or target.get("invalid_strategy_metadata_json_count", 0)
+        or target.get("manifest_target_metadata_mismatch_count", 0)
+        or target.get("duplicate_migration_key_count", 0)
         or source_history.get("invalid_json_field_count", 0)
     )
     orphan_gaps = bool(
