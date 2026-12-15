@@ -1,0 +1,124 @@
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
+from stock_analysis import store
+
+
+def _manual_memory_db(monkeypatch):
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(store, "connect", lambda: connection)
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    account = repo.create_manual_paper_account("manual-repository-test", 100_000)
+    return ManualPaperLedgerRepository(), connection, account
+
+
+def test_manual_repository_create_cancel_and_order_query_preserve_cash_reservations(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "risk-bounded-buy", stop_price=99,
+    )
+    assert order["status"] == "pending"
+    assert order["reserved_cash"] > 0
+    before = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert before[0] == pytest.approx(100_000 - order["reserved_cash"])
+    assert before[1] == pytest.approx(order["reserved_cash"])
+
+    listed = repo.list_orders(account["account_id"])["orders"]
+    assert listed[0]["order_id"] == order["order_id"]
+    assert listed[0]["stop_status"] == "waiting_buy_fill"
+    assert listed[0]["stop_requested_quantity"] == 0
+
+    cancelled = repo.cancel_order(order["order_id"])
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["released_cash"] == pytest.approx(order["reserved_cash"])
+    after = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert after[0] == pytest.approx(100_000)
+    assert after[1] == pytest.approx(0)
+
+
+def test_manual_repository_sell_order_reserves_position_and_fill_query_includes_stop_fills(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES('manual-pos',?,'123001',30,100,3,101,0,?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+    sell = repo.create_order(
+        account["account_id"], "123001", "SELL", 105, 20,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+    )
+    assert sell["reserved_quantity"] == 20
+    conn.execute(
+        """INSERT INTO fusion_manual_order
+           (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
+            filled_quantity,reserved_cash,reserved_quantity,status,signal_at,expires_at,
+            reason,created_at,updated_at)
+           VALUES('parent-stop',?,'123001','BUY','LIMIT',100,10,10,0,0,'filled',?,?,?, ?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat(), "stop", now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('stop-1','parent-stop',?,'123001',98,10,10,'filled',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop_fill
+           (fill_id,stop_id,bar_at,price,quantity,fee,slippage,created_at)
+           VALUES('stop-fill-1','stop-1',?,97,10,1,0.001,?)""",
+        (now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+
+    fills = repo.list_fills(account["account_id"])["fills"]
+    assert len(fills) == 1
+    assert fills[0]["fill_id"] == "stop-fill-1"
+    assert fills[0]["stop_loss"] is True
+
+    cancelled = repo.cancel_order(sell["order_id"])
+    assert cancelled["released_quantity"] == 20
+    assert cancelled["released_cash"] == 0
+    assert conn.execute(
+        "SELECT reserved_quantity,status FROM fusion_manual_order WHERE order_id=?",
+        (sell["order_id"],),
+    ).fetchone()[:] == (0, "cancelled")
+
+
+def test_manual_repository_rejects_risk_over_budget_without_reserving_cash(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="2%上限"):
+        repo.create_order(
+            account["account_id"], "123001", "BUY", 100, 10_000,
+            (now - timedelta(minutes=1)).isoformat(),
+            (now + timedelta(minutes=30)).isoformat(),
+            "too-large", stop_price=99,
+        )
+    cash = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert tuple(cash) == (100_000, 0)
+    assert conn.execute("SELECT COUNT(*) FROM fusion_manual_order").fetchone()[0] == 0
