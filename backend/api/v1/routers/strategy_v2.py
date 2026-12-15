@@ -15,7 +15,7 @@ from app.strategy_v2_composition import (
     native_review_calculation_service, native_review_context_builder,
     review_parity_service, strategy_catalog_service, strategy_catalog_read_service,
     backtest_timeline_query_service, native_backtest_review_service, strategy_suite_service,
-    external_broker_run_reconciliation_service,
+    external_broker_run_reconciliation_service, backtest_review_parity_service,
 )
 from backend.strategy_v2.application.errors import (
     StrategyConflictError, StrategyNotFoundError,
@@ -734,32 +734,9 @@ def get_strategy_review_report(report_id: str) -> dict[str, Any]:
 def create_strategy_backtest_review_parity(
     run_id: str, payload: dict[str, Any] = Body(...),
 ) -> dict[str, Any]:
-    """Replay the pinned V1 baseline over this run's persisted 5m market frames."""
+    """Replay the pinned V1 baseline over this run's persisted market frames."""
     try:
-        run = _backtest_runs().get_run(run_id)
-        evidence = _backtest_runs().list_decision_evidence(run_id)
-        report_id = run.get("report_id")
-        backtest_report = (
-            backtest_report_repository().get_report(report_id)
-            if report_id else None
-        )
-        run_result = run.get("result") if isinstance(run.get("result"), Mapping) else {}
-        if (
-            not isinstance(backtest_report, Mapping)
-            or backtest_report.get("run_id") != run.get("run_id")
-            or backtest_report.get("snapshot_id") != run.get("snapshot_id")
-            or not run_result.get("report_hash")
-            or run_result.get("report_hash") != backtest_report.get("report_hash")
-        ):
-            raise ReviewParityUnavailable("回测原始报告缺失或与当前 run/snapshot/report_hash 不一致")
-        trade_reconstruction = backtest_report.get("trade_reconstruction")
-        result = review_parity_service().run_for_backtest(
-            run=run, evidence_records=evidence,
-            v2_trade_reconstruction=trade_reconstruction,
-            v1_strategy_id=str(payload.get("v1_strategy_id") or ""),
-            v1_strategy_version=payload.get("v1_strategy_version"),
-            repository=review_parity_repository(),
-        )
+        result = backtest_review_parity_service().run(run_id, payload)
         return {"ok": True, "parity": result}
     except BacktestRunError as exc:
         raise HTTPException(404, str(exc)) from exc
