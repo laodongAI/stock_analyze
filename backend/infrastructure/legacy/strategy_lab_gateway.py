@@ -20,6 +20,18 @@ class LegacyStrategyLabGateway:
     def optimize_spec(self, *args, **kwargs):
         return self._module.optimize_spec(*args, **kwargs)
 
+    def evaluate_parameters(self, *args, **kwargs):
+        return self._module._eval_params(*args, **kwargs)
+
+    def walk_forward_cuts(self, *args, **kwargs):
+        return self._module._walk_forward_cuts(*args, **kwargs)
+
+    def parameter_grid(self, *args, **kwargs):
+        return self._module._iter_grid(*args, **kwargs)
+
+    def score_parameters(self, *args, **kwargs):
+        return self._module._score(*args, **kwargs)
+
     def walk_forward_spec(self, *args, **kwargs):
         return self._module.walk_forward_spec(*args, **kwargs)
 
