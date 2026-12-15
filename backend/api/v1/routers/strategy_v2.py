@@ -14,7 +14,7 @@ from app.strategy_v2_composition import (
     v1_backtest_preflight, backtest_run_service, backtest_submission_service, risk_review_service,
     native_review_calculation_service, native_review_context_builder,
     review_parity_service, strategy_catalog_service, strategy_catalog_read_service,
-    backtest_timeline_query_service,
+    backtest_timeline_query_service, native_backtest_review_service,
 )
 from backend.strategy_v2.application.catalog_service import StrategyExpressionValidationError
 from backend.strategy_v2.application.backtest_submission import BacktestSubmissionError
@@ -39,6 +39,7 @@ from backend.strategy_v2.infrastructure.paper_account_repository import (
 from backend.strategy_v2.application.native_review import (
     NativeReviewUnavailable,
 )
+from backend.strategy_v2.application.native_backtest_review import NativeReviewConflict
 from backend.strategy_v2.infrastructure.review_parity_repository import (
     ReviewParityError,
 )
@@ -731,181 +732,10 @@ def get_strategy_backtest_run_replay_kline(
 def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
     """Generate a V2-native review from immutable decision, trade and ledger evidence."""
     try:
-        run = _backtest_runs().get_run(run_id)
-        if run.get("status") not in {"completed", "blocked"} or not run.get("report_id"):
-            raise HTTPException(409, "回测尚未完成或没有可复盘的正式回测报告")
-        backtest = backtest_report_repository().get_report(run["report_id"])
-        if backtest is None:
-            raise HTTPException(409, "回测运行引用的报告不存在")
-        if backtest.get("run_id") != run_id or backtest.get("snapshot_id") != run.get("snapshot_id"):
-            raise HTTPException(409, "回测报告与运行快照绑定不一致")
-        evidence = _backtest_runs().list_decision_evidence(run_id)
-        report_evidence_manifest = backtest.get("decision_evidence_manifest")
-        actual_evidence_manifest = [
-            {
-                "evidence_id": item.get("evidence_id"),
-                "symbol": item.get("symbol"),
-                "timeframe": item.get("timeframe"),
-                "bar_timestamp": item.get("bar_timestamp"),
-                "payload_hash": item.get("payload_hash"),
-            }
-            for item in evidence
-        ]
-        if report_evidence_manifest != actual_evidence_manifest:
-            raise NativeReviewUnavailable("原始回测报告决策证据 manifest 与持久化逐 Bar 证据不一致")
-        # Cross-check the immutable report fill stream against the account ledger
-        # and the fills embedded in each persisted decision record.
-        report_fills = backtest.get("fills")
-        if not isinstance(report_fills, list):
-            raise NativeReviewUnavailable("原始回测报告缺少逐笔成交明细")
-        persisted_fills = (
-            _paper_accounts().list_account_fills(run["account_id"], run_id=run_id)
-            if run.get("account_id") else []
-        )
-        persisted_orders = (
-            _paper_accounts().list_account_orders(run["account_id"], run_id=run_id)
-            if run.get("account_id") else []
-        )
-        if backtest.get("orders") != persisted_orders:
-            raise NativeReviewUnavailable("回测报告委托明细与持久化账户委托账本不一致")
-
-        def fill_projection(item: Mapping[str, Any]) -> dict[str, Any]:
-            return {
-                key: item.get(key) for key in (
-                    "fill_id", "order_id", "symbol", "side", "timestamp",
-                    "quantity", "price", "fee", "run_id", "snapshot_id",
-                    "execution_sequence",
-                )
-            }
-
-        report_fill_map = {str(item.get("fill_id")): fill_projection(item)
-                           for item in report_fills if isinstance(item, Mapping)}
-        persisted_fill_map = {str(item.get("fill_id")): fill_projection(item)
-                              for item in persisted_fills}
-        if len(report_fill_map) != len(report_fills) or report_fill_map != persisted_fill_map:
-            raise NativeReviewUnavailable("回测报告成交明细与持久化账户成交账本不一致")
-        report_orders = backtest.get("orders")
-        if not isinstance(report_orders, list):
-            raise NativeReviewUnavailable("原始回测报告缺少委托明细")
-        order_sides = {
-            str(item.get("order_id")): item.get("side")
-            for item in report_orders if isinstance(item, Mapping)
-        }
-        evidence_fill_map: dict[str, dict[str, Any]] = {}
-        for record in evidence:
-            payload = record.get("payload") if isinstance(record.get("payload"), Mapping) else {}
-            fills = payload.get("fills", [])
-            if not isinstance(fills, list):
-                raise NativeReviewUnavailable("逐 Bar 决策证据 fills 必须是列表")
-            for item in fills:
-                if not isinstance(item, Mapping):
-                    raise NativeReviewUnavailable("逐 Bar 决策证据包含非法成交对象")
-                fill_id = str(item.get("fill_id") or "")
-                if not fill_id or fill_id in evidence_fill_map:
-                    raise NativeReviewUnavailable("逐 Bar 决策证据成交 fill_id 缺失或重复")
-                evidence_fill_map[fill_id] = {
-                    "fill_id": fill_id,
-                    "order_id": item.get("order_id"),
-                    "symbol": record.get("symbol"),
-                    "side": order_sides.get(str(item.get("order_id") or "")),
-                    "timestamp": item.get("timestamp"),
-                    "quantity": item.get("quantity"),
-                    "price": item.get("price"),
-                    "fee": item.get("fee"),
-                    "run_id": run_id,
-                    "snapshot_id": run["snapshot_id"],
-                    "execution_sequence": None,
-                }
-        if set(evidence_fill_map) != set(report_fill_map):
-            raise NativeReviewUnavailable("决策证据成交集合与原始回测报告成交集合不一致")
-        for fill_id, projected in evidence_fill_map.items():
-            expected = report_fill_map[fill_id]
-            for key in ("fill_id", "order_id", "symbol", "side", "timestamp", "quantity", "price", "fee"):
-                if projected.get(key) != expected.get(key):
-                    raise NativeReviewUnavailable(
-                        f"成交 {fill_id} 的决策证据字段 {key} 与回测报告不一致"
-                    )
-
-        trade_reconstruction = backtest.get("trade_reconstruction")
-        if not isinstance(trade_reconstruction, Mapping):
-            raise NativeReviewUnavailable("原始回测报告缺少 FIFO 交易回合")
-        market_bars = []
-        for record in evidence:
-            payload = record.get("payload") if isinstance(record.get("payload"), Mapping) else {}
-            market = payload.get("market_bar")
-            if isinstance(market, Mapping) and market.get("complete") is True:
-                market_bars.append({
-                    "run_id": run_id, "snapshot_id": run["snapshot_id"],
-                    "symbol": record.get("symbol"), **dict(market),
-                })
-        market_manifest = backtest.get("market_bar_manifest", {})
-        if not isinstance(market_manifest, Mapping):
-            raise NativeReviewUnavailable("回测报告缺少行情 Bar manifest")
-        market_complete = market_manifest.get("complete") is True
-        if len(market_bars) != market_manifest.get("bar_count"):
-            raise NativeReviewUnavailable("回测报告行情 manifest 与逐 Bar 决策证据数量不一致")
-        if market_manifest.get("expected_bar_count") != len(evidence):
-            raise NativeReviewUnavailable("回测报告预期行情 Bar 数量与逐 Bar 决策证据数量不一致")
-        if market_complete and len(market_bars) != len(evidence):
-            raise NativeReviewUnavailable("回测报告声明行情完整，但逐 Bar 决策证据存在缺口")
-        try:
-            rebuilt = rebuild_round_trips(
-                persisted_fills, run_id=run_id, snapshot_id=run["snapshot_id"],
-                timeframe=str(trade_reconstruction.get("timeframe") or ""),
-                market_bars=market_bars if market_complete else (),
-                market_bars_complete=market_complete,
-                as_of_timestamp=datetime.fromisoformat(
-                    str(backtest["window_end"]).replace("Z", "+00:00")
-                ),
-            )
-        except (TradeReconstructionError, KeyError, TypeError, ValueError) as exc:
-            raise NativeReviewUnavailable("无法从当前运行的持久化成交和行情证据重建 FIFO 交易回合") from exc
-        fifo_differences = compare_round_trip_reconstructions(
-            trade_reconstruction, rebuilt, limit=200,
-        )
-        if fifo_differences:
-            # Keep the variance report machine-readable for callers; flattening
-            # it into an exception string made individual lot/fill differences
-            # difficult to render, export, or compare between review attempts.
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "message": "原始回测报告 FIFO 与持久化账户成交/行情重建存在逐笔差异",
-                    "difference_count_returned": len(fifo_differences),
-                    "truncated": len(fifo_differences) >= 200,
-                    "differences": fifo_differences,
-                },
-            )
-        events = []
-        for item in _backtest_runs().list_events(run_id):
-            payload = item.get("payload") if isinstance(item.get("payload"), Mapping) else {}
-            events.append({
-                **item, "run_id": run_id, "snapshot_id": run["snapshot_id"],
-                "occurred_at": payload.get("bar_timestamp") or item.get("created_at"),
-            })
-        if run.get("account_id"):
-            events.extend(_paper_accounts().list_account_events(
-                run["account_id"], run_id=run_id,
-            ))
-        context = native_review_context_builder().build(
-            evidence_records=evidence,
-            trade_reconstruction=backtest.get("trade_reconstruction") or {},
-            events=events,
-            run_id=run_id,
-            snapshot_id=run["snapshot_id"],
-            strategy_repository=_repository(),
-        )
-        report_id = "v2-review-" + hashlib.sha256(
-            f"{run_id}:{context.evidence_manifest_hash}".encode("utf-8")
-        ).hexdigest()[:24]
-        report = native_review_calculation_service().calculate(
-            context, report_id=report_id,
-            generated_at=run.get("finished_at") or datetime.now(timezone.utc).isoformat(),
-        )
-        saved = review_report_repository().save_report(report)
-        return {"ok": True, "review": saved}
-    except HTTPException:
-        raise
+        report = native_backtest_review_service().create(run_id)
+        return {"ok": True, "review": report}
+    except NativeReviewConflict as exc:
+        raise HTTPException(409, detail=exc.detail) from exc
     except (BacktestRunError, AccountError) as exc:
         raise HTTPException(404, str(exc)) from exc
     except (NativeReviewUnavailable, ValueError, TypeError) as exc:
