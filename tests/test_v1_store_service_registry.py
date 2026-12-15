@@ -251,3 +251,27 @@ def test_v1_store_composition_is_owned_by_application_root(tmp_path):
     assert services.repository("universe", "universe") is services.repository(
         "universe", "universe",
     )
+
+
+def test_trading_calendar_loader_is_owned_and_cached_by_application_registry():
+    class RepositoryFactory:
+        pass
+
+    registry = V1StoreServiceRegistry(
+        repository_factory=RepositoryFactory(),
+        database_path=lambda: "store.db",
+        logger=None,
+        unit_of_work_factory=lambda: None,
+    )
+    provider = object()
+    build_holidays = lambda frame: set()
+    first = registry.trading_calendar_loader(
+        provider=provider, build_holiday_dates=build_holidays,
+    )
+    second = registry.trading_calendar_loader(
+        provider=object(), build_holiday_dates=lambda frame: {"ignored"},
+    )
+
+    assert first is second
+    assert first.provider is provider
+    assert first.build_holiday_dates is build_holidays
