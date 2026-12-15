@@ -17,7 +17,7 @@ from app.dependencies import (
     get_shared_strategy_regression_service, get_macd_exit_comparison_service,
     get_backtest_universe_query_service, get_v1_fusion_strategy_catalog_service,
     get_strategy_lab_backtest_service, get_fusion_strategy_backtest_service,
-    get_oversold_rebound_backtest_service,
+    get_oversold_rebound_backtest_service, get_daytrade_backtest_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
@@ -154,91 +154,12 @@ def backtest(body: dict = Body(...)):
 
 @bp.post("/api/backtest_daytrade")
 def backtest_daytrade(body: dict = Body(default={})):
-    """T+0 日内回放：单日分钟数据，内置固定策略（系统自选最优变体），
-    尾盘强制平仓不隔夜，输出收益率/胜率/交易明细/K线+全指标面板数据。"""
+    """T+0 intraday replay; calculation and data orchestration live in Application."""
+    from application.services.daytrade_backtest import DaytradeBacktestError
     try:
-        code = str(body.get("code", "")).strip()
-        e = code_error(code)
-        if e:
-            return err(e)
-        period = str(body.get("period", "5"))
-        if period not in ("1", "5"):
-            return err("日内回放仅支持 1 或 5 分钟周期")
-        # 自我优化：系统按近窗口各内置变体的回放账本自动选用最优变体
-        force_variant = str(body.get("force_variant", "")).strip()
-        chosen = selfopt.best_variant()
-        variant_id = force_variant or chosen["variant"]
-        var_kwargs = selfopt.variant_kwargs(variant_id)
-        cash = float(body.get("cash", 100000))
-        if cash < 1000:
-            return err("资金需 >= 1000")
-
-        df = fetch_bond_minute(code, period)
-        if df.empty:
-            return err("无分钟数据，请先在图表页加载该转债", 404)
-        day = str(body.get("date", "")).strip() or str(df["date"].max().date())
-        day_ts = pd_timestamp(day)
-        df_day = df[df["date"] == day_ts].reset_index(drop=True)
-        if len(df_day) < 20:
-            return err(f"{day} 当日 bar 不足（{len(df_day)} 根），换一天或先沉淀数据")
-
-        def same_day(g):
-            g = g[g["date"] == day_ts].reset_index(drop=True)
-            return g if len(g) >= 20 else None
-
-        idx_df = same_day(fetch_index_minute("000001", period))
-        try:
-            sc = bond_stock_mapping(code).get("stock_code")
-            stk_df = same_day(fetch_stock_kline(sc, period)) if sc else None
-        except Exception:
-            stk_df = None
-
-        r = run_daytrade_backtest(df_day, code, idx_df, stk_df, BOND_COST,
-                                  initial_cash=cash, **var_kwargs)
-        trades = r.trades.copy()
-        for c in ["entry_time", "exit_time"]:
-            if c in trades:
-                trades[c] = trades[c].astype(str)
-        step = max(1, len(r.equity) // 400)
-
-        # ---- K 线 + 全指标数据（前端多面板展示，买卖点按时间对齐标记）----
-        from stock_analysis.indicators import kdj as _kdj, rsi as _rsi, macd as _macd
-        _m = _macd(df_day["close"])
-        _k = _kdj(df_day)
-        _r = _rsi(df_day["close"], 14)
-        _ma = {n: df_day["close"].rolling(n, min_periods=1).mean().round(4)
-               for n in (5, 10, 20)}
-        kline = [[str(t), round(float(o), 4), round(float(c), 4), round(float(h), 4),
-                  round(float(lo), 4), float(v)]
-                 for t, o, c, h, lo, v in zip(df_day["datetime"], df_day["open"],
-                                              df_day["close"], df_day["high"],
-                                              df_day["low"], df_day["volume"], strict=True)]
-        indicators = {
-            "ma5": [None if pd_isna(v) else round(float(v), 4) for v in _ma[5]],
-            "ma10": [None if pd_isna(v) else round(float(v), 4) for v in _ma[10]],
-            "ma20": [None if pd_isna(v) else round(float(v), 4) for v in _ma[20]],
-            "dif": [round(float(v), 4) for v in _m["dif"]],
-            "dea": [round(float(v), 4) for v in _m["dea"]],
-            "hist": [round(float(v), 4) for v in _m["hist"]],
-            "kdj_k": [round(float(v), 2) for v in _k["k"]],
-            "kdj_d": [round(float(v), 2) for v in _k["d"]],
-            "kdj_j": [round(float(v), 2) for v in _k["j"]],
-            "rsi": [round(float(v), 2) for v in _r],
-        }
-        return {"ok": True,
-                "day": day,
-                "period": period,
-                "bars": int(len(df_day)),
-                "metrics": r.metrics,
-                "equity": [[str(t), round(float(v), 2)] for t, v in r.equity.iloc[::step].items()],
-                "trades": trades.round(4).to_dict("records"),
-                "kline": kline,
-                "indicators": indicators,
-                "auto_strategy": {"variant": variant_id, "days": chosen["days"],
-                                  "avg_ret": chosen["avg_ret"], "win_rate": chosen["win_rate"],
-                                  "note": "系统按近窗口各内置变体的回放账本自动选用；"
-                                          "每日收盘后自动复盘评估池并重评分（自我完善闭环）"},
-                }
+        return get_daytrade_backtest_service().run(body)
+    except DaytradeBacktestError as exc:
+        return err(str(exc), exc.status_code)
     except ValueError as exc:
         return err(f"回放参数不合法：{exc}")
     except Exception:
