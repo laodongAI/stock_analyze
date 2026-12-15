@@ -44,7 +44,7 @@ def _service(*, bars=None, universe=None, captured=None):
                 "metrics": {"total_return": 0.02}}
     return PortfolioBacktestService(
         supported_periods=("daily", "weekly", "5"),
-        code_pattern=re.compile(r"^\\d{6}$"),
+        code_pattern=re.compile(r"^\d{6}$"),
         daily_params=params, minute_params=params, bars_per_year={"5": 4800},
         fetch_bond_bars=lambda code, period: (bars or {}).get(code, _frame()),
         fetch_index_daily=lambda code: _frame(),
