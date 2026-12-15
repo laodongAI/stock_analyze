@@ -15,13 +15,13 @@ class FusionPortfolioBacktestService:
         self, *, catalog: Any, fetch_bond_bars: Callable,
         fetch_stock_bars: Callable, fetch_index_bars: Callable,
         bond_stock_mapping: Callable, build_signals: Callable,
-        run_portfolio: Callable, run_ablation: Callable, minute_params: Any, logger: Any,
+        run_portfolio: Callable, run_ablation: Callable, minute_params: Any, bond_cost: Any, logger: Any,
     ):
         self.catalog = catalog
         self.fetch_bond_bars, self.fetch_stock_bars = fetch_bond_bars, fetch_stock_bars
         self.fetch_index_bars, self.bond_stock_mapping = fetch_index_bars, bond_stock_mapping
         self.build_signals, self.run_portfolio = build_signals, run_portfolio
-        self.run_ablation, self.minute_params, self.logger = run_ablation, minute_params, logger
+        self.run_ablation, self.minute_params, self.bond_cost, self.logger = run_ablation, minute_params, bond_cost, logger
 
     def _definition(self, body: Mapping[str, Any]) -> tuple[str, dict]:
         strategy_id = str(body.get("strategy_id", "")).strip()
@@ -149,6 +149,57 @@ class FusionPortfolioBacktestService:
             "strategy_name": definition["name"], "skipped": skipped,
         })
         return result
+
+    def cost_stress(self, body: Mapping[str, Any]) -> dict:
+        from dataclasses import replace
+
+        strategy_id, definition = self._definition(body)
+        codes = self._codes(body, "成本压力测试至少选择2只可转债")
+        execution = definition["execution"]
+        cash = float(body.get("cash", execution["cash"]))
+        if not 1000 <= cash <= 100_000_000:
+            raise FusionPortfolioBacktestError("组合资金需在1000~1亿元之间")
+        frames, stock_frames, skipped = self._load_data(codes)
+        prepared, overrides, linkage, ranges = self._prepared_signals(definition, frames, stock_frames)
+        if len(prepared) < 2:
+            raise FusionPortfolioBacktestError(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
+        params = self._minute_params(float(execution["stop_loss"]), float(execution["take_profit"]))
+        max_positions = int(body.get("max_positions", 5))
+        max_position_pct = float(body.get("max_position_pct", 0.2))
+        max_total_exposure = float(body.get("max_total_exposure", 0.95))
+        scenarios = []
+        for multiplier in (1.0, 1.5, 2.0):
+            stress_cost = replace(
+                self.bond_cost,
+                commission=self.bond_cost.commission * multiplier,
+                min_commission=self.bond_cost.min_commission * multiplier,
+                slippage=self.bond_cost.slippage * multiplier,
+            )
+            result = self.run_portfolio(
+                prepared, params, "off", cash, None, None, 48 * 242,
+                max_positions=max_positions, max_position_pct=max_position_pct,
+                max_total_exposure=max_total_exposure, signal_overrides=overrides,
+                max_hold_bars=int(execution["max_hold_bars"]),
+                intraday_only=bool(execution.get("intraday_only", True)),
+                cost=stress_cost,
+            )
+            scenarios.append({
+                "cost_multiplier": multiplier,
+                "commission": stress_cost.commission,
+                "slippage": stress_cost.slippage,
+                "metrics": result["metrics"],
+                "trades": len(result["trades"]),
+                "benchmark_buy_hold": result["significance"]["benchmark_buy_hold"],
+                "max_exposure": result["account"]["max_exposure_seen"],
+                "rejected_entries": result["account"]["rejected_entries"],
+            })
+        return {
+            "strategy_id": strategy_id, "strategy_version": definition["version"],
+            "strategy_name": definition["name"], "codes": list(prepared),
+            "skipped": skipped, "stock_linkage": linkage,
+            "data_ranges": ranges, "scenarios": scenarios,
+            "note": "各成本场景使用完全相同的历史行情和信号，仅按倍数提高佣金与滑点；不重新优化策略参数。",
+        }
 
     def _minute_params(self, stop_loss: float, take_profit: float):
         from dataclasses import replace
