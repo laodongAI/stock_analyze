@@ -399,6 +399,9 @@ def test_bond_compatibility_module_delegates_infrastructure_adapter_construction
         "infrastructure.market_data.providers.eastmoney_board_map",
         "infrastructure.market_data.providers.eastmoney_bond_profiles",
         "infrastructure.market_data.providers.akshare_bond_stock_mapping",
+        "infrastructure.market_data.providers.akshare_bonds",
+        "infrastructure.persistence.repositories.v1_daily_bar_port_adapter",
+        "infrastructure.persistence.repositories.v1_stock_bar_port_adapter",
     }
     imports = {
         node.module
@@ -406,3 +409,47 @@ def test_bond_compatibility_module_delegates_infrastructure_adapter_construction
         if isinstance(node, ast.ImportFrom) and node.module
     }
     assert not (imports & forbidden)
+
+
+
+def test_akshare_bond_provider_owns_renamed_api_compatibility():
+    from infrastructure.market_data.providers.akshare_bonds import AkShareBondProvider
+
+    class FakeAkShare:
+        def bond_zh_hs_cov_spot(self):
+            return "spot"
+
+        def bond_zh_hs_cov_min(self, **kwargs):
+            return ("minute", kwargs)
+
+        def bond_zh_hs_cov_daily(self, **kwargs):
+            return ("daily", kwargs)
+
+        def stock_bid_ask_em(self, **kwargs):
+            return ("bid_ask", kwargs)
+
+    provider = AkShareBondProvider(FakeAkShare())
+    assert provider.realtime_spot() == "spot"
+    assert provider.minute_history(symbol="sh110001", period="5") == (
+        "minute", {"symbol": "sh110001", "period": "5"},
+    )
+    assert provider.daily_history(symbol="sh110001") == (
+        "daily", {"symbol": "sh110001"},
+    )
+    assert provider.stock_bid_ask(symbol="600000") == (
+        "bid_ask", {"symbol": "600000"},
+    )
+
+
+def test_bond_compatibility_module_does_not_import_akshare_directly():
+    import ast
+
+    source_path = PROJECT_ROOT / "backend" / "stock_analysis" / "bonds.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+    assert "akshare" not in imported
