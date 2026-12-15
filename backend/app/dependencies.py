@@ -308,6 +308,16 @@ def create_market_data_services(
     )
 
 
+
+def create_akshare_bond_provider(client: Any | None = None) -> Any:
+    """Create the Infrastructure adapter for AKShare bond and stock APIs."""
+    if client is None:
+        import akshare as client
+    from infrastructure.market_data.providers.akshare_bonds import AkShareBondProvider
+
+    return AkShareBondProvider(client)
+
+
 def create_bond_market_data_providers() -> tuple[Any, Any]:
     """Create the process-scoped Sina and Tencent Infrastructure adapters."""
     from infrastructure.market_data.providers.registry import get_market_data_provider
@@ -355,6 +365,7 @@ __all__ = [
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
     "create_board_map_provider", "create_bond_stock_mapping_service",
     "create_index_realtime_quote_service", "create_bond_market_data_providers",
-    "create_bond_domain_service", "create_v1_daily_bar_repository_adapter",
+    "create_bond_domain_service", "create_akshare_bond_provider",
+    "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
 ]
