@@ -275,6 +275,7 @@ def get_strategy_lab_backtest_service():
         registry=registry,
         evaluate_parameters=registry.evaluate_parameters,
         cost=BOND_COST,
+        event_scanner=registry.scan_event_parameters,
         logger=logger,
     )
     return StrategyLabBacktestService(
