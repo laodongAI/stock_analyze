@@ -279,27 +279,13 @@ def match_pending(account_id: str | None = None, period: str = "15",
                     pnl=gross-fee-float(avg)*qty-allocated
                     conn.execute("UPDATE fusion_manual_position SET quantity=quantity-?,entry_fee=entry_fee-?,last_price=?,realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?",(qty,allocated,px,pnl,now,pid))
                     conn.execute("UPDATE fusion_manual_account SET available_cash=available_cash+?,realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?",(gross-fee,pnl,now,aid))
-                    # 手动卖出按买入批次FIFO减少保护数量，避免已卖出的旧批次止损误卖新批次持仓。
-                    remaining_to_unprotect=qty
-                    protected=conn.execute(
-                        """SELECT stop_id,requested_quantity,filled_quantity FROM fusion_manual_stop
-                           WHERE account_id=? AND code=? AND status='active' ORDER BY created_at""",
-                        (aid,code),
-                    ).fetchall()
-                    for stop_id,stop_requested,stop_filled in protected:
-                        unfilled=max(0,int(stop_requested)-int(stop_filled))
-                        reduce=min(remaining_to_unprotect,unfilled)
-                        if reduce<=0:
-                            continue
-                        adjusted=max(int(stop_filled),int(stop_requested)-reduce)
-                        stop_status="cancelled" if adjusted<=int(stop_filled) else "active"
-                        conn.execute(
-                            "UPDATE fusion_manual_stop SET requested_quantity=?,status=?,updated_at=? WHERE stop_id=?",
-                            (adjusted,stop_status,now,stop_id),
-                        )
-                        remaining_to_unprotect-=reduce
-                        if remaining_to_unprotect<=0:
-                            break
+                    # Stop protection quantities are reduced FIFO in the same sell-fill transaction.
+                    from infrastructure.repositories.manual_paper_stop_protection import (
+                        ManualPaperStopProtectionRepository,
+                    )
+                    ManualPaperStopProtectionRepository().reduce_active_stops_fifo(
+                        conn, aid, code, qty, now
+                    )
                 conn.execute("""INSERT INTO fusion_manual_fill
                     (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
                     VALUES (?,?,?,?,?,?,?,?)""",(fill_id,oid,bar_ts.isoformat(),px,qty,fee,BOND_COST.slippage,now))
