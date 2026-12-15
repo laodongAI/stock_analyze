@@ -28,7 +28,6 @@ from stock_analysis.config import BOND_COST, BOND_MINUTE_PARAMS
 from stock_analysis.data import fetch_stock_kline
 from stock_analysis.log import get_logger
 from stock_analysis.portfolio import run_portfolio
-from stock_analysis.signals import build_signals
 
 log = get_logger("api.backtest")
 
