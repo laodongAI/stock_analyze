@@ -520,3 +520,17 @@ def test_strategy_set_application_services_do_not_import_persistence_adapters():
                 imported.add(node.module)
         assert not any(name.startswith("infrastructure.persistence") for name in imported)
         assert "stock_analysis.strategy_set_store" not in imported
+
+
+
+def test_strategy_set_presets_reuse_canonical_domain_models():
+    from stock_analysis import strategy_set_presets as presets
+    from domains.strategy.legacy_strategy_set import (
+        AccountParams, SelectionParams, StrategySet,
+    )
+
+    assert presets.StrategySet is StrategySet
+    assert presets.SelectionParams is SelectionParams
+    assert presets.AccountParams is AccountParams
+    assert presets.PRESETS
+    assert all(isinstance(item, StrategySet) for item in presets.PRESETS)
