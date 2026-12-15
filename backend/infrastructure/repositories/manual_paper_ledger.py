@@ -584,9 +584,22 @@ class ManualPaperLedgerRepository:
             if qty > max_quantity or price <= 0 or fee < 0 or slippage < 0:
                 raise ValueError("Application fill plan violates locked order constraints")
 
+            expected_position_quantity = (
+                int(position["quantity"]) + qty if order["side"] == "BUY"
+                else int(position["quantity"]) - qty if position else -1
+            )
+            if int(plan["position_quantity"]) != expected_position_quantity:
+                raise ValueError("Application fill plan position quantity does not reconcile")
+            if float(plan["entry_fee"]) < -0.000001:
+                raise ValueError("Application fill plan entry fee cannot be negative")
+
             if order["side"] == "BUY":
+                if float(plan["average_cost"]) <= 0:
+                    raise ValueError("Application BUY fill plan average cost must be positive")
                 reserve_part = float(plan["reserve_part"])
                 cash_cost = float(plan["cash_cost"])
+                if cash_cost < 0:
+                    raise ValueError("Application fill plan cash cost cannot be negative")
                 if not all(math.isfinite(value) for value in (reserve_part, cash_cost)):
                     raise ValueError("Application fill plan contains non-finite reservation values")
                 if reserve_part < 0 or reserve_part > float(order["reserved_cash"] or 0) + 0.02:
@@ -637,6 +650,9 @@ class ManualPaperLedgerRepository:
                 reserve_left = max(0.0,float(order["reserved_cash"] or 0)-reserve_part)
                 reserve_qty_left = int(order["reserved_quantity"] or 0)
             else:
+                cash_proceeds = float(plan["cash_proceeds"])
+                if not math.isfinite(cash_proceeds) or cash_proceeds < 0:
+                    raise ValueError("Application SELL fill plan cash proceeds must be finite and non-negative")
                 conn.execute(
                     """UPDATE fusion_manual_position SET quantity=?,entry_fee=?,last_price=?,
                        realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
@@ -751,6 +767,10 @@ class ManualPaperLedgerRepository:
             )
             if qty > max_quantity or price <= 0 or fee < 0 or slippage < 0:
                 raise ValueError("Application stop fill plan violates locked position constraints")
+            if int(plan["position_quantity"]) != int(position["quantity"]) - qty:
+                raise ValueError("Application stop fill plan position quantity does not reconcile")
+            if float(plan["entry_fee"]) < -0.000001 or float(plan["cash_proceeds"]) < 0:
+                raise ValueError("Application stop fill plan has invalid entry fee or proceeds")
             conn.execute(
                 """UPDATE fusion_manual_position SET quantity=?,entry_fee=?,last_price=?,
                    realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
