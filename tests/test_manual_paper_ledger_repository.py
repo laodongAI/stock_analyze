@@ -278,9 +278,32 @@ def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_sta
     ).fetchone()
     assert tuple(stop[1:]) == (50, "active")
 
+    # A conflicting discretionary sell reserves part of the same position.
+    sell = repo.create_order(
+        account["account_id"], "123001", "SELL", 110, 20,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "conflicts-with-protective-stop",
+    )
+    assert sell["reserved_quantity"] == 20
+
     trigger_at = (now + timedelta(minutes=1)).isoformat()
     triggered = repo.trigger_manual_stop(stop[0], trigger_at)
     assert triggered["triggered"] is True
+    parent_state = conn.execute(
+        "SELECT status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(parent_state) == ("cancelled", 0)
+    sell_state = conn.execute(
+        "SELECT status,reserved_quantity FROM fusion_manual_order WHERE order_id=?",
+        (sell["order_id"],),
+    ).fetchone()
+    assert tuple(sell_state) == ("cancelled", 0)
+    assert conn.execute(
+        "SELECT frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()[0] == pytest.approx(0)
     # Trigger state is durable, but its Bar remains replayable until fill/no-fill commits.
     assert conn.execute(
         "SELECT last_checked_at FROM fusion_manual_stop WHERE stop_id=?", (stop[0],)
