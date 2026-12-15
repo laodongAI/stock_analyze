@@ -46,8 +46,6 @@ from app.dependencies import (
     create_bond_domain_service,
     create_v1_daily_bar_repository_adapter,
     create_v1_stock_bar_repository_adapter,
-    get_bond_realtime_quote_service,
-    get_market_kline_history_service,
 )
 from .store import is_trading_time, ttl as _ttl
 
@@ -152,8 +150,28 @@ def _fetch_bond_spot_source() -> pd.DataFrame:
 
 
 def _get_bond_realtime_quote_service() -> BondRealtimeQuoteService:
-    """Compatibility accessor; concrete quote fallback policy is composed by app.dependencies."""
-    return get_bond_realtime_quote_service()
+    """Build with current module adapters to preserve legacy monkeypatch seams."""
+    return create_bond_domain_service(
+        "bond_realtime_quotes",
+        is_trading_time=is_trading_time,
+        local_comparison=_local_comparison,
+        spot_source=_fetch_bond_spot_source,
+        spot_from_comparison=_spot_from_comparison,
+        comparison_fetcher=fetch_comparison,
+        ttl=_ttl,
+        spot_history=_spot_history,
+        wall_time=time.time,
+        monotonic=time.monotonic,
+        logger=log,
+        sina_comparison=_fetch_sina_comparison,
+        tencent_comparison=_fetch_tencent_comparison,
+        last_good_comparison=lambda: (_last_good_comp, _last_good_comp_at),
+        freshen_local=_freshen_if_stale,
+        source_unavailable_error=SourceUnavailableError,
+        spot_ttl=SPOT_TTL,
+        comparison_ttl=COMPARISON_TTL,
+        stale_comparison_max_seconds=_STALE_COMP_MAX_SEC,
+    )
 
 
 def fetch_bond_spot() -> pd.DataFrame:
@@ -771,8 +789,28 @@ _market_history_services: dict[str, MarketKlineHistoryService] = {}
 
 
 def _get_market_history_service(asset: str) -> MarketKlineHistoryService:
-    """Compatibility accessor; shared K-line history assembly lives in app.dependencies."""
-    return get_market_kline_history_service(asset)
+    """共享三类资产的本地分页契约，保留转债原生周期Bar兼容策略。"""
+    service = _market_history_services.get(asset)
+    if service is None:
+        service = create_bond_domain_service(
+            "market_kline_history",
+            repository=create_v1_stock_bar_repository_adapter(
+                market_bars=store._get_market_bar_repository(),
+                # Resolve the legacy facade at call time so existing Store
+                # monkeypatch seams and test doubles remain observable.
+                load_daily_page=lambda *args, **kwargs: store.load_daily_page(*args, **kwargs),
+                load_minute_page=lambda *args, **kwargs: store.load_minute_page(*args, **kwargs),
+            ),
+            resample_minute=resample_minute_from5,
+            resample_weekly=resample_weekly,
+            asset=asset,
+            merge_native_aggregates=(asset == "bond"),
+            weekly_cursor_mode="before_day",
+            minute_source_limit=5000,
+            daily_source_limit=5000,
+        )
+        _market_history_services[asset] = service
+    return service
 
 
 @timed("market.fetch_bond_kline_page")
