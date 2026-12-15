@@ -93,6 +93,29 @@ def get_fusion_strategy_backtest_service():
     )
 
 
+
+def get_fusion_portfolio_backtest_service():
+    """Compose fusion portfolio and ablation use cases."""
+    from application.services.fusion_portfolio_backtest import FusionPortfolioBacktestService
+    from stock_analysis import strategy_fusion
+    from stock_analysis.bonds import bond_stock_mapping, fetch_bond_kline, fetch_index_kline
+    from stock_analysis.data import fetch_stock_kline
+    from stock_analysis.config import BOND_MINUTE_PARAMS
+    from stock_analysis.portfolio import run_portfolio
+    from stock_analysis.log import get_logger
+
+    return FusionPortfolioBacktestService(
+        catalog=get_v1_fusion_strategy_catalog_service(),
+        fetch_bond_bars=fetch_bond_kline, fetch_stock_bars=fetch_stock_kline,
+        fetch_index_bars=fetch_index_kline, bond_stock_mapping=bond_stock_mapping,
+        build_signals=strategy_fusion.build_fusion_signals,
+        run_portfolio=run_portfolio, run_ablation=strategy_fusion.run_fusion_ablation,
+        minute_params=BOND_MINUTE_PARAMS,
+        logger=get_logger("application.fusion_portfolio_backtest"),
+    )
+
+
+
 def get_bond_sr_query_service():
     from application.services.bond_sr_query import BondSupportResistanceQueryService
     from api.v1.helpers import QUAD_PERIODS
