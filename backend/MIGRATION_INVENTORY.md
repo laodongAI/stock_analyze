@@ -1,9 +1,9 @@
 # Backend migration inventory and baseline
 
-> Snapshot: 2026-12-14
+> Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `d233aec72388897a0e4bdada2541b36925e963f2`
-> Status: P1 API/application source relocation implemented; P2 shared SQLite primitives extracted; runtime, full test and database baselines remain unverified.
+> Inspected commit: `dd369d51a6b93c2e44ad8c4a2b1ffd4f78e5622b`
+> Status: P1 API/application source relocation and P2 source extraction are in progress; route/import preservation guards have been extended; runtime, full test and database baselines remain unverified.
 
 ## 1. Executive findings
 
@@ -326,3 +326,27 @@ This is a formula consolidation, not a strategy policy redesign. The incremental
 
 
 - Completed the schema-initialization audit for V2 review parity and external broker evidence: both now use the shared atomic DDL helper. Added rollback and concurrent-startup regression tests for both stores; external broker WAL mode remains unchanged.
+
+
+## 12. Migration continuation checkpoint (2026-12-15)
+
+Latest inspected main commit: `dd369d51a6b93c2e44ad8c4a2b1ffd4f78e5622b`.
+
+### Feature-preservation guard added
+
+- The static HTTP route inventory still enumerates 322 method/path pairs across 14 canonical router modules.
+- Added a compatibility identity test for all 13 former `server.routers.*` modules and the former Strategy V2 router path. Each legacy import must resolve to the exact same Python module object as its canonical `api.v1.routers.*` implementation.
+- The root launchers remain unchanged: `main_fastapi.py` inserts `backend/` before importing the canonical ASGI supervisor; `main.py` inserts `backend/` before importing the research/backtest CLI dependencies.
+- No old package or router compatibility facade was deleted.
+
+### SQLite transaction failure-path correction
+
+- `SQLiteUnitOfWork` now explicitly rolls back if `commit()` raises while the transaction remains active, then re-raises the original commit error and closes its owned connection.
+- Added deferred-foreign-key commit-failure tests for both path-owning and borrowed-connection Unit of Work implementations.
+- Existing database identity and repository transaction boundaries are unchanged.
+
+### Verification state
+
+The workflow run for `dd369d51a6b93c2e44ad8c4a2b1ffd4f78e5622b` completed with failure, but the Backend tests and Frontend typecheck/build jobs expose no executed steps. The job-steps endpoint returns an empty step list. This is not test evidence and must not be described as a source-code test failure or a passing run.
+
+The new compatibility and transaction tests are committed but unexecuted. No runtime route/OpenAPI comparison, Windows startup, full pytest, frontend build, safe-copy database fingerprint comparison, or V1/V2 ledger reconciliation is claimed. P2-1 through P2-4 and later P3-P5 migration gates remain open until their respective evidence is collected.
