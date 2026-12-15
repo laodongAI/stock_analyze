@@ -18,52 +18,46 @@ from app.strategy_v2_composition import (
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES, ExpressionTypeChecker
 from backend.strategy_v2.infrastructure.strategy_repository import (
-    SQLiteStrategyRepository, StrategyConflictError, StrategyNotFoundError,
+    StrategyConflictError, StrategyNotFoundError,
 )
 from backend.strategy_v2.infrastructure.suite_repository import (
-    SQLiteSuiteRepository, SuiteApprovalError, SuiteRepositoryError,
+    SuiteApprovalError, SuiteRepositoryError,
 )
-from backend.strategy_v2.application.risk_review import RiskReviewService
 from backend.strategy_v2.application.v1_native_migration import import_v1_presets_native
 from backend.strategy_v2.application.v1_migration_audit import audit_v1_strategy_inventory
-from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
 from backend.strategy_v2.infrastructure.backtest_job_repository import (
-    BacktestJobConflict, BacktestJobError, BacktestJobRepository,
+    BacktestJobConflict, BacktestJobError,
 )
 from backend.strategy_v2.infrastructure.backtest_run_repository import (
-    BacktestRunConflict, BacktestRunError, BacktestRunRepository,
+    BacktestRunConflict, BacktestRunError,
 )
 from backend.strategy_v2.infrastructure.paper_account_repository import (
-    AccountError, SQLitePaperAccountRepository,
+    AccountError,
 )
-from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
-from backend.strategy_v2.application.backtest_run_service import BacktestRunService
 from backend.strategy_v2.application.native_review import (
-    NativeReviewUnavailable, V2NativeReviewCalculationService,
-    V2NativeReviewContextBuilder,
+    NativeReviewUnavailable,
 )
-from backend.strategy_v2.infrastructure.review_report_repository import ReviewReportRepository
 from backend.strategy_v2.infrastructure.review_parity_repository import (
-    ReviewParityError, ReviewParityRepository,
+    ReviewParityError,
 )
 from backend.strategy_v2.application.review_parity_service import (
-    ReviewParityService, ReviewParityUnavailable,
+    ReviewParityUnavailable,
 )
 from backend.strategy_v2.application.trade_reconstructor import (
     TradeReconstructionError, rebuild_round_trips,
     compare_round_trip_reconstructions,
 )
 from backend.strategy_v2.infrastructure.monitor_pool_repository import (
-    MonitorPoolError, MonitorPoolRepository,
+    MonitorPoolError,
 )
 from backend.strategy_v2.application.eastmoney_deal_adapter import (
     EastMoneyDealMappingError, normalize_eastmoney_deals,
 )
 from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
-    ExternalBrokerEvidenceError, ExternalBrokerEvidenceRepository,
+    ExternalBrokerEvidenceError,
 )
 from backend.strategy_v2.infrastructure.v1_eastmoney_deal_reader import (
-    V1EastMoneyDealReadError, V1EastMoneyDealReader,
+    V1EastMoneyDealReadError,
 )
 import hashlib
 from datetime import timezone
@@ -83,9 +77,9 @@ _OPERATORS=(
  {"value":"LTE","label":"小于等于","min_args":2,"max_args":2,"group":"compare"},
  {"value":"BETWEEN","label":"区间 BETWEEN","min_args":3,"max_args":3,"group":"compare"},
 )
-def _repository() -> SQLiteStrategyRepository:
+def _repository() -> Any:
     return strategy_repository()
-def _suite_repository() -> SQLiteSuiteRepository:
+def _suite_repository() -> Any:
     return suite_repository()
 def _validate(expression: Mapping[str,Any]) -> dict[str,Any]:
     return ExpressionTypeChecker(BUILTIN_NODE_REGISTRY).validate(expression).as_dict()
@@ -430,11 +424,11 @@ def list_strategy_suite_events(suite_id: str) -> dict[str, Any]:
     return {"ok": True, "events": _suite_repository().list_events(suite_id)}
 
 
-def _backtest_runs() -> BacktestRunRepository:
+def _backtest_runs() -> Any:
     return backtest_run_repository()
 
 
-def _backtest_jobs() -> BacktestJobRepository:
+def _backtest_jobs() -> Any:
     return backtest_job_repository()
 
 
@@ -1315,11 +1309,11 @@ def get_strategy_backtest_report(report_id: str) -> dict[str, Any]:
     return {"ok": True, "report": report}
 
 
-def _paper_accounts() -> SQLitePaperAccountRepository:
+def _paper_accounts() -> Any:
     return paper_account_repository()
 
 
-def _external_broker_evidence() -> ExternalBrokerEvidenceRepository:
+def _external_broker_evidence() -> Any:
     return external_broker_evidence_repository()
 
 
