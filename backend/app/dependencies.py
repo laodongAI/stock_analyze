@@ -364,7 +364,10 @@ def get_v1_backtest_read_service() -> Any:
     from application.services.v1_backtest_reads import V1BacktestReadService
     from stock_analysis import store
 
-    return V1BacktestReadService(store._service_registry.backtest_read_repository())
+    return V1BacktestReadService(
+        store._service_registry.backtest_read_repository(),
+        market_bars=store._service_registry.repository("market_bars", "market_bars"),
+    )
 
 
 def get_v1_bond_universe_query_service() -> Any:
