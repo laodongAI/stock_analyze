@@ -592,18 +592,67 @@ def _match_stop_losses(conn, period: str, participation: float) -> dict:
             gross=px*qty
             fee=max(gross*BOND_COST.commission,BOND_COST.min_commission)+gross*BOND_COST.stamp_tax_sell
             now=datetime.now(timezone.utc).isoformat()
-            pid,pqty,avg,entry_fee=position
-            allocated=float(entry_fee)*qty/int(pqty)
-            pnl=gross-fee-float(avg)*qty-allocated
             try:
+                # Serialize competing stop workers and ordinary sells before reading
+                # the authoritative stop/position quantities used by this fill.
                 conn.execute("BEGIN IMMEDIATE")
+                current_stop=conn.execute(
+                    """SELECT requested_quantity,filled_quantity,status
+                       FROM fusion_manual_stop WHERE stop_id=?""", (stop_id,)
+                ).fetchone()
+                if not current_stop or current_stop[2] not in ("triggered", "active"):
+                    conn.rollback()
+                    break
+                duplicate=conn.execute(
+                    "SELECT 1 FROM fusion_manual_stop_fill WHERE stop_id=? AND bar_at=? LIMIT 1",
+                    (stop_id,bar_ts.isoformat()),
+                ).fetchone()
+                if duplicate:
+                    conn.rollback()
+                    last_checked=bar_ts.isoformat()
+                    continue
+                current_requested,current_filled,current_status=current_stop
+                current_position=conn.execute(
+                    """SELECT position_id,quantity,average_cost,entry_fee
+                       FROM fusion_manual_position WHERE account_id=? AND code=?""",
+                    (aid,code),
+                ).fetchone()
+                if not current_position or int(current_position[1])<=0:
+                    conn.execute(
+                        """UPDATE fusion_manual_stop SET status='cancelled',last_checked_at=?,
+                           updated_at=? WHERE stop_id=? AND status IN ('active','triggered')""",
+                        (bar_ts.isoformat(),now,stop_id),
+                    )
+                    conn.commit()
+                    break
+                pid,pqty,avg,entry_fee=current_position
+                current_available=int(pqty)
+                current_remaining=max(0,int(current_requested)-int(current_filled))
+                qty=min(current_remaining,cap,current_available)//10*10
+                if qty<10:
+                    conn.execute(
+                        """UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=?
+                           WHERE stop_id=? AND status IN ('active','triggered')""",
+                        (bar_ts.isoformat(),now,stop_id),
+                    )
+                    conn.commit()
+                    last_checked=bar_ts.isoformat()
+                    continue
+                # Recalculate all cost allocation from the locked, current position.
+                base_px=min(op,float(stop_price))
+                px=max(0.001,base_px*(1-BOND_COST.slippage))
+                gross=px*qty
+                fee=max(gross*BOND_COST.commission,BOND_COST.min_commission)+gross*BOND_COST.stamp_tax_sell
+                allocated=float(entry_fee)*qty/current_available
+                pnl=gross-fee-float(avg)*qty-allocated
                 conn.execute(
                     """UPDATE fusion_manual_position SET quantity=quantity-?,entry_fee=entry_fee-?,
                        last_price=?,realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
                     (qty,allocated,px,pnl,now,pid),
                 )
                 conn.execute(
-                    "UPDATE fusion_manual_account SET available_cash=available_cash+?,realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?",
+                    """UPDATE fusion_manual_account SET available_cash=available_cash+?,
+                       realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?""",
                     (gross-fee,pnl,now,aid),
                 )
                 conn.execute(
@@ -612,15 +661,16 @@ def _match_stop_losses(conn, period: str, participation: float) -> dict:
                        VALUES (?,?,?,?,?,?,?,?)""",
                     (uuid.uuid4().hex,stop_id,bar_ts.isoformat(),px,qty,fee,BOND_COST.slippage,now),
                 )
-                new_filled=int(filled)+qty
-                new_status="filled" if new_filled>=int(requested) else "triggered"
+                new_filled=int(current_filled)+qty
+                new_status="filled" if new_filled>=int(current_requested) else "triggered"
                 conn.execute(
                     """UPDATE fusion_manual_stop SET filled_quantity=?,status=?,last_checked_at=?,updated_at=?
                        WHERE stop_id=?""",
                     (new_filled,new_status,bar_ts.isoformat(),now,stop_id),
                 )
                 conn.commit()
-                filled=new_filled; status=new_status; last_checked=bar_ts.isoformat()
+                filled=new_filled; requested=int(current_requested)
+                status=new_status; last_checked=bar_ts.isoformat()
                 stop_fills.append({"stop_id":stop_id,"parent_order_id":parent_id,"code":code,
                     "side":"SELL","bar_at":bar_ts.isoformat(),"price":px,"quantity":qty,
                     "fee":fee,"stop_loss":True})
