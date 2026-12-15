@@ -14,7 +14,6 @@ from typing import Any
 import pandas as pd
 
 from infrastructure.cache import local_ttl as _local_ttl
-from infrastructure.cache.path_scoped import is_path_scoped_cache_fresh
 from infrastructure.persistence.row_mapping import row_to_dict as _row_to_dict
 from infrastructure.persistence.sqlite import v1_database as _v1_database
 from .log import get_logger
@@ -54,8 +53,6 @@ CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path
 DB_PATH = os.path.join(CACHE_DIR, "store.db")
 _local = _v1_database._local
 _schema_migration_lock = _v1_database._schema_migration_lock
-_status_cache = None
-_status_cache_path: str | None = None
 # 模块日志器
 log = get_logger("store")
 
@@ -312,16 +309,8 @@ def list_selection_snapshots(start_date: str | None = None,
 
 
 def status() -> dict:
-    global _status_cache, _status_cache_path
-    now = time.time()
-    if is_path_scoped_cache_fresh(
-        _status_cache, _status_cache_path, DB_PATH, now=now, ttl_seconds=30,
-    ):
-        return _status_cache[1]
-    out = _get_store_status_repository().status()
-    _status_cache = (now, out)
-    _status_cache_path = DB_PATH
-    return out
+    """兼容入口：状态缓存与数据库路径隔离由 Application Registry 管理。"""
+    return _service_registry.cached_store_status(TICK_RETAIN_DAYS)
 
 
 # ---------------- 全市场行情 tick（10 秒同步追加，用户 2026-11-17） ----------------
