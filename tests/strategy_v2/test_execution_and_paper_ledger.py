@@ -940,3 +940,65 @@ def test_reconciliation_audits_expiry_terminal_event_payload(tmp_path):
     audit = repo.reconcile_account(account["account_id"])
     assert audit["balanced"] is False
     assert f"ORDER_EXPIRED_EVENT_PAYLOAD_MISMATCH:{order['order_id']}" in audit["differences"]
+
+
+def test_persisted_account_fills_keep_order_run_snapshot_lineage_through_fifo_rebuild(tmp_path):
+    from backend.strategy_v2.application.trade_reconstructor import rebuild_round_trips
+
+    database = str(tmp_path / "fifo-ledger-lineage.db")
+    repo = SQLitePaperAccountRepository(database)
+    account = repo.create_account("fifo-lineage", 100000)
+    run_id, snapshot_id = "fifo-run-1", "fifo-snapshot-1"
+
+    def submit(side, quantity, price, key, minute, strategy_version):
+        return repo.submit_order(
+            account_id=account["account_id"], run_id=run_id, snapshot_id=snapshot_id,
+            symbol="123001", side=side, quantity=quantity, limit_price=price,
+            fee_rate=0.001, idempotency_key=key, signal_timestamp=_time(minute),
+            strategy_version=strategy_version,
+        )
+
+    first_buy = submit("BUY", 10, 100, "fifo-buy-1", 0, "buy-asset@v3")
+    second_buy = submit("BUY", 10, 102, "fifo-buy-2", 2, "buy-asset@v4")
+    first_fill = repo.record_fill(
+        order_id=first_buy["order_id"], timestamp=_time(1), quantity=10,
+        price=100, fee=1, idempotency_key="fifo-fill-buy-1",
+    )
+    second_fill = repo.record_fill(
+        order_id=second_buy["order_id"], timestamp=_time(3), quantity=10,
+        price=102, fee=1.02, idempotency_key="fifo-fill-buy-2",
+    )
+    sell = submit("SELL", 15, 105, "fifo-sell-1", 4, "sell-asset@v2")
+    exit_fill = repo.record_fill(
+        order_id=sell["order_id"], timestamp=_time(5), quantity=15,
+        price=105, fee=1.575, idempotency_key="fifo-fill-sell-1",
+    )
+
+    fills = repo.list_account_fills(account["account_id"], run_id=run_id)
+    assert len(fills) == 3
+    assert {item["run_id"] for item in fills} == {run_id}
+    assert {item["snapshot_id"] for item in fills} == {snapshot_id}
+    assert {item["symbol"] for item in fills} == {"123001"}
+    assert {item["order_id"] for item in fills} == {
+        first_buy["order_id"], second_buy["order_id"], sell["order_id"],
+    }
+    assert [item["execution_sequence"] for item in fills] == sorted(
+        item["execution_sequence"] for item in fills
+    )
+
+    reconstruction = rebuild_round_trips(
+        fills, run_id=run_id, snapshot_id=snapshot_id, timeframe="5m",
+        as_of_timestamp=_time(6),
+    )
+    lots = reconstruction["closed_trade_lots"]
+    assert [item["quantity"] for item in lots] == [10, 5]
+    assert [item["entry_fill_id"] for item in lots] == [
+        first_fill["fill_id"], second_fill["fill_id"],
+    ]
+    assert {item["exit_fill_id"] for item in lots} == {exit_fill["fill_id"]}
+    assert all(item["run_id"] == run_id and item["snapshot_id"] == snapshot_id for item in lots)
+    assert reconstruction["open_lots"][0]["entry_fill_id"] == second_fill["fill_id"]
+    assert reconstruction["open_lots"][0]["remaining_quantity"] == 5
+    assert reconstruction["summary"]["buy_quantity"] == 20
+    assert reconstruction["summary"]["sell_quantity"] == 15
+    assert repo.reconcile_account(account["account_id"])["balanced"] is True
