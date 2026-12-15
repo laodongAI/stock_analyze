@@ -17,7 +17,7 @@ from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_L
 from infrastructure.market_data.providers.registry import get_market_data_provider
 from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 from infrastructure.market_data.providers import eastmoney as _eastmoney
-from infrastructure.market_data.retry import call_bounded as _infra_call_bounded, MarketDataRetryExecutor
+from infrastructure.market_data.retry import call_bounded as _infra_call_bounded
 from app.dependencies import create_market_data_services
 
 # Legacy names remain aliases to the canonical EastMoney adapter.
@@ -114,18 +114,10 @@ def _call_bounded(fn, timeout: float = FETCH_TIMEOUT):
 
 def retry_call(fn, tries=3, wait=2, source: str | None = None,
                priority: str = NORMAL):
-    """兼容入口：通过 Infrastructure retry executor 统一执行外部请求。"""
-    executor = MarketDataRetryExecutor(
-        ensure_patch=ensure_akshare_patch,
-        before_request=before_request,
-        after_request=after_request,
-        source_unavailable_type=SourceUnavailableError,
-        scheduled_sources=(EAST_HIS, EAST_LIST),
-        bounded_call=_call_bounded,
-        sleep=time.sleep,
-        logger=log,
+    """兼容入口：委托 Composition Root 装配的 Infrastructure retry executor。"""
+    return _get_market_data_services().retry_executor.call(
+        fn, tries, wait, source, priority,
     )
-    return executor.call(fn, tries, wait, source, priority)
 
 
 # ---------------- 分钟线增量补缺（交易时段bar网格） ----------------
@@ -202,7 +194,6 @@ def _get_market_data_services(force: bool = False):
             fetch_params=FETCH_PARAMS,
             logger=log,
             normalizer=normalize_ohlc,
-            retry_call=lambda fn, **kwargs: retry_call(fn, **kwargs),
             eastmoney_kline=em_kline,
             stock_secid=stock_secid,
             now=_now,
@@ -213,6 +204,12 @@ def _get_market_data_services(force: bool = False):
             busy_retry_seconds=BUSY_RETRY_SEC,
             source_unavailable_type=SourceUnavailableError,
             source_busy_type=SourceBusyError,
+            ensure_patch=ensure_akshare_patch,
+            before_request=before_request,
+            after_request=after_request,
+            block_source=block_source,
+            bounded_call=_call_bounded,
+            scheduled_sources=(EAST_HIS, EAST_LIST),
             eastmoney_source=EASTMONEY,
             sina_source=SINA,
             resample_minute=resample_minute_from5,
