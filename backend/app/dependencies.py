@@ -799,7 +799,9 @@ def get_fusion_paper_worker_service():
     from application.services.fusion_paper_workers import FusionPaperWorkerService
     from infrastructure.legacy.fusion_paper_worker_gateway import LegacyFusionPaperWorkerGateway
 
-    return FusionPaperWorkerService(LegacyFusionPaperWorkerGateway())
+    return FusionPaperWorkerService(
+        LegacyFusionPaperWorkerGateway(get_fusion_paper_ledger_repository())
+    )
 
 
 def get_fusion_paper_ledger_repository():
