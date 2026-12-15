@@ -34,15 +34,13 @@ from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
 from application.services.sector_market_data import SectorMarketDataService
-from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
 from infrastructure.market_data.http_client import http_get_json
-from infrastructure.market_data.providers.eastmoney_stock_industry import EastMoneyStockIndustryProvider
 from infrastructure.market_data.cache.json_board_map import JsonBoardMapCache
 from infrastructure.market_data.cache.json_bond_stock_mapping import JsonBondStockMappingRepository
 from infrastructure.market_data.providers.eastmoney_board_map import EastMoneyBoardMapProvider
-from infrastructure.market_data.providers.eastmoney_bond_profiles import EastMoneyBondProfileProvider
 from infrastructure.market_data.providers.akshare_bond_stock_mapping import AkShareBondStockMappingProvider
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
+from app.dependencies import create_bond_profile_sync_service, create_stock_industry_sync_service
 from .store import is_trading_time, ttl as _ttl
 
 _sina = get_market_data_provider("sina")
@@ -418,9 +416,8 @@ _bond_profile_sync_service: BondProfileSyncService | None = None
 def _get_bond_profile_sync_service() -> BondProfileSyncService:
     global _bond_profile_sync_service
     if _bond_profile_sync_service is None:
-        _bond_profile_sync_service = BondProfileSyncService(
+        _bond_profile_sync_service = create_bond_profile_sync_service(
             repository=store._get_bond_profile_repository(),
-            provider=EastMoneyBondProfileProvider(),
             logger=log,
         )
     return _bond_profile_sync_service
@@ -439,15 +436,11 @@ def _get_stock_industry_sync_service() -> StockIndustrySyncService:
     if _stock_industry_sync_service is None:
         from .data_scope import effective_bond_stock_scope
 
-        provider = EastMoneyStockIndustryProvider(
-            lambda url, **kwargs: retry_call(
-                lambda: http_get_json(url, **kwargs)
-            )
-        )
-        _stock_industry_sync_service = StockIndustrySyncService(
+        _stock_industry_sync_service = create_stock_industry_sync_service(
             scope_provider=effective_bond_stock_scope,
-            industry_provider=provider,
-            mapping_repository=JsonIndustryMappingRepository(CACHE_DIR),
+            retry_call=retry_call,
+            http_get_json=http_get_json,
+            cache_dir=CACHE_DIR,
             profile_repository=store._get_bond_profile_repository(),
             logger=log,
         )
