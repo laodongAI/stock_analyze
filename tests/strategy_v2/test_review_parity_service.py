@@ -64,6 +64,8 @@ def _v2_trade_reconstruction():
         "closed_trade_lots": [{
             "trade_id": "v2-trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
             "code": "123001", "quantity": 10, "pnl": 12.5,
+            "entry_at": "2026-04-01T09:35:00+08:00",
+            "exit_at": "2026-04-01T09:40:00+08:00",
             "entry_fill_id": "external-fill-buy", "exit_fill_id": "external-fill-sell",
             "entry_external_source": "eastmoney", "exit_external_source": "eastmoney",
             "entry_external_order_id": "broker-buy", "exit_external_order_id": "broker-sell",
@@ -100,7 +102,12 @@ def test_parity_service_replays_pinned_v1_on_persisted_v2_market_frames(
         calls["sets"] = sets
         calls["kwargs"] = kwargs
         kwargs["sink"]("event", {"strategy_id": "legacy-v1", "event_type": "BUY_BLOCKED"})
-        return {"sets": [{"trades": [{"trade_id": "v1-trade"}]}]}
+        return {"sets": [{"trades": [{
+            "trade_id": "v1-trade", "code": "123001",
+            "entry_at": "2026-04-01T09:35:00+08:00",
+            "exit_at": "2026-04-01T09:40:00+08:00",
+            "quantity": 10, "pnl": 12.5,
+        }], "open_positions": 0}]}
 
     monkeypatch.setattr(engine_v1, "replay", replay)
 
@@ -157,7 +164,11 @@ def test_parity_service_replays_pinned_v1_on_persisted_v2_market_frames(
     frame = calls["data"]["123001"].frame
     assert str(frame["dt"].iloc[0]) == "2026-04-01 10:00:00"
     assert frame.iloc[0]["close"] == 101.0
-    assert calls["runner"]["trades"] == [{"trade_id": "v1-trade"}]
+    assert calls["runner"]["trades"][0]["trade_id"] == "v1-trade"
+    trade_parity = result["report"]["execution"]["trade_execution_parity"]
+    assert trade_parity["status"] == "parity"
+    assert trade_parity["matched_v1_trade_count"] == 1
+    assert trade_parity["unmatched_v2_trade_count"] == 0
     assert calls["runner"]["events"][0]["event_type"] == "BUY_BLOCKED"
 
 
