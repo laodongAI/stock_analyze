@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+from datetime import date
+
+import pandas as pd
+
+from application.services.index_daily_history import IndexDailyHistoryService
+
+
+class FakeIndexDailyRepository:
+    def __init__(self, frame=None):
+        self.frame = frame if frame is not None else pd.DataFrame(
+            columns=["date", "open", "high", "low", "close", "volume"]
+        )
+        self.merged = []
+        self.calls = []
+
+    def load_daily_page(self, asset, code, before=None, limit=501, inclusive=False):
+        self.calls.append((asset, code, before, limit))
+        frame = self.frame
+        if before is not None:
+            frame = frame[frame["date"] < pd.Timestamp(before)]
+        return frame.tail(limit).reset_index(drop=True)
+
+    def merge_daily(self, asset, code, frame):
+        self.merged.append((asset, code, frame.copy()))
+        self.frame = pd.concat([self.frame, frame], ignore_index=True)
+        self.frame = self.frame.drop_duplicates("date").sort_values("date").reset_index(drop=True)
+
+    def last_trading_day(self):
+        return date(2026, 12, 14)
+
+    def load_universe(self):
+        return pd.DataFrame()
+
+
+def _bars(day):
+    return pd.DataFrame({
+        "date": pd.to_datetime([day]), "open": [10.0], "high": [11.0],
+        "low": [9.0], "close": [10.5], "volume": [100.0],
+    })
+
+
+def _service(repository, fetch):
+    return IndexDailyHistoryService(
+        repository=repository,
+        fetch_eastmoney=fetch,
+        normalizer=lambda frame, _column: frame.assign(
+            date=pd.to_datetime(frame["date"])
+        ),
+        now=lambda: pd.Timestamp("2026-12-15 10:00"),
+    )
+
+
+def test_index_daily_history_syncs_a_bounded_window_and_returns_cursor_page():
+    repository = FakeIndexDailyRepository()
+    requested = []
+    service = _service(
+        repository,
+        lambda code, beg, end: requested.append((code, beg, end)) or _bars("2026-12-14"),
+    )
+    rows = service.fetch_page("000001", limit=10)
+    assert len(rows) == 1
+    assert requested == [("000001", "20211216", "20261215")]
+    assert repository.merged[0][0:2] == ("index", "000001")
+    assert repository.calls[-1] == ("index", "000001", None, 10)
+
+
+def test_index_daily_history_uses_local_snapshot_when_provider_fails():
+    repository = FakeIndexDailyRepository(_bars("2026-12-11"))
+    service = _service(
+        repository, lambda *args: (_ for _ in ()).throw(RuntimeError("provider down")),
+    )
+    rows = service.fetch_page("000001", limit=10)
+    assert rows["date"].dt.strftime("%Y-%m-%d").tolist() == ["2026-12-11"]
+    assert repository.merged == []
+
+
+def test_index_daily_history_skips_sync_when_latest_trading_day_is_present():
+    repository = FakeIndexDailyRepository(_bars("2026-12-14"))
+    service = _service(
+        repository, lambda *args: (_ for _ in ()).throw(AssertionError("no network")),
+    )
+    rows = service.fetch_page("000001", limit=10)
+    assert len(rows) == 1
+    assert repository.merged == []
+
+
+def test_index_daily_history_applies_exclusive_cursor_after_sync_check():
+    repository = FakeIndexDailyRepository(_bars("2026-12-14"))
+    service = _service(
+        repository, lambda *args: (_ for _ in ()).throw(AssertionError("no network")),
+    )
+    rows = service.fetch_page("000001", limit=10, before=pd.Timestamp("2026-12-14"))
+    assert rows.empty
+    assert repository.calls[-1] == ("index", "000001", "2026-12-14", 10)

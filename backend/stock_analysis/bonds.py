@@ -26,6 +26,7 @@ from domains.bonds.minute_validation import validate_minute_source_frame as _dom
 from domains.bonds.market_features import calculate_price_velocity
 from application.services.bond_profile_sync import BondProfileSyncService
 from application.services.bond_daily_history import BondDailyHistoryService
+from application.services.index_daily_history import IndexDailyHistoryService
 from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
@@ -948,22 +949,39 @@ def fetch_index_kline_page(code: str, period: str, before: pd.Timestamp | None =
     )
 
 
+_index_daily_history_service: IndexDailyHistoryService | None = None
+
+
+def _get_index_daily_history_service() -> IndexDailyHistoryService:
+    global _index_daily_history_service
+    if _index_daily_history_service is None:
+        from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import (
+            V1DailyBarRepositoryAdapter,
+        )
+        repository = V1DailyBarRepositoryAdapter(
+            market_bars=store._get_market_bar_repository(),
+            universe=store._get_universe_repository(),
+            last_trading_day=store.last_trading_day,
+            load_daily_page=lambda *args, **kwargs: store.load_daily_page(*args, **kwargs),
+            merge_daily=lambda *args, **kwargs: store.merge_daily(*args, **kwargs),
+        )
+        _index_daily_history_service = IndexDailyHistoryService(
+            repository=repository,
+            fetch_eastmoney=lambda code, beg, end: em_kline(
+                _index_secid(code), "101", fq="1", beg=beg, end=end,
+            ),
+            normalizer=normalize_ohlc,
+            logger=log,
+            now=pd.Timestamp.now,
+        )
+    return _index_daily_history_service
+
+
 def _index_daily_page(code: str, limit: int, before: pd.Timestamp | None = None):
-    """有限同步指数日线，并从 SQLite 读取最近页。"""
-    latest = store.load_daily_page("index", code, limit=1)
-    last_date = latest["date"].max() if not latest.empty else None
-    target = pd.Timestamp(store.last_trading_day())
-    if last_date is None or last_date.date() < target.date():
-        beg = (last_date - pd.Timedelta(days=10)).strftime("%Y%m%d") if last_date is not None else (pd.Timestamp.now() - pd.Timedelta(days=5 * 365)).strftime("%Y%m%d")
-        try:
-            raw = em_kline(_index_secid(code), "101", fq="1", beg=beg, end=pd.Timestamp.now().strftime("%Y%m%d"))
-            daily = normalize_ohlc(raw, "date")
-            if not daily.empty:
-                store.merge_daily("index", code, daily)
-        except Exception as exc:
-            log.info("指数%s日线有限同步失败，使用本地数据：%s", code, exc)
-    before_text = pd.Timestamp(before).strftime("%Y-%m-%d") if before is not None else None
-    return store.load_daily_page("index", code, before_text, limit + 1)
+    """兼容入口：委托 Application 执行有限指数日线同步并返回本地页。"""
+    return _get_index_daily_history_service().fetch_page(
+        code, int(limit) + 1, before,
+    )
 
 
 def fetch_index_kline_initial_page(code: str, period: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:
