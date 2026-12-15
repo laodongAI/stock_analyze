@@ -157,3 +157,72 @@ def test_injected_comparison_converter_is_used_for_off_hours_snapshot():
 
     assert result.equals(converted)
     assert len(calls) == 1
+
+
+def _spot_frame(price: float = 100.0) -> pd.DataFrame:
+    return pd.DataFrame({
+        "symbol": [f"sh113{i:03d}" for i in range(50)],
+        "name": [f"转债{i}" for i in range(50)],
+        "trade": [price + i for i in range(50)],
+        "changepercent": [1.0] * 50,
+        "open": [99.0] * 50,
+        "high": [102.0] * 50,
+        "low": [98.0] * 50,
+        "volume": [1000] * 50,
+        "amount": [10000] * 50,
+    })
+
+
+def _install_isolated_ttl(monkeypatch, local_ttl, clock):
+    monkeypatch.setattr(local_ttl, "_ttl_cache", {})
+    monkeypatch.setattr(local_ttl, "_inflight", {})
+    monkeypatch.setattr(local_ttl.time, "time", lambda: clock[0])
+    monkeypatch.setattr(local_ttl._cache, "cache_get", lambda key: local_ttl._cache.MISS)
+    monkeypatch.setattr(local_ttl._cache, "cache_set", lambda key, value, seconds: True)
+
+
+def test_spot_ttl_hits_cache_until_expiry_then_refetches(monkeypatch):
+    from infrastructure.cache import local_ttl
+
+    clock = [1000.0]
+    _install_isolated_ttl(monkeypatch, local_ttl, clock)
+    calls = []
+    service = _service(
+        ttl=local_ttl.ttl,
+        spot_source=lambda: calls.append(clock[0]) or _spot_frame(100.0 + len(calls)),
+    )
+
+    first = service.fetch_bond_spot()
+    cached = service.fetch_bond_spot()
+    clock[0] += 14.9
+    still_cached = service.fetch_bond_spot()
+    clock[0] += 0.2
+    refreshed = service.fetch_bond_spot()
+
+    assert len(calls) == 2
+    assert first.iloc[0]["trade"] == cached.iloc[0]["trade"]
+    assert cached.iloc[0]["trade"] == still_cached.iloc[0]["trade"]
+    assert refreshed.iloc[0]["trade"] != cached.iloc[0]["trade"]
+
+
+def test_comparison_ttl_uses_60_seconds_and_force_bypasses_cache(monkeypatch):
+    from infrastructure.cache import local_ttl
+
+    clock = [2000.0]
+    _install_isolated_ttl(monkeypatch, local_ttl, clock)
+    calls = []
+    service = _service(
+        ttl=local_ttl.ttl,
+        comparison_fetcher=lambda: calls.append(clock[0]) or _comparison().assign(price=100 + len(calls)),
+    )
+
+    first = service.fetch_comparison(lambda: _comparison())
+    cached = service.fetch_comparison(lambda: _comparison())
+    clock[0] += 60.1
+    expired = service.fetch_comparison(lambda: _comparison())
+    forced = service.fetch_comparison(lambda: _comparison(), force=True)
+
+    assert len(calls) == 0
+    assert first.equals(cached)
+    assert not expired.equals(first)
+    assert forced.equals(expired)
