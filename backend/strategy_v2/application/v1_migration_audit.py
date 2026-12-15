@@ -201,6 +201,7 @@ def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
     references: dict[str, dict[str, int]] = {}
     record_keys: dict[str, list[dict[str, Any]]] = {}
     record_digests: dict[str, list[dict[str, Any]]] = {}
+    invalid_json_fields: list[dict[str, Any]] = []
 
     for table in legacy_tables:
         if table not in tables:
@@ -236,10 +237,24 @@ def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
             for row in rows:
                 record = dict(zip(names, tuple(row), strict=True))
                 keys.append({key: record.get(key) for key in primary_key})
+                primary_key_value = {key: record.get(key) for key in primary_key}
                 digests.append({
-                    "primary_key": {key: record.get(key) for key in primary_key},
+                    "primary_key": primary_key_value,
                     "source_digest": _canonical_digest(record),
                 })
+                for column in columns:
+                    raw = record.get(column)
+                    if not str(column).endswith("_json") or not isinstance(raw, (str, bytes)):
+                        continue
+                    if not raw or (isinstance(raw, str) and not raw.strip()):
+                        continue
+                    try:
+                        json.loads(raw)
+                    except (TypeError, ValueError, UnicodeDecodeError):
+                        invalid_json_fields.append({
+                            "source_table": table, "primary_key": primary_key_value,
+                            "field": column, "reason": "invalid_source_json",
+                        })
             record_keys[table] = keys
             record_digests[table] = digests
 
@@ -277,6 +292,8 @@ def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
         "table_schema": schema,
         "record_primary_keys": record_keys,
         "record_digests": record_digests,
+        "invalid_json_field_count": len(invalid_json_fields),
+        "invalid_json_fields": invalid_json_fields,
         "strategy_versions": strategy_versions,
         "historical_references_by_strategy_version": references,
     }
