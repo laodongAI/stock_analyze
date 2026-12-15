@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, "feat/strategy-v2.0", "refactor/fusion-paper-worker-application"]
+    branches: [main]
   pull_request:
-    branches: [main, "feat/strategy-v2.0", "refactor/fusion-paper-execution-application"]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
