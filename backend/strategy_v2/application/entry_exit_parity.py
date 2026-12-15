@@ -17,6 +17,7 @@ from backend.strategy_v2.application.entry_exit_evaluators import (
     evaluate_exit_state,
 )
 from backend.strategy_v2.application.strategy_domain_parity import compare_strategy_domain
+from backend.strategy_v2.infrastructure.strategy_repository import content_hash
 from backend.domains.strategy.sell_policy import compile_sell_policy
 
 
@@ -137,6 +138,14 @@ def _v2_sell(payload: Mapping[str, Any]) -> dict[str, Any]:
         "first_exit_done": bool(payload["state"].get("first_exit_done", False)),
         "peak_after_first_exit": float(payload["state"].get("peak_after_first_exit", 0.0)),
     }
+    row = payload["v1"]["decision_frame"][int(payload["v1"].get(
+        "row_index", len(payload["v1"]["decision_frame"]) - 1
+    ))]
+    expected_pnl_pct = (
+        float(row["close"]) / float(payload["state"]["average_entry_price"]) - 1.0
+    ) * 100.0
+    if abs(expected_pnl_pct - float(payload["state"]["unrealized_pnl_pct"])) > 1e-6:
+        raise ValueError("sell parity unrealized_pnl_pct does not match the shared V1 close and cost basis")
     result = evaluate_exit_state(
         payload["v2"]["contract"], payload["v2"]["features"], state,
     )
@@ -161,6 +170,41 @@ def _validate_case(case: Mapping[str, Any], domain: str) -> None:
         raise ValueError("V1 decision_frame must be a frozen list of rows")
     if not isinstance(case["v2"].get("features"), Mapping):
         raise ValueError("V2 features must be a point-in-time feature mapping")
+    definition = case["v1"].get("strategy_definition")
+    contract = case["v2"].get("contract")
+    if not isinstance(definition, Mapping) or not isinstance(contract, Mapping):
+        raise ValueError(f"{domain} parity requires the frozen V1 definition and native V2 contract")
+    source = contract.get("source")
+    expected_source_id = str(definition.get("strategy_id") or "")
+    expected_source_version = int(case["v1"].get("version", 1))
+    if (
+        not isinstance(source, Mapping)
+        or source.get("strategy_id") != expected_source_id
+        or source.get("version") != expected_source_version
+        or source.get("source_digest") != content_hash(dict(definition))
+    ):
+        raise ValueError(f"{domain} V2 contract is not bound to the exact V1 source version")
+    row_index = int(case["v1"].get("row_index", len(case["v1"]["decision_frame"]) - 1))
+    if row_index < 0 or row_index >= len(case["v1"]["decision_frame"]):
+        raise ValueError(f"{domain} V1 row_index is out of range")
+    v1_row = case["v1"]["decision_frame"][row_index]
+    meta = case["v2"]["features"].get("__meta__")
+    if not isinstance(meta, Mapping):
+        raise ValueError(f"{domain} V2 features require point-in-time metadata")
+    v1_timestamp = pd.Timestamp(v1_row["dt"]).isoformat()
+    v2_timestamp = pd.Timestamp(meta.get("bar_timestamp")).isoformat()
+    if v1_timestamp != v2_timestamp:
+        raise ValueError(f"{domain} V1 and V2 bar timestamps differ")
+    if meta.get("snapshot_id") is not None and meta.get("snapshot_id") != case["snapshot_id"]:
+        raise ValueError(f"{domain} V2 feature snapshot_id differs from parity case")
+    for field in ("close", "mod", "phase", "idx_regime15", "idx_available"):
+        if field in case["v2"]["features"] and field in v1_row:
+            left, right = v1_row[field], case["v2"]["features"][field]
+            if isinstance(left, (int, float)) and not isinstance(left, bool):
+                if not isinstance(right, (int, float)) or isinstance(right, bool) or float(left) != float(right):
+                    raise ValueError(f"{domain} shared feature differs at {field}")
+            elif left != right:
+                raise ValueError(f"{domain} shared feature differs at {field}")
 
 
 def run_buy_state_parity(case: Mapping[str, Any]) -> dict[str, Any]:
