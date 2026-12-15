@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from stock_analysis import store
+from domains.strategy.legacy_strategy_set import StrategySet
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS rs_strategy_version(
@@ -149,8 +150,6 @@ def save_version(strategy_set, *, actor: str, reason: str, change_summary: list 
                  parent_version: int | None = None, origin: str = "evolution",
                  attribution: dict | None = None) -> dict:
     """追加一个不可变版本；版本号在写锁内单调递增。"""
-    from stock_analysis.strategy_set_presets import StrategySet
-
     if not isinstance(strategy_set, StrategySet):
         raise TypeError("save_version 需要 StrategySet")
     strategy_set.rules.validate()
@@ -211,8 +210,6 @@ def list_versions(strategy_id: str | None = None, limit: int = 500) -> list[dict
 
 def load_strategy_set(strategy_id: str, version: int | None = None):
     """读取版本并还原成 StrategySet；版本不存在返回 None。"""
-    from .strategy_set_presets import StrategySet
-
     record = get_version(strategy_id, version)
     if not record:
         return None
