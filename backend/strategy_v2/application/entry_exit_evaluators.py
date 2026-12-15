@@ -300,7 +300,7 @@ def evaluate_exit_state(
                 return {"action": "EXIT", "reason_code": "PRIOR_DAY_LATE_SELLOFF", "exit_ratio": 1.0}
             if (_hhmm_minutes(1030) <= mod <= _hhmm_minutes(1100)
                     and _number(features, "pd_morning_high") >= 1 and pnl_pct > 0):
-                return {"action": "REDUCE", "reason_code": "PRIOR_DAY_MORNING_HIGH", "exit_ratio": 0.5}
+                return {"action": "EXIT", "reason_code": "PRIOR_DAY_MORNING_HIGH", "exit_ratio": 1.0}
 
         hold_bars = state.get("hold_bars")
         if not isinstance(hold_bars, int) or isinstance(hold_bars, bool) or hold_bars < 0:
