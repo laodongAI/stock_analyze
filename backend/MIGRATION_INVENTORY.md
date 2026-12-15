@@ -362,8 +362,9 @@ had drifted substantially and were not safe to retain as parallel
 implementations.
 
 The duplicate source/assets have now been removed from the repository root.
-Two minimal root `__init__.py` compatibility packages remain. They redirect
-their package search paths and `__file__` to the canonical backend packages,
+Two minimal root `__init__.py` compatibility packages remain. They add the canonical
+`backend/` directory to `sys.path` when necessary, then redirect their package
+search paths and `__file__` to the canonical backend packages,
 so historical `import server.*` and `import stock_analysis.*` imports still
 resolve to backend code. The root launchers and their runtime data paths are
 unchanged.
