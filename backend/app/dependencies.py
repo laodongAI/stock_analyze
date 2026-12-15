@@ -17,6 +17,7 @@ def create_v1_store_services(
     is_calendar_loaded: Callable,
     last_trading_day: Callable,
     row_to_dict: Callable,
+    unit_of_work_factory: Callable[[], Any] | None = None,
 ) -> V1StoreServiceRegistry:
     """Compose concrete V1 repositories and their application service registry.
 
@@ -36,10 +37,10 @@ def create_v1_store_services(
         repository_factory=repositories,
         database_path=database_path,
         logger=logger,
-        unit_of_work_factory=lambda: SQLiteUnitOfWork(
+        unit_of_work_factory=unit_of_work_factory or (lambda: SQLiteUnitOfWork(
             database_path(), timeout=30, busy_timeout_ms=30000,
             foreign_keys=False,
-        ),
+        )),
     )
     return services
 
@@ -82,7 +83,6 @@ def create_market_data_services(
     ensure_patch: Callable,
     before_request: Callable,
     after_request: Callable,
-    block_source: Callable,
     bounded_call: Callable,
     scheduled_sources: tuple[str, ...],
     eastmoney_kline: Callable,
