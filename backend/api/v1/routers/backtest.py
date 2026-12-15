@@ -14,7 +14,7 @@ from api.v1.helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
 from api.responses import err
 from app.dependencies import (
     get_v1_backtest_history_service, get_v1_backtest_read_service,
-    get_shared_strategy_regression_service,
+    get_shared_strategy_regression_service, get_macd_exit_comparison_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
@@ -2477,50 +2477,12 @@ def run_shared_strategy_regression(body: dict = Body(...)):
 @bp.post("/api/backtest/macd-crossover")
 def backtest_macd_crossover(body: dict = Body(...)):
     """5分钟MACD入场 + 30分钟趋势/分批退出对照实验。只读本地分钟线。"""
+    code = str(body.get("code") or "").strip()
+    error = code_error(code)
+    if error:
+        return err(error)
     try:
-        code = str(body.get("code") or "").strip()
-        e = code_error(code)
-        if e:
-            return err(e)
-        period = str(body.get("period") or "5")
-        if period != "5":
-            return err("多周期卖飞归因实验固定使用5分钟执行Bar + 30分钟趋势Bar")
-        start, end = body.get("start"), body.get("end")
-        start_at = pd.Timestamp(start) if start else None
-        end_at = pd.Timestamp(end) if end else None
-        if end_at is not None and len(str(end).strip()) == 10:
-            end_at += pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
-        if start_at is not None and end_at is not None and start_at > end_at:
-            return err("回测开始日期不能晚于结束日期")
-        before = str(end_at) if end_at is not None else None
-        primary = get_v1_backtest_read_service().load_minute_page(
-            "bond", code, "5", before=before, limit=5000, inclusive=end_at is not None
-        )
-        if primary is None or primary.empty:
-            return err("本地没有该转债5分钟线，请先同步5分钟行情")
-        if end_at is not None:
-            primary = primary[pd.to_datetime(primary["datetime"]) <= end_at]
-        from stock_analysis.macd_exit_comparison import _complete_higher_bars, run_exit_comparison
-        # 30分钟Bar由同一批本地5分钟Bar按交易时段边界重采样，保证周期数据一致。
-        # 重采样器会保留盘中未完成Bar；回测必须剔除不足6根5分钟Bar的30分钟组。
-        higher = resample_minute_from5(primary, 30)
-        higher = _complete_higher_bars(primary, higher, base_bars=6)
-        evaluation_bars = int((pd.to_datetime(primary["datetime"]) >= start_at).sum()) if start_at is not None else len(primary)
-        if evaluation_bars < 40:
-            return err(f"回测区间5分钟有效K线不足40根：{evaluation_bars}")
-        bond_name = get_v1_backtest_read_service().get_bond_name(code)
-        result = run_exit_comparison(
-            primary, higher, code=code, name=bond_name or "",
-            initial_cash=float(body.get("initial_cash", 100000)),
-            position_pct=float(body.get("position_pct", 100)),
-            start_at=str(start_at) if start_at is not None else None,
-        )
-        result["data_source"] = "local_minute_bar"
-        result["volume_quality"] = {
-            "5m_trusted_ratio": float(primary["volume_source"].notna().mean()) if "volume_source" in primary.columns else 0.0,
-            "30m_trusted_ratio": float(primary["volume_source"].notna().mean()) if "volume_source" in primary.columns else 0.0,
-        }
-        return result
+        return get_macd_exit_comparison_service().run(code, body)
     except (TypeError, ValueError) as exc:
         return err(str(exc))
     except Exception as exc:
