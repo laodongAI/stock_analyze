@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
 """独立手动模拟账户的委托、冻结资金和本地Bar撮合。"""
 from __future__ import annotations
-import uuid
-from datetime import datetime, timezone
 import pandas as pd
 
+# Retained as module attributes for legacy integrations that patch the V1 market/config modules.
 from . import store
-from .fusion_live import ensure_schema, _finite
 from .config import BOND_COST
 from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
 
