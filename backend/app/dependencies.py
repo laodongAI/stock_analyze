@@ -759,6 +759,62 @@ def create_bond_market_data_providers() -> tuple[Any, Any]:
     return get_market_data_provider("sina"), get_market_data_provider("tencent")
 
 
+
+def get_bond_realtime_quote_service():
+    """Compose the V1 bond realtime quote/fallback policy at the application boundary."""
+    import time
+    from application.services.bond_realtime_quotes import BondRealtimeQuoteService
+    from stock_analysis import bonds, store
+
+    return BondRealtimeQuoteService(
+        is_trading_time=store.is_trading_time,
+        local_comparison=bonds._local_comparison,
+        spot_source=bonds._fetch_bond_spot_source,
+        spot_from_comparison=bonds._spot_from_comparison,
+        comparison_fetcher=bonds.fetch_comparison,
+        ttl=store.ttl,
+        spot_history=bonds._spot_history,
+        wall_time=time.time,
+        monotonic=time.monotonic,
+        logger=bonds.log,
+        sina_comparison=bonds._fetch_sina_comparison,
+        tencent_comparison=bonds._fetch_tencent_comparison,
+        last_good_comparison=lambda: (bonds._last_good_comp, bonds._last_good_comp_at),
+        freshen_local=bonds._freshen_if_stale,
+        source_unavailable_error=bonds.SourceUnavailableError,
+        spot_ttl=bonds.SPOT_TTL,
+        comparison_ttl=bonds.COMPARISON_TTL,
+        stale_comparison_max_seconds=bonds._STALE_COMP_MAX_SEC,
+    )
+
+
+@lru_cache(maxsize=3)
+def get_market_kline_history_service(asset: str):
+    """Compose the shared cursor-based K-line history service for one asset."""
+    from application.services.stock_kline_history import MarketKlineHistoryService
+    from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import V1StockBarRepositoryAdapter
+    from stock_analysis import store
+    from stock_analysis.data import resample_minute_from5, resample_weekly
+
+    if asset not in ("bond", "stock", "index"):
+        raise ValueError(f"unsupported market history asset: {asset}")
+    repository = V1StockBarRepositoryAdapter(
+        market_bars=store._get_market_bar_repository(),
+        load_daily_page=lambda *args, **kwargs: store.load_daily_page(*args, **kwargs),
+        load_minute_page=lambda *args, **kwargs: store.load_minute_page(*args, **kwargs),
+    )
+    return MarketKlineHistoryService(
+        repository=repository,
+        resample_minute=resample_minute_from5,
+        resample_weekly=resample_weekly,
+        asset=asset,
+        merge_native_aggregates=(asset == "bond"),
+        weekly_cursor_mode="before_day",
+        minute_source_limit=5000,
+        daily_source_limit=5000,
+    )
+
+
 def create_bond_domain_service(service_name: str, **dependencies: Any) -> Any:
     """Compose a bond-domain Application service from explicit dependencies."""
     services = {
@@ -806,6 +862,7 @@ __all__ = [
     "create_board_map_provider", "create_bond_stock_mapping_service",
     "create_index_realtime_quote_service", "create_bond_market_data_providers",
     "create_bond_domain_service", "create_akshare_bond_provider",
+    "get_bond_realtime_quote_service", "get_market_kline_history_service",
     "market_data_source_policy",
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
