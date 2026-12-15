@@ -3,7 +3,9 @@ from __future__ import annotations
 import pytest
 
 from backend.stock_analysis.strategy_set_presets import PRESETS
-from backend.strategy_v2.application.combo_parity import audit_combo_bindings
+from backend.strategy_v2.application.combo_parity import (
+    audit_combo_bindings, load_combo_binding_case,
+)
 from backend.strategy_v2.application.v1_native_migration import build_contract
 from backend.strategy_v2.infrastructure.strategy_repository import content_hash
 
@@ -67,3 +69,34 @@ def test_combo_binding_audit_rejects_contract_from_different_v1_source():
     case["v2"]["bound_versions"]["sell"]["metadata"]["native_contract"]["source"]["strategy_id"] = "other-source"
     with pytest.raises(ValueError, match="exact V1 source"):
         audit_combo_bindings(case)
+
+
+def test_combo_binding_loader_resolves_real_immutable_version_records():
+    case = _binding_case()
+    case["v2"]["snapshot"]["snapshot_type"] = "approved"
+
+    class SuiteRepository:
+        def get_snapshot(self, snapshot_id):
+            assert snapshot_id == "suite-snapshot-1"
+            return case["v2"]["snapshot"]
+
+    class StrategyRepository:
+        def get_version(self, asset_id, version):
+            for item in case["v2"]["bound_versions"].values():
+                if item["asset_id"] == asset_id and item["version"] == version:
+                    return item
+            raise LookupError(asset_id)
+
+        def get_asset(self, asset_id):
+            for kind, item in case["v2"]["bound_versions"].items():
+                if item["asset_id"] == asset_id:
+                    return {"strategy_type": kind}
+            raise LookupError(asset_id)
+
+    loaded = load_combo_binding_case(
+        SuiteRepository(), StrategyRepository(),
+        snapshot_id="suite-snapshot-1",
+        strategy_definition=case["v1"]["strategy_definition"],
+        strategy_version=3,
+    )
+    assert audit_combo_bindings(loaded)["status"] == "parity"
