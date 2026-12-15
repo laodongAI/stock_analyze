@@ -100,7 +100,7 @@ def get_fusion_portfolio_backtest_service():
     from stock_analysis import strategy_fusion
     from stock_analysis.bonds import bond_stock_mapping, fetch_bond_kline, fetch_index_kline
     from stock_analysis.data import fetch_stock_kline
-    from stock_analysis.config import BOND_MINUTE_PARAMS
+    from stock_analysis.config import BOND_MINUTE_PARAMS, BOND_COST
     from stock_analysis.portfolio import run_portfolio
     from stock_analysis.log import get_logger
 
@@ -110,7 +110,7 @@ def get_fusion_portfolio_backtest_service():
         fetch_index_bars=fetch_index_kline, bond_stock_mapping=bond_stock_mapping,
         build_signals=strategy_fusion.build_fusion_signals,
         run_portfolio=run_portfolio, run_ablation=strategy_fusion.run_fusion_ablation,
-        minute_params=BOND_MINUTE_PARAMS,
+        minute_params=BOND_MINUTE_PARAMS, bond_cost=BOND_COST,
         logger=get_logger("application.fusion_portfolio_backtest"),
     )
 
