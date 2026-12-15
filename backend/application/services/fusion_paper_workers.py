@@ -19,6 +19,9 @@ def _paper_timestamp_utc(value) -> datetime:
 class FusionPaperWorkerService:
     """Own scan, next-completed-bar matching and exit orchestration."""
 
+    def __init__(self, gateway) -> None:
+        self._gateway = gateway
+
     def scan_approved_signals_once(self, now: datetime | None = None) -> dict:
         """扫描已完成分钟Bar；按上一已完成交易日市场状态与审批版本生成幂等委托。"""
         bonds = self._gateway.bonds
