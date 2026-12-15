@@ -30,7 +30,7 @@ class V1StoreServiceRegistry:
         self._repository_paths: dict[str, str] = {}
 
     def repository(
-        self, key: str, factory: Callable[[], Any], *, path_scoped: bool = False,
+        self, key: str, factory: Callable[[], Any] | str, *, path_scoped: bool = False,
     ) -> Any:
         """Cache repository adapters here, not in the legacy store facade.
 
@@ -46,13 +46,24 @@ class V1StoreServiceRegistry:
             not path_scoped or self._repository_paths.get(key) == current_path
         ):
             return existing
-        instance = factory()
+        build = getattr(self._repositories, factory) if isinstance(factory, str) else factory
+        instance = build()
         self._repository_instances[key] = instance
         if path_scoped and current_path is not None:
             self._repository_paths[key] = current_path
         else:
             self._repository_paths.pop(key, None)
         return instance
+
+    def store_status(self, tick_retain_days: int):
+        """Return the store-status adapter bound to the active V1 database path."""
+        return self.repository(
+            "store_status",
+            lambda: self._repositories.store_status(
+                self._database_path(), tick_retain_days,
+            ),
+            path_scoped=True,
+        )
 
     def dynamic_backtest_pools(self):
         """Return the lazy dynamic-pool service using the current DB path."""
