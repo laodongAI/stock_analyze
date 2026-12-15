@@ -49,6 +49,7 @@ from infrastructure.persistence.repositories.v1_sync_state import (
 )
 from application.services.trading_calendar_loader import TradingCalendarLoader
 from application.services.universe_sync import UniverseSyncService
+from application.services.v1_store_service_registry import V1StoreServiceRegistry
 from application.services.dynamic_backtest_pools import (
     DYNAMIC_POOL_FIELDS as _DYNAMIC_POOL_FIELDS,
     DYNAMIC_POOL_FILTER_KEYS as _DYNAMIC_POOL_FILTER_KEYS,
@@ -186,6 +187,15 @@ _repository_factory = V1RepositoryFactory(
     row_to_dict=lambda columns, row: row_to_dict(columns, row),
 )
 
+_service_registry = V1StoreServiceRegistry(
+    repository_factory=_repository_factory,
+    database_path=lambda: DB_PATH,
+    logger=log,
+    unit_of_work_factory=lambda: SQLiteUnitOfWork(
+        DB_PATH, timeout=30, busy_timeout_ms=30000, foreign_keys=False,
+    ),
+)
+
 
 _universe_repository: SQLiteV1UniverseRepository | None = None
 
@@ -211,8 +221,9 @@ _universe_sync_service: UniverseSyncService | None = None
 def _get_universe_sync_service() -> UniverseSyncService:
     global _universe_sync_service
     if _universe_sync_service is None:
-        _universe_sync_service = UniverseSyncService(
-            _get_universe_repository(), JsonIndustryMappingRepository(CACHE_DIR),
+        _universe_sync_service = _service_registry.universe_sync(
+            universe_repository=_get_universe_repository(),
+            mapping_repository=JsonIndustryMappingRepository(CACHE_DIR),
         )
     return _universe_sync_service
 
@@ -496,14 +507,7 @@ _dynamic_backtest_pool_service: DynamicBacktestPoolService | None = None
 def _get_dynamic_backtest_pool_service() -> DynamicBacktestPoolService:
     global _dynamic_backtest_pool_service
     if _dynamic_backtest_pool_service is None:
-        _dynamic_backtest_pool_service = DynamicBacktestPoolService(
-            _repository_factory.dynamic_backtest_pools(),
-            logger=log,
-            unit_of_work_factory=lambda: SQLiteUnitOfWork(
-                DB_PATH, timeout=30, busy_timeout_ms=30000,
-                foreign_keys=False,
-            ),
-        )
+        _dynamic_backtest_pool_service = _service_registry.dynamic_backtest_pools()
     return _dynamic_backtest_pool_service
 
 
