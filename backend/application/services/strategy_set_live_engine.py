@@ -22,7 +22,6 @@ import pandas as pd
 
 from stock_analysis import strategy_set_rules as rules
 from stock_analysis.log import get_logger
-from stock_analysis.strategy_set_data import LiveMarket
 from stock_analysis.strategy_set_engine import CodeData, PAPER_ONLY, Session, _iso
 
 log = get_logger("strategy_set_live")
@@ -46,13 +45,9 @@ class RuleSetLiveEngine:
     def __init__(self, market: Any = None, interval_seconds: int = 15,
                  decision_delay_seconds: int = DECISION_DELAY_SECONDS,
                  ledger: Any = None, calendar: Any = None):
-        self.market = market or LiveMarket()
-        if ledger is None or calendar is None:
-            from infrastructure.legacy.strategy_set_live_ledger import LegacyStrategySetLiveLedger
-            from infrastructure.legacy.strategy_set_read_repository import LegacyStrategySetCalendar
-            from stock_analysis import store, strategy_set_store
-            ledger = ledger or LegacyStrategySetLiveLedger(strategy_set_store)
-            calendar = calendar or LegacyStrategySetCalendar(store)
+        if market is None or ledger is None or calendar is None:
+            raise ValueError("live engine requires market, ledger and calendar ports from Composition Root")
+        self.market = market
         self.ledger = ledger
         self.calendar = calendar
         self.interval_seconds = max(5, int(interval_seconds))
