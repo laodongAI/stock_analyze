@@ -810,3 +810,11 @@ __all__ = [
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
 ]
+
+def get_fusion_paper_execution_service():
+    """Compose fusion-paper Application commands over the V1 ledger gateway."""
+    from application.services.fusion_paper_execution import FusionPaperExecutionService
+    from infrastructure.legacy.fusion_paper_execution_gateway import LegacyFusionPaperExecutionGateway
+    from stock_analysis import fusion_live
+
+    return FusionPaperExecutionService(LegacyFusionPaperExecutionGateway(fusion_live))
