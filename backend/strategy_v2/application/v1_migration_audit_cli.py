@@ -47,9 +47,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         for item in source_status.values()
     )
     target = report.get("v2_target_inventory", {}).get("native_strategy_v2", {})
+    source_history = report.get("source_inventory", {}).get("history_and_references", {})
     history_gaps = bool(
         target.get("unresolved_history_link_count", 0)
         or target.get("invalid_history_json_field_count", 0)
+        or source_history.get("invalid_json_field_count", 0)
     )
     orphan_gaps = bool(target.get("orphan_native_migration_version_count", 0))
     return 2 if source_gaps or history_gaps or orphan_gaps else 0
