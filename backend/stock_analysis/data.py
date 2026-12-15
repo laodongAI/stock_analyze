@@ -18,7 +18,7 @@ from infrastructure.market_data.providers.registry import get_market_data_provid
 from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 from infrastructure.market_data.providers import eastmoney as _eastmoney
 from infrastructure.market_data.retry import call_bounded as _infra_call_bounded
-from app.dependencies import create_market_data_services
+from app.dependencies import get_market_data_services
 
 # Legacy names remain aliases to the canonical EastMoney adapter.
 EM_HIS_HOSTS = _eastmoney.EM_HIS_HOSTS
@@ -174,46 +174,13 @@ _akshare_daily_provider = None
 
 
 def _get_market_data_services(force: bool = False):
+    """Compatibility accessor; the Application Composition Root owns wiring and lifecycle."""
     global _market_data_services
     global _market_sync_service, _daily_market_data_service
     global _stock_market_data_service, _stock_kline_history_service
     global _stock_daily_sync_service, _akshare_daily_provider
     if force or _market_data_services is None:
-        from . import store
-        from .config import FETCH_PARAMS
-
-        _market_data_services = create_market_data_services(
-            store=store,
-            providers={
-                "eastmoney": _eastmoney_provider,
-                "sina": _sina,
-                "tencent": _tencent,
-            },
-            accumulate_minute=accumulate_minute,
-            cache_dir=CACHE_DIR,
-            fetch_params=FETCH_PARAMS,
-            logger=log,
-            normalizer=normalize_ohlc,
-            eastmoney_kline=em_kline,
-            stock_secid=stock_secid,
-            now=_now,
-            monotonic=time.monotonic,
-            sleep=time.sleep,
-            gap_cooldown=_gap_cooldown,
-            gap_cooldown_seconds=GAP_COOLDOWN_SEC,
-            busy_retry_seconds=BUSY_RETRY_SEC,
-            source_unavailable_type=SourceUnavailableError,
-            source_busy_type=SourceBusyError,
-            ensure_patch=ensure_akshare_patch,
-            before_request=before_request,
-            after_request=after_request,
-            bounded_call=_call_bounded,
-            scheduled_sources=(EAST_HIS, EAST_LIST),
-            eastmoney_source=EASTMONEY,
-            sina_source=SINA,
-            resample_minute=resample_minute_from5,
-            resample_weekly=resample_weekly,
-        )
+        _market_data_services = get_market_data_services(force=force)
         _market_sync_service = _market_data_services.market_sync
         _daily_market_data_service = _market_data_services.daily
         _stock_market_data_service = _market_data_services.stock_minute
@@ -221,7 +188,6 @@ def _get_market_data_services(force: bool = False):
         _stock_daily_sync_service = _market_data_services.stock_daily_sync
         _akshare_daily_provider = _market_data_services.akshare_daily_provider
     return _market_data_services
-
 
 def _get_market_sync_service():
     return _market_sync_service or _get_market_data_services(force=True).market_sync
