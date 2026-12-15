@@ -22,6 +22,7 @@ from app.dependencies import (
     get_v1_bond_universe_query_service, get_quote_response_cache_service,
     get_bond_profile_query_service, get_backtest_universe_query_service,
     get_selection_snapshot_history_service, get_v1_store_status,
+    get_quad_quote_service,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -481,129 +482,6 @@ QUAD_SWR_STALE_SEC = 120.0
 # SWR 后台重建的单飞集合（同 key 只允许一个重建线程，防连点堆积）
 
 
-def _build_quad(code: str, period: str) -> dict:
-    """组装四图联动响应：info 附加段（行业/板块/归因）与大盘状态、四张图全部并行。
-
-    2026-11-17 提速：industry/sector/attribution 曾串行在四图之前——首点新券时
-    归因要抓正股+指数日线（0.5~1.5s），四图干等。现在进同一个线程池并行。"""
-    import time as _pt2
-    _ti = _pt2.perf_counter()
-    try:
-        comp = fetch_comparison().set_index("code")
-        c = comp.loc[code] if code in comp.index else None
-    except Exception:
-        c = None
-    log.info("[quad计时] comparison %.0fms", (_pt2.perf_counter() - _ti) * 1000)
-    info = {"code": code, "bond_name": None, "stock_code": None, "stock_name": None,
-            "industry": None, "premium": None, "convert_value": None, "convert_price": None,
-            "stock_chg": None, "stock_price": None, "bond_price": None, "bond_chg": None}
-    if c is not None:
-        info.update({"bond_name": str(c["name"]), "stock_code": str(c["stock_code"]),
-                     "stock_name": str(c["stock_name"]),
-                     "premium": None if pd.isna(c["premium"]) else float(c["premium"]),
-                     "convert_value": None if pd.isna(c["convert_value"]) else float(c["convert_value"]),
-                     "convert_price": None if pd.isna(c["convert_price"]) else float(c["convert_price"]),
-                     "stock_chg": None if pd.isna(c["stock_chg"]) else float(c["stock_chg"]),
-                     "stock_price": None if pd.isna(c["stock_price"]) else float(c["stock_price"]),
-                     "bond_price": None if pd.isna(c["price"]) else float(c["price"]),
-                     "bond_chg": None if pd.isna(c["chg_pct"]) else float(c["chg_pct"])})
-    if info["bond_price"] is None:  # 比价表缺失时从实时快照兜底
-        try:
-            from stock_analysis.bonds import fetch_bond_spot
-            spot = fetch_bond_spot()
-            hit = spot[spot["code"] == code]
-            if len(hit):
-                info["bond_price"] = float(hit["trade"].iloc[0])
-                info["bond_chg"] = float(hit["changepercent"].iloc[0])
-        except Exception:
-            pass
-    # 正股代码兜底：比价表瞬断时从 universe 映射取（缺 stock 图是四图最痛的缺失）
-    if not info["stock_code"]:
-        try:
-            from stock_analysis.bonds import bond_stock_mapping as _bsm
-            info["stock_code"] = _bsm(code).get("stock_code")
-            info["bond_name"] = info["bond_name"] or _bsm(code).get("bond_name")
-        except Exception:
-            pass
-
-    max_bars = QUAD_MAX_BARS.get(period, 800)
-    from stock_analysis.bonds import fetch_bond_kline_initial_page, fetch_index_kline_initial_page
-    from stock_analysis.data import fetch_stock_kline_initial_page
-    import time as _pt
-    _t0 = _pt.perf_counter()
-
-    def _timed(name, fn):
-        def wrap():
-            s0 = _pt.perf_counter()
-            try:
-                return fn()
-            finally:
-                log.info("[quad计时] %s %.0fms", name, (_pt.perf_counter() - s0) * 1000)
-        return wrap
-
-    def _info_extras():
-        """行业/板块/归因（原串行段，2026-11-17 移入并行池）。
-        归因日线 TTL 30 分钟；缺正股映射或样本不足时 attribution.ok=false，
-        前端信息栏跳过归因标签渲染（不抛异常不影响 K 线图）。"""
-        if info["stock_code"]:
-            info["industry"] = fetch_stock_industry(info["stock_code"])
-        info["sector"], info["sector_chg5"] = None, None
-        if info["industry"]:
-            try:
-                sdf = fetch_sector_daily(info["industry"])
-                if len(sdf) >= 6:
-                    info["sector"] = match_sector(info["industry"])
-                    info["sector_chg5"] = round(float(sdf["close"].iloc[-1] / sdf["close"].iloc[-6] - 1) * 100, 2)
-            except Exception:
-                pass
-        try:
-            from stock_analysis.attribution import compute_attribution_cached
-            info["attribution"] = compute_attribution_cached(
-                code, stock_code=info.get("stock_code"))
-        except Exception as exc:
-            log.warning("归因计算失败 code=%s: %s", code, exc)
-            info["attribution"] = {"ok": False, "reason": str(exc)[:80]}
-
-    jobs: dict = {"info_extras": _timed("info_extras", _info_extras),
-                  "market": _timed("market", lambda: index_states(period)),
-                  "bond": _timed("bond", lambda: chart_payload(
-                      fetch_bond_kline_initial_page(code, period, max_bars)[0],
-                      with_marks=True, period=period, max_bars=max_bars,
-                      sig_params_=sig_params(period),
-                      mkt_df=fetch_index_kline_initial_page("000001", period, 120)[0])),
-                  "sh": _timed("sh", lambda: chart_payload(fetch_index_kline_initial_page("000001", period, max_bars)[0], max_bars=max_bars)),
-                  "cyb": _timed("cyb", lambda: chart_payload(fetch_index_kline_initial_page("399006", period, max_bars)[0], max_bars=max_bars))}
-    if info["stock_code"]:
-        jobs["stock"] = _timed("stock", lambda: chart_payload(
-            fetch_stock_kline_initial_page(info["stock_code"], period, max_bars)[0],
-            max_bars=max_bars))
-    charts, errors, market = {}, {}, None
-    futs = {key: chart_pool.submit(fn) for key, fn in jobs.items()}
-    for key, fut in futs.items():
-        if key == "info_extras":
-            try:
-                fut.result()
-            except Exception as e:
-                log.warning("info 附加段失败 %s：%s", code, e)
-            continue
-        try:
-            result = fut.result()
-        except Exception as e:
-            if key == "market":
-                log.warning("大盘状态获取失败：%s", e)
-                continue
-            errors[key] = str(e)[:120]
-            continue
-        if key == "market":
-            market = result
-        else:
-            charts[key] = result
-    log.info("[quad计时] %s %s 并行构建总计 %.0fms", code, period, (_pt.perf_counter() - _t0) * 1000)
-    return {"info": info, "period": period, "charts": charts, "errors": errors,
-            "market": market if market is not None else {},
-            "trading": get_quote_response_cache_service().is_trading_time()}
-
-
 @bp.get("/api/quad")
 def quad(code: str = "", period: str = "15"):
     """四图联动：使用 Application 缓存策略执行 fresh/SWR/cold 三态查询。"""
@@ -614,7 +492,7 @@ def quad(code: str = "", period: str = "15"):
         return err(f"不支持的周期 {period}")
     cache_key = f"quad_resp_{code}_{period}"
     return get_quote_response_cache_service().get_or_build_stale_while_revalidate(
-        cache_key, lambda: _build_quad(code, period),
+        cache_key, lambda: get_quad_quote_service().build(code, period),
         fresh_ttl_seconds=10, stale_limit_seconds=QUAD_SWR_STALE_SEC,
     )
 
