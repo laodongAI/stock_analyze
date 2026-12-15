@@ -106,6 +106,31 @@ def backtest_timeline_query_service() -> Any:
 
 
 
+def native_backtest_review_service() -> Any:
+    """Compose evidence-verified native review generation from Application use cases."""
+    from backend.strategy_v2.application.native_backtest_review import NativeBacktestReviewService
+    from backend.strategy_v2.application.native_review import NativeReviewUnavailable
+    from backend.strategy_v2.application.trade_reconstructor import (
+        TradeReconstructionError, rebuild_round_trips,
+        compare_round_trip_reconstructions,
+    )
+
+    return NativeBacktestReviewService(
+        run_repository=backtest_run_repository(),
+        backtest_report_repository=backtest_report_repository(),
+        paper_account_repository=paper_account_repository(),
+        context_builder=native_review_context_builder(),
+        calculation_service=native_review_calculation_service(),
+        review_repository=review_report_repository(),
+        strategy_repository=strategy_repository(),
+        rebuild_round_trips=rebuild_round_trips,
+        compare_round_trip_reconstructions=compare_round_trip_reconstructions,
+        unavailable_error=NativeReviewUnavailable,
+        reconstruction_error=TradeReconstructionError,
+    )
+
+
+
 def strategy_catalog_read_service() -> Any:
     from backend.strategy_v2.application.catalog_service import StrategyCatalogService
     from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
@@ -156,7 +181,7 @@ __all__ = [
     "backtest_run_repository", "paper_account_repository", "review_report_repository",
     "review_parity_repository", "monitor_pool_repository",
     "external_broker_evidence_repository", "v1_eastmoney_deal_reader",
-    "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "risk_review_service",
+    "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "risk_review_service",
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
     "review_parity_service",
