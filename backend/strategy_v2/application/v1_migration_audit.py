@@ -42,14 +42,24 @@ def _fusion_versions(conn, tables: set[str], page_size: int = 500) -> tuple[list
         return [], 0
     total = _table_count(conn, tables, "fusion_strategy_version")
     records: list[dict] = []
-    offset = 0
-    while offset < total:
-        rows = conn.execute(
-            """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
-               FROM fusion_strategy_version
-               ORDER BY strategy_id,version LIMIT ? OFFSET ?""",
-            (page_size, offset),
-        ).fetchall()
+    page_size = max(1, int(page_size))
+    cursor: tuple[str, int] | None = None
+    while True:
+        if cursor is None:
+            rows = conn.execute(
+                """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
+                   FROM fusion_strategy_version
+                   ORDER BY strategy_id,version LIMIT ?""",
+                (page_size,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT strategy_id,version,name,description,config_json,execution_json,created_at
+                   FROM fusion_strategy_version
+                   WHERE strategy_id>? OR (strategy_id=? AND version>?)
+                   ORDER BY strategy_id,version LIMIT ?""",
+                (cursor[0], cursor[0], cursor[1], page_size),
+            ).fetchall()
         if not rows:
             break
         for row in rows:
@@ -74,7 +84,7 @@ def _fusion_versions(conn, tables: set[str], page_size: int = 500) -> tuple[list
                 "parse_status": parse_status,
                 "config": config, "execution": execution,
             })
-        offset += len(rows)
+        cursor = (str(rows[-1][0]), int(rows[-1][1]))
     return records, total
 
 
