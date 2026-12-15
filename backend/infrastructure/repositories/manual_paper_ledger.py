@@ -333,6 +333,346 @@ class ManualPaperLedgerRepository:
         return {"fills": result[:limit]}
 
 
+    @staticmethod
+    def list_pending_manual_orders(account_id: str | None = None) -> list[dict]:
+        """Return matching candidates; no matching decisions are made here."""
+        ManualPaperLedgerRepository.ensure_schema()
+        sql = """SELECT order_id,account_id,code,side,limit_price,requested_quantity,
+                        filled_quantity,reserved_cash,reserved_quantity,signal_at,expires_at,stop_price
+                 FROM fusion_manual_order WHERE status IN ('pending','partial')"""
+        args: list[Any] = []
+        if account_id:
+            sql += " AND account_id=?"
+            args.append(account_id)
+        sql += " ORDER BY signal_at"
+        rows = store.connect().execute(sql, args).fetchall()
+        fields = ("order_id","account_id","code","side","limit_price","requested_quantity",
+                  "filled_quantity","reserved_cash","reserved_quantity","signal_at","expires_at","stop_price")
+        return [dict(zip(fields, row)) for row in rows]
+
+    @staticmethod
+    def get_order_fill_cursor(order_id: str) -> str | None:
+        row = store.connect().execute(
+            "SELECT MAX(bar_at) FROM fusion_manual_fill WHERE order_id=?", (order_id,)
+        ).fetchone()
+        return row[0] if row else None
+
+    @staticmethod
+    def list_active_manual_stops() -> list[dict]:
+        ManualPaperLedgerRepository.ensure_schema()
+        rows = store.connect().execute(
+            """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+                      filled_quantity,status,last_checked_at
+               FROM fusion_manual_stop WHERE status IN ('active','triggered') ORDER BY created_at"""
+        ).fetchall()
+        fields = ("stop_id","parent_order_id","account_id","code","stop_price","requested_quantity",
+                  "filled_quantity","status","last_checked_at")
+        return [dict(zip(fields, row)) for row in rows]
+
+    @staticmethod
+    def advance_manual_stop_cursor(stop_id: str, bar_at: str) -> bool:
+        """Advance a stop cursor monotonically under a write lock."""
+        conn = store.connect()
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status,last_checked_at FROM fusion_manual_stop WHERE stop_id=?", (stop_id,)
+            ).fetchone()
+            if not row or row[0] not in ("active","triggered"):
+                conn.rollback()
+                return False
+            if row[1] and str(row[1]) >= str(bar_at):
+                conn.rollback()
+                return False
+            conn.execute(
+                "UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
+                (bar_at,now,stop_id),
+            )
+            conn.commit()
+            return True
+        except Exception:
+            conn.rollback()
+            raise
+
+    @staticmethod
+    def trigger_manual_stop(stop_id: str, bar_at: str) -> dict:
+        """Atomically trigger protection, cancel conflicting sells and remaining parent buy."""
+        conn = store.connect()
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            stop = conn.execute(
+                """SELECT parent_order_id,account_id,code,status,last_checked_at
+                   FROM fusion_manual_stop WHERE stop_id=?""", (stop_id,)
+            ).fetchone()
+            if not stop or stop[3] not in ("active","triggered"):
+                conn.rollback()
+                return {"triggered": False, "reason": "inactive"}
+            parent_id,aid,code,status,last_checked = stop
+            if last_checked and str(last_checked) >= str(bar_at):
+                conn.rollback()
+                return {"triggered": False, "reason": "already_checked"}
+            newly = status != "triggered"
+            if newly:
+                pending = conn.execute(
+                    """SELECT order_id,reserved_quantity FROM fusion_manual_order
+                       WHERE account_id=? AND code=? AND side='SELL'
+                         AND status IN ('pending','partial')""", (aid,code)
+                ).fetchall()
+                for order_id,reserved_qty in pending:
+                    conn.execute(
+                        """UPDATE fusion_manual_order SET status='cancelled',reserved_quantity=0,
+                           updated_at=? WHERE order_id=?""", (now,order_id)
+                    )
+                parent = conn.execute(
+                    "SELECT side,status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+                    (parent_id,),
+                ).fetchone()
+                if parent and parent[0] == "BUY" and parent[1] in ("pending","partial"):
+                    release = max(0.0,float(parent[2] or 0))
+                    if release:
+                        conn.execute(
+                            """UPDATE fusion_manual_account SET available_cash=available_cash+?,
+                               frozen_cash=MAX(0,frozen_cash-?),updated_at=? WHERE account_id=?""",
+                            (release,release,now,aid),
+                        )
+                    conn.execute(
+                        """UPDATE fusion_manual_order SET status='cancelled',reserved_cash=0,
+                           updated_at=? WHERE order_id=?""", (now,parent_id)
+                    )
+                conn.execute(
+                    """UPDATE fusion_manual_stop SET status='triggered',triggered_at=?,
+                       last_checked_at=?,updated_at=? WHERE stop_id=?""",
+                    (bar_at,bar_at,now,stop_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
+                    (bar_at,now,stop_id),
+                )
+            conn.commit()
+            return {"triggered": newly, "stop_id": stop_id, "account_id": aid, "code": code,
+                    "parent_order_id": parent_id, "triggered_at": bar_at}
+        except Exception:
+            conn.rollback()
+            raise
+
+    @staticmethod
+    def apply_manual_order_fill(*, order_id: str, bar_at: str, price: float,
+                                quantity: int, fee: float, slippage: float) -> dict:
+        """Persist one precomputed fill atomically; all mutable state is re-read under lock."""
+        conn = store.connect()
+        now = datetime.now(timezone.utc).isoformat()
+        fill_id = uuid.uuid4().hex
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            order = conn.execute(
+                """SELECT account_id,code,side,requested_quantity,filled_quantity,
+                          reserved_cash,reserved_quantity,status
+                   FROM fusion_manual_order WHERE order_id=?""", (order_id,)
+            ).fetchone()
+            if not order or order[7] not in ("pending","partial"):
+                conn.rollback()
+                return {"filled": False, "reason": "order_not_pending"}
+            aid,code,side,requested,filled,reserved_cash,reserved_qty,_ = order
+            duplicate = conn.execute(
+                "SELECT 1 FROM fusion_manual_fill WHERE order_id=? AND bar_at=?",
+                (order_id,bar_at),
+            ).fetchone()
+            if duplicate:
+                conn.rollback()
+                return {"filled": False, "reason": "duplicate_bar"}
+            remaining = max(0,int(requested)-int(filled))
+            qty = min(int(quantity),remaining)//10*10
+            if qty < 10:
+                conn.rollback()
+                return {"filled": False, "reason": "no_remaining_quantity"}
+            if side == "BUY":
+                reserve_part = float(reserved_cash or 0) * qty / max(remaining,1)
+                actual = float(price)*qty + float(fee)
+                if actual > reserve_part + 0.02:
+                    conn.rollback()
+                    return {"filled": False, "reason": "reserved_cash_insufficient"}
+                conn.execute(
+                    """UPDATE fusion_manual_account SET frozen_cash=MAX(0,frozen_cash-?),
+                       available_cash=available_cash+?-?,updated_at=? WHERE account_id=?""",
+                    (reserve_part,reserve_part,actual,now,aid),
+                )
+                pos = conn.execute(
+                    """SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position
+                       WHERE account_id=? AND code=?""", (aid,code)
+                ).fetchone()
+                if pos:
+                    pid,pqty,avg,old_fee = pos
+                    new_qty = int(pqty)+qty
+                    new_avg = (float(avg)*int(pqty)+float(price)*qty)/new_qty
+                    conn.execute(
+                        """UPDATE fusion_manual_position SET quantity=?,average_cost=?,
+                           entry_fee=entry_fee+?,last_price=?,updated_at=? WHERE position_id=?""",
+                        (new_qty,new_avg,fee,price,now,pid),
+                    )
+                else:
+                    pid = uuid.uuid4().hex
+                    conn.execute(
+                        """INSERT INTO fusion_manual_position
+                           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+                            realized_pnl,opened_at,updated_at) VALUES (?,?,?,?,?,?,?,0,?,?)""",
+                        (pid,aid,code,qty,price,fee,price,bar_at,now),
+                    )
+                stop_price = conn.execute(
+                    "SELECT stop_price FROM fusion_manual_order WHERE order_id=?", (order_id,)
+                ).fetchone()
+                if stop_price and stop_price[0] is not None:
+                    stop = conn.execute(
+                        "SELECT stop_id FROM fusion_manual_stop WHERE parent_order_id=?", (order_id,)
+                    ).fetchone()
+                    if stop:
+                        conn.execute(
+                            """UPDATE fusion_manual_stop SET requested_quantity=requested_quantity+?,
+                               last_checked_at=?,updated_at=? WHERE stop_id=?""",
+                            (qty,bar_at,now,stop[0]),
+                        )
+                    else:
+                        conn.execute(
+                            """INSERT INTO fusion_manual_stop
+                               (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+                                filled_quantity,status,last_checked_at,created_at,updated_at)
+                               VALUES (?,?,?,?,?,?,0,'active',?,?,?)""",
+                            (uuid.uuid4().hex,order_id,aid,code,float(stop_price[0]),qty,bar_at,now,now),
+                        )
+                reserve_left = max(0.0,float(reserved_cash or 0)-reserve_part)
+                reserve_qty_left = int(reserved_qty or 0)
+            else:
+                pos = conn.execute(
+                    """SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position
+                       WHERE account_id=? AND code=?""", (aid,code)
+                ).fetchone()
+                if not pos or int(pos[1]) < qty:
+                    conn.rollback()
+                    return {"filled": False, "reason": "position_insufficient"}
+                pid,pqty,avg,entry_fee = pos
+                allocated = float(entry_fee)*qty/int(pqty)
+                pnl = float(price)*qty-float(fee)-float(avg)*qty-allocated
+                conn.execute(
+                    """UPDATE fusion_manual_position SET quantity=quantity-?,entry_fee=entry_fee-?,
+                       last_price=?,realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
+                    (qty,allocated,price,pnl,now,pid),
+                )
+                conn.execute(
+                    """UPDATE fusion_manual_account SET available_cash=available_cash+?,
+                       realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?""",
+                    (float(price)*qty-float(fee),pnl,now,aid),
+                )
+                ManualPaperStopProtectionRepository().reduce_active_stops_fifo(
+                    conn,aid,code,qty,now
+                )
+                reserve_left = float(reserved_cash or 0)
+                reserve_qty_left = max(0,int(reserved_qty or 0)-qty)
+            new_filled = int(filled)+qty
+            status = "filled" if new_filled >= int(requested) else "partial"
+            conn.execute(
+                """INSERT INTO fusion_manual_fill
+                   (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (fill_id,order_id,bar_at,price,qty,fee,slippage,now),
+            )
+            conn.execute(
+                """UPDATE fusion_manual_order SET filled_quantity=?,reserved_cash=?,
+                   reserved_quantity=?,status=?,updated_at=? WHERE order_id=?""",
+                (new_filled,reserve_left,reserve_qty_left,status,now,order_id),
+            )
+            conn.commit()
+            return {"filled": True,"fill_id": fill_id,"order_id": order_id,"account_id": aid,
+                    "code": code,"side": side,"bar_at": bar_at,"price": price,
+                    "quantity": qty,"fee": fee,"status": status}
+        except Exception:
+            conn.rollback()
+            raise
+
+    @staticmethod
+    def apply_manual_stop_fill(*, stop_id: str, bar_at: str, open_price: float,
+                               stop_price: float, quantity_cap: int, slippage: float,
+                               commission: float, min_commission: float,
+                               stamp_tax_sell: float) -> dict:
+        """Re-read stop and position under one write lock and atomically fill/update cursor."""
+        conn = store.connect()
+        now = datetime.now(timezone.utc).isoformat()
+        fill_id = uuid.uuid4().hex
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            stop = conn.execute(
+                """SELECT parent_order_id,account_id,code,requested_quantity,filled_quantity,status
+                   FROM fusion_manual_stop WHERE stop_id=?""", (stop_id,)
+            ).fetchone()
+            if not stop or stop[5] != "triggered":
+                conn.rollback()
+                return {"filled": False,"reason": "stop_not_triggered"}
+            parent_id,aid,code,requested,filled,_ = stop
+            if conn.execute(
+                "SELECT 1 FROM fusion_manual_stop_fill WHERE stop_id=? AND bar_at=?",
+                (stop_id,bar_at),
+            ).fetchone():
+                conn.rollback()
+                return {"filled": False,"reason": "duplicate_bar"}
+            pos = conn.execute(
+                """SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position
+                   WHERE account_id=? AND code=?""", (aid,code)
+            ).fetchone()
+            if not pos or int(pos[1]) <= 0:
+                conn.execute(
+                    """UPDATE fusion_manual_stop SET status='cancelled',last_checked_at=?,
+                       updated_at=? WHERE stop_id=?""", (bar_at,now,stop_id)
+                )
+                conn.commit()
+                return {"filled": False,"reason": "position_empty"}
+            pid,pqty,avg,entry_fee = pos
+            qty = min(max(0,int(requested)-int(filled)),int(quantity_cap),int(pqty))//10*10
+            if qty < 10:
+                conn.execute(
+                    "UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
+                    (bar_at,now,stop_id),
+                )
+                conn.commit()
+                return {"filled": False,"reason": "below_lot"}
+            px = max(0.001,min(float(open_price),float(stop_price))*(1-float(slippage)))
+            gross = px*qty
+            fee = max(gross*float(commission),float(min_commission))+gross*float(stamp_tax_sell)
+            allocated = float(entry_fee)*qty/int(pqty)
+            pnl = gross-fee-float(avg)*qty-allocated
+            conn.execute(
+                """UPDATE fusion_manual_position SET quantity=quantity-?,entry_fee=entry_fee-?,
+                   last_price=?,realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
+                (qty,allocated,px,pnl,now,pid),
+            )
+            conn.execute(
+                """UPDATE fusion_manual_account SET available_cash=available_cash+?,
+                   realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?""",
+                (gross-fee,pnl,now,aid),
+            )
+            conn.execute(
+                """INSERT INTO fusion_manual_stop_fill
+                   (fill_id,stop_id,bar_at,price,quantity,fee,slippage,created_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (fill_id,stop_id,bar_at,px,qty,fee,slippage,now),
+            )
+            new_filled = int(filled)+qty
+            status = "filled" if new_filled >= int(requested) else "triggered"
+            conn.execute(
+                """UPDATE fusion_manual_stop SET filled_quantity=?,status=?,last_checked_at=?,
+                   updated_at=? WHERE stop_id=?""",
+                (new_filled,status,bar_at,now,stop_id),
+            )
+            conn.commit()
+            return {"filled": True,"fill_id": fill_id,"stop_id": stop_id,
+                    "parent_order_id": parent_id,"account_id": aid,"code": code,
+                    "bar_at": bar_at,"price": px,"quantity": qty,"fee": fee,
+                    "status": status,"stop_loss": True}
+        except Exception:
+            conn.rollback()
+            raise
+
+
 
 def _manual_paper_aware(value):
     stamp = pd.Timestamp(value)
