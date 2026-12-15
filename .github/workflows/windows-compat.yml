@@ -13,7 +13,7 @@ permissions:
 jobs:
   backend-windows:
     name: Backend tests (Windows)
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 40
     steps:
       - name: Checkout
