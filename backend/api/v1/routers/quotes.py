@@ -26,7 +26,7 @@ from app.dependencies import (
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
-from stock_analysis import macro, opening, selfopt, store, t0, terms
+from stock_analysis import macro, opening, selfopt, t0, terms
 from stock_analysis.bond_risk import analyze_bond_risk
 # 注：fetch_bond_kline/fetch_stock_spot 由使用它们的函数内部延迟导入
 # （quad/quad_tail/bond_detail 三处），模块级不重复引入，避免 F401/F811
