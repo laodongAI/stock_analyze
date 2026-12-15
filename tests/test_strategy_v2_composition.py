@@ -43,3 +43,15 @@ def test_strategy_v2_router_does_not_construct_infrastructure_repositories():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     ]
     assert not (concrete_names & set(calls))
+
+
+
+def test_read_only_strategy_catalog_does_not_initialize_strategy_database(monkeypatch, tmp_path):
+    from app.strategy_v2_composition import strategy_catalog_read_service
+
+    database_path = tmp_path / "not-created" / "strategy-v2.db"
+    monkeypatch.setenv("STRATEGY_V2_DB_PATH", str(database_path))
+    service = strategy_catalog_read_service()
+    assert service.list_nodes()["nodes"]
+    assert service.list_features()["features"]
+    assert not database_path.exists()
