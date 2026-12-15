@@ -24,7 +24,7 @@ from domains.strategy import legacy_strategy_set_rules as rules
 from stock_analysis.backtest import compute_metrics
 from stock_analysis.config import BOND_COST
 from domains.strategy.paper_execution import calculate_bar_fill, calculate_risk_limited_target_quantity, validate_bond_price_band
-from stock_analysis.strategy_set_presets import StrategySet
+from domains.strategy.legacy_strategy_set import StrategySet
 from domains.strategy.sell_policy import MacdSellPolicy, evaluate_macd_exit, macd_exit_snapshot
 from application.serialization import clean_json
 
