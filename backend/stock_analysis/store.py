@@ -45,6 +45,7 @@ from infrastructure.persistence.repositories.v1_fusion_strategies import (
 from infrastructure.persistence.repositories.v1_sync_state import (
     SQLiteV1SyncStateRepository,
 )
+from application.services.trading_calendar_loader import TradingCalendarLoader
 from application.services.universe_sync import UniverseSyncService
 from application.services.dynamic_backtest_pools import (
     DYNAMIC_POOL_FIELDS as _DYNAMIC_POOL_FIELDS,
@@ -139,25 +140,25 @@ def _exchange_local_datetime(now: datetime | None = None) -> datetime:
     return _trading_calendar.exchange_local_datetime(now)
 
 
+_trading_calendar_loader = TradingCalendarLoader(
+    provider=_calendar_provider,
+    build_holiday_dates=_trading_calendar.build_holiday_dates,
+    logger=log,
+)
+
+
 def refresh_trading_calendar() -> bool:
-    """加载交易日历到进程内；外部接口失败时保持周末降级策略。"""
-    global _calendar_loaded, _calendar_holidays
-    if _calendar_loaded:
-        return True
-    with _calendar_lock:
-        if _calendar_loaded:
-            return True
-        try:
-            trade_days = _calendar_provider.fetch_trade_dates()
-            _calendar_holidays = _trading_calendar.build_holiday_dates(trade_days)
-            _calendar_loaded = True
-            log.info("交易日历已加载：休市工作日 %d 个", len(_calendar_holidays))
-            return True
-        except Exception as exc:
-            log.warning(
-                "交易日历加载失败，节假日暂时退化为按周末判断：%s", exc,
-            )
-            return False
+    """兼容入口：委托 Application loader 加载交易日历，失败时仍按周末降级。"""
+    def set_loaded(holidays: set[str]) -> None:
+        global _calendar_loaded, _calendar_holidays
+        _calendar_holidays = holidays
+        _calendar_loaded = True
+
+    return _trading_calendar_loader.refresh(
+        is_loaded=lambda: _calendar_loaded,
+        lock=_calendar_lock,
+        set_loaded=set_loaded,
+    )
 
 
 def is_trading_day(d: date) -> bool:
