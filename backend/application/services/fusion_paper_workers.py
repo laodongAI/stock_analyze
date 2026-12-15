@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import math
 import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -36,10 +35,6 @@ class FusionPaperWorkerService:
         evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
         target_position_ratio = self._gateway.target_position_ratio
         fetch_stock_kline = self._gateway.fetch_stock_kline
-        BOND_COST = self._gateway.BOND_COST
-        calculate_bar_fill = self._gateway.calculate_bar_fill
-        validate_bond_price_band = self._gateway.validate_bond_price_band
-        validate_next_completed_bar = self._gateway.validate_next_completed_bar
         now = now or datetime.now().astimezone()
         if now.tzinfo is None:
             now = now.replace(tzinfo=ZoneInfo('Asia/Shanghai'))
@@ -332,15 +327,7 @@ class FusionPaperWorkerService:
         bonds = self._gateway.bonds
         fusion_live = self._gateway.fusion_live
         store = self._gateway.store
-        strategy_fusion = self._gateway.strategy_fusion
-        paper_watchlist = self._gateway.paper_watchlist
-        paper_methods = self._gateway.paper_methods
         log = self._gateway.logger
-        growth_index_market_gate = self._gateway.growth_index_market_gate
-        get_paper_preflight = self._gateway.get_paper_preflight
-        evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
-        target_position_ratio = self._gateway.target_position_ratio
-        fetch_stock_kline = self._gateway.fetch_stock_kline
         BOND_COST = self._gateway.BOND_COST
         calculate_bar_fill = self._gateway.calculate_bar_fill
         validate_bond_price_band = self._gateway.validate_bond_price_band
@@ -491,19 +478,9 @@ class FusionPaperWorkerService:
         bonds = self._gateway.bonds
         fusion_live = self._gateway.fusion_live
         store = self._gateway.store
-        strategy_fusion = self._gateway.strategy_fusion
-        paper_watchlist = self._gateway.paper_watchlist
-        paper_methods = self._gateway.paper_methods
         log = self._gateway.logger
-        growth_index_market_gate = self._gateway.growth_index_market_gate
-        get_paper_preflight = self._gateway.get_paper_preflight
         evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
-        target_position_ratio = self._gateway.target_position_ratio
         fetch_stock_kline = self._gateway.fetch_stock_kline
-        BOND_COST = self._gateway.BOND_COST
-        calculate_bar_fill = self._gateway.calculate_bar_fill
-        validate_bond_price_band = self._gateway.validate_bond_price_band
-        validate_next_completed_bar = self._gateway.validate_next_completed_bar
         now = now or datetime.now().astimezone()
         if now.tzinfo is None:
             now = now.astimezone()
