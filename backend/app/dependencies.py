@@ -308,10 +308,52 @@ def create_market_data_services(
     )
 
 
+def create_bond_market_data_providers() -> tuple[Any, Any]:
+    """Create the process-scoped Sina and Tencent Infrastructure adapters."""
+    from infrastructure.market_data.providers.registry import get_market_data_provider
+
+    return get_market_data_provider("sina"), get_market_data_provider("tencent")
+
+
+def create_bond_domain_service(service_name: str, **dependencies: Any) -> Any:
+    """Compose a bond-domain Application service from explicit dependencies."""
+    services = {
+        "bond_minute_history": ("application.services.bond_minute_history", "BondMinuteHistoryService"),
+        "bond_daily_history": ("application.services.bond_daily_history", "BondDailyHistoryService"),
+        "index_daily_history": ("application.services.index_daily_history", "IndexDailyHistoryService"),
+        "market_kline_history": ("application.services.stock_kline_history", "MarketKlineHistoryService"),
+        "sector_market_data": ("application.services.sector_market_data", "SectorMarketDataService"),
+    }
+    try:
+        module_name, class_name = services[service_name]
+    except KeyError as exc:
+        raise ValueError(f"unsupported bond application service: {service_name}") from exc
+    from importlib import import_module
+
+    service_type = getattr(import_module(module_name), class_name)
+    return service_type(**dependencies)
+
+
+def create_v1_daily_bar_repository_adapter(**dependencies: Any) -> Any:
+    """Compose the V1 daily-bar port adapter at the application boundary."""
+    from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import V1DailyBarRepositoryAdapter
+
+    return V1DailyBarRepositoryAdapter(**dependencies)
+
+
+def create_v1_stock_bar_repository_adapter(**dependencies: Any) -> Any:
+    """Compose the V1 stock-bar port adapter at the application boundary."""
+    from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import V1StockBarRepositoryAdapter
+
+    return V1StockBarRepositoryAdapter(**dependencies)
+
+
 __all__ = [
     "create_v1_store_services", "create_market_data_services",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
     "create_board_map_provider", "create_bond_stock_mapping_service",
-    "create_index_realtime_quote_service",
+    "create_index_realtime_quote_service", "create_bond_market_data_providers",
+    "create_bond_domain_service", "create_v1_daily_bar_repository_adapter",
+    "create_v1_stock_bar_repository_adapter",
 ]
