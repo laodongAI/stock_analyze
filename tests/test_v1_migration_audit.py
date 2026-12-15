@@ -96,6 +96,7 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
             [
                 ("asset-linked", 1, '{"migration_key":"family:source@v1:buy"}'),
                 ("asset-orphan", 1, '{"migration_key":"family:orphan@v1:buy"}'),
+                ("asset-bad-metadata", 1, '{bad-json'),
             ],
         )
         connection.execute(
@@ -104,6 +105,12 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
                 '{"assets":{"buy":{"asset_id":"asset-linked","version":1},'
                 '"sell":{"asset_id":"asset-missing","version":2}}}',
                 'imported_blocked','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+            )"""
+        )
+        connection.execute(
+            """INSERT INTO v1_migration_manifest VALUES(
+                'family','malformed',1,'digest','{bad-target-json',
+                'imported_blocked','{bad-detail-json',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
             )"""
         )
         connection.execute(
@@ -125,6 +132,12 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
 
     result = audit_native_migration_database(str(database))
     assert result["native_migration_version_count"] == 2
+    assert result["invalid_manifest_json_count"] == 2
+    assert {item["field"] for item in result["invalid_manifest_json"]} == {
+        "target_json", "detail_json",
+    }
+    assert result["invalid_strategy_metadata_json_count"] == 1
+    assert result["invalid_strategy_metadata_json"][0]["asset_id"] == "asset-bad-metadata"
     assert result["orphan_native_migration_version_count"] == 1
     assert result["orphan_native_migration_versions"][0]["asset_id"] == "asset-orphan"
     assert result["missing_manifest_target_version_count"] == 1
