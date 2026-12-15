@@ -63,7 +63,7 @@ def test_buy_parity_calls_v1_rule_engine_and_native_v2_gate_on_same_snapshot():
         "v1": {
             "strategy_definition": preset.to_definition(),
             "parameters": preset.rules.to_dict(),
-            "decision_frame": _v1_frame(j15l=0.0, k15l=0.0),
+            "decision_frame": _v1_frame(mod=600, j15l=0.0, k15l=0.0),
         },
         "v2": {"contract": contract, "features": _v2_features()},
     })
