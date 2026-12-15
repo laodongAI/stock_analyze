@@ -32,6 +32,48 @@ COMPONENT_RUNNERS = {
 REQUIRED_BINDINGS = ("selection", "buy", "sell", "risk")
 
 
+def load_combo_binding_case(
+    suite_repository: Any,
+    strategy_repository: Any,
+    *,
+    snapshot_id: str,
+    strategy_definition: Mapping[str, Any],
+    strategy_version: int,
+) -> dict[str, Any]:
+    """Resolve actual immutable V2 versions and asset types for a stored suite snapshot."""
+    if not isinstance(snapshot_id, str) or not snapshot_id.strip():
+        raise ValueError("snapshot_id is required")
+    snapshot = suite_repository.get_snapshot(snapshot_id)
+    if snapshot.get("snapshot_type") != "approved":
+        raise ValueError("combo execution parity requires an approved frozen suite snapshot")
+    bindings = snapshot.get("bindings")
+    if not isinstance(bindings, Mapping) or set(bindings) != set(REQUIRED_BINDINGS):
+        raise ValueError("stored suite snapshot does not contain exactly four strategy bindings")
+    resolved = {}
+    for kind in REQUIRED_BINDINGS:
+        binding = bindings[kind]
+        if not isinstance(binding, Mapping):
+            raise ValueError(f"stored {kind} binding is invalid")
+        version = strategy_repository.get_version(
+            str(binding["asset_id"]), int(binding["version"]),
+        )
+        asset = strategy_repository.get_asset(str(binding["asset_id"]))
+        if (
+            version.get("content_hash") != binding.get("content_hash")
+            or asset.get("strategy_type") != kind
+        ):
+            raise ValueError(f"stored {kind} binding failed immutable asset/version verification")
+        resolved[kind] = {**version, "strategy_type": asset["strategy_type"]}
+    return {
+        "snapshot_id": snapshot_id,
+        "v1": {
+            "strategy_definition": dict(strategy_definition),
+            "version": int(strategy_version),
+        },
+        "v2": {"snapshot": snapshot, "bound_versions": resolved},
+    }
+
+
 def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
     """Prove the frozen V2 suite points to the four exact native V1-derived versions."""
     if not isinstance(case, Mapping):
@@ -161,4 +203,4 @@ def run_combo_execution_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-__all__ = ["audit_combo_bindings", "run_combo_execution_parity"]
+__all__ = ["load_combo_binding_case", "audit_combo_bindings", "run_combo_execution_parity"]
