@@ -1879,6 +1879,61 @@ def has_pending_paper_exit_order(position_id: str) -> bool:
 
 
 
+def list_closed_paper_positions_for_degradation() -> list[tuple]:
+    ensure_schema()
+    return store.connect().execute(
+        """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
+                  entry_price,exit_quantity,realized_pnl,exit_at
+           FROM fusion_paper_position
+           WHERE status='closed' AND exit_quantity>0 AND entry_price>0
+           ORDER BY exit_at DESC"""
+    ).fetchall()
+
+
+def get_degradation_approval_evidence(
+    strategy_id: str, version: int, regime: str, variant_key: str,
+):
+    ensure_schema()
+    return store.connect().execute(
+        """SELECT evidence_json FROM fusion_live_approval
+           WHERE strategy_id=? AND strategy_version=? AND regime=? AND variant_key=?""",
+        (strategy_id, int(version), regime, variant_key),
+    ).fetchone()
+
+
+def insert_paper_degradation_alert(values: tuple) -> bool:
+    ensure_schema()
+    conn = store.connect()
+    cur = conn.execute(
+        """INSERT OR IGNORE INTO fusion_paper_degradation_alert
+           (alert_id,strategy_id,strategy_version,market_regime,variant_key,code,
+            window_start,window_end,sample_count,metric,observed_value,baseline_value,
+            confidence_lower,confidence_upper,reason,evaluated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        values,
+    )
+    conn.commit()
+    return bool(cur.rowcount)
+
+
+def list_paper_degradation_alert_rows(strategy_id: str | None = None, limit: int = 100) -> list[tuple]:
+    ensure_schema()
+    limit = max(1, min(int(limit), 500))
+    sql = """SELECT alert_id,strategy_id,strategy_version,market_regime,variant_key,
+                    code,window_start,window_end,sample_count,metric,observed_value,
+                    baseline_value,confidence_lower,confidence_upper,reason,evaluated_at
+             FROM fusion_paper_degradation_alert"""
+    args = []
+    if strategy_id:
+        sql += " WHERE strategy_id=?"
+        args.append(strategy_id)
+    sql += " ORDER BY evaluated_at DESC LIMIT ?"
+    args.append(limit)
+    return store.connect().execute(sql, args).fetchall()
+
+
+
+
 class FusionPaperLedgerRepository:
     """Infrastructure repository API for the V1 fusion paper ledger.
 
@@ -1928,6 +1983,10 @@ class FusionPaperLedgerRepository:
     get_bond_profile_for_fill = staticmethod(get_bond_profile_for_fill)
     list_open_paper_positions = staticmethod(list_open_paper_positions)
     has_pending_paper_exit_order = staticmethod(has_pending_paper_exit_order)
+    list_closed_paper_positions_for_degradation = staticmethod(list_closed_paper_positions_for_degradation)
+    get_degradation_approval_evidence = staticmethod(get_degradation_approval_evidence)
+    insert_paper_degradation_alert = staticmethod(insert_paper_degradation_alert)
+    list_paper_degradation_alert_rows = staticmethod(list_paper_degradation_alert_rows)
 
 
-__all__ = ["ensure_schema", "_record_paper_order_event", "_finite", "evaluate_live_candidate", "record_paper_event", "record_paper_no_fill", "_exchange_local_day", "paper_summary", "approval_gate_stats", "approval_gate", "approve_live_variant", "select_approved_variant", "open_paper_position", "close_paper_position", "expire_pending_paper_orders", "cancel_paper_order", "get_paper_order_trace", "list_paper_order_events", "list_paper_orders", "list_paper_positions", "enqueue_paper_order", "enqueue_paper_exit_order", "apply_paper_exit_fill", "apply_paper_fill", "create_manual_paper_account", "list_manual_paper_accounts", "get_manual_paper_account", "FusionPaperLedgerRepository", "SCHEMA", "GATE_MIN_DAYS", "GATE_MIN_TRADES", "GATE_MIN_WINRATE", "GATE_MIN_AVG_PNL", "list_enabled_approvals_with_method_config", "list_approved_enabled_strategy_versions", "has_pending_paper_order", "get_open_paper_position", "list_pending_paper_orders", "get_last_paper_fill_bar_at", "list_paper_no_fill_bar_times", "get_bond_profile_for_fill", "list_open_paper_positions", "has_pending_paper_exit_order"]
+__all__ = ["ensure_schema", "_record_paper_order_event", "_finite", "evaluate_live_candidate", "record_paper_event", "record_paper_no_fill", "_exchange_local_day", "paper_summary", "approval_gate_stats", "approval_gate", "approve_live_variant", "select_approved_variant", "open_paper_position", "close_paper_position", "expire_pending_paper_orders", "cancel_paper_order", "get_paper_order_trace", "list_paper_order_events", "list_paper_orders", "list_paper_positions", "enqueue_paper_order", "enqueue_paper_exit_order", "apply_paper_exit_fill", "apply_paper_fill", "create_manual_paper_account", "list_manual_paper_accounts", "get_manual_paper_account", "FusionPaperLedgerRepository", "SCHEMA", "GATE_MIN_DAYS", "GATE_MIN_TRADES", "GATE_MIN_WINRATE", "GATE_MIN_AVG_PNL", "list_enabled_approvals_with_method_config", "list_approved_enabled_strategy_versions", "has_pending_paper_order", "get_open_paper_position", "list_pending_paper_orders", "get_last_paper_fill_bar_at", "list_paper_no_fill_bar_times", "get_bond_profile_for_fill", "list_open_paper_positions", "has_pending_paper_exit_order", "list_closed_paper_positions_for_degradation", "get_degradation_approval_evidence", "insert_paper_degradation_alert", "list_paper_degradation_alert_rows"]
