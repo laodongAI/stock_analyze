@@ -16,13 +16,14 @@ class FusionPortfolioBacktestService:
         fetch_stock_bars: Callable, fetch_index_bars: Callable,
         bond_stock_mapping: Callable, build_signals: Callable,
         run_portfolio: Callable, run_ablation: Callable, run_market_regime: Callable,
-        run_regime_matrix: Callable, minute_params: Any, bond_cost: Any, logger: Any,
+        run_regime_matrix: Callable, run_walk_forward: Callable,\n        minute_params: Any, bond_cost: Any, logger: Any,
     ):
         self.catalog = catalog
         self.fetch_bond_bars, self.fetch_stock_bars = fetch_bond_bars, fetch_stock_bars
         self.fetch_index_bars, self.bond_stock_mapping = fetch_index_bars, bond_stock_mapping
         self.build_signals, self.run_portfolio = build_signals, run_portfolio
         self.run_ablation, self.run_market_regime, self.run_regime_matrix = run_ablation, run_market_regime, run_regime_matrix
+        self.run_walk_forward = run_walk_forward
         self.minute_params, self.bond_cost, self.logger = minute_params, bond_cost, logger
 
     def _definition(self, body: Mapping[str, Any]) -> tuple[str, dict]:
@@ -149,6 +150,33 @@ class FusionPortfolioBacktestService:
         result.update({
             "strategy_id": strategy_id, "strategy_version": definition["version"],
             "strategy_name": definition["name"], "skipped": skipped,
+        })
+        return result
+
+    def walk_forward(self, body: Mapping[str, Any]) -> dict:
+        strategy_id, definition = self._definition(body)
+        codes = self._codes(body, "滚动样本外验证至少选择2只可转债")
+        execution = definition["execution"]
+        frames, stock_frames, skipped = self._load_data(codes)
+        if len(frames) < 2:
+            raise FusionPortfolioBacktestError(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
+        result = self.run_walk_forward(
+            frames, stock_frames, list(frames), definition["config"],
+            cash=float(body.get("cash", execution["cash"])),
+            stop_loss=float(execution["stop_loss"]),
+            take_profit=float(execution["take_profit"]),
+            max_hold_bars=int(execution["max_hold_bars"]),
+            intraday_only=bool(execution.get("intraday_only", True)),
+            n_splits=int(body.get("n_splits", 4)),
+            initial_history_ratio=float(body.get("initial_history_ratio", 0.5)),
+            max_positions=int(body.get("max_positions", 5)),
+            max_position_pct=float(body.get("max_position_pct", 0.2)),
+            max_total_exposure=float(body.get("max_total_exposure", 0.95)),
+        )
+        result.update({
+            "strategy_id": strategy_id, "strategy_version": definition["version"],
+            "strategy_name": definition["name"], "codes": list(frames),
+            "skipped": skipped,
         })
         return result
 
