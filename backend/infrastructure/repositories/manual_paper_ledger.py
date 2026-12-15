@@ -656,26 +656,26 @@ class ManualPaperLedgerRepository:
             raise
 
     @staticmethod
-    def apply_manual_stop_fill(*, stop_id: str, bar_at: str, open_price: float,
-                               stop_price: float, quantity_cap: int, slippage: float,
-                               commission: float, min_commission: float,
-                               stamp_tax_sell: float) -> dict:
-        """Re-read stop and position under one write lock and atomically fill/update cursor."""
+    def apply_manual_stop_fill(*, stop_id: str, bar_at: str,
+                               fill_calculator: Any) -> dict:
+        """Apply an Application-owned stop fill plan atomically with its Bar cursor."""
         conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
         fill_id = uuid.uuid4().hex
         try:
             conn.execute("BEGIN IMMEDIATE")
-            stop = conn.execute(
-                """SELECT parent_order_id,account_id,code,requested_quantity,filled_quantity,
-                          status,last_checked_at
+            row = conn.execute(
+                """SELECT parent_order_id,account_id,code,stop_price,requested_quantity,
+                          filled_quantity,status,last_checked_at
                    FROM fusion_manual_stop WHERE stop_id=?""", (stop_id,)
             ).fetchone()
-            if not stop or stop[5] != "triggered":
+            if not row or row[6] != "triggered":
                 conn.rollback()
                 return {"filled": False,"reason": "stop_not_triggered"}
-            parent_id,aid,code,requested,filled,_,last_checked = stop
-            if last_checked and str(bar_at) <= str(last_checked):
+            fields = ("parent_order_id","account_id","code","stop_price","requested_quantity",
+                      "filled_quantity","status","last_checked_at")
+            stop = dict(zip(fields, row))
+            if stop["last_checked_at"] and str(bar_at) <= str(stop["last_checked_at"]):
                 conn.rollback()
                 return {"filled": False,"reason": "stale_bar"}
             if conn.execute(
@@ -684,49 +684,60 @@ class ManualPaperLedgerRepository:
             ).fetchone():
                 conn.rollback()
                 return {"filled": False,"reason": "duplicate_bar"}
-            pos = conn.execute(
-                """SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position
-                   WHERE account_id=? AND code=?""", (aid,code)
+            position_row = conn.execute(
+                """SELECT position_id,quantity,average_cost,entry_fee,last_price,realized_pnl
+                   FROM fusion_manual_position WHERE account_id=? AND code=?""",
+                (stop["account_id"],stop["code"]),
             ).fetchone()
-            if not pos or int(pos[1]) <= 0:
+            if not position_row or int(position_row[1]) <= 0:
                 conn.execute(
                     """UPDATE fusion_manual_stop SET status='cancelled',last_checked_at=?,
                        updated_at=? WHERE stop_id=?""", (bar_at,now,stop_id)
                 )
                 conn.commit()
                 return {"filled": False,"reason": "position_empty"}
-            pid,pqty,avg,entry_fee = pos
-            qty = min(max(0,int(requested)-int(filled)),int(quantity_cap),int(pqty))//10*10
-            if qty < 10:
-                conn.execute(
-                    "UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
-                    (bar_at,now,stop_id),
-                )
-                conn.commit()
-                return {"filled": False,"reason": "below_lot"}
-            px = max(0.001,min(float(open_price),float(stop_price))*(1-float(slippage)))
-            gross = px*qty
-            fee = max(gross*float(commission),float(min_commission))+gross*float(stamp_tax_sell)
-            allocated = float(entry_fee)*qty/int(pqty)
-            pnl = gross-fee-float(avg)*qty-allocated
+            position_fields = ("position_id","quantity","average_cost","entry_fee","last_price","realized_pnl")
+            position = dict(zip(position_fields, position_row))
+
+            # Quantity, stop execution price, fee, allocated entry cost and PnL
+            # are computed by Application from this lock-protected current snapshot.
+            plan = fill_calculator(stop, position)
+            if not plan or not plan.get("filled"):
+                if plan and plan.get("reason") == "below_lot":
+                    conn.execute(
+                        "UPDATE fusion_manual_stop SET last_checked_at=?,updated_at=? WHERE stop_id=?",
+                        (bar_at,now,stop_id),
+                    )
+                    conn.commit()
+                    return plan
+                conn.rollback()
+                return plan or {"filled": False,"reason": "fill_rejected"}
+
+            qty = int(plan["quantity"])
+            price = float(plan["price"])
+            fee = float(plan["fee"])
+            slippage = float(plan["slippage"])
+            if qty < 10 or qty % 10:
+                raise ValueError("Application stop fill quantity must be a positive 10-lot multiple")
             conn.execute(
-                """UPDATE fusion_manual_position SET quantity=quantity-?,entry_fee=entry_fee-?,
-                   last_price=?,realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
-                (qty,allocated,px,pnl,now,pid),
+                """UPDATE fusion_manual_position SET quantity=?,entry_fee=?,last_price=?,
+                   realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
+                (int(plan["position_quantity"]),float(plan["entry_fee"]),price,
+                 float(plan["realized_pnl"]),now,position["position_id"]),
             )
             conn.execute(
                 """UPDATE fusion_manual_account SET available_cash=available_cash+?,
                    realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?""",
-                (gross-fee,pnl,now,aid),
+                (float(plan["cash_proceeds"]),float(plan["realized_pnl"]),now,stop["account_id"]),
             )
             conn.execute(
                 """INSERT INTO fusion_manual_stop_fill
                    (fill_id,stop_id,bar_at,price,quantity,fee,slippage,created_at)
                    VALUES (?,?,?,?,?,?,?,?)""",
-                (fill_id,stop_id,bar_at,px,qty,fee,slippage,now),
+                (fill_id,stop_id,bar_at,price,qty,fee,slippage,now),
             )
-            new_filled = int(filled)+qty
-            status = "filled" if new_filled >= int(requested) else "triggered"
+            new_filled = int(stop["filled_quantity"])+qty
+            status = "filled" if new_filled >= int(stop["requested_quantity"]) else "triggered"
             conn.execute(
                 """UPDATE fusion_manual_stop SET filled_quantity=?,status=?,last_checked_at=?,
                    updated_at=? WHERE stop_id=?""",
@@ -734,9 +745,9 @@ class ManualPaperLedgerRepository:
             )
             conn.commit()
             return {"filled": True,"fill_id": fill_id,"stop_id": stop_id,
-                    "parent_order_id": parent_id,"account_id": aid,"code": code,
-                    "bar_at": bar_at,"price": px,"quantity": qty,"fee": fee,
-                    "status": status,"stop_loss": True}
+                    "parent_order_id": stop["parent_order_id"],"account_id": stop["account_id"],
+                    "code": stop["code"],"bar_at": bar_at,"price": price,
+                    "quantity": qty,"fee": fee,"status": status,"stop_loss": True}
         except Exception:
             conn.rollback()
             raise
