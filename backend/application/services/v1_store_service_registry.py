@@ -7,6 +7,8 @@ than captured as a stale connection or database filename.
 from __future__ import annotations
 
 from typing import Any, Callable
+import threading
+import time
 
 
 class V1StoreServiceRegistry:
@@ -31,6 +33,8 @@ class V1StoreServiceRegistry:
         self._repository_path_scoped: dict[str, bool] = {}
         self._trading_calendar_loader = None
         self._trading_calendar_loader_key = None
+        self._status_cache: tuple[float, str, dict[str, Any]] | None = None
+        self._status_lock = threading.RLock()
 
     def repository(
         self, key: str, factory: Callable[[], Any] | str, *, path_scoped: bool = False,
@@ -68,6 +72,22 @@ class V1StoreServiceRegistry:
             ),
             path_scoped=True,
         )
+
+    def cached_store_status(self, tick_retain_days: int, *, ttl_seconds: float = 30.0) -> dict[str, Any]:
+        """Return cached status for the active V1 database, scoped by its path.
+
+        The cache and its invalidation policy belong to the Application registry;
+        the compatibility facade only delegates the read.
+        """
+        path = self._database_path()
+        now = time.monotonic()
+        with self._status_lock:
+            cached = self._status_cache
+            if cached is not None and cached[1] == path and now - cached[0] < ttl_seconds:
+                return cached[2]
+            value = self.store_status(tick_retain_days).status()
+            self._status_cache = (now, path, value)
+            return value
 
     def dynamic_backtest_pools(self):
         """Return the lazy dynamic-pool service using the current DB path."""
