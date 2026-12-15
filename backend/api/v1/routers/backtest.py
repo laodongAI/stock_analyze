@@ -16,7 +16,7 @@ from app.dependencies import (
     get_v1_backtest_history_service, get_v1_backtest_read_service,
     get_shared_strategy_regression_service, get_macd_exit_comparison_service,
     get_backtest_universe_query_service, get_v1_fusion_strategy_catalog_service,
-    get_strategy_lab_backtest_service,
+    get_strategy_lab_backtest_service, get_fusion_strategy_backtest_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
@@ -482,41 +482,16 @@ def strategy_fusion_run(body: dict = Body(default={})):
     if not isinstance(body, dict):
         return err("请求体必须是对象")
     code = str(body.get("code", "")).strip()
-    e = code_error(code)
-    if e:
-        return err(e)
+    error = code_error(code)
+    if error:
+        return err(error)
     try:
-        config = body.get("config")
-        if not isinstance(config, dict):
-            return err("config必须是融合策略配置对象")
-        cash = float(body.get("cash", 100000))
-        stop_loss = body.get("stop_loss")
-        take_profit = body.get("take_profit")
-        max_hold_bars = int(body.get("max_hold_bars", 12))
-        intraday_only = body.get("intraday_only", True)
-        if not isinstance(intraday_only, bool):
-            return err("intraday_only必须是布尔值")
-        df = fetch_bond_kline(code, "5")
-        if df is None or len(df) < 30:
-            return err("该转债5分钟历史数据不足30根，暂不能执行融合回测")
-        stock_df = None
-        try:
-            stock_code = bond_stock_mapping(code).get("stock_code")
-            if stock_code:
-                stock_df = fetch_stock_kline(stock_code, "5")
-        except Exception:
-            log.exception("融合回测读取正股分钟行情失败 code=%s", code)
-        return strategy_fusion.run_fusion_backtest(
-            df, code, config, cash=cash, stop_loss=stop_loss,
-            take_profit=take_profit, max_hold_bars=max_hold_bars,
-            intraday_only=intraday_only, stock_bars=stock_df,
-        )
+        return get_fusion_strategy_backtest_service().run(code, body)
     except (TypeError, ValueError) as exc:
         return err(f"融合策略参数不合法：{exc}")
     except Exception:
         log.exception("多规律融合策略回测失败 code=%s", code)
         return err("融合策略回测失败，请查看服务端日志中的 code 与完整异常堆栈", 500)
-
 
 
 @bp.post("/api/strategy/oversold-rebound/run")
