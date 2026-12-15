@@ -19,8 +19,9 @@ class V1BacktestReadRepository(Protocol):
 
 
 class V1BacktestReadService:
-    def __init__(self, repository: V1BacktestReadRepository) -> None:
+    def __init__(self, repository: V1BacktestReadRepository, market_bars: Any = None) -> None:
         self._repository = repository
+        self._market_bars = market_bars
 
     def paper_exit_summary(self, strategy_id: str) -> tuple[int, float]:
         return self._repository.paper_exit_summary(strategy_id)
@@ -43,6 +44,15 @@ class V1BacktestReadService:
 
     def list_approved_strategy_ids(self) -> list[str]:
         return self._repository.list_approved_strategy_ids()
+
+    def load_minute_page(self, asset: str, code: str, period: str, *,
+                         before: str | None = None, limit: int = 501,
+                         inclusive: bool = False):
+        if self._market_bars is None:
+            raise RuntimeError("V1 market-bar repository is not configured")
+        return self._market_bars.load_minute_page(
+            asset, code, period, before=before, limit=limit, inclusive=inclusive,
+        )
 
     def get_bond_profile(self, code: str) -> tuple[Any, ...] | None:
         return self._repository.get_bond_profile(code)
