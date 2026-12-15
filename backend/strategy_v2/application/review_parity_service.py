@@ -45,6 +45,7 @@ def _external_broker_review_lineage(
         or not isinstance(mapped_order_count, int) or isinstance(mapped_order_count, bool)
         or mapped_order_count < 1
         or not isinstance(order_ids, list) or len(order_ids) != mapped_order_count
+        or any(not isinstance(value, str) or not value.strip() for value in order_ids)
         or len(set(order_ids)) != len(order_ids)
         or evidence.get("paper_ledger_mutated") is not False
     ):
@@ -62,7 +63,11 @@ def _external_broker_review_lineage(
                 entry_fill_id, entry_order_id, entry_external_order, entry_account,
             )):
                 raise ReviewParityUnavailable("FIFO 入场批次丢失外部成交/V2 委托 ID 关联")
-            if entry_order_id not in order_set or lot.get("entry_strategy_version") != strategy_version:
+            if (
+                entry_order_id not in order_set
+                or lot.get("entry_strategy_version") != strategy_version
+                or lot.get("entry_external_source") != source
+            ):
                 raise ReviewParityUnavailable("FIFO 入场批次与外部券商/V2 策略版本映射不一致")
             fill_ids.add(entry_fill_id)
             item = {
@@ -84,7 +89,11 @@ def _external_broker_review_lineage(
                     exit_fill_id, exit_order_id, exit_external_order, exit_account,
                 )):
                     raise ReviewParityUnavailable("FIFO 出场批次丢失外部成交/V2 委托 ID 关联")
-                if exit_order_id not in order_set or lot.get("exit_strategy_version") != strategy_version:
+                if (
+                    exit_order_id not in order_set
+                    or lot.get("exit_strategy_version") != strategy_version
+                    or lot.get("exit_external_source") != source
+                ):
                     raise ReviewParityUnavailable("FIFO 出场批次与外部券商/V2 策略版本映射不一致")
                 fill_ids.add(exit_fill_id)
                 item.update({
