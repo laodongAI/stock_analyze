@@ -513,3 +513,106 @@ def test_manual_repository_rolls_back_inconsistent_application_position_plan(mon
         "SELECT COUNT(*) FROM fusion_manual_position WHERE account_id=? AND code='123001'",
         (account["account_id"],),
     ).fetchone()[0] == 0
+
+
+
+def test_stop_fill_reduces_other_active_protection_fifo_in_same_transaction(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES('fifo-position',?,'123001',100,100,10,100,0,?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    for order_id in ("parent-current", "parent-other"):
+        conn.execute(
+            """INSERT INTO fusion_manual_order
+               (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
+                filled_quantity,reserved_cash,reserved_quantity,status,signal_at,expires_at,
+                reason,created_at,updated_at)
+               VALUES(?,?,'123001','BUY','LIMIT',100,50,50,0,0,'filled',?,?,?, ?,?)""",
+            (order_id, account["account_id"], now.isoformat(), now.isoformat(),
+             "fifo-test", now.isoformat(), now.isoformat()),
+        )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('stop-current','parent-current',?,'123001',95,50,0,'triggered',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('stop-other','parent-other',?,'123001',94,50,0,'active',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+
+    result = repo.apply_manual_stop_fill(
+        stop_id="stop-current", bar_at=(now + timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda stop, position: _stop_fill_plan(stop, position, cap=20),
+    )
+
+    assert result["filled"] is True
+    assert result["quantity"] == 20
+    other = conn.execute(
+        "SELECT requested_quantity,filled_quantity,status FROM fusion_manual_stop WHERE stop_id='stop-other'"
+    ).fetchone()
+    assert tuple(other) == (30, 0, "active")
+    assert conn.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()[0] == 80
+
+
+def test_stop_trigger_event_is_durable_stable_and_acknowledgeable(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES('event-position',?,'123001',30,100,3,100,0,?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_order
+           (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
+            filled_quantity,reserved_cash,reserved_quantity,status,signal_at,expires_at,
+            reason,created_at,updated_at)
+           VALUES('event-parent',?,'123001','BUY','LIMIT',100,30,30,0,0,'filled',?,?,?, ?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat(), "event-test",
+         now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('event-stop','event-parent',?,'123001',95,30,0,'active',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+
+    trigger_at = (now + timedelta(minutes=1)).isoformat()
+    first = repo.trigger_manual_stop("event-stop", trigger_at)
+    assert first["triggered"] is True
+    pending = repo.list_pending_manual_stop_events()
+    assert len(pending) == 1
+    event_id = pending[0]["event_id"]
+    assert pending[0]["payload"]["triggered_at"] == trigger_at
+
+    # Simulate a lost response/restart: the event remains queryable with the
+    # same id and a repeated trigger cannot create another outbox row.
+    replay = repo.trigger_manual_stop("event-stop", trigger_at)
+    assert replay["reason"] == "already_checked" or replay["triggered"] is False
+    recovered = repo.list_pending_manual_stop_events()
+    assert len(recovered) == 1
+    assert recovered[0]["event_id"] == event_id
+
+    assert repo.acknowledge_manual_stop_event(event_id) is True
+    assert repo.acknowledge_manual_stop_event(event_id) is False
+    assert repo.list_pending_manual_stop_events() == []
