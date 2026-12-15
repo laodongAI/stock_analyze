@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pandas as pd
 
 from application.services.manual_paper_matching import ManualPaperMatchingService
-from api.v1.routers.manual_paper import manual_order_match
+from api.v1.routers.manual_paper import manual_order_match, manual_stop_event_ack
 
 
 class FakeLedger:
@@ -168,3 +168,28 @@ def test_manual_matching_api_uses_injected_application_service():
     )
     assert result == {"filled_count": 3, "fills": []}
     assert service.args == ("a1", "5", 0.1)
+
+
+
+def test_manual_stop_event_ack_api_is_account_scoped_and_idempotent():
+    class CapturingLedger:
+        def __init__(self):
+            self.calls = []
+
+        def acknowledge_manual_stop_event(self, event_id, account_id=None):
+            self.calls.append((event_id, account_id))
+            return len(self.calls) == 1
+
+    ledger = CapturingLedger()
+    first = manual_stop_event_ack(
+        event_id="event-1", account_id="account-1", ledger_repository=ledger,
+    )
+    second = manual_stop_event_ack(
+        event_id="event-1", account_id="account-1", ledger_repository=ledger,
+    )
+
+    assert first == {"event_id": "event-1", "acknowledged": True}
+    assert second == {"event_id": "event-1", "acknowledged": False}
+    assert ledger.calls == [
+        ("event-1", "account-1"), ("event-1", "account-1"),
+    ]
