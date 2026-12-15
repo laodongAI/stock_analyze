@@ -146,18 +146,11 @@ def iteration(iteration_id: str) -> Any:
     from app.dependencies import get_strategy_set_read_service
     return get_strategy_set_read_service().iteration(iteration_id)
 
-def _day_trades(source: str, strategy_id: str | None, version: int | None, code: str, day: str) -> list[dict]:
-    """某券某日的回合（K线买卖点）：模拟实测读账本，历史回放读最近一次回测结果。"""
-    if source == "paper":
-        rows = rs_store.list_trades("paper", strategy_id, version, day=day, code=code, limit=500)
-    else:
-        item = rs_store.latest_backtest(strategy_id, version) if strategy_id and version else None
-        rows = [t for t in (item or {}).get("trades") or [] if str(t.get("code")) == code and t.get("day") == day]
-    return [{"trade_id": t.get("trade_id"), "strategy_id": t.get("strategy_id"), "version": t.get("version"),
-             "entry_time": t.get("entry_at"), "exit_time": t.get("exit_at"),
-             "entry_price": t.get("entry_price"), "exit_price": t.get("exit_price"), "ret": t.get("ret"),
-             "pnl": t.get("pnl"), "exit_reason": t.get("exit_reason"), "stages": t.get("stages") or []}
-            for t in rows]
+def _day_trades(source: str, strategy_id: str | None, version: int | None,
+                code: str, day: str) -> list[dict]:
+    """Compatibility facade; day-trade projection is owned by Application."""
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().day_trades(source, strategy_id, version, code, day)
 
 
 def kline(code: str, day: str, strategy_id: str | None = None, version: int | None = None,
@@ -209,13 +202,11 @@ def kline(code: str, day: str, strategy_id: str | None = None, version: int | No
     marks: list[dict[str, Any]] = []
     in_pool = None
     if strategy_id:
-        record = rs_store.latest_review(strategy_id, version) if version else rs_store.latest_review(strategy_id)
-        marks = [m for m in (record or {}).get("marks") or []
-                 if str(m.get("code")) == code and m.get("day") == day_text]
-        if source == "paper" and version:
-            # 以当日最后一次选池为准：该券是否在监控池内
-            for event in rs_store.list_events("paper", strategy_id, version, day=day_text, event_type="pool", limit=5):
-                in_pool = code in {str(c) for c in (event.get("detail") or {}).get("codes") or []}
+        context = read_service.kline_review_context(
+            strategy_id, version, code, day_text, source,
+        )
+        marks = context["marks"]
+        in_pool = context["in_pool"]
     return {"ok": True, "paper_only": True, "code": code, "name": name or data.name,
             "day": day_text, "times": times,
             "ohlc": [[round(float(o), 4), round(float(c), 4), round(float(lo), 4), round(float(h), 4)]
