@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any, Callable
@@ -18,8 +19,12 @@ STRATEGY_PARITY_DOMAINS = (
 
 
 def _normalize(value: Any) -> Any:
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if value is None or isinstance(value, (str, int, bool)):
         return value
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return value
+        return {"__non_finite_float__": str(value)}
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, pd.DataFrame):
@@ -136,8 +141,8 @@ def build_strategy_parity_matrix(
     statuses = {item["status"] for item in results.values()}
     overall = (
         "parity" if statuses == {"parity"} else
-        "diverged" if "diverged" in statuses else
         "execution_error" if "execution_error" in statuses else
+        "diverged" if "diverged" in statuses else
         "not_proven"
     )
     return {

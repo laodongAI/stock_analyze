@@ -60,3 +60,15 @@ def test_matrix_reports_divergence_and_runner_errors_without_false_acceptance():
     assert matrix["domains"]["sell"]["status"] == "diverged"
     assert matrix["domains"]["risk"]["status"] == "execution_error"
     assert matrix["accepted"] is False
+
+
+def test_domain_input_fingerprint_normalizes_non_finite_market_values():
+    import math
+
+    result = compare_strategy_domain(
+        "selection", inputs={"warmup_indicator": float("nan")},
+        v1_runner=lambda value: {"value": math.isnan(value["warmup_indicator"])},
+        v2_runner=lambda value: {"value": math.isnan(value["warmup_indicator"])},
+    )
+    assert result["status"] == "parity"
+    assert result["input_sha256"]
