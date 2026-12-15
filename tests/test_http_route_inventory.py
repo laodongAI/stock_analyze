@@ -52,3 +52,22 @@ def test_http_route_inventory_matches_source_decorators():
         assert not declared.intersection(listed), f"duplicate HTTP route in {router['file']}"
         declared.update(listed)
     assert len(declared) == inventory["total_routes"] == 322
+
+
+def test_legacy_router_imports_are_identity_aliases_of_canonical_modules():
+    """Legacy import paths must expose the exact canonical router implementation."""
+    import importlib
+
+    router_names = (
+        "backtest", "client", "em", "favorites_backtest", "manual_paper",
+        "ops", "paper_methods", "paper_reports", "paper_watchlist", "quotes",
+        "strategy_sets", "strength_scan", "trade",
+    )
+    for name in router_names:
+        legacy = importlib.import_module(f"server.routers.{name}")
+        canonical = importlib.import_module(f"api.v1.routers.{name}")
+        assert legacy is canonical, f"legacy router alias diverged: {name}"
+
+    legacy_v2 = importlib.import_module("strategy_v2.api.router")
+    canonical_v2 = importlib.import_module("api.v1.routers.strategy_v2")
+    assert legacy_v2 is canonical_v2

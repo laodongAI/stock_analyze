@@ -738,3 +738,24 @@ retains connection lifecycle. This preserves in-memory connection injection
 for tests and production's shared V1 connection semantics. The existing
 path-owning `SQLiteUnitOfWork` remains available for use cases that should
 open and close a dedicated connection.
+
+
+## P2-4 follow-up: failed-commit rollback guarantee
+
+A final Unit-of-Work failure-path review found that the SQLite Unit of Work exit
+path rolled back when the body raised, but did not explicitly roll back when
+connection.commit() itself raised. Deferred foreign-key constraints can fail
+at commit time while the SQLite transaction remains active. The owned
+connection would then be closed with an uncommitted transaction rather than
+following the explicit rollback contract.
+
+The exit path now catches commit failures, rolls back if the transaction is
+still active, re-raises the original failure, and closes the owned connection.
+Regression tests exercise both the path-owning and borrowed-connection UoW
+using deferred foreign-key violations. The borrowed implementation already
+had commit-failure rollback; its new test locks that behavior in.
+
+This is a targeted transaction-integrity correction. It does not widen any
+transaction scope, alter repository write boundaries, or combine the V1 and V2
+database files. The new tests are committed but still require an actual test
+runner before this change can be accepted.
