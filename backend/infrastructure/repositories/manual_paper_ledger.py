@@ -369,14 +369,21 @@ class ManualPaperLedgerRepository:
         ).fetchone()
         return row[0] if row else None
 
-    def list_pending_manual_stop_events(self, limit: int = 200) -> list[dict]:
+    def list_pending_manual_stop_events(
+        self, limit: int = 200, account_id: str | None = None,
+    ) -> list[dict]:
         self.ensure_schema()
-        rows = self._connection_factory().execute(
-            """SELECT event_id,stop_id,event_type,occurred_at,payload_json,created_at
-               FROM fusion_manual_stop_event WHERE acknowledged_at IS NULL
-               ORDER BY created_at,event_id LIMIT ?""",
-            (max(1, min(int(limit), 1000)),),
-        ).fetchall()
+        sql = """SELECT e.event_id,e.stop_id,e.event_type,e.occurred_at,e.payload_json,e.created_at
+                 FROM fusion_manual_stop_event e
+                 JOIN fusion_manual_stop s ON s.stop_id=e.stop_id
+                 WHERE e.acknowledged_at IS NULL"""
+        args: list[Any] = []
+        if account_id:
+            sql += " AND s.account_id=?"
+            args.append(account_id)
+        sql += " ORDER BY e.created_at,e.event_id LIMIT ?"
+        args.append(max(1, min(int(limit), 1000)))
+        rows = self._connection_factory().execute(sql, args).fetchall()
         import json
         return [{
             "event_id": row[0], "stop_id": row[1], "event_type": row[2],
