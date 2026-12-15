@@ -1446,6 +1446,47 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
     new_position_id = position_id or uuid.uuid4().hex
     try:
         conn.execute("BEGIN IMMEDIATE")
+        # Re-read the order after acquiring the write lock. Pre-transaction
+        # validation alone permits two workers to observe the same filled_quantity
+        # and overwrite each other's partial-fill totals.
+        locked_order = conn.execute(
+            """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
+                      signal_at,expires_at,requested_quantity,filled_quantity,status,
+                      position_id,side
+               FROM fusion_paper_order WHERE order_id=?""",
+            (order_id,),
+        ).fetchone()
+        if not locked_order:
+            raise ValueError("模拟委托不存在")
+        (strategy_id, version, code, regime, variant_key, signal_at, expires_at,
+         requested, filled_before, status_before, position_id, side) = locked_order
+        if side != "BUY":
+            raise ValueError("该委托不是买入委托，请使用卖出成交入口")
+        if status_before != "pending":
+            raise ValueError("委托已完成或已取消")
+        signal_ts = datetime.fromisoformat(signal_at)
+        expiry_ts = datetime.fromisoformat(expires_at)
+        if signal_ts.tzinfo is None:
+            signal_ts = signal_ts.replace(tzinfo=timezone.utc)
+        if expiry_ts.tzinfo is None:
+            expiry_ts = expiry_ts.replace(tzinfo=timezone.utc)
+        if bar_ts <= signal_ts:
+            raise ValueError("成交bar必须严格晚于信号bar，禁止同bar前视成交")
+        if bar_ts > expiry_ts:
+            raise ValueError("委托已超过有效期")
+        remaining = int(requested) - int(filled_before)
+        if quantity > remaining:
+            raise ValueError("成交数量超过委托剩余数量")
+        last_fill = conn.execute(
+            "SELECT MAX(bar_at) FROM fusion_paper_fill WHERE order_id=?", (order_id,)
+        ).fetchone()[0]
+        if last_fill:
+            last_ts = datetime.fromisoformat(last_fill)
+            if last_ts.tzinfo is None:
+                last_ts = last_ts.replace(tzinfo=timezone.utc)
+            if bar_ts <= last_ts:
+                raise ValueError("成交bar必须晚于该委托上一笔成交bar")
+        new_position_id = position_id or uuid.uuid4().hex
         account_id = f"{strategy_id}@{int(version)}"
         account = conn.execute(
             "SELECT initial_cash,status FROM fusion_paper_account WHERE strategy_id=? AND strategy_version=?",
