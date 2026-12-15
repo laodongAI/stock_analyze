@@ -100,3 +100,43 @@ def test_combo_binding_loader_resolves_real_immutable_version_records():
         strategy_version=3,
     )
     assert audit_combo_bindings(loaded)["status"] == "parity"
+
+
+
+def test_combo_execution_parity_requires_same_approved_suite_and_market_snapshots(monkeypatch):
+    import backend.strategy_v2.application.combo_parity as module
+
+    binding = _binding_case()
+    component_names = ("selection", "buy", "sell", "risk", "execution")
+    components = {
+        name: {
+            "suite_snapshot_id": "suite-snapshot-1",
+            "snapshot_id": "market-snapshot-1",
+        }
+        for name in component_names
+    }
+    for name in component_names:
+        monkeypatch.setitem(
+            module.COMPONENT_RUNNERS, name,
+            lambda _case, name=name: {
+                "domain": name, "status": "parity", "input_sha256": f"hash-{name}",
+            },
+        )
+    result = module.run_combo_execution_parity({
+        "binding": binding,
+        "market_snapshot_id": "market-snapshot-1",
+        "components": components,
+    })
+    assert result["status"] == "parity"
+    assert result["accepted"] is True
+    assert result["suite_snapshot_id"] == "suite-snapshot-1"
+    assert result["market_snapshot_id"] == "market-snapshot-1"
+    assert result["summary"]["parity"] == 5
+
+    components["sell"]["suite_snapshot_id"] = "another-suite"
+    with pytest.raises(ValueError, match="approved suite snapshot_id"):
+        module.run_combo_execution_parity({
+            "binding": binding,
+            "market_snapshot_id": "market-snapshot-1",
+            "components": components,
+        })
