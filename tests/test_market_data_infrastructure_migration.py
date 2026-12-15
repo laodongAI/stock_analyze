@@ -338,3 +338,36 @@ def test_legacy_data_fetch_minute_reuses_application_service(monkeypatch):
         ("stock", "600001", "15", 300),
     ]
     assert data._get_stock_market_data_service() is first
+
+
+def test_market_data_compatibility_module_contains_no_service_or_adapter_assembly():
+    import ast
+
+    source_path = PROJECT_ROOT / "backend" / "stock_analysis" / "data.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    forbidden_imports = {
+        "application.services.market_data_sync",
+        "application.services.daily_market_data",
+        "application.services.stock_market_data",
+        "application.services.stock_daily_sync",
+        "application.services.stock_kline_history",
+        "infrastructure.persistence.repositories.v1_minute_bar_port_adapter",
+        "infrastructure.persistence.repositories.v1_daily_bar_port_adapter",
+        "infrastructure.persistence.repositories.v1_stock_bar_port_adapter",
+        "infrastructure.market_data.cache.csv_daily_history",
+        "infrastructure.market_data.providers.akshare_daily",
+    }
+    imports = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert not (imports & forbidden_imports)
+
+
+def test_market_data_service_registry_is_composed_outside_legacy_data_module():
+    from application.services.market_data_service_registry import MarketDataServiceRegistry
+    from app import dependencies
+
+    assert callable(dependencies.create_market_data_services)
+    assert MarketDataServiceRegistry.__dataclass_params__.slots is True
