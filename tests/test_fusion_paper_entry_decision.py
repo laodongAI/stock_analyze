@@ -98,3 +98,16 @@ def test_risk_rejection_is_returned_without_rewriting_risk_result():
 
     assert result["actionable"] is True
     assert result["risk"] is rejected
+
+def test_missing_signal_bar_is_rejected_before_risk_evaluation():
+    service, calls = _service({
+        "action": "BUY",
+        "runtime": {"fusion_available": True},
+    })
+
+    result = service.evaluate(**_arguments())
+
+    assert result["actionable"] is False
+    assert result["missing_signal_bar"] is True
+    assert result["risk"] is None
+    assert calls["risk"] == []
