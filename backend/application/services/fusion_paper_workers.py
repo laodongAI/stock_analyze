@@ -310,7 +310,6 @@ class FusionPaperWorkerService:
         """用信号之后的首根已完成可执行分钟Bar撮合；状态或口径不明时只记no_fill。"""
         bonds = self._gateway.bonds
         fusion_live = self._gateway.fusion_live
-        store = self._gateway.store
         log = self._gateway.logger
         BOND_COST = self._gateway.BOND_COST
         calculate_bar_fill = self._gateway.calculate_bar_fill
@@ -448,7 +447,6 @@ class FusionPaperWorkerService:
         """根据已完成分钟Bar监控止损、止盈、策略退出和尾盘强制退出信号。"""
         bonds = self._gateway.bonds
         fusion_live = self._gateway.fusion_live
-        store = self._gateway.store
         log = self._gateway.logger
         evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
         fetch_stock_kline = self._gateway.fetch_stock_kline
