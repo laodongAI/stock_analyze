@@ -8,7 +8,6 @@
   GET  /api/selfopt/report /api/macro/state
   POST /api/macro/select
 """
-import threading
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -480,8 +479,6 @@ def alerts_history(code: str = "", limit: int = Query(default=100, le=500)):
 # （quad_tail）会在落地后立刻校新末根与现价，用户不会看到明显旧数据。
 QUAD_SWR_STALE_SEC = 120.0
 # SWR 后台重建的单飞集合（同 key 只允许一个重建线程，防连点堆积）
-_bg_refreshing: set[str] = set()
-_bg_refresh_lock = threading.Lock()
 
 
 def _build_quad(code: str, period: str) -> dict:
