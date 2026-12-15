@@ -15,13 +15,15 @@ class FusionPortfolioBacktestService:
         self, *, catalog: Any, fetch_bond_bars: Callable,
         fetch_stock_bars: Callable, fetch_index_bars: Callable,
         bond_stock_mapping: Callable, build_signals: Callable,
-        run_portfolio: Callable, run_ablation: Callable, run_market_regime: Callable,\n        run_regime_matrix: Callable, minute_params: Any, bond_cost: Any, logger: Any,
+        run_portfolio: Callable, run_ablation: Callable, run_market_regime: Callable,
+        run_regime_matrix: Callable, minute_params: Any, bond_cost: Any, logger: Any,
     ):
         self.catalog = catalog
         self.fetch_bond_bars, self.fetch_stock_bars = fetch_bond_bars, fetch_stock_bars
         self.fetch_index_bars, self.bond_stock_mapping = fetch_index_bars, bond_stock_mapping
         self.build_signals, self.run_portfolio = build_signals, run_portfolio
-        self.run_ablation, self.run_market_regime, self.run_regime_matrix = run_ablation, run_market_regime, run_regime_matrix\n        self.minute_params, self.bond_cost, self.logger = minute_params, bond_cost, logger
+        self.run_ablation, self.run_market_regime, self.run_regime_matrix = run_ablation, run_market_regime, run_regime_matrix
+        self.minute_params, self.bond_cost, self.logger = minute_params, bond_cost, logger
 
     def _definition(self, body: Mapping[str, Any]) -> tuple[str, dict]:
         strategy_id = str(body.get("strategy_id", "")).strip()
