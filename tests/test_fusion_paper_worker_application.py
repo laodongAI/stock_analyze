@@ -29,4 +29,4 @@ def test_worker_gateway_uses_composition_root_ledger_repository():
     gateway = LegacyFusionPaperWorkerGateway(ledger_repository=injected_repository)
 
     assert gateway.fusion_live is injected_repository
-\n
+
