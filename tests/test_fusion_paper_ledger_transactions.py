@@ -424,3 +424,32 @@ def test_degradation_alert_batch_is_atomic_and_idempotent(monkeypatch):
     assert conn.execute(
         "SELECT COUNT(*) FROM fusion_paper_degradation_alert WHERE strategy_id='strategy-alert'"
     ).fetchone()[0] == 1
+
+def test_repository_instance_uses_injected_v1_connection_without_touching_default_store(monkeypatch):
+    default_connection = sqlite3.connect(":memory:", check_same_thread=False)
+    injected_connection = sqlite3.connect(":memory:", check_same_thread=False)
+    default_connection.row_factory = sqlite3.Row
+    injected_connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(store, "connect", lambda: default_connection)
+
+    repo = FusionPaperLedgerRepository(
+        connection_factory=lambda: injected_connection
+    )
+    repo.ensure_schema()
+    injected_connection.execute(
+        """INSERT INTO fusion_manual_account
+           (account_id,account_name,initial_cash,available_cash,frozen_cash,
+            realized_pnl,status,created_at,updated_at)
+           VALUES ('injected-only','injected-only',1000,1000,0,0,'active','now','now')"""
+    )
+    injected_connection.commit()
+
+    assert injected_connection.execute(
+        "SELECT account_id FROM fusion_manual_account"
+    ).fetchone()[0] == "injected-only"
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        default_connection.execute("SELECT account_id FROM fusion_manual_account").fetchone()
+
+    default_connection.close()
+    injected_connection.close()
+
