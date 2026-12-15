@@ -65,3 +65,38 @@ print(json.dumps({
     assert Path(payload["stock_store"]).resolve() == BACKEND_ROOT / "stock_analysis" / "store.py"
     assert [Path(item).resolve() for item in payload["server_path"]] == [BACKEND_ROOT / "server"]
     assert [Path(item).resolve() for item in payload["stock_path"]] == [BACKEND_ROOT / "stock_analysis"]
+
+
+
+def test_root_level_compatibility_packages_are_removed():
+    from pathlib import Path
+
+    project_root = Path(__file__).resolve().parents[1]
+    backend_root = project_root / "backend"
+    assert not (project_root / "server").exists()
+    assert not (project_root / "stock_analysis").exists()
+
+    import importlib.util
+
+    for package in ("server", "stock_analysis"):
+        spec = importlib.util.find_spec(package)
+        assert spec is not None and spec.origin
+        assert Path(spec.origin).resolve() == (
+            backend_root / package / "__init__.py"
+        ).resolve()
+
+
+def test_fastapi_entrypoint_uses_canonical_worker_supervisor():
+    import ast
+    from pathlib import Path
+
+    project_root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((project_root / "main_fastapi.py").read_text(encoding="utf-8"))
+    imports = {
+        (node.module, alias.name)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert ("app.worker_supervisor", "main") in imports
+    assert ("server.state", "main") not in imports
