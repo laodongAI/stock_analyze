@@ -192,7 +192,10 @@ class StrategyRuntime:
             for key in (
                 list(versions[kind]["dependencies"].get("feature_dependencies", []))
                 + list(versions[kind]["dependencies"].get("contract_dependencies", {}).get("required_features", []))
-                + list(native_contracts.get(kind, {}).get("required_features", []))
+                + (
+                    list(native_contracts.get(kind, {}).get("required_features", []))
+                    if kind in {"buy", "sell"} else []
+                )
             )
         }
         invalid_features = sorted(key for key in required_features if feature_validity.get(key) is not True)
