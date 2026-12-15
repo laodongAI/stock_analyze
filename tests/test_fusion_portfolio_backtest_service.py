@@ -35,7 +35,7 @@ def _service(captured=None, *, missing=None):
         },
     }
     catalog = SimpleNamespace(get=lambda strategy_id, version=None:
-                              definition if strategy_id == "fusion-001" and version in (None, 3) else None)
+                              definition if strategy_id in ("fusion-001", "bond_oversold_v1") and version in (None, 3) else None)
 
     def build_signals(frame, config, stock_bars=None):
         n = len(frame)
@@ -75,6 +75,15 @@ def _service(captured=None, *, missing=None):
         run_market_regime=lambda *args, **kwargs: {"regimes": []},
         run_regime_matrix=lambda *args, **kwargs: {"matrix": []},
         run_walk_forward=lambda *args, **kwargs: {"windows": []},
+        fetch_spot=lambda: "spot",
+        rank_candidates=lambda spot, limit: {
+            "candidates": [
+                {"code": "123001", "name": "A", "score_parts": {"rebound": 8, "kdj_15m": 10}},
+                {"code": "123002", "name": "B", "score_parts": {"rebound": 5, "kdj_15m": 6}},
+            ],
+            "as_of": "2026-11-16", "rule_version": "r1",
+        },
+        presets=[{"strategy_id": "bond_oversold_v1", "name": "超跌反弹"}],
         minute_params=SimpleNamespace(stop_loss=0.02, take_profit=0.0),
         bond_cost=_Cost(),
         logger=logging.getLogger("fusion-portfolio-test"),
@@ -154,3 +163,17 @@ def test_fusion_walk_forward_binds_frozen_version_and_window_parameters():
     assert result["strategy_id"] == "fusion-001"
     assert result["strategy_version"] == 3
     assert result["codes"] == ["123001", "123002"]
+
+
+def test_fusion_research_compare_ranks_strategy_specific_top10_and_keeps_caveat():
+    service = _service()
+    service.portfolio = lambda body: {
+        "metrics": {"total_return": 0.12, "max_drawdown": -0.03, "trades": 25},
+        "data_ranges": {}, "skipped": [], "trades": [], "equity": {},
+    }
+    result = service.research_compare({"cash": 100000})
+    assert result["candidate_count"] == 2
+    assert result["runs"][0]["strategy_id"] == "bond_oversold_v1"
+    assert result["runs"][0]["rank_eligible"] is True
+    assert result["runs"][0]["selected_codes"] == ["123001", "123002"]
+    assert "幸存者偏差" in result["caveat"]
