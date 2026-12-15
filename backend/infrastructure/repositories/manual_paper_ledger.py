@@ -569,6 +569,9 @@ class ManualPaperLedgerRepository:
             slippage = float(plan["slippage"])
             if not all(math.isfinite(value) for value in (price, fee, slippage)):
                 raise ValueError("Application fill plan contains non-finite price or cost")
+            for key in ("average_cost", "entry_fee", "realized_pnl", "cash_proceeds"):
+                if key in plan and not math.isfinite(float(plan[key])):
+                    raise ValueError(f"Application fill plan contains non-finite {key}")
             if qty < 10 or qty % 10:
                 raise ValueError("Application fill plan quantity must be a positive 10-lot multiple")
             max_quantity = max(
