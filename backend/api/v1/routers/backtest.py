@@ -816,103 +816,30 @@ def strategy_fusion_ablation(body: dict = Body(default={})):
 @bp.post("/api/strategy/fusion/market-regimes")
 def strategy_fusion_market_regimes(body: dict = Body(default={})):
     """按前一已完成交易日的大盘状态比较融合策略表现。"""
+    from application.services.fusion_portfolio_backtest import FusionPortfolioBacktestError
     if not isinstance(body, dict):
         return err("请求体必须是对象")
-    strategy_id = str(body.get("strategy_id", "")).strip()
     try:
-        version = body.get("version")
-        definition = get_v1_fusion_strategy_catalog_service().get(
-            strategy_id, int(version) if version is not None else None)
-        if not definition:
-            return err("未找到指定融合策略版本")
-        codes, message = _parse_codes(body.get("codes", []), max_n=10)
-        if message:
-            return err(message)
-        if len(codes) < 2:
-            return err("市场状态分析至少选择2只可转债")
-        index_code = str(body.get("index_code", "000001")).strip()
-        if index_code not in ("000001", "399006"):
-            return err("指数代码仅支持000001上证指数或399006创业板指")
-        index_bars = fetch_index_kline(index_code, "daily")
-        if index_bars is None or len(index_bars) < 30:
-            return err(f"指数{index_code}日线数据不足30个交易日")
-        dfs, stock_dfs, skipped = _load_fusion_experiment_data(codes)
-        if len(dfs) < 2:
-            return err(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
-        execution = definition["execution"]
-        result = strategy_fusion.run_fusion_market_regime_analysis(
-            dfs, stock_dfs, list(dfs), definition["config"], index_bars,
-            cash=float(body.get("cash", execution["cash"])),
-            stop_loss=float(execution["stop_loss"]),
-            take_profit=float(execution["take_profit"]),
-            max_hold_bars=int(execution["max_hold_bars"]),
-            intraday_only=bool(execution.get("intraday_only", True)),
-            max_positions=int(body.get("max_positions", 5)),
-            max_position_pct=float(body.get("max_position_pct", 0.2)),
-            max_total_exposure=float(body.get("max_total_exposure", 0.95)),
-        )
-        result.update({
-            "strategy_id": strategy_id, "strategy_version": definition["version"],
-            "strategy_name": definition["name"], "index_code": index_code,
-            "skipped": skipped,
-        })
-        return result
-    except (TypeError, ValueError) as exc:
+        return get_fusion_portfolio_backtest_service().market_regimes(body)
+    except (TypeError, ValueError, FusionPortfolioBacktestError) as exc:
         return err(f"市场状态分析参数不合法：{exc}")
     except Exception:
-        log.exception("融合策略市场状态分析失败 strategy_id=%s", strategy_id)
+        log.exception("融合策略市场状态分析失败 strategy_id=%s", body.get("strategy_id"))
         return err("市场状态分析失败，详情见服务端日志", 500)
-
 
 @bp.post("/api/strategy/fusion/regime-matrix")
 def strategy_fusion_regime_matrix(body: dict = Body(default={})):
     """执行市场状态×规律组合×风险画像×成本倍数的滚动样本外矩阵。"""
+    from application.services.fusion_portfolio_backtest import FusionPortfolioBacktestError
     if not isinstance(body, dict):
         return err("请求体必须是对象")
-    strategy_id = str(body.get("strategy_id", "")).strip()
     try:
-        version = body.get("version")
-        definition = get_v1_fusion_strategy_catalog_service().get(
-            strategy_id, int(version) if version is not None else None)
-        if not definition:
-            return err("未找到指定融合策略版本")
-        codes, message = _parse_codes(body.get("codes", []), max_n=10)
-        if message:
-            return err(message)
-        if len(codes) < 2:
-            return err("矩阵实验至少选择2只可转债")
-        index_code = str(body.get("index_code", "000001")).strip()
-        if index_code not in ("000001", "399006"):
-            return err("指数代码仅支持000001上证指数或399006创业板指")
-        index_bars = fetch_index_kline(index_code, "daily")
-        if index_bars is None or len(index_bars) < 60:
-            return err(f"指数{index_code}日线数据不足60个交易日")
-        dfs, stock_dfs, skipped = _load_fusion_experiment_data(codes)
-        if len(dfs) < 2:
-            return err(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
-        execution = definition["execution"]
-        result = strategy_fusion.run_fusion_regime_combination_matrix(
-            dfs, stock_dfs, list(dfs), definition["config"], index_bars,
-            cash=float(body.get("cash", execution["cash"])),
-            max_variants=int(body.get("max_variants", 6)),
-            n_splits=int(body.get("n_splits", 3)),
-            initial_history_ratio=float(body.get("initial_history_ratio", 0.5)),
-            max_positions=int(body.get("max_positions", 5)),
-            max_position_pct=float(body.get("max_position_pct", 0.2)),
-            max_total_exposure=float(body.get("max_total_exposure", 0.95)),
-        )
-        result.update({
-            "strategy_id": strategy_id, "strategy_version": definition["version"],
-            "strategy_name": definition["name"], "index_code": index_code,
-            "skipped": skipped,
-        })
-        return result
-    except (TypeError, ValueError) as exc:
+        return get_fusion_portfolio_backtest_service().regime_matrix(body)
+    except (TypeError, ValueError, FusionPortfolioBacktestError) as exc:
         return err(f"市场状态融合矩阵参数不合法：{exc}")
     except Exception:
-        log.exception("市场状态融合矩阵执行失败 strategy_id=%s", strategy_id)
+        log.exception("市场状态融合矩阵执行失败 strategy_id=%s", body.get("strategy_id"))
         return err("市场状态融合矩阵执行失败，详情见服务端日志", 500)
-
 
 @bp.post("/api/strategy/fusion/cost-stress")
 def strategy_fusion_cost_stress(body: dict = Body(default={})):
