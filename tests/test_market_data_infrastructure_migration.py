@@ -455,3 +455,27 @@ def test_bond_compatibility_module_does_not_import_akshare_directly():
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module)
     assert "akshare" not in imported
+
+
+
+def test_strategy_set_rules_are_owned_by_strategy_domain():
+    import ast
+
+    from stock_analysis import strategy_set_rules as compatibility
+    from domains.strategy import legacy_strategy_set_rules as canonical
+
+    assert compatibility is canonical
+    assert compatibility.RuleParams is canonical.RuleParams
+    source = (
+        PROJECT_ROOT / "backend" / "domains" / "strategy"
+        / "legacy_strategy_set_rules.py"
+    )
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    imported_roots = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported_roots.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported_roots.add(node.module.split(".")[0])
+    assert "stock_analysis" not in imported_roots
+    assert "infrastructure" not in imported_roots
