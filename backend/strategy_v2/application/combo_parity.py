@@ -162,6 +162,11 @@ def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
         )
         if parity.get("status") == "proven" and not proven:
             raise ValueError(f"{kind} claims proven parity without a complete approved execution gate")
+        if parity.get("status") != "proven" and (
+            metadata.get("native_evaluator_ready") is True
+            or (isinstance(gate, Mapping) and gate.get("status") == "approved")
+        ):
+            raise ValueError(f"{kind} has an execution approval without proven parity")
         checks.append({
             "kind": kind, **expected,
             "source_strategy_id": preset.strategy_id,
