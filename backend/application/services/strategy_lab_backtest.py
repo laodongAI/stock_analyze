@@ -95,6 +95,13 @@ class StrategyLabBacktestService:
             }
         return context
 
+    def history(self, limit: int = 20) -> dict[str, Any]:
+        try:
+            bounded_limit = max(1, min(int(limit), 200))
+        except (TypeError, ValueError) as exc:
+            raise StrategyLabRequestError("历史记录数量必须是有效整数") from exc
+        return {"runs": self._registry.list_opt_runs(bounded_limit)}
+
     def optimize(self, body: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(body, Mapping):
             raise StrategyLabRequestError("请求体必须是对象")
