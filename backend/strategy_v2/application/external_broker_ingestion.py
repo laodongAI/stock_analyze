@@ -6,6 +6,8 @@ from typing import Any, Mapping
 from backend.strategy_v2.application.errors import (
     BacktestRunError, AccountError, ExternalBrokerEvidenceError,
 )
+from backend.strategy_v2.application.eastmoney_deal_adapter import EastMoneyDealMappingError
+)
 
 
 class ExternalBrokerIngestionError(ValueError):
@@ -98,10 +100,13 @@ class ExternalBrokerEvidenceIngestionService:
             rows, account_id=account_id, timezone_name=timezone_name,
             order_mapping=self._mapping_by_order(mappings),
         )
-        persisted = self.evidence.persist_candidates(
-            source="eastmoney", external_account_id=account_id,
-            candidates=normalized["candidates"],
-        )
+        try:
+            persisted = self.evidence.persist_candidates(
+                source="eastmoney", external_account_id=account_id,
+                candidates=normalized["candidates"],
+            )
+        except (EastMoneyDealMappingError, ExternalBrokerEvidenceError) as exc:
+            raise ExternalBrokerIngestionError(str(exc), 422) from exc
         return {
             "ok": True,
             "normalization": {
@@ -124,10 +129,13 @@ class ExternalBrokerEvidenceIngestionService:
             loaded["rows"], account_id=account_id, timezone_name=timezone_name,
             order_mapping=self._mapping_by_order(mappings),
         )
-        persisted = self.evidence.persist_candidates(
-            source="eastmoney", external_account_id=account_id,
-            candidates=normalized["candidates"],
-        )
+        try:
+            persisted = self.evidence.persist_candidates(
+                source="eastmoney", external_account_id=account_id,
+                candidates=normalized["candidates"],
+            )
+        except (EastMoneyDealMappingError, ExternalBrokerEvidenceError) as exc:
+            raise ExternalBrokerIngestionError(str(exc), 422) from exc
         return {
             "ok": True, "source": loaded["source"], "database": loaded["database"],
             "ocr_rows": loaded["row_count"],
