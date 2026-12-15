@@ -5,8 +5,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 import math
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
+from backend.strategy_v2.application.native_decision_pipeline import evaluate_native_strategy_decision
+from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
 from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
 from backend.strategy_v2.domain.expressions import EvaluationContext, ExpressionEvaluator, TruthValue
 from backend.strategy_v2.domain.type_checker import ExpressionTypeChecker
@@ -36,6 +38,8 @@ class DecisionContext:
     available_cash: float = 0.0
     risk_state: Mapping[str, Any] = field(default_factory=dict)
     execution_mode: str = "paper"
+    candidate_universe: Sequence[Mapping[str, Any]] = ()
+    candidate_universe_snapshot_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +124,7 @@ class StrategyRuntime:
         if set(bindings) != {"selection", "buy", "sell", "risk"}:
             return result(SignalType.BLOCKED, "SUITE_BINDINGS_INCOMPLETE", "套装快照未绑定完整四类策略")
         versions: dict[str, Mapping[str, Any]] = {}
+        native_contracts: dict[str, Mapping[str, Any]] = {}
         for kind, binding in bindings.items():
             try:
                 version = self.strategy_repository.get_version(binding["asset_id"], binding["version"])
@@ -132,21 +137,51 @@ class StrategyRuntime:
                 return result(SignalType.BLOCKED, "STRATEGY_VALIDATION_FAILED", f"{kind} 策略静态校验失败", bindings,
                               {"issues": [issue.code for issue in validation.issues]})
             versions[kind] = version
-            if version["metadata"].get("migration_status") == "blocked_until_native_evaluator":
-                contract = version["metadata"].get("native_contract", {})
+            version_metadata = version.get("metadata", {})
+            contract = version_metadata.get("native_contract") if isinstance(version_metadata, Mapping) else None
+            if contract is not None:
+                try:
+                    validate_native_contract(kind, contract)
+                except (TypeError, ValueError) as exc:
+                    return result(
+                        SignalType.BLOCKED, "NATIVE_CONTRACT_INVALID",
+                        f"{kind} 原生策略契约校验失败: {exc}", bindings,
+                    )
                 parity = contract.get("parity", {}) if isinstance(contract, Mapping) else {}
-                return result(
-                    SignalType.BLOCKED,
-                    "NATIVE_CONTRACT_EXECUTOR_UNAVAILABLE",
-                    f"{kind} 策略已迁入原生契约，但专用执行器/逐笔等价验证尚未完成",
-                    bindings,
-                    {
-                        "strategy_type": kind,
-                        "contract_type": contract.get("contract_type") if isinstance(contract, Mapping) else None,
-                        "parity": dict(parity) if isinstance(parity, Mapping) else {},
-                        "migration_status": version["metadata"].get("migration_status"),
-                    },
+                gate = contract.get("execution_gate", {}) if isinstance(contract, Mapping) else {}
+                ready = (
+                    version_metadata.get("native_evaluator_ready") is True
+                    and isinstance(parity, Mapping) and parity.get("status") == "parity"
+                    and isinstance(gate, Mapping) and gate.get("status") == "approved"
                 )
+                if not ready:
+                    return result(
+                        SignalType.BLOCKED,
+                        "NATIVE_CONTRACT_PARITY_NOT_PROVEN",
+                        f"{kind} 原生执行器尚未通过该精确版本的同输入 parity 和执行门禁",
+                        bindings,
+                        {
+                            "strategy_type": kind,
+                            "contract_type": contract.get("contract_type"),
+                            "parity": dict(parity) if isinstance(parity, Mapping) else {},
+                            "execution_gate": dict(gate) if isinstance(gate, Mapping) else {},
+                            "native_evaluator_ready": version_metadata.get("native_evaluator_ready") is True,
+                        },
+                    )
+                native_contracts[kind] = contract
+            elif version_metadata.get("migration_status") == "blocked_until_native_evaluator":
+                return result(
+                    SignalType.BLOCKED, "NATIVE_CONTRACT_EXECUTOR_UNAVAILABLE",
+                    f"{kind} 策略迁移状态要求原生执行器，但版本缺少 native_contract",
+                    bindings,
+                )
+
+        if native_contracts and set(native_contracts) != {"selection", "buy", "sell", "risk"}:
+            return result(
+                SignalType.BLOCKED, "MIXED_NATIVE_AND_EXPRESSION_SUITE",
+                "四类策略必须统一使用已验收的原生契约执行器，禁止混合执行",
+                bindings,
+            )
 
         feature_validity = metadata.get("feature_validity", {})
         if not isinstance(feature_validity, Mapping):
@@ -157,12 +192,71 @@ class StrategyRuntime:
             for key in (
                 list(versions[kind]["dependencies"].get("feature_dependencies", []))
                 + list(versions[kind]["dependencies"].get("contract_dependencies", {}).get("required_features", []))
+                + list(native_contracts.get(kind, {}).get("required_features", []))
             )
         }
         invalid_features = sorted(key for key in required_features if feature_validity.get(key) is not True)
         if invalid_features:
             return result(SignalType.BLOCKED, "FEATURE_VALIDITY_BLOCKED",
                           "策略依赖特征未通过质量校验: " + ", ".join(invalid_features), bindings)
+        if native_contracts:
+            if not context.candidate_universe or context.candidate_universe_snapshot_id != context.snapshot_id:
+                return result(
+                    SignalType.BLOCKED, "CANDIDATE_UNIVERSE_SNAPSHOT_MISMATCH",
+                    "原生组合执行必须提供与套装快照同一 snapshot_id 的完整候选池",
+                    bindings,
+                )
+            native_state = dict(context.risk_state)
+            native_state["has_position"] = context.position_quantity > 0
+            native_state.setdefault("available_cash", context.available_cash)
+            native_state.setdefault("filled_stage", int(context.risk_state.get("filled_stage", 0)))
+            try:
+                native_decision = evaluate_native_strategy_decision(
+                    native_contracts, context.candidate_universe,
+                    symbol=context.symbol, snapshot_id=context.snapshot_id,
+                    features=context.features, state=native_state,
+                    risk_state=native_state,
+                )
+            except Exception as exc:
+                return result(
+                    SignalType.BLOCKED, "NATIVE_DECISION_ERROR",
+                    f"原生四策略执行异常，已阻断: {type(exc).__name__}: {exc}",
+                    bindings, {"error": str(exc)},
+                )
+            action = str(native_decision.get("action") or "BLOCKED")
+            signal_map = {
+                "BUY": SignalType.BUY, "EXIT": SignalType.SELL,
+                "REDUCE": SignalType.REDUCE, "HOLD": SignalType.HOLD,
+                "BLOCKED": SignalType.BLOCKED,
+            }
+            signal = signal_map.get(action, SignalType.BLOCKED)
+            if signal is SignalType.BUY and context.available_cash <= 0:
+                return result(
+                    SignalType.BLOCKED, "INSUFFICIENT_CASH",
+                    "原生买入信号通过，但可用资金不足", bindings,
+                    {"native_decision": native_decision},
+                )
+            if signal in {SignalType.SELL, SignalType.REDUCE} and context.position_quantity <= 0:
+                return result(
+                    SignalType.BLOCKED, "EXIT_WITHOUT_POSITION",
+                    "原生卖出执行器返回退出信号，但账户没有可退出持仓",
+                    bindings, {"native_decision": native_decision},
+                )
+            return result(
+                signal, str(native_decision.get("reason_code") or "NATIVE_DECISION"),
+                "原生选债、买入、卖出和风控执行器完成同一冻结快照评估",
+                bindings,
+                {
+                    "suite_hash": snapshot["suite_hash"],
+                    "risk_report_hash": snapshot["risk_report_hash"],
+                    "approval_id": snapshot["approval_id"],
+                    "bar_timestamp": context.bar_timestamp.isoformat(),
+                    "as_of": context.as_of.isoformat(),
+                    "native_decision": native_decision,
+                    "candidate_universe_snapshot_id": context.candidate_universe_snapshot_id,
+                },
+            )
+
         evaluation_context = EvaluationContext(
             features=context.features, as_of=context.as_of.isoformat(), timeframe=context.timeframe,
         )
