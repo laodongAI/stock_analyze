@@ -116,3 +116,34 @@ def test_bond_daily_history_reuses_complete_local_page_without_network():
     assert len(rows) == 1
     assert has_more is False
     assert marked == []
+
+
+
+def test_bond_daily_history_preserves_empty_eastmoney_response_without_fallback():
+    repository = FakeDailyBars()
+    empty = pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
+    service, marked = _service(
+        repository,
+        eastmoney=lambda *args: empty,
+        sina=lambda *args: pytest.fail("empty primary response is not an exception"),
+        tencent=lambda *args: pytest.fail("empty primary response is not an exception"),
+    )
+    rows, has_more = service.fetch_page("127080")
+    assert rows.empty
+    assert has_more is False
+    assert repository.merged == []
+    assert marked == ["bond_daily_127080"]
+
+
+def test_bond_daily_history_honors_fetched_today_for_stale_local_snapshot():
+    repository = FakeDailyBars(_frame("2026-12-11"))
+    service, marked = _service(
+        repository,
+        eastmoney=lambda *args: pytest.fail("already fetched today"),
+        sina=lambda *args: pytest.fail("already fetched today"),
+        tencent=lambda *args: pytest.fail("already fetched today"),
+        fetched=True,
+    )
+    rows, _ = service.fetch_page("127080")
+    assert len(rows) == 1
+    assert marked == []
