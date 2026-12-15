@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `1332b86823f6e8e7e8f3f82ef93c84076339ece4`
+> Inspected commit: `97f0b1dd0f62226430daca21c74e3cdbc1999c14`
 > Status: P1 API/application relocation and P2 extraction are in progress. Root duplicate source trees have been retired to import shims; P2-1 runtime verification and P2-2 shared asset-history pagination are still open. Full pytest, frontend build, Windows startup and database-copy baselines remain unverified.
 
 ## 1. Executive findings
@@ -64,7 +64,7 @@ Remaining P2 inventory: capture real `sqlite_master`, PRAGMA metadata, schema fi
 - The current tree contains 173 Python test files under `tests/` (including the `strategy_v2` suite).
 - CI defines Ubuntu backend tests and frontend typecheck/build; Windows compatibility has a separate workflow now configured to run on every push to `main`, as well as manual and scheduled triggers.
 
-The latest inspected runs (`49461970622` CI and `49461970617` Windows compatibility, commit `d602d0665b5b9918c0ff555380ff7aedc74928f9`) did not execute any workflow steps. Ubuntu backend, Ubuntu frontend and Windows backend jobs all reported `runner_id=0`, empty `steps`, blank runner names and immediate failure. The Windows job was retried once (attempt 2) and failed identically before a step ran. This is a runner-allocation/startup failure, not evidence that tests passed or failed. The Windows compatibility workflow now also triggers on pushes to `main` so Windows is included in each migration checkpoint.
+The latest inspected runs (`49462706946` CI and `49462706981` Windows compatibility, commit `97f0b1dd0f62226430daca21c74e3cdbc1999c14`) did not execute any workflow steps. Ubuntu backend, Ubuntu frontend and Windows backend jobs all reported `runner_id=0`, empty `steps`, blank runner names and immediate failure. A Windows job retry on an earlier checkpoint also failed before a step ran. GitHub's public status page currently reports Actions operational, so a global outage is not confirmed; repository/account Actions permission, billing quota or runner provisioning configuration still needs owner-side inspection. This is a runner-allocation/startup failure, not evidence that tests passed or failed. The Windows compatibility workflow now triggers on pushes to `main`.
 
 No full pytest, frontend build, Windows startup, API smoke, DB migration or representative business-flow test has been executed by this inventory operation. Treat all of them as pending until there is a real runner/local execution log.
 
@@ -426,3 +426,14 @@ Run from PowerShell at the repository root:
 The script records the current commit and tool versions, performs an ASGI import/app-construction smoke check, runs the full pytest suite, installs the locked frontend dependencies, and runs the frontend production build. Each command gets a separate log and exit code under `artifacts/verification/windows-<timestamp>/`. It exits nonzero if any required command fails. Use `-SkipFrontendInstall` only when the matching lockfile dependencies are already installed.
 
 This script is not a replacement for GitHub Actions. No local Windows execution has been performed by this assistant; the first real run still needs to be executed on the Windows workstation and its logs reviewed.
+
+
+## 16. P3 bond history extraction (in progress)
+
+- Added `BondDailyHistoryService` to Application. It owns bounded initial/incremental daily synchronization, EastMoney → Sina → Tencent exception fallback, local cooldown checks, persistence and `has_more` calculation.
+- `fetch_bond_daily_page` remains as the legacy entrypoint but delegates to the Application service through `V1DailyBarRepositoryAdapter`.
+- The adapter accepts optional Store call-through functions so existing compatibility/test seams remain intact while the actual SQL remains in Infrastructure.
+- Added unit tests for primary-provider success, EastMoney → Sina fallback, Sina → Tencent fallback, empty-primary behavior, and same-day cooldown.
+- The shared `MarketKlineHistoryService` from P2-2 now handles cursor reads for stock/bond/index; the bond service handles only the initial/incremental sync use case. Provider-specific behavior remains injected.
+
+**Migration boundary:** the full legacy `fetch_bond_daily` path, bond profile/lifecycle/event sync, sector/industry enrichment, and all V1 strategy/selection/combination/execution/review semantics are not yet fully extracted or parity-accepted. The new tests have not executed because the CI jobs still fail before runner assignment.
