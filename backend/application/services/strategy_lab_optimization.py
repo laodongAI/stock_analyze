@@ -1,8 +1,8 @@
-"""Application orchestration for Strategy Lab expanding-window validation.
+"""Application orchestration for Strategy Lab optimization and walk-forward validation.
 
-The Application layer owns fold-by-fold parameter selection and reporting. Pure
-window construction/scoring primitives live in Domain; historical market simulation
-is supplied through an Infrastructure gateway until the backtest engine is migrated.
+Pure parameter-search/window/scoring primitives live in Domain. Historical market
+simulation is supplied through an Infrastructure gateway until the backtest engine
+and its strategy-specific signal builders are migrated.
 """
 from __future__ import annotations
 
