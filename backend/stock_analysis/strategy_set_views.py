@@ -7,7 +7,7 @@ from typing import Any
 
 import pandas as pd
 
-from . import store, strategy_set_presets as presets, strategy_set_rules as rules, strategy_set_store as rs_store
+from . import strategy_set_rules as rules
 
 # 15分钟节点（连续竞价时段内的Bar结束时刻）
 _NODES = [9 * 60 + 30 + 15 * k for k in range(1, 9)] + [13 * 60 + 15 * k for k in range(1, 9)]
@@ -18,36 +18,8 @@ def _hhmm(minute: int) -> str:
 
 
 def node_clock(now: datetime | None = None) -> dict[str, Any]:
-    """当前时刻相对15分钟节点的位置：处于哪个相位、距下一个节点还有多久。"""
-    current = store._exchange_local_datetime(now)
-    minute = current.hour * 60 + current.minute
-    trading = store.is_trading_time(current)
-    out: dict[str, Any] = {"now": current.strftime("%Y-%m-%d %H:%M:%S"), "market_open": trading}
-    if trading:
-        distance, node = min((abs(minute - n), n) for n in _NODES)
-        phase = "AT" if minute == node else "POST" if minute > node else "PRE"
-        out.update({"phase": phase if distance <= 5 else "off",
-                    "node": _hhmm(node), "minutes_to_node": node - minute, "in_window": distance <= 5})
-    else:
-        out.update({"phase": "closed", "node": None, "in_window": False})
-    # 下一个节点：当日剩余节点优先（午休时是 13:15），否则是下一个交易日的首个节点
-    upcoming: list[datetime] = []
-    if store.is_trading_day(current.date()):
-        upcoming = [current.replace(hour=n // 60, minute=n % 60, second=0, microsecond=0)
-                    for n in _NODES]
-        upcoming = [x for x in upcoming if x > current]
-    if not upcoming:
-        day = current.date() + timedelta(days=1)
-        while not store.is_trading_day(day):
-            day += timedelta(days=1)
-        first = _NODES[0]
-        upcoming = [current.replace(year=day.year, month=day.month, day=day.day,
-                                    hour=first // 60, minute=first % 60, second=0, microsecond=0)]
-    target = upcoming[0]
-    out.update({"next_node": target.strftime("%H:%M"), "next_node_at": target.isoformat(),
-                "seconds_to_next_node": max(0, int((target - current).total_seconds()))})
-    return out
-
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().node_clock(now)
 
 def _sum_metrics(items: list[dict[str, Any]]) -> dict[str, Any]:
     trades = sum(int(x.get("trades") or 0) for x in items)
@@ -59,60 +31,12 @@ def _sum_metrics(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 def overview(engine_status: dict[str, Any], market_gate: dict[str, Any],
              now: datetime | None = None) -> dict[str, Any]:
-    """监控总览：节点时钟、创业板门禁、每套策略集的版本与模拟/回测摘要。"""
-    rs_store.ensure_schema()
-    current = store._exchange_local_datetime(now)
-    today = current.date().isoformat()
-    versions = rs_store.list_versions()
-    configs = rs_store.list_run_configs()
-    by_id: dict[str, list[dict[str, Any]]] = {}
-    for record in versions:
-        by_id.setdefault(record["strategy_id"], []).append(record)
-    live = {(s["strategy_id"], s["version"]): s for s in engine_status.get("sessions", [])}
-    known = [p.strategy_id for p in presets.PRESETS]
-    order = known + sorted(set(by_id) - set(known))
-    sets = []
-    for strategy_id in order:
-        rows = sorted(by_id.get(strategy_id, []), key=lambda r: r["version"])
-        runs = [c for c in configs if c["strategy_id"] == strategy_id]
-        active = next((c["version"] for c in runs if c["is_active"]), rows[-1]["version"] if rows else None)
-        paper_versions = [c["version"] for c in runs if c["paper_enabled"]]
-        latest = rows[-1] if rows else None
-        name = latest["name"] if latest else strategy_id
-        paper_today = _sum_metrics([rs_store.trade_metrics("paper", strategy_id, v, day=today)
-                                    for v in paper_versions])
-        paper_total = _sum_metrics([rs_store.trade_metrics("paper", strategy_id, v)
-                                    for v in paper_versions])
-        backtest = rs_store.latest_backtest(strategy_id, active) if active else None
-        sets.append({
-            "strategy_id": strategy_id, "name": name,
-            "description": latest["description"] if latest else "",
-            "regularities": latest["definition"].get("regularities", "") if latest else "",
-            "latest_version": latest["version"] if latest else None,
-            "active_version": active, "paper_versions": paper_versions,
-            "versions": [{"version": r["version"], "origin": r["origin"], "created_at": r["created_at"],
-                          "parent_version": r["parent_version"], "reason": r["reason"],
-                          "is_active": any(c["version"] == r["version"] and c["is_active"] for c in runs),
-                          "paper_enabled": r["version"] in paper_versions} for r in rows],
-            "paper": {"today": paper_today, "total": paper_total,
-                      "days": max((len(rs_store.trading_days_with_trades("paper", strategy_id, v))
-                                   for v in paper_versions), default=0)},
-            "backtest": None if not backtest else {
-                "metrics": backtest.get("metrics"), "window": backtest.get("window"),
-                "fills": backtest.get("fills"), "fees": backtest.get("fees"),
-                "events": backtest.get("events")},
-            "live": live.get((strategy_id, active)),
-        })
-    return {"ok": True, "paper_only": True, "as_of": current.isoformat(),
-            "node_clock": node_clock(current), "market_gate": market_gate,
-            "engine": engine_status, "sets": sets}
-
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().overview(engine_status, market_gate, now)
 
 def board(engine_rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """决策看板：每套启用了模拟的策略集 × 监控池内每只券的最新判定与条件清单。"""
-    return {"ok": True, "paper_only": True, "boards": engine_rows,
-            "updated_at": store._exchange_local_datetime().isoformat()}
-
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().board(engine_rows)
 
 def positions(engine_status: dict[str, Any]) -> dict[str, Any]:
     """Compatibility facade; paper-position aggregation is owned by Application."""
