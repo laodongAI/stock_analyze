@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import multiprocessing
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from infrastructure.repositories import fusion_paper_ledger as ledger_module
+from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+from stock_analysis import store
+
+
+_VOLUME = {"source": "eastmoney_push2his", "unit": "手", "mode": "per_bar", "period": "1"}
+
+
+def _install_memory_db(monkeypatch):
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(store, "connect", lambda: connection)
+    monkeypatch.setattr(store, "validate_minute_volume_metadata",
+                        lambda metadata, period: {"trusted": True, "reason": ""})
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    return repo, connection
+
+
+def _approved_order(repo, *, strategy="ledger-test", version=1, code="123001",
+                    quantity=20, signal=None, expiry=None, position_id=None):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    signal = signal or now - timedelta(minutes=5)
+    expiry = expiry or now + timedelta(hours=1)
+    repo.approve_live_variant(
+        strategy, version, "bull", "baseline", "balanced", {"test": True},
+        True, force=True,
+    )
+    return repo.enqueue_paper_order(
+        strategy, version, code, "bull", "baseline", signal.isoformat(),
+        expiry.isoformat(), quantity, position_id,
+    ), signal, expiry
+
+
+def test_repository_partial_fills_sell_cost_allocation_and_cash_reconciliation(monkeypatch):
+    repo, conn = _install_memory_db(monkeypatch)
+    buy, signal, expiry = _approved_order(repo, quantity=20)
+    first_at = signal + timedelta(minutes=1)
+    second_at = signal + timedelta(minutes=2)
+    first = repo.apply_paper_fill(
+        buy["order_id"], first_at.isoformat(), 100, 10, fee=1, slippage=0.001,
+        volume_metadata=_VOLUME, bar_volume=100,
+    )
+    second = repo.apply_paper_fill(
+        buy["order_id"], second_at.isoformat(), 100, 10, fee=1, slippage=0.001,
+        volume_metadata=_VOLUME, bar_volume=100,
+    )
+    assert first["status"] == "pending"
+    assert second["status"] == "filled"
+    assert second["filled_quantity"] == 20
+    position_id = second["position_id"]
+
+    sell = repo.enqueue_paper_exit_order(
+        position_id, (signal + timedelta(minutes=3)).isoformat(),
+        expiry.isoformat(), 10, "partial-exit",
+    )
+    exited = repo.apply_paper_exit_fill(
+        sell["order_id"], (signal + timedelta(minutes=4)).isoformat(),
+        105, 10, fee=0.5, slippage=0.001,
+        volume_metadata=_VOLUME, bar_volume=100,
+    )
+    assert exited["position_status"] == "open"
+    assert exited["remaining_position_quantity"] == 10
+
+    fills = conn.execute(
+        """SELECT o.side,f.price,f.quantity,f.fee,f.slippage
+           FROM fusion_paper_fill f JOIN fusion_paper_order o ON o.order_id=f.order_id"""
+    ).fetchall()
+    buy_cost = sum(row[1] * row[2] * (1 + row[4]) + row[3] for row in fills if row[0] == "BUY")
+    sell_proceeds = sum(row[1] * row[2] * (1 - row[4]) - row[3] for row in fills if row[0] == "SELL")
+    cash = 100_000 - buy_cost + sell_proceeds
+    position = conn.execute(
+        "SELECT quantity,entry_fee,exit_quantity,realized_pnl,status "
+        "FROM fusion_paper_position WHERE position_id=?", (position_id,),
+    ).fetchone()
+    order = conn.execute(
+        "SELECT requested_quantity,filled_quantity,status FROM fusion_paper_order WHERE order_id=?",
+        (buy["order_id"],),
+    ).fetchone()
+    assert cash == pytest.approx(99_044.45)
+    assert tuple(position[:3]) == (10, pytest.approx(1), 10)
+    assert position[3] == pytest.approx(46.45)
+    assert position[4] == "open"
+    assert tuple(order) == (20, 20, "filled")
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_paper_order_event WHERE order_id=?",
+        (buy["order_id"],),
+    ).fetchone()[0] == 3
+
+
+def test_repository_cancel_expiry_and_transaction_rollback(monkeypatch):
+    repo, conn = _install_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    cancel_order, _, _ = _approved_order(
+        repo, strategy="cancel-case", quantity=20,
+        signal=now - timedelta(minutes=2), expiry=now + timedelta(minutes=5),
+    )
+    cancelled = repo.cancel_paper_order(cancel_order["order_id"], "test-cancel")
+    assert cancelled["status"] == "cancelled"
+    assert repo.get_paper_order_trace(cancel_order["order_id"])["audit_complete"] is True
+
+    expiring, _, _ = _approved_order(
+        repo, strategy="expire-case", quantity=20,
+        signal=now - timedelta(minutes=2), expiry=now + timedelta(minutes=1),
+    )
+    expired = repo.expire_pending_paper_orders(now + timedelta(minutes=2))
+    assert expired["expired_count"] == 1
+    assert conn.execute(
+        "SELECT status FROM fusion_paper_order WHERE order_id=?", (expiring["order_id"],)
+    ).fetchone()[0] == "expired"
+
+    rollback_order, signal, _ = _approved_order(
+        repo, strategy="rollback-case", quantity=10,
+        signal=now - timedelta(minutes=2), expiry=now + timedelta(minutes=5),
+    )
+    def fail_event(*args, **kwargs):
+        raise RuntimeError("forced ledger event failure")
+    monkeypatch.setattr(ledger_module, "_record_paper_order_event", fail_event)
+    with pytest.raises(RuntimeError, match="forced ledger event failure"):
+        repo.apply_paper_fill(
+            rollback_order["order_id"], (signal + timedelta(minutes=1)).isoformat(),
+            100, 10, volume_metadata=_VOLUME, bar_volume=100,
+        )
+    assert conn.execute(
+        "SELECT status,filled_quantity FROM fusion_paper_order WHERE order_id=?",
+        (rollback_order["order_id"],),
+    ).fetchone()[:] == ("pending", 0)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_paper_fill WHERE order_id=?", (rollback_order["order_id"],)
+    ).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_paper_position WHERE strategy_id='rollback-case'"
+    ).fetchone()[0] == 0
+
+
+class _BarrierConnection:
+    def __init__(self, connection, barrier, earlier_committed, is_later):
+        self._connection = connection
+        self._barrier = barrier
+        self._earlier_committed = earlier_committed
+        self._is_later = is_later
+        self._started = False
+
+    def execute(self, sql, *args):
+        if sql.strip().upper() == "BEGIN IMMEDIATE":
+            self._barrier.wait(timeout=10)
+            if self._is_later:
+                self._earlier_committed.wait(timeout=10)
+            self._started = True
+        return self._connection.execute(sql, *args)
+
+    def commit(self):
+        result = self._connection.commit()
+        if self._started and not self._is_later:
+            self._earlier_committed.set()
+        return result
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+
+def test_concurrent_partial_fills_re_read_order_and_position_inside_write_lock(monkeypatch, tmp_path):
+    db_path = str(tmp_path / "concurrent-fills.sqlite")
+    thread_local = threading.local()
+    barrier = threading.Barrier(2)
+    earlier_committed = threading.Event()
+
+    def connect():
+        if not hasattr(thread_local, "connection"):
+            raw = sqlite3.connect(db_path, timeout=20)
+            raw.row_factory = sqlite3.Row
+            thread_local.connection = raw
+            thread_local.proxy = _BarrierConnection(
+                raw, barrier, earlier_committed,
+                threading.current_thread().name.endswith("later"),
+            )
+        return thread_local.proxy
+
+    monkeypatch.setattr(store, "connect", connect)
+    monkeypatch.setattr(store, "validate_minute_volume_metadata",
+                        lambda metadata, period: {"trusted": True, "reason": ""})
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    initial, signal, expiry = _approved_order(
+        repo, strategy="concurrent-case", quantity=20,
+        signal=now - timedelta(minutes=6), expiry=now + timedelta(hours=1),
+    )
+    first = repo.apply_paper_fill(
+        initial["order_id"], (signal + timedelta(minutes=1)).isoformat(),
+        100, 20, volume_metadata=_VOLUME, bar_volume=100,
+    )
+    position_id = first["position_id"]
+    add_order = repo.enqueue_paper_order(
+        "concurrent-case", 1, "123001", "bull", "baseline",
+        (signal + timedelta(minutes=2)).isoformat(), expiry.isoformat(), 20, position_id,
+    )
+
+    def apply(bar_offset):
+        stamp = signal + timedelta(minutes=bar_offset)
+        return repo.apply_paper_fill(
+            add_order["order_id"], stamp.isoformat(), 101, 10,
+            volume_metadata=_VOLUME, bar_volume=100,
+        )
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="fill") as pool:
+        # Ensure both calls pass their optimistic reads before the earlier Bar
+        # commits; the later worker must then re-read the updated quantity.
+        earlier = pool.submit(apply, 3)
+        later = pool.submit(apply, 4)
+        results = [earlier.result(timeout=20), later.result(timeout=20)]
+
+    order = repo.get_paper_order_trace(add_order["order_id"])["order"]
+    position = conn = sqlite3.connect(db_path)
+    row = conn.execute(
+        "SELECT quantity FROM fusion_paper_position WHERE position_id=?", (position_id,)
+    ).fetchone()
+    fills = conn.execute(
+        "SELECT COALESCE(SUM(quantity),0),COUNT(*) FROM fusion_paper_fill WHERE order_id=?",
+        (add_order["order_id"],),
+    ).fetchone()
+    assert order["filled_quantity"] == 20
+    assert order["status"] == "filled"
+    assert fills == (20, 2)
+    assert row[0] == 40
+    conn.close()
+
+
+def _cancel_or_fill_process(db_path, order_id, action, barrier, queue, bar_at):
+    from stock_analysis import store as child_store
+    from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+    child_store.DB_PATH = db_path
+    barrier.wait(timeout=15)
+    repo = FusionPaperLedgerRepository()
+    try:
+        if action == "cancel":
+            queue.put((action, "ok", repo.cancel_paper_order(order_id, "process-race")))
+        else:
+            result = repo.apply_paper_fill(
+                order_id, bar_at, 100, 10, volume_metadata=_VOLUME, bar_volume=100,
+            )
+            queue.put((action, "ok", result))
+    except Exception as exc:
+        queue.put((action, "error", type(exc).__name__, str(exc)))
+
+
+def test_multiprocess_fill_cancel_race_keeps_order_and_fill_ledger_consistent(monkeypatch, tmp_path):
+    db_path = str(tmp_path / "process-race.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "validate_minute_volume_metadata",
+                        lambda metadata, period: {"trusted": True, "reason": ""})
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    order, signal, _ = _approved_order(
+        repo, strategy="process-race", quantity=20,
+        signal=now - timedelta(minutes=2), expiry=now + timedelta(minutes=10),
+    )
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    queue = context.Queue()
+    workers = [
+        context.Process(target=_cancel_or_fill_process, args=(
+            db_path, order["order_id"], action, barrier, queue,
+            (signal + timedelta(minutes=1)).isoformat(),
+        ))
+        for action in ("cancel", "fill")
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+        assert worker.exitcode == 0
+    outcomes = [queue.get(timeout=5) for _ in workers]
+    check = sqlite3.connect(db_path)
+    state = check.execute(
+        "SELECT status,requested_quantity,filled_quantity FROM fusion_paper_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    fill_total, fill_count = check.execute(
+        "SELECT COALESCE(SUM(quantity),0),COUNT(*) FROM fusion_paper_fill WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert state[0] == "cancelled"
+    assert state[2] == fill_total
+    assert fill_total in (0, 10)
+    assert fill_count in (0, 1)
+    assert any(item[0] == "cancel" and item[1] == "ok" for item in outcomes)
+    check.close()
