@@ -82,23 +82,7 @@ def preset(strategy_id: str) -> StrategySet:
 
 
 def ensure_presets() -> dict:
-    """幂等写入6套策略集的 v1。
+    """Compatibility entry point; initialization is an Application use case."""
+    from app.dependencies import initialize_v1_strategy_set_presets
 
-    首次创建时默认"启用实时模拟 + 设为主力"（用户要求策略集自动在模拟中验证收益）；
-    只影响 rs_* 模拟账本，之后被自动迭代或人工改动过的运行配置不会被这里重置。
-    """
-    from . import strategy_set_store
-
-    created = []
-    for item in PRESETS:
-        if not strategy_set_store.get_version(item.strategy_id, 1):
-            strategy_set_store.save_version(item, actor="preset", reason="内置预设首版",
-                                            change_summary=[])
-            created.append(item.strategy_id)
-        if strategy_set_store.get_run_config(item.strategy_id, 1)["updated_at"] is None:
-            strategy_set_store.set_run_config(item.strategy_id, 1, paper_enabled=True, is_active=True,
-                                              updated_by="preset")
-        else:
-            strategy_set_store.ensure_run_config(item.strategy_id, 1)
-    return {"created": created,
-            "versions": [strategy_set_store.get_version(i.strategy_id, 1) for i in PRESETS]}
+    return initialize_v1_strategy_set_presets()
