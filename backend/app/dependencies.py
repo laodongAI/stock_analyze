@@ -760,6 +760,59 @@ def create_bond_market_data_providers() -> tuple[Any, Any]:
 
 
 
+
+_market_data_services_registry = None
+_market_data_services_lock = __import__("threading").RLock()
+
+
+def get_market_data_services(force: bool = False):
+    """Own process-scoped market-data service composition and cache lifecycle."""
+    global _market_data_services_registry
+    with _market_data_services_lock:
+        if force or _market_data_services_registry is None:
+            import time
+            from infrastructure.market_data.source_guard import (
+                EAST_HIS, EAST_LIST, EASTMONEY, SINA,
+                SourceBusyError, SourceUnavailableError,
+            )
+            from stock_analysis import data, store
+            from stock_analysis.config import FETCH_PARAMS
+
+            _market_data_services_registry = create_market_data_services(
+                store=store,
+                providers={
+                    "eastmoney": data._eastmoney_provider,
+                    "sina": data._sina,
+                    "tencent": data._tencent,
+                },
+                accumulate_minute=data.accumulate_minute,
+                cache_dir=data.CACHE_DIR,
+                fetch_params=FETCH_PARAMS,
+                logger=data.log,
+                normalizer=data.normalize_ohlc,
+                eastmoney_kline=data.em_kline,
+                stock_secid=data.stock_secid,
+                now=data._now,
+                monotonic=time.monotonic,
+                sleep=time.sleep,
+                gap_cooldown=data._gap_cooldown,
+                gap_cooldown_seconds=data.GAP_COOLDOWN_SEC,
+                busy_retry_seconds=data.BUSY_RETRY_SEC,
+                source_unavailable_type=SourceUnavailableError,
+                source_busy_type=SourceBusyError,
+                ensure_patch=data.ensure_akshare_patch,
+                before_request=data.before_request,
+                after_request=data.after_request,
+                bounded_call=data._call_bounded,
+                scheduled_sources=(EAST_HIS, EAST_LIST),
+                eastmoney_source=EASTMONEY,
+                sina_source=SINA,
+                resample_minute=data.resample_minute_from5,
+                resample_weekly=data.resample_weekly,
+            )
+        return _market_data_services_registry
+
+
 def get_bond_realtime_quote_service():
     """Compose the V1 bond realtime quote/fallback policy at the application boundary."""
     import time
@@ -863,6 +916,7 @@ __all__ = [
     "create_index_realtime_quote_service", "create_bond_market_data_providers",
     "create_bond_domain_service", "create_akshare_bond_provider",
     "get_bond_realtime_quote_service", "get_market_kline_history_service",
+    "get_market_data_services",
     "market_data_source_policy",
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
