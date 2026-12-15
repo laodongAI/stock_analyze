@@ -236,33 +236,40 @@ def evaluate_exit_state(
     features: Mapping[str, Any],
     state: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Evaluate prioritized exits; risk reduction is never blocked by entry gates."""
+    """Evaluate exits in the same priority order as the production V1 Session."""
     if not state.get("has_position"):
         return {"action": "HOLD", "reason_code": "NO_POSITION"}
     try:
         _quality(features)
         staged_policy = contract.get("macd_exit_policy")
-        if isinstance(staged_policy, Mapping):
-            return _evaluate_staged_macd_exit(staged_policy, features, state)
         params = contract.get("parameters")
+        # Keep the policy-only evaluator seam for isolated staged-policy tests.
+        # Production native contracts always carry the frozen sell parameters.
         if not isinstance(params, Mapping):
+            if isinstance(staged_policy, Mapping):
+                return _evaluate_staged_macd_exit(staged_policy, features, state)
             raise EvaluationInputError("exit_parameters_missing")
+
         mod = _number(features, "mod")
         pnl_pct = _number(state, "unrealized_pnl_pct")
-        hold_bars = state.get("hold_bars")
-        if not isinstance(hold_bars, int) or isinstance(hold_bars, bool) or hold_bars < 0:
-            raise EvaluationInputError("hold_bars_missing_or_invalid")
-        if pnl_pct <= -float(params.get("stop_loss_pct", 0.015)) * 100:
+        stop_loss_pct = float(params.get("stop_loss_pct", 0.015))
+        if isinstance(staged_policy, Mapping) and staged_policy.get("stop_loss_pct") is not None:
+            stop_loss_pct = min(stop_loss_pct, float(staged_policy["stop_loss_pct"]) / 100.0)
+        if pnl_pct <= -stop_loss_pct * 100.0:
             return {"action": "EXIT", "reason_code": "HARD_STOP", "exit_ratio": 1.0}
+
+        # V1 Session priority: hard stop -> take profit -> forced close.
+        take_profit_pct = float(params.get("take_profit_pct", 0.0)) * 100.0
+        if take_profit_pct > 0 and pnl_pct >= take_profit_pct:
+            return {"action": "EXIT", "reason_code": "TAKE_PROFIT", "exit_ratio": 1.0}
         if mod >= _hhmm_minutes(int(params.get("force_exit", 1455))):
             return {"action": "EXIT", "reason_code": "FORCE_EXIT_TIME", "exit_ratio": 1.0}
-        index_green = (_number(features, "idx_available") >= 1
-                       and _text(features, "idx_regime15") == "green")
-        index_policy = params.get("exit_on_index_green", "all")
-        if index_green and index_policy == "all":
-            return {"action": "EXIT", "reason_code": "INDEX_GREEN_EXIT", "exit_ratio": 1.0}
-        if index_green and index_policy == "half":
-            return {"action": "REDUCE", "reason_code": "INDEX_GREEN_REDUCE", "exit_ratio": 0.5}
+
+        # V1 applies its staged MACD sell policy after the three unconditional
+        # exits above and before the ordinary rule/index/habit/max-hold exits.
+        if isinstance(staged_policy, Mapping):
+            return _evaluate_staged_macd_exit(staged_policy, features, state)
+
         j, j_prev = _number(features, "j15l"), _number(features, "j15l_prev")
         k, d = _number(features, "k15l"), _number(features, "d15l")
         k_prev, d_prev = _number(features, "k15l_prev"), _number(features, "d15l_prev")
@@ -278,21 +285,31 @@ def evaluate_exit_state(
             return {"action": "EXIT", "reason_code": "KDJ_TOP_MACD_GREEN_BREAK", "exit_ratio": 1.0,
                     "evidence": {"kdj_top_turn": kdj_top, "macd_green": macd_green,
                                  "prev_low_break": prev_low_break}}
+
+        index_green = (_number(features, "idx_available") >= 1
+                       and _text(features, "idx_regime15") == "green")
+        index_policy = params.get("exit_on_index_green", "all")
+        if index_green and index_policy == "all":
+            return {"action": "EXIT", "reason_code": "INDEX_GREEN_EXIT", "exit_ratio": 1.0}
+        if index_green and index_policy == "half":
+            return {"action": "REDUCE", "reason_code": "INDEX_GREEN_REDUCE", "exit_ratio": 0.5}
+
+        if contract.get("entry_style") == "intraday_habit":
+            if (mod >= _hhmm_minutes(int(params.get("habit_late_exit", 1430)))
+                    and _number(features, "pd_late_selloff_streak") >= 1):
+                return {"action": "EXIT", "reason_code": "PRIOR_DAY_LATE_SELLOFF", "exit_ratio": 1.0}
+            if (_hhmm_minutes(1030) <= mod <= _hhmm_minutes(1100)
+                    and _number(features, "pd_morning_high") >= 1 and pnl_pct > 0):
+                return {"action": "REDUCE", "reason_code": "PRIOR_DAY_MORNING_HIGH", "exit_ratio": 0.5}
+
+        hold_bars = state.get("hold_bars")
+        if not isinstance(hold_bars, int) or isinstance(hold_bars, bool) or hold_bars < 0:
+            raise EvaluationInputError("hold_bars_missing_or_invalid")
         if hold_bars >= int(params.get("max_hold_bars", 24)):
             return {"action": "EXIT", "reason_code": "MAX_HOLD_BARS", "exit_ratio": 1.0}
-        take_profit = float(params.get("take_profit_pct", 0.0)) * 100
-        if take_profit > 0 and pnl_pct >= take_profit:
-            return {"action": "EXIT", "reason_code": "TAKE_PROFIT", "exit_ratio": 1.0}
-        if (mod >= _hhmm_minutes(int(params.get("habit_late_exit", 1430)))
-                and _number(features, "pd_late_selloff_streak") >= 1):
-            return {"action": "EXIT", "reason_code": "PRIOR_DAY_LATE_SELLOFF", "exit_ratio": 1.0}
-        if (_hhmm_minutes(1030) <= mod <= _hhmm_minutes(1100)
-                and _number(features, "pd_morning_high") >= 1):
-            return {"action": "REDUCE", "reason_code": "PRIOR_DAY_MORNING_HIGH", "exit_ratio": 0.5}
         return {"action": "HOLD", "reason_code": "EXIT_RULES_NOT_TRIGGERED"}
     except (EvaluationInputError, TypeError, ValueError, OverflowError) as exc:
         return {"action": "BLOCKED", "reason_code": "EXIT_INPUT_BLOCKED", "reason": str(exc)}
-
 
 
 def _evaluate_staged_macd_exit(
