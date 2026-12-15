@@ -6,7 +6,7 @@
 from fastapi import APIRouter, Body, Query
 
 from api.responses import err
-from app.dependencies import get_strategy_set_replay_query_service
+from app.dependencies import get_strategy_set_replay_query_service, get_strategy_set_read_service
 from stock_analysis import (strategy_set_backtest, strategy_set_evolution, strategy_set_live,
                             strategy_set_store, strategy_set_views)
 from stock_analysis.log import get_logger
@@ -92,7 +92,7 @@ def strategy_sets_trades(source: str | None = Query(default=None),
                          limit: int = Query(default=200, ge=1, le=2000)):
     """完整回合（一买一卖）流水：含每次建仓/离场的原因与时间点。"""
     try:
-        return strategy_set_views.trades(_source(source), strategy_id, version, day, limit)
+        return get_strategy_set_read_service().trades(_source(source), strategy_id, version, day, limit)
     except ValueError as exc:
         return err(str(exc))
     except Exception:
@@ -648,7 +648,7 @@ def strategy_sets_compare():
 @bp.get("/api/strategy/sets/versions")
 def strategy_sets_versions(strategy_id: str | None = Query(default=None)):
     try:
-        return strategy_set_views.versions(strategy_id)
+        return get_strategy_set_read_service().versions(strategy_id)
     except Exception:
         log.exception("策略集版本读取失败")
         return err("策略集版本读取失败，详情见服务端日志", 500)
@@ -696,7 +696,7 @@ def strategy_sets_review(strategy_id: str | None = Query(default=None),
                          day: str | None = Query(default=None)):
     """复盘归因报告：亏损原因分布、应买未买、应卖未卖（含K线标点）。"""
     try:
-        return strategy_set_views.review(strategy_id, version, day)
+        return get_strategy_set_read_service().review(strategy_id, version, day)
     except Exception:
         log.exception("策略集复盘读取失败")
         return err("策略集复盘读取失败，详情见服务端日志", 500)
@@ -719,7 +719,7 @@ def strategy_sets_review_run(body: dict = Body(default=None)):
 def strategy_sets_iterations(strategy_id: str | None = Query(default=None)):
     """迭代时间线（复盘→候选→护栏→版本→实测晋升）与任务状态。"""
     try:
-        return strategy_set_views.iterations(strategy_id)
+        return get_strategy_set_read_service().iterations(strategy_id)
     except Exception:
         log.exception("策略集迭代记录读取失败")
         return err("策略集迭代记录读取失败，详情见服务端日志", 500)
@@ -741,7 +741,7 @@ def strategy_sets_iterations_run(body: dict = Body(default=None)):
 @bp.get("/api/strategy/sets/iterations/{iteration_id}")
 def strategy_sets_iteration(iteration_id: str):
     try:
-        record = strategy_set_views.iteration(iteration_id)
+        record = get_strategy_set_read_service().iteration(iteration_id)
     except Exception:
         log.exception("策略集迭代记录读取失败")
         return err("策略集迭代记录读取失败，详情见服务端日志", 500)
