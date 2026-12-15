@@ -24,13 +24,28 @@ function Invoke-LoggedCommand {
     $results[$Name] = [int]$exitCode
     Write-Host "$Name exit code: $exitCode"
 }
+function Get-ToolVersion {
+    param([string]$Executable, [string[]]$Arguments)
+    if (-not (Get-Command $Executable -ErrorAction SilentlyContinue)) {
+        return "not-found"
+    }
+    try {
+        return ((& $Executable @Arguments 2>&1 | Out-String).Trim())
+    } catch {
+        return "error: $($_.Exception.Message)"
+    }
+}
+
 Push-Location $repoRoot
 try {
-    $head = (& git rev-parse HEAD 2>$null)
+    $head = "unavailable"
+    if (Get-Command "git" -ErrorAction SilentlyContinue) {
+        try { $head = (& git rev-parse HEAD 2>$null) } catch { $head = "unavailable" }
+    }
     "commit=$head" | Set-Content (Join-Path $outputDir "environment.txt") -Encoding UTF8
-    "python=$((& python --version 2>&1) -join ' ')" | Add-Content (Join-Path $outputDir "environment.txt")
-    "node=$((& node --version 2>&1) -join ' ')" | Add-Content (Join-Path $outputDir "environment.txt")
-    "pnpm=$((& pnpm --version 2>&1) -join ' ')" | Add-Content (Join-Path $outputDir "environment.txt")
+    "python=$(Get-ToolVersion "python" @("--version"))" | Add-Content (Join-Path $outputDir "environment.txt")
+    "node=$(Get-ToolVersion "node" @("--version"))" | Add-Content (Join-Path $outputDir "environment.txt")
+    "pnpm=$(Get-ToolVersion "pnpm" @("--version"))" | Add-Content (Join-Path $outputDir "environment.txt")
 } finally { Pop-Location }
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:PYTHONPATH = "$(Join-Path $repoRoot 'backend');$repoRoot"
