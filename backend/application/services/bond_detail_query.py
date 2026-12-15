@@ -4,6 +4,10 @@ from __future__ import annotations
 from typing import Any, Callable
 
 
+class BondDetailNotFoundError(LookupError):
+    """Requested bond history has no available bars."""
+
+
 class BondDetailQueryService:
     def __init__(
         self,
@@ -39,7 +43,7 @@ class BondDetailQueryService:
             raise ValueError(f"不支持的周期 {period}")
         frame = self._fetch_bond_kline(code, period)
         if frame is None or frame.empty:
-            raise LookupError("无K线数据")
+            raise BondDetailNotFoundError("无K线数据")
 
         is_daily = period in ("daily", "weekly")
         time_column = "date" if is_daily else "datetime"
@@ -113,4 +117,4 @@ class BondDetailQueryService:
         }
 
 
-__all__ = ["BondDetailQueryService"]
+__all__ = ["BondDetailQueryService", "BondDetailNotFoundError"]
