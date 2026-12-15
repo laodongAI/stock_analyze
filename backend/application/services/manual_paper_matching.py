@@ -1,0 +1,249 @@
+"""Application orchestration for local-Bar manual paper matching.
+
+All market/bar decisions live here. The repository receives only precomputed
+fill facts and performs atomic, lock-protected ledger mutations.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+import pandas as pd
+
+
+class ManualPaperMatchingService:
+    def __init__(
+        self,
+        ledger_repository: Any,
+        market_bar_reader: Callable[[str, str], Any],
+        volume_validator: Callable[[dict, str], dict],
+        cost_model: Any,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.repository = ledger_repository
+        self.market_bar_reader = market_bar_reader
+        self.volume_validator = volume_validator
+        self.cost = cost_model
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    @staticmethod
+    def _aware(value: Any) -> pd.Timestamp:
+        stamp = pd.Timestamp(value)
+        return stamp.tz_localize("Asia/Shanghai") if stamp.tzinfo is None else stamp
+
+    @staticmethod
+    def _participation(value: Any) -> float:
+        try:
+            result = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("成交量参与率必须是有效数字") from exc
+        if not pd.notna(result) or result < 0.0001:
+            raise ValueError("成交量参与率必须大于0")
+        if result > 0.2:
+            raise ValueError("成交量参与率不能超过20%")
+        return result
+
+    @staticmethod
+    def _volume_cap(bar: Any, period: str, participation: float,
+                    validator: Callable[[dict, str], dict]) -> tuple[int, str | None]:
+        metadata = {
+            key: bar.get(key)
+            for key in ("volume_source", "volume_unit", "volume_mode", "volume_period")
+        }
+        trusted = validator(metadata, period)
+        if not trusted.get("trusted"):
+            return 0, str(trusted.get("reason") or "成交量口径不可信")
+        try:
+            volume = float(bar.get("volume"))
+        except (TypeError, ValueError):
+            return 0, "Bar成交量无效"
+        if not pd.notna(volume) or volume < 0:
+            return 0, "Bar成交量无效"
+        return int(volume * participation) * 10, None
+
+    def match_pending(
+        self, account_id: str | None = None, period: str = "15",
+        max_participation: float = 0.05,
+    ) -> dict:
+        """Match stops first, ordinary orders second, then newly activated stops."""
+        if str(period) not in ("1", "5", "15"):
+            raise ValueError("撮合周期仅支持1/5/15分钟")
+        period = str(period)
+        participation = self._participation(max_participation)
+
+        stop_before = self._match_stops(period, participation)
+        fills: list[dict] = []
+        no_fill: list[dict] = []
+        expired: list[str] = []
+        now = pd.Timestamp(self.clock())
+
+        for order in self.repository.list_pending_manual_orders(account_id):
+            order_id = order["order_id"]
+            signal_at = self._aware(order["signal_at"])
+            expiry_at = self._aware(order["expires_at"])
+            if now.tzinfo is None:
+                now = now.tz_localize("UTC")
+            if now.tz_convert("UTC") > expiry_at.tz_convert("UTC"):
+                result = self.repository.expire_order(order_id)
+                if result.get("status") == "expired":
+                    expired.append(order_id)
+                continue
+
+            bars = self.market_bar_reader(str(order["code"]), period)
+            if bars is None or getattr(bars, "empty", True):
+                no_fill.append({"order_id": order_id, "reason": "本地没有可用分钟Bar"})
+                continue
+            cursor_value = self.repository.get_order_fill_cursor(order_id)
+            cursor = self._aware(cursor_value) if cursor_value else signal_at
+            times = pd.to_datetime(bars["datetime"])
+            if times.dt.tz is None:
+                times = times.dt.tz_localize("Asia/Shanghai")
+            candidates = bars.loc[(times > cursor) & (times <= expiry_at)]
+
+            for _, bar in candidates.iterrows():
+                bar_at = self._aware(bar["datetime"])
+                if bar_at <= signal_at:
+                    continue
+                side = str(order["side"]).upper()
+                stop_price = order.get("stop_price")
+                if (side == "BUY" and int(order["filled_quantity"]) > 0
+                        and stop_price is not None and float(bar["low"]) <= float(stop_price)):
+                    no_fill.append({
+                        "order_id": order_id, "bar_at": bar_at.isoformat(),
+                        "reason": "部分买入后已触及保护止损，停止剩余买入",
+                    })
+                    break
+
+                cap, volume_error = self._volume_cap(
+                    bar, period, participation, self.volume_validator
+                )
+                if volume_error:
+                    no_fill.append({
+                        "order_id": order_id, "bar_at": bar_at.isoformat(),
+                        "reason": volume_error,
+                    })
+                    continue
+                remaining = int(order["requested_quantity"]) - int(order["filled_quantity"])
+                quantity = min(remaining, cap) // 10 * 10
+                if quantity < 10:
+                    continue
+
+                limit = float(order["limit_price"])
+                op, high, low = float(bar["open"]), float(bar["high"]), float(bar["low"])
+                if side == "BUY":
+                    if low > limit:
+                        continue
+                    base_price = min(op, limit)
+                    price = min(base_price * (1 + float(self.cost.slippage)), limit)
+                else:
+                    if high < limit:
+                        continue
+                    base_price = max(op, limit)
+                    price = max(base_price * (1 - float(self.cost.slippage)), limit)
+                gross = price * quantity
+                fee = max(gross * float(self.cost.commission),
+                          float(self.cost.min_commission)) + gross * (
+                              float(self.cost.stamp_tax_sell) if side == "SELL" else 0.0
+                          )
+                result = self.repository.apply_manual_order_fill(
+                    order_id=order_id, bar_at=bar_at.isoformat(), price=price,
+                    quantity=quantity, fee=fee, slippage=float(self.cost.slippage),
+                )
+                if result.get("filled"):
+                    fills.append(result)
+                    order["filled_quantity"] = int(order["filled_quantity"]) + int(result["quantity"])
+                    if result.get("status") == "filled":
+                        break
+                elif result.get("reason") not in ("duplicate_bar", "order_not_pending"):
+                    no_fill.append({
+                        "order_id": order_id, "bar_at": bar_at.isoformat(),
+                        "reason": result.get("reason", "成交未完成"),
+                    })
+                    break
+
+        stop_after = self._match_stops(period, participation)
+        stop_result = {
+            "fills": stop_before["fills"] + stop_after["fills"],
+            "triggered": stop_before["triggered"] + stop_after["triggered"],
+            "warnings": stop_before["warnings"] + stop_after["warnings"],
+            "filled_count": stop_before["filled_count"] + stop_after["filled_count"],
+            "triggered_count": stop_before["triggered_count"] + stop_after["triggered_count"],
+        }
+        return {
+            "fills": fills, "stop_loss": stop_result, "no_fill": no_fill,
+            "expired": expired, "filled_count": len(fills),
+            "expired_count": len(expired), "stop_filled_count": stop_result["filled_count"],
+        }
+
+    def _match_stops(self, period: str, participation: float) -> dict:
+        stop_fills: list[dict] = []
+        triggered: list[dict] = []
+        warnings: list[dict] = []
+        for stop in self.repository.list_active_manual_stops():
+            bars = self.market_bar_reader(str(stop["code"]), period)
+            if bars is None or getattr(bars, "empty", True):
+                warnings.append({"stop_id": stop["stop_id"], "reason": "本地无分钟Bar，止损无法判断"})
+                continue
+            cursor = self._aware(stop["last_checked_at"]) if stop.get("last_checked_at") else None
+            times = pd.to_datetime(bars["datetime"])
+            if times.dt.tz is None:
+                times = times.dt.tz_localize("Asia/Shanghai")
+            candidates = bars.loc[times > cursor] if cursor is not None else bars
+
+            for _, bar in candidates.iterrows():
+                bar_at = self._aware(bar["datetime"])
+                is_triggered = stop["status"] == "triggered" or float(bar["low"]) <= float(stop["stop_price"])
+                if not is_triggered:
+                    self.repository.advance_manual_stop_cursor(stop["stop_id"], bar_at.isoformat())
+                    continue
+
+                trigger_result = self.repository.trigger_manual_stop(
+                    stop["stop_id"], bar_at.isoformat()
+                )
+                if trigger_result.get("triggered"):
+                    triggered.append({
+                        "stop_id": stop["stop_id"], "code": stop["code"],
+                        "stop_price": float(stop["stop_price"]),
+                        "triggered_at": bar_at.isoformat(),
+                    })
+                elif trigger_result.get("reason") in ("inactive", "already_checked"):
+                    continue
+
+                cap, volume_error = self._volume_cap(
+                    bar, period, participation, self.volume_validator
+                )
+                if volume_error:
+                    warnings.append({
+                        "stop_id": stop["stop_id"], "bar_at": bar_at.isoformat(),
+                        "reason": volume_error,
+                    })
+                    # Trigger state remains committed even when volume evidence is invalid.
+                    self.repository.advance_manual_stop_cursor(
+                        stop["stop_id"], bar_at.isoformat()
+                    )
+                    continue
+                result = self.repository.apply_manual_stop_fill(
+                    stop_id=stop["stop_id"], bar_at=bar_at.isoformat(),
+                    open_price=float(bar["open"]), stop_price=float(stop["stop_price"]),
+                    quantity_cap=cap, slippage=float(self.cost.slippage),
+                    commission=float(self.cost.commission),
+                    min_commission=float(self.cost.min_commission),
+                    stamp_tax_sell=float(self.cost.stamp_tax_sell),
+                )
+                if result.get("filled"):
+                    stop_fills.append(result)
+                    stop["filled_quantity"] = int(stop["filled_quantity"]) + int(result["quantity"])
+                    stop["status"] = result["status"]
+                    stop["last_checked_at"] = bar_at.isoformat()
+                    if result["status"] == "filled":
+                        break
+                elif result.get("reason") in ("position_empty", "stop_not_triggered"):
+                    break
+        return {
+            "fills": stop_fills, "triggered": triggered, "warnings": warnings,
+            "filled_count": len(stop_fills), "triggered_count": len(triggered),
+        }
+
+
+__all__ = ["ManualPaperMatchingService"]
