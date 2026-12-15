@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import uuid
-from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
@@ -14,16 +13,6 @@ from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRep
 from infrastructure.repositories.manual_paper_stop_protection import ManualPaperStopProtectionRepository
 
 
-_manual_v1_connection_factory: ContextVar[Any | None] = ContextVar(
-    "manual_paper_v1_connection_factory", default=None,
-)
-
-
-def _connect():
-    factory = _manual_v1_connection_factory.get()
-    return factory() if factory is not None else store.connect()
-
-
 class ManualPaperLedgerRepository:
     """V1 manual account SQL and atomic cash/position reservation operations."""
 
@@ -31,28 +20,9 @@ class ManualPaperLedgerRepository:
         self._connection_factory = connection_factory or (lambda: store.connect())
         self._stop_protection_repository = stop_protection_repository or ManualPaperStopProtectionRepository()
 
-    def __getattribute__(self, name):
-        value = object.__getattribute__(self, name)
-        descriptor = type(self).__dict__.get(name)
-        if not isinstance(descriptor, staticmethod):
-            return value
-
-        def invoke(*args, **kwargs):
-            factory = object.__getattribute__(self, "_connection_factory")
-            token = _manual_v1_connection_factory.set(factory)
-            try:
-                return value(*args, **kwargs)
-            finally:
-                _manual_v1_connection_factory.reset(token)
-
-        return invoke
-
-    @staticmethod
-    def ensure_schema() -> None:
-        FusionPaperLedgerRepository(
-            connection_factory=_manual_v1_connection_factory.get()
-        ).ensure_schema()
-        conn = _connect()
+    def ensure_schema(self) -> None:
+        FusionPaperLedgerRepository(connection_factory=self._connection_factory).ensure_schema()
+        conn = self._connection_factory()
         conn.execute(
             """CREATE TABLE IF NOT EXISTS fusion_manual_stop_event (
                 event_id TEXT PRIMARY KEY,
@@ -71,13 +41,11 @@ class ManualPaperLedgerRepository:
         )
         conn.commit()
 
-    @staticmethod
-    def _finite(value: Any, label: str, minimum: float = 0.0) -> float:
+    def _finite(self, value: Any, label: str, minimum: float = 0.0) -> float:
         return FusionPaperLedgerRepository._finite(value, label, minimum)
 
-    @staticmethod
-    def list_orders(account_id: str | None = None, limit: int = 200) -> dict:
-        ManualPaperLedgerRepository.ensure_schema()
+    def list_orders(self, account_id: str | None = None, limit: int = 200) -> dict:
+        self.ensure_schema()
         limit = max(1, min(int(limit), 500))
         sql = """SELECT order_id,account_id,code,side,order_type,limit_price,
                         requested_quantity,filled_quantity,reserved_cash,reserved_quantity,
@@ -116,8 +84,7 @@ class ManualPaperLedgerRepository:
             order["stop_triggered_at"] = stop[3] if stop else None
         return {"orders": orders}
 
-    @staticmethod
-    def _buy_risk_assessment(conn, account_id: str, limit_price: float,
+    def _buy_risk_assessment(self, conn, account_id: str, limit_price: float,
                              stop_price: float, quantity: int) -> dict:
         if stop_price <= 0 or stop_price >= limit_price:
             raise ValueError("买入止损价必须大于0且低于委托限价")
@@ -148,8 +115,7 @@ class ManualPaperLedgerRepository:
             "max_quantity": max_quantity,
         }
 
-    @staticmethod
-    def create_order(account_id: str, code: str, side: str, limit_price: float,
+    def create_order(self, account_id: str, code: str, side: str, limit_price: float,
                      quantity: int, signal_at: str, expires_at: str, reason: str = "",
                      stop_price: float | None = None) -> dict:
         ManualPaperLedgerRepository.ensure_schema()
@@ -158,7 +124,7 @@ class ManualPaperLedgerRepository:
             raise ValueError("转债代码必须是6位数字")
         if side not in ("BUY", "SELL"):
             raise ValueError("委托方向仅支持BUY/SELL")
-        price = ManualPaperLedgerRepository._finite(limit_price, "委托价格", 0.01)
+        price = self._finite(limit_price, "委托价格", 0.01)
         qty = int(quantity)
         if qty < 10 or qty % 10:
             raise ValueError("委托数量必须是10张的整数倍")
@@ -195,7 +161,7 @@ class ManualPaperLedgerRepository:
             if side == "BUY":
                 if stop is None:
                     raise ValueError("买入委托必须设置止损价，系统才能计算单笔风险")
-                risk = ManualPaperLedgerRepository._buy_risk_assessment(
+                risk = self._buy_risk_assessment(
                     conn, account_id, price, stop, qty,
                 )
                 if risk["risk_amount"] > risk["risk_budget"] + 1e-8:
@@ -262,8 +228,7 @@ class ManualPaperLedgerRepository:
             "risk_budget": risk["risk_budget"] if risk else None,
         }
 
-    @staticmethod
-    def cancel_order(order_id: str) -> dict:
+    def cancel_order(self, order_id: str) -> dict:
         ManualPaperLedgerRepository.ensure_schema()
         conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
@@ -300,8 +265,7 @@ class ManualPaperLedgerRepository:
             "released_quantity": int(reserve_qty or 0),
         }
 
-    @staticmethod
-    def expire_order(order_id: str) -> dict:
+    def expire_order(self, order_id: str) -> dict:
         """Atomically expire a pending manual order and release its reservations."""
         ManualPaperLedgerRepository.ensure_schema()
         conn = _connect()
@@ -347,8 +311,7 @@ class ManualPaperLedgerRepository:
             "released_quantity": reserve_qty,
         }
 
-    @staticmethod
-    def list_fills(account_id: str | None = None, limit: int = 200) -> dict:
+    def list_fills(self, account_id: str | None = None, limit: int = 200) -> dict:
         ManualPaperLedgerRepository.ensure_schema()
         limit = max(1, min(int(limit), 500))
         sql = """SELECT f.fill_id,f.order_id,o.account_id,o.code,o.side,f.bar_at,
@@ -384,8 +347,7 @@ class ManualPaperLedgerRepository:
         return {"fills": result[:limit]}
 
 
-    @staticmethod
-    def list_pending_manual_orders(account_id: str | None = None) -> list[dict]:
+    def list_pending_manual_orders(self, account_id: str | None = None) -> list[dict]:
         """Return matching candidates; no matching decisions are made here."""
         ManualPaperLedgerRepository.ensure_schema()
         sql = """SELECT order_id,account_id,code,side,limit_price,requested_quantity,
@@ -401,15 +363,13 @@ class ManualPaperLedgerRepository:
                   "filled_quantity","reserved_cash","reserved_quantity","signal_at","expires_at","stop_price")
         return [dict(zip(fields, row)) for row in rows]
 
-    @staticmethod
-    def get_order_fill_cursor(order_id: str) -> str | None:
+    def get_order_fill_cursor(self, order_id: str) -> str | None:
         row = _connect().execute(
             "SELECT MAX(bar_at) FROM fusion_manual_fill WHERE order_id=?", (order_id,)
         ).fetchone()
         return row[0] if row else None
 
-    @staticmethod
-    def list_pending_manual_stop_events(limit: int = 200) -> list[dict]:
+    def list_pending_manual_stop_events(self, limit: int = 200) -> list[dict]:
         ManualPaperLedgerRepository.ensure_schema()
         rows = _connect().execute(
             """SELECT event_id,stop_id,event_type,occurred_at,payload_json,created_at
@@ -423,8 +383,7 @@ class ManualPaperLedgerRepository:
             "occurred_at": row[3], "payload": json.loads(row[4]), "created_at": row[5],
         } for row in rows]
 
-    @staticmethod
-    def acknowledge_manual_stop_event(event_id: str) -> bool:
+    def acknowledge_manual_stop_event(self, event_id: str) -> bool:
         conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
         conn.execute(
@@ -435,8 +394,7 @@ class ManualPaperLedgerRepository:
         conn.commit()
         return conn.total_changes > 0
 
-    @staticmethod
-    def get_manual_stop_snapshot(stop_id: str) -> dict | None:
+    def get_manual_stop_snapshot(self, stop_id: str) -> dict | None:
         row = _connect().execute(
             """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
                       filled_quantity,status,last_checked_at,triggered_at
@@ -448,8 +406,7 @@ class ManualPaperLedgerRepository:
                   "requested_quantity","filled_quantity","status","last_checked_at","triggered_at")
         return dict(zip(fields, row))
 
-    @staticmethod
-    def list_active_manual_stops() -> list[dict]:
+    def list_active_manual_stops(self) -> list[dict]:
         ManualPaperLedgerRepository.ensure_schema()
         rows = _connect().execute(
             """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
@@ -460,8 +417,7 @@ class ManualPaperLedgerRepository:
                   "filled_quantity","status","last_checked_at")
         return [dict(zip(fields, row)) for row in rows]
 
-    @staticmethod
-    def advance_manual_stop_cursor(stop_id: str, bar_at: str) -> bool:
+    def advance_manual_stop_cursor(self, stop_id: str, bar_at: str) -> bool:
         """Advance a stop cursor monotonically under a write lock."""
         conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
@@ -486,8 +442,7 @@ class ManualPaperLedgerRepository:
             conn.rollback()
             raise
 
-    @staticmethod
-    def trigger_manual_stop(stop_id: str, bar_at: str) -> dict:
+    def trigger_manual_stop(self, stop_id: str, bar_at: str) -> dict:
         """Atomically trigger protection, cancel conflicting sells and remaining parent buy."""
         conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
@@ -573,8 +528,7 @@ class ManualPaperLedgerRepository:
             conn.rollback()
             raise
 
-    @staticmethod
-    def apply_manual_order_fill(*, order_id: str, bar_at: str,
+    def apply_manual_order_fill(self, *, order_id: str, bar_at: str,
                                 fill_calculator: Any) -> dict:
         """Run an Application-owned pure fill calculator against locked ledger state."""
         conn = _connect()
@@ -721,7 +675,7 @@ class ManualPaperLedgerRepository:
                        realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?""",
                     (float(plan["cash_proceeds"]),float(plan["realized_pnl"]),now,order["account_id"]),
                 )
-                ManualPaperStopProtectionRepository().reduce_active_stops_fifo(
+                self._stop_protection_repository.reduce_active_stops_fifo(
                     conn,order["account_id"],order["code"],qty,now
                 )
                 reserve_left = float(order["reserved_cash"] or 0)
@@ -749,8 +703,7 @@ class ManualPaperLedgerRepository:
             conn.rollback()
             raise
 
-    @staticmethod
-    def apply_manual_stop_fill(*, stop_id: str, bar_at: str,
+    def apply_manual_stop_fill(self, *, stop_id: str, bar_at: str,
                                fill_calculator: Any) -> dict:
         """Apply an Application-owned stop fill plan atomically with its Bar cursor."""
         conn = _connect()
