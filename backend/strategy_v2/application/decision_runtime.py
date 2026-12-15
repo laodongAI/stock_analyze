@@ -151,7 +151,7 @@ class StrategyRuntime:
                 gate = contract.get("execution_gate", {}) if isinstance(contract, Mapping) else {}
                 ready = (
                     version_metadata.get("native_evaluator_ready") is True
-                    and isinstance(parity, Mapping) and parity.get("status") == "parity"
+                    and isinstance(parity, Mapping) and parity.get("status") == "proven"
                     and isinstance(gate, Mapping) and gate.get("status") == "approved"
                 )
                 if not ready:
