@@ -805,15 +805,21 @@ def get_fusion_paper_worker_service():
 def get_fusion_paper_ledger_repository():
     """Return the V1 fusion-paper ledger repository from the composition root."""
     from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
-    return FusionPaperLedgerRepository()
+    from stock_analysis import store
+
+    return FusionPaperLedgerRepository(connection_factory=lambda: store.connect())
 
 
 def get_fusion_paper_degradation_service():
     """Compose paper degradation monitoring with the V1 ledger repository."""
     from application.services.fusion_paper_degradation import FusionPaperDegradationService
     from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+    from stock_analysis import store
 
-    return FusionPaperDegradationService(FusionPaperLedgerRepository())
+    repository = FusionPaperLedgerRepository(
+        connection_factory=lambda: store.connect()
+    )
+    return FusionPaperDegradationService(repository)
 
 
 __all__ = [
@@ -841,6 +847,11 @@ def get_fusion_paper_execution_service():
     from infrastructure.legacy.fusion_paper_execution_gateway import LegacyFusionPaperExecutionGateway
     from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
 
+    from stock_analysis import store
+
+    repository = FusionPaperLedgerRepository(
+        connection_factory=lambda: store.connect()
+    )
     return FusionPaperExecutionService(
-        LegacyFusionPaperExecutionGateway(FusionPaperLedgerRepository())
+        LegacyFusionPaperExecutionGateway(repository)
     )
