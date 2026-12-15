@@ -48,10 +48,6 @@ def _v1_top10(payload: Mapping[str, Any]) -> dict[str, Any]:
         "eligible_count": len(accepted),
         "selected_count": len(selected),
         "state": "ready" if len(selected) == 10 else "insufficient_candidates",
-        "v1_scores": {
-            str(item.get("code") or ""): float(item.get("score") or 0.0)
-            for item in accepted
-        },
     }
 
 
@@ -77,11 +73,6 @@ def _v2_top10(payload: Mapping[str, Any]) -> dict[str, Any]:
         "eligible_count": len(result["candidates"]),
         "selected_count": len(result["selected"]),
         "state": result["status"],
-        "v2_scores": {
-            str(item["symbol"]): float(item["score"])
-            for item in result["candidates"]
-        },
-        "blockers": result["blockers"],
     }
 
 
