@@ -6,6 +6,7 @@
 from fastapi import APIRouter, Body, Query
 
 from api.responses import err
+from app.dependencies import get_strategy_set_replay_query_service
 from stock_analysis import (strategy_set_backtest, strategy_set_evolution, strategy_set_live,
                             strategy_set_store, strategy_set_views)
 from stock_analysis.log import get_logger
@@ -388,7 +389,6 @@ def backtest_replay_kline(code: str = Query(), start_day: str = Query(),
     try:
         import re
         import pandas as pd
-        from stock_analysis import store
         from stock_analysis.indicators import macd, kdj, rsi
         bond_code = str(code or "").strip()
         if not re.fullmatch(r"\d{6}", bond_code):
@@ -397,9 +397,7 @@ def backtest_replay_kline(code: str = Query(), start_day: str = Query(),
         end = pd.Timestamp(end_day or start_day).normalize()
         if end < start or (end - start).days > 30:
             return err("回测复盘日期范围无效，最多支持31个自然日")
-        bars = store.load_minute("bond", bond_code, "5")
-        if bars is None or bars.empty:
-            bars = store.load_minute("bond", bond_code, "5m")
+        bars = get_strategy_set_replay_query_service().bond_five_minute_bars(bond_code)
         if bars is None or bars.empty:
             return err(f"本地没有 {bond_code} 的5分钟历史数据", 404)
         frame = bars.copy()
@@ -442,14 +440,14 @@ def strategy_run_replay_kline(run_id: str, code: str = Query(), day: str = Query
     """读取指定运行实例、指定债券和交易日的历史5分钟K线及该run成交标记。"""
     try:
         import pandas as pd
-        from stock_analysis import store, strategy_run_ledger
+        replay_queries = get_strategy_set_replay_query_service()
         from stock_analysis.indicators import macd, kdj, rsi
         import re
         bond_code = str(code or "").strip()
         if not re.fullmatch(r"\d{6}", bond_code):
             return err("可转债代码必须为6位数字")
         target = pd.Timestamp(day).normalize()
-        fills = [item for item in strategy_run_ledger.list_fills(run_id, limit=2000)
+        fills = [item for item in replay_queries.run_fills(run_id, limit=2000)
                  if item.get("code") == bond_code and
                  pd.Timestamp(item.get("bar_end")).normalize() == target]
         if not fills:
