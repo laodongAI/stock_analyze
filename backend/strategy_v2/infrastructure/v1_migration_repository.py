@@ -321,6 +321,10 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
         "history_edge_count": 0,
         "manifest_count": 0,
         "manifest_by_family_status": {},
+        "invalid_manifest_json_count": 0,
+        "invalid_manifest_json": [],
+        "invalid_strategy_metadata_json_count": 0,
+        "invalid_strategy_metadata_json": [],
     }
     if not target["database_present"]:
         return target
@@ -379,24 +383,66 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
             }
             for row in db.execute(
                 """SELECT source_family,source_id,source_version,source_digest,
-                          target_json,status
+                          target_json,status,detail_json
                    FROM v1_migration_manifest
                    ORDER BY source_family,source_id,source_version"""
             ).fetchall():
+                identity = {
+                    "source_family": str(row[0]), "source_id": str(row[1]),
+                    "source_version": int(row[2]),
+                }
                 try:
                     targets = json.loads(row[4] or "{}")
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, UnicodeDecodeError):
+                    targets = {}
+                    target["invalid_manifest_json"].append({
+                        **identity, "field": "target_json",
+                        "reason": "invalid_manifest_target_json",
+                    })
+                if not isinstance(targets, dict):
+                    target["invalid_manifest_json"].append({
+                        **identity, "field": "target_json",
+                        "reason": "manifest_target_json_not_object",
+                    })
                     targets = {}
                 assets = targets.get("assets", {})
-                if isinstance(assets, dict):
-                    for ref in assets.values():
-                        if isinstance(ref, dict) and ref.get("asset_id") and ref.get("version"):
-                            manifest_targets.add((str(ref["asset_id"]), int(ref["version"])))
+                if not isinstance(assets, dict):
+                    target["invalid_manifest_json"].append({
+                        **identity, "field": "target_json.assets",
+                        "reason": "manifest_assets_not_object",
+                    })
+                    assets = {}
+                for role, ref in assets.items():
+                    if not isinstance(ref, dict):
+                        target["invalid_manifest_json"].append({
+                            **identity, "field": f"target_json.assets.{role}",
+                            "reason": "manifest_asset_reference_not_object",
+                        })
+                        continue
+                    asset_id = str(ref.get("asset_id") or "").strip()
+                    try:
+                        version = int(ref.get("version"))
+                    except (TypeError, ValueError, OverflowError):
+                        version = 0
+                    if not asset_id or version <= 0:
+                        target["invalid_manifest_json"].append({
+                            **identity, "field": f"target_json.assets.{role}",
+                            "reason": "manifest_asset_reference_missing_identity",
+                        })
+                        continue
+                    manifest_targets.add((asset_id, version))
+                try:
+                    json.loads(row[6] or "{}")
+                except (TypeError, ValueError, UnicodeDecodeError):
+                    target["invalid_manifest_json"].append({
+                        **identity, "field": "detail_json",
+                        "reason": "invalid_manifest_detail_json",
+                    })
                 manifest_rows.append({
-                    "source_family": str(row[0]), "source_id": str(row[1]),
-                    "source_version": int(row[2]), "source_digest": str(row[3]),
+                    **identity, "source_digest": str(row[3]),
                     "targets": targets, "status": str(row[5]),
                 })
+            target["invalid_manifest_json_count"] = len(target["invalid_manifest_json"])
         target["manifest_records"] = manifest_rows
 
         native_migration_versions = []
@@ -412,7 +458,19 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                 existing_strategy_versions.add(version_key)
                 try:
                     metadata = json.loads(row[2] or "{}")
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, UnicodeDecodeError):
+                    metadata = {}
+                    target["invalid_strategy_metadata_json"].append({
+                        "asset_id": version_key[0], "version": version_key[1],
+                        "field": "metadata_json",
+                        "reason": "invalid_strategy_version_metadata_json",
+                    })
+                if not isinstance(metadata, dict):
+                    target["invalid_strategy_metadata_json"].append({
+                        "asset_id": version_key[0], "version": version_key[1],
+                        "field": "metadata_json",
+                        "reason": "strategy_version_metadata_not_object",
+                    })
                     metadata = {}
                 migration_key = metadata.get("migration_key")
                 if not migration_key:
@@ -429,6 +487,9 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
             {"asset_id": asset_id, "version": version}
             for asset_id, version in sorted(manifest_targets - existing_strategy_versions)
         ]
+        target["invalid_strategy_metadata_json_count"] = len(
+            target["invalid_strategy_metadata_json"]
+        )
         target["native_migration_version_count"] = len(native_migration_versions)
         target["orphan_native_migration_version_count"] = len(orphan_native_versions)
         target["orphan_native_migration_versions"] = orphan_native_versions
