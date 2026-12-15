@@ -313,6 +313,14 @@ def create_market_data_services(
 
 
 
+
+def get_v1_bond_terms_repository() -> Any:
+    """Resolve the active V1 bond-terms repository."""
+    from stock_analysis import store
+
+    return store._service_registry.bond_terms_repository()
+
+
 def get_strategy_set_replay_query_service() -> Any:
     """Compose replay queries with the active V1 market repository and ledger reader."""
     from application.services.strategy_set_replay_query import StrategySetReplayQueryService
@@ -402,7 +410,7 @@ def create_v1_stock_bar_repository_adapter(**dependencies: Any) -> Any:
 
 __all__ = [
     "create_v1_store_services", "create_market_data_services",
-    "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service",
+    "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
     "create_board_map_provider", "create_bond_stock_mapping_service",
