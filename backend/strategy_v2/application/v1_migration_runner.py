@@ -159,6 +159,9 @@ def run_v1_migration_batch(
             history_manifest_count += 1
     history_missing = len(history_missing_records)
     history_link_reconciliation = _reconcile_historical_links(history)
+    all_historical_links_resolved = history_link_reconciliation[
+        "all_explicit_references_linked"
+    ]
     excluded = sum(
         item["status"].startswith("excluded_") for item in manifest_statuses
     )
@@ -196,6 +199,10 @@ def run_v1_migration_batch(
             "history_source_digest_mismatches": history_digest_mismatches,
             "historical_link_reconciliation": history_link_reconciliation,
             "all_sources_accounted": all_accounted,
+            "all_historical_links_resolved": all_historical_links_resolved,
+            "historical_links_acceptance": (
+                "resolved" if all_historical_links_resolved else "blocked_unresolved_references"
+            ),
             "manifest_records": manifest_statuses,
         },
         "source_inventory_after": after["source_inventory"],
