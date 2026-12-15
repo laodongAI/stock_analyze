@@ -273,5 +273,5 @@ def test_trading_calendar_loader_is_owned_and_cached_by_application_registry():
     )
 
     assert first is second
-    assert first.provider is provider
-    assert first.build_holiday_dates is build_holidays
+    assert first._provider is provider
+    assert first._build_holiday_dates is build_holidays
