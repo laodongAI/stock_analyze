@@ -119,3 +119,41 @@ def test_comparison_fallback_uses_recent_success_before_local_snapshot():
 
     assert result.equals(recent)
     assert local_calls == []
+
+
+def test_raw_akshare_symbol_frame_keeps_public_columns_and_records_normalized_codes():
+    history = []
+    raw = pd.DataFrame({
+        "symbol": [f"sh113{i:03d}" for i in range(50)],
+        "name": [f"转债{i}" for i in range(50)],
+        "trade": [100.0 + i for i in range(50)],
+        "changepercent": [1.0] * 50,
+        "open": [99.0] * 50,
+        "high": [102.0] * 50,
+        "low": [98.0] * 50,
+        "volume": [1000] * 50,
+        "amount": [10000] * 50,
+    })
+    service = _service(spot_source=lambda: raw.copy(), spot_history=history)
+
+    result = service.fetch_bond_spot()
+
+    assert list(result.columns) == list(raw.columns)
+    assert history[-1][1]["113000"] == 100.0
+    assert len(history[-1][1]) == 50
+
+
+def test_injected_comparison_converter_is_used_for_off_hours_snapshot():
+    calls = []
+    converted = pd.DataFrame([{"legacy": "converted"}])
+    service = _service(
+        is_trading_time=lambda: False,
+        local_comparison=_comparison,
+        spot_from_comparison=lambda frame: calls.append(frame) or converted,
+        spot_source=lambda: (_ for _ in ()).throw(AssertionError("network must not run")),
+    )
+
+    result = service.fetch_bond_spot()
+
+    assert result.equals(converted)
+    assert len(calls) == 1
