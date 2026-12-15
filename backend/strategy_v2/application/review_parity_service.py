@@ -121,6 +121,123 @@ def _external_broker_review_lineage(
     }
 
 
+def _compare_v1_v2_trade_execution(
+    v1_trades: Sequence[Mapping[str, Any]],
+    v2_closed_trades: Sequence[Mapping[str, Any]],
+    v2_open_lots: Sequence[Mapping[str, Any]],
+    *,
+    v1_open_position_count: int = 0,
+) -> dict[str, Any]:
+    """Match V1 completed positions to the aggregate FIFO V2 fills, preserving each diff."""
+    used_v2: set[int] = set()
+    comparisons = []
+    differences = []
+
+    def timestamp(value: Any, label: str) -> pd.Timestamp:
+        try:
+            result = pd.Timestamp(value)
+        except (TypeError, ValueError) as exc:
+            raise ReviewParityUnavailable(f"{label} 时间戳无效") from exc
+        if result.tzinfo is None:
+            raise ReviewParityUnavailable(f"{label} 时间戳必须包含时区")
+        return result
+
+    for index, trade in enumerate(v1_trades):
+        code = str(trade.get("code") or "")
+        if not code:
+            raise ReviewParityUnavailable("V1 交易记录缺少 code")
+        v1_entry = timestamp(trade.get("entry_at"), f"V1 trade[{index}].entry_at")
+        v1_exit = timestamp(trade.get("exit_at"), f"V1 trade[{index}].exit_at")
+        try:
+            v1_quantity = int(trade.get("quantity"))
+            v1_pnl = float(trade.get("pnl"))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ReviewParityUnavailable("V1 交易记录 quantity/pnl 无效") from exc
+        if v1_quantity <= 0 or not math.isfinite(v1_pnl):
+            raise ReviewParityUnavailable("V1 交易记录 quantity/pnl 无效")
+
+        matched = []
+        for v2_index, item in enumerate(v2_closed_trades):
+            if v2_index in used_v2 or str(item.get("code") or item.get("symbol") or "") != code:
+                continue
+            v2_entry = timestamp(item.get("entry_at"), f"V2 trade[{v2_index}].entry_at")
+            v2_exit = timestamp(item.get("exit_at"), f"V2 trade[{v2_index}].exit_at")
+            if v1_entry <= v2_entry <= v1_exit and v2_entry <= v2_exit <= v1_exit:
+                matched.append((v2_index, item))
+        for v2_index, _ in matched:
+            used_v2.add(v2_index)
+        v2_quantity = sum(int(item.get("quantity") or 0) for _, item in matched)
+        v2_pnl = sum(float(item.get("pnl") or 0.0) for _, item in matched)
+        quantity_diff = v2_quantity - v1_quantity
+        pnl_diff = round(v2_pnl - v1_pnl, 8)
+        matched_ok = bool(matched) and quantity_diff == 0 and abs(pnl_diff) <= 0.01
+        item_result = {
+            "v1_trade_id": str(trade.get("trade_id") or ""),
+            "code": code,
+            "v1_entry_at": v1_entry.isoformat(),
+            "v1_exit_at": v1_exit.isoformat(),
+            "v1_quantity": v1_quantity,
+            "v2_quantity": v2_quantity,
+            "quantity_diff": quantity_diff,
+            "v1_pnl": round(v1_pnl, 8),
+            "v2_pnl": round(v2_pnl, 8),
+            "pnl_diff": pnl_diff,
+            "v2_trade_ids": [str(item.get("trade_id") or "") for _, item in matched],
+            "v2_entry_fill_ids": [str(item.get("entry_fill_id") or "") for _, item in matched],
+            "v2_exit_fill_ids": [str(item.get("exit_fill_id") or "") for _, item in matched],
+            "v2_external_order_lineage": [
+                {
+                    "entry_external_order_id": item.get("entry_external_order_id"),
+                    "exit_external_order_id": item.get("exit_external_order_id"),
+                    "entry_v2_order_id": item.get("entry_v2_order_id"),
+                    "exit_v2_order_id": item.get("exit_v2_order_id"),
+                }
+                for _, item in matched
+            ],
+            "equal": matched_ok,
+        }
+        comparisons.append(item_result)
+        if not matched_ok:
+            differences.append(item_result)
+
+    unmatched_v2 = [
+        {
+            "trade_id": str(item.get("trade_id") or ""),
+            "code": str(item.get("code") or item.get("symbol") or ""),
+            "entry_at": item.get("entry_at"), "exit_at": item.get("exit_at"),
+            "quantity": item.get("quantity"), "pnl": item.get("pnl"),
+            "entry_fill_id": item.get("entry_fill_id"),
+            "exit_fill_id": item.get("exit_fill_id"),
+        }
+        for index, item in enumerate(v2_closed_trades) if index not in used_v2
+    ]
+    if unmatched_v2:
+        differences.extend(unmatched_v2)
+    closed_status = "parity" if not differences else "diverged"
+    open_status = "parity" if v1_open_position_count == 0 and not v2_open_lots else "not_proven"
+    overall = "diverged" if closed_status == "diverged" else (
+        "parity" if open_status == "parity" else "not_proven"
+    )
+    return {
+        "status": overall,
+        "closed_trade_status": closed_status,
+        "open_position_status": open_status,
+        "same_market_sample": True,
+        "v1_closed_trade_count": len(v1_trades),
+        "v2_closed_fifo_lot_count": len(v2_closed_trades),
+        "matched_v1_trade_count": sum(item["equal"] for item in comparisons),
+        "unmatched_v2_trade_count": len(unmatched_v2),
+        "v1_open_position_count": v1_open_position_count,
+        "v2_open_lot_count": len(v2_open_lots),
+        "comparisons": comparisons,
+        "differences": differences,
+        "open_position_note": (
+            "V1 replay exposes only an open-position count, not per-position lots; "
+            "open-position parity is not claimed when either side remains open."
+        ),
+    }
+
+
 def _frame_from_evidence(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     from stock_analysis.strategy_set_engine import CodeData
 
@@ -362,6 +479,10 @@ class ReviewParityService:
         }
         report["execution"]["v1_replay_trade_count"] = len(trades)
         report["execution"]["v1_replay_event_count"] = len(events)
+        report["execution"]["trade_execution_parity"] = _compare_v1_v2_trade_execution(
+            trades, v2_closed_trades, v2_open_lots,
+            v1_open_position_count=int(v1_replay.get("open_positions") or 0),
+        )
         report["execution"]["v2_native_trade_reconstruction"] = {
             "run_id": run_id,
             "snapshot_id": snapshot_id,
