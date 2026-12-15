@@ -18,6 +18,10 @@ class FakeService:
         self.calls.append(("fetch_one", args))
         return self.result
 
+    def get(self, *args):
+        self.calls.append(("get", args))
+        return self.result
+
     def fetch_daily(self, *args):
         self.calls.append(("fetch_daily", args))
         return self.result
@@ -68,4 +72,4 @@ def test_bond_stock_mapping_compatibility_facade_preserves_mapping_shape(monkeyp
     monkeypatch.setattr(bonds, "_get_bond_stock_mapping_service", lambda: service)
 
     assert bonds.bond_stock_mapping("123001") == expected
-    assert service.calls == [("fetch_one", ("123001",))]
+    assert service.calls == [("get", ("123001",))]
