@@ -23,6 +23,7 @@ from app.dependencies import (
     get_bond_profile_query_service, get_backtest_universe_query_service,
     get_selection_snapshot_history_service, get_v1_store_status,
     get_quad_quote_service, get_sub_chart_query_service, get_bond_sr_query_service,
+    get_bond_detail_query_service,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -524,59 +525,15 @@ def bond_detail(code: str, period: str = "15"):
         return err(ve)
     if period not in QUAD_PERIODS:
         return err(f"不支持的周期 {period}")
-    from stock_analysis.bonds import fetch_bond_kline, fetch_stock_spot
-    from stock_analysis.config import BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
-    df = fetch_bond_kline(code, period)
-    if df.empty:
-        return err("无K线数据", 404)
-    is_daily = period in ("daily", "weekly")
-    tcol = "date" if is_daily else "datetime"
-    tfmt = "%Y-%m-%d" if is_daily else "%m-%d %H:%M"
-    params = BOND_DAILY_PARAMS if is_daily else BOND_MINUTE_PARAMS
-    sig = build_signals(df, params)
-    m = macd(df["close"])
-    k = kdj(df)
-    marks = []
-    for i, r in sig.iterrows():
-        for cond, typ, text in [("turn_up", "turn_up", "底部拐点"), ("turn_dn", "turn_dn", "高位拐点"),
-                                ("entry", "entry", "买入信号"), ("bottom", "bottom", "筑底"),
-                                ("stag_bull", "stag_bull", "滞跌背离"), ("stag_bear", "stag_bear", "滞涨预警")]:
-            if r[cond]:
-                marks.append({"i": int(i), "type": typ, "text": text})
-                break
-    times = df[tcol].dt.strftime(tfmt).tolist()
-    info = {"code": code, "name": "", "stock_code": None, "stock": None}
     try:
-        mapping = bond_stock_mapping(code)
-        info["name"] = mapping["bond_name"]
-        info["stock_code"] = mapping["stock_code"]
-        info["stock"] = fetch_stock_spot(mapping["stock_code"])
-    except Exception as exc:
-        log.warning("转债 %s 正股映射/现价获取失败：%s", code, exc)
-    stock_line = {}
-    if info["stock_code"]:
-        try:
-            sdf = fetch_stock_kline(info["stock_code"], period)
-            if not sdf.empty:
-                base = sdf["close"].iloc[0]
-                stock_line = dict(zip(sdf[tcol].dt.strftime(tfmt),
-                                      ((sdf["close"] / base - 1) * 100).round(3), strict=True))
-        except Exception as exc:
-            log.warning("转债 %s 正股 %s 同周期曲线获取失败：%s", code, info["stock_code"], exc)
-    bond_base = df["close"].iloc[0]
-    ttl_key = (f"bond_rs_{code}_{period}" if period in ("15", "30", "60") else
-               f"bond_kl_{code}_weekly" if period == "weekly" else f"bond_min_{code}_{period}")
-    return {"info": info, "period": period, "times": times,
-            "ohlc": df[["open", "close", "low", "high"]].values.tolist(),
-            "volume": df["volume"].tolist(),
-            "bond_pct": ((df["close"] / bond_base - 1) * 100).round(3).tolist(),
-            "macd": {c: m[c].round(4).tolist() for c in ["dif", "dea", "hist"]},
-            "kdj": {c: k[c].round(2).tolist() for c in ["k", "d", "j"]},
-            "marks": marks, "stock_line": stock_line,
-            "market": index_states(period),
-            "data_range": [times[0], times[-1]], "bars": len(df),
-            "stale_seconds": get_quote_response_cache_service().age(ttl_key)}
-
+        return get_bond_detail_query_service().query(code, period)
+    except LookupError as exc:
+        return err(str(exc), 404)
+    except ValueError as exc:
+        return err(str(exc))
+    except Exception:
+        log.exception("转债详情K线查询失败 code=%s period=%s", code, period)
+        return err("转债详情K线查询失败，详情见服务端日志", 500)
 
 @bp.get("/api/opening")
 def opening_stats(code: str = ""):
