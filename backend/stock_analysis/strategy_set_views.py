@@ -115,96 +115,36 @@ def board(engine_rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def positions(engine_status: dict[str, Any]) -> dict[str, Any]:
-    """实时模拟的当前持仓（含在途委托）；另有引擎内存态时以引擎为准（带最新浮盈）。"""
-    rs_store.ensure_schema()
-    out = []
-    live = {(s["strategy_id"], s["version"]): s for s in engine_status.get("sessions", [])}
-    for config in rs_store.paper_enabled_versions():
-        sid, version = config["strategy_id"], config["version"]
-        session = live.get((sid, version))
-        rows = rs_store.list_positions(sid, version, status="open")
-        pending = {(o["code"]): o for o in rs_store.list_orders(sid, version, status="pending")}
-        for row in rows:
-            out.append({**row, "strategy_id": sid, "version": version,
-                        "avg_price": round(row["amount"] / row["quantity"], 4) if row["quantity"] else None,
-                        "pending": pending.get(row["code"])})
-    return {"ok": True, "paper_only": True, "positions": out,
-            "sessions": engine_status.get("sessions", [])}
-
+    """Compatibility facade; paper-position aggregation is owned by Application."""
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().positions(engine_status)
 
 def trades(source: str, strategy_id: str | None, version: int | None, day: str | None,
            limit: int) -> dict[str, Any]:
-    rows = rs_store.list_trades(source=source, strategy_id=strategy_id, version=version, day=day, limit=limit)
-    metrics = rs_store.trade_metrics(source, strategy_id or "", version or 0) if strategy_id and version else None
-    return {"ok": True, "source": source, "trades": rows, "summary": metrics}
-
+    """Compatibility facade; query aggregation is owned by Application."""
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().trades(source, strategy_id, version, day, limit)
 
 def compare() -> dict[str, Any]:
-    """各策略集各版本：回测 vs 模拟实测 并排对比。"""
-    rs_store.ensure_schema()
-    backtests: dict[tuple[str, int], dict[str, Any]] = {}
-    for row in store.connect().execute("SELECT run_id FROM rs_backtest ORDER BY created_at DESC LIMIT 30"
-                                       ).fetchall():
-        record = rs_store.get_backtest(row[0])
-        if not record:
-            continue
-        for item in (record.get("results") or {}).get("sets", []):
-            key = (item.get("strategy_id"), int(item.get("version") or 0))
-            backtests.setdefault(key, {"run_id": row[0], "created_at": record["created_at"],
-                                       "metrics": item.get("metrics"), "window": record.get("window_start"),
-                                       "trades": (item.get("metrics") or {}).get("trades"),
-                                       "fees": item.get("fees"), "fills": item.get("fills")})
-    configs = {(c["strategy_id"], c["version"]): c for c in rs_store.list_run_configs()}
-    rows = []
-    for record in rs_store.list_versions():
-        key = (record["strategy_id"], record["version"])
-        config = configs.get(key, {})
-        paper = rs_store.trade_metrics("paper", *key)
-        days = rs_store.trading_days_with_trades("paper", *key)
-        backtest = backtests.get(key)
-        rows.append({"strategy_id": key[0], "version": key[1], "name": record["name"],
-                     "origin": record["origin"], "created_at": record["created_at"],
-                     "is_active": bool(config.get("is_active")), "paper_enabled": bool(config.get("paper_enabled")),
-                     "change_summary": record.get("change_summary"),
-                     "backtest": backtest,
-                     "paper": {**paper, "days": len(days), "first_day": days[0] if days else None,
-                               "last_day": days[-1] if days else None}})
-    rows.sort(key=lambda r: (r["strategy_id"], r["version"]))
-    return {"ok": True, "rows": rows}
-
+    """Compatibility facade; paper/backtest comparison is owned by Application."""
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().compare()
 
 def versions(strategy_id: str | None = None) -> dict[str, Any]:
-    rs_store.ensure_schema()
-    return {"ok": True, "versions": rs_store.list_versions(strategy_id),
-            "run_configs": rs_store.list_run_configs()}
-
-
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().versions(strategy_id)
 # ---------------- 复盘 / 迭代 / 复盘K线 ----------------
 def review(strategy_id: str | None = None, version: int | None = None, day: str | None = None) -> dict[str, Any]:
-    """复盘报告：指定策略集+版本(+日期)；不指定日期取最近一次。available 列出全部可选报告。"""
-    rs_store.ensure_schema()
-    record = None
-    if strategy_id:
-        if version and day:
-            record = rs_store.get_review(day, strategy_id, version)
-        else:
-            record = rs_store.latest_review(strategy_id, version)
-    return {"ok": True, "paper_only": True, "review": record, "available": rs_store.list_reviews()}
-
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().review(strategy_id, version, day)
 
 def iterations(strategy_id: str | None = None) -> dict[str, Any]:
-    """迭代记录时间线 + 迭代任务状态。"""
-    from . import strategy_set_evolution
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().iterations(strategy_id)
 
-    rs_store.ensure_schema()
-    return {"ok": True, "iterations": rs_store.list_iterations(strategy_id, limit=200),
-            "status": strategy_set_evolution.status()}
-
-
-def iteration(iteration_id: str) -> dict[str, Any]:
-    rs_store.ensure_schema()
-    return rs_store.get_iteration(str(iteration_id))
-
+def iteration(iteration_id: str) -> Any:
+    from app.dependencies import get_strategy_set_read_service
+    return get_strategy_set_read_service().iteration(iteration_id)
 
 def _day_trades(source: str, strategy_id: str | None, version: int | None, code: str, day: str) -> list[dict]:
     """某券某日的回合（K线买卖点）：模拟实测读账本，历史回放读最近一次回测结果。"""
