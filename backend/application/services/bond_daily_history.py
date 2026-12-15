@@ -39,7 +39,7 @@ class BondDailyHistoryService:
         self.now = now or pd.Timestamp.now
 
     def fetch_page(self, code: str, limit: int = 500) -> tuple[pd.DataFrame, bool]:
-        limit = max(1, min(int(limit), 1000))
+        limit = max(100, min(int(limit), 5000))
         latest = self.repository.load_daily_page("bond", code, limit=1)
         last = latest["date"].iloc[-1] if not latest.empty else None
         now = pd.Timestamp(self.now())
