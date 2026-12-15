@@ -190,4 +190,12 @@ def test_external_reconciliation_uses_real_v2_fill_ids_and_exact_broker_deal_lin
     assert by_deal["broker-deal-sell"]["v2_order_id"] == sell_order["order_id"]
     assert result["external_fifo"]["summary"]["closed_quantity"] == 10
     assert result["paper_fifo"]["summary"]["closed_quantity"] == 10
+    broker_lot = result["external_fifo"]["closed_trade_lots"][0]
+    paper_lot = result["paper_fifo"]["closed_trade_lots"][0]
+    assert broker_lot["entry_external_deal_id"] == "broker-deal-buy"
+    assert broker_lot["exit_external_deal_id"] == "broker-deal-sell"
+    assert broker_lot["entry_v2_order_id"] == buy_order["order_id"]
+    assert broker_lot["exit_v2_order_id"] == sell_order["order_id"]
+    assert paper_lot["entry_v2_fill_id"] == buy_fill["fill_id"]
+    assert paper_lot["exit_v2_fill_id"] == sell_fill["fill_id"]
     assert paper.reconcile_account(account["account_id"])["balanced"] is True
