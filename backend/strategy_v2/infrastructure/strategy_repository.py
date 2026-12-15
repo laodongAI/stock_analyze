@@ -1,6 +1,8 @@
 """SQLite repository for immutable strategy assets and versions."""
 from __future__ import annotations
 
+from backend.strategy_v2.application.errors import StrategyRepositoryError, StrategyNotFoundError, StrategyConflictError
+
 from infrastructure.persistence.sqlite import (
     SQLiteDatabaseTarget,
     execute_schema_transaction,
@@ -12,9 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-class StrategyRepositoryError(RuntimeError): pass
-class StrategyNotFoundError(StrategyRepositoryError): pass
-class StrategyConflictError(StrategyRepositoryError): pass
+
 
 def canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
