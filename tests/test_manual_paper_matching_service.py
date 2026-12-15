@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pandas as pd
 
 from application.services.manual_paper_matching import ManualPaperMatchingService
+from api.v1.routers.manual_paper import manual_order_match
 
 
 class FakeLedger:
@@ -144,3 +145,22 @@ def test_stop_trigger_precedes_order_scan_and_invalid_volume_does_not_undo_trigg
     assert any(isinstance(event, tuple) and event[0] == "trigger" for event in ledger.events)
     assert ("cursor", "s1", at) in ledger.events
     assert ("stop_fill", "s1", later) in ledger.events
+
+
+
+def test_manual_matching_api_uses_injected_application_service():
+    class CapturingService:
+        def __init__(self):
+            self.args = None
+
+        def match_pending(self, *args):
+            self.args = args
+            return {"filled_count": 3, "fills": []}
+
+    service = CapturingService()
+    result = manual_order_match(
+        body={"account_id": "a1", "period": "5", "max_participation": 0.1},
+        matching_service=service,
+    )
+    assert result == {"filled_count": 3, "fills": []}
+    assert service.args == ("a1", "5", 0.1)
