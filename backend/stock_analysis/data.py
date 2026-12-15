@@ -170,12 +170,6 @@ BUSY_RETRY_SEC = 5.0
 on_recover(lambda: _gap_cooldown.clear())
 
 
-_gap_cooldown: dict[tuple[str, str, str], float] = {}
-GAP_COOLDOWN_SEC = 300.0
-BUSY_RETRY_SEC = 5.0
-on_recover(lambda: _gap_cooldown.clear())
-
-
 # The compatibility module exposes old service accessors, while the actual
 # composition and infrastructure wiring live in app.dependencies.
 _market_data_services = None
@@ -198,6 +192,12 @@ def _get_market_data_services(force: bool = False):
 
         _market_data_services = create_market_data_services(
             store=store,
+            providers={
+                "eastmoney": _eastmoney_provider,
+                "sina": _sina,
+                "tencent": _tencent,
+            },
+            accumulate_minute=accumulate_minute,
             cache_dir=CACHE_DIR,
             fetch_params=FETCH_PARAMS,
             logger=log,
