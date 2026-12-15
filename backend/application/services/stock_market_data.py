@@ -34,7 +34,11 @@ class StockMarketDataService:
             # All three stock minute adapters normalize volume to lots (手).
             # Persist the actual fallback source with the fetched bars.
             frame.attrs["volume_metadata"] = {
-                "source": provider_name,
+                "source": {
+                    "eastmoney": "eastmoney_push2his",
+                    "sina": "sina_kline",
+                    "tencent": "tencent_kline",
+                }[provider_name],
                 "unit": "手",
                 "mode": "per_bar",
                 "period": str(period),

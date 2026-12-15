@@ -380,29 +380,48 @@ def _index_secid(code: str) -> str:
 
 
 def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = None) -> pd.DataFrame:
-    """指数分钟线（东财），code: 000001 / 399006。按所选周期取数，本地沉淀 + 缺口精确回补。"""
+    """指数分钟线（东财→新浪→腾讯），成交量统一为手并记录真实来源。"""
     secid = _index_secid(code)
+    source_used = {
+        "source": "eastmoney_push2his", "unit": "手",
+        "mode": "per_bar", "period": str(period),
+    }
 
     def _window(beg: str, end: str) -> pd.DataFrame:
         try:
             if period == "1":
-                df = em_trends(secid)
-                return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
-            return em_kline(secid, str(period), fq="1", beg=beg, end=end)
+                frame = em_trends(secid)
+                frame = frame if beg == "0" else frame[
+                    frame["datetime"] >= pd.to_datetime(beg)
+                ]
+            else:
+                frame = em_kline(secid, str(period), fq="1", beg=beg, end=end)
+            source_used["source"] = "eastmoney_push2his"
+            return frame
         except Exception as exc:
-            # 东财不可用 → 新浪（另一家数据源；指数成交量在 sina_source 出口换算为手）
+            # 东财不可用 → 新浪（指数成交量在 Sina adapter 出口换算为手）
             log.info("index %s %s分钟 东财不可用，改用新浪：%s", code, period, exc)
             try:
-                return _sina.minute_window("index", ("sh" if code == "000001" else "sz") + code,
-                                           int(period), beg, end)
+                frame = _sina.minute_window(
+                    "index", ("sh" if code == "000001" else "sz") + code,
+                    int(period), beg, end,
+                )
+                source_used["source"] = "sina_kline"
+                return frame
             except Exception as sina_exc:
                 # 新浪也失败 → 腾讯指数分钟线（成交量已是手口径）
                 log.info("index %s %s分钟 新浪失败（%s），改用腾讯", code, period, sina_exc)
-                return _tencent.minute_window(
+                frame = _tencent.minute_window(
                     "index", ("sh" if code == "000001" else "sz") + code,
-                    int(period), beg, end)
+                    int(period), beg, end,
+                )
+                source_used["source"] = "tencent_kline"
+                return frame
 
-    return accumulate_minute("index", code, period, _window, page_limit=page_limit)
+    return accumulate_minute(
+        "index", code, period, _window,
+        volume_metadata=source_used, page_limit=page_limit,
+    )
 
 
 def fetch_sector_minute(industry: str, period: str = "1") -> pd.DataFrame:

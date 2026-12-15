@@ -49,7 +49,11 @@ def test_stock_market_data_service_preserves_provider_fallback_order(
     assert captured == {
         "asset": "stock", "code": "600000", "period": "5", "page_limit": 300,
         "volume_metadata": {
-            "source": expected_provider,
+            "source": {
+                "eastmoney": "eastmoney_push2his",
+                "sina": "sina_kline",
+                "tencent": "tencent_kline",
+            }[expected_provider],
             "unit": "手",
             "mode": "per_bar",
             "period": "5",

@@ -8,6 +8,7 @@ TRUSTED_VOLUME_SOURCES = frozenset({
     "eastmoney_push2his",
     "akshare_eastmoney_cov_min",
     "sina_kline",
+    "tencent_kline",
 })
 
 

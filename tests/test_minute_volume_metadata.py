@@ -38,6 +38,7 @@ def test_old_minute_bar_schema_migrates_metadata_as_unknown(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("metadata,expected", [
     ({"source":"eastmoney_push2his","unit":"手","mode":"per_bar","period":"1"}, True),
+    ({"source":"tencent_kline","unit":"手","mode":"per_bar","period":"1"}, True),
     ({"source":"unknown","unit":"手","mode":"per_bar","period":"1"}, False),
     ({"source":"eastmoney_push2his","unit":None,"mode":"per_bar","period":"1"}, False),
     ({"source":"eastmoney_push2his","unit":"手","mode":"cumulative","period":"1"}, False),
@@ -126,3 +127,44 @@ def test_bond_spot_uses_current_akshare_sina_fallback_name(monkeypatch):
     result = bonds.fetch_bond_spot()
     assert len(result) == rows
     assert result.iloc[0]["trade"] == 100.0
+
+
+@pytest.mark.parametrize(
+    ("eastmoney_fails", "sina_fails", "expected_source"),
+    [
+        (False, False, "eastmoney_push2his"),
+        (True, False, "sina_kline"),
+        (True, True, "tencent_kline"),
+    ],
+)
+def test_index_minute_records_actual_fallback_source_metadata(
+    monkeypatch, eastmoney_fails, sina_fails, expected_source,
+):
+    captured = {}
+    frame = pd.DataFrame({"datetime": pd.to_datetime(["2026-01-01 09:31:00"])})
+    def fail(*args, **kwargs):
+        raise RuntimeError("source unavailable")
+    monkeypatch.setattr(
+        bonds, "em_trends", fail if eastmoney_fails else lambda *args, **kwargs: frame
+    )
+    monkeypatch.setattr(
+        bonds._sina, "minute_window",
+        fail if sina_fails else lambda *args, **kwargs: frame,
+    )
+    monkeypatch.setattr(bonds._tencent, "minute_window", lambda *args, **kwargs: frame)
+
+    def fake_accumulate(asset, code, period, fetch_window, volume_metadata=None, page_limit=None):
+        result = fetch_window("0", "20260101")
+        captured.update(volume_metadata or {})
+        return result
+    monkeypatch.setattr(bonds, "accumulate_minute", fake_accumulate)
+
+    result = bonds.fetch_index_minute("000001", "1")
+
+    assert not result.empty
+    assert captured == {
+        "source": expected_source,
+        "unit": "手",
+        "mode": "per_bar",
+        "period": "1",
+    }
