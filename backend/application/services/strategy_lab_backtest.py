@@ -5,6 +5,10 @@ import math
 from typing import Any, Mapping
 
 
+class StrategyLabRequestError(ValueError):
+    """A user-correctable request validation error; API text remains unprefixed."""
+
+
 class StrategyLabBacktestService:
     def __init__(self, *, strategy_registry: Any, fetch_bond_daily: Any,
                  fetch_bond_kline: Any, fetch_index_kline: Any,
@@ -93,26 +97,26 @@ class StrategyLabBacktestService:
 
     def run(self, body: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(body, Mapping):
-            raise ValueError("请求体必须是对象")
+            raise StrategyLabRequestError("请求体必须是对象")
         key = str(body.get("strategy", "")).strip()
         if key not in self._registry.STRATEGIES:
-            raise ValueError(f"未知策略：{key or '（空）'}")
+            raise StrategyLabRequestError(f"未知策略：{key or '（空）'}")
         spec = self._registry.STRATEGIES[key]
         codes, error = self._parse_codes(body.get("codes", ""))
         if error:
-            raise ValueError(error)
+            raise StrategyLabRequestError(error)
         try:
             cash = float(body.get("cash", 100000))
         except (TypeError, ValueError) as exc:
-            raise ValueError("回测资金必须是有效数字") from exc
+            raise StrategyLabRequestError("回测资金必须是有效数字") from exc
         if not math.isfinite(cash) or not 1000 <= cash <= 100_000_000:
-            raise ValueError("回测资金需在 1000~1亿元之间")
+            raise StrategyLabRequestError("回测资金需在 1000~1亿元之间")
         params = body.get("params") or {}
         if not isinstance(params, dict):
-            raise ValueError("策略参数 params 必须是对象")
+            raise StrategyLabRequestError("策略参数 params 必须是对象")
         data, skipped = self._load_data(spec, codes)
         if not data:
-            raise ValueError(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
+            raise StrategyLabRequestError(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
         context = self._context_map(
             spec, list(data),
             need_stock=(key in ("t0_turn", "daily_vol_breakout")),
@@ -124,4 +128,4 @@ class StrategyLabBacktestService:
         return result
 
 
-__all__ = ["StrategyLabBacktestService"]
+__all__ = ["StrategyLabBacktestService", "StrategyLabRequestError"]
