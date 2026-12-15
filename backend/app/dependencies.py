@@ -44,6 +44,8 @@ def create_v1_store_services(
 def create_market_data_services(
     *,
     store: Any,
+    providers: dict[str, Any],
+    accumulate_minute: Callable,
     cache_dir: str,
     fetch_params: Any,
     logger: Any,
@@ -77,7 +79,6 @@ def create_market_data_services(
     from application.services.stock_daily_sync import StockDailySyncService
     from application.services.stock_kline_history import StockKlineHistoryService
     from application.services.stock_market_data import StockMarketDataService
-    from infrastructure.cache import local_ttl
     from infrastructure.market_data.cache.csv_daily_history import CsvDailyHistoryCache
     from infrastructure.market_data.providers.akshare_daily import AkShareDailyProvider
     from infrastructure.market_data.providers.registry import get_market_data_provider
@@ -85,7 +86,7 @@ def create_market_data_services(
     from infrastructure.persistence.repositories.v1_minute_bar_port_adapter import V1MinuteBarRepositoryAdapter
     from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import V1StockBarRepositoryAdapter
 
-    providers = {
+    providers = providers or {
         name: get_market_data_provider(name)
         for name in ("eastmoney", "sina", "tencent")
     }
@@ -154,7 +155,7 @@ def create_market_data_services(
     )
     stock_minute = StockMarketDataService(
         providers=providers,
-        accumulate_minute=store.accumulate_minute,
+        accumulate_minute=accumulate_minute,
         logger=logger,
     )
     stock_history = StockKlineHistoryService(
