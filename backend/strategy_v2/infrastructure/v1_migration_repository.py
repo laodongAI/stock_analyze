@@ -325,6 +325,10 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
         "invalid_manifest_json": [],
         "invalid_strategy_metadata_json_count": 0,
         "invalid_strategy_metadata_json": [],
+        "manifest_target_metadata_mismatch_count": 0,
+        "manifest_target_metadata_mismatches": [],
+        "duplicate_migration_key_count": 0,
+        "duplicate_migration_keys": [],
     }
     if not target["database_present"]:
         return target
@@ -372,6 +376,7 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
             target[field] = count(table)
         manifest_rows = []
         manifest_targets: set[tuple[str, int]] = set()
+        manifest_target_expectations: dict[tuple[str, int], list[dict[str, str]]] = {}
         if "v1_migration_manifest" in tables:
             target["manifest_count"] = count("v1_migration_manifest")
             target["manifest_by_family_status"] = {
@@ -406,6 +411,25 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                     })
                     targets = {}
                 assets = targets.get("assets", {})
+                alias_ref = targets.get("alias_of")
+                canonical_identity = identity
+                if alias_ref is not None:
+                    try:
+                        canonical_identity = {
+                            "source_family": str(alias_ref["source_family"]),
+                            "source_id": str(alias_ref["source_id"]),
+                            "source_version": int(alias_ref["source_version"]),
+                        }
+                        if (not canonical_identity["source_family"]
+                                or not canonical_identity["source_id"]
+                                or canonical_identity["source_version"] <= 0):
+                            raise ValueError("invalid alias identity")
+                    except (KeyError, TypeError, ValueError, OverflowError):
+                        target["invalid_manifest_json"].append({
+                            **identity, "field": "target_json.alias_of",
+                            "reason": "invalid_manifest_alias_identity",
+                        })
+                        canonical_identity = identity
                 if not isinstance(assets, dict):
                     target["invalid_manifest_json"].append({
                         **identity, "field": "target_json.assets",
@@ -431,6 +455,17 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                         })
                         continue
                     manifest_targets.add((asset_id, version))
+                    expected_migration_key = (
+                        f"{canonical_identity['source_family']}:"
+                        f"{canonical_identity['source_id']}@v{canonical_identity['source_version']}:{role}"
+                    )
+                    manifest_target_expectations.setdefault((asset_id, version), []).append({
+                        "source_family": identity["source_family"],
+                        "source_id": identity["source_id"],
+                        "source_version": str(identity["source_version"]),
+                        "role": str(role),
+                        "expected_migration_key": expected_migration_key,
+                    })
                 try:
                     json.loads(row[6] or "{}")
                 except (TypeError, ValueError, UnicodeDecodeError):
@@ -447,6 +482,14 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
 
         native_migration_versions = []
         orphan_native_versions = []
+        duplicate_migration_keys: dict[str, list[dict[str, Any]]] = {}
+        migration_key_index: dict[str, list[dict[str, Any]]] = {}
+        asset_types = {}
+        if "strategy_assets" in tables:
+            asset_types = {
+                str(row[0]): str(row[1])
+                for row in db.execute("SELECT asset_id,strategy_type FROM strategy_assets").fetchall()
+            }
         existing_strategy_versions: set[tuple[str, int]] = set()
         if "strategy_versions" in tables:
             rows = db.execute(
@@ -474,6 +517,13 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                     metadata = {}
                 migration_key = metadata.get("migration_key")
                 if not migration_key:
+                    if version_key in manifest_target_expectations:
+                        target["manifest_target_metadata_mismatches"].append({
+                            "asset_id": version_key[0], "version": version_key[1],
+                            "actual_migration_key": None,
+                            "expected": manifest_target_expectations[version_key],
+                            "reason": "manifest_target_missing_migration_key",
+                        })
                     continue
                 item = {
                     "asset_id": str(row[0]), "version": int(row[1]),
@@ -481,8 +531,36 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                     "migration_status": metadata.get("migration_status"),
                 }
                 native_migration_versions.append(item)
+                migration_key_index.setdefault(str(migration_key), []).append(item)
+                expectations = manifest_target_expectations.get(version_key, [])
+                expected_keys = {entry["expected_migration_key"] for entry in expectations}
+                if expected_keys and str(migration_key) not in expected_keys:
+                    target["manifest_target_metadata_mismatches"].append({
+                        **item, "expected_migration_keys": sorted(expected_keys),
+                        "manifest_sources": expectations,
+                        "reason": "manifest_target_migration_key_mismatch",
+                    })
+                roles = {entry["role"] for entry in expectations}
+                if roles and (len(roles) != 1 or asset_types.get(version_key[0]) not in roles):
+                    target["manifest_target_metadata_mismatches"].append({
+                        **item, "expected_strategy_types": sorted(roles),
+                        "actual_strategy_type": asset_types.get(version_key[0]),
+                        "manifest_sources": expectations,
+                        "reason": "manifest_target_strategy_type_mismatch",
+                    })
                 if version_key not in manifest_targets:
                     orphan_native_versions.append(item)
+        duplicate_migration_keys = {
+            key: values for key, values in migration_key_index.items() if len(values) > 1
+        }
+        target["duplicate_migration_key_count"] = len(duplicate_migration_keys)
+        target["duplicate_migration_keys"] = [
+            {"migration_key": key, "versions": values}
+            for key, values in sorted(duplicate_migration_keys.items())
+        ]
+        target["manifest_target_metadata_mismatch_count"] = len(
+            target["manifest_target_metadata_mismatches"]
+        )
         missing_manifest_targets = [
             {"asset_id": asset_id, "version": version}
             for asset_id, version in sorted(manifest_targets - existing_strategy_versions)
