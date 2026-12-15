@@ -410,3 +410,17 @@ def test_concurrent_partial_exit_fills_reallocate_cost_from_locked_position(monk
     assert fill_count == 2
     assert position[2] == pytest.approx(sum(item["realized_pnl"] for item in results))
     conn.close()
+
+
+def test_degradation_alert_batch_is_atomic_and_idempotent(monkeypatch):
+    repo, conn = _install_memory_db(monkeypatch)
+    values = (
+        "alert-1", "strategy-alert", 1, "bull", "baseline", "123001",
+        "2026-12-01", "2026-12-15", 20, "win_rate", 0.2, 0.8,
+        0.05, 0.4, "regression", "2026-12-15T10:00:00+00:00",
+    )
+    duplicate = ("alert-2",) + values[1:]
+    assert repo.insert_paper_degradation_alerts([values, duplicate]) == [True, False]
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_paper_degradation_alert WHERE strategy_id='strategy-alert'"
+    ).fetchone()[0] == 1
