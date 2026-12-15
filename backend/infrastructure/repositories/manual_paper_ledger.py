@@ -20,7 +20,7 @@ _manual_v1_connection_factory: ContextVar[Any | None] = ContextVar(
 
 def _connect():
     factory = _manual_v1_connection_factory.get()
-    return factory() if factory is not None else _connect()
+    return factory() if factory is not None else store.connect()
 
 
 class ManualPaperLedgerRepository:
