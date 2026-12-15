@@ -384,3 +384,25 @@ def test_legacy_store_facade_does_not_import_concrete_repository_classes():
             if node.module.startswith("infrastructure.persistence.repositories."):
                 repository_imports.append(node.module)
     assert repository_imports == []
+
+
+def test_bond_compatibility_module_delegates_infrastructure_adapter_construction():
+    import ast
+
+    source_path = PROJECT_ROOT / "backend" / "stock_analysis" / "bonds.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    forbidden = {
+        "infrastructure.market_data.cache.json_industry_mapping",
+        "infrastructure.market_data.cache.json_board_map",
+        "infrastructure.market_data.cache.json_bond_stock_mapping",
+        "infrastructure.market_data.providers.eastmoney_stock_industry",
+        "infrastructure.market_data.providers.eastmoney_board_map",
+        "infrastructure.market_data.providers.eastmoney_bond_profiles",
+        "infrastructure.market_data.providers.akshare_bond_stock_mapping",
+    }
+    imports = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert not (imports & forbidden)
