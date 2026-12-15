@@ -22,12 +22,36 @@ class V1BacktestReadService:
     def __init__(self, repository: V1BacktestReadRepository) -> None:
         self._repository = repository
 
-    def __getattr__(self, name: str) -> Any:
-        # Keep this service intentionally declarative: query semantics and SQL
-        # stay in the repository; route-specific interpretation remains in use cases.
-        if name.startswith("_"):
-            raise AttributeError(name)
-        return getattr(self._repository, name)
+    def paper_exit_summary(self, strategy_id: str) -> tuple[int, float]:
+        return self._repository.paper_exit_summary(strategy_id)
+
+    def list_paper_fills(self, strategy_id: str, version: int, code: str,
+                         start_utc: str, end_utc: str) -> list[tuple[Any, ...]]:
+        return self._repository.list_paper_fills(strategy_id, version, code, start_utc, end_utc)
+
+    def paper_exit_summary_for_code(self, strategy_id: str, version: int, code: str,
+                                    start_utc: str, end_utc: str) -> tuple[float, int]:
+        return self._repository.paper_exit_summary_for_code(
+            strategy_id, version, code, start_utc, end_utc,
+        )
+
+    def list_paper_signals(self, strategy_id: str, version: int, code: str,
+                           start_utc: str, end_utc: str) -> list[tuple[Any, ...]]:
+        return self._repository.list_paper_signals(
+            strategy_id, version, code, start_utc, end_utc,
+        )
+
+    def list_approved_strategy_ids(self) -> list[str]:
+        return self._repository.list_approved_strategy_ids()
+
+    def get_bond_profile(self, code: str) -> tuple[Any, ...] | None:
+        return self._repository.get_bond_profile(code)
+
+    def get_bond_name(self, code: str) -> str | None:
+        return self._repository.get_bond_name(code)
+
+    def get_paper_method_config(self, strategy_id: str, version: int) -> tuple[Any, ...] | None:
+        return self._repository.get_paper_method_config(strategy_id, version)
 
 
 __all__ = ["V1BacktestReadService"]
