@@ -311,9 +311,9 @@ def match_pending(account_id: str | None = None, period: str = "15",
     fills=[]; no_fill=[]; expired=[]
     for row in orders:
         oid,aid,code,side,limit,requested,filled,reserve,reserve_qty,signal_at,expires_at,stop_price=row
-        signal_ts,expiry_ts=_manual_paper_manual_paper_aware(signal_at),_manual_paper_aware(expires_at)
+        signal_ts,expiry_ts=_manual_paper_aware(signal_at),_manual_paper_aware(expires_at)
         if pd.Timestamp.now(tz="UTC")>expiry_ts.tz_convert("UTC"):
-            cancel_order(oid)
+            ManualPaperLedgerRepository.cancel_order(oid)
             conn.execute("UPDATE fusion_manual_order SET status='expired' WHERE order_id=?",(oid,)); conn.commit()
             expired.append(oid); continue
         bars=store.load_minute("bond",str(code),period)
