@@ -72,6 +72,8 @@ def _service(captured=None, *, missing=None):
         bond_stock_mapping=lambda code: {"stock_code": "300001"},
         build_signals=build_signals, run_portfolio=run_portfolio,
         run_ablation=run_ablation,
+        run_market_regime=lambda *args, **kwargs: {"regimes": []},
+        run_regime_matrix=lambda *args, **kwargs: {"matrix": []},
         minute_params=SimpleNamespace(stop_loss=0.02, take_profit=0.0),
         bond_cost=_Cost(),
         logger=logging.getLogger("fusion-portfolio-test"),
@@ -123,3 +125,20 @@ def test_fusion_cost_stress_keeps_same_signal_overrides_across_cost_multipliers(
     assert len(result["scenarios"]) == 3
     assert result["scenarios"][2]["commission"] == pytest.approx(0.00075)
     assert result["scenarios"][2]["slippage"] == pytest.approx(0.0015)
+
+
+def test_fusion_market_regime_and_matrix_use_requested_index_and_saved_version():
+    service = _service()
+    regime = service.market_regimes({
+        "strategy_id": "fusion-001", "version": 3,
+        "codes": ["123001", "123002"], "index_code": "399006",
+    })
+    matrix = service.regime_matrix({
+        "strategy_id": "fusion-001", "version": 3,
+        "codes": ["123001", "123002"], "index_code": "000001",
+        "n_splits": 3,
+    })
+    assert regime["index_code"] == "399006"
+    assert regime["strategy_version"] == 3
+    assert matrix["index_code"] == "000001"
+    assert matrix["strategy_version"] == 3
