@@ -5,6 +5,12 @@ from collections.abc import Mapping
 from typing import Any
 
 
+class StrategyExpressionValidationError(ValueError):
+    def __init__(self, validation: dict[str, Any]) -> None:
+        super().__init__("策略表达式校验失败")
+        self.validation = validation
+
+
 class StrategyCatalogService:
     def __init__(self, repository: Any, node_registry: Any, feature_types: Mapping[str, Any]) -> None:
         self._repository = repository
@@ -77,7 +83,7 @@ class StrategyCatalogService:
             raise ValueError("expression 必须是对象")
         validation = self.validate_expression(expression)
         if not validation["valid"]:
-            raise ValueError("表达式校验失败：" + str(validation))
+            raise StrategyExpressionValidationError(validation)
         metadata = payload.get("metadata") or {}
         if not isinstance(metadata, Mapping):
             raise ValueError("metadata 必须是对象")
