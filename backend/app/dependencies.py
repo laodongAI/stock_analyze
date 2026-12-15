@@ -815,7 +815,7 @@ __all__ = [
     "create_board_map_provider", "create_bond_stock_mapping_service",
     "create_index_realtime_quote_service", "create_bond_market_data_providers",
     "create_bond_domain_service", "create_akshare_bond_provider",
-    "get_fusion_paper_execution_service",
+    "get_fusion_paper_execution_service", "get_fusion_paper_worker_service",
     "market_data_source_policy",
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
