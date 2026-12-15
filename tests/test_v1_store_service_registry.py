@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from application.services.v1_store_service_registry import V1StoreServiceRegistry
+from infrastructure.persistence.sqlite.unit_of_work import SQLiteUnitOfWork
 
 
 class _Repositories:
@@ -55,3 +56,42 @@ def test_dynamic_pool_unit_of_work_factory_reads_current_database_path(tmp_path)
         str(tmp_path / "first.db"),
         str(tmp_path / "second.db"),
     ]
+
+
+def test_real_sqlite_unit_of_work_switches_between_isolated_database_files(tmp_path):
+    first_path = tmp_path / "v1-first.db"
+    second_path = tmp_path / "v1-second.db"
+    active_path = [first_path]
+    registry = V1StoreServiceRegistry(
+        repository_factory=_Repositories(),
+        database_path=lambda: str(active_path[0]),
+        logger=None,
+        unit_of_work_factory=lambda: SQLiteUnitOfWork(active_path[0]),
+    )
+
+    first_service = registry.dynamic_backtest_pools()
+    with first_service.unit_of_work_factory() as uow:
+        uow.connection.execute("CREATE TABLE isolation_probe (value TEXT NOT NULL)")
+        uow.connection.execute("INSERT INTO isolation_probe VALUES ('first')")
+
+    active_path[0] = second_path
+    second_service = registry.dynamic_backtest_pools()
+    assert second_service is not first_service
+    with second_service.unit_of_work_factory() as uow:
+        uow.connection.execute("CREATE TABLE isolation_probe (value TEXT NOT NULL)")
+        uow.connection.execute("INSERT INTO isolation_probe VALUES ('second')")
+
+    with SQLiteUnitOfWork(first_path) as uow:
+        assert uow.connection.execute("SELECT value FROM isolation_probe").fetchall() == [("first",)]
+    with SQLiteUnitOfWork(second_path) as uow:
+        assert uow.connection.execute("SELECT value FROM isolation_probe").fetchall() == [("second",)]
+
+    try:
+        with SQLiteUnitOfWork(second_path) as uow:
+            uow.connection.execute("INSERT INTO isolation_probe VALUES ('rollback')")
+            raise RuntimeError("injected interruption")
+    except RuntimeError:
+        pass
+    with SQLiteUnitOfWork(second_path) as uow:
+        values = uow.connection.execute("SELECT value FROM isolation_probe ORDER BY rowid").fetchall()
+    assert values == [("second",)]
