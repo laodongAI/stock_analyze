@@ -1686,6 +1686,102 @@ def get_manual_paper_account(account_id: str) -> dict:
     return account
 
 
+
+def list_enabled_approvals_with_method_config() -> list[tuple]:
+    """Read approved, enabled strategy versions and their risk configuration."""
+    ensure_schema()
+    return store.connect().execute(
+        """SELECT a.strategy_id,a.strategy_version,a.regime,a.variant_key,a.risk_profile,
+                  m.max_position_quantity,m.initial_cash,m.max_single_position_ratio,
+                  m.max_total_exposure,m.max_daily_loss_ratio,m.max_trade_risk_ratio
+           FROM fusion_live_approval a
+           JOIN fusion_paper_method_config m
+             ON m.strategy_id=a.strategy_id AND m.strategy_version=a.strategy_version
+           WHERE a.approved=1 AND m.enabled=1
+           ORDER BY a.strategy_id,a.strategy_version,a.regime"""
+    ).fetchall()
+
+
+def list_approved_enabled_strategy_versions() -> list[tuple]:
+    """Read approved strategy versions used by the entry preflight."""
+    ensure_schema()
+    return store.connect().execute(
+        """SELECT a.strategy_id,a.strategy_version,a.regime,a.variant_key
+           FROM fusion_live_approval a
+           JOIN fusion_paper_method_config m
+             ON m.strategy_id=a.strategy_id AND m.strategy_version=a.strategy_version
+           WHERE a.approved=1 AND m.enabled=1"""
+    ).fetchall()
+
+
+def has_pending_paper_order(strategy_id: str, version: int, code: str) -> bool:
+    ensure_schema()
+    return store.connect().execute(
+        """SELECT 1 FROM fusion_paper_order
+           WHERE strategy_id=? AND strategy_version=? AND code=? AND status='pending'
+           LIMIT 1""",
+        (strategy_id, int(version), code),
+    ).fetchone() is not None
+
+
+def get_open_paper_position(strategy_id: str, version: int, code: str):
+    ensure_schema()
+    return store.connect().execute(
+        """SELECT position_id,quantity,strategy_version FROM fusion_paper_position
+           WHERE strategy_id=? AND strategy_version=? AND code=? AND status='open' LIMIT 1""",
+        (strategy_id, int(version), code),
+    ).fetchone()
+
+
+def list_pending_paper_orders(limit: int = 200) -> list[tuple]:
+    ensure_schema()
+    return store.connect().execute(
+        """SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,
+                  signal_at,expires_at,requested_quantity,filled_quantity,side,position_id
+           FROM fusion_paper_order WHERE status='pending' ORDER BY signal_at LIMIT ?""",
+        (max(1, min(int(limit), 1000)),),
+    ).fetchall()
+
+
+def get_last_paper_fill_bar_at(order_id: str):
+    ensure_schema()
+    return store.connect().execute(
+        "SELECT MAX(bar_at) FROM fusion_paper_fill WHERE order_id=?", (order_id,)
+    ).fetchone()[0]
+
+
+def list_paper_no_fill_bar_times(order_id: str) -> list[str]:
+    ensure_schema()
+    return [row[0] for row in store.connect().execute(
+        "SELECT bar_at FROM fusion_paper_no_fill WHERE order_id=?", (order_id,)
+    ).fetchall()]
+
+
+def get_bond_profile_for_fill(code: str):
+    return store.connect().execute(
+        "SELECT listing_date,status FROM bond_profile WHERE code=?", (code,)
+    ).fetchone()
+
+
+def list_open_paper_positions() -> list[tuple]:
+    ensure_schema()
+    return store.connect().execute(
+        """SELECT position_id,strategy_id,strategy_version,code,market_regime,
+                  variant_key,entry_price,quantity,entry_at
+           FROM fusion_paper_position WHERE status='open' ORDER BY entry_at"""
+    ).fetchall()
+
+
+def has_pending_paper_exit_order(position_id: str) -> bool:
+    ensure_schema()
+    return store.connect().execute(
+        """SELECT 1 FROM fusion_paper_order WHERE position_id=? AND side='SELL'
+           AND status='pending' LIMIT 1""",
+        (position_id,),
+    ).fetchone() is not None
+
+
+
 class FusionPaperLedgerRepository:
     """Infrastructure repository API for the V1 fusion paper ledger.
 
@@ -1725,6 +1821,16 @@ class FusionPaperLedgerRepository:
     create_manual_paper_account = staticmethod(create_manual_paper_account)
     list_manual_paper_accounts = staticmethod(list_manual_paper_accounts)
     get_manual_paper_account = staticmethod(get_manual_paper_account)
+    list_enabled_approvals_with_method_config = staticmethod(list_enabled_approvals_with_method_config)
+    list_approved_enabled_strategy_versions = staticmethod(list_approved_enabled_strategy_versions)
+    has_pending_paper_order = staticmethod(has_pending_paper_order)
+    get_open_paper_position = staticmethod(get_open_paper_position)
+    list_pending_paper_orders = staticmethod(list_pending_paper_orders)
+    get_last_paper_fill_bar_at = staticmethod(get_last_paper_fill_bar_at)
+    list_paper_no_fill_bar_times = staticmethod(list_paper_no_fill_bar_times)
+    get_bond_profile_for_fill = staticmethod(get_bond_profile_for_fill)
+    list_open_paper_positions = staticmethod(list_open_paper_positions)
+    has_pending_paper_exit_order = staticmethod(has_pending_paper_exit_order)
 
 
-__all__ = ["ensure_schema", "_record_paper_order_event", "_finite", "evaluate_live_candidate", "record_paper_event", "record_paper_no_fill", "_exchange_local_day", "paper_summary", "approval_gate_stats", "approval_gate", "approve_live_variant", "select_approved_variant", "open_paper_position", "close_paper_position", "expire_pending_paper_orders", "cancel_paper_order", "get_paper_order_trace", "list_paper_order_events", "list_paper_orders", "list_paper_positions", "enqueue_paper_order", "enqueue_paper_exit_order", "apply_paper_exit_fill", "apply_paper_fill", "create_manual_paper_account", "list_manual_paper_accounts", "get_manual_paper_account", "FusionPaperLedgerRepository", "SCHEMA", "GATE_MIN_DAYS", "GATE_MIN_TRADES", "GATE_MIN_WINRATE", "GATE_MIN_AVG_PNL"]
+__all__ = ["ensure_schema", "_record_paper_order_event", "_finite", "evaluate_live_candidate", "record_paper_event", "record_paper_no_fill", "_exchange_local_day", "paper_summary", "approval_gate_stats", "approval_gate", "approve_live_variant", "select_approved_variant", "open_paper_position", "close_paper_position", "expire_pending_paper_orders", "cancel_paper_order", "get_paper_order_trace", "list_paper_order_events", "list_paper_orders", "list_paper_positions", "enqueue_paper_order", "enqueue_paper_exit_order", "apply_paper_exit_fill", "apply_paper_fill", "create_manual_paper_account", "list_manual_paper_accounts", "get_manual_paper_account", "FusionPaperLedgerRepository", "SCHEMA", "GATE_MIN_DAYS", "GATE_MIN_TRADES", "GATE_MIN_WINRATE", "GATE_MIN_AVG_PNL", "list_enabled_approvals_with_method_config", "list_approved_enabled_strategy_versions", "has_pending_paper_order", "get_open_paper_position", "list_pending_paper_orders", "get_last_paper_fill_bar_at", "list_paper_no_fill_bar_times", "get_bond_profile_for_fill", "list_open_paper_positions", "has_pending_paper_exit_order"]
