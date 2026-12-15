@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from domain.strategy_lab.optimization import (
+from domains.strategy.optimization import (
     build_walk_forward_folds,
     format_return_pct,
     iter_parameter_grid,
