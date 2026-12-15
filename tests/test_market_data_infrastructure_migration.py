@@ -295,3 +295,46 @@ def test_legacy_strategy_selection_facade_contains_no_sql_statements():
         r"\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE\s+TABLE|ALTER\s+TABLE|PRAGMA)\b",
         source, flags=re.IGNORECASE,
     )
+
+
+
+def test_legacy_data_fetch_minute_reuses_application_service(monkeypatch):
+    from stock_analysis import data
+
+    class Provider:
+        def stock_symbol(self, symbol):
+            return symbol
+
+        def minute_window(self, asset, symbol, period, beg, end):
+            import pandas as pd
+            return pd.DataFrame({
+                "datetime": pd.to_datetime(["2026-12-14 09:35"]),
+                "open": [1], "high": [1], "low": [1], "close": [1],
+                "volume": [100],
+            })
+
+    calls = []
+
+    def accumulate(asset, symbol, period, fetch_window, page_limit=None):
+        calls.append((asset, symbol, period, page_limit))
+        return fetch_window("20261214", "20261214")
+
+    monkeypatch.setattr(data, "_stock_market_data_service", None)
+    monkeypatch.setattr(data, "_eastmoney_provider", Provider())
+    monkeypatch.setattr(data, "_sina", Provider())
+    monkeypatch.setattr(data, "_tencent", Provider())
+    monkeypatch.setattr(data, "accumulate_minute", accumulate)
+
+    first = data._get_stock_market_data_service()
+    assert data._get_stock_market_data_service() is first
+
+    one = data.fetch_minute("600000", "5", page_limit=200)
+    two = data.fetch_minute("600001", "15", page_limit=300)
+
+    assert not one.empty
+    assert not two.empty
+    assert calls == [
+        ("stock", "600000", "5", 200),
+        ("stock", "600001", "15", 300),
+    ]
+    assert data._get_stock_market_data_service() is first
