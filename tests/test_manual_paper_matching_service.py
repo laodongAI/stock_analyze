@@ -85,8 +85,9 @@ def _bar(at, *, open_=99, high=101, low=98, volume=100):
 
 def test_matching_excludes_signal_bar_and_delegates_precomputed_fill():
     signal = "2026-12-15T09:30:00+08:00"
-    later = "2026-12-15T09:31:00+08:00"
-    ledger = FakeLedger(orders=[{
+    thin_bar = "2026-12-15T09:31:00+08:00"
+    later = "2026-12-15T09:32:00+08:00"
+    ledger = FakeLedger(orders=[{}
         "order_id": "o1", "account_id": "a1", "code": "123001", "side": "BUY",
         "limit_price": 100.0, "requested_quantity": 100, "filled_quantity": 0,
         "reserved_cash": 10100, "reserved_quantity": 0, "signal_at": signal,
@@ -94,7 +95,7 @@ def test_matching_excludes_signal_bar_and_delegates_precomputed_fill():
     }])
     service = ManualPaperMatchingService(
         ledger, lambda code, period: pd.DataFrame([
-            _bar(signal), _bar(later),
+            _bar(signal), _bar(thin_bar, volume=10), _bar(later),
         ]),
         lambda metadata, period: {"trusted": True}, _cost(),
         clock=lambda: datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc),
