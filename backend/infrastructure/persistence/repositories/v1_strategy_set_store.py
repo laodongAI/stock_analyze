@@ -571,6 +571,14 @@ def save_backtest(run_id: str, *, bar_minutes: int, window_start: str | None, wi
              _json(results), note[:500]))
 
 
+def list_recent_backtest_ids(limit: int = 30) -> list[str]:
+    rows = _db().execute(
+        "SELECT run_id FROM rs_backtest ORDER BY created_at DESC LIMIT ?",
+        (max(1, min(int(limit), 500)),),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
 def get_backtest(run_id: str) -> dict | None:
     row = _db().execute("SELECT run_id,created_at,bar_minutes,window_start,window_end,days,universe,"
                         "results_json,note FROM rs_backtest WHERE run_id=?", (run_id,)).fetchone()
