@@ -283,7 +283,6 @@ def test_runtime_routes_all_four_ready_native_contracts_through_native_pipeline(
         calls["snapshot_id"] = kwargs["snapshot_id"]
         return {"action": "BUY", "reason_code": "NATIVE_BUY_READY"}
 
-    monkeypatch.setattr(runtime_module, "validate_native_contract", lambda *_args: None)
     monkeypatch.setattr(runtime_module, "evaluate_native_strategy_decision", fake_native_pipeline)
     result = StrategyRuntime(strategies, suites).evaluate(context)
     assert result.signal is SignalType.BUY
