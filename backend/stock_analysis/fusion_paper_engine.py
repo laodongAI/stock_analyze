@@ -345,6 +345,8 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
     account_snapshots = {
         item["account_id"]: item for item in paper_methods.list_accounts()["accounts"]
     }
+    from app.dependencies import get_fusion_paper_entry_decision_service
+    entry_decision_service = get_fusion_paper_entry_decision_service()
     spot_price_by_code = {}
     if "price" in spot.columns:
         price_rows = spot.copy()
@@ -415,12 +417,11 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 except Exception:
                     stock_bars = None
                 previous_day = bonds.fetch_bond_kline(code, "15")
-                from app.dependencies import get_fusion_paper_entry_decision_service
                 stop_loss_pct = execution.get("stop_loss_pct")
                 if stop_loss_pct is None:
                     stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
                 current_price = spot_price_by_code.get(str(code))
-                entry_decision = get_fusion_paper_entry_decision_service().evaluate(
+                entry_decision = entry_decision_service.evaluate(
                     bars=bars,
                     now=now_local_naive,
                     stock_1m=stock_bars,
