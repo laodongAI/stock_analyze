@@ -401,12 +401,15 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
 
         native_migration_versions = []
         orphan_native_versions = []
+        existing_strategy_versions: set[tuple[str, int]] = set()
         if "strategy_versions" in tables:
             rows = db.execute(
                 """SELECT asset_id,version,metadata_json
                    FROM strategy_versions ORDER BY asset_id,version"""
             ).fetchall()
             for row in rows:
+                version_key = (str(row[0]), int(row[1]))
+                existing_strategy_versions.add(version_key)
                 try:
                     metadata = json.loads(row[2] or "{}")
                 except (TypeError, ValueError):
@@ -420,11 +423,17 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                     "migration_status": metadata.get("migration_status"),
                 }
                 native_migration_versions.append(item)
-                if (str(row[0]), int(row[1])) not in manifest_targets:
+                if version_key not in manifest_targets:
                     orphan_native_versions.append(item)
+        missing_manifest_targets = [
+            {"asset_id": asset_id, "version": version}
+            for asset_id, version in sorted(manifest_targets - existing_strategy_versions)
+        ]
         target["native_migration_version_count"] = len(native_migration_versions)
         target["orphan_native_migration_version_count"] = len(orphan_native_versions)
         target["orphan_native_migration_versions"] = orphan_native_versions
+        target["missing_manifest_target_version_count"] = len(missing_manifest_targets)
+        target["missing_manifest_target_versions"] = missing_manifest_targets
 
         history_links = []
         unresolved_history_links = []
