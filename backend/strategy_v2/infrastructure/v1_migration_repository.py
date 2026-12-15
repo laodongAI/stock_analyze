@@ -425,6 +425,60 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
         target["native_migration_version_count"] = len(native_migration_versions)
         target["orphan_native_migration_version_count"] = len(orphan_native_versions)
         target["orphan_native_migration_versions"] = orphan_native_versions
+
+        history_links = []
+        unresolved_history_links = []
+        invalid_json_fields = []
+        if "v1_history_links" in tables:
+            for row in db.execute(
+                """SELECT source_table,source_key,link_role,source_strategy_id,
+                          source_version,source_family,source_digest,status,reason
+                   FROM v1_history_links
+                   ORDER BY source_table,source_key,link_role"""
+            ).fetchall():
+                item = {
+                    "source_table": str(row[0]), "source_key": str(row[1]),
+                    "role": str(row[2]), "strategy_id": row[3],
+                    "version": row[4], "source_family": row[5],
+                    "source_digest": row[6], "status": str(row[7]),
+                    "reason": str(row[8] or ""),
+                }
+                history_links.append(item)
+                if item["status"] == "unresolved_source_version":
+                    unresolved_history_links.append(item)
+        if "v1_history_records" in tables:
+            for row in db.execute(
+                """SELECT source_table,source_key,payload_json
+                   FROM v1_history_records ORDER BY source_table,source_key"""
+            ).fetchall():
+                try:
+                    payload = json.loads(row[2] or "{}")
+                except (TypeError, ValueError):
+                    invalid_json_fields.append({
+                        "source_table": str(row[0]), "source_key": str(row[1]),
+                        "field": "payload_json", "reason": "invalid_archive_payload_json",
+                    })
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                for column, raw in payload.items():
+                    if not str(column).endswith("_json") or not isinstance(raw, (str, bytes)):
+                        continue
+                    if not raw or (isinstance(raw, str) and not raw.strip()):
+                        continue
+                    try:
+                        json.loads(raw)
+                    except (TypeError, ValueError, UnicodeDecodeError):
+                        invalid_json_fields.append({
+                            "source_table": str(row[0]), "source_key": str(row[1]),
+                            "field": str(column), "reason": "invalid_embedded_json",
+                        })
+        target["history_link_count"] = len(history_links)
+        target["history_link_details"] = history_links
+        target["unresolved_history_link_count"] = len(unresolved_history_links)
+        target["unresolved_history_links"] = unresolved_history_links
+        target["invalid_history_json_field_count"] = len(invalid_json_fields)
+        target["invalid_history_json_fields"] = invalid_json_fields
     return target
 
 
