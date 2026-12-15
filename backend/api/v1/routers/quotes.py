@@ -22,7 +22,7 @@ from app.dependencies import (
     get_v1_bond_universe_query_service, get_quote_response_cache_service,
     get_bond_profile_query_service, get_backtest_universe_query_service,
     get_selection_snapshot_history_service, get_v1_store_status,
-    get_quad_quote_service, get_sub_chart_query_service,
+    get_quad_quote_service, get_sub_chart_query_service, get_bond_sr_query_service,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -506,196 +506,12 @@ def sub_chart(kind: str = "stock", code: str = "", period: str = "15"):
 
 @bp.get("/api/bond_sr")
 def bond_sr(code: str = "", period: str = "15"):
-    """支撑阻力专用轻量接口：只返回 OHLC，不计算信号/指标，也不获取正股信息。
-
-    与完整 /api/bond 分离，避免前端 SR 计算为了峰谷检测付出无关的指标与序列化成本。
-    盘中短缓存 10s，盘外 600s；底层 K 线仍由累计沉淀层负责新鲜度。
-    """
+    """支撑阻力专用轻量接口：只返回 OHLC。"""
     ve = code_error(code)
     if ve:
         return err(ve)
-    if period not in QUAD_PERIODS:
-        return err(f"不支持的周期 {period}")
-
-    def _load():
-        from stock_analysis.bonds import fetch_bond_kline_tail
-        df = fetch_bond_kline_tail(code, period)
-        if df is None or df.empty:
-            return {"code": code, "period": period, "ohlc": []}
-        return {"code": code, "period": period,
-                "ohlc": df[["open", "close", "low", "high"]].values.tolist()}
-
-    ttl_seconds = 10 if get_quote_response_cache_service().is_trading_time() else 600
-    return get_quote_response_cache_service().get_or_build(f"bond_sr_ohlc_{code}_{period}", ttl_seconds, _load)
-
-
-@bp.get("/api/quad_tail")
-def quad_tail(code: str = "", period: str = "15"):
-    """四图增量刷新：只返回每图最后一根K线 + 现价，替代全量拉取（10秒轮询用）。"""
-    ve = code_error(code)
-    if ve:
-        return err(ve)
-    if period not in QUAD_PERIODS:
-        return err(f"不支持的周期 {period}")
-    import time as _pt2
-    _ti = _pt2.perf_counter()
     try:
-        comp = fetch_comparison().set_index("code")
-        c = comp.loc[code] if code in comp.index else None
-    except Exception:
-        c = None
-    log.info("[quad计时] comparison %.0fms", (_pt2.perf_counter() - _ti) * 1000)
-    info = {"bond_price": None, "bond_chg": None, "stock_price": None, "stock_chg": None}
-    if c is not None:
-        info.update({"bond_price": None if pd.isna(c["price"]) else float(c["price"]),
-                     "bond_chg": None if pd.isna(c["chg_pct"]) else float(c["chg_pct"]),
-                     "stock_price": None if pd.isna(c["stock_price"]) else float(c["stock_price"]),
-                     "stock_chg": None if pd.isna(c["stock_chg"]) else float(c["stock_chg"])})
-    stock_code = str(c["stock_code"]) if c is not None and pd.notna(c.get("stock_code")) else None
-    from stock_analysis.bonds import fetch_bond_kline_tail, fetch_index_kline_tail
-    from stock_analysis.data import fetch_stock_kline_tail
-    jobs = {"bond": lambda: chart_tail(fetch_bond_kline_tail(code, period), f"bond:{code}:{period}"),
-            "sh": lambda: chart_tail(fetch_index_kline_tail("000001", period), f"index:000001:{period}"),
-            "cyb": lambda: chart_tail(fetch_index_kline_tail("399006", period), f"index:399006:{period}")}
-    if stock_code:
-        jobs["stock"] = lambda: chart_tail(fetch_stock_kline_tail(stock_code, period), f"stock:{stock_code}:{period}")
-    tails = {}
-    futs = {key: chart_pool.submit(fn) for key, fn in jobs.items()}
-    for key, fut in futs.items():
-        try:
-            tails[key] = fut.result()
-        except Exception:
-            tails[key] = None
-    return {"info": info, "charts": tails, "trading": get_quote_response_cache_service().is_trading_time()}
-
-
-@bp.get("/api/chart/{kind}/{code}/kline/history")
-def chart_kline_history(kind: str, code: str, period: str = "15",
-                        before: int = Query(default=0, ge=0),
-                        limit: int = Query(default=500, ge=100, le=1000)):
-    """正股/指数K线数据库游标分页；历史翻页只读 SQLite，不触发数据源请求。"""
-    if kind not in ("stock", "sh", "cyb"):
-        return err(f"不支持的 kind {kind}")
-    if period not in QUAD_PERIODS:
-        return err(f"不支持的周期 {period}")
-    if kind != "stock":
-        code = "000001" if kind == "sh" else "399006"
-    elif code_error(code):
-        return err(code_error(code))
-    try:
-        boundary = (pd.to_datetime(before, unit="ms", utc=True)
-                    .tz_convert("Asia/Shanghai").tz_localize(None)
-                    if before else None)
-        if kind == "stock":
-            from stock_analysis.data import fetch_stock_kline_page
-            page, has_more = fetch_stock_kline_page(code, period, boundary, limit)
-            page_loader = fetch_stock_kline_page
-        else:
-            from stock_analysis.bonds import fetch_index_kline_page
-            page, has_more = fetch_index_kline_page(code, period, boundary, limit)
-            page_loader = fetch_index_kline_page
-        if page is None or page.empty:
-            return {"chart": None, "has_more": False, "next_before": None, "count": 0}
-        time_col = "datetime" if "datetime" in page.columns else "date"
-        warmup, _ = page_loader(code, period, pd.Timestamp(page[time_col].iloc[0]), 60)
-        combined = (pd.concat([warmup, page], ignore_index=True)
-                    if warmup is not None and not warmup.empty else page.copy())
-        chart = chart_payload(combined, max_bars=len(combined))
-        offset = len(combined) - len(page)
-        for key in ("times", "timestamps", "ohlc", "volume", "rsi", "vwap"):
-            if isinstance(chart.get(key), list):
-                chart[key] = chart[key][offset:]
-        for key in ("macd", "kdj", "ma"):
-            if isinstance(chart.get(key), dict):
-                chart[key] = {name: values[offset:] if isinstance(values, list) else values
-                              for name, values in chart[key].items()}
-        next_before = int(pd.Timestamp(page[time_col].iloc[0]).tz_localize("Asia/Shanghai").timestamp() * 1000) if pd.Timestamp(page[time_col].iloc[0]).tzinfo is None else int(pd.Timestamp(page[time_col].iloc[0]).timestamp() * 1000)
-        return {"chart": chart, "has_more": has_more, "next_before": next_before,
-                "count": len(page), "warmup_bars": offset}
-    except Exception as exc:
-        log.exception("读取%s %s K线历史分页失败", kind, code)
-        return err(f"K线历史分页读取失败：{str(exc)[:160]}", 500)
-
-
-@bp.get("/api/bond/{code}/kline/history")
-def bond_kline_history(code: str, period: str = "15",
-                       before: int = Query(default=0, ge=0),
-                       limit: int = Query(default=500, ge=100, le=1000)):
-    """数据库级K线历史分页：复合主键时间游标查询，不调用全量 fetch_bond_kline。"""
-    ve = code_error(code)
-    if ve:
-        return err(ve)
-    if period not in QUAD_PERIODS:
-        return err(f"不支持的周期 {period}")
-    try:
-        from stock_analysis.bonds import fetch_bond_kline_page
-        boundary = (pd.to_datetime(before, unit="ms", utc=True)
-                    .tz_convert("Asia/Shanghai").tz_localize(None)
-                    if before else None)
-        page, has_more = fetch_bond_kline_page(code, period, boundary, limit)
-        if page is None or page.empty:
-            return {"bars": [], "chart": None, "has_more": False,
-                    "next_before": None, "count": 0}
-
-        # 为 EMA/RSI/KDJ 等指标补充页前预热数据，预热数据不返回前端。
-        first_time_col = "datetime" if "datetime" in page.columns else "date"
-        warmup, _ = fetch_bond_kline_page(
-            code, period, pd.Timestamp(page[first_time_col].iloc[0]), 60)
-        combined = (pd.concat([warmup, page], ignore_index=True)
-                    if warmup is not None and not warmup.empty else page.copy())
-        chart = chart_payload(combined, with_marks=True, period=period,
-                              max_bars=len(combined), sig_params_=sig_params(period))
-        offset = len(combined) - len(page)
-        for key in ("times", "timestamps", "ohlc", "volume", "rsi", "vwap"):
-            if isinstance(chart.get(key), list):
-                chart[key] = chart[key][offset:]
-        for key in ("macd", "kdj", "ma"):
-            if isinstance(chart.get(key), dict):
-                chart[key] = {name: values[offset:] if isinstance(values, list) else values
-                              for name, values in chart[key].items()}
-        chart["marks"] = [
-            {**mark, "i": int(mark["i"]) - offset}
-            for mark in chart.get("marks", [])
-            if isinstance(mark, dict) and isinstance(mark.get("i"), int)
-            and int(mark["i"]) >= offset
-        ]
-
-        bars = []
-        for _, row in page.iterrows():
-            ts = pd.Timestamp(row[first_time_col])
-            ts = ts.tz_localize("Asia/Shanghai") if ts.tzinfo is None else ts.tz_convert("Asia/Shanghai")
-            bars.append({
-                "timestamp": int(ts.timestamp() * 1000),
-                "open": float(row["open"]), "high": float(row["high"]),
-                "low": float(row["low"]), "close": float(row["close"]),
-                "volume": float(row["volume"]) if pd.notna(row["volume"]) else 0.0,
-            })
-        return {"bars": bars, "chart": chart, "has_more": has_more,
-                "next_before": bars[0]["timestamp"] if bars else None,
-                "count": len(bars), "warmup_bars": offset}
-    except Exception as exc:
-        log.exception("读取转债 %s %s K线数据库分页失败", code, period)
-        return err(f"K线历史分页读取失败：{str(exc)[:160]}", 500)
-
-
-@bp.get("/api/bond/{code}/profile-history")
-def bond_profile_history(code: str, as_of_date: str = Query(default="")):
-    """档案实际观测版本与历史时点查询；无证据时不回退当前值。"""
-    try:
-        if as_of_date:
-            return {"ok": True, "profile": get_bond_profile_query_service().as_of(code, as_of_date)}
-        return {"ok": True, "history": get_bond_profile_query_service().history(code)}
-    except ValueError as exc:
-        return err(str(exc))
-
-
-@bp.get("/api/bond/{code}/events")
-def bond_profile_events(code: str, as_of_date: str = Query(default="")):
-    """强赎/赎回公告历史；只返回指定日期前已观测到的版本。"""
-    try:
-        if not as_of_date:
-            return err("请提供 as_of_date（YYYY-MM-DD）")
-        return {"ok": True, "events": get_bond_profile_query_service().events_as_of(code, as_of_date)}
+        return get_bond_sr_query_service().query(code, period)
     except ValueError as exc:
         return err(str(exc))
 
