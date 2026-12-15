@@ -193,8 +193,6 @@ def test_store_compatibility_facade_rebuilds_dynamic_pool_service_on_db_path_cha
 
     registry = Registry()
     monkeypatch.setattr(store, "_service_registry", registry)
-    monkeypatch.setattr(store, "_dynamic_backtest_pool_service", None)
-    monkeypatch.setattr(store, "_dynamic_backtest_pool_service_path", None)
     monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "first.db"))
 
     first = store._get_dynamic_backtest_pool_service()
@@ -205,3 +203,33 @@ def test_store_compatibility_facade_rebuilds_dynamic_pool_service_on_db_path_cha
 
     assert second is not first
     assert registry.created == [first, second]
+
+
+
+def test_repository_registry_reuses_unscoped_adapters_and_rebuilds_path_scoped_ones(tmp_path):
+    database_path = [str(tmp_path / "first.db")]
+    registry = V1StoreServiceRegistry(
+        repository_factory=_Repositories(),
+        database_path=lambda: database_path[0],
+        logger=None,
+        unit_of_work_factory=lambda: None,
+    )
+    created = []
+
+    def factory():
+        value = object()
+        created.append(value)
+        return value
+
+    shared_first = registry.repository("shared", factory)
+    assert registry.repository("shared", factory) is shared_first
+
+    path_first = registry.repository("path-bound", factory, path_scoped=True)
+    assert registry.repository("path-bound", factory, path_scoped=True) is path_first
+
+    database_path[0] = str(tmp_path / "second.db")
+    assert registry.repository("shared", factory) is shared_first
+    path_second = registry.repository("path-bound", factory, path_scoped=True)
+
+    assert path_second is not path_first
+    assert created == [shared_first, path_first, path_second]
