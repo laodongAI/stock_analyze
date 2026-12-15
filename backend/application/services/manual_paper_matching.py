@@ -251,17 +251,23 @@ class ManualPaperMatchingService:
                 trigger_result = self.repository.trigger_manual_stop(
                     stop["stop_id"], bar_at.isoformat()
                 )
-                if trigger_result.get("reason") == "position_empty":
+                trigger_reason = trigger_result.get("reason")
+                if trigger_reason == "position_empty":
                     stop["status"] = "cancelled"
                     break
+                if trigger_reason == "inactive":
+                    stop["status"] = "cancelled"
+                    break
+                if trigger_reason == "already_checked":
+                    current_stop = self.repository.get_manual_stop_snapshot(stop["stop_id"])
+                    stop["status"] = current_stop["status"] if current_stop else "cancelled"
+                    continue
                 if trigger_result.get("triggered"):
                     triggered.append({
                         "stop_id": stop["stop_id"], "code": stop["code"],
                         "stop_price": float(stop["stop_price"]),
                         "triggered_at": bar_at.isoformat(),
                     })
-                elif trigger_result.get("reason") in ("inactive", "already_checked"):
-                    continue
                 stop["status"] = "triggered"
 
                 cap, volume_error = self._volume_cap(
