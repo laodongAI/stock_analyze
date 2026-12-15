@@ -92,6 +92,21 @@ def _source_refs(table: str, record: dict[str, Any]) -> list[tuple[str, int, str
     return refs
 
 
+def _invalid_json_fields(record: dict[str, Any]) -> list[str]:
+    """Expose malformed structured history instead of silently losing its references."""
+    invalid: list[str] = []
+    for column, raw in record.items():
+        if not (str(column).endswith("_json") and isinstance(raw, (str, bytes))):
+            continue
+        if not raw or (isinstance(raw, str) and not raw.strip()):
+            continue
+        try:
+            json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            invalid.append(str(column))
+    return invalid
+
+
 def _resolve_strategy_targets(ledger: MigrationManifestPort, strategy_id: str,
                               version: int) -> tuple[dict[str, Any] | None, str, str | None]:
     for family in (
@@ -135,6 +150,7 @@ def import_v1_historical_records(
             archive.put_record(table, source_key, record, digest)
             source_id = hashlib.sha256(f"{table}|{source_key}".encode("utf-8")).hexdigest()
             link_refs = _source_refs(table, record)
+            invalid_json_fields = _invalid_json_fields(record)
             links = []
             for strategy_id, version, role in link_refs:
                 targets, source_family, source_digest = _resolve_strategy_targets(ledger, strategy_id, version)
@@ -168,6 +184,7 @@ def import_v1_historical_records(
                 "source_table": table, "source_key": source_key,
                 "source_digest": digest, "primary_key": key_payload,
                 "strategy_links": links,
+                "invalid_json_reference_fields": invalid_json_fields,
             })
 
     # Preserve relational edges that are explicit in V1's ledger schema.
@@ -203,5 +220,16 @@ def import_v1_historical_records(
             any(link["status"] == "archived_unbound" for link in row["strategy_links"])
             for row in results
         ),
+        "invalid_json_reference_field_count": sum(
+            len(row.get("invalid_json_reference_fields", [])) for row in results
+        ),
+        "invalid_json_reference_fields": [
+            {
+                "source_table": row["source_table"],
+                "source_key": row["source_key"],
+                "columns": row["invalid_json_reference_fields"],
+            }
+            for row in results if row.get("invalid_json_reference_fields")
+        ],
         "results": results, "execution_enabled": False, "acceptance": False,
     }
