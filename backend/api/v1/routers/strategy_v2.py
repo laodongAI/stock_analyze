@@ -9,8 +9,6 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from app.strategy_v2_composition import (
     strategy_repository, suite_repository, backtest_report_repository,
     backtest_job_repository, backtest_run_repository, paper_account_repository,
-    review_report_repository, review_parity_repository, monitor_pool_repository,
-    external_broker_evidence_repository,
     v1_backtest_preflight, backtest_run_service, backtest_submission_service, risk_review_service,
     strategy_catalog_service, strategy_catalog_read_service,
     backtest_timeline_query_service, native_backtest_review_service, strategy_suite_service,
@@ -647,9 +645,6 @@ def get_strategy_backtest_report(report_id: str) -> dict[str, Any]:
 def _paper_accounts() -> Any:
     return paper_account_repository()
 
-
-def _external_broker_evidence() -> Any:
-    return external_broker_evidence_repository()
 
 
 @bp.post("/paper/external/order-mappings", status_code=201)
