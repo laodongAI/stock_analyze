@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-import pandas as pd
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
@@ -13,12 +13,43 @@ from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRep
 from infrastructure.repositories.manual_paper_stop_protection import ManualPaperStopProtectionRepository
 
 
+_manual_v1_connection_factory: ContextVar[Any | None] = ContextVar(
+    "manual_paper_v1_connection_factory", default=None,
+)
+
+
+def _connect():
+    factory = _manual_v1_connection_factory.get()
+    return factory() if factory is not None else _connect()
+
+
 class ManualPaperLedgerRepository:
     """V1 manual account SQL and atomic cash/position reservation operations."""
 
+    def __init__(self, connection_factory=None) -> None:
+        self._connection_factory = connection_factory or (lambda: store.connect())
+
+    def __getattribute__(self, name):
+        value = object.__getattribute__(self, name)
+        descriptor = type(self).__dict__.get(name)
+        if not isinstance(descriptor, staticmethod):
+            return value
+
+        def invoke(*args, **kwargs):
+            factory = object.__getattribute__(self, "_connection_factory")
+            token = _manual_v1_connection_factory.set(factory)
+            try:
+                return value(*args, **kwargs)
+            finally:
+                _manual_v1_connection_factory.reset(token)
+
+        return invoke
+
     @staticmethod
     def ensure_schema() -> None:
-        FusionPaperLedgerRepository.ensure_schema()
+        FusionPaperLedgerRepository(
+            connection_factory=_manual_v1_connection_factory.get()
+        ).ensure_schema()
 
     @staticmethod
     def _finite(value: Any, label: str, minimum: float = 0.0) -> float:
