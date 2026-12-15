@@ -45,3 +45,8 @@ def match_pending(account_id: str | None = None, period: str = "15",
 def list_fills(account_id: str | None = None, limit: int = 200) -> dict:
     """Compatibility entry point for Repository-backed manual fill queries."""
     return ManualPaperLedgerRepository.list_fills(account_id, limit)
+
+
+# Private compatibility aliases retained for older tests and integrations.
+_buy_risk_assessment = ManualPaperLedgerRepository._buy_risk_assessment
+_match_stop_losses = ManualPaperLedgerRepository._match_stop_losses
