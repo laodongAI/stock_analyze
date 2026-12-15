@@ -382,7 +382,7 @@ def get_strategy_suite_version(suite_id: str, version: int) -> dict[str, Any]:
 def review_strategy_suite(suite_id: str, version: int,
                           payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     report_repository = backtest_report_repository()
-    service = RiskReviewService(_suite_repository(), report_repository.get_report)
+    service = risk_review_service()
     try:
         report = service.review(suite_id, version,
                                 backtest_report_id=payload.get("backtest_report_id"))
@@ -1018,9 +1018,7 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
         run = _backtest_runs().get_run(run_id)
         if run.get("status") not in {"completed", "blocked"} or not run.get("report_id"):
             raise HTTPException(409, "回测尚未完成或没有可复盘的正式回测报告")
-        backtest = BacktestReportRepository(
-            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-        ).get_report(run["report_id"])
+        backtest = backtest_report_repository().get_report(run["report_id"])
         if backtest is None:
             raise HTTPException(409, "回测运行引用的报告不存在")
         if backtest.get("run_id") != run_id or backtest.get("snapshot_id") != run.get("snapshot_id"):
@@ -1214,9 +1212,7 @@ def get_strategy_backtest_review(run_id: str) -> dict[str, Any]:
 
 @bp.get("/reviews/{report_id}")
 def get_strategy_review_report(report_id: str) -> dict[str, Any]:
-    report = ReviewReportRepository(
-        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-    ).get_report(report_id)
+    report = review_report_repository().get_report(report_id)
     if report is None:
         raise HTTPException(404, "V2 复盘报告不存在")
     return {"ok": True, "review": report}
@@ -1270,9 +1266,7 @@ def list_strategy_review_parity_reports(
 
 @bp.get("/review-parity/{parity_report_id}")
 def get_strategy_review_parity_report(parity_report_id: str) -> dict[str, Any]:
-    report = ReviewParityRepository(
-        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-    ).get_report(parity_report_id)
+    report = review_parity_repository().get_report(parity_report_id)
     if report is None:
         raise HTTPException(404, "V1/V2 parity 报告不存在")
     return {"ok": True, "parity": report}
@@ -1283,9 +1277,7 @@ def assess_strategy_review_parity(
     parity_report_id: str, payload: dict[str, Any] = Body(...),
 ) -> dict[str, Any]:
     try:
-        result = ReviewParityRepository(
-            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-        ).assess(
+        result = review_parity_repository().assess(
             parity_report_id,
             reviewer=str(payload.get("reviewer") or ""),
             explanations=payload.get("explanations") or [],
@@ -1306,9 +1298,7 @@ def list_strategy_monitor_pool_snapshots(
 
 @bp.get("/monitor-pools/snapshots/{pool_snapshot_id}")
 def get_strategy_monitor_pool_snapshot(pool_snapshot_id: str) -> dict[str, Any]:
-    snapshot = MonitorPoolRepository(
-        os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-    ).get_snapshot(pool_snapshot_id)
+    snapshot = monitor_pool_repository().get_snapshot(pool_snapshot_id)
     if snapshot is None:
         raise HTTPException(404, "监控池快照不存在")
     return {"ok": True, "snapshot": snapshot}
@@ -1364,7 +1354,7 @@ def create_external_broker_order_mapping(payload: dict[str, Any] = Body(...)) ->
             raise HTTPException(409, "V2委托不属于指定账户、运行实例或选债快照")
         if v2_order.get("strategy_version") != str(payload.get("strategy_version") or ""):
             raise HTTPException(409, "策略版本与 V2 原始委托不一致")
-        report = (BacktestReportRepository(os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db"))
+        report = (backtest_report_repository()
                   .get_report(run.get("report_id")) if run.get("report_id") else None)
         reconstruction = report.get("trade_reconstruction") if isinstance(report, Mapping) else None
         report_timeframe = reconstruction.get("timeframe") if isinstance(reconstruction, Mapping) else None
