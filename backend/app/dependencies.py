@@ -61,6 +61,20 @@ def create_industry_mapping_repository(cache_dir: str):
 
 
 
+def create_board_map_provider(*, cache_dir: str, fetch_json: Callable, hosts: Any, ut_list: str, logger: Any):
+    """Compose the EastMoney board-map provider and its JSON cache."""
+    from infrastructure.market_data.cache.json_board_map import JsonBoardMapCache
+    from infrastructure.market_data.providers.eastmoney_board_map import EastMoneyBoardMapProvider
+
+    return EastMoneyBoardMapProvider(
+        cache=JsonBoardMapCache(cache_dir),
+        fetch_json=fetch_json,
+        hosts=hosts,
+        ut_list=ut_list,
+        logger=logger,
+    )
+
+
 def create_bond_profile_sync_service(*, repository: Any, logger: Any):
     """Compose the V1 bond-profile sync use case with its EastMoney adapter."""
     from application.services.bond_profile_sync import BondProfileSyncService
@@ -269,4 +283,5 @@ __all__ = [
     "create_v1_store_services", "create_market_data_services",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
+    "create_board_map_provider",
 ]
