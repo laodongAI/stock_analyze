@@ -22,11 +22,10 @@ from app.dependencies import (
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
-from stock_analysis.backtest import run_backtest, run_daytrade_backtest
+from stock_analysis.backtest import run_backtest
 from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
-                                  fetch_bond_kline, fetch_bond_minute,
-                                  fetch_index_daily, fetch_index_kline,
-                                  fetch_index_minute)
+                                  fetch_bond_kline, fetch_index_daily,
+                                  fetch_index_kline)
 from stock_analysis.config import BOND_COST, BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
 from stock_analysis.data import fetch_stock_kline
 from stock_analysis.log import get_logger
