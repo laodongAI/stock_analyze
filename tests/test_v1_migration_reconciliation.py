@@ -198,3 +198,21 @@ def test_historical_reference_extraction_preserves_nested_json_and_iteration_ver
         ("daily_vol_breakout", 3, "iteration_to_version"),
         ("shadow_shrink", 1, "payload:attribution_json.baseline"),
     ]
+
+
+def test_historical_link_reconciliation_blocks_malformed_json_payloads():
+    result = _reconcile_historical_links({
+        "results": [{
+            "source_table": "rs_backtest",
+            "source_key": '{"run_id":"broken"}',
+            "strategy_links": [],
+            "invalid_json_reference_fields": ["results_json"],
+        }],
+    })
+    assert result["invalid_json_reference_field_count"] == 1
+    assert result["invalid_json_reference_fields"] == [{
+        "source_table": "rs_backtest",
+        "source_key": '{"run_id":"broken"}',
+        "columns": ["results_json"],
+    }]
+    assert result["all_explicit_references_linked"] is False
