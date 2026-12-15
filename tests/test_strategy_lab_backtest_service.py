@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import pandas as pd
 import pytest
 
@@ -19,6 +21,12 @@ class _Spec:
 
     def defaults(self):
         return {}
+
+
+@dataclass(frozen=True)
+class _Cost:
+    slippage: float = 0.001
+    commission: float = 0.001
 
 
 class _Registry:
@@ -54,7 +62,7 @@ def _service():
     registry = _Registry()
     optimization = StrategyLabOptimizationService(
         registry=registry, evaluate_parameters=registry.evaluate_parameters,
-        cost=object(),
+        cost=_Cost(),
     )
     return StrategyLabBacktestService(
         strategy_registry=registry,
