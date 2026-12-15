@@ -2,6 +2,7 @@
 """Infrastructure persistence adapter for independent manual-paper accounts."""
 from __future__ import annotations
 
+import math
 import uuid
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -566,6 +567,8 @@ class ManualPaperLedgerRepository:
             price = float(plan["price"])
             fee = float(plan["fee"])
             slippage = float(plan["slippage"])
+            if not all(math.isfinite(value) for value in (price, fee, slippage)):
+                raise ValueError("Application fill plan contains non-finite price or cost")
             if qty < 10 or qty % 10:
                 raise ValueError("Application fill plan quantity must be a positive 10-lot multiple")
             max_quantity = max(
@@ -581,6 +584,8 @@ class ManualPaperLedgerRepository:
             if order["side"] == "BUY":
                 reserve_part = float(plan["reserve_part"])
                 cash_cost = float(plan["cash_cost"])
+                if not all(math.isfinite(value) for value in (reserve_part, cash_cost)):
+                    raise ValueError("Application fill plan contains non-finite reservation values")
                 if reserve_part < 0 or reserve_part > float(order["reserved_cash"] or 0) + 0.02:
                     raise ValueError("Application fill plan exceeds locked cash reservation")
                 if cash_cost > reserve_part + 0.02:
@@ -730,6 +735,11 @@ class ManualPaperLedgerRepository:
             price = float(plan["price"])
             fee = float(plan["fee"])
             slippage = float(plan["slippage"])
+            if not all(math.isfinite(value) for value in (
+                price, fee, slippage, float(plan["cash_proceeds"]),
+                float(plan["entry_fee"]), float(plan["realized_pnl"]),
+            )):
+                raise ValueError("Application stop fill plan contains non-finite values")
             if qty < 10 or qty % 10:
                 raise ValueError("Application stop fill quantity must be a positive 10-lot multiple")
             max_quantity = min(
