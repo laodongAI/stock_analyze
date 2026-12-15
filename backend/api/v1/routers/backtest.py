@@ -19,7 +19,7 @@ from app.dependencies import (
     get_strategy_lab_backtest_service, get_fusion_strategy_backtest_service,
     get_oversold_rebound_backtest_service,
 )
-from stock_analysis import behavior, macro, selfopt
+from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
