@@ -31,6 +31,8 @@ def _external_broker_review_lineage(
         return None
     if not isinstance(evidence, Mapping):
         raise ReviewParityUnavailable("外部券商成交证据摘要结构无效")
+    if reconstruction.get("run_id") != run_id or reconstruction.get("snapshot_id") != snapshot_id:
+        raise ReviewParityUnavailable("外部券商 FIFO 重建的 run_id/snapshot_id 与复盘范围不一致")
     source = evidence.get("source")
     account_id = evidence.get("external_account_id")
     strategy_version = evidence.get("strategy_version")
@@ -55,6 +57,8 @@ def _external_broker_review_lineage(
     lineage = []
     for kind, lots in (("closed", closed_trades), ("open", open_lots)):
         for lot in lots:
+            if lot.get("run_id") != run_id or lot.get("snapshot_id") != snapshot_id:
+                raise ReviewParityUnavailable("FIFO 批次 run_id/snapshot_id 与外部券商复盘范围不一致")
             entry_fill_id = lot.get("entry_fill_id")
             entry_order_id = lot.get("entry_v2_order_id")
             entry_external_order = lot.get("entry_external_order_id")
