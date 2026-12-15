@@ -103,7 +103,7 @@ class ExternalBrokerRunReconciliationService:
                 used_paper_ids.add(str(paper["fill_id"]))
                 lineage.append({
                     "status": "matched",
-                    "external_deal_id": broker["external_deal_id"],
+                    "external_deal_id": broker.get("external_deal_id"),
                     "external_order_id": broker.get("external_order_id"),
                     "external_fill_id": broker["fill_id"],
                     "v2_account_id": broker.get("v2_account_id"),
@@ -118,7 +118,7 @@ class ExternalBrokerRunReconciliationService:
                 status = "ambiguous" if len(candidates) > 1 else "unmatched"
                 lineage.append({
                     "status": status,
-                    "external_deal_id": broker["external_deal_id"],
+                    "external_deal_id": broker.get("external_deal_id"),
                     "external_order_id": broker.get("external_order_id"),
                     "external_fill_id": broker["fill_id"],
                     "v2_account_id": broker.get("v2_account_id"),
@@ -130,7 +130,7 @@ class ExternalBrokerRunReconciliationService:
                 })
                 differences.append({
                     "scope": "fill_lineage",
-                    "identity": str(broker["external_deal_id"]),
+                    "identity": str(broker.get("external_deal_id")),
                     "field": "v2_fill_id",
                     "paper": "ambiguous" if candidates else "missing_or_not_exact",
                     "broker": broker["fill_id"],
