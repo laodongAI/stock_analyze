@@ -28,6 +28,7 @@ from application.services.bond_profile_sync import BondProfileSyncService
 from application.services.bond_daily_history import BondDailyHistoryService
 from application.services.bond_minute_history import BondMinuteHistoryService
 from application.services.index_daily_history import IndexDailyHistoryService
+from application.services.index_realtime_quotes import IndexRealtimeQuoteService
 from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
@@ -868,22 +869,26 @@ def bond_stock_mapping(code: str) -> dict:
     return _get_bond_stock_mapping_service().get(code)
 
 
+_index_realtime_quote_service: IndexRealtimeQuoteService | None = None
+
+
+def _get_index_realtime_quote_service() -> IndexRealtimeQuoteService:
+    global _index_realtime_quote_service
+    if _index_realtime_quote_service is None:
+        _index_realtime_quote_service = IndexRealtimeQuoteService(
+            request_json=em_get_json,
+            hosts=EM_LIST_HOSTS,
+            request_token=UT_LIST,
+            sina_quotes=_sina.index_quotes,
+            cache=_ttl,
+            logger=log,
+        )
+    return _index_realtime_quote_service
+
+
 def fetch_indices_spot() -> list[dict]:
-    """双指数实时报价（东财ulist直连，akshare内置镜像48.push2已失效）。"""
-    def _fetch():
-        params = {"secids": "1.000001,0.399006", "fields": "f2,f3,f12,f14",
-                  "ut": UT_LIST, "fltt": "2", "invt": "2"}
-        try:
-            j = em_get_json("/api/qt/ulist.np/get", params, hosts=EM_LIST_HOSTS, timeout=10)
-            return [{"code": r["f12"], "name": r["f14"], "price": float(r["f2"]),
-                     "chg_pct": float(r["f3"])} for r in (j.get("data") or {}).get("diff") or []]
-        except Exception as exc:
-            # 东财不可用 → 新浪（指数代码即带前缀的 sh000001 / sz399006）
-            log.info("指数实时报价 东财不可用，改用新浪：%s", exc)
-            quotes = _sina.index_quotes(["sh000001", "sz399006"])
-            return [{"code": sym[2:], "name": q["name"], "price": q["price"], "chg_pct": q["chg_pct"]}
-                    for sym, q in quotes.items()]
-    return _ttl("indices_spot", 10, _fetch)
+    """兼容入口：返回双指数实时报价，字段与原始 API 保持一致。"""
+    return _get_index_realtime_quote_service().fetch()
 
 
 def fetch_index_daily(code: str) -> pd.DataFrame:
