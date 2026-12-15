@@ -516,23 +516,25 @@ class ManualPaperLedgerRepository:
             raise
 
     @staticmethod
-    def apply_manual_order_fill(*, order_id: str, bar_at: str, price: float,
-                                quantity: int, fee: float, slippage: float) -> dict:
-        """Persist one precomputed fill atomically; all mutable state is re-read under lock."""
+    def apply_manual_order_fill(*, order_id: str, bar_at: str,
+                                fill_calculator: Any) -> dict:
+        """Run an Application-owned pure fill calculator against locked ledger state."""
         conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
         fill_id = uuid.uuid4().hex
         try:
             conn.execute("BEGIN IMMEDIATE")
-            order = conn.execute(
+            row = conn.execute(
                 """SELECT account_id,code,side,requested_quantity,filled_quantity,
                           reserved_cash,reserved_quantity,status
                    FROM fusion_manual_order WHERE order_id=?""", (order_id,)
             ).fetchone()
-            if not order or order[7] not in ("pending","partial"):
+            if not row or row[7] not in ("pending","partial"):
                 conn.rollback()
                 return {"filled": False, "reason": "order_not_pending"}
-            aid,code,side,requested,filled,reserved_cash,reserved_qty,_ = order
+            fields = ("account_id","code","side","requested_quantity","filled_quantity",
+                      "reserved_cash","reserved_quantity","status")
+            order = dict(zip(fields, row))
             duplicate = conn.execute(
                 "SELECT 1 FROM fusion_manual_fill WHERE order_id=? AND bar_at=?",
                 (order_id,bar_at),
@@ -546,46 +548,48 @@ class ManualPaperLedgerRepository:
             if latest_bar and str(bar_at) <= str(latest_bar):
                 conn.rollback()
                 return {"filled": False, "reason": "stale_bar"}
-            remaining = max(0,int(requested)-int(filled))
-            permitted = remaining if side == "BUY" else min(remaining, int(reserved_qty or 0))
-            qty = min(int(quantity),permitted)//10*10
-            if qty != int(quantity):
+            position_row = conn.execute(
+                """SELECT position_id,quantity,average_cost,entry_fee,last_price,realized_pnl
+                   FROM fusion_manual_position WHERE account_id=? AND code=?""",
+                (order["account_id"],order["code"]),
+            ).fetchone()
+            position_fields = ("position_id","quantity","average_cost","entry_fee","last_price","realized_pnl")
+            position = dict(zip(position_fields, position_row)) if position_row else None
+
+            # The callback is supplied by Application and performs all quantity,
+            # fee, slippage, average-cost and PnL calculations from this locked snapshot.
+            plan = fill_calculator(order, position)
+            if not plan or not plan.get("filled"):
                 conn.rollback()
-                return {"filled": False, "reason": "stale_order_snapshot"}
-            if qty < 10:
-                conn.rollback()
-                return {"filled": False, "reason": "no_remaining_quantity"}
-            if side == "BUY":
-                reserve_part = float(reserved_cash or 0) * qty / max(remaining,1)
-                actual = float(price)*qty + float(fee)
-                if actual > reserve_part + 0.02:
-                    conn.rollback()
-                    return {"filled": False, "reason": "reserved_cash_insufficient"}
+                return plan or {"filled": False, "reason": "fill_rejected"}
+            qty = int(plan["quantity"])
+            price = float(plan["price"])
+            fee = float(plan["fee"])
+            slippage = float(plan["slippage"])
+            if qty < 10 or qty % 10:
+                raise ValueError("Application fill plan quantity must be a positive 10-lot multiple")
+
+            if order["side"] == "BUY":
+                reserve_part = float(plan["reserve_part"])
+                cash_cost = float(plan["cash_cost"])
                 conn.execute(
                     """UPDATE fusion_manual_account SET frozen_cash=MAX(0,frozen_cash-?),
                        available_cash=available_cash+?-?,updated_at=? WHERE account_id=?""",
-                    (reserve_part,reserve_part,actual,now,aid),
+                    (reserve_part,reserve_part,cash_cost,now,order["account_id"]),
                 )
-                pos = conn.execute(
-                    """SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position
-                       WHERE account_id=? AND code=?""", (aid,code)
-                ).fetchone()
-                if pos:
-                    pid,pqty,avg,old_fee = pos
-                    new_qty = int(pqty)+qty
-                    new_avg = (float(avg)*int(pqty)+float(price)*qty)/new_qty
+                if position:
                     conn.execute(
                         """UPDATE fusion_manual_position SET quantity=?,average_cost=?,
-                           entry_fee=entry_fee+?,last_price=?,updated_at=? WHERE position_id=?""",
-                        (new_qty,new_avg,fee,price,now,pid),
+                           entry_fee=?,last_price=?,updated_at=? WHERE position_id=?""",
+                        (int(plan["position_quantity"]),float(plan["average_cost"]),
+                         float(plan["entry_fee"]),price,now,position["position_id"]),
                     )
                 else:
-                    pid = uuid.uuid4().hex
                     conn.execute(
                         """INSERT INTO fusion_manual_position
                            (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
                             realized_pnl,opened_at,updated_at) VALUES (?,?,?,?,?,?,?,0,?,?)""",
-                        (pid,aid,code,qty,price,fee,price,bar_at,now),
+                        (uuid.uuid4().hex,order["account_id"],order["code"],qty,price,fee,price,bar_at,now),
                     )
                 stop_price = conn.execute(
                     "SELECT stop_price FROM fusion_manual_order WHERE order_id=?", (order_id,)
@@ -606,52 +610,46 @@ class ManualPaperLedgerRepository:
                                (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
                                 filled_quantity,status,last_checked_at,created_at,updated_at)
                                VALUES (?,?,?,?,?,?,0,'active',?,?,?)""",
-                            (uuid.uuid4().hex,order_id,aid,code,float(stop_price[0]),qty,bar_at,now,now),
+                            (uuid.uuid4().hex,order_id,order["account_id"],order["code"],
+                             float(stop_price[0]),qty,bar_at,now,now),
                         )
-                reserve_left = max(0.0,float(reserved_cash or 0)-reserve_part)
-                reserve_qty_left = int(reserved_qty or 0)
+                reserve_left = max(0.0,float(order["reserved_cash"] or 0)-reserve_part)
+                reserve_qty_left = int(order["reserved_quantity"] or 0)
             else:
-                pos = conn.execute(
-                    """SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position
-                       WHERE account_id=? AND code=?""", (aid,code)
-                ).fetchone()
-                if not pos or int(pos[1]) < qty:
-                    conn.rollback()
-                    return {"filled": False, "reason": "position_insufficient"}
-                pid,pqty,avg,entry_fee = pos
-                allocated = float(entry_fee)*qty/int(pqty)
-                pnl = float(price)*qty-float(fee)-float(avg)*qty-allocated
                 conn.execute(
-                    """UPDATE fusion_manual_position SET quantity=quantity-?,entry_fee=entry_fee-?,
-                       last_price=?,realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
-                    (qty,allocated,price,pnl,now,pid),
+                    """UPDATE fusion_manual_position SET quantity=?,entry_fee=?,last_price=?,
+                       realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
+                    (int(plan["position_quantity"]),float(plan["entry_fee"]),price,
+                     float(plan["realized_pnl"]),now,position["position_id"]),
                 )
                 conn.execute(
                     """UPDATE fusion_manual_account SET available_cash=available_cash+?,
                        realized_pnl=realized_pnl+?,updated_at=? WHERE account_id=?""",
-                    (float(price)*qty-float(fee),pnl,now,aid),
+                    (float(plan["cash_proceeds"]),float(plan["realized_pnl"]),now,order["account_id"]),
                 )
                 ManualPaperStopProtectionRepository().reduce_active_stops_fifo(
-                    conn,aid,code,qty,now
+                    conn,order["account_id"],order["code"],qty,now
                 )
-                reserve_left = float(reserved_cash or 0)
-                reserve_qty_left = max(0,int(reserved_qty or 0)-qty)
-            new_filled = int(filled)+qty
-            status = "filled" if new_filled >= int(requested) else "partial"
+                reserve_left = float(order["reserved_cash"] or 0)
+                reserve_qty_left = max(0,int(order["reserved_quantity"] or 0)-qty)
+
             conn.execute(
                 """INSERT INTO fusion_manual_fill
                    (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
                    VALUES (?,?,?,?,?,?,?,?)""",
                 (fill_id,order_id,bar_at,price,qty,fee,slippage,now),
             )
+            new_filled = int(order["filled_quantity"])+qty
+            status = "filled" if new_filled >= int(order["requested_quantity"]) else "partial"
             conn.execute(
                 """UPDATE fusion_manual_order SET filled_quantity=?,reserved_cash=?,
                    reserved_quantity=?,status=?,updated_at=? WHERE order_id=?""",
                 (new_filled,reserve_left,reserve_qty_left,status,now,order_id),
             )
             conn.commit()
-            return {"filled": True,"fill_id": fill_id,"order_id": order_id,"account_id": aid,
-                    "code": code,"side": side,"bar_at": bar_at,"price": price,
+            return {"filled": True,"fill_id": fill_id,"order_id": order_id,
+                    "account_id": order["account_id"],"code": order["code"],
+                    "side": order["side"],"bar_at": bar_at,"price": price,
                     "quantity": qty,"fee": fee,"status": status}
         except Exception:
             conn.rollback()
