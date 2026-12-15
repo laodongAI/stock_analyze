@@ -297,7 +297,7 @@ def match_pending(account_id: str | None = None, period: str = "15",
     """只从本地沉淀Bar撮合；不接受前端传入行情，严格禁止信号Bar成交。"""
     ManualPaperLedgerRepository.ensure_schema()
     if period not in ("1","5","15"): raise ValueError("撮合周期仅支持1/5/15分钟")
-    participation=FusionPaperLedgerRepository._finite(max_participation,"成交量参与率",0.0001)
+    participation=FusionPaperLedgerRepository.FusionPaperLedgerRepository._finite(max_participation,"成交量参与率",0.0001)
     if participation>0.2: raise ValueError("成交量参与率不能超过20%")
     conn=store.connect()
     # 先处理已存在的保护止损，确保触发止损优先于同一轮普通卖单撮合。
@@ -311,7 +311,7 @@ def match_pending(account_id: str | None = None, period: str = "15",
     fills=[]; no_fill=[]; expired=[]
     for row in orders:
         oid,aid,code,side,limit,requested,filled,reserve,reserve_qty,signal_at,expires_at,stop_price=row
-        signal_ts,expiry_ts=_manual_paper_aware(signal_at),_aware(expires_at)
+        signal_ts,expiry_ts=_manual_paper_manual_paper_aware(signal_at),_manual_paper_aware(expires_at)
         if pd.Timestamp.now(tz="UTC")>expiry_ts.tz_convert("UTC"):
             cancel_order(oid)
             conn.execute("UPDATE fusion_manual_order SET status='expired' WHERE order_id=?",(oid,)); conn.commit()
@@ -322,11 +322,11 @@ def match_pending(account_id: str | None = None, period: str = "15",
         times=pd.to_datetime(bars["datetime"])
         if times.dt.tz is None: times=times.dt.tz_localize("Asia/Shanghai")
         last=conn.execute("SELECT MAX(bar_at) FROM fusion_manual_fill WHERE order_id=?",(oid,)).fetchone()[0]
-        cursor=_aware(last) if last else signal_ts
+        cursor=_manual_paper_aware(last) if last else signal_ts
         mask=(times>cursor)&(times<=expiry_ts)
         remaining=int(requested)-int(filled)
         for idx,bar in bars.loc[mask].iterrows():
-            bar_ts=_aware(bar["datetime"])
+            bar_ts=_manual_paper_aware(bar["datetime"])
             if bar_ts<=signal_ts: continue
             # 买入已部分成交后，若后续Bar先触及保护价，不允许继续补买；
             # 交由止损撮合器处理该Bar，避免历史顺序上“先止损、后继续买入”。
@@ -338,7 +338,7 @@ def match_pending(account_id: str | None = None, period: str = "15",
             trusted=store.validate_minute_volume_metadata(metadata,period)
             if not trusted.get("trusted"):
                 no_fill.append({"order_id":oid,"bar_at":bar_ts.isoformat(),"reason":trusted.get("reason","成交量口径不可信")}); continue
-            volume=_finite(bar.get("volume"),"Bar成交量")
+            volume=FusionPaperLedgerRepository._finite(bar.get("volume"),"Bar成交量")
             cap=int(volume*participation)*10
             qty=min(remaining,cap)//10*10
             if qty<10: continue
@@ -459,10 +459,10 @@ def _match_stop_losses(conn, period: str, participation: float) -> dict:
         times=pd.to_datetime(bars["datetime"])
         if times.dt.tz is None:
             times=times.dt.tz_localize("Asia/Shanghai")
-        cursor=_aware(last_checked) if last_checked else None
+        cursor=_manual_paper_aware(last_checked) if last_checked else None
         candidates=bars.loc[times>cursor] if cursor is not None else bars
         for _,bar in candidates.iterrows():
-            bar_ts=_aware(bar["datetime"])
+            bar_ts=_manual_paper_aware(bar["datetime"])
             op=float(bar["open"]); lo=float(bar["low"])
             is_triggered=status=="triggered" or lo<=float(stop_price)
             if not is_triggered:
@@ -521,7 +521,7 @@ def _match_stop_losses(conn, period: str, participation: float) -> dict:
                 conn.commit()
                 last_checked=bar_ts.isoformat()
                 continue
-            volume=_finite(bar.get("volume"),"止损Bar成交量")
+            volume=FusionPaperLedgerRepository._finite(bar.get("volume"),"止损Bar成交量")
             cap=int(volume*participation)*10
             position=conn.execute(
                 "SELECT position_id,quantity,average_cost,entry_fee FROM fusion_manual_position WHERE account_id=? AND code=?",
