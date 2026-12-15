@@ -259,6 +259,7 @@ def get_quad_quote_service():
 
 def get_strategy_lab_backtest_service():
     from application.services.strategy_lab_backtest import StrategyLabBacktestService
+    from infrastructure.legacy.strategy_lab_gateway import LegacyStrategyLabGateway
     from stock_analysis import macro, strategy_lab
     from stock_analysis.bonds import (
         bond_stock_mapping, fetch_bond_daily, fetch_bond_kline, fetch_index_kline,
@@ -267,7 +268,7 @@ def get_strategy_lab_backtest_service():
     from stock_analysis.log import get_logger
 
     return StrategyLabBacktestService(
-        strategy_registry=strategy_lab,
+        strategy_registry=LegacyStrategyLabGateway(strategy_lab),
         fetch_bond_daily=fetch_bond_daily,
         fetch_bond_kline=fetch_bond_kline,
         fetch_index_kline=fetch_index_kline,
