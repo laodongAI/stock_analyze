@@ -1307,9 +1307,7 @@ def get_strategy_monitor_pool_snapshot(pool_snapshot_id: str) -> dict[str, Any]:
 @bp.get("/backtests/reports/{report_id}")
 def get_strategy_backtest_report(report_id: str) -> dict[str, Any]:
     try:
-        report = BacktestReportRepository(
-            os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
-        ).get_report(report_id)
+        report = backtest_report_repository().get_report(report_id)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     if report is None:
