@@ -95,8 +95,9 @@ def test_matching_excludes_signal_bar_and_delegates_precomputed_fill():
         "expires_at": "2026-12-15T10:00:00+08:00", "stop_price": 95.0,
     }])
     service = ManualPaperMatchingService(
+        # Provider order is deliberately scrambled; matching must be chronological.
         ledger, lambda code, period: pd.DataFrame([
-            _bar(signal), _bar(thin_bar, volume=10), _bar(later),
+            _bar(later), _bar(thin_bar, volume=10), _bar(signal),
         ]),
         lambda metadata, period: {"trusted": True}, _cost(),
         clock=lambda: datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc),
