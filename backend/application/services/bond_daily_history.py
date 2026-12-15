@@ -58,8 +58,10 @@ class BondDailyHistoryService:
             )
             end = now.strftime("%Y%m%d")
             try:
-                raw = self.normalizer(
-                    self.fetch_eastmoney(code, beg, end), "date",
+                eastmoney = self.fetch_eastmoney(code, beg, end)
+                raw = (
+                    self.normalizer(eastmoney, "date")
+                    if not eastmoney.empty else eastmoney
                 )
             except Exception as eastmoney_error:
                 self.logger.info(
