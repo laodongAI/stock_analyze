@@ -207,7 +207,6 @@ def _get_market_data_services(force: bool = False):
             ensure_patch=ensure_akshare_patch,
             before_request=before_request,
             after_request=after_request,
-            block_source=block_source,
             bounded_call=_call_bounded,
             scheduled_sources=(EAST_HIS, EAST_LIST),
             eastmoney_source=EASTMONEY,
