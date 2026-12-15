@@ -505,7 +505,7 @@ class ManualPaperLedgerRepository:
                        updated_at=? WHERE stop_id=?""", (bar_at,now,stop_id)
                 )
                 conn.commit()
-                return {"triggered": newly, "reason": "position_empty", "stop_id": stop_id}
+                return {"triggered": False, "reason": "position_empty", "stop_id": stop_id}
             # Existing triggered stops deliberately keep their prior cursor until
             # a fill (or an explicit no-fill decision) commits the current Bar.
             conn.commit()
