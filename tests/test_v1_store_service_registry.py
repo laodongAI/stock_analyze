@@ -238,10 +238,10 @@ def test_repository_registry_reuses_unscoped_adapters_and_rebuilds_path_scoped_o
 
 def test_v1_store_composition_is_owned_by_application_root(tmp_path):
     from app.dependencies import create_v1_store_services
-    from infrastructure.persistence.v1_repository_factory import V1RepositoryFactory
+    from application.services.v1_store_service_registry import V1StoreServiceRegistry
 
     database_path = str(tmp_path / "composition.db")
-    repositories, services = create_v1_store_services(
+    services = create_v1_store_services(
         connection_factory=lambda: None,
         database_path=lambda: database_path,
         logger=None,
@@ -252,7 +252,7 @@ def test_v1_store_composition_is_owned_by_application_root(tmp_path):
         unit_of_work_factory=lambda: None,
     )
 
-    assert isinstance(repositories, V1RepositoryFactory)
-    assert services.repository("universe", repositories.universe) is services.repository(
-        "universe", repositories.universe,
+    assert isinstance(services, V1StoreServiceRegistry)
+    assert services.repository("universe", "universe") is services.repository(
+        "universe", "universe",
     )
