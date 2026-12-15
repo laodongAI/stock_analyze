@@ -94,7 +94,7 @@ def test_sell_parity_calls_v1_session_exit_and_native_v2_hard_stop():
         },
         "v2": {
             "contract": contract,
-            "features": _v2_features(mod=600),
+            "features": _v2_features(mod=600, close=98.4),
         },
     })
     assert result["same_input"] is True
