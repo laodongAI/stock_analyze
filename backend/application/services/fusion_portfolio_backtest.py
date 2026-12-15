@@ -16,7 +16,8 @@ class FusionPortfolioBacktestService:
         fetch_stock_bars: Callable, fetch_index_bars: Callable,
         bond_stock_mapping: Callable, build_signals: Callable,
         run_portfolio: Callable, run_ablation: Callable, run_market_regime: Callable,
-        run_regime_matrix: Callable, run_walk_forward: Callable,\n        minute_params: Any, bond_cost: Any, logger: Any,
+        run_regime_matrix: Callable, run_walk_forward: Callable,
+        minute_params: Any, bond_cost: Any, logger: Any,
     ):
         self.catalog = catalog
         self.fetch_bond_bars, self.fetch_stock_bars = fetch_bond_bars, fetch_stock_bars
