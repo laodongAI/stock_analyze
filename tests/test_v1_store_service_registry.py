@@ -182,16 +182,12 @@ def test_store_compatibility_facade_rebuilds_dynamic_pool_service_on_db_path_cha
 ):
     from stock_analysis import store
 
-    class Registry:
-        def __init__(self):
-            self.created = []
-
-        def dynamic_backtest_pools(self):
-            service = object()
-            self.created.append(service)
-            return service
-
-    registry = Registry()
+    registry = V1StoreServiceRegistry(
+        repository_factory=_Repositories(),
+        database_path=lambda: store.DB_PATH,
+        logger=None,
+        unit_of_work_factory=lambda: None,
+    )
     monkeypatch.setattr(store, "_service_registry", registry)
     monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "first.db"))
 
@@ -202,7 +198,6 @@ def test_store_compatibility_facade_rebuilds_dynamic_pool_service_on_db_path_cha
     second = store._get_dynamic_backtest_pool_service()
 
     assert second is not first
-    assert registry.created == [first, second]
 
 
 
