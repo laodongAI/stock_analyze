@@ -107,6 +107,8 @@ def test_matching_excludes_signal_bar_and_delegates_precomputed_fill():
     assert len(ledger.fills) == 1
     assert ledger.fills[0]["bar_at"] == later
     assert ledger.fills[0]["quantity"] == 50
+    # Stamp duty is a sell-side charge; a BUY fill pays commission only.
+    assert ledger.fills[0]["fee"] == 1.0
     assert [event for event in ledger.events if isinstance(event, tuple) and event[0] == "order_fill"] == [
         ("order_fill", "o1", later)
     ]
