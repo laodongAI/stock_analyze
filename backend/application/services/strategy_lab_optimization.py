@@ -6,6 +6,8 @@ is supplied through an Infrastructure gateway until the backtest engine is migra
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 from typing import Any
 
 import numpy as np
