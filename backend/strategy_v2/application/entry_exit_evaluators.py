@@ -99,7 +99,7 @@ def evaluate_entry_state(
         mod = _number(features, "mod")
         time_ok = (
             _hhmm_minutes(int(params.get("no_buy_before", 945)))
-            <= mod <= _hhmm_minutes(int(params.get("last_entry", 1430))
+            <= mod <= _hhmm_minutes(int(params.get("last_entry", 1430)))
         )
 
         index_available = _number(features, "idx_available") >= 1
