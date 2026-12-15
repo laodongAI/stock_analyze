@@ -283,3 +283,41 @@ def test_trading_calendar_loader_is_owned_and_cached_by_application_registry():
     assert first._build_holiday_dates is build_holidays
     assert second._provider is replacement_provider
     assert second._build_holiday_dates is replacement_builder
+
+
+
+def test_store_status_cache_is_scoped_to_active_database_path(tmp_path):
+    paths = [str(tmp_path / "first.db")]
+    created = []
+
+    class StatusRepository:
+        def __init__(self, path):
+            self.path = path
+            self.calls = 0
+
+        def status(self):
+            self.calls += 1
+            return {"database": self.path, "calls": self.calls}
+
+    class RepositoryFactory:
+        def store_status(self, path, retain_days):
+            repository = StatusRepository(path)
+            created.append(repository)
+            return repository
+
+    registry = V1StoreServiceRegistry(
+        repository_factory=RepositoryFactory(),
+        database_path=lambda: paths[0],
+        logger=None,
+        unit_of_work_factory=lambda: None,
+    )
+
+    first = registry.cached_store_status(100)
+    assert registry.cached_store_status(100) is first
+    assert len(created) == 1
+
+    paths[0] = str(tmp_path / "second.db")
+    second = registry.cached_store_status(100)
+    assert second["database"] == paths[0]
+    assert second is not first
+    assert len(created) == 2
