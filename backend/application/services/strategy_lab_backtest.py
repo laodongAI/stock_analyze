@@ -95,6 +95,84 @@ class StrategyLabBacktestService:
             }
         return context
 
+    def optimize(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, Mapping):
+            raise StrategyLabRequestError("请求体必须是对象")
+        key = str(body.get("strategy", "")).strip()
+        if key not in self._registry.STRATEGIES:
+            raise StrategyLabRequestError(f"未知策略：{key or '（空）'}")
+        spec = self._registry.STRATEGIES[key]
+        if not spec.optimizable:
+            raise StrategyLabRequestError(f"{spec.name} 只做统计验证，不支持自动优化")
+        codes, error = self._parse_codes(body.get("codes", ""), max_n=6)
+        if error:
+            raise StrategyLabRequestError(error)
+        try:
+            cash = float(body.get("cash", 100000))
+            split = float(body.get("split", 0.7))
+            max_evals = max(10, min(int(body.get("max_evals", 60)), 120))
+        except (TypeError, ValueError) as exc:
+            raise StrategyLabRequestError(f"优化参数不合法：{exc}") from exc
+        if not math.isfinite(cash) or cash < 1000:
+            raise StrategyLabRequestError("资金需 >= 1000")
+        if not 0.5 <= split <= 0.9:
+            raise StrategyLabRequestError("训练占比 split 需在 0.5~0.9 之间")
+        data, skipped = self._load_data(spec, codes)
+        if not data:
+            raise StrategyLabRequestError(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
+        context = self._context_map(
+            spec, list(data), need_stock=(key in ("t0_turn", "daily_vol_breakout")),
+        )
+        result = self._registry.optimize_spec(
+            key, data, cash=cash, split=split, ctx_map=context, max_evals=max_evals,
+        )
+        result["skipped"] = skipped
+        if not result.get("error"):
+            try:
+                result["run_id"] = self._registry.save_opt_run(result, list(data))
+            except Exception as exc:
+                if self._logger:
+                    self._logger.warning("优化结果落库失败（不影响结果返回）：%s", exc)
+        return result
+
+    def walk_forward(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, Mapping):
+            raise StrategyLabRequestError("请求体必须是对象")
+        key = str(body.get("strategy", "")).strip()
+        if key not in self._registry.STRATEGIES:
+            raise StrategyLabRequestError(f"未知策略：{key or '（空）'}")
+        spec = self._registry.STRATEGIES[key]
+        if not spec.optimizable or spec.kind != "trade":
+            raise StrategyLabRequestError(f"{spec.name} 不支持交易类 Walk-forward")
+        codes, error = self._parse_codes(body.get("codes", ""), max_n=6)
+        if error:
+            raise StrategyLabRequestError(error)
+        try:
+            cash = float(body.get("cash", 100000))
+            n_splits = int(body.get("n_splits", 4))
+            initial_train_ratio = float(body.get("initial_train_ratio", 0.5))
+            max_evals = max(10, min(int(body.get("max_evals", 20)), 60))
+        except (TypeError, ValueError) as exc:
+            raise StrategyLabRequestError(f"Walk-forward 参数不合法：{exc}") from exc
+        if not math.isfinite(cash) or cash < 1000:
+            raise StrategyLabRequestError("资金需 >= 1000")
+        if not 2 <= n_splits <= 8:
+            raise StrategyLabRequestError("滚动窗口数需在2~8之间")
+        if not 0.4 <= initial_train_ratio <= 0.8:
+            raise StrategyLabRequestError("初始训练占比需在0.4~0.8之间")
+        data, skipped = self._load_data(spec, codes)
+        if not data:
+            raise StrategyLabRequestError(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
+        context = self._context_map(
+            spec, list(data), need_stock=(key in ("t0_turn", "daily_vol_breakout")),
+        )
+        result = self._registry.walk_forward_spec(
+            key, data, cash=cash, ctx_map=context, max_evals=max_evals,
+            n_splits=n_splits, initial_train_ratio=initial_train_ratio,
+        )
+        result["skipped"] = skipped
+        return result
+
     def run(self, body: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(body, Mapping):
             raise StrategyLabRequestError("请求体必须是对象")
