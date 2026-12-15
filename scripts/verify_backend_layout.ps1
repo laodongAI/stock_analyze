@@ -1,8 +1,3 @@
-[CmdletBinding()]
-param(
-    
-)
-
 $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $PreviousPythonPath = $env:PYTHONPATH
