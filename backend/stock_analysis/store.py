@@ -140,21 +140,22 @@ def _exchange_local_datetime(now: datetime | None = None) -> datetime:
     return _trading_calendar.exchange_local_datetime(now)
 
 
-_trading_calendar_loader = TradingCalendarLoader(
-    provider=_calendar_provider,
-    build_holiday_dates=_trading_calendar.build_holiday_dates,
-    logger=log,
-)
-
-
 def refresh_trading_calendar() -> bool:
-    """兼容入口：委托 Application loader 加载交易日历，失败时仍按周末降级。"""
+    """兼容入口：委托 Application loader 加载交易日历，失败时仍按周末降级。
+
+    Loader 在调用时读取 Provider 和日期构造器，保留旧测试/集成的 monkeypatch seam。
+    """
     def set_loaded(holidays: set[str]) -> None:
         global _calendar_loaded, _calendar_holidays
         _calendar_holidays = holidays
         _calendar_loaded = True
 
-    return _trading_calendar_loader.refresh(
+    loader = TradingCalendarLoader(
+        provider=_calendar_provider,
+        build_holiday_dates=_trading_calendar.build_holiday_dates,
+        logger=log,
+    )
+    return loader.refresh(
         is_loaded=lambda: _calendar_loaded,
         lock=_calendar_lock,
         set_loaded=set_loaded,
