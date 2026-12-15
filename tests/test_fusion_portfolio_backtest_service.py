@@ -74,6 +74,7 @@ def _service(captured=None, *, missing=None):
         run_ablation=run_ablation,
         run_market_regime=lambda *args, **kwargs: {"regimes": []},
         run_regime_matrix=lambda *args, **kwargs: {"matrix": []},
+        run_walk_forward=lambda *args, **kwargs: {"windows": []},
         minute_params=SimpleNamespace(stop_loss=0.02, take_profit=0.0),
         bond_cost=_Cost(),
         logger=logging.getLogger("fusion-portfolio-test"),
@@ -142,3 +143,14 @@ def test_fusion_market_regime_and_matrix_use_requested_index_and_saved_version()
     assert regime["strategy_version"] == 3
     assert matrix["index_code"] == "000001"
     assert matrix["strategy_version"] == 3
+
+
+def test_fusion_walk_forward_binds_frozen_version_and_window_parameters():
+    result = _service().walk_forward({
+        "strategy_id": "fusion-001", "version": 3,
+        "codes": ["123001", "123002"], "n_splits": 5,
+        "initial_history_ratio": 0.6,
+    })
+    assert result["strategy_id"] == "fusion-001"
+    assert result["strategy_version"] == 3
+    assert result["codes"] == ["123001", "123002"]
