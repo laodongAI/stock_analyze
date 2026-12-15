@@ -154,8 +154,14 @@ class StrategyRuntime:
                 ready = (
                     version_metadata.get("native_evaluator_ready") is True
                     and isinstance(parity, Mapping) and parity.get("status") == "proven"
+                    and isinstance(parity.get("exact"), int)
+                    and not isinstance(parity.get("exact"), bool)
                     and parity.get("exact") == len(rule_mappings)
+                    and isinstance(parity.get("different"), int)
+                    and not isinstance(parity.get("different"), bool)
                     and parity.get("different") == 0
+                    and isinstance(parity.get("unsupported"), int)
+                    and not isinstance(parity.get("unsupported"), bool)
                     and parity.get("unsupported") == 0
                     and isinstance(gate, Mapping) and gate.get("status") == "approved"
                 )
