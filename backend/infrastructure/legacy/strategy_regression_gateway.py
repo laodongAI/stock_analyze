@@ -56,9 +56,9 @@ class LegacySharedStrategyRegressionGateway:
         paper_methods.ensure_schema()
         return get_v1_backtest_read_service().get_paper_method_config(strategy_id, version)
 
-    def execute(self, **kwargs):
+    def execute(self, bond_1m, **kwargs):
         from stock_analysis.strategy_regression import run_intraday_regression
-        return run_intraday_regression(**kwargs)
+        return run_intraday_regression(bond_1m, **kwargs)
 
     def record(self, kind: str, codes: str, period: str, metrics: dict,
                strategy: str | None, detail: dict | None) -> None:
