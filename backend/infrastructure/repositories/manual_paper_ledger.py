@@ -485,10 +485,13 @@ class ManualPaperLedgerRepository:
                         """UPDATE fusion_manual_order SET status='cancelled',reserved_cash=0,
                            updated_at=? WHERE order_id=?""", (now,parent_id)
                     )
+                # Do not advance last_checked_at here: a crash before the fill must
+                # leave this trigger Bar replayable. The fill transaction advances it
+                # together with the position, cash and stop-fill writes.
                 conn.execute(
                     """UPDATE fusion_manual_stop SET status='triggered',triggered_at=?,
-                       last_checked_at=?,updated_at=? WHERE stop_id=?""",
-                    (bar_at,bar_at,now,stop_id),
+                       updated_at=? WHERE stop_id=?""",
+                    (bar_at,now,stop_id),
                 )
             else:
                 conn.execute(
