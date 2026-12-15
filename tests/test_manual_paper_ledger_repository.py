@@ -310,11 +310,29 @@ def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_sta
     ).fetchone()[0] == now.isoformat()
     stop_fill = repo.apply_manual_stop_fill(
         stop_id=stop[0], bar_at=trigger_at,
-        fill_calculator=lambda current, position: _stop_fill_plan(current, position, 50),
+        fill_calculator=lambda current, position: _stop_fill_plan(current, position, 20),
     )
     assert stop_fill["filled"] is True
-    assert stop_fill["quantity"] == 50
-    assert stop_fill["status"] == "filled"
+    assert stop_fill["quantity"] == 20
+    assert stop_fill["status"] == "triggered"
+
+    duplicate = repo.apply_manual_stop_fill(
+        stop_id=stop[0], bar_at=trigger_at,
+        fill_calculator=lambda current, position: _stop_fill_plan(current, position, 50),
+    )
+    assert duplicate == {"filled": False, "reason": "stale_bar"}
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_stop_fill WHERE stop_id=?", (stop[0],)
+    ).fetchone()[0] == 1
+
+    second_bar = (now + timedelta(minutes=2)).isoformat()
+    final_fill = repo.apply_manual_stop_fill(
+        stop_id=stop[0], bar_at=second_bar,
+        fill_calculator=lambda current, position: _stop_fill_plan(current, position, 50),
+    )
+    assert final_fill["filled"] is True
+    assert final_fill["quantity"] == 30
+    assert final_fill["status"] == "filled"
     assert conn.execute(
         "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
         (account["account_id"],),
@@ -323,6 +341,9 @@ def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_sta
         "SELECT status,filled_quantity FROM fusion_manual_stop WHERE stop_id=?",
         (stop[0],),
     ).fetchone()[:] == ("filled", 50)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_stop_fill WHERE stop_id=?", (stop[0],)
+    ).fetchone()[0] == 2
 
 
 
