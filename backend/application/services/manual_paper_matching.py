@@ -158,7 +158,9 @@ class ManualPaperMatchingService:
                     gross = price * quantity
                     fee = max(
                         gross * float(self.cost.commission), float(self.cost.min_commission)
-                    ) + gross * float(self.cost.stamp_tax_sell)
+                    ) + (
+                        gross * float(self.cost.stamp_tax_sell) if side == "SELL" else 0.0
+                    )
                     if side == "BUY":
                         reserve_part = float(current_order["reserved_cash"] or 0) * quantity / max(remaining, 1)
                         cash_cost = gross + fee
