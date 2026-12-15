@@ -512,6 +512,28 @@ def rebuild_external_broker_round_trips(
         market_bars_complete=market_bars_complete,
         as_of_timestamp=as_of_timestamp,
     )
+    evidence_by_fill = {item["fill_id"]: item for item in normalized}
+
+    def attach_fill_lineage(lot: dict[str, Any], prefix: str, fill_key: str) -> None:
+        fill = evidence_by_fill.get(str(lot.get(fill_key) or ""))
+        if fill is None:
+            raise TradeReconstructionError(f"FIFO lot lost external fill lineage: {lot.get(fill_key)}")
+        for target, source_key in (
+            (f"{prefix}_external_order_id", "external_order_id"),
+            (f"{prefix}_external_deal_id", "external_deal_id"),
+            (f"{prefix}_v2_order_id", "v2_order_id"),
+            (f"{prefix}_v2_account_id", "v2_account_id"),
+            (f"{prefix}_strategy_version", "strategy_version"),
+        ):
+            lot[target] = fill.get(source_key)
+        lot[f"{prefix}_external_source"] = source
+
+    for trade in result["closed_trade_lots"]:
+        attach_fill_lineage(trade, "entry", "entry_fill_id")
+        attach_fill_lineage(trade, "exit", "exit_fill_id")
+    for lot in result["open_lots"]:
+        attach_fill_lineage(lot, "entry", "entry_fill_id")
+
     result["external_broker_evidence"] = {
         "source": source,
         "external_account_id": next(iter(broker_accounts)),
