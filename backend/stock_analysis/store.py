@@ -20,6 +20,7 @@ from .log import get_logger
 from .performance import timed
 
 from infrastructure.persistence.v1_repository_factory import V1RepositoryFactory
+from infrastructure.persistence.repositories.v1_universe import SQLiteV1UniverseRepository
 from infrastructure.persistence.repositories.v1_bond_profiles import (
     SQLiteV1BondProfileRepository,
 )
