@@ -392,3 +392,40 @@ def test_manual_repository_sell_fill_calculation_and_fifo_protection_are_atomic(
         (account["account_id"],),
     ).fetchone()
     assert tuple(account_cash) == pytest.approx((100_000 + 2_099, 97))
+
+
+
+def test_locked_order_snapshot_contains_protective_stop_for_partial_buy_guard(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "partial-stop-guard", stop_price=95,
+    )
+    first = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=now.isoformat(),
+        fill_calculator=lambda current, position: _buy_fill_plan(current, position, 50),
+    )
+    assert first["filled"] is True
+
+    def reject_if_stop_touched(current, position):
+        assert current["stop_price"] == pytest.approx(95)
+        if int(current["filled_quantity"]) > 0 and 94.0 <= current["stop_price"]:
+            return {"filled": False, "reason": "protective_stop_touched"}
+        return _buy_fill_plan(current, position, 50)
+
+    second = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=(now + timedelta(minutes=1)).isoformat(),
+        fill_calculator=reject_if_stop_touched,
+    )
+    assert second == {"filled": False, "reason": "protective_stop_touched"}
+    state = conn.execute(
+        "SELECT filled_quantity,status FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(state) == (50, "partial")
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?", (order["order_id"],)
+    ).fetchone()[0] == 1
