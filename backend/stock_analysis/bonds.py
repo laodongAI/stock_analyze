@@ -154,6 +154,7 @@ def _get_bond_realtime_quote_service() -> BondRealtimeQuoteService:
         is_trading_time=is_trading_time,
         local_comparison=_local_comparison,
         spot_source=_fetch_bond_spot_source,
+        spot_from_comparison=_spot_from_comparison,
         comparison_fetcher=fetch_comparison,
         ttl=_ttl,
         spot_history=_spot_history,
