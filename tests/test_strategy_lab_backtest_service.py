@@ -12,6 +12,7 @@ from application.services.strategy_lab_backtest import (
 
 class _Spec:
     key = "demo"
+    name = "Demo strategy"
     timeframe = "daily"
     needs_macro = False
     optimizable = True
@@ -107,6 +108,10 @@ def test_strategy_lab_optimization_and_walk_forward_are_application_use_cases():
     assert optimized["strategy"] == "demo"
     assert optimized["run_id"] == 42
     assert optimized["skipped"] == []
+    assert [guard["name"] for guard in optimized["guards"]] == [
+        "样本量", "样本外收益", "参数稳定性", "费用敏感性", "统计显著性",
+    ]
+    assert optimized["stress_test"]["mean_ret"] == 0.02
 
     walked = service.walk_forward({
         "strategy": "demo", "codes": ["123001", "123002"],
