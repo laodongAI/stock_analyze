@@ -395,3 +395,130 @@ def compare_round_trip_reconstructions(
     add("reconstruction", {}, "limitations", expected.get("limitations"), actual.get("limitations"))
     return differences[:limit]
 
+
+
+def rebuild_external_broker_round_trips(
+    evidence_repository: Any,
+    paper_account_repository: Any,
+    *,
+    run_id: str,
+    snapshot_id: str,
+    timeframe: str,
+    source: str,
+    market_bars: Sequence[Mapping[str, Any]] = (),
+    market_bars_complete: bool = False,
+    as_of_timestamp: datetime | None = None,
+) -> dict[str, Any]:
+    """Rebuild FIFO lots from broker evidence only after exact V2 order lineage checks.
+
+    Broker fills remain external immutable evidence; this adapter does not insert
+    them into paper_fills or mutate the simulated paper-account ledger.
+    """
+    if not source or not isinstance(source, str):
+        raise TradeReconstructionError("external broker source is required")
+    rows = evidence_repository.list_fills(run_id=run_id, source=source)
+    if not rows:
+        raise TradeReconstructionError("no external broker fills are mapped to the requested run")
+
+    normalized: list[dict[str, Any]] = []
+    quantity_by_order: dict[str, int] = defaultdict(int)
+    order_cache: dict[str, Mapping[str, Any]] = {}
+    broker_accounts: set[str] = set()
+    strategy_versions: set[str] = set()
+    for row in rows:
+        if row.get("accounting_eligible") is not True or row.get("blockers"):
+            raise TradeReconstructionError(
+                f"external broker fill is not accounting-eligible: {row.get('fill_id')}"
+            )
+        required_text = (
+            "external_account_id", "external_order_id", "v2_account_id",
+            "v2_order_id", "run_id", "snapshot_id", "timeframe",
+            "strategy_version", "symbol", "fill_id",
+        )
+        if any(not isinstance(row.get(key), str) or not row[key].strip() for key in required_text):
+            raise TradeReconstructionError("external broker fill is missing exact order/run provenance")
+        if row["run_id"] != run_id or row["snapshot_id"] != snapshot_id:
+            raise TradeReconstructionError("external broker fill run_id/snapshot_id mismatch")
+        if row["timeframe"] != timeframe:
+            raise TradeReconstructionError("external broker fill timeframe mismatch")
+        broker_accounts.add(row["external_account_id"])
+        strategy_versions.add(row["strategy_version"])
+        if len(broker_accounts) > 1:
+            raise TradeReconstructionError("one FIFO run cannot mix external broker accounts")
+        order_id = row["v2_order_id"]
+        order = order_cache.get(order_id)
+        if order is None:
+            try:
+                order = paper_account_repository.get_order(order_id)
+            except Exception as exc:
+                raise TradeReconstructionError(
+                    f"mapped V2 paper order is unavailable: {order_id}"
+                ) from exc
+            order_cache[order_id] = order
+        expected_order_fields = {
+            "account_id": row["v2_account_id"],
+            "run_id": run_id,
+            "snapshot_id": snapshot_id,
+            "symbol": row["symbol"],
+            "side": row["side"],
+            "strategy_version": row["strategy_version"],
+        }
+        mismatches = {
+            key: {"expected": expected, "actual": order.get(key)}
+            for key, expected in expected_order_fields.items()
+            if order.get(key) != expected
+        }
+        if mismatches:
+            raise TradeReconstructionError(
+                f"external broker fill does not match mapped V2 order {order_id}: {mismatches}"
+            )
+        quantity = row.get("quantity")
+        if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+            raise TradeReconstructionError("external broker fill quantity is invalid")
+        quantity_by_order[order_id] += quantity
+        if quantity_by_order[order_id] > int(order.get("quantity") or 0):
+            raise TradeReconstructionError(
+                f"external broker fills exceed mapped V2 order quantity: {order_id}"
+            )
+        normalized.append({
+            "fill_id": row["fill_id"],
+            "run_id": run_id,
+            "snapshot_id": snapshot_id,
+            "timeframe": timeframe,
+            "symbol": row["symbol"],
+            "side": row["side"],
+            "timestamp": row["timestamp"],
+            "quantity": quantity,
+            "price": row["price"],
+            "fee": row["fee"],
+            "execution_sequence": row.get("execution_sequence"),
+            "external_source": source,
+            "external_account_id": row["external_account_id"],
+            "external_order_id": row["external_order_id"],
+            "external_deal_id": row.get("external_deal_id"),
+            "v2_account_id": row["v2_account_id"],
+            "v2_order_id": order_id,
+            "strategy_version": row["strategy_version"],
+        })
+
+    if len(strategy_versions) != 1:
+        raise TradeReconstructionError("external broker fills contain multiple strategy versions")
+    result = rebuild_round_trips(
+        normalized,
+        run_id=run_id,
+        snapshot_id=snapshot_id,
+        timeframe=timeframe,
+        market_bars=market_bars,
+        market_bars_complete=market_bars_complete,
+        as_of_timestamp=as_of_timestamp,
+    )
+    result["external_broker_evidence"] = {
+        "source": source,
+        "external_account_id": next(iter(broker_accounts)),
+        "strategy_version": next(iter(strategy_versions)),
+        "fill_count": len(normalized),
+        "mapped_v2_order_count": len(order_cache),
+        "v2_order_ids": sorted(order_cache),
+        "paper_ledger_mutated": False,
+    }
+    return result
