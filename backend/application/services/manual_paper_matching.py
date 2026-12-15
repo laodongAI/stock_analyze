@@ -125,6 +125,8 @@ class ManualPaperMatchingService:
                         "reason": volume_error,
                     })
                     continue
+                if cap < 10:
+                    continue
                 limit = float(order["limit_price"])
                 op, high, low = float(bar["open"]), float(bar["high"]), float(bar["low"])
                 if side == "BUY":
