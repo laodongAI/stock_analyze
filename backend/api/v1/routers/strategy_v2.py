@@ -16,7 +16,7 @@ from app.strategy_v2_composition import (
     backtest_timeline_query_service, native_backtest_review_service, strategy_suite_service,
     external_broker_run_reconciliation_service, external_broker_evidence_ingestion_service,
     backtest_review_parity_service,
-    backtest_run_replay_kline_service,
+    backtest_run_replay_kline_service, strategy_evidence_query_service,
 )
 from backend.strategy_v2.application.errors import (
     StrategyConflictError, StrategyNotFoundError,
@@ -554,23 +554,20 @@ def create_strategy_backtest_review(run_id: str) -> dict[str, Any]:
 @bp.get("/backtests/runs/{run_id}/review")
 def get_strategy_backtest_review(run_id: str) -> dict[str, Any]:
     try:
-        run = _backtest_runs().get_run(run_id)
+        return {"ok": True, "review": strategy_evidence_query_service().latest_review_for_run(run_id)}
     except BacktestRunError as exc:
         raise HTTPException(404, str(exc)) from exc
-    review = review_report_repository().get_latest_for_run(run_id)
-    if review is None:
-        raise HTTPException(404, "该回测尚未生成 V2 复盘报告")
-    if review.get("snapshot_id") != run.get("snapshot_id"):
-        raise HTTPException(409, "复盘报告与回测快照绑定不一致")
-    return {"ok": True, "review": review}
+    except LookupError as exc:
+        status = 409 if "绑定不一致" in str(exc) else 404
+        raise HTTPException(status, str(exc)) from exc
 
 
 @bp.get("/reviews/{report_id}")
 def get_strategy_review_report(report_id: str) -> dict[str, Any]:
-    report = review_report_repository().get_report(report_id)
-    if report is None:
-        raise HTTPException(404, "V2 复盘报告不存在")
-    return {"ok": True, "review": report}
+    try:
+        return {"ok": True, "review": strategy_evidence_query_service().review_report(report_id)}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @bp.post("/backtests/runs/{run_id}/review-parity")
@@ -592,16 +589,17 @@ def list_strategy_review_parity_reports(
     run_id: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
-    reports = review_parity_repository().list_reports(run_id=run_id, limit=limit)
+    reports = strategy_evidence_query_service().parity_reports(run_id=run_id, limit=limit)
     return {"ok": True, "reports": reports}
 
 
 @bp.get("/review-parity/{parity_report_id}")
 def get_strategy_review_parity_report(parity_report_id: str) -> dict[str, Any]:
-    report = review_parity_repository().get_report(parity_report_id)
-    if report is None:
-        raise HTTPException(404, "V1/V2 parity 报告不存在")
-    return {"ok": True, "parity": report}
+    try:
+        report = strategy_evidence_query_service().parity_report(parity_report_id)
+        return {"ok": True, "parity": report}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @bp.post("/review-parity/{parity_report_id}/assessment")
@@ -609,7 +607,7 @@ def assess_strategy_review_parity(
     parity_report_id: str, payload: dict[str, Any] = Body(...),
 ) -> dict[str, Any]:
     try:
-        result = review_parity_repository().assess(
+        result = strategy_evidence_query_service().assess_parity(
             parity_report_id,
             reviewer=str(payload.get("reviewer") or ""),
             explanations=payload.get("explanations") or [],
@@ -624,27 +622,26 @@ def assess_strategy_review_parity(
 def list_strategy_monitor_pool_snapshots(
     pool_id: str, limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
-    snapshots = monitor_pool_repository().list_snapshots(pool_id, limit)
+    snapshots = strategy_evidence_query_service().monitor_snapshots(pool_id, limit)
     return {"ok": True, "snapshots": snapshots}
 
 
 @bp.get("/monitor-pools/snapshots/{pool_snapshot_id}")
 def get_strategy_monitor_pool_snapshot(pool_snapshot_id: str) -> dict[str, Any]:
-    snapshot = monitor_pool_repository().get_snapshot(pool_snapshot_id)
-    if snapshot is None:
-        raise HTTPException(404, "监控池快照不存在")
-    return {"ok": True, "snapshot": snapshot}
+    try:
+        return {"ok": True, "snapshot": strategy_evidence_query_service().monitor_snapshot(pool_snapshot_id)}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @bp.get("/backtests/reports/{report_id}")
 def get_strategy_backtest_report(report_id: str) -> dict[str, Any]:
     try:
-        report = backtest_report_repository().get_report(report_id)
+        return {"ok": True, "report": strategy_evidence_query_service().backtest_report(report_id)}
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    if report is None:
-        raise HTTPException(404, "回测报告不存在")
-    return {"ok": True, "report": report}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 def _paper_accounts() -> Any:
@@ -668,15 +665,8 @@ def create_external_broker_order_mapping(payload: dict[str, Any] = Body(...)) ->
 @bp.get("/backtests/runs/{run_id}/paper-orders")
 def list_backtest_run_paper_orders(run_id: str) -> dict[str, Any]:
     try:
-        run = _backtest_runs().get_run(run_id)
-        account_id = str(run.get("account_id") or "")
-        if not account_id:
-            raise HTTPException(409, "运行实例没有关联持久化模拟账户")
-        return {
-            "ok": True, "run_id": run_id, "snapshot_id": run.get("snapshot_id"),
-            "account_id": account_id,
-            "orders": _paper_accounts().list_account_orders(account_id, run_id=run_id),
-        }
+        result = strategy_evidence_query_service().paper_orders(run_id)
+        return {"ok": True, **result}
     except HTTPException:
         raise
     except BacktestRunError as exc:
@@ -690,8 +680,8 @@ def list_external_broker_order_mappings(
     external_account_id: Annotated[str, Query(min_length=1, max_length=128)],
     run_id: Annotated[str | None, Query(max_length=128)] = None,
 ) -> dict[str, Any]:
-    mappings = _external_broker_evidence().list_order_mappings(
-        source="eastmoney", external_account_id=external_account_id, run_id=run_id,
+    mappings = strategy_evidence_query_service().external_order_mappings(
+        external_account_id=external_account_id, run_id=run_id,
     )
     return {"ok": True, "mappings": mappings}
 
@@ -701,8 +691,8 @@ def list_external_broker_deals(
     external_account_id: Annotated[str, Query(min_length=1, max_length=128)],
     run_id: Annotated[str | None, Query(max_length=128)] = None,
 ) -> dict[str, Any]:
-    fills = _external_broker_evidence().list_account_fills(
-        source="eastmoney", external_account_id=external_account_id, run_id=run_id,
+    fills = strategy_evidence_query_service().external_deals(
+        external_account_id=external_account_id, run_id=run_id,
     )
     return {"ok": True, "fills": fills, "count": len(fills)}
 
