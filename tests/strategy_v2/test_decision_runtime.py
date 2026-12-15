@@ -269,8 +269,9 @@ def test_runtime_routes_all_four_ready_native_contracts_through_native_pipeline(
     context = DecisionContext(**{
         **{field: getattr(context, field) for field in context.__dataclass_fields__},
         "features": features,
+        "market_snapshot_id": "market-snapshot-1",
         "candidate_universe": candidates,
-        "candidate_universe_snapshot_id": snapshot["snapshot_id"],
+        "candidate_universe_snapshot_id": "market-snapshot-1",
     })
     calls = {}
 
@@ -288,7 +289,7 @@ def test_runtime_routes_all_four_ready_native_contracts_through_native_pipeline(
     assert calls == {
         "contract_kinds": {"selection", "buy", "sell", "risk"},
         "candidate_count": 10,
-        "snapshot_id": snapshot["snapshot_id"],
+        "snapshot_id": "market-snapshot-1",
     }
     assert result.evidence["native_decision"]["action"] == "BUY"
 
@@ -308,6 +309,7 @@ def test_runtime_blocks_native_combo_when_candidate_pool_snapshot_differs(monkey
     context = DecisionContext(**{
         **{field: getattr(context, field) for field in context.__dataclass_fields__},
         "features": features,
+        "market_snapshot_id": "market-snapshot-1",
         "candidate_universe": tuple({"symbol": f"123{i:03d}", "amount": 1, "history_days": 1,
                                      "factor_values": {}} for i in range(10)),
         "candidate_universe_snapshot_id": "different-snapshot",
