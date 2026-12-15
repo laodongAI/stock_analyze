@@ -21,6 +21,7 @@ from app.worker_supervisor import engine
 from app.dependencies import (
     get_alert_history_query_service, get_v1_bond_terms_repository,
     get_v1_bond_universe_query_service, get_quote_response_cache_service,
+    get_bond_profile_query_service,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -216,7 +217,7 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
     # （sync_bond_profiles 全量 1067 只），stock_industry.json 兜底（重启首日未同步时）
     ind_map = {}
     try:
-        ind_map = store.load_profile_industry_map()
+        ind_map = get_bond_profile_query_service().industry_map()
     except Exception:
         pass
     if not ind_map:
@@ -826,8 +827,8 @@ def bond_profile_history(code: str, as_of_date: str = Query(default="")):
     """档案实际观测版本与历史时点查询；无证据时不回退当前值。"""
     try:
         if as_of_date:
-            return {"ok": True, "profile": store.get_bond_profile_as_of(code, as_of_date)}
-        return {"ok": True, "history": store.get_bond_profile_history(code)}
+            return {"ok": True, "profile": get_bond_profile_query_service().as_of(code, as_of_date)}
+        return {"ok": True, "history": get_bond_profile_query_service().history(code)}
     except ValueError as exc:
         return err(str(exc))
 
@@ -838,7 +839,7 @@ def bond_profile_events(code: str, as_of_date: str = Query(default="")):
     try:
         if not as_of_date:
             return err("请提供 as_of_date（YYYY-MM-DD）")
-        return {"ok": True, "events": store.get_bond_profile_events_as_of(code, as_of_date)}
+        return {"ok": True, "events": get_bond_profile_query_service().events_as_of(code, as_of_date)}
     except ValueError as exc:
         return err(str(exc))
 
