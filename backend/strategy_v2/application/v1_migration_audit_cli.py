@@ -48,6 +48,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         or item.get("digest_mismatch_count", 0)
         or item.get("excluded_count", 0)
         or item.get("unknown_status_count", 0)
+        or item.get("invalid_alias_count", 0)
         or item.get("unaccounted_count", 0)
         or item.get("unexpected_manifest_record_count", 0)
         for item in source_status.values()
