@@ -11,6 +11,8 @@ class _Spec:
     key = "demo"
     timeframe = "daily"
     needs_macro = False
+    optimizable = True
+    kind = "trade"
 
 
 class _Registry:
@@ -21,6 +23,15 @@ class _Registry:
 
     def run_spec_multi(self, key, data, *, params, ctx_map, cash):
         return {"strategy": key, "codes": list(data), "cash": cash, "contexts": ctx_map}
+
+    def optimize_spec(self, key, data, *, cash, split, ctx_map, max_evals):
+        return {"strategy": key, "codes": list(data), "cash": cash, "split": split}
+
+    def save_opt_run(self, result, codes):
+        return 42
+
+    def walk_forward_spec(self, key, data, **kwargs):
+        return {"strategy": key, "codes": list(data), "settings": kwargs}
 
 
 def _service():
@@ -52,3 +63,31 @@ def test_strategy_lab_backtest_service_preserves_request_validation():
         service.run({"strategy": "unknown", "codes": ["123001"]})
     with pytest.raises(StrategyLabRequestError, match="代码必须是6位数字"):
         service.run({"strategy": "demo", "codes": ["bad"]})
+
+
+
+def test_strategy_lab_optimization_and_walk_forward_are_application_use_cases():
+    service = _service()
+    optimized = service.optimize({
+        "strategy": "demo", "codes": ["123001", "123002"],
+        "cash": 100000, "split": 0.7, "max_evals": 20,
+    })
+    assert optimized["strategy"] == "demo"
+    assert optimized["run_id"] == 42
+    assert optimized["skipped"] == []
+
+    walked = service.walk_forward({
+        "strategy": "demo", "codes": ["123001", "123002"],
+        "cash": 100000, "n_splits": 4, "initial_train_ratio": 0.5,
+    })
+    assert walked["strategy"] == "demo"
+    assert walked["settings"]["n_splits"] == 4
+    assert walked["skipped"] == []
+
+
+def test_strategy_lab_optimization_and_walk_forward_validate_parameters():
+    service = _service()
+    with pytest.raises(StrategyLabRequestError, match="训练占比"):
+        service.optimize({"strategy": "demo", "codes": ["123001"], "split": 0.95})
+    with pytest.raises(StrategyLabRequestError, match="滚动窗口数"):
+        service.walk_forward({"strategy": "demo", "codes": ["123001"], "n_splits": 1})
