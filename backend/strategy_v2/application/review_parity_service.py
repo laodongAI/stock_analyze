@@ -6,12 +6,11 @@ import json
 import math
 from typing import Any, Mapping, Sequence
 
-from backend.strategy_v2.infrastructure.strategy_repository import content_hash
+from backend.strategy_v2.application.serialization import content_hash
 
 import pandas as pd
 
 from backend.strategy_v2.application.review_parity import ReviewParityRunner
-from backend.strategy_v2.infrastructure.review_parity_repository import ReviewParityRepository
 
 
 class ReviewParityUnavailable(ValueError):
@@ -358,7 +357,7 @@ class ReviewParityService:
         self, *, run: Mapping[str, Any], evidence_records: Sequence[Mapping[str, Any]],
         v2_trade_reconstruction: Mapping[str, Any],
         v1_strategy_id: str, v1_strategy_version: int,
-        repository: ReviewParityRepository,
+        repository: Any,
     ) -> dict[str, Any]:
         if run.get("status") != "completed":
             raise ReviewParityUnavailable("只有已完成的 V2 回测可以进行历史样本 parity")
