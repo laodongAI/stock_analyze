@@ -18,10 +18,7 @@ def _v2_risk(payload: Mapping[str, Any]) -> dict[str, Any]:
         payload["v2"]["contract"], payload["v2"]["state"],
         has_position=bool(payload["v2"].get("has_position")),
     )
-    return {
-        "approved_for_entry": bool(result.approved_for_entry),
-        "force_exit": bool(result.force_exit),
-    }
+    return {"approved_for_entry": bool(result.approved_for_entry)}
 
 
 def run_risk_policy_parity(case: Mapping[str, Any]) -> dict[str, Any]:
