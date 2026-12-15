@@ -18,6 +18,7 @@ from api.v1.helpers import (chart_pool, chart_payload, chart_tail, code_error,
                        index_states, sig_params, QUAD_MAX_BARS, QUAD_PERIODS)
 from api.responses import err
 from app.worker_supervisor import engine
+from app.dependencies import get_alert_history_query_service
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
 from stock_analysis import macro, opening, selfopt, store, t0, terms
@@ -459,27 +460,13 @@ def bond_terms_api():
 
 @bp.get("/api/alerts/history")
 def alerts_history(code: str = "", limit: int = Query(default=100, le=500)):
-    """预警历史（SQLite recent_alert，毫秒级本地读，不依赖 Mongo）。
-
-    供图表详情把预警标记叠加到 K 线（UX 清单：时间轴标记哪天发了什么预警）。
-    code 为空返回全市场最近记录；表由预警引擎启动时创建，干净环境缺表时按空历史返回。
-    """
+    """预警历史查询；SQL 与 recent_alert 表结构由 Application/Repository 管理。"""
     if code and not code.isdigit():
         return err("代码必须为 6 位数字")
-    cols = ("pushed_at", "code", "name", "kind", "detail")
-    sql = f"SELECT {', '.join(cols)} FROM recent_alert"
-    args: list = []
-    if code:
-        sql += " WHERE code=?"
-        args.append(code)
-    sql += " ORDER BY id DESC LIMIT ?"
-    args.append(max(min(limit, 500), 1))
     try:
-        conn = store.connect()
-        rows = [store.row_to_dict(cols, r) for r in conn.execute(sql, args).fetchall()]
-        return {"ok": True, "items": rows}
+        return get_alert_history_query_service().execute(code=code, limit=limit)
     except Exception as exc:
-        # 表不存在（预警引擎从未启动过）等场景：返回空历史而非 500，前端叠加自然为空
+        # 保留历史契约：预警历史读取失败时返回空列表，不影响图表主体。
         log.debug("读取预警历史失败（可能表尚未创建）：%s", exc)
         return {"ok": True, "items": []}
 
