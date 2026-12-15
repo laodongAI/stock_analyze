@@ -168,3 +168,52 @@ def test_index_minute_records_actual_fallback_source_metadata(
         "mode": "per_bar",
         "period": "1",
     }
+
+
+def test_minute_volume_metadata_sqlite_round_trip_and_unknown_overwrite(
+    tmp_path, monkeypatch, request,
+):
+    old_conn = getattr(store._local, "conn", None)
+    if old_conn is not None:
+        old_conn.close()
+    store._local.conn = None
+    db = tmp_path / "volume-metadata.db"
+    monkeypatch.setattr(store, "DB_PATH", str(db))
+    monkeypatch.setattr(store, "_market_bar_repository", None)
+
+    def cleanup():
+        current = getattr(store._local, "conn", None)
+        if current is not None:
+            current.close()
+        store._local.conn = None
+
+    request.addfinalizer(cleanup)
+    store.connect()
+
+    frame = pd.DataFrame({
+        "datetime": pd.to_datetime(["2026-12-14 09:31:00"]),
+        "open": [100.0], "high": [101.0], "low": [99.0],
+        "close": [100.5], "volume": [25.0],
+    })
+    trusted = {
+        "source": "tencent_kline",
+        "unit": "手",
+        "mode": "per_bar",
+        "period": "1",
+    }
+
+    store.merge_minute("index", "000001", "1", frame, trusted)
+    loaded = store.load_minute("index", "000001", "1")
+    assert loaded.loc[0, "volume_source"] == "tencent_kline"
+    assert loaded.loc[0, "volume_unit"] == "手"
+    assert store.validate_minute_volume_metadata(
+        loaded.iloc[0].to_dict(), "1"
+    )["trusted"] is True
+
+    # A later write without provenance must not inherit stale trusted metadata.
+    store.merge_minute("index", "000001", "1", frame, None)
+    overwritten = store.load_minute("index", "000001", "1")
+    assert pd.isna(overwritten.loc[0, "volume_source"])
+    assert store.validate_minute_volume_metadata(
+        overwritten.iloc[0].to_dict(), "1"
+    )["trusted"] is False
