@@ -155,7 +155,7 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
     expected_keys: set[tuple[str, str, int]] = set()
     report = {}
     for family, records in source_families.items():
-        imported = aliases = excluded = missing = mismatched = unknown = 0
+        imported = aliases = excluded = missing = mismatched = unknown = invalid_alias = 0
         details = []
         for source in records:
             source_id = str(source["strategy_id"])
@@ -178,7 +178,33 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
                 if status == "imported_blocked":
                     imported += 1
                 elif status == "deduplicated_alias":
-                    aliases += 1
+                    alias_ref = (entry.get("targets") or {}).get("alias_of")
+                    valid_alias = isinstance(alias_ref, Mapping)
+                    canonical = None
+                    if valid_alias:
+                        canonical_key = (
+                            str(alias_ref.get("source_family") or ""),
+                            str(alias_ref.get("source_id") or ""),
+                            int(alias_ref.get("source_version") or 0),
+                        )
+                        canonical = manifest_index.get(canonical_key)
+                        valid_alias = (
+                            canonical is not None
+                            and canonical.get("status") in {"imported_blocked", "deduplicated_alias"}
+                        )
+                    if valid_alias:
+                        alias_targets = entry.get("targets") or {}
+                        canonical_targets = canonical.get("targets") or {}
+                        valid_alias = (
+                            alias_targets.get("assets", {}) == canonical_targets.get("assets", {})
+                            and alias_targets.get("suite_id") == canonical_targets.get("suite_id")
+                            and alias_targets.get("suite_version") == canonical_targets.get("suite_version")
+                        )
+                    if valid_alias:
+                        aliases += 1
+                    else:
+                        status = "invalid_alias_target"
+                        invalid_alias += 1
                 elif status.startswith("excluded_"):
                     excluded += 1
                 else:
@@ -187,6 +213,7 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
                 "source_id": source_id, "source_version": version,
                 "expected_digest": expected_digest, "status": status,
                 "manifest_status": manifest_status,
+                "alias_validated": status == "deduplicated_alias",
             })
         accounted = imported + aliases + excluded
         report[family] = {
@@ -194,6 +221,7 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
             "alias_count": aliases, "excluded_count": excluded,
             "missing_count": missing, "digest_mismatch_count": mismatched,
             "unknown_status_count": unknown,
+            "invalid_alias_count": invalid_alias,
             "accounted_count": accounted,
             "unaccounted_count": len(records) - accounted,
             "records": details,
