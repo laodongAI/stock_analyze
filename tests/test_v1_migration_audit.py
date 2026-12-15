@@ -101,7 +101,8 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
         connection.execute(
             """INSERT INTO v1_migration_manifest VALUES(
                 'family','source',1,'digest',
-                '{"assets":{"buy":{"asset_id":"asset-linked","version":1}}}',
+                '{"assets":{"buy":{"asset_id":"asset-linked","version":1},'
+                '"sell":{"asset_id":"asset-missing","version":2}}}',
                 'imported_blocked','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
             )"""
         )
@@ -126,6 +127,10 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
     assert result["native_migration_version_count"] == 2
     assert result["orphan_native_migration_version_count"] == 1
     assert result["orphan_native_migration_versions"][0]["asset_id"] == "asset-orphan"
+    assert result["missing_manifest_target_version_count"] == 1
+    assert result["missing_manifest_target_versions"] == [
+        {"asset_id": "asset-missing", "version": 2},
+    ]
     assert result["history_link_count"] == 1
     assert result["unresolved_history_link_count"] == 1
     assert result["unresolved_history_links"][0]["strategy_id"] == "missing-source"
