@@ -50,7 +50,12 @@ def create_market_data_services(
     fetch_params: Any,
     logger: Any,
     normalizer: Callable,
-    retry_call: Callable,
+    ensure_patch: Callable,
+    before_request: Callable,
+    after_request: Callable,
+    block_source: Callable,
+    bounded_call: Callable,
+    scheduled_sources: tuple[str, ...],
     eastmoney_kline: Callable,
     stock_secid: Callable,
     now: Callable,
@@ -81,6 +86,7 @@ def create_market_data_services(
     from application.services.stock_market_data import StockMarketDataService
     from infrastructure.market_data.cache.csv_daily_history import CsvDailyHistoryCache
     from infrastructure.market_data.providers.akshare_daily import AkShareDailyProvider
+    from infrastructure.market_data.retry import MarketDataRetryExecutor
     from infrastructure.market_data.providers.registry import get_market_data_provider
     from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import V1DailyBarRepositoryAdapter
     from infrastructure.persistence.repositories.v1_minute_bar_port_adapter import V1MinuteBarRepositoryAdapter
@@ -91,6 +97,16 @@ def create_market_data_services(
         for name in ("eastmoney", "sina", "tencent")
     }
     akshare_daily = AkShareDailyProvider(ak)
+    retry_executor = MarketDataRetryExecutor(
+        ensure_patch=ensure_patch,
+        before_request=before_request,
+        after_request=after_request,
+        source_unavailable_type=source_unavailable_type,
+        scheduled_sources=scheduled_sources,
+        bounded_call=bounded_call,
+        sleep=sleep,
+        logger=logger,
+    )
 
     def akshare_daily_fetch(symbol: str, start: str, end: str):
         return akshare_daily.fetch_daily(symbol, start, end)
@@ -147,7 +163,7 @@ def create_market_data_services(
         eastmoney_stock_daily=eastmoney_stock_daily,
         sina_stock_daily=akshare_sina_stock_daily,
         tencent_stock_daily=tencent_stock_daily,
-        retry_call=retry_call,
+        retry_call=retry_executor.call,
         normalizer=normalizer,
         eastmoney_source=eastmoney_source,
         sina_source=sina_source,
@@ -186,6 +202,7 @@ def create_market_data_services(
         stock_kline_history=stock_history,
         stock_daily_sync=stock_daily_sync,
         akshare_daily_provider=akshare_daily,
+        retry_executor=retry_executor,
     )
 
 
