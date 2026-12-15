@@ -22,6 +22,7 @@ from infrastructure.persistence.repositories.v1_store_status import SQLiteV1Stor
 from infrastructure.persistence.repositories.v1_alert_history import SQLiteV1AlertHistoryRepository
 from infrastructure.persistence.repositories.v1_bond_terms import SQLiteV1BondTermsRepository
 from infrastructure.persistence.repositories.v1_backtest_history import SQLiteV1BacktestHistoryRepository
+from infrastructure.persistence.repositories.v1_backtest_reads import SQLiteV1BacktestReadRepository
 
 
 class V1RepositoryFactory:
@@ -39,6 +40,9 @@ class V1RepositoryFactory:
         self._is_calendar_loaded = is_calendar_loaded
         self._last_trading_day = last_trading_day
         self._row_to_dict = row_to_dict
+
+    def backtest_reads(self):
+        return SQLiteV1BacktestReadRepository(self._connection_factory)
 
     def backtest_history(self):
         return SQLiteV1BacktestHistoryRepository(self._connection_factory)
