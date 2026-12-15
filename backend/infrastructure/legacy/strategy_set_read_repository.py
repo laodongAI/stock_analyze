@@ -9,13 +9,7 @@ class LegacyStrategySetReadRepository:
         self._store = store_module
 
     def list_recent_backtest_ids(self, limit: int = 30) -> list[str]:
-        from stock_analysis import store
-        with store.connect() as connection:
-            rows = connection.execute(
-                "SELECT run_id FROM rs_backtest ORDER BY created_at DESC LIMIT ?",
-                (int(limit),),
-            ).fetchall()
-        return [str(row[0]) for row in rows]
+        return self._store.list_recent_backtest_ids(limit)
 
     def latest_backtest(self, strategy_id: str, version: int | None = None):
         return self._store.latest_backtest(strategy_id, version)
