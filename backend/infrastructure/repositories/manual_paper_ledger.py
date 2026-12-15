@@ -9,7 +9,7 @@ from typing import Any
 
 from stock_analysis import store
 from stock_analysis.config import BOND_COST
-from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository, ensure_schema as ensure_fusion_paper_schema
 from infrastructure.repositories.manual_paper_stop_protection import ManualPaperStopProtectionRepository
 
 
@@ -21,7 +21,7 @@ class ManualPaperLedgerRepository:
         self._stop_protection_repository = stop_protection_repository or ManualPaperStopProtectionRepository()
 
     def ensure_schema(self) -> None:
-        FusionPaperLedgerRepository(connection_factory=self._connection_factory).ensure_schema()
+        ensure_fusion_paper_schema(connection_factory=self._connection_factory)
         conn = self._connection_factory()
         conn.execute(
             """CREATE TABLE IF NOT EXISTS fusion_manual_stop_event (
