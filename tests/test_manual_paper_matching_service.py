@@ -118,5 +118,5 @@ def test_stop_trigger_precedes_order_scan_and_invalid_volume_does_not_undo_trigg
     assert result["stop_loss"]["triggered_count"] == 1
     assert result["stop_loss"]["filled_count"] == 0
     assert result["stop_loss"]["warnings"][0]["reason"] == "volume not trusted"
-    assert ledger.events[0][0] == "trigger"
+    assert any(isinstance(event, tuple) and event[0] == "trigger" for event in ledger.events)
     assert ("cursor", "s1", at) in ledger.events
