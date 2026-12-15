@@ -1,6 +1,7 @@
 import pandas as pd
 import pytest
 
+from application.services.strategy_lab_optimization import StrategyLabOptimizationService
 from application.services.strategy_lab_backtest import (
     StrategyLabBacktestService,
     StrategyLabRequestError,
@@ -13,6 +14,8 @@ class _Spec:
     needs_macro = False
     optimizable = True
     kind = "trade"
+    params = {} 
+    min_trades = 1
 
 
 class _Registry:
@@ -33,14 +36,26 @@ class _Registry:
     def save_opt_run(self, result, codes):
         return 42
 
-    def walk_forward_spec(self, key, data, **kwargs):
-        return {"strategy": key, "codes": list(data), "settings": kwargs}
+    def evaluate_parameters(self, spec, data, cuts, params, context, cash, cost):
+        return {
+            "train": {"n": 3, "mean_ret": 0.01, "t_stat": 2.5, "total_return": 0.03},
+            "test": {"n": 2, "mean_ret": 0.02, "t_stat": 2.1, "total_return": 0.04},
+        }
 
 
 def _service():
-    frame = pd.DataFrame({"close": [100.0] * 45})
+    frame = pd.DataFrame({
+        "datetime": pd.date_range("2026-01-01", periods=160, freq="min"),
+        "close": [100.0] * 160,
+    })
+    registry = _Registry()
+    optimization = StrategyLabOptimizationService(
+        registry=registry, evaluate_parameters=registry.evaluate_parameters,
+        cost=object(),
+    )
     return StrategyLabBacktestService(
-        strategy_registry=_Registry(),
+        strategy_registry=registry,
+        optimization_service=optimization,
         fetch_bond_daily=lambda code: frame,
         fetch_bond_kline=lambda code, period: frame,
         fetch_index_kline=lambda code, period: None,
@@ -84,7 +99,9 @@ def test_strategy_lab_optimization_and_walk_forward_are_application_use_cases():
         "cash": 100000, "n_splits": 4, "initial_train_ratio": 0.5,
     })
     assert walked["strategy"] == "demo"
-    assert walked["settings"]["n_splits"] == 4
+    assert walked["method"] == "expanding_window"
+    assert walked["n_splits"] == 4
+    assert len(walked["folds"]) >= 2
     assert walked["skipped"] == []
 
 
