@@ -16,7 +16,7 @@ from app.dependencies import (
     get_v1_backtest_history_service, get_v1_backtest_read_service,
     get_shared_strategy_regression_service,
 )
-from stock_analysis import behavior, macro, selfopt, strategy_lab, store
+from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
 from stock_analysis.backtest import run_backtest, run_daytrade_backtest
@@ -2493,7 +2493,7 @@ def backtest_macd_crossover(body: dict = Body(...)):
         if start_at is not None and end_at is not None and start_at > end_at:
             return err("回测开始日期不能晚于结束日期")
         before = str(end_at) if end_at is not None else None
-        primary = store.load_minute_page(
+        primary = get_v1_backtest_read_service().load_minute_page(
             "bond", code, "5", before=before, limit=5000, inclusive=end_at is not None
         )
         if primary is None or primary.empty:
