@@ -206,7 +206,7 @@ class ManualPaperMatchingService:
                         "stop_price": float(stop["stop_price"]),
                         "triggered_at": bar_at.isoformat(),
                     })
-                elif trigger_result.get("reason") in ("inactive", "already_checked"):
+                elif trigger_result.get("reason") in ("inactive", "already_checked", "position_empty"):
                     continue
 
                 cap, volume_error = self._volume_cap(
