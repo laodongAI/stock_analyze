@@ -156,6 +156,9 @@ def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
 def run_combo_execution_parity(case: Mapping[str, Any]) -> dict[str, Any]:
     """Run exact binding audit plus real same-snapshot V1/V2 component parity."""
     binding = audit_combo_bindings(case.get("binding", {}))
+    market_snapshot_id = case.get("market_snapshot_id")
+    if not isinstance(market_snapshot_id, str) or not market_snapshot_id.strip():
+        raise ValueError("combo parity requires a separate frozen market_snapshot_id")
     components = case.get("components")
     if not isinstance(components, Mapping) or set(components) != set(COMPONENT_RUNNERS):
         raise ValueError(
@@ -166,8 +169,10 @@ def run_combo_execution_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         component_case = components[name]
         if not isinstance(component_case, Mapping):
             raise ValueError(f"{name} parity case must be an object")
-        if component_case.get("snapshot_id") != binding["snapshot_id"]:
-            raise ValueError(f"{name} parity case must use the exact frozen combo snapshot_id")
+        if component_case.get("suite_snapshot_id") != binding["snapshot_id"]:
+            raise ValueError(f"{name} parity case must bind the exact approved suite snapshot_id")
+        if component_case.get("snapshot_id") != market_snapshot_id:
+            raise ValueError(f"{name} parity case must use the same market_snapshot_id")
         results[name] = runner(component_case)
     statuses = {item.get("status") for item in results.values()}
     overall = "parity" if statuses == {"parity"} and binding["status"] == "parity" else (
@@ -175,7 +180,8 @@ def run_combo_execution_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         "diverged" if "diverged" in statuses else "not_proven"
     )
     fingerprint_payload = {
-        "snapshot_id": binding["snapshot_id"],
+        "suite_snapshot_id": binding["snapshot_id"],
+        "market_snapshot_id": market_snapshot_id,
         "source_digest": binding["source_digest"],
         "component_input_hashes": {
             name: result.get("input_sha256") for name, result in results.items()
@@ -189,6 +195,9 @@ def run_combo_execution_parity(case: Mapping[str, Any]) -> dict[str, Any]:
         "status": overall,
         "accepted": overall == "parity",
         "same_snapshot_binding": True,
+        "same_market_snapshot": True,
+        "suite_snapshot_id": binding["snapshot_id"],
+        "market_snapshot_id": market_snapshot_id,
         "binding_audit": binding,
         "components": results,
         "summary": {
