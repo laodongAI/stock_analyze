@@ -64,9 +64,22 @@ def _v2_trade_reconstruction():
         "closed_trade_lots": [{
             "trade_id": "v2-trade-1", "run_id": "run-1", "snapshot_id": "snapshot-1",
             "code": "123001", "quantity": 10, "pnl": 12.5,
+            "entry_fill_id": "external-fill-buy", "exit_fill_id": "external-fill-sell",
+            "entry_external_source": "eastmoney", "exit_external_source": "eastmoney",
+            "entry_external_order_id": "broker-buy", "exit_external_order_id": "broker-sell",
+            "entry_external_deal_id": "deal-buy", "exit_external_deal_id": "deal-sell",
+            "entry_v2_order_id": "paper-buy", "exit_v2_order_id": "paper-sell",
+            "entry_v2_account_id": "paper-account", "exit_v2_account_id": "paper-account",
+            "entry_strategy_version": "suite-1@v1", "exit_strategy_version": "suite-1@v1",
         }],
         "open_lots": [],
         "summary": {"closed_quantity": 10, "open_quantity": 0},
+        "external_broker_evidence": {
+            "source": "eastmoney", "external_account_id": "broker-account",
+            "strategy_version": "suite-1@v1", "fill_count": 2,
+            "mapped_v2_order_count": 2, "v2_order_ids": ["paper-buy", "paper-sell"],
+            "paper_ledger_mutated": False,
+        },
     }
 
 
@@ -133,6 +146,13 @@ def test_parity_service_replays_pinned_v1_on_persisted_v2_market_frames(
     assert native["closed_trade_count"] == 1
     assert native["net_realized_pnl"] == 12.5
     assert native["market_bars_complete"] is True
+    lineage = result["report"]["execution"]["external_broker_fifo_review_lineage"]
+    assert lineage["external_fill_count"] == 2
+    assert lineage["paper_ledger_mutated"] is False
+    assert lineage["lots"][0]["entry_external_order_id"] == "broker-buy"
+    assert lineage["lots"][0]["exit_external_order_id"] == "broker-sell"
+    assert lineage["lots"][0]["entry_v2_order_id"] == "paper-buy"
+    assert lineage["lots"][0]["exit_v2_order_id"] == "paper-sell"
     assert calls["kwargs"]["versions"] == {"legacy-v1": 3}
     frame = calls["data"]["123001"].frame
     assert str(frame["dt"].iloc[0]) == "2026-04-01 10:00:00"
