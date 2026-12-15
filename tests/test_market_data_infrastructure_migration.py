@@ -637,3 +637,89 @@ def test_bond_universe_query_service_delegates_to_repository():
             return expected
 
     assert BondUniverseQueryService(Repository()).load().equals(expected)
+
+
+
+def test_v1_backtest_read_repository_owns_legacy_fusion_queries():
+    import sqlite3
+
+    from application.services.v1_backtest_reads import V1BacktestReadService
+    from infrastructure.persistence.repositories.v1_backtest_reads import (
+        SQLiteV1BacktestReadRepository,
+    )
+
+    connection = sqlite3.connect(":memory:")
+    connection.executescript("""
+        CREATE TABLE fusion_paper_event(
+            strategy_id TEXT, strategy_version INTEGER, code TEXT,
+            event_type TEXT, pnl REAL, occurred_at TEXT, payload_json TEXT
+        );
+        CREATE TABLE fusion_paper_order(
+            order_id TEXT, strategy_id TEXT, strategy_version INTEGER,
+            code TEXT, side TEXT, signal_at TEXT
+        );
+        CREATE TABLE fusion_paper_fill(
+            order_id TEXT, bar_at TEXT, price REAL, quantity INTEGER, fee REAL, slippage REAL
+        );
+        CREATE TABLE fusion_live_approval(strategy_id TEXT, approved INTEGER);
+        CREATE TABLE bond_profile(code TEXT, listing_date TEXT, status TEXT, name TEXT);
+        CREATE TABLE fusion_paper_method_config(
+            strategy_id TEXT, strategy_version INTEGER, initial_cash REAL,
+            max_position_quantity INTEGER, max_single_position_ratio REAL,
+            max_total_exposure REAL, max_daily_loss_ratio REAL, max_trade_risk_ratio REAL
+        );
+    """)
+    connection.execute(
+        "INSERT INTO fusion_paper_event VALUES(?,?,?,?,?,?,?)",
+        ("s1", 2, "110001", "exit", 125.5, "2026-12-15T10:00:00Z", "{}"),
+    )
+    connection.execute(
+        "INSERT INTO fusion_paper_event VALUES(?,?,?,?,?,?,?)",
+        ("s1", 2, "110001", "signal", None, "2026-12-15T10:01:00Z", '{"decision":{"action":"BUY"}}'),
+    )
+    connection.execute(
+        "INSERT INTO fusion_paper_order VALUES(?,?,?,?,?,?)",
+        ("o1", "s1", 2, "110001", "BUY", "2026-12-15T10:01:00Z"),
+    )
+    connection.execute(
+        "INSERT INTO fusion_paper_fill VALUES(?,?,?,?,?,?)",
+        ("o1", "2026-12-15T10:02:00Z", 130.5, 100, 0.65, 0.001),
+    )
+    connection.execute("INSERT INTO fusion_live_approval VALUES('s1',1)")
+    connection.execute(
+        "INSERT INTO bond_profile VALUES('110001','2020-01-01','active','测试转债')"
+    )
+    connection.execute(
+        "INSERT INTO fusion_paper_method_config VALUES('s1',2,100000,500,0.2,0.6,0.03,0.02)"
+    )
+
+    service = V1BacktestReadService(SQLiteV1BacktestReadRepository(lambda: connection))
+    assert service.paper_exit_summary("s1") == (1, 125.5)
+    fills = service.list_paper_fills(
+        "s1", 2, "110001", "2026-12-15T09:00:00Z", "2026-12-15T11:00:00Z",
+    )
+    assert fills[0][0] == "BUY" and fills[0][4] == 100
+    assert service.paper_exit_summary_for_code(
+        "s1", 2, "110001", "2026-12-15T09:00:00Z", "2026-12-15T11:00:00Z",
+    ) == (125.5, 1)
+    signals = service.list_paper_signals(
+        "s1", 2, "110001", "2026-12-15T09:00:00Z", "2026-12-15T11:00:00Z",
+    )
+    assert len(signals) == 1 and signals[0][0] == "signal"
+    assert service.list_approved_strategy_ids() == ["s1"]
+    assert service.get_bond_profile("110001") == ("2020-01-01", "active")
+    assert service.get_bond_name("110001") == "测试转债"
+    assert service.get_paper_method_config("s1", 2)[0] == 100000
+
+
+def test_backtest_api_router_contains_no_inline_sql():
+    import ast
+    from pathlib import Path
+
+    path = Path(__file__).parents[1] / "backend" / "api" / "v1" / "routers" / "backtest.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    calls = [
+        node.func.attr for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    ]
+    assert not ({"execute", "executemany", "executescript"} & set(calls))
