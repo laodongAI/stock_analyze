@@ -31,6 +31,7 @@ from application.services.index_daily_history import IndexDailyHistoryService
 from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
+from application.services.sector_market_data import SectorMarketDataService
 from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
 from infrastructure.market_data.http_client import http_get_json
 from infrastructure.market_data.providers.eastmoney_stock_industry import EastMoneyStockIndustryProvider
@@ -429,22 +430,8 @@ def fetch_index_minute(code: str, period: str = "15", page_limit: int | None = N
 
 
 def fetch_sector_minute(industry: str, period: str = "1") -> pd.DataFrame:
-    """行业板块分钟线（东财，secid=90.BKxxxx）：1分钟走分时接口，本地沉淀。
-
-    与日线共用 match_sector 归一；板块 secid 的行情结构同个股。
-    """
-    sector = match_sector(industry)
-    if not sector:
-        return pd.DataFrame()
-    secid = f"90.{_board_map()[sector]}"
-
-    def _window(beg: str, end: str) -> pd.DataFrame:
-        if period == "1":
-            df = em_trends(secid)
-            return df if beg == "0" else df[df["datetime"] >= pd.to_datetime(beg)]
-        return em_kline(secid, str(period), fq="0", beg=beg, end=end)
-
-    return accumulate_minute("sector", sector, period, _window)
+    """兼容入口：委托板块行情 Application 服务获取分钟线并沉淀。"""
+    return _get_sector_market_data_service().fetch_minute(industry, period)
 
 
 _bond_profile_sync_service: BondProfileSyncService | None = None
@@ -499,6 +486,31 @@ def fetch_stock_industry(stock_code: str) -> str:
     return _get_stock_industry_sync_service().fetch_one(stock_code)
 
 
+_sector_market_data_service: SectorMarketDataService | None = None
+
+
+def _get_sector_market_data_service() -> SectorMarketDataService:
+    global _sector_market_data_service
+    if _sector_market_data_service is None:
+        _sector_market_data_service = SectorMarketDataService(
+            match_sector=lambda industry: _domain_match_sector(industry, _board_map()),
+            board_map=lambda: _board_map(),
+            load_daily=lambda asset, code: store.load_daily(asset, code),
+            last_trading_day=store.last_trading_day,
+            fetched_today=store.fetched_today,
+            merge_daily=store.merge_daily,
+            mark_fetched=store.mark_fetched,
+            em_get_json=em_get_json,
+            normalize_ohlc=normalize_ohlc,
+            accumulate_minute=accumulate_minute,
+            em_trends=em_trends,
+            em_kline=em_kline,
+            ut_trends=UT_TRENDS,
+            logger=log,
+        )
+    return _sector_market_data_service
+
+
 _board_map_provider: EastMoneyBoardMapProvider | None = None
 
 
@@ -533,31 +545,8 @@ def match_sector(industry: str) -> str | None:
 
 
 def fetch_sector_daily(industry: str) -> pd.DataFrame:
-    """东财行业板块历史日线（直连push2his），本地沉淀，每日最多抓一次、增量续抓。"""
-    sector = match_sector(industry)
-    if not sector:
-        return pd.DataFrame()
-    df = store.load_daily("sector", sector)
-    if len(df) and df["date"].max().date() >= store.last_trading_day():
-        return df
-    if len(df) and store.fetched_today(f"sector_{sector}"):
-        return df
-    start = (df["date"].max() + timedelta(days=1)).strftime("%Y%m%d") if len(df) else "20240101"
-    params = {"secid": f"90.{_board_map()[sector]}", "ut": UT_TRENDS,
-              "fields1": "f1,f2,f3,f4,f5,f6", "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
-              "klt": "101", "fqt": "0", "beg": start, "end": datetime.now().strftime("%Y%m%d")}
-    try:
-        j = em_get_json("/api/qt/stock/kline/get", params)
-        klines = (j.get("data") or {}).get("klines") or []
-        new = pd.DataFrame([item.split(",")[:6] for item in klines],
-                           columns=["日期", "开盘", "收盘", "最高", "最低", "成交量"])
-        store.merge_daily("sector", sector, normalize_ohlc(new, "date"))
-    except Exception as exc:
-        log.warning("板块 %s 日线增量抓取失败（beg=%s）：%s", sector, start, exc)
-        if df.empty:
-            raise
-    store.mark_fetched(f"sector_{sector}")
-    return store.load_daily("sector", sector)
+    """兼容入口：委托板块行情 Application 服务获取日线并沉淀。"""
+    return _get_sector_market_data_service().fetch_daily(industry)
 
 
 def _validate_minute_source_frame(
