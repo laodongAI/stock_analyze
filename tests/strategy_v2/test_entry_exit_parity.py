@@ -232,3 +232,36 @@ def test_buy_parity_rejects_parameters_not_bound_to_frozen_v1_definition():
     })
     assert result["status"] == "execution_error"
     assert "do not match" in result["errors"]["v1"]["message"]
+
+
+
+def test_second_tranche_remains_eligible_after_initial_entry_window():
+    preset = PRESETS[0]
+    contract = build_contract(preset, "buy")
+    v1_row = _v1_frame(
+        dt="2026-12-14T15:00:00+08:00", mod=900, idx_regime15="red", idx_available=1,
+        c15_age=0.0, c15_j=10.0, c15_j_prev=5.0,
+        c15_k=10.0, c15_k_prev=5.0,
+        c15_close=101.0, c15_open=99.0, c15_close_prev=100.0,
+        c15_vr=1.5, close=101.0, open=99.0, prev_close5=100.0, vr5=1.5,
+    )[0]
+    features = _v2_features(**v1_row)
+    features["mod"] = 900
+    features["__meta__"]["bar_timestamp"] = "2026-12-14T15:00:00+08:00"
+    features["__meta__"]["as_of"] = "2026-12-14T15:00:00+08:00"
+    result = run_buy_state_parity({
+        "snapshot_id": "market-snapshot-buy-stage-2-after-window",
+        "symbol": "123001",
+        "state": {"filled_stage": 1},
+        "v1": {
+            "strategy_definition": preset.to_definition(),
+            "parameters": preset.rules.to_dict(),
+            "decision_frame": [v1_row],
+        },
+        "v2": {"contract": contract, "features": features},
+    })
+    assert result["status"] == "parity"
+    assert result["outputs"]["v1"]["action"] == "BUY"
+    assert result["outputs"]["v2"]["action"] == "BUY"
+    assert result["outputs"]["v1"]["reason_code"] == "ENTRY_STAGE_2_CONFIRMED"
+    assert result["outputs"]["v2"]["reason_code"] == "ENTRY_STAGE_2_CONFIRMED"
