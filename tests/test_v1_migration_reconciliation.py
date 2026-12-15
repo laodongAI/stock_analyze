@@ -60,3 +60,45 @@ def test_reconciliation_requires_every_source_manifest_and_exact_digest():
         "expected_source_digest": "paper-digest",
         "manifest_source_digest": "stale-paper-digest",
     }]
+
+
+from backend.strategy_v2.application.v1_migration_runner import (
+    _reconcile_historical_links,
+)
+
+
+def test_historical_link_reconciliation_reports_unresolved_and_unbound_records():
+    history = {
+        "results": [
+            {
+                "source_table": "rs_trade",
+                "source_key": '{"trade_id":"t1"}',
+                "strategy_links": [
+                    {"role": "strategy_version", "strategy_id": "s1", "version": 2,
+                     "source_family": "strategy_set_store", "status": "linked"},
+                ],
+            },
+            {
+                "source_table": "rs_backtest",
+                "source_key": '{"run_id":"r2"}',
+                "strategy_links": [
+                    {"role": "payload:strategy", "strategy_id": "missing", "version": 9,
+                     "source_family": "unresolved", "status": "unresolved_source_version"},
+                ],
+            },
+            {
+                "source_table": "rs_review",
+                "source_key": '{"review_id":"v3"}',
+                "strategy_links": [
+                    {"role": "unbound_record", "status": "archived_unbound"},
+                ],
+            },
+        ],
+    }
+    result = _reconcile_historical_links(history)
+    assert result["linked_reference_count"] == 1
+    assert result["unresolved_reference_count"] == 1
+    assert result["unbound_record_count"] == 1
+    assert result["all_explicit_references_linked"] is False
+    assert result["unresolved_references"][0]["strategy_id"] == "missing"
+    assert result["by_source_table"]["rs_trade"]["linked"] == 1

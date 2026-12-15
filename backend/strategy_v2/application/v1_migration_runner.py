@@ -64,6 +64,46 @@ def _reconcile_strategy_sources(source: dict[str, Any], manifest) -> dict[str, A
         "statuses": statuses,
     }
 
+def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
+    """Expose every unresolved strategy-version binding instead of hiding it in archive counts."""
+    linked, unresolved, unbound = [], [], []
+    by_table: dict[str, dict[str, int]] = {}
+    for record in history.get("results", []):
+        table = str(record["source_table"])
+        counts = by_table.setdefault(table, {
+            "records": 0, "linked": 0, "unresolved": 0, "unbound": 0,
+        })
+        counts["records"] += 1
+        for link in record.get("strategy_links", []):
+            status = str(link.get("status") or "")
+            detail = {
+                "source_table": table,
+                "source_key": record["source_key"],
+                "role": link.get("role"),
+                "strategy_id": link.get("strategy_id"),
+                "version": link.get("version"),
+                "source_family": link.get("source_family"),
+                "status": status,
+            }
+            if status == "linked":
+                linked.append(detail)
+                counts["linked"] += 1
+            elif status == "unresolved_source_version":
+                unresolved.append(detail)
+                counts["unresolved"] += 1
+            elif status == "archived_unbound":
+                unbound.append(detail)
+                counts["unbound"] += 1
+    return {
+        "linked_reference_count": len(linked),
+        "unresolved_reference_count": len(unresolved),
+        "unbound_record_count": len(unbound),
+        "by_source_table": by_table,
+        "unresolved_references": unresolved,
+        "all_explicit_references_linked": not unresolved,
+    }
+
+
 def run_v1_migration_batch(
     database_path: str | None = None,
 ) -> dict[str, Any]:
@@ -118,6 +158,7 @@ def run_v1_migration_batch(
         else:
             history_manifest_count += 1
     history_missing = len(history_missing_records)
+    history_link_reconciliation = _reconcile_historical_links(history)
     excluded = sum(
         item["status"].startswith("excluded_") for item in manifest_statuses
     )
@@ -153,6 +194,7 @@ def run_v1_migration_batch(
             "missing_history_records": history_missing,
             "missing_history_record_details": history_missing_records,
             "history_source_digest_mismatches": history_digest_mismatches,
+            "historical_link_reconciliation": history_link_reconciliation,
             "all_sources_accounted": all_accounted,
             "manifest_records": manifest_statuses,
         },
