@@ -82,3 +82,21 @@ def manual_order_match(
     except Exception:
         log.exception("手动模拟委托撮合失败")
         return err("手动模拟委托撮合失败，详情见服务端日志",500)
+
+
+
+@bp.post("/api/strategy/fusion/manual/stop-events/{event_id}/ack")
+def manual_stop_event_ack(
+    event_id: str,
+    account_id: str = Query(..., min_length=1),
+    ledger_repository = Depends(get_manual_paper_ledger_repository),
+):
+    """Acknowledge a durable stop-trigger event after the consumer has processed it."""
+    try:
+        acknowledged = ledger_repository.acknowledge_manual_stop_event(
+            event_id, account_id=account_id,
+        )
+        return {"event_id": event_id, "acknowledged": bool(acknowledged)}
+    except Exception:
+        log.exception("手动模拟止损事件确认失败 event_id=%s", event_id)
+        return err("手动模拟止损事件确认失败，详情见服务端日志", 500)
