@@ -265,3 +265,30 @@ def test_second_tranche_remains_eligible_after_initial_entry_window():
     assert result["outputs"]["v2"]["action"] == "BUY"
     assert result["outputs"]["v1"]["reason_code"] == "ENTRY_STAGE_2_CONFIRMED"
     assert result["outputs"]["v2"]["reason_code"] == "ENTRY_STAGE_2_CONFIRMED"
+
+
+
+def test_first_tranche_reports_rule_failure_before_market_gate_and_time_window():
+    preset = PRESETS[0]
+    contract = build_contract(preset, "buy")
+    v1_row = _v1_frame(
+        dt="2026-12-14T15:00:00+08:00", mod=900,
+        idx_regime15="green", idx_available=1, j15l=90.0, k15l=90.0,
+    )[0]
+    features = _v2_features(**v1_row)
+    features["__meta__"]["bar_timestamp"] = "2026-12-14T15:00:00+08:00"
+    features["__meta__"]["as_of"] = "2026-12-14T15:00:00+08:00"
+    result = run_buy_state_parity({
+        "snapshot_id": "market-snapshot-buy-stage-1-priority",
+        "symbol": "123001",
+        "state": {"filled_stage": 0},
+        "v1": {
+            "strategy_definition": preset.to_definition(),
+            "parameters": preset.rules.to_dict(),
+            "decision_frame": [v1_row],
+        },
+        "v2": {"contract": contract, "features": features},
+    })
+    assert result["status"] == "parity"
+    assert result["outputs"]["v1"]["reason_code"] == "ENTRY_STAGE_1_NOT_CONFIRMED"
+    assert result["outputs"]["v2"]["reason_code"] == "ENTRY_STAGE_1_NOT_CONFIRMED"
