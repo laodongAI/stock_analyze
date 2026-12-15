@@ -27,8 +27,8 @@ _v1_connection_factory: ContextVar[Any | None] = ContextVar(
 )
 
 
-def _connect():
-    factory = _v1_connection_factory.get()
+def _connect(connection_factory=None):
+    factory = connection_factory or _v1_connection_factory.get()
     return factory() if factory is not None else store.connect()
 
 
@@ -180,8 +180,8 @@ CREATE TABLE IF NOT EXISTS fusion_manual_stop_fill (
 """
 
 
-def ensure_schema() -> None:
-    conn = _connect()
+def ensure_schema(connection_factory=None) -> None:
+    conn = _connect(connection_factory)
     try:
         # executescript commits any transaction already open on the connection.
         # Put BEGIN IMMEDIATE inside the script so the complete DDL + forward
