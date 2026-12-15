@@ -45,3 +45,125 @@ def test_fusion_version_inventory_uses_keyset_pages_and_has_no_fixed_row_cap(tmp
     assert len(set(keys)) == 1301
     assert records[-1]["strategy_id"] == "zz-invalid"
     assert records[-1]["parse_status"] == "invalid_json"
+
+
+def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_history_gaps(tmp_path):
+    from backend.strategy_v2.infrastructure.v1_migration_repository import (
+        audit_native_migration_database,
+    )
+
+    database = tmp_path / "native-audit.db"
+    with sqlite3.connect(database) as connection:
+        connection.executescript("""
+            CREATE TABLE strategy_assets(
+                asset_id TEXT PRIMARY KEY, strategy_type TEXT NOT NULL
+            );
+            CREATE TABLE strategy_versions(
+                asset_id TEXT NOT NULL, version INTEGER NOT NULL,
+                metadata_json TEXT NOT NULL, PRIMARY KEY(asset_id,version)
+            );
+            CREATE TABLE v1_migration_manifest(
+                source_family TEXT NOT NULL, source_id TEXT NOT NULL,
+                source_version INTEGER NOT NULL, source_digest TEXT NOT NULL,
+                target_json TEXT NOT NULL, status TEXT NOT NULL,
+                detail_json TEXT NOT NULL, created_at TEXT, updated_at TEXT,
+                PRIMARY KEY(source_family,source_id,source_version)
+            );
+            CREATE TABLE v1_history_records(
+                source_table TEXT NOT NULL, source_key TEXT NOT NULL,
+                source_digest TEXT NOT NULL, payload_json TEXT NOT NULL,
+                PRIMARY KEY(source_table,source_key)
+            );
+            CREATE TABLE v1_history_links(
+                source_table TEXT NOT NULL, source_key TEXT NOT NULL,
+                link_role TEXT NOT NULL, source_strategy_id TEXT,
+                source_version INTEGER, source_family TEXT, source_digest TEXT,
+                status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY(source_table,source_key,link_role)
+            );
+            CREATE TABLE v1_history_edges(
+                source_table TEXT NOT NULL, source_key TEXT NOT NULL,
+                target_table TEXT NOT NULL, target_key TEXT NOT NULL,
+                relation_type TEXT NOT NULL,
+                PRIMARY KEY(source_table,source_key,target_table,target_key,relation_type)
+            );
+        """)
+        connection.execute(
+            "INSERT INTO strategy_assets VALUES('asset-linked','buy')"
+        )
+        connection.executemany(
+            "INSERT INTO strategy_versions VALUES(?,?,?)",
+            [
+                ("asset-linked", 1, '{"migration_key":"family:source@v1:buy"}'),
+                ("asset-orphan", 1, '{"migration_key":"family:orphan@v1:buy"}'),
+            ],
+        )
+        connection.execute(
+            """INSERT INTO v1_migration_manifest VALUES(
+                'family','source',1,'digest',
+                '{"assets":{"buy":{"asset_id":"asset-linked","version":1}}}',
+                'imported_blocked','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+            )"""
+        )
+        connection.execute(
+            "INSERT INTO v1_history_records VALUES(?,?,?,?)",
+            ("rs_backtest", "run-1", "digest", '{"results_json":"{bad-json"}'),
+        )
+        connection.execute(
+            """INSERT INTO v1_history_links VALUES(
+                'rs_backtest','run-1','payload:results_json',
+                'missing-source',7,'strategy_set_store',NULL,
+                'unresolved_source_version','source version absent'
+            )"""
+        )
+
+    result = audit_native_migration_database(str(database))
+    assert result["native_migration_version_count"] == 2
+    assert result["orphan_native_migration_version_count"] == 1
+    assert result["orphan_native_migration_versions"][0]["asset_id"] == "asset-orphan"
+    assert result["history_link_count"] == 1
+    assert result["unresolved_history_link_count"] == 1
+    assert result["unresolved_history_links"][0]["strategy_id"] == "missing-source"
+    assert result["invalid_history_json_field_count"] == 1
+    assert result["invalid_history_json_fields"][0]["field"] == "results_json"
+
+
+def test_source_manifest_reconciliation_reports_per_family_status_counts():
+    from backend.strategy_v2.application.v1_migration_audit import (
+        _source_manifest_reconciliation,
+    )
+
+    families = {
+        "strategy_set_store": [
+            {"strategy_id": "saved", "version": 1, "source_digest": "a"},
+            {"strategy_id": "missing", "version": 2, "source_digest": "b"},
+        ],
+        "paper_strategy_presets": [
+            {"strategy_id": "alias", "version": 1, "source_digest": "c"},
+            {"strategy_id": "bad-digest", "version": 1, "source_digest": "d"},
+        ],
+    }
+    manifest = [
+        {"source_family": "strategy_set_store", "source_id": "saved",
+         "source_version": 1, "source_digest": "a", "status": "imported_blocked"},
+        {"source_family": "paper_strategy_presets", "source_id": "alias",
+         "source_version": 1, "source_digest": "c", "status": "deduplicated_alias"},
+        {"source_family": "paper_strategy_presets", "source_id": "bad-digest",
+         "source_version": 1, "source_digest": "old-digest", "status": "imported_blocked"},
+    ]
+
+    report = _source_manifest_reconciliation(families, manifest)
+    assert report["strategy_set_store"] == {
+        "source_total": 2, "imported_count": 1, "alias_count": 0,
+        "excluded_count": 0, "missing_count": 1, "digest_mismatch_count": 0,
+        "accounted_count": 1,
+        "records": [
+            {"source_id": "saved", "source_version": 1,
+             "expected_digest": "a", "status": "imported_blocked"},
+            {"source_id": "missing", "source_version": 2,
+             "expected_digest": "b", "status": "missing"},
+        ],
+    }
+    assert report["paper_strategy_presets"]["alias_count"] == 1
+    assert report["paper_strategy_presets"]["digest_mismatch_count"] == 1
+    assert report["paper_strategy_presets"]["missing_count"] == 0
