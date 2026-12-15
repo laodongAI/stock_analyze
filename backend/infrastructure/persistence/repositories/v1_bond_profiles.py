@@ -75,6 +75,19 @@ class SQLiteV1BondProfileRepository:
     
     
     
+    def get_current_bond_profile(self, code: str) -> dict | None:
+        with self._conn() as connection:
+            row = connection.execute(
+                "SELECT name,status,stock_code,listing_date FROM bond_profile WHERE code=?",
+                (str(code).zfill(6),),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "name": row[0], "status": row[1],
+            "stock_code": row[2], "listing_date": row[3],
+        }
+
     def get_bond_profile_history(self, code: str, limit: int = 100) -> list[dict]:
         """返回实际观测到的档案版本；不补造历史记录。"""
         code = str(code).strip()
