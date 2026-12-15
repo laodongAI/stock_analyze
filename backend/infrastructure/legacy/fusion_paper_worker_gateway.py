@@ -13,15 +13,16 @@ class LegacyFusionPaperWorkerGateway:
 
     def __init__(self) -> None:
         from stock_analysis import (
-            bonds, fusion_live, paper_methods, paper_strategy_runtime,
+            bonds, paper_methods, paper_strategy_runtime,
             paper_watchlist, paper_execution, store, strategy_fusion,
         )
         from stock_analysis import fusion_paper_engine
+        from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
         from stock_analysis.config import BOND_COST
         from stock_analysis.log import get_logger
 
         self.bonds = bonds
-        self.fusion_live = fusion_live
+        self.fusion_live = FusionPaperLedgerRepository()
         self.paper_methods = paper_methods
         self.paper_strategy_runtime = paper_strategy_runtime
         self.paper_watchlist = paper_watchlist
