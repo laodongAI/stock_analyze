@@ -810,3 +810,16 @@ __all__ = [
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
 ]
+
+
+
+def get_fusion_paper_entry_decision_service():
+    """Compose the Application-owned paper entry decision use case."""
+    from application.services.fusion_paper_entry_decision import FusionPaperEntryDecisionService
+    from stock_analysis import paper_methods, paper_strategy_runtime
+
+    return FusionPaperEntryDecisionService(
+        evaluate_strategy=paper_strategy_runtime.evaluate_paper_strategy,
+        target_position_ratio=paper_strategy_runtime.target_position_ratio,
+        evaluate_entry_capacity=paper_methods.evaluate_entry_capacity,
+    )
