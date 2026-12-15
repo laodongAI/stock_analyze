@@ -622,3 +622,18 @@ def test_v1_backtest_history_repository_and_application_service_roundtrip():
     corrupted = service.get(rows[0]["id"])
     assert corrupted["report"] == {}
     assert corrupted["report_integrity"] == "invalid_json"
+
+
+
+def test_bond_universe_query_service_delegates_to_repository():
+    import pandas as pd
+
+    from application.services.bond_universe_query import BondUniverseQueryService
+
+    expected = pd.DataFrame({"code": ["110001"], "name": ["测试转债"]})
+
+    class Repository:
+        def load_universe(self):
+            return expected
+
+    assert BondUniverseQueryService(Repository()).load().equals(expected)
