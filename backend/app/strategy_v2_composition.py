@@ -106,6 +106,15 @@ def backtest_timeline_query_service() -> Any:
 
 
 
+
+def strategy_suite_service() -> Any:
+    from backend.strategy_v2.application.suite_service import StrategySuiteService
+    return StrategySuiteService(
+        repository=suite_repository(),
+        risk_review=risk_review_service(),
+    )
+
+
 def native_backtest_review_service() -> Any:
     """Compose evidence-verified native review generation from Application use cases."""
     from backend.strategy_v2.application.native_backtest_review import NativeBacktestReviewService
@@ -181,7 +190,7 @@ __all__ = [
     "backtest_run_repository", "paper_account_repository", "review_report_repository",
     "review_parity_repository", "monitor_pool_repository",
     "external_broker_evidence_repository", "v1_eastmoney_deal_reader",
-    "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "risk_review_service",
+    "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "strategy_suite_service", "risk_review_service",
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
     "review_parity_service",
