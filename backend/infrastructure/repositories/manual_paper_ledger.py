@@ -67,7 +67,7 @@ class ManualPaperLedgerRepository:
         if account_id:
             sql += " WHERE account_id=?"
             args.append(account_id)
-        conn = store.connect()
+        conn = _connect()
         rows = conn.execute(sql + " ORDER BY created_at DESC LIMIT ?", args + [limit]).fetchall()
         fields = (
             "order_id", "account_id", "code", "side", "order_type", "limit_price",
@@ -162,7 +162,7 @@ class ManualPaperLedgerRepository:
             if stop_price is not None else None
         )
         risk = None
-        conn = store.connect()
+        conn = _connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
             account = conn.execute(
@@ -245,7 +245,7 @@ class ManualPaperLedgerRepository:
     @staticmethod
     def cancel_order(order_id: str) -> dict:
         ManualPaperLedgerRepository.ensure_schema()
-        conn = store.connect()
+        conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -284,7 +284,7 @@ class ManualPaperLedgerRepository:
     def expire_order(order_id: str) -> dict:
         """Atomically expire a pending manual order and release its reservations."""
         ManualPaperLedgerRepository.ensure_schema()
-        conn = store.connect()
+        conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -341,7 +341,7 @@ class ManualPaperLedgerRepository:
             args.append(account_id)
         sql += " ORDER BY f.bar_at DESC LIMIT ?"
         args.append(limit)
-        conn = store.connect()
+        conn = _connect()
         rows = conn.execute(sql, args).fetchall()
         fields = (
             "fill_id", "order_id", "account_id", "code", "side", "bar_at",
@@ -376,21 +376,21 @@ class ManualPaperLedgerRepository:
             sql += " AND account_id=?"
             args.append(account_id)
         sql += " ORDER BY signal_at"
-        rows = store.connect().execute(sql, args).fetchall()
+        rows = _connect().execute(sql, args).fetchall()
         fields = ("order_id","account_id","code","side","limit_price","requested_quantity",
                   "filled_quantity","reserved_cash","reserved_quantity","signal_at","expires_at","stop_price")
         return [dict(zip(fields, row)) for row in rows]
 
     @staticmethod
     def get_order_fill_cursor(order_id: str) -> str | None:
-        row = store.connect().execute(
+        row = _connect().execute(
             "SELECT MAX(bar_at) FROM fusion_manual_fill WHERE order_id=?", (order_id,)
         ).fetchone()
         return row[0] if row else None
 
     @staticmethod
     def get_manual_stop_snapshot(stop_id: str) -> dict | None:
-        row = store.connect().execute(
+        row = _connect().execute(
             """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
                       filled_quantity,status,last_checked_at,triggered_at
                FROM fusion_manual_stop WHERE stop_id=?""", (stop_id,)
@@ -404,7 +404,7 @@ class ManualPaperLedgerRepository:
     @staticmethod
     def list_active_manual_stops() -> list[dict]:
         ManualPaperLedgerRepository.ensure_schema()
-        rows = store.connect().execute(
+        rows = _connect().execute(
             """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
                       filled_quantity,status,last_checked_at
                FROM fusion_manual_stop WHERE status IN ('active','triggered') ORDER BY created_at"""
@@ -416,7 +416,7 @@ class ManualPaperLedgerRepository:
     @staticmethod
     def advance_manual_stop_cursor(stop_id: str, bar_at: str) -> bool:
         """Advance a stop cursor monotonically under a write lock."""
-        conn = store.connect()
+        conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -442,7 +442,7 @@ class ManualPaperLedgerRepository:
     @staticmethod
     def trigger_manual_stop(stop_id: str, bar_at: str) -> dict:
         """Atomically trigger protection, cancel conflicting sells and remaining parent buy."""
-        conn = store.connect()
+        conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -519,7 +519,7 @@ class ManualPaperLedgerRepository:
     def apply_manual_order_fill(*, order_id: str, bar_at: str, price: float,
                                 quantity: int, fee: float, slippage: float) -> dict:
         """Persist one precomputed fill atomically; all mutable state is re-read under lock."""
-        conn = store.connect()
+        conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
         fill_id = uuid.uuid4().hex
         try:
@@ -663,7 +663,7 @@ class ManualPaperLedgerRepository:
                                commission: float, min_commission: float,
                                stamp_tax_sell: float) -> dict:
         """Re-read stop and position under one write lock and atomically fill/update cursor."""
-        conn = store.connect()
+        conn = _connect()
         now = datetime.now(timezone.utc).isoformat()
         fill_id = uuid.uuid4().hex
         try:
