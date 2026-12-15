@@ -73,6 +73,15 @@ class FusionPaperEntryDecisionService:
                 "risk": None,
             }
 
+        if not behavior.get("runtime", {}).get("signal_bar_at"):
+            return {
+                "actionable": False,
+                "missing_signal_bar": True,
+                "behavior": behavior,
+                "target_quantity": current_quantity,
+                "risk": None,
+            }
+
         target_ratio = float(self._target_position_ratio(behavior, current_ratio))
         # 首次只允许20%试探仓；后续由统一阶段映射提升至50%/100%。
         if current_quantity == 0:
