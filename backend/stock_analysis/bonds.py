@@ -493,18 +493,18 @@ def _get_sector_market_data_service() -> SectorMarketDataService:
     global _sector_market_data_service
     if _sector_market_data_service is None:
         _sector_market_data_service = SectorMarketDataService(
-            match_sector=lambda industry: _domain_match_sector(industry, _board_map()),
+            match_sector=lambda industry: match_sector(industry),
             board_map=lambda: _board_map(),
             load_daily=lambda asset, code: store.load_daily(asset, code),
-            last_trading_day=store.last_trading_day,
-            fetched_today=store.fetched_today,
-            merge_daily=store.merge_daily,
-            mark_fetched=store.mark_fetched,
-            em_get_json=em_get_json,
-            normalize_ohlc=normalize_ohlc,
-            accumulate_minute=accumulate_minute,
-            em_trends=em_trends,
-            em_kline=em_kline,
+            last_trading_day=lambda: store.last_trading_day(),
+            fetched_today=lambda key: store.fetched_today(key),
+            merge_daily=lambda *args: store.merge_daily(*args),
+            mark_fetched=lambda key: store.mark_fetched(key),
+            em_get_json=lambda *args, **kwargs: em_get_json(*args, **kwargs),
+            normalize_ohlc=lambda *args, **kwargs: normalize_ohlc(*args, **kwargs),
+            accumulate_minute=lambda *args, **kwargs: accumulate_minute(*args, **kwargs),
+            em_trends=lambda *args, **kwargs: em_trends(*args, **kwargs),
+            em_kline=lambda *args, **kwargs: em_kline(*args, **kwargs),
             ut_trends=UT_TRENDS,
             logger=log,
         )
