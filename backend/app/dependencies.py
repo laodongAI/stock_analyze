@@ -60,6 +60,47 @@ def create_industry_mapping_repository(cache_dir: str):
     return JsonIndustryMappingRepository(cache_dir)
 
 
+
+def create_bond_profile_sync_service(*, repository: Any, logger: Any):
+    """Compose the V1 bond-profile sync use case with its EastMoney adapter."""
+    from application.services.bond_profile_sync import BondProfileSyncService
+    from infrastructure.market_data.providers.eastmoney_bond_profiles import EastMoneyBondProfileProvider
+
+    return BondProfileSyncService(
+        repository=repository,
+        provider=EastMoneyBondProfileProvider(),
+        logger=logger,
+    )
+
+
+def create_stock_industry_sync_service(
+    *,
+    scope_provider: Callable,
+    retry_call: Callable,
+    http_get_json: Callable,
+    cache_dir: str,
+    profile_repository: Any,
+    logger: Any,
+):
+    """Compose stock-industry synchronization with Infrastructure adapters."""
+    from application.services.stock_industry_sync import StockIndustrySyncService
+    from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
+    from infrastructure.market_data.providers.eastmoney_stock_industry import EastMoneyStockIndustryProvider
+
+    provider = EastMoneyStockIndustryProvider(
+        lambda url, **kwargs: retry_call(
+            lambda: http_get_json(url, **kwargs)
+        )
+    )
+    return StockIndustrySyncService(
+        scope_provider=scope_provider,
+        industry_provider=provider,
+        mapping_repository=JsonIndustryMappingRepository(cache_dir),
+        profile_repository=profile_repository,
+        logger=logger,
+    )
+
+
 def create_market_data_services(
     *,
     store: Any,
@@ -227,4 +268,5 @@ def create_market_data_services(
 __all__ = [
     "create_v1_store_services", "create_market_data_services",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
+    "create_bond_profile_sync_service", "create_stock_industry_sync_service",
 ]
