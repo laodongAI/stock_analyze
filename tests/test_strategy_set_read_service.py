@@ -19,7 +19,12 @@ class _Repository:
             if name == "trade_metrics":
                 return {"trades": 1, "pnl": 10}
             if name == "list_versions":
-                return [{"strategy_id": "s1", "version": 1}]
+                return [{
+                    "strategy_id": "s1", "version": 1, "name": "demo",
+                    "description": "fixture", "definition": {"regularities": "test"},
+                    "origin": "native", "created_at": "2026-01-01",
+                    "parent_version": None, "reason": "test", "change_summary": "test",
+                }]
             if name == "list_run_configs":
                 return []
             if name == "get_review":
