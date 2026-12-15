@@ -17,6 +17,18 @@ class LegacyStrategySetReadRepository:
             ).fetchall()
         return [str(row[0]) for row in rows]
 
+    def latest_backtest(self, strategy_id: str, version: int | None = None):
+        return self._store.latest_backtest(strategy_id, version)
+
+    def latest_review(self, strategy_id: str, version: int | None = None):
+        return self._store.latest_review(strategy_id, version)
+
+    def list_events(self, source: str, strategy_id: str, version: int,
+                    *, day: str, event_type: str, limit: int):
+        return self._store.list_events(
+            source, strategy_id, version, day=day, event_type=event_type, limit=limit,
+        )
+
     def get_backtest(self, run_id: str):
         return self._store.get_backtest(run_id)
 
@@ -36,10 +48,11 @@ class LegacyStrategySetReadRepository:
         self._store.ensure_schema()
 
     def list_trades(self, *, source: str, strategy_id: str | None,
-                    version: int | None, day: str | None, limit: int):
+                    version: int | None, day: str | None, limit: int,
+                    code: str | None = None):
         return self._store.list_trades(
             source=source, strategy_id=strategy_id, version=version,
-            day=day, limit=limit,
+            day=day, code=code, limit=limit,
         )
 
     def trade_metrics(self, source: str, strategy_id: str, version: int):
