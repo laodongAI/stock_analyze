@@ -527,14 +527,14 @@ class ManualPaperLedgerRepository:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """SELECT account_id,code,side,requested_quantity,filled_quantity,
-                          reserved_cash,reserved_quantity,status
+                          reserved_cash,reserved_quantity,status,stop_price
                    FROM fusion_manual_order WHERE order_id=?""", (order_id,)
             ).fetchone()
             if not row or row[7] not in ("pending","partial"):
                 conn.rollback()
                 return {"filled": False, "reason": "order_not_pending"}
             fields = ("account_id","code","side","requested_quantity","filled_quantity",
-                      "reserved_cash","reserved_quantity","status")
+                      "reserved_cash","reserved_quantity","status","stop_price")
             order = dict(zip(fields, row))
             duplicate = conn.execute(
                 "SELECT 1 FROM fusion_manual_fill WHERE order_id=? AND bar_at=?",
