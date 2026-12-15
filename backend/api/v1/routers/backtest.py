@@ -14,6 +14,7 @@ from api.v1.helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
 from api.responses import err
 from app.dependencies import (
     get_v1_backtest_history_service, get_v1_backtest_read_service,
+    get_shared_strategy_regression_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab, store
 from stock_analysis import strategy_fusion
@@ -2460,134 +2461,12 @@ def backtest_run_detail(run_id: int):
 @bp.post("/api/strategy/fusion/regression/run")
 def run_shared_strategy_regression(body: dict = Body(...)):
     """用与实时模拟相同的策略运行时执行历史逐Bar回归。"""
+    code = str(body.get("code", "")).strip()
+    error = code_error(code)
+    if error:
+        return err(error)
     try:
-        code = str(body.get("code", "")).strip()
-        error = code_error(code)
-        if error:
-            return err(error)
-        strategy_id = str(body.get("strategy_id", "")).strip()
-        version = int(body.get("strategy_version", 0))
-        if not strategy_id or version < 1:
-            return err("必须指定有效的策略ID和版本")
-        definition = store.get_fusion_strategy(strategy_id, version)
-        if not definition:
-            return err("策略版本不存在")
-        bond_1m = fetch_bond_kline(code, "1")
-        if bond_1m is None or bond_1m.empty:
-            return err("该转债没有可用的1分钟历史行情")
-        start = body.get("start")
-        end = body.get("end")
-        start_at = pd.Timestamp(start) if start else None
-        end_at = pd.Timestamp(end) if end else None
-        if end_at is not None and len(str(end).strip()) == 10:
-            end_at = end_at + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
-        if start_at is not None and end_at is not None and start_at > end_at:
-            return err("回归开始时间不能晚于结束时间")
-        if start_at is not None:
-            bond_1m = bond_1m[pd.to_datetime(bond_1m["datetime"]) >= start_at]
-        if end_at is not None:
-            bond_1m = bond_1m[pd.to_datetime(bond_1m["datetime"]) <= end_at]
-        if len(bond_1m) < 60:
-            return err(f"回归区间内1分钟行情不足60根：{len(bond_1m)}")
-        stock_1m = None
-        try:
-            mapping = bond_stock_mapping(code)
-            stock_code = mapping.get("stock_code")
-            if stock_code:
-                stock_1m = fetch_stock_kline(stock_code, "1")
-        except Exception:
-            stock_1m = None
-        try:
-            market_5m = fetch_index_kline("399006", "5")
-            market_15m = fetch_index_kline("399006", "15")
-        except Exception:
-            market_5m = None
-            market_15m = None
-        try:
-            previous_day = fetch_bond_kline(code, "15")
-        except Exception:
-            previous_day = None
-        daily_bars = fetch_bond_daily(code)
-        profile = get_v1_backtest_read_service().get_bond_profile(code)
-        listing_date, bond_status = (profile[0], profile[1]) if profile else (None, None)
-        if not definition.get("config"):
-            return err("策略配置为空，无法执行统一回归")
-        execution = definition.get("execution") or {}
-        risk = definition.get("risk") or {}
-        strategy_max_quantity = int(execution.get("paper_quantity") or 0)
-        if strategy_max_quantity < 50:
-            return err("该策略未配置有效的分批模拟仓位上限paper_quantity（至少50张）")
-        # 历史回归默认复用实时模拟操盘手法的资金、仓位和风险预算。
-        from stock_analysis import paper_methods
-        paper_methods.ensure_schema()
-        method_config = get_v1_backtest_read_service().get_paper_method_config(
-            strategy_id, version,
-        )
-        configured_quantity = int(method_config[1]) if method_config else strategy_max_quantity
-        max_position_quantity = int(body.get("max_position_quantity", configured_quantity))
-        if max_position_quantity < 50 or max_position_quantity > strategy_max_quantity:
-            return err("回归最大持仓张数必须至少50张且不能超过策略版本paper_quantity")
-        initial_cash = float(body.get(
-            "initial_cash", method_config[0] if method_config else 100_000))
-        if not 1_000 <= initial_cash <= 100_000_000:
-            return err("回归初始资金需在1000至1亿元之间")
-        stop_loss_pct = execution.get("stop_loss_pct", risk.get("stop_loss_pct"))
-        if stop_loss_pct is None:
-            return err("该策略未配置止损比例，无法按实盘相同的单笔风险预算进行历史回归")
-        max_single_position_ratio = float(body.get(
-            "max_single_position_ratio", method_config[2] if method_config else 0.5))
-        max_total_exposure = float(body.get(
-            "max_total_exposure", method_config[3] if method_config else 0.5))
-        max_daily_loss_ratio = float(body.get(
-            "max_daily_loss_ratio", method_config[4] if method_config else 0.03))
-        max_trade_risk_ratio = float(body.get(
-            "max_trade_risk_ratio", method_config[5] if method_config else 0.02))
-        result = run_intraday_regression(
-            bond_1m, stock_1m=stock_1m, market_5m=market_5m,
-            market_15m=market_15m,
-            previous_day=previous_day, daily_bars=daily_bars,
-            listing_date=listing_date, bond_status=bond_status,
-            strategy_config=definition.get("config") or {},
-            max_position_quantity=max_position_quantity, initial_cash=initial_cash,
-            commission=float(body.get("commission", BOND_COST.commission)),
-            min_commission=float(body.get("min_commission", BOND_COST.min_commission)),
-            slippage=float(body.get("slippage", BOND_COST.slippage)),
-            lot_size=10, max_participation=float(body.get("max_participation", 0.05)),
-            stop_loss_pct=float(stop_loss_pct),
-            max_single_position_ratio=max_single_position_ratio,
-            max_total_exposure=max_total_exposure,
-            max_daily_loss_ratio=max_daily_loss_ratio,
-            max_trade_risk_ratio=max_trade_risk_ratio,
-            step_minutes=int(body.get("step_minutes", 5)),
-        )
-        result["strategy"] = {
-            "strategy_id": strategy_id, "strategy_version": version,
-            "name": definition.get("name"),
-            "rule_version": "intraday_v1",
-            "paper_account_id": f"{strategy_id}@{version}",
-        }
-        risk_override_keys = {
-            "initial_cash", "max_position_quantity", "max_single_position_ratio",
-            "max_total_exposure", "max_daily_loss_ratio", "max_trade_risk_ratio",
-        }
-        result["execution_model"]["configuration_source"] = (
-            "saved_live_method_with_request_overrides"
-            if method_config and any(key in body for key in risk_override_keys)
-            else "saved_live_method"
-            if method_config else "strategy_defaults"
-        )
-        result["execution_model"]["account_initial_cash"] = initial_cash
-        result["execution_model"]["max_position_quantity"] = max_position_quantity
-        metrics = result["metrics"]
-        _record_backtest_run(
-            "shared_intraday", code, "1m",
-            {**metrics, "trades": metrics.get("closed_trades", 0)},
-            strategy=f"{strategy_id}@{version}",
-            detail={"data_range": result["data_range"], "bars": result["bars"],
-                    "strategy_id": strategy_id, "strategy_version": version,
-                    "execution_model": result["execution_model"]},
-        )
-        return result
+        return get_shared_strategy_regression_service().run(code, body)
     except (TypeError, ValueError) as exc:
         return err(str(exc))
     except Exception as exc:
