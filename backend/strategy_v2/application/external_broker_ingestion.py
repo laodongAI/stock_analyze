@@ -3,6 +3,10 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from backend.strategy_v2.application.errors import (
+    BacktestRunError, AccountError, ExternalBrokerEvidenceError,
+)
+
 
 class ExternalBrokerIngestionError(ValueError):
     def __init__(self, message: str, status_code: int = 422):
@@ -76,6 +80,10 @@ class ExternalBrokerEvidenceIngestionService:
             })
         except ExternalBrokerIngestionError:
             raise
+        except (BacktestRunError, AccountError) as exc:
+            raise ExternalBrokerIngestionError(str(exc), 404) from exc
+        except ExternalBrokerEvidenceError as exc:
+            raise ExternalBrokerIngestionError(str(exc), 409) from exc
         except Exception as exc:
             raise ExternalBrokerIngestionError(str(exc), 409) from exc
 
