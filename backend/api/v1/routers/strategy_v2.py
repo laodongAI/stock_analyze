@@ -14,7 +14,7 @@ from app.strategy_v2_composition import (
     v1_backtest_preflight, backtest_run_service, backtest_submission_service, risk_review_service,
     native_review_calculation_service, native_review_context_builder,
     review_parity_service, strategy_catalog_service, strategy_catalog_read_service,
-    backtest_timeline_query_service, native_backtest_review_service,
+    backtest_timeline_query_service, native_backtest_review_service, strategy_suite_service,
 )
 from backend.strategy_v2.application.catalog_service import StrategyExpressionValidationError
 from backend.strategy_v2.application.backtest_submission import BacktestSubmissionError
@@ -336,31 +336,21 @@ def get_strategy_dependencies(asset_id: str, version: int) -> dict[str, Any]:
 
 @bp.get("/suites")
 def list_strategy_suites(limit: Annotated[int, Query(ge=1, le=500)] = 100) -> dict[str, Any]:
-    return {"ok": True, "suites": _suite_repository().list_suites(limit)}
+    return {"ok": True, "suites": strategy_suite_service().list_suites(limit)}
 
 
 @bp.post("/suites", status_code=201)
 def create_strategy_suite(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    bindings = payload.get("bindings")
-    if not isinstance(bindings, Mapping):
-        raise HTTPException(422, "bindings 必须是包含四类精确版本的对象")
-    name = payload.get("name")
-    if not isinstance(name, str) or not name.strip():
-        raise HTTPException(422, "套装名称不能为空")
     try:
-        suite = _suite_repository().create_suite(name, bindings)
-        return {"ok": True, "suite": suite}
+        return {"ok": True, "suite": strategy_suite_service().create_suite(payload)}
     except (ValueError, StrategyNotFoundError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
 @bp.post("/suites/{suite_id}/versions", status_code=201)
 def create_strategy_suite_version(suite_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    bindings = payload.get("bindings")
-    if not isinstance(bindings, Mapping):
-        raise HTTPException(422, "bindings 必须是对象")
     try:
-        return {"ok": True, "suite": _suite_repository().create_version(suite_id, bindings)}
+        return {"ok": True, "suite": strategy_suite_service().create_version(suite_id, payload)}
     except StrategyConflictError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, SuiteRepositoryError, StrategyNotFoundError) as exc:
@@ -370,7 +360,7 @@ def create_strategy_suite_version(suite_id: str, payload: dict[str, Any] = Body(
 @bp.get("/suites/{suite_id}/versions/{version}")
 def get_strategy_suite_version(suite_id: str, version: int) -> dict[str, Any]:
     try:
-        return {"ok": True, "suite": _suite_repository().get_version(suite_id, version)}
+        return {"ok": True, "suite": strategy_suite_service().get_version(suite_id, version)}
     except SuiteRepositoryError as exc:
         raise HTTPException(404, str(exc)) from exc
 
@@ -378,11 +368,8 @@ def get_strategy_suite_version(suite_id: str, version: int) -> dict[str, Any]:
 @bp.post("/suites/{suite_id}/versions/{version}/risk-review")
 def review_strategy_suite(suite_id: str, version: int,
                           payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    report_repository = backtest_report_repository()
-    service = risk_review_service()
     try:
-        report = service.review(suite_id, version,
-                                backtest_report_id=payload.get("backtest_report_id"))
+        report = strategy_suite_service().risk_review(suite_id, version, payload)
         return {"ok": True, "report": report}
     except SuiteRepositoryError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -391,14 +378,11 @@ def review_strategy_suite(suite_id: str, version: int,
 @bp.post("/suites/{suite_id}/versions/{version}/approve")
 def approve_strategy_suite(suite_id: str, version: int,
                            payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    report_id, actor = payload.get("report_id"), payload.get("actor")
-    if not isinstance(report_id, str) or not report_id.strip():
-        raise HTTPException(422, "report_id 必填")
-    if not isinstance(actor, str) or not actor.strip():
-        raise HTTPException(422, "actor 必须是实际审批人标识")
     try:
-        approval = _suite_repository().approve(suite_id, version, report_id, actor)
+        approval = strategy_suite_service().approve(suite_id, version, payload)
         return {"ok": True, "approval": approval}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except SuiteApprovalError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -407,8 +391,7 @@ def approve_strategy_suite(suite_id: str, version: int,
 def create_strategy_suite_snapshot(suite_id: str, version: int,
                                    payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     try:
-        snapshot = _suite_repository().create_snapshot(
-            suite_id, version, str(payload.get("approval_id", "")))
+        snapshot = strategy_suite_service().create_snapshot(suite_id, version, payload)
         return {"ok": True, "snapshot": snapshot}
     except SuiteApprovalError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -417,14 +400,14 @@ def create_strategy_suite_snapshot(suite_id: str, version: int,
 @bp.get("/suite-snapshots/{snapshot_id}")
 def get_strategy_suite_snapshot(snapshot_id: str) -> dict[str, Any]:
     try:
-        return {"ok": True, "snapshot": _suite_repository().get_snapshot(snapshot_id)}
+        return {"ok": True, "snapshot": strategy_suite_service().get_snapshot(snapshot_id)}
     except SuiteRepositoryError as exc:
         raise HTTPException(404, str(exc)) from exc
 
 
 @bp.get("/suites/{suite_id}/events")
 def list_strategy_suite_events(suite_id: str) -> dict[str, Any]:
-    return {"ok": True, "events": _suite_repository().list_events(suite_id)}
+    return {"ok": True, "events": strategy_suite_service().list_events(suite_id)}
 
 
 def _backtest_runs() -> Any:
