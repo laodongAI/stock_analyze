@@ -101,6 +101,56 @@ def test_buy_parity_matches_real_v1_and_v2_first_tranche_trigger():
     assert result["outputs"]["v1"]["tranche_ratio"] == result["outputs"]["v2"]["tranche_ratio"]
 
 
+def test_buy_parity_matches_second_tranche_confirmation():
+    preset = PRESETS[0]
+    contract = build_contract(preset, "buy")
+    v1_row = _v1_frame(
+        mod=600, idx_regime15="red", idx_available=1,
+        c15_age=0.0, c15_j=10.0, c15_j_prev=5.0,
+        c15_k=10.0, c15_k_prev=5.0,
+        c15_close=101.0, c15_open=99.0, c15_close_prev=100.0,
+        c15_vr=1.5, close=101.0, open=99.0, prev_close5=100.0, vr5=1.5,
+    )[0]
+    result = run_buy_state_parity({
+        "snapshot_id": "market-snapshot-buy-stage-2",
+        "symbol": "123001",
+        "state": {"filled_stage": 1},
+        "v1": {
+            "strategy_definition": preset.to_definition(),
+            "parameters": preset.rules.to_dict(),
+            "decision_frame": [v1_row],
+        },
+        "v2": {"contract": contract, "features": _v2_features(**v1_row)},
+    })
+    assert result["status"] == "parity"
+    assert result["outputs"]["v1"]["reason_code"] == "ENTRY_STAGE_2_CONFIRMED"
+    assert result["outputs"]["v2"]["reason_code"] == "ENTRY_STAGE_2_CONFIRMED"
+
+
+def test_buy_parity_matches_final_tranche_stock_strength_and_ma_gate():
+    preset = PRESETS[0]
+    contract = build_contract(preset, "buy")
+    v1_row = _v1_frame(
+        mod=600, idx_regime15="red", idx_available=1,
+        stk_day_ret=0.02, stk_ret3=0.01, stk_hist15=0.0,
+        c15_close=101.0, c15_ma20=100.0,
+    )[0]
+    result = run_buy_state_parity({
+        "snapshot_id": "market-snapshot-buy-stage-3",
+        "symbol": "123001",
+        "state": {"filled_stage": 2},
+        "v1": {
+            "strategy_definition": preset.to_definition(),
+            "parameters": preset.rules.to_dict(),
+            "decision_frame": [v1_row],
+        },
+        "v2": {"contract": contract, "features": _v2_features(**v1_row)},
+    })
+    assert result["status"] == "parity"
+    assert result["outputs"]["v1"]["reason_code"] == "ENTRY_STAGE_3_CONFIRMED"
+    assert result["outputs"]["v2"]["reason_code"] == "ENTRY_STAGE_3_CONFIRMED"
+
+
 def test_sell_parity_calls_v1_session_exit_and_native_v2_hard_stop():
     preset = PRESETS[0]
     contract = build_contract(preset, "sell")
