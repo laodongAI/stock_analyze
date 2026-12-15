@@ -530,8 +530,10 @@ class ReviewParityService:
         report["execution"]["v2_strategy_bindings"] = json.loads(next(iter(canonical_bindings)))
         report["execution"]["comparison_scope"] = (
             "V1 and V2 review calculators consume the same V1 replay trade/event "
-            "inputs and the same persisted market feature frames; this is metric "
-            "migration parity, not V2 strategy execution equivalence."
+            "inputs and persisted market feature frames. trade_execution_parity "
+            "separately compares V1 completed positions with V2 FIFO closed lots. "
+            "This does not prove full order lifecycle parity; open-position parity "
+            "remains not_proven whenever either replay ends with open positions."
         )
         return repository.save_report(
             report, run_id=str(run_id), snapshot_id=str(snapshot_id),
