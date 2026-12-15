@@ -22,6 +22,48 @@ from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrateg
 from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
 
 
+
+def _reconcile_strategy_sources(source: dict[str, Any], manifest) -> dict[str, Any]:
+    """Require both a manifest row and an exact source digest for every V1 definition."""
+    families = (
+        ("fusion_strategy_version", "records"),
+        ("paper_strategy_presets", "records"),
+        ("strategy_lab", "records"),
+        ("strategy_set_store", "records"),
+        ("strategy_set_presets", "builtin_presets"),
+    )
+    expected = [
+        (family, str(item["strategy_id"]), int(item["version"]), str(item["source_digest"]))
+        for family, field in families
+        for item in source[field]
+    ]
+    statuses, missing, mismatches = [], [], []
+    for family, source_id, version, digest in expected:
+        entry = manifest.get(family, source_id, version)
+        identity = {
+            "source_family": family,
+            "source_id": source_id,
+            "source_version": version,
+        }
+        if entry is None:
+            missing.append(identity)
+            continue
+        if str(entry.get("source_digest") or "") != digest:
+            mismatches.append({
+                **identity,
+                "expected_source_digest": digest,
+                "manifest_source_digest": entry.get("source_digest"),
+            })
+            continue
+        statuses.append({
+            **identity, "status": entry["status"], "source_digest": digest,
+        })
+    return {
+        "expected": len(expected), "manifested": len(statuses),
+        "missing": missing, "digest_mismatches": mismatches,
+        "statuses": statuses,
+    }
+
 def run_v1_migration_batch(
     database_path: str | None = None,
 ) -> dict[str, Any]:
@@ -46,49 +88,45 @@ def run_v1_migration_batch(
     history = import_v1_historical_records(strategies.database_path, manifest=manifest)
     after = audit_v1_strategy_inventory(target_database_path=strategies.database_path)
 
-    expected: list[tuple[str, str, int]] = []
-    for item in source["fusion_strategy_version"]["records"]:
-        expected.append(("fusion_strategy_version", item["strategy_id"], int(item["version"])))
-    for item in source["paper_strategy_presets"]["records"]:
-        expected.append(("paper_strategy_presets", item["strategy_id"], int(item["version"])))
-    for item in source["strategy_lab"]["records"]:
-        expected.append(("strategy_lab", item["strategy_id"], int(item["version"])))
-    for item in source["strategy_set_store"]["records"]:
-        expected.append(("strategy_set_store", item["strategy_id"], int(item["version"])))
-    for item in source["strategy_set_store"]["builtin_presets"]:
-        expected.append(("strategy_set_presets", item["strategy_id"], int(item["version"])))
-
-    manifest_statuses = []
-    missing = []
-    for family, source_id, version in expected:
-        entry = manifest.get(family, source_id, version)
-        if entry is None:
-            missing.append({"source_family": family, "source_id": source_id, "source_version": version})
-        else:
-            manifest_statuses.append({
-                "source_family": family, "source_id": source_id, "source_version": version,
-                "status": entry["status"], "source_digest": entry["source_digest"],
-            })
+    strategy_reconciliation = _reconcile_strategy_sources(source, manifest)
+    manifest_statuses = strategy_reconciliation["statuses"]
+    missing = strategy_reconciliation["missing"]
+    digest_mismatches = strategy_reconciliation["digest_mismatches"]
 
     history_expected = sum(history["table_counts"].values())
-    history_manifest_count = sum(
-        1 for item in history["results"]
-        if manifest.get(
-            f"history:{item['source_table']}",
-            hashlib.sha256(
-                f"{item['source_table']}|{item['source_key']}".encode("utf-8")
-            ).hexdigest(),
-            1,
-        ) is not None
-    )
-    history_missing = history_expected - history_manifest_count
+    history_missing_records = []
+    history_digest_mismatches = []
+    history_manifest_count = 0
+    for item in history["results"]:
+        family = f"history:{item['source_table']}"
+        source_id = hashlib.sha256(
+            f"{item['source_table']}|{item['source_key']}".encode("utf-8")
+        ).hexdigest()
+        entry = manifest.get(family, source_id, 1)
+        identity = {
+            "source_table": item["source_table"],
+            "source_key": item["source_key"],
+        }
+        if entry is None:
+            history_missing_records.append(identity)
+        elif str(entry.get("source_digest") or "") != str(item["source_digest"]):
+            history_digest_mismatches.append({
+                **identity,
+                "expected_source_digest": item["source_digest"],
+                "manifest_source_digest": entry.get("source_digest"),
+            })
+        else:
+            history_manifest_count += 1
+    history_missing = len(history_missing_records)
     excluded = sum(
         item["status"].startswith("excluded_") for item in manifest_statuses
     )
     aliases = sum(item["status"] == "deduplicated_alias" for item in manifest_statuses)
     imported = sum(item["status"] == "imported_blocked" for item in manifest_statuses)
-    all_accounted = not missing and history_missing == 0 and (
-        len(manifest_statuses) == len(expected)
+    all_accounted = (
+        not missing and not digest_mismatches
+        and not history_missing_records and not history_digest_mismatches
+        and len(manifest_statuses) == strategy_reconciliation["expected"]
     )
     return {
         "source_inventory_before": {
@@ -103,7 +141,7 @@ def run_v1_migration_batch(
             "historical_records": history,
         },
         "reconciliation": {
-            "expected_strategy_sources": len(expected),
+            "expected_strategy_sources": strategy_reconciliation["expected"],
             "manifested_strategy_sources": len(manifest_statuses),
             "history_expected": history_expected,
             "history_manifested": history_manifest_count,
@@ -111,7 +149,10 @@ def run_v1_migration_batch(
             "deduplicated_alias": aliases,
             "excluded": excluded,
             "missing_strategy_sources": missing,
+            "strategy_source_digest_mismatches": digest_mismatches,
             "missing_history_records": history_missing,
+            "missing_history_record_details": history_missing_records,
+            "history_source_digest_mismatches": history_digest_mismatches,
             "all_sources_accounted": all_accounted,
             "manifest_records": manifest_statuses,
         },
