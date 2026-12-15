@@ -12,17 +12,22 @@ import numpy as np
 
 from domain.strategy_lab.optimization import (
     build_walk_forward_folds,
+    format_return_pct,
     iter_parameter_grid,
+    neighboring_parameters,
+    parameter_key,
     score_training_result,
+    split_market_data,
 )
 
 
 class StrategyLabOptimizationService:
     def __init__(self, *, registry: Any, evaluate_parameters: Any,
-                 cost: Any, logger: Any = None) -> None:
+                 cost: Any, event_scanner: Any = None, logger: Any = None) -> None:
         self._registry = registry
         self._evaluate = evaluate_parameters
         self._cost = cost
+        self._event_scanner = event_scanner
         self._logger = logger
 
     def walk_forward(self, key: str, dfs: dict, *, cash: float = 100_000.0,
@@ -110,6 +115,164 @@ class StrategyLabOptimizationService:
             },
             "return_basis": "逐标的等额资金研究代理；不是共享现金组合账户收益",
             "verdict": verdict, "passed": False,
+        }
+
+
+    def optimize(self, key: str, dfs: dict, *, cash: float = 100_000.0,
+                 split: float = 0.7, ctx_map: dict | None = None,
+                 max_evals: int = 80) -> dict:
+        """Run parameter search and all five anti-overfit guards in Application."""
+        strategies = self._registry.STRATEGIES
+        if key not in strategies:
+            raise ValueError(f"未知策略：{key}")
+        spec = strategies[key]
+        if not spec.optimizable:
+            raise ValueError(f"策略 {spec.name} 只做验证，不支持自动优化")
+        if spec.kind != "trade":
+            if self._event_scanner is None:
+                raise RuntimeError("event-only strategy scanner is not configured")
+            return self._event_scanner(spec, dfs, ctx_map or {}, max_evals)
+        max_hold_param = spec.params.get("max_hold_bars")
+        max_hold = max(
+            (int(value) for value in max_hold_param.values), default=1,
+        ) if max_hold_param is not None else 1
+        cuts = split_market_data(dfs, split, embargo_bars=max_hold, logger=self._logger)
+        if len(cuts) < 1:
+            raise ValueError("有效标的不足：需要至少 1 只、且每只 >=40 根K线")
+        combos = iter_parameter_grid(spec, max_evals)
+        scores: dict[tuple, dict] = {}
+        best = None
+        for index, params in enumerate(combos):
+            stats_ = self._evaluate(spec, dfs, cuts, params, ctx_map or {}, cash, self._cost)
+            score = score_training_result(stats_["train"], spec.min_trades)
+            scores[parameter_key(params)] = {
+                "params": params, "score": score, "stats": stats_,
+            }
+            if best is None or score > best["score"]:
+                best = {"params": params, "score": score, "stats": stats_}
+            if self._logger and (index + 1) % 10 == 0:
+                self._logger.debug(
+                    "策略优化 %s 进度 %d/%d，当前最优分 %.3f",
+                    key, index + 1, len(combos), best["score"],
+                )
+        if best is None or best["score"] <= -9.0:
+            if self._logger:
+                self._logger.warning(
+                    "策略优化 %s：所有参数组合都未达到最小样本量 %d 笔",
+                    key, spec.min_trades,
+                )
+            return {
+                "strategy": key, "name": spec.name,
+                "params_default": spec.defaults(),
+                "error": (
+                    f"所有参数组合在训练段的成交笔数都少于 {spec.min_trades} 笔，"
+                    "无法给出可靠推荐（请换更长历史或更多标的）"
+                ),
+                "evaluated": len(combos),
+            }
+
+        # Random search may omit neighboring values; evaluate them before the stability guard.
+        for neighbor in neighboring_parameters(spec, best["params"]):
+            neighbor_key = parameter_key(neighbor)
+            if neighbor_key in scores:
+                continue
+            neighbor_stats = self._evaluate(
+                spec, dfs, cuts, neighbor, ctx_map or {}, cash, self._cost,
+            )
+            scores[neighbor_key] = {
+                "params": neighbor,
+                "score": score_training_result(neighbor_stats["train"], spec.min_trades),
+                "stats": neighbor_stats,
+            }
+        train = best["stats"]["train"]
+        test = best["stats"]["test"]
+        guards = [
+            {
+                "name": "样本量",
+                "ok": train["n"] >= spec.min_trades and test["n"] >= 2,
+                "detail": (
+                    f"训练 {train['n']} 笔 / 样本外 {test['n']} 笔"
+                    f"（要求 ≥{spec.min_trades} / ≥2）"
+                ),
+            },
+            {
+                "name": "样本外收益",
+                "ok": (test["mean_ret"] or 0) > 0,
+                "detail": (
+                    f"样本外单笔均值 {format_return_pct(test['mean_ret'])}"
+                    "（要求 >0，否则是过拟合）"
+                ),
+            },
+        ]
+        neighbor_scores = []
+        for neighbor in neighboring_parameters(spec, best["params"]):
+            hit = scores.get(parameter_key(neighbor))
+            if hit:
+                neighbor_scores.append(hit["score"])
+        if len(neighbor_scores) >= 2:
+            neighbor_median = float(np.median(neighbor_scores))
+            stable = neighbor_median > 0
+            stability_detail = (
+                f"相邻参数得分中位 {neighbor_median:.2f}"
+                "（要求 >0，避免孤立尖峰）"
+            )
+        else:
+            stable = True
+            stability_detail = "可比较的相邻参数不足 2 个，跳过稳定性检查"
+        guards.append({
+            "name": "参数稳定性", "ok": stable, "detail": stability_detail,
+        })
+
+        stress_cost = replace(
+            self._cost,
+            slippage=self._cost.slippage * 2,
+            commission=self._cost.commission * 2,
+        )
+        stress = self._evaluate(
+            spec, dfs, cuts, best["params"], ctx_map or {}, cash, stress_cost,
+        )
+        stress_ok = (stress["test"]["mean_ret"] or 0) > 0
+        guards.append({
+            "name": "费用敏感性", "ok": stress_ok,
+            "detail": (
+                "滑点/佣金翻倍后样本外单笔均值 "
+                f"{format_return_pct(stress['test']['mean_ret'])}（要求 >0）"
+            ),
+        })
+        test_t = float(test.get("t_stat") or 0.0)
+        guards.append({
+            "name": "统计显著性", "ok": test_t >= 2.0,
+            "detail": (
+                f"样本外单笔 t={test_t:.2f}（要求 ≥2，即约 p<0.05；"
+                "不足时只能算初步线索，不能当结论）"
+            ),
+        })
+        passed = all(guard["ok"] for guard in guards)
+        failed = [guard["name"] for guard in guards if not guard["ok"]]
+        verdict = (
+            "全部护栏通过：参数可进入人工复核（系统不会自动启用）"
+            if passed else "不建议采用：未通过 " + "、".join(failed)
+        )
+        if self._logger:
+            default_score = scores.get(parameter_key(dict(spec.defaults())), {}).get(
+                "score", -9.9,
+            )
+            self._logger.info(
+                "策略优化完成 %s：默认分 %.2f → 推荐分 %.2f，护栏%s",
+                key, default_score, best["score"],
+                "全部通过" if passed else "未通过(" + ",".join(failed) + ")",
+            )
+        return {
+            "strategy": key, "name": spec.name, "kind": "trade",
+            "split": split, "evaluated": len(combos),
+            "current_params": spec.defaults(),
+            "recommended_params": best["params"],
+            "train": train, "test": test,
+            "stress_test": {
+                "mean_ret": stress["test"]["mean_ret"],
+                "total_return": stress["test"]["total_return"],
+            },
+            "guards": guards, "verdict": verdict, "passed": passed,
         }
 
 
