@@ -18,7 +18,7 @@ from app.dependencies import (
     get_strategy_lab_backtest_service, get_fusion_strategy_backtest_service,
     get_oversold_rebound_backtest_service, get_daytrade_backtest_service,
     get_single_bond_backtest_service, get_portfolio_backtest_service,
-    get_fusion_portfolio_backtest_service,
+    get_fusion_portfolio_backtest_service, get_fusion_strategy_definition_service,
 )
 from stock_analysis import behavior, macro, selfopt
 from stock_analysis import strategy_fusion
@@ -574,8 +574,7 @@ def strategy_fusion_definitions():
 def strategy_fusion_research_presets_ensure():
     """幂等初始化内置研究策略；不授予任何模拟交易审批。"""
     try:
-        from stock_analysis import paper_strategy_presets
-        return paper_strategy_presets.ensure_research_presets()
+        return get_fusion_strategy_definition_service().ensure_presets()
     except (TypeError, ValueError) as exc:
         return err(f"内置研究策略配置校验失败：{exc}")
     except Exception:
@@ -602,37 +601,7 @@ def strategy_fusion_save(body: dict = Body(default={})):
     if not isinstance(body, dict):
         return err("请求体必须是对象")
     try:
-        name = str(body.get("name", "")).strip()
-        if not name or len(name) > 80:
-            return err("策略名称不能为空且不能超过80个字符")
-        description = str(body.get("description", "")).strip()[:500]
-        config = strategy_fusion.validate_fusion_config(body.get("config"))
-        execution = body.get("execution") or {}
-        if not isinstance(execution, dict):
-            return err("execution必须是对象")
-        cash = float(execution.get("cash", 100000))
-        stop_loss = float(execution.get("stop_loss", BOND_MINUTE_PARAMS.stop_loss))
-        take_profit = float(execution.get("take_profit", BOND_MINUTE_PARAMS.take_profit))
-        max_hold_bars = int(execution.get("max_hold_bars", 12))
-        intraday_only = execution.get("intraday_only", True)
-        if not 1000 <= cash <= 100_000_000:
-            return err("回测资金需在1000~1亿元之间")
-        if not 0 < stop_loss <= 0.5 or not 0 <= take_profit <= 1:
-            return err("止损需在0~50%之间，止盈需在0~100%之间")
-        if not 1 <= max_hold_bars <= 240 or not isinstance(intraday_only, bool):
-            return err("最长持有bar数或日内持有参数不合法")
-        normalized_execution = {
-            "cash": cash, "stop_loss": stop_loss, "take_profit": take_profit,
-            "max_hold_bars": max_hold_bars, "intraday_only": intraday_only,
-            "cost_model": "BOND_COST",
-            "fill_rule": "signal_after_bar_close_next_executable_open",
-        }
-        strategy_id = str(body.get("strategy_id") or uuid.uuid4().hex)
-        if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", strategy_id):
-            return err("strategy_id格式不合法")
-        saved = get_v1_fusion_strategy_catalog_service().save(
-            strategy_id, name, description, config, normalized_execution)
-        return {**saved, "ok": True}
+        return get_fusion_strategy_definition_service().save(body)
     except (TypeError, ValueError) as exc:
         return err(f"融合策略定义不合法：{exc}")
     except Exception:
