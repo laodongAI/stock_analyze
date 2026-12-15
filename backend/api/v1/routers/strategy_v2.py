@@ -13,7 +13,7 @@ from app.strategy_v2_composition import (
     external_broker_evidence_repository, v1_eastmoney_deal_reader,
     v1_backtest_preflight, backtest_run_service, risk_review_service,
     native_review_calculation_service, native_review_context_builder,
-    review_parity_service, strategy_catalog_service,
+    review_parity_service, strategy_catalog_service, strategy_catalog_read_service,
 )
 from backend.strategy_v2.application.catalog_service import StrategyExpressionValidationError
 from backend.strategy_v2.infrastructure.strategy_repository import (
@@ -81,7 +81,7 @@ def _repository() -> Any:
 def _suite_repository() -> Any:
     return suite_repository()
 def _validate(expression: Mapping[str,Any]) -> dict[str,Any]:
-    return strategy_catalog_service().validate_expression(expression)
+    return strategy_catalog_read_service().validate_expression(expression)
 
 @bp.get("/nodes")
 def list_nodes(
@@ -92,7 +92,7 @@ def list_nodes(
     status: Annotated[str | None, Query(max_length=16)] = "published",
 ) -> dict[str, Any]:
     try:
-        return strategy_catalog_service().list_nodes(
+        return strategy_catalog_read_service().list_nodes(
             category=category, q=q, timeframe=timeframe,
             output_type=output_type, status=status,
         )
@@ -102,7 +102,7 @@ def list_nodes(
 
 @bp.get("/features")
 def list_features() -> dict[str, Any]:
-    return strategy_catalog_service().list_features()
+    return strategy_catalog_read_service().list_features()
 
 
 @bp.get("/operators")
