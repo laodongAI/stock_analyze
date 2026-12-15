@@ -28,15 +28,21 @@ class V1StockBarRepositoryAdapter:
         self, asset: str, code: str, before: str | None = None,
         limit: int = 501, inclusive: bool = False,
     ) -> pd.DataFrame:
-        return self._load_daily_page(asset, code, before, limit, inclusive)
+        if inclusive:
+            return self._load_daily_page(
+                asset, code, before, limit, inclusive=True,
+            )
+        return self._load_daily_page(asset, code, before, limit)
 
     def load_minute_page(
         self, asset: str, code: str, period: str, before: str | None = None,
         limit: int = 501, inclusive: bool = False,
     ) -> pd.DataFrame:
-        return self._load_minute_page(
-            asset, code, period, before, limit, inclusive,
-        )
+        if inclusive:
+            return self._load_minute_page(
+                asset, code, period, before, limit, inclusive=True,
+            )
+        return self._load_minute_page(asset, code, period, before, limit)
 
 
 __all__ = ["V1StockBarRepositoryAdapter"]
