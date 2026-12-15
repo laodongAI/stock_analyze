@@ -6,6 +6,7 @@ fill facts and performs atomic, lock-protected ledger mutations.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 from typing import Any, Callable
 
 import pandas as pd
@@ -38,7 +39,7 @@ class ManualPaperMatchingService:
             result = float(value)
         except (TypeError, ValueError) as exc:
             raise ValueError("成交量参与率必须是有效数字") from exc
-        if not pd.notna(result) or result < 0.0001:
+        if not math.isfinite(result) or result < 0.0001:
             raise ValueError("成交量参与率必须大于0")
         if result > 0.2:
             raise ValueError("成交量参与率不能超过20%")
@@ -58,7 +59,7 @@ class ManualPaperMatchingService:
             volume = float(bar.get("volume"))
         except (TypeError, ValueError):
             return 0, "Bar成交量无效"
-        if not pd.notna(volume) or volume < 0:
+        if not math.isfinite(volume) or volume < 0:
             return 0, "Bar成交量无效"
         return int(volume * participation) * 10, None
 
