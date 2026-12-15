@@ -568,10 +568,23 @@ class ManualPaperLedgerRepository:
             slippage = float(plan["slippage"])
             if qty < 10 or qty % 10:
                 raise ValueError("Application fill plan quantity must be a positive 10-lot multiple")
+            max_quantity = max(
+                0, int(order["requested_quantity"]) - int(order["filled_quantity"])
+            )
+            if order["side"] == "SELL":
+                max_quantity = min(max_quantity, int(order["reserved_quantity"] or 0))
+                if not position or int(position["quantity"]) < qty:
+                    raise ValueError("Application fill plan exceeds current sellable position")
+            if qty > max_quantity or price <= 0 or fee < 0 or slippage < 0:
+                raise ValueError("Application fill plan violates locked order constraints")
 
             if order["side"] == "BUY":
                 reserve_part = float(plan["reserve_part"])
                 cash_cost = float(plan["cash_cost"])
+                if reserve_part < 0 or reserve_part > float(order["reserved_cash"] or 0) + 0.02:
+                    raise ValueError("Application fill plan exceeds locked cash reservation")
+                if cash_cost > reserve_part + 0.02:
+                    raise ValueError("Application fill plan cash cost exceeds reservation")
                 conn.execute(
                     """UPDATE fusion_manual_account SET frozen_cash=MAX(0,frozen_cash-?),
                        available_cash=available_cash+?-?,updated_at=? WHERE account_id=?""",
@@ -719,6 +732,12 @@ class ManualPaperLedgerRepository:
             slippage = float(plan["slippage"])
             if qty < 10 or qty % 10:
                 raise ValueError("Application stop fill quantity must be a positive 10-lot multiple")
+            max_quantity = min(
+                max(0, int(stop["requested_quantity"]) - int(stop["filled_quantity"])),
+                int(position["quantity"]),
+            )
+            if qty > max_quantity or price <= 0 or fee < 0 or slippage < 0:
+                raise ValueError("Application stop fill plan violates locked position constraints")
             conn.execute(
                 """UPDATE fusion_manual_position SET quantity=?,entry_fee=?,last_price=?,
                    realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
