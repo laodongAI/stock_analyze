@@ -766,7 +766,6 @@ def fetch_bond_kline(code: str, period: str) -> pd.DataFrame:
 
 
 
-_market_history_services: dict[str, MarketKlineHistoryService] = {}
 
 
 def _get_market_history_service(asset: str) -> MarketKlineHistoryService:
