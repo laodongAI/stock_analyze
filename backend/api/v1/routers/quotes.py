@@ -20,7 +20,7 @@ from api.responses import err
 from app.worker_supervisor import engine
 from app.dependencies import (
     get_alert_history_query_service, get_v1_bond_terms_repository,
-    get_v1_bond_universe_query_service,
+    get_v1_bond_universe_query_service, get_quote_response_cache_service,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -93,7 +93,7 @@ def overview():
     states = index_states()
     for idx in indices:
         idx["macd_ok"] = states.get("sh_ok" if idx["code"] == "000001" else "cyb_ok")
-    return {"trading": store.is_trading_time(), "indices": indices,
+    return {"trading": get_quote_response_cache_service().is_trading_time(), "indices": indices,
             "alerts": engine.list_alerts(), "last_scan": engine.last_scan,
             "scanning": engine.scanning, "error": engine.error,
             "scan_interval": engine.scan_interval, "store": store.status()}
@@ -170,12 +170,12 @@ def bonds_list(q: str = "", page: int | None = Query(default=None),
     if q:
         uni = get_v1_bond_universe_query_service().load()
         hit = uni[uni["code"].str.contains(q, na=False) | uni["name"].str.contains(q, na=False)]
-        comp = store.ttl_get("bond_comparison")
+        comp = get_quote_response_cache_service().get("bond_comparison")
         if comp is not None:
             comp = comp.copy()
             comp["code"] = comp["code"].astype(str).str.zfill(6)
             comp = comp[~comp["code"].duplicated()].set_index("code")
-        comp_fresh = _freshness(store.ttl_age("bond_comparison"))
+        comp_fresh = _freshness(get_quote_response_cache_service().age("bond_comparison"))
         rows = []
         for _, r in hit.iterrows():
             row = {"code": str(r["code"]), "name": str(r["name"]), "price": None,
@@ -606,53 +606,19 @@ def _build_quad(code: str, period: str) -> dict:
             "trading": store.is_trading_time()}
 
 
-def _kick_quad_bg_refresh(code: str, period: str, cache_key: str):
-    """SWR 后台重建（单飞）：完成后回写响应缓存，下次点击拿到的就是新数据。"""
-    with _bg_refresh_lock:
-        if cache_key in _bg_refreshing:
-            return
-        _bg_refreshing.add(cache_key)
-
-    def _run():
-        try:
-            store.ttl_put(cache_key, _build_quad(code, period), 10)
-            log.info("[quad计时] %s %s SWR 后台重建完成", code, period)
-        except Exception as exc:
-            log.debug("quad SWR 后台重建失败 %s %s：%s", code, period, exc)
-        finally:
-            with _bg_refresh_lock:
-                _bg_refreshing.discard(cache_key)
-
-    threading.Thread(target=_run, daemon=True, name="quad-swr").start()
-
-
 @bp.get("/api/quad")
 def quad(code: str = "", period: str = "15"):
-    """四图联动：转债 + 正股 + 上证 + 创业板，同周期同指标。数据并行抓取。
-
-    响应缓存 + SWR（2026-11-17 点击切换提速）：
-    - 命中未过期 → 直接返回（跳过全部 info 段与四图抓取）；
-    - 盘中过期但 < QUAD_SWR_STALE_SEC → 先回旧数据（点击秒开）+ 后台重建；
-    - 盘中超过软限 / 无缓存 → 同步重建；非交易时段数据静止，缓存 600s 直接命中。"""
+    """四图联动：使用 Application 缓存策略执行 fresh/SWR/cold 三态查询。"""
     ve = code_error(code)
     if ve:
         return err(ve)
     if period not in QUAD_PERIODS:
         return err(f"不支持的周期 {period}")
-    trading = store.is_trading_time()
-    cache_secs = 10 if trading else 600
     cache_key = f"quad_resp_{code}_{period}"
-    cached = store.ttl_get(cache_key)
-    if cached is not None:
-        age = store.ttl_age(cache_key) or 0.0
-        if not trading or age <= QUAD_SWR_STALE_SEC:
-            if trading and age > cache_secs:
-                _kick_quad_bg_refresh(code, period, cache_key)
-            log.info("[quad计时] %s %s 命中响应缓存 age=%.0fs", code, period, age)
-            return cached
-    resp = _build_quad(code, period)
-    store.ttl_put(cache_key, resp, cache_secs)
-    return resp
+    return get_quote_response_cache_service().get_or_build_stale_while_revalidate(
+        cache_key, lambda: _build_quad(code, period),
+        fresh_ttl_seconds=10, stale_limit_seconds=QUAD_SWR_STALE_SEC,
+    )
 
 
 @bp.get("/api/sub_chart")
@@ -703,7 +669,7 @@ def bond_sr(code: str = "", period: str = "15"):
                 "ohlc": df[["open", "close", "low", "high"]].values.tolist()}
 
     ttl_seconds = 10 if store.is_trading_time() else 600
-    return store.ttl(f"bond_sr_ohlc_{code}_{period}", ttl_seconds, _load)
+    return get_quote_response_cache_service().get_or_build(f"bond_sr_ohlc_{code}_{period}", ttl_seconds, _load)
 
 
 @bp.get("/api/quad_tail")
