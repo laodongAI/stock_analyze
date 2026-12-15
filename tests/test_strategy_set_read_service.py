@@ -8,6 +8,10 @@ class _Repository:
     def __getattr__(self, name):
         def call(*args, **kwargs):
             self.calls.append((name, args, kwargs))
+            if name == "list_recent_backtest_ids":
+                return []
+            if name == "paper_enabled_versions":
+                return []
             if name == "list_trades":
                 return [{"trade_id": "t1"}]
             if name == "trade_metrics":
