@@ -17,6 +17,9 @@ class _Spec:
     params = {} 
     min_trades = 1
 
+    def defaults(self):
+        return {}
+
 
 class _Registry:
     STRATEGIES = {"demo": _Spec()}
