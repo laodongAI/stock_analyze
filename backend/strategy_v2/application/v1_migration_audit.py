@@ -199,7 +199,12 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
                         alias_targets = entry.get("targets") or {}
                         canonical_targets = canonical.get("targets") or {}
                         valid_alias = (
-                            alias_targets.get("assets", {}) == canonical_targets.get("assets", {})
+                            isinstance(alias_targets, Mapping)
+                            and isinstance(canonical_targets, Mapping)
+                            and bool(canonical_targets.get("assets"))
+                            and bool(canonical_targets.get("suite_id"))
+                            and bool(canonical_targets.get("suite_version"))
+                            and alias_targets.get("assets", {}) == canonical_targets.get("assets", {})
                             and alias_targets.get("suite_id") == canonical_targets.get("suite_id")
                             and alias_targets.get("suite_version") == canonical_targets.get("suite_version")
                         )
