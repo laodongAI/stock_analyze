@@ -41,7 +41,7 @@ def test_bond_detail_query_builds_payload_and_uses_legacy_cache_key():
         macd=lambda close: indicator,
         kdj=lambda data: kdj_values,
         index_states=lambda period: {"sh_ok": True},
-        cache_age=lambda key: seen.setdefault("cache_key", key) or 12,
+        cache_age=lambda key: (seen.update({"cache_key": key}) or 12),
         logger=NullLogger(),
     )
 
