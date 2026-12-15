@@ -102,3 +102,35 @@ def test_historical_link_reconciliation_reports_unresolved_and_unbound_records()
     assert result["all_explicit_references_linked"] is False
     assert result["unresolved_references"][0]["strategy_id"] == "missing"
     assert result["by_source_table"]["rs_trade"]["linked"] == 1
+
+
+
+def test_historical_reference_resolves_strategy_lab_research_definition():
+    from backend.strategy_v2.application.v1_historical_reference_migration import (
+        _resolve_strategy_targets,
+    )
+
+    class Manifest:
+        def get(self, family, strategy_id, version):
+            if (family, strategy_id, version) == ("strategy_lab", "daily_vol_breakout", 1):
+                return {
+                    "status": "imported_blocked",
+                    "targets": {
+                        "research_id": "research-1",
+                        "research_kind": "trade",
+                        "builder_id": "_build_daily_breakout",
+                    },
+                    "source_digest": "lab-digest",
+                }
+            return None
+
+    targets, family, digest = _resolve_strategy_targets(
+        Manifest(), "daily_vol_breakout", 1,
+    )
+    assert family == "strategy_lab"
+    assert digest == "lab-digest"
+    assert targets == {
+        "research_id": "research-1",
+        "research_kind": "trade",
+        "builder_id": "_build_daily_breakout",
+    }

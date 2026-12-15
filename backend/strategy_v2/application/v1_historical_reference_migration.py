@@ -94,8 +94,10 @@ def _source_refs(table: str, record: dict[str, Any]) -> list[tuple[str, int, str
 
 def _resolve_strategy_targets(ledger: MigrationManifest, strategy_id: str,
                               version: int) -> tuple[dict[str, Any] | None, str, str | None]:
-    for family in ("strategy_set_store", "strategy_set_presets",
-                   "fusion_strategy_version", "paper_strategy_presets"):
+    for family in (
+        "strategy_set_store", "strategy_set_presets",
+        "fusion_strategy_version", "paper_strategy_presets", "strategy_lab",
+    ):
         entry = ledger.get(family, strategy_id, version)
         if entry and entry["status"] in {"imported_blocked", "deduplicated_alias"}:
             return entry["targets"], family, entry["source_digest"]
