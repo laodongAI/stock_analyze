@@ -673,6 +673,9 @@ def list_backtest_run_paper_orders(run_id: str) -> dict[str, Any]:
         raise HTTPException(404, str(exc)) from exc
     except AccountError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except LookupError as exc:
+        status = 409 if "没有关联" in str(exc) else 404
+        raise HTTPException(status, str(exc)) from exc
 
 
 @bp.get("/paper/external/order-mappings")
