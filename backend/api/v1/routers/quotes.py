@@ -709,7 +709,7 @@ def quad_tail(code: str = "", period: str = "15"):
             tails[key] = fut.result()
         except Exception:
             tails[key] = None
-    return {"info": info, "charts": tails, "trading": store.is_trading_time()}
+    return {"info": info, "charts": tails, "trading": get_quote_response_cache_service().is_trading_time()}
 
 
 @bp.get("/api/chart/{kind}/{code}/kline/history")
