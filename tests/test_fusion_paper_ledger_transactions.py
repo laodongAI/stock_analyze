@@ -186,6 +186,7 @@ def test_concurrent_partial_fills_re_read_order_and_position_inside_write_lock(m
             )
         return thread_local.proxy
 
+    monkeypatch.setattr(store, "DB_PATH", db_path)
     monkeypatch.setattr(store, "validate_minute_volume_metadata",
                         lambda metadata, period: {"trusted": True, "reason": ""})
     repo = FusionPaperLedgerRepository()
