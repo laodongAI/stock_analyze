@@ -62,9 +62,9 @@ Remaining P2 inventory: capture real `sqlite_master`, PRAGMA metadata, schema fi
 - `pyproject.toml` configures Python >=3.10, Ruff, mypy and pytest.
 - Pytest uses `tests/`, with `pythonpath = ["backend", "."]`.
 - The current tree contains 173 Python test files under `tests/` (including the `strategy_v2` suite).
-- CI defines Ubuntu backend tests and frontend typecheck/build; Windows compatibility has a separate workflow.
+- CI defines Ubuntu backend tests and frontend typecheck/build; Windows compatibility has a separate workflow now configured to run on every push to `main`, as well as manual and scheduled triggers.
 
-The latest two CI runs for the inspected main commits did not execute any workflow steps. Their jobs reported `runner_id=0`, empty `steps`, and immediate failure/cancellation. These are runner-allocation failures, not evidence that tests passed or failed.
+The latest CI run inspected (`49461651504`, commit `23d89eb060f6fd2c2799886e11c0c67983da930e`) did not execute any workflow steps. Both Ubuntu jobs reported `runner_id=0`, empty `steps`, blank runner names and immediate failure. This is a runner-allocation/startup failure, not evidence that tests passed or failed. The Windows compatibility workflow previously had only manual and scheduled triggers; it is now also triggered by pushes to `main` so the supported Windows environment is exercised on each migration checkpoint.
 
 No full pytest, frontend build, Windows startup, API smoke, DB migration or representative business-flow test has been executed by this inventory operation. Treat all of them as pending until there is a real runner/local execution log.
 
