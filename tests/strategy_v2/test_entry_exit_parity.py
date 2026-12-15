@@ -136,22 +136,19 @@ def test_buy_parity_rejects_parameters_not_bound_to_frozen_v1_definition():
     preset = PRESETS[0]
     parameters = preset.rules.to_dict()
     parameters["stop_loss_pct"] = 0.03
-    try:
-        run_buy_state_parity({
-            "snapshot_id": "market-snapshot-003",
-            "symbol": "123001",
-            "state": {"filled_stage": 0},
-            "v1": {
-                "strategy_definition": preset.to_definition(),
-                "parameters": parameters,
-                "decision_frame": _v1_frame(),
-            },
-            "v2": {
-                "contract": build_contract(preset, "buy"),
-                "features": _v2_features(),
-            },
-        })
-    except ValueError as exc:
-        assert "do not match" in str(exc)
-    else:
-        raise AssertionError("unbound V1 parameters must be rejected")
+    result = run_buy_state_parity({
+        "snapshot_id": "market-snapshot-003",
+        "symbol": "123001",
+        "state": {"filled_stage": 0},
+        "v1": {
+            "strategy_definition": preset.to_definition(),
+            "parameters": parameters,
+            "decision_frame": _v1_frame(),
+        },
+        "v2": {
+            "contract": build_contract(preset, "buy"),
+            "features": _v2_features(),
+        },
+    })
+    assert result["status"] == "execution_error"
+    assert "do not match" in result["errors"]["v1"]["message"]
