@@ -7,6 +7,7 @@ import json
 from backend.strategy_v2.application import review_parity_service as service_module
 from backend.strategy_v2.application.review_parity_service import (
     ReviewParityUnavailable, _frame_from_evidence,
+    _compare_v1_v2_trade_execution,
 )
 from backend.strategy_v2.infrastructure.review_parity_repository import ReviewParityRepository
 
@@ -246,3 +247,45 @@ def test_review_parity_rejects_broker_fifo_lot_with_missing_v2_order_link():
             closed_trades=reconstruction["closed_trade_lots"],
             open_lots=reconstruction["open_lots"],
         )
+
+
+
+def test_trade_execution_parity_reports_quantity_and_pnl_differences():
+    v1 = [{
+        "trade_id": "v1-1", "code": "123001",
+        "entry_at": "2026-04-01T09:35:00+08:00",
+        "exit_at": "2026-04-01T09:40:00+08:00",
+        "quantity": 10, "pnl": 12.5,
+    }]
+    v2 = [{
+        "trade_id": "v2-1", "code": "123001",
+        "entry_at": "2026-04-01T09:35:00+08:00",
+        "exit_at": "2026-04-01T09:40:00+08:00",
+        "quantity": 8, "pnl": 10.0,
+        "entry_fill_id": "buy-1", "exit_fill_id": "sell-1",
+    }]
+    report = _compare_v1_v2_trade_execution(v1, v2, [])
+    assert report["status"] == "diverged"
+    assert report["differences"][0]["quantity_diff"] == -2
+    assert report["differences"][0]["pnl_diff"] == -2.5
+
+
+def test_trade_execution_parity_does_not_claim_open_position_equivalence():
+    v1 = [{
+        "trade_id": "v1-1", "code": "123001",
+        "entry_at": "2026-04-01T09:35:00+08:00",
+        "exit_at": "2026-04-01T09:40:00+08:00",
+        "quantity": 10, "pnl": 12.5,
+    }]
+    v2 = [{
+        "trade_id": "v2-1", "code": "123001",
+        "entry_at": "2026-04-01T09:35:00+08:00",
+        "exit_at": "2026-04-01T09:40:00+08:00",
+        "quantity": 10, "pnl": 12.5,
+    }]
+    report = _compare_v1_v2_trade_execution(
+        v1, v2, [{"symbol": "123001", "remaining_quantity": 1}],
+    )
+    assert report["closed_trade_status"] == "parity"
+    assert report["open_position_status"] == "not_proven"
+    assert report["status"] == "not_proven"
