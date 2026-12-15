@@ -843,6 +843,33 @@ def get_bond_realtime_quote_service():
 
 
 @lru_cache(maxsize=3)
+
+def get_bond_detail_query_service():
+    """Compose the bond detail chart query use case from market and indicator ports."""
+    from application.services.bond_detail_query import BondDetailQueryService
+    from stock_analysis.bonds import bond_stock_mapping, fetch_bond_kline, fetch_stock_spot
+    from stock_analysis.data import fetch_stock_kline
+    from stock_analysis.config import BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
+    from stock_analysis.indicators import kdj, macd
+    from stock_analysis.signals import build_signals
+    from stock_analysis.log import get_logger
+    from api.v1.helpers import index_states
+
+    return BondDetailQueryService(
+        fetch_bond_kline=fetch_bond_kline,
+        fetch_stock_spot=fetch_stock_spot,
+        bond_stock_mapping=bond_stock_mapping,
+        fetch_stock_kline=fetch_stock_kline,
+        daily_params=BOND_DAILY_PARAMS,
+        minute_params=BOND_MINUTE_PARAMS,
+        build_signals=build_signals,
+        macd=macd,
+        kdj=kdj,
+        index_states=index_states,
+        cache_age=get_quote_response_cache_service().age,
+        logger=get_logger("application.bond_detail_query"),
+    )
+
 def get_market_kline_history_service(asset: str):
     """Compose the shared cursor-based K-line history service for one asset."""
     from application.services.stock_kline_history import MarketKlineHistoryService
@@ -917,6 +944,7 @@ __all__ = [
     "create_index_realtime_quote_service", "create_bond_market_data_providers",
     "create_bond_domain_service", "create_akshare_bond_provider",
     "get_bond_realtime_quote_service", "get_market_kline_history_service",
+    "get_bond_detail_query_service",
     "get_market_data_services",
     "market_data_source_policy",
     "create_v1_daily_bar_repository_adapter",
