@@ -176,7 +176,7 @@ def is_calendar_loaded() -> bool:
     return _calendar_loaded
 
 
-_repository_factory, _service_registry = create_v1_store_services(
+_service_registry = create_v1_store_services(
     connection_factory=lambda: _conn(),
     database_path=lambda: DB_PATH,
     logger=log,
@@ -191,7 +191,7 @@ _repository_factory, _service_registry = create_v1_store_services(
 
 
 def _get_universe_repository() -> SQLiteV1UniverseRepository:
-    return _service_registry.repository("universe", _repository_factory.universe)
+    return _service_registry.repository("universe", "universe")
 
 
 def fetched_today(key: str) -> bool:
@@ -225,7 +225,7 @@ def load_universe() -> pd.DataFrame:
 
 
 def _get_bond_profile_repository() -> SQLiteV1BondProfileRepository:
-    return _service_registry.repository("bond_profiles", _repository_factory.bond_profiles)
+    return _service_registry.repository("bond_profiles", "bond_profiles")
 
 
 def upsert_bond_profiles(rows: list[dict]) -> None:
@@ -269,7 +269,7 @@ def set_industry(stock_code: str, industry: str):
 
 
 def _get_market_bar_repository() -> SQLiteV1MarketBarRepository:
-    return _service_registry.repository("market_bars", _repository_factory.market_bars)
+    return _service_registry.repository("market_bars", "market_bars")
 
 
 @timed("db.merge_daily")
@@ -317,7 +317,7 @@ def load_minute(asset: str, code: str, period: str) -> pd.DataFrame:
 
 
 def _get_snapshot_repository() -> SQLiteV1SnapshotRepository:
-    return _service_registry.repository("snapshots", _repository_factory.snapshots)
+    return _service_registry.repository("snapshots", "snapshots")
 
 
 def save_snapshot(name: str, df: pd.DataFrame):
@@ -369,15 +369,11 @@ TICK_RETAIN_DAYS = 100
 
 
 def _get_store_status_repository() -> SQLiteV1StoreStatusRepository:
-    return _service_registry.repository(
-        "store_status",
-        lambda: _repository_factory.store_status(DB_PATH, TICK_RETAIN_DAYS),
-        path_scoped=True,
-    )
+    return _service_registry.store_status(TICK_RETAIN_DAYS)
 
 
 def _get_market_tick_repository() -> SQLiteV1MarketTickRepository:
-    return _service_registry.repository("market_ticks", _repository_factory.market_ticks)
+    return _service_registry.repository("market_ticks", "market_ticks")
 
 
 @timed("db.append_market_tick")
@@ -403,9 +399,7 @@ def prune_market_tick(keep_days: int = TICK_RETAIN_DAYS) -> int:
 
 
 def _get_fusion_strategy_repository() -> SQLiteV1FusionStrategyRepository:
-    return _service_registry.repository(
-        "fusion_strategies", _repository_factory.fusion_strategies,
-    )
+    return _service_registry.repository("fusion_strategies", "fusion_strategies")
 
 
 def save_fusion_strategy(strategy_id: str, name: str, description: str,
@@ -428,7 +422,7 @@ def get_fusion_strategy(strategy_id: str, version: int | None = None) -> dict | 
 
 
 def _get_sync_state_repository() -> SQLiteV1SyncStateRepository:
-    return _service_registry.repository("sync_state", _repository_factory.sync_state)
+    return _service_registry.repository("sync_state", "sync_state")
 
 
 def save_sync_state(name: str, state: dict):
@@ -477,7 +471,7 @@ def capture_dynamic_backtest_universe_pools(snapshot_date: str) -> dict:
 
 
 def _get_backtest_pool_repository() -> SQLiteV1BacktestPoolRepository:
-    return _service_registry.repository("backtest_pools", _repository_factory.backtest_pools)
+    return _service_registry.repository("backtest_pools", "backtest_pools")
 
 
 def save_backtest_universe_pool(name: str, codes: list[str],
@@ -508,7 +502,7 @@ def list_backtest_universe_codes(status: str = "active") -> dict:
 
 
 def _get_bond_query_repository() -> SQLiteV1BondQueryRepository:
-    return _service_registry.repository("bond_queries", _repository_factory.bond_queries)
+    return _service_registry.repository("bond_queries", "bond_queries")
 
 
 def bond_daily_coverage_range(start_date: str, end_date: str,
