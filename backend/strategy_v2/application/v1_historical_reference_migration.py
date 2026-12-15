@@ -92,7 +92,7 @@ def _source_refs(table: str, record: dict[str, Any]) -> list[tuple[str, int, str
     return refs
 
 
-def _resolve_strategy_targets(ledger: MigrationManifest, strategy_id: str,
+def _resolve_strategy_targets(ledger: MigrationManifestPort, strategy_id: str,
                               version: int) -> tuple[dict[str, Any] | None, str, str | None]:
     for family in (
         "strategy_set_store", "strategy_set_presets",
