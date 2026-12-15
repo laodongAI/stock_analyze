@@ -2,8 +2,8 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `1d923bc568f5b1ab5a14c6839ed7c47ee8cf1d17`
-> Status: P1 API/application source relocation and P2 source extraction are in progress; route/import preservation guards have been extended; runtime, full test and database baselines remain unverified.
+> Inspected commit: `23d89eb060f6fd2c2799886e11c0c67983da930e`
+> Status: P1 API/application relocation and P2 extraction are in progress. Root duplicate source trees have been retired to import shims; P2-1 runtime verification and P2-2 shared asset-history pagination are still open. Full pytest, frontend build, Windows startup and database-copy baselines remain unverified.
 
 ## 1. Executive findings
 
@@ -13,31 +13,18 @@ The repository currently contains three backend implementation areas under `back
 - `backend/stock_analysis/`: the legacy mixed-responsibility application package (market data, SQLite store, cache, indicators, bond lifecycle/risk, strategy, trading, backtest, EastMoney integration, reports and operations).
 - `backend/strategy_v2/`: a second, independently layered strategy subsystem with API, domain, application, indicators and infrastructure.
 
-The repository root also still contains `server/` and `stock_analysis/`. They are not merely historical references: the files are present in the current Git tree. The current test configuration places `backend/` before the repository root on `sys.path`, and `tests/test_backend_package_layout.py` explicitly asserts that imports resolve to `backend/server` and `backend/stock_analysis`.
+The repository root no longer contains duplicate implementations under `server/` or `stock_analysis/`. Each root package is now a minimal `__init__.py` compatibility shim that redirects imports to the canonical package under `backend/`. The actual FastAPI implementation and legacy mixed domain package remain under `backend/server/` and `backend/stock_analysis/` while their responsibilities are being extracted.
 
-### Duplicate source audit
+### Duplicate source audit (historical comparison; cleanup completed)
 
-At the inspected commit:
+The earlier comparison found 114 root Python files (20 under `server/`, 94 under `stock_analysis/`) and 114 matching backend paths. Of those pairs, 103 had identical Git blobs and 11 differed; the backend versions were reconciled as canonical before removing the root copies. The divergent paths were:
 
-- Root legacy packages contain 114 Python files: 20 under `server/`, 94 under `stock_analysis/`.
-- The matching backend copies contain 114 Python files.
-- 103 matching Python files have identical Git blob content.
-- 11 matching Python files differ and require explicit reconciliation before either copy is removed:
-  - `server/app.py`
-  - `server/auth.py`
-  - `stock_analysis/cache.py`
-  - `stock_analysis/data.py`
-  - `stock_analysis/intraday_combo_job.py`
-  - `stock_analysis/log.py`
-  - `stock_analysis/ops.py`
-  - `stock_analysis/singleton.py`
-  - `stock_analysis/source_guard.py`
-  - `stock_analysis/store.py`
-  - `stock_analysis/strength_scan.py`
+- `server/app.py`, `server/auth.py`
+- `stock_analysis/cache.py`, `data.py`, `intraday_combo_job.py`, `log.py`, `ops.py`, `singleton.py`, `source_guard.py`, `store.py`, `strength_scan.py`
 
-Do not resolve these differences by blindly copying either directory over the other. Compare behavior, imports, database paths, schema changes and recent fixes, then designate one canonical implementation per module.
+The duplicate root source/assets have since been removed. The root shims preserve historical imports and must remain until the final import-graph and runtime compatibility gates pass. Do not delete them merely because no in-repository direct import is found; external launchers and developer scripts may still use those package names.
 
-The built frontend assets are also duplicated under root `server/dist/` and `backend/server/dist/`. Their cleanup must follow the actual FastAPI static-file path and frontend build/deploy workflow, not a source-package cleanup assumption.
+The committed frontend assets served by FastAPI remain under `backend/server/dist/`; any future asset cleanup must follow the actual static-file and frontend build/deploy workflow.
 
 ## 2. Entrypoints and runtime assembly
 
@@ -106,7 +93,7 @@ This is a responsibility map, not permission to move whole files mechanically. L
 
 ## 6. Required P0 completion before structural moves
 
-- [ ] Generate a complete import/reference graph for all three backend areas and root-level compatibility paths.
+- [ ] Generate a complete import/reference graph for all three backend areas and root-level compatibility shims.
 - [x] Reconcile all 11 divergent root/backend Python files and record the canonical version for each.
 - [x] Enumerate statically declared FastAPI routes, methods and prefixes (322 routes across 14 routers); runtime response/auth contract smoke tests remain pending.
 - [x] Build the initial background worker/start-stop inventory and identify lifecycle gaps; full failure-injection/ownership tests remain pending.
@@ -136,7 +123,7 @@ The 11 differing root/backend Python pairs were compared line-by-line:
 - `server/app.py`: backend copy adjusts `BASE_DIR` and `DIST_DIR` to resolve the repository root and `backend/server/dist/` correctly.
 - `stock_analysis/ops.py`: this is a substantive divergence, not a path-only change. The backend copy includes additional supervisor/autostart coordination and related state/locking behavior; the root copy is materially older. The backend copy is canonical for continued work. Do not copy the root version over it.
 
-This comparison supports treating the backend copies as the current canonical runtime implementation, while retaining root packages only as temporary compatibility/source-history material until references are proven absent. It does not by itself prove that deleting root packages is safe: CLI scripts, developer tools, external launchers and imports outside the inspected package tree still need checking.
+This comparison designated the backend copies as canonical. The duplicate root implementations have since been removed and replaced by minimal import shims. Their final retirement remains blocked on import-graph, CLI, external-launcher and Windows runtime compatibility evidence.
 
 
 ## 9. P1 initial application-composition extraction (historical first slice)
@@ -391,3 +378,17 @@ This adds source-contract evidence only; it has not executed while Actions
 continues to allocate no runner steps. P2-1 remains open pending real test
 execution, provider fallback/network evidence and copied-database persistence
 verification.
+
+
+## 13. P2-2 shared asset-history pagination (in progress; static change committed)
+
+- Added `MarketKlineHistoryService` as the shared Application query contract for stock, convertible-bond and index daily/minute cursor pages.
+- The service owns bounded reads, exclusive timestamp cursors, 1m/5m direct pages, 15m/30m/60m aggregation, weekly aggregation and `has_more` calculation. It never triggers provider network calls.
+- Kept asset-specific synchronization/provider selection outside this query service:
+  - Stock: existing EastMoney → Sina → Tencent fallback and the stock weekly cursor behavior remain in their existing use cases.
+  - Convertible bond: keeps the legacy native 15m/30m/60m bars and overlays the resampled 5m bars, with the established 5,000-row source-window cap.
+  - Index: uses the resampled 5m history without a native-period overlay, also retaining its 5,000-row source-window cap.
+- Bond and index compatibility entrypoints now delegate page reads to the shared Application service. The V1 SQLite adapter continues to use the existing `daily_bar` and `minute_bar` tables and preserves legacy Store monkeypatch seams used by regression tests.
+- Added Application service tests for asset routing, native-period overlay, weekly cursor policies and bounded source windows. Existing pagination tests continue to protect bond cursor ordering and native/resampled merge behavior.
+
+**Verification:** the source and tests are committed, but not executed. The latest Actions job allocation still reports `runner_id=0` and empty steps. No pytest, frontend, Windows or SQLite runtime result is claimed. The shared pagination refactor is not accepted until these tests run on a real runner and the API/K-line cursor behavior is compared against the existing UI calls.
