@@ -21,6 +21,7 @@ def _service(**overrides):
         "is_trading_time": lambda: True,
         "local_comparison": _comparison,
         "spot_source": lambda: pd.DataFrame(),
+        "spot_from_comparison": BondRealtimeQuoteService._spot_from_comparison,
         "comparison_fetcher": _comparison,
         "ttl": lambda key, seconds, callback, **kwargs: callback(),
         "spot_history": [],
