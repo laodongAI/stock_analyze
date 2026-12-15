@@ -178,3 +178,30 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
     assert report["paper_strategy_presets"]["excluded_count"] == 1
     assert report["paper_strategy_presets"]["digest_mismatch_count"] == 1
     assert report["paper_strategy_presets"]["missing_count"] == 0
+
+
+def test_legacy_history_inventory_reports_invalid_json_fields():
+    from backend.strategy_v2.application.v1_migration_audit import _history_inventory
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute("""
+        CREATE TABLE rs_run_config(
+            run_id TEXT PRIMARY KEY,
+            config_json TEXT NOT NULL,
+            created_at TEXT
+        )
+    """)
+    connection.execute(
+        "INSERT INTO rs_run_config VALUES(?,?,?)",
+        ("run-1", "{broken-json", "2026-12-15T10:00:00+08:00"),
+    )
+    tables = {"rs_run_config"}
+    report = _history_inventory(connection, tables)
+    assert report["invalid_json_field_count"] == 1
+    assert report["invalid_json_fields"] == [{
+        "source_table": "rs_run_config",
+        "primary_key": {"run_id": "run-1"},
+        "field": "config_json",
+        "reason": "invalid_source_json",
+    }]
+    connection.close()
