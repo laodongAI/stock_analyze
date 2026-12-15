@@ -139,6 +139,11 @@ class ManualPaperMatchingService:
                     price = max(base_price * (1 - float(self.cost.slippage)), limit)
 
                 def calculate_fill(current_order: dict, position: dict | None) -> dict:
+                    current_stop_price = current_order.get("stop_price")
+                    if (side == "BUY" and int(current_order["filled_quantity"]) > 0
+                            and current_stop_price is not None
+                            and float(bar["low"]) <= float(current_stop_price)):
+                        return {"filled": False, "reason": "protective_stop_touched"}
                     remaining = max(
                         0, int(current_order["requested_quantity"]) - int(current_order["filled_quantity"])
                     )
