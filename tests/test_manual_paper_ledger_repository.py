@@ -613,6 +613,8 @@ def test_stop_trigger_event_is_durable_stable_and_acknowledgeable(monkeypatch):
     assert len(recovered) == 1
     assert recovered[0]["event_id"] == event_id
 
-    assert repo.acknowledge_manual_stop_event(event_id) is True
-    assert repo.acknowledge_manual_stop_event(event_id) is False
+    assert repo.acknowledge_manual_stop_event(event_id, account_id="wrong-account") is False
+    assert repo.list_pending_manual_stop_events() == [recovered[0]]
+    assert repo.acknowledge_manual_stop_event(event_id, account_id=account["account_id"]) is True
+    assert repo.acknowledge_manual_stop_event(event_id, account_id=account["account_id"]) is False
     assert repo.list_pending_manual_stop_events() == []
