@@ -27,7 +27,7 @@ class LegacyFusionPaperWorkerGateway:
         self.paper_strategy_runtime = paper_strategy_runtime
         self.paper_watchlist = paper_watchlist
         self.paper_execution = paper_execution
-        self.store = store
+        self.get_fusion_strategy = store.get_fusion_strategy
         self.strategy_fusion = strategy_fusion
         self.logger = get_logger("fusion_paper_engine")
         self.growth_index_market_gate = fusion_paper_engine.growth_index_market_gate
