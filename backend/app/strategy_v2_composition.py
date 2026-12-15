@@ -237,6 +237,21 @@ def review_parity_service() -> Any:
     return ReviewParityService()
 
 
+def strategy_evidence_query_service() -> Any:
+    """Compose cross-repository strategy evidence queries at the application boundary."""
+    from backend.strategy_v2.application.evidence_query_service import StrategyEvidenceQueryService
+
+    return StrategyEvidenceQueryService(
+        runs=backtest_run_repository(),
+        reviews=review_report_repository(),
+        parity=review_parity_repository(),
+        reports=backtest_report_repository(),
+        paper_accounts=paper_account_repository(),
+        broker_evidence=external_broker_evidence_repository(),
+        monitor_pools=monitor_pool_repository(),
+    )
+
+
 __all__ = [
     "strategy_database_path", "market_database_path", "strategy_repository",
     "suite_repository", "backtest_report_repository", "backtest_job_repository",
@@ -246,5 +261,5 @@ __all__ = [
     "v1_backtest_preflight", "backtest_run_service", "backtest_submission_service", "backtest_timeline_query_service", "native_backtest_review_service", "strategy_suite_service", "external_broker_run_reconciliation_service", "external_broker_evidence_ingestion_service", "backtest_review_parity_service", "backtest_run_replay_kline_service", "risk_review_service",
     "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
-    "review_parity_service",
+    "review_parity_service", "strategy_evidence_query_service",
 ]
