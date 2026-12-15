@@ -1,17 +1,11 @@
 # -*- coding: utf-8 -*-
 """独立手动模拟账户的委托、冻结资金和本地Bar撮合。"""
 from __future__ import annotations
-import pandas as pd
 
 # Retained as module attributes for legacy integrations that patch the V1 market/config modules.
 from . import store
 from .config import BOND_COST
 from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
-
-
-def _aware(value):
-    stamp = pd.Timestamp(value)
-    return stamp.tz_localize("Asia/Shanghai") if stamp.tzinfo is None else stamp
 
 
 def list_orders(account_id: str | None = None, limit: int = 200) -> dict:
@@ -34,12 +28,6 @@ def cancel_order(order_id: str) -> dict:
     return ManualPaperLedgerRepository.cancel_order(order_id)
 
 
-def match_pending(account_id: str | None = None, period: str = "15",
-                  max_participation: float = 0.05) -> dict:
-    """Compatibility entry point for Repository-backed manual paper Bar matching."""
-    return ManualPaperLedgerRepository.match_pending(account_id, period, max_participation)
-
-
 def list_fills(account_id: str | None = None, limit: int = 200) -> dict:
     """Compatibility entry point for Repository-backed manual fill queries."""
     return ManualPaperLedgerRepository.list_fills(account_id, limit)
@@ -47,4 +35,3 @@ def list_fills(account_id: str | None = None, limit: int = 200) -> dict:
 
 # Private compatibility aliases retained for older tests and integrations.
 _buy_risk_assessment = ManualPaperLedgerRepository._buy_risk_assessment
-_match_stop_losses = ManualPaperLedgerRepository._match_stop_losses
