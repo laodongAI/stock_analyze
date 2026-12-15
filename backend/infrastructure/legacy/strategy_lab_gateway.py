@@ -32,6 +32,9 @@ class LegacyStrategyLabGateway:
     def score_parameters(self, *args, **kwargs):
         return self._module._score(*args, **kwargs)
 
+    def scan_event_parameters(self, *args, **kwargs):
+        return self._module._scan_event(*args, **kwargs)
+
     def walk_forward_spec(self, *args, **kwargs):
         return self._module.walk_forward_spec(*args, **kwargs)
 
