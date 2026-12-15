@@ -27,6 +27,7 @@ from domains.bonds.market_features import calculate_price_velocity
 from application.services.bond_profile_sync import BondProfileSyncService
 from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
+from application.services.stock_kline_history import MarketKlineHistoryService
 from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
 from infrastructure.market_data.http_client import http_get_json
 from infrastructure.market_data.providers.eastmoney_stock_industry import EastMoneyStockIndustryProvider
@@ -837,61 +838,39 @@ def fetch_bond_kline(code: str, period: str) -> pd.DataFrame:
 
 
 
+_market_history_services: dict[str, MarketKlineHistoryService] = {}
+
+
+def _get_market_history_service(asset: str) -> MarketKlineHistoryService:
+    """共享三类资产的本地分页契约，保留转债原生周期Bar兼容策略。"""
+    service = _market_history_services.get(asset)
+    if service is None:
+        from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import (
+            V1StockBarRepositoryAdapter,
+        )
+        service = MarketKlineHistoryService(
+            repository=V1StockBarRepositoryAdapter(
+                market_bars=store._get_market_bar_repository(),
+            ),
+            resample_minute=resample_minute_from5,
+            resample_weekly=resample_weekly,
+            asset=asset,
+            merge_native_aggregates=(asset == "bond"),
+            weekly_cursor_mode="before_day",
+            minute_source_limit=5000,
+            daily_source_limit=5000,
+        )
+        _market_history_services[asset] = service
+    return service
+
+
 @timed("market.fetch_bond_kline_page")
 def fetch_bond_kline_page(code: str, period: str, before: pd.Timestamp | None = None,
                           limit: int = 500) -> tuple[pd.DataFrame, bool]:
-    """只从 SQLite 读取指定游标之前的一页历史K线，不触发网络采集或全量 DataFrame。
-
-    15/30/60分钟页将本地5分钟基础Bar按交易时段边界重采样，并与旧版原生周期沉淀合并；
-    周线从有界日线窗口聚合。复合主键索引负责定位，返回正序数据和 has_more。
-    """
-    limit = max(1, min(int(limit), 1000))
-    before_text = None
-    if before is not None:
-        stamp = pd.Timestamp(before)
-        if period in ("daily", "weekly"):
-            before_text = stamp.strftime("%Y-%m-%d")
-        else:
-            before_text = stamp.strftime("%Y-%m-%d %H:%M:%S")
-
-    if period == "daily":
-        rows = store.load_daily_page("bond", code, before_text, limit + 1)
-    elif period == "weekly":
-        # 多取若干周，避免窗口左边界切在一周中间；最终只返回 limit+1 根完整周线。
-        daily_limit = min(5000, (limit + 3) * 7 + 10)
-        daily = store.load_daily_page("bond", code, before_text, daily_limit)
-        rows = resample_weekly(daily) if not daily.empty else daily
-        if before_text and not rows.empty:
-            rows = rows[rows["date"] < pd.Timestamp(before_text)]
-        rows = rows.tail(limit + 1).reset_index(drop=True)
-    elif period in ("1", "5"):
-        rows = store.load_minute_page("bond", code, period, before_text, limit + 1)
-    elif period in ("15", "30", "60"):
-        factor = int(period) // 5
-        legacy = store.load_minute_page("bond", code, period, before_text, limit + 1)
-        # 聚合Bar的标签时间是目标周期结束时刻，基础周期中恰好等于游标的
-        # 最后一根5分钟Bar也属于该组，所以基础序列游标采用 inclusive。
-        base = store.load_minute_page(
-            "bond", code, "5", before_text, min(5000, (limit + 3) * factor),
-            inclusive=bool(before_text))
-        derived = resample_minute_from5(base, int(period)) if not base.empty else base
-        if before_text and not derived.empty:
-            derived = derived[derived["datetime"] < pd.Timestamp(before_text)]
-        if legacy.empty:
-            rows = derived
-        elif derived.empty:
-            rows = legacy
-        else:
-            rows = pd.concat(
-                [legacy[~legacy["datetime"].isin(derived["datetime"])], derived],
-                ignore_index=True
-            ).sort_values("datetime").drop_duplicates("datetime", keep="last")
-        rows = rows.tail(limit + 1).reset_index(drop=True)
-    else:
-        raise ValueError(f"不支持的转债K线周期：{period}")
-
-    has_more = len(rows) > limit
-    return rows.tail(limit).reset_index(drop=True), has_more
+    """转债本地游标分页；provider 采集仍由转债专用入口负责。"""
+    return _get_market_history_service("bond").fetch_page(
+        code, period, before, limit,
+    )
 
 
 _bond_stock_mapping_service: BondStockMappingService | None = None
@@ -954,35 +933,10 @@ def fetch_index_daily(code: str) -> pd.DataFrame:
 @timed("market.fetch_index_kline")
 def fetch_index_kline_page(code: str, period: str, before: pd.Timestamp | None = None,
                            limit: int = 500) -> tuple[pd.DataFrame, bool]:
-    """从 SQLite 按时间游标读取指数历史页，不触发网络采集。"""
-    limit = max(1, min(int(limit), 1000))
-    before_text = None
-    if before is not None:
-        stamp = pd.Timestamp(before)
-        before_text = stamp.strftime("%Y-%m-%d") if period in ("daily", "weekly") else stamp.strftime("%Y-%m-%d %H:%M:%S")
-    if period == "daily":
-        rows = store.load_daily_page("index", code, before_text, limit + 1)
-    elif period == "weekly":
-        daily = store.load_daily_page("index", code, before_text, min(5000, (limit + 3) * 7 + 10))
-        rows = resample_weekly(daily) if not daily.empty else daily
-        if before_text and not rows.empty:
-            rows = rows[rows["date"] < pd.Timestamp(before_text)]
-        rows = rows.tail(limit + 1).reset_index(drop=True)
-    elif period in ("1", "5"):
-        rows = store.load_minute_page("index", code, period, before_text, limit + 1)
-    elif period in ("15", "30", "60"):
-        factor = int(period) // 5
-        base = store.load_minute_page("index", code, "5", before_text,
-                                      min(5000, (limit + 3) * factor),
-                                      inclusive=bool(before_text))
-        rows = resample_minute_from5(base, int(period)) if not base.empty else base
-        if before_text and not rows.empty:
-            rows = rows[rows["datetime"] < pd.Timestamp(before_text)]
-        rows = rows.tail(limit + 1).reset_index(drop=True)
-    else:
-        raise ValueError(f"不支持的指数K线周期：{period}")
-    has_more = len(rows) > limit
-    return rows.tail(limit).reset_index(drop=True), has_more
+    """指数本地游标分页；不触发网络采集或物化全历史数据。"""
+    return _get_market_history_service("index").fetch_page(
+        code, period, before, limit,
+    )
 
 
 def _index_daily_page(code: str, limit: int, before: pd.Timestamp | None = None):

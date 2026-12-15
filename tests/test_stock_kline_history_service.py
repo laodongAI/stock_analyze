@@ -192,3 +192,64 @@ def test_weekly_cursor_excludes_the_entire_cursor_week():
     call = repository.calls[0]
     assert call[0] == "daily"
     assert call[3] == "2026-12-14"
+
+
+
+def test_market_history_service_routes_asset_and_preserves_bond_native_bars():
+    from application.services.stock_kline_history import MarketKlineHistoryService
+
+    repository = FakeStockBars()
+    service = MarketKlineHistoryService(
+        repository,
+        resample_minute=lambda frame, period: frame,
+        resample_weekly=lambda frame: frame,
+        asset="bond",
+        merge_native_aggregates=True,
+        weekly_cursor_mode="before_day",
+        minute_source_limit=5000,
+        daily_source_limit=5000,
+    )
+    rows, has_more = service.fetch_page(
+        "127080", "15", before=pd.Timestamp("2026-12-01 12:00"), limit=10,
+    )
+    assert len(rows) == 10
+    assert has_more is True
+    # The base 5m query and legacy native 15m query are both required for bonds.
+    assert [call[1:4] for call in repository.calls] == [
+        ("bond", "127080", "5"),
+        ("bond", "127080", "15"),
+    ]
+    assert all(call[5] <= 5000 for call in repository.calls)
+
+
+def test_market_history_service_index_does_not_read_legacy_aggregate_bars():
+    from application.services.stock_kline_history import MarketKlineHistoryService
+
+    repository = FakeStockBars()
+    service = MarketKlineHistoryService(
+        repository,
+        resample_minute=lambda frame, period: frame,
+        resample_weekly=lambda frame: frame,
+        asset="index",
+    )
+    service.fetch_page("000001", "30", limit=10)
+    assert len(repository.calls) == 1
+    assert repository.calls[0][1:4] == ("index", "000001", "5")
+
+
+def test_market_history_service_preserves_asset_weekly_cursor_policies():
+    from application.services.stock_kline_history import MarketKlineHistoryService
+
+    cursor = pd.Timestamp("2026-12-18")
+    stock_repo = FakeStockBars()
+    MarketKlineHistoryService(
+        stock_repo, lambda frame, period: frame, lambda frame: frame,
+        asset="stock", weekly_cursor_mode="exclude_week",
+    ).fetch_page("600001", "weekly", before=cursor, limit=5)
+    bond_repo = FakeStockBars()
+    MarketKlineHistoryService(
+        bond_repo, lambda frame, period: frame, lambda frame: frame,
+        asset="bond", weekly_cursor_mode="before_day",
+    ).fetch_page("127080", "weekly", before=cursor, limit=5)
+    assert stock_repo.calls[0][3] == "2026-12-14"
+    assert bond_repo.calls[0][3] == "2026-12-18"
