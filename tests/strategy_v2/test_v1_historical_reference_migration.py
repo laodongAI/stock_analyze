@@ -109,3 +109,21 @@ def test_history_archive_preserves_primary_keys_payloads_and_strategy_trade_edge
     if conn is not None:
         conn.close()
         delattr(store._local, "conn")
+
+
+def test_malformed_history_json_is_reported_instead_of_silently_dropping_references():
+    from backend.strategy_v2.application.v1_historical_reference_migration import (
+        _invalid_json_fields,
+        _source_refs,
+    )
+
+    record = {
+        "run_id": "broken-run",
+        "results_json": '{"strategy_id":"valid","version":1',
+        "note_json": "   ",
+        "detail_json": '{"strategy_id":"other","version":2}',
+    }
+    assert _source_refs("rs_backtest", record) == [
+        ("other", 2, "payload:detail_json"),
+    ]
+    assert _invalid_json_fields(record) == ["results_json"]
