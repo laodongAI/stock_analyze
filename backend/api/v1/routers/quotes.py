@@ -18,7 +18,9 @@ from api.v1.helpers import (chart_pool, chart_payload, chart_tail, code_error,
                        index_states, sig_params, QUAD_MAX_BARS, QUAD_PERIODS)
 from api.responses import err
 from app.worker_supervisor import engine
-from app.dependencies import get_alert_history_query_service
+from app.dependencies import (
+    get_alert_history_query_service, get_v1_bond_terms_repository,
+)
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
 from stock_analysis import macro, opening, selfopt, store, t0, terms
@@ -1108,16 +1110,7 @@ def bond_risk(code: str = Query(...)):
             # 到期日、回售条款等扩展字段从静态档案快照补齐。
             if not term:
                 term = {}
-            with store.connect() as conn:
-                cols = {r[1] for r in conn.execute("PRAGMA table_info(bond_terms)").fetchall()}
-                wanted = ["expire_date", "redeem_trig_price", "updated_at", "rating",
-                          "pure_bond_value", "floor_premium"]
-                if cols and all(k in cols for k in wanted):
-                    record = conn.execute(
-                        "SELECT expire_date,redeem_trig_price,updated_at,rating,pure_bond_value,floor_premium "
-                        "FROM bond_terms WHERE code=?", (code,)).fetchone()
-                    if record:
-                        term.update(dict(zip(wanted, record)))
+            term.update(get_v1_bond_terms_repository().get_risk_fields(code))
         except Exception:
             term = {}
         result = analyze_bond_risk(snapshot, term)
