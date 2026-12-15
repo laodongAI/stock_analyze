@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import bonds, fusion_live, store, strategy_fusion
+from . import bonds, store, strategy_fusion
 from .log import get_logger
 
 log = get_logger("fusion_paper_engine")
@@ -174,7 +174,8 @@ def get_paper_preflight(market_gate: dict | None = None) -> dict:
         from . import paper_methods
         methods = paper_methods.list_methods().get("methods", [])
         enabled = [item for item in methods if item.get("enabled") and item.get("config_ready")]
-        approval_rows = fusion_live.list_approved_enabled_strategy_versions()
+        from app.dependencies import get_fusion_paper_ledger_repository
+        approval_rows = get_fusion_paper_ledger_repository().list_approved_enabled_strategy_versions()
         approved_keys = {(str(row[0]), int(row[1])) for row in approval_rows}
         eligible = [item for item in enabled
                     if (str(item.get("strategy_id")), int(item.get("strategy_version") or 0)) in approved_keys]
