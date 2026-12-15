@@ -12,7 +12,7 @@ class FusionPortfolioBacktestError(ValueError):
 
 class FusionPortfolioBacktestService:
     def __init__(
-        self, *, catalog: Any, parse_codes: Callable, fetch_bond_bars: Callable,
+        self, *, catalog: Any, fetch_bond_bars: Callable,
         fetch_stock_bars: Callable, fetch_index_bars: Callable,
         bond_stock_mapping: Callable, build_signals: Callable,
         run_portfolio: Callable, run_ablation: Callable, logger: Any,
