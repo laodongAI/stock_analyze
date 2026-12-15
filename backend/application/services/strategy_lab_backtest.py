@@ -13,7 +13,8 @@ class StrategyLabBacktestService:
     def __init__(self, *, strategy_registry: Any, fetch_bond_daily: Any,
                  fetch_bond_kline: Any, fetch_index_kline: Any,
                  bond_stock_mapping: Any, fetch_stock_kline: Any,
-                 macro_history: Any, logger: Any = None) -> None:
+                 macro_history: Any, optimization_service: Any = None,
+                 logger: Any = None) -> None:
         self._registry = strategy_registry
         self._fetch_daily = fetch_bond_daily
         self._fetch_minute = fetch_bond_kline
@@ -22,6 +23,7 @@ class StrategyLabBacktestService:
         self._fetch_stock = fetch_stock_kline
         self._macro_history = macro_history
         self._logger = logger
+        self._optimization = optimization_service
 
     def registry_payload(self):
         return self._registry.registry_payload()
@@ -173,7 +175,9 @@ class StrategyLabBacktestService:
         context = self._context_map(
             spec, list(data), need_stock=(key in ("t0_turn", "daily_vol_breakout")),
         )
-        result = self._registry.walk_forward_spec(
+        if self._optimization is None:
+            raise RuntimeError("Strategy Lab optimization service is not configured")
+        result = self._optimization.walk_forward(
             key, data, cash=cash, ctx_map=context, max_evals=max_evals,
             n_splits=n_splits, initial_train_ratio=initial_train_ratio,
         )
