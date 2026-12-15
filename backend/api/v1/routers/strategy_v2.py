@@ -10,11 +10,11 @@ from app.strategy_v2_composition import (
     strategy_repository, suite_repository, backtest_report_repository,
     backtest_job_repository, backtest_run_repository, paper_account_repository,
     review_report_repository, review_parity_repository, monitor_pool_repository,
-    external_broker_evidence_repository, v1_eastmoney_deal_reader,
+    external_broker_evidence_repository,
     v1_backtest_preflight, backtest_run_service, backtest_submission_service, risk_review_service,
     strategy_catalog_service, strategy_catalog_read_service,
     backtest_timeline_query_service, native_backtest_review_service, strategy_suite_service,
-    external_broker_run_reconciliation_service, backtest_review_parity_service,
+    external_broker_run_reconciliation_service, external_broker_evidence_ingestion_service,\n    backtest_review_parity_service,
     backtest_run_replay_kline_service,
 )
 from backend.strategy_v2.application.errors import (
@@ -41,7 +41,7 @@ from backend.strategy_v2.application.review_parity_service import (
 from backend.strategy_v2.application.trade_reconstructor import TradeReconstructionError
 
 from backend.strategy_v2.application.eastmoney_deal_adapter import (
-    EastMoneyDealMappingError, normalize_eastmoney_deals,
+    EastMoneyDealMappingError,
 )
 from datetime import timezone
 
@@ -656,53 +656,12 @@ def _external_broker_evidence() -> Any:
 
 @bp.post("/paper/external/order-mappings", status_code=201)
 def create_external_broker_order_mapping(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    source = str(payload.get("source") or "eastmoney").strip().lower()
-    if source != "eastmoney":
-        raise HTTPException(422, "当前仅支持 eastmoney 成交来源")
-    external_account_id = str(payload.get("external_account_id") or "").strip()
-    external_order_id = str(payload.get("external_order_id") or "").strip()
-    v2_account_id = str(payload.get("v2_account_id") or "").strip()
-    v2_order_id = str(payload.get("v2_order_id") or "").strip()
-    run_id = str(payload.get("run_id") or "").strip()
-    timeframe = str(payload.get("timeframe") or "").strip()
-    if not all((external_account_id, external_order_id, v2_order_id, run_id, timeframe)):
-        raise HTTPException(422, "券商账户、券商委托号、V2委托号、运行ID和周期均必填")
+    from backend.strategy_v2.application.external_broker_ingestion import ExternalBrokerIngestionError
     try:
-        run = _backtest_runs().get_run(run_id)
-        if run.get("status") not in {"completed", "blocked"}:
-            raise HTTPException(409, "只能绑定已完成或已阻断且已持久化的 V2 运行实例")
-        run_account_id = str(run.get("account_id") or "")
-        if not run_account_id:
-            raise HTTPException(409, "运行实例没有关联持久化模拟账户")
-        if v2_account_id and run_account_id != v2_account_id:
-            raise HTTPException(409, "V2账户与运行实例绑定账户不一致")
-        v2_account_id = run_account_id
-        v2_order = _paper_accounts().get_order(v2_order_id)
-        if (v2_order.get("account_id") != v2_account_id or v2_order.get("run_id") != run_id
-                or v2_order.get("snapshot_id") != run.get("snapshot_id")):
-            raise HTTPException(409, "V2委托不属于指定账户、运行实例或选债快照")
-        if v2_order.get("strategy_version") != str(payload.get("strategy_version") or ""):
-            raise HTTPException(409, "策略版本与 V2 原始委托不一致")
-        report = (backtest_report_repository()
-                  .get_report(run.get("report_id")) if run.get("report_id") else None)
-        reconstruction = report.get("trade_reconstruction") if isinstance(report, Mapping) else None
-        report_timeframe = reconstruction.get("timeframe") if isinstance(reconstruction, Mapping) else None
-        if report_timeframe and report_timeframe != timeframe:
-            raise HTTPException(409, "周期与 V2 回测报告交易重建周期不一致")
-        mapping = _external_broker_evidence().create_order_mapping({
-            "source": source, "external_account_id": external_account_id,
-            "external_order_id": external_order_id, "v2_account_id": v2_account_id,
-            "v2_order_id": v2_order_id, "run_id": run_id,
-            "snapshot_id": str(run.get("snapshot_id") or ""), "timeframe": timeframe,
-            "strategy_version": str(v2_order.get("strategy_version") or ""),
-        })
+        mapping = external_broker_evidence_ingestion_service().create_order_mapping(payload)
         return {"ok": True, "mapping": mapping}
-    except HTTPException:
-        raise
-    except (BacktestRunError, AccountError) as exc:
-        raise HTTPException(404, str(exc)) from exc
-    except ExternalBrokerEvidenceError as exc:
-        raise HTTPException(409, str(exc)) from exc
+    except ExternalBrokerIngestionError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
 
 
 @bp.get("/backtests/runs/{run_id}/paper-orders")
@@ -749,36 +708,11 @@ def list_external_broker_deals(
 
 @bp.post("/paper/external/deals")
 def ingest_external_broker_deals(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    external_account_id = str(payload.get("external_account_id") or "").strip()
-    timezone_name = str(payload.get("timezone") or "").strip()
-    rows = payload.get("rows")
-    if not external_account_id or not isinstance(rows, list):
-        raise HTTPException(422, "external_account_id 和 rows 列表必填")
-    mappings = _external_broker_evidence().list_order_mappings(
-        source="eastmoney", external_account_id=external_account_id,
-    )
-    mapping_by_order = {
-        item["external_order_id"]: {
-            "run_id": item["run_id"], "snapshot_id": item["snapshot_id"],
-            "timeframe": item["timeframe"], "strategy_version": item["strategy_version"],
-            "v2_account_id": item["v2_account_id"], "v2_order_id": item["v2_order_id"],
-        } for item in mappings
-    }
+    from backend.strategy_v2.application.external_broker_ingestion import ExternalBrokerIngestionError
     try:
-        normalized = normalize_eastmoney_deals(
-            rows, account_id=external_account_id, timezone_name=timezone_name,
-            order_mapping=mapping_by_order,
-        )
-        persisted = _external_broker_evidence().persist_candidates(
-            source="eastmoney", external_account_id=external_account_id,
-            candidates=normalized["candidates"],
-        )
-        return {"ok": True, "normalization": {
-            key: normalized[key] for key in (
-                "source", "account_id", "timezone", "candidate_count",
-                "accounting_eligible_count", "blocked_count", "limitations",
-            )
-        }, "persistence": persisted, "candidates": normalized["candidates"]}
+        return external_broker_evidence_ingestion_service().ingest_deals(payload)
+    except ExternalBrokerIngestionError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
     except (EastMoneyDealMappingError, ExternalBrokerEvidenceError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -786,43 +720,13 @@ def ingest_external_broker_deals(payload: dict[str, Any] = Body(...)) -> dict[st
 @bp.post("/paper/external/deals/sync-from-ocr")
 def sync_external_broker_deals_from_ocr(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     """Read the existing V1 em_deal OCR table without invoking V1 migrations or GUI actions."""
-    external_account_id = str(payload.get("external_account_id") or "").strip()
-    timezone_name = str(payload.get("timezone") or "").strip()
-    if not external_account_id:
-        raise HTTPException(422, "external_account_id 必填")
+    from backend.strategy_v2.application.external_broker_ingestion import ExternalBrokerIngestionError
     try:
-        reader = v1_eastmoney_deal_reader()
-        loaded = reader.load_deals(limit=payload.get("limit", 2000))
-        mappings = _external_broker_evidence().list_order_mappings(
-            source="eastmoney", external_account_id=external_account_id,
-        )
-        mapping_by_order = {
-            item["external_order_id"]: {
-                "run_id": item["run_id"], "snapshot_id": item["snapshot_id"],
-                "timeframe": item["timeframe"], "strategy_version": item["strategy_version"],
-                "v2_account_id": item["v2_account_id"], "v2_order_id": item["v2_order_id"],
-            } for item in mappings
-        }
-        normalized = normalize_eastmoney_deals(
-            loaded["rows"], account_id=external_account_id,
-            timezone_name=timezone_name, order_mapping=mapping_by_order,
-        )
-        persisted = _external_broker_evidence().persist_candidates(
-            source="eastmoney", external_account_id=external_account_id,
-            candidates=normalized["candidates"],
-        )
-        return {"ok": True, "source": loaded["source"], "database": loaded["database"],
-            "ocr_rows": loaded["row_count"],
-            "missing_deal_id_count": loaded["missing_deal_id_count"],
-            "normalization": {
-                key: normalized[key] for key in (
-                    "candidate_count", "accounting_eligible_count", "blocked_count", "limitations",
-                )
-            },
-            "persistence": persisted, "candidates": normalized["candidates"]}
-    except HTTPException:
-        raise
-    except (FileNotFoundError, V1EastMoneyDealReadError, EastMoneyDealMappingError, ExternalBrokerEvidenceError, ValueError) as exc:
+        return external_broker_evidence_ingestion_service().sync_from_ocr(payload)
+    except ExternalBrokerIngestionError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except (FileNotFoundError, V1EastMoneyDealReadError, EastMoneyDealMappingError,
+            ExternalBrokerEvidenceError, ValueError) as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
