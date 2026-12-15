@@ -473,10 +473,24 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                             "source_table": str(row[0]), "source_key": str(row[1]),
                             "field": str(column), "reason": "invalid_embedded_json",
                         })
+        history_edges = []
+        if "v1_history_edges" in tables:
+            for row in db.execute(
+                """SELECT source_table,source_key,target_table,target_key,relation_type
+                   FROM v1_history_edges
+                   ORDER BY source_table,source_key,target_table,target_key,relation_type"""
+            ).fetchall():
+                history_edges.append({
+                    "source_table": str(row[0]), "source_key": str(row[1]),
+                    "target_table": str(row[2]), "target_key": str(row[3]),
+                    "relation_type": str(row[4]),
+                })
         target["history_link_count"] = len(history_links)
         target["history_link_details"] = history_links
         target["unresolved_history_link_count"] = len(unresolved_history_links)
         target["unresolved_history_links"] = unresolved_history_links
+        target["history_edge_count"] = len(history_edges)
+        target["history_edge_details"] = history_edges
         target["invalid_history_json_field_count"] = len(invalid_json_fields)
         target["invalid_history_json_fields"] = invalid_json_fields
     return target
