@@ -15,13 +15,13 @@ class FusionPortfolioBacktestService:
         self, *, catalog: Any, fetch_bond_bars: Callable,
         fetch_stock_bars: Callable, fetch_index_bars: Callable,
         bond_stock_mapping: Callable, build_signals: Callable,
-        run_portfolio: Callable, run_ablation: Callable, minute_params: Any, bond_cost: Any, logger: Any,
+        run_portfolio: Callable, run_ablation: Callable, run_market_regime: Callable,\n        run_regime_matrix: Callable, minute_params: Any, bond_cost: Any, logger: Any,
     ):
         self.catalog = catalog
         self.fetch_bond_bars, self.fetch_stock_bars = fetch_bond_bars, fetch_stock_bars
         self.fetch_index_bars, self.bond_stock_mapping = fetch_index_bars, bond_stock_mapping
         self.build_signals, self.run_portfolio = build_signals, run_portfolio
-        self.run_ablation, self.minute_params, self.bond_cost, self.logger = run_ablation, minute_params, bond_cost, logger
+        self.run_ablation, self.run_market_regime, self.run_regime_matrix = run_ablation, run_market_regime, run_regime_matrix\n        self.minute_params, self.bond_cost, self.logger = minute_params, bond_cost, logger
 
     def _definition(self, body: Mapping[str, Any]) -> tuple[str, dict]:
         strategy_id = str(body.get("strategy_id", "")).strip()
@@ -147,6 +147,66 @@ class FusionPortfolioBacktestService:
         result.update({
             "strategy_id": strategy_id, "strategy_version": definition["version"],
             "strategy_name": definition["name"], "skipped": skipped,
+        })
+        return result
+
+    def market_regimes(self, body: Mapping[str, Any]) -> dict:
+        strategy_id, definition = self._definition(body)
+        codes = self._codes(body, "市场状态分析至少选择2只可转债")
+        index_code = str(body.get("index_code", "000001")).strip()
+        if index_code not in ("000001", "399006"):
+            raise FusionPortfolioBacktestError("指数代码仅支持000001上证指数或399006创业板指")
+        index_bars = self.fetch_index_bars(index_code, "daily")
+        if index_bars is None or len(index_bars) < 30:
+            raise FusionPortfolioBacktestError(f"指数{index_code}日线数据不足30个交易日")
+        frames, stock_frames, skipped = self._load_data(codes)
+        if len(frames) < 2:
+            raise FusionPortfolioBacktestError(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
+        execution = definition["execution"]
+        result = self.run_market_regime(
+            frames, stock_frames, list(frames), definition["config"], index_bars,
+            cash=float(body.get("cash", execution["cash"])),
+            stop_loss=float(execution["stop_loss"]),
+            take_profit=float(execution["take_profit"]),
+            max_hold_bars=int(execution["max_hold_bars"]),
+            intraday_only=bool(execution.get("intraday_only", True)),
+            max_positions=int(body.get("max_positions", 5)),
+            max_position_pct=float(body.get("max_position_pct", 0.2)),
+            max_total_exposure=float(body.get("max_total_exposure", 0.95)),
+        )
+        result.update({
+            "strategy_id": strategy_id, "strategy_version": definition["version"],
+            "strategy_name": definition["name"], "index_code": index_code,
+            "skipped": skipped,
+        })
+        return result
+
+    def regime_matrix(self, body: Mapping[str, Any]) -> dict:
+        strategy_id, definition = self._definition(body)
+        codes = self._codes(body, "矩阵实验至少选择2只可转债")
+        index_code = str(body.get("index_code", "000001")).strip()
+        if index_code not in ("000001", "399006"):
+            raise FusionPortfolioBacktestError("指数代码仅支持000001上证指数或399006创业板指")
+        index_bars = self.fetch_index_bars(index_code, "daily")
+        if index_bars is None or len(index_bars) < 60:
+            raise FusionPortfolioBacktestError(f"指数{index_code}日线数据不足60个交易日")
+        frames, stock_frames, skipped = self._load_data(codes)
+        if len(frames) < 2:
+            raise FusionPortfolioBacktestError(f"有效转债不足2只（跳过：{';'.join(skipped)}）")
+        result = self.run_regime_matrix(
+            frames, stock_frames, list(frames), definition["config"], index_bars,
+            cash=float(body.get("cash", definition["execution"]["cash"])),
+            max_variants=int(body.get("max_variants", 6)),
+            n_splits=int(body.get("n_splits", 3)),
+            initial_history_ratio=float(body.get("initial_history_ratio", 0.5)),
+            max_positions=int(body.get("max_positions", 5)),
+            max_position_pct=float(body.get("max_position_pct", 0.2)),
+            max_total_exposure=float(body.get("max_total_exposure", 0.95)),
+        )
+        result.update({
+            "strategy_id": strategy_id, "strategy_version": definition["version"],
+            "strategy_name": definition["name"], "index_code": index_code,
+            "skipped": skipped,
         })
         return result
 
