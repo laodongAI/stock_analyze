@@ -65,13 +65,16 @@ def get_strategy_set_read_service():
     """Compose the Application query service over the V1 compatibility adapter."""
     from application.services.strategy_set_read import StrategySetReadService
     from infrastructure.legacy.strategy_set_read_repository import (
-        LegacyStrategySetReadRepository, legacy_strategy_set_evolution_status,
+        LegacyStrategySetReadRepository, LegacyStrategySetCalendar,
+        legacy_strategy_set_evolution_status,
     )
-    from stock_analysis import strategy_set_store
+    from stock_analysis import store, strategy_set_presets, strategy_set_store
 
     return StrategySetReadService(
         LegacyStrategySetReadRepository(strategy_set_store),
         legacy_strategy_set_evolution_status,
+        calendar=LegacyStrategySetCalendar(store),
+        presets=strategy_set_presets.PRESETS,
     )
 
 
