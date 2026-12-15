@@ -415,3 +415,13 @@ application-facing method contract and that all three remain registered.
 Existing provider-specific tests continue to own the exact volume-conversion,
 bar-order and timestamp semantics. This clarification changes no runtime
 conversion and preserves the legacy raw Sina `kline()` behavior.
+
+
+A provider golden-vector regression now feeds equivalent stock, Shenzhen
+convertible-bond and index minute bars through all three adapters. It locks the
+OHLC values, end-of-bar timestamp and canonical volume unit (`手`) to the same
+result while supplying source-native Sina volumes (shares for stocks/indexes,
+sheets for Shenzhen convertible bonds). This complements the individual
+provider parser tests and catches a future accidental double-conversion or
+missing conversion at the adapter boundary. The test is committed but awaits
+execution on a real runner.

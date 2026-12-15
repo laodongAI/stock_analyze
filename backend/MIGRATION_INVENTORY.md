@@ -349,7 +349,7 @@ Latest inspected main commit: `dd369d51a6b93c2e44ad8c4a2b1ffd4f78e5622b`.
 
 The workflow run for `dd369d51a6b93c2e44ad8c4a2b1ffd4f78e5622b` completed with failure, but the Backend tests and Frontend typecheck/build jobs expose no executed steps. The job-steps endpoint returns an empty step list. This is not test evidence and must not be described as a source-code test failure or a passing run.
 
-The new compatibility and transaction tests are committed but unexecuted. No runtime route/OpenAPI comparison, Windows startup, full pytest, frontend build, safe-copy database fingerprint comparison, or V1/V2 ledger reconciliation is claimed. P2-1 through P2-4 and later P3-P5 migration gates remain open until their respective evidence is collected.
+The new compatibility, transaction and provider golden-vector tests are committed but unexecuted. No runtime route/OpenAPI comparison, Windows startup, full pytest, frontend build, safe-copy database fingerprint comparison, or V1/V2 ledger reconciliation is claimed. P2-1 through P2-4 and later P3-P5 migration gates remain open until their respective evidence is collected.
 
 
 ### Root duplicate package retirement (2026-12-15)
@@ -376,3 +376,18 @@ and legacy-router identity tests guard API behavior. This removes duplicate
 implementations, not functionality; the compatibility test still requires
 execution on the supported Windows and CI environments before this cleanup
 can be accepted as runtime-verified.
+
+
+### Provider golden-vector preservation gate (2026-12-15)
+
+Added an offline cross-provider minute-bar golden-vector test for stock,
+Shenzhen convertible-bond and index assets. It routes equivalent OHLCV values
+through EastMoney, Sina and Tencent adapters and asserts identical timestamps,
+OHLC values and canonical volume in lots (`手`). The Sina fixtures deliberately
+use native source units so the test detects both missing and duplicate
+conversion. Provider-specific parser/unit tests remain in place.
+
+This adds source-contract evidence only; it has not executed while Actions
+continues to allocate no runner steps. P2-1 remains open pending real test
+execution, provider fallback/network evidence and copied-database persistence
+verification.
