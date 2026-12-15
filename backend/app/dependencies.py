@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import threading
 from typing import Any, Callable
 
 from application.services.v1_store_service_registry import V1StoreServiceRegistry
@@ -762,7 +763,7 @@ def create_bond_market_data_providers() -> tuple[Any, Any]:
 
 
 _market_data_services_registry = None
-_market_data_services_lock = __import__("threading").RLock()
+_market_data_services_lock = threading.RLock()
 
 
 def get_market_data_services(force: bool = False):
