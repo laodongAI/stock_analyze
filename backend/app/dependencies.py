@@ -315,6 +315,16 @@ def create_market_data_services(
 
 
 
+
+def get_v1_bond_universe_query_service() -> Any:
+    """Resolve the V1 bond-universe query service through the active repository registry."""
+    from application.services.bond_universe_query import BondUniverseQueryService
+    from stock_analysis import store
+
+    repository = store._service_registry.repository("universe", "universe")
+    return BondUniverseQueryService(repository)
+
+
 def get_v1_backtest_history_service() -> Any:
     """Resolve the V1 backtest-history Application service."""
     from application.services.backtest_history import BacktestHistoryService
@@ -419,7 +429,7 @@ def create_v1_stock_bar_repository_adapter(**dependencies: Any) -> Any:
 
 __all__ = [
     "create_v1_store_services", "create_market_data_services",
-    "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository", "get_v1_backtest_history_service",
+    "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository", "get_v1_backtest_history_service", "get_v1_bond_universe_query_service",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
     "create_board_map_provider", "create_bond_stock_mapping_service",
