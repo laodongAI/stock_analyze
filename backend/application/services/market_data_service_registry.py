@@ -20,6 +20,7 @@ class MarketDataServiceRegistry:
     stock_kline_history: Any
     stock_daily_sync: Any
     akshare_daily_provider: Any
+    retry_executor: Any
 
     def clear_gap_cooldown(self) -> None:
         self.market_sync.clear_gap_cooldown()
