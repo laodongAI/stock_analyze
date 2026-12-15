@@ -1,16 +1,14 @@
 """Durable, separate storage for externally sourced broker order/fill evidence."""
 from __future__ import annotations
 
+from backend.strategy_v2.application.errors import ExternalBrokerEvidenceError
+
 from infrastructure.persistence.sqlite import SQLiteDatabaseTarget, execute_schema_transaction
 
 from contextlib import closing
 import json
 import sqlite3
 from typing import Any, Mapping, Sequence
-
-
-class ExternalBrokerEvidenceError(ValueError):
-    """External broker evidence conflicts with immutable provenance."""
 
 
 class ExternalBrokerEvidenceRepository:
