@@ -86,6 +86,19 @@ def backtest_run_service() -> Any:
 
 
 
+
+def strategy_catalog_read_service() -> Any:
+    from backend.strategy_v2.application.catalog_service import StrategyCatalogService
+    from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
+    from backend.strategy_v2.domain.type_checker import DEFAULT_FEATURE_TYPES
+
+    return StrategyCatalogService(
+        repository=None,
+        node_registry=BUILTIN_NODE_REGISTRY,
+        feature_types=DEFAULT_FEATURE_TYPES,
+    )
+
+
 def strategy_catalog_service() -> Any:
     from backend.strategy_v2.application.catalog_service import StrategyCatalogService
     from backend.strategy_v2.domain.builtin_nodes import BUILTIN_NODE_REGISTRY
@@ -125,7 +138,7 @@ __all__ = [
     "review_parity_repository", "monitor_pool_repository",
     "external_broker_evidence_repository", "v1_eastmoney_deal_reader",
     "v1_backtest_preflight", "backtest_run_service", "risk_review_service",
-    "strategy_catalog_service",
+    "strategy_catalog_service", "strategy_catalog_read_service",
     "native_review_calculation_service", "native_review_context_builder",
     "review_parity_service",
 ]
