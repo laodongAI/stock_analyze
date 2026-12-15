@@ -15,7 +15,7 @@ import pandas as pd
 
 from domains.strategy import legacy_strategy_set_rules as rules
 from application.services.legacy_strategy_set_engine import CodeData
-from stock_analysis.strategy_set_presets import StrategySet
+from domains.strategy.legacy_strategy_set import StrategySet
 from application.serialization import clean_json
 
 SWING_PCT = 0.008        # 事后波段最小涨幅：某根5分钟收盘 → 其后1小时内最高收盘
