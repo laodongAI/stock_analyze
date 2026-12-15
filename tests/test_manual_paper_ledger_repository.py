@@ -122,3 +122,27 @@ def test_manual_repository_rejects_risk_over_budget_without_reserving_cash(monke
     ).fetchone()
     assert tuple(cash) == (100_000, 0)
     assert conn.execute("SELECT COUNT(*) FROM fusion_manual_order").fetchone()[0] == 0
+
+
+def test_manual_repository_matching_expires_orders_and_releases_frozen_cash(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now - timedelta(minutes=1)).isoformat(),
+        "expired-buy", stop_price=99,
+    )
+    result = repo.match_pending(period="1")
+    assert result["expired"] == [order["order_id"]]
+    state = conn.execute(
+        "SELECT status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert state[0] == "expired"
+    assert state[1] == 0
+    cash = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert tuple(cash) == (100_000, 0)
