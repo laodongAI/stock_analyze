@@ -145,6 +145,51 @@ def _paper_preset_inventory() -> list[dict]:
     return result
 
 
+def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
+                                       manifest_records: list[dict]) -> dict[str, Any]:
+    """Reconcile each enumerated V1 source identity and digest with its own manifest."""
+    manifest_index = {
+        (str(row["source_family"]), str(row["source_id"]), int(row["source_version"])): row
+        for row in manifest_records
+    }
+    report = {}
+    for family, records in source_families.items():
+        imported = aliases = excluded = missing = mismatched = 0
+        details = []
+        for source in records:
+            source_id = str(source["strategy_id"])
+            version = int(source["version"])
+            expected_digest = str(source["source_digest"])
+            identity = (family, source_id, version)
+            entry = manifest_index.get(identity)
+            status = "missing"
+            if entry is None:
+                missing += 1
+            elif str(entry.get("source_digest") or "") != expected_digest:
+                status = "digest_mismatch"
+                mismatched += 1
+            else:
+                status = str(entry.get("status") or "unknown")
+                if status == "imported_blocked":
+                    imported += 1
+                elif status == "deduplicated_alias":
+                    aliases += 1
+                elif status.startswith("excluded_"):
+                    excluded += 1
+            details.append({
+                "source_id": source_id, "source_version": version,
+                "expected_digest": expected_digest, "status": status,
+            })
+        report[family] = {
+            "source_total": len(records), "imported_count": imported,
+            "alias_count": aliases, "excluded_count": excluded,
+            "missing_count": missing, "digest_mismatch_count": mismatched,
+            "accounted_count": imported + aliases + excluded,
+            "records": details,
+        }
+    return report
+
+
 def _history_inventory(conn, tables: set[str]) -> dict[str, Any]:
     legacy_tables = (
         "rs_strategy_version", "rs_run_config", "rs_event", "rs_trade", "rs_fill",
@@ -289,6 +334,17 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
     native_db_path = strategy_v2_database_path(target_database_path)
     native_target = audit_native_migration_database(native_db_path)
 
+    source_families = {
+        "strategy_set_store": set_inventory,
+        "strategy_set_presets": set_presets,
+        "fusion_strategy_version": fusion_records,
+        "paper_strategy_presets": paper_presets,
+        "strategy_lab": research,
+    }
+    source_migration_status = _source_manifest_reconciliation(
+        source_families, native_target.get("manifest_records", []),
+    )
+
     rule_engines = {
         "strategy_set_rules": "V1 StrategySet entry/exit rules",
         "paper_intraday_rules": "V1 intraday decision state machine",
@@ -335,6 +391,7 @@ def audit_v1_strategy_inventory(*, limit: int = 20000,
             "v2_selection_tables_not_v1_sources": v2_selection_tables,
             "rule_engines": rule_engines,
             "source_record_total": source_records,
+            "source_migration_status": source_migration_status,
         },
         "v2_target_inventory": {
             "strategy_definition_version_count": len(target_versions),
