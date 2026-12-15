@@ -390,16 +390,29 @@ class ManualPaperLedgerRepository:
             "occurred_at": row[3], "payload": json.loads(row[4]), "created_at": row[5],
         } for row in rows]
 
-    def acknowledge_manual_stop_event(self, event_id: str) -> bool:
+    def acknowledge_manual_stop_event(
+        self, event_id: str, account_id: str | None = None,
+    ) -> bool:
+        """Acknowledge one durable event, optionally constrained to its owning account."""
+        self.ensure_schema()
         conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
-        cursor = conn.execute(
-            """UPDATE fusion_manual_stop_event SET acknowledged_at=?
-               WHERE event_id=? AND acknowledged_at IS NULL""",
-            (now, event_id),
-        )
-        conn.commit()
-        return cursor.rowcount == 1
+        try:
+            cursor = conn.execute(
+                """UPDATE fusion_manual_stop_event SET acknowledged_at=?
+                   WHERE event_id=? AND acknowledged_at IS NULL
+                     AND EXISTS (
+                         SELECT 1 FROM fusion_manual_stop s
+                         WHERE s.stop_id=fusion_manual_stop_event.stop_id
+                           AND (? IS NULL OR s.account_id=?)
+                     )""",
+                (now, event_id, account_id, account_id),
+            )
+            conn.commit()
+            return cursor.rowcount == 1
+        except Exception:
+            conn.rollback()
+            raise
 
     def get_manual_stop_snapshot(self, stop_id: str) -> dict | None:
         row = self._connection_factory().execute(
