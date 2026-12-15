@@ -37,7 +37,6 @@ from app.dependencies import (
     create_v1_store_services,
     create_trading_calendar_provider,
     create_industry_mapping_repository,
-    create_trading_calendar_loader,
 )
 
 # Preserve legacy module attributes while the implementations live in Infrastructure.
@@ -104,10 +103,9 @@ def refresh_trading_calendar() -> bool:
         _calendar_holidays = holidays
         _calendar_loaded = True
 
-    loader = create_trading_calendar_loader(
+    loader = _service_registry.trading_calendar_loader(
         provider=_calendar_provider,
         build_holiday_dates=_trading_calendar.build_holiday_dates,
-        logger=log,
     )
     return loader.refresh(
         is_loaded=lambda: _calendar_loaded,
