@@ -21,29 +21,29 @@ class FusionPaperWorkerService:
 
     def scan_approved_signals_once(self, now: datetime | None = None) -> dict:
         """扫描已完成分钟Bar；按上一已完成交易日市场状态与审批版本生成幂等委托。"""
-            bonds = self._gateway.bonds
-            fusion_live = self._gateway.fusion_live
-            store = self._gateway.store
-            strategy_fusion = self._gateway.strategy_fusion
-            paper_watchlist = self._gateway.paper_watchlist
-            paper_methods = self._gateway.paper_methods
-            log = self._gateway.logger
-            growth_index_market_gate = self._gateway.growth_index_market_gate
-            get_paper_preflight = self._gateway.get_paper_preflight
-            evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
-            target_position_ratio = self._gateway.target_position_ratio
-            fetch_stock_kline = self._gateway.fetch_stock_kline
-            BOND_COST = self._gateway.BOND_COST
-            calculate_bar_fill = self._gateway.calculate_bar_fill
-            validate_bond_price_band = self._gateway.validate_bond_price_band
-            validate_next_completed_bar = self._gateway.validate_next_completed_bar
+        bonds = self._gateway.bonds
+        fusion_live = self._gateway.fusion_live
+        store = self._gateway.store
+        strategy_fusion = self._gateway.strategy_fusion
+        paper_watchlist = self._gateway.paper_watchlist
+        paper_methods = self._gateway.paper_methods
+        log = self._gateway.logger
+        growth_index_market_gate = self._gateway.growth_index_market_gate
+        get_paper_preflight = self._gateway.get_paper_preflight
+        evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
+        target_position_ratio = self._gateway.target_position_ratio
+        fetch_stock_kline = self._gateway.fetch_stock_kline
+        BOND_COST = self._gateway.BOND_COST
+        calculate_bar_fill = self._gateway.calculate_bar_fill
+        validate_bond_price_band = self._gateway.validate_bond_price_band
+        validate_next_completed_bar = self._gateway.validate_next_completed_bar
         now = now or datetime.now().astimezone()
         if now.tzinfo is None:
             now = now.replace(tzinfo=ZoneInfo('Asia/Shanghai'))
         now_utc = now.astimezone(timezone.utc)
         now_local_naive = now.astimezone(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
         # 监控池由选股策略自动维护：每个交易日生成一份完整快照，不再要求用户手工选债。
-            # paper_watchlist is supplied by the infrastructure gateway
+        # paper_watchlist is supplied by the infrastructure gateway
         auto_watchlist = paper_watchlist.ensure_daily_auto_watchlist()
         # 创业板指数作为市场级总控：只有15m MACD红区且放量时才允许策略新开仓。
         # 卖出监控/已有持仓风控在独立循环中继续运行，不受此开仓闸门阻断。
@@ -67,7 +67,7 @@ class FusionPaperWorkerService:
         conn = store.connect()
         fusion_live.expire_pending_paper_orders(now_utc)
     
-            # paper_methods is supplied by the infrastructure gateway
+        # paper_methods is supplied by the infrastructure gateway
         paper_methods.ensure_schema()
         approvals = conn.execute(
             """SELECT a.strategy_id,a.strategy_version,a.regime,a.variant_key,a.risk_profile,
@@ -115,7 +115,7 @@ class FusionPaperWorkerService:
                     "orders_reused": 0, "skipped": len(approvals),
                     "market_regime": current_regime, "reason": "转债行情池缺失，fail-closed"}
         # 模拟自动操盘必须先配置固定10只监控债券；不再默认扫描成交额前30只。
-            # paper_watchlist is supplied by the infrastructure gateway
+        # paper_watchlist is supplied by the infrastructure gateway
         watchlist = paper_watchlist.list_watchlist()
         if not watchlist.get("configured"):
             return {
@@ -326,22 +326,22 @@ class FusionPaperWorkerService:
     def match_pending_paper_orders_once(self, now: datetime | None = None,
                                         max_participation: float = 0.05) -> dict:
         """用信号之后的首根已完成可执行分钟Bar撮合；状态或口径不明时只记no_fill。"""
-            bonds = self._gateway.bonds
-            fusion_live = self._gateway.fusion_live
-            store = self._gateway.store
-            strategy_fusion = self._gateway.strategy_fusion
-            paper_watchlist = self._gateway.paper_watchlist
-            paper_methods = self._gateway.paper_methods
-            log = self._gateway.logger
-            growth_index_market_gate = self._gateway.growth_index_market_gate
-            get_paper_preflight = self._gateway.get_paper_preflight
-            evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
-            target_position_ratio = self._gateway.target_position_ratio
-            fetch_stock_kline = self._gateway.fetch_stock_kline
-            BOND_COST = self._gateway.BOND_COST
-            calculate_bar_fill = self._gateway.calculate_bar_fill
-            validate_bond_price_band = self._gateway.validate_bond_price_band
-            validate_next_completed_bar = self._gateway.validate_next_completed_bar
+        bonds = self._gateway.bonds
+        fusion_live = self._gateway.fusion_live
+        store = self._gateway.store
+        strategy_fusion = self._gateway.strategy_fusion
+        paper_watchlist = self._gateway.paper_watchlist
+        paper_methods = self._gateway.paper_methods
+        log = self._gateway.logger
+        growth_index_market_gate = self._gateway.growth_index_market_gate
+        get_paper_preflight = self._gateway.get_paper_preflight
+        evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
+        target_position_ratio = self._gateway.target_position_ratio
+        fetch_stock_kline = self._gateway.fetch_stock_kline
+        BOND_COST = self._gateway.BOND_COST
+        calculate_bar_fill = self._gateway.calculate_bar_fill
+        validate_bond_price_band = self._gateway.validate_bond_price_band
+        validate_next_completed_bar = self._gateway.validate_next_completed_bar
     
         now = now or datetime.now().astimezone()
         if now.tzinfo is None:
@@ -485,22 +485,22 @@ class FusionPaperWorkerService:
 
     def monitor_paper_exits_once(self, now: datetime | None = None) -> dict:
         """根据已完成分钟Bar监控止损、止盈、策略退出和尾盘强制退出信号。"""
-            bonds = self._gateway.bonds
-            fusion_live = self._gateway.fusion_live
-            store = self._gateway.store
-            strategy_fusion = self._gateway.strategy_fusion
-            paper_watchlist = self._gateway.paper_watchlist
-            paper_methods = self._gateway.paper_methods
-            log = self._gateway.logger
-            growth_index_market_gate = self._gateway.growth_index_market_gate
-            get_paper_preflight = self._gateway.get_paper_preflight
-            evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
-            target_position_ratio = self._gateway.target_position_ratio
-            fetch_stock_kline = self._gateway.fetch_stock_kline
-            BOND_COST = self._gateway.BOND_COST
-            calculate_bar_fill = self._gateway.calculate_bar_fill
-            validate_bond_price_band = self._gateway.validate_bond_price_band
-            validate_next_completed_bar = self._gateway.validate_next_completed_bar
+        bonds = self._gateway.bonds
+        fusion_live = self._gateway.fusion_live
+        store = self._gateway.store
+        strategy_fusion = self._gateway.strategy_fusion
+        paper_watchlist = self._gateway.paper_watchlist
+        paper_methods = self._gateway.paper_methods
+        log = self._gateway.logger
+        growth_index_market_gate = self._gateway.growth_index_market_gate
+        get_paper_preflight = self._gateway.get_paper_preflight
+        evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
+        target_position_ratio = self._gateway.target_position_ratio
+        fetch_stock_kline = self._gateway.fetch_stock_kline
+        BOND_COST = self._gateway.BOND_COST
+        calculate_bar_fill = self._gateway.calculate_bar_fill
+        validate_bond_price_band = self._gateway.validate_bond_price_band
+        validate_next_completed_bar = self._gateway.validate_next_completed_bar
         now = now or datetime.now().astimezone()
         if now.tzinfo is None:
             now = now.astimezone()
