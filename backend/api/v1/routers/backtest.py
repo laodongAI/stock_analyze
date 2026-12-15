@@ -9,8 +9,7 @@ from dataclasses import replace
 import pandas as pd  # RSI 空值判定需要（迁移时曾丢失，导致 /api/backtest 必抛 NameError）
 from fastapi import APIRouter, Body, Query
 
-from api.v1.helpers import (code_error, sig_params, BARS_PER_YEAR_MIN,
-                       QUAD_PERIODS, _CODE_RE)
+from api.v1.helpers import code_error
 from api.responses import err
 from app.dependencies import (
     get_v1_backtest_history_service, get_v1_backtest_read_service,
@@ -23,11 +22,9 @@ from app.dependencies import (
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
 from stock_analysis import fusion_live, fusion_paper_engine
-from stock_analysis.backtest import run_backtest
-from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_daily,
-                                  fetch_bond_kline, fetch_index_daily,
+from stock_analysis.bonds import (bond_stock_mapping, fetch_bond_kline,
                                   fetch_index_kline)
-from stock_analysis.config import BOND_COST, BOND_DAILY_PARAMS, BOND_MINUTE_PARAMS
+from stock_analysis.config import BOND_COST, BOND_MINUTE_PARAMS
 from stock_analysis.data import fetch_stock_kline
 from stock_analysis.log import get_logger
 from stock_analysis.portfolio import run_portfolio
