@@ -131,3 +131,42 @@ def test_entry_evaluator_passes_pre_gate_when_forming_bar_proof_exists():
     result = evaluate_entry_state(contract, features, {"filled_stage": 0})
     assert result["action"] == "BLOCKED"
     assert result["reason"] != "pre_forming_15m_proof_missing"
+
+
+
+def test_prior_day_morning_high_rule_matches_v1_full_exit_semantics():
+    definition = PRESETS[0].to_definition()
+    definition["rules"]["entry_style"] = "intraday_habit"
+    definition["rules"]["take_profit_pct"] = 0.0
+    definition["rules"]["exit_on_index_green"] = "off"
+    preset = type(PRESETS[0]).from_definition(definition)
+    contract = build_contract(preset, "sell")
+    values = {
+        "mod": 645, "close": 101.0, "prev_low5": 100.0,
+        "idx_available": 0, "idx_regime15": "neutral",
+        "j15l": 20.0, "j15l_prev": 20.0,
+        "k15l": 20.0, "k15l_prev": 20.0, "d15l": 20.0, "d15l_prev": 20.0,
+        "hist": 0.1, "hist_prev5": 0.1,
+        "pd_late_selloff_streak": 0.0, "pd_morning_high": 1.0,
+    }
+    keys = list(values)
+    features = {
+        **values,
+        "__meta__": {
+            "closed_bar": True, "fresh": True, "validity": "valid",
+            "warmup_complete": True, "source": "test", "source_revision": "r1",
+            "price_basis": "raw", "timeframe": "5m",
+            "bar_timestamp": "2026-12-14T10:45:00+08:00",
+            "as_of": "2026-12-14T10:45:00+08:00",
+            "feature_validity": {key: True for key in keys},
+            "feature_fresh": {key: True for key in keys},
+            "feature_warmup_complete": {key: True for key in keys},
+        },
+    }
+    result = evaluate_exit_state(
+        contract, features,
+        {"has_position": True, "unrealized_pnl_pct": 1.0, "hold_bars": 1},
+    )
+    assert result["action"] == "EXIT"
+    assert result["reason_code"] == "PRIOR_DAY_MORNING_HIGH"
+    assert result["exit_ratio"] == 1.0
