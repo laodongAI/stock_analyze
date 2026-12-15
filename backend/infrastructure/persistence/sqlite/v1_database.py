@@ -179,10 +179,11 @@ def get_connection(database_path: str) -> sqlite3.Connection:
               PRIMARY KEY(strategy_id, version));
             CREATE INDEX IF NOT EXISTS idx_fusion_strategy_created
               ON fusion_strategy_version(created_at);
-                """)
-            # BEGIN IMMEDIATE + re-read table_info serializes additive migrations
-            # across processes; the process lock also avoids same-process races.
-            _migrate_additive_schema(conn)
+                """, migration=_apply_additive_migrations)
+            # Base tables/indexes/triggers and additive compatibility columns now
+            # commit or roll back as one DDL unit. BEGIN IMMEDIATE inside the
+            # shared helper serializes competing processes; this lock also
+            # avoids same-process PRAGMA journal_mode/bootstrap races.
     
         except BaseException:
             conn.close()

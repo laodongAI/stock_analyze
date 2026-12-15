@@ -284,6 +284,12 @@ def test_v1_additive_migration_rolls_back_and_recovers_on_next_bootstrap(
     assert "trading_status" not in tick_columns
     assert "volume_source" not in minute_columns
     assert "filters_json" not in snapshot_columns
+    # Base DDL created during this same bootstrap must roll back with the
+    # interrupted additive migration, rather than leaving a half-initialized DB.
+    with sqlite3.connect(database) as legacy:
+        assert legacy.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='universe'"
+        ).fetchone() is None
     assert not hasattr(local, "conn")
 
     monkeypatch.setattr(v1_database, "_apply_additive_migrations", original)
