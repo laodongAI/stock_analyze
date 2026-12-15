@@ -268,10 +268,18 @@ def test_trading_calendar_loader_is_owned_and_cached_by_application_registry():
     first = registry.trading_calendar_loader(
         provider=provider, build_holiday_dates=build_holidays,
     )
+    same = registry.trading_calendar_loader(
+        provider=provider, build_holiday_dates=build_holidays,
+    )
+    replacement_provider = object()
+    replacement_builder = lambda frame: {"ignored"}
     second = registry.trading_calendar_loader(
-        provider=object(), build_holiday_dates=lambda frame: {"ignored"},
+        provider=replacement_provider, build_holiday_dates=replacement_builder,
     )
 
-    assert first is second
+    assert first is same
+    assert second is not first
     assert first._provider is provider
     assert first._build_holiday_dates is build_holidays
+    assert second._provider is replacement_provider
+    assert second._build_holiday_dates is replacement_builder
