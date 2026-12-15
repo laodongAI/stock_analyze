@@ -66,14 +66,23 @@ def _reconcile_strategy_sources(source: dict[str, Any], manifest) -> dict[str, A
 
 def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
     """Expose every unresolved strategy-version binding instead of hiding it in archive counts."""
-    linked, unresolved, unbound = [], [], []
+    linked, unresolved, unbound, invalid_json = [], [], [], []
     by_table: dict[str, dict[str, int]] = {}
     for record in history.get("results", []):
         table = str(record["source_table"])
         counts = by_table.setdefault(table, {
             "records": 0, "linked": 0, "unresolved": 0, "unbound": 0,
+            "invalid_json_reference_fields": 0,
         })
         counts["records"] += 1
+        malformed_fields = list(record.get("invalid_json_reference_fields", []))
+        if malformed_fields:
+            invalid_json.append({
+                "source_table": table,
+                "source_key": record["source_key"],
+                "columns": malformed_fields,
+            })
+            counts["invalid_json_reference_fields"] += len(malformed_fields)
         for link in record.get("strategy_links", []):
             status = str(link.get("status") or "")
             detail = {
@@ -98,9 +107,13 @@ def _reconcile_historical_links(history: dict[str, Any]) -> dict[str, Any]:
         "linked_reference_count": len(linked),
         "unresolved_reference_count": len(unresolved),
         "unbound_record_count": len(unbound),
+        "invalid_json_reference_field_count": sum(
+            len(item["columns"]) for item in invalid_json
+        ),
+        "invalid_json_reference_fields": invalid_json,
         "by_source_table": by_table,
         "unresolved_references": unresolved,
-        "all_explicit_references_linked": not unresolved,
+        "all_explicit_references_linked": not unresolved and not invalid_json,
     }
 
 
