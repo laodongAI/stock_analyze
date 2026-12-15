@@ -297,7 +297,7 @@ def match_pending(account_id: str | None = None, period: str = "15",
     """只从本地沉淀Bar撮合；不接受前端传入行情，严格禁止信号Bar成交。"""
     ManualPaperLedgerRepository.ensure_schema()
     if period not in ("1","5","15"): raise ValueError("撮合周期仅支持1/5/15分钟")
-    participation=FusionPaperLedgerRepository.FusionPaperLedgerRepository._finite(max_participation,"成交量参与率",0.0001)
+    participation=FusionPaperLedgerRepository._finite(max_participation,"成交量参与率",0.0001)
     if participation>0.2: raise ValueError("成交量参与率不能超过20%")
     conn=store.connect()
     # 先处理已存在的保护止损，确保触发止损优先于同一轮普通卖单撮合。
