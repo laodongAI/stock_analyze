@@ -6,11 +6,15 @@ from typing import Any, Protocol, runtime_checkable
 
 @runtime_checkable
 class MarketDataProvider(Protocol):
-    """Common normalized interface for external market-data providers.
+    """Common application interface for external market-data providers.
 
     Provider-specific wire formats, symbol conventions and volume conversions
-    remain inside each adapter. Methods return the application's normalized
-    market-data shape.
+    remain inside each adapter. The persistence-safe canonical bar methods are
+    minute_window() and daily(): both return OHLCV with volume normalized to
+    the application's "手" unit. kline() is retained as a low-level provider
+    query for compatibility; its volume may remain in provider-native units
+    (notably Sina) and must not be persisted or compared across providers
+    without applying the asset-specific normalization contract.
     """
 
     PROVIDER_NAME: str
