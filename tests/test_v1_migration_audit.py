@@ -116,6 +116,11 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
                 'unresolved_source_version','source version absent'
             )"""
         )
+        connection.execute(
+            """INSERT INTO v1_history_edges VALUES(
+                'rs_fill','fill-1','rs_trade','trade-1','references_trade_id'
+            )"""
+        )
 
     result = audit_native_migration_database(str(database))
     assert result["native_migration_version_count"] == 2
@@ -124,6 +129,8 @@ def test_native_audit_matches_asset_versions_to_manifest_refs_and_reports_histor
     assert result["history_link_count"] == 1
     assert result["unresolved_history_link_count"] == 1
     assert result["unresolved_history_links"][0]["strategy_id"] == "missing-source"
+    assert result["history_edge_count"] == 1
+    assert result["history_edge_details"][0]["relation_type"] == "references_trade_id"
     assert result["invalid_history_json_field_count"] == 1
     assert result["invalid_history_json_fields"][0]["field"] == "results_json"
 
