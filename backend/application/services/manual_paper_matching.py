@@ -220,7 +220,7 @@ class ManualPaperMatchingService:
         # until an explicit consumer acknowledgement; a lost HTTP response can
         # therefore be recovered by the next matching request.
         pending_trigger_events = (
-            self.repository.list_pending_manual_stop_events()
+            self.repository.list_pending_manual_stop_events(account_id=account_id)
             if hasattr(self.repository, "list_pending_manual_stop_events") else []
         )
         stop_result = {
