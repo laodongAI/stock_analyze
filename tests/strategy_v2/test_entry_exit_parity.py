@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import pandas as pd
+
+from backend.stock_analysis.strategy_set_presets import PRESETS
+from backend.stock_analysis.strategy_set_rules import FRAME_COLUMNS
+from backend.strategy_v2.application.entry_exit_parity import (
+    run_buy_state_parity,
+    run_sell_state_parity,
+)
+from backend.strategy_v2.application.v1_native_migration import build_contract
+
+
+def _v1_frame(**overrides):
+    row = {column: 0.0 for column in FRAME_COLUMNS}
+    row.update({
+        "dt": "2026-12-14T10:00:00+08:00",
+        "phase": "AT",
+        "idx_regime15": "green",
+        "pd_turn_mods": [],
+    })
+    row.update(overrides)
+    return [row]
+
+
+def _v2_features(**overrides):
+    values = {
+        "phase": "AT",
+        "mod": 600,
+        "idx_available": 1,
+        "idx_regime15": "green",
+        "idx_hist5": 0.0,
+        "idx_hist5_prev": 0.0,
+        "idx_vr15": 0.0,
+    }
+    values.update(overrides)
+    keys = list(values)
+    values["__meta__"] = {
+        "closed_bar": True,
+        "fresh": True,
+        "validity": "valid",
+        "warmup_complete": True,
+        "source": "frozen-parity-fixture",
+        "source_revision": "r1",
+        "price_basis": "raw",
+        "timeframe": "5m",
+        "bar_timestamp": "2026-12-14T10:00:00+08:00",
+        "as_of": "2026-12-14T10:00:00+08:00",
+        "feature_validity": {key: True for key in keys},
+        "feature_fresh": {key: True for key in keys},
+        "feature_warmup_complete": {key: True for key in keys},
+    }
+    return values
+
+
+def test_buy_parity_calls_v1_rule_engine_and_native_v2_gate_on_same_snapshot():
+    preset = PRESETS[0]
+    contract = build_contract(preset, "buy")
+    result = run_buy_state_parity({
+        "snapshot_id": "market-snapshot-001",
+        "symbol": "123001",
+        "state": {"filled_stage": 0},
+        "v1": {
+            "strategy_definition": preset.to_definition(),
+            "parameters": preset.rules.to_dict(),
+            "decision_frame": _v1_frame(j15l=0.0, k15l=0.0),
+        },
+        "v2": {"contract": contract, "features": _v2_features()},
+    })
+    assert result["same_input"] is True
+    assert result["status"] == "parity"
+    assert result["outputs"]["v1"]["reason_code"] == "MARKET_GATE_BLOCKED"
+    assert result["outputs"]["v2"]["reason_code"] == "MARKET_GATE_BLOCKED"
+    assert result["acceptance_scope"] == "entry_stage_trigger_and_tranche_target"
+
+
+def test_sell_parity_calls_v1_session_exit_and_native_v2_hard_stop():
+    preset = PRESETS[0]
+    contract = build_contract(preset, "sell")
+    result = run_sell_state_parity({
+        "snapshot_id": "market-snapshot-002",
+        "symbol": "123001",
+        "state": {
+            "quantity": 100,
+            "average_entry_price": 100.0,
+            "unrealized_pnl_pct": -1.6,
+            "hold_bars": 1,
+        },
+        "v1": {
+            "strategy_definition": preset.to_definition(),
+            "decision_frame": _v1_frame(close=98.4, mod=600),
+        },
+        "v2": {
+            "contract": contract,
+            "features": _v2_features(mod=600),
+        },
+    })
+    assert result["same_input"] is True
+    assert result["status"] == "parity"
+    assert result["outputs"]["v1"] == {
+        "action": "EXIT", "reason_code": "HARD_STOP", "exit_ratio": 1.0,
+    }
+    assert result["outputs"]["v2"] == {
+        "action": "EXIT", "reason_code": "HARD_STOP", "exit_ratio": 1.0,
+    }
+
+
+def test_buy_parity_rejects_parameters_not_bound_to_frozen_v1_definition():
+    preset = PRESETS[0]
+    parameters = preset.rules.to_dict()
+    parameters["stop_loss_pct"] = 0.03
+    try:
+        run_buy_state_parity({
+            "snapshot_id": "market-snapshot-003",
+            "symbol": "123001",
+            "state": {"filled_stage": 0},
+            "v1": {
+                "strategy_definition": preset.to_definition(),
+                "parameters": parameters,
+                "decision_frame": _v1_frame(),
+            },
+            "v2": {
+                "contract": build_contract(preset, "buy"),
+                "features": _v2_features(),
+            },
+        })
+    except ValueError as exc:
+        assert "do not match" in str(exc)
+    else:
+        raise AssertionError("unbound V1 parameters must be rejected")
