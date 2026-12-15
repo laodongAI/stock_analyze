@@ -220,8 +220,8 @@ class StrategyRuntime:
                 )
             native_state = dict(context.risk_state)
             native_state["has_position"] = context.position_quantity > 0
-            native_state.setdefault("available_cash", context.available_cash)
-            native_state.setdefault("filled_stage", int(context.risk_state.get("filled_stage", 0)))
+            native_state["available_cash"] = context.available_cash
+            native_state.setdefault("filled_stage", context.risk_state.get("filled_stage", 0))
             try:
                 native_decision = evaluate_native_strategy_decision(
                     native_contracts, context.candidate_universe,
