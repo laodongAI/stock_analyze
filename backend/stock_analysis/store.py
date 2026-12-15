@@ -14,6 +14,7 @@ from datetime import date, datetime
 import pandas as pd
 
 from infrastructure.cache import local_ttl as _local_ttl
+from infrastructure.cache.path_scoped import is_path_scoped_cache_fresh
 from infrastructure.persistence.sqlite import SQLiteUnitOfWork
 from infrastructure.persistence.sqlite import v1_database as _v1_database
 from .log import get_logger
@@ -385,9 +386,8 @@ def list_selection_snapshots(start_date: str | None = None,
 def status() -> dict:
     global _status_cache, _status_cache_path
     now = time.time()
-    if (
-        _status_cache and _status_cache_path == DB_PATH
-        and now - _status_cache[0] < 30
+    if is_path_scoped_cache_fresh(
+        _status_cache, _status_cache_path, DB_PATH, now=now, ttl_seconds=30,
     ):
         return _status_cache[1]
     out = _get_store_status_repository().status()
