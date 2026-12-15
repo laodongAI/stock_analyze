@@ -6,7 +6,6 @@ is supplied through an Infrastructure gateway until the backtest engine is migra
 """
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -38,9 +37,10 @@ class StrategyLabOptimizationService:
             raise ValueError(f"策略 {spec.name} 不支持交易类 Walk-forward")
         if cash < 1000:
             raise ValueError("资金需 >= 1000")
-        max_hold = max((int(v) for v in spec.params.get(
-            "max_hold_bars", type("DefaultParam", (), {"values": (1,)})()
-        ).values), default=1)
+        max_hold_param = spec.params.get("max_hold_bars")
+        max_hold = max(
+            (int(value) for value in max_hold_param.values), default=1,
+        ) if max_hold_param is not None else 1
         folds = build_walk_forward_folds(
             dfs, n_splits=n_splits, initial_train_ratio=initial_train_ratio,
             embargo_bars=max_hold,
