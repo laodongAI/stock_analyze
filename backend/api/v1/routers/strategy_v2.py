@@ -14,7 +14,8 @@ from app.strategy_v2_composition import (
     v1_backtest_preflight, backtest_run_service, backtest_submission_service, risk_review_service,
     strategy_catalog_service, strategy_catalog_read_service,
     backtest_timeline_query_service, native_backtest_review_service, strategy_suite_service,
-    external_broker_run_reconciliation_service, external_broker_evidence_ingestion_service,\n    backtest_review_parity_service,
+    external_broker_run_reconciliation_service, external_broker_evidence_ingestion_service,
+    backtest_review_parity_service,
     backtest_run_replay_kline_service,
 )
 from backend.strategy_v2.application.errors import (
