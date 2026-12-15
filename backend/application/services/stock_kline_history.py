@@ -83,6 +83,14 @@ class MarketKlineHistoryService:
             )
         elif period in ("15", "30", "60"):
             factor = int(period) // 5
+            # Preserve the V1 query order for bonds: native-period bars are
+            # read first, then the 5m source window is aggregated and overlaid.
+            native = (
+                self.repository.load_minute_page(
+                    self.asset, symbol, period, before_text, limit + 1,
+                )
+                if self.merge_native_aggregates else pd.DataFrame()
+            )
             base = self.repository.load_minute_page(
                 self.asset, symbol, "5", before_text,
                 min(self.minute_source_limit, (limit + 3) * factor),
@@ -97,9 +105,6 @@ class MarketKlineHistoryService:
                     derived["datetime"] < pd.Timestamp(before_text)
                 ]
             if self.merge_native_aggregates:
-                native = self.repository.load_minute_page(
-                    self.asset, symbol, period, before_text, limit + 1,
-                )
                 if native.empty:
                     rows = derived
                 elif derived.empty:

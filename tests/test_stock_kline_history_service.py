@@ -216,8 +216,8 @@ def test_market_history_service_routes_asset_and_preserves_bond_native_bars():
     assert has_more is True
     # The base 5m query and legacy native 15m query are both required for bonds.
     assert [call[1:4] for call in repository.calls] == [
-        ("bond", "127080", "5"),
         ("bond", "127080", "15"),
+        ("bond", "127080", "5"),
     ]
     assert all(call[5] <= 5000 for call in repository.calls)
 

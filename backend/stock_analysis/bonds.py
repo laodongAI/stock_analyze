@@ -851,6 +851,10 @@ def _get_market_history_service(asset: str) -> MarketKlineHistoryService:
         service = MarketKlineHistoryService(
             repository=V1StockBarRepositoryAdapter(
                 market_bars=store._get_market_bar_repository(),
+                # Resolve the legacy facade at call time so existing Store
+                # monkeypatch seams and test doubles remain observable.
+                load_daily_page=lambda *args, **kwargs: store.load_daily_page(*args, **kwargs),
+                load_minute_page=lambda *args, **kwargs: store.load_minute_page(*args, **kwargs),
             ),
             resample_minute=resample_minute_from5,
             resample_weekly=resample_weekly,
