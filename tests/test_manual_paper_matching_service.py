@@ -1,0 +1,113 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pandas as pd
+
+from application.services.manual_paper_matching import ManualPaperMatchingService
+
+
+class FakeLedger:
+    def __init__(self, orders=None, stops=None):
+        self.orders = list(orders or [])
+        self.stops = list(stops or [])
+        self.events = []
+        self.fills = []
+
+    def list_pending_manual_orders(self, account_id=None):
+        self.events.append("orders")
+        return self.orders
+
+    def get_order_fill_cursor(self, order_id):
+        return None
+
+    def list_active_manual_stops(self):
+        self.events.append("stops")
+        return self.stops
+
+    def advance_manual_stop_cursor(self, stop_id, bar_at):
+        self.events.append(("cursor", stop_id, bar_at))
+        return True
+
+    def trigger_manual_stop(self, stop_id, bar_at):
+        self.events.append(("trigger", stop_id, bar_at))
+        return {"triggered": True, "stop_id": stop_id}
+
+    def apply_manual_order_fill(self, **kwargs):
+        self.events.append(("order_fill", kwargs["order_id"], kwargs["bar_at"]))
+        result = {"filled": True, "status": "filled", "quantity": kwargs["quantity"], **kwargs}
+        self.fills.append(result)
+        return result
+
+    def apply_manual_stop_fill(self, **kwargs):
+        self.events.append(("stop_fill", kwargs["stop_id"], kwargs["bar_at"]))
+        return {"filled": True, "status": "filled", "quantity": 10, **kwargs}
+
+    def expire_order(self, order_id):
+        self.events.append(("expire", order_id))
+        return {"status": "expired"}
+
+
+def _cost():
+    return SimpleNamespace(
+        slippage=0.001, commission=0.0001, min_commission=1.0,
+        stamp_tax_sell=0.0005,
+    )
+
+
+def _bar(at, *, open_=99, high=101, low=98, volume=100):
+    return {
+        "datetime": at, "open": open_, "high": high, "low": low, "volume": volume,
+        "volume_source": "exchange", "volume_unit": "lots",
+        "volume_mode": "bar", "volume_period": "1",
+    }
+
+
+def test_matching_excludes_signal_bar_and_delegates_precomputed_fill():
+    signal = "2026-12-15T09:30:00+08:00"
+    later = "2026-12-15T09:31:00+08:00"
+    ledger = FakeLedger(orders=[{
+        "order_id": "o1", "account_id": "a1", "code": "123001", "side": "BUY",
+        "limit_price": 100.0, "requested_quantity": 100, "filled_quantity": 0,
+        "reserved_cash": 10100, "reserved_quantity": 0, "signal_at": signal,
+        "expires_at": "2026-12-15T10:00:00+08:00", "stop_price": 95.0,
+    }])
+    service = ManualPaperMatchingService(
+        ledger, lambda code, period: pd.DataFrame([
+            _bar(signal), _bar(later),
+        ]),
+        lambda metadata, period: {"trusted": True}, _cost(),
+        clock=lambda: datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc),
+    )
+
+    result = service.match_pending(period="1", max_participation=0.05)
+
+    assert result["filled_count"] == 1
+    assert len(ledger.fills) == 1
+    assert ledger.fills[0]["bar_at"] == later
+    assert ledger.fills[0]["quantity"] == 50
+    assert [event for event in ledger.events if isinstance(event, tuple) and event[0] == "order_fill"] == [
+        ("order_fill", "o1", later)
+    ]
+
+
+def test_stop_trigger_precedes_order_scan_and_invalid_volume_does_not_undo_trigger():
+    at = "2026-12-15T09:31:00+08:00"
+    ledger = FakeLedger(stops=[{
+        "stop_id": "s1", "parent_order_id": "o1", "account_id": "a1",
+        "code": "123001", "stop_price": 98.0, "requested_quantity": 10,
+        "filled_quantity": 0, "status": "active", "last_checked_at": None,
+    }])
+    service = ManualPaperMatchingService(
+        ledger, lambda code, period: pd.DataFrame([_bar(at, low=97)]),
+        lambda metadata, period: {"trusted": False, "reason": "volume not trusted"},
+        _cost(),
+        clock=lambda: datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc),
+    )
+
+    result = service.match_pending(period="1")
+
+    assert result["stop_loss"]["triggered_count"] == 1
+    assert result["stop_loss"]["filled_count"] == 0
+    assert result["stop_loss"]["warnings"][0]["reason"] == "volume not trusted"
+    assert ledger.events[0][0] == "trigger"
+    assert ("cursor", "s1", at) in ledger.events
