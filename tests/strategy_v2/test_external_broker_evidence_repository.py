@@ -306,8 +306,12 @@ def test_external_broker_fills_rebuild_fifo_only_after_exact_v2_order_lineage(tm
         candidates=normalized["candidates"],
     )
 
+    # Reopen both SQLite repositories to prove broker mapping and paper order
+    # lineage survive process restart before FIFO reconstruction.
+    evidence_reloaded = ExternalBrokerEvidenceRepository(str(tmp_path / "external.db"))
+    paper_reloaded = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
     result = rebuild_external_broker_round_trips(
-        evidence, paper, run_id=run_id, snapshot_id=snapshot_id,
+        evidence_reloaded, paper_reloaded, run_id=run_id, snapshot_id=snapshot_id,
         timeframe="5m", source="eastmoney",
         as_of_timestamp=datetime.fromisoformat("2026-12-14T09:45:00+08:00"),
     )
@@ -321,9 +325,9 @@ def test_external_broker_fills_rebuild_fifo_only_after_exact_v2_order_lineage(tm
     assert result["closed_trade_lots"][0]["exit_v2_order_id"] == sell_order["order_id"]
     assert result["external_broker_evidence"]["mapped_v2_order_count"] == 2
     assert result["external_broker_evidence"]["paper_ledger_mutated"] is False
-    assert len(paper.list_account_fills(account["account_id"], run_id=run_id)) == 1
-    assert paper.get_order(sell_order["order_id"])["status"] == "open"
-    assert paper.reconcile_account(account["account_id"])["balanced"] is True
+    assert len(paper_reloaded.list_account_fills(account["account_id"], run_id=run_id)) == 1
+    assert paper_reloaded.get_order(sell_order["order_id"])["status"] == "open"
+    assert paper_reloaded.reconcile_account(account["account_id"])["balanced"] is True
 
 
 def test_external_broker_fifo_rejects_wrong_mapped_v2_order_identity(tmp_path):
