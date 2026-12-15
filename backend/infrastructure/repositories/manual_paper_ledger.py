@@ -358,6 +358,19 @@ class ManualPaperLedgerRepository:
         return row[0] if row else None
 
     @staticmethod
+    def get_manual_stop_snapshot(stop_id: str) -> dict | None:
+        row = store.connect().execute(
+            """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+                      filled_quantity,status,last_checked_at,triggered_at
+               FROM fusion_manual_stop WHERE stop_id=?""", (stop_id,)
+        ).fetchone()
+        if not row:
+            return None
+        fields = ("stop_id","parent_order_id","account_id","code","stop_price",
+                  "requested_quantity","filled_quantity","status","last_checked_at","triggered_at")
+        return dict(zip(fields, row))
+
+    @staticmethod
     def list_active_manual_stops() -> list[dict]:
         ManualPaperLedgerRepository.ensure_schema()
         rows = store.connect().execute(
@@ -484,7 +497,11 @@ class ManualPaperLedgerRepository:
                 conn.rollback()
                 return {"filled": False, "reason": "duplicate_bar"}
             remaining = max(0,int(requested)-int(filled))
-            qty = min(int(quantity),remaining)//10*10
+            permitted = remaining if side == "BUY" else min(remaining, int(reserved_qty or 0))
+            qty = min(int(quantity),permitted)//10*10
+            if qty != int(quantity):
+                conn.rollback()
+                return {"filled": False, "reason": "stale_order_snapshot"}
             if qty < 10:
                 conn.rollback()
                 return {"filled": False, "reason": "no_remaining_quantity"}
