@@ -107,6 +107,16 @@ def test_combo_execution_parity_requires_same_approved_suite_and_market_snapshot
     import backend.strategy_v2.application.combo_parity as module
 
     binding = _binding_case()
+    for version in binding["v2"]["bound_versions"].values():
+        contract = version["metadata"]["native_contract"]
+        for mapping in contract["rule_mappings"]:
+            mapping["status"] = "exact"
+        contract["parity"] = {
+            "exact": len(contract["rule_mappings"]),
+            "different": 0, "unsupported": 0, "status": "proven",
+        }
+        contract["execution_gate"] = {"status": "approved", "reason": "test"}
+        version["metadata"]["native_evaluator_ready"] = True
     component_names = ("selection", "buy", "sell", "risk", "execution")
     components = {
         name: {
@@ -129,6 +139,7 @@ def test_combo_execution_parity_requires_same_approved_suite_and_market_snapshot
     })
     assert result["status"] == "parity"
     assert result["accepted"] is True
+    assert result["binding_audit"]["execution_ready"] is True
     assert result["suite_snapshot_id"] == "suite-snapshot-1"
     assert result["market_snapshot_id"] == "market-snapshot-1"
     assert result["summary"]["parity"] == 5
