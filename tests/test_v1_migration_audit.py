@@ -243,6 +243,25 @@ def test_source_manifest_reconciliation_reports_per_family_status_counts():
     assert broken["paper_strategy_presets"]["invalid_alias_count"] == 1
     assert broken["paper_strategy_presets"]["alias_count"] == 0
 
+    alias_chain_families = {
+        **families,
+        "paper_strategy_presets": families["paper_strategy_presets"] + [
+            {"strategy_id": "alias-chain", "version": 1, "source_digest": "f"},
+        ],
+    }
+    alias_chain_manifest = manifest + [{
+        "source_family": "paper_strategy_presets", "source_id": "alias-chain",
+        "source_version": 1, "source_digest": "f", "status": "deduplicated_alias",
+        "targets": {
+            **canonical_targets,
+            "alias_of": {"source_family": "paper_strategy_presets",
+                         "source_id": "alias", "source_version": 1},
+        },
+    }]
+    chained = _source_manifest_reconciliation(alias_chain_families, alias_chain_manifest)
+    assert chained["paper_strategy_presets"]["invalid_alias_count"] == 1
+    assert chained["paper_strategy_presets"]["alias_count"] == 1
+
 
 def test_legacy_history_inventory_reports_invalid_json_fields():
     from backend.strategy_v2.application.v1_migration_audit import _history_inventory
