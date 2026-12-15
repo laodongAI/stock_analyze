@@ -186,7 +186,6 @@ def test_concurrent_partial_fills_re_read_order_and_position_inside_write_lock(m
             )
         return thread_local.proxy
 
-    monkeypatch.setattr(store, "connect", connect)
     monkeypatch.setattr(store, "validate_minute_volume_metadata",
                         lambda metadata, period: {"trusted": True, "reason": ""})
     repo = FusionPaperLedgerRepository()
@@ -205,8 +204,12 @@ def test_concurrent_partial_fills_re_read_order_and_position_inside_write_lock(m
         "concurrent-case", 1, "123001", "bull", "baseline",
         (signal + timedelta(minutes=2)).isoformat(), expiry.isoformat(), 20, position_id,
     )
+    monkeypatch.setattr(store, "connect", connect)
 
     def apply(bar_offset):
+        threading.current_thread().name = (
+            "fill-earlier" if bar_offset == 3 else "fill-later"
+        )
         stamp = signal + timedelta(minutes=bar_offset)
         return repo.apply_paper_fill(
             add_order["order_id"], stamp.isoformat(), 101, 10,
@@ -221,7 +224,7 @@ def test_concurrent_partial_fills_re_read_order_and_position_inside_write_lock(m
         results = [earlier.result(timeout=20), later.result(timeout=20)]
 
     order = repo.get_paper_order_trace(add_order["order_id"])["order"]
-    position = conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)
     row = conn.execute(
         "SELECT quantity FROM fusion_paper_position WHERE position_id=?", (position_id,)
     ).fetchone()
