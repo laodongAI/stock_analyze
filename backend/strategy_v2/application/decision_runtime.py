@@ -38,6 +38,7 @@ class DecisionContext:
     available_cash: float = 0.0
     risk_state: Mapping[str, Any] = field(default_factory=dict)
     execution_mode: str = "paper"
+    market_snapshot_id: str | None = None
     candidate_universe: Sequence[Mapping[str, Any]] = ()
     candidate_universe_snapshot_id: str | None = None
 
@@ -207,10 +208,14 @@ class StrategyRuntime:
             return result(SignalType.BLOCKED, "FEATURE_VALIDITY_BLOCKED",
                           "策略依赖特征未通过质量校验: " + ", ".join(invalid_features), bindings)
         if native_contracts:
-            if not context.candidate_universe or context.candidate_universe_snapshot_id != context.snapshot_id:
+            if (
+                not context.market_snapshot_id
+                or not context.candidate_universe
+                or context.candidate_universe_snapshot_id != context.market_snapshot_id
+            ):
                 return result(
                     SignalType.BLOCKED, "CANDIDATE_UNIVERSE_SNAPSHOT_MISMATCH",
-                    "原生组合执行必须提供与套装快照同一 snapshot_id 的完整候选池",
+                    "原生组合执行必须提供与本次决策相同 market_snapshot_id 的完整候选池",
                     bindings,
                 )
             native_state = dict(context.risk_state)
@@ -220,7 +225,7 @@ class StrategyRuntime:
             try:
                 native_decision = evaluate_native_strategy_decision(
                     native_contracts, context.candidate_universe,
-                    symbol=context.symbol, snapshot_id=context.snapshot_id,
+                    symbol=context.symbol, snapshot_id=context.market_snapshot_id,
                     features=context.features, state=native_state,
                     risk_state=native_state,
                 )
@@ -260,6 +265,7 @@ class StrategyRuntime:
                     "bar_timestamp": context.bar_timestamp.isoformat(),
                     "as_of": context.as_of.isoformat(),
                     "native_decision": native_decision,
+                    "market_snapshot_id": context.market_snapshot_id,
                     "candidate_universe_snapshot_id": context.candidate_universe_snapshot_id,
                 },
             )
