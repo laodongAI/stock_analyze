@@ -1,6 +1,7 @@
 """Application composition root for V1 persistence adapters and services."""
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any, Callable
 
 from application.services.v1_store_service_registry import V1StoreServiceRegistry
@@ -55,6 +56,20 @@ def get_shared_strategy_regression_service():
 
     return SharedStrategyRegressionService(
         LegacySharedStrategyRegressionGateway(), bond_cost=BOND_COST,
+    )
+
+
+
+@lru_cache(maxsize=1)
+def get_quote_response_cache_service():
+    """Process-scoped quote response cache policy and legacy TTL adapter."""
+    from application.services.quote_response_cache import QuoteResponseCacheService
+    from infrastructure.legacy.quote_cache_adapter import LegacyQuoteCacheAdapter
+    from stock_analysis import store
+    from stock_analysis.log import get_logger
+
+    return QuoteResponseCacheService(
+        LegacyQuoteCacheAdapter(store), logger=get_logger("application.quote_cache"),
     )
 
 
@@ -450,6 +465,7 @@ def create_v1_stock_bar_repository_adapter(**dependencies: Any) -> Any:
 
 __all__ = [
     "create_v1_store_services", "create_market_data_services",
+    "get_quote_response_cache_service", "get_shared_strategy_regression_service",
     "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository", "get_v1_backtest_history_service", "get_v1_bond_universe_query_service", "get_v1_backtest_read_service",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
