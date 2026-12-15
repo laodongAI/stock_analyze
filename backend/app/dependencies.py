@@ -60,17 +60,6 @@ def create_industry_mapping_repository(cache_dir: str):
     return JsonIndustryMappingRepository(cache_dir)
 
 
-def create_trading_calendar_loader(*, provider: Any, build_holiday_dates: Callable, logger: Any):
-    """Compose the Application trading-calendar loader."""
-    from application.services.trading_calendar_loader import TradingCalendarLoader
-
-    return TradingCalendarLoader(
-        provider=provider,
-        build_holiday_dates=build_holiday_dates,
-        logger=logger,
-    )
-
-
 def create_market_data_services(
     *,
     store: Any,
@@ -238,5 +227,4 @@ def create_market_data_services(
 __all__ = [
     "create_v1_store_services", "create_market_data_services",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
-    "create_trading_calendar_loader",
 ]
