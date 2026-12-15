@@ -11,12 +11,27 @@ import hashlib
 import math
 import sqlite3
 import uuid
+from contextvars import ContextVar
 import pandas as pd
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from stock_analysis import store
+
+# A repository instance receives the V1 connection provider from the Composition Root.
+# ContextVar scopes the provider to one repository call and is safe across concurrent
+# asyncio tasks and threads; legacy class-level calls retain the store compatibility path.
+_v1_connection_factory: ContextVar[Any | None] = ContextVar(
+    "fusion_paper_v1_connection_factory", default=None,
+)
+
+
+def _connect():
+    factory = _v1_connection_factory.get()
+    return factory() if factory is not None else store.connect()
+
+
 from stock_analysis.log import get_logger
 
 log = get_logger("fusion_live")
@@ -166,7 +181,7 @@ CREATE TABLE IF NOT EXISTS fusion_manual_stop_fill (
 
 
 def ensure_schema() -> None:
-    conn = store.connect()
+    conn = _connect()
     try:
         # executescript commits any transaction already open on the connection.
         # Put BEGIN IMMEDIATE inside the script so the complete DDL + forward
@@ -353,7 +368,7 @@ def record_paper_event(event: dict) -> dict:
         event.get("quantity"), event.get("amount"), event.get("pnl"),
         str(event.get("reason", "")), json.dumps(event, ensure_ascii=False, default=str),
     )
-    conn = store.connect()
+    conn = _connect()
     cur = conn.execute("""INSERT OR IGNORE INTO fusion_paper_event
       (event_id,event_type,code,strategy_id,strategy_version,occurred_at,market_regime,
        signal_score,price,quantity,amount,pnl,reason,payload_json)
@@ -375,7 +390,7 @@ def record_paper_no_fill(order_id: str, bar_at: str, reason: str) -> dict:
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     stamp = stamp.astimezone(timezone.utc)
-    conn = store.connect()
+    conn = _connect()
     order = conn.execute(
         """SELECT code,strategy_id,strategy_version,market_regime
            FROM fusion_paper_order WHERE order_id=? AND status='pending'""",
@@ -443,7 +458,7 @@ def _exchange_local_day(value: Any) -> str:
 
 def paper_summary(strategy_id: str | None = None) -> dict:
     ensure_schema()
-    conn = store.connect()
+    conn = _connect()
     where, args = (" WHERE strategy_id=?", [strategy_id]) if strategy_id else ("", [])
     rows = conn.execute(
         "SELECT event_type, COUNT(*), COALESCE(SUM(pnl),0) FROM fusion_paper_event"
@@ -530,7 +545,7 @@ def approval_gate_stats(strategy_id: str) -> dict:
     入场事件用于确认确有信号产生（防止 0 笔也放行的空壳验证）。
     """
     ensure_schema()
-    conn = store.connect()
+    conn = _connect()
     rows = conn.execute(
         "SELECT event_type, occurred_at, pnl FROM fusion_paper_event WHERE strategy_id=?",
         (strategy_id,)).fetchall()
@@ -598,7 +613,7 @@ def approve_live_variant(strategy_id: str, version: int, regime: str, variant_ke
             evidence["gate_snapshot"] = gate
             log.warning("策略 %s 越过实盘门禁强制批准：%s", strategy_id, gate["fail_reasons"])
     now = datetime.now(timezone.utc).isoformat()
-    store.connect().execute("""INSERT INTO fusion_live_approval
+    _connect().execute("""INSERT INTO fusion_live_approval
       (strategy_id,strategy_version,regime,variant_key,risk_profile,evidence_json,approved,updated_at)
       VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(strategy_id,strategy_version,regime) DO UPDATE SET
@@ -606,7 +621,7 @@ def approve_live_variant(strategy_id: str, version: int, regime: str, variant_ke
       evidence_json=excluded.evidence_json,approved=excluded.approved,updated_at=excluded.updated_at""",
       (strategy_id, version, regime, variant_key, risk_profile,
        json.dumps(evidence, ensure_ascii=False, default=str), int(bool(approved)), now))
-    store.connect().commit()
+    _connect().commit()
     out = {"strategy_id": strategy_id, "version": version, "regime": regime,
            "variant_key": variant_key, "risk_profile": risk_profile,
            "approved": bool(approved), "updated_at": now}
@@ -619,7 +634,7 @@ def approve_live_variant(strategy_id: str, version: int, regime: str, variant_ke
 def select_approved_variant(strategy_id: str, version: int, regime: str) -> dict | None:
     """按策略版本和当前市场状态选择唯一已批准组合；无批准记录则返回None。"""
     ensure_schema()
-    row = store.connect().execute(
+    row = _connect().execute(
         "SELECT variant_key,risk_profile,evidence_json,updated_at FROM fusion_live_approval "
         "WHERE strategy_id=? AND strategy_version=? AND regime=? AND approved=1",
         (strategy_id, int(version), regime),
@@ -649,7 +664,7 @@ def open_paper_position(strategy_id: str, version: int, code: str, regime: str,
     approved = select_approved_variant(strategy_id, version, regime)
     if not approved or approved["variant_key"] != variant_key:
         raise ValueError("该市场状态下的规律组合未获批准，禁止模拟开仓")
-    conn = store.connect()
+    conn = _connect()
     exists = conn.execute(
         """SELECT position_id FROM fusion_paper_position
            WHERE strategy_id=? AND strategy_version=? AND code=? AND status='open'""",
@@ -682,7 +697,7 @@ def close_paper_position(position_id: str, occurred_at: str, price: float,
     ensure_schema()
     price = _finite(price, "模拟退出价格", 0.01)
     fee = _finite(fee, "退出费用")
-    conn = store.connect()
+    conn = _connect()
     row = conn.execute(
         "SELECT strategy_id,strategy_version,code,market_regime,entry_price,quantity,entry_fee,"
         "exit_fee,realized_pnl,exit_quantity,exit_price "
@@ -727,7 +742,7 @@ def expire_pending_paper_orders(now: datetime | None = None) -> dict:
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     stamp_text = stamp.astimezone(timezone.utc).isoformat()
-    conn = store.connect()
+    conn = _connect()
     expired = conn.execute(
         """SELECT order_id,requested_quantity,filled_quantity
            FROM fusion_paper_order WHERE status='pending' AND expires_at<?""",
@@ -760,7 +775,7 @@ def expire_pending_paper_orders(now: datetime | None = None) -> dict:
 def cancel_paper_order(order_id: str, reason: str = "用户取消模拟委托") -> dict:
     """取消尚未结束的策略模拟委托；已成交部分保留为持仓，不回滚历史成交。"""
     ensure_schema()
-    conn = store.connect()
+    conn = _connect()
     now = datetime.now(timezone.utc).isoformat()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -793,7 +808,7 @@ def cancel_paper_order(order_id: str, reason: str = "用户取消模拟委托") 
 def get_paper_order_trace(order_id: str) -> dict:
     """返回单笔模拟委托的统一追踪视图：订单、生命周期、成交、未成交、持仓和关联决策事件。"""
     ensure_schema()
-    conn = store.connect()
+    conn = _connect()
     order_row = conn.execute(
         """SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,
                   signal_at,expires_at,requested_quantity,filled_quantity,status,
@@ -875,7 +890,7 @@ def list_paper_order_events(order_id: str, limit: int = 200) -> dict:
     """查询单笔模拟委托从创建、未成交、部分成交到结束的完整事件序列。"""
     ensure_schema()
     limit = max(1, min(int(limit), 500))
-    rows = store.connect().execute(
+    rows = _connect().execute(
         """SELECT event_id,order_id,event_type,occurred_at,status,requested_quantity,
                   filled_quantity,remaining_quantity,reason,payload_json
            FROM fusion_paper_order_event WHERE order_id=?
@@ -910,7 +925,7 @@ def list_paper_orders(strategy_id: str | None = None, limit: int = 200) -> dict:
         args.append(strategy_id)
     sql += " ORDER BY created_at DESC LIMIT ?"
     args.append(limit)
-    rows = store.connect().execute(sql, args).fetchall()
+    rows = _connect().execute(sql, args).fetchall()
     fields = (
         "order_id","strategy_id","strategy_version","code","market_regime","variant_key",
         "side","signal_at","expires_at","requested_quantity","filled_quantity","status",
@@ -929,7 +944,7 @@ def list_paper_positions(strategy_id: str | None = None) -> dict:
         sql += " WHERE strategy_id=?"
         args = (strategy_id,)
     sql += " ORDER BY entry_at DESC LIMIT 500"
-    rows = store.connect().execute(sql, args).fetchall()
+    rows = _connect().execute(sql, args).fetchall()
     fields = ("position_id","strategy_id","strategy_version","code","market_regime","variant_key",
               "entry_at","entry_price","quantity","entry_fee","status","exit_at","exit_price",
               "exit_fee","realized_pnl","exit_quantity")
@@ -1062,7 +1077,7 @@ def enqueue_paper_order(strategy_id: str, version: int, code: str, regime: str,
         strategy_id, str(int(version)), code, regime, variant_key,
         str(position_id or ""), signal_ts.isoformat()
     )).encode("utf-8")).hexdigest()
-    conn = store.connect()
+    conn = _connect()
     try:
         conn.execute(
             """INSERT INTO fusion_paper_order
@@ -1103,7 +1118,7 @@ def enqueue_paper_exit_order(position_id: str, signal_at: str,
                                reason: str = "持仓退出") -> dict:
     """为已有模拟持仓创建卖出委托；同一持仓同一信号时刻幂等。"""
     ensure_schema()
-    conn = store.connect()
+    conn = _connect()
     pos = conn.execute(
         """SELECT strategy_id,strategy_version,code,market_regime,variant_key,quantity,exit_quantity
            FROM fusion_paper_position WHERE position_id=? AND status='open'""",
@@ -1234,7 +1249,7 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
     if bar_ts.tzinfo is None:
         bar_ts = bar_ts.replace(tzinfo=timezone.utc)
     bar_ts = bar_ts.astimezone(timezone.utc)
-    conn = store.connect()
+    conn = _connect()
     order = conn.execute(
         """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
                   signal_at,expires_at,requested_quantity,filled_quantity,status,position_id,side
@@ -1442,7 +1457,7 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
     if bar_ts.tzinfo is None:
         bar_ts = bar_ts.replace(tzinfo=timezone.utc)
     bar_ts = bar_ts.astimezone(timezone.utc)
-    conn = store.connect()
+    conn = _connect()
     row = conn.execute(
         """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
                   signal_at,expires_at,requested_quantity,filled_quantity,status,position_id
@@ -1683,7 +1698,7 @@ def create_manual_paper_account(account_name: str, initial_cash: float = 1_000_0
         raise ValueError("初始资金不能超过1亿元")
     now = datetime.now(timezone.utc).isoformat()
     account_id = uuid.uuid4().hex
-    conn = store.connect()
+    conn = _connect()
     try:
         conn.execute(
             """INSERT INTO fusion_manual_account
@@ -1705,7 +1720,7 @@ def create_manual_paper_account(account_name: str, initial_cash: float = 1_000_0
 def list_manual_paper_accounts() -> dict:
     """列出手动模拟账户及资金/持仓权益快照。"""
     ensure_schema()
-    conn = store.connect()
+    conn = _connect()
     accounts = conn.execute(
         """SELECT account_id,account_name,initial_cash,available_cash,frozen_cash,
                   realized_pnl,status,created_at,updated_at
@@ -1789,7 +1804,7 @@ def get_manual_paper_account(account_id: str) -> dict:
                     if a["account_id"] == str(account_id)), None)
     if not account:
         raise ValueError("手动模拟账户不存在")
-    rows = store.connect().execute(
+    rows = _connect().execute(
         """SELECT position_id,code,quantity,average_cost,last_price,entry_fee,
                   realized_pnl,opened_at,updated_at
            FROM fusion_manual_position WHERE account_id=? AND quantity>0
@@ -1808,7 +1823,7 @@ def get_manual_paper_account(account_id: str) -> dict:
 def list_enabled_approvals_with_method_config() -> list[tuple]:
     """Read approved, enabled strategy versions and their risk configuration."""
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         """SELECT a.strategy_id,a.strategy_version,a.regime,a.variant_key,a.risk_profile,
                   m.max_position_quantity,m.initial_cash,m.max_single_position_ratio,
                   m.max_total_exposure,m.max_daily_loss_ratio,m.max_trade_risk_ratio
@@ -1823,7 +1838,7 @@ def list_enabled_approvals_with_method_config() -> list[tuple]:
 def list_approved_enabled_strategy_versions() -> list[tuple]:
     """Read approved strategy versions used by the entry preflight."""
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         """SELECT a.strategy_id,a.strategy_version,a.regime,a.variant_key
            FROM fusion_live_approval a
            JOIN fusion_paper_method_config m
@@ -1834,7 +1849,7 @@ def list_approved_enabled_strategy_versions() -> list[tuple]:
 
 def has_pending_paper_order(strategy_id: str, version: int, code: str) -> bool:
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         """SELECT 1 FROM fusion_paper_order
            WHERE strategy_id=? AND strategy_version=? AND code=? AND status='pending'
            LIMIT 1""",
@@ -1844,7 +1859,7 @@ def has_pending_paper_order(strategy_id: str, version: int, code: str) -> bool:
 
 def get_open_paper_position(strategy_id: str, version: int, code: str):
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         """SELECT position_id,quantity,strategy_version FROM fusion_paper_position
            WHERE strategy_id=? AND strategy_version=? AND code=? AND status='open' LIMIT 1""",
         (strategy_id, int(version), code),
@@ -1853,7 +1868,7 @@ def get_open_paper_position(strategy_id: str, version: int, code: str):
 
 def list_pending_paper_orders(limit: int = 200) -> list[tuple]:
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         """SELECT order_id,strategy_id,strategy_version,code,market_regime,variant_key,
                   signal_at,expires_at,requested_quantity,filled_quantity,side,position_id
            FROM fusion_paper_order WHERE status='pending' ORDER BY signal_at LIMIT ?""",
@@ -1863,27 +1878,27 @@ def list_pending_paper_orders(limit: int = 200) -> list[tuple]:
 
 def get_last_paper_fill_bar_at(order_id: str):
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         "SELECT MAX(bar_at) FROM fusion_paper_fill WHERE order_id=?", (order_id,)
     ).fetchone()[0]
 
 
 def list_paper_no_fill_bar_times(order_id: str) -> list[str]:
     ensure_schema()
-    return [row[0] for row in store.connect().execute(
+    return [row[0] for row in _connect().execute(
         "SELECT bar_at FROM fusion_paper_no_fill WHERE order_id=?", (order_id,)
     ).fetchall()]
 
 
 def get_bond_profile_for_fill(code: str):
-    return store.connect().execute(
+    return _connect().execute(
         "SELECT listing_date,status FROM bond_profile WHERE code=?", (code,)
     ).fetchone()
 
 
 def list_open_paper_positions() -> list[tuple]:
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         """SELECT position_id,strategy_id,strategy_version,code,market_regime,
                   variant_key,entry_price,quantity,entry_at
            FROM fusion_paper_position WHERE status='open' ORDER BY entry_at"""
@@ -1892,7 +1907,7 @@ def list_open_paper_positions() -> list[tuple]:
 
 def has_pending_paper_exit_order(position_id: str) -> bool:
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         """SELECT 1 FROM fusion_paper_order WHERE position_id=? AND side='SELL'
            AND status='pending' LIMIT 1""",
         (position_id,),
@@ -1902,7 +1917,7 @@ def has_pending_paper_exit_order(position_id: str) -> bool:
 
 def list_closed_paper_positions_for_degradation() -> list[tuple]:
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
                   entry_price,exit_quantity,realized_pnl,exit_at
            FROM fusion_paper_position
@@ -1915,7 +1930,7 @@ def get_degradation_approval_evidence(
     strategy_id: str, version: int, regime: str, variant_key: str,
 ):
     ensure_schema()
-    return store.connect().execute(
+    return _connect().execute(
         """SELECT evidence_json FROM fusion_live_approval
            WHERE strategy_id=? AND strategy_version=? AND regime=? AND variant_key=?""",
         (strategy_id, int(version), regime, variant_key),
@@ -1925,7 +1940,7 @@ def get_degradation_approval_evidence(
 def insert_paper_degradation_alerts(values_list: list[tuple]) -> list[bool]:
     """Persist one evaluation's alert set atomically, preserving legacy commit semantics."""
     ensure_schema()
-    conn = store.connect()
+    conn = _connect()
     inserted = []
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1963,7 +1978,7 @@ def list_paper_degradation_alert_rows(strategy_id: str | None = None, limit: int
         args.append(strategy_id)
     sql += " ORDER BY evaluated_at DESC LIMIT ?"
     args.append(limit)
-    return store.connect().execute(sql, args).fetchall()
+    return _connect().execute(sql, args).fetchall()
 
 
 
@@ -1974,6 +1989,27 @@ class FusionPaperLedgerRepository:
     Each operation retains the existing SQLite transaction boundary and uses
     stock_analysis.store (the V1 database); the V2 strategy database is untouched.
     """
+
+    def __init__(self, connection_factory=None) -> None:
+        # Default remains late-bound so legacy tests/integrations that patch
+        # stock_analysis.store.connect continue to work.
+        self._connection_factory = connection_factory or (lambda: store.connect())
+
+    def __getattribute__(self, name):
+        value = object.__getattribute__(self, name)
+        descriptor = type(self).__dict__.get(name)
+        if not isinstance(descriptor, staticmethod):
+            return value
+
+        def invoke(*args, **kwargs):
+            factory = object.__getattribute__(self, "_connection_factory")
+            token = _v1_connection_factory.set(factory)
+            try:
+                return value(*args, **kwargs)
+            finally:
+                _v1_connection_factory.reset(token)
+
+        return invoke
 
     SCHEMA = SCHEMA
     GATE_MIN_DAYS = GATE_MIN_DAYS
