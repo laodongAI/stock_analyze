@@ -802,7 +802,9 @@ def get_manual_paper_matching_service():
     from stock_analysis.config import BOND_COST
 
     return ManualPaperMatchingService(
-        ledger_repository=ManualPaperLedgerRepository(),
+        ledger_repository=ManualPaperLedgerRepository(
+            connection_factory=lambda: store.connect(),
+        ),
         market_bar_reader=lambda code, period: store.load_minute("bond", str(code), str(period)),
         volume_validator=store.validate_minute_volume_metadata,
         cost_model=BOND_COST,
