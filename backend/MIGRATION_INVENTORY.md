@@ -411,3 +411,18 @@ verification.
 - Added a dual-database safe-copy regression test: it creates independent V1/V2 files, backs each up with SQLite's online backup API, runs integrity checks, compares row counts, and verifies neither copy contains the other database's tables.
 
 **Verification boundary:** these are committed tests and static source checks only. They do not constitute a backup of the user's actual production `store.db` and `strategy_v2.db`. Real safe copies, schema fingerprints, critical-table row counts, WAL integrity and V1/V2 history reconciliation remain pending until the actual runtime files are available and a real test runner executes.
+
+
+## 15. Local Windows verification fallback
+
+GitHub-hosted Ubuntu and Windows jobs continue to fail before runner assignment, even though the GitHub Status dashboard currently reports Actions operational. Added `scripts/verify_migration_windows.ps1` as a reproducible local evidence path.
+
+Run from PowerShell at the repository root:
+
+```powershell
+.\scripts\verify_migration_windows.ps1
+```
+
+The script records the current commit and tool versions, performs an ASGI import/app-construction smoke check, runs the full pytest suite, installs the locked frontend dependencies, and runs the frontend production build. Each command gets a separate log and exit code under `artifacts/verification/windows-<timestamp>/`. It exits nonzero if any required command fails. Use `-SkipFrontendInstall` only when the matching lockfile dependencies are already installed.
+
+This script is not a replacement for GitHub Actions. No local Windows execution has been performed by this assistant; the first real run still needs to be executed on the Windows workstation and its logs reviewed.
