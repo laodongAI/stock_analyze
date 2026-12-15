@@ -1542,8 +1542,12 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
                 last_ts = last_ts.replace(tzinfo=timezone.utc)
             if bar_ts <= last_ts:
                 raise ValueError("成交bar必须晚于该委托上一笔成交bar")
-        locked_approval = select_approved_variant(strategy_id, int(version), regime)
-        if not locked_approval or locked_approval["variant_key"] != variant_key:
+        locked_approval = conn.execute(
+            """SELECT variant_key FROM fusion_live_approval
+               WHERE strategy_id=? AND strategy_version=? AND regime=? AND approved=1""",
+            (strategy_id, int(version), regime),
+        ).fetchone()
+        if not locked_approval or locked_approval[0] != variant_key:
             cancelled_at = datetime.now(timezone.utc).isoformat()
             changed = conn.execute(
                 """UPDATE fusion_paper_order SET status='cancelled',updated_at=?
