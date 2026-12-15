@@ -2,7 +2,7 @@
   "source_branch": "main",
   "generated_from": "AST-like decorator scan of backend/server/routers and backend/strategy_v2/api/router.py",
   "note": "Static decorator inventory. Verify dynamically mounted routes and runtime conditions with FastAPI OpenAPI/route smoke tests.",
-  "total_routes": 322,
+  "total_routes": 323,
   "routers": [
     {
       "file": "backend/api/v1/routers/backtest.py",
@@ -482,7 +482,7 @@
     },
     {
       "file": "backend/api/v1/routers/manual_paper.py",
-      "route_count": 5,
+      "route_count": 6,
       "routes": [
         {
           "method": "GET",
@@ -503,6 +503,10 @@
         {
           "method": "POST",
           "path": "/api/strategy/fusion/manual/orders/match"
+        },
+        {
+          "method": "POST",
+          "path": "/api/strategy/fusion/manual/stop-events/{event_id}/ack"
         }
       ]
     },
