@@ -302,6 +302,21 @@ def get_v1_fusion_strategy_catalog_service():
     )
 
 
+def get_fusion_strategy_definition_service():
+    """Compose fusion definition validation and persistence in the Application boundary."""
+    from application.services.fusion_strategy_definition import FusionStrategyDefinitionService
+    from stock_analysis import strategy_fusion, paper_strategy_presets
+    from stock_analysis.config import BOND_MINUTE_PARAMS
+
+    return FusionStrategyDefinitionService(
+        catalog=get_v1_fusion_strategy_catalog_service(),
+        validate_config=strategy_fusion.validate_fusion_config,
+        default_stop_loss=BOND_MINUTE_PARAMS.stop_loss,
+        default_take_profit=BOND_MINUTE_PARAMS.take_profit,
+        ensure_research_presets=paper_strategy_presets.ensure_research_presets,
+    )
+
+
 def get_backtest_universe_query_service():
     """Compose backtest universe queries from V1 repositories and dynamic-pool use case."""
     from application.services.backtest_universe_queries import BacktestUniverseQueryService
