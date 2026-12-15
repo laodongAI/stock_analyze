@@ -105,3 +105,46 @@ def test_borrowed_connection_unit_of_work_commits_and_rolls_back_without_closing
         ("committed",),
     ]
     connection.close()
+
+
+def test_sqlite_unit_of_work_rolls_back_when_commit_fails(tmp_path):
+    database = tmp_path / "commit-failure.db"
+    with connect_sqlite(database, isolation_level=None, row_factory=None) as connection:
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.executescript("""
+            CREATE TABLE parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE child(
+                parent_id INTEGER,
+                FOREIGN KEY(parent_id) REFERENCES parent(id)
+                    DEFERRABLE INITIALLY DEFERRED
+            );
+        """)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        with SQLiteUnitOfWork(database, foreign_keys=True) as unit:
+            unit.connection.execute("INSERT INTO child(parent_id) VALUES (404)")
+
+    with connect_sqlite(database, row_factory=None) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM child").fetchone()[0] == 0
+
+
+def test_borrowed_unit_of_work_rolls_back_when_commit_fails():
+    connection = sqlite3.connect(":memory:")
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.executescript("""
+        CREATE TABLE parent(id INTEGER PRIMARY KEY);
+        CREATE TABLE child(
+            parent_id INTEGER,
+            FOREIGN KEY(parent_id) REFERENCES parent(id)
+                DEFERRABLE INITIALLY DEFERRED
+        );
+    """)
+    unit = SQLiteBorrowedConnectionUnitOfWork(lambda: connection)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        with unit as active:
+            active.connection.execute("INSERT INTO child(parent_id) VALUES (404)")
+
+    assert connection.in_transaction is False
+    assert connection.execute("SELECT COUNT(*) FROM child").fetchone()[0] == 0
+    connection.close()

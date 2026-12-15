@@ -78,7 +78,15 @@ class SQLiteUnitOfWork:
                 if connection.in_transaction:
                     connection.rollback()
             elif connection.in_transaction:
-                connection.commit()
+                try:
+                    connection.commit()
+                except BaseException:
+                    # A deferred constraint or I/O error can make COMMIT fail
+                    # while the transaction is still active. Roll it back
+                    # explicitly before releasing the owned connection.
+                    if connection.in_transaction:
+                        connection.rollback()
+                    raise
         finally:
             connection.close()
             self._connection = None
