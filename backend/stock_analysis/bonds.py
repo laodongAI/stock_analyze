@@ -35,8 +35,6 @@ from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
 from application.services.sector_market_data import SectorMarketDataService
 from infrastructure.market_data.http_client import http_get_json
-from infrastructure.market_data.cache.json_bond_stock_mapping import JsonBondStockMappingRepository
-from infrastructure.market_data.providers.akshare_bond_stock_mapping import AkShareBondStockMappingProvider
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from app.dependencies import (\n    create_bond_profile_sync_service, create_stock_industry_sync_service,\n    create_board_map_provider,\n)
 from .store import is_trading_time, ttl as _ttl
@@ -825,9 +823,9 @@ _bond_stock_mapping_service: BondStockMappingService | None = None
 def _get_bond_stock_mapping_service() -> BondStockMappingService:
     global _bond_stock_mapping_service
     if _bond_stock_mapping_service is None:
-        _bond_stock_mapping_service = BondStockMappingService(
-            repository=JsonBondStockMappingRepository(CACHE_DIR),
-            provider=AkShareBondStockMappingProvider(ak),
+        _bond_stock_mapping_service = create_bond_stock_mapping_service(
+            cache_dir=CACHE_DIR,
+            akshare_client=ak,
         )
     return _bond_stock_mapping_service
 
@@ -843,7 +841,7 @@ _index_realtime_quote_service: IndexRealtimeQuoteService | None = None
 def _get_index_realtime_quote_service() -> IndexRealtimeQuoteService:
     global _index_realtime_quote_service
     if _index_realtime_quote_service is None:
-        _index_realtime_quote_service = IndexRealtimeQuoteService(
+        _index_realtime_quote_service = create_index_realtime_quote_service(
             request_json=em_get_json,
             hosts=EM_LIST_HOSTS,
             request_token=UT_LIST,
