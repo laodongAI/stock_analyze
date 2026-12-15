@@ -46,6 +46,18 @@ def create_v1_store_services(
 
 
 
+
+def get_shared_strategy_regression_service():
+    """Compose the V1-compatible shared-runtime regression use case."""
+    from application.services.shared_strategy_regression import SharedStrategyRegressionService
+    from infrastructure.legacy.strategy_regression_gateway import LegacySharedStrategyRegressionGateway
+    from stock_analysis.config import BOND_COST
+
+    return SharedStrategyRegressionService(
+        LegacySharedStrategyRegressionGateway(), bond_cost=BOND_COST,
+    )
+
+
 def create_trading_calendar_provider():
     """Create the Infrastructure AkShare trading-calendar adapter."""
     from infrastructure.market_data.providers.akshare_calendar import AkShareTradingCalendarProvider
