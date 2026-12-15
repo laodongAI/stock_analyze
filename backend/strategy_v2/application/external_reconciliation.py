@@ -228,6 +228,45 @@ class ExternalBrokerRunReconciliationService:
             external_for_fifo, run_id=run_id, snapshot_id=run["snapshot_id"], timeframe=timeframe,
         )
 
+        paper_fill_by_id = {str(item["fill_id"]): item for item in paper_fills}
+        broker_fill_by_id = {str(item["fill_id"]): item for item in external_for_fifo}
+
+        def attach_paper_lineage(lot: dict[str, Any], prefix: str, fill_key: str) -> None:
+            fill = paper_fill_by_id.get(str(lot.get(fill_key) or ""))
+            if fill is None:
+                raise ExternalReconciliationError(409, "V2 FIFO lot lost immutable paper fill lineage")
+            lot[f"{prefix}_v2_fill_id"] = fill["fill_id"]
+            lot[f"{prefix}_v2_order_id"] = fill["order_id"]
+            lot[f"{prefix}_v2_account_id"] = account_id
+            lot[f"{prefix}_strategy_version"] = order_map.get(
+                fill["order_id"], {},
+            ).get("strategy_version")
+
+        def attach_broker_lineage(lot: dict[str, Any], prefix: str, fill_key: str) -> None:
+            fill = broker_fill_by_id.get(str(lot.get(fill_key) or ""))
+            if fill is None:
+                raise ExternalReconciliationError(409, "券商 FIFO lot 丢失原始成交证据关联")
+            for suffix, field in (
+                ("external_fill_id", "fill_id"),
+                ("external_deal_id", "external_deal_id"),
+                ("external_order_id", "external_order_id"),
+                ("v2_order_id", "v2_order_id"),
+                ("v2_account_id", "v2_account_id"),
+                ("strategy_version", "strategy_version"),
+            ):
+                lot[f"{prefix}_{suffix}"] = fill.get(field)
+
+        for trade in paper_fifo.get("closed_trade_lots", []):
+            attach_paper_lineage(trade, "entry", "entry_fill_id")
+            attach_paper_lineage(trade, "exit", "exit_fill_id")
+        for lot in paper_fifo.get("open_lots", []):
+            attach_paper_lineage(lot, "entry", "entry_fill_id")
+        for trade in external_fifo.get("closed_trade_lots", []):
+            attach_broker_lineage(trade, "entry", "entry_fill_id")
+            attach_broker_lineage(trade, "exit", "exit_fill_id")
+        for lot in external_fifo.get("open_lots", []):
+            attach_broker_lineage(lot, "entry", "entry_fill_id")
+
         paper_groups = self._group_fills(paper_fills, external=False)
         broker_groups = self._group_fills(external, external=True)
         differences = list(lineage_differences)
