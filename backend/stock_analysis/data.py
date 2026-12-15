@@ -2,19 +2,10 @@
 import os
 import time
 
-import akshare as ak
 import pandas as pd
 
 from domains.market import bar_aggregation as _bar_aggregation
 from domains.market import bar_schedule as _bar_schedule
-from application.services.market_data_sync import MarketDataSyncService
-from application.services.stock_market_data import StockMarketDataService
-from application.services.daily_market_data import DailyMarketDataService
-from application.services.stock_kline_history import StockKlineHistoryService
-from application.services.stock_daily_sync import StockDailySyncService
-from infrastructure.persistence.repositories.v1_minute_bar_port_adapter import V1MinuteBarRepositoryAdapter
-from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import V1DailyBarRepositoryAdapter
-from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import V1StockBarRepositoryAdapter
 from infrastructure.market_data.providers.akshare_compat import (
     _CodeIdMap,
     patch_code_id_map as _patch_akshare_code_id_map,
@@ -26,9 +17,8 @@ from infrastructure.market_data.source_guard import (EASTMONEY, EAST_HIS, EAST_L
 from infrastructure.market_data.providers.registry import get_market_data_provider
 from infrastructure.market_data.normalization import normalize_ohlc as _normalize_ohlc
 from infrastructure.market_data.providers import eastmoney as _eastmoney
-from infrastructure.market_data.providers.akshare_daily import AkShareDailyProvider
-from infrastructure.market_data.cache.csv_daily_history import CsvDailyHistoryCache
 from infrastructure.market_data.retry import call_bounded as _infra_call_bounded, MarketDataRetryExecutor
+from app.dependencies import create_market_data_services
 
 # Legacy names remain aliases to the canonical EastMoney adapter.
 EM_HIS_HOSTS = _eastmoney.EM_HIS_HOSTS
@@ -180,36 +170,65 @@ BUSY_RETRY_SEC = 5.0
 on_recover(lambda: _gap_cooldown.clear())
 
 
-_market_sync_service: MarketDataSyncService | None = None
+_gap_cooldown: dict[tuple[str, str, str], float] = {}
+GAP_COOLDOWN_SEC = 300.0
+BUSY_RETRY_SEC = 5.0
+on_recover(lambda: _gap_cooldown.clear())
 
 
-def _get_market_sync_service() -> MarketDataSyncService:
-    global _market_sync_service
-    if _market_sync_service is None:
+# The compatibility module exposes old service accessors, while the actual
+# composition and infrastructure wiring live in app.dependencies.
+_market_data_services = None
+_market_sync_service = None
+_daily_market_data_service = None
+_stock_market_data_service = None
+_stock_kline_history_service = None
+_stock_daily_sync_service = None
+_akshare_daily_provider = None
+
+
+def _get_market_data_services(force: bool = False):
+    global _market_data_services
+    global _market_sync_service, _daily_market_data_service
+    global _stock_market_data_service, _stock_kline_history_service
+    global _stock_daily_sync_service, _akshare_daily_provider
+    if force or _market_data_services is None:
         from . import store
         from .config import FETCH_PARAMS
 
-        minute_repository = V1MinuteBarRepositoryAdapter(
-            market_bars=store._get_market_bar_repository(),
-            ttl=store.ttl,
-            is_trading_time=store.is_trading_time,
-            is_trading_day=store.is_trading_day,
-            last_trading_day=store.last_trading_day,
-        )
-        _market_sync_service = MarketDataSyncService(
-            repository=minute_repository,
+        _market_data_services = create_market_data_services(
+            store=store,
+            cache_dir=CACHE_DIR,
             fetch_params=FETCH_PARAMS,
-            normalizer=normalize_ohlc,
-            source_unavailable_types=(SourceUnavailableError,),
-            source_busy_types=(SourceBusyError,),
             logger=log,
+            normalizer=normalize_ohlc,
+            retry_call=lambda fn, **kwargs: retry_call(fn, **kwargs),
+            eastmoney_kline=em_kline,
+            stock_secid=stock_secid,
             now=_now,
             monotonic=time.monotonic,
+            sleep=time.sleep,
             gap_cooldown=_gap_cooldown,
             gap_cooldown_seconds=GAP_COOLDOWN_SEC,
             busy_retry_seconds=BUSY_RETRY_SEC,
+            source_unavailable_type=SourceUnavailableError,
+            source_busy_type=SourceBusyError,
+            eastmoney_source=EASTMONEY,
+            sina_source=SINA,
+            resample_minute=resample_minute_from5,
+            resample_weekly=resample_weekly,
         )
-    return _market_sync_service
+        _market_sync_service = _market_data_services.market_sync
+        _daily_market_data_service = _market_data_services.daily
+        _stock_market_data_service = _market_data_services.stock_minute
+        _stock_kline_history_service = _market_data_services.stock_kline_history
+        _stock_daily_sync_service = _market_data_services.stock_daily_sync
+        _akshare_daily_provider = _market_data_services.akshare_daily_provider
+    return _market_data_services
+
+
+def _get_market_sync_service():
+    return _market_sync_service or _get_market_data_services(force=True).market_sync
 
 
 def accumulate_minute(asset: str, code: str, period: str, fetch_window,
@@ -222,28 +241,24 @@ def accumulate_minute(asset: str, code: str, period: str, fetch_window,
     )
 
 
-_daily_market_data_service: DailyMarketDataService | None = None
-
-
-_akshare_daily_provider = AkShareDailyProvider(ak)
-
-
 def _akshare_daily(symbol: str, start: str, end: str) -> pd.DataFrame:
-    return _akshare_daily_provider.fetch_daily(symbol, start, end)
+    return _get_market_data_services().akshare_daily_provider.fetch_daily(
+        symbol, start, end,
+    )
 
 
 def _akshare_sina_daily(symbol: str) -> pd.DataFrame:
-    return _akshare_daily_provider.fetch_sina_daily(symbol)
+    return _get_market_data_services().akshare_daily_provider.fetch_sina_daily(symbol)
 
 
 def _akshare_sina_stock_daily(symbol: str) -> pd.DataFrame:
-    return _akshare_daily_provider.fetch_sina_stock_daily(
+    return _get_market_data_services().akshare_daily_provider.fetch_sina_stock_daily(
         symbol, _sina.stock_symbol,
     )
 
 
 def _akshare_index_daily() -> pd.DataFrame:
-    return _akshare_daily_provider.fetch_index_daily()
+    return _get_market_data_services().akshare_daily_provider.fetch_index_daily()
 
 
 def _eastmoney_stock_daily(symbol: str) -> pd.DataFrame:
@@ -257,47 +272,16 @@ def _tencent_stock_daily(symbol: str) -> pd.DataFrame:
     return frame[["date", "open", "high", "low", "close", "volume"]]
 
 
-def _get_daily_market_data_service() -> DailyMarketDataService:
-    global _daily_market_data_service
-    if _daily_market_data_service is None:
-        _daily_market_data_service = DailyMarketDataService(
-            cache=CsvDailyHistoryCache(CACHE_DIR),
-            eastmoney_daily=_akshare_daily,
-            sina_daily=_akshare_sina_daily,
-            index_daily=_akshare_index_daily,
-            eastmoney_stock_daily=_eastmoney_stock_daily,
-            sina_stock_daily=_akshare_sina_stock_daily,
-            tencent_stock_daily=_tencent_stock_daily,
-            retry_call=lambda fn, **kwargs: retry_call(fn, **kwargs),
-            normalizer=lambda frame, column: normalize_ohlc(frame, column),
-            eastmoney_source=EASTMONEY,
-            sina_source=SINA,
-            logger=log,
-        )
-    return _daily_market_data_service
+def _get_daily_market_data_service():
+    return _daily_market_data_service or _get_market_data_services(force=True).daily
 
 
 def fetch_daily(symbol: str, start: str, end: str, use_cache=True) -> pd.DataFrame:
     return _get_daily_market_data_service().fetch_daily(symbol, start, end, use_cache)
 
 
-_stock_market_data_service: StockMarketDataService | None = None
-
-
-def _get_stock_market_data_service() -> StockMarketDataService:
-    """Return the process-scoped Application service for stock minute data."""
-    global _stock_market_data_service
-    if _stock_market_data_service is None:
-        _stock_market_data_service = StockMarketDataService(
-            providers={
-                "eastmoney": _eastmoney_provider,
-                "sina": _sina,
-                "tencent": _tencent,
-            },
-            accumulate_minute=accumulate_minute,
-            logger=log,
-        )
-    return _stock_market_data_service
+def _get_stock_market_data_service():
+    return _stock_market_data_service or _get_market_data_services(force=True).stock_minute
 
 
 def fetch_minute(symbol: str, period: str = "15",
@@ -322,22 +306,8 @@ def fetch_index_daily(start: str, end: str, use_cache=True) -> pd.DataFrame:
     return _get_daily_market_data_service().fetch_index_daily(start, end, use_cache)
 
 
-_stock_kline_history_service: StockKlineHistoryService | None = None
-
-
-def _get_stock_kline_history_service() -> StockKlineHistoryService:
-    global _stock_kline_history_service
-    if _stock_kline_history_service is None:
-        from . import store
-        stock_bar_repository = V1StockBarRepositoryAdapter(
-            market_bars=store._get_market_bar_repository(),
-        )
-        _stock_kline_history_service = StockKlineHistoryService(
-            repository=stock_bar_repository,
-            resample_minute=resample_minute_from5,
-            resample_weekly=resample_weekly,
-        )
-    return _stock_kline_history_service
+def _get_stock_kline_history_service():
+    return _stock_kline_history_service or _get_market_data_services(force=True).stock_kline_history
 
 
 def fetch_stock_kline_page(symbol: str, period: str, before: pd.Timestamp | None = None,
@@ -348,30 +318,12 @@ def fetch_stock_kline_page(symbol: str, period: str, before: pd.Timestamp | None
     )
 
 
-_stock_daily_sync_service: StockDailySyncService | None = None
-
-
 def _fetch_stock_daily_eastmoney(symbol: str, beg: str, end: str) -> pd.DataFrame:
     return em_kline(stock_secid(symbol), "101", fq="1", beg=beg, end=end)
 
 
-def _get_stock_daily_sync_service() -> StockDailySyncService:
-    global _stock_daily_sync_service
-    if _stock_daily_sync_service is None:
-        from . import store
-        daily_repository = V1DailyBarRepositoryAdapter(
-            market_bars=store._get_market_bar_repository(),
-            universe=store._get_universe_repository(),
-            last_trading_day=store.last_trading_day,
-        )
-        _stock_daily_sync_service = StockDailySyncService(
-            repository=daily_repository,
-            fetch_eastmoney=_fetch_stock_daily_eastmoney,
-            fetch_fallback=_stock_daily,
-            normalizer=normalize_ohlc,
-            logger=log,
-        )
-    return _stock_daily_sync_service
+def _get_stock_daily_sync_service():
+    return _stock_daily_sync_service or _get_market_data_services(force=True).stock_daily_sync
 
 
 def _stock_daily_page(symbol: str, limit: int,
