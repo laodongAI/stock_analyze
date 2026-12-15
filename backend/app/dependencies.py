@@ -798,12 +798,15 @@ def get_manual_paper_matching_service():
     """Compose manual-paper matching from the V1 ledger and market-data adapters."""
     from application.services.manual_paper_matching import ManualPaperMatchingService
     from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
+    from infrastructure.repositories.manual_paper_stop_protection import ManualPaperStopProtectionRepository
     from stock_analysis import store
     from stock_analysis.config import BOND_COST
 
+    stop_protection_repository = ManualPaperStopProtectionRepository()
     return ManualPaperMatchingService(
         ledger_repository=ManualPaperLedgerRepository(
             connection_factory=lambda: store.connect(),
+            stop_protection_repository=stop_protection_repository,
         ),
         market_bar_reader=lambda code, period: store.load_minute("bond", str(code), str(period)),
         volume_validator=store.validate_minute_volume_metadata,
