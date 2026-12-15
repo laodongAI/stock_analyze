@@ -534,3 +534,58 @@ def test_strategy_set_presets_reuse_canonical_domain_models():
     assert presets.AccountParams is AccountParams
     assert presets.PRESETS
     assert all(isinstance(item, StrategySet) for item in presets.PRESETS)
+
+
+
+def test_alert_history_repository_and_application_query_preserve_empty_table_contract():
+    import sqlite3
+
+    from application.services.alert_history import AlertHistoryQueryService
+    from infrastructure.persistence.repositories.v1_alert_history import (
+        SQLiteV1AlertHistoryRepository,
+    )
+
+    connection = sqlite3.connect(":memory:")
+    repository = SQLiteV1AlertHistoryRepository(
+        lambda: connection,
+        lambda columns, row: dict(zip(columns, row, strict=True)),
+    )
+    service = AlertHistoryQueryService(repository)
+    assert service.execute()["items"] == []
+
+    connection.execute(
+        "CREATE TABLE recent_alert (id INTEGER PRIMARY KEY, pushed_at TEXT, "
+        "code TEXT, name TEXT, kind TEXT, detail TEXT)"
+    )
+    connection.executemany(
+        "INSERT INTO recent_alert(pushed_at,code,name,kind,detail) VALUES(?,?,?,?,?)",
+        [
+            ("2026-12-15 10:00:00", "110001", "A", "signal", "x"),
+            ("2026-12-15 10:01:00", "110002", "B", "risk", "y"),
+        ],
+    )
+    all_rows = service.execute(limit=100)["items"]
+    assert [row["code"] for row in all_rows] == ["110002", "110001"]
+    assert service.execute(code="110001")["items"][0]["name"] == "A"
+    assert len(service.execute(limit=0)["items"]) == 1
+
+
+def test_strategy_set_replay_query_service_uses_repository_and_legacy_period_fallback():
+    import pandas as pd
+
+    from application.services.strategy_set_replay_query import StrategySetReplayQueryService
+
+    calls = []
+    frame = pd.DataFrame({"datetime": pd.to_datetime(["2026-12-15 10:00:00"])})
+
+    class MarketBars:
+        def load_minute(self, asset, code, period):
+            calls.append((asset, code, period))
+            return frame if period == "5m" else pd.DataFrame()
+
+    service = StrategySetReplayQueryService(
+        MarketBars(), lambda run_id, limit=2000: [{"run_id": run_id, "limit": limit}],
+    )
+    assert service.bond_five_minute_bars("110001").equals(frame)
+    assert calls == [("bond", "110001", "5"), ("bond", "110001", "5m")]
+    assert service.run_fills("run-1") == [{"run_id": "run-1", "limit": 2000}]
