@@ -100,8 +100,12 @@ def _v1_sell(payload: Mapping[str, Any]) -> dict[str, Any]:
     if not reason:
         return {"action": "HOLD", "reason_code": "EXIT_RULES_NOT_TRIGGERED"}
     fraction = detail.get("exit_fraction")
-    action = "REDUCE" if fraction is not None else "EXIT"
-    ratio = (0.5 if fraction == "half" else float(fraction)) if fraction is not None else 1.0
+    action = "REDUCE" if fraction is not None and fraction != "all" else "EXIT"
+    ratio = (
+        1.0 if fraction in (None, "all") else
+        0.5 if fraction == "half" else
+        float(fraction)
+    )
     exit_kind = str(detail.get("exit_kind") or "V1_EXIT_SIGNAL")
     reason_codes = {
         "stop_loss": "HARD_STOP",
@@ -139,7 +143,7 @@ def _v2_sell(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "action": str(result.get("action")),
         "reason_code": str(result.get("reason_code") or ""),
-        **({"exit_ratio": float(result["exit_ratio"])} if "exit_ratio" in result else {}),
+        "exit_ratio": float(result.get("exit_ratio", 1.0)) if result.get("action") in {"EXIT", "REDUCE"} else 0.0,
     }
 
 
