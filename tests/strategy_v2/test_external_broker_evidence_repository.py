@@ -5,7 +5,13 @@ import sqlite3
 
 import pytest
 
+from datetime import datetime, timezone
+
 from backend.strategy_v2.application.eastmoney_deal_adapter import normalize_eastmoney_deals
+from backend.strategy_v2.application.trade_reconstructor import (
+    TradeReconstructionError, rebuild_external_broker_round_trips,
+)
+from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
 from backend.strategy_v2.infrastructure.external_broker_evidence_repository import (
     ExternalBrokerEvidenceError,
     ExternalBrokerEvidenceRepository,
@@ -236,3 +242,118 @@ def test_external_order_mappings_and_ocr_fills_are_append_only(tmp_path):
             db.execute(
                 "DELETE FROM external_broker_fills WHERE external_deal_id='D-001'"
             )
+
+
+def test_external_broker_fills_rebuild_fifo_only_after_exact_v2_order_lineage(tmp_path):
+    paper = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = paper.create_account("paper", 10000)
+    run_id, snapshot_id, strategy_version = "run-real-1", "snapshot-real-1", "suite-1@v1"
+    buy_order = paper.submit_order(
+        account_id=account["account_id"], run_id=run_id, snapshot_id=snapshot_id,
+        symbol="123255", side="BUY", quantity=10, limit_price=120,
+        fee_rate=0.001, idempotency_key="paper-buy-1",
+        signal_timestamp=datetime.fromisoformat("2026-12-14T09:30:00+08:00"),
+        strategy_version=strategy_version,
+    )
+    paper.record_fill(
+        order_id=buy_order["order_id"],
+        timestamp=datetime.fromisoformat("2026-12-14T09:35:00+08:00"),
+        quantity=10, price=100, fee=0.1, idempotency_key="paper-buy-fill-1",
+    )
+    sell_order = paper.submit_order(
+        account_id=account["account_id"], run_id=run_id, snapshot_id=snapshot_id,
+        symbol="123255", side="SELL", quantity=10, limit_price=90,
+        fee_rate=0.001, idempotency_key="paper-sell-1",
+        signal_timestamp=datetime.fromisoformat("2026-12-14T09:36:00+08:00"),
+        strategy_version=strategy_version,
+    )
+
+    evidence = ExternalBrokerEvidenceRepository(str(tmp_path / "external.db"))
+    mappings = {
+        "broker-buy": {
+            "source": "eastmoney", "external_account_id": "broker-account",
+            "external_order_id": "broker-buy", "v2_account_id": account["account_id"],
+            "v2_order_id": buy_order["order_id"], "run_id": run_id,
+            "snapshot_id": snapshot_id, "timeframe": "5m",
+            "strategy_version": strategy_version,
+        },
+        "broker-sell": {
+            "source": "eastmoney", "external_account_id": "broker-account",
+            "external_order_id": "broker-sell", "v2_account_id": account["account_id"],
+            "v2_order_id": sell_order["order_id"], "run_id": run_id,
+            "snapshot_id": snapshot_id, "timeframe": "5m",
+            "strategy_version": strategy_version,
+        },
+    }
+    for mapping in mappings.values():
+        evidence.create_order_mapping(mapping)
+    normalized = normalize_eastmoney_deals(
+        [
+            _row(deal_no="broker-deal-buy", order_no="broker-buy", side="买入",
+                 ts="09:35:00", price=100, num=10, amount=1000, fee=0.1),
+            _row(deal_no="broker-deal-sell", order_no="broker-sell", side="卖出",
+                 ts="09:40:00", price=105, num=10, amount=1050, fee=0.1),
+        ],
+        account_id="broker-account", timezone_name="Asia/Shanghai",
+        order_mapping={
+            key: {name: value for name, value in mapping.items()
+                  if name not in {"source", "external_account_id", "external_order_id"}}
+            for key, mapping in mappings.items()
+        },
+    )
+    evidence.persist_candidates(
+        source="eastmoney", external_account_id="broker-account",
+        candidates=normalized["candidates"],
+    )
+
+    result = rebuild_external_broker_round_trips(
+        evidence, paper, run_id=run_id, snapshot_id=snapshot_id,
+        timeframe="5m", source="eastmoney",
+        as_of_timestamp=datetime.fromisoformat("2026-12-14T09:45:00+08:00"),
+    )
+    assert len(result["closed_trade_lots"]) == 1
+    assert result["closed_trade_lots"][0]["quantity"] == 10
+    assert result["closed_trade_lots"][0]["run_id"] == run_id
+    assert result["closed_trade_lots"][0]["snapshot_id"] == snapshot_id
+    assert result["external_broker_evidence"]["mapped_v2_order_count"] == 2
+    assert result["external_broker_evidence"]["paper_ledger_mutated"] is False
+    assert len(paper.list_account_fills(account["account_id"], run_id=run_id)) == 1
+    assert paper.get_order(sell_order["order_id"])["status"] == "open"
+    assert paper.reconcile_account(account["account_id"])["balanced"] is True
+
+
+def test_external_broker_fifo_rejects_wrong_mapped_v2_order_identity(tmp_path):
+    paper = SQLitePaperAccountRepository(str(tmp_path / "paper.db"))
+    account = paper.create_account("paper", 10000)
+    order = paper.submit_order(
+        account_id=account["account_id"], run_id="run-1", snapshot_id="snapshot-1",
+        symbol="123255", side="BUY", quantity=10, limit_price=120,
+        fee_rate=0.001, idempotency_key="paper-buy-1",
+        signal_timestamp=datetime.fromisoformat("2026-12-14T09:30:00+08:00"),
+        strategy_version="suite-1@v1",
+    )
+    evidence = ExternalBrokerEvidenceRepository(str(tmp_path / "external.db"))
+    evidence.create_order_mapping({
+        "source": "eastmoney", "external_account_id": "broker-account",
+        "external_order_id": "broker-order-1", "v2_account_id": account["account_id"],
+        "v2_order_id": order["order_id"], "run_id": "run-1",
+        "snapshot_id": "wrong-snapshot", "timeframe": "5m",
+        "strategy_version": "suite-1@v1",
+    })
+    normalized = normalize_eastmoney_deals(
+        [_row()], account_id="broker-account", timezone_name="Asia/Shanghai",
+        order_mapping={"broker-order-1": {
+            "run_id": "run-1", "snapshot_id": "wrong-snapshot", "timeframe": "5m",
+            "strategy_version": "suite-1@v1", "v2_account_id": account["account_id"],
+            "v2_order_id": order["order_id"],
+        }},
+    )
+    evidence.persist_candidates(
+        source="eastmoney", external_account_id="broker-account",
+        candidates=normalized["candidates"],
+    )
+    with pytest.raises(TradeReconstructionError, match="snapshot_id mismatch"):
+        rebuild_external_broker_round_trips(
+            evidence, paper, run_id="run-1", snapshot_id="snapshot-1",
+            timeframe="5m", source="eastmoney",
+        )
