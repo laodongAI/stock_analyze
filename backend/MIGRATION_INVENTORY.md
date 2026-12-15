@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `48044bfd049481d8817c2050ce192c4ff8335cde`
+> Inspected commit: `5fe288678af57722df449db8e2825a645ca16991`
 > Status: P1 API/application relocation and P2 extraction are in progress. Root duplicate source trees have been retired to import shims; P2-1 runtime verification and P2-2 shared asset-history pagination are still open. Full pytest, frontend build, Windows startup and database-copy baselines remain unverified.
 
 ## 1. Executive findings
@@ -446,3 +446,13 @@ This script is not a replacement for GitHub Actions. No local Windows execution 
 - Added a 1,301-record regression fixture spanning 13 strategy IDs, page size 127, duplicate-key protection and an invalid-JSON record check.
 
 **Migration acceptance remains blocked:** this improves source inventory completeness/performance only. It does not establish semantic parity. Fusion versions, paper presets, six strategy-set families, Strategy Lab trade/event definitions, archived history, combination bindings, execution and review still require complete manifest reconciliation and same-data V1/V2 comparison. All new tests remain unexecuted while Actions cannot allocate runners.
+
+
+## 18. Index daily history and migration digest reconciliation
+
+- Added `IndexDailyHistoryService` in Application and changed the legacy `_index_daily_page` entrypoint to delegate to it. It retains the existing EastMoney-only bounded sync, initial five-year window, ten-day incremental overlap, local-only fallback on provider exceptions, and exclusive cursor read.
+- Added unit tests for initial sync, provider failure/local fallback, current snapshot no-fetch behavior, and exclusive cursor semantics.
+- The migration batch now compares each V1 source family's current digest with its exact manifest digest. Missing manifests and stale/different digests are separately reported.
+- Historical archive reconciliation now checks each source row's digest as well as manifest presence; a present-but-stale archive manifest can no longer count as accounted.
+
+The latest inspected Actions runs for commit `f39c76bc0f46c567d2ac2621a54b1e598361e205` (`49465219389` CI and `49465219434` Windows compatibility) still failed before runner assignment: all three jobs had `runner_id=0`, blank runner names and empty steps. The new index and migration reconciliation tests are therefore not yet executed.
