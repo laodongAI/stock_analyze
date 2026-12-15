@@ -97,6 +97,7 @@ class ManualPaperMatchingService:
                 continue
             cursor_value = self.repository.get_order_fill_cursor(order_id)
             cursor = self._aware(cursor_value) if cursor_value else signal_at
+            bars = bars.sort_values("datetime")
             times = pd.to_datetime(bars["datetime"])
             if times.dt.tz is None:
                 times = times.dt.tz_localize("Asia/Shanghai")
@@ -240,6 +241,7 @@ class ManualPaperMatchingService:
                 warnings.append({"stop_id": stop["stop_id"], "reason": "本地无分钟Bar，止损无法判断"})
                 continue
             cursor = self._aware(stop["last_checked_at"]) if stop.get("last_checked_at") else None
+            bars = bars.sort_values("datetime")
             times = pd.to_datetime(bars["datetime"])
             if times.dt.tz is None:
                 times = times.dt.tz_localize("Asia/Shanghai")
