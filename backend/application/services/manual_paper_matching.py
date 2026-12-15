@@ -143,9 +143,7 @@ class ManualPaperMatchingService:
                     price = max(base_price * (1 - float(self.cost.slippage)), limit)
                 gross = price * quantity
                 fee = max(gross * float(self.cost.commission),
-                          float(self.cost.min_commission)) + gross * (
-                              float(self.cost.stamp_tax_sell) if side == "SELL" else 0.0
-                          )
+                          float(self.cost.min_commission)) + gross * float(self.cost.stamp_tax_sell)
                 result = self.repository.apply_manual_order_fill(
                     order_id=order_id, bar_at=bar_at.isoformat(), price=price,
                     quantity=quantity, fee=fee, slippage=float(self.cost.slippage),
