@@ -27,7 +27,12 @@ def iter_parameter_grid(spec: Any, max_evals: int = 80) -> list[dict]:
     total = math.prod(len(v) for v in all_values)
     default = dict(spec.defaults())
     if total <= max_evals:
-        combos = [dict(zip(keys, combo, strict=True)) for combo in itertools.product(*all_values)]
+        enumerated = [
+            dict(zip(keys, combo, strict=True))
+            for combo in itertools.product(*all_values)
+        ]
+        combos = [default] + [combo for combo in enumerated if combo != default]
+        combos = combos[:max_evals]
     else:
         rng = np.random.default_rng(42)          # 固定种子：同样输入得到同样推荐，便于复现
         seen = {tuple(default[k] for k in keys)}
