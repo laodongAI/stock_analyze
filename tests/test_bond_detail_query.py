@@ -1,6 +1,6 @@
 import pandas as pd
 
-from application.services.bond_detail_query import BondDetailQueryService
+from application.services.bond_detail_query import BondDetailNotFoundError, BondDetailQueryService
 
 
 class NullLogger:
@@ -77,7 +77,7 @@ def test_bond_detail_query_returns_lookup_error_for_missing_bars():
 
     try:
         service.query("123456", "15")
-    except LookupError as exc:
+    except BondDetailNotFoundError as exc:
         assert "无K线数据" in str(exc)
     else:
         raise AssertionError("empty bond bars should return a not-found result")
