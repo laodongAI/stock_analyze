@@ -6,69 +6,33 @@
   - 非交易时段分钟线也直接读本地，不再重复抓历史。
 """
 import os
-import sqlite3
 import threading
 import time
 from datetime import date, datetime
+from typing import Any
 
 import pandas as pd
 
 from infrastructure.cache import local_ttl as _local_ttl
 from infrastructure.cache.path_scoped import is_path_scoped_cache_fresh
-from infrastructure.persistence.sqlite import SQLiteUnitOfWork
 from infrastructure.persistence.row_mapping import row_to_dict as _row_to_dict
 from infrastructure.persistence.sqlite import v1_database as _v1_database
 from .log import get_logger
 from .performance import timed
 
-from infrastructure.persistence.repositories.v1_universe import SQLiteV1UniverseRepository
-from infrastructure.persistence.repositories.v1_bond_profiles import (
-    SQLiteV1BondProfileRepository,
-)
 
-from infrastructure.persistence.repositories.v1_market_bars import (
-    MINUTE_RETAIN_DAYS,
-    SQLiteV1MarketBarRepository,
-)
 
-from infrastructure.persistence.repositories.v1_snapshots import (
-    SQLiteV1SnapshotRepository,
-)
 
-from infrastructure.persistence.repositories.v1_market_ticks import (
-    SQLiteV1MarketTickRepository,
-)
 
-from infrastructure.persistence.repositories.v1_fusion_strategies import (
-    SQLiteV1FusionStrategyRepository,
-)
 
-from infrastructure.persistence.repositories.v1_sync_state import (
-    SQLiteV1SyncStateRepository,
-)
-from application.services.trading_calendar_loader import TradingCalendarLoader
-from application.services.universe_sync import UniverseSyncService
 from application.services.dynamic_backtest_pools import (
     DYNAMIC_POOL_FIELDS as _DYNAMIC_POOL_FIELDS,
     DYNAMIC_POOL_FILTER_KEYS as _DYNAMIC_POOL_FILTER_KEYS,
-    DynamicBacktestPoolService,
     validate_dynamic_pool_filters,
 )
-from infrastructure.persistence.repositories.v1_backtest_pools import (
-    SQLiteV1BacktestPoolRepository,
-)
 
-from infrastructure.persistence.repositories.v1_bond_queries import (
-    SQLiteV1BondQueryRepository,
-)
-from infrastructure.persistence.repositories.v1_store_status import (
-    SQLiteV1StoreStatusRepository,
-)
 from domains.market import trading_calendar as _trading_calendar
 from domains.market.volume_provenance import validate_minute_volume_metadata as _validate_volume_metadata
-from infrastructure.market_data.providers.akshare_calendar import AkShareTradingCalendarProvider
-from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
-from app.dependencies import create_v1_store_services
 
 # Preserve legacy module attributes while the implementations live in Infrastructure.
 _cache = _local_ttl._cache
@@ -92,12 +56,12 @@ log = get_logger("store")
 
 
 
-def _conn() -> sqlite3.Connection:
+def _conn() -> Any:
     """Compatibility entry point to the Infrastructure-owned V1 store connection."""
     return _v1_database.get_connection(DB_PATH)
 
 
-def connect() -> sqlite3.Connection:
+def connect() -> Any:
     """本线程的沉淀库连接（WAL，建表幂等）。跨模块统一入口。"""
     return _conn()
 
@@ -117,7 +81,7 @@ def checkpoint():
 _calendar_loaded = False
 _calendar_holidays: set[str] = set()
 _calendar_lock = threading.Lock()
-_calendar_provider = AkShareTradingCalendarProvider()
+_calendar_provider = create_trading_calendar_provider()
 
 
 def _exchange_local_datetime(now: datetime | None = None) -> datetime:
@@ -134,7 +98,7 @@ def refresh_trading_calendar() -> bool:
         _calendar_holidays = holidays
         _calendar_loaded = True
 
-    loader = TradingCalendarLoader(
+    loader = create_trading_calendar_loader(
         provider=_calendar_provider,
         build_holiday_dates=_trading_calendar.build_holiday_dates,
         logger=log,
@@ -180,13 +144,10 @@ _service_registry = create_v1_store_services(
     is_calendar_loaded=lambda: is_calendar_loaded(),
     last_trading_day=lambda now=None: last_trading_day(now),
     row_to_dict=lambda columns, row: row_to_dict(columns, row),
-    unit_of_work_factory=lambda: SQLiteUnitOfWork(
-        DB_PATH, timeout=30, busy_timeout_ms=30000, foreign_keys=False,
-    ),
 )
 
 
-def _get_universe_repository() -> SQLiteV1UniverseRepository:
+def _get_universe_repository() -> Any:
     return _service_registry.repository("universe", "universe")
 
 
@@ -198,15 +159,15 @@ def mark_fetched(key: str):
     return _get_universe_repository().mark_fetched(key)
 
 
-_universe_sync_service: UniverseSyncService | None = None
+_universe_sync_service: Any | None = None
 
 
-def _get_universe_sync_service() -> UniverseSyncService:
+def _get_universe_sync_service() -> Any:
     global _universe_sync_service
     if _universe_sync_service is None:
         _universe_sync_service = _service_registry.universe_sync(
             universe_repository=_get_universe_repository(),
-            mapping_repository=JsonIndustryMappingRepository(CACHE_DIR),
+            mapping_repository=create_industry_mapping_repository(CACHE_DIR),
         )
     return _universe_sync_service
 
@@ -220,7 +181,7 @@ def load_universe() -> pd.DataFrame:
     return _get_universe_repository().load_universe()
 
 
-def _get_bond_profile_repository() -> SQLiteV1BondProfileRepository:
+def _get_bond_profile_repository() -> Any:
     return _service_registry.repository("bond_profiles", "bond_profiles")
 
 
@@ -264,7 +225,7 @@ def set_industry(stock_code: str, industry: str):
     return _get_universe_repository().set_industry(stock_code, industry)
 
 
-def _get_market_bar_repository() -> SQLiteV1MarketBarRepository:
+def _get_market_bar_repository() -> Any:
     return _service_registry.repository("market_bars", "market_bars")
 
 
@@ -312,7 +273,7 @@ def load_minute(asset: str, code: str, period: str) -> pd.DataFrame:
     return _get_market_bar_repository().load_minute(asset, code, period)
 
 
-def _get_snapshot_repository() -> SQLiteV1SnapshotRepository:
+def _get_snapshot_repository() -> Any:
     return _service_registry.repository("snapshots", "snapshots")
 
 
@@ -364,11 +325,11 @@ def status() -> dict:
 TICK_RETAIN_DAYS = 100
 
 
-def _get_store_status_repository() -> SQLiteV1StoreStatusRepository:
+def _get_store_status_repository() -> Any:
     return _service_registry.store_status(TICK_RETAIN_DAYS)
 
 
-def _get_market_tick_repository() -> SQLiteV1MarketTickRepository:
+def _get_market_tick_repository() -> Any:
     return _service_registry.repository("market_ticks", "market_ticks")
 
 
@@ -394,7 +355,7 @@ def prune_market_tick(keep_days: int = TICK_RETAIN_DAYS) -> int:
     return _get_market_tick_repository().prune_market_tick(keep_days)
 
 
-def _get_fusion_strategy_repository() -> SQLiteV1FusionStrategyRepository:
+def _get_fusion_strategy_repository() -> Any:
     return _service_registry.repository("fusion_strategies", "fusion_strategies")
 
 
@@ -417,7 +378,7 @@ def get_fusion_strategy(strategy_id: str, version: int | None = None) -> dict | 
     return _get_fusion_strategy_repository().get_fusion_strategy(strategy_id, version)
 
 
-def _get_sync_state_repository() -> SQLiteV1SyncStateRepository:
+def _get_sync_state_repository() -> Any:
     return _service_registry.repository("sync_state", "sync_state")
 
 
@@ -440,7 +401,7 @@ def tick_status() -> dict:
 
 
 
-def _get_dynamic_backtest_pool_service() -> DynamicBacktestPoolService:
+def _get_dynamic_backtest_pool_service() -> Any:
     return _service_registry.dynamic_backtest_pools()
 
 
@@ -466,7 +427,7 @@ def capture_dynamic_backtest_universe_pools(snapshot_date: str) -> dict:
     return _get_dynamic_backtest_pool_service().capture_all(snapshot_date)
 
 
-def _get_backtest_pool_repository() -> SQLiteV1BacktestPoolRepository:
+def _get_backtest_pool_repository() -> Any:
     return _service_registry.repository("backtest_pools", "backtest_pools")
 
 
@@ -497,7 +458,7 @@ def list_backtest_universe_codes(status: str = "active") -> dict:
     return _get_backtest_pool_repository().list_backtest_universe_codes(status)
 
 
-def _get_bond_query_repository() -> SQLiteV1BondQueryRepository:
+def _get_bond_query_repository() -> Any:
     return _service_registry.repository("bond_queries", "bond_queries")
 
 
