@@ -27,8 +27,9 @@ def _connect():
 class ManualPaperLedgerRepository:
     """V1 manual account SQL and atomic cash/position reservation operations."""
 
-    def __init__(self, connection_factory=None) -> None:
+    def __init__(self, connection_factory=None, stop_protection_repository=None) -> None:
         self._connection_factory = connection_factory or (lambda: store.connect())
+        self._stop_protection_repository = stop_protection_repository or ManualPaperStopProtectionRepository()
 
     def __getattribute__(self, name):
         value = object.__getattribute__(self, name)
@@ -51,6 +52,24 @@ class ManualPaperLedgerRepository:
         FusionPaperLedgerRepository(
             connection_factory=_manual_v1_connection_factory.get()
         ).ensure_schema()
+        conn = _connect()
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS fusion_manual_stop_event (
+                event_id TEXT PRIMARY KEY,
+                stop_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                occurred_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                acknowledged_at TEXT,
+                UNIQUE(stop_id,event_type,occurred_at)
+            )"""
+        )
+        conn.execute(
+            """CREATE INDEX IF NOT EXISTS idx_manual_stop_event_pending
+               ON fusion_manual_stop_event(acknowledged_at,created_at)"""
+        )
+        conn.commit()
 
     @staticmethod
     def _finite(value: Any, label: str, minimum: float = 0.0) -> float:
@@ -390,6 +409,33 @@ class ManualPaperLedgerRepository:
         return row[0] if row else None
 
     @staticmethod
+    def list_pending_manual_stop_events(limit: int = 200) -> list[dict]:
+        ManualPaperLedgerRepository.ensure_schema()
+        rows = _connect().execute(
+            """SELECT event_id,stop_id,event_type,occurred_at,payload_json,created_at
+               FROM fusion_manual_stop_event WHERE acknowledged_at IS NULL
+               ORDER BY created_at,event_id LIMIT ?""",
+            (max(1, min(int(limit), 1000)),),
+        ).fetchall()
+        import json
+        return [{
+            "event_id": row[0], "stop_id": row[1], "event_type": row[2],
+            "occurred_at": row[3], "payload": json.loads(row[4]), "created_at": row[5],
+        } for row in rows]
+
+    @staticmethod
+    def acknowledge_manual_stop_event(event_id: str) -> bool:
+        conn = _connect()
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            """UPDATE fusion_manual_stop_event SET acknowledged_at=?
+               WHERE event_id=? AND acknowledged_at IS NULL""",
+            (now, event_id),
+        )
+        conn.commit()
+        return conn.total_changes > 0
+
+    @staticmethod
     def get_manual_stop_snapshot(stop_id: str) -> dict | None:
         row = _connect().execute(
             """SELECT stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
@@ -493,6 +539,17 @@ class ManualPaperLedgerRepository:
                     """UPDATE fusion_manual_stop SET status='triggered',triggered_at=?,
                        updated_at=? WHERE stop_id=?""",
                     (bar_at,now,stop_id),
+                )
+                event_id = uuid.uuid5(uuid.NAMESPACE_URL, f"manual-stop-trigger:{stop_id}:{bar_at}").hex
+                conn.execute(
+                    """INSERT OR IGNORE INTO fusion_manual_stop_event
+                       (event_id,stop_id,event_type,occurred_at,payload_json,created_at)
+                       VALUES (?,?, 'triggered',?,?,?)""",
+                    (event_id, stop_id, bar_at,
+                     __import__("json").dumps({
+                         "stop_id": stop_id, "account_id": aid, "code": code,
+                         "parent_order_id": parent_id, "triggered_at": bar_at,
+                     }, ensure_ascii=False, sort_keys=True), now),
                 )
             # Preserve the legacy behavior: once triggered, an empty position
             # cancels protection instead of leaving a permanently pending stop.
@@ -776,6 +833,12 @@ class ManualPaperLedgerRepository:
                    realized_pnl=realized_pnl+?,updated_at=? WHERE position_id=?""",
                 (int(plan["position_quantity"]),float(plan["entry_fee"]),price,
                  float(plan["realized_pnl"]),now,position["position_id"]),
+            )
+            # Keep every remaining active protection quantity aligned with the
+            # post-fill position, in the same transaction as this stop fill.
+            self._stop_protection_repository.reduce_active_stops_fifo(
+                conn, stop["account_id"], stop["code"], qty, now,
+                exclude_stop_id=stop_id,
             )
             conn.execute(
                 """UPDATE fusion_manual_account SET available_cash=available_cash+?,
