@@ -43,9 +43,9 @@ try {
         try { $head = (& git rev-parse HEAD 2>$null) } catch { $head = "unavailable" }
     }
     "commit=$head" | Set-Content (Join-Path $outputDir "environment.txt") -Encoding UTF8
-    "python=$(Get-ToolVersion "python" @("--version"))" | Add-Content (Join-Path $outputDir "environment.txt")
-    "node=$(Get-ToolVersion "node" @("--version"))" | Add-Content (Join-Path $outputDir "environment.txt")
-    "pnpm=$(Get-ToolVersion "pnpm" @("--version"))" | Add-Content (Join-Path $outputDir "environment.txt")
+    "python=$(Get-ToolVersion 'python' @('--version'))" | Add-Content (Join-Path $outputDir "environment.txt")
+    "node=$(Get-ToolVersion 'node' @('--version'))" | Add-Content (Join-Path $outputDir "environment.txt")
+    "pnpm=$(Get-ToolVersion 'pnpm' @('--version'))" | Add-Content (Join-Path $outputDir "environment.txt")
 } finally { Pop-Location }
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:PYTHONPATH = "$(Join-Path $repoRoot 'backend');$repoRoot"
