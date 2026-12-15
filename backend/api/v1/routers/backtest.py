@@ -18,7 +18,7 @@ from app.dependencies import (
     get_backtest_universe_query_service, get_v1_fusion_strategy_catalog_service,
     get_strategy_lab_backtest_service, get_fusion_strategy_backtest_service,
     get_oversold_rebound_backtest_service, get_daytrade_backtest_service,
-    get_single_bond_backtest_service,
+    get_single_bond_backtest_service, get_portfolio_backtest_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
@@ -97,173 +97,12 @@ def backtest_universe_coverage_range(
 
 @bp.post("/api/backtest_portfolio")
 def backtest_portfolio(body: dict = Body(...)):
+    """Run a shared-cash portfolio backtest through the Application use case."""
+    from application.services.portfolio_backtest import PortfolioBacktestError
     try:
-        raw_codes = body.get("codes", "")
-        if isinstance(raw_codes, (list, tuple)):
-            codes = [str(c).strip() for c in raw_codes if str(c).strip()]
-        else:
-            codes = [c.strip() for c in str(raw_codes).replace("，", ",").split(",") if c.strip()]
-        codes = list(dict.fromkeys(codes))
-        period = body.get("period", "daily")
-        if period not in QUAD_PERIODS:
-            return err(f"不支持的周期 {period}")
-        base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
-        stop_loss = float(body.get("stop_loss", base.stop_loss))
-        if 1 <= stop_loss <= 50:
-            stop_loss /= 100.0
-        take_profit = float(body.get("take_profit", 0))
-        if 1 < take_profit <= 100:
-            take_profit /= 100.0
-        vol_mult = float(body.get("vol_mult", base.vol_mult))
-        breakout_window = int(body.get("breakout_window", base.breakout_window))
-        if not 0 < stop_loss <= 0.5 or not 0 <= take_profit <= 1:
-            return err("止损需在 0~50%、止盈需在 0~100% 之间")
-        if not 0 < vol_mult <= 10 or not 2 <= breakout_window <= 250:
-            return err("成交量倍数或突破窗口参数超出有效范围")
-        p = replace(base, stop_loss=stop_loss, take_profit=take_profit,
-                    vol_mult=vol_mult, breakout_window=breakout_window)
-        market_mode = body.get("market_mode", "any")
-        entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
-        if market_mode not in ("any", "both", "off") or entry_mode not in ("breakout", "turn"):
-            return err("市场过滤或入场模式参数不合法")
-        cash = float(body.get("cash", 100000))
-        if not 1000 <= cash <= 100_000_000:
-            return err("回测资金需在 1000~1亿元之间")
-        start_date = str(body.get("start_date") or "").strip() or None
-        end_date = str(body.get("end_date") or "").strip() or None
-        from datetime import date as _date
-        try:
-            start_bound = _date.fromisoformat(start_date) if start_date else None
-            end_bound = _date.fromisoformat(end_date) if end_date else None
-        except ValueError:
-            return err("回测区间日期必须使用 YYYY-MM-DD")
-        if start_bound and end_bound and end_bound < start_bound:
-            return err("回测结束日期不能早于开始日期")
-        universe_membership = None
-        pool_id = str(body.get("pool_id") or "").strip()
-        if pool_id:
-            pool = get_backtest_universe_query_service().get_pool(pool_id)
-            if pool is None:
-                return err("指定的回测标的池不存在")
-            if pool["pool_type"] == "dynamic":
-                if period != "daily":
-                    return err("动态标的池首期仅支持日线回测，周线/分钟线暂不支持")
-                if not start_date or not end_date:
-                    return err("动态标的池回测必须明确开始和结束日期")
-                snapshots = get_backtest_universe_query_service().list_pool_snapshots(
-                    pool_id, start_date, end_date)
-                snapshot_map = {row["snapshot_date"]: set(row["codes"]) for row in snapshots}
-                trading_dates = get_backtest_universe_query_service().trading_dates(start_date, end_date)
-                missing_dates = [day for day in trading_dates if day not in snapshot_map]
-                if not trading_dates:
-                    return err("指定区间没有本地可转债日线交易日期")
-                if missing_dates:
-                    return err(
-                        f"动态池缺少 {len(missing_dates)} 个交易日收盘快照（"
-                        f"{', '.join(missing_dates[:5])}）；禁止沿用旧成员或当前成员回填历史"
-                    )
-                universe_membership = snapshot_map
-                codes = sorted(set().union(*snapshot_map.values())) if snapshot_map else []
-                if len(codes) < 2:
-                    return err("该动态池区间内有效成员不足2只")
-            else:
-                as_of = start_date or get_backtest_universe_query_service().last_trading_day().isoformat()
-                pool_snapshot = get_backtest_universe_query_service().get_pool(pool_id, as_of)
-                if not pool_snapshot or not pool_snapshot.get("snapshot_available"):
-                    return err(f"静态标的池在 {as_of} 之前没有可用成员快照，不能回填当前成员")
-                codes = list(pool_snapshot.get("codes") or [])
-        max_codes = 1000 if period in ("daily", "weekly") else 20
-        if not 2 <= len(codes) <= max_codes:
-            limit_text = "2~1000" if max_codes == 1000 else "2~20"
-            return err(f"{period} 周期组合回测需选择 {limit_text} 个转债")
-        bad = [c for c in codes if not _CODE_RE.match(c)]
-        if bad:
-            return err(f"代码必须是6位数字：{'、'.join(bad)}")
-        dfs, skipped, skipped_details = {}, [], []
-        # 全市场日线只进行有界并发加载；分钟线仍限制在20只以内。
-        from concurrent.futures import ThreadPoolExecutor
-        def _load_bond(code):
-            try:
-                frame = fetch_bond_kline(code, period)
-                if frame is None or len(frame) < 60:
-                    return code, None, "有效历史不足60根"
-                # 指标需要预热区间；按周期保留足够历史，避免全市场回测把多年全量 Bar 同时装入内存。
-                if start_bound or end_bound:
-                    date_values = pd.to_datetime(frame["date"]).dt.date
-                    if start_bound:
-                        from datetime import timedelta as _timedelta
-                        warmup_days = 2200 if period == "weekly" else (600 if period == "daily" else 45)
-                        lower_bound = start_bound - _timedelta(days=warmup_days)
-                        frame = frame.loc[date_values >= lower_bound].copy()
-                    if end_bound:
-                        frame = frame.loc[pd.to_datetime(frame["date"]).dt.date <= end_bound].copy()
-                if len(frame) < 60:
-                    return code, None, "所选区间及指标预热历史不足60根"
-                return code, frame.reset_index(drop=True), None
-            except Exception as exc:
-                return code, None, f"{type(exc).__name__}: {str(exc)[:160]}"
-        with ThreadPoolExecutor(max_workers=min(8, len(codes)),
-                                thread_name_prefix="portfolio-data") as executor:
-            loaded = list(executor.map(_load_bond, codes))
-        for code, frame, reason in loaded:
-            if frame is None:
-                skipped.append(code)
-                skipped_details.append({"code": code, "reason": reason})
-            else:
-                dfs[code] = frame
-        if len(dfs) < 2:
-            return err(f"有效数据不足2只（跳过：{','.join(skipped)}）")
-        total_bars = sum(len(frame) for frame in dfs.values())
-        max_total_bars = 1_200_000 if period in ("daily", "weekly") else 300_000
-        if total_bars > max_total_bars:
-            return err(
-                f"本次数据规模为 {total_bars:,} 根，超过 {max_total_bars:,} 根安全上限；"
-                "请缩小标的池或使用日线周期，避免回测占用过多内存"
-            )
-        sh = fetch_index_daily("000001")
-        cyb = fetch_index_daily("399006")
-        bpy = 52 if period == "weekly" else (252 if period == "daily" else BARS_PER_YEAR_MIN[period])
-        # 非日线组合回测必须带同周期大盘线，否则 mkt_turn_filter 失效（审计 A4.2）
-        idx_min = None
-        if period != "daily":
-            try:
-                idx_min = fetch_index_kline("000001", period)
-            except Exception as exc:
-                log.warning("组合回测：大盘 %s 线获取失败，拐点过滤将降级：%s", period, exc)
-        max_positions = int(body.get("max_positions", 5))
-        max_position_pct = float(body.get("max_position_pct", 0.20))
-        max_total_exposure = float(body.get("max_total_exposure", 0.95))
-        if not 1 <= max_positions <= 20:
-            return err("最大持仓数需在1~20之间")
-        if not 0.01 <= max_position_pct <= 1:
-            return err("单券仓位上限需在1%~100%之间")
-        if not 0.1 <= max_total_exposure <= 1:
-            return err("组合总仓位上限需在10%~100%之间")
-        out = run_portfolio(
-            dfs, p, market_mode, cash, sh, cyb, bpy,
-            index_min_df=idx_min, entry_mode=entry_mode,
-            max_positions=max_positions,
-            max_position_pct=max_position_pct,
-            max_total_exposure=max_total_exposure,
-            start_date=start_date, end_date=end_date,
-            universe_membership=universe_membership,
-        )
-        for t in out["trades"]:
-            for c in ["entry_time", "exit_time"]:
-                t[c] = str(t[c])
-        out["skipped"] = skipped
-        out["skipped_details"] = skipped_details
-        out["requested_codes"] = len(codes)
-        out["loaded_codes"] = len(dfs)
-        if pool_id:
-            out["universe_pool_id"] = pool_id
-        out["total_bars"] = total_bars
-        return out
-    except ValueError as exc:
-        return err(f"回测参数不合法：{exc}")
-    except Exception:
-        log.exception("组合回测失败")
-        return err("组合回测执行失败，请检查代码与周期后重试；详情见服务端日志", 500)
+        return get_portfolio_backtest_service().run(body)
+    except PortfolioBacktestError as exc:
+        return err(str(exc), exc.status_code)
 
 
 # ---------------- 策略库：验证 + 自动调参 ----------------
