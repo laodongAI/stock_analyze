@@ -793,6 +793,15 @@ def create_v1_stock_bar_repository_adapter(**dependencies: Any) -> Any:
     return V1StockBarRepositoryAdapter(**dependencies)
 
 
+
+def get_fusion_paper_worker_service():
+    """Compose Application worker use cases over V1 market and ledger adapters."""
+    from application.services.fusion_paper_workers import FusionPaperWorkerService
+    from infrastructure.legacy.fusion_paper_worker_gateway import LegacyFusionPaperWorkerGateway
+
+    return FusionPaperWorkerService(LegacyFusionPaperWorkerGateway())
+
+
 __all__ = [
     "create_v1_store_services", "create_market_data_services",
     "get_quote_response_cache_service", "get_shared_strategy_regression_service",
