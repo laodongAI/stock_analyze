@@ -12,6 +12,9 @@ class QuoteResponseCacheService:
         self._refresh_lock = threading.Lock()
         self._refreshing: set[str] = set()
 
+    def snapshot_age(self, key: str) -> float | None:
+        return self._cache.snapshot_age(key)
+
     def is_trading_time(self) -> bool:
         return self._cache.is_trading_time()
 
