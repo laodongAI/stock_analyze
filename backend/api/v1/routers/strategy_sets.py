@@ -70,7 +70,7 @@ def strategy_sets_board():
 @bp.get("/api/strategy/sets/positions")
 def strategy_sets_positions():
     try:
-        return strategy_set_views.positions(strategy_set_live.live_engine.status())
+        return get_strategy_set_read_service().positions(strategy_set_live.live_engine.status())
     except Exception:
         log.exception("策略集持仓读取失败")
         return err("策略集持仓读取失败，详情见服务端日志", 500)
@@ -639,7 +639,7 @@ def strategy_sets_backtest_result(run_id: str | None = Query(default=None)):
 def strategy_sets_compare():
     """各策略集各版本：回测 vs 模拟实测 并排对比。"""
     try:
-        return strategy_set_views.compare()
+        return get_strategy_set_read_service().compare()
     except Exception:
         log.exception("策略集对比读取失败")
         return err("策略集对比读取失败，详情见服务端日志", 500)
