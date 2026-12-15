@@ -19,6 +19,7 @@ from backend.strategy_v2.application.execution_parity import run_execution_bar_p
 from backend.strategy_v2.application.risk_policy_parity import run_risk_policy_parity
 from backend.strategy_v2.application.selection_top10_parity import run_selection_top10_parity
 from backend.strategy_v2.application.v1_native_migration import build_contract
+from backend.strategy_v2.domain.strategy_contracts import validate_native_contract
 from backend.strategy_v2.infrastructure.strategy_repository import content_hash
 
 
@@ -127,6 +128,7 @@ def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
         contract = metadata.get("native_contract") if isinstance(metadata, Mapping) else None
         if not isinstance(contract, Mapping):
             raise ValueError(f"{kind} immutable version is missing native_contract")
+        validate_native_contract(kind, contract)
         expected_contract = build_contract(preset, kind, source_version=source_version)
         expected_contract["source"]["source_digest"] = source_digest
         actual_contract = json.loads(json.dumps(dict(contract), ensure_ascii=False))
@@ -140,13 +142,21 @@ def audit_combo_bindings(case: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{kind} native contract differs from the exact V1 source definition")
         parity = contract.get("parity", {})
         gate = contract.get("execution_gate", {})
+        mappings = contract.get("rule_mappings", [])
         proven = (
             isinstance(parity, Mapping)
             and parity.get("status") == "proven"
-            and parity.get("exact") == len(contract.get("rule_mappings", []))
+            and isinstance(parity.get("exact"), int)
+            and not isinstance(parity.get("exact"), bool)
+            and parity.get("exact") == len(mappings)
+            and isinstance(parity.get("different"), int)
+            and not isinstance(parity.get("different"), bool)
             and parity.get("different") == 0
+            and isinstance(parity.get("unsupported"), int)
+            and not isinstance(parity.get("unsupported"), bool)
             and parity.get("unsupported") == 0
-            and all(item.get("status") == "exact" for item in contract.get("rule_mappings", []))
+            and len(mappings) > 0
+            and all(item.get("status") == "exact" for item in mappings)
             and isinstance(gate, Mapping) and gate.get("status") == "approved"
             and metadata.get("native_evaluator_ready") is True
         )
