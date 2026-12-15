@@ -452,9 +452,7 @@ def strategy_run_replay_kline(run_id: str, code: str = Query(), day: str = Query
                  pd.Timestamp(item.get("bar_end")).normalize() == target]
         if not fills:
             return err(f"{bond_code} 在 {target.date()} 没有该运行实例的成交记录", 404)
-        bars = store.load_minute("bond", bond_code, "5")
-        if bars is None or bars.empty:
-            bars = store.load_minute("bond", bond_code, "5m")
+        bars = replay_queries.bond_five_minute_bars(bond_code)
         if bars is None or bars.empty:
             return err(f"本地没有 {bond_code} 的5分钟历史数据", 404)
         frame = bars.copy()
