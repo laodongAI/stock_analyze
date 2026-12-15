@@ -315,6 +315,10 @@ def test_external_broker_fills_rebuild_fifo_only_after_exact_v2_order_lineage(tm
     assert result["closed_trade_lots"][0]["quantity"] == 10
     assert result["closed_trade_lots"][0]["run_id"] == run_id
     assert result["closed_trade_lots"][0]["snapshot_id"] == snapshot_id
+    assert result["closed_trade_lots"][0]["entry_external_order_id"] == "broker-buy"
+    assert result["closed_trade_lots"][0]["entry_v2_order_id"] == buy_order["order_id"]
+    assert result["closed_trade_lots"][0]["exit_external_order_id"] == "broker-sell"
+    assert result["closed_trade_lots"][0]["exit_v2_order_id"] == sell_order["order_id"]
     assert result["external_broker_evidence"]["mapped_v2_order_count"] == 2
     assert result["external_broker_evidence"]["paper_ledger_mutated"] is False
     assert len(paper.list_account_fills(account["account_id"], run_id=run_id)) == 1
