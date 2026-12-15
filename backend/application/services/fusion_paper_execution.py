@@ -42,6 +42,22 @@ class FusionPaperExecutionService:
         result["event"] = self._gateway.record_paper_event(event)
         return result
 
+
+    def select_variant(self, strategy_id: str, version: int, regime: str) -> dict:
+        if regime not in ("bull", "sideways", "bear", "high_risk"):
+            raise ValueError("市场状态不合法")
+        selected = self._gateway.select_approved_variant(strategy_id, version, regime)
+        if not selected:
+            return {
+                "approved": False, "strategy_id": strategy_id,
+                "version": version, "regime": regime,
+                "reason": "该策略版本在当前市场状态下没有已批准组合",
+            }
+        return {
+            "approved": True, "strategy_id": strategy_id,
+            "version": version, "regime": regime, "selection": selected,
+        }
+
     def approve_variant(self, body: Mapping[str, Any]) -> dict:
         return self._gateway.approve_live_variant(
             str(body.get("strategy_id", "")),
