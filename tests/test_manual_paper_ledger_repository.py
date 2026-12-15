@@ -35,6 +35,26 @@ def _buy_fill_plan(order, position, max_quantity=50, price=99.0, fee=1.0, slippa
     }
 
 
+
+
+def _sell_fill_plan(order, position, max_quantity=20, price=105.0, fee=1.0, slippage=0.001):
+    quantity = min(
+        int(max_quantity),
+        int(order["requested_quantity"]) - int(order["filled_quantity"]),
+        int(order["reserved_quantity"]),
+        int(position["quantity"]),
+    ) // 10 * 10
+    allocated = float(position["entry_fee"]) * quantity / int(position["quantity"])
+    gross = price * quantity
+    pnl = gross - fee - float(position["average_cost"]) * quantity - allocated
+    return {
+        "filled": True, "quantity": quantity, "price": price, "fee": fee,
+        "slippage": slippage, "position_quantity": int(position["quantity"]) - quantity,
+        "entry_fee": float(position["entry_fee"]) - allocated,
+        "realized_pnl": pnl, "cash_proceeds": gross - fee,
+    }
+
+
 def _stop_fill_plan(stop, position, cap=50, open_price=94.0, slippage=0.001):
     quantity = min(
         int(stop["requested_quantity"]) - int(stop["filled_quantity"]),
@@ -316,3 +336,59 @@ def test_manual_repository_calculator_uses_latest_locked_remaining_quantity(monk
         "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?",
         (order["order_id"],),
     ).fetchone()[0] == 2
+
+
+
+def test_manual_repository_sell_fill_calculation_and_fifo_protection_are_atomic(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES('sell-fill-pos',?,'123001',30,100,3,101,0,?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_order
+           (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
+            filled_quantity,reserved_cash,reserved_quantity,stop_price,risk_amount,risk_pct,
+            status,signal_at,expires_at,reason,created_at,updated_at)
+           VALUES('sell-parent',?,'123001','BUY','LIMIT',100,20,20,0,0,95,NULL,NULL,
+                  'filled',?,?, 'parent',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat(), now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('sell-stop','sell-parent',?,'123001',95,20,0,'active',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+    sell = repo.create_order(
+        account["account_id"], "123001", "SELL", 105, 20,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+    )
+
+    result = repo.apply_manual_order_fill(
+        order_id=sell["order_id"], bar_at=(now + timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda current, position: _sell_fill_plan(current, position),
+    )
+
+    assert result["filled"] is True
+    assert result["quantity"] == 20
+    position = conn.execute(
+        "SELECT quantity,entry_fee,realized_pnl FROM fusion_manual_position WHERE position_id='sell-fill-pos'"
+    ).fetchone()
+    assert tuple(position) == pytest.approx((10, 1, 97))
+    stop = conn.execute(
+        "SELECT requested_quantity,filled_quantity,status FROM fusion_manual_stop WHERE stop_id='sell-stop'"
+    ).fetchone()
+    assert tuple(stop) == (0, 0, "cancelled")
+    account_cash = conn.execute(
+        "SELECT available_cash,realized_pnl FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert tuple(account_cash) == pytest.approx((100_000 + 2_099, 97))
