@@ -216,6 +216,10 @@ def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_sta
     trigger_at = (now + timedelta(minutes=1)).isoformat()
     triggered = repo.trigger_manual_stop(stop[0], trigger_at)
     assert triggered["triggered"] is True
+    # Trigger state is durable, but its Bar remains replayable until fill/no-fill commits.
+    assert conn.execute(
+        "SELECT last_checked_at FROM fusion_manual_stop WHERE stop_id=?", (stop[0],)
+    ).fetchone()[0] == now.isoformat()
     stop_fill = repo.apply_manual_stop_fill(
         stop_id=stop[0], bar_at=trigger_at, open_price=94.0,
         stop_price=95.0, quantity_cap=50, slippage=0.001,
