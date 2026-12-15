@@ -54,10 +54,6 @@ from application.services.dynamic_backtest_pools import (
     DynamicBacktestPoolService,
     validate_dynamic_pool_filters,
 )
-from infrastructure.persistence.repositories.v1_dynamic_backtest_pools import (
-    SQLiteV1DynamicBacktestPoolRepository,
-)
-
 from infrastructure.persistence.repositories.v1_backtest_pools import (
     SQLiteV1BacktestPoolRepository,
 )
