@@ -21,6 +21,9 @@ class _Registry:
     def registry_payload(self):
         return [{"key": "demo"}]
 
+    def list_opt_runs(self, limit):
+        return [{"run_id": 1}][:limit]
+
     def run_spec_multi(self, key, data, *, params, ctx_map, cash):
         return {"strategy": key, "codes": list(data), "cash": cash, "contexts": ctx_map}
 
@@ -91,3 +94,11 @@ def test_strategy_lab_optimization_and_walk_forward_validate_parameters():
         service.optimize({"strategy": "demo", "codes": ["123001"], "split": 0.95})
     with pytest.raises(StrategyLabRequestError, match="滚动窗口数"):
         service.walk_forward({"strategy": "demo", "codes": ["123001"], "n_splits": 1})
+
+
+
+def test_strategy_lab_history_query_bounds_limit():
+    service = _service()
+    assert service.history(20)["runs"] == [{"run_id": 1}]
+    with pytest.raises(StrategyLabRequestError, match="有效整数"):
+        service.history("bad")
