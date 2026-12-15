@@ -120,6 +120,31 @@ def get_sub_chart_query_service():
     )
 
 
+def get_daytrade_backtest_service():
+    from application.services.daytrade_backtest import DaytradeBacktestService
+    from api.v1.helpers import code_error
+    from stock_analysis import selfopt
+    from stock_analysis.backtest import run_daytrade_backtest
+    from stock_analysis.bonds import (
+        bond_stock_mapping, fetch_bond_minute, fetch_index_minute,
+    )
+    from stock_analysis.config import BOND_COST
+    from stock_analysis.data import fetch_stock_kline
+    from stock_analysis.log import get_logger
+    from api.v1.routers.backtest import pd_timestamp, pd_isna
+
+    return DaytradeBacktestService(
+        validate_code=code_error, best_variant=selfopt.best_variant,
+        variant_kwargs=selfopt.variant_kwargs,
+        fetch_bond_minute=fetch_bond_minute,
+        fetch_index_minute=fetch_index_minute,
+        bond_stock_mapping=bond_stock_mapping, fetch_stock_kline=fetch_stock_kline,
+        run_backtest=run_daytrade_backtest, bond_cost=BOND_COST,
+        timestamp=pd_timestamp, is_na=pd_isna,
+        logger=get_logger("application.daytrade_backtest"),
+    )
+
+
 def get_quad_quote_service():
     """Compose the four-panel quote workspace with provider and chart adapters."""
     from application.services.quad_quote_service import QuadQuoteService
@@ -677,7 +702,7 @@ __all__ = [
     "get_strategy_set_read_service", "get_strategy_set_kline_review_service",
     "get_macd_exit_comparison_service", "get_bond_profile_query_service", "get_backtest_universe_query_service", "get_v1_fusion_strategy_catalog_service",
     "get_selection_snapshot_history_service", "get_v1_store_status",
-    "get_strategy_lab_backtest_service", "get_quad_quote_service", "get_sub_chart_query_service", "get_bond_sr_query_service", "get_fusion_strategy_backtest_service", "get_oversold_rebound_backtest_service",
+    "get_strategy_lab_backtest_service", "get_quad_quote_service", "get_daytrade_backtest_service", "get_sub_chart_query_service", "get_bond_sr_query_service", "get_fusion_strategy_backtest_service", "get_oversold_rebound_backtest_service",
     "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository", "get_v1_backtest_history_service", "get_v1_bond_universe_query_service", "get_v1_backtest_read_service",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
