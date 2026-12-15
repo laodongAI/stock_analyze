@@ -76,6 +76,31 @@ def test_buy_parity_calls_v1_rule_engine_and_native_v2_gate_on_same_snapshot():
     assert result["acceptance_scope"] == "entry_stage_trigger_and_tranche_target"
 
 
+def test_buy_parity_matches_real_v1_and_v2_first_tranche_trigger():
+    preset = PRESETS[0]
+    contract = build_contract(preset, "buy")
+    v1_row = _v1_frame(
+        mod=600, idx_regime15="red", idx_available=1,
+        j15l=0.0, j15l_prev=0.0, k15l=0.0, k15l_prev=0.0,
+    )[0]
+    result = run_buy_state_parity({
+        "snapshot_id": "market-snapshot-buy-positive",
+        "symbol": "123001",
+        "state": {"filled_stage": 0},
+        "v1": {
+            "strategy_definition": preset.to_definition(),
+            "parameters": preset.rules.to_dict(),
+            "decision_frame": [v1_row],
+        },
+        "v2": {"contract": contract, "features": _v2_features(**v1_row)},
+    })
+    assert result["same_input"] is True
+    assert result["status"] == "parity"
+    assert result["outputs"]["v1"]["action"] == "BUY"
+    assert result["outputs"]["v2"]["action"] == "BUY"
+    assert result["outputs"]["v1"]["tranche_ratio"] == result["outputs"]["v2"]["tranche_ratio"]
+
+
 def test_sell_parity_calls_v1_session_exit_and_native_v2_hard_stop():
     preset = PRESETS[0]
     contract = build_contract(preset, "sell")
