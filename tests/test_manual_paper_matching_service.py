@@ -42,17 +42,26 @@ class FakeLedger:
 
     def apply_manual_order_fill(self, **kwargs):
         self.events.append(("order_fill", kwargs["order_id"], kwargs["bar_at"]))
-        result = {"filled": True, "status": "filled", "quantity": kwargs["quantity"], **kwargs}
+        order = next(item for item in self.orders if item["order_id"] == kwargs["order_id"])
+        plan = kwargs["fill_calculator"](order, None)
+        if not plan.get("filled"):
+            return plan
+        result = {"filled": True, "status": "filled", "order_id": kwargs["order_id"],
+                  "bar_at": kwargs["bar_at"], **plan}
         self.fills.append(result)
         return result
 
     def apply_manual_stop_fill(self, **kwargs):
         self.events.append(("stop_fill", kwargs["stop_id"], kwargs["bar_at"]))
-        for stop in self.stops:
-            if stop["stop_id"] == kwargs["stop_id"]:
-                stop["status"] = "filled"
-                stop["last_checked_at"] = kwargs["bar_at"]
-        return {"filled": True, "status": "filled", "quantity": 10, **kwargs}
+        stop = next(item for item in self.stops if item["stop_id"] == kwargs["stop_id"])
+        plan = kwargs["fill_calculator"](stop, stop["position"])
+        if not plan.get("filled"):
+            return plan
+        stop["status"] = "filled"
+        stop["last_checked_at"] = kwargs["bar_at"]
+        return {"filled": True, "status": "filled", "stop_loss": True,
+                "quantity": plan["quantity"], "stop_id": kwargs["stop_id"],
+                "bar_at": kwargs["bar_at"], **plan}
 
     def expire_order(self, order_id):
         self.events.append(("expire", order_id))
@@ -109,6 +118,7 @@ def test_stop_trigger_precedes_order_scan_and_invalid_volume_does_not_undo_trigg
         "stop_id": "s1", "parent_order_id": "o1", "account_id": "a1",
         "code": "123001", "stop_price": 98.0, "requested_quantity": 10,
         "filled_quantity": 0, "status": "active", "last_checked_at": None,
+        "position": {"quantity": 10, "average_cost": 100.0, "entry_fee": 1.0},
     }])
     first_bar = _bar(at, low=97)
     first_bar["volume_source"] = "untrusted"
