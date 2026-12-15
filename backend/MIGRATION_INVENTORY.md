@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `5fe288678af57722df449db8e2825a645ca16991`
+> Inspected commit: `9155d6b46bd7d6a03243caec9176edc3e90bf625`
 > Status: P1 API/application relocation and P2 extraction are in progress. Root duplicate source trees have been retired to import shims; P2-1 runtime verification and P2-2 shared asset-history pagination are still open. Full pytest, frontend build, Windows startup and database-copy baselines remain unverified.
 
 ## 1. Executive findings
@@ -456,3 +456,14 @@ This script is not a replacement for GitHub Actions. No local Windows execution 
 - Historical archive reconciliation now checks each source row's digest as well as manifest presence; a present-but-stale archive manifest can no longer count as accounted.
 
 The latest inspected Actions runs for commit `f39c76bc0f46c567d2ac2621a54b1e598361e205` (`49465219389` CI and `49465219434` Windows compatibility) still failed before runner assignment: all three jobs had `runner_id=0`, blank runner names and empty steps. The new index and migration reconciliation tests are therefore not yet executed.
+
+
+## 19. Convertible-bond minute history extraction
+
+- Moved the V1 bond-minute fallback use case into `BondMinuteHistoryService` in Application.
+- Preserved the exact provider order: EastMoney push2his → AKShare EastMoney compatibility endpoint (unless EastMoney circuit-breaker/unavailable state says not to retry the same provider family) → Sina → Tencent.
+- Preserved source-specific OHLC/volume/date-window validation before accepting a provider response, the per-bar volume provenance metadata, the old period allowlist, and the existing local accumulation/page-limit behavior.
+- Kept `fetch_bond_minute` as the public compatibility entrypoint. Its injected legacy seams are resolved at call time so monkeypatched adapters and existing integrations remain observable.
+- Added service tests for primary success, full fallback order, circuit-breaker behavior, source metadata and unsupported periods.
+
+The latest Actions result before this extraction still had runner allocation failures; the new service and regression tests are not yet runtime-verified. No existing endpoint or public legacy entrypoint has been removed.
