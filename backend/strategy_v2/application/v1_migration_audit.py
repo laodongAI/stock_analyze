@@ -10,6 +10,7 @@ from infrastructure.persistence.sqlite import strategy_v2_database_path
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Mapping
 from typing import Any
 
 from stock_analysis import store, strategy_lab, strategy_set_store
@@ -193,7 +194,7 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
                         canonical = manifest_index.get(canonical_key) if canonical_key else None
                         valid_alias = (
                             canonical is not None
-                            and canonical.get("status") in {"imported_blocked", "deduplicated_alias"}
+                            and canonical.get("status") == "imported_blocked"
                         )
                     if valid_alias:
                         alias_targets = entry.get("targets") or {}
