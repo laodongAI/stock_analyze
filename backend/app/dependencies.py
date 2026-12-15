@@ -41,4 +41,151 @@ def create_v1_store_services(
     return services
 
 
-__all__ = ["create_v1_store_services"]
+def create_market_data_services(
+    *,
+    store: Any,
+    cache_dir: str,
+    fetch_params: Any,
+    logger: Any,
+    normalizer: Callable,
+    retry_call: Callable,
+    eastmoney_kline: Callable,
+    stock_secid: Callable,
+    now: Callable,
+    monotonic: Callable,
+    sleep: Callable,
+    gap_cooldown: dict,
+    gap_cooldown_seconds: float,
+    busy_retry_seconds: float,
+    source_unavailable_type: type[BaseException],
+    source_busy_type: type[BaseException],
+    eastmoney_source: str,
+    sina_source: str,
+    resample_minute: Callable,
+    resample_weekly: Callable,
+):
+    """Compose the process-scoped market-data application services.
+
+    This is the only place that wires V1 persistence adapters, external
+    providers, cache implementations and market-data use cases together.
+    """
+    import akshare as ak
+
+    from application.services.daily_market_data import DailyMarketDataService
+    from application.services.market_data_service_registry import MarketDataServiceRegistry
+    from application.services.market_data_sync import MarketDataSyncService
+    from application.services.stock_daily_sync import StockDailySyncService
+    from application.services.stock_kline_history import StockKlineHistoryService
+    from application.services.stock_market_data import StockMarketDataService
+    from infrastructure.cache import local_ttl
+    from infrastructure.market_data.cache.csv_daily_history import CsvDailyHistoryCache
+    from infrastructure.market_data.providers.akshare_daily import AkShareDailyProvider
+    from infrastructure.market_data.providers.registry import get_market_data_provider
+    from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import V1DailyBarRepositoryAdapter
+    from infrastructure.persistence.repositories.v1_minute_bar_port_adapter import V1MinuteBarRepositoryAdapter
+    from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import V1StockBarRepositoryAdapter
+
+    providers = {
+        name: get_market_data_provider(name)
+        for name in ("eastmoney", "sina", "tencent")
+    }
+    akshare_daily = AkShareDailyProvider(ak)
+
+    def akshare_daily_fetch(symbol: str, start: str, end: str):
+        return akshare_daily.fetch_daily(symbol, start, end)
+
+    def akshare_sina_daily(symbol: str):
+        return akshare_daily.fetch_sina_daily(symbol)
+
+    def akshare_sina_stock_daily(symbol: str):
+        return akshare_daily.fetch_sina_stock_daily(
+            symbol, providers["sina"].stock_symbol,
+        )
+
+    def akshare_index_daily():
+        return akshare_daily.fetch_index_daily()
+
+    def eastmoney_stock_daily(symbol: str):
+        return eastmoney_kline(stock_secid(symbol), "101")
+
+    def tencent_stock_daily(symbol: str):
+        frame = providers["tencent"].kline(
+            providers["tencent"].stock_symbol(symbol),
+            240,
+            providers["tencent"].MAX_BARS,
+        )
+        frame = frame.rename(columns={"datetime": "date"})
+        frame["date"] = frame["date"].dt.normalize()
+        return frame[["date", "open", "high", "low", "close", "volume"]]
+
+    minute_repository = V1MinuteBarRepositoryAdapter(
+        market_bars=store._get_market_bar_repository(),
+        ttl=store.ttl,
+        is_trading_time=store.is_trading_time,
+        is_trading_day=store.is_trading_day,
+        last_trading_day=store.last_trading_day,
+    )
+    market_sync = MarketDataSyncService(
+        repository=minute_repository,
+        fetch_params=fetch_params,
+        normalizer=normalizer,
+        source_unavailable_types=(source_unavailable_type,),
+        source_busy_types=(source_busy_type,),
+        logger=logger,
+        now=now,
+        monotonic=monotonic,
+        gap_cooldown=gap_cooldown,
+        gap_cooldown_seconds=gap_cooldown_seconds,
+        busy_retry_seconds=busy_retry_seconds,
+    )
+    daily = DailyMarketDataService(
+        cache=CsvDailyHistoryCache(cache_dir),
+        eastmoney_daily=akshare_daily_fetch,
+        sina_daily=akshare_sina_daily,
+        index_daily=akshare_index_daily,
+        eastmoney_stock_daily=eastmoney_stock_daily,
+        sina_stock_daily=akshare_sina_stock_daily,
+        tencent_stock_daily=tencent_stock_daily,
+        retry_call=retry_call,
+        normalizer=normalizer,
+        eastmoney_source=eastmoney_source,
+        sina_source=sina_source,
+        logger=logger,
+    )
+    stock_minute = StockMarketDataService(
+        providers=providers,
+        accumulate_minute=store.accumulate_minute,
+        logger=logger,
+    )
+    stock_history = StockKlineHistoryService(
+        repository=V1StockBarRepositoryAdapter(
+            market_bars=store._get_market_bar_repository(),
+        ),
+        resample_minute=resample_minute,
+        resample_weekly=resample_weekly,
+    )
+    stock_daily_sync = StockDailySyncService(
+        repository=V1DailyBarRepositoryAdapter(
+            market_bars=store._get_market_bar_repository(),
+            universe=store._get_universe_repository(),
+            last_trading_day=store.last_trading_day,
+        ),
+        fetch_eastmoney=lambda symbol, beg, end: eastmoney_kline(
+            stock_secid(symbol), "101", fq="1", beg=beg, end=end,
+        ),
+        fetch_fallback=daily.stock_daily,
+        normalizer=normalizer,
+        logger=logger,
+        sleep=sleep,
+    )
+    return MarketDataServiceRegistry(
+        market_sync=market_sync,
+        daily=daily,
+        stock_minute=stock_minute,
+        stock_kline_history=stock_history,
+        stock_daily_sync=stock_daily_sync,
+        akshare_daily_provider=akshare_daily,
+    )
+
+
+__all__ = ["create_v1_store_services", "create_market_data_services"]
