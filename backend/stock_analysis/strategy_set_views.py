@@ -158,11 +158,12 @@ def kline(code: str, day: str, strategy_id: str | None = None, version: int | No
     """复盘K线：当日5分钟Bar + 指标 + 回合买卖点 + 复盘标点（应买未买/应卖未卖）。只读本地沉淀。"""
     from .indicators import macd, rsi
     from .strategy_set_data import _in_window, make_code_data
+    from app.dependencies import get_strategy_set_read_service, get_strategy_set_replay_query_service
 
-    from app.dependencies import get_strategy_set_replay_query_service
+    read_service = get_strategy_set_read_service()
     replay_queries = get_strategy_set_replay_query_service()
 
-    rs_store.ensure_schema()
+    read_service.ensure_schema()
     target = pd.Timestamp(day).normalize()
     code = str(code).zfill(6)
     day_text = str(target.date())
