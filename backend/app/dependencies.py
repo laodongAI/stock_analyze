@@ -802,6 +802,12 @@ def get_fusion_paper_worker_service():
     return FusionPaperWorkerService(LegacyFusionPaperWorkerGateway())
 
 
+def get_fusion_paper_ledger_repository():
+    """Return the V1 fusion-paper ledger repository from the composition root."""
+    from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+    return FusionPaperLedgerRepository()
+
+
 def get_fusion_paper_degradation_service():
     """Compose paper degradation monitoring with the V1 ledger repository."""
     from application.services.fusion_paper_degradation import FusionPaperDegradationService
@@ -823,7 +829,7 @@ __all__ = [
     "create_board_map_provider", "create_bond_stock_mapping_service",
     "create_index_realtime_quote_service", "create_bond_market_data_providers",
     "create_bond_domain_service", "create_akshare_bond_provider",
-    "get_fusion_paper_execution_service", "get_fusion_paper_worker_service", "get_fusion_paper_degradation_service",
+    "get_fusion_paper_execution_service", "get_fusion_paper_worker_service", "get_fusion_paper_degradation_service", "get_fusion_paper_ledger_repository",
     "market_data_source_policy",
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
