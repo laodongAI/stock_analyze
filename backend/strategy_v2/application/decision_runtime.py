@@ -156,6 +156,11 @@ class StrategyRuntime:
                     and isinstance(parity, Mapping) and parity.get("status") == "proven"
                     and isinstance(parity.get("exact"), int)
                     and not isinstance(parity.get("exact"), bool)
+                    and len(rule_mappings) > 0
+                    and all(
+                        isinstance(item, Mapping) and item.get("status") == "exact"
+                        for item in rule_mappings
+                    )
                     and parity.get("exact") == len(rule_mappings)
                     and isinstance(parity.get("different"), int)
                     and not isinstance(parity.get("different"), bool)
