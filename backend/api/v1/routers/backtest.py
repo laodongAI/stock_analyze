@@ -17,7 +17,8 @@ from app.dependencies import (
     get_backtest_universe_query_service, get_v1_fusion_strategy_catalog_service,
     get_strategy_lab_backtest_service, get_fusion_strategy_backtest_service,
     get_oversold_rebound_backtest_service, get_daytrade_backtest_service,
-    get_single_bond_backtest_service, get_portfolio_backtest_service,\n    get_fusion_portfolio_backtest_service,
+    get_single_bond_backtest_service, get_portfolio_backtest_service,
+    get_fusion_portfolio_backtest_service,
 )
 from stock_analysis import behavior, macro, selfopt
 from stock_analysis import strategy_fusion
