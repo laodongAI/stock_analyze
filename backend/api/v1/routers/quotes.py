@@ -17,7 +17,7 @@ from fastapi import APIRouter, Body, Query
 from api.v1.helpers import (chart_pool, chart_payload, chart_tail, code_error,
                        index_states, sig_params, QUAD_MAX_BARS, QUAD_PERIODS)
 from api.responses import err
-from server.state import engine
+from app.worker_supervisor import engine
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
 from stock_analysis import macro, opening, selfopt, store, t0, terms
