@@ -589,7 +589,9 @@ def _get_bond_minute_history_service() -> BondMinuteHistoryService:
             )
 
         _bond_minute_history_service = BondMinuteHistoryService(
-            accumulate_minute=accumulate_minute,
+            # Resolve the legacy seam at call time: tests and downstream adapters
+            # still monkeypatch this compatibility function during migration.
+            accumulate_minute=lambda *args, **kwargs: accumulate_minute(*args, **kwargs),
             fetch_eastmoney=lambda secid, period, beg, end: em_kline(
                 secid, str(period), fq="0", beg=beg, end=end,
             ),
@@ -600,7 +602,9 @@ def _get_bond_minute_history_service() -> BondMinuteHistoryService:
             fetch_tencent=lambda code, period, beg, end: _tencent.minute_window(
                 "bond", _tencent.bond_symbol(code), int(period), beg, end,
             ),
-            validate_frame=_validate_minute_source_frame,
+            validate_frame=lambda raw, source, beg, end: _validate_minute_source_frame(
+                raw, source, beg, end,
+            ),
             source_unavailable_types=(SourceUnavailableError,),
             logger=log,
         )
