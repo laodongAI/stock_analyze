@@ -310,6 +310,18 @@ def create_market_data_services(
 
 
 
+
+def initialize_v1_strategy_set_presets() -> dict[str, Any]:
+    """Run the V1 built-in preset initialization use case against the V1 store."""
+    from application.services.strategy_set_preset_initializer import (
+        initialize_builtin_strategy_set_presets,
+    )
+    from infrastructure.persistence.repositories import v1_strategy_set_store
+    from stock_analysis.strategy_set_presets import PRESETS
+
+    return initialize_builtin_strategy_set_presets(v1_strategy_set_store, PRESETS)
+
+
 def market_data_source_policy() -> tuple[Any, Any, type[BaseException]]:
     """Expose source priority labels and source-unavailable error at the composition boundary."""
     from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
@@ -369,6 +381,7 @@ def create_v1_stock_bar_repository_adapter(**dependencies: Any) -> Any:
 
 __all__ = [
     "create_v1_store_services", "create_market_data_services",
+    "initialize_v1_strategy_set_presets",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
     "create_board_map_provider", "create_bond_stock_mapping_service",
