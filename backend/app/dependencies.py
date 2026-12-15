@@ -61,6 +61,35 @@ def create_industry_mapping_repository(cache_dir: str):
 
 
 
+def create_bond_stock_mapping_service(*, cache_dir: str, akshare_client: Any):
+    """Compose bond-to-stock mapping with its JSON and AkShare adapters."""
+    from application.services.bond_stock_mapping import BondStockMappingService
+    from infrastructure.market_data.cache.json_bond_stock_mapping import JsonBondStockMappingRepository
+    from infrastructure.market_data.providers.akshare_bond_stock_mapping import AkShareBondStockMappingProvider
+
+    return BondStockMappingService(
+        repository=JsonBondStockMappingRepository(cache_dir),
+        provider=AkShareBondStockMappingProvider(akshare_client),
+    )
+
+
+def create_index_realtime_quote_service(
+    *, request_json: Callable, hosts: Any, request_token: str,
+    sina_quotes: Callable, cache: Callable, logger: Any,
+):
+    """Compose the index real-time quote use case from provider callbacks."""
+    from application.services.index_realtime_quotes import IndexRealtimeQuoteService
+
+    return IndexRealtimeQuoteService(
+        request_json=request_json,
+        hosts=hosts,
+        request_token=request_token,
+        sina_quotes=sina_quotes,
+        cache=cache,
+        logger=logger,
+    )
+
+
 def create_board_map_provider(*, cache_dir: str, fetch_json: Callable, hosts: Any, ut_list: str, logger: Any):
     """Compose the EastMoney board-map provider and its JSON cache."""
     from infrastructure.market_data.cache.json_board_map import JsonBoardMapCache
@@ -283,5 +312,6 @@ __all__ = [
     "create_v1_store_services", "create_market_data_services",
     "create_trading_calendar_provider", "create_industry_mapping_repository",
     "create_bond_profile_sync_service", "create_stock_industry_sync_service",
-    "create_board_map_provider",
+    "create_board_map_provider", "create_bond_stock_mapping_service",
+    "create_index_realtime_quote_service",
 ]
