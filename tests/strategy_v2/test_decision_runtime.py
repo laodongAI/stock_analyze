@@ -203,7 +203,7 @@ def _native_runtime_fixture(snapshot_id="native-snapshot-1", *, ready=False):
         if ready:
             contract["parity"] = {
                 "exact": len(contract.get("rule_mappings", [])),
-                "different": 0, "unsupported": 0, "status": "parity",
+                "different": 0, "unsupported": 0, "status": "proven",
             }
             contract["execution_gate"] = {"status": "approved", "reason": "test gate"}
         asset_id = f"native-{kind}"
