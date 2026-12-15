@@ -183,3 +183,52 @@ def test_manual_repository_expiry_is_atomic_and_idempotent(monkeypatch):
     ).fetchone()
     assert tuple(cash) == pytest.approx((100_000, 0))
 
+
+
+
+def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_state(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "atomic-fill", stop_price=95,
+    )
+
+    buy = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=now.isoformat(),
+        price=99.0, quantity=50, fee=1.0, slippage=0.001,
+    )
+    assert buy["filled"] is True
+    assert buy["status"] == "partial"
+    position = conn.execute(
+        "SELECT quantity,average_cost,entry_fee FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()
+    assert int(position[0]) == 50
+    stop = conn.execute(
+        "SELECT stop_id,requested_quantity,status FROM fusion_manual_stop WHERE parent_order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(stop[1:]) == (50, "active")
+
+    trigger_at = (now + timedelta(minutes=1)).isoformat()
+    triggered = repo.trigger_manual_stop(stop[0], trigger_at)
+    assert triggered["triggered"] is True
+    stop_fill = repo.apply_manual_stop_fill(
+        stop_id=stop[0], bar_at=trigger_at, open_price=94.0,
+        stop_price=95.0, quantity_cap=50, slippage=0.001,
+        commission=0.0001, min_commission=1.0, stamp_tax_sell=0.0005,
+    )
+    assert stop_fill["filled"] is True
+    assert stop_fill["quantity"] == 50
+    assert stop_fill["status"] == "filled"
+    assert conn.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT status,filled_quantity FROM fusion_manual_stop WHERE stop_id=?",
+        (stop[0],),
+    ).fetchone()[:] == ("filled", 50)
