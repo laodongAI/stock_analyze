@@ -1,13 +1,19 @@
 """Application read use cases for the legacy strategy-set paper ledger."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
+
+_NODES = [9 * 60 + 30 + 15 * k for k in range(1, 9)] + [13 * 60 + 15 * k for k in range(1, 9)]
 
 
 class StrategySetReadService:
-    def __init__(self, repository: Any, evolution_status: Any) -> None:
+    def __init__(self, repository: Any, evolution_status: Any, *,
+                 calendar: Any = None, presets: Any = ()) -> None:
         self._repository = repository
         self._evolution_status = evolution_status
+        self._calendar = calendar
+        self._presets = tuple(presets)
 
     def trades(self, source: str, strategy_id: str | None, version: int | None,
                day: str | None, limit: int) -> dict[str, Any]:
@@ -20,6 +26,135 @@ class StrategySetReadService:
             if strategy_id and version else None
         )
         return {"ok": True, "source": source, "trades": rows, "summary": metrics}
+
+    @staticmethod
+    def _sum_metrics(items: list[dict[str, Any]]) -> dict[str, Any]:
+        trades = sum(int(item.get("trades") or 0) for item in items)
+        wins = sum(int(item.get("wins") or 0) for item in items)
+        return {
+            "trades": trades, "wins": wins,
+            "pnl": round(sum(float(item.get("pnl") or 0) for item in items), 2),
+            "fees": round(sum(float(item.get("fees") or 0) for item in items), 2),
+            "win_rate": round(wins / trades, 4) if trades else 0.0,
+        }
+
+    @staticmethod
+    def _hhmm(minute: int) -> str:
+        return f"{minute // 60:02d}:{minute % 60:02d}"
+
+    def node_clock(self, now: datetime | None = None) -> dict[str, Any]:
+        if self._calendar is None:
+            raise RuntimeError("strategy-set calendar is not configured")
+        current = self._calendar.exchange_local_datetime(now)
+        minute = current.hour * 60 + current.minute
+        trading = self._calendar.is_trading_time(current)
+        out: dict[str, Any] = {
+            "now": current.strftime("%Y-%m-%d %H:%M:%S"), "market_open": trading,
+        }
+        if trading:
+            distance, node = min((abs(minute - value), value) for value in _NODES)
+            phase = "AT" if minute == node else "POST" if minute > node else "PRE"
+            out.update({
+                "phase": phase if distance <= 5 else "off",
+                "node": self._hhmm(node), "minutes_to_node": node - minute,
+                "in_window": distance <= 5,
+            })
+        else:
+            out.update({"phase": "closed", "node": None, "in_window": False})
+        upcoming: list[datetime] = []
+        if self._calendar.is_trading_day(current.date()):
+            upcoming = [
+                current.replace(hour=value // 60, minute=value % 60, second=0, microsecond=0)
+                for value in _NODES
+            ]
+            upcoming = [value for value in upcoming if value > current]
+        if not upcoming:
+            day = current.date() + timedelta(days=1)
+            while not self._calendar.is_trading_day(day):
+                day += timedelta(days=1)
+            first = _NODES[0]
+            upcoming = [current.replace(
+                year=day.year, month=day.month, day=day.day,
+                hour=first // 60, minute=first % 60, second=0, microsecond=0,
+            )]
+        target = upcoming[0]
+        out.update({
+            "next_node": target.strftime("%H:%M"), "next_node_at": target.isoformat(),
+            "seconds_to_next_node": max(0, int((target - current).total_seconds())),
+        })
+        return out
+
+    def overview(self, engine_status: dict[str, Any], market_gate: dict[str, Any],
+                 now: datetime | None = None) -> dict[str, Any]:
+        self._repository.ensure_schema()
+        current = self._calendar.exchange_local_datetime(now)
+        today = current.date().isoformat()
+        versions = self._repository.list_versions()
+        configs = self._repository.list_run_configs()
+        by_id: dict[str, list[dict[str, Any]]] = {}
+        for record in versions:
+            by_id.setdefault(record["strategy_id"], []).append(record)
+        live = {
+            (item["strategy_id"], item["version"]): item
+            for item in engine_status.get("sessions", [])
+        }
+        known = [item.strategy_id for item in self._presets]
+        order = known + sorted(set(by_id) - set(known))
+        sets = []
+        for strategy_id in order:
+            rows = sorted(by_id.get(strategy_id, []), key=lambda item: item["version"])
+            runs = [item for item in configs if item["strategy_id"] == strategy_id]
+            active = next(
+                (item["version"] for item in runs if item["is_active"]),
+                rows[-1]["version"] if rows else None,
+            )
+            paper_versions = [item["version"] for item in runs if item["paper_enabled"]]
+            latest = rows[-1] if rows else None
+            paper_today = self._sum_metrics([
+                self._repository.trade_metrics("paper", strategy_id, version, day=today)
+                for version in paper_versions
+            ])
+            paper_total = self._sum_metrics([
+                self._repository.trade_metrics("paper", strategy_id, version)
+                for version in paper_versions
+            ])
+            backtest = self._repository.latest_backtest(strategy_id, active) if active else None
+            sets.append({
+                "strategy_id": strategy_id,
+                "name": latest["name"] if latest else strategy_id,
+                "description": latest["description"] if latest else "",
+                "regularities": latest["definition"].get("regularities", "") if latest else "",
+                "latest_version": latest["version"] if latest else None,
+                "active_version": active, "paper_versions": paper_versions,
+                "versions": [{
+                    "version": item["version"], "origin": item["origin"],
+                    "created_at": item["created_at"], "parent_version": item["parent_version"],
+                    "reason": item["reason"],
+                    "is_active": any(
+                        config["version"] == item["version"] and config["is_active"]
+                        for config in runs
+                    ),
+                    "paper_enabled": item["version"] in paper_versions,
+                } for item in rows],
+                "paper": {
+                    "today": paper_today, "total": paper_total,
+                    "days": max((
+                        len(self._repository.trading_days_with_trades("paper", strategy_id, version))
+                        for version in paper_versions
+                    ), default=0),
+                },
+                "backtest": None if not backtest else {
+                    "metrics": backtest.get("metrics"), "window": backtest.get("window"),
+                    "fills": backtest.get("fills"), "fees": backtest.get("fees"),
+                    "events": backtest.get("events"),
+                },
+                "live": live.get((strategy_id, active)),
+            })
+        return {
+            "ok": True, "paper_only": True, "as_of": current.isoformat(),
+            "node_clock": self.node_clock(current), "market_gate": market_gate,
+            "engine": engine_status, "sets": sets,
+        }
 
     def ensure_schema(self) -> None:
         self._repository.ensure_schema()
