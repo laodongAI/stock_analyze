@@ -182,6 +182,36 @@ def test_sell_parity_calls_v1_session_exit_and_native_v2_hard_stop():
     }
 
 
+def test_sell_parity_exposes_take_profit_vs_force_exit_priority_difference():
+    preset = PRESETS[0]
+    definition = preset.to_definition()
+    definition["rules"]["take_profit_pct"] = 0.01
+    modified = type(preset).from_definition(definition)
+    contract = build_contract(modified, "sell")
+    result = run_sell_state_parity({
+        "snapshot_id": "market-snapshot-sell-priority",
+        "symbol": "123001",
+        "state": {
+            "quantity": 100,
+            "average_entry_price": 100.0,
+            "unrealized_pnl_pct": 2.0,
+            "hold_bars": 30,
+        },
+        "v1": {
+            "strategy_definition": definition,
+            "decision_frame": _v1_frame(close=102.0, mod=900),
+        },
+        "v2": {
+            "contract": contract,
+            "features": _v2_features(mod=900, close=102.0),
+        },
+    })
+    assert result["same_input"] is True
+    assert result["status"] == "diverged"
+    assert result["outputs"]["v1"]["reason_code"] == "TAKE_PROFIT"
+    assert result["outputs"]["v2"]["reason_code"] == "FORCE_EXIT_TIME"
+
+
 def test_buy_parity_rejects_parameters_not_bound_to_frozen_v1_definition():
     preset = PRESETS[0]
     parameters = preset.rules.to_dict()
