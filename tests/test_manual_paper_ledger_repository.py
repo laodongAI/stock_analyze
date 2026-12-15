@@ -146,3 +146,31 @@ def test_manual_repository_matching_expires_orders_and_releases_frozen_cash(monk
         (account["account_id"],),
     ).fetchone()
     assert tuple(cash) == (100_000, 0)
+
+def test_manual_repository_expiry_is_atomic_and_idempotent(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "atomic-expiry", stop_price=99,
+    )
+
+    first = repo.expire_order(order["order_id"])
+    second = repo.expire_order(order["order_id"])
+
+    assert first["status"] == "expired"
+    assert first["released_cash"] == pytest.approx(order["reserved_cash"])
+    assert second["released_cash"] == 0
+    state = conn.execute(
+        "SELECT status,reserved_cash,reserved_quantity FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(state) == ("expired", 0, 0)
+    cash = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert tuple(cash) == pytest.approx((100_000, 0))
+
