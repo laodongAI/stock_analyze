@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 
-def iter_parameter_grid(spec: StrategySpec, max_evals: int = 80) -> list[dict]:
+def iter_parameter_grid(spec: Any, max_evals: int = 80) -> list[dict]:
     """生成参数组合列表：网格不超过 max_evals 时全量枚举，否则固定种子随机采样。
 
     参数:
@@ -146,7 +146,7 @@ def parameter_key(params: dict) -> tuple:
     """把参数字典转成可哈希的元组键（用于邻居查找）。"""
     return tuple(sorted(params.items()))
 
-def neighboring_parameters(spec: StrategySpec, params: dict) -> list[dict]:
+def neighboring_parameters(spec: Any, params: dict) -> list[dict]:
     """返回参数空间中与当前组合「仅一个参数相邻」的邻居（参数稳定性检查用）。"""
     out = []
     for k, v in params.items():
