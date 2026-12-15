@@ -125,11 +125,6 @@ class ManualPaperMatchingService:
                         "reason": volume_error,
                     })
                     continue
-                remaining = int(order["requested_quantity"]) - int(order["filled_quantity"])
-                quantity = min(remaining, cap) // 10 * 10
-                if quantity < 10:
-                    continue
-
                 limit = float(order["limit_price"])
                 op, high, low = float(bar["open"]), float(bar["high"]), float(bar["low"])
                 if side == "BUY":
@@ -142,12 +137,61 @@ class ManualPaperMatchingService:
                         continue
                     base_price = max(op, limit)
                     price = max(base_price * (1 - float(self.cost.slippage)), limit)
-                gross = price * quantity
-                fee = max(gross * float(self.cost.commission),
-                          float(self.cost.min_commission)) + gross * float(self.cost.stamp_tax_sell)
+
+                def calculate_fill(current_order: dict, position: dict | None) -> dict:
+                    remaining = max(
+                        0, int(current_order["requested_quantity"]) - int(current_order["filled_quantity"])
+                    )
+                    permitted = remaining if side == "BUY" else min(
+                        remaining, int(current_order["reserved_quantity"] or 0)
+                    )
+                    quantity = min(cap, permitted) // 10 * 10
+                    if quantity < 10:
+                        return {"filled": False, "reason": "no_remaining_quantity"}
+                    gross = price * quantity
+                    fee = max(
+                        gross * float(self.cost.commission), float(self.cost.min_commission)
+                    ) + gross * float(self.cost.stamp_tax_sell)
+                    if side == "BUY":
+                        reserve_part = float(current_order["reserved_cash"] or 0) * quantity / max(remaining, 1)
+                        cash_cost = gross + fee
+                        if cash_cost > reserve_part + 0.02:
+                            return {"filled": False, "reason": "reserved_cash_insufficient"}
+                        if position:
+                            old_quantity = int(position["quantity"])
+                            new_quantity = old_quantity + quantity
+                            average_cost = (
+                                float(position["average_cost"]) * old_quantity + price * quantity
+                            ) / new_quantity
+                            entry_fee = float(position["entry_fee"]) + fee
+                        else:
+                            new_quantity = quantity
+                            average_cost = price
+                            entry_fee = fee
+                        return {
+                            "filled": True, "quantity": quantity, "price": price,
+                            "fee": fee, "slippage": float(self.cost.slippage),
+                            "reserve_part": reserve_part, "cash_cost": cash_cost,
+                            "position_quantity": new_quantity, "average_cost": average_cost,
+                            "entry_fee": entry_fee,
+                        }
+
+                    if not position or int(position["quantity"]) < quantity:
+                        return {"filled": False, "reason": "position_insufficient"}
+                    old_quantity = int(position["quantity"])
+                    allocated = float(position["entry_fee"]) * quantity / old_quantity
+                    pnl = gross - fee - float(position["average_cost"]) * quantity - allocated
+                    return {
+                        "filled": True, "quantity": quantity, "price": price,
+                        "fee": fee, "slippage": float(self.cost.slippage),
+                        "position_quantity": old_quantity - quantity,
+                        "entry_fee": float(position["entry_fee"]) - allocated,
+                        "realized_pnl": pnl, "cash_proceeds": gross - fee,
+                    }
+
                 result = self.repository.apply_manual_order_fill(
-                    order_id=order_id, bar_at=bar_at.isoformat(), price=price,
-                    quantity=quantity, fee=fee, slippage=float(self.cost.slippage),
+                    order_id=order_id, bar_at=bar_at.isoformat(),
+                    fill_calculator=calculate_fill,
                 )
                 if result.get("filled"):
                     fills.append(result)
