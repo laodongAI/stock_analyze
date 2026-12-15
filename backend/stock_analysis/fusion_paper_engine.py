@@ -415,24 +415,38 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 except Exception:
                     stock_bars = None
                 previous_day = bonds.fetch_bond_kline(code, "15")
-                from .paper_strategy_runtime import evaluate_paper_strategy
-                behavior_decision = evaluate_paper_strategy(
-                    bars, now_local_naive, stock_1m=stock_bars,
-                    market_5m=market_5m, market_15m=market_15m,
+                from app.dependencies import get_fusion_paper_entry_decision_service
+                stop_loss_pct = execution.get("stop_loss_pct")
+                if stop_loss_pct is None:
+                    stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
+                current_price = spot_price_by_code.get(str(code))
+                entry_decision = get_fusion_paper_entry_decision_service().evaluate(
+                    bars=bars,
+                    now=now_local_naive,
+                    stock_1m=stock_bars,
+                    market_5m=market_5m,
+                    market_15m=market_15m,
                     previous_day=previous_day,
                     strategy_config=definition["config"],
-                    position_ratio=current_ratio,
+                    current_ratio=current_ratio,
+                    current_quantity=current_quantity,
+                    configured_quantity=quantity,
+                    account_snapshot=account_snapshots.get(f"{strategy_id}@{int(version)}"),
+                    strategy_id=strategy_id,
+                    strategy_version=int(version),
+                    code=str(code),
+                    current_price=float(current_price or 0),
+                    stop_loss_pct=stop_loss_pct,
+                    max_single_position_ratio=float(max_single_ratio),
+                    max_total_exposure=float(max_total_exposure),
+                    max_daily_loss_ratio=float(max_daily_loss_ratio),
+                    max_trade_risk_ratio=float(max_trade_risk_ratio),
                 )
-                # 决策运行时已统一融合行为规则与策略编译器；不在引擎重复计算信号。
-                if (behavior_decision.get("action") != "BUY"
-                        or behavior_decision.get("runtime", {}).get("fusion_available") is not True):
+                if not entry_decision["actionable"]:
                     continue
-                from .paper_strategy_runtime import target_position_ratio
-                target_ratio = target_position_ratio(behavior_decision, current_ratio)
-                # 首次只允许20%试探仓；后续由统一阶段映射提升至50%/100%。
-                if current_quantity == 0:
-                    target_ratio = min(target_ratio, 0.20)
-                target_quantity = int(quantity * target_ratio // 10) * 10
+                behavior_decision = entry_decision["behavior"]
+                target_quantity = int(entry_decision["target_quantity"])
+                risk_result = entry_decision["risk"]
                 signal_bar_at = behavior_decision.get("runtime", {}).get("signal_bar_at")
                 if not signal_bar_at:
                     stats["skipped"] += 1
@@ -443,19 +457,6 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 signal_at = signal_at.astimezone(timezone.utc)
                 account_id = f"{strategy_id}@{int(version)}"
                 account_snapshot = account_snapshots.get(account_id)
-                stop_loss_pct = execution.get("stop_loss_pct")
-                if stop_loss_pct is None:
-                    stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
-                current_price = spot_price_by_code.get(str(code))
-                risk_result = paper_methods.evaluate_entry_capacity(
-                    strategy_id, int(version), str(code), float(current_price or 0),
-                    current_quantity, target_quantity, account_snapshot,
-                    stop_loss_pct=stop_loss_pct,
-                    max_single_position_ratio=float(max_single_ratio),
-                    max_total_exposure=float(max_total_exposure),
-                    max_daily_loss_ratio=float(max_daily_loss_ratio),
-                    max_trade_risk_ratio=float(max_trade_risk_ratio),
-                )
                 if not risk_result["allowed"]:
                     stats["skipped"] += 1
                     risk_event_id = hashlib.sha256(
