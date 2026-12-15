@@ -250,6 +250,53 @@ class ManualPaperLedgerRepository:
         }
 
     @staticmethod
+    def expire_order(order_id: str) -> dict:
+        """Atomically expire a pending manual order and release its reservations."""
+        ManualPaperLedgerRepository.ensure_schema()
+        conn = store.connect()
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """SELECT account_id,reserved_cash,reserved_quantity,status
+                   FROM fusion_manual_order WHERE order_id=?""",
+                (order_id,),
+            ).fetchone()
+            if not row:
+                raise ValueError("模拟委托不存在")
+            account_id, reserve, reserve_qty, status = row
+            if status == "expired":
+                conn.rollback()
+                return {
+                    "order_id": order_id, "status": "expired",
+                    "released_cash": 0.0, "released_quantity": 0,
+                }
+            if status not in ("pending", "partial"):
+                raise ValueError("只有待处理或部分成交委托可以过期")
+            reserve = float(reserve or 0)
+            reserve_qty = int(reserve_qty or 0)
+            if reserve > 0:
+                conn.execute(
+                    """UPDATE fusion_manual_account SET available_cash=available_cash+?,
+                       frozen_cash=MAX(0,frozen_cash-?),updated_at=? WHERE account_id=?""",
+                    (reserve, reserve, now, account_id),
+                )
+            conn.execute(
+                """UPDATE fusion_manual_order SET reserved_cash=0,reserved_quantity=0,
+                   status='expired',updated_at=? WHERE order_id=?""",
+                (now, order_id),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return {
+            "order_id": order_id, "status": "expired",
+            "released_cash": round(reserve, 2),
+            "released_quantity": reserve_qty,
+        }
+
+    @staticmethod
     def list_fills(account_id: str | None = None, limit: int = 200) -> dict:
         ManualPaperLedgerRepository.ensure_schema()
         limit = max(1, min(int(limit), 500))
@@ -313,8 +360,7 @@ def match_pending(account_id: str | None = None, period: str = "15",
         oid,aid,code,side,limit,requested,filled,reserve,reserve_qty,signal_at,expires_at,stop_price=row
         signal_ts,expiry_ts=_manual_paper_aware(signal_at),_manual_paper_aware(expires_at)
         if pd.Timestamp.now(tz="UTC")>expiry_ts.tz_convert("UTC"):
-            ManualPaperLedgerRepository.cancel_order(oid)
-            conn.execute("UPDATE fusion_manual_order SET status='expired' WHERE order_id=?",(oid,)); conn.commit()
+            ManualPaperLedgerRepository.expire_order(oid)
             expired.append(oid); continue
         bars=store.load_minute("bond",str(code),period)
         if bars is None or bars.empty:
