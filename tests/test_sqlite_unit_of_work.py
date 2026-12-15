@@ -148,3 +148,38 @@ def test_borrowed_unit_of_work_rolls_back_when_commit_fails():
     assert connection.in_transaction is False
     assert connection.execute("SELECT COUNT(*) FROM child").fetchone()[0] == 0
     connection.close()
+
+
+def test_sqlite_unit_of_work_serializes_concurrent_writers_without_lost_rows(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    database = tmp_path / "concurrent-writers.db"
+    with SQLiteUnitOfWork(database, busy_timeout_ms=30000) as unit:
+        unit.connection.execute(
+            "CREATE TABLE ledger(writer_id INTEGER NOT NULL, sequence INTEGER NOT NULL, "
+            "PRIMARY KEY(writer_id, sequence))"
+        )
+
+    workers = 8
+    rows_per_worker = 40
+    barrier = threading.Barrier(workers)
+
+    def write_batch(writer_id):
+        barrier.wait(timeout=10)
+        with SQLiteUnitOfWork(database, busy_timeout_ms=30000) as unit:
+            unit.connection.executemany(
+                "INSERT INTO ledger(writer_id, sequence) VALUES (?, ?)",
+                [(writer_id, sequence) for sequence in range(rows_per_worker)],
+            )
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        list(executor.map(write_batch, range(workers)))
+
+    with connect_sqlite(database, row_factory=None) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == (
+            workers * rows_per_worker
+        )
+        assert connection.execute(
+            "SELECT COUNT(DISTINCT writer_id) FROM ledger"
+        ).fetchone()[0] == workers
