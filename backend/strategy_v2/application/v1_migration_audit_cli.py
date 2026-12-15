@@ -53,7 +53,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         or target.get("invalid_history_json_field_count", 0)
         or source_history.get("invalid_json_field_count", 0)
     )
-    orphan_gaps = bool(target.get("orphan_native_migration_version_count", 0))
+    orphan_gaps = bool(
+        target.get("orphan_native_migration_version_count", 0)
+        or target.get("missing_manifest_target_version_count", 0)
+    )
     return 2 if source_gaps or history_gaps or orphan_gaps else 0
 
 
