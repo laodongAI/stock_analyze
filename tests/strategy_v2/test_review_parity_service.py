@@ -289,3 +289,15 @@ def test_trade_execution_parity_does_not_claim_open_position_equivalence():
     assert report["closed_trade_status"] == "parity"
     assert report["open_position_status"] == "not_proven"
     assert report["status"] == "not_proven"
+
+
+
+def test_review_parity_rejects_broker_fifo_reconstruction_from_another_snapshot():
+    reconstruction = _v2_trade_reconstruction()
+    reconstruction["snapshot_id"] = "different-snapshot"
+    with __import__("pytest").raises(ReviewParityUnavailable, match="run_id/snapshot_id"):
+        service_module._external_broker_review_lineage(
+            reconstruction, run_id="run-1", snapshot_id="snapshot-1",
+            closed_trades=reconstruction["closed_trade_lots"],
+            open_lots=reconstruction["open_lots"],
+        )
