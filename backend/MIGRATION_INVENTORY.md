@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `23d89eb060f6fd2c2799886e11c0c67983da930e`
+> Inspected commit: `1332b86823f6e8e7e8f3f82ef93c84076339ece4`
 > Status: P1 API/application relocation and P2 extraction are in progress. Root duplicate source trees have been retired to import shims; P2-1 runtime verification and P2-2 shared asset-history pagination are still open. Full pytest, frontend build, Windows startup and database-copy baselines remain unverified.
 
 ## 1. Executive findings
@@ -64,7 +64,7 @@ Remaining P2 inventory: capture real `sqlite_master`, PRAGMA metadata, schema fi
 - The current tree contains 173 Python test files under `tests/` (including the `strategy_v2` suite).
 - CI defines Ubuntu backend tests and frontend typecheck/build; Windows compatibility has a separate workflow now configured to run on every push to `main`, as well as manual and scheduled triggers.
 
-The latest CI run inspected (`49461651504`, commit `23d89eb060f6fd2c2799886e11c0c67983da930e`) did not execute any workflow steps. Both Ubuntu jobs reported `runner_id=0`, empty `steps`, blank runner names and immediate failure. This is a runner-allocation/startup failure, not evidence that tests passed or failed. The Windows compatibility workflow previously had only manual and scheduled triggers; it is now also triggered by pushes to `main` so the supported Windows environment is exercised on each migration checkpoint.
+The latest inspected runs (`49461970622` CI and `49461970617` Windows compatibility, commit `d602d0665b5b9918c0ff555380ff7aedc74928f9`) did not execute any workflow steps. Ubuntu backend, Ubuntu frontend and Windows backend jobs all reported `runner_id=0`, empty `steps`, blank runner names and immediate failure. The Windows job was retried once (attempt 2) and failed identically before a step ran. This is a runner-allocation/startup failure, not evidence that tests passed or failed. The Windows compatibility workflow now also triggers on pushes to `main` so Windows is included in each migration checkpoint.
 
 No full pytest, frontend build, Windows startup, API smoke, DB migration or representative business-flow test has been executed by this inventory operation. Treat all of them as pending until there is a real runner/local execution log.
 
@@ -392,3 +392,22 @@ verification.
 - Added Application service tests for asset routing, native-period overlay, weekly cursor policies and bounded source windows. Existing pagination tests continue to protect bond cursor ordering and native/resampled merge behavior.
 
 **Verification:** the source and tests are committed, but not executed. The latest Actions job allocation still reports `runner_id=0` and empty steps. No pytest, frontend, Windows or SQLite runtime result is claimed. The shared pagination refactor is not accepted until these tests run on a real runner and the API/K-line cursor behavior is compared against the existing UI calls.
+
+
+## 14. P2-3/P2-4 persistence convergence and DDL recovery (in progress)
+
+### Store responsibility audit
+
+- The current `backend/stock_analysis/store.py` is now a compatibility/application facade over Infrastructure repositories and Application services. A source scan found no direct `.execute(`, `.executemany(`, `pd.read_sql`, or `sqlite3.connect` calls in that module.
+- V1 connection/bootstrap ownership is in `infrastructure/persistence/sqlite/v1_database.py`; market bars, universe, bond profiles, snapshots, ticks, sync state, strategy versions and pool records are delegated to dedicated V1 repositories.
+- Remaining facade responsibilities include legacy public names, repository/service singleton construction, trading-calendar process state and cross-module compatibility. Those are still candidates for further extraction; the facade is not retired.
+- V2 remains a physically separate database selected by `STRATEGY_V2_DB_PATH`; no schema or file consolidation is allowed.
+
+### DDL atomicity and recovery
+
+- V1 base table/index/trigger creation and additive compatibility-column migrations now run in the same `execute_schema_transaction(..., migration=_apply_additive_migrations)` transaction.
+- An injected interruption during additive migration must roll back both the partially applied `ALTER TABLE` operations and new base-schema objects. The existing recovery test now checks that the base `universe` table is absent after the failed bootstrap and that the next cold bootstrap completes the schema.
+- V1 thread and process cold-start concurrency tests remain in place. V2 strategy/account/suite repositories continue to use the shared atomic DDL helper.
+- Added a dual-database safe-copy regression test: it creates independent V1/V2 files, backs each up with SQLite's online backup API, runs integrity checks, compares row counts, and verifies neither copy contains the other database's tables.
+
+**Verification boundary:** these are committed tests and static source checks only. They do not constitute a backup of the user's actual production `store.db` and `strategy_v2.db`. Real safe copies, schema fingerprints, critical-table row counts, WAL integrity and V1/V2 history reconciliation remain pending until the actual runtime files are available and a real test runner executes.
