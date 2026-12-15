@@ -34,8 +34,6 @@ from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
 from application.services.sector_market_data import SectorMarketDataService
-from infrastructure.market_data.http_client import http_get_json
-from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
 from app.dependencies import (
     create_bond_profile_sync_service,
     create_stock_industry_sync_service,
@@ -44,6 +42,7 @@ from app.dependencies import (
     create_index_realtime_quote_service,
     create_bond_market_data_providers,
     create_akshare_bond_provider,
+    market_data_source_policy,
     create_bond_domain_service,
     create_v1_daily_bar_repository_adapter,
     create_v1_stock_bar_repository_adapter,
@@ -52,6 +51,7 @@ from .store import is_trading_time, ttl as _ttl
 
 _sina, _tencent = create_bond_market_data_providers()
 _ak_bond_provider = create_akshare_bond_provider()
+CRITICAL, EASTMONEY, SourceUnavailableError = market_data_source_policy()
 
 log = get_logger("bonds")
 
@@ -443,7 +443,6 @@ def _get_stock_industry_sync_service() -> StockIndustrySyncService:
         _stock_industry_sync_service = create_stock_industry_sync_service(
             scope_provider=effective_bond_stock_scope,
             retry_call=retry_call,
-            http_get_json=http_get_json,
             cache_dir=CACHE_DIR,
             profile_repository=store._get_bond_profile_repository(),
             logger=log,
