@@ -182,12 +182,15 @@ def _source_manifest_reconciliation(source_families: dict[str, list[dict]],
                     valid_alias = isinstance(alias_ref, Mapping)
                     canonical = None
                     if valid_alias:
-                        canonical_key = (
-                            str(alias_ref.get("source_family") or ""),
-                            str(alias_ref.get("source_id") or ""),
-                            int(alias_ref.get("source_version") or 0),
-                        )
-                        canonical = manifest_index.get(canonical_key)
+                        try:
+                            canonical_key = (
+                                str(alias_ref.get("source_family") or ""),
+                                str(alias_ref.get("source_id") or ""),
+                                int(alias_ref.get("source_version") or 0),
+                            )
+                        except (TypeError, ValueError, OverflowError):
+                            canonical_key = None
+                        canonical = manifest_index.get(canonical_key) if canonical_key else None
                         valid_alias = (
                             canonical is not None
                             and canonical.get("status") in {"imported_blocked", "deduplicated_alias"}
