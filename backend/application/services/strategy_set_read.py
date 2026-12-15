@@ -21,6 +21,56 @@ class StrategySetReadService:
         )
         return {"ok": True, "source": source, "trades": rows, "summary": metrics}
 
+    def ensure_schema(self) -> None:
+        self._repository.ensure_schema()
+
+    def day_trades(self, source: str, strategy_id: str | None, version: int | None,
+                   code: str, day: str) -> list[dict[str, Any]]:
+        if source == "paper":
+            rows = self._repository.list_trades(
+                source="paper", strategy_id=strategy_id, version=version,
+                day=day, code=code, limit=500,
+            )
+        else:
+            item = self._repository.latest_backtest(strategy_id, version) \
+                if strategy_id and version else None
+            rows = [
+                trade for trade in (item or {}).get("trades") or []
+                if str(trade.get("code")) == code and trade.get("day") == day
+            ]
+        return [{
+            "trade_id": trade.get("trade_id"),
+            "strategy_id": trade.get("strategy_id"),
+            "version": trade.get("version"),
+            "entry_time": trade.get("entry_at"),
+            "exit_time": trade.get("exit_at"),
+            "entry_price": trade.get("entry_price"),
+            "exit_price": trade.get("exit_price"),
+            "ret": trade.get("ret"), "pnl": trade.get("pnl"),
+            "exit_reason": trade.get("exit_reason"),
+            "stages": trade.get("stages") or [],
+        } for trade in rows]
+
+    def kline_review_context(self, strategy_id: str, version: int | None,
+                             code: str, day: str, source: str) -> dict[str, Any]:
+        record = (
+            self._repository.latest_review(strategy_id, version)
+            if version else self._repository.latest_review(strategy_id)
+        )
+        marks = [
+            mark for mark in (record or {}).get("marks") or []
+            if str(mark.get("code")) == code and mark.get("day") == day
+        ]
+        in_pool = None
+        if source == "paper" and version:
+            for event in self._repository.list_events(
+                "paper", strategy_id, version, day=day, event_type="pool", limit=5,
+            ):
+                in_pool = code in {
+                    str(item) for item in (event.get("detail") or {}).get("codes") or []
+                }
+        return {"marks": marks, "in_pool": in_pool}
+
     def positions(self, engine_status: dict[str, Any]) -> dict[str, Any]:
         self._repository.ensure_schema()
         out = []
