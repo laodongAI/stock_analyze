@@ -7,7 +7,7 @@ from typing import Any
 class LegacyFusionPaperWorkerGateway:
     """Expose legacy V1 infrastructure ports to Application worker use cases.
 
-    SQL and ledger behavior remain in fusion_live/store for this migration slice;
+    SQL and ledger behavior are implemented by the Infrastructure ledger repository;
     this adapter is the only place where the worker service resolves those modules.
     """
 
