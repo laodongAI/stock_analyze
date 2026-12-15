@@ -15,13 +15,13 @@ class FusionPortfolioBacktestService:
         self, *, catalog: Any, fetch_bond_bars: Callable,
         fetch_stock_bars: Callable, fetch_index_bars: Callable,
         bond_stock_mapping: Callable, build_signals: Callable,
-        run_portfolio: Callable, run_ablation: Callable, logger: Any,
+        run_portfolio: Callable, run_ablation: Callable, minute_params: Any, logger: Any,
     ):
         self.catalog = catalog
         self.fetch_bond_bars, self.fetch_stock_bars = fetch_bond_bars, fetch_stock_bars
         self.fetch_index_bars, self.bond_stock_mapping = fetch_index_bars, bond_stock_mapping
         self.build_signals, self.run_portfolio = build_signals, run_portfolio
-        self.run_ablation, self.logger = run_ablation, logger
+        self.run_ablation, self.minute_params, self.logger = run_ablation, minute_params, logger
 
     def _definition(self, body: Mapping[str, Any]) -> tuple[str, dict]:
         strategy_id = str(body.get("strategy_id", "")).strip()
@@ -150,11 +150,10 @@ class FusionPortfolioBacktestService:
         })
         return result
 
-    @staticmethod
-    def _minute_params(stop_loss: float, take_profit: float):
+    def _minute_params(self, stop_loss: float, take_profit: float):
         from dataclasses import replace
-        from stock_analysis.config import BOND_MINUTE_PARAMS
-        return replace(BOND_MINUTE_PARAMS, stop_loss=stop_loss, take_profit=take_profit)
+        return replace(self.minute_params, stop_loss=stop_loss, take_profit=take_profit)
+
 
 
 __all__ = ["FusionPortfolioBacktestError", "FusionPortfolioBacktestService"]
