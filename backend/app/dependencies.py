@@ -825,6 +825,8 @@ def get_fusion_paper_execution_service():
     """Compose fusion-paper Application commands over the V1 ledger gateway."""
     from application.services.fusion_paper_execution import FusionPaperExecutionService
     from infrastructure.legacy.fusion_paper_execution_gateway import LegacyFusionPaperExecutionGateway
-    from stock_analysis import fusion_live
+    from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
 
-    return FusionPaperExecutionService(LegacyFusionPaperExecutionGateway(fusion_live))
+    return FusionPaperExecutionService(
+        LegacyFusionPaperExecutionGateway(FusionPaperLedgerRepository())
+    )
