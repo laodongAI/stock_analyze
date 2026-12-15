@@ -33,6 +33,12 @@ from application.services.dynamic_backtest_pools import (
 
 from domains.market import trading_calendar as _trading_calendar
 from domains.market.volume_provenance import validate_minute_volume_metadata as _validate_volume_metadata
+from app.dependencies import (
+    create_v1_store_services,
+    create_trading_calendar_provider,
+    create_industry_mapping_repository,
+    create_trading_calendar_loader,
+)
 
 # Preserve legacy module attributes while the implementations live in Infrastructure.
 _cache = _local_ttl._cache
