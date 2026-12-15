@@ -414,8 +414,11 @@ def rebuild_external_broker_round_trips(
     Broker fills remain external immutable evidence; this adapter does not insert
     them into paper_fills or mutate the simulated paper-account ledger.
     """
-    if not source or not isinstance(source, str):
+    if not isinstance(source, str) or not source.strip():
         raise TradeReconstructionError("external broker source is required")
+    if any(not isinstance(value, str) or not value.strip()
+           for value in (run_id, snapshot_id, timeframe)):
+        raise TradeReconstructionError("run_id, snapshot_id and timeframe are required")
     rows = evidence_repository.list_fills(run_id=run_id, source=source)
     if not rows:
         raise TradeReconstructionError("no external broker fills are mapped to the requested run")
@@ -454,6 +457,8 @@ def rebuild_external_broker_round_trips(
                 raise TradeReconstructionError(
                     f"mapped V2 paper order is unavailable: {order_id}"
                 ) from exc
+            if not isinstance(order, Mapping):
+                raise TradeReconstructionError(f"mapped V2 paper order is invalid: {order_id}")
             order_cache[order_id] = order
         expected_order_fields = {
             "account_id": row["v2_account_id"],
