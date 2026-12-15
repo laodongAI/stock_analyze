@@ -95,3 +95,82 @@ def test_real_sqlite_unit_of_work_switches_between_isolated_database_files(tmp_p
     with SQLiteUnitOfWork(second_path) as uow:
         values = uow.connection.execute("SELECT value FROM isolation_probe ORDER BY rowid").fetchall()
     assert values == [("second",)]
+
+
+def test_real_dynamic_pool_repository_and_snapshot_follow_active_database_path(tmp_path):
+    from infrastructure.persistence.repositories.v1_dynamic_backtest_pools import (
+        SQLiteV1DynamicBacktestPoolRepository,
+    )
+    from infrastructure.persistence.sqlite import v1_database
+
+    first_path = tmp_path / "dynamic-first.db"
+    second_path = tmp_path / "dynamic-second.db"
+    active_path = [first_path]
+
+    class RealRepositoryFactory:
+        def dynamic_backtest_pools(self):
+            return SQLiteV1DynamicBacktestPoolRepository(
+                lambda: v1_database.get_connection(str(active_path[0]))
+            )
+
+    # Initialize the production V1 schema in both independent files.
+    v1_database.get_connection(str(first_path))
+    v1_database.get_connection(str(second_path))
+
+    registry = V1StoreServiceRegistry(
+        repository_factory=RealRepositoryFactory(),
+        database_path=lambda: str(active_path[0]),
+        logger=None,
+        unit_of_work_factory=lambda: SQLiteUnitOfWork(
+            active_path[0], foreign_keys=False,
+        ),
+    )
+
+    first_service = registry.dynamic_backtest_pools()
+    first_service.save_rule(
+        "first database pool", {"price": {"min": 1}}, pool_id="shared-pool-id",
+    )
+    first_connection = v1_database.get_connection(str(first_path))
+    first_connection.execute(
+        """INSERT INTO bond_profile
+           (code,name,status,listing_date,expire_date,rating,issue_scale)
+           VALUES('113001','第一只转债','active','2020-01-01','2030-01-01','AA',10)"""
+    )
+    first_connection.execute(
+        """INSERT INTO market_tick(ts,code,price,amount,premium)
+           VALUES('2026-12-14 10:00:00','113001',100,100000,5)"""
+    )
+
+    first_result = first_service.evaluate(
+        "shared-pool-id", "2026-12-14", persist=True,
+    )
+    assert first_result is not None
+    assert first_result["codes"] == ["113001"]
+    assert first_result["snapshot_available"] is True
+    first_snapshot = first_connection.execute(
+        """SELECT codes_json FROM backtest_universe_pool_snapshot
+           WHERE pool_id='shared-pool-id' AND snapshot_date='2026-12-14'"""
+    ).fetchone()
+    assert first_snapshot is not None
+    assert first_snapshot[0] == '["113001"]'
+
+    active_path[0] = second_path
+    second_service = registry.dynamic_backtest_pools()
+    assert second_service is not first_service
+    second_service.save_rule(
+        "second database pool", {"price": {"min": 1}}, pool_id="shared-pool-id",
+    )
+
+    second_connection = v1_database.get_connection(str(second_path))
+    second_rule = second_service.repository.get_rule("shared-pool-id")
+    assert second_rule["name"] == "second database pool"
+    assert second_connection.execute(
+        "SELECT COUNT(*) FROM backtest_universe_pool_snapshot"
+    ).fetchone()[0] == 0
+
+    first_connection = v1_database.get_connection(str(first_path))
+    first_rule = first_service.repository.get_rule("shared-pool-id")
+    assert first_rule["name"] == "first database pool"
+    assert first_connection.execute(
+        "SELECT COUNT(*) FROM backtest_universe_pool_snapshot"
+    ).fetchone()[0] == 1
