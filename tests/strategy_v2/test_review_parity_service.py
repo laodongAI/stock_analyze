@@ -223,3 +223,15 @@ def test_parity_service_rejects_v2_trade_reconstruction_from_another_snapshot(tm
             evidence_records=_evidence(), v2_trade_reconstruction=reconstruction,
             v1_strategy_id="legacy-v1", v1_strategy_version=1, repository=repository,
         )
+
+
+
+def test_review_parity_rejects_broker_fifo_lot_with_missing_v2_order_link():
+    reconstruction = _v2_trade_reconstruction()
+    reconstruction["closed_trade_lots"][0]["exit_v2_order_id"] = "unmapped-paper-order"
+    with __import__("pytest").raises(ReviewParityUnavailable, match="出场批次"):
+        service_module._external_broker_review_lineage(
+            reconstruction, run_id="run-1", snapshot_id="snapshot-1",
+            closed_trades=reconstruction["closed_trade_lots"],
+            open_lots=reconstruction["open_lots"],
+        )
