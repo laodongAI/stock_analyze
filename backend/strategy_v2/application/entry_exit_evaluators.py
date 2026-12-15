@@ -88,11 +88,19 @@ def evaluate_entry_state(
         params = contract.get("parameters")
         if not isinstance(params, Mapping):
             raise EvaluationInputError("entry_parameters_missing")
-        if phase not in contract.get("phases", []):
-            return {"action": "HOLD", "reason_code": "OUTSIDE_ENTRY_PHASE", "phase": phase}
+        tranches = contract.get("tranches")
+        if not isinstance(tranches, (list, tuple)) or not tranches:
+            raise EvaluationInputError("tranche_contract_missing")
+        stage = state.get("filled_stage", 0)
+        if not isinstance(stage, int) or isinstance(stage, bool) or stage < 0:
+            raise EvaluationInputError("invalid_filled_stage")
+        if stage >= min(3, len(tranches)):
+            return {"action": "HOLD", "reason_code": "ENTRY_TRANCHES_COMPLETE", "filled_stage": stage}
         mod = _number(features, "mod")
-        if not _hhmm_minutes(int(params.get("no_buy_before", 945))) <= mod <= _hhmm_minutes(int(params.get("last_entry", 1430))):
-            return {"action": "HOLD", "reason_code": "OUTSIDE_ENTRY_TIME", "phase": phase}
+        time_ok = (
+            _hhmm_minutes(int(params.get("no_buy_before", 945)))
+            <= mod <= _hhmm_minutes(int(params.get("last_entry", 1430))
+        )
 
         index_available = _number(features, "idx_available") >= 1
         index_red = index_available and _text(features, "idx_regime15") == "red"
@@ -108,10 +116,6 @@ def evaluate_entry_state(
             gate_ok = index_red or (index_available and index_hist5 > 0 and index_hist5_prev <= 0)
         else:
             raise EvaluationInputError("unknown_market_gate_mode")
-        if not gate_ok:
-            return {"action": "HOLD", "reason_code": "MARKET_GATE_BLOCKED",
-                    "evidence": {"index_red": index_red, "index_volume_ratio": index_volume}}
-
         in_window = phase in contract.get("phases", [])
         j, j_prev = _number(features, "j15l"), _number(features, "j15l_prev")
         k, k_prev = _number(features, "k15l"), _number(features, "k15l_prev")
@@ -202,20 +206,19 @@ def evaluate_entry_state(
             above_ma if params.get("require_above_ma20", True) else True
         )
 
-        tranches = contract.get("tranches")
-        if not isinstance(tranches, (list, tuple)) or not tranches:
-            raise EvaluationInputError("tranche_contract_missing")
-        stage = state.get("filled_stage", 0)
-        if not isinstance(stage, int) or isinstance(stage, bool) or stage < 0 or stage > len(tranches):
-            raise EvaluationInputError("invalid_filled_stage")
         triggers = (t1, t2, t3)
-        if stage >= min(3, len(tranches)):
-            return {"action": "HOLD", "reason_code": "ENTRY_TRANCHES_COMPLETE", "filled_stage": stage}
         trigger = triggers[min(stage, 2)]
         if not trigger:
             return {"action": "HOLD", "reason_code": f"ENTRY_STAGE_{stage + 1}_NOT_CONFIRMED",
                     "evidence": {"t1": t1, "t2": t2, "t3": t3,
                                  "stock_strong": stock_strong, "above_ma": above_ma}}
+        # V1 checks the active tranche signal first, then the market gate.
+        # Only the first tranche is constrained by the initial entry time window.
+        if not gate_ok:
+            return {"action": "HOLD", "reason_code": "MARKET_GATE_BLOCKED",
+                    "evidence": {"index_red": index_red, "index_volume_ratio": index_volume}}
+        if stage == 0 and not time_ok:
+            return {"action": "HOLD", "reason_code": "OUTSIDE_ENTRY_TIME", "phase": phase}
         ratio, label = tranches[stage]
         cumulative = sum(float(item[0]) for item in tranches[:stage + 1])
         return {
