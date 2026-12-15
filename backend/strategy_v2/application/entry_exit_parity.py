@@ -23,6 +23,8 @@ from backend.domains.strategy.sell_policy import compile_sell_policy
 def _v1_buy(payload: Mapping[str, Any]) -> dict[str, Any]:
     preset = StrategySet.from_definition(dict(payload["v1"]["strategy_definition"]))
     params = RuleParams.from_dict(dict(payload["v1"]["parameters"]))
+    if params.to_dict() != preset.rules.to_dict():
+        raise ValueError("V1 buy parameters do not match the frozen StrategySet definition")
     frame = pd.DataFrame(payload["v1"]["decision_frame"])
     if frame.empty:
         raise ValueError("V1 buy parity requires a non-empty decision_frame")
@@ -100,9 +102,24 @@ def _v1_sell(payload: Mapping[str, Any]) -> dict[str, Any]:
     fraction = detail.get("exit_fraction")
     action = "REDUCE" if fraction is not None else "EXIT"
     ratio = (0.5 if fraction == "half" else float(fraction)) if fraction is not None else 1.0
+    exit_kind = str(detail.get("exit_kind") or "V1_EXIT_SIGNAL")
+    reason_codes = {
+        "stop_loss": "HARD_STOP",
+        "take_profit": "TAKE_PROFIT",
+        "force_exit": "FORCE_EXIT_TIME",
+        "index_green": "INDEX_GREEN_EXIT" if action == "EXIT" else "INDEX_GREEN_REDUCE",
+        "rule_sell": "KDJ_TOP_MACD_GREEN_BREAK",
+        "max_hold": "MAX_HOLD_BARS",
+        "habit_late": "PRIOR_DAY_LATE_SELLOFF",
+        "habit_morning": "PRIOR_DAY_MORNING_HIGH",
+        "macd_first_partial": "MACD_FIRST_EXIT_PARTIAL",
+        "macd_trend_confirmed": "MACD_30M_TREND_CONFIRMED",
+        "macd_break_even_protection": "MACD_BREAK_EVEN_PROTECTION",
+        "macd_trailing_protection": "MACD_TRAILING_PROTECTION",
+    }
     return {
         "action": action,
-        "reason_code": str(detail.get("exit_kind") or "V1_EXIT_SIGNAL").upper(),
+        "reason_code": reason_codes.get(exit_kind, exit_kind.upper()),
         "exit_ratio": ratio,
     }
 
