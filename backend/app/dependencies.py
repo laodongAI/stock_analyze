@@ -17,7 +17,7 @@ def create_v1_store_services(
     last_trading_day: Callable,
     row_to_dict: Callable,
     unit_of_work_factory: Callable[[], Any],
-) -> tuple[V1RepositoryFactory, V1StoreServiceRegistry]:
+) -> V1StoreServiceRegistry:
     """Compose concrete V1 repositories and their application service registry.
 
     The legacy stock_analysis.store module supplies compatibility callbacks;
@@ -38,7 +38,7 @@ def create_v1_store_services(
         logger=logger,
         unit_of_work_factory=unit_of_work_factory,
     )
-    return repositories, services
+    return services
 
 
 __all__ = ["create_v1_store_services"]
