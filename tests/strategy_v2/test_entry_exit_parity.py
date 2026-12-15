@@ -17,6 +17,7 @@ def _v1_frame(**overrides):
         "dt": "2026-12-14T10:00:00+08:00",
         "phase": "AT",
         "idx_regime15": "green",
+        "idx_available": 1,
         "pd_turn_mods": [],
     })
     row.update(overrides)
@@ -27,6 +28,7 @@ def _v2_features(**overrides):
     values = {
         "phase": "AT",
         "mod": 600,
+        "close": 0.0,
         "idx_available": 1,
         "idx_regime15": "green",
         "idx_hist5": 0.0,
