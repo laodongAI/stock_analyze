@@ -366,6 +366,8 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
             ("v1_history_edges", "history_edge_count"),
         ):
             target[field] = count(table)
+        manifest_rows = []
+        manifest_targets: set[tuple[str, int]] = set()
         if "v1_migration_manifest" in tables:
             target["manifest_count"] = count("v1_migration_manifest")
             target["manifest_by_family_status"] = {
@@ -375,6 +377,54 @@ def audit_native_migration_database(database_path: str) -> dict[str, Any]:
                     "FROM v1_migration_manifest GROUP BY source_family,status"
                 ).fetchall()
             }
+            for row in db.execute(
+                """SELECT source_family,source_id,source_version,source_digest,
+                          target_json,status
+                   FROM v1_migration_manifest
+                   ORDER BY source_family,source_id,source_version"""
+            ).fetchall():
+                try:
+                    targets = json.loads(row[4] or "{}")
+                except (TypeError, ValueError):
+                    targets = {}
+                assets = targets.get("assets", {})
+                if isinstance(assets, dict):
+                    for ref in assets.values():
+                        if isinstance(ref, dict) and ref.get("asset_id") and ref.get("version"):
+                            manifest_targets.add((str(ref["asset_id"]), int(ref["version"])))
+                manifest_rows.append({
+                    "source_family": str(row[0]), "source_id": str(row[1]),
+                    "source_version": int(row[2]), "source_digest": str(row[3]),
+                    "targets": targets, "status": str(row[5]),
+                })
+        target["manifest_records"] = manifest_rows
+
+        native_migration_versions = []
+        orphan_native_versions = []
+        if "strategy_versions" in tables:
+            rows = db.execute(
+                """SELECT asset_id,version,metadata_json
+                   FROM strategy_versions ORDER BY asset_id,version"""
+            ).fetchall()
+            for row in rows:
+                try:
+                    metadata = json.loads(row[2] or "{}")
+                except (TypeError, ValueError):
+                    metadata = {}
+                migration_key = metadata.get("migration_key")
+                if not migration_key:
+                    continue
+                item = {
+                    "asset_id": str(row[0]), "version": int(row[1]),
+                    "migration_key": str(migration_key),
+                    "migration_status": metadata.get("migration_status"),
+                }
+                native_migration_versions.append(item)
+                if (str(row[0]), int(row[1])) not in manifest_targets:
+                    orphan_native_versions.append(item)
+        target["native_migration_version_count"] = len(native_migration_versions)
+        target["orphan_native_migration_version_count"] = len(orphan_native_versions)
+        target["orphan_native_migration_versions"] = orphan_native_versions
     return target
 
 
