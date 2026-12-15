@@ -402,6 +402,7 @@ def get_strategy_set_replay_query_service() -> Any:
     return StrategySetReplayQueryService(
         market_bars=store._service_registry.repository("market_bars", "market_bars"),
         list_run_fills=strategy_run_ledger.list_fills,
+        bond_profiles=store._service_registry.repository("bond_profiles", "bond_profiles"),
     )
 
 
