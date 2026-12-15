@@ -120,7 +120,6 @@ def create_stock_industry_sync_service(
     *,
     scope_provider: Callable,
     retry_call: Callable,
-    http_get_json: Callable,
     cache_dir: str,
     profile_repository: Any,
     logger: Any,
@@ -128,6 +127,7 @@ def create_stock_industry_sync_service(
     """Compose stock-industry synchronization with Infrastructure adapters."""
     from application.services.stock_industry_sync import StockIndustrySyncService
     from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
+    from infrastructure.market_data.http_client import http_get_json
     from infrastructure.market_data.providers.eastmoney_stock_industry import EastMoneyStockIndustryProvider
 
     provider = EastMoneyStockIndustryProvider(
@@ -309,6 +309,14 @@ def create_market_data_services(
 
 
 
+
+def market_data_source_policy() -> tuple[Any, Any, type[BaseException]]:
+    """Expose source priority labels and source-unavailable error at the composition boundary."""
+    from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
+
+    return CRITICAL, EASTMONEY, SourceUnavailableError
+
+
 def create_akshare_bond_provider(client: Any | None = None) -> Any:
     """Create the Infrastructure adapter for AKShare bond and stock APIs."""
     if client is None:
@@ -366,6 +374,7 @@ __all__ = [
     "create_board_map_provider", "create_bond_stock_mapping_service",
     "create_index_realtime_quote_service", "create_bond_market_data_providers",
     "create_bond_domain_service", "create_akshare_bond_provider",
+    "market_data_source_policy",
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
 ]
