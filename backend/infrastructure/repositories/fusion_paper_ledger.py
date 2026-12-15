@@ -1290,6 +1290,62 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
     fill_id = uuid.uuid4().hex
     try:
         conn.execute("BEGIN IMMEDIATE")
+        # Serialize competing sell fills and re-read both order and position
+        # after the write lock. Otherwise concurrent partial exits can each
+        # allocate against the same stale position quantity and overwrite PnL.
+        locked_order = conn.execute(
+            """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
+                      signal_at,expires_at,requested_quantity,filled_quantity,status,
+                      position_id,side
+               FROM fusion_paper_order WHERE order_id=?""",
+            (order_id,),
+        ).fetchone()
+        if not locked_order or locked_order[11] != "SELL":
+            raise ValueError("卖出委托不存在")
+        (strategy_id,version,code,regime,variant_key,signal_at,expires_at,
+         requested,filled,status,position_id,side) = locked_order
+        if status != "pending":
+            raise ValueError("卖出委托已完成或已结束")
+        signal_ts = datetime.fromisoformat(signal_at)
+        expiry_ts = datetime.fromisoformat(expires_at)
+        if signal_ts.tzinfo is None:
+            signal_ts = signal_ts.replace(tzinfo=timezone.utc)
+        if expiry_ts.tzinfo is None:
+            expiry_ts = expiry_ts.replace(tzinfo=timezone.utc)
+        if bar_ts <= signal_ts or bar_ts > expiry_ts:
+            raise ValueError("卖出成交Bar必须晚于信号且不超过委托有效期")
+        remaining = int(requested) - int(filled)
+        if quantity > remaining:
+            raise ValueError("卖出成交超过委托剩余数量")
+        last_fill = conn.execute(
+            "SELECT MAX(bar_at) FROM fusion_paper_fill WHERE order_id=?", (order_id,)
+        ).fetchone()[0]
+        if last_fill and bar_ts <= datetime.fromisoformat(last_fill):
+            raise ValueError("卖出成交Bar必须晚于上一笔成交Bar")
+        pos = conn.execute(
+            """SELECT entry_price,quantity,entry_fee,exit_fee,realized_pnl,
+                      exit_quantity,exit_price
+               FROM fusion_paper_position WHERE position_id=? AND status='open'""",
+            (position_id,),
+        ).fetchone()
+        if not pos:
+            raise ValueError("卖出关联持仓不存在或已经平仓")
+        entry_price, open_qty, entry_fee, old_exit_fee, old_realized, old_exit_qty, old_exit_price = (
+            float(pos[0]),int(pos[1]),float(pos[2]),float(pos[3] or 0),float(pos[4] or 0),
+            int(pos[5] or 0),float(pos[6] or 0))
+        if quantity > open_qty:
+            raise ValueError("卖出数量超过当前持仓")
+        effective_price = price * (1 - slippage)
+        allocated_entry_fee = entry_fee * quantity / open_qty
+        pnl = (effective_price-entry_price)*quantity - allocated_entry_fee - fee
+        remaining_position = open_qty - quantity
+        remaining_entry_fee = entry_fee - allocated_entry_fee
+        total_exit_quantity = old_exit_qty + quantity
+        average_exit_price = (
+            old_exit_price * old_exit_qty + effective_price * quantity
+        ) / total_exit_quantity
+        total_filled = int(filled) + quantity
+        order_status = "filled" if total_filled == int(requested) else "pending"
         conn.execute(
             """INSERT INTO fusion_paper_fill
                (fill_id,order_id,bar_at,price,quantity,fee,slippage,created_at)
