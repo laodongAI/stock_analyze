@@ -25,12 +25,16 @@ class _Repository:
             "oos_baseline": {"oos_win_rate": 0.9, "oos_avg_return_pct": 0.2},
         }),)
 
-    def insert_paper_degradation_alert(self, values):
-        key = (values[1], values[2], values[3], values[4], values[5], values[7], values[9])
-        if key in self.alerts:
-            return False
-        self.alerts[key] = values
-        return True
+    def insert_paper_degradation_alerts(self, values_list):
+        inserted = []
+        for values in values_list:
+            key = (values[1], values[2], values[3], values[4], values[5], values[7], values[9])
+            if key in self.alerts:
+                inserted.append(False)
+                continue
+            self.alerts[key] = values
+            inserted.append(True)
+        return inserted
 
     def list_paper_degradation_alert_rows(self, strategy_id, limit):
         rows = list(self.alerts.values())
