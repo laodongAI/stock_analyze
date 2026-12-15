@@ -25,10 +25,15 @@ class V1StoreServiceRegistry:
         self._logger = logger
         self._unit_of_work_factory = unit_of_work_factory
         self._dynamic_backtest_pools = None
+        self._dynamic_backtest_pools_path: str | None = None
 
     def dynamic_backtest_pools(self):
         """Return the lazy dynamic-pool service using the current DB path."""
-        if self._dynamic_backtest_pools is None:
+        current_path = self._database_path()
+        if (
+            self._dynamic_backtest_pools is None
+            or self._dynamic_backtest_pools_path != current_path
+        ):
             from application.services.dynamic_backtest_pools import (
                 DynamicBacktestPoolService,
             )
@@ -38,6 +43,7 @@ class V1StoreServiceRegistry:
                 logger=self._logger,
                 unit_of_work_factory=self._unit_of_work_factory,
             )
+            self._dynamic_backtest_pools_path = current_path
         return self._dynamic_backtest_pools
 
     def universe_sync(self, *, universe_repository: Any, mapping_repository: Any):
