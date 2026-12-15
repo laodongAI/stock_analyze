@@ -18,7 +18,6 @@ class FusionPortfolioBacktestService:
         run_portfolio: Callable, run_ablation: Callable, logger: Any,
     ):
         self.catalog = catalog
-        self.parse_codes = parse_codes
         self.fetch_bond_bars, self.fetch_stock_bars = fetch_bond_bars, fetch_stock_bars
         self.fetch_index_bars, self.bond_stock_mapping = fetch_index_bars, bond_stock_mapping
         self.build_signals, self.run_portfolio = build_signals, run_portfolio
@@ -33,13 +32,20 @@ class FusionPortfolioBacktestService:
         return strategy_id, definition
 
     def _codes(self, body: Mapping[str, Any], message: str) -> list[str]:
-        codes, error = self.parse_codes(body.get("codes", []), max_n=10)
-        if error:
-            raise FusionPortfolioBacktestError(error)
+        raw = body.get("codes", [])
+        if isinstance(raw, str):
+            raw = raw.replace("，", ",").split(",")
+        if not isinstance(raw, (list, tuple)):
+            raise FusionPortfolioBacktestError("codes必须是代码数组或逗号分隔字符串")
+        codes = list(dict.fromkeys(str(value).strip() for value in raw if str(value).strip()))
+        if len(codes) > 10:
+            raise FusionPortfolioBacktestError("最多选择10只可转债")
+        invalid = [code for code in codes if len(code) != 6 or not code.isdigit()]
+        if invalid:
+            raise FusionPortfolioBacktestError("代码必须是6位数字：" + "、".join(invalid))
         if len(codes) < 2:
             raise FusionPortfolioBacktestError(message)
         return codes
-
     def _load_data(self, codes: list[str]) -> tuple[dict, dict, list]:
         frames, stock_frames, skipped = {}, {}, []
         for code in codes:
