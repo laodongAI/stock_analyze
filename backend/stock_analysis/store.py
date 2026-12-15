@@ -502,12 +502,18 @@ def tick_status() -> dict:
 
 
 _dynamic_backtest_pool_service: DynamicBacktestPoolService | None = None
+_dynamic_backtest_pool_service_path: str | None = None
 
 
 def _get_dynamic_backtest_pool_service() -> DynamicBacktestPoolService:
-    global _dynamic_backtest_pool_service
-    if _dynamic_backtest_pool_service is None:
+    global _dynamic_backtest_pool_service, _dynamic_backtest_pool_service_path
+    current_path = os.path.abspath(DB_PATH)
+    if (
+        _dynamic_backtest_pool_service is None
+        or _dynamic_backtest_pool_service_path != current_path
+    ):
         _dynamic_backtest_pool_service = _service_registry.dynamic_backtest_pools()
+        _dynamic_backtest_pool_service_path = current_path
     return _dynamic_backtest_pool_service
 
 
