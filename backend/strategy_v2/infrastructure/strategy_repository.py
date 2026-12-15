@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from backend.strategy_v2.application.errors import StrategyRepositoryError, StrategyNotFoundError, StrategyConflictError
+from backend.strategy_v2.application.serialization import canonical_json, content_hash
 
 from infrastructure.persistence.sqlite import (
     SQLiteDatabaseTarget,
@@ -16,11 +17,6 @@ from typing import Any, Mapping
 
 
 
-def canonical_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-def content_hash(value: Any) -> str:
-    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 class SQLiteStrategyRepository:
     """Append-only strategy version store isolated from the V1 trading database."""
