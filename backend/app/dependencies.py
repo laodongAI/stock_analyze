@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from application.services.v1_store_service_registry import V1StoreServiceRegistry
 from infrastructure.persistence.v1_repository_factory import V1RepositoryFactory
+from infrastructure.persistence.sqlite import SQLiteUnitOfWork
 
 
 def create_v1_store_services(
@@ -16,7 +17,6 @@ def create_v1_store_services(
     is_calendar_loaded: Callable,
     last_trading_day: Callable,
     row_to_dict: Callable,
-    unit_of_work_factory: Callable[[], Any],
 ) -> V1StoreServiceRegistry:
     """Compose concrete V1 repositories and their application service registry.
 
@@ -36,9 +36,38 @@ def create_v1_store_services(
         repository_factory=repositories,
         database_path=database_path,
         logger=logger,
-        unit_of_work_factory=unit_of_work_factory,
+        unit_of_work_factory=lambda: SQLiteUnitOfWork(
+            database_path(), timeout=30, busy_timeout_ms=30000,
+            foreign_keys=False,
+        ),
     )
     return services
+
+
+
+def create_trading_calendar_provider():
+    """Create the Infrastructure AkShare trading-calendar adapter."""
+    from infrastructure.market_data.providers.akshare_calendar import AkShareTradingCalendarProvider
+
+    return AkShareTradingCalendarProvider()
+
+
+def create_industry_mapping_repository(cache_dir: str):
+    """Create the Infrastructure JSON industry-mapping repository."""
+    from infrastructure.market_data.cache.json_industry_mapping import JsonIndustryMappingRepository
+
+    return JsonIndustryMappingRepository(cache_dir)
+
+
+def create_trading_calendar_loader(*, provider: Any, build_holiday_dates: Callable, logger: Any):
+    """Compose the Application trading-calendar loader."""
+    from application.services.trading_calendar_loader import TradingCalendarLoader
+
+    return TradingCalendarLoader(
+        provider=provider,
+        build_holiday_dates=build_holiday_dates,
+        logger=logger,
+    )
 
 
 def create_market_data_services(
@@ -206,4 +235,8 @@ def create_market_data_services(
     )
 
 
-__all__ = ["create_v1_store_services", "create_market_data_services"]
+__all__ = [
+    "create_v1_store_services", "create_market_data_services",
+    "create_trading_calendar_provider", "create_industry_mapping_repository",
+    "create_trading_calendar_loader",
+]
