@@ -18,6 +18,7 @@ from app.dependencies import (
     get_oversold_rebound_backtest_service, get_daytrade_backtest_service,
     get_single_bond_backtest_service, get_portfolio_backtest_service,
     get_fusion_portfolio_backtest_service, get_fusion_strategy_definition_service,
+    get_fusion_paper_execution_service,
 )
 from stock_analysis import behavior, macro, selfopt
 from stock_analysis import strategy_fusion
@@ -767,30 +768,7 @@ def behavior_rules():
 def strategy_fusion_live_evaluate(body: dict = Body(...)):
     """实时策略候选评估：只给模拟交易准入建议，不连接券商。"""
     try:
-        snapshot = body.get("snapshot", {})
-        account = body.get("account", {})
-        policy = body.get("policy", {})
-        strategy_id = str(snapshot.get("strategy_id", ""))
-        version = int(snapshot.get("strategy_version", 0))
-        regime = str(snapshot.get("market_regime", "unknown"))
-        approval = fusion_live.select_approved_variant(strategy_id, version, regime)
-        if approval and str(snapshot.get("variant_key", "")) != approval["variant_key"]:
-            approval = None
-        result = fusion_live.evaluate_live_candidate(snapshot, account, policy, approval)
-        if approval:
-            result["selected_variant"] = approval
-        event = {
-            "event_type": "signal" if result["allowed"] else "risk_reject",
-            "code": result["code"], "strategy_id": strategy_id,
-            "strategy_version": version, "occurred_at": result["as_of"],
-            "market_regime": regime, "signal_score": result["signal_score"],
-            "price": snapshot.get("price"), "quantity": result["quantity"],
-            "amount": result["estimated_amount"],
-            "reason": ";".join(result["reasons"]),
-            "decision": result,
-        }
-        result["event"] = fusion_live.record_paper_event(event)
-        return result
+        return get_fusion_paper_execution_service().evaluate_candidate(body)
     except (TypeError, ValueError) as exc:
         return err(f"实时策略评估参数不合法：{exc}")
     except Exception:
@@ -806,14 +784,7 @@ def strategy_fusion_live_approval(body: dict = Body(...)):
     force=true 可显式越权（evidence 留痕）。
     """
     try:
-        result = fusion_live.approve_live_variant(
-            str(body.get("strategy_id", "")), int(body.get("version", 0)),
-            str(body.get("regime", "")), str(body.get("variant_key", "")),
-            str(body.get("risk_profile", "")), body.get("evidence", {}),
-            bool(body.get("approved", False)),
-            force=bool(body.get("force", False)),
-        )
-        return result
+        return get_fusion_paper_execution_service().approve_variant(body)
     except (TypeError, ValueError) as exc:
         return err(f"策略批准参数不合法：{exc}")
 
@@ -822,7 +793,7 @@ def strategy_fusion_live_approval(body: dict = Body(...)):
 def strategy_fusion_paper_event(body: dict = Body(...)):
     """记录模拟成交/退出事件，事件只追加不覆盖。"""
     try:
-        return fusion_live.record_paper_event(body)
+        return get_fusion_paper_execution_service().record_event(body)
     except (TypeError, ValueError) as exc:
         return err(f"模拟交易事件参数不合法：{exc}")
 
@@ -886,13 +857,7 @@ def strategy_fusion_live_selection(strategy_id: str, version: int, regime: str):
     try:
         if regime not in ("bull", "sideways", "bear", "high_risk"):
             return err("市场状态不合法")
-        selected = fusion_live.select_approved_variant(strategy_id, version, regime)
-        if not selected:
-            return {"approved": False, "strategy_id": strategy_id,
-                    "version": version, "regime": regime,
-                    "reason": "该策略版本在当前市场状态下没有已批准组合"}
-        return {"approved": True, "strategy_id": strategy_id,
-                "version": version, "regime": regime, "selection": selected}
+        return get_fusion_paper_execution_service().select_variant(strategy_id, version, regime)
     except Exception:
         log.exception("动态规律组合匹配失败")
         return err("动态规律组合匹配失败", 500)
@@ -902,14 +867,7 @@ def strategy_fusion_live_selection(strategy_id: str, version: int, regime: str):
 def strategy_fusion_paper_position_open(body: dict = Body(...)):
     """创建模拟持仓；只记录模拟成交，不触发真实交易。"""
     try:
-        result = fusion_live.open_paper_position(
-            str(body.get("strategy_id", "")), int(body.get("version", 0)),
-            str(body.get("code", "")), str(body.get("market_regime", "")),
-            str(body.get("variant_key", "")), str(body.get("occurred_at", "")),
-            float(body.get("price", 0)), int(body.get("quantity", 0)),
-            float(body.get("fee", 0)),
-        )
-        return result
+        return get_fusion_paper_execution_service().open_position(body)
     except (TypeError, ValueError) as exc:
         return err(f"模拟开仓失败：{exc}")
     except Exception:
@@ -921,12 +879,7 @@ def strategy_fusion_paper_position_open(body: dict = Body(...)):
 def strategy_fusion_paper_position_exit_order(body: dict = Body(...)):
     """创建模拟持仓卖出委托；由后续已完成分钟Bar撮合。"""
     try:
-        return fusion_live.enqueue_paper_exit_order(
-            str(body.get("position_id", "")), str(body.get("signal_at", "")),
-            str(body.get("expires_at", "")),
-            int(body["quantity"]) if body.get("quantity") is not None else None,
-            str(body.get("reason", "手动退出")),
-        )
+        return get_fusion_paper_execution_service().enqueue_exit_order(body)
     except (TypeError, ValueError) as exc:
         return err(f"创建模拟卖出委托失败：{exc}")
     except Exception:
@@ -938,11 +891,7 @@ def strategy_fusion_paper_position_exit_order(body: dict = Body(...)):
 def strategy_fusion_paper_position_close(body: dict = Body(...)):
     """平掉指定模拟持仓并计算费用后盈亏。"""
     try:
-        return fusion_live.close_paper_position(
-            str(body.get("position_id", "")), str(body.get("occurred_at", "")),
-            float(body.get("price", 0)), float(body.get("fee", 0)),
-            str(body.get("reason", "策略退出")),
-        )
+        return get_fusion_paper_execution_service().close_position(body)
     except (TypeError, ValueError) as exc:
         return err(f"模拟平仓失败：{exc}")
     except Exception:
@@ -1033,7 +982,7 @@ def strategy_fusion_paper_order_events(order_id: str):
 @bp.post("/api/strategy/fusion/paper/orders/{order_id}/cancel")
 def strategy_fusion_paper_order_cancel(order_id: str, body: dict = Body(default={})):
     try:
-        return fusion_live.cancel_paper_order(
+        return get_fusion_paper_execution_service().cancel_order(
             order_id, str(body.get("reason") or "用户取消模拟委托")
         )
     except ValueError as exc:
@@ -1056,12 +1005,7 @@ def strategy_fusion_paper_positions(strategy_id: str | None = Query(default=None
 def strategy_fusion_paper_order(body: dict = Body(...)):
     """创建已获批准策略的待撮合模拟委托，等待信号之后的行情bar。"""
     try:
-        return fusion_live.enqueue_paper_order(
-            str(body.get("strategy_id", "")), int(body.get("version", 0)),
-            str(body.get("code", "")), str(body.get("market_regime", "")),
-            str(body.get("variant_key", "")), str(body.get("signal_at", "")),
-            str(body.get("expires_at", "")), int(body.get("quantity", 0)),
-        )
+        return get_fusion_paper_execution_service().enqueue_order(body)
     except (TypeError, ValueError) as exc:
         return err(f"创建模拟委托失败：{exc}")
     except Exception:
@@ -1073,15 +1017,7 @@ def strategy_fusion_paper_order(body: dict = Body(...)):
 def strategy_fusion_paper_order_fill(body: dict = Body(...)):
     """登记行情适配器确认的模拟部分/全部成交；成交bar必须晚于信号bar。"""
     try:
-        return fusion_live.apply_paper_fill(
-            str(body.get("order_id", "")), str(body.get("bar_at", "")),
-            float(body.get("price", 0)), int(body.get("quantity", 0)),
-            float(body.get("fee", 0)), float(body.get("slippage", 0)),
-            volume_metadata=body.get("volume_metadata"),
-            bar_volume=body.get("bar_volume"),
-            max_participation=float(body.get("max_participation", 0.05)),
-            bar_period=str(body.get("bar_period", "1")),
-        )
+        return get_fusion_paper_execution_service().apply_fill(body)
     except (TypeError, ValueError) as exc:
         return err(f"模拟委托成交失败：{exc}")
     except Exception:
