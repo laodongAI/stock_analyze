@@ -206,9 +206,9 @@ class ManualPaperMatchingService:
                         "stop_price": float(stop["stop_price"]),
                         "triggered_at": bar_at.isoformat(),
                     })
-                    stop["status"] = "triggered"
                 elif trigger_result.get("reason") in ("inactive", "already_checked", "position_empty"):
                     continue
+                stop["status"] = "triggered"
 
                 cap, volume_error = self._volume_cap(
                     bar, period, participation, self.volume_validator
