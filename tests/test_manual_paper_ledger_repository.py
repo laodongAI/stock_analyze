@@ -473,3 +473,43 @@ def test_locked_order_snapshot_contains_protective_stop_for_partial_buy_guard(mo
     assert conn.execute(
         "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?", (order["order_id"],)
     ).fetchone()[0] == 1
+
+
+
+def test_manual_repository_rolls_back_inconsistent_application_position_plan(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "invalid-position-plan", stop_price=95,
+    )
+    before = tuple(conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone())
+
+    def inconsistent(current, position):
+        plan = _buy_fill_plan(current, position, 50)
+        plan["position_quantity"] += 10
+        return plan
+
+    with pytest.raises(ValueError, match="position quantity does not reconcile"):
+        repo.apply_manual_order_fill(
+            order_id=order["order_id"], bar_at=now.isoformat(),
+            fill_calculator=inconsistent,
+        )
+
+    after = tuple(conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone())
+    assert after == before
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?", (order["order_id"],)
+    ).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()[0] == 0
