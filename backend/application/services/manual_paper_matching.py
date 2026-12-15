@@ -267,13 +267,37 @@ class ManualPaperMatchingService:
                         stop["stop_id"], bar_at.isoformat()
                     )
                     continue
+                def calculate_stop_fill(current_stop: dict, position: dict) -> dict:
+                    quantity = min(
+                        max(0, int(current_stop["requested_quantity"]) - int(current_stop["filled_quantity"])),
+                        cap, int(position["quantity"]),
+                    ) // 10 * 10
+                    if quantity < 10:
+                        return {"filled": False, "reason": "below_lot"}
+                    price = max(
+                        0.001,
+                        min(float(bar["open"]), float(current_stop["stop_price"]))
+                        * (1 - float(self.cost.slippage)),
+                    )
+                    gross = price * quantity
+                    fee = max(
+                        gross * float(self.cost.commission), float(self.cost.min_commission)
+                    ) + gross * float(self.cost.stamp_tax_sell)
+                    allocated = float(position["entry_fee"]) * quantity / int(position["quantity"])
+                    pnl = (
+                        gross - fee - float(position["average_cost"]) * quantity - allocated
+                    )
+                    return {
+                        "filled": True, "quantity": quantity, "price": price,
+                        "fee": fee, "slippage": float(self.cost.slippage),
+                        "position_quantity": int(position["quantity"]) - quantity,
+                        "entry_fee": float(position["entry_fee"]) - allocated,
+                        "realized_pnl": pnl, "cash_proceeds": gross - fee,
+                    }
+
                 result = self.repository.apply_manual_stop_fill(
                     stop_id=stop["stop_id"], bar_at=bar_at.isoformat(),
-                    open_price=float(bar["open"]), stop_price=float(stop["stop_price"]),
-                    quantity_cap=cap, slippage=float(self.cost.slippage),
-                    commission=float(self.cost.commission),
-                    min_commission=float(self.cost.min_commission),
-                    stamp_tax_sell=float(self.cost.stamp_tax_sell),
+                    fill_calculator=calculate_stop_fill,
                 )
                 if result.get("filled"):
                     stop_fills.append(result)
