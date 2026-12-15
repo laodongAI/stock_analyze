@@ -44,6 +44,10 @@ $summaryPath = Join-Path $outputDir "summary.json"
 $results | ConvertTo-Json -Depth 5 | Set-Content $summaryPath -Encoding UTF8
 Write-Host "Verification logs: $outputDir"
 $failed = @($results.GetEnumerator() | Where-Object { $_.Value -ne 0 })
-if ($failed.Count -gt 0) { Write-Host "Verification failed: $($failed.Name -join ', ')" -ForegroundColor Red; exit 1 }
+if ($failed.Count -gt 0) {
+    $failedNames = @($failed | ForEach-Object { $_.Key })
+    Write-Host "Verification failed: $($failedNames -join ', ')" -ForegroundColor Red
+    exit 1
+}
 Write-Host "All requested verification commands completed successfully." -ForegroundColor Green
 exit 0
