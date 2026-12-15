@@ -102,3 +102,26 @@ def test_market_data_sync_service_does_not_fetch_when_closed_snapshot_is_complet
     assert calls == []
     assert result.iloc[-1]["datetime"] == pd.Timestamp("2026-12-14 15:00")
     assert isinstance(repository, MinuteBarRepository)
+
+
+def test_market_data_sync_service_persists_provider_metadata_from_fetched_frame():
+    repository = FakeMinuteRepository(trading=True)
+    service = _service(repository, "2026-12-14 10:00:00")
+    metadata = {
+        "source": "sina",
+        "unit": "手",
+        "mode": "per_bar",
+        "period": "5",
+    }
+    frame = pd.DataFrame({
+        "datetime": pd.to_datetime(["2026-12-14 09:55"]),
+        "open": [10.0], "high": [11.0], "low": [9.0],
+        "close": [10.5], "volume": [100.0],
+    })
+    frame.attrs["volume_metadata"] = metadata
+
+    service.accumulate_minute(
+        "stock", "600000", "5", lambda beg, end: frame,
+    )
+
+    assert repository.merged[0][3] == metadata

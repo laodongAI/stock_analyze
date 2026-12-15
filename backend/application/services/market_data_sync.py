@@ -108,7 +108,13 @@ class MarketDataSyncService:
                     )).strftime("%Y%m%d")
             end = current.strftime("%Y%m%d")
             try:
-                frame = self.normalizer(fetch_window(beg, end), "datetime")
+                fetched = fetch_window(beg, end)
+                resolved_volume_metadata = volume_metadata
+                if resolved_volume_metadata is None:
+                    resolved_volume_metadata = getattr(fetched, "attrs", {}).get(
+                        "volume_metadata"
+                    )
+                frame = self.normalizer(fetched, "datetime")
             except Exception as exc:
                 if not local.empty:
                     if self.source_unavailable_types and isinstance(
@@ -151,7 +157,7 @@ class MarketDataSyncService:
             frame = frame.copy()
             frame["date"] = frame["datetime"].dt.normalize()
             repository.merge_minute(
-                asset, code, period, frame, volume_metadata=volume_metadata
+                asset, code, period, frame, volume_metadata=resolved_volume_metadata
             )
             return load_local()
 

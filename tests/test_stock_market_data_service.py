@@ -38,7 +38,9 @@ def test_stock_market_data_service_preserves_provider_fallback_order(
 
     def accumulate(asset, code, period, fetch_window, page_limit=None):
         captured.update(asset=asset, code=code, period=period, page_limit=page_limit)
-        return fetch_window("20261214", "20261214")
+        frame = fetch_window("20261214", "20261214")
+        captured["volume_metadata"] = frame.attrs.get("volume_metadata")
+        return frame
 
     service = StockMarketDataService(providers, accumulate)
     result = service.fetch_minute("600000", "5", page_limit=300)
@@ -46,6 +48,12 @@ def test_stock_market_data_service_preserves_provider_fallback_order(
     assert not result.empty
     assert captured == {
         "asset": "stock", "code": "600000", "period": "5", "page_limit": 300,
+        "volume_metadata": {
+            "source": expected_provider,
+            "unit": "手",
+            "mode": "per_bar",
+            "period": "5",
+        },
     }
     assert len(providers[expected_provider].calls) == 1
     if expected_provider == "sina":
