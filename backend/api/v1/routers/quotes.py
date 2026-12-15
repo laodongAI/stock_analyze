@@ -22,7 +22,7 @@ from app.dependencies import (
     get_v1_bond_universe_query_service, get_quote_response_cache_service,
     get_bond_profile_query_service, get_backtest_universe_query_service,
     get_selection_snapshot_history_service, get_v1_store_status,
-    get_quad_quote_service,
+    get_quad_quote_service, get_sub_chart_query_service,
 )
 from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
@@ -497,28 +497,11 @@ def quad(code: str = "", period: str = "15"):
 
 @bp.get("/api/sub_chart")
 def sub_chart(kind: str = "stock", code: str = "", period: str = "15"):
-    """小图独立周期数据（用户 2026-11-17）：正股/上证/创业板单独拉 K 线，
-    默认与主图周期同步，用户可独立切换。"""
-    if period not in QUAD_PERIODS:
-        return err(f"不支持的周期 {period}")
-    max_bars = QUAD_MAX_BARS.get(period, 800)
-    if kind == "stock":
-        if not code:
-            return err("正股需要 code")
-        from stock_analysis.data import fetch_stock_kline_initial_page
-        df, has_more = fetch_stock_kline_initial_page(code, period, max_bars)
-    elif kind == "sh":
-        from stock_analysis.bonds import fetch_index_kline_initial_page
-        df, has_more = fetch_index_kline_initial_page("000001", period, max_bars)
-    elif kind == "cyb":
-        from stock_analysis.bonds import fetch_index_kline_initial_page
-        df, has_more = fetch_index_kline_initial_page("399006", period, max_bars)
-    else:
-        return err(f"不支持的 kind {kind}")
-    chart = chart_payload(df, max_bars=max_bars)
-    timestamps = chart.get("timestamps") or []
-    return {**chart, "has_more": has_more,
-            "next_before": timestamps[0] if timestamps else None}
+    """小图独立周期数据（正股/上证/创业板）。"""
+    try:
+        return get_sub_chart_query_service().query(kind, code, period)
+    except ValueError as exc:
+        return err(str(exc))
 
 
 @bp.get("/api/bond_sr")
