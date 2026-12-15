@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-15
 > Branch: `main`
-> Inspected commit: `24f9ffab096552e0f0c86d780627984cc01840ea`
+> Inspected commit: `48044bfd049481d8817c2050ce192c4ff8335cde`
 > Status: P1 API/application relocation and P2 extraction are in progress. Root duplicate source trees have been retired to import shims; P2-1 runtime verification and P2-2 shared asset-history pagination are still open. Full pytest, frontend build, Windows startup and database-copy baselines remain unverified.
 
 ## 1. Executive findings
@@ -64,7 +64,7 @@ Remaining P2 inventory: capture real `sqlite_master`, PRAGMA metadata, schema fi
 - The current tree contains 173 Python test files under `tests/` (including the `strategy_v2` suite).
 - CI defines Ubuntu backend tests and frontend typecheck/build; Windows compatibility has a separate workflow now configured to run on every push to `main`, as well as manual and scheduled triggers.
 
-The latest inspected runs (`49462876082` CI and `49462875912` Windows compatibility, commit `24f9ffab096552e0f0c86d780627984cc01840ea`) did not execute any workflow steps. Ubuntu backend, Ubuntu frontend and Windows backend jobs all reported `runner_id=0`, empty `steps`, blank runner names and immediate failure. A Windows job retry on an earlier checkpoint also failed before a step ran. GitHub's public status page currently reports Actions operational, so a global outage is not confirmed; repository/account Actions permission, billing quota or runner provisioning configuration still needs owner-side inspection. This is a runner-allocation/startup failure, not evidence that tests passed or failed. The Windows compatibility workflow now triggers on pushes to `main`.
+The latest inspected runs (`49463004958` CI and `49463005047` Windows compatibility, commit `48044bfd049481d8817c2050ce192c4ff8335cde`) did not execute any workflow steps. Ubuntu backend, Ubuntu frontend and Windows backend jobs all reported `runner_id=0`, empty `steps`, blank runner names and immediate failure. A Windows job retry on an earlier checkpoint also failed before a step ran. GitHub's public status page currently reports Actions operational, so a global outage is not confirmed; repository/account Actions permission, billing quota or runner provisioning configuration still needs owner-side inspection. This is a runner-allocation/startup failure, not evidence that tests passed or failed. The Windows compatibility workflow now triggers on pushes to `main`.
 
 No full pytest, frontend build, Windows startup, API smoke, DB migration or representative business-flow test has been executed by this inventory operation. Treat all of them as pending until there is a real runner/local execution log.
 
@@ -437,3 +437,12 @@ This script is not a replacement for GitHub Actions. No local Windows execution 
 - The shared `MarketKlineHistoryService` from P2-2 now handles cursor reads for stock/bond/index; the bond service handles only the initial/incremental sync use case. Provider-specific behavior remains injected.
 
 **Migration boundary:** the full legacy `fetch_bond_daily` path, bond profile/lifecycle/event sync, sector/industry enrichment, and all V1 strategy/selection/combination/execution/review semantics are not yet fully extracted or parity-accepted. The new tests have not executed because the CI jobs still fail before runner assignment.
+
+
+## 17. P4 V1 strategy inventory pagination (in progress)
+
+- The read-only V1 migration audit's `fusion_strategy_version` scan previously used `LIMIT/OFFSET` while its docstring claimed keyset pagination.
+- Replaced offset paging with a composite key cursor `(strategy_id, version)`, preserving deterministic ordering and scanning beyond the former 2,000-row concern without repeatedly skipping earlier rows.
+- Added a 1,301-record regression fixture spanning 13 strategy IDs, page size 127, duplicate-key protection and an invalid-JSON record check.
+
+**Migration acceptance remains blocked:** this improves source inventory completeness/performance only. It does not establish semantic parity. Fusion versions, paper presets, six strategy-set families, Strategy Lab trade/event definitions, archived history, combination bindings, execution and review still require complete manifest reconciliation and same-data V1/V2 comparison. All new tests remain unexecuted while Actions cannot allocate runners.
