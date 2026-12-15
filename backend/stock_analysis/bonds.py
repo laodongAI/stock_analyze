@@ -1,6 +1,8 @@
-"""可转债 + 正股 + 双指数数据层（akshare：新浪转债行情 / 东财指数与正股）。
-历史数据经 store 本地沉淀：清单/映射/日线每日只抓一次，分钟线逐日累积。
+"""可转债 + 正股 + 双指数兼容入口。
+
+历史数据与行情服务由 Application 服务和 Infrastructure 适配器负责。
 """
+from __future__ import annotations
 import os
 import time
 from collections import deque
@@ -16,7 +18,6 @@ from .data import (CACHE_DIR, EM_LIST_HOSTS, UT_LIST, UT_TRENDS, _EM_HEADERS,
                    retry_call)
 from .log import get_logger
 from .performance import timed
-from infrastructure.market_data.providers.registry import get_market_data_provider
 from domains.bonds.sector_matching import (
     SECTOR_ALIASES as _SECTOR_ALIAS,
     longest_common_substring_length as _domain_lcs_len,
@@ -36,11 +37,20 @@ from application.services.stock_kline_history import MarketKlineHistoryService
 from application.services.sector_market_data import SectorMarketDataService
 from infrastructure.market_data.http_client import http_get_json
 from infrastructure.market_data.source_guard import CRITICAL, EASTMONEY, SourceUnavailableError
-from app.dependencies import (\n    create_bond_profile_sync_service, create_stock_industry_sync_service,\n    create_board_map_provider,\n)
+from app.dependencies import (
+    create_bond_profile_sync_service,
+    create_stock_industry_sync_service,
+    create_board_map_provider,
+    create_bond_stock_mapping_service,
+    create_index_realtime_quote_service,
+    create_bond_market_data_providers,
+    create_bond_domain_service,
+    create_v1_daily_bar_repository_adapter,
+    create_v1_stock_bar_repository_adapter,
+)
 from .store import is_trading_time, ttl as _ttl
 
-_sina = get_market_data_provider("sina")
-_tencent = get_market_data_provider("tencent")
+_sina, _tencent = create_bond_market_data_providers()
 
 log = get_logger("bonds")
 
@@ -459,7 +469,8 @@ _sector_market_data_service: SectorMarketDataService | None = None
 def _get_sector_market_data_service() -> SectorMarketDataService:
     global _sector_market_data_service
     if _sector_market_data_service is None:
-        _sector_market_data_service = SectorMarketDataService(
+        _sector_market_data_service = create_bond_domain_service(
+            "sector_market_data",
             match_sector=lambda industry: match_sector(industry),
             board_map=lambda: _board_map(),
             load_daily=lambda asset, code: store.load_daily(asset, code),
@@ -544,7 +555,8 @@ def _get_bond_minute_history_service() -> BondMinuteHistoryService:
                 tries=1, source=EASTMONEY,
             )
 
-        _bond_minute_history_service = BondMinuteHistoryService(
+        _bond_minute_history_service = create_bond_domain_service(
+            "bond_minute_history",
             # Resolve the legacy seam at call time: tests and downstream adapters
             # still monkeypatch this compatibility function during migration.
             accumulate_minute=lambda *args, **kwargs: accumulate_minute(*args, **kwargs),
@@ -673,17 +685,15 @@ _bond_daily_history_service: BondDailyHistoryService | None = None
 def _get_bond_daily_history_service() -> BondDailyHistoryService:
     global _bond_daily_history_service
     if _bond_daily_history_service is None:
-        from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import (
-            V1DailyBarRepositoryAdapter,
-        )
-        repository = V1DailyBarRepositoryAdapter(
+        repository = create_v1_daily_bar_repository_adapter(
             market_bars=store._get_market_bar_repository(),
             universe=store._get_universe_repository(),
             last_trading_day=store.last_trading_day,
             load_daily_page=lambda *args, **kwargs: store.load_daily_page(*args, **kwargs),
             merge_daily=lambda *args, **kwargs: store.merge_daily(*args, **kwargs),
         )
-        _bond_daily_history_service = BondDailyHistoryService(
+        _bond_daily_history_service = create_bond_domain_service(
+            "bond_daily_history",
             repository=repository,
             fetch_eastmoney=lambda code, beg, end: em_kline(
                 _bond_secid(code), "101", fq="0", beg=beg, end=end,
@@ -785,11 +795,9 @@ def _get_market_history_service(asset: str) -> MarketKlineHistoryService:
     """共享三类资产的本地分页契约，保留转债原生周期Bar兼容策略。"""
     service = _market_history_services.get(asset)
     if service is None:
-        from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import (
-            V1StockBarRepositoryAdapter,
-        )
-        service = MarketKlineHistoryService(
-            repository=V1StockBarRepositoryAdapter(
+        service = create_bond_domain_service(
+            "market_kline_history",
+            repository=create_v1_stock_bar_repository_adapter(
                 market_bars=store._get_market_bar_repository(),
                 # Resolve the legacy facade at call time so existing Store
                 # monkeypatch seams and test doubles remain observable.
@@ -893,17 +901,15 @@ _index_daily_history_service: IndexDailyHistoryService | None = None
 def _get_index_daily_history_service() -> IndexDailyHistoryService:
     global _index_daily_history_service
     if _index_daily_history_service is None:
-        from infrastructure.persistence.repositories.v1_daily_bar_port_adapter import (
-            V1DailyBarRepositoryAdapter,
-        )
-        repository = V1DailyBarRepositoryAdapter(
+        repository = create_v1_daily_bar_repository_adapter(
             market_bars=store._get_market_bar_repository(),
             universe=store._get_universe_repository(),
             last_trading_day=store.last_trading_day,
             load_daily_page=lambda *args, **kwargs: store.load_daily_page(*args, **kwargs),
             merge_daily=lambda *args, **kwargs: store.merge_daily(*args, **kwargs),
         )
-        _index_daily_history_service = IndexDailyHistoryService(
+        _index_daily_history_service = create_bond_domain_service(
+            "index_daily_history",
             repository=repository,
             fetch_eastmoney=lambda code, beg, end: em_kline(
                 _index_secid(code), "101", fq="1", beg=beg, end=end,
