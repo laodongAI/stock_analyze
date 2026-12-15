@@ -32,9 +32,7 @@ from stock_analysis.bond_risk import analyze_bond_risk
 # （quad/quad_tail/bond_detail 三处），模块级不重复引入，避免 F401/F811
 from stock_analysis.bonds import (bond_stock_mapping, diagnose_eastmoney_list_sources, diagnose_eastmoney_ulist_fields, fetch_bond_spot,
                                   fetch_comparison, fetch_index_kline,
-                                  fetch_indices_spot, fetch_sector_daily,
-                                  fetch_stock_industry, match_sector,
-                                  velocity_pct)
+                                  fetch_indices_spot, velocity_pct)
 from stock_analysis.data import fetch_stock_kline
 from stock_analysis.indicators import kdj, macd
 from stock_analysis.log import get_logger
