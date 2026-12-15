@@ -201,6 +201,8 @@ def _native_runtime_fixture(snapshot_id="native-snapshot-1", *, ready=False):
     for kind in ("selection", "buy", "sell", "risk"):
         contract = build_contract(preset, kind)
         if ready:
+            for mapping in contract.get("rule_mappings", []):
+                mapping["status"] = "exact"
             contract["parity"] = {
                 "exact": len(contract.get("rule_mappings", [])),
                 "different": 0, "unsupported": 0, "status": "proven",
