@@ -397,3 +397,21 @@ entry, guard callbacks and successful payload validation. Existing provider
 K-line tests exercise the canonical OHLCV normalizer; legacy ingestion tests
 cover 429 retry-after, business rc errors and malformed payloads. These tests
 are committed but remain unexecuted while Actions has no allocated Runner.
+
+
+## Provider contract clarification (2026-12-15)
+
+The registry's `MarketDataProvider.kline()` method is a low-level compatibility
+query, not the normalized persistence boundary. Its `volume` may retain the
+provider-native unit: Sina's raw `kline()` intentionally returns unconverted
+volume, while `minute_window()` and `daily()` convert it to the canonical
+application unit `手`. EastMoney and Tencent also expose low-level `kline()`
+methods, but application synchronization and persistence must use the
+asset-aware `minute_window()` / `daily()` methods.
+
+The Protocol documentation now states this distinction explicitly. A registry
+contract test checks that EastMoney, Sina and Tencent all satisfy the same
+application-facing method contract and that all three remain registered.
+Existing provider-specific tests continue to own the exact volume-conversion,
+bar-order and timestamp semantics. This clarification changes no runtime
+conversion and preserves the legacy raw Sina `kline()` behavior.
