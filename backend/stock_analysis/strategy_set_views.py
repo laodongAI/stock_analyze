@@ -166,23 +166,28 @@ def kline(code: str, day: str, strategy_id: str | None = None, version: int | No
     from .indicators import macd, rsi
     from .strategy_set_data import _in_window, make_code_data
 
+    from app.dependencies import get_strategy_set_replay_query_service
+    replay_queries = get_strategy_set_replay_query_service()
+
     rs_store.ensure_schema()
     target = pd.Timestamp(day).normalize()
     code = str(code).zfill(6)
     day_text = str(target.date())
-    bars = store.load_minute("bond", code, str(rules.BAR_MINUTES))
+    bars = replay_queries.minute_bars("bond", code, str(rules.BAR_MINUTES))
     if bars is None or len(bars) == 0:
         raise ValueError(f"本地没有 {code} 的5分钟数据")
     stamps = pd.to_datetime(bars["datetime"])
     days = sorted(set(stamps[stamps < target + pd.Timedelta(days=1)].dt.strftime("%Y-%m-%d")))[-20:]
     if not days or days[-1] != day_text:
         raise ValueError(f"{day_text} 没有 {code} 的5分钟数据")
-    profile = store.connect().execute(
-        "SELECT name,status,stock_code,listing_date FROM bond_profile WHERE code=?", (code,)).fetchone()
-    name, status, stock_code, listing_date = profile if profile else ("", None, None, None)
-    stock_5m = _in_window(store.load_minute("stock", stock_code, str(rules.BAR_MINUTES)), days) \
+    profile = replay_queries.bond_profile(code) or {}
+    name = profile.get("name") or ""
+    status = profile.get("status")
+    stock_code = profile.get("stock_code")
+    listing_date = profile.get("listing_date")
+    stock_5m = _in_window(replay_queries.minute_bars("stock", stock_code, str(rules.BAR_MINUTES)), days) \
         if stock_code else None
-    index_5m = _in_window(store.load_minute("index", rules.INDEX_CODE, str(rules.BAR_MINUTES)), days)
+    index_5m = _in_window(replay_queries.minute_bars("index", rules.INDEX_CODE, str(rules.BAR_MINUTES)), days)
     data = make_code_data(code, _in_window(bars, days), stock_5m, index_5m, name=name,
                           listing_date=listing_date, status=status, stock_code=stock_code)
     if data is None:
