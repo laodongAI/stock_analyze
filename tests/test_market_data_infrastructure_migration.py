@@ -589,3 +589,36 @@ def test_strategy_set_replay_query_service_uses_repository_and_legacy_period_fal
     assert service.bond_five_minute_bars("110001").equals(frame)
     assert calls == [("bond", "110001", "5"), ("bond", "110001", "5m")]
     assert service.run_fills("run-1") == [{"run_id": "run-1", "limit": 2000}]
+
+
+
+def test_v1_backtest_history_repository_and_application_service_roundtrip():
+    import sqlite3
+
+    from application.services.backtest_history import BacktestHistoryService
+    from infrastructure.persistence.repositories.v1_backtest_history import (
+        SQLiteV1BacktestHistoryRepository,
+    )
+
+    connection = sqlite3.connect(":memory:")
+    repository = SQLiteV1BacktestHistoryRepository(lambda: connection)
+    service = BacktestHistoryService(repository)
+    service.record(
+        "intraday", "110001,110002", "5m",
+        {"total_return": 0.12, "max_drawdown": -0.04, "win_rate": 0.6,
+         "trades": 5, "sharpe": 1.2},
+        strategy="test-strategy", detail={"range": ["2026-12-01", "2026-12-15"]},
+    )
+    rows = service.list_recent(50)
+    assert len(rows) == 1
+    assert rows[0]["kind"] == "intraday" and rows[0]["codes"] == "110001,110002"
+    detail = service.get(rows[0]["id"])
+    assert detail["report"]["range"] == ["2026-12-01", "2026-12-15"]
+    assert detail["total_ret"] == 0.12
+
+    connection.execute(
+        "UPDATE backtest_run SET detail_json='not-json' WHERE id=?", (rows[0]["id"],)
+    )
+    corrupted = service.get(rows[0]["id"])
+    assert corrupted["report"] == {}
+    assert corrupted["report_integrity"] == "invalid_json"
