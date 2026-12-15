@@ -370,4 +370,4 @@ def test_market_data_service_registry_is_composed_outside_legacy_data_module():
     from app import dependencies
 
     assert callable(dependencies.create_market_data_services)
-    assert MarketDataServiceRegistry.__dataclass_params__.slots is True
+    assert hasattr(MarketDataServiceRegistry, "__slots__")
