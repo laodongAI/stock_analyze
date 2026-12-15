@@ -43,7 +43,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     source_status = report.get("source_inventory", {}).get("source_migration_status", {})
     source_gaps = any(
-        item.get("missing_count", 0) or item.get("digest_mismatch_count", 0)
+        item.get("missing_count", 0)
+        or item.get("digest_mismatch_count", 0)
+        or item.get("excluded_count", 0)
         for item in source_status.values()
     )
     target = report.get("v2_target_inventory", {}).get("native_strategy_v2", {})
