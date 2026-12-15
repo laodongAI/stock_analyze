@@ -26,6 +26,7 @@ from domains.bonds.minute_validation import validate_minute_source_frame as _dom
 from domains.bonds.market_features import calculate_price_velocity
 from application.services.bond_profile_sync import BondProfileSyncService
 from application.services.bond_daily_history import BondDailyHistoryService
+from application.services.bond_minute_history import BondMinuteHistoryService
 from application.services.index_daily_history import IndexDailyHistoryService
 from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
@@ -568,75 +569,48 @@ def _validate_minute_source_frame(
     )
 
 
-def fetch_bond_minute(code: str, period: str = "15", page_limit: int | None = None) -> pd.DataFrame:
-    """转债分钟线：东财主源→AKShare兼容端点→新浪异源兜底→本地累计。
+_bond_minute_history_service: BondMinuteHistoryService | None = None
 
-    每个源必须先通过字段、OHLC、成交量和日期窗口校验，空响应/坏数据不能被当作成功。
-    熔断/明确拒绝时不再尝试同源AKShare端点，避免绕过同一数据源的熔断保护。
-    """
-    if str(period) not in {"1", "5", "15", "30", "60"}:
-        raise ValueError(f"不支持的转债分钟周期：{period}")
-    secid = _bond_secid(code)
-    source_used = {"source": "eastmoney_push2his", "unit": "手",
-                   "mode": "per_bar", "period": str(period)}
 
-    def _window(beg: str, end: str) -> pd.DataFrame:
-        errors = []
-        try:
-            raw = em_kline(secid, str(period), fq="0", beg=beg, end=end)
-            checked = _validate_minute_source_frame(raw, "东财push2his", beg, end)
-            source_used["source"] = "eastmoney_push2his"
-            return checked
-        except Exception as exc:
-            errors.append(exc)
-            log.info("转债 %s %s分钟 东财主源失败/数据无效：%s", code, period, exc)
+def _get_bond_minute_history_service() -> BondMinuteHistoryService:
+    global _bond_minute_history_service
+    if _bond_minute_history_service is None:
+        def fetch_akshare(code: str, period: str, beg: str, end: str) -> pd.DataFrame:
+            span = {} if beg == "0" else {
+                "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
+                "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00"),
+            }
+            minute_api = _ak_bond_api("bond_cb_hist_min_em", "bond_zh_hs_cov_min")
+            return retry_call(
+                lambda: minute_api(
+                    symbol=_bond_symbol(code), period=str(period), adjust="", **span,
+                ),
+                tries=1, source=EASTMONEY,
+            )
 
-        # AKShare 端点仍属于东财体系，只在没有触发全局熔断/让位时做一次兼容尝试。
-        if not any(isinstance(exc, SourceUnavailableError) for exc in errors):
-            try:
-                span = {} if beg == "0" else {
-                    "start_date": pd.to_datetime(beg).strftime("%Y-%m-%d 09:30:00"),
-                    "end_date": pd.to_datetime(end).strftime("%Y-%m-%d 15:00:00")}
-                minute_api = _ak_bond_api("bond_cb_hist_min_em", "bond_zh_hs_cov_min")
-                raw = retry_call(lambda: minute_api(
-                    symbol=_bond_symbol(code), period=str(period), adjust="", **span),
-                    tries=1, source=EASTMONEY)
-                checked = _validate_minute_source_frame(raw, "AKShare东财分钟接口", beg, end)
-                source_used["source"] = "akshare_eastmoney_cov_min"
-                return checked
-            except Exception as exc:
-                errors.append(exc)
-                log.info("转债 %s %s分钟 AKShare兼容端点失败/数据无效：%s", code, period, exc)
+        _bond_minute_history_service = BondMinuteHistoryService(
+            accumulate_minute=accumulate_minute,
+            fetch_eastmoney=lambda secid, period, beg, end: em_kline(
+                secid, str(period), fq="0", beg=beg, end=end,
+            ),
+            fetch_akshare=fetch_akshare,
+            fetch_sina=lambda code, period, beg, end: _sina.minute_window(
+                "bond", _bond_symbol(code), int(period), beg, end,
+            ),
+            fetch_tencent=lambda code, period, beg, end: _tencent.minute_window(
+                "bond", _tencent.bond_symbol(code), int(period), beg, end,
+            ),
+            validate_frame=_validate_minute_source_frame,
+            source_unavailable_types=(SourceUnavailableError,),
+            logger=log,
+        )
+    return _bond_minute_history_service
 
-        # 新浪是异源回退；若东财熔断，不能再调用同源镜像，但可以调用新浪。
-        try:
-            raw = _sina.minute_window("bond", _bond_symbol(code), int(period), beg, end)
-            checked = _validate_minute_source_frame(raw, "新浪分钟接口", beg, end)
-            source_used["source"] = "sina_kline"
-            return checked
-        except Exception as exc:
-            errors.append(exc)
-            log.info("转债 %s %s分钟 新浪失败/数据无效：%s", code, period, exc)
 
-        # 腾讯是第三路异源（成交量已是手口径，2026-12-14 实测校准）
-        try:
-            raw = _tencent.minute_window("bond", _tencent.bond_symbol(code),
-                                         int(period), beg, end)
-            checked = _validate_minute_source_frame(raw, "腾讯分钟接口", beg, end)
-            source_used["source"] = "tencent_kline"
-            return checked
-        except Exception as exc:
-            errors.append(exc)
-            raise RuntimeError(
-                f"转债 {code} {period}分钟所有数据源均失败："
-                + "；".join(str(item)[:160] for item in errors)
-            ) from exc
-
-    if page_limit is None:
-        return accumulate_minute("bond", code, period, _window,
-                                 volume_metadata=source_used)
-    return accumulate_minute("bond", code, period, _window,
-                             volume_metadata=source_used, page_limit=page_limit)
+def fetch_bond_minute(code: str, period: str = "15",
+                      page_limit: int | None = None) -> pd.DataFrame:
+    """兼容入口：委托 Application 完成转债分钟线多源校验、降级和本地累计。"""
+    return _get_bond_minute_history_service().fetch_page(code, period, page_limit)
 
 
 def sync_bond_minute_periods(periods=("15", "30"), sleep_sec: float = 0.3) -> dict:
