@@ -1177,80 +1177,29 @@ def strategy_fusion_walk_forward(body: dict = Body(default={})):
 def strategy_optimize(body: dict = Body(default={})):
     """自动优化：网格/随机搜索 + 样本外验证 + 过拟合护栏（结果落库）。"""
     try:
-        key = str(body.get("strategy", "")).strip()
-        if key not in strategy_lab.STRATEGIES:
-            return err(f"未知策略：{key or '（空）'}")
-        spec = strategy_lab.STRATEGIES[key]
-        if not spec.optimizable:
-            return err(f"{spec.name} 只做统计验证，不支持自动优化")
-        codes, e = _parse_codes(body.get("codes", ""), max_n=6)
-        if e:
-            return err(e)
-        cash = float(body.get("cash", 100000))
-        split = float(body.get("split", 0.7))
-        if not 0.5 <= split <= 0.9:
-            return err("训练占比 split 需在 0.5~0.9 之间")
-        max_evals = int(body.get("max_evals", 60))
-        max_evals = max(10, min(max_evals, 120))
-        dfs, skipped = _load_strategy_dfs(spec, codes)
-        if not dfs:
-            return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
-        ctx_map = _strategy_ctx_map(spec, list(dfs), need_stock=(key in ("t0_turn", "daily_vol_breakout")))
-        out = strategy_lab.optimize_spec(key, dfs, cash=cash, split=split,
-                                         ctx_map=ctx_map, max_evals=max_evals)
-        out["skipped"] = skipped
-        if not out.get("error"):
-            try:
-                out["run_id"] = strategy_lab.save_opt_run(out, list(dfs))
-            except Exception as exc:      # 落库失败不影响本次结果返回
-                log.warning("优化结果落库失败：%s", exc)
-        return out
-    except ValueError as exc:
-        return err(f"参数不合法：{exc}")
-    except Exception:
+        return get_strategy_lab_backtest_service().optimize(body)
+    except Exception as exc:
+        from application.services.strategy_lab_backtest import StrategyLabRequestError
+        if isinstance(exc, StrategyLabRequestError):
+            return err(str(exc))
+        if isinstance(exc, (TypeError, ValueError)):
+            return err(f"参数不合法：{exc}")
         log.exception("策略优化失败")
         return err("策略优化失败，详情见服务端日志", 500)
-
 
 @bp.post("/api/strategy/walk-forward")
 def strategy_walk_forward(body: dict = Body(default={})):
     """滚动样本外验证：每个窗口只用历史训练段选参，再评估下一段。"""
     try:
-        key = str(body.get("strategy", "")).strip()
-        if key not in strategy_lab.STRATEGIES:
-            return err(f"未知策略：{key or '（空）'}")
-        spec = strategy_lab.STRATEGIES[key]
-        if not spec.optimizable or spec.kind != "trade":
-            return err(f"{spec.name} 不支持交易类 Walk-forward")
-        codes, e = _parse_codes(body.get("codes", ""), max_n=6)
-        if e:
-            return err(e)
-        cash = float(body.get("cash", 100000))
-        n_splits = int(body.get("n_splits", 4))
-        initial_train_ratio = float(body.get("initial_train_ratio", 0.5))
-        max_evals = max(10, min(int(body.get("max_evals", 20)), 60))
-        if cash < 1000:
-            return err("资金需 >= 1000")
-        if not 2 <= n_splits <= 8:
-            return err("滚动窗口数需在2~8之间")
-        if not 0.4 <= initial_train_ratio <= 0.8:
-            return err("初始训练占比需在0.4~0.8之间")
-        dfs, skipped = _load_strategy_dfs(spec, codes)
-        if not dfs:
-            return err(f"有效数据不足（跳过：{','.join(skipped) or '全部'}）")
-        ctx_map = _strategy_ctx_map(
-            spec, list(dfs), need_stock=(key in ("t0_turn", "daily_vol_breakout")))
-        out = strategy_lab.walk_forward_spec(
-            key, dfs, cash=cash, ctx_map=ctx_map, max_evals=max_evals,
-            n_splits=n_splits, initial_train_ratio=initial_train_ratio)
-        out["skipped"] = skipped
-        return out
-    except ValueError as exc:
-        return err(f"参数不合法：{exc}")
-    except Exception:
+        return get_strategy_lab_backtest_service().walk_forward(body)
+    except Exception as exc:
+        from application.services.strategy_lab_backtest import StrategyLabRequestError
+        if isinstance(exc, StrategyLabRequestError):
+            return err(str(exc))
+        if isinstance(exc, (TypeError, ValueError)):
+            return err(f"参数不合法：{exc}")
         log.exception("Walk-forward 验证失败")
         return err("Walk-forward 验证失败，详情见服务端日志", 500)
-
 
 @bp.get("/api/strategy/history")
 def strategy_history(limit: int = Query(default=20)):
