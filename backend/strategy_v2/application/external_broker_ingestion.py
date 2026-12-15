@@ -7,7 +7,6 @@ from backend.strategy_v2.application.errors import (
     BacktestRunError, AccountError, ExternalBrokerEvidenceError,
 )
 from backend.strategy_v2.application.eastmoney_deal_adapter import EastMoneyDealMappingError
-)
 
 
 class ExternalBrokerIngestionError(ValueError):
