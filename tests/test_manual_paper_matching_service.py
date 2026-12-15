@@ -37,7 +37,6 @@ class FakeLedger:
             if stop["stop_id"] == stop_id:
                 newly = stop["status"] != "triggered"
                 stop["status"] = "triggered"
-                stop["last_checked_at"] = bar_at
                 return {"triggered": newly, "stop_id": stop_id}
         return {"triggered": False, "reason": "inactive"}
 
