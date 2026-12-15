@@ -55,8 +55,8 @@ class LegacyStrategySetReadRepository:
             day=day, code=code, limit=limit,
         )
 
-    def trade_metrics(self, source: str, strategy_id: str, version: int):
-        return self._store.trade_metrics(source, strategy_id, version)
+    def trade_metrics(self, source: str, strategy_id: str, version: int, *, day: str | None = None):
+        return self._store.trade_metrics(source, strategy_id, version, day=day)
 
     def list_versions(self, strategy_id: str | None = None):
         return self._store.list_versions(strategy_id)
