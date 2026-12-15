@@ -19,9 +19,7 @@ from infrastructure.persistence.sqlite import v1_database as _v1_database
 from .log import get_logger
 from .performance import timed
 
-from infrastructure.persistence.repositories.v1_universe import (
-    SQLiteV1UniverseRepository,
-)
+from infrastructure.persistence.v1_repository_factory import V1RepositoryFactory
 from infrastructure.persistence.repositories.v1_bond_profiles import (
     SQLiteV1BondProfileRepository,
 )
@@ -187,13 +185,24 @@ def is_calendar_loaded() -> bool:
     return _calendar_loaded
 
 
+_repository_factory = V1RepositoryFactory(
+    connection_factory=lambda: _conn(),
+    database_path=lambda: DB_PATH,
+    logger=log,
+    is_trading_day=lambda day: is_trading_day(day),
+    is_calendar_loaded=lambda: is_calendar_loaded(),
+    last_trading_day=lambda now=None: last_trading_day(now),
+    row_to_dict=lambda columns, row: row_to_dict(columns, row),
+)
+
+
 _universe_repository: SQLiteV1UniverseRepository | None = None
 
 
 def _get_universe_repository() -> SQLiteV1UniverseRepository:
     global _universe_repository
     if _universe_repository is None:
-        _universe_repository = SQLiteV1UniverseRepository(lambda: _conn())
+        _universe_repository = _repository_factory.universe()
     return _universe_repository
 
 
@@ -232,7 +241,7 @@ _bond_profile_repository: SQLiteV1BondProfileRepository | None = None
 def _get_bond_profile_repository() -> SQLiteV1BondProfileRepository:
     global _bond_profile_repository
     if _bond_profile_repository is None:
-        _bond_profile_repository = SQLiteV1BondProfileRepository(lambda: _conn())
+        _bond_profile_repository = _repository_factory.bond_profiles()
     return _bond_profile_repository
 
 
@@ -282,7 +291,7 @@ _market_bar_repository: SQLiteV1MarketBarRepository | None = None
 def _get_market_bar_repository() -> SQLiteV1MarketBarRepository:
     global _market_bar_repository
     if _market_bar_repository is None:
-        _market_bar_repository = SQLiteV1MarketBarRepository(lambda: connect())
+        _market_bar_repository = _repository_factory.market_bars()
     return _market_bar_repository
 
 
@@ -336,7 +345,7 @@ _snapshot_repository: SQLiteV1SnapshotRepository | None = None
 def _get_snapshot_repository() -> SQLiteV1SnapshotRepository:
     global _snapshot_repository
     if _snapshot_repository is None:
-        _snapshot_repository = SQLiteV1SnapshotRepository(lambda: _conn(), logger=log)
+        _snapshot_repository = _repository_factory.snapshots()
     return _snapshot_repository
 
 
@@ -396,11 +405,7 @@ _store_status_repository_path: str | None = None
 def _get_store_status_repository() -> SQLiteV1StoreStatusRepository:
     global _store_status_repository, _store_status_repository_path
     if _store_status_repository is None or _store_status_repository_path != DB_PATH:
-        _store_status_repository = SQLiteV1StoreStatusRepository(
-            connection_factory=lambda: _conn(),
-            database_path=DB_PATH,
-            tick_retain_days=TICK_RETAIN_DAYS,
-        )
+        _store_status_repository = _repository_factory.store_status(DB_PATH, TICK_RETAIN_DAYS)
         _store_status_repository_path = DB_PATH
     return _store_status_repository
 
@@ -411,7 +416,7 @@ _market_tick_repository: SQLiteV1MarketTickRepository | None = None
 def _get_market_tick_repository() -> SQLiteV1MarketTickRepository:
     global _market_tick_repository
     if _market_tick_repository is None:
-        _market_tick_repository = SQLiteV1MarketTickRepository(lambda: _conn())
+        _market_tick_repository = _repository_factory.market_ticks()
     return _market_tick_repository
 
 
@@ -443,7 +448,7 @@ _fusion_strategy_repository: SQLiteV1FusionStrategyRepository | None = None
 def _get_fusion_strategy_repository() -> SQLiteV1FusionStrategyRepository:
     global _fusion_strategy_repository
     if _fusion_strategy_repository is None:
-        _fusion_strategy_repository = SQLiteV1FusionStrategyRepository(lambda: _conn(), logger=log)
+        _fusion_strategy_repository = _repository_factory.fusion_strategies()
     return _fusion_strategy_repository
 
 
@@ -472,7 +477,7 @@ _sync_state_repository: SQLiteV1SyncStateRepository | None = None
 def _get_sync_state_repository() -> SQLiteV1SyncStateRepository:
     global _sync_state_repository
     if _sync_state_repository is None:
-        _sync_state_repository = SQLiteV1SyncStateRepository(lambda: _conn())
+        _sync_state_repository = _repository_factory.sync_state()
     return _sync_state_repository
 
 
@@ -502,7 +507,7 @@ def _get_dynamic_backtest_pool_service() -> DynamicBacktestPoolService:
     global _dynamic_backtest_pool_service
     if _dynamic_backtest_pool_service is None:
         _dynamic_backtest_pool_service = DynamicBacktestPoolService(
-            SQLiteV1DynamicBacktestPoolRepository(lambda: _conn()),
+            _repository_factory.dynamic_backtest_pools(),
             logger=log,
             unit_of_work_factory=lambda: SQLiteUnitOfWork(
                 DB_PATH, timeout=30, busy_timeout_ms=30000,
@@ -540,7 +545,7 @@ _backtest_pool_repository: SQLiteV1BacktestPoolRepository | None = None
 def _get_backtest_pool_repository() -> SQLiteV1BacktestPoolRepository:
     global _backtest_pool_repository
     if _backtest_pool_repository is None:
-        _backtest_pool_repository = SQLiteV1BacktestPoolRepository(lambda: _conn())
+        _backtest_pool_repository = _repository_factory.backtest_pools()
     return _backtest_pool_repository
 
 
@@ -577,13 +582,7 @@ _bond_query_repository: SQLiteV1BondQueryRepository | None = None
 def _get_bond_query_repository() -> SQLiteV1BondQueryRepository:
     global _bond_query_repository
     if _bond_query_repository is None:
-        _bond_query_repository = SQLiteV1BondQueryRepository(
-            connection_factory=lambda: _conn(),
-            is_trading_day=is_trading_day,
-            is_calendar_loaded=is_calendar_loaded,
-            last_trading_day=last_trading_day,
-            row_to_dict=row_to_dict,
-        )
+        _bond_query_repository = _repository_factory.bond_queries()
     return _bond_query_repository
 
 
