@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""独立手动模拟账户的委托、冻结资金和本地Bar撮合。"""
+"""Legacy facade for manual-paper order and fill queries; matching lives in Application."""
 from __future__ import annotations
 
 # Retained as module attributes for legacy integrations that patch the V1 market/config modules.
