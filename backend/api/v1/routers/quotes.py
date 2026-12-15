@@ -16,6 +16,7 @@ from fastapi import APIRouter, Body, Query
 from api.v1.helpers import (chart_pool, chart_payload, chart_tail, code_error,
                        index_states, sig_params, QUAD_MAX_BARS, QUAD_PERIODS)
 from api.responses import err
+from application.services.bond_detail_query import BondDetailNotFoundError
 from app.worker_supervisor import engine
 from app.dependencies import (
     get_alert_history_query_service, get_v1_bond_terms_repository,
@@ -29,8 +30,7 @@ from stock_analysis import alerts as alerts_mod
 from stock_analysis import behavior_research
 from stock_analysis import macro, opening, selfopt, t0, terms
 from stock_analysis.bond_risk import analyze_bond_risk
-# 注：fetch_bond_kline/fetch_stock_spot 由使用它们的函数内部延迟导入
-# （quad/quad_tail/bond_detail 三处），模块级不重复引入，避免 F401/F811
+# K线查询由 Application 服务装配；路由只保留行情列表与诊断所需兼容入口。
 from stock_analysis.bonds import (diagnose_eastmoney_list_sources, diagnose_eastmoney_ulist_fields, fetch_bond_spot,
                                   fetch_comparison, fetch_indices_spot, velocity_pct)
 from stock_analysis.indicators import macd
@@ -524,10 +524,8 @@ def bond_detail(code: str, period: str = "15"):
         return err(f"不支持的周期 {period}")
     try:
         return get_bond_detail_query_service().query(code, period)
-    except LookupError as exc:
+    except BondDetailNotFoundError as exc:
         return err(str(exc), 404)
-    except ValueError as exc:
-        return err(str(exc))
     except Exception:
         log.exception("转债详情K线查询失败 code=%s period=%s", code, period)
         return err("转债详情K线查询失败，详情见服务端日志", 500)
