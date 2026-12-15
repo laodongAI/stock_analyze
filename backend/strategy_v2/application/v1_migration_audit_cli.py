@@ -41,12 +41,21 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if not args.strict:
         return 0
-    source_status = report.get("source_inventory", {}).get("source_migration_status", {})
+    source_inventory = report.get("source_inventory", {})
+    source_status = source_inventory.get("source_migration_status", {})
     source_gaps = any(
         item.get("missing_count", 0)
         or item.get("digest_mismatch_count", 0)
         or item.get("excluded_count", 0)
         for item in source_status.values()
+    )
+    source_parse_gaps = any(
+        record.get("parse_status") == "invalid_json"
+        for family in (
+            "strategy_set_store", "fusion_strategy_version",
+            "paper_strategy_presets", "strategy_lab",
+        )
+        for record in source_inventory.get(family, {}).get("records", [])
     )
     target = report.get("v2_target_inventory", {}).get("native_strategy_v2", {})
     source_history = report.get("source_inventory", {}).get("history_and_references", {})
@@ -61,7 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         target.get("orphan_native_migration_version_count", 0)
         or target.get("missing_manifest_target_version_count", 0)
     )
-    return 2 if source_gaps or history_gaps or orphan_gaps else 0
+    return 2 if source_gaps or source_parse_gaps or history_gaps or orphan_gaps else 0
 
 
 if __name__ == "__main__":
