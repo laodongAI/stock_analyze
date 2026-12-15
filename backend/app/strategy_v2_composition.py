@@ -1,0 +1,117 @@
+"""Composition root for Strategy V2 API dependencies.
+
+Routers call these factories instead of constructing SQLite adapters directly.
+The V1 market database and V2 strategy database remain separate settings.
+"""
+from __future__ import annotations
+
+import os
+from typing import Any
+
+
+def strategy_database_path() -> str:
+    return os.getenv("STRATEGY_V2_DB_PATH", "data_cache/strategy_v2.db")
+
+
+def market_database_path() -> str:
+    return os.getenv("V1_MARKET_DB_PATH", "data_cache/store.db")
+
+
+def strategy_repository() -> Any:
+    from backend.strategy_v2.infrastructure.strategy_repository import SQLiteStrategyRepository
+    return SQLiteStrategyRepository(strategy_database_path())
+
+
+def suite_repository() -> Any:
+    from backend.strategy_v2.infrastructure.suite_repository import SQLiteSuiteRepository
+    return SQLiteSuiteRepository(strategy_database_path())
+
+
+def backtest_report_repository() -> Any:
+    from backend.strategy_v2.infrastructure.backtest_report_repository import BacktestReportRepository
+    return BacktestReportRepository(strategy_database_path())
+
+
+def backtest_job_repository() -> Any:
+    from backend.strategy_v2.infrastructure.backtest_job_repository import BacktestJobRepository
+    return BacktestJobRepository(strategy_database_path())
+
+
+def backtest_run_repository() -> Any:
+    from backend.strategy_v2.infrastructure.backtest_run_repository import BacktestRunRepository
+    return BacktestRunRepository(strategy_database_path())
+
+
+def paper_account_repository() -> Any:
+    from backend.strategy_v2.infrastructure.paper_account_repository import SQLitePaperAccountRepository
+    return SQLitePaperAccountRepository(strategy_database_path())
+
+
+def review_report_repository() -> Any:
+    from backend.strategy_v2.infrastructure.review_report_repository import ReviewReportRepository
+    return ReviewReportRepository(strategy_database_path())
+
+
+def review_parity_repository() -> Any:
+    from backend.strategy_v2.infrastructure.review_parity_repository import ReviewParityRepository
+    return ReviewParityRepository(strategy_database_path())
+
+
+def monitor_pool_repository() -> Any:
+    from backend.strategy_v2.infrastructure.monitor_pool_repository import MonitorPoolRepository
+    return MonitorPoolRepository(strategy_database_path())
+
+
+def external_broker_evidence_repository() -> Any:
+    from backend.strategy_v2.infrastructure.external_broker_evidence_repository import ExternalBrokerEvidenceRepository
+    return ExternalBrokerEvidenceRepository(strategy_database_path())
+
+
+def v1_eastmoney_deal_reader() -> Any:
+    from backend.strategy_v2.infrastructure.v1_eastmoney_deal_reader import V1EastMoneyDealReader
+    return V1EastMoneyDealReader(market_database_path())
+
+
+def v1_backtest_preflight() -> Any:
+    from backend.strategy_v2.infrastructure.v1_backtest_preflight import V1BacktestDataPreflight
+    return V1BacktestDataPreflight(market_database_path())
+
+
+def backtest_run_service() -> Any:
+    from backend.strategy_v2.application.backtest_run_service import BacktestRunService
+    return BacktestRunService(
+        strategy_database_path=strategy_database_path(),
+        market_database_path=market_database_path(),
+    )
+
+
+def risk_review_service() -> Any:
+    from backend.strategy_v2.application.risk_review import RiskReviewService
+    return RiskReviewService(suite_repository(), backtest_report_repository().get_report)
+
+
+def native_review_calculation_service() -> Any:
+    from backend.strategy_v2.application.native_review import V2NativeReviewCalculationService
+    return V2NativeReviewCalculationService()
+
+
+def native_review_context_builder() -> Any:
+    from backend.strategy_v2.application.native_review import V2NativeReviewContextBuilder
+    return V2NativeReviewContextBuilder()
+
+
+def review_parity_service() -> Any:
+    from backend.strategy_v2.application.review_parity_service import ReviewParityService
+    return ReviewParityService()
+
+
+__all__ = [
+    "strategy_database_path", "market_database_path", "strategy_repository",
+    "suite_repository", "backtest_report_repository", "backtest_job_repository",
+    "backtest_run_repository", "paper_account_repository", "review_report_repository",
+    "review_parity_repository", "monitor_pool_repository",
+    "external_broker_evidence_repository", "v1_eastmoney_deal_reader",
+    "v1_backtest_preflight", "backtest_run_service", "risk_review_service",
+    "native_review_calculation_service", "native_review_context_builder",
+    "review_parity_service",
+]
