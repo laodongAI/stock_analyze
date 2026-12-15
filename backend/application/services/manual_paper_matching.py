@@ -242,6 +242,8 @@ class ManualPaperMatchingService:
             candidates = bars.loc[times > cursor] if cursor is not None else bars
 
             for _, bar in candidates.iterrows():
+                if stop["status"] not in ("active", "triggered"):
+                    break
                 bar_at = self._aware(bar["datetime"])
                 is_triggered = stop["status"] == "triggered" or float(bar["low"]) <= float(stop["stop_price"])
                 if not is_triggered:
