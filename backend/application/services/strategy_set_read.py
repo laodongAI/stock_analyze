@@ -232,10 +232,10 @@ class StrategySetReadService:
             "sessions": engine_status.get("sessions", []),
         }
 
-    @staticmethod
-    def board(engine_rows: list[dict[str, Any]], updated_at: str) -> dict[str, Any]:
+    def board(self, engine_rows: list[dict[str, Any]]) -> dict[str, Any]:
+        current = self._calendar.exchange_local_datetime()
         return {"ok": True, "paper_only": True, "boards": engine_rows,
-                "updated_at": updated_at}
+                "updated_at": current.isoformat()}
 
     def compare(self) -> dict[str, Any]:
         self._repository.ensure_schema()
