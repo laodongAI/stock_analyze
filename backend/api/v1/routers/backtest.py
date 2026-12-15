@@ -17,6 +17,7 @@ from app.dependencies import (
     get_shared_strategy_regression_service, get_macd_exit_comparison_service,
     get_backtest_universe_query_service, get_v1_fusion_strategy_catalog_service,
     get_strategy_lab_backtest_service, get_fusion_strategy_backtest_service,
+    get_oversold_rebound_backtest_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
@@ -500,32 +501,19 @@ def strategy_oversold_rebound_run(body: dict = Body(default={})):
     if not isinstance(body, dict):
         return err("请求体必须是对象")
     code = str(body.get("code", "")).strip()
-    e = code_error(code)
-    if e:
-        return err(e)
+    error = code_error(code)
+    if error:
+        return err(error)
     try:
-        from stock_analysis import oversold_rebound
-        cash = float(body.get("cash", 100000))
-        if not 1000 <= cash <= 100_000_000:
-            return err("回测资金需在1000~1亿元之间")
-        params = body.get("params") or {}
-        if not isinstance(params, dict):
-            return err("params必须是对象")
-        bars = fetch_bond_kline(code, "15")
-        if bars is None or len(bars) < 100:
-            return err("该转债15分钟历史行情不足100根，无法完成超跌窗口预热")
-        index_daily = fetch_index_daily("000001")
-        if index_daily is None or index_daily.empty:
-            return err("指数日线不可用，市场环境过滤失败关闭，本次不执行回测")
-        return oversold_rebound.run_oversold_rebound_backtest(
-            bars, index_daily, code, cash=cash, params=params)
-    except (TypeError, ValueError) as exc:
-        return err(f"超跌反弹策略参数不合法：{exc}")
-    except Exception:
+        return get_oversold_rebound_backtest_service().run(code, body)
+    except Exception as exc:
+        from application.services.oversold_rebound_backtest import OversoldReboundValidationError
+        if isinstance(exc, OversoldReboundValidationError):
+            return err(str(exc))
+        if isinstance(exc, (TypeError, ValueError)):
+            return err(f"超跌反弹策略参数不合法：{exc}")
         log.exception("超跌反弹策略回测失败 code=%s", code)
         return err("超跌反弹策略回测失败，请查看服务端日志", 500)
-
-
 
 
 @bp.post("/api/strategy/oversold-rebound/portfolio")
@@ -534,47 +522,13 @@ def strategy_oversold_rebound_portfolio(body: dict = Body(default={})):
     if not isinstance(body, dict):
         return err("请求体必须是对象")
     try:
-        raw_codes = body.get("codes", [])
-        if isinstance(raw_codes, str):
-            codes = [x.strip() for x in raw_codes.replace("，", ",").split(",") if x.strip()]
-        elif isinstance(raw_codes, (list, tuple)):
-            codes = [str(x).strip() for x in raw_codes if str(x).strip()]
-        else:
-            return err("codes必须是数组或逗号分隔字符串")
-        codes = list(dict.fromkeys(codes))
-        if not 2 <= len(codes) <= 10:
-            return err("组合回测需选择2~10只可转债")
-        for code in codes:
-            e = code_error(code)
-            if e:
-                return err(e)
-        from stock_analysis import oversold_rebound
-        cash = float(body.get("cash", 100000))
-        params = body.get("params") or {}
-        if not isinstance(params, dict) or not 1000 <= cash <= 100_000_000:
-            return err("资金或策略参数不合法")
-        index_daily = fetch_index_daily("000001")
-        if index_daily is None or index_daily.empty:
-            return err("指数日线不可用，市场环境过滤失败关闭，本次不执行组合回测")
-        dfs, skipped = {}, []
-        for code in codes:
-            bars = fetch_bond_kline(code, "15")
-            if bars is None or len(bars) < 100:
-                skipped.append(f"{code}:15分钟行情不足100根")
-                continue
-            dfs[code] = bars
-        if len(dfs) < 2:
-            return err(f"有效转债不足2只，无法执行共享资金组合回测（跳过：{';'.join(skipped)}）")
-        result = oversold_rebound.run_oversold_rebound_portfolio(
-            dfs, index_daily, cash=cash, params=params,
-            max_positions=int(body.get("max_positions", 5)),
-            max_total_exposure=float(body.get("max_total_exposure", 0.80)))
-        result["requested_codes"] = codes
-        result["skipped"] = skipped
-        return result
-    except (TypeError, ValueError) as exc:
-        return err(f"超跌反弹组合回测参数不合法：{exc}")
-    except Exception:
+        return get_oversold_rebound_backtest_service().portfolio(body)
+    except Exception as exc:
+        from application.services.oversold_rebound_backtest import OversoldReboundValidationError
+        if isinstance(exc, OversoldReboundValidationError):
+            return err(str(exc))
+        if isinstance(exc, (TypeError, ValueError)):
+            return err(f"超跌反弹组合回测参数不合法：{exc}")
         log.exception("超跌反弹组合回测失败")
         return err("超跌反弹组合回测失败，请查看服务端日志", 500)
 
@@ -585,24 +539,17 @@ def strategy_oversold_rebound_cost_stress(body: dict = Body(default={})):
     if not isinstance(body, dict):
         return err("请求体必须是对象")
     code = str(body.get("code", "")).strip()
-    e = code_error(code)
-    if e:
-        return err(e)
+    error = code_error(code)
+    if error:
+        return err(error)
     try:
-        from stock_analysis import oversold_rebound
-        cash = float(body.get("cash", 100000))
-        params = body.get("params") or {}
-        if not isinstance(params, dict) or not 1000 <= cash <= 100_000_000:
-            return err("资金或策略参数不合法")
-        bars = fetch_bond_kline(code, "15")
-        index_daily = fetch_index_daily("000001")
-        if bars is None or len(bars) < 100 or index_daily is None or index_daily.empty:
-            return err("15分钟行情或指数日线不足，无法执行成本压力测试")
-        return oversold_rebound.run_oversold_rebound_cost_stress(
-            bars, index_daily, code, cash=cash, params=params)
-    except (TypeError, ValueError) as exc:
-        return err(f"成本压力测试参数不合法：{exc}")
-    except Exception:
+        return get_oversold_rebound_backtest_service().cost_stress(code, body)
+    except Exception as exc:
+        from application.services.oversold_rebound_backtest import OversoldReboundValidationError
+        if isinstance(exc, OversoldReboundValidationError):
+            return err(str(exc))
+        if isinstance(exc, (TypeError, ValueError)):
+            return err(f"成本压力测试参数不合法：{exc}")
         log.exception("超跌反弹成本压力测试失败 code=%s", code)
         return err("成本压力测试失败，请查看服务端日志", 500)
 
@@ -613,26 +560,17 @@ def strategy_oversold_rebound_walk_forward(body: dict = Body(default={})):
     if not isinstance(body, dict):
         return err("请求体必须是对象")
     code = str(body.get("code", "")).strip()
-    e = code_error(code)
-    if e:
-        return err(e)
+    error = code_error(code)
+    if error:
+        return err(error)
     try:
-        from stock_analysis import oversold_rebound
-        cash = float(body.get("cash", 100000))
-        params = body.get("params") or {}
-        if not isinstance(params, dict) or not 1000 <= cash <= 100_000_000:
-            return err("资金或策略参数不合法")
-        bars = fetch_bond_kline(code, "15")
-        index_daily = fetch_index_daily("000001")
-        if bars is None or len(bars) < 200 or index_daily is None or index_daily.empty:
-            return err("15分钟行情不足200根或指数日线不可用，无法执行样本外验证")
-        return oversold_rebound.run_oversold_rebound_walk_forward(
-            bars, index_daily, code, cash=cash, params=params,
-            n_splits=int(body.get("n_splits", 3)),
-            initial_history_ratio=float(body.get("initial_history_ratio", 0.5)))
-    except (TypeError, ValueError) as exc:
-        return err(f"样本外验证参数不合法：{exc}")
-    except Exception:
+        return get_oversold_rebound_backtest_service().walk_forward(code, body)
+    except Exception as exc:
+        from application.services.oversold_rebound_backtest import OversoldReboundValidationError
+        if isinstance(exc, OversoldReboundValidationError):
+            return err(str(exc))
+        if isinstance(exc, (TypeError, ValueError)):
+            return err(f"样本外验证参数不合法：{exc}")
         log.exception("超跌反弹样本外验证失败 code=%s", code)
         return err("样本外验证失败，请查看服务端日志", 500)
 
