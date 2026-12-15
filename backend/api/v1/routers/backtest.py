@@ -17,7 +17,7 @@ from app.dependencies import (
     get_shared_strategy_regression_service, get_macd_exit_comparison_service,
     get_backtest_universe_query_service, get_v1_fusion_strategy_catalog_service,
     get_strategy_lab_backtest_service, get_fusion_strategy_backtest_service,
-    get_oversold_rebound_backtest_service, get_daytrade_backtest_service,
+    get_oversold_rebound_backtest_service, get_daytrade_backtest_service,\n    get_single_bond_backtest_service,
 )
 from stock_analysis import behavior, macro, selfopt, strategy_lab
 from stock_analysis import strategy_fusion
@@ -39,116 +39,12 @@ bp = APIRouter()
 
 @bp.post("/api/backtest")
 def backtest(body: dict = Body(...)):
+    """Run the single-bond backtest through the Application use case."""
+    from application.services.single_bond_backtest import SingleBondBacktestError
     try:
-        code = str(body.get("code", "")).strip()
-        e = code_error(code)
-        if e:
-            return err(e)
-        period = body.get("period", "15")
-        if period not in QUAD_PERIODS:
-            return err(f"不支持的周期 {period}")
-        base = BOND_DAILY_PARAMS if period in ("daily", "weekly") else BOND_MINUTE_PARAMS
-        # 前端历史版本曾以百分数 2 表示 2%；引擎统一使用小数 0.02。
-        stop_loss = float(body.get("stop_loss", base.stop_loss))
-        if 1 <= stop_loss <= 50:
-            stop_loss /= 100.0
-        take_profit = float(body.get("take_profit", 0))
-        if 1 < take_profit <= 100:
-            take_profit /= 100.0
-        vol_mult = float(body.get("vol_mult", base.vol_mult))
-        breakout_window = int(body.get("breakout_window", base.breakout_window))
-        if not 0 < stop_loss <= 0.5:
-            return err("止损比例需在 0~50% 之间")
-        if not 0 <= take_profit <= 1:
-            return err("止盈比例需在 0~100% 之间")
-        if not 0 < vol_mult <= 10 or not 2 <= breakout_window <= 250:
-            return err("成交量倍数或突破窗口参数超出有效范围")
-        p = replace(base, stop_loss=stop_loss, take_profit=take_profit,
-                    vol_mult=vol_mult, breakout_window=breakout_window)
-        market_mode = body.get("market_mode", "any")
-        entry_mode = body.get("entry_mode", "breakout")   # breakout=放量突破 / turn=拐点入场
-        if market_mode not in ("any", "both", "off") or entry_mode not in ("breakout", "turn"):
-            return err("市场过滤或入场模式参数不合法")
-        cash = float(body.get("cash", 100000))
-        if not 1000 <= cash <= 100_000_000:
-            return err("回测资金需在 1000~1亿元之间")
-        if period == "daily":
-            df = fetch_bond_daily(code)
-            bpy = 252
-            sh15 = None
-        else:
-            df = fetch_bond_kline(code, period)   # 与图表同口径：5分钟沉淀重采样
-            bpy = 52 if period == "weekly" else BARS_PER_YEAR_MIN[period]
-            sh15 = fetch_index_kline("000001", period)   # 拐点信号的大盘分钟过滤
-        if len(df) < 60:
-            return err(f"数据不足（{len(df)}根），该接口分钟历史较浅，建议用日线回测")
-        sh = fetch_index_daily("000001")
-        cyb = fetch_index_daily("399006")
-        sig = build_signals(df, p, sh, cyb, market_mode, index_min_df=sh15)
-        if entry_mode == "turn":
-            sig["entry"] = sig["turn_up"].fillna(False)   # 底部拐点买入；退出沿用止损/趋势破坏/滞涨
-        res = run_backtest(sig, code, p, cost=BOND_COST, initial_cash=cash, bars_per_year=bpy)
-        step = max(1, len(res.equity) // 500)
-        eq = res.equity.iloc[::step]
-        tcol = "datetime" if "datetime" in df.columns else "date"
-        tdf = res.trades.copy()
-        for c in ["entry_time", "exit_time"]:
-            if c in tdf.columns:
-                tdf[c] = tdf[c].astype(str)
-        # ---- K线 + 指标 + 买卖点（与 T+0 回放同款多面板，用户需求）----
-        from stock_analysis.indicators import kdj as _kdj, rsi as _rsi, macd as _macd
-        _m = _macd(df["close"])
-        _k = _kdj(df)
-        _r = _rsi(df["close"], (sig_params(period)).rsi_period)
-        closes_full = df["close"].reset_index(drop=True)
-        ma5 = closes_full.rolling(5, min_periods=1).mean().round(4)
-        ma20 = closes_full.rolling(20, min_periods=1).mean().round(4)
-        # 买卖点：trades 的 entry/exit 时间在 times 中定位
-        # 分钟线时间格式 "MM-DD HH:MM"，日线 "YYYY-MM-DD"——与图表 times 口径一致
-        tlist = (df[tcol].dt.strftime("%m-%d %H:%M").tolist() if "datetime" in df.columns
-                 else df["date"].dt.strftime("%Y-%m-%d").tolist())
-        time_idx = {t: i for i, t in enumerate(tlist)}
-
-        def fmt_entry(value) -> str:
-            """把成交时间归一到与 K 线 times 相同的展示格式，避免日期前缀不一致导致买卖点丢失。"""
-            ts = pd.to_datetime(value, errors="coerce")
-            if pd.isna(ts):
-                return str(value)[:16] if len(str(value)) > 16 else str(value)
-            return ts.strftime("%m-%d %H:%M") if "datetime" in df.columns else ts.strftime("%Y-%m-%d")
-        marks = []
-        for t in tdf.to_dict("records"):
-            bi = time_idx.get(fmt_entry(str(t["entry_time"])))
-            si = time_idx.get(fmt_entry(str(t["exit_time"])))
-            if bi is not None:
-                marks.append({"i": bi, "kind": "buy", "price": t["entry_price"], "ret": t["ret"]})
-            if si is not None:
-                marks.append({"i": si, "kind": "sell", "price": t["exit_price"], "ret": t["ret"]})
-        _record_backtest_run("single", code, period, res.metrics,
-                             strategy=f"entry:{entry_mode}",
-                             detail={"range": [str(df[tcol].iloc[0]), str(df[tcol].iloc[-1])], "bars": len(df)})
-        return {"metrics": res.metrics,
-                "equity": {"times": eq.index.astype(str).tolist(),
-                           "values": eq.round(2).tolist()},
-                "trades": tdf.round(4).to_dict("records"),
-                "data_range": [str(df[tcol].iloc[0]), str(df[tcol].iloc[-1])],
-                "bars": len(df),
-                "kline": {"times": tlist,
-                          "ohlc": df[["open", "close", "low", "high"]].values.tolist(),
-                          "volume": df["volume"].tolist()},
-                "indicators": {
-                    "ma5": ma5.tolist(), "ma20": ma20.tolist(),
-                    "dif": _m["dif"].round(4).tolist(), "dea": _m["dea"].round(4).tolist(),
-                    "hist": _m["hist"].round(4).tolist(),
-                    "kdj_k": _k["k"].round(2).tolist(), "kdj_d": _k["d"].round(2).tolist(),
-                    "kdj_j": _k["j"].round(2).tolist(),
-                    "rsi": [None if pd.isna(v) else round(float(v), 1) for v in _r.tolist()],
-                },
-                "trade_marks": marks}
-    except ValueError as exc:
-        return err(f"回测参数不合法：{exc}")
-    except Exception:
-        log.exception("单标的回测失败")
-        return err("回测执行失败，请检查代码与周期后重试；详情见服务端日志", 500)
+        return get_single_bond_backtest_service().run(body)
+    except SingleBondBacktestError as exc:
+        return err(str(exc), exc.status_code)
 
 
 @bp.post("/api/backtest_daytrade")
