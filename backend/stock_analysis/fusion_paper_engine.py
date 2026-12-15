@@ -444,14 +444,13 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                     max_trade_risk_ratio=float(max_trade_risk_ratio),
                 )
                 if not entry_decision["actionable"]:
+                    if entry_decision.get("missing_signal_bar"):
+                        stats["skipped"] += 1
                     continue
                 behavior_decision = entry_decision["behavior"]
                 target_quantity = int(entry_decision["target_quantity"])
                 risk_result = entry_decision["risk"]
                 signal_bar_at = behavior_decision.get("runtime", {}).get("signal_bar_at")
-                if not signal_bar_at:
-                    stats["skipped"] += 1
-                    continue
                 signal_at = pd.Timestamp(signal_bar_at).to_pydatetime()
                 if signal_at.tzinfo is None:
                     signal_at = signal_at.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
