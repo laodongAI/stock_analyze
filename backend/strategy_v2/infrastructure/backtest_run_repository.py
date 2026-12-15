@@ -1,6 +1,8 @@
 """Persistent backtest run lifecycle and append-only audit events."""
 from __future__ import annotations
 
+from backend.strategy_v2.application.errors import BacktestRunError, BacktestRunConflict
+
 
 from contextlib import closing
 from datetime import datetime, timezone
@@ -16,14 +18,6 @@ from infrastructure.persistence.sqlite import (
     execute_schema_transaction,
     strategy_v2_database_path,
 )
-
-
-class BacktestRunError(RuntimeError):
-    pass
-
-
-class BacktestRunConflict(BacktestRunError):
-    pass
 
 
 class BacktestRunRepository:
