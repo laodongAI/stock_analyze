@@ -16,6 +16,7 @@ class BondRealtimeQuoteService:
         is_trading_time: Callable[[], bool],
         local_comparison: Callable[[], pd.DataFrame],
         spot_source: Callable[[], pd.DataFrame],
+        spot_from_comparison: Callable[[pd.DataFrame], pd.DataFrame],
         comparison_fetcher: Callable[[], pd.DataFrame],
         ttl: Callable[..., Any],
         spot_history: Any,
@@ -34,6 +35,7 @@ class BondRealtimeQuoteService:
         self._is_trading_time = is_trading_time
         self._local_comparison = local_comparison
         self._spot_source = spot_source
+        self._spot_from_comparison = spot_from_comparison
         self._comparison_fetcher = comparison_fetcher
         self._ttl = ttl
         self._spot_history = spot_history
