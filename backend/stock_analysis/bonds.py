@@ -29,6 +29,7 @@ from application.services.bond_daily_history import BondDailyHistoryService
 from application.services.bond_minute_history import BondMinuteHistoryService
 from application.services.index_daily_history import IndexDailyHistoryService
 from application.services.index_realtime_quotes import IndexRealtimeQuoteService
+from application.services.bond_realtime_quotes import BondRealtimeQuoteService
 from application.services.bond_stock_mapping import BondStockMappingService
 from application.services.stock_industry_sync import StockIndustrySyncService
 from application.services.stock_kline_history import MarketKlineHistoryService
@@ -138,34 +139,41 @@ def _ak_bond_api(*names):
     raise AttributeError("AKShare缺少可转债接口：" + "/".join(names))
 
 
-def fetch_bond_spot() -> pd.DataFrame:
-    """全市场转债实时快照（新浪），过滤交易所公募转债，按成交额降序。
+def _fetch_bond_spot_source() -> pd.DataFrame:
+    """新浪转债全表现价适配器；保留 AKShare 字段并规范数值类型。"""
+    frame = retry_call(_ak_bond_api("bond_cb_realtime_sina", "bond_zh_hs_cov_spot"))
+    frame = frame[frame["symbol"].str.match(r"^(sh11|sz12)")].copy()
+    for column in ["trade", "changepercent", "open", "high", "low", "volume", "amount"]:
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    return frame[frame["trade"] > 0]
 
-    非交易时段直读本地沉淀（审计 B5）：盘外行情不变，重复走网络只是白付延迟。
-    盘前/接口空数据时回退东财比价表（最近收盘价）。
-    """
-    def _fetch():
-        if not is_trading_time():
-            local = _local_comparison()
-            if not local.empty:
-                return _spot_from_comparison(local)
-        try:
-            df = retry_call(_ak_bond_api("bond_cb_realtime_sina", "bond_zh_hs_cov_spot"))
-            df = df[df["symbol"].str.match(r"^(sh11|sz12)")].copy()
-            for c in ["trade", "changepercent", "open", "high", "low", "volume", "amount"]:
-                df[c] = pd.to_numeric(df[c], errors="coerce")
-            df = df[df["trade"] > 0]
-        except Exception as exc:
-            # 盘中接口瞬断/限流：回退比价表/本地沉淀，绝不因数据源 500 挂掉列表页
-            log.warning("实时快照抓取失败，回退比价表口径：%s", exc)
-            df = pd.DataFrame()
-        if len(df) < 50:
-            df = _spot_from_comparison(fetch_comparison())
-        else:
-            df = df.sort_values("amount", ascending=False).reset_index(drop=True)
-        _spot_history.append((time.time(), dict(zip(df["code"], df["trade"], strict=False))))
-        return df
-    return _ttl("bond_spot", SPOT_TTL, _fetch)
+
+def _get_bond_realtime_quote_service() -> BondRealtimeQuoteService:
+    """Build with current module adapters to preserve legacy monkeypatch seams."""
+    return BondRealtimeQuoteService(
+        is_trading_time=is_trading_time,
+        local_comparison=_local_comparison,
+        spot_source=_fetch_bond_spot_source,
+        comparison_fetcher=fetch_comparison,
+        ttl=_ttl,
+        spot_history=_spot_history,
+        wall_time=time.time,
+        monotonic=time.monotonic,
+        logger=log,
+        sina_comparison=_fetch_sina_comparison,
+        tencent_comparison=_fetch_tencent_comparison,
+        last_good_comparison=lambda: (_last_good_comp, _last_good_comp_at),
+        freshen_local=_freshen_if_stale,
+        source_unavailable_error=SourceUnavailableError,
+        spot_ttl=SPOT_TTL,
+        comparison_ttl=COMPARISON_TTL,
+        stale_comparison_max_seconds=_STALE_COMP_MAX_SEC,
+    )
+
+
+def fetch_bond_spot() -> pd.DataFrame:
+    """兼容入口：全市场实时快照与盘外/异常降级由 Application Service 编排。"""
+    return _get_bond_realtime_quote_service().fetch_bond_spot()
 
 
 def velocity_pct(code: str, minutes: int = 1):
@@ -294,41 +302,9 @@ def fetch_comparison(force: bool = False) -> pd.DataFrame:
         _comp_net_ok_at = _time.monotonic()
         return df
 
-    def _fetch_with_fallback():
-        try:
-            return _fetch()
-        except Exception as exc:
-            # 数据源熔断/让位已由 source_guard 统一告警，这里降到 INFO（否则受限期间每轮刷屏）
-            emit = log.info if isinstance(exc, SourceUnavailableError) else log.warning
-            # 东财不可用：先用新浪重建比价表（另一家数据源，实时性不打折），
-            # 新浪也不可用再试腾讯（第三家基础设施），全部失败才退到旧副本
-            try:
-                rebuilt = _fetch_sina_comparison()
-            except Exception as sina_exc:
-                emit("比价表抓取失败（%s），新浪重建也失败：%s", str(exc)[:120], sina_exc)
-                try:
-                    rebuilt = _fetch_tencent_comparison()
-                except Exception as tx_exc:
-                    emit("新浪、腾讯重建均失败（%s），回退本地副本", str(tx_exc)[:120])
-                else:
-                    log.info("东财与新浪比价表均不可用，已用腾讯重建 %d 行", len(rebuilt))
-                    return rebuilt
-            else:
-                log.info("东财比价表不可用（%s），已用新浪重建 %d 行", str(exc)[:80], len(rebuilt))
-                return rebuilt
-            # 最近成功副本（≤10 分钟）优先：陈旧几分钟可接受，
-            # 每次请求重付 5s 重试风暴不可接受
-            if _last_good_comp is not None and _time.monotonic() - _last_good_comp_at < _STALE_COMP_MAX_SEC:
-                emit("比价表抓取失败，回退 %.0f 分钟前的成功副本：%s",
-                     (_time.monotonic() - _last_good_comp_at) / 60, exc)
-                return _last_good_comp
-            local = _freshen_if_stale(_local_comparison())
-            if not local.empty:
-                emit("比价表抓取失败且无进程内副本，回退本地快照：%s", exc)
-                return local
-            raise
-
-    return _ttl("bond_comparison", COMPARISON_TTL, _fetch_with_fallback, force=force)
+    return _get_bond_realtime_quote_service().fetch_comparison(
+        _fetch, force=force,
+    )
 
 
 def _fetch_alt_comparison(alt) -> pd.DataFrame:
