@@ -169,3 +169,50 @@ def test_v1_external_fill_batch_rolls_back_on_conflicting_duplicate(tmp_path, mo
     assert repo.list_fills(
         source="eastmoney", external_account_id="broker-account-1",
     ) == []
+
+
+def _persist_external_deal_process(database_path, queue):
+    try:
+        repository = StrategyRunExternalBrokerRepository(
+            _connection_factory(database_path)
+        )
+        result = repository.persist_fills(
+            source="eastmoney", external_account_id="broker-account-1",
+            candidates=[_candidate()],
+        )
+        queue.put(("ok", result))
+    except Exception as exc:
+        queue.put(("error", type(exc).__name__, str(exc)))
+
+
+def test_v1_external_deal_duplicate_import_is_serialized_across_processes(tmp_path):
+    import multiprocessing
+
+    database_path = str(tmp_path / "v1-broker-process-race.sqlite")
+    context = multiprocessing.get_context("spawn")
+    queue = context.Queue()
+    workers = [
+        context.Process(
+            target=_persist_external_deal_process,
+            args=(database_path, queue),
+        )
+        for _ in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+        assert not worker.is_alive(), "broker evidence import process timed out"
+        assert worker.exitcode == 0
+    outcomes = [queue.get(timeout=5) for _ in workers]
+    assert all(item[0] == "ok" for item in outcomes), outcomes
+    assert sorted(item[1]["inserted"] for item in outcomes) == [0, 1]
+    assert sorted(item[1]["replayed"] for item in outcomes) == [0, 1]
+
+    repository = StrategyRunExternalBrokerRepository(
+        _connection_factory(database_path)
+    )
+    rows = repository.list_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+    )
+    assert len(rows) == 1
