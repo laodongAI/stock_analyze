@@ -362,12 +362,17 @@ class StrategyRunExternalBrokerRepository:
                     key = (source, account, trade_date, deal, batch)
                     evidence = db.execute(
                         """SELECT f.external_order_id,m.run_id,m.internal_order_id,m.context_digest,
-                                  f.symbol,f.side,f.quantity,f.price,f.fee,f.gross_amount,f.occurred_at
+                                  m.run_context_json,f.symbol,f.side,f.quantity,f.price,f.fee,
+                                  f.gross_amount,f.occurred_at,o.code AS mapped_code,
+                                  o.side AS mapped_side,o.quantity AS mapped_quantity,
+                                  o.filled AS mapped_filled
                            FROM strategy_run_external_fill_evidence f
                            LEFT JOIN strategy_run_external_order_mapping m
                              ON m.source=f.source
                             AND m.external_account_id=f.external_account_id
                             AND m.external_order_id=f.external_order_id
+                           LEFT JOIN strategy_run_ledger_order o
+                             ON o.run_id=m.run_id AND o.order_id=m.internal_order_id
                            WHERE f.source=? AND f.external_account_id=?
                              AND f.trade_date=? AND f.external_deal_id=?""",
                         (source, account, trade_date, deal),
@@ -378,6 +383,15 @@ class StrategyRunExternalBrokerRepository:
                             or str(result.get("internal_order_id") or "") != str(evidence["internal_order_id"] or "")
                             or str(result.get("context_digest") or "") != str(evidence["context_digest"] or "")):
                         raise StrategyRunExternalBrokerError("reconciliation lineage does not match immutable broker mapping")
+                    if str(evidence["context_digest"] or ""):
+                        frozen_context = json.loads(evidence["run_context_json"] or "{}")
+                        frozen_order = frozen_context.get("internal_order") or {}
+                        if (str(frozen_order.get("order_id") or "") != str(evidence["internal_order_id"] or "")
+                                or str(frozen_order.get("code") or "") != str(evidence["mapped_code"] or "")
+                                or str(frozen_order.get("side") or "").upper() != str(evidence["mapped_side"] or "").upper()
+                                or int(frozen_order.get("quantity") or 0) != int(evidence["mapped_quantity"] or 0)
+                                or int(frozen_order.get("filled_quantity") or 0) > int(evidence["mapped_filled"] or 0)):
+                            raise StrategyRunExternalBrokerError("mapped internal order no longer matches its frozen order attestation")
                     external_snapshot = ((result.get("comparison") or {}).get("external") or {})
                     if (str(external_snapshot.get("order_id") or "") != str(evidence["external_order_id"] or "")
                             or str(external_snapshot.get("symbol") or "") != str(evidence["symbol"])
