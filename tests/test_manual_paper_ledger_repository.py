@@ -619,3 +619,55 @@ def test_stop_trigger_event_is_durable_stable_and_acknowledgeable(monkeypatch):
     assert repo.acknowledge_manual_stop_event(event_id, account_id=account["account_id"]) is True
     assert repo.acknowledge_manual_stop_event(event_id, account_id=account["account_id"]) is False
     assert repo.list_pending_manual_stop_events() == []
+
+
+def test_manual_partial_buy_cancel_releases_only_unfilled_reservation(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "partial-buy-cancel", stop_price=99,
+    )
+    fill = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=now.isoformat(),
+        fill_calculator=lambda current, position: _buy_fill_plan(
+            current, position, max_quantity=50, price=99, fee=1,
+        ),
+    )
+    assert fill["filled"] is True
+    assert fill["status"] == "partial"
+
+    before_cancel = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert before_cancel[1] > 0
+    assert before_cancel[1] == pytest.approx(
+        conn.execute(
+            "SELECT reserved_cash FROM fusion_manual_order WHERE order_id=?",
+            (order["order_id"],),
+        ).fetchone()[0]
+    )
+
+    cancelled = repo.cancel_order(order["order_id"])
+    account_after = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    order_after = conn.execute(
+        "SELECT status,filled_quantity,reserved_cash,reserved_quantity "
+        "FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    position = conn.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()
+
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["released_cash"] == pytest.approx(before_cancel[1])
+    assert tuple(order_after) == ("cancelled", 50, 0, 0)
+    assert tuple(account_after) == pytest.approx((100_000 - 99 * 50 - 1, 0))
+    assert position[0] == 50
