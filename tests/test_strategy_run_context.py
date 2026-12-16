@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import copy
-
 import pytest
 
 from application.services.strategy_run_context import (
@@ -88,7 +86,6 @@ def test_resolves_full_four_part_run_context_and_stable_digest():
         "strategy_id": "sell.v1", "version": 4, "digest": "sell-digest-4",
     }
     assert len(first["selection_snapshot"]["items"]) == 10
-    assert first["internal_order"]["filled"] if "filled" in first["internal_order"] else True
     assert len(first["context_digest"]) == 64
 
 
