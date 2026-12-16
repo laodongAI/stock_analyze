@@ -26,11 +26,14 @@ class V1StrategyRunReviewService:
         run_id = str((run or {}).get("run_id") or "").strip()
         if not run_id:
             raise ValueError("validated V1 run context is required")
-        order_context = run_context.get("internal_order") or {}
-        order_id = str(order_context.get("order_id") or "").strip()
-        if not order_id:
-            raise ValueError("review context must identify a persisted V1 internal order")
-        resolved_context = self._contexts.resolve(run_id=run_id, internal_order_id=order_id)
+        order_context = run_context.get("internal_order")
+        if isinstance(order_context, Mapping):
+            order_id = str(order_context.get("order_id") or "").strip()
+            if not order_id:
+                raise ValueError("review order context is missing its internal order ID")
+            resolved_context = self._contexts.resolve(run_id=run_id, internal_order_id=order_id)
+        else:
+            resolved_context = self._contexts.resolve_run(run_id=run_id)
         if dict(resolved_context) != dict(run_context):
             raise ValueError("review context no longer matches the persisted V1 run lineage")
         # Review artifacts are run-scoped, not tied to whichever order happened
