@@ -44,7 +44,7 @@ broker account + external order
     -> immutable combination_id + combination_version
     -> selection/buy/sell/risk strategy_id + version refs
     -> selection_run_id + immutable ten-bond selection snapshot
-    -> V1 internal order and immutable internal fill(s)
+    -> V1 internal order and persisted internal fill record(s)
     -> versioned run-scoped review report
     -> external-deal reconciliation evidence + variance findings
 ```
@@ -91,9 +91,14 @@ assumed FIFO order. Missing timezone, missing fee basis, non-finite values,
 or incompatible gross amounts block accounting conclusions.
 
 The V1 run-ledger fill stream does not currently expose a persisted execution
-sequence in its declared schema. If same-symbol fills share a timestamp and
-the ordering cannot be established from immutable source data, do not invent
-the sequence or claim FIFO lineage. Reconciliation is fill-to-fill evidence
+sequence in its declared schema. The inspected table definition also does not
+show database triggers enforcing append-only behavior for internal fill rows;
+its current insert-oriented usage must not be overstated as database-enforced
+immutability. Before relying on internal fill IDs as immutable audit evidence,
+audit every update/delete path and add append-only enforcement only with a
+backward-compatible migration. If same-symbol fills share a timestamp and the
+ordering cannot be established from persisted source data, do not invent the
+sequence or claim FIFO lineage. Reconciliation is fill-to-fill evidence
 matching, not a cost-basis conversion.
 
 ### 3. Review artifact
@@ -110,7 +115,8 @@ append-only report repository with at least:
 
 - `review_id`, `run_id`, combination ID/version and four strategy refs;
 - `selection_run_id` and run-context digest;
-- immutable source internal fill IDs and optional reconciliation batch ID;
+- source internal fill IDs (after their append-only contract is verified) and
+  optional reconciliation batch ID;
 - versioned metric definitions/parameters and generation timestamp;
 - canonical report JSON and content digest.
 
