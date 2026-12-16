@@ -10,10 +10,12 @@ class V1StrategyRunReviewService:
         self, *, review_repository: Any,
         internal_fill_reader: Callable[[str], list[Mapping[str, Any]]],
         reconciliation_reader: Callable[[str, str], list[Mapping[str, Any]]] | None = None,
+        context_resolver: Any,
     ) -> None:
         self._reviews = review_repository
         self._fills = internal_fill_reader
         self._reconciliations = reconciliation_reader
+        self._contexts = context_resolver
 
     def persist_review(
         self, *, run_context: Mapping[str, Any], report: Mapping[str, Any],
@@ -24,6 +26,13 @@ class V1StrategyRunReviewService:
         run_id = str((run or {}).get("run_id") or "").strip()
         if not run_id:
             raise ValueError("validated V1 run context is required")
+        order_context = run_context.get("internal_order") or {}
+        order_id = str(order_context.get("order_id") or "").strip()
+        if not order_id:
+            raise ValueError("review context must identify a persisted V1 internal order")
+        resolved_context = self._contexts.resolve(run_id=run_id, internal_order_id=order_id)
+        if dict(resolved_context) != dict(run_context):
+            raise ValueError("review context no longer matches the persisted V1 run lineage")
         available = self._fills(run_id)
         available_ids = {str(item.get("fill_id")) for item in available}
         selected_ids = sorted(available_ids if source_fill_ids is None
