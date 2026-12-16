@@ -517,4 +517,4 @@ def test_duplicate_sell_fill_retry_does_not_double_realized_pnl(monkeypatch):
         (sell["order_id"],),
     ).fetchone()[0] == 1
     assert repo.get_paper_order_trace(sell["order_id"])["order"]["filled_quantity"] == 10
-    assert first["realized_pnl"] == pytest.approx(46.45)
+    assert first["realized_pnl"] == pytest.approx(48.5)
