@@ -258,6 +258,39 @@ def _cancel_or_fill_process(db_path, order_id, action, barrier, queue, bar_at):
         queue.put((action, "error", type(exc).__name__, str(exc)))
 
 
+def _apply_duplicate_fill_process(db_path, order_id, action, bar_at, barrier, queue):
+    from stock_analysis import store as child_store
+    from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+    child_store.DB_PATH = db_path
+    repo = FusionPaperLedgerRepository()
+    try:
+        barrier.wait(timeout=15)
+        if action == "BUY":
+            result = repo.apply_paper_fill(
+                order_id, bar_at, 100, 10, fee=1,
+                volume_metadata=_VOLUME, bar_volume=100,
+            )
+        else:
+            result = repo.apply_paper_exit_fill(
+                order_id, bar_at, 105, 10, fee=0.5,
+                volume_metadata=_VOLUME, bar_volume=100,
+            )
+        queue.put(("ok", bool(result.get("idempotent_replay")), result.get("fill_id")))
+    except Exception as exc:
+        queue.put(("error", type(exc).__name__, str(exc)))
+
+
+def _read_paper_trace_process(db_path, order_id, queue):
+    from stock_analysis import store as child_store
+    from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+    child_store.DB_PATH = db_path
+    try:
+        trace = FusionPaperLedgerRepository().get_paper_order_trace(order_id)
+        queue.put(("ok", trace))
+    except Exception as exc:
+        queue.put(("error", type(exc).__name__, str(exc)))
+
+
 def test_multiprocess_fill_cancel_race_keeps_order_and_fill_ledger_consistent(monkeypatch, tmp_path):
     db_path = str(tmp_path / "process-race.sqlite")
     monkeypatch.setattr(store, "DB_PATH", db_path)
@@ -522,6 +555,82 @@ def test_duplicate_sell_fill_retry_does_not_double_realized_pnl(monkeypatch):
     ).fetchone()[0] == 1
     assert repo.get_paper_order_trace(sell["order_id"])["order"]["filled_quantity"] == 10
     assert first["realized_pnl"] == pytest.approx(48.5)
+
+
+def test_multiprocess_duplicate_buy_sell_fills_replay_and_recover_after_restart(monkeypatch, tmp_path):
+    db_path = str(tmp_path / "multiprocess-idempotent-replay.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "validate_minute_volume_metadata",
+                        lambda metadata, period: {"trusted": True, "reason": ""})
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    buy, signal, expiry = _approved_order(
+        repo, strategy="multiprocess-replay", quantity=20,
+        signal=datetime.now(timezone.utc) - timedelta(minutes=5),
+        expiry=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    buy_bar = (signal + timedelta(minutes=1)).isoformat()
+
+    def race_duplicate(action, order_id, bar_at):
+        context = multiprocessing.get_context("spawn")
+        barrier = context.Barrier(2)
+        queue = context.Queue()
+        workers = [
+            context.Process(
+                target=_apply_duplicate_fill_process,
+                args=(db_path, order_id, action, bar_at, barrier, queue),
+            )
+            for _ in range(2)
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(30)
+            assert not worker.is_alive(), "duplicate fill process timed out"
+            assert worker.exitcode == 0
+        outcomes = [queue.get(timeout=5) for _ in workers]
+        assert all(item[0] == "ok" for item in outcomes), outcomes
+        assert sorted(item[1] for item in outcomes) == [False, True]
+        assert len({item[2] for item in outcomes}) == 1
+
+    race_duplicate("BUY", buy["order_id"], buy_bar)
+    buy_trace = repo.get_paper_order_trace(buy["order_id"])
+    assert buy_trace["order"]["filled_quantity"] == 10
+    assert len(buy_trace["fills"]) == 1
+    assert len([e for e in buy_trace["lifecycle_events"] if e["event_type"] == "partial_fill"]) == 1
+
+    sell = repo.enqueue_paper_exit_order(
+        buy_trace["position"]["position_id"],
+        (signal + timedelta(minutes=2)).isoformat(), expiry.isoformat(),
+        20, "multiprocess-duplicate-sell",
+    )
+    sell_bar = (signal + timedelta(minutes=3)).isoformat()
+    race_duplicate("SELL", sell["order_id"], sell_bar)
+
+    recovered_context = multiprocessing.get_context("spawn")
+    recovered_queue = recovered_context.Queue()
+    reader = recovered_context.Process(
+        target=_read_paper_trace_process,
+        args=(db_path, sell["order_id"], recovered_queue),
+    )
+    reader.start()
+    reader.join(30)
+    assert not reader.is_alive(), "restart recovery reader timed out"
+    assert reader.exitcode == 0
+    recovered = recovered_queue.get(timeout=5)
+    assert recovered[0] == "ok", recovered
+    trace = recovered[1]
+    assert trace["audit_complete"] is True
+    assert trace["order"]["filled_quantity"] == 10
+    assert trace["order"]["status"] == "pending"
+    assert len(trace["fills"]) == 1
+    assert trace["position"]["quantity"] == 0
+    assert trace["position"]["status"] == "closed"
+    assert trace["position"]["exit_quantity"] == 10
+    assert trace["position"]["realized_pnl"] == pytest.approx(48.5)
+    assert [event["event_type"] for event in trace["lifecycle_events"]] == [
+        "created", "partial_fill",
+    ]
 
 
 def test_v1_paper_ledger_recovers_partial_sell_fill_after_connection_restart(monkeypatch, tmp_path):
