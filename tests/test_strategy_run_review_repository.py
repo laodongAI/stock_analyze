@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from stock_analysis import strategy_run_ledger
+from infrastructure.repositories.strategy_run_review import StrategyRunReviewRepository
+from application.services.v1_strategy_run_review import V1StrategyRunReviewService
+
+
+def _connect(path):
+    def factory():
+        db = sqlite3.connect(path, timeout=30)
+        db.row_factory = sqlite3.Row
+        return db
+    return factory
+
+
+def _context():
+    return {
+        "run": {"run_id": "run-review-1", "combination_id": "combo-1",
+                "combination_version": 2},
+        "strategy_refs": {
+            kind: {"strategy_id": f"{kind}-1", "version": 1, "digest": f"{kind}-digest"}
+            for kind in ("selection", "buy", "sell", "risk")
+        },
+        "selection_snapshot": {"run_id": "selection-1", "selected_count": 10},
+        "internal_order": {"order_id": "order-1", "code": "110001",
+                           "side": "BUY", "quantity": 100},
+        "context_digest": "c" * 64,
+    }
+
+
+def _ready(tmp_path, monkeypatch):
+    path = str(tmp_path / "v1-review.sqlite")
+    connect = _connect(path)
+    monkeypatch.setattr(strategy_run_ledger.store, "connect", connect)
+    strategy_run_ledger.initialize_account("run-review-1", 100_000)
+    with connect() as db:
+        db.execute(
+            """INSERT INTO strategy_run_ledger_fill
+               (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            ("run-review-1", "fill-1", "order-1", "110001", "BUY",
+             "2026-12-16T09:35:00+08:00", 100, 10, 1,
+             "2026-12-16T09:35:00+08:00", "{}"),
+        )
+    return connect, StrategyRunReviewRepository(connect)
+
+
+def test_v1_run_review_is_persisted_versioned_and_idempotent(tmp_path, monkeypatch):
+    connect, repository = _ready(tmp_path, monkeypatch)
+    service = V1StrategyRunReviewService(
+        review_repository=repository,
+        internal_fill_reader=strategy_run_ledger.list_fills,
+    )
+    first = service.persist_review(
+        run_context=_context(),
+        report={"summary": {"trades": 1, "pnl": 12.5}, "metrics_version": "review/1"},
+        reconciliation_batch_id="broker-batch-1",
+    )
+    replay = service.persist_review(
+        run_context=_context(),
+        report={"summary": {"trades": 1, "pnl": 12.5}, "metrics_version": "review/1"},
+        reconciliation_batch_id="broker-batch-1",
+    )
+    assert first["review_id"] == replay["review_id"]
+    assert first["revision"] == 1
+    assert replay["idempotent_replay"] is True
+    assert first["source_fill_ids"] == ["fill-1"]
+    assert first["report"]["provenance"]["reconciliation_batch_id"] == "broker-batch-1"
+
+    second = service.persist_review(
+        run_context=_context(),
+        report={"summary": {"trades": 1, "pnl": 10.0}, "metrics_version": "review/1"},
+        reconciliation_batch_id="broker-batch-1",
+    )
+    assert second["revision"] == 2
+    assert second["review_id"] != first["review_id"]
+    assert [item["revision"] for item in repository.list_reports("run-review-1")] == [1, 2]
+
+    with connect() as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE strategy_run_review_report SET report_json='{}' WHERE review_id=?",
+                (first["review_id"],),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "DELETE FROM strategy_run_review_report WHERE review_id=?",
+                (first["review_id"],),
+            )
+
+
+def test_v1_review_rejects_fill_ids_outside_the_run(tmp_path, monkeypatch):
+    _, repository = _ready(tmp_path, monkeypatch)
+    service = V1StrategyRunReviewService(
+        review_repository=repository,
+        internal_fill_reader=strategy_run_ledger.list_fills,
+    )
+    with pytest.raises(ValueError, match="outside"):
+        service.persist_review(
+            run_context=_context(), report={"summary": {}},
+            source_fill_ids=["not-in-run"],
+        )
