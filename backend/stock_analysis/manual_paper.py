@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 # Retained as module attributes for legacy integrations that patch the V1 market/config modules.
-from . import store
-from .config import BOND_COST
+from . import store  # noqa: F401
+from .config import BOND_COST  # noqa: F401
 from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
 
 
