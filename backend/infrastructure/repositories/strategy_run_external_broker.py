@@ -316,7 +316,8 @@ class StrategyRunExternalBrokerRepository:
                           m.run_context_json AS run_context_json,
                           o.code AS internal_symbol,o.side AS internal_side,
                           o.quantity AS internal_order_quantity,o.filled AS internal_filled_quantity,
-                          o.status AS internal_order_status
+                          o.status AS internal_order_status,
+                          o.signal_at AS internal_order_signal_at
                    FROM strategy_run_external_fill_evidence f
                    LEFT JOIN strategy_run_external_order_mapping m
                      ON m.source=f.source
@@ -365,7 +366,7 @@ class StrategyRunExternalBrokerRepository:
                                   m.run_context_json,f.symbol,f.side,f.quantity,f.price,f.fee,
                                   f.gross_amount,f.occurred_at,o.code AS mapped_code,
                                   o.side AS mapped_side,o.quantity AS mapped_quantity,
-                                  o.filled AS mapped_filled
+                                  o.filled AS mapped_filled,o.signal_at AS mapped_signal_at
                            FROM strategy_run_external_fill_evidence f
                            LEFT JOIN strategy_run_external_order_mapping m
                              ON m.source=f.source
@@ -390,7 +391,8 @@ class StrategyRunExternalBrokerRepository:
                                 or str(frozen_order.get("code") or "") != str(evidence["mapped_code"] or "")
                                 or str(frozen_order.get("side") or "").upper() != str(evidence["mapped_side"] or "").upper()
                                 or int(frozen_order.get("quantity") or 0) != int(evidence["mapped_quantity"] or 0)
-                                or int(frozen_order.get("filled_quantity") or 0) > int(evidence["mapped_filled"] or 0)):
+                                or int(frozen_order.get("filled_quantity") or 0) > int(evidence["mapped_filled"] or 0)
+                                or str(frozen_order.get("signal_at") or "") != str(evidence["mapped_signal_at"] or "")):
                             raise StrategyRunExternalBrokerError("mapped internal order no longer matches its frozen order attestation")
                     external_snapshot = ((result.get("comparison") or {}).get("external") or {})
                     if (str(external_snapshot.get("order_id") or "") != str(evidence["external_order_id"] or "")
