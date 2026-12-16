@@ -466,11 +466,13 @@ def test_duplicate_buy_fill_retry_does_not_mutate_ledger(monkeypatch):
         (order["order_id"],),
     ).fetchone()[0]
 
-    with pytest.raises(ValueError, match="晚于该委托上一笔成交bar"):
-        repo.apply_paper_fill(
-            order["order_id"], bar_at, 100, 10, fee=1,
-            volume_metadata=_VOLUME, bar_volume=100,
-        )
+    replay = repo.apply_paper_fill(
+        order["order_id"], bar_at, 100, 10, fee=1,
+        volume_metadata=_VOLUME, bar_volume=100,
+    )
+    assert replay["idempotent_replay"] is True
+    assert replay["fill_id"] == first["fill_id"]
+    assert {k:v for k,v in replay.items() if k != "idempotent_replay"} == first
 
     trace = repo.get_paper_order_trace(order["order_id"])
     assert first["filled_quantity"] == 10
@@ -502,11 +504,13 @@ def test_duplicate_sell_fill_retry_does_not_double_realized_pnl(monkeypatch):
         "SELECT quantity,entry_fee,exit_quantity,realized_pnl FROM fusion_paper_position WHERE position_id=?",
         (entry["position_id"],),
     ).fetchone()
-    with pytest.raises(ValueError, match="晚于上一笔成交Bar"):
-        repo.apply_paper_exit_fill(
-            sell["order_id"], bar_at, 105, 10, fee=0.5,
-            volume_metadata=_VOLUME, bar_volume=100,
-        )
+    replay = repo.apply_paper_exit_fill(
+        sell["order_id"], bar_at, 105, 10, fee=0.5,
+        volume_metadata=_VOLUME, bar_volume=100,
+    )
+    assert replay["idempotent_replay"] is True
+    assert replay["fill_id"] == first["fill_id"]
+    assert {k:v for k,v in replay.items() if k != "idempotent_replay"} == first
     after = conn.execute(
         "SELECT quantity,entry_fee,exit_quantity,realized_pnl FROM fusion_paper_position WHERE position_id=?",
         (entry["position_id"],),
@@ -566,3 +570,23 @@ def test_v1_paper_ledger_recovers_partial_sell_fill_after_connection_restart(mon
     assert [event["event_type"] for event in trace["lifecycle_events"]] == [
         "created", "partial_fill",
     ]
+
+
+
+def test_duplicate_fill_key_with_different_economic_inputs_is_rejected(monkeypatch):
+    repo, conn = _install_memory_db(monkeypatch)
+    order, signal, _ = _approved_order(repo, strategy="duplicate-conflict", quantity=20)
+    bar_at = (signal + timedelta(minutes=1)).isoformat()
+    first = repo.apply_paper_fill(
+        order["order_id"], bar_at, 100, 10, fee=1,
+        volume_metadata=_VOLUME, bar_volume=100,
+    )
+    with pytest.raises(ValueError, match="不同成交参数"):
+        repo.apply_paper_fill(
+            order["order_id"], bar_at, 101, 10, fee=1,
+            volume_metadata=_VOLUME, bar_volume=100,
+        )
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_paper_fill WHERE order_id=?", (order["order_id"],)
+    ).fetchone()[0] == 1
+    assert repo.get_paper_order_trace(order["order_id"])["fills"][0]["fill_id"] == first["fill_id"]
