@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS fusion_paper_fill (
   fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, bar_at TEXT NOT NULL,
   price REAL NOT NULL, quantity INTEGER NOT NULL, fee REAL NOT NULL,
   slippage REAL NOT NULL, created_at TEXT NOT NULL,
+  result_json TEXT,
   UNIQUE(order_id, bar_at),
   FOREIGN KEY(order_id) REFERENCES fusion_paper_order(order_id)
 );
@@ -193,6 +194,9 @@ def ensure_schema(connection_factory=None) -> None:
         conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         # 兼容既有委托表：新增持仓关联与幂等键；旧委托保留空键，不因历史重复而迁移失败。
         columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_order)")}
+        fill_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_paper_fill)")}
+        if "result_json" not in fill_columns:
+            conn.execute("ALTER TABLE fusion_paper_fill ADD COLUMN result_json TEXT")
         if "position_id" not in columns:
             conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN position_id TEXT")
         if "signal_key" not in columns:
@@ -229,6 +233,56 @@ def ensure_schema(connection_factory=None) -> None:
     except Exception:
         conn.rollback()
         raise
+
+
+def _paper_fill_idempotent_replay(conn, order_id, bar_at, price, quantity, fee, slippage):
+    """Return the persisted result for an exact duplicate (order_id, bar_at)."""
+    row = conn.execute(
+        """SELECT fill_id,price,quantity,fee,slippage,result_json
+           FROM fusion_paper_fill WHERE order_id=? AND bar_at=?""",
+        (order_id, bar_at),
+    ).fetchone()
+    if not row:
+        return None
+    if int(row[2]) != int(quantity) or any(
+        not math.isclose(float(a), float(b), rel_tol=1e-12, abs_tol=1e-12)
+        for a, b in ((row[1], price), (row[3], fee), (row[4], slippage))
+    ):
+        raise ValueError("同一委托同一Bar已存在不同成交参数，拒绝重复入账")
+    if row[5]:
+        result = json.loads(row[5])
+        result["idempotent_replay"] = True
+        return result
+    order = conn.execute(
+        """SELECT side,filled_quantity,status,position_id,requested_quantity
+           FROM fusion_paper_order WHERE order_id=?""", (order_id,)
+    ).fetchone()
+    position = None
+    if order and order[3]:
+        position = conn.execute(
+            "SELECT quantity,status FROM fusion_paper_position WHERE position_id=?",
+            (order[3],),
+        ).fetchone()
+    is_sell = bool(order and order[0] == "SELL")
+    effective_price = float(row[1]) * (1-float(row[4]) if is_sell else 1+float(row[4]))
+    result = {
+        "fill_id": row[0], "order_id": order_id,
+        "position_id": order[3] if order else None,
+        "status": order[2] if order else "unknown",
+        "fill_quantity": int(row[2]),
+        "filled_quantity": int(order[1]) if order else int(row[2]),
+        "remaining_quantity": max(0, int(order[4])-int(order[1])) if order else 0,
+        "effective_price": round(effective_price, 6),
+        "fee": float(row[3]), "idempotent_replay": True,
+        "legacy_result_reconstructed": True,
+    }
+    if is_sell:
+        result.update({
+            "position_status": position[1] if position else "unknown",
+            "remaining_position_quantity": int(position[0]) if position else 0,
+            "remaining_order_quantity": result["remaining_quantity"],
+        })
+    return result
 
 def _record_paper_order_event(conn, order_id: str, event_type: str,
                               occurred_at: str, status: str,
@@ -1157,6 +1211,9 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
         bar_ts = bar_ts.replace(tzinfo=timezone.utc)
     bar_ts = bar_ts.astimezone(timezone.utc)
     conn = _connect()
+    replay = _paper_fill_idempotent_replay(conn, order_id, bar_ts.isoformat(), price, quantity, fee, slippage)
+    if replay is not None:
+        return replay
     order = conn.execute(
         """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
                   signal_at,expires_at,requested_quantity,filled_quantity,status,position_id,side
@@ -1224,6 +1281,10 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
         ).fetchone()
         if not locked_order or locked_order[11] != "SELL":
             raise ValueError("卖出委托不存在")
+        replay = _paper_fill_idempotent_replay(conn, order_id, bar_ts.isoformat(), price, quantity, fee, slippage)
+        if replay is not None:
+            conn.commit()
+            return replay
         (strategy_id,version,code,regime,variant_key,signal_at,expires_at,
          requested,filled,status,position_id,side) = locked_order
         if status != "pending":
@@ -1312,15 +1373,18 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
              regime,effective_price,quantity,effective_price*quantity,pnl,
              "模拟卖出撮合",json.dumps(event,ensure_ascii=False)),
         )
-        conn.commit()
+        result = {"fill_id":fill_id,"order_id":order_id,"position_id":position_id,
+              "status":order_status,"position_status":"closed" if remaining_position == 0 else "open",
+              "fill_quantity":quantity,"remaining_order_quantity":int(requested)-total_filled,
+              "remaining_position_quantity":remaining_position,"realized_pnl":round(pnl,2),
+              "effective_price":round(effective_price,6),"fee":fee}
+    conn.execute("UPDATE fusion_paper_fill SET result_json=? WHERE fill_id=?",
+                 (json.dumps(result, ensure_ascii=False), fill_id))
+    conn.commit()
     except Exception:
         conn.rollback()
         raise
-    return {"fill_id":fill_id,"order_id":order_id,"position_id":position_id,
-            "status":order_status,"position_status":"closed" if remaining_position == 0 else "open",
-            "fill_quantity":quantity,"remaining_order_quantity":int(requested)-total_filled,
-            "remaining_position_quantity":remaining_position,"realized_pnl":round(pnl,2),
-            "effective_price":round(effective_price,6),"fee":fee}
+    return result
 
 
 def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
@@ -1366,6 +1430,9 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
         bar_ts = bar_ts.replace(tzinfo=timezone.utc)
     bar_ts = bar_ts.astimezone(timezone.utc)
     conn = _connect()
+    replay = _paper_fill_idempotent_replay(conn, order_id, bar_ts.isoformat(), price, quantity, fee, slippage)
+    if replay is not None:
+        return replay
     row = conn.execute(
         """SELECT strategy_id,strategy_version,code,market_regime,variant_key,
                   signal_at,expires_at,requested_quantity,filled_quantity,status,position_id
@@ -1437,6 +1504,10 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
         ).fetchone()
         if not locked_order:
             raise ValueError("模拟委托不存在")
+        replay = _paper_fill_idempotent_replay(conn, order_id, bar_ts.isoformat(), price, quantity, fee, slippage)
+        if replay is not None:
+            conn.commit()
+            return replay
         (strategy_id, version, code, regime, variant_key, signal_at, expires_at,
          requested, filled_before, status_before, position_id, side) = locked_order
         if side != "BUY":
@@ -1587,14 +1658,17 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
             (uuid.uuid4().hex,"entry",code,strategy_id,int(version),bar_ts.isoformat(),
              regime,None,effective_price,quantity,effective_price*quantity,None,
              "自动模拟撮合成交",json.dumps(event,ensure_ascii=False)))
+        result = {"fill_id": fill_id, "order_id": order_id, "position_id": new_position_id,
+                  "status": new_status, "fill_quantity": quantity,
+                  "filled_quantity": filled, "remaining_quantity": int(requested)-filled,
+                  "effective_price": round(effective_price, 6), "fee": fee}
+        conn.execute("UPDATE fusion_paper_fill SET result_json=? WHERE fill_id=?",
+                     (json.dumps(result, ensure_ascii=False), fill_id))
         conn.commit()
     except Exception:
         conn.rollback()
         raise
-    return {"fill_id": fill_id, "order_id": order_id, "position_id": new_position_id,
-            "status": new_status, "fill_quantity": quantity,
-            "filled_quantity": filled, "remaining_quantity": int(requested)-filled,
-            "effective_price": round(effective_price, 6), "fee": fee}
+    return result
 
 
 def create_manual_paper_account(account_name: str, initial_cash: float = 1_000_000) -> dict:
