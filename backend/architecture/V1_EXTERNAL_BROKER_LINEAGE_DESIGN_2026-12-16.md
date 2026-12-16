@@ -63,10 +63,15 @@ context when an external order mapping is created. It must:
    requested quantity and current status as validation context.
 6. Canonicalize the immutable run context and calculate a digest.
 
-The mapping/evidence Repository should persist that resolved context as an
-immutable snapshot (combination ID/version, selection run ID, four strategy
-refs, and context digest) beside the existing external-account/order key. It
-must not reach into strategy repositories or implement business validation.
+The mapping/evidence Repository persists the immutable run context
+(combination ID/version, selection run ID, four strategy refs and selected
+universe) with a stable run-level digest. The internal order is stored as a
+separate per-mapping attestation with its own digest, including code, side,
+requested quantity, filled quantity, status and signal time. This distinction
+keeps one run digest stable across multiple broker orders, allowing a single
+run-scoped review report to link a reconciliation batch containing many orders.
+The Repository must not reach into strategy repositories or implement business
+validation.
 
 ### 2. External-deal to internal-fill reconciliation
 
