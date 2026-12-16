@@ -51,8 +51,8 @@ def _candidate(**changes):
         "broker_sequence": "seq-1",
         "normalization_contract": "v1-broker-fill/1",
         "gross_amount_basis": "price_times_quantity",
-        "quantity_unit": "shares",
-        "price_unit": "CNY_per_share",
+        "quantity_unit": "bonds",
+        "price_unit": "CNY_per_bond",
         "fee_unit": "CNY",
     }
     row.update(changes)
