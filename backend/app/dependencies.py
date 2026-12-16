@@ -60,7 +60,8 @@ def get_strategy_run_external_broker_repository():
 
     return StrategyRunExternalBrokerRepository(connection_factory=store.connect)
 
-\ndef get_shared_strategy_regression_service():
+
+def get_shared_strategy_regression_service():
     """Compose the V1-compatible shared-runtime regression use case."""
     from application.services.shared_strategy_regression import SharedStrategyRegressionService
     from infrastructure.legacy.strategy_regression_gateway import LegacySharedStrategyRegressionGateway
