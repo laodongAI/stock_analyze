@@ -66,6 +66,11 @@ def _run(run_id: str):
             "selection_run_id": row[4], "created_at": row[5], "updated_at": row[6]}
 
 
+def get_run(run_id: str) -> dict[str, Any]:
+    """Return the persisted V1 run identity for Application-layer readers."""
+    return _run(run_id)
+
+
 def _transition(run_id: str, target: str, actor: str, reason: str,
                 payload: dict[str, Any] | None = None) -> dict[str, Any]:
     if not actor.strip() or not reason.strip():
