@@ -114,6 +114,10 @@ def test_v1_external_fill_evidence_is_idempotent_and_late_mapping_links_without_
     assert len(linked) == 1
     assert linked[0]["mapped"] is True
     assert linked[0]["internal_order_id"] == "internal-order-1"
+    assert linked[0]["internal_symbol"] == "123001"
+    assert linked[0]["internal_side"] == "BUY"
+    assert linked[0]["internal_order_quantity"] == 100
+    assert linked[0]["internal_filled_quantity"] == 0
     assert linked[0]["raw_payload"] == raw_before
 
     with pytest.raises(StrategyRunExternalBrokerError, match="different raw payload"):
