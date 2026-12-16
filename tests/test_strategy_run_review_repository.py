@@ -55,6 +55,12 @@ class _ContextResolver:
         assert context["internal_order"]["order_id"] == internal_order_id
         return context
 
+    def resolve_run(self, *, run_id):
+        context = _context()
+        assert context["run"]["run_id"] == run_id
+        return {key: value for key, value in context.items()
+                if key not in {"internal_order", "order_context_digest"}}
+
 
 def _ready(tmp_path, monkeypatch):
     path = str(tmp_path / "v1-review.sqlite")
@@ -165,6 +171,28 @@ def test_v1_run_review_is_persisted_versioned_and_idempotent(tmp_path, monkeypat
                 "DELETE FROM strategy_run_review_report WHERE review_id=?",
                 (first["review_id"],),
             )
+
+
+def test_v1_run_review_can_persist_even_when_run_has_no_orders_or_fills(tmp_path, monkeypatch):
+    path = str(tmp_path / "v1-review-empty.sqlite")
+    connect = _connect(path)
+    monkeypatch.setattr(strategy_run_ledger.store, "connect", connect)
+    strategy_run_ledger.initialize_account("run-review-1", 100_000)
+    repository = StrategyRunReviewRepository(connect)
+    service = V1StrategyRunReviewService(
+        review_repository=repository,
+        internal_fill_reader=lambda run_id: [],
+        context_resolver=_ContextResolver(),
+    )
+    run_context = _ContextResolver().resolve_run(run_id="run-review-1")
+    result = service.persist_review(
+        run_context=run_context,
+        report={"summary": {"trades": 0, "pnl": 0}},
+        source_fill_ids=[],
+    )
+    assert result["revision"] == 1
+    assert result["source_fill_ids"] == []
+    assert result["run_context"].get("internal_order") is None
 
 
 def test_v1_review_rejects_fill_ids_outside_the_run(tmp_path, monkeypatch):
