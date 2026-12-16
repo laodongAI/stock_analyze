@@ -235,7 +235,8 @@ def _mapped_context():
         },
         "selection_snapshot": {"run_id": "selection-1", "selected_count": 10},
         "internal_order": {"order_id": "internal-order-1", "code": "123001",
-                           "side": "BUY", "quantity": 100},
+                           "side": "BUY", "quantity": 100, "filled_quantity": 0,
+                           "status": "pending", "signal_at": "2026-12-15T09:30:00"},
     }
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)
