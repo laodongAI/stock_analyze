@@ -86,8 +86,8 @@ class ManualPaperLedgerRepository:
 
     def _buy_risk_assessment(self, conn, account_id: str, limit_price: float,
                              stop_price: float, quantity: int) -> dict:
-        if stop_price <= 0 or stop_price >= limit_price:
-            raise ValueError("买入止损价必须大于0且低于委托限价")
+        from domains.trading.manual_paper_risk import assess_manual_buy_risk
+
         account = conn.execute(
             "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
             (account_id,),
@@ -100,20 +100,14 @@ class ManualPaperLedgerRepository:
         ).fetchall()
         market_value = sum(int(row[0]) * float(row[1]) for row in positions)
         equity = max(0.0, float(account[0]) + float(account[1]) + market_value)
-        budget = equity * 0.02
-        cost_buffer = limit_price * (
-            2 * BOND_COST.commission + 2 * BOND_COST.slippage + 0.0001
+        return assess_manual_buy_risk(
+            equity=equity,
+            limit_price=limit_price,
+            stop_price=stop_price,
+            quantity=quantity,
+            commission_rate=BOND_COST.commission,
+            slippage_rate=BOND_COST.slippage,
         )
-        risk_per_bond = (limit_price - stop_price) + cost_buffer
-        max_quantity = int(budget / risk_per_bond / 10) * 10 if risk_per_bond > 0 else 0
-        risk_amount = risk_per_bond * quantity
-        risk_pct = risk_amount / equity if equity > 0 else 1.0
-        return {
-            "equity": round(equity, 2), "risk_budget": round(budget, 2),
-            "risk_per_bond": round(risk_per_bond, 6),
-            "risk_amount": round(risk_amount, 2), "risk_pct": round(risk_pct, 8),
-            "max_quantity": max_quantity,
-        }
 
     def create_order(self, account_id: str, code: str, side: str, limit_price: float,
                      quantity: int, signal_at: str, expires_at: str, reason: str = "",
