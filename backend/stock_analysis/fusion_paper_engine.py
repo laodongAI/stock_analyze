@@ -417,6 +417,10 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 except Exception:
                     stock_bars = None
                 previous_day = bonds.fetch_bond_kline(code, "15")
+                stop_loss_pct = execution.get("stop_loss_pct")
+                if stop_loss_pct is None:
+                    stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
+                current_price = spot_price_by_code.get(str(code))
                 entry_decision = entry_decision_service.evaluate(
                     bars=bars,
                     now=now_local_naive,
@@ -453,19 +457,6 @@ def scan_approved_signals_once(now: datetime | None = None) -> dict:
                 signal_at = signal_at.astimezone(timezone.utc)
                 account_id = f"{strategy_id}@{int(version)}"
                 account_snapshot = account_snapshots.get(account_id)
-                stop_loss_pct = execution.get("stop_loss_pct")
-                if stop_loss_pct is None:
-                    stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
-                current_price = spot_price_by_code.get(str(code))
-                risk_result = paper_methods.evaluate_entry_capacity(
-                    strategy_id, int(version), str(code), float(current_price or 0),
-                    current_quantity, target_quantity, account_snapshot,
-                    stop_loss_pct=stop_loss_pct,
-                    max_single_position_ratio=float(max_single_ratio),
-                    max_total_exposure=float(max_total_exposure),
-                    max_daily_loss_ratio=float(max_daily_loss_ratio),
-                    max_trade_risk_ratio=float(max_trade_risk_ratio),
-                )
                 if not risk_result["allowed"]:
                     stats["skipped"] += 1
                     risk_event_id = hashlib.sha256(
