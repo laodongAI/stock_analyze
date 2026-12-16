@@ -203,6 +203,12 @@ def ensure_schema(connection_factory=None) -> None:
             conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN signal_key TEXT")
         if "side" not in columns:
             conn.execute("ALTER TABLE fusion_paper_order ADD COLUMN side TEXT NOT NULL DEFAULT 'BUY'")
+        manual_fill_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_fill)")}
+        if "result_json" not in manual_fill_columns:
+            conn.execute("ALTER TABLE fusion_manual_fill ADD COLUMN result_json TEXT")
+        manual_stop_fill_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_stop_fill)")}
+        if "result_json" not in manual_stop_fill_columns:
+            conn.execute("ALTER TABLE fusion_manual_stop_fill ADD COLUMN result_json TEXT")
         manual_order_columns = {row[1] for row in conn.execute("PRAGMA table_info(fusion_manual_order)")}
         if "reserved_quantity" not in manual_order_columns:
             conn.execute("ALTER TABLE fusion_manual_order ADD COLUMN reserved_quantity INTEGER NOT NULL DEFAULT 0")
