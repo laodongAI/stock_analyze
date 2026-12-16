@@ -518,3 +518,51 @@ def test_duplicate_sell_fill_retry_does_not_double_realized_pnl(monkeypatch):
     ).fetchone()[0] == 1
     assert repo.get_paper_order_trace(sell["order_id"])["order"]["filled_quantity"] == 10
     assert first["realized_pnl"] == pytest.approx(48.5)
+
+
+def test_v1_paper_ledger_recovers_partial_sell_fill_after_connection_restart(monkeypatch, tmp_path):
+    db_path = str(tmp_path / "restart-partial-sell.sqlite")
+    monkeypatch.setattr(store, "DB_PATH", db_path)
+    monkeypatch.setattr(store, "validate_minute_volume_metadata",
+                        lambda metadata, period: {"trusted": True, "reason": ""})
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    buy, signal, expiry = _approved_order(
+        repo, strategy="restart-sell-case", quantity=20,
+        signal=now - timedelta(minutes=10), expiry=now + timedelta(hours=1),
+    )
+    entry = repo.apply_paper_fill(
+        buy["order_id"], (signal + timedelta(minutes=1)).isoformat(),
+        100, 20, fee=2, volume_metadata=_VOLUME, bar_volume=100,
+    )
+    sell = repo.enqueue_paper_exit_order(
+        entry["position_id"], (signal + timedelta(minutes=2)).isoformat(),
+        expiry.isoformat(), 20, "restart-partial-sell",
+    )
+    fill_at = (signal + timedelta(minutes=3)).isoformat()
+    fill = repo.apply_paper_exit_fill(
+        sell["order_id"], fill_at, 105, 10, fee=0.5,
+        volume_metadata=_VOLUME, bar_volume=100,
+    )
+    assert fill["position_status"] == "open"
+
+    current = getattr(store._local, "conn", None)
+    if current is not None:
+        current.close()
+    for attribute in ("conn", "database_path"):
+        if hasattr(store._local, attribute):
+            delattr(store._local, attribute)
+
+    recovered = FusionPaperLedgerRepository()
+    trace = recovered.get_paper_order_trace(sell["order_id"])
+    assert trace["audit_complete"] is True
+    assert trace["order"]["filled_quantity"] == 10
+    assert trace["order"]["status"] == "pending"
+    assert trace["fills"][0]["fill_id"] == fill["fill_id"]
+    assert trace["position"]["quantity"] == 10
+    assert trace["position"]["exit_quantity"] == 10
+    assert trace["position"]["realized_pnl"] == pytest.approx(48.5)
+    assert [event["event_type"] for event in trace["lifecycle_events"]] == [
+        "created", "partial_fill",
+    ]
