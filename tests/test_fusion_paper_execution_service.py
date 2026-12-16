@@ -55,7 +55,15 @@ class FakeFusionLive:
 
 def _service():
     fake = FakeFusionLive()
-    return FusionPaperExecutionService(LegacyFusionPaperExecutionGateway(fake)), fake
+
+    def evaluate_candidate_policy(snapshot, account, policy, approval):
+        fake.calls.append(("evaluate", (snapshot, account, policy, approval), {}))
+        return dict(fake.candidate_result)
+
+    return FusionPaperExecutionService(
+        LegacyFusionPaperExecutionGateway(fake),
+        evaluate_candidate_policy=evaluate_candidate_policy,
+    ), fake
 
 
 def test_evaluate_candidate_requires_exact_approved_variant_and_records_decision():
