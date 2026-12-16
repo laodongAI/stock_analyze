@@ -39,6 +39,10 @@ class V1StrategyRunReviewService:
             reconciliations = self._reconciliations(run_id, reconciliation_batch_id)
             if not reconciliations:
                 raise ValueError("reconciliation batch does not exist for this V1 run")
+            context_digest = str(run_context.get("context_digest") or "")
+            if any(str(item.get("context_digest") or "") != context_digest
+                   for item in reconciliations):
+                raise ValueError("reconciliation batch run-context digest does not match this review")
         # The report is copied and enriched; the legacy pure calculator remains unchanged.
         payload = dict(report)
         if reconciliation_batch_id:
