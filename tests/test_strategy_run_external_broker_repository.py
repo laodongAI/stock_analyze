@@ -299,7 +299,7 @@ def test_v1_external_deal_reconciles_to_one_exact_internal_fill(tmp_path, monkey
         "matched": 1, "unmatched": 0, "ambiguous": 0, "variance": 0,
     }
     assert result["results"][0]["internal_fill_id"] == "internal-fill-1"
-    assert result["results"][0]["context_digest"] == "a" * 64
+    assert result["results"][0]["context_digest"] == _mapped_context()["context_digest"]
     replay = service.reconcile_run(
         run_id="run-v1-1", source="eastmoney",
         external_account_id="broker-account-1", batch_id="batch-1",
