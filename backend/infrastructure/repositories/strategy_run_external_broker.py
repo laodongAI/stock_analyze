@@ -6,6 +6,7 @@ cash, positions, or simulated order state; reconciliation is a read-only applica
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sqlite3
@@ -143,8 +144,15 @@ class StrategyRunExternalBrokerRepository:
                 raise StrategyRunExternalBrokerError("run_context must be a mapping")
             context_digest = self._required_text(context, "context_digest")
             context_payload = dict(context)
-            if not isinstance(context_payload, dict):
-                raise StrategyRunExternalBrokerError("run_context is invalid")
+            digest_payload = dict(context_payload)
+            digest_payload.pop("context_digest", None)
+            canonical = json.dumps(
+                digest_payload, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            actual_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            if context_digest != actual_digest:
+                raise StrategyRunExternalBrokerError("run_context digest does not match its canonical content")
             context_json = json.dumps(
                 context_payload, ensure_ascii=False, sort_keys=True,
                 separators=(",", ":"), allow_nan=False,
