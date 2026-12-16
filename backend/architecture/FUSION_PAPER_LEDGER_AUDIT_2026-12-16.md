@@ -9,6 +9,8 @@ Audited the current `main` implementation in:
 - `backend/stock_analysis/fusion_live.py` (compatibility facade)
 - `backend/application/services/fusion_paper_execution.py`
 - `backend/application/services/fusion_paper_workers.py`
+- `backend/strategy_v2/application/trade_reconstructor.py`
+- `backend/infrastructure/repositories/manual_paper_stop_protection.py`
 
 The legacy `fusion_live.py` path is now a facade; the active SQL and accounting implementation is the Infrastructure repository.
 
@@ -18,7 +20,7 @@ The legacy `fusion_live.py` path is now a facade; the active SQL and accounting 
 
 The current `fusion_paper_position` stores one aggregate `entry_price`, `quantity`, and `entry_fee`. Additional BUY fills update `entry_price` using a quantity-weighted average. Partial SELL fills allocate remaining entry fees pro rata against the aggregate open quantity and calculate realized PnL from that aggregate entry price.
 
-There is no per-fill open-lot table, no FIFO lot-consumption routine, and no persisted lot-level remaining quantity/cost in this Fusion Paper ledger. The current behavior is weighted-average cost, not FIFO.
+There is no per-fill open-lot table, no FIFO lot-consumption routine, and no persisted lot-level remaining quantity/cost in this Fusion Paper ledger. The current behavior is weighted-average cost, not FIFO. By contrast, V2 `trade_reconstructor.py` explicitly rebuilds closed/open FIFO lots from immutable fills and fee allocation. Manual Paper's `reduce_active_stops_fifo` orders protective stop reservations by age; that is FIFO stop-reservation reduction, not FIFO position cost-basis accounting.
 
 This is a material accounting-semantic finding. Do not describe the current implementation as FIFO, and do not migrate or silently replace the weighted-average results with FIFO. Before changing the method, compare the historical V1 ledger implementation and stored trade records from the user's real SQLite database. If V1 truly used FIFO, the migration must preserve lot-level lineage and produce an explicit reconciliation report. If V1 also used weighted-average cost, document that as the established contract and keep FIFO as a separate, versioned accounting policy rather than changing old runs.
 
