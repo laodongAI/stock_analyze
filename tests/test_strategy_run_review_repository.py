@@ -128,6 +128,7 @@ def test_v1_review_rejects_fill_ids_outside_the_run(tmp_path, monkeypatch):
         reconciliation_reader=lambda run_id, batch_id: external.list_reconciliations(
             run_id=run_id, batch_id=batch_id,
         ),
+        context_resolver=_ContextResolver(),
     )
     with pytest.raises(ValueError, match="outside"):
         service.persist_review(
