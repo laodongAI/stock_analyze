@@ -20,6 +20,16 @@ def _aware_utc(value: Any) -> datetime | None:
     return stamp.astimezone(timezone.utc)
 
 
+def _exchange_trade_date(value: Any) -> str | None:
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        return None
+    return stamp.date().isoformat()
+
+
 class V1ExternalBrokerReconciliationService:
     def __init__(
         self, *, evidence_repository: Any,
@@ -158,8 +168,14 @@ class V1ExternalBrokerReconciliationService:
                 results.append(result)
                 continue
             external_time = _aware_utc(external.get("occurred_at"))
-            if external_time is None:
+            exchange_date = _exchange_trade_date(external.get("occurred_at"))
+            if external_time is None or exchange_date is None:
                 result["blockers"].append("EXTERNAL_TIMESTAMP_MISSING_TIMEZONE_OR_INVALID")
+                result["status"] = "variance"
+                results.append(result)
+                continue
+            if exchange_date != str(external.get("trade_date") or ""):
+                result["blockers"].append("EXTERNAL_TRADE_DATE_MISMATCH")
                 result["status"] = "variance"
                 results.append(result)
                 continue
