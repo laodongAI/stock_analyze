@@ -7,8 +7,12 @@ from typing import Any, Mapping
 class FusionPaperExecutionService:
     """Own HTTP-independent orchestration for the legacy paper execution ledger."""
 
-    def __init__(self, gateway: Any) -> None:
+    def __init__(self, gateway: Any, *, evaluate_candidate_policy: Any = None) -> None:
         self._gateway = gateway
+        if evaluate_candidate_policy is None:
+            from domains.trading.paper_risk import evaluate_live_candidate
+            evaluate_candidate_policy = evaluate_live_candidate
+        self._evaluate_candidate_policy = evaluate_candidate_policy
 
     def evaluate_candidate(self, body: Mapping[str, Any]) -> dict:
         snapshot = body.get("snapshot", {})
@@ -22,7 +26,7 @@ class FusionPaperExecutionService:
         approval = self._gateway.select_approved_variant(strategy_id, version, regime)
         if approval and str(snapshot.get("variant_key", "")) != approval["variant_key"]:
             approval = None
-        result = self._gateway.evaluate_live_candidate(snapshot, account, policy, approval)
+        result = self._evaluate_candidate_policy(snapshot, account, policy, approval)
         if approval:
             result["selected_variant"] = approval
         event = {
