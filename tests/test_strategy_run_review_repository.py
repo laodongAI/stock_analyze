@@ -92,7 +92,11 @@ def _ready(tmp_path, monkeypatch):
         "batch_id": "broker-batch-1", "run_id": "run-review-1",
         "internal_order_id": "order-1", "internal_fill_id": "fill-1",
         "status": "matched", "blockers": [], "context_digest": context["context_digest"],
-        "comparison": {"matched": True},
+        "comparison": {"matched_fill": {
+            "fill_id": "fill-1", "symbol": "110001", "side": "BUY",
+            "quantity": 10, "price": 100, "fee": 1,
+            "occurred_at": "2026-12-16T09:35:00+08:00",
+        }},
     }])
     return connect, StrategyRunReviewRepository(connect), external
 
