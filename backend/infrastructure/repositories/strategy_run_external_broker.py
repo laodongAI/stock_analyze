@@ -348,7 +348,8 @@ class StrategyRunExternalBrokerRepository:
                     )
                     key = (source, account, trade_date, deal, batch)
                     evidence = db.execute(
-                        """SELECT f.external_order_id,m.run_id,m.internal_order_id,m.context_digest
+                        """SELECT f.external_order_id,m.run_id,m.internal_order_id,m.context_digest,
+                                  f.symbol,f.side,f.quantity,f.price,f.fee,f.gross_amount,f.occurred_at
                            FROM strategy_run_external_fill_evidence f
                            LEFT JOIN strategy_run_external_order_mapping m
                              ON m.source=f.source
@@ -364,6 +365,17 @@ class StrategyRunExternalBrokerRepository:
                             or str(result.get("internal_order_id") or "") != str(evidence["internal_order_id"] or "")
                             or str(result.get("context_digest") or "") != str(evidence["context_digest"] or "")):
                         raise StrategyRunExternalBrokerError("reconciliation lineage does not match immutable broker mapping")
+                    external_snapshot = ((result.get("comparison") or {}).get("external") or {})
+                    if (str(external_snapshot.get("order_id") or "") != str(evidence["external_order_id"] or "")
+                            or str(external_snapshot.get("symbol") or "") != str(evidence["symbol"])
+                            or str(external_snapshot.get("side") or "").upper() != str(evidence["side"]).upper()
+                            or int(external_snapshot.get("quantity") or 0) != int(evidence["quantity"])
+                            or not math.isclose(float(external_snapshot.get("price") or 0), float(evidence["price"]), rel_tol=0, abs_tol=1e-12)
+                            or (external_snapshot.get("fee") is None) != (evidence["fee"] is None)
+                            or (evidence["fee"] is not None and not math.isclose(float(external_snapshot["fee"]), float(evidence["fee"]), rel_tol=0, abs_tol=1e-12))
+                            or external_snapshot.get("gross_amount") != evidence["gross_amount"]
+                            or str(external_snapshot.get("occurred_at") or "") != str(evidence["occurred_at"])):
+                        raise StrategyRunExternalBrokerError("reconciliation external snapshot differs from immutable deal evidence")
                     if status == "matched":
                         if not result.get("internal_fill_id") or not result.get("run_id") or not result.get("internal_order_id"):
                             raise StrategyRunExternalBrokerError("matched reconciliation requires run/order/fill identity")
