@@ -368,12 +368,22 @@ class StrategyRunExternalBrokerRepository:
                         if not result.get("internal_fill_id") or not result.get("run_id") or not result.get("internal_order_id"):
                             raise StrategyRunExternalBrokerError("matched reconciliation requires run/order/fill identity")
                         internal_fill = db.execute(
-                            """SELECT order_id FROM strategy_run_ledger_fill
+                            """SELECT order_id,code,side,price,quantity,fee,occurred_at
+                               FROM strategy_run_ledger_fill
                                WHERE run_id=? AND fill_id=?""",
                             (result["run_id"], result["internal_fill_id"]),
                         ).fetchone()
                         if internal_fill is None or str(internal_fill[0]) != str(result["internal_order_id"]):
                             raise StrategyRunExternalBrokerError("matched internal fill does not belong to mapped V1 order")
+                        matched_snapshot = ((result.get("comparison") or {}).get("matched_fill") or {})
+                        if (str(matched_snapshot.get("fill_id") or "") != str(result["internal_fill_id"])
+                                or str(matched_snapshot.get("symbol") or "") != str(internal_fill[1])
+                                or str(matched_snapshot.get("side") or "").upper() != str(internal_fill[2]).upper()
+                                or int(matched_snapshot.get("quantity") or 0) != int(internal_fill[4])
+                                or not math.isclose(float(matched_snapshot.get("price") or 0), float(internal_fill[3]), rel_tol=0, abs_tol=1e-12)
+                                or not math.isclose(float(matched_snapshot.get("fee") or 0), float(internal_fill[5]), rel_tol=0, abs_tol=1e-12)
+                                or str(matched_snapshot.get("occurred_at") or "") != str(internal_fill[6])):
+                            raise StrategyRunExternalBrokerError("matched internal fill changed after reconciliation calculation")
                     existing = db.execute(
                         """SELECT run_id,internal_order_id,internal_fill_id,status,
                                   blockers_json,comparison_json,context_digest
