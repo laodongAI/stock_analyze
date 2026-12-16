@@ -265,6 +265,8 @@ class StrategyRunExternalBrokerRepository:
         with closing(self._connect()) as db:
             rows = db.execute(
                 """SELECT f.*,m.run_id,m.internal_order_id,
+                          m.context_digest AS run_context_digest,
+                          m.run_context_json AS run_context_json,
                           o.code AS internal_symbol,o.side AS internal_side,
                           o.quantity AS internal_order_quantity,o.filled AS internal_filled_quantity,
                           o.status AS internal_order_status
@@ -283,6 +285,8 @@ class StrategyRunExternalBrokerRepository:
             item = dict(row)
             raw = json.loads(item.pop("raw_payload_json"))
             item["raw_payload"] = raw
+            item["run_context"] = json.loads(item.pop("run_context_json") or "{}")
+            item["context_digest"] = item.pop("run_context_digest", "")
             item["mapped"] = bool(item.get("run_id") and item.get("internal_order_id"))
             result.append(item)
         return result
