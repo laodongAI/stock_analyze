@@ -97,9 +97,13 @@ def get_v1_strategy_run_review_service():
     from application.services.v1_strategy_run_review import V1StrategyRunReviewService
     from stock_analysis import strategy_run_ledger
 
+    evidence_repository = get_strategy_run_external_broker_repository()
     return V1StrategyRunReviewService(
         review_repository=get_v1_strategy_run_review_repository(),
         internal_fill_reader=strategy_run_ledger.list_fills,
+        reconciliation_reader=lambda run_id, batch_id: evidence_repository.list_reconciliations(
+            run_id=run_id, batch_id=batch_id,
+        ),
     )
 
 
