@@ -438,3 +438,11 @@ A focused regression test was added to
 `tests/test_strategy_run_ledger.py`, and selection repository tests now assert
 that snapshot updates/deletes are rejected. These tests are source-only until a
 runner produces actual test logs.
+
+
+The latest append-only fill/selection test commit
+`c5fd307542c849c2673d2bf09d3d4e932826627a` triggered CI run
+`49723596029` and Windows compatibility run `49723595997`. All three jobs
+again ended with failure conclusions and empty step lists. No test runner
+output or logs were available, so the append-only tests remain unexecuted in
+this environment.
