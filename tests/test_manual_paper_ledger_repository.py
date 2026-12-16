@@ -671,3 +671,139 @@ def test_manual_partial_buy_cancel_releases_only_unfilled_reservation(monkeypatc
     assert tuple(order_after) == ("cancelled", 50, 0, 0)
     assert tuple(account_after) == pytest.approx((100_000 - 99 * 50 - 1, 0))
     assert position[0] == 50
+
+
+
+def _manual_file_repositories(tmp_path):
+    db_path = str(tmp_path / "manual-paper-restart.sqlite")
+
+    def connect():
+        connection = sqlite3.connect(db_path, timeout=20)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    fusion = FusionPaperLedgerRepository(connection_factory=connect)
+    fusion.ensure_schema()
+    account = fusion.create_manual_paper_account("manual-restart-account", 100_000)
+    return ManualPaperLedgerRepository(connection_factory=connect), account
+
+
+def test_manual_cancel_and_expiry_reservations_survive_repository_restart(tmp_path):
+    repo, account = _manual_file_repositories(tmp_path)
+    now = datetime.now(timezone.utc)
+    partial = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=2)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(), "restart-cancel", stop_price=95,
+    )
+    filled = repo.apply_manual_order_fill(
+        order_id=partial["order_id"], bar_at=(now - timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda order, position: _buy_fill_plan(order, position, 50),
+    )
+    assert filled["filled"] is True
+    cancelled = repo.cancel_order(partial["order_id"])
+    assert cancelled["status"] == "cancelled"
+
+    expiring = repo.create_order(
+        account["account_id"], "123002", "BUY", 100, 100,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now - timedelta(minutes=1)).isoformat(), "restart-expiry", stop_price=95,
+    )
+    expired = repo.expire_order(expiring["order_id"])
+    assert expired["status"] == "expired"
+
+    # A new repository instance simulates process restart; persisted reservations
+    # and the already-filled position must remain mutually consistent.
+    recovered, _ = _manual_file_repositories_existing(tmp_path)
+    connection = recovered._connection_factory()
+    cancel_state = connection.execute(
+        "SELECT status,filled_quantity,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+        (partial["order_id"],),
+    ).fetchone()
+    expiry_state = connection.execute(
+        "SELECT status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+        (expiring["order_id"],),
+    ).fetchone()
+    cash = connection.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    position = connection.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()
+    assert tuple(cancel_state) == ("cancelled", 50, 0)
+    assert tuple(expiry_state) == ("expired", 0)
+    assert tuple(cash) == pytest.approx((100_000 - 50 * 99 - 1, 0))
+    assert position[0] == 50
+
+
+def _manual_file_repositories_existing(tmp_path):
+    db_path = str(tmp_path / "manual-paper-restart.sqlite")
+
+    def connect():
+        connection = sqlite3.connect(db_path, timeout=20)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    return ManualPaperLedgerRepository(connection_factory=connect), None
+
+
+def test_manual_triggered_stop_partial_fill_recovers_after_repository_restart(tmp_path):
+    repo, account = _manual_file_repositories(tmp_path)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=2)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(), "restart-stop", stop_price=95,
+    )
+    buy = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=(now - timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda current, position: _buy_fill_plan(current, position, 50),
+    )
+    assert buy["filled"] is True
+    connection = repo._connection_factory()
+    stop_id = connection.execute(
+        "SELECT stop_id FROM fusion_manual_stop WHERE parent_order_id=?",
+        (order["order_id"],),
+    ).fetchone()[0]
+
+    trigger_at = now.isoformat()
+    assert repo.trigger_manual_stop(stop_id, trigger_at)["triggered"] is True
+    first = repo.apply_manual_stop_fill(
+        stop_id=stop_id, bar_at=trigger_at,
+        fill_calculator=lambda stop, position: _stop_fill_plan(stop, position, cap=20),
+    )
+    assert first["filled"] is True
+    assert first["quantity"] == 20
+
+    recovered, _ = _manual_file_repositories_existing(tmp_path)
+    recovered_connection = recovered._connection_factory()
+    stop_state = recovered_connection.execute(
+        "SELECT requested_quantity,filled_quantity,status FROM fusion_manual_stop WHERE stop_id=?",
+        (stop_id,),
+    ).fetchone()
+    position_state = recovered_connection.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()
+    fills = recovered_connection.execute(
+        "SELECT fill_id,quantity FROM fusion_manual_stop_fill WHERE stop_id=?",
+        (stop_id,),
+    ).fetchall()
+    assert tuple(stop_state) == (50, 20, "triggered")
+    assert position_state[0] == 30
+    assert len(fills) == 1 and fills[0][1] == 20
+
+    final = recovered.apply_manual_stop_fill(
+        stop_id=stop_id, bar_at=(now + timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda stop, position: _stop_fill_plan(stop, position, cap=50),
+    )
+    assert final["filled"] is True
+    assert final["quantity"] == 30
+    assert final["status"] == "filled"
+    final_position = recovered._connection_factory().execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()
+    assert final_position[0] == 0
