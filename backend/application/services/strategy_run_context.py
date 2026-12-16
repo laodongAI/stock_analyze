@@ -209,9 +209,10 @@ __all__ = ["StrategyRunContextError", "StrategyRunContextResolver"]
 
 def build_v1_strategy_run_context_resolver() -> StrategyRunContextResolver:
     """Compose the V1 resolver against the existing V1 SQLite read models."""
-    from stock_analysis import strategy_repository, strategy_run_lifecycle, store
+    from stock_analysis import strategy_repository, strategy_run_lifecycle, strategy_selection, store
 
     def read_selection(selection_run_id: str):
+        strategy_selection.ensure_schema()
         with store.connect() as db:
             header = db.execute(
                 """SELECT run_id,combination_id,combination_version,
