@@ -82,7 +82,7 @@ def _ready(tmp_path, monkeypatch):
             "side": "BUY", "occurred_at": "2026-12-16T09:35:00+08:00",
             "quantity": 10, "price": 100, "fee": 1, "gross_amount": 1000,
             "normalization_contract": "v1-broker-fill/1",
-            "quantity_unit": "shares", "price_unit": "CNY_per_share",
+            "quantity_unit": "bonds", "price_unit": "CNY_per_bond",
             "fee_unit": "CNY", "gross_amount_basis": "price_times_quantity",
         }],
     )
