@@ -9,9 +9,11 @@ class V1StrategyRunReviewService:
     def __init__(
         self, *, review_repository: Any,
         internal_fill_reader: Callable[[str], list[Mapping[str, Any]]],
+        reconciliation_reader: Callable[[str, str], list[Mapping[str, Any]]] | None = None,
     ) -> None:
         self._reviews = review_repository
         self._fills = internal_fill_reader
+        self._reconciliations = reconciliation_reader
 
     def persist_review(
         self, *, run_context: Mapping[str, Any], report: Mapping[str, Any],
@@ -28,8 +30,22 @@ class V1StrategyRunReviewService:
                               else {str(value) for value in source_fill_ids})
         if not set(selected_ids).issubset(available_ids):
             raise ValueError("review references a fill outside the validated V1 run")
+        # A report linked to broker reconciliation must embed the exact persisted batch,
+        # not merely store an unchecked batch identifier.
+        reconciliations = []
+        if reconciliation_batch_id:
+            if self._reconciliations is None:
+                raise ValueError("reconciliation reader is required when linking a broker batch")
+            reconciliations = self._reconciliations(run_id, reconciliation_batch_id)
+            if not reconciliations:
+                raise ValueError("reconciliation batch does not exist for this V1 run")
         # The report is copied and enriched; the legacy pure calculator remains unchanged.
         payload = dict(report)
+        if reconciliation_batch_id:
+            payload["external_broker_reconciliation"] = {
+                "batch_id": reconciliation_batch_id,
+                "results": [dict(item) for item in reconciliations],
+            }
         payload["provenance"] = {
             "run_id": run_id,
             "context_digest": str(run_context.get("context_digest") or ""),
