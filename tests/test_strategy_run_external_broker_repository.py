@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import pytest
+
+from stock_analysis import strategy_run_ledger
+from infrastructure.repositories.strategy_run_external_broker import (
+    StrategyRunExternalBrokerError,
+    StrategyRunExternalBrokerRepository,
+)
+
+
+def _connection_factory(path):
+    def connect():
+        db = sqlite3.connect(path, timeout=30)
+        db.row_factory = sqlite3.Row
+        return db
+    return connect
+
+
+def _ready_repository(tmp_path, monkeypatch):
+    path = str(tmp_path / "v1-run-ledger.sqlite")
+    connect = _connection_factory(path)
+    monkeypatch.setattr(strategy_run_ledger.store, "connect", connect)
+    strategy_run_ledger.initialize_account("run-v1-1", 100_000, 8)
+    with connect() as db:
+        db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            ("run-v1-1", "internal-order-1", "123001", "BUY", "pending",
+             100, 0, "2026-12-15T09:30:00", "2026-12-15T09:30:00", "{}"),
+        )
+    return connect, StrategyRunExternalBrokerRepository(connect)
+
+
+def _candidate(**changes):
+    row = {
+        "external_deal_id": "deal-001",
+        "trade_date": "2026-12-15",
+        "external_order_id": "broker-order-001",
+        "symbol": "123001",
+        "side": "BUY",
+        "occurred_at": "2026-12-15T09:35:00+08:00",
+        "quantity": 10,
+        "price": 100.25,
+        "fee": 0.12,
+        "gross_amount": 1002.5,
+        "broker_sequence": "seq-1",
+    }
+    row.update(changes)
+    return row
+
+
+def test_v1_external_order_mapping_is_run_scoped_immutable_and_idempotent(tmp_path, monkeypatch):
+    _, repo = _ready_repository(tmp_path, monkeypatch)
+    mapping = {
+        "source": "eastmoney",
+        "external_account_id": "broker-account-1",
+        "external_order_id": "broker-order-001",
+        "run_id": "run-v1-1",
+        "internal_order_id": "internal-order-1",
+    }
+    first = repo.create_order_mapping(mapping)
+    replay = repo.create_order_mapping(mapping)
+    assert first == replay
+    assert repo.list_order_mappings(
+        source="eastmoney", external_account_id="broker-account-1",
+        run_id="run-v1-1",
+    ) == [mapping]
+
+    with pytest.raises(StrategyRunExternalBrokerError, match="immutable"):
+        repo.create_order_mapping({**mapping, "internal_order_id": "another-order"})
+
+    with pytest.raises(StrategyRunExternalBrokerError, match="does not exist"):
+        repo.create_order_mapping({**mapping, "external_order_id": "unknown",
+                                   "internal_order_id": "missing-order"})
+
+
+def test_v1_external_fill_evidence_is_idempotent_and_late_mapping_links_without_mutation(
+    tmp_path, monkeypatch,
+):
+    _, repo = _ready_repository(tmp_path, monkeypatch)
+    candidate = _candidate()
+    assert repo.persist_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+        candidates=[candidate],
+    ) == {"inserted": 1, "replayed": 0}
+    assert repo.persist_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+        candidates=[candidate],
+    ) == {"inserted": 0, "replayed": 1}
+
+    unlinked = repo.list_fills(source="eastmoney", external_account_id="broker-account-1")
+    assert len(unlinked) == 1
+    assert unlinked[0]["mapped"] is False
+    raw_before = unlinked[0]["raw_payload"]
+
+    repo.create_order_mapping({
+        "source": "eastmoney",
+        "external_account_id": "broker-account-1",
+        "external_order_id": "broker-order-001",
+        "run_id": "run-v1-1",
+        "internal_order_id": "internal-order-1",
+    })
+    linked = repo.list_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+        run_id="run-v1-1",
+    )
+    assert len(linked) == 1
+    assert linked[0]["mapped"] is True
+    assert linked[0]["internal_order_id"] == "internal-order-1"
+    assert linked[0]["raw_payload"] == raw_before
+
+    with pytest.raises(StrategyRunExternalBrokerError, match="different raw payload"):
+        repo.persist_fills(
+            source="eastmoney", external_account_id="broker-account-1",
+            candidates=[_candidate(price=100.30)],
+        )
+
+
+def test_v1_external_evidence_is_append_only_and_never_creates_paper_fills(tmp_path, monkeypatch):
+    connect, repo = _ready_repository(tmp_path, monkeypatch)
+    mapping = {
+        "source": "eastmoney", "external_account_id": "broker-account-1",
+        "external_order_id": "broker-order-001", "run_id": "run-v1-1",
+        "internal_order_id": "internal-order-1",
+    }
+    repo.create_order_mapping(mapping)
+    repo.persist_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+        candidates=[_candidate()],
+    )
+
+    with connect() as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                """UPDATE strategy_run_external_order_mapping
+                   SET internal_order_id='changed'"""
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                """DELETE FROM strategy_run_external_fill_evidence
+                   WHERE external_deal_id='deal-001'"""
+            )
+        assert db.execute(
+            "SELECT COUNT(*) FROM strategy_run_ledger_fill"
+        ).fetchone()[0] == 0
+        assert db.execute(
+            "SELECT COUNT(*) FROM strategy_run_external_fill_evidence"
+        ).fetchone()[0] == 1
+
+
+def test_v1_external_fill_batch_rolls_back_on_conflicting_duplicate(tmp_path, monkeypatch):
+    _, repo = _ready_repository(tmp_path, monkeypatch)
+    with pytest.raises(StrategyRunExternalBrokerError, match="different raw payload"):
+        repo.persist_fills(
+            source="eastmoney", external_account_id="broker-account-1",
+            candidates=[_candidate(), _candidate(price=101)],
+        )
+    assert repo.list_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+    ) == []
