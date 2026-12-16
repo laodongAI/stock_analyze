@@ -14,6 +14,13 @@ class StrategyRunContextError(ValueError):
 _REQUIRED_KINDS = ("selection", "buy", "sell", "risk")
 
 
+def _as_int(value: Any, label: str) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise StrategyRunContextError(f"{label} is invalid") from exc
+
+
 def _canonical_digest(payload: Mapping[str, Any]) -> str:
     encoded = json.dumps(
         payload, ensure_ascii=False, sort_keys=True,
@@ -61,7 +68,7 @@ class StrategyRunContextResolver:
 
         combination = self._strategy_reader(combination_id, combination_version)
         if (not combination or combination.get("kind") != "combination"
-                or int(combination.get("version") or 0) != combination_version
+                or _as_int(combination.get("version"), "combination version") != combination_version
                 or str(combination.get("strategy_id") or "") != combination_id):
             raise StrategyRunContextError("pinned V1 combination version is missing or inconsistent")
         definition = (combination.get("snapshot") or {}).get("definition") or {}
@@ -84,7 +91,7 @@ class StrategyRunContextResolver:
             asset = self._strategy_reader(strategy_id, version)
             if (not asset or asset.get("kind") != kind
                     or str(asset.get("strategy_id") or "") != strategy_id
-                    or int(asset.get("version") or 0) != version
+                    or _as_int(asset.get("version"), f"{kind} strategy version") != version
                     or asset.get("lifecycle") == "disabled"):
                 raise StrategyRunContextError(f"{kind} strategy version is missing, disabled or mismatched")
             resolved_refs[kind] = {
@@ -101,12 +108,12 @@ class StrategyRunContextResolver:
         expected_selection = resolved_refs["selection"]
         if (str(header.get("run_id") or "") != selection_run_id
                 or str(header.get("combination_id") or "") != combination_id
-                or int(header.get("combination_version") or 0) != combination_version
+                or _as_int(header.get("combination_version"), "selection combination version") != combination_version
                 or str(header.get("selection_strategy_id") or "") != expected_selection["strategy_id"]
-                or int(header.get("selection_version") or 0) != expected_selection["version"]
+                or _as_int(header.get("selection_version"), "selection strategy version") != expected_selection["version"]
                 or str(header.get("rule_version") or "") != expected_selection["digest"]
                 or str(header.get("state") or "") != "ready"
-                or int(header.get("selected_count") or 0) != 10):
+                or _as_int(header.get("selected_count"), "selection selected_count") != 10):
             raise StrategyRunContextError("selection snapshot does not match pinned combination/selection version")
         items = selection.get("items")
         if not isinstance(items, (list, tuple)):
@@ -120,7 +127,7 @@ class StrategyRunContextResolver:
                 raise StrategyRunContextError("selection snapshot contains an empty selected code")
             normalized_items.append({
                 "code": code,
-                "rank": int(item.get("rank_order") or 0),
+                "rank": _as_int(item.get("rank_order"), "selection item rank"),
                 "score": item.get("score"),
                 "reason": item.get("reason"),
             })
@@ -134,7 +141,7 @@ class StrategyRunContextResolver:
         code = str(order.get("code") or "").strip()
         side = str(order.get("side") or "").upper()
         try:
-            quantity = int(order.get("quantity") or 0)
+            quantity = _as_int(order.get("quantity"), "internal order quantity")
         except (TypeError, ValueError) as exc:
             raise StrategyRunContextError("internal order quantity is invalid") from exc
         if code not in {item["code"] for item in normalized_items}:
