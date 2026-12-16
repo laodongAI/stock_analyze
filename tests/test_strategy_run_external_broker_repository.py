@@ -216,3 +216,152 @@ def test_v1_external_deal_duplicate_import_is_serialized_across_processes(tmp_pa
         source="eastmoney", external_account_id="broker-account-1",
     )
     assert len(rows) == 1
+
+
+def _mapped_context():
+    return {
+        "run": {"run_id": "run-v1-1", "combination_id": "combo.v1",
+                "combination_version": 1},
+        "strategy_refs": {
+            kind: {"strategy_id": f"{kind}.v1", "version": 1, "digest": f"{kind}-digest"}
+            for kind in ("selection", "buy", "sell", "risk")
+        },
+        "selection_snapshot": {"run_id": "selection-1", "selected_count": 10},
+        "internal_order": {"order_id": "internal-order-1", "code": "123001",
+                           "side": "BUY", "quantity": 100},
+        "context_digest": "a" * 64,
+    }
+
+
+def _insert_internal_fill(connect, *, fill_id="internal-fill-1", price=100.25,
+                          fee=0.12, occurred_at="2026-12-15T09:35:00+08:00"):
+    with connect() as db:
+        db.execute(
+            """INSERT INTO strategy_run_ledger_fill
+               (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            ("run-v1-1", fill_id, "internal-order-1", "123001", "BUY",
+             occurred_at, price, 10, fee, occurred_at, "{}"),
+        )
+        db.execute(
+            """UPDATE strategy_run_ledger_order SET filled=filled+10,status='partially_filled'
+               WHERE run_id='run-v1-1' AND order_id='internal-order-1'"""
+        )
+
+
+def test_v1_order_mapping_freezes_resolved_run_context(tmp_path, monkeypatch):
+    _, repo = _ready_repository(tmp_path, monkeypatch)
+    mapping = {
+        "source": "eastmoney", "external_account_id": "broker-account-1",
+        "external_order_id": "broker-order-001", "run_id": "run-v1-1",
+        "internal_order_id": "internal-order-1", "run_context": _mapped_context(),
+    }
+    first = repo.create_order_mapping(mapping)
+    replay = repo.create_order_mapping(mapping)
+    assert first == replay
+    assert first["context_digest"] == "a" * 64
+    assert json.loads(first["run_context_json"]) == _mapped_context()
+    with pytest.raises(StrategyRunExternalBrokerError, match="immutable"):
+        repo.create_order_mapping({**mapping, "run_context": {
+            **_mapped_context(), "context_digest": "b" * 64,
+        }})
+
+
+def test_v1_external_deal_reconciles_to_one_exact_internal_fill(tmp_path, monkeypatch):
+    from application.services.v1_external_broker_reconciliation import (
+        V1ExternalBrokerReconciliationService,
+    )
+
+    connect, repo = _ready_repository(tmp_path, monkeypatch)
+    repo.create_order_mapping({
+        "source": "eastmoney", "external_account_id": "broker-account-1",
+        "external_order_id": "broker-order-001", "run_id": "run-v1-1",
+        "internal_order_id": "internal-order-1", "run_context": _mapped_context(),
+    })
+    _insert_internal_fill(connect)
+    repo.persist_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+        candidates=[_candidate()],
+    )
+    service = V1ExternalBrokerReconciliationService(
+        evidence_repository=repo,
+        internal_fill_reader=lambda run_id: strategy_run_ledger.list_fills(run_id),
+    )
+    result = service.reconcile_run(
+        run_id="run-v1-1", source="eastmoney",
+        external_account_id="broker-account-1", batch_id="batch-1",
+    )
+    assert result["counts"] == {
+        "matched": 1, "unmatched": 0, "ambiguous": 0, "variance": 0,
+    }
+    assert result["results"][0]["internal_fill_id"] == "internal-fill-1"
+    assert result["results"][0]["context_digest"] == "a" * 64
+    replay = service.reconcile_run(
+        run_id="run-v1-1", source="eastmoney",
+        external_account_id="broker-account-1", batch_id="batch-1",
+    )
+    assert replay["replayed"] is True
+    assert replay["results"][0]["internal_fill_id"] == "internal-fill-1"
+
+
+def test_v1_external_deal_reconciliation_rejects_ambiguous_internal_fill_candidates(
+    tmp_path, monkeypatch,
+):
+    from application.services.v1_external_broker_reconciliation import (
+        V1ExternalBrokerReconciliationService,
+    )
+
+    connect, repo = _ready_repository(tmp_path, monkeypatch)
+    repo.create_order_mapping({
+        "source": "eastmoney", "external_account_id": "broker-account-1",
+        "external_order_id": "broker-order-001", "run_id": "run-v1-1",
+        "internal_order_id": "internal-order-1", "run_context": _mapped_context(),
+    })
+    _insert_internal_fill(connect, fill_id="internal-fill-1")
+    _insert_internal_fill(connect, fill_id="internal-fill-2")
+    repo.persist_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+        candidates=[_candidate()],
+    )
+    service = V1ExternalBrokerReconciliationService(
+        evidence_repository=repo,
+        internal_fill_reader=lambda run_id: strategy_run_ledger.list_fills(run_id),
+    )
+    result = service.reconcile_run(
+        run_id="run-v1-1", source="eastmoney",
+        external_account_id="broker-account-1", batch_id="batch-ambiguous",
+    )
+    assert result["counts"]["ambiguous"] == 1
+    assert result["results"][0]["internal_fill_id"] is None
+    assert "MULTIPLE_EXACT_INTERNAL_FILL_CANDIDATES" in result["results"][0]["blockers"]
+
+
+def test_v1_external_deal_reconciliation_reports_fee_or_price_variance(
+    tmp_path, monkeypatch,
+):
+    from application.services.v1_external_broker_reconciliation import (
+        V1ExternalBrokerReconciliationService,
+    )
+
+    connect, repo = _ready_repository(tmp_path, monkeypatch)
+    repo.create_order_mapping({
+        "source": "eastmoney", "external_account_id": "broker-account-1",
+        "external_order_id": "broker-order-001", "run_id": "run-v1-1",
+        "internal_order_id": "internal-order-1", "run_context": _mapped_context(),
+    })
+    _insert_internal_fill(connect, fee=0.80)
+    repo.persist_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+        candidates=[_candidate()],
+    )
+    service = V1ExternalBrokerReconciliationService(
+        evidence_repository=repo,
+        internal_fill_reader=lambda run_id: strategy_run_ledger.list_fills(run_id),
+    )
+    result = service.reconcile_run(
+        run_id="run-v1-1", source="eastmoney",
+        external_account_id="broker-account-1", batch_id="batch-variance",
+    )
+    assert result["counts"]["variance"] == 1
+    assert result["results"][0]["internal_fill_id"] is None
+    assert "NO_EXACT_INTERNAL_FILL_MATCH" in result["results"][0]["blockers"]
