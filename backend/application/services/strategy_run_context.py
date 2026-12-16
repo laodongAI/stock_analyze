@@ -169,3 +169,75 @@ class StrategyRunContextResolver:
 
 
 __all__ = ["StrategyRunContextError", "StrategyRunContextResolver"]
+
+
+
+def build_v1_strategy_run_context_resolver() -> StrategyRunContextResolver:
+    """Compose the V1 resolver against the existing V1 SQLite read models."""
+    from stock_analysis import strategy_repository, strategy_run_lifecycle, store
+
+    def read_selection(selection_run_id: str):
+        with store.connect() as db:
+            header = db.execute(
+                """SELECT run_id,combination_id,combination_version,
+                          selection_strategy_id,selection_version,rule_version,
+                          selected_count,state
+                   FROM strategy_combo_selection_run WHERE run_id=?""",
+                (selection_run_id,),
+            ).fetchone()
+            if header is None:
+                return None
+            rows = db.execute(
+                """SELECT code,rank_order,selected,score,reasons_json
+                   FROM strategy_combo_selection_item
+                   WHERE run_id=? ORDER BY rank_order,code""",
+                (selection_run_id,),
+            ).fetchall()
+        import json
+        return {
+            "header": dict(zip(
+                ("run_id","combination_id","combination_version",
+                 "selection_strategy_id","selection_version","rule_version",
+                 "selected_count","state"), header,
+            )),
+            "items": [{
+                "code": row[0], "rank_order": row[1], "selected": row[2],
+                "score": row[3], "reason": json.loads(row[4] or "[]"),
+            } for row in rows],
+        }
+
+    def read_order(run_id: str, order_id: str):
+        from stock_analysis import strategy_run_ledger
+        rows = strategy_run_ledger.list_orders(run_id, limit=2000)
+        return next((row for row in rows if row["order_id"] == order_id), None)
+
+    return StrategyRunContextResolver(
+        run_reader=strategy_run_lifecycle._run,
+        strategy_reader=strategy_repository.get_version,
+        selection_reader=read_selection,
+        order_reader=read_order,
+    )
+
+
+class V1ExternalBrokerMappingService:
+    """Validate and freeze the full V1 strategy context before creating a broker mapping."""
+
+    def __init__(self, *, context_resolver: StrategyRunContextResolver, repository: Any):
+        self._contexts = context_resolver
+        self._repository = repository
+
+    def create_mapping(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
+        context = self._contexts.resolve(
+            run_id=str(mapping.get("run_id") or ""),
+            internal_order_id=str(mapping.get("internal_order_id") or ""),
+        )
+        return self._repository.create_order_mapping({
+            **dict(mapping),
+            "run_context": context,
+        })
+
+
+__all__ = [
+    "StrategyRunContextError", "StrategyRunContextResolver",
+    "V1ExternalBrokerMappingService", "build_v1_strategy_run_context_resolver",
+]
