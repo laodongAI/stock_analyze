@@ -147,7 +147,8 @@ class V1ExternalBrokerReconciliationService:
                     or str(context_order.get("code") or "") != str(external.get("internal_symbol") or "")
                     or str(context_order.get("side") or "").upper() != str(external.get("internal_side") or "").upper()
                     or int(context_order.get("quantity") or 0) != int(external.get("internal_order_quantity") or 0)
-                    or int(context_order.get("filled_quantity") or 0) > int(external.get("internal_filled_quantity") or 0)):
+                    or int(context_order.get("filled_quantity") or 0) > int(external.get("internal_filled_quantity") or 0)
+                    or str(context_order.get("signal_at") or "") != str(external.get("internal_order_signal_at") or "")):
                 result["blockers"].append("PINNED_RUN_CONTEXT_DIGEST_OR_IDENTITY_MISMATCH")
                 result["status"] = "variance"
                 results.append(result)
