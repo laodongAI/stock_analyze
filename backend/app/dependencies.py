@@ -104,6 +104,7 @@ def get_v1_strategy_run_review_service():
         reconciliation_reader=lambda run_id, batch_id: evidence_repository.list_reconciliations(
             run_id=run_id, batch_id=batch_id,
         ),
+        context_resolver=get_strategy_run_context_resolver(),
     )
 
 
