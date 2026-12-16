@@ -35,9 +35,10 @@ This is a material accounting-semantic finding. Do not describe the current impl
 ### Remaining gaps to close
 
 - Duplicate-bar retries are rejected by validation/unique constraints, but callers do not receive a canonical idempotent replay response. Add explicit replay semantics without creating another fill or event.
-- Add a crash/restart test after a SELL partial fill and after a cancel/expire transition.
-- Verify Manual Paper reservation invariants across cancel, expiry, partial fill, and stop-trigger execution.
-- Verify external broker order/deal IDs are durably linked to the exact internal run/order/fill/position and FIFO/lot lineage. Ambiguous broker matches must remain unmatched.
+- Duplicate BUY/SELL fill retries are now covered by regression tests and must leave fill count, position quantity, fee balance, PnL, and lifecycle events unchanged. The API still rejects the retry rather than returning a canonical idempotent replay response.
+- Restart recovery is now covered after both BUY and partial SELL fills. Add equivalent restart tests after cancel/expire and after a triggered stop has partially executed.
+- Manual Paper already has tests for full cancel, expiry idempotency, partial-fill cash reservation, partial SELL and FIFO stop-protection reduction. A new partial-BUY-then-cancel test verifies only the remaining cash reservation is released. Add process-level race and restart tests for these transitions.
+- V2 external broker evidence has exact order/deal-to-fill lineage and ambiguous-match rejection tests. This is not yet an equivalent V1 Fusion Paper broker lineage integration; do not claim V1 external-order recovery parity.
 - The current aggregate Fusion position model cannot support FIFO-lot reconciliation without a lot ledger. Design that migration only after the V1 data evidence is available.
 
 ## Safe implementation rule
