@@ -1,0 +1,621 @@
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
+from application.services.manual_paper_matching import ManualPaperMatchingService
+from stock_analysis.config import BOND_COST
+from stock_analysis import store
+
+
+
+
+def _buy_fill_plan(order, position, max_quantity=50, price=99.0, fee=1.0, slippage=0.001):
+    remaining = int(order["requested_quantity"]) - int(order["filled_quantity"])
+    quantity = min(int(max_quantity), remaining) // 10 * 10
+    if quantity < 10:
+        return {"filled": False, "reason": "no_remaining_quantity"}
+    reserve_part = float(order["reserved_cash"]) * quantity / max(remaining, 1)
+    cash_cost = price * quantity + fee
+    if cash_cost > reserve_part + 0.02:
+        return {"filled": False, "reason": "reserved_cash_insufficient"}
+    if position:
+        old_qty = int(position["quantity"])
+        new_qty = old_qty + quantity
+        average_cost = (float(position["average_cost"]) * old_qty + price * quantity) / new_qty
+        entry_fee = float(position["entry_fee"]) + fee
+    else:
+        new_qty, average_cost, entry_fee = quantity, price, fee
+    return {
+        "filled": True, "quantity": quantity, "price": price, "fee": fee,
+        "slippage": slippage, "reserve_part": reserve_part, "cash_cost": cash_cost,
+        "position_quantity": new_qty, "average_cost": average_cost, "entry_fee": entry_fee,
+    }
+
+
+
+
+def _sell_fill_plan(order, position, max_quantity=20, price=105.0, fee=1.0, slippage=0.001):
+    quantity = min(
+        int(max_quantity),
+        int(order["requested_quantity"]) - int(order["filled_quantity"]),
+        int(order["reserved_quantity"]),
+        int(position["quantity"]),
+    ) // 10 * 10
+    allocated = float(position["entry_fee"]) * quantity / int(position["quantity"])
+    gross = price * quantity
+    pnl = gross - fee - float(position["average_cost"]) * quantity - allocated
+    return {
+        "filled": True, "quantity": quantity, "price": price, "fee": fee,
+        "slippage": slippage, "position_quantity": int(position["quantity"]) - quantity,
+        "entry_fee": float(position["entry_fee"]) - allocated,
+        "realized_pnl": pnl, "cash_proceeds": gross - fee,
+    }
+
+
+def _stop_fill_plan(stop, position, cap=50, open_price=94.0, slippage=0.001):
+    quantity = min(
+        int(stop["requested_quantity"]) - int(stop["filled_quantity"]),
+        int(cap), int(position["quantity"]),
+    ) // 10 * 10
+    if quantity < 10:
+        return {"filled": False, "reason": "below_lot"}
+    price = max(0.001, min(open_price, float(stop["stop_price"])) * (1 - slippage))
+    gross = price * quantity
+    fee = max(gross * 0.0001, 1.0) + gross * 0.0005
+    allocated = float(position["entry_fee"]) * quantity / int(position["quantity"])
+    pnl = gross - fee - float(position["average_cost"]) * quantity - allocated
+    return {
+        "filled": True, "quantity": quantity, "price": price, "fee": fee,
+        "slippage": slippage, "position_quantity": int(position["quantity"]) - quantity,
+        "entry_fee": float(position["entry_fee"]) - allocated,
+        "realized_pnl": pnl, "cash_proceeds": gross - fee,
+    }
+
+
+def _manual_memory_db(monkeypatch):
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    monkeypatch.setattr(store, "connect", lambda: connection)
+    repo = FusionPaperLedgerRepository()
+    repo.ensure_schema()
+    account = repo.create_manual_paper_account("manual-repository-test", 100_000)
+    return ManualPaperLedgerRepository(), connection, account
+
+
+def test_manual_repository_create_cancel_and_order_query_preserve_cash_reservations(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "risk-bounded-buy", stop_price=99,
+    )
+    assert order["status"] == "pending"
+    assert order["reserved_cash"] > 0
+    before = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert before[0] == pytest.approx(100_000 - order["reserved_cash"])
+    assert before[1] == pytest.approx(order["reserved_cash"])
+
+    listed = repo.list_orders(account["account_id"])["orders"]
+    assert listed[0]["order_id"] == order["order_id"]
+    assert listed[0]["stop_status"] == "waiting_buy_fill"
+    assert listed[0]["stop_requested_quantity"] == 0
+
+    cancelled = repo.cancel_order(order["order_id"])
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["released_cash"] == pytest.approx(order["reserved_cash"])
+    after = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert after[0] == pytest.approx(100_000)
+    assert after[1] == pytest.approx(0)
+
+
+def test_manual_repository_sell_order_reserves_position_and_fill_query_includes_stop_fills(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES('manual-pos',?,'123001',30,100,3,101,0,?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+    sell = repo.create_order(
+        account["account_id"], "123001", "SELL", 105, 20,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+    )
+    assert sell["reserved_quantity"] == 20
+    conn.execute(
+        """INSERT INTO fusion_manual_order
+           (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
+            filled_quantity,reserved_cash,reserved_quantity,status,signal_at,expires_at,
+            reason,created_at,updated_at)
+           VALUES('parent-stop',?,'123001','BUY','LIMIT',100,10,10,0,0,'filled',?,?,?, ?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat(), "stop", now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('stop-1','parent-stop',?,'123001',98,10,10,'filled',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop_fill
+           (fill_id,stop_id,bar_at,price,quantity,fee,slippage,created_at)
+           VALUES('stop-fill-1','stop-1',?,97,10,1,0.001,?)""",
+        (now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+
+    fills = repo.list_fills(account["account_id"])["fills"]
+    assert len(fills) == 1
+    assert fills[0]["fill_id"] == "stop-fill-1"
+    assert fills[0]["stop_loss"] is True
+
+    cancelled = repo.cancel_order(sell["order_id"])
+    assert cancelled["released_quantity"] == 20
+    assert cancelled["released_cash"] == 0
+    assert conn.execute(
+        "SELECT reserved_quantity,status FROM fusion_manual_order WHERE order_id=?",
+        (sell["order_id"],),
+    ).fetchone()[:] == (0, "cancelled")
+
+
+def test_manual_repository_rejects_risk_over_budget_without_reserving_cash(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="2%上限"):
+        repo.create_order(
+            account["account_id"], "123001", "BUY", 100, 10_000,
+            (now - timedelta(minutes=1)).isoformat(),
+            (now + timedelta(minutes=30)).isoformat(),
+            "too-large", stop_price=99,
+        )
+    cash = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert tuple(cash) == (100_000, 0)
+    assert conn.execute("SELECT COUNT(*) FROM fusion_manual_order").fetchone()[0] == 0
+
+
+def test_manual_repository_matching_expires_orders_and_releases_frozen_cash(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now - timedelta(minutes=1)).isoformat(),
+        "expired-buy", stop_price=99,
+    )
+    service = ManualPaperMatchingService(
+        ledger_repository=repo,
+        market_bar_reader=lambda code, period: None,
+        volume_validator=lambda metadata, period: {"trusted": True},
+        cost_model=BOND_COST,
+        clock=lambda: now,
+    )
+    result = service.match_pending(period="1")
+    assert result["expired"] == [order["order_id"]]
+    state = conn.execute(
+        "SELECT status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert state[0] == "expired"
+    assert state[1] == 0
+    cash = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert tuple(cash) == (100_000, 0)
+
+def test_manual_repository_expiry_is_atomic_and_idempotent(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=10)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "atomic-expiry", stop_price=99,
+    )
+
+    first = repo.expire_order(order["order_id"])
+    second = repo.expire_order(order["order_id"])
+
+    assert first["status"] == "expired"
+    assert first["released_cash"] == pytest.approx(order["reserved_cash"])
+    assert second["released_cash"] == 0
+    state = conn.execute(
+        "SELECT status,reserved_cash,reserved_quantity FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(state) == ("expired", 0, 0)
+    cash = conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert tuple(cash) == pytest.approx((100_000, 0))
+
+
+
+
+def test_manual_repository_atomic_buy_fill_and_stop_fill_share_authoritative_state(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "atomic-fill", stop_price=95,
+    )
+
+    buy = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=now.isoformat(),
+        fill_calculator=lambda current, position: _buy_fill_plan(current, position, 50),
+    )
+    assert buy["filled"] is True
+    assert buy["status"] == "partial"
+    position = conn.execute(
+        "SELECT quantity,average_cost,entry_fee FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()
+    assert int(position[0]) == 50
+    stop = conn.execute(
+        "SELECT stop_id,requested_quantity,status FROM fusion_manual_stop WHERE parent_order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(stop[1:]) == (50, "active")
+
+    # A conflicting discretionary sell reserves part of the same position.
+    sell = repo.create_order(
+        account["account_id"], "123001", "SELL", 110, 20,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "conflicts-with-protective-stop",
+    )
+    assert sell["reserved_quantity"] == 20
+
+    trigger_at = (now + timedelta(minutes=1)).isoformat()
+    triggered = repo.trigger_manual_stop(stop[0], trigger_at)
+    assert triggered["triggered"] is True
+    parent_state = conn.execute(
+        "SELECT status,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(parent_state) == ("cancelled", 0)
+    sell_state = conn.execute(
+        "SELECT status,reserved_quantity FROM fusion_manual_order WHERE order_id=?",
+        (sell["order_id"],),
+    ).fetchone()
+    assert tuple(sell_state) == ("cancelled", 0)
+    assert conn.execute(
+        "SELECT frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()[0] == pytest.approx(0)
+    # Trigger state is durable, but its Bar remains replayable until fill/no-fill commits.
+    assert conn.execute(
+        "SELECT last_checked_at FROM fusion_manual_stop WHERE stop_id=?", (stop[0],)
+    ).fetchone()[0] == now.isoformat()
+    stop_fill = repo.apply_manual_stop_fill(
+        stop_id=stop[0], bar_at=trigger_at,
+        fill_calculator=lambda current, position: _stop_fill_plan(current, position, 20),
+    )
+    assert stop_fill["filled"] is True
+    assert stop_fill["quantity"] == 20
+    assert stop_fill["status"] == "triggered"
+
+    duplicate = repo.apply_manual_stop_fill(
+        stop_id=stop[0], bar_at=trigger_at,
+        fill_calculator=lambda current, position: _stop_fill_plan(current, position, 50),
+    )
+    assert duplicate == {"filled": False, "reason": "stale_bar"}
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_stop_fill WHERE stop_id=?", (stop[0],)
+    ).fetchone()[0] == 1
+
+    second_bar = (now + timedelta(minutes=2)).isoformat()
+    final_fill = repo.apply_manual_stop_fill(
+        stop_id=stop[0], bar_at=second_bar,
+        fill_calculator=lambda current, position: _stop_fill_plan(current, position, 50),
+    )
+    assert final_fill["filled"] is True
+    assert final_fill["quantity"] == 30
+    assert final_fill["status"] == "filled"
+    assert conn.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT status,filled_quantity FROM fusion_manual_stop WHERE stop_id=?",
+        (stop[0],),
+    ).fetchone()[:] == ("filled", 50)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_stop_fill WHERE stop_id=?", (stop[0],)
+    ).fetchone()[0] == 2
+
+
+
+def test_manual_repository_calculator_uses_latest_locked_remaining_quantity(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "stale-snapshot", stop_price=95,
+    )
+    first = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=now.isoformat(),
+        fill_calculator=lambda current, position: _buy_fill_plan(current, position, 60),
+    )
+    assert first["filled"] is True
+    assert first["quantity"] == 60
+
+    second = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=(now + timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda current, position: _buy_fill_plan(current, position, 60),
+    )
+    assert second["filled"] is True
+    # The Application calculator receives the current locked order snapshot,
+    # so a stale 60-lot candidate is correctly recalculated to the remaining 40.
+    assert second["quantity"] == 40
+    state = conn.execute(
+        "SELECT filled_quantity,status FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(state) == (100, "filled")
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()[0] == 2
+
+
+
+def test_manual_repository_sell_fill_calculation_and_fifo_protection_are_atomic(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES('sell-fill-pos',?,'123001',30,100,3,101,0,?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_order
+           (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
+            filled_quantity,reserved_cash,reserved_quantity,stop_price,risk_amount,risk_pct,
+            status,signal_at,expires_at,reason,created_at,updated_at)
+           VALUES('sell-parent',?,'123001','BUY','LIMIT',100,20,20,0,0,95,NULL,NULL,
+                  'filled',?,?, 'parent',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat(), now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('sell-stop','sell-parent',?,'123001',95,20,0,'active',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+    sell = repo.create_order(
+        account["account_id"], "123001", "SELL", 105, 20,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+    )
+
+    result = repo.apply_manual_order_fill(
+        order_id=sell["order_id"], bar_at=(now + timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda current, position: _sell_fill_plan(current, position),
+    )
+
+    assert result["filled"] is True
+    assert result["quantity"] == 20
+    position = conn.execute(
+        "SELECT quantity,entry_fee,realized_pnl FROM fusion_manual_position WHERE position_id='sell-fill-pos'"
+    ).fetchone()
+    assert tuple(position) == pytest.approx((10, 1, 97))
+    stop = conn.execute(
+        "SELECT requested_quantity,filled_quantity,status FROM fusion_manual_stop WHERE stop_id='sell-stop'"
+    ).fetchone()
+    assert tuple(stop) == (0, 0, "cancelled")
+    account_cash = conn.execute(
+        "SELECT available_cash,realized_pnl FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    assert tuple(account_cash) == pytest.approx((100_000 + 2_099, 97))
+
+
+
+def test_locked_order_snapshot_contains_protective_stop_for_partial_buy_guard(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "partial-stop-guard", stop_price=95,
+    )
+    first = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=now.isoformat(),
+        fill_calculator=lambda current, position: _buy_fill_plan(current, position, 50),
+    )
+    assert first["filled"] is True
+
+    def reject_if_stop_touched(current, position):
+        assert current["stop_price"] == pytest.approx(95)
+        if int(current["filled_quantity"]) > 0 and 94.0 <= current["stop_price"]:
+            return {"filled": False, "reason": "protective_stop_touched"}
+        return _buy_fill_plan(current, position, 50)
+
+    second = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=(now + timedelta(minutes=1)).isoformat(),
+        fill_calculator=reject_if_stop_touched,
+    )
+    assert second == {"filled": False, "reason": "protective_stop_touched"}
+    state = conn.execute(
+        "SELECT filled_quantity,status FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    assert tuple(state) == (50, "partial")
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?", (order["order_id"],)
+    ).fetchone()[0] == 1
+
+
+
+def test_manual_repository_rolls_back_inconsistent_application_position_plan(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "invalid-position-plan", stop_price=95,
+    )
+    before = tuple(conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone())
+
+    def inconsistent(current, position):
+        plan = _buy_fill_plan(current, position, 50)
+        plan["position_quantity"] += 10
+        return plan
+
+    with pytest.raises(ValueError, match="position quantity does not reconcile"):
+        repo.apply_manual_order_fill(
+            order_id=order["order_id"], bar_at=now.isoformat(),
+            fill_calculator=inconsistent,
+        )
+
+    after = tuple(conn.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone())
+    assert after == before
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?", (order["order_id"],)
+    ).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()[0] == 0
+
+
+
+def test_stop_fill_reduces_other_active_protection_fifo_in_same_transaction(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES('fifo-position',?,'123001',100,100,10,100,0,?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    for order_id in ("parent-current", "parent-other"):
+        conn.execute(
+            """INSERT INTO fusion_manual_order
+               (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
+                filled_quantity,reserved_cash,reserved_quantity,status,signal_at,expires_at,
+                reason,created_at,updated_at)
+               VALUES(?,?,'123001','BUY','LIMIT',100,50,50,0,0,'filled',?,?,?, ?,?)""",
+            (order_id, account["account_id"], now.isoformat(), now.isoformat(),
+             "fifo-test", now.isoformat(), now.isoformat()),
+        )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('stop-current','parent-current',?,'123001',95,50,0,'triggered',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('stop-other','parent-other',?,'123001',94,50,0,'active',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+
+    result = repo.apply_manual_stop_fill(
+        stop_id="stop-current", bar_at=(now + timedelta(minutes=1)).isoformat(),
+        fill_calculator=lambda stop, position: _stop_fill_plan(stop, position, cap=20),
+    )
+
+    assert result["filled"] is True
+    assert result["quantity"] == 20
+    other = conn.execute(
+        "SELECT requested_quantity,filled_quantity,status FROM fusion_manual_stop WHERE stop_id='stop-other'"
+    ).fetchone()
+    assert tuple(other) == (30, 0, "active")
+    assert conn.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()[0] == 80
+
+
+def test_stop_trigger_event_is_durable_stable_and_acknowledgeable(monkeypatch):
+    repo, conn, account = _manual_memory_db(monkeypatch)
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        """INSERT INTO fusion_manual_position
+           (position_id,account_id,code,quantity,average_cost,entry_fee,last_price,
+            realized_pnl,opened_at,updated_at)
+           VALUES('event-position',?,'123001',30,100,3,100,0,?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_order
+           (order_id,account_id,code,side,order_type,limit_price,requested_quantity,
+            filled_quantity,reserved_cash,reserved_quantity,status,signal_at,expires_at,
+            reason,created_at,updated_at)
+           VALUES('event-parent',?,'123001','BUY','LIMIT',100,30,30,0,0,'filled',?,?,?, ?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat(), "event-test",
+         now.isoformat(), now.isoformat()),
+    )
+    conn.execute(
+        """INSERT INTO fusion_manual_stop
+           (stop_id,parent_order_id,account_id,code,stop_price,requested_quantity,
+            filled_quantity,status,created_at,updated_at)
+           VALUES('event-stop','event-parent',?,'123001',95,30,0,'active',?,?)""",
+        (account["account_id"], now.isoformat(), now.isoformat()),
+    )
+    conn.commit()
+
+    trigger_at = (now + timedelta(minutes=1)).isoformat()
+    first = repo.trigger_manual_stop("event-stop", trigger_at)
+    assert first["triggered"] is True
+    pending = repo.list_pending_manual_stop_events()
+    assert len(pending) == 1
+    event_id = pending[0]["event_id"]
+    assert pending[0]["payload"]["triggered_at"] == trigger_at
+    assert pending[0]["account_id"] == account["account_id"]
+
+    # Simulate a lost response/restart: the event remains queryable with the
+    # same id and a repeated trigger cannot create another outbox row.
+    replay = repo.trigger_manual_stop("event-stop", trigger_at)
+    assert replay["reason"] == "already_checked" or replay["triggered"] is False
+    recovered = repo.list_pending_manual_stop_events()
+    assert len(recovered) == 1
+    assert recovered[0]["event_id"] == event_id
+
+    assert repo.acknowledge_manual_stop_event(event_id, account_id="wrong-account") is False
+    assert repo.list_pending_manual_stop_events() == [recovered[0]]
+    assert repo.acknowledge_manual_stop_event(event_id, account_id=account["account_id"]) is True
+    assert repo.acknowledge_manual_stop_event(event_id, account_id=account["account_id"]) is False
+    assert repo.list_pending_manual_stop_events() == []
