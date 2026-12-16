@@ -163,3 +163,64 @@ This document is a design based on source inspection, not a claim that the
 above lineage is implemented. The current V1 external broker Repository still
 persists only run/order mapping and raw deal evidence. There is no completed
 V1 deal-to-fill reconciler and no durable V1 run-scoped review report yet.
+
+
+## Implementation status — 2026-12-16
+
+The first implementation slice is now present on `main`:
+
+- `application/services/strategy_run_context.py` implements the Application
+  resolver. It resolves the run's immutable combination version, requires the
+  exact four strategy kinds and versions, verifies every strategy digest,
+  checks the selection header against the pinned selection strategy, validates
+  exactly ten unique six-digit bond codes with ranks 1–10, and verifies that
+  the mapped internal order belongs to the run and is inside the pinned
+  universe. Its canonical context receives a SHA-256 digest.
+- `V1ExternalBrokerMappingService` resolves the context before mapping.
+  `StrategyRunExternalBrokerRepository` stores the context JSON/digest in
+  additive columns, verifies the digest, and cross-checks run/order/code/side/
+  quantity against the order under its write transaction. Existing mapping
+  rows are not updated or rewritten.
+- `application/services/v1_external_broker_reconciliation.py` performs
+  read-only deal-to-fill matching. It requires the explicit
+  `v1-broker-fill/1` normalized units contract, verified fee, timezone-aware
+  timestamps, mapped run context, internal order consistency and a unique
+  exact fill candidate. It emits matched, unmatched, ambiguous or variance
+  outcomes. Default matching tolerances are persisted in the comparison
+  evidence and must be reviewed against each broker's actual export contract
+  before production use.
+- `strategy_run_external_reconciliation` persists append-only outcomes.
+  Persistence rechecks the immutable external deal/mapping and verifies that
+  every matched fill belongs to the mapped internal run/order. A partial unique
+  index prevents one internal fill from being consumed by multiple matched
+  broker deals.
+- `StrategyRunReviewRepository` and `V1StrategyRunReviewService` now persist
+  append-only, revisioned run reports with the run-context snapshot, source
+  internal fill IDs, report digest and optional reconciliation batch. The
+  service re-resolves the run context and embeds the exact persisted
+  reconciliation results; the Repository checks that the batch belongs to the
+  same run and that source fills exist in the run ledger.
+- Composition-root factories are wired in `backend/app/dependencies.py`.
+
+### Remaining implementation and acceptance gaps
+
+- Broker-source-specific CSV/XLSX normalization/import is not yet implemented.
+  The reconciler deliberately rejects rows that do not already satisfy the
+  normalized V1 contract; do not feed raw broker exports directly to it.
+- The matching tolerances and gross-amount basis need broker-specific verified
+  configuration. Gross amount is only checked when the normalized row
+  explicitly declares `price_times_quantity` and `shares`.
+- V1 run-scoped report persistence is implemented, but it is not yet wired to
+  a complete four-part live/paper executor or a full run-specific calculation
+  pipeline. The existing legacy review calculator remains a pure calculation
+  component; no online node-attribution claim is made.
+- The V1 internal fill table still needs its own UPDATE/DELETE audit and
+  append-only enforcement. The external evidence and review tables are
+  database-enforced append-only; this does not retroactively make internal
+  fill rows immutable.
+- Full V1/V2 parity, end-to-end API/UI integration, real database migration and
+  cutover remain outstanding.
+
+The added source tests cover resolver failures, context persistence, exact
+match, ambiguous candidates, fee variance, report revision/idempotency and
+append-only triggers. They have not been executed in a local checkout.
