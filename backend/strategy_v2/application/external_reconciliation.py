@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -61,6 +62,89 @@ class ExternalBrokerRunReconciliationService:
             for field in ("pnl", "entry_fee", "exit_fee"):
                 group[field] += float(lot.get(field) or 0)
         return groups
+
+    @staticmethod
+    def _fill_signature(item: Mapping[str, Any]) -> tuple:
+        stamp = datetime.fromisoformat(
+            str(item.get("timestamp", "")).replace("Z", "+00:00")
+        )
+        if stamp.tzinfo is None:
+            raise ExternalReconciliationError(409, "成交时间缺少时区，不能建立逐笔成交关联")
+        return (
+            str(item.get("symbol") or ""),
+            str(item.get("side") or "").upper(),
+            stamp.astimezone(timezone.utc),
+            int(item.get("quantity") or 0),
+            round(float(item.get("price") or 0), 8),
+            round(float(item.get("fee") or 0), 8),
+        )
+
+    @classmethod
+    def _match_fill_lineage(
+        cls, external: list[dict[str, Any]], paper_fills: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Match broker deals to immutable V2 fills only on an exact unique signature."""
+        by_order: dict[str, list[dict[str, Any]]] = {}
+        for fill in paper_fills:
+            by_order.setdefault(str(fill["order_id"]), []).append(fill)
+        used_paper_ids: set[str] = set()
+        lineage: list[dict[str, Any]] = []
+        differences: list[dict[str, Any]] = []
+        for broker in external:
+            order_id = str(broker["v2_order_id"])
+            signature = cls._fill_signature(broker)
+            candidates = [
+                fill for fill in by_order.get(order_id, [])
+                if cls._fill_signature(fill) == signature
+                and str(fill["fill_id"]) not in used_paper_ids
+            ]
+            if len(candidates) == 1:
+                paper = candidates[0]
+                used_paper_ids.add(str(paper["fill_id"]))
+                lineage.append({
+                    "status": "matched",
+                    "external_deal_id": broker.get("external_deal_id"),
+                    "external_order_id": broker.get("external_order_id"),
+                    "external_fill_id": broker["fill_id"],
+                    "v2_account_id": broker.get("v2_account_id"),
+                    "v2_order_id": order_id,
+                    "v2_fill_id": paper["fill_id"],
+                    "symbol": broker["symbol"], "side": broker["side"],
+                    "timestamp": broker["timestamp"],
+                    "quantity": int(broker["quantity"]),
+                    "price": float(broker["price"]), "fee": float(broker["fee"]),
+                })
+            else:
+                status = "ambiguous" if len(candidates) > 1 else "unmatched"
+                lineage.append({
+                    "status": status,
+                    "external_deal_id": broker.get("external_deal_id"),
+                    "external_order_id": broker.get("external_order_id"),
+                    "external_fill_id": broker["fill_id"],
+                    "v2_account_id": broker.get("v2_account_id"),
+                    "v2_order_id": order_id, "v2_fill_id": None,
+                    "symbol": broker["symbol"], "side": broker["side"],
+                    "timestamp": broker["timestamp"],
+                    "quantity": int(broker["quantity"]),
+                    "price": float(broker["price"]), "fee": float(broker["fee"]),
+                })
+                differences.append({
+                    "scope": "fill_lineage",
+                    "identity": str(broker.get("external_deal_id")),
+                    "field": "v2_fill_id",
+                    "paper": "ambiguous" if candidates else "missing_or_not_exact",
+                    "broker": broker["fill_id"],
+                })
+        for paper in paper_fills:
+            if str(paper["fill_id"]) not in used_paper_ids:
+                differences.append({
+                    "scope": "fill_lineage",
+                    "identity": str(paper["fill_id"]),
+                    "field": "external_deal_id",
+                    "paper": paper["fill_id"],
+                    "broker": "missing_or_not_exact",
+                })
+        return lineage, differences
 
     def reconcile(self, run_id: str, external_account_id: str) -> dict[str, Any]:
         run = self._runs.get_run(run_id)
@@ -123,10 +207,20 @@ class ExternalBrokerRunReconciliationService:
                 "symbol": item["symbol"], "side": item["side"],
                 "timestamp": item["timestamp"], "quantity": item["quantity"],
                 "price": item["price"], "fee": item["fee"],
+                "external_order_id": item.get("external_order_id"),
+                "external_deal_id": item.get("external_deal_id"),
+                "v2_order_id": item["v2_order_id"],
+                "v2_account_id": item["v2_account_id"],
+                "strategy_version": item.get("strategy_version"),
             })
         for item in paper_fills:
             item["run_id"] = run_id
             item["snapshot_id"] = run["snapshot_id"]
+            item["v2_order_id"] = item["order_id"]
+            item["v2_account_id"] = account_id
+            mapped_order = order_map.get(item["order_id"], {})
+            item["strategy_version"] = mapped_order.get("strategy_version")
+        fill_lineage, lineage_differences = self._match_fill_lineage(external, paper_fills)
         paper_fifo = self._rebuild(
             paper_fills, run_id=run_id, snapshot_id=run["snapshot_id"], timeframe=timeframe,
         )
@@ -134,9 +228,48 @@ class ExternalBrokerRunReconciliationService:
             external_for_fifo, run_id=run_id, snapshot_id=run["snapshot_id"], timeframe=timeframe,
         )
 
+        paper_fill_by_id = {str(item["fill_id"]): item for item in paper_fills}
+        broker_fill_by_id = {str(item["fill_id"]): item for item in external_for_fifo}
+
+        def attach_paper_lineage(lot: dict[str, Any], prefix: str, fill_key: str) -> None:
+            fill = paper_fill_by_id.get(str(lot.get(fill_key) or ""))
+            if fill is None:
+                raise ExternalReconciliationError(409, "V2 FIFO lot lost immutable paper fill lineage")
+            lot[f"{prefix}_v2_fill_id"] = fill["fill_id"]
+            lot[f"{prefix}_v2_order_id"] = fill["order_id"]
+            lot[f"{prefix}_v2_account_id"] = account_id
+            lot[f"{prefix}_strategy_version"] = order_map.get(
+                fill["order_id"], {},
+            ).get("strategy_version")
+
+        def attach_broker_lineage(lot: dict[str, Any], prefix: str, fill_key: str) -> None:
+            fill = broker_fill_by_id.get(str(lot.get(fill_key) or ""))
+            if fill is None:
+                raise ExternalReconciliationError(409, "券商 FIFO lot 丢失原始成交证据关联")
+            for suffix, field in (
+                ("external_fill_id", "fill_id"),
+                ("external_deal_id", "external_deal_id"),
+                ("external_order_id", "external_order_id"),
+                ("v2_order_id", "v2_order_id"),
+                ("v2_account_id", "v2_account_id"),
+                ("strategy_version", "strategy_version"),
+            ):
+                lot[f"{prefix}_{suffix}"] = fill.get(field)
+
+        for trade in paper_fifo.get("closed_trade_lots", []):
+            attach_paper_lineage(trade, "entry", "entry_fill_id")
+            attach_paper_lineage(trade, "exit", "exit_fill_id")
+        for lot in paper_fifo.get("open_lots", []):
+            attach_paper_lineage(lot, "entry", "entry_fill_id")
+        for trade in external_fifo.get("closed_trade_lots", []):
+            attach_broker_lineage(trade, "entry", "entry_fill_id")
+            attach_broker_lineage(trade, "exit", "exit_fill_id")
+        for lot in external_fifo.get("open_lots", []):
+            attach_broker_lineage(lot, "entry", "entry_fill_id")
+
         paper_groups = self._group_fills(paper_fills, external=False)
         broker_groups = self._group_fills(external, external=True)
-        differences = []
+        differences = list(lineage_differences)
         for key in sorted(set(paper_groups) | set(broker_groups)):
             left, right = paper_groups.get(key), broker_groups.get(key)
             if left is None or right is None:
@@ -176,6 +309,9 @@ class ExternalBrokerRunReconciliationService:
             "run_id": run_id, "snapshot_id": run["snapshot_id"],
             "external_account_id": external_account_id, "timeframe": timeframe,
             "external_fill_count": len(external), "paper_fill_count": len(paper_fills),
+            "fill_lineage_count": len(fill_lineage),
+            "fill_lineage_matched": sum(item["status"] == "matched" for item in fill_lineage),
+            "fill_lineage": fill_lineage,
             "external_fifo": external_fifo, "paper_fifo": paper_fifo,
             "difference_count": len(differences), "differences": differences,
             "limitations": [
