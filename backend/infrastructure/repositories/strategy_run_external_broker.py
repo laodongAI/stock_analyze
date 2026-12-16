@@ -203,12 +203,17 @@ class StrategyRunExternalBrokerRepository:
             params.append(run_id)
         with closing(self._connect()) as db:
             rows = db.execute(
-                """SELECT f.*,m.run_id,m.internal_order_id
+                """SELECT f.*,m.run_id,m.internal_order_id,
+                          o.code AS internal_symbol,o.side AS internal_side,
+                          o.quantity AS internal_order_quantity,o.filled AS internal_filled_quantity,
+                          o.status AS internal_order_status
                    FROM strategy_run_external_fill_evidence f
                    LEFT JOIN strategy_run_external_order_mapping m
                      ON m.source=f.source
                     AND m.external_account_id=f.external_account_id
                     AND m.external_order_id=f.external_order_id
+                   LEFT JOIN strategy_run_ledger_order o
+                     ON o.run_id=m.run_id AND o.order_id=m.internal_order_id
                    WHERE """ + " AND ".join(clauses) +
                 " ORDER BY f.occurred_at,f.external_deal_id", params,
             ).fetchall()
