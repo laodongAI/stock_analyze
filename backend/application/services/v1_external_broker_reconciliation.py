@@ -101,6 +101,16 @@ class V1ExternalBrokerReconciliationService:
                 result["status"] = "variance"
                 results.append(result)
                 continue
+            order_quantity = int(external.get("internal_order_quantity") or 0)
+            filled_quantity = int(external.get("internal_filled_quantity") or 0)
+            if (str(external.get("internal_symbol") or "") != str(external.get("symbol") or "")
+                    or str(external.get("internal_side") or "").upper() != str(external.get("side") or "").upper()
+                    or int(external.get("quantity") or 0) > order_quantity
+                    or int(external.get("quantity") or 0) > filled_quantity):
+                result["blockers"].append("EXTERNAL_DEAL_EXCEEDS_OR_CONFLICTS_WITH_INTERNAL_ORDER")
+                result["status"] = "variance"
+                results.append(result)
+                continue
             normalized = external.get("raw_payload") or {}
             if (normalized.get("normalization_contract") != "v1-broker-fill/1"
                     or normalized.get("quantity_unit") != "shares"
