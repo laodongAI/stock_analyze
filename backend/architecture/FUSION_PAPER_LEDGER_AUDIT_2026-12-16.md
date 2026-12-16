@@ -352,12 +352,13 @@ The earlier response-level idempotency gap is now addressed in source:
   two spawned processes racing the same BUY `order_id + bar_at`, followed by
   a separate process reading the recovered account/order/fill/position state.
 
-The relevant source commits include `ed1fefd`, `91541d5`, and
-`171a41b`; the final Manual Paper test adjustment is in
-`58e2270` (full commit IDs are available in Git history). This improves
-response-level idempotency but does not yet provide an explicit request-payload
-fingerprint: `order_id + bar_at` is the idempotency key, and a replay returns
-the first persisted result without re-running the fill calculator.
+The implementation is recorded in the current `main` history, including
+`58e22709a20968528bd34d2ebd8b1d70fbff7b35` for the schema-before-replay
+migration guard and `5884005fedc9d42f18d96b6552c25bd7760a1bc7` for the
+multi-process regression test. This improves response-level idempotency but
+does not yet provide an explicit request-payload fingerprint:
+`order_id + bar_at` is the idempotency key, and a replay returns the first
+persisted result without re-running the fill calculator.
 
 ### V1 broker lineage, reconciliation and review services (2026-12-16)
 
@@ -394,3 +395,10 @@ that pytest, frontend typecheck or build actually started. This is not evidence
 that the new tests passed, and it is not sufficient to attribute the workflow
 failure to application code. A working runner/log pipeline is still required
 before claiming regression acceptance.
+
+
+The latest source update at
+`00b0945e6f40979b03490a46fb82fbd65b3863bf` triggered CI run
+`49723145095` and Windows compatibility run `49723145106`. All three jobs
+again concluded as failure with empty step lists. This repeats the runner/log
+diagnostic blocker; no pytest or frontend execution result is available.
