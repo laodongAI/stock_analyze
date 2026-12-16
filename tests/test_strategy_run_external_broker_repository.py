@@ -219,7 +219,9 @@ def test_v1_external_deal_duplicate_import_is_serialized_across_processes(tmp_pa
 
 
 def _mapped_context():
-    return {
+    import hashlib
+
+    payload = {
         "run": {"run_id": "run-v1-1", "combination_id": "combo.v1",
                 "combination_version": 1},
         "strategy_refs": {
@@ -229,8 +231,10 @@ def _mapped_context():
         "selection_snapshot": {"run_id": "selection-1", "selected_count": 10},
         "internal_order": {"order_id": "internal-order-1", "code": "123001",
                            "side": "BUY", "quantity": 100},
-        "context_digest": "a" * 64,
     }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), allow_nan=False)
+    return {**payload, "context_digest": hashlib.sha256(canonical.encode("utf-8")).hexdigest()}
 
 
 def _insert_internal_fill(connect, *, fill_id="internal-fill-1", price=100.25,
@@ -259,7 +263,7 @@ def test_v1_order_mapping_freezes_resolved_run_context(tmp_path, monkeypatch):
     first = repo.create_order_mapping(mapping)
     replay = repo.create_order_mapping(mapping)
     assert first == replay
-    assert first["context_digest"] == "a" * 64
+    assert first["context_digest"] == _mapped_context()["context_digest"]
     assert json.loads(first["run_context_json"]) == _mapped_context()
     with pytest.raises(StrategyRunExternalBrokerError, match="immutable"):
         repo.create_order_mapping({**mapping, "run_context": {
