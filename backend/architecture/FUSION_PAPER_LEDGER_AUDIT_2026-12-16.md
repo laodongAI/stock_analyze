@@ -421,3 +421,20 @@ again concluded failure; Ubuntu backend, Ubuntu frontend and Windows backend
 jobs all returned empty step lists. No pytest/typecheck/build execution or
 diagnostic logs were available. The current code therefore remains
 source-reviewed but not regression-accepted.
+
+
+### V1 selection and internal fill evidence are now database-enforced append-only
+
+The V1 selection Repository now creates UPDATE/DELETE rejection triggers for
+`strategy_combo_selection_run`, `strategy_combo_selection_item`, and
+`strategy_combo_selection_change`. The V1 run-ledger schema now creates
+UPDATE/DELETE rejection triggers for `strategy_run_ledger_fill`. This closes
+the previously identified gap between insert-oriented code and database-level
+immutability for those records. Order, position, account and lifecycle state
+tables remain mutable according to their transaction workflows; only the
+evidence/snapshot rows are protected.
+
+A focused regression test was added to
+`tests/test_strategy_run_ledger.py`, and selection repository tests now assert
+that snapshot updates/deletes are rejected. These tests are source-only until a
+runner produces actual test logs.
