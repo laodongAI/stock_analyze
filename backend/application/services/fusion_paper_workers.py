@@ -32,9 +32,15 @@ class FusionPaperWorkerService:
         log = self._gateway.logger
         growth_index_market_gate = self._gateway.growth_index_market_gate
         get_paper_preflight = self._gateway.get_paper_preflight
-        evaluate_paper_strategy = self._gateway.evaluate_paper_strategy
-        target_position_ratio = self._gateway.target_position_ratio
         fetch_stock_kline = self._gateway.fetch_stock_kline
+        entry_decision_service = self._entry_decision_service
+        if entry_decision_service is None:
+            from application.services.fusion_paper_entry_decision import FusionPaperEntryDecisionService
+            entry_decision_service = FusionPaperEntryDecisionService(
+                evaluate_strategy=self._gateway.evaluate_paper_strategy,
+                target_position_ratio=self._gateway.target_position_ratio,
+                evaluate_entry_capacity=paper_methods.evaluate_entry_capacity,
+            )
         now = now or datetime.now().astimezone()
         if now.tzinfo is None:
             now = now.replace(tzinfo=ZoneInfo('Asia/Shanghai'))
@@ -202,7 +208,7 @@ class FusionPaperWorkerService:
                 if stop_loss_pct is None:
                     stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
                 current_price = spot_price_by_code.get(str(code))
-                entry_decision = self._entry_decision_service.evaluate(
+                entry_decision = entry_decision_service.evaluate(
                     bars=bars,
                     now=now_local_naive,
                     stock_1m=stock_bars,
