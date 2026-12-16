@@ -110,9 +110,10 @@ class StrategyRunReviewRepository:
             existing = db.execute(
                 """SELECT * FROM strategy_run_review_report
                    WHERE run_id=? AND context_digest=? AND report_digest=?
+                     AND run_context_json=? AND source_fill_ids_json=?
                      AND COALESCE(reconciliation_batch_id,'')=COALESCE(?,'')
                    ORDER BY revision DESC LIMIT 1""",
-                (run_id, context_digest, report_digest, batch),
+                (run_id, context_digest, report_digest, context_json, fills_json, batch),
             ).fetchone()
             if existing is not None:
                 db.commit()
