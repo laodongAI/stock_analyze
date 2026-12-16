@@ -52,6 +52,13 @@ def _ready(tmp_path, monkeypatch):
     strategy_run_ledger.initialize_account("run-review-1", 100_000)
     with connect() as db:
         db.execute(
+            """INSERT INTO strategy_run_ledger_order
+               (run_id,order_id,code,side,status,quantity,filled,signal_at,updated_at,payload_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            ("run-review-1", "order-1", "110001", "BUY", "partial", 100, 10,
+             "2026-12-16T09:30:00+08:00", "2026-12-16T09:35:00+08:00", "{}"),
+        )
+        db.execute(
             """INSERT INTO strategy_run_ledger_fill
                (run_id,fill_id,order_id,code,side,bar_end,price,quantity,fee,occurred_at,payload_json)
                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
@@ -60,12 +67,30 @@ def _ready(tmp_path, monkeypatch):
              "2026-12-16T09:35:00+08:00", "{}"),
         )
     external = StrategyRunExternalBrokerRepository(connect)
+    context = _context()
+    external.create_order_mapping({
+        "source": "eastmoney", "external_account_id": "broker-account-1",
+        "external_order_id": "broker-order-1", "run_id": "run-review-1",
+        "internal_order_id": "order-1", "run_context": context,
+    })
+    external.persist_fills(
+        source="eastmoney", external_account_id="broker-account-1",
+        candidates=[{
+            "external_deal_id": "deal-1", "trade_date": "2026-12-16",
+            "external_order_id": "broker-order-1", "symbol": "110001",
+            "side": "BUY", "occurred_at": "2026-12-16T09:35:00+08:00",
+            "quantity": 10, "price": 100, "fee": 1, "gross_amount": 1000,
+            "normalization_contract": "v1-broker-fill/1",
+            "quantity_unit": "shares", "price_unit": "CNY_per_share",
+            "fee_unit": "CNY", "gross_amount_basis": "price_times_quantity",
+        }],
+    )
     external.persist_reconciliations(results=[{
         "source": "eastmoney", "external_account_id": "broker-account-1",
         "trade_date": "2026-12-16", "external_deal_id": "deal-1",
         "batch_id": "broker-batch-1", "run_id": "run-review-1",
         "internal_order_id": "order-1", "internal_fill_id": "fill-1",
-        "status": "matched", "blockers": [], "context_digest": _context()["context_digest"],
+        "status": "matched", "blockers": [], "context_digest": context["context_digest"],
         "comparison": {"matched": True},
     }])
     return connect, StrategyRunReviewRepository(connect), external
