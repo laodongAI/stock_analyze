@@ -146,6 +146,7 @@ def test_context_resolver_fails_closed_on_mismatched_lineage(mutation, match):
 def test_historical_run_context_survives_later_strategy_disable():
     resolver, run, versions, selection, order = _fixture()
     before = resolver.resolve_run(run_id="run-1")
+    run["state"] = "completed"
     versions["risk.v1"]["lifecycle"] = "disabled"
     after = resolver.resolve_run(run_id="run-1")
     assert after["context_digest"] == before["context_digest"]
