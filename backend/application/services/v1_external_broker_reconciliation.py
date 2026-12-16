@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
 import math
 from typing import Any, Callable, Mapping
 import uuid
@@ -98,6 +100,23 @@ class V1ExternalBrokerReconciliationService:
                 continue
             if not result["context_digest"]:
                 result["blockers"].append("MISSING_PINNED_RUN_CONTEXT")
+                result["status"] = "variance"
+                results.append(result)
+                continue
+            context = external.get("run_context") or {}
+            digest_payload = dict(context) if isinstance(context, Mapping) else {}
+            digest_payload.pop("context_digest", None)
+            canonical_context = json.dumps(
+                digest_payload, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            actual_context_digest = hashlib.sha256(canonical_context.encode("utf-8")).hexdigest()
+            context_run = context.get("run") if isinstance(context, Mapping) else {}
+            context_order = context.get("internal_order") if isinstance(context, Mapping) else {}
+            if (actual_context_digest != result["context_digest"]
+                    or str((context_run or {}).get("run_id") or "") != run_key
+                    or str((context_order or {}).get("order_id") or "") != str(external.get("internal_order_id") or "")):
+                result["blockers"].append("PINNED_RUN_CONTEXT_DIGEST_OR_IDENTITY_MISMATCH")
                 result["status"] = "variance"
                 results.append(result)
                 continue
