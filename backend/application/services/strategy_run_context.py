@@ -157,7 +157,7 @@ class StrategyRunContextResolver:
         if side not in {"BUY", "SELL"} or quantity <= 0 or not 0 <= filled_quantity <= quantity:
             raise StrategyRunContextError("internal order side/quantity/fill state is invalid")
 
-        context = {
+        run_context = {
             "schema_version": 1,
             "run": {
                 "run_id": run_key, "state": str(run.get("state") or ""),
@@ -173,16 +173,24 @@ class StrategyRunContextResolver:
                 "selected_count": 10,
                 "items": normalized_items,
             },
-            "internal_order": {
-                "order_id": order_key, "code": code, "side": side,
-                "quantity": quantity, "filled_quantity": filled_quantity,
-                "status": str(order.get("status") or ""),
-                "signal_at": str(order.get("signal_at") or ""),
-            },
         }
-        if not context["run"]["combination_digest"]:
+        if not run_context["run"]["combination_digest"]:
             raise StrategyRunContextError("combination version has no immutable digest")
-        return {**context, "context_digest": _canonical_digest(context)}
+        context_digest = _canonical_digest(run_context)
+        internal_order = {
+            "order_id": order_key, "code": code, "side": side,
+            "quantity": quantity, "filled_quantity": filled_quantity,
+            "status": str(order.get("status") or ""),
+            "signal_at": str(order.get("signal_at") or ""),
+        }
+        order_context_digest = _canonical_digest({
+            "context_digest": context_digest, "internal_order": internal_order,
+        })
+        return {
+            **run_context, "context_digest": context_digest,
+            "internal_order": internal_order,
+            "order_context_digest": order_context_digest,
+        }
 
 
 __all__ = ["StrategyRunContextError", "StrategyRunContextResolver"]
