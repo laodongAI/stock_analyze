@@ -49,8 +49,11 @@ def _candidate(**changes):
         "fee": 0.12,
         "gross_amount": 1002.5,
         "broker_sequence": "seq-1",
+        "normalization_contract": "v1-broker-fill/1",
         "gross_amount_basis": "price_times_quantity",
         "quantity_unit": "shares",
+        "price_unit": "CNY_per_share",
+        "fee_unit": "CNY",
     }
     row.update(changes)
     return row
