@@ -134,3 +134,12 @@ failure has been attributed to the code, but neither test success nor a
 runner-start failure can be established from available evidence. These
 changes remain unverified until tests execute in a working runner or local
 environment.
+
+
+Additional Manual Paper regression coverage now includes a separate-connection
+race between partial BUY fill and cancellation. The invariant is that either
+the fill commits before cancellation and only its remaining reservation is
+released, or cancellation commits first and the fill is rejected; neither
+ordering may leave frozen cash, duplicate quantity, or a resurrected order.
+This is a thread/separate-connection SQLite race test, not yet a
+multi-process test.
