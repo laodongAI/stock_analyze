@@ -292,3 +292,28 @@ workflows for commit `3d23750bf523c48a9da68008cdab5fcdb0d636a7` completed
 with failure conclusions. The reported jobs have no step list and no log URL;
 there is still no evidence that pytest started. Do not report this test as
 passing or failing until a runner produces actual step/log output.
+
+
+### Manual Paper multi-process duplicate-bar idempotency and process restart
+
+A further source-level regression test now races two Windows-spawned processes
+attempting the same Manual Paper BUY fill for the same `order_id + bar_at`.
+The repository serializes the writes with its SQLite transaction and duplicate
+bar check: one process records the fill; the other returns
+`filled=false, reason=duplicate_bar`. The test verifies one immutable fill row,
+one quantity increment, consistent remaining reservation/frozen cash, and the
+corresponding position quantity. A separate spawned reader process reconstructs
+the order/fill/account/position state from the same file database after the
+writers exit.
+
+Unlike Fusion Paper's canonical response snapshot, Manual Paper currently
+deduplicates repeated bars by returning a `duplicate_bar` result; it does not
+return the original fill result and fill ID. The new test proves side-effect
+deduplication, not response-level replay parity. A future API-level change must
+decide whether Manual Paper should persist/replay a canonical fill result, and
+must do so without changing its existing reservation and accounting semantics.
+
+The new test is committed in
+`tests/test_manual_paper_ledger_repository.py`. It has not been executed in
+this environment. The latest push did not return any workflow runs from the
+commit-run lookup; no test execution result is available.
