@@ -51,10 +51,10 @@ class StrategyRunContextResolver:
         self._selection_reader = selection_reader
         self._order_reader = order_reader
 
-    def resolve(self, *, run_id: str, internal_order_id: str) -> dict[str, Any]:
+    def resolve(self, *, run_id: str, internal_order_id: str | None = None) -> dict[str, Any]:
         run_key, order_key = str(run_id or "").strip(), str(internal_order_id or "").strip()
-        if not run_key or not order_key:
-            raise StrategyRunContextError("run_id and internal_order_id are required")
+        if not run_key:
+            raise StrategyRunContextError("run_id is required")
         run = self._run_reader(run_key)
         if not run or str(run.get("run_id") or "") != run_key:
             raise StrategyRunContextError("V1 strategy run does not exist")
@@ -142,20 +142,25 @@ class StrategyRunContextResolver:
             raise StrategyRunContextError("pinned selection snapshot ranks must be exactly 1 through 10")
         normalized_items.sort(key=lambda item: (item["rank"], item["code"]))
 
-        order = self._order_reader(run_key, order_key)
-        if not order or str(order.get("run_id") or "") != run_key or str(order.get("order_id") or "") != order_key:
-            raise StrategyRunContextError("internal order does not belong to the requested V1 run")
-        code = str(order.get("code") or "").strip()
-        side = str(order.get("side") or "").upper()
-        try:
+        internal_order = None
+        if order_key:
+            order = self._order_reader(run_key, order_key)
+            if not order or str(order.get("run_id") or "") != run_key or str(order.get("order_id") or "") != order_key:
+                raise StrategyRunContextError("internal order does not belong to the requested V1 run")
+            code = str(order.get("code") or "").strip()
+            side = str(order.get("side") or "").upper()
             quantity = _as_int(order.get("quantity"), "internal order quantity")
-        except (TypeError, ValueError) as exc:
-            raise StrategyRunContextError("internal order quantity is invalid") from exc
-        if code not in {item["code"] for item in normalized_items}:
-            raise StrategyRunContextError("internal order code is outside the pinned ten-bond universe")
-        filled_quantity = _as_int(order.get("filled"), "internal order filled quantity")
-        if side not in {"BUY", "SELL"} or quantity <= 0 or not 0 <= filled_quantity <= quantity:
-            raise StrategyRunContextError("internal order side/quantity/fill state is invalid")
+            if code not in {item["code"] for item in normalized_items}:
+                raise StrategyRunContextError("internal order code is outside the pinned ten-bond universe")
+            filled_quantity = _as_int(order.get("filled"), "internal order filled quantity")
+            if side not in {"BUY", "SELL"} or quantity <= 0 or not 0 <= filled_quantity <= quantity:
+                raise StrategyRunContextError("internal order side/quantity/fill state is invalid")
+            internal_order = {
+                "order_id": order_key, "code": code, "side": side,
+                "quantity": quantity, "filled_quantity": filled_quantity,
+                "status": str(order.get("status") or ""),
+                "signal_at": str(order.get("signal_at") or ""),
+            }
 
         run_context = {
             "schema_version": 1,
@@ -177,12 +182,8 @@ class StrategyRunContextResolver:
         if not run_context["run"]["combination_digest"]:
             raise StrategyRunContextError("combination version has no immutable digest")
         context_digest = _canonical_digest(run_context)
-        internal_order = {
-            "order_id": order_key, "code": code, "side": side,
-            "quantity": quantity, "filled_quantity": filled_quantity,
-            "status": str(order.get("status") or ""),
-            "signal_at": str(order.get("signal_at") or ""),
-        }
+        if internal_order is None:
+            return {**run_context, "context_digest": context_digest}
         order_context_digest = _canonical_digest({
             "context_digest": context_digest, "internal_order": internal_order,
         })
@@ -191,6 +192,10 @@ class StrategyRunContextResolver:
             "internal_order": internal_order,
             "order_context_digest": order_context_digest,
         }
+
+    def resolve_run(self, *, run_id: str) -> dict[str, Any]:
+        """Resolve the stable run-level context without requiring an order/fill."""
+        return self.resolve(run_id=run_id)
 
 
 __all__ = ["StrategyRunContextError", "StrategyRunContextResolver"]
