@@ -902,6 +902,135 @@ def _manual_cancel_or_fill_process(db_path, order_id, action, barrier, queue, ba
         queue.put((action, "error", type(exc).__name__, str(exc)))
 
 
+def _manual_duplicate_fill_process(db_path, order_id, bar_at, barrier, queue):
+    def connect():
+        connection = sqlite3.connect(db_path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    worker = ManualPaperLedgerRepository(connection_factory=connect)
+    try:
+        barrier.wait(timeout=15)
+        result = worker.apply_manual_order_fill(
+            order_id=order_id,
+            bar_at=bar_at,
+            fill_calculator=lambda current, position: _buy_fill_plan(
+                current, position, max_quantity=50, price=99, fee=1,
+            ),
+        )
+        queue.put(("ok", result))
+    except Exception as exc:
+        queue.put(("error", type(exc).__name__, str(exc)))
+
+
+def _manual_restart_reader_process(db_path, account_id, order_id, queue):
+    def connect():
+        connection = sqlite3.connect(db_path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    try:
+        repo = ManualPaperLedgerRepository(connection_factory=connect)
+        orders = repo.list_orders(account_id)["orders"]
+        fills = repo.list_fills(account_id)["fills"]
+        order = next(item for item in orders if item["order_id"] == order_id)
+        order_fills = [item for item in fills if item["order_id"] == order_id]
+        db = connect()
+        account = db.execute(
+            "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+            (account_id,),
+        ).fetchone()
+        position = db.execute(
+            "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+            (account_id,),
+        ).fetchone()
+        queue.put(("ok", {
+            "order": order, "fills": order_fills,
+            "cash": tuple(account), "position_quantity": position[0] if position else 0,
+        }))
+        db.close()
+    except Exception as exc:
+        queue.put(("error", type(exc).__name__, str(exc)))
+
+
+def test_manual_duplicate_fill_is_serialized_across_processes_and_recovers_after_restart(tmp_path):
+    repo, account = _manual_file_repositories(tmp_path)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(),
+        "duplicate-fill-process-race", stop_price=95,
+    )
+    db_path = str(tmp_path / "manual-paper-restart.sqlite")
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    queue = context.Queue()
+    workers = [
+        context.Process(
+            target=_manual_duplicate_fill_process,
+            args=(db_path, order["order_id"], now.isoformat(), barrier, queue),
+        )
+        for _ in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+        assert not worker.is_alive(), "manual duplicate-fill process timed out"
+        assert worker.exitcode == 0
+
+    outcomes = [queue.get(timeout=5) for _ in workers]
+    assert all(item[0] == "ok" for item in outcomes), outcomes
+    assert sum(bool(item[1]["filled"]) for item in outcomes) == 1
+    assert sum(item[1].get("reason") == "duplicate_bar" for item in outcomes) == 1
+
+    check = sqlite3.connect(db_path)
+    fill_total, fill_count = check.execute(
+        "SELECT COALESCE(SUM(quantity),0),COUNT(*) FROM fusion_manual_fill WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    order_state = check.execute(
+        "SELECT status,filled_quantity,reserved_cash,reserved_quantity "
+        "FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    account_state = check.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    position = check.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()
+    assert (fill_total, fill_count) == (50, 1)
+    assert order_state[0:2] == ("partial", 50)
+    assert order_state[2] > 0 and order_state[3] == 50
+    assert sum(account_state) == pytest.approx(100_000 - 50 * 99 - 1)
+    assert position[0] == 50
+    check.close()
+
+    recovered_context = multiprocessing.get_context("spawn")
+    recovered_queue = recovered_context.Queue()
+    reader = recovered_context.Process(
+        target=_manual_restart_reader_process,
+        args=(db_path, account["account_id"], order["order_id"], recovered_queue),
+    )
+    reader.start()
+    reader.join(30)
+    assert not reader.is_alive(), "manual restart reader timed out"
+    assert reader.exitcode == 0
+    recovered = recovered_queue.get(timeout=5)
+    assert recovered[0] == "ok", recovered
+    state = recovered[1]
+    assert state["order"]["status"] == "partial"
+    assert state["order"]["filled_quantity"] == 50
+    assert len(state["fills"]) == 1
+    assert state["fills"][0]["quantity"] == 50
+    assert state["position_quantity"] == 50
+    assert state["cash"][1] > 0
+
+
 def test_manual_cancel_partial_fill_race_is_serialized_across_processes(tmp_path):
     repo, account = _manual_file_repositories(tmp_path)
     now = datetime.now(timezone.utc)
