@@ -82,6 +82,7 @@ class StrategyRunExternalBrokerRepository:
                       BEFORE DELETE ON strategy_run_external_fill_evidence
                       BEGIN SELECT RAISE(ABORT, 'external fill evidence is immutable'); END;
                 """)
+            db.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in db.execute(
                 "PRAGMA table_info(strategy_run_external_order_mapping)"
             ).fetchall()}
@@ -95,6 +96,7 @@ class StrategyRunExternalBrokerRepository:
                     "ALTER TABLE strategy_run_external_order_mapping "
                     "ADD COLUMN context_digest TEXT NOT NULL DEFAULT ''"
                 )
+            db.commit()
             execute_schema_transaction(db, """
                 CREATE TABLE IF NOT EXISTS strategy_run_external_reconciliation (
                     source TEXT NOT NULL,
