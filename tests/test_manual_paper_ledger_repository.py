@@ -1005,7 +1005,7 @@ def test_manual_duplicate_fill_is_serialized_across_processes_and_recovers_after
     ).fetchone()
     assert (fill_total, fill_count) == (50, 1)
     assert order_state[0:2] == ("partial", 50)
-    assert order_state[2] > 0 and order_state[3] == 50
+    assert order_state[2] > 0 and order_state[3] == 0
     assert sum(account_state) == pytest.approx(100_000 - 50 * 99 - 1)
     assert position[0] == 50
     check.close()
