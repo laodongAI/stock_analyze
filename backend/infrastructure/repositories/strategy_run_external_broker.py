@@ -171,13 +171,21 @@ class StrategyRunExternalBrokerRepository:
                 db.rollback()
                 raise StrategyRunExternalBrokerError("mapped V1 run/order does not exist")
             if context is not None:
-                run_context_run = context.get("run") or {}
-                run_context_order = context.get("internal_order") or {}
+                run_context_run = context.get("run")
+                run_context_order = context.get("internal_order")
+                if not isinstance(run_context_run, Mapping) or not isinstance(run_context_order, Mapping):
+                    db.rollback()
+                    raise StrategyRunExternalBrokerError("run_context is missing run/order identity")
+                try:
+                    context_quantity = int(run_context_order.get("quantity") or 0)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    db.rollback()
+                    raise StrategyRunExternalBrokerError("run_context order quantity is invalid") from exc
                 if (str(run_context_run.get("run_id") or "") != run_id
                         or str(run_context_order.get("order_id") or "") != internal_order
                         or str(run_context_order.get("code") or "") != str(order["code"])
                         or str(run_context_order.get("side") or "").upper() != str(order["side"]).upper()
-                        or int(run_context_order.get("quantity") or 0) != int(order["quantity"])):
+                        or context_quantity != int(order["quantity"])):
                     db.rollback()
                     raise StrategyRunExternalBrokerError(
                         "run context no longer matches the persisted internal order"
