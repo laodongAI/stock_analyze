@@ -85,6 +85,12 @@ CREATE TABLE IF NOT EXISTS strategy_run_ledger_fill (
 );
 CREATE INDEX IF NOT EXISTS idx_run_ledger_fill_time
   ON strategy_run_ledger_fill(run_id,occurred_at);
+CREATE TRIGGER IF NOT EXISTS strategy_run_ledger_fill_no_update
+BEFORE UPDATE ON strategy_run_ledger_fill
+BEGIN SELECT RAISE(ABORT, 'V1 run ledger fills are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS strategy_run_ledger_fill_no_delete
+BEFORE DELETE ON strategy_run_ledger_fill
+BEGIN SELECT RAISE(ABORT, 'V1 run ledger fills are immutable'); END;
 CREATE TABLE IF NOT EXISTS strategy_run_ledger_equity (
   run_id TEXT NOT NULL,
   snapshot_at TEXT NOT NULL,
