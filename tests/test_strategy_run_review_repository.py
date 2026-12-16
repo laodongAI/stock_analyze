@@ -37,6 +37,14 @@ def _context():
     return {**payload, "context_digest": hashlib.sha256(canonical.encode("utf-8")).hexdigest()}
 
 
+class _ContextResolver:
+    def resolve(self, *, run_id, internal_order_id):
+        context = _context()
+        assert context["run"]["run_id"] == run_id
+        assert context["internal_order"]["order_id"] == internal_order_id
+        return context
+
+
 def _ready(tmp_path, monkeypatch):
     path = str(tmp_path / "v1-review.sqlite")
     connect = _connect(path)
@@ -71,6 +79,7 @@ def test_v1_run_review_is_persisted_versioned_and_idempotent(tmp_path, monkeypat
         reconciliation_reader=lambda run_id, batch_id: external.list_reconciliations(
             run_id=run_id, batch_id=batch_id,
         ),
+        context_resolver=_ContextResolver(),
     )
     first = service.persist_review(
         run_context=_context(),
