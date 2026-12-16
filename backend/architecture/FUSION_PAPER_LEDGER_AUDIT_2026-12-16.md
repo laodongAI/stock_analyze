@@ -317,3 +317,17 @@ The new test is committed in
 `tests/test_manual_paper_ledger_repository.py`. It has not been executed in
 this environment. The latest push did not return any workflow runs from the
 commit-run lookup; no test execution result is available.
+
+
+The Manual Paper multi-process test's final assertions were statically aligned with
+the repository contract: BUY fills consume cash reservations, while
+`reserved_quantity` remains zero for BUY orders (it is the sell-side quantity
+reservation). The latest test commit is
+`5884005fedc9d42f18d96b6552c25bd7760a1bc7`.
+
+For that commit, GitHub Actions created Windows compatibility run
+`49720700269` and CI run `49720700263`; all three jobs concluded as failures.
+The job records contain no step summaries or log URLs, and fetching each job log
+returns `BlobNotFound`. Thus the workflows did not provide evidence of pytest,
+frontend build, or typecheck execution. This remains an infrastructure/diagnostic
+gap; it is not proof that the newly added tests or application code failed.
