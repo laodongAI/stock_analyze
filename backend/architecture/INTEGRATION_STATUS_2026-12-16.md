@@ -30,11 +30,13 @@ The older `archive/*`, `feat/*`, `feature/*` and `fix/*` branches are retained. 
 - Fusion/manual paper legacy modules are now compatibility facades over Infrastructure repositories or Application services.
 - Broker reconciliation now matches broker deals to immutable V2 fills only by a unique exact signature (account/order, symbol, side, timezone-aware timestamp, quantity, price and fee). Ambiguous or unmatched lineage is reported rather than guessed.
 - Paper-entry risk evaluation has a Domain policy with an injectable clock; the repository retains a compatibility adapter.
+- The old V1 fusion module now delegates to the Infrastructure ledger repository; manual matching and worker orchestration are Application services. Further extraction is still required because the fusion ledger repository retains several approval, FIFO and execution rules.
 
 ### PostgreSQL foundation
 
 - ADR: `backend/architecture/ADR-0001-postgresql-primary-store.md`.
 - Added DB-API-compatible PostgreSQL `UnitOfWork`.
+- Added a lifecycle-managed `psycopg_pool` adapter with health checks and an optional `postgres` project extra.
 - Added a versioned migration runner with checksum drift detection, advisory locking and per-migration transactions.
 - Added initial business schemas: `market`, `bonds`, `strategy`, `trading`, `backtest`, `audit`.
 - Added migration-control tables for batches, source-to-target row identity/checksums, exceptions and restart checkpoints.
