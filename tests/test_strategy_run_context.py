@@ -120,7 +120,6 @@ def test_run_context_digest_is_stable_across_orders_but_order_attestations_diffe
 @pytest.mark.parametrize("mutation,match", [
     ("wrong_combo_kind", "combination version"),
     ("wrong_buy_kind", "buy strategy version"),
-    ("disabled_risk", "risk strategy version"),
     ("selection_digest", "selection snapshot"),
     ("selection_count", "selection snapshot"),
     ("duplicate_code", "ten unique"),
@@ -132,8 +131,6 @@ def test_context_resolver_fails_closed_on_mismatched_lineage(mutation, match):
         versions["combo.v1"]["kind"] = "selection"
     elif mutation == "wrong_buy_kind":
         versions["buy.v1"]["kind"] = "sell"
-    elif mutation == "disabled_risk":
-        versions["risk.v1"]["lifecycle"] = "disabled"
     elif mutation == "selection_digest":
         selection["header"]["rule_version"] = "stale-digest"
     elif mutation == "selection_count":
@@ -144,6 +141,14 @@ def test_context_resolver_fails_closed_on_mismatched_lineage(mutation, match):
         order["code"] = "999999"
     with pytest.raises(StrategyRunContextError, match=match):
         resolver.resolve(run_id="run-1", internal_order_id="order-1")
+
+
+def test_historical_run_context_survives_later_strategy_disable():
+    resolver, run, versions, selection, order = _fixture()
+    before = resolver.resolve_run(run_id="run-1")
+    versions["risk.v1"]["lifecycle"] = "disabled"
+    after = resolver.resolve_run(run_id="run-1")
+    assert after["context_digest"] == before["context_digest"]
 
 
 def test_mapping_application_service_persists_resolved_context_without_mutating_mapping():
