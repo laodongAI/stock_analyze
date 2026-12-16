@@ -1,4 +1,6 @@
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -807,3 +809,69 @@ def test_manual_triggered_stop_partial_fill_recovers_after_repository_restart(tm
         (account["account_id"],),
     ).fetchone()
     assert final_position[0] == 0
+
+
+
+def test_manual_cancel_and_partial_fill_race_is_serialized_across_connections(tmp_path):
+    repo, account = _manual_file_repositories(tmp_path)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 100,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(), "cancel-fill-race", stop_price=95,
+    )
+    db_path = str(tmp_path / "manual-paper-restart.sqlite")
+
+    def connect():
+        connection = sqlite3.connect(db_path, timeout=20)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    barrier = threading.Barrier(2)
+
+    def cancel_worker():
+        worker = ManualPaperLedgerRepository(connection_factory=connect)
+        barrier.wait(timeout=10)
+        return worker.cancel_order(order["order_id"])
+
+    def fill_worker():
+        worker = ManualPaperLedgerRepository(connection_factory=connect)
+        barrier.wait(timeout=10)
+        return worker.apply_manual_order_fill(
+            order_id=order["order_id"],
+            bar_at=now.isoformat(),
+            fill_calculator=lambda current, position: _buy_fill_plan(current, position, 50),
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        cancel_future = pool.submit(cancel_worker)
+        fill_future = pool.submit(fill_worker)
+        cancelled = cancel_future.result(timeout=30)
+        filled = fill_future.result(timeout=30)
+
+    assert cancelled["status"] == "cancelled"
+    assert filled["filled"] in (True, False)
+    connection = connect()
+    order_state = connection.execute(
+        "SELECT status,filled_quantity,reserved_cash FROM fusion_manual_order WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()
+    cash = connection.execute(
+        "SELECT available_cash,frozen_cash FROM fusion_manual_account WHERE account_id=?",
+        (account["account_id"],),
+    ).fetchone()
+    position = connection.execute(
+        "SELECT quantity FROM fusion_manual_position WHERE account_id=? AND code='123001'",
+        (account["account_id"],),
+    ).fetchone()
+    assert order_state[0] == "cancelled"
+    assert order_state[2] == 0
+    assert cash[1] == pytest.approx(0)
+    if filled["filled"]:
+        assert order_state[1] == 50
+        assert position[0] == 50
+        assert cash[0] == pytest.approx(100_000 - 50 * 99 - 1)
+    else:
+        assert order_state[1] == 0
+        assert position is None
+        assert cash[0] == pytest.approx(100_000)
