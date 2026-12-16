@@ -252,7 +252,7 @@ def build_v1_strategy_run_context_resolver() -> StrategyRunContextResolver:
         }
 
     return StrategyRunContextResolver(
-        run_reader=strategy_run_lifecycle._run,
+        run_reader=strategy_run_lifecycle.get_run,
         strategy_reader=strategy_repository.get_version,
         selection_reader=read_selection,
         order_reader=read_order,
