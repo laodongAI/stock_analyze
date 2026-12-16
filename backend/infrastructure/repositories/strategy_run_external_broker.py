@@ -176,8 +176,9 @@ class StrategyRunExternalBrokerRepository:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             order = db.execute(
-                """SELECT code,side,status,quantity FROM strategy_run_ledger_order
-                   WHERE run_id=? AND order_id=?""", (run_id, internal_order),
+                """SELECT code,side,status,quantity,filled,signal_at
+                   FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?""",
+                (run_id, internal_order),
             ).fetchone()
             if order is None:
                 db.rollback()
