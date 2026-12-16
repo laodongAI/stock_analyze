@@ -85,6 +85,11 @@ class V1ExternalBrokerReconciliationService:
                         "occurred_at": external.get("occurred_at"),
                     },
                     "candidates": [],
+                    "matching_policy": {
+                        "time_tolerance_seconds": self._time_tolerance,
+                        "price_tolerance": self._price_tolerance,
+                        "fee_tolerance": self._fee_tolerance,
+                    },
                 },
             }
             if not external.get("mapped") or not external.get("internal_order_id"):
@@ -108,8 +113,16 @@ class V1ExternalBrokerReconciliationService:
                 results.append(result)
                 continue
             if external.get("gross_amount") is not None:
+                raw = external.get("raw_payload") or {}
+                if (raw.get("gross_amount_basis") != "price_times_quantity"
+                        or raw.get("quantity_unit") != "shares"):
+                    result["blockers"].append("UNVERIFIED_GROSS_AMOUNT_BASIS")
+                    result["status"] = "variance"
+                    results.append(result)
+                    continue
                 expected_gross = float(external["price"]) * int(external["quantity"])
-                if not math.isfinite(expected_gross) or abs(expected_gross - float(external["gross_amount"])) > max(0.02, expected_gross * 0.00001):
+                if (not math.isfinite(expected_gross)
+                        or abs(expected_gross - float(external["gross_amount"])) > max(0.02, expected_gross * 0.00001)):
                     result["blockers"].append("EXTERNAL_GROSS_AMOUNT_MISMATCH")
                     result["status"] = "variance"
                     results.append(result)
