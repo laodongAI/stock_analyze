@@ -164,3 +164,36 @@ The runs completed within seconds and produced no artifacts or job logs.
 This is evidence that no runner/step execution was recorded for these jobs;
 it is not evidence of a Python test failure, frontend build failure, or a
 failure in the newly added test. Test execution remains unverified.
+
+
+## V1 run-ledger broker evidence foundation (2026-12-16)
+
+A separate Infrastructure repository now persists external broker evidence against
+the V1 run-scoped ledger:
+- Immutable broker-account + external-order mappings point to an existing
+  `strategy_run_ledger_order` identified by the exact `run_id` and internal
+  `order_id`.
+- Immutable broker deal evidence is stored separately from internal
+  `strategy_run_ledger_fill`; importing broker evidence never changes paper
+  cash, positions, internal orders, or internal fills.
+- A broker deal imported before its order mapping remains unassigned. Adding
+  the exact mapping later links it on read without rewriting the raw evidence.
+- Duplicate deal identity with an identical payload is idempotent; a changed
+  raw payload under the same identity is rejected.
+- Mapping and evidence rows are append-only, and schema creation uses the
+  shared atomic SQLite schema-transaction helper.
+
+Implementation:
+`backend/infrastructure/repositories/strategy_run_external_broker.py`
+
+Regression source:
+`tests/test_strategy_run_external_broker_repository.py`
+
+This is a V1 persistence foundation, **not yet full broker reconciliation parity**.
+The next required layer is an Application service that normalizes broker exports,
+compares external deals with internal run fills, rejects ambiguous or economically
+inconsistent matches, and emits a reviewable variance report. The V1 run ledger's
+aggregate position accounting and Fusion Paper accounting remain separate; this
+work does not silently merge their cost-basis models or claim FIFO lineage.
+The new tests have not been executed because the available Actions runs still
+show no runner/step execution.
