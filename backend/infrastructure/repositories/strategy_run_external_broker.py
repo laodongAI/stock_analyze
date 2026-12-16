@@ -81,6 +81,19 @@ class StrategyRunExternalBrokerRepository:
                       BEFORE DELETE ON strategy_run_external_fill_evidence
                       BEGIN SELECT RAISE(ABORT, 'external fill evidence is immutable'); END;
                 """)
+            columns = {row[1] for row in db.execute(
+                "PRAGMA table_info(strategy_run_external_order_mapping)"
+            ).fetchall()}
+            if "run_context_json" not in columns:
+                db.execute(
+                    "ALTER TABLE strategy_run_external_order_mapping "
+                    "ADD COLUMN run_context_json TEXT NOT NULL DEFAULT '{}'"
+                )
+            if "context_digest" not in columns:
+                db.execute(
+                    "ALTER TABLE strategy_run_external_order_mapping "
+                    "ADD COLUMN context_digest TEXT NOT NULL DEFAULT ''"
+                )
 
     @staticmethod
     def _required_text(row: Mapping[str, Any], key: str) -> str:
@@ -95,6 +108,20 @@ class StrategyRunExternalBrokerRepository:
         external_order = self._required_text(mapping, "external_order_id")
         run_id = self._required_text(mapping, "run_id")
         internal_order = self._required_text(mapping, "internal_order_id")
+        context = mapping.get("run_context")
+        if context is not None:
+            if not isinstance(context, Mapping):
+                raise StrategyRunExternalBrokerError("run_context must be a mapping")
+            context_digest = self._required_text(context, "context_digest")
+            context_payload = dict(context)
+            if not isinstance(context_payload, dict):
+                raise StrategyRunExternalBrokerError("run_context is invalid")
+            context_json = json.dumps(
+                context_payload, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+        else:
+            context_digest, context_json = "", "{}"
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             order = db.execute(
@@ -106,7 +133,8 @@ class StrategyRunExternalBrokerRepository:
                 raise StrategyRunExternalBrokerError("mapped V1 run/order does not exist")
             key = (source, account, external_order)
             existing = db.execute(
-                """SELECT source,external_account_id,external_order_id,run_id,internal_order_id
+                """SELECT source,external_account_id,external_order_id,run_id,internal_order_id,
+                          run_context_json,context_digest
                    FROM strategy_run_external_order_mapping
                    WHERE source=? AND external_account_id=? AND external_order_id=?""", key,
             ).fetchone()
@@ -114,6 +142,8 @@ class StrategyRunExternalBrokerRepository:
                 "source": source, "external_account_id": account,
                 "external_order_id": external_order, "run_id": run_id,
                 "internal_order_id": internal_order,
+                "run_context_json": context_json,
+                "context_digest": context_digest,
             }
             if existing is not None:
                 current = dict(existing)
@@ -124,9 +154,11 @@ class StrategyRunExternalBrokerRepository:
                 return current
             db.execute(
                 """INSERT INTO strategy_run_external_order_mapping
-                   (source,external_account_id,external_order_id,run_id,internal_order_id)
-                   VALUES(?,?,?,?,?)""",
-                (source, account, external_order, run_id, internal_order),
+                   (source,external_account_id,external_order_id,run_id,internal_order_id,
+                    run_context_json,context_digest)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (source, account, external_order, run_id, internal_order,
+                 context_json, context_digest),
             )
             db.commit()
         return requested
