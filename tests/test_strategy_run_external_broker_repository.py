@@ -281,7 +281,7 @@ def test_v1_order_mapping_freezes_resolved_run_context(tmp_path, monkeypatch):
     assert first == replay
     assert first["context_digest"] == _mapped_context()["context_digest"]
     assert json.loads(first["run_context_json"]) == _mapped_context()
-    with pytest.raises(StrategyRunExternalBrokerError, match="immutable"):
+    with pytest.raises(StrategyRunExternalBrokerError, match="digest"):
         repo.create_order_mapping({**mapping, "run_context": {
             **_mapped_context(), "context_digest": "b" * 64,
         }})
