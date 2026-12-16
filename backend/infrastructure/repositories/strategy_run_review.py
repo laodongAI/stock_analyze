@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -63,7 +64,15 @@ class StrategyRunReviewRepository:
         if not isinstance(report, Mapping):
             raise TypeError("review report must be a mapping")
         fills = sorted({str(value).strip() for value in source_fill_ids if str(value).strip()})
-        context_json = self._canonical(dict(run_context))
+        context_payload = dict(run_context)
+        digest_payload = dict(context_payload)
+        digest_payload.pop("context_digest", None)
+        actual_context_digest = hashlib.sha256(
+            self._canonical(digest_payload).encode("utf-8")
+        ).hexdigest()
+        if actual_context_digest != context_digest:
+            raise ValueError("review run context digest does not match its canonical content")
+        context_json = self._canonical(context_payload)
         fills_json = self._canonical(fills)
         report_json = self._canonical(dict(report))
         report_digest = hashlib.sha256(report_json.encode("utf-8")).hexdigest()
