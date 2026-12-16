@@ -824,7 +824,7 @@ __all__ = [
     "create_v1_stock_bar_repository_adapter",
     "get_bond_detail_query_service", "get_market_data_services",
     "get_bond_realtime_quote_service", "get_market_kline_history_service",
-    "get_fusion_paper_entry_decision_service",
+    "get_fusion_paper_entry_decision_service", "get_fusion_paper_execution_service",
 ]
 
 
@@ -972,3 +972,12 @@ def get_fusion_paper_entry_decision_service():
         target_position_ratio=paper_strategy_runtime.target_position_ratio,
         evaluate_entry_capacity=paper_methods.evaluate_entry_capacity,
     )
+
+
+def get_fusion_paper_execution_service():
+    """Compose fusion-paper Application commands over the V1 ledger gateway."""
+    from application.services.fusion_paper_execution import FusionPaperExecutionService
+    from infrastructure.legacy.fusion_paper_execution_gateway import LegacyFusionPaperExecutionGateway
+    from stock_analysis import fusion_live
+
+    return FusionPaperExecutionService(LegacyFusionPaperExecutionGateway(fusion_live))
