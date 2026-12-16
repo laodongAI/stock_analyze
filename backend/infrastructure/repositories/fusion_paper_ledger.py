@@ -18,6 +18,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from stock_analysis import store
+from domains.trading.fusion_paper_accounting import (
+    allocate_weighted_average_sell_fill,
+    weighted_average_buy_fill,
+)
 
 # A repository instance receives the V1 connection provider from the Composition Root.
 # ContextVar scopes the provider to one repository call and is safe across concurrent
@@ -1254,10 +1258,11 @@ def apply_paper_exit_fill(order_id: str, bar_at: str, price: float, quantity: in
         if quantity > open_qty:
             raise ValueError("卖出数量超过当前持仓")
         effective_price = price * (1 - slippage)
-        allocated_entry_fee = entry_fee * quantity / open_qty
-        pnl = (effective_price-entry_price)*quantity - allocated_entry_fee - fee
-        remaining_position = open_qty - quantity
-        remaining_entry_fee = entry_fee - allocated_entry_fee
+        allocated_entry_fee, pnl, remaining_position, remaining_entry_fee = (
+            allocate_weighted_average_sell_fill(
+                entry_price, open_qty, entry_fee, quantity, effective_price, fee
+            )
+        )
         total_exit_quantity = old_exit_qty + quantity
         average_exit_price = (
             old_exit_price * old_exit_qty + effective_price * quantity
@@ -1538,7 +1543,9 @@ def apply_paper_fill(order_id: str, bar_at: str, price: float, quantity: int,
                 raise ValueError("委托关联的模拟持仓不存在或已平仓")
             old_price, old_qty, old_fee = float(pos[0]), int(pos[1]), float(pos[2])
             total_qty = old_qty + quantity
-            average_price = (old_price * old_qty + effective_price * quantity) / total_qty
+            average_price = weighted_average_buy_fill(
+                old_price, old_qty, effective_price, quantity
+            )
             conn.execute(
                 """UPDATE fusion_paper_position SET entry_price=?,quantity=?,entry_fee=?
                    WHERE position_id=? AND status='open'""",
