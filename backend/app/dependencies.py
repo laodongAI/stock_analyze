@@ -260,24 +260,36 @@ def get_quad_quote_service():
 
 def get_strategy_lab_backtest_service():
     from application.services.strategy_lab_backtest import StrategyLabBacktestService
+    from application.services.strategy_lab_optimization import StrategyLabOptimizationService
+    from infrastructure.legacy.strategy_lab_gateway import LegacyStrategyLabGateway
     from stock_analysis import macro, strategy_lab
     from stock_analysis.bonds import (
         bond_stock_mapping, fetch_bond_daily, fetch_bond_kline, fetch_index_kline,
     )
+    from stock_analysis.config import BOND_COST
     from stock_analysis.data import fetch_stock_kline
     from stock_analysis.log import get_logger
 
+    registry = LegacyStrategyLabGateway(strategy_lab)
+    logger = get_logger("application.strategy_lab_backtest")
+    optimization = StrategyLabOptimizationService(
+        registry=registry,
+        evaluate_parameters=registry.evaluate_parameters,
+        cost=BOND_COST,
+        event_scanner=registry.scan_event_parameters,
+        logger=logger,
+    )
     return StrategyLabBacktestService(
-        strategy_registry=strategy_lab,
+        strategy_registry=registry,
         fetch_bond_daily=fetch_bond_daily,
         fetch_bond_kline=fetch_bond_kline,
         fetch_index_kline=fetch_index_kline,
         bond_stock_mapping=bond_stock_mapping,
         fetch_stock_kline=fetch_stock_kline,
         macro_history=macro.macro_history,
-        logger=get_logger("application.strategy_lab_backtest"),
+        optimization_service=optimization,
+        logger=logger,
     )
-
 
 def get_selection_snapshot_history_service():
     from application.services.selection_snapshot_history import SelectionSnapshotHistoryService
@@ -812,6 +824,7 @@ __all__ = [
     "create_v1_stock_bar_repository_adapter",
     "get_bond_detail_query_service", "get_market_data_services",
     "get_bond_realtime_quote_service", "get_market_kline_history_service",
+    "get_fusion_paper_entry_decision_service",
 ]
 
 
@@ -946,4 +959,16 @@ def get_market_kline_history_service(asset: str):
         weekly_cursor_mode="before_day",
         minute_source_limit=5000,
         daily_source_limit=5000,
+    )
+
+
+def get_fusion_paper_entry_decision_service():
+    """Compose the Application-owned paper entry decision use case."""
+    from application.services.fusion_paper_entry_decision import FusionPaperEntryDecisionService
+    from stock_analysis import paper_methods, paper_strategy_runtime
+
+    return FusionPaperEntryDecisionService(
+        evaluate_strategy=paper_strategy_runtime.evaluate_paper_strategy,
+        target_position_ratio=paper_strategy_runtime.target_position_ratio,
+        evaluate_entry_capacity=paper_methods.evaluate_entry_capacity,
     )
