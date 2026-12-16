@@ -116,15 +116,22 @@ class V1ExternalBrokerReconciliationService:
             context = external.get("run_context") or {}
             digest_payload = dict(context) if isinstance(context, Mapping) else {}
             digest_payload.pop("context_digest", None)
+            context_order = digest_payload.pop("internal_order", None)
+            order_context_digest = str(digest_payload.pop("order_context_digest", "") or "")
             canonical_context = json.dumps(
                 digest_payload, ensure_ascii=False, sort_keys=True,
                 separators=(",", ":"), allow_nan=False,
             )
             actual_context_digest = hashlib.sha256(canonical_context.encode("utf-8")).hexdigest()
+            order_canonical = json.dumps(
+                {"context_digest": result["context_digest"], "internal_order": context_order},
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            actual_order_digest = hashlib.sha256(order_canonical.encode("utf-8")).hexdigest()
             context_run = context.get("run") if isinstance(context, Mapping) else None
-            context_order = context.get("internal_order") if isinstance(context, Mapping) else None
             if (not isinstance(context_run, Mapping) or not isinstance(context_order, Mapping)
                     or actual_context_digest != result["context_digest"]
+                    or order_context_digest != actual_order_digest
                     or str(context_run.get("run_id") or "") != run_key
                     or str(context_order.get("order_id") or "") != str(external.get("internal_order_id") or "")):
                 result["blockers"].append("PINNED_RUN_CONTEXT_DIGEST_OR_IDENTITY_MISMATCH")
