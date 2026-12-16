@@ -5,6 +5,9 @@ description = "可转债预警与交易系统（本机个人运行，FastAPI + V
 # 最低 3.10：代码使用 `int | None` 联合类型语法（审计 C21）
 requires-python = ">=3.10"
 
+[project.optional-dependencies]
+postgres = ["psycopg[binary,pool]>=3.2,<4"]
+
 [tool.ruff]
 line-length = 120          # 审计 C2：247 项告警里 223 是 E501，放宽到 120 后只剩真实问题
 target-version = "py310"
