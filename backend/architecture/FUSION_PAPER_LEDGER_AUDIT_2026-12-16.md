@@ -88,3 +88,49 @@ average formula, proportional entry-fee allocation, realized PnL, remaining
 quantity/fee, and oversell rejection. They have not yet been executed in a
 local test environment; CI must be treated as unverified until a runner
 actually starts and reports test steps.
+
+
+## Canonical duplicate-fill replay and restart coverage (2026-12-16)
+
+The Fusion fill ledger now persists a `result_json` snapshot on each newly
+committed BUY/SELL fill. The schema migration adds the nullable column to
+existing databases without rewriting historical fill rows.
+
+For a repeated `(order_id, bar_at)` request:
+
+- An exact match of stored price, actual capped quantity, fee, and slippage
+  returns the original persisted result with `idempotent_replay=true`.
+- A different economic payload using the same idempotency key is rejected as
+  a conflict; it cannot create another fill or mutate the position/PnL.
+- The replay check is performed both before ordinary validation (so a retry
+  still works after the order has become filled) and again after
+  `BEGIN IMMEDIATE` and the locked order reread (so concurrent retries cannot
+  race into a second write).
+- Legacy fills with no `result_json` remain replayable through a reconstructed
+  response marked `legacy_result_reconstructed=true`; new fills return the
+  exact original response snapshot.
+
+Regression tests now assert exact BUY and SELL replay, conflicting payload
+rejection, unchanged fill/event counts and position/PnL, plus Manual Paper
+file-backed repository restart recovery after partial-BUY cancellation,
+expiry, and a triggered stop's partial execution. The stop recovery test
+continues the remaining stop quantity after constructing a fresh repository.
+
+## External broker lineage status
+
+The active V1 Fusion Paper schema still has no persisted external broker order
+ID or external deal ID fields, and repository code search did not find a V1
+Fusion mapping for those identifiers. V2 reconciliation lineage must not be
+treated as V1 parity. A separate mapping/ledger migration is required before
+V1 external broker recovery can be claimed.
+
+## CI status for this change set
+
+The push workflows for commit
+`96ee31b4c74648cf4e96f6bd880cbd33bdcf63a7` completed with failure conclusions
+for CI and Windows compatibility. Their jobs expose no step summaries, and
+the GitHub job-log endpoint returned a missing log blob. Therefore no test
+failure has been attributed to the code, but neither test success nor a
+runner-start failure can be established from available evidence. These
+changes remain unverified until tests execute in a working runner or local
+environment.
