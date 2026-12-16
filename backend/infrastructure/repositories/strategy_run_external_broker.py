@@ -1,0 +1,242 @@
+# -*- coding: utf-8 -*-
+"""Immutable external broker evidence linked to V1 run-scoped paper orders.
+
+The repository stores broker evidence only. It never mutates strategy_run_ledger_fill,
+cash, positions, or simulated order state; reconciliation is a read-only application use case.
+"""
+from __future__ import annotations
+
+import json
+import math
+import sqlite3
+from contextlib import closing
+from typing import Any, Callable, Mapping, Sequence
+
+
+class StrategyRunExternalBrokerError(ValueError):
+    """Invalid, conflicting, or ambiguous V1 broker evidence."""
+
+
+class StrategyRunExternalBrokerRepository:
+    def __init__(self, connection_factory: Callable[[], sqlite3.Connection]):
+        if not callable(connection_factory):
+            raise TypeError("connection_factory must be callable")
+        self._connection_factory = connection_factory
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        db = self._connection_factory()
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    def _initialize(self) -> None:
+        with closing(self._connect()) as db:
+            db.execute("PRAGMA busy_timeout=30000")
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.executescript("""
+                    CREATE TABLE IF NOT EXISTS strategy_run_external_order_mapping (
+                        source TEXT NOT NULL,
+                        external_account_id TEXT NOT NULL,
+                        external_order_id TEXT NOT NULL,
+                        run_id TEXT NOT NULL,
+                        internal_order_id TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY(source, external_account_id, external_order_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_run_external_order_internal
+                      ON strategy_run_external_order_mapping(run_id, internal_order_id);
+                    CREATE TABLE IF NOT EXISTS strategy_run_external_fill_evidence (
+                        source TEXT NOT NULL,
+                        external_account_id TEXT NOT NULL,
+                        trade_date TEXT NOT NULL,
+                        external_deal_id TEXT NOT NULL,
+                        external_order_id TEXT,
+                        symbol TEXT NOT NULL,
+                        side TEXT NOT NULL CHECK(side IN ('BUY','SELL')),
+                        occurred_at TEXT NOT NULL,
+                        quantity INTEGER NOT NULL CHECK(quantity > 0),
+                        price REAL NOT NULL CHECK(price > 0),
+                        fee REAL,
+                        gross_amount REAL,
+                        raw_payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY(source, external_account_id, trade_date, external_deal_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_run_external_fill_order
+                      ON strategy_run_external_fill_evidence(
+                        source, external_account_id, external_order_id, occurred_at
+                      );
+                    CREATE TRIGGER IF NOT EXISTS strategy_run_external_order_mapping_no_update
+                      BEFORE UPDATE ON strategy_run_external_order_mapping
+                      BEGIN SELECT RAISE(ABORT, 'external order mapping is immutable'); END;
+                    CREATE TRIGGER IF NOT EXISTS strategy_run_external_order_mapping_no_delete
+                      BEFORE DELETE ON strategy_run_external_order_mapping
+                      BEGIN SELECT RAISE(ABORT, 'external order mapping is immutable'); END;
+                    CREATE TRIGGER IF NOT EXISTS strategy_run_external_fill_no_update
+                      BEFORE UPDATE ON strategy_run_external_fill_evidence
+                      BEGIN SELECT RAISE(ABORT, 'external fill evidence is immutable'); END;
+                    CREATE TRIGGER IF NOT EXISTS strategy_run_external_fill_no_delete
+                      BEFORE DELETE ON strategy_run_external_fill_evidence
+                      BEGIN SELECT RAISE(ABORT, 'external fill evidence is immutable'); END;
+                """)
+                db.commit()
+            except Exception:
+                if db.in_transaction:
+                    db.rollback()
+                raise
+
+    @staticmethod
+    def _required_text(row: Mapping[str, Any], key: str) -> str:
+        value = row.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise StrategyRunExternalBrokerError(f"{key} is required")
+        return value.strip()
+
+    def create_order_mapping(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
+        source = self._required_text(mapping, "source")
+        account = self._required_text(mapping, "external_account_id")
+        external_order = self._required_text(mapping, "external_order_id")
+        run_id = self._required_text(mapping, "run_id")
+        internal_order = self._required_text(mapping, "internal_order_id")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            order = db.execute(
+                """SELECT code,side,status,quantity FROM strategy_run_ledger_order
+                   WHERE run_id=? AND order_id=?""", (run_id, internal_order),
+            ).fetchone()
+            if order is None:
+                db.rollback()
+                raise StrategyRunExternalBrokerError("mapped V1 run/order does not exist")
+            key = (source, account, external_order)
+            existing = db.execute(
+                """SELECT source,external_account_id,external_order_id,run_id,internal_order_id
+                   FROM strategy_run_external_order_mapping
+                   WHERE source=? AND external_account_id=? AND external_order_id=?""", key,
+            ).fetchone()
+            requested = {
+                "source": source, "external_account_id": account,
+                "external_order_id": external_order, "run_id": run_id,
+                "internal_order_id": internal_order,
+            }
+            if existing is not None:
+                current = dict(existing)
+                if current != requested:
+                    db.rollback()
+                    raise StrategyRunExternalBrokerError("external order mapping conflicts with immutable mapping")
+                db.commit()
+                return current
+            db.execute(
+                """INSERT INTO strategy_run_external_order_mapping
+                   (source,external_account_id,external_order_id,run_id,internal_order_id)
+                   VALUES(?,?,?,?,?)""",
+                (source, account, external_order, run_id, internal_order),
+            )
+            db.commit()
+        return requested
+
+    def persist_fills(
+        self, *, source: str, external_account_id: str,
+        candidates: Sequence[Mapping[str, Any]],
+    ) -> dict[str, int]:
+        source = str(source or "").strip()
+        account = str(external_account_id or "").strip()
+        if not source or not account:
+            raise StrategyRunExternalBrokerError("source and external_account_id are required")
+        inserted = replayed = 0
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                for item in candidates:
+                    deal = self._required_text(item, "external_deal_id")
+                    trade_date = self._required_text(item, "trade_date")
+                    symbol = self._required_text(item, "symbol")
+                    side = self._required_text(item, "side").upper()
+                    occurred_at = self._required_text(item, "occurred_at")
+                    external_order = str(item.get("external_order_id") or "").strip() or None
+                    quantity = int(item.get("quantity") or 0)
+                    price = float(item.get("price") or 0)
+                    fee = None if item.get("fee") is None else float(item["fee"])
+                    gross = None if item.get("gross_amount") is None else float(item["gross_amount"])
+                    if side not in {"BUY", "SELL"} or quantity <= 0:
+                        raise StrategyRunExternalBrokerError("broker fill side/quantity is invalid")
+                    if not math.isfinite(price) or price <= 0:
+                        raise StrategyRunExternalBrokerError("broker fill price is invalid")
+                    if fee is not None and (not math.isfinite(fee) or fee < 0):
+                        raise StrategyRunExternalBrokerError("broker fill fee is invalid")
+                    if gross is not None and (not math.isfinite(gross) or gross < 0):
+                        raise StrategyRunExternalBrokerError("broker fill gross amount is invalid")
+                    raw = json.dumps(dict(item), ensure_ascii=False, sort_keys=True,
+                                     separators=(",", ":"), allow_nan=False, default=str)
+                    key = (source, account, trade_date, deal)
+                    existing = db.execute(
+                        """SELECT raw_payload_json FROM strategy_run_external_fill_evidence
+                           WHERE source=? AND external_account_id=? AND trade_date=? AND external_deal_id=?""",
+                        key,
+                    ).fetchone()
+                    if existing is not None:
+                        if str(existing[0]) != raw:
+                            raise StrategyRunExternalBrokerError(
+                                "external deal identity already exists with different raw payload"
+                            )
+                        replayed += 1
+                        continue
+                    db.execute(
+                        """INSERT INTO strategy_run_external_fill_evidence
+                           (source,external_account_id,trade_date,external_deal_id,external_order_id,
+                            symbol,side,occurred_at,quantity,price,fee,gross_amount,raw_payload_json)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (*key, external_order, symbol, side, occurred_at, quantity, price,
+                         fee, gross, raw),
+                    )
+                    inserted += 1
+                db.commit()
+            except Exception:
+                if db.in_transaction:
+                    db.rollback()
+                raise
+        return {"inserted": inserted, "replayed": replayed}
+
+    def list_fills(
+        self, *, source: str, external_account_id: str, run_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = ["f.source=?", "f.external_account_id=?"]
+        params: list[Any] = [source, external_account_id]
+        if run_id is not None:
+            clauses.append("m.run_id=?")
+            params.append(run_id)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT f.*,m.run_id,m.internal_order_id
+                   FROM strategy_run_external_fill_evidence f
+                   LEFT JOIN strategy_run_external_order_mapping m
+                     ON m.source=f.source
+                    AND m.external_account_id=f.external_account_id
+                    AND m.external_order_id=f.external_order_id
+                   WHERE """ + " AND ".join(clauses) +
+                " ORDER BY f.occurred_at,f.external_deal_id", params,
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            raw = json.loads(item.pop("raw_payload_json"))
+            item["raw_payload"] = raw
+            item["mapped"] = bool(item.get("run_id") and item.get("internal_order_id"))
+            result.append(item)
+        return result
+
+    def list_order_mappings(
+        self, *, source: str, external_account_id: str, run_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = ["source=?", "external_account_id=?"]
+        params: list[Any] = [source, external_account_id]
+        if run_id is not None:
+            clauses.append("run_id=?")
+            params.append(run_id)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM strategy_run_external_order_mapping WHERE "
+                + " AND ".join(clauses) + " ORDER BY external_order_id", params,
+            ).fetchall()
+        return [dict(row) for row in rows]
