@@ -8,6 +8,7 @@ import pytest
 
 from stock_analysis import strategy_run_ledger
 from infrastructure.repositories.strategy_run_review import StrategyRunReviewRepository
+from infrastructure.repositories.strategy_run_external_broker import StrategyRunExternalBrokerRepository
 from application.services.v1_strategy_run_review import V1StrategyRunReviewService
 
 
@@ -50,14 +51,26 @@ def _ready(tmp_path, monkeypatch):
              "2026-12-16T09:35:00+08:00", 100, 10, 1,
              "2026-12-16T09:35:00+08:00", "{}"),
         )
-    return connect, StrategyRunReviewRepository(connect)
+    external = StrategyRunExternalBrokerRepository(connect)
+    external.persist_reconciliations(results=[{
+        "source": "eastmoney", "external_account_id": "broker-account-1",
+        "trade_date": "2026-12-16", "external_deal_id": "deal-1",
+        "batch_id": "broker-batch-1", "run_id": "run-review-1",
+        "internal_order_id": "order-1", "internal_fill_id": "fill-1",
+        "status": "matched", "blockers": [], "context_digest": _context()["context_digest"],
+        "comparison": {"matched": True},
+    }])
+    return connect, StrategyRunReviewRepository(connect), external
 
 
 def test_v1_run_review_is_persisted_versioned_and_idempotent(tmp_path, monkeypatch):
-    connect, repository = _ready(tmp_path, monkeypatch)
+    connect, repository, external = _ready(tmp_path, monkeypatch)
     service = V1StrategyRunReviewService(
         review_repository=repository,
         internal_fill_reader=strategy_run_ledger.list_fills,
+        reconciliation_reader=lambda run_id, batch_id: external.list_reconciliations(
+            run_id=run_id, batch_id=batch_id,
+        ),
     )
     first = service.persist_review(
         run_context=_context(),
@@ -74,6 +87,7 @@ def test_v1_run_review_is_persisted_versioned_and_idempotent(tmp_path, monkeypat
     assert replay["idempotent_replay"] is True
     assert first["source_fill_ids"] == ["fill-1"]
     assert first["report"]["provenance"]["reconciliation_batch_id"] == "broker-batch-1"
+    assert first["report"]["external_broker_reconciliation"]["results"][0]["internal_fill_id"] == "fill-1"
 
     second = service.persist_review(
         run_context=_context(),
@@ -98,10 +112,13 @@ def test_v1_run_review_is_persisted_versioned_and_idempotent(tmp_path, monkeypat
 
 
 def test_v1_review_rejects_fill_ids_outside_the_run(tmp_path, monkeypatch):
-    _, repository = _ready(tmp_path, monkeypatch)
+    _, repository, external = _ready(tmp_path, monkeypatch)
     service = V1StrategyRunReviewService(
         review_repository=repository,
         internal_fill_reader=strategy_run_ledger.list_fills,
+        reconciliation_reader=lambda run_id, batch_id: external.list_reconciliations(
+            run_id=run_id, batch_id=batch_id,
+        ),
     )
     with pytest.raises(ValueError, match="outside"):
         service.persist_review(
