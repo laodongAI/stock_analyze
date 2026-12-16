@@ -153,8 +153,9 @@ class StrategyRunContextResolver:
             raise StrategyRunContextError("internal order quantity is invalid") from exc
         if code not in {item["code"] for item in normalized_items}:
             raise StrategyRunContextError("internal order code is outside the pinned ten-bond universe")
-        if side not in {"BUY", "SELL"} or quantity <= 0:
-            raise StrategyRunContextError("internal order side/quantity is invalid")
+        filled_quantity = _as_int(order.get("filled"), "internal order filled quantity")
+        if side not in {"BUY", "SELL"} or quantity <= 0 or not 0 <= filled_quantity <= quantity:
+            raise StrategyRunContextError("internal order side/quantity/fill state is invalid")
 
         context = {
             "schema_version": 1,
@@ -174,7 +175,9 @@ class StrategyRunContextResolver:
             },
             "internal_order": {
                 "order_id": order_key, "code": code, "side": side,
-                "quantity": quantity,
+                "quantity": quantity, "filled_quantity": filled_quantity,
+                "status": str(order.get("status") or ""),
+                "signal_at": str(order.get("signal_at") or ""),
             },
         }
         if not context["run"]["combination_digest"]:
