@@ -220,3 +220,75 @@ Its Ubuntu CI and Windows compatibility workflows were queued, then both
 completed with failure conclusions. The job records again contain no step
 details or log URLs; no test result can be inferred. The implementation and
 new regression tests remain unverified pending actual execution.
+
+
+## V1 four-part run identity and review-linkage audit (2026-12-16)
+
+The current V1 run identity is not just an internal order ID. Source inspection of
+`backend/stock_analysis/strategy_run_lifecycle.py` confirms that
+`strategy_run_instance` is read by the fields:
+
+- `run_id`
+- `combination_id`
+- `combination_version`
+- `state`
+- `selection_run_id`
+
+The lifecycle preparation path loads the immutable combination version from
+`strategy_repository.get_version(combination_id, combination_version)`,
+reads its `snapshot.definition.refs`, and verifies the exact selection strategy
+ID/version against the persisted `strategy_combo_selection_run` snapshot. The
+four-part compiler in `strategy_combo_adapter.py` requires exactly the
+selection, buy, sell and risk references and resolves each referenced immutable
+strategy version. The run-scoped order and fill ledger then isolates records by
+`run_id`; each fill carries `order_id`, code, side, bar end, price, quantity,
+fee and occurrence time.
+
+Consequently, the intended V1 trace must resolve:
+
+`external account + external order/deal`
+→ `strategy_run_external_order_mapping`
+→ `run_id + internal order_id`
+→ `strategy_run_instance.combination_id + combination_version`
+→ immutable combination `snapshot.definition.refs` (selection/buy/sell/risk IDs and versions)
+→ `selection_run_id` and its pinned ten-bond selection snapshot
+→ exact internal run-ledger fills and review evidence.
+
+### Verified gap: V1 review report identity is not yet part of the run record
+
+The current lifecycle reader does not return a review/report ID, and the inspected
+`strategy_run_instance` read contract contains no review identifier. The current
+external broker evidence repository therefore cannot honestly claim a broker
+deal is linked to a specific V1 review record. Do not add a fabricated
+`review_id` or derive one from a timestamp. First identify the actual V1 review
+artifact storage and its stable run/order/fill keys; if no run-scoped immutable
+review artifact exists, add one through an Application use case with an explicit
+`run_id`, pinned combination/version references, source fill IDs and report
+digest. Keep the review artifact append-only/versioned and keep broker evidence
+separate from internal fills.
+
+The current V1 external broker repository remains a persistence foundation:
+its mapping verifies that the referenced `run_id + internal_order_id` exists,
+but it does not yet persist the resolved combination/version references, selection
+snapshot, or an exact external-deal-to-internal-fill reconciliation result. The
+next implementation must resolve and freeze those references in the Application
+layer, validate order code/side/quantity and deal economics, uniquely match
+individual external deals to immutable internal fills, and reject ambiguous or
+inconsistent matches. Repository code must remain persistence-only.
+
+### Additional Fusion Paper multi-process replay coverage (source added)
+
+`tests/test_fusion_paper_ledger_transactions.py` now includes a Windows
+spawn-compatible test that races duplicate BUY and SELL fill requests from two
+independent processes against the same SQLite file. It checks that one caller
+creates the fill and the other receives the canonical idempotent replay, with
+one fill identity and no duplicate lifecycle event. A fresh spawned process then
+reads the partial SELL trace and verifies the persisted order, fill, remaining
+position, realized PnL and audit-complete state. This supplements existing
+multi-process fill/cancel coverage and same-process connection-restart tests.
+
+The test is committed as source but has not been executed locally. The push
+workflows for commit `3d23750bf523c48a9da68008cdab5fcdb0d636a7` completed
+with failure conclusions. The reported jobs have no step list and no log URL;
+there is still no evidence that pytest started. Do not report this test as
+passing or failing until a runner produces actual step/log output.
