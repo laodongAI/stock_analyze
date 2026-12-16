@@ -81,14 +81,21 @@ class PostgresConnectionPool:
     def health_check(self) -> bool:
         connection = self.getconn()
         try:
-            cursor = connection.cursor()
             try:
-                cursor.execute("SELECT 1")
-                row = cursor.fetchone()
-            finally:
-                cursor.close()
-            connection.rollback()
-            return bool(row and row[0] == 1)
+                cursor = connection.cursor()
+                try:
+                    cursor.execute("SELECT 1")
+                    row = cursor.fetchone()
+                finally:
+                    cursor.close()
+                connection.rollback()
+                return bool(row and row[0] == 1)
+            except BaseException:
+                try:
+                    connection.rollback()
+                except BaseException:
+                    pass
+                raise
         finally:
             self.putconn(connection)
 
