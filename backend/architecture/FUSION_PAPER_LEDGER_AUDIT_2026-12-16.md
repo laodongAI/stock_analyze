@@ -143,3 +143,24 @@ released, or cancellation commits first and the fill is rejected; neither
 ordering may leave frozen cash, duplicate quantity, or a resurrected order.
 This is a thread/separate-connection SQLite race test, not yet a
 multi-process test.
+
+
+## Multi-process Manual Paper race coverage (2026-12-16)
+
+A Windows-spawn-compatible regression test now exercises Manual Paper partial-BUY
+fill racing cancellation in two independent processes and SQLite connections.
+The test verifies the terminal order state, fill sum versus order filled quantity,
+position quantity, available cash, and zero remaining frozen cash/reservations.
+This supplements the existing separate-connection thread race test; it is
+source-level coverage only until a runner executes it.
+
+## CI runner availability (2026-12-16)
+
+The push workflows for commit
+`92232dc8bdcc618108495cb4ed1db49fa884ae97` concluded as failures. The GitHub
+Actions job records show `runner_id=0`, an empty runner name, and
+`steps=[]` for the Ubuntu backend, Ubuntu frontend, and Windows backend jobs.
+The runs completed within seconds and produced no artifacts or job logs.
+This is evidence that no runner/step execution was recorded for these jobs;
+it is not evidence of a Python test failure, frontend build failure, or a
+failure in the newly added test. Test execution remains unverified.
