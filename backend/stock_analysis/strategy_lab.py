@@ -17,7 +17,6 @@
   - 事件类策略（天量上影、市况分类）不产生交易，只做统计验证，用来回答「这条规律
     在当前数据上还成不成立」，避免把已被证伪的规律当成买入信号。
 """
-import itertools
 import json
 import math
 from dataclasses import dataclass, replace
