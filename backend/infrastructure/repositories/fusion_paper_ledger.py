@@ -478,27 +478,17 @@ def approval_gate_stats(strategy_id: str) -> dict:
 
 
 def approval_gate(strategy_id: str) -> dict:
-    """实盘审批门禁（fail-closed）：模拟验证不达标则拒绝批准。
+    """Compatibility adapter: query persisted paper metrics and apply Domain gate policy."""
+    stats = approval_gate_stats(strategy_id)
+    from domains.trading.approval_gate import evaluate_approval_gate
 
-    闭环语义：回测（构建）→ 模拟验证（paper）→ 门禁 → 实盘。
-    门禁不替人做决定（批准仍是人工），但把"没验证过/验证很差"的策略
-    硬拦在实盘之外；force=True 是留给人工的显式越权通道（记录在 evidence）。
-    """
-    st = approval_gate_stats(strategy_id)
-    fails = []
-    if st["paper_days"] < GATE_MIN_DAYS:
-        fails.append(f"模拟验证天数不足（{st['paper_days']}/{GATE_MIN_DAYS}）")
-    if st["closed_trades"] < GATE_MIN_TRADES:
-        fails.append(f"已平仓样本不足（{st['closed_trades']}/{GATE_MIN_TRADES}）")
-    if st["closed_trades"] >= GATE_MIN_TRADES:
-        if (st["win_rate"] or 0) < GATE_MIN_WINRATE:
-            fails.append(f"模拟胜率低于下限（{(st['win_rate'] or 0):.0%} < {GATE_MIN_WINRATE:.0%}）")
-        if (st["avg_pnl"] or 0) < GATE_MIN_AVG_PNL:
-            fails.append(f"单笔均亏超出下限（{st['avg_pnl']:.4f} < {GATE_MIN_AVG_PNL}）")
-    passed = not fails
-    return {"passed": passed, "fail_reasons": fails, "stats": st,
-            "thresholds": {"min_days": GATE_MIN_DAYS, "min_trades": GATE_MIN_TRADES,
-                           "min_winrate": GATE_MIN_WINRATE, "min_avg_pnl": GATE_MIN_AVG_PNL}}
+    return evaluate_approval_gate(
+        stats,
+        min_days=GATE_MIN_DAYS,
+        min_trades=GATE_MIN_TRADES,
+        min_winrate=GATE_MIN_WINRATE,
+        min_avg_pnl=GATE_MIN_AVG_PNL,
+    )
 
 
 def approve_live_variant(strategy_id: str, version: int, regime: str, variant_key: str,
