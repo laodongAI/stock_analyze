@@ -198,46 +198,46 @@ class FusionPaperWorkerService:
                     except Exception:
                         stock_bars = None
                     previous_day = bonds.fetch_bond_kline(code, "15")
-                    stop_loss_pct = execution.get("stop_loss_pct")
-                    if stop_loss_pct is None:
-                        stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
-                    current_price = spot_price_by_code.get(str(code))
-                    entry_decision = self._entry_decision_service.evaluate(
-                        bars=bars,
-                        now=now_local_naive,
-                        stock_1m=stock_bars,
-                        market_5m=market_5m,
-                        market_15m=market_15m,
-                        previous_day=previous_day,
-                        strategy_config=definition["config"],
-                        current_ratio=current_ratio,
-                        current_quantity=current_quantity,
-                        configured_quantity=quantity,
-                        account_snapshot=account_snapshots.get(f"{strategy_id}@{int(version)}"),
-                        strategy_id=strategy_id,
-                        strategy_version=int(version),
-                        code=str(code),
-                        current_price=float(current_price or 0),
-                        stop_loss_pct=stop_loss_pct,
-                        max_single_position_ratio=float(max_single_ratio),
-                        max_total_exposure=float(max_total_exposure),
-                        max_daily_loss_ratio=float(max_daily_loss_ratio),
-                        max_trade_risk_ratio=float(max_trade_risk_ratio),
-                    )
-                    if not entry_decision["actionable"]:
-                        if entry_decision.get("missing_signal_bar"):
-                            stats["skipped"] += 1
-                        continue
-                    behavior_decision = entry_decision["behavior"]
-                    target_quantity = int(entry_decision["target_quantity"])
-                    risk_result = entry_decision["risk"]
-                    signal_bar_at = behavior_decision.get("runtime", {}).get("signal_bar_at")
-                    signal_at = pd.Timestamp(signal_bar_at).to_pydatetime()
-                    if signal_at.tzinfo is None:
-                        signal_at = signal_at.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
-                    signal_at = signal_at.astimezone(timezone.utc)
-                    account_id = f"{strategy_id}@{int(version)}"
-                    account_snapshot = account_snapshots.get(account_id)
+                stop_loss_pct = execution.get("stop_loss_pct")
+                if stop_loss_pct is None:
+                    stop_loss_pct = (definition.get("risk") or {}).get("stop_loss_pct")
+                current_price = spot_price_by_code.get(str(code))
+                entry_decision = self._entry_decision_service.evaluate(
+                    bars=bars,
+                    now=now_local_naive,
+                    stock_1m=stock_bars,
+                    market_5m=market_5m,
+                    market_15m=market_15m,
+                    previous_day=previous_day,
+                    strategy_config=definition["config"],
+                    current_ratio=current_ratio,
+                    current_quantity=current_quantity,
+                    configured_quantity=quantity,
+                    account_snapshot=account_snapshots.get(f"{strategy_id}@{int(version)}"),
+                    strategy_id=strategy_id,
+                    strategy_version=int(version),
+                    code=str(code),
+                    current_price=float(current_price or 0),
+                    stop_loss_pct=stop_loss_pct,
+                    max_single_position_ratio=float(max_single_ratio),
+                    max_total_exposure=float(max_total_exposure),
+                    max_daily_loss_ratio=float(max_daily_loss_ratio),
+                    max_trade_risk_ratio=float(max_trade_risk_ratio),
+                )
+                if not entry_decision["actionable"]:
+                    if entry_decision.get("missing_signal_bar"):
+                        stats["skipped"] += 1
+                    continue
+                behavior_decision = entry_decision["behavior"]
+                target_quantity = int(entry_decision["target_quantity"])
+                risk_result = entry_decision["risk"]
+                signal_bar_at = behavior_decision.get("runtime", {}).get("signal_bar_at")
+                signal_at = pd.Timestamp(signal_bar_at).to_pydatetime()
+                if signal_at.tzinfo is None:
+                    signal_at = signal_at.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+                signal_at = signal_at.astimezone(timezone.utc)
+                account_id = f"{strategy_id}@{int(version)}"
+                account_snapshot = account_snapshots.get(account_id)
                     if not risk_result["allowed"]:
                         stats["skipped"] += 1
                         risk_event_id = hashlib.sha256(
