@@ -89,6 +89,15 @@ def test_resolves_full_four_part_run_context_and_stable_digest():
     assert len(first["context_digest"]) == 64
 
 
+def test_resolve_run_context_does_not_require_an_internal_order():
+    resolver, *_ = _fixture()
+    run_context = resolver.resolve_run(run_id="run-1")
+    order_context = resolver.resolve(run_id="run-1", internal_order_id="order-1")
+    assert "internal_order" not in run_context
+    assert "order_context_digest" not in run_context
+    assert run_context["context_digest"] == order_context["context_digest"]
+
+
 def test_run_context_digest_is_stable_across_orders_but_order_attestations_differ():
     resolver, run, versions, selection, first_order = _fixture()
     first = resolver.resolve(run_id="run-1", internal_order_id="order-1")
