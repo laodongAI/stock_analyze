@@ -6,7 +6,10 @@ and commits one migration at a time so failures are restartable.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
+import json
+import os
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -152,4 +155,38 @@ class PostgresMigrationRunner:
             self._release(connection)
 
 
-__all__ = ["PostgresMigrationError", "PostgresMigrationRunner"]
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Apply checksum-verified PostgreSQL schema migrations.",
+    )
+    parser.add_argument(
+        "--dsn", default=os.environ.get("SA_POSTGRES_DSN"),
+        help="PostgreSQL DSN (defaults to SA_POSTGRES_DSN).",
+    )
+    parser.add_argument("--migrations-path")
+    args = parser.parse_args(argv)
+    if not args.dsn:
+        parser.error("provide --dsn or set SA_POSTGRES_DSN")
+
+    from .pool import PostgresConnectionPool
+
+    pool = PostgresConnectionPool(args.dsn)
+    pool.open()
+    try:
+        runner = PostgresMigrationRunner(
+            pool.getconn,
+            connection_releaser=pool.putconn,
+            migrations_path=args.migrations_path,
+        )
+        print(json.dumps(runner.apply(), ensure_ascii=False))
+    finally:
+        pool.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+__all__ = ["PostgresMigrationError", "PostgresMigrationRunner", "main"]
