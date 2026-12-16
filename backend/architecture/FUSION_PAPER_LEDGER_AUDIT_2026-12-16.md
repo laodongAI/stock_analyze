@@ -44,3 +44,47 @@ This is a material accounting-semantic finding. Do not describe the current impl
 ## Safe implementation rule
 
 Keep the current accounting behavior unchanged until V1 source/data comparison is complete. Repository extraction must not alter fill order, price, fees, PnL, cash, or historical replay output. Any future FIFO implementation must be explicit, versioned, and reconciled against old records.
+
+
+## Historical V1 source verification (2026-12-16)
+
+The pre-facade V1 implementation was retrieved from commit
+`ed3bd0c51a88f3eab0922abbcc7e9a1798f04fff`, path
+`backend/stock_analysis/fusion_live.py` (blob
+`d1b2cb40075c16072b1c11dad53c5ccb7c5053da`). This is historical implementation
+code, not the current compatibility facade.
+
+That source confirms the same accounting contract now present in the active
+Fusion Paper repository:
+
+- Additional BUY fills update the aggregate entry price using
+  `(old_price * old_qty + effective_price * quantity) / total_qty`.
+- SELL fills allocate remaining aggregate entry fees pro rata:
+  `entry_fee * sell_quantity / open_quantity`.
+- Realized PnL is
+  `(effective_exit_price - entry_price) * sell_quantity
+  - allocated_entry_fee - exit_fee`.
+- Remaining quantity and entry fee are reduced by the sold quantity and allocated
+  fee respectively.
+
+Therefore the historical V1 Fusion Paper implementation is also weighted-average
+cost, not FIFO. The existing aggregate accounting semantics are confirmed as the
+legacy contract. This does not establish the cost-basis policy of every other V1
+ledger (notably the run-scoped `strategy_run_ledger`); those must be audited
+separately before asserting system-wide V1 parity.
+
+## Domain extraction
+
+The pure weighted-average BUY and SELL calculations have been extracted to
+`backend/domains/trading/fusion_paper_accounting.py`. The Infrastructure
+repository delegates the accounting arithmetic to these functions while
+retaining the SQLite transaction, locked-state reread, fill persistence,
+position updates, and lifecycle event writes. This is a behavior-preserving
+extraction; it does not introduce FIFO.
+
+Unit tests were added in
+`tests/test_fusion_paper_accounting_domain.py` for the historical weighted
+average formula, proportional entry-fee allocation, realized PnL, remaining
+quantity/fee, and oversell rejection. They have not yet been executed in a
+local test environment; CI must be treated as unverified until a runner
+actually starts and reports test steps.
