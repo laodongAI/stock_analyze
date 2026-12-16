@@ -223,10 +223,11 @@ The first implementation slice is now present on `main`:
   a complete four-part live/paper executor or a full run-specific calculation
   pipeline. The existing legacy review calculator remains a pure calculation
   component; no online node-attribution claim is made.
-- The V1 internal fill table still needs its own UPDATE/DELETE audit and
-  append-only enforcement. The external evidence and review tables are
-  database-enforced append-only; this does not retroactively make internal
-  fill rows immutable.
+- The V1 run-ledger fill table now has database triggers rejecting UPDATE and
+  DELETE, and the selection run/item/change snapshot tables also have
+  append-only guards. This protects new writes after schema initialization;
+  the remaining audit must still inspect every external SQL writer and any
+  administrative reset path before treating all historical rows as tamper-proof.
 - Full V1/V2 parity, end-to-end API/UI integration, real database migration and
   cutover remain outstanding.
 
