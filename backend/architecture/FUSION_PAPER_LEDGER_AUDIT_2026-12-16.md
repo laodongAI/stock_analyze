@@ -368,3 +368,29 @@ See `backend/architecture/V1_EXTERNAL_BROKER_LINEAGE_DESIGN_2026-12-16.md`
 for the verified data path and remaining gaps. The implementation is not a
 claim of completed broker CSV/XLSX import, end-to-end executor integration,
 or full V1/V2 parity.
+
+
+### Current end-to-end validation status after V1 lineage implementation
+
+The new source tests include:
+- V1 run-context resolver happy path and fail-closed cases for wrong
+  combination/strategy kind, disabled strategy, stale selection digest,
+  wrong selected count, duplicate codes, and orders outside the pinned pool;
+- mapping context digest persistence and order-state cross-check;
+- unique broker fill match, ambiguous exact candidates, and fee variance;
+- append-only, revisioned V1 review reports tied to same-run reconciliation
+  batches and source fill IDs;
+- Manual Paper canonical result replay for completed BUY orders and stop fills,
+  plus spawned-process duplicate fill and restart-read coverage.
+
+GitHub Actions for source commit
+`21a80eb8a16b6f289fd9f9e648cafb9f48bcc46f` created CI run
+`49722529206` and Windows compatibility run `49722529195`. The Ubuntu
+backend, Ubuntu frontend and Windows backend jobs all concluded as failure.
+However, each job returned an empty step list; log retrieval returned
+`BlobNotFound`. Re-running the failed jobs from the previous attempt also
+ended with the same empty-step/no-log condition. There is still no evidence
+that pytest, frontend typecheck or build actually started. This is not evidence
+that the new tests passed, and it is not sufficient to attribute the workflow
+failure to application code. A working runner/log pipeline is still required
+before claiming regression acceptance.
