@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import threading
 from typing import Any, Callable
 
 from application.services.v1_store_service_registry import V1StoreServiceRegistry
@@ -809,6 +810,8 @@ __all__ = [
     "market_data_source_policy",
     "create_v1_daily_bar_repository_adapter",
     "create_v1_stock_bar_repository_adapter",
+    "get_bond_detail_query_service", "get_market_data_services",
+    "get_bond_realtime_quote_service", "get_market_kline_history_service",
 ]
 
 
@@ -838,8 +841,6 @@ def get_bond_detail_query_service():
         cache_age=get_quote_response_cache_service().age,
         logger=get_logger("application.bond_detail_query"),
     )
-
-import threading
 
 _market_data_services_registry = None
 _market_data_services_lock = threading.RLock()
@@ -919,9 +920,6 @@ def get_bond_realtime_quote_service():
         comparison_ttl=bonds.COMPARISON_TTL,
         stale_comparison_max_seconds=bonds._STALE_COMP_MAX_SEC,
     )
-
-
-@lru_cache(maxsize=3)
 
 
 @lru_cache(maxsize=3)
