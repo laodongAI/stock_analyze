@@ -159,10 +159,14 @@ an already-issued report.
 
 ## Explicitly not done
 
-This document is a design based on source inspection, not a claim that the
-above lineage is implemented. The current V1 external broker Repository still
-persists only run/order mapping and raw deal evidence. There is no completed
-V1 deal-to-fill reconciler and no durable V1 run-scoped review report yet.
+The first implementation slice is present, but this is not end-to-end
+acceptance. Broker-source-specific export normalization/import, full V1
+executor and review-calculation integration, internal fill append-only
+enforcement, end-to-end API/UI exposure, full V1/V2 parity and real database
+migration/cutover remain outstanding. The source tests have not been executed
+successfully in a working Windows/Linux runner; current GitHub Actions jobs
+return no steps or logs. Treat the implementation status above as source-level
+progress, not production readiness.
 
 
 ## Implementation status — 2026-12-16
