@@ -306,12 +306,14 @@ corresponding position quantity. A separate spawned reader process reconstructs
 the order/fill/account/position state from the same file database after the
 writers exit.
 
-Unlike Fusion Paper's canonical response snapshot, Manual Paper currently
-deduplicates repeated bars by returning a `duplicate_bar` result; it does not
-return the original fill result and fill ID. The new test proves side-effect
-deduplication, not response-level replay parity. A future API-level change must
-decide whether Manual Paper should persist/replay a canonical fill result, and
-must do so without changing its existing reservation and accounting semantics.
+Manual Paper now persists a canonical `result_json` snapshot in both
+`fusion_manual_fill` and `fusion_manual_stop_fill`. The duplicate identity
+check runs before the pending/triggered status guard, so a replay after the
+order or stop has advanced returns the original fill ID, quantity, price, fee,
+slippage and original status with `idempotent_replay=true`. Legacy fill rows
+without a result snapshot are reconstructed from the persisted fill row and
+marked `legacy_result_reconstructed=true`. Result persistence is in the same
+SQLite transaction as the fill, position, cash and order/stop state changes.
 
 The new test is committed in
 `tests/test_manual_paper_ledger_repository.py`. It has not been executed in
@@ -331,3 +333,38 @@ The job records contain no step summaries or log URLs, and fetching each job log
 returns `BlobNotFound`. Thus the workflows did not provide evidence of pytest,
 frontend build, or typecheck execution. This remains an infrastructure/diagnostic
 gap; it is not proof that the newly added tests or application code failed.
+
+
+### Manual Paper canonical response replay (2026-12-16)
+
+The earlier response-level idempotency gap is now addressed in source:
+
+- additive `result_json` migrations were added for manual order fills and
+  manual stop fills;
+- order duplicate lookup precedes order-status validation, allowing replay
+  after the order has become fully filled;
+- stop duplicate lookup precedes stop-status/cursor validation, allowing
+  replay after the stop has advanced or completed;
+- first response snapshots are written before transaction commit;
+- legacy rows are reconstructed and explicitly tagged rather than silently
+  pretending the original response was persisted;
+- tests cover direct replay after completion, replay of a stop fill, and
+  two spawned processes racing the same BUY `order_id + bar_at`, followed by
+  a separate process reading the recovered account/order/fill/position state.
+
+The relevant source commits include `ed1fefd`, `91541d5`, and
+`171a41b`; the final Manual Paper test adjustment is in
+`58e2270` (full commit IDs are available in Git history). This improves
+response-level idempotency but does not yet provide an explicit request-payload
+fingerprint: `order_id + bar_at` is the idempotency key, and a replay returns
+the first persisted result without re-running the fill calculator.
+
+### V1 broker lineage, reconciliation and review services (2026-12-16)
+
+The Application resolver, context-bearing external mapping, unique deal-to-fill
+reconciler, append-only reconciliation table, versioned review report
+Repository/service and Composition Root wiring are implemented in source.
+See `backend/architecture/V1_EXTERNAL_BROKER_LINEAGE_DESIGN_2026-12-16.md`
+for the verified data path and remaining gaps. The implementation is not a
+claim of completed broker CSV/XLSX import, end-to-end executor integration,
+or full V1/V2 parity.
