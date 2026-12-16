@@ -8,6 +8,7 @@ from stock_analysis import store
 from infrastructure.repositories.fusion_paper_ledger import *
 from infrastructure.repositories.fusion_paper_ledger import (
     _record_paper_order_event,
+    _connect,
     _finite,
     _exchange_local_day,
     log,
