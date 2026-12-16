@@ -2,17 +2,13 @@
 """融合策略模拟交易引擎：只扫描已批准策略并生成模拟待执行委托。"""
 from __future__ import annotations
 
-import json
-import hashlib
-import math
-import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Callable
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import bonds, fusion_live, store, strategy_fusion
+from . import bonds, store, strategy_fusion
 from .log import get_logger
 
 log = get_logger("fusion_paper_engine")
