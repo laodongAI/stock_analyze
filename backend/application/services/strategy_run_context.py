@@ -221,9 +221,19 @@ def build_v1_strategy_run_context_resolver() -> StrategyRunContextResolver:
         }
 
     def read_order(run_id: str, order_id: str):
-        from stock_analysis import strategy_run_ledger
-        rows = strategy_run_ledger.list_orders(run_id, limit=2000)
-        return next((row for row in rows if row["order_id"] == order_id), None)
+        with store.connect() as db:
+            row = db.execute(
+                """SELECT run_id,order_id,code,side,status,quantity,filled
+                   FROM strategy_run_ledger_order WHERE run_id=? AND order_id=?""",
+                (run_id, order_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "run_id": row[0], "order_id": row[1], "code": row[2],
+            "side": row[3], "status": row[4], "quantity": int(row[5]),
+            "filled": int(row[6]),
+        }
 
     return StrategyRunContextResolver(
         run_reader=strategy_run_lifecycle._run,
