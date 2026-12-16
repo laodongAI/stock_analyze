@@ -61,6 +61,24 @@ CREATE TABLE IF NOT EXISTS strategy_combo_selection_change (
 );
 CREATE INDEX IF NOT EXISTS idx_combo_selection_change_scope
 ON strategy_combo_selection_change(combination_id, combination_version, created_at DESC);
+CREATE TRIGGER IF NOT EXISTS strategy_combo_selection_run_no_update
+BEFORE UPDATE ON strategy_combo_selection_run
+BEGIN SELECT RAISE(ABORT, 'V1 selection run snapshot is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS strategy_combo_selection_run_no_delete
+BEFORE DELETE ON strategy_combo_selection_run
+BEGIN SELECT RAISE(ABORT, 'V1 selection run snapshot is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS strategy_combo_selection_item_no_update
+BEFORE UPDATE ON strategy_combo_selection_item
+BEGIN SELECT RAISE(ABORT, 'V1 selection item snapshot is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS strategy_combo_selection_item_no_delete
+BEFORE DELETE ON strategy_combo_selection_item
+BEGIN SELECT RAISE(ABORT, 'V1 selection item snapshot is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS strategy_combo_selection_change_no_update
+BEFORE UPDATE ON strategy_combo_selection_change
+BEGIN SELECT RAISE(ABORT, 'V1 selection change history is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS strategy_combo_selection_change_no_delete
+BEFORE DELETE ON strategy_combo_selection_change
+BEGIN SELECT RAISE(ABORT, 'V1 selection change history is immutable'); END;
 """
 
 
