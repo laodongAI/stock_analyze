@@ -80,6 +80,22 @@ class StrategyRunReviewRepository:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA busy_timeout=30000")
             db.execute("BEGIN IMMEDIATE")
+            if batch:
+                table = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' "
+                    "AND name='strategy_run_external_reconciliation'"
+                ).fetchone()
+                if not table:
+                    db.rollback()
+                    raise ValueError("reconciliation batch table is not initialized")
+                batch_rows = db.execute(
+                    """SELECT COUNT(*) FROM strategy_run_external_reconciliation
+                       WHERE run_id=? AND batch_id=?""",
+                    (run_id, batch),
+                ).fetchone()[0]
+                if int(batch_rows) < 1:
+                    db.rollback()
+                    raise ValueError("review reconciliation batch must belong to the same V1 run")
             if fills:
                 placeholders = ",".join("?" for _ in fills)
                 rows = db.execute(
