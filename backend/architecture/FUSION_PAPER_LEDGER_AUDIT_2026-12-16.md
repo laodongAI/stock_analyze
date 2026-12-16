@@ -197,3 +197,26 @@ aggregate position accounting and Fusion Paper accounting remain separate; this
 work does not silently merge their cost-basis models or claim FIFO lineage.
 The new tests have not been executed because the available Actions runs still
 show no runner/step execution.
+
+
+### V1 broker evidence repository wiring and concurrency (2026-12-16)
+
+The V1 broker evidence repository is now exposed through
+`backend/app/dependencies.py` and receives the active V1
+`stock_analysis.store.connect` provider from the Composition Root. Its read
+path also returns the mapped internal order's code, side, requested quantity,
+filled quantity, and status so a later Application reconciliation use case can
+validate order-level consistency.
+
+A Windows-spawn-compatible two-process test now races duplicate imports of the
+same broker deal. The expected outcome is exactly one insert, one idempotent
+replay, and one immutable evidence row. This test is source-only until a runner
+executes it.
+
+Latest code-test commit:
+`c7b8fd39167a6783069952159c3f7be00864f743`.
+
+Its Ubuntu CI and Windows compatibility workflows were queued, then both
+completed with failure conclusions. The job records again contain no step
+details or log URLs; no test result can be inferred. The implementation and
+new regression tests remain unverified pending actual execution.
