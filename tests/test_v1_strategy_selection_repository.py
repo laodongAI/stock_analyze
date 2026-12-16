@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
 from application.ports.selection_runs import SelectionRunRepository
 from infrastructure.persistence.repositories.v1_strategy_selection import (
     SQLiteV1StrategySelectionRepository,
@@ -80,6 +82,16 @@ def test_v1_selection_repository_persists_run_items_history_and_rank_changes():
         assert run[0] == 1
         assert len(candidates) == 3
         assert candidates[0]["code"] == "123002"
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            connection.execute(
+                "UPDATE strategy_combo_selection_item SET score=0 WHERE run_id='run-2' AND code='123002'"
+            )
+        connection.rollback()
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            connection.execute(
+                "DELETE FROM strategy_combo_selection_run WHERE run_id='run-2'"
+            )
+        connection.rollback()
     finally:
         connection.close()
 
