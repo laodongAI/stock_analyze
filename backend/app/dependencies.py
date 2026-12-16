@@ -838,3 +838,114 @@ def get_bond_detail_query_service():
         cache_age=get_quote_response_cache_service().age,
         logger=get_logger("application.bond_detail_query"),
     )
+
+import threading
+
+_market_data_services_registry = None
+_market_data_services_lock = threading.RLock()
+
+
+def get_market_data_services(force: bool = False):
+    """Own process-scoped market-data service composition and cache lifecycle."""
+    global _market_data_services_registry
+    with _market_data_services_lock:
+        if force or _market_data_services_registry is None:
+            import time
+            from infrastructure.market_data.source_guard import (
+                EAST_HIS, EAST_LIST, EASTMONEY, SINA,
+                SourceBusyError, SourceUnavailableError,
+            )
+            from stock_analysis import data, store
+            from stock_analysis.config import FETCH_PARAMS
+
+            _market_data_services_registry = create_market_data_services(
+                store=store,
+                providers={
+                    "eastmoney": data._eastmoney_provider,
+                    "sina": data._sina,
+                    "tencent": data._tencent,
+                },
+                accumulate_minute=data.accumulate_minute,
+                cache_dir=data.CACHE_DIR,
+                fetch_params=FETCH_PARAMS,
+                logger=data.log,
+                normalizer=data.normalize_ohlc,
+                eastmoney_kline=data.em_kline,
+                stock_secid=data.stock_secid,
+                now=data._now,
+                monotonic=time.monotonic,
+                sleep=time.sleep,
+                gap_cooldown=data._gap_cooldown,
+                gap_cooldown_seconds=data.GAP_COOLDOWN_SEC,
+                busy_retry_seconds=data.BUSY_RETRY_SEC,
+                source_unavailable_type=SourceUnavailableError,
+                source_busy_type=SourceBusyError,
+                ensure_patch=data.ensure_akshare_patch,
+                before_request=data.before_request,
+                after_request=data.after_request,
+                bounded_call=data._call_bounded,
+                scheduled_sources=(EAST_HIS, EAST_LIST),
+                eastmoney_source=EASTMONEY,
+                sina_source=SINA,
+                resample_minute=data.resample_minute_from5,
+                resample_weekly=data.resample_weekly,
+            )
+        return _market_data_services_registry
+
+
+def get_bond_realtime_quote_service():
+    """Compose the V1 bond realtime quote/fallback policy at the application boundary."""
+    import time
+    from application.services.bond_realtime_quotes import BondRealtimeQuoteService
+    from stock_analysis import bonds, store
+
+    return BondRealtimeQuoteService(
+        is_trading_time=store.is_trading_time,
+        local_comparison=bonds._local_comparison,
+        spot_source=bonds._fetch_bond_spot_source,
+        spot_from_comparison=bonds._spot_from_comparison,
+        comparison_fetcher=bonds.fetch_comparison,
+        ttl=store.ttl,
+        spot_history=bonds._spot_history,
+        wall_time=time.time,
+        monotonic=time.monotonic,
+        logger=bonds.log,
+        sina_comparison=bonds._fetch_sina_comparison,
+        tencent_comparison=bonds._fetch_tencent_comparison,
+        last_good_comparison=lambda: (bonds._last_good_comp, bonds._last_good_comp_at),
+        freshen_local=bonds._freshen_if_stale,
+        source_unavailable_error=bonds.SourceUnavailableError,
+        spot_ttl=bonds.SPOT_TTL,
+        comparison_ttl=bonds.COMPARISON_TTL,
+        stale_comparison_max_seconds=bonds._STALE_COMP_MAX_SEC,
+    )
+
+
+@lru_cache(maxsize=3)
+
+
+@lru_cache(maxsize=3)
+def get_market_kline_history_service(asset: str):
+    """Compose the shared cursor-based K-line history service for one asset."""
+    from application.services.stock_kline_history import MarketKlineHistoryService
+    from infrastructure.persistence.repositories.v1_stock_bar_port_adapter import V1StockBarRepositoryAdapter
+    from stock_analysis import store
+    from stock_analysis.data import resample_minute_from5, resample_weekly
+
+    if asset not in ("bond", "stock", "index"):
+        raise ValueError(f"unsupported market history asset: {asset}")
+    repository = V1StockBarRepositoryAdapter(
+        market_bars=store._get_market_bar_repository(),
+        load_daily_page=lambda *args, **kwargs: store.load_daily_page(*args, **kwargs),
+        load_minute_page=lambda *args, **kwargs: store.load_minute_page(*args, **kwargs),
+    )
+    return MarketKlineHistoryService(
+        repository=repository,
+        resample_minute=resample_minute_from5,
+        resample_weekly=resample_weekly,
+        asset=asset,
+        merge_native_aggregates=(asset == "bond"),
+        weekly_cursor_mode="before_day",
+        minute_source_limit=5000,
+        daily_source_limit=5000,
+    )
