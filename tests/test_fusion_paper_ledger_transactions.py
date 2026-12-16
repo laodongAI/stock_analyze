@@ -453,3 +453,68 @@ def test_repository_instance_uses_injected_v1_connection_without_touching_defaul
     default_connection.close()
     injected_connection.close()
 
+def test_duplicate_buy_fill_retry_does_not_mutate_ledger(monkeypatch):
+    repo, conn = _install_memory_db(monkeypatch)
+    order, signal, _ = _approved_order(repo, strategy="duplicate-buy", quantity=20)
+    bar_at = (signal + timedelta(minutes=1)).isoformat()
+    first = repo.apply_paper_fill(
+        order["order_id"], bar_at, 100, 10, fee=1,
+        volume_metadata=_VOLUME, bar_volume=100,
+    )
+    before_events = conn.execute(
+        "SELECT COUNT(*) FROM fusion_paper_order_event WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()[0]
+
+    with pytest.raises(ValueError, match="晚于该委托上一笔成交bar"):
+        repo.apply_paper_fill(
+            order["order_id"], bar_at, 100, 10, fee=1,
+            volume_metadata=_VOLUME, bar_volume=100,
+        )
+
+    trace = repo.get_paper_order_trace(order["order_id"])
+    assert first["filled_quantity"] == 10
+    assert trace["order"]["filled_quantity"] == 10
+    assert len(trace["fills"]) == 1
+    assert trace["position"]["quantity"] == 10
+    assert len(trace["lifecycle_events"]) == before_events
+
+
+def test_duplicate_sell_fill_retry_does_not_double_realized_pnl(monkeypatch):
+    repo, conn = _install_memory_db(monkeypatch)
+    buy, signal, expiry = _approved_order(
+        repo, strategy="duplicate-sell", quantity=20,
+    )
+    entry = repo.apply_paper_fill(
+        buy["order_id"], (signal + timedelta(minutes=1)).isoformat(),
+        100, 20, fee=2, volume_metadata=_VOLUME, bar_volume=100,
+    )
+    sell = repo.enqueue_paper_exit_order(
+        entry["position_id"], (signal + timedelta(minutes=2)).isoformat(),
+        expiry.isoformat(), 20, "duplicate-sell-retry",
+    )
+    bar_at = (signal + timedelta(minutes=3)).isoformat()
+    first = repo.apply_paper_exit_fill(
+        sell["order_id"], bar_at, 105, 10, fee=0.5,
+        volume_metadata=_VOLUME, bar_volume=100,
+    )
+    before = conn.execute(
+        "SELECT quantity,entry_fee,exit_quantity,realized_pnl FROM fusion_paper_position WHERE position_id=?",
+        (entry["position_id"],),
+    ).fetchone()
+    with pytest.raises(ValueError, match="晚于上一笔成交Bar"):
+        repo.apply_paper_exit_fill(
+            sell["order_id"], bar_at, 105, 10, fee=0.5,
+            volume_metadata=_VOLUME, bar_volume=100,
+        )
+    after = conn.execute(
+        "SELECT quantity,entry_fee,exit_quantity,realized_pnl FROM fusion_paper_position WHERE position_id=?",
+        (entry["position_id"],),
+    ).fetchone()
+    assert tuple(after) == tuple(before)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fusion_paper_fill WHERE order_id=?",
+        (sell["order_id"],),
+    ).fetchone()[0] == 1
+    assert repo.get_paper_order_trace(sell["order_id"])["order"]["filled_quantity"] == 10
+    assert first["realized_pnl"] == pytest.approx(46.45)
