@@ -825,6 +825,9 @@ __all__ = [
     "get_bond_detail_query_service", "get_market_data_services",
     "get_bond_realtime_quote_service", "get_market_kline_history_service",
     "get_fusion_paper_entry_decision_service", "get_fusion_paper_execution_service",
+    "get_manual_paper_ledger_repository", "get_manual_paper_matching_service",
+    "get_fusion_paper_worker_service", "get_fusion_paper_ledger_repository",
+    "get_fusion_paper_degradation_service",
 ]
 
 
@@ -981,3 +984,79 @@ def get_fusion_paper_execution_service():
     from stock_analysis import fusion_live
 
     return FusionPaperExecutionService(LegacyFusionPaperExecutionGateway(fusion_live))
+
+
+def get_manual_paper_ledger_repository():
+    """Compose the V1 manual-paper ledger and its FIFO protection adapter."""
+    from infrastructure.repositories.manual_paper_ledger import ManualPaperLedgerRepository
+    from infrastructure.repositories.manual_paper_stop_protection import ManualPaperStopProtectionRepository
+    from stock_analysis import store
+
+    return ManualPaperLedgerRepository(
+        connection_factory=lambda: store.connect(),
+        stop_protection_repository=ManualPaperStopProtectionRepository(),
+    )
+
+
+def get_manual_paper_matching_service():
+    """Compose manual-paper matching from the V1 ledger and market-data adapters."""
+    from application.services.manual_paper_matching import ManualPaperMatchingService
+    from stock_analysis import store
+    from stock_analysis.config import BOND_COST
+
+    return ManualPaperMatchingService(
+        ledger_repository=get_manual_paper_ledger_repository(),
+        market_bar_reader=lambda code, period: store.load_minute("bond", str(code), str(period)),
+        volume_validator=store.validate_minute_volume_metadata,
+        cost_model=BOND_COST,
+    )
+
+
+def get_fusion_paper_worker_service():
+    """Compose Application worker use cases over V1 market and ledger adapters."""
+    from application.services.fusion_paper_workers import FusionPaperWorkerService
+    from infrastructure.legacy.fusion_paper_worker_gateway import LegacyFusionPaperWorkerGateway
+
+    return FusionPaperWorkerService(
+        LegacyFusionPaperWorkerGateway(get_fusion_paper_ledger_repository())
+    )
+
+
+def get_fusion_paper_ledger_repository():
+    """Return the V1 fusion-paper ledger repository from the composition root."""
+    from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+    from stock_analysis import store
+
+    return FusionPaperLedgerRepository(connection_factory=lambda: store.connect())
+
+
+def get_fusion_paper_degradation_service():
+    """Compose paper degradation monitoring with the V1 ledger repository."""
+    from application.services.fusion_paper_degradation import FusionPaperDegradationService
+    from infrastructure.repositories.fusion_paper_ledger import FusionPaperLedgerRepository
+    from stock_analysis import store
+
+    repository = FusionPaperLedgerRepository(
+        connection_factory=lambda: store.connect()
+    )
+    return FusionPaperDegradationService(repository)
+
+
+__all__ = [
+    "create_v1_store_services", "create_market_data_services",
+    "get_quote_response_cache_service", "get_shared_strategy_regression_service",
+    "get_strategy_set_read_service", "get_strategy_set_kline_review_service",
+    "get_macd_exit_comparison_service", "get_bond_profile_query_service", "get_backtest_universe_query_service", "get_v1_fusion_strategy_catalog_service",
+    "get_selection_snapshot_history_service", "get_v1_store_status",
+    "get_strategy_lab_backtest_service", "get_quad_quote_service", "get_daytrade_backtest_service", "get_single_bond_backtest_service", "get_portfolio_backtest_service", "get_sub_chart_query_service", "get_bond_sr_query_service", "get_fusion_strategy_backtest_service", "get_fusion_portfolio_backtest_service", "get_oversold_rebound_backtest_service",
+    "initialize_v1_strategy_set_presets", "get_alert_history_query_service", "get_strategy_set_replay_query_service", "get_v1_bond_terms_repository", "get_v1_backtest_history_service", "get_v1_bond_universe_query_service", "get_v1_backtest_read_service",
+    "create_trading_calendar_provider", "create_industry_mapping_repository",
+    "create_bond_profile_sync_service", "create_stock_industry_sync_service",
+    "create_board_map_provider", "create_bond_stock_mapping_service",
+    "create_index_realtime_quote_service", "create_bond_market_data_providers",
+    "create_bond_domain_service", "create_akshare_bond_provider",
+    "get_fusion_paper_execution_service", "get_fusion_paper_worker_service", "get_manual_paper_matching_service", "get_fusion_paper_degradation_service", "get_fusion_paper_ledger_repository",
+    "market_data_source_policy",
+    "create_v1_daily_bar_repository_adapter",
+    "create_v1_stock_bar_repository_adapter",
+]
