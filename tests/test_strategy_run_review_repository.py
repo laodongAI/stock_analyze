@@ -33,9 +33,19 @@ def _context():
                            "side": "BUY", "quantity": 100, "filled_quantity": 10,
                            "status": "partial", "signal_at": "2026-12-16T09:30:00+08:00"},
     }
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+    run_payload = {key: value for key, value in payload.items() if key != "internal_order"}
+    canonical = json.dumps(run_payload, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)
-    return {**payload, "context_digest": hashlib.sha256(canonical.encode("utf-8")).hexdigest()}
+    context_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    order_canonical = json.dumps(
+        {"context_digest": context_digest, "internal_order": payload["internal_order"]},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    )
+    order_context_digest = hashlib.sha256(order_canonical.encode("utf-8")).hexdigest()
+    return {
+        **payload, "context_digest": context_digest,
+        "order_context_digest": order_context_digest,
+    }
 
 
 class _ContextResolver:
