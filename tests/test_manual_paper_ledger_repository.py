@@ -779,6 +779,13 @@ def test_manual_triggered_stop_partial_fill_recovers_after_repository_restart(tm
     )
     assert first["filled"] is True
     assert first["quantity"] == 20
+    replay = repo.apply_manual_stop_fill(
+        stop_id=stop_id, bar_at=trigger_at,
+        fill_calculator=lambda stop, position: (_ for _ in ()).throw(
+            AssertionError("duplicate stop fill must replay without recalculation")
+        ),
+    )
+    assert replay == {**first, "idempotent_replay": True}
 
     recovered, _ = _manual_file_repositories_existing(tmp_path)
     recovered_connection = recovered._connection_factory()
@@ -982,8 +989,9 @@ def test_manual_duplicate_fill_is_serialized_across_processes_and_recovers_after
 
     outcomes = [queue.get(timeout=5) for _ in workers]
     assert all(item[0] == "ok" for item in outcomes), outcomes
-    assert sum(bool(item[1]["filled"]) for item in outcomes) == 1
-    assert sum(item[1].get("reason") == "duplicate_bar" for item in outcomes) == 1
+    assert all(item[1]["filled"] is True for item in outcomes)
+    assert sum(bool(item[1].get("idempotent_replay")) for item in outcomes) == 1
+    assert len({item[1]["fill_id"] for item in outcomes}) == 1
 
     check = sqlite3.connect(db_path)
     fill_total, fill_count = check.execute(
@@ -1029,6 +1037,36 @@ def test_manual_duplicate_fill_is_serialized_across_processes_and_recovers_after
     assert state["fills"][0]["quantity"] == 50
     assert state["position_quantity"] == 50
     assert state["cash"][1] > 0
+
+
+def test_manual_order_fill_replays_canonical_result_after_order_completion(tmp_path):
+    repo, account = _manual_file_repositories(tmp_path)
+    now = datetime.now(timezone.utc)
+    order = repo.create_order(
+        account["account_id"], "123001", "BUY", 100, 50,
+        (now - timedelta(minutes=1)).isoformat(),
+        (now + timedelta(minutes=30)).isoformat(), "canonical-fill-replay",
+    )
+    bar_at = now.isoformat()
+    first = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=bar_at,
+        fill_calculator=lambda current, position: _buy_fill_plan(
+            current, position, max_quantity=50,
+        ),
+    )
+    assert first["filled"] is True and first["status"] == "filled"
+    replay = repo.apply_manual_order_fill(
+        order_id=order["order_id"], bar_at=bar_at,
+        fill_calculator=lambda current, position: (_ for _ in ()).throw(
+            AssertionError("duplicate order fill must replay without recalculation")
+        ),
+    )
+    assert replay == {**first, "idempotent_replay": True}
+    connection = repo._connection_factory()
+    assert connection.execute(
+        "SELECT COUNT(*) FROM fusion_manual_fill WHERE order_id=?",
+        (order["order_id"],),
+    ).fetchone()[0] == 1
 
 
 def test_manual_cancel_partial_fill_race_is_serialized_across_processes(tmp_path):
