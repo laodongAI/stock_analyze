@@ -549,6 +549,7 @@ class ManualPaperLedgerRepository:
     def apply_manual_order_fill(self, *, order_id: str, bar_at: str,
                                 fill_calculator: Any) -> dict:
         """Run an Application-owned pure fill calculator against locked ledger state."""
+        self.ensure_schema()
         conn = self._connection_factory()
         now = datetime.now(timezone.utc).isoformat()
         fill_id = uuid.uuid4().hex
