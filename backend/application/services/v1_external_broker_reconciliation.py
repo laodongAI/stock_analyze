@@ -101,6 +101,15 @@ class V1ExternalBrokerReconciliationService:
                 result["status"] = "variance"
                 results.append(result)
                 continue
+            normalized = external.get("raw_payload") or {}
+            if (normalized.get("normalization_contract") != "v1-broker-fill/1"
+                    or normalized.get("quantity_unit") != "shares"
+                    or normalized.get("price_unit") != "CNY_per_share"
+                    or normalized.get("fee_unit") != "CNY"):
+                result["blockers"].append("BROKER_DEAL_NOT_NORMALIZED_TO_V1_CONTRACT")
+                result["status"] = "variance"
+                results.append(result)
+                continue
             external_time = _aware_utc(external.get("occurred_at"))
             if external_time is None:
                 result["blockers"].append("EXTERNAL_TIMESTAMP_MISSING_TIMEZONE_OR_INVALID")
