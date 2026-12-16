@@ -48,13 +48,23 @@ class V1ExternalBrokerReconciliationService:
         batch = str(batch_id or uuid.uuid4().hex).strip()
         if not batch:
             raise ValueError("batch_id is required")
-        previous = self._evidence.list_reconciliations(run_id=run_key, batch_id=batch)
-        if previous:
-            return self._summary(run_key, batch, previous, replayed=True)
-
         external_rows = self._evidence.list_fills(
             source=source, external_account_id=external_account_id, run_id=run_key,
         )
+        previous = self._evidence.list_reconciliations(run_id=run_key, batch_id=batch)
+        if previous:
+            current_deals = {
+                (str(row.get("trade_date") or ""), str(row.get("external_deal_id") or ""))
+                for row in external_rows
+            }
+            persisted_deals = {
+                (str(row.get("trade_date") or ""), str(row.get("external_deal_id") or ""))
+                for row in previous
+            }
+            if current_deals != persisted_deals:
+                raise ValueError("reconciliation batch is immutable; use a new batch_id for changed deal evidence")
+            return self._summary(run_key, batch, previous, replayed=True)
+
         internal_rows = self._internal_fills(run_key)
         used_fill_ids = {
             str(row.get("internal_fill_id"))
