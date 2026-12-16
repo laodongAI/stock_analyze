@@ -97,9 +97,8 @@ class StrategyRunContextResolver:
             asset = self._strategy_reader(strategy_id, version)
             if (not isinstance(asset, Mapping) or asset.get("kind") != kind
                     or str(asset.get("strategy_id") or "") != strategy_id
-                    or _as_int(asset.get("version"), f"{kind} strategy version") != version
-                    or asset.get("lifecycle") == "disabled"):
-                raise StrategyRunContextError(f"{kind} strategy version is missing, disabled or mismatched")
+                    or _as_int(asset.get("version"), f"{kind} strategy version") != version):
+                raise StrategyRunContextError(f"{kind} strategy version is missing or mismatched")
             resolved_refs[kind] = {
                 "strategy_id": strategy_id, "version": version,
                 "digest": str(asset.get("digest") or ""),
