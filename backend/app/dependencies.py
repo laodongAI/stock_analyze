@@ -61,6 +61,48 @@ def get_strategy_run_external_broker_repository():
     return StrategyRunExternalBrokerRepository(connection_factory=store.connect)
 
 
+def get_strategy_run_context_resolver():
+    from application.services.strategy_run_context import build_v1_strategy_run_context_resolver
+
+    return build_v1_strategy_run_context_resolver()
+
+
+def get_v1_external_broker_mapping_service():
+    from application.services.strategy_run_context import V1ExternalBrokerMappingService
+
+    return V1ExternalBrokerMappingService(
+        context_resolver=get_strategy_run_context_resolver(),
+        repository=get_strategy_run_external_broker_repository(),
+    )
+
+
+def get_v1_external_broker_reconciliation_service():
+    from application.services.v1_external_broker_reconciliation import V1ExternalBrokerReconciliationService
+    from stock_analysis import strategy_run_ledger
+
+    return V1ExternalBrokerReconciliationService(
+        evidence_repository=get_strategy_run_external_broker_repository(),
+        internal_fill_reader=strategy_run_ledger.list_fills,
+    )
+
+
+def get_v1_strategy_run_review_repository():
+    from infrastructure.repositories.strategy_run_review import StrategyRunReviewRepository
+    from stock_analysis import store
+
+    return StrategyRunReviewRepository(connection_factory=store.connect)
+
+
+def get_v1_strategy_run_review_service():
+    from application.services.v1_strategy_run_review import V1StrategyRunReviewService
+    from stock_analysis import strategy_run_ledger
+
+    return V1StrategyRunReviewService(
+        review_repository=get_v1_strategy_run_review_repository(),
+        internal_fill_reader=strategy_run_ledger.list_fills,
+    )
+
+
 def get_shared_strategy_regression_service():
     """Compose the V1-compatible shared-runtime regression use case."""
     from application.services.shared_strategy_regression import SharedStrategyRegressionService
@@ -838,6 +880,9 @@ __all__ = [
     "get_bond_realtime_quote_service", "get_market_kline_history_service",
     "get_fusion_paper_entry_decision_service", "get_fusion_paper_execution_service",
     "get_manual_paper_ledger_repository", "get_manual_paper_matching_service",
+    "get_strategy_run_external_broker_repository", "get_strategy_run_context_resolver",
+    "get_v1_external_broker_mapping_service", "get_v1_external_broker_reconciliation_service",
+    "get_v1_strategy_run_review_repository", "get_v1_strategy_run_review_service",
     "get_fusion_paper_worker_service", "get_fusion_paper_ledger_repository",
     "get_fusion_paper_degradation_service",
 ]
