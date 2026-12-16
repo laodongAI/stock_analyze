@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 
 import pytest
@@ -18,7 +20,7 @@ def _connect(path):
 
 
 def _context():
-    return {
+    payload = {
         "run": {"run_id": "run-review-1", "combination_id": "combo-1",
                 "combination_version": 2},
         "strategy_refs": {
@@ -28,8 +30,10 @@ def _context():
         "selection_snapshot": {"run_id": "selection-1", "selected_count": 10},
         "internal_order": {"order_id": "order-1", "code": "110001",
                            "side": "BUY", "quantity": 100},
-        "context_digest": "c" * 64,
     }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), allow_nan=False)
+    return {**payload, "context_digest": hashlib.sha256(canonical.encode("utf-8")).hexdigest()}
 
 
 def _ready(tmp_path, monkeypatch):
