@@ -209,7 +209,7 @@ The first implementation slice is now present on `main`:
   normalized V1 contract; do not feed raw broker exports directly to it.
 - The matching tolerances and gross-amount basis need broker-specific verified
   configuration. Gross amount is only checked when the normalized row
-  explicitly declares `price_times_quantity` and `shares`.
+  explicitly declares `price_times_quantity` and `bonds`.
 - V1 run-scoped report persistence is implemented, but it is not yet wired to
   a complete four-part live/paper executor or a full run-specific calculation
   pipeline. The existing legacy review calculator remains a pure calculation
