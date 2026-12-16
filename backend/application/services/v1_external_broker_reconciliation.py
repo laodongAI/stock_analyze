@@ -133,7 +133,7 @@ class V1ExternalBrokerReconciliationService:
                 continue
             normalized = external.get("raw_payload") or {}
             if (normalized.get("normalization_contract") != "v1-broker-fill/1"
-                    or normalized.get("quantity_unit") != "shares"
+                    or normalized.get("quantity_unit") != "bonds"
                     or normalized.get("price_unit") != "CNY_per_share"
                     or normalized.get("fee_unit") != "CNY"):
                 result["blockers"].append("BROKER_DEAL_NOT_NORMALIZED_TO_V1_CONTRACT")
@@ -154,7 +154,7 @@ class V1ExternalBrokerReconciliationService:
             if external.get("gross_amount") is not None:
                 raw = external.get("raw_payload") or {}
                 if (raw.get("gross_amount_basis") != "price_times_quantity"
-                        or raw.get("quantity_unit") != "shares"):
+                        or raw.get("quantity_unit") != "bonds"):
                     result["blockers"].append("UNVERIFIED_GROSS_AMOUNT_BASIS")
                     result["status"] = "variance"
                     results.append(result)
