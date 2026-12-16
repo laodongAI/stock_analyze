@@ -66,10 +66,12 @@ def test_v1_external_order_mapping_is_run_scoped_immutable_and_idempotent(tmp_pa
     first = repo.create_order_mapping(mapping)
     replay = repo.create_order_mapping(mapping)
     assert first == replay
-    assert repo.list_order_mappings(
+    listed = repo.list_order_mappings(
         source="eastmoney", external_account_id="broker-account-1",
         run_id="run-v1-1",
-    ) == [mapping]
+    )
+    assert len(listed) == 1
+    assert {key: listed[0][key] for key in mapping} == mapping
 
     with pytest.raises(StrategyRunExternalBrokerError, match="immutable"):
         repo.create_order_mapping({**mapping, "internal_order_id": "another-order"})
