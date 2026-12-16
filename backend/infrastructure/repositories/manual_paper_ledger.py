@@ -2,6 +2,7 @@
 """Infrastructure persistence adapter for independent manual-paper accounts."""
 from __future__ import annotations
 
+import json
 import math
 import uuid
 from datetime import datetime, timezone
@@ -558,19 +559,37 @@ class ManualPaperLedgerRepository:
                           reserved_cash,reserved_quantity,status,stop_price
                    FROM fusion_manual_order WHERE order_id=?""", (order_id,)
             ).fetchone()
-            if not row or row[7] not in ("pending","partial"):
+            if not row:
                 conn.rollback()
-                return {"filled": False, "reason": "order_not_pending"}
+                return {"filled": False, "reason": "order_not_found"}
             fields = ("account_id","code","side","requested_quantity","filled_quantity",
                       "reserved_cash","reserved_quantity","status","stop_price")
             order = dict(zip(fields, row))
             duplicate = conn.execute(
-                "SELECT 1 FROM fusion_manual_fill WHERE order_id=? AND bar_at=?",
+                """SELECT fill_id,price,quantity,fee,slippage,result_json
+                   FROM fusion_manual_fill WHERE order_id=? AND bar_at=?""",
                 (order_id,bar_at),
             ).fetchone()
             if duplicate:
+                if duplicate[5]:
+                    replay = json.loads(duplicate[5])
+                    replay["idempotent_replay"] = True
+                    conn.rollback()
+                    return replay
+                legacy = {
+                    "filled": True, "fill_id": duplicate[0], "order_id": order_id,
+                    "account_id": order["account_id"], "code": order["code"],
+                    "side": order["side"], "bar_at": bar_at,
+                    "price": float(duplicate[1]), "quantity": int(duplicate[2]),
+                    "fee": float(duplicate[3]), "slippage": float(duplicate[4]),
+                    "status": order["status"], "idempotent_replay": True,
+                    "legacy_result_reconstructed": True,
+                }
                 conn.rollback()
-                return {"filled": False, "reason": "duplicate_bar"}
+                return legacy
+            if order["status"] not in ("pending","partial"):
+                conn.rollback()
+                return {"filled": False, "reason": "order_not_pending"}
             latest_bar = conn.execute(
                 "SELECT MAX(bar_at) FROM fusion_manual_fill WHERE order_id=?", (order_id,)
             ).fetchone()[0]
@@ -711,11 +730,20 @@ class ManualPaperLedgerRepository:
                    reserved_quantity=?,status=?,updated_at=? WHERE order_id=?""",
                 (new_filled,reserve_left,reserve_qty_left,status,now,order_id),
             )
+            result = {
+                "filled": True, "fill_id": fill_id, "order_id": order_id,
+                "account_id": order["account_id"], "code": order["code"],
+                "side": order["side"], "bar_at": bar_at, "price": price,
+                "quantity": qty, "fee": fee, "slippage": slippage,
+                "status": status,
+            }
+            conn.execute(
+                "UPDATE fusion_manual_fill SET result_json=? WHERE fill_id=?",
+                (json.dumps(result, ensure_ascii=False, sort_keys=True,
+                            separators=(",", ":"), allow_nan=False), fill_id),
+            )
             conn.commit()
-            return {"filled": True,"fill_id": fill_id,"order_id": order_id,
-                    "account_id": order["account_id"],"code": order["code"],
-                    "side": order["side"],"bar_at": bar_at,"price": price,
-                    "quantity": qty,"fee": fee,"status": status}
+            return result
         except Exception:
             conn.rollback()
             raise
@@ -734,21 +762,41 @@ class ManualPaperLedgerRepository:
                           filled_quantity,status,last_checked_at
                    FROM fusion_manual_stop WHERE stop_id=?""", (stop_id,)
             ).fetchone()
-            if not row or row[6] != "triggered":
+            if not row:
                 conn.rollback()
-                return {"filled": False,"reason": "stop_not_triggered"}
+                return {"filled": False,"reason": "stop_not_found"}
             fields = ("parent_order_id","account_id","code","stop_price","requested_quantity",
                       "filled_quantity","status","last_checked_at")
             stop = dict(zip(fields, row))
+            duplicate = conn.execute(
+                """SELECT fill_id,price,quantity,fee,slippage,result_json
+                   FROM fusion_manual_stop_fill WHERE stop_id=? AND bar_at=?""",
+                (stop_id,bar_at),
+            ).fetchone()
+            if duplicate:
+                if duplicate[5]:
+                    replay = json.loads(duplicate[5])
+                    replay["idempotent_replay"] = True
+                    conn.rollback()
+                    return replay
+                legacy = {
+                    "filled": True, "fill_id": duplicate[0], "stop_id": stop_id,
+                    "parent_order_id": stop["parent_order_id"],
+                    "account_id": stop["account_id"], "code": stop["code"],
+                    "bar_at": bar_at, "price": float(duplicate[1]),
+                    "quantity": int(duplicate[2]), "fee": float(duplicate[3]),
+                    "slippage": float(duplicate[4]), "status": stop["status"],
+                    "stop_loss": True, "idempotent_replay": True,
+                    "legacy_result_reconstructed": True,
+                }
+                conn.rollback()
+                return legacy
+            if stop["status"] != "triggered":
+                conn.rollback()
+                return {"filled": False,"reason": "stop_not_triggered"}
             if stop["last_checked_at"] and str(bar_at) <= str(stop["last_checked_at"]):
                 conn.rollback()
                 return {"filled": False,"reason": "stale_bar"}
-            if conn.execute(
-                "SELECT 1 FROM fusion_manual_stop_fill WHERE stop_id=? AND bar_at=?",
-                (stop_id,bar_at),
-            ).fetchone():
-                conn.rollback()
-                return {"filled": False,"reason": "duplicate_bar"}
             position_row = conn.execute(
                 """SELECT position_id,quantity,average_cost,entry_fee,last_price,realized_pnl
                    FROM fusion_manual_position WHERE account_id=? AND code=?""",
@@ -829,11 +877,21 @@ class ManualPaperLedgerRepository:
                    updated_at=? WHERE stop_id=?""",
                 (new_filled,status,bar_at,now,stop_id),
             )
+            result = {
+                "filled": True, "fill_id": fill_id, "stop_id": stop_id,
+                "parent_order_id": stop["parent_order_id"],
+                "account_id": stop["account_id"], "code": stop["code"],
+                "bar_at": bar_at, "price": price, "quantity": qty,
+                "fee": fee, "slippage": slippage, "status": status,
+                "stop_loss": True,
+            }
+            conn.execute(
+                "UPDATE fusion_manual_stop_fill SET result_json=? WHERE fill_id=?",
+                (json.dumps(result, ensure_ascii=False, sort_keys=True,
+                            separators=(",", ":"), allow_nan=False), fill_id),
+            )
             conn.commit()
-            return {"filled": True,"fill_id": fill_id,"stop_id": stop_id,
-                    "parent_order_id": stop["parent_order_id"],"account_id": stop["account_id"],
-                    "code": stop["code"],"bar_at": bar_at,"price": price,
-                    "quantity": qty,"fee": fee,"status": status,"stop_loss": True}
+            return result
         except Exception:
             conn.rollback()
             raise
