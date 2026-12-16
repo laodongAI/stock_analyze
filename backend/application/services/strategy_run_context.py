@@ -174,7 +174,7 @@ class StrategyRunContextResolver:
         run_context = {
             "schema_version": 1,
             "run": {
-                "run_id": run_key, "state": str(run.get("state") or ""),
+                "run_id": run_key,
                 "combination_id": combination_id,
                 "combination_version": combination_version,
                 "combination_digest": str(combination.get("digest") or ""),
