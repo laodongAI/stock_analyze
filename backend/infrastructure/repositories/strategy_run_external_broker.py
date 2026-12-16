@@ -12,6 +12,8 @@ import sqlite3
 from contextlib import closing
 from typing import Any, Callable, Mapping, Sequence
 
+from infrastructure.persistence.sqlite import execute_schema_transaction
+
 
 class StrategyRunExternalBrokerError(ValueError):
     """Invalid, conflicting, or ambiguous V1 broker evidence."""
@@ -33,9 +35,7 @@ class StrategyRunExternalBrokerRepository:
     def _initialize(self) -> None:
         with closing(self._connect()) as db:
             db.execute("PRAGMA busy_timeout=30000")
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                db.executescript("""
+            execute_schema_transaction(db, """
                     CREATE TABLE IF NOT EXISTS strategy_run_external_order_mapping (
                         source TEXT NOT NULL,
                         external_account_id TEXT NOT NULL,
@@ -81,11 +81,6 @@ class StrategyRunExternalBrokerRepository:
                       BEFORE DELETE ON strategy_run_external_fill_evidence
                       BEGIN SELECT RAISE(ABORT, 'external fill evidence is immutable'); END;
                 """)
-                db.commit()
-            except Exception:
-                if db.in_transaction:
-                    db.rollback()
-                raise
 
     @staticmethod
     def _required_text(row: Mapping[str, Any], key: str) -> str:
